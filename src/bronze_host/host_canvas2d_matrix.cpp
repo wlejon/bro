@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas2d_matrix.h"
+#include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_values.h"
@@ -118,8 +119,8 @@ Value Canvas2DTransformTracker::toDOMMatrixValue() const {
 
 void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::shared_ptr<Canvas2DTransformTracker> tracker) {
     b.def("isPointInPath", 2, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.empty()) return ev::fromBool(false);
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.empty()) return ev::fromBool(false);
+        auto* cs = liveCanvasSceneFor(el);
         HostCanvasPath2D* path = hostCanvasPath2DOf(a[0]);
         size_t argIdx = path ? 1 : 0;
         if (a.size() < argIdx + 2) return ev::fromBool(false);
@@ -146,8 +147,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
 
     b.def("save", 0, [el, tracker](Value, std::span<const Value>) -> Value {
         tracker->save();
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->save();
         }
         return ev::undefined();
@@ -155,8 +156,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
 
     b.def("restore", 0, [el, tracker](Value, std::span<const Value>) -> Value {
         tracker->restore();
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->restore();
         }
         return ev::undefined();
@@ -167,8 +168,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             double tx = ev::toDouble(a[0]);
             double ty = ev::toDouble(a[1]);
             tracker->translate(tx, ty);
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->translate(static_cast<float>(tx), static_cast<float>(ty));
             }
         }
@@ -180,8 +181,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             double sx = ev::toDouble(a[0]);
             double sy = ev::toDouble(a[1]);
             tracker->scale(sx, sy);
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->scale(static_cast<float>(sx), static_cast<float>(sy));
             }
         }
@@ -192,8 +193,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
         if (a.size() >= 1) {
             double angle = ev::toDouble(a[0]);
             tracker->rotate(angle);
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->rotate(static_cast<float>(angle));
             }
         }
@@ -203,8 +204,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
     b.def("setTransform", 6, [el, tracker](Value, std::span<const Value> a) -> Value {
         if (a.empty()) {
             tracker->resetTransform();
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->resetTransform();
             }
             return ev::undefined();
@@ -227,8 +228,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             const double mf = member("f", unused);
             if (hasA && hasD) {
                 tracker->setTransform(ma, mb, mc, md, me, mf);
-                if (el && el->canvasScene()) {
-                    auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+                if (liveCanvasSceneFor(el)) {
+                    auto* cs = liveCanvasSceneFor(el);
                     cs->setTransform(static_cast<float>(ma), static_cast<float>(mb),
                                      static_cast<float>(mc), static_cast<float>(md),
                                      static_cast<float>(me), static_cast<float>(mf));
@@ -244,16 +245,16 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             double me = ev::toDouble(a[4]);
             double mf = ev::toDouble(a[5]);
             tracker->setTransform(ma, mb, mc, md, me, mf);
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->setTransform(static_cast<float>(ma), static_cast<float>(mb),
                                  static_cast<float>(mc), static_cast<float>(md),
                                  static_cast<float>(me), static_cast<float>(mf));
             }
         } else {
             tracker->resetTransform();
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->resetTransform();
             }
         }
@@ -262,8 +263,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
 
     b.def("resetTransform", 0, [el, tracker](Value, std::span<const Value>) -> Value {
         tracker->resetTransform();
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->resetTransform();
         }
         return ev::undefined();
@@ -278,8 +279,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             double me = ev::toDouble(a[4]);
             double mf = ev::toDouble(a[5]);
             tracker->transform(ma, mb, mc, md, me, mf);
-            if (el && el->canvasScene()) {
-                auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+            if (liveCanvasSceneFor(el)) {
+                auto* cs = liveCanvasSceneFor(el);
                 cs->transform(static_cast<float>(ma), static_cast<float>(mb),
                               static_cast<float>(mc), static_cast<float>(md),
                               static_cast<float>(me), static_cast<float>(mf));

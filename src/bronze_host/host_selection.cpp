@@ -40,22 +40,29 @@ HostSelectionCell* hostSelectionCellOf(Value v) {
     return cell;
 }
 
-std::unordered_map<bro::dom::Selection*, ev::Persistent> s_selectionWrappers;
+std::unordered_map<bro::dom::Selection*, ev::Persistent>& selectionWrappers() {
+    static auto* m = new std::unordered_map<bro::dom::Selection*, ev::Persistent>();
+    return *m;
+}
 
 // The JS object for each selection's live range, so getRangeAt(0) is the same
 // object every call and the one addRange() was given. An entry is only reused
 // while its cell still holds the selection's current range; the cached cell
 // keeps that Range alive, so a stale entry can never alias a new range.
-std::unordered_map<bro::dom::Selection*, ev::Persistent> s_rangeWrappers;
+std::unordered_map<bro::dom::Selection*, ev::Persistent>& rangeWrappers() {
+    static auto* m = new std::unordered_map<bro::dom::Selection*, ev::Persistent>();
+    return *m;
+}
 
 Value liveRangeWrapper(bro::dom::Selection* s, std::shared_ptr<bro::dom::Range> r) {
-    auto it = s_rangeWrappers.find(s);
-    if (it != s_rangeWrappers.end()) {
+    auto& rw = rangeWrappers();
+    auto it = rw.find(s);
+    if (it != rw.end()) {
         Value cached = it->second.get();
         if (!cached.isUndefined() && hostSharedRangeOf(cached) == r) return cached;
     }
     Value v = wrapSharedRange(std::move(r));
-    s_rangeWrappers[s].set(v);
+    rw[s].set(v);
     return v;
 }
 
@@ -119,7 +126,7 @@ void decorateSelectionProto(ObjectBuilder& b) {
         // By reference: later changes to `r` are changes to the selection.
         if (auto r = hostSharedRangeOf(a[0])) {
             s->addSharedRange(r);
-            if (s->sharedRangeAt(0) == r) s_rangeWrappers[s].set(a[0]);
+            if (s->sharedRangeAt(0) == r) rangeWrappers()[s].set(a[0]);
         }
         return ev::undefined();
     });
@@ -234,14 +241,27 @@ bro::dom::Selection* hostSelectionOf(Value v) {
 
 Value wrapSelection(bro::dom::Selection* s) {
     if (!s) return ev::null();
-    auto it = s_selectionWrappers.find(s);
-    if (it != s_selectionWrappers.end() && !it->second.get().isUndefined()) {
+    auto& sw = selectionWrappers();
+    auto it = sw.find(s);
+    if (it != sw.end() && !it->second.get().isUndefined()) {
         return it->second.get();
     }
     auto* cell = new HostSelectionCell{kHostSelectionTag, s};
     Value v = g_selectionClass.make(cell, hostSelectionDtor);
-    s_selectionWrappers[s].set(v);
+    sw[s].set(v);
     return v;
+}
+
+void clearHostSelection(bro::dom::Selection* s) {
+    if (!s) return;
+    auto& sw = selectionWrappers();
+    if (auto it = sw.find(s); it != sw.end()) {
+        if (auto* cell = hostSelectionCellOf(it->second.get())) {
+            cell->selection = nullptr;
+        }
+        sw.erase(it);
+    }
+    rangeWrappers().erase(s);
 }
 
 void installSelectionGlobals() {

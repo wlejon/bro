@@ -154,6 +154,15 @@ void tickWorkerSiblingApis() {
 }
 
 void shutdownWorkerSiblingApis() {
+#if BRO_WITH_VISION
+    shutdownVisionJobs();
+#endif
+#if BRO_WITH_LM
+    brolm::api::shutdownLMWorkerAsync();
+#endif
+#if BRO_WITH_SOUNDML
+    brosoundml::api::shutdownSoundMLAsync();
+#endif
 #if BRO_WITH_DIFFUSION
     // This thread's diffusion jobs: cancelled and joined while the worker's
     // realm (their callbacks' home) still exists.

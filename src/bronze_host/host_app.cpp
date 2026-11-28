@@ -519,18 +519,20 @@ Value makeBroAppValue() {
     // the single-instance hand-off and opens a window of its own. Starting a
     // process is the `spawn` capability's, whatever the process is.
     o.def("spawn", 2, [](Value, std::span<const Value> a) -> Value {
-        const engine::AppRuntimeInfo& app = compartmentApp();
+        const engine::AppRuntimeInfo app = compartmentApp();
+        const Rooted argsRoot(hasArg(a, 0) ? a[0] : ev::undefined());
+        const Rooted optsRoot(hasArg(a, 1) ? a[1] : ev::undefined());
         if (std::string refused = engine::appPermissions().use("spawn", "bro.app.spawn"); !refused.empty())
             return ev::throwError(refused);
         auto* eng = hostEngine();
         if (eng && eng->displayMode() == engine::DisplayMode::Headless) return ev::fromBool(false);
         std::vector<std::string> argv{exePath()};
         bool newInstance = false;
-        if (hasArg(a, 1) && ev::isObject(a[1])) newInstance = ev::toBool(ev::getProperty(a[1], "newInstance"));
+        if (ev::isObject(optsRoot.get())) newInstance = ev::toBool(ev::getProperty(optsRoot.get(), "newInstance"));
         if (newInstance) argv.push_back("--new-instance");
         // An app's own executable has its folder built in; bro takes it.
         if (app.executable.empty()) argv.push_back(app.dir);
-        std::vector<std::string> extra = hasArg(a, 0) ? readStrings(a[0]) : std::vector<std::string>{};
+        std::vector<std::string> extra = !ev::isUndefined(argsRoot.get()) ? readStrings(argsRoot.get()) : std::vector<std::string>{};
         // The app's own arguments follow the directory (docs/apps.md: bro
         // takes only its own few flags out of them).
         argv.insert(argv.end(), extra.begin(), extra.end());
@@ -562,13 +564,16 @@ Value makeBroAppValue() {
     // gets an `instance` event instead of a second window (bro does the
     // hand-off). Headless records the call (openedApps()) and starts nothing.
     o.def("open", 3, [](Value, std::span<const Value> a) -> Value {
+        const Rooted idRoot(hasArg(a, 0) ? a[0] : ev::undefined());
+        const Rooted argsRoot(hasArg(a, 1) ? a[1] : ev::undefined());
+        const Rooted optsRoot(hasArg(a, 2) ? a[2] : ev::undefined());
         ev::Persistent promise(ev::createPromise());
-        if (!hasArg(a, 0) || !ev::isString(a[0])) {
+        if (!ev::isString(idRoot.get())) {
             ev::Persistent err(makeErrorValue("bro.app.open: an app id is required"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
-        const std::string id = ev::toUtf8(a[0]);
+        const std::string id = ev::toUtf8(idRoot.get());
         // The other app runs under its own grants, but with arguments this
         // one chose, which can steer what that app does with them: starting
         // it is a process start like any other, the `spawn` capability's.
@@ -577,9 +582,9 @@ Value makeBroAppValue() {
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
-        std::vector<std::string> extra = hasArg(a, 1) ? readStrings(a[1]) : std::vector<std::string>{};
+        std::vector<std::string> extra = !ev::isUndefined(argsRoot.get()) ? readStrings(argsRoot.get()) : std::vector<std::string>{};
         bool newInstance = false;
-        if (hasArg(a, 2) && ev::isObject(a[2])) newInstance = ev::toBool(ev::getProperty(a[2], "newInstance"));
+        if (ev::isObject(optsRoot.get())) newInstance = ev::toBool(ev::getProperty(optsRoot.get(), "newInstance"));
 
         AppTarget t = resolveAppId(id);
         if (t.dir.empty()) {
@@ -632,6 +637,9 @@ Value makeBroAppValue() {
     // `schedule` is the capability; the launch reaches the app as a launch
     // with `args` (an `instance` event when a single instance is running).
     o.def("schedule", 3, [](Value, std::span<const Value> a) -> Value {
+        const Rooted idRoot(hasArg(a, 0) ? a[0] : ev::undefined());
+        const Rooted whenRoot(hasArg(a, 1) ? a[1] : ev::undefined());
+        const Rooted optsRoot(hasArg(a, 2) ? a[2] : ev::undefined());
         ev::Persistent promise(ev::createPromise());
         auto reject = [&](const std::string& msg, const char* code) -> Value {
             ev::Persistent err(makeErrorValue("bro.app.schedule: " + msg));
@@ -641,22 +649,21 @@ Value makeBroAppValue() {
             return promise.get();
         };
         if (inChildCompartment()) return reject("only the app's top-level page schedules launches", "EPERM");
-        const std::string id = hasArg(a, 0) && ev::isString(a[0]) ? ev::toUtf8(a[0]) : std::string();
+        const std::string id = ev::isString(idRoot.get()) ? ev::toUtf8(idRoot.get()) : std::string();
         if (!engine::isValidScheduleId(id))
             return reject("the id must be 1-64 letters, digits, '.', '-' or '_'", "EINVAL");
         double when = std::nan("");
-        if (hasArg(a, 1)) {
-            ev::Persistent w(a[1]);
-            if (ev::isNumber(w.get())) {
-                when = ev::toDouble(w.get());
+        if (!ev::isUndefined(whenRoot.get())) {
+            if (ev::isNumber(whenRoot.get())) {
+                when = ev::toDouble(whenRoot.get());
             } else {
                 // A Date (anything with getTime), or a string a Date reads.
-                ev::Persistent date(w.get());
-                if (ev::isString(w.get())) {
+                ev::Persistent date(whenRoot.get());
+                if (ev::isString(whenRoot.get())) {
                     auto ctor = ev::globalValue("Date");
                     if (ctor.found) {
                         ev::Persistent c(ctor.value);
-                        const Value arg = w.get();
+                        const Value arg = whenRoot.get();
                         auto r = ev::construct(c.get(), std::span<const Value>(&arg, 1));
                         if (!r.thrown) date.set(r.value);
                     }
@@ -677,17 +684,16 @@ Value makeBroAppValue() {
         if (when < now - 1000) return reject("`when` is in the past", "EINVAL");
         std::vector<std::string> args;
         bool wake = false;
-        if (hasArg(a, 2) && ev::isObject(a[2])) {
-            ev::Persistent opts(a[2]);
-            ev::Persistent av(ev::getProperty(opts.get(), "args"));
+        if (ev::isObject(optsRoot.get())) {
+            ev::Persistent av(ev::getProperty(optsRoot.get(), "args"));
             if (!ev::isUndefined(av.get())) args = readStrings(av.get());
-            wake = ev::toBool(ev::getProperty(opts.get(), "wake"));
+            wake = ev::toBool(ev::getProperty(optsRoot.get(), "wake"));
         }
         if (std::string refused = engine::appPermissions().use("schedule", "bro.app.schedule(" + id + ")");
             !refused.empty())
             return reject(refused, "EACCES");
 
-        const engine::AppRuntimeInfo& app = compartmentApp();
+        const engine::AppRuntimeInfo app = compartmentApp();
         std::vector<std::string> launcher;
         auto* eng = hostEngine();
         if (eng && eng->displayMode() == engine::DisplayMode::Headless) {

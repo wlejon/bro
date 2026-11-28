@@ -13,6 +13,7 @@ extern HostClass g_selectionClass;
 
 void installSelectionGlobals();
 Value wrapSelection(bro::dom::Selection* s);
+void clearHostSelection(bro::dom::Selection* s);
 bro::dom::Selection* hostSelectionOf(Value v);
 
 } // namespace bro::bronze_host

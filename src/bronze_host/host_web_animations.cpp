@@ -406,7 +406,7 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
     HostClass& cls = rec && rec->isCssAnimation    ? g_cssAnimationClass
                      : rec && rec->isCssTransition ? g_cssTransitionClass
                                                    : g_animationClass;
-    ObjectBuilder b(cls.make(st, animationFinalizer));
+    ObjectBuilder b(cls.make(st, animationFinalizer, ev::Finalize::Deferred));
     Value obj = b.get();
     st->self = ev::Persistent(obj);
     liveStates()[id] = st;

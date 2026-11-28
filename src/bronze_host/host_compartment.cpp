@@ -319,7 +319,10 @@ void destroyCompartment(Compartment* c, const std::string& why) {
         if (other->parent == c && !other->dying) children.push_back(other.get());
     std::unique_ptr<Compartment> owned = std::move(*it);
     s_live.erase(it);
-    for (Compartment* child : children) child->parent = nullptr;
+    for (Compartment* child : children) {
+        child->parent = nullptr;
+        destroyCompartment(child, why);
+    }
     if (compartmentInUse(c)) {
         s_dead.push_back(std::move(owned));
         return;

@@ -78,7 +78,6 @@ void collectLocalDeps(const std::filesystem::path& entryPath,
                       std::vector<std::string>& outFilesRead) {
     namespace fs = std::filesystem;
     std::set<std::string> visitedPaths;
-    std::unordered_set<std::string> seenModuleNames;
 
     auto canonStr = [](const fs::path& p) -> std::string {
         std::error_code ec;
@@ -89,22 +88,12 @@ void collectLocalDeps(const std::filesystem::path& entryPath,
 
     visitedPaths.insert(canonStr(entryPath));
 
-    struct QueueItem {
-        fs::path path;
-        std::string source;
-    };
-    std::vector<QueueItem> queue;
-    queue.push_back({entryPath, entrySource});
-
-    while (!queue.empty()) {
-        QueueItem cur = std::move(queue.back());
-        queue.pop_back();
-
+    auto visit = [&](auto& self, const fs::path& curPath, const std::string& curSource) -> void {
         brokernel::DiagnosticBag diags;
-        auto ast = brokernel::parse_source(cur.source, cur.path.string(), diags);
-        if (!ast) continue;
+        auto ast = brokernel::parse_source(curSource, curPath.string(), diags);
+        if (!ast) return;
 
-        const fs::path curDir = cur.path.parent_path();
+        const fs::path curDir = curPath.parent_path();
         for (const brokernel::ImportDecl& imp : ast->imports) {
             fs::path depPath;
             std::string modName;
@@ -126,12 +115,14 @@ void collectLocalDeps(const std::filesystem::path& entryPath,
             std::string depSrc;
             if (!readTextFile(depPath, depSrc)) continue;
             outFilesRead.push_back(depPath.string());
-            if (!modName.empty() && seenModuleNames.insert(modName).second) {
-                outModules.emplace_back(modName, depSrc);
+            // Post-order: register transitive dependencies before the module that imports them.
+            self(self, depPath, depSrc);
+            if (!modName.empty()) {
+                outModules.emplace_back(modName, std::move(depSrc));
             }
-            queue.push_back({depPath, std::move(depSrc)});
         }
-    }
+    };
+    visit(visit, entryPath, entrySource);
 }
 
 bronze::modules::CustomModuleResult loadKernelEsModule(const std::filesystem::path& resolvedPath) {

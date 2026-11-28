@@ -317,9 +317,15 @@ public:
                brogameagent::Action& out) override {
         if (!binding_ || !binding_->agent()) return;
         Value selfObj = makeSelfProxy(binding_, agentRef_.get());
+        HostSelfProxyCell* cell = selfProxyCellOf(selfObj);
+        struct ClearProxyBinding {
+            HostSelfProxyCell* c;
+            ~ClearProxyBinding() { if (c) c->binding = nullptr; }
+        } clearProxy{cell};
         Value args[2] = { selfObj, worldRef_.get() };
         ev::call(thinkFn_.get(), ev::undefined(), args);
-        if (binding_->pending().capId != brogameagent::kCapNone) {
+        // Re-check binding_ in case the think callback detached or destroyed the agent.
+        if (binding_ && binding_->agent() && binding_->pending().capId != brogameagent::kCapNone) {
             out = binding_->pending();
         }
     }
@@ -339,7 +345,8 @@ void installSceneGraphAgent(ObjectBuilder& b) {
     b.def("attachAIWorld", 1, [](Value self_, std::span<const Value> a) -> Value {
         auto* g = sceneGraphOf(self_);
         if (!g || a.empty()) return ev::undefined();
-        auto* hw = unwrapWorld(a[0]);
+        const Rooted worldArg(a[0]);
+        auto* hw = unwrapWorld(worldArg);
         if (!hw) return ev::throwTypeError("attachAIWorld: expected a bro.ai.game.createWorld()");
         float stepHz = 60.0f;
         int maxSteps = 8;
@@ -350,7 +357,7 @@ void installSceneGraphAgent(ObjectBuilder& b) {
             Value maxVal = ev::getProperty(opts.get(), "maxStepsPerFrame");
             if (ev::isNumber(maxVal)) maxSteps = satCast<int>(ev::toDouble(maxVal));
         }
-        auto keepAlive = std::make_shared<ev::Persistent>(a[0]);
+        auto keepAlive = std::make_shared<ev::Persistent>(worldArg.get());
         g->attachAIWorld(&hw->world, stepHz, maxSteps, std::move(keepAlive));
         return ev::undefined();
     });

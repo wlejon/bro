@@ -672,14 +672,15 @@ Value js_drawn(Value self, std::span<const Value>) { return drawnTiles(cacheOf(s
 // of the point.
 Value js_drawnNear(Value self, std::span<const Value> args) {
     const Cache* c = cacheOf(self, "TileCache.drawnNear");
+    const Rooted pointArg(args.empty() ? ev::undefined() : args[0]);
+    const double reach = args.size() > 1 && ev::isNumber(args[1]) ? ev::toDouble(args[1]) : -1.0;
     double p[3];
-    bool ok = !args.empty() && ev::isObject(args[0]);
+    bool ok = ev::isObject(pointArg);
     for (uint32_t k = 0; ok && k < 3; ++k) {
-        const Value v = ev::getElement(args[0], k);
+        const Value v = ev::getElement(pointArg, k);
         ok = ev::isNumber(v);
         if (ok) p[k] = ev::toDouble(v);
     }
-    const double reach = args.size() > 1 && ev::isNumber(args[1]) ? ev::toDouble(args[1]) : -1.0;
     if (!ok || !(reach >= 0)) return ev::throwTypeError("TileCache.drawnNear: takes [x, y, z] and a reach >= 0");
     const bool plane = c->tree.config().domain.kind == tilecache::Domain::Kind::Plane;
     std::vector<uint32_t> near;
@@ -778,12 +779,14 @@ Value js_refreshRegion(Value self, std::span<const Value> args) {
     if (args.size() < 2 || !ev::isObject(args[0]))
         return ev::throwTypeError("TileCache.refreshRegion: (center [x, y, z], radius, layers?)");
     const Rooted ctr(args[0]);
+    const Rooted radArg(args[1]);
+    const Rooted layersArg(args.size() > 2 ? args[2] : ev::undefined());
     const auto num = [](Value v) { return ev::isNumber(v) ? ev::toDouble(v) : std::nan(""); };
     const tilecache::Vec3d center{num(ev::getElement(ctr, 0)), num(ev::getElement(ctr, 1)), num(ev::getElement(ctr, 2))};
-    const double radius = num(args[1]);
+    const double radius = num(radArg);
     if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !(radius >= 0))
         return ev::throwRangeError("TileCache.refreshRegion: center and radius must be finite, radius >= 0");
-    if (auto err = takeRefreshLayers(c, args.size() > 2 ? args[2] : ev::undefined(), "TileCache.refreshRegion")) return *err;
+    if (auto err = takeRefreshLayers(c, layersArg, "TileCache.refreshRegion")) return *err;
     c->tree.refreshRegion(center, radius);
     return ev::undefined();
 }
@@ -970,7 +973,9 @@ Value js_createCache(Value, std::span<const Value> args) {
     cache->tableValue.set(brokernel::api::bufferValue(cache->table));
 
     // `produce` lives on the object, so the collector traces it with the cache.
-    const Rooted obj(g_cacheClass.createInstance(std::move(cache)));
+    using CacheT = decltype(cache)::element_type;
+    const Rooted obj(g_cacheClass.make(
+        cache.release(), [](void* p) { delete static_cast<CacheT*>(p); }, ev::Finalize::Deferred));
     ev::setProperty(obj, "produce", produce);
     return obj;
 }

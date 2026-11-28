@@ -53,13 +53,17 @@ struct Wrappers {
     // WebGLVertexArrayObjectOES: no interface a page can name, as in Chromium.
     ev::Persistent vertexArrayOESProto;
 };
-std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers> s_wrappers;
+std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers>& wrappersMap() {
+    static auto* m = new std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers>();
+    return *m;
+}
 
 Wrappers& wrappersOf(webgl::WebGL2RenderingContext* c) {
-    auto it = s_wrappers.find(c);
-    if (it == s_wrappers.end()) {
-        it = s_wrappers.emplace(c, Wrappers{}).first;
-        c->addTeardownCallback([](webgl::WebGL2RenderingContext* ctx) { s_wrappers.erase(ctx); });
+    auto& sw = wrappersMap();
+    auto it = sw.find(c);
+    if (it == sw.end()) {
+        it = sw.emplace(c, Wrappers{}).first;
+        c->addTeardownCallback([](webgl::WebGL2RenderingContext* ctx) { wrappersMap().erase(ctx); });
     }
     return it->second;
 }
@@ -90,13 +94,15 @@ Value webglObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint id, GL
 }
 
 void forgetWebGLObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint id) {
-    auto it = s_wrappers.find(c);
-    if (it != s_wrappers.end()) it->second.objects.erase(objectKey(kind, id));
+    auto& sw = wrappersMap();
+    auto it = sw.find(c);
+    if (it != sw.end()) it->second.objects.erase(objectKey(kind, id));
 }
 
 void forgetWebGLObjects(webgl::WebGL2RenderingContext* c) {
-    auto it = s_wrappers.find(c);
-    if (it != s_wrappers.end()) it->second.objects.clear();
+    auto& sw = wrappersMap();
+    auto it = sw.find(c);
+    if (it != sw.end()) it->second.objects.clear();
 }
 
 Value webglExtension(webgl::WebGL2RenderingContext* c, const std::string& name,

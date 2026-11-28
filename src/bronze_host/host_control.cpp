@@ -280,9 +280,13 @@ struct ClientDone {
     std::string payload;
     std::string file;
 };
+struct ClientCallback {
+    ev::Realm* realm = nullptr;
+    ev::Persistent* fn = nullptr;
+};
 std::mutex g_clientMu;
 std::vector<ClientDone> g_clientDone;          // under g_clientMu
-std::map<uint64_t, ev::Persistent*> g_clientCb;  // engine thread
+std::map<uint64_t, ClientCallback> g_clientCb;  // engine thread
 uint64_t g_clientNext = 1;
 ev::Persistent* g_inboxNs = nullptr;  // the compiled namespace, once read
 engine::Engine* g_inboxOwnerEngine = nullptr;
@@ -300,6 +304,7 @@ void clearEvalState(const char* why) {
 }
 
 void clearInboxState() {
+    for (auto& [id, cb] : g_clientCb) delete cb.fn;
     g_clientCb.clear();
     g_inboxNs = nullptr;
     g_inboxOwnerEngine = nullptr;
@@ -363,12 +368,22 @@ void clientSend(uint64_t id, std::string address, std::vector<std::string> argv,
 // ArrayBuffer's contents.
 std::string bytesOf(Value v) {
     if (ev::isString(v)) return ev::toUtf8(v);
-    if (ev::TypedArrayInfo t = ev::typedArrayInfo(v)) return std::string(reinterpret_cast<const char*>(t.data), t.byteLength);
-    if (ev::ArrayBufferInfo b = ev::arrayBufferInfo(v)) return std::string(reinterpret_cast<const char*>(b.data), b.byteLength);
+    if (ev::TypedArrayInfo t = ev::typedArrayInfo(v)) {
+        if (!t.data || t.byteLength == 0) return {};
+        return std::string(reinterpret_cast<const char*>(t.data), t.byteLength);
+    }
+    if (ev::ArrayBufferInfo b = ev::arrayBufferInfo(v)) {
+        if (!b.data || b.byteLength == 0) return {};
+        return std::string(reinterpret_cast<const char*>(b.data), b.byteLength);
+    }
     return {};
 }
 
-uint32_t lengthOf(Value arr) { return static_cast<uint32_t>(ev::toDouble(ev::getProperty(arr, "length"))); }
+uint32_t lengthOf(Value arr) {
+    const double d = ev::toDouble(ev::getProperty(arr, "length"));
+    if (!std::isfinite(d) || d <= 0.0) return 0;
+    return static_cast<uint32_t>(std::min(d, 65536.0));
+}
 
 // `--files=` plus the bundle of [{name, data}].
 std::string filesArgument(Value list) {
@@ -422,7 +437,7 @@ Value nativeControlCall(engine::Engine& engine, std::span<const Value> a) {
         if (!argv.empty() && argv[0] == "launch") requireSpawnAccess(argv.size() > 1 ? argv[1] : std::string());
     }
     const uint64_t id = g_clientNext++;
-    g_clientCb[id] = new ev::Persistent(cb.get());
+    g_clientCb[id] = ClientCallback{ev::currentRealm(), new ev::Persistent(cb.get())};
     if (address.empty()) {
         engine.control().dispatchWithFile(
             std::move(argv), static_cast<size_t>(outArg),
@@ -447,8 +462,10 @@ void pumpControlClient() {
     for (ClientDone& d : done) {
         auto it = g_clientCb.find(d.id);
         if (it == g_clientCb.end()) continue;
-        ev::Persistent* cb = it->second;
+        ClientCallback cb = it->second;
         g_clientCb.erase(it);
+        if (!cb.fn) continue;
+        ev::RealmScope realmScope(cb.realm);
         std::vector<platform::inbox::File> files;
         std::string why;
         if (d.ok && !platform::inbox::decode(d.file, files, &why)) LOG_WARN("bro.inbox: %s", why.c_str());
@@ -466,9 +483,9 @@ void pumpControlClient() {
         ev::Persistent okv(ev::fromBool(d.ok));
         ev::Persistent payload(ev::fromUtf8(d.payload));
         Value args[3] = {okv.get(), payload.get(), list.get()};
-        auto r = ev::call(cb->get(), ev::undefined(), std::span<const Value>(args, 3));
+        auto r = ev::call(cb.fn->get(), ev::undefined(), std::span<const Value>(args, 3));
         if (r.thrown) LOG_WARN("bro.inbox: a callback threw: %s", ev::toUtf8(r.value).c_str());
-        delete cb;
+        delete cb.fn;
     }
 }
 
@@ -632,18 +649,20 @@ void installInboxNamespace(engine::Engine& engine) {
         ev::addRealmDestroyHook([](ev::Realm* r) {
             if (g_eval.ownerRealm == r) clearEvalState("realm destroyed");
             if (g_inboxOwnerRealm == r) clearInboxState();
+            for (auto it = g_clientCb.begin(); it != g_clientCb.end();) {
+                if (it->second.realm == r) {
+                    delete it->second.fn;
+                    it = g_clientCb.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         });
     }
     if (!g_inboxOwnerEngine || g_inboxOwnerEngine == &engine || g_inboxOwnerRealm == ev::currentRealm()) {
         clearInboxState();
         g_inboxOwnerEngine = &engine;
         g_inboxOwnerRealm = ev::currentRealm();
-    }
-    if (false) {
-    // A reload's new realm starts over: the old one's callbacks are dropped
-    // (their Persistents leaked rather than freed against a gone realm).
-    g_clientCb.clear();
-    g_inboxNs = nullptr;
     }
     static engine::Engine* pumpingEngine = nullptr;
     if (pumpingEngine != &engine) {

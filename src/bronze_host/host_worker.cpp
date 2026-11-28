@@ -36,10 +36,15 @@ static thread_local HostClass g_workerClass;
 
 static void hostWorkerDtor(void* p) {
     auto* w = static_cast<WorkerInstance*>(p);
+    if (!w) return;
     {
         std::lock_guard<std::mutex> lock(s_workersMutex);
         auto it = std::find(s_activeWorkers.begin(), s_activeWorkers.end(), w);
         if (it != s_activeWorkers.end()) s_activeWorkers.erase(it);
+    }
+    if (w->isDraining()) {
+        w->markGcFreed();
+        return;
     }
     delete w;
 }
@@ -115,14 +120,23 @@ void WorkerInstance::drainMessagesToMain() {
         std::lock_guard<std::mutex> lock(toMainMutex_);
         batch.swap(toMainQueue_);
     }
-    struct UnpinAfter {
+    struct DrainScope {
         WorkerInstance* w;
         bool done;
-        ~UnpinAfter() { if (done) w->unpinWrapper(); }
-    } unpinAfter{this, threadDone};
+        ev::Persistent selfPin;
+        DrainScope(WorkerInstance* inst, bool d)
+            : w(inst), done(d), selfPin(inst->self_.get()) {
+            ++w->drainDepth_;
+        }
+        ~DrainScope() {
+            if (done && !w->gcFreed_) w->unpinWrapper();
+            if (--w->drainDepth_ == 0 && w->gcFreed_) delete w;
+        }
+    } drainScope(this, threadDone);
     if (batch.empty()) return;
 
     for (auto& msg : batch) {
+        if (gcFreed_) break;
         if (msg->isError) {
             ev::Persistent evt(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename,
                                                     msg->errorLineno));
@@ -275,7 +289,7 @@ void installWorkerGlobals(engine::Engine& engine) {
                 s_activeWorkers.push_back(w);
             }
             w->start();
-            w->pinWrapper(g_workerClass.make(w, hostWorkerDtor));
+            w->pinWrapper(g_workerClass.make(w, hostWorkerDtor, ev::Finalize::Deferred));
             // A sub-document's workers end with it: stopped, terminated or
             // removed, the compartment terminates each it made that still runs
             // (found again by id, as the wrapper's sweep may have freed it).
@@ -338,11 +352,12 @@ void installWorkerGlobals(engine::Engine& engine) {
                 if (!w) return ev::undefined();
                 if (a.empty()) return ev::undefined();
 
+                const Rooted payloadRoot(a[0]);
                 std::vector<ev::Persistent> transfers = collectTransferList(a);
 
                 auto msg = std::make_unique<Message>();
                 const std::vector<Value> transferVals = currentValues(transfers);
-                if (!serializeMessage(a[0], transferVals, *msg)) {
+                if (!serializeMessage(payloadRoot.get(), transferVals, *msg)) {
                     return ev::undefined();
                 }
                 w->postToWorker(std::move(msg));

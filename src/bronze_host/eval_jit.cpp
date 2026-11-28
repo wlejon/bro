@@ -376,10 +376,12 @@ void applyCodeCacheOptions(bronze::eval::EvalOptions& opts) {
 }
 
 std::string wrapAsyncIife(const std::string& code, const std::string& filename) {
-    // The filename as a JS string literal: backslashes (Windows paths) and
-    // quotes escaped, nothing else can appear in a path the OS opened.
+    // The filename as a JS string literal: backslashes (Windows paths),
+    // quotes and newlines escaped.
     std::string where;
     for (char c : filename) {
+        if (c == '\n') { where += "\\n"; continue; }
+        if (c == '\r') { where += "\\r"; continue; }
         if (c == '\\' || c == '\'') where += '\\';
         where += c;
     }
@@ -431,7 +433,9 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
         bronze::embed::Persistent thrownRoot(res.value);
         std::string errStr = bronze::embed::toUtf8(thrownRoot.get());
         res.value = thrownRoot.get();
-        if (errStr.find("await") != std::string::npos && !hasAwaitStmt(code)) {
+        const bool isAwaitSyntax =
+            errStr.find("SyntaxError") != std::string::npos && errStr.find("await") != std::string::npos;
+        if (isAwaitSyntax && !hasAwaitStmt(code)) {
             // The failed attempt is off the stack and superseded: its handle
             // is retired here so the one written below is the run's only one.
             if (moduleHandleOut && *moduleHandleOut) bronze::embed::unloadModule(*moduleHandleOut);
@@ -560,7 +564,9 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
             bronze::embed::Persistent thrownRoot(res.value);
             std::string errStr = bronze::embed::toUtf8(thrownRoot.get());
             res.value = thrownRoot.get();
-            if (errStr.find("await") != std::string::npos && !hasImportStmt(content)) {
+            const bool isAwaitSyntax =
+                errStr.find("SyntaxError") != std::string::npos && errStr.find("await") != std::string::npos;
+            if (isAwaitSyntax && !hasImportStmt(content)) {
                 auto retryCompiled = compileWithPumping(engine, opts, wrapAsyncIife(source, absPath.string()));
                 res = bronze::eval::runCompiledScript(std::move(retryCompiled), opts);
             }
@@ -673,8 +679,9 @@ bronze::Value reloadModuleInPlace(engine::Engine& engine, const std::string& raw
         evalScriptJitResult(engine, code, key, &newHandle, /*moduleFile=*/true, ScriptGoal::Module,
                             /*allowAot=*/false);
     if (res.thrown) {
+        const ev::Persistent errVal(res.value);
         if (newHandle != 0) bronze::embed::unloadModule(newHandle);
-        return ev::throwValue(res.value);
+        return ev::throwValue(errVal.get());
     }
 
     if (newHandle != 0) {

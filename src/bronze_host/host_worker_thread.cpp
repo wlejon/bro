@@ -152,10 +152,11 @@ void WorkerInstance::threadFunc() {
         if (args.empty()) return ev::undefined();
         // The transfer list works in this direction too: ArrayBuffers,
         // ImageBitmaps and Meshes listed here move to the main realm.
+        const Rooted payloadRoot(args[0]);
         std::vector<ev::Persistent> transfers = collectTransferList(args);
         auto msg = std::make_unique<Message>();
         const std::vector<Value> transferVals = currentValues(transfers);
-        if (serializeMessage(args[0], transferVals, *msg)) {
+        if (serializeMessage(payloadRoot.get(), transferVals, *msg)) {
             postToMain(std::move(msg));
         }
         return ev::undefined();

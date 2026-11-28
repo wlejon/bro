@@ -546,7 +546,11 @@ bool Writer::generic(uint32_t m, int depth) {
     Value arrArg = mem_.at(m);
     Value isArr = ev::call(isArrFn, ev::undefined(), std::span<const Value>(&arrArg, 1)).value;
     if (ev::toBool(isArr)) {
-        const uint32_t len = satCast<uint32_t>(ev::toDouble(ev::getProperty(mem_.at(m), "length")));
+        uint32_t len = 0;
+        if (!lengthWithin(ev::toDouble(ev::getProperty(mem_.at(m), "length")), kMaxHostListLength, len)) {
+            ev::throwRangeError("postMessage: array length exceeds limit");
+            return false;
+        }
         out_.u8(kArray);
         out_.u32(len);
         for (uint32_t i = 0; i < len; ++i) {
@@ -557,7 +561,11 @@ bool Writer::generic(uint32_t m, int depth) {
     Value entriesFn = ev::getProperty(ev::globalValue("Object").value, "entries");
     Value entriesArg = mem_.at(m);
     ev::Persistent entries(ev::call(entriesFn, ev::undefined(), std::span<const Value>(&entriesArg, 1)).value);
-    const uint32_t n = satCast<uint32_t>(ev::toDouble(ev::getProperty(entries.get(), "length")));
+    uint32_t n = 0;
+    if (!lengthWithin(ev::toDouble(ev::getProperty(entries.get(), "length")), kMaxHostListLength, n)) {
+        ev::throwRangeError("postMessage: object property count exceeds limit");
+        return false;
+    }
     out_.u8(kObject);
     out_.u32(n);
     for (uint32_t i = 0; i < n; ++i) {
@@ -617,9 +625,9 @@ std::vector<ev::Persistent> collectTransferList(std::span<const Value> args, siz
     if (args.size() <= index || !ev::isObject(args[index])) return roots;
     Value lenV = ev::getProperty(args[index], "length");
     if (!ev::isNumber(lenV)) return roots;
-    const double len = ev::toDouble(lenV);
-    if (!(len > 0)) return roots;
-    const uint32_t n = static_cast<uint32_t>(std::min(len, 4294967295.0));
+    uint32_t n = 0;
+    if (!lengthWithin(ev::toDouble(lenV), kMaxHostListLength, n) || n == 0) return roots;
+    roots.reserve(n);
     for (uint32_t i = 0; i < n; ++i) {
         roots.emplace_back(ev::getElement(args[index], i));
     }

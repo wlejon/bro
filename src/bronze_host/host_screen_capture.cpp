@@ -97,6 +97,7 @@ void installBroWindowScreenCapture(Value broWinIn) {
     win.def("_captureDesktop", 1, [](Value, std::span<const Value> a) -> Value {
         auto* eng = hostEngine();
         if (!eng) return rejected("no engine", "ENOTSUP");
+        const Rooted optsArg(hasArg(a, 0) ? a[0] : ev::undefined());
         if (std::string refused = engine::appPermissions().use("screen", "capture the screen"); !refused.empty())
             return rejected(refused, "EACCES");
 
@@ -107,8 +108,8 @@ void installBroWindowScreenCapture(Value broWinIn) {
         std::string path;
         bool wantPixels = true;
         bool cursor = false;
-        if (hasArg(a, 0) && ev::isObject(a[0])) {
-            ev::Persistent o(a[0]);
+        if (ev::isObject(optsArg.get())) {
+            const Rooted o(optsArg.get());
             Value d = ev::getProperty(o.get(), "display");
             if (ev::isNumber(d)) {
                 displayIndex = static_cast<int>(ev::toDouble(d));

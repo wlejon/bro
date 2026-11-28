@@ -7,6 +7,7 @@
 #include "scene/nodes/tile_world.h"
 #include "util/asset_path.h"
 #include "broimage/decode.h"
+#include <bromesh/api.h>
 #include <bromesh/mesh_data.h>
 #include <cmath>
 #include <string>
@@ -25,7 +26,7 @@ scene::TileWorld* worldOf(void* self) {
 
 const bromesh::MeshData* meshOf(uint64_t meshVal) {
     if (!meshVal) return nullptr;
-    return static_cast<const bromesh::MeshData*>(bronze::embed::handleData(bronze::Value{meshVal}));
+    return bromesh::api::meshDataOf(bronze::Value{meshVal});
 }
 
 scene::TileWorld::ObjectStyle parseObjectStyle(const char* styleJson) {
@@ -102,7 +103,9 @@ int32_t bro_tile_world_TileWorld_addObjectKind(void* self, uint64_t meshVal, con
     auto* w = worldOf(self);
     const auto* md = meshOf(meshVal);
     if (!w || !md) return -1;
-    return w->addObjectKind(bromesh::MeshData(*md), parseObjectStyle(styleJson));
+    // Copy MeshData before parseObjectStyle allocates on the JS heap.
+    bromesh::MeshData meshCopy(*md);
+    return w->addObjectKind(std::move(meshCopy), parseObjectStyle(styleJson));
 }
 
 bool bro_tile_world_TileWorld_replaceObjectKind(void* self, int32_t kind, uint64_t meshVal,
@@ -110,9 +113,10 @@ bool bro_tile_world_TileWorld_replaceObjectKind(void* self, int32_t kind, uint64
     auto* w = worldOf(self);
     const auto* md = meshOf(meshVal);
     if (!w || !md) return false;
-    if (!hasStyle) return w->replaceObjectKind(kind, bromesh::MeshData(*md), nullptr);
+    bromesh::MeshData meshCopy(*md);
+    if (!hasStyle) return w->replaceObjectKind(kind, std::move(meshCopy), nullptr);
     const auto style = parseObjectStyle(styleJson);
-    return w->replaceObjectKind(kind, bromesh::MeshData(*md), &style);
+    return w->replaceObjectKind(kind, std::move(meshCopy), &style);
 }
 
 bool bro_tile_world_TileWorld_removeObjectKind(void* self, int32_t kind) {

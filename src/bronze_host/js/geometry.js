@@ -830,7 +830,11 @@
                 if (!s) throw new TypeError('Illegal invocation');
                 return s[i];
             },
-            set(v) { this[SVGR][i] = +v; },
+            set(v) {
+                const s = this !== null && typeof this === 'object' ? this[SVGR] : undefined;
+                if (!s) throw new TypeError('Illegal invocation');
+                s[i] = +v;
+            },
             enumerable: true, configurable: true,
         });
     });
@@ -905,7 +909,20 @@
             switch (s.type) {
                 case 2: return 'translate(' + m[4] + ' ' + m[5] + ')';
                 case 3: return 'scale(' + m[0] + ' ' + m[3] + ')';
-                case 4: return 'rotate(' + s.angle + ')';
+                case 4: {
+                    const [sn, c] = sinCosDeg(s.angle);
+                    const denom = 1 - c;
+                    if (Math.abs(denom) > 1e-6) {
+                        // Recover (cx, cy) from translation: tx = cx*(1-c) + cy*sn, ty = -cx*sn + cy*(1-c).
+                        const det = denom * denom + sn * sn;
+                        const cx = (m[4] * denom - m[5] * sn) / det;
+                        const cy = (m[4] * sn + m[5] * denom) / det;
+                        if (Math.abs(cx) > 1e-4 || Math.abs(cy) > 1e-4) {
+                            return 'rotate(' + s.angle + ' ' + cx + ' ' + cy + ')';
+                        }
+                    }
+                    return 'rotate(' + s.angle + ')';
+                }
                 case 5: return 'skewX(' + s.angle + ')';
                 case 6: return 'skewY(' + s.angle + ')';
                 default: return 'matrix(' + m.join(' ') + ')';
@@ -930,15 +947,42 @@
     defineMethods(SVGTransformList.prototype, {
         getItem(i) {
             const items = tlItems(this);
-            if (i >= items.length) throw domException('The index provided (' + i + ') is greater than the maximum bound.', 'IndexSizeError');
-            return items[i];
+            const idx = Number(i);
+            if (!Number.isFinite(idx) || idx < 0 || idx >= items.length) {
+                throw domException('The index provided (' + i + ') is out of bounds.', 'IndexSizeError');
+            }
+            return items[idx | 0];
         },
         clear() { tlOf(this).removeAttribute('transform'); },
         initialize(t) { tlWrite(this, [t]); return t; },
         appendItem(t) { const items = tlItems(this); items.push(t); tlWrite(this, items); return t; },
-        insertItemBefore(t, i) { const items = tlItems(this); items.splice(Math.min(i, items.length), 0, t); tlWrite(this, items); return t; },
-        replaceItem(t, i) { const items = tlItems(this); items[i] = t; tlWrite(this, items); return t; },
-        removeItem(i) { const items = tlItems(this); const [t] = items.splice(i, 1); tlWrite(this, items); return t; },
+        insertItemBefore(t, i) {
+            const items = tlItems(this);
+            const idx = Math.max(0, Math.min(Number.isFinite(Number(i)) ? (i | 0) : 0, items.length));
+            items.splice(idx, 0, t);
+            tlWrite(this, items);
+            return t;
+        },
+        replaceItem(t, i) {
+            const items = tlItems(this);
+            const idx = Number(i);
+            if (!Number.isFinite(idx) || idx < 0 || idx >= items.length) {
+                throw domException('The index provided (' + i + ') is out of bounds.', 'IndexSizeError');
+            }
+            items[idx | 0] = t;
+            tlWrite(this, items);
+            return t;
+        },
+        removeItem(i) {
+            const items = tlItems(this);
+            const idx = Number(i);
+            if (!Number.isFinite(idx) || idx < 0 || idx >= items.length) {
+                throw domException('The index provided (' + i + ') is out of bounds.', 'IndexSizeError');
+            }
+            const [t] = items.splice(idx | 0, 1);
+            tlWrite(this, items);
+            return t;
+        },
         createSVGTransformFromMatrix(m) { const t = svgTransform(1, [1, 0, 0, 1, 0, 0], 0); t.setMatrix(m); return t; },
         consolidate() {
             const items = tlItems(this);

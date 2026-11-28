@@ -266,7 +266,7 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
         if (!buffer) return ev::throwTypeError("KernelCanvasContext.present: the buffer is not a KernelBuffer");
         render::KernelCanvas::Format format = render::KernelCanvas::Format::RGBA8;
         double offset = 0.0;
-        Value opts = argAt(a, 1);
+        const Rooted opts(argAt(a, 1));
         if (ev::isObject(opts)) {
             Value f = ev::getProperty(opts, "format");
             if (!ev::isUndefined(f)) {
@@ -303,6 +303,16 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
 void cleanupCanvasForElement(dom::Element* el) {
     if (!el) return;
     s_canvases.erase(el);
+}
+
+canvas::CanvasScene* liveCanvasSceneFor(dom::Element* el) {
+    CanvasState* cs = canvasStateFor(el);
+    return (cs && cs->el) ? static_cast<canvas::CanvasScene*>(cs->el->canvasScene()) : nullptr;
+}
+
+dom::Element* liveCanvasElementFor(dom::Element* el) {
+    CanvasState* cs = canvasStateFor(el);
+    return cs ? cs->el : nullptr;
 }
 
 void clearHostCanvases() {

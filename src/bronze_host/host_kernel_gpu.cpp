@@ -224,7 +224,10 @@ bool launchAccesses(const brokernel::CompiledKernel& kernel, const brokernel::Gp
             case brokernel::ParamRole::Store:
             case brokernel::ParamRole::Stencil: {
                 uint64_t address = 0;
-                if (p.mir_param_count != 2 || !addressAt(p.mir_param_index, address)) return false;
+                if (p.mir_param_count != 2 || p.mir_param_index + 1 >= args.size() ||
+                    !addressAt(p.mir_param_index, address)) {
+                    return false;
+                }
                 const uint64_t count = args[p.mir_param_index + 1].bits();
                 out.push_back({address, count * p.element_bytes, p.access != brokernel::AccessMode::Read});
                 break;
@@ -274,7 +277,8 @@ public:
 
     bool endBatch(std::string* err) override {
         if (batchDepth_ > 0) --batchDepth_;
-        if (batchDepth_ == 0 && !lost(*device_, err)) {
+        if (lost(*device_, err)) return false;
+        if (batchDepth_ == 0) {
             device_->context()->compute().flush();
         }
         return true;
@@ -404,9 +408,17 @@ private:
             if (err) *err = bad;
             return false;
         }
-        render::VulkanCompute& compute = device_->context()->compute();
         auto& p = static_cast<Program&>(program);
-        if (p.build.valid()) p.pipeline = compute.adoptPipeline(util::waitPumping(p.build, util::PumpReason::GpuWait), &p.error);
+        if (p.build.valid()) {
+            // Move future locally before waitPumping so re-entrant dispatch/stats
+            // during pumping cannot call get() on the same future, and re-check
+            // device liveness afterward.
+            auto buildFut = std::move(p.build);
+            auto built = util::waitPumping(buildFut, util::PumpReason::GpuWait);
+            if (lost(*device_, err)) return false;
+            p.pipeline = device_->context()->compute().adoptPipeline(std::move(built), &p.error);
+        }
+        render::VulkanCompute& compute = device_->context()->compute();
         if (!p.pipeline) {
             if (err) *err = p.error;
             return false;
@@ -441,8 +453,9 @@ private:
     static constexpr size_t kMaxScratchPoolBytes = 64ull << 20;
 
     static size_t scratchBucketFor(size_t bytes) {
+        if (bytes > (1ull << 30)) return bytes;
         size_t b = 256;
-        while (b < bytes && b < (1ull << 30)) b <<= 1;
+        while (b < bytes) b <<= 1;
         return b;
     }
 

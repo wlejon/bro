@@ -38,16 +38,12 @@ PromptState& state() {
     return *s;
 }
 
-// The listeners' realm is going (a reload): stop serving, so the apps asking
-// get no answer, and let go of its values without freeing them against it.
+// The listeners' realm is about to go (a reload): stop serving and release
+// its roots while the realm is still alive.
 void forgetRealm(ev::Realm* r) {
     PromptState& s = state();
     if (!r || s.realm != r) return;
     s.server.stop();
-    static auto* dropped = new std::vector<std::shared_ptr<ev::Persistent>>();
-    for (auto* ls : {&s.onRequest, &s.onCancel})
-        for (auto& fn : *ls) dropped->push_back(std::move(fn));
-    for (auto& [id, req] : s.outstanding) dropped->push_back(std::move(req));
     s.onRequest.clear();
     s.onCancel.clear();
     s.outstanding.clear();

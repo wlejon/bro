@@ -30,7 +30,10 @@ struct ProxyEntry {
     uint64_t viewer = 0, target = 0;
     ev::Persistent proxy;
 };
-std::vector<ProxyEntry> s_proxies;
+std::vector<ProxyEntry>& proxiesVec() {
+    static auto* v = new std::vector<ProxyEntry>();
+    return *v;
+}
 
 // The document a post to `c` is delivered at: the app's is null (the engine's).
 dom::Document* deliveryDocument(const Compartment* c) {
@@ -80,10 +83,16 @@ struct CapEntry {
     ev::Persistent fn;   // owner's function
     ev::Persistent cap;  // the capability, of `to`'s realm
 };
-std::vector<std::shared_ptr<CapEntry>> s_caps;
+std::vector<std::shared_ptr<CapEntry>>& capsVec() {
+    static auto* v = new std::vector<std::shared_ptr<CapEntry>>();
+    return *v;
+}
 
 // The `bro.app.host` object of each appview compartment.
-std::unordered_map<uint64_t, std::unique_ptr<ev::Persistent>> s_hostObjects;
+std::unordered_map<uint64_t, std::unique_ptr<ev::Persistent>>& hostObjectsMap() {
+    static auto* m = new std::unordered_map<uint64_t, std::unique_ptr<ev::Persistent>>();
+    return *m;
+}
 
 // A value on its way out of one realm: its clone as bytes, or the function
 // that becomes a capability on the other side, or what refused the clone.
@@ -199,6 +208,7 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
             auto settle = std::make_shared<ev::Persistent>();
             {
                 CompartmentScope back(caller);
+                if (!back.entered()) return;
                 settle->set(ev::createPromise());
                 pending.set(settle->get());
             }
@@ -209,9 +219,16 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
                     crossOut(a.empty() ? ev::undefined() : a[0], c);
                     Compartment* to = compartmentById(callerId);
                     Compartment* from = compartmentById(ownerId);
-                    if (!to || !from) return ev::undefined();
+                    if (!to) return ev::undefined();
                     CompartmentScope s(to);
                     if (!s.entered()) return ev::undefined();
+                    if (!from) {
+                        ev::Persistent err(ev::catchThrow([]() -> Value {
+                            return ev::throwError("the appview compartment stopped before answering");
+                        }).value);
+                        ev::rejectPromise(settle->get(), err.get());
+                        return ev::undefined();
+                    }
                     ev::CallResult v = ev::catchThrow([&]() -> Value { return crossIn(c, from, to); });
                     if (v.thrown || !ok)
                         ev::rejectPromise(settle->get(), v.value);
@@ -247,11 +264,12 @@ Value windowProxyFor(Compartment* target) {
     // membrane would contain.
     if (sameApp(currentCompartment(), target) && target->realm) return ev::getRealmGlobal(target->realm);
     const uint64_t viewer = currentCompartmentId();
-    for (auto& p : s_proxies)
+    auto& proxies = proxiesVec();
+    for (auto& p : proxies)
         if (p.viewer == viewer && p.target == target->id) return p.proxy.get();
     ev::Persistent proxy(makeWindowProxy(viewer, target->id));
-    s_proxies.push_back({viewer, target->id, ev::Persistent(proxy.get())});
-    return s_proxies.back().proxy.get();
+    proxies.push_back({viewer, target->id, ev::Persistent(proxy.get())});
+    return proxies.back().proxy.get();
 }
 
 void installParentWindowProxy(Compartment& c) {
@@ -273,30 +291,34 @@ void installParentWindowProxy(Compartment& c) {
 }
 
 void clearWindowProxies(uint64_t compartmentId) {
+    auto& proxies = proxiesVec();
+    auto& caps = capsVec();
+    auto& hostObjs = hostObjectsMap();
     if (compartmentId == 0) {
-        s_proxies.clear();
-        for (auto& e : s_caps) e->fn.set(ev::undefined());
-        s_caps.clear();
-        s_hostObjects.clear();
+        proxies.clear();
+        for (auto& e : caps) e->fn.set(ev::undefined());
+        caps.clear();
+        hostObjs.clear();
         return;
     }
-    std::erase_if(s_proxies, [compartmentId](const ProxyEntry& p) {
+    std::erase_if(proxies, [compartmentId](const ProxyEntry& p) {
         return p.viewer == compartmentId || p.target == compartmentId;
     });
     // A capability either side of a gone compartment refuses from now on: the
     // function it held is let go.
-    std::erase_if(s_caps, [compartmentId](const std::shared_ptr<CapEntry>& e) {
+    std::erase_if(caps, [compartmentId](const std::shared_ptr<CapEntry>& e) {
         if (e->owner != compartmentId && e->to != compartmentId) return false;
         e->fn.set(ev::undefined());
         return true;
     });
-    s_hostObjects.erase(compartmentId);
+    hostObjs.erase(compartmentId);
 }
 
 Value makeCapability(Compartment* owner, Value fnIn, Compartment* to) {
     if (!owner || !to) return ev::undefined();
     ev::Persistent fn(fnIn);
-    for (auto& e : s_caps)
+    auto& caps = capsVec();
+    for (auto& e : caps)
         if (e->owner == owner->id && e->to == to->id && ev::toBits(e->fn.get()) == ev::toBits(fn.get()))
             return e->cap.get();
     auto entry = std::make_shared<CapEntry>();
@@ -305,6 +327,7 @@ Value makeCapability(Compartment* owner, Value fnIn, Compartment* to) {
     entry->fn.set(fn.get());
     {
         CompartmentScope scope(to);
+        if (!scope.entered()) return ev::undefined();
         std::weak_ptr<CapEntry> weak = entry;
         entry->cap.set(ev::makeFunction(
             [weak](Value, std::span<const Value> a) -> Value {
@@ -314,7 +337,7 @@ Value makeCapability(Compartment* owner, Value fnIn, Compartment* to) {
             },
             0));
     }
-    s_caps.push_back(entry);
+    caps.push_back(entry);
     return entry->cap.get();
 }
 
@@ -332,14 +355,14 @@ void installHostCapabilities(Compartment& c, Value broApp) {
     ev::Persistent app(broApp);
     ev::Persistent host(ev::createObject());
     if (ev::isObject(app.get())) ev::setProperty(app.get(), "host", host.get());
-    s_hostObjects[c.id] = std::make_unique<ev::Persistent>(host.get());
+    hostObjectsMap()[c.id] = std::make_unique<ev::Persistent>(host.get());
 }
 
 void exposeCapability(Compartment* owner, Compartment* to, const std::string& name, Value fnIn) {
     if (!owner || !to || to->dying) return;
     ev::Persistent fn(fnIn);
-    auto it = s_hostObjects.find(to->id);
-    if (it == s_hostObjects.end()) return;
+    auto it = hostObjectsMap().find(to->id);
+    if (it == hostObjectsMap().end()) return;
     ev::Persistent cap(makeCapability(owner, fn.get(), to));
     CompartmentScope scope(to);
     if (!scope.entered()) return;

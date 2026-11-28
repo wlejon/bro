@@ -16,19 +16,8 @@ namespace bro::bronze_host {
 
 namespace {
 
-inline constexpr uint32_t kHostSdfGraphTag = 0x53444647u; // 'SDFG'
-
-struct HostSdfGraphMirror {
-    bromesh::SdfGraph graph;
-    uint32_t tag = kHostSdfGraphTag;
-};
-
 bromesh::SdfGraph* unwrapSdfGraph(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    void* raw = ev::handleData(v);
-    if (!raw) return nullptr;
-    auto* cell = static_cast<HostSdfGraphMirror*>(raw);
-    return (cell->tag == kHostSdfGraphTag) ? &cell->graph : nullptr;
+    return bromesh::api::sdfGraphOf(v);
 }
 
 bool readVec3(Value v, bromath::Vec3& out) {

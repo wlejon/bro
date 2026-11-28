@@ -791,19 +791,18 @@ std::optional<bronze::eval::LoadedModule> loadWorkerAotUnit(engine::Engine& engi
 
     // No module yet: this run compiles to be harvested.
     fs::create_directories(u8path(dir), ec);
-    {
-        std::ofstream side(workerSidecarPath(dir, id), std::ios::binary | std::ios::trunc);
-        side << "script=" << opts.filename << "\nbase=" << basePath << "\nmodule=" << (moduleScript ? 1 : 0)
-             << "\n";
-    }
     run.harvestOut = u8str(profile) + ".tmp";
     run.appDir = appDir;
     run.aotDir = dir;
     run.harvesting = true;
+    run.isMain = isMainAotDir(engine, dir);
     opts.harvestOutPath = run.harvestOut;
     {
         std::lock_guard<std::mutex> lock(s_rebuildMutex);
-        if (isMainAotDir(engine, dir)) ++s_workersHarvesting;
+        std::ofstream side(workerSidecarPath(dir, id), std::ios::binary | std::ios::trunc);
+        side << "script=" << opts.filename << "\nbase=" << basePath << "\nmodule=" << (moduleScript ? 1 : 0)
+             << "\n";
+        if (run.isMain) ++s_workersHarvesting;
         ++s_unitInstances[run.harvestOut];
     }
     LOG_INFO("aot: no ahead-of-time module for worker %s yet: compiled in process, to be harvested for its build",
@@ -828,28 +827,27 @@ void settleWorkerAot(WorkerAotRun& run) {
     if (!run.harvesting) return;
     run.harvesting = false;
     bool last = false;
+    bool written = false;
     {
         std::lock_guard<std::mutex> lock(s_rebuildMutex);
         auto it = s_unitInstances.find(run.harvestOut);
         last = it == s_unitInstances.end() || --it->second <= 0;
         if (last && it != s_unitInstances.end()) s_unitInstances.erase(it);
-    }
-    bool written = false;
-    if (last && fs::is_regular_file(u8path(run.harvestOut), ec)) {
-        fs::rename(u8path(run.harvestOut), u8path(run.profile), ec);
-        written = !ec;
-        if (ec) fs::remove(u8path(run.harvestOut), ec);
+        if (last && fs::is_regular_file(u8path(run.harvestOut), ec)) {
+            fs::rename(u8path(run.harvestOut), u8path(run.profile), ec);
+            written = !ec;
+            if (ec) fs::remove(u8path(run.harvestOut), ec);
+        }
     }
     if (written) LOG_INFO("aot: worker %s: its run is harvested, and its module is built on it", run.name.c_str());
-    bool isMain = false;
+    const bool isMain = run.isMain;
     bool spawnMain = false;
     {
         std::lock_guard<std::mutex> lock(s_rebuildMutex);
-        isMain = !s_mainRebuildAotDir.empty() && run.aotDir == s_mainRebuildAotDir;
         if (isMain && s_workersHarvesting > 0) --s_workersHarvesting;
         if (isMain) {
             if (written) s_rebuildWanted = true;
-            if (s_workersHarvesting == 0 && s_rebuildWanted && !s_rebuildRequested) {
+            if (s_workersHarvesting == 0 && s_rebuildWanted && !s_rebuildRequested && !s_mainRebuildAotDir.empty()) {
                 s_rebuildRequested = true;
                 spawnMain = true;
             }

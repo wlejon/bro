@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -91,9 +92,14 @@ struct PendingShader {
     }
 };
 
-std::vector<std::unique_ptr<PendingShader>>& pendingShaders() {
-    static std::vector<std::unique_ptr<PendingShader>> s;
-    return s;
+std::vector<std::shared_ptr<PendingShader>>& pendingShaders() {
+    static auto* s = new std::vector<std::shared_ptr<PendingShader>>();
+    return *s;
+}
+
+std::unordered_set<ev::Realm*>& deadShaderRealms() {
+    static auto* s = new std::unordered_set<ev::Realm*>();
+    return *s;
 }
 
 // Calls the callback of each one whose stages are in; headless waits for
@@ -102,27 +108,32 @@ std::vector<std::unique_ptr<PendingShader>>& pendingShaders() {
 void settlePendingShaders(bool waitAll) {
     auto& pending = pendingShaders();
     if (pending.empty()) return;
-    std::vector<std::unique_ptr<PendingShader>> due;
-    for (auto it = pending.begin(); it != pending.end();) {
-        if (waitAll) {
-            const PendingShader& p = **it;
-            util::waitPumpingUntil([&p](int ms) {
+    std::vector<std::shared_ptr<PendingShader>> due;
+    if (waitAll) {
+        // Snapshot shared_ptrs before pumping: pumping can append to pendingShaders()
+        // or drop entries on realm teardown.
+        const std::vector<std::shared_ptr<PendingShader>> snapshot = pending;
+        for (const auto& p : snapshot) {
+            util::waitPumpingUntil([p](int ms) {
                 const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-                while (!p.allReady()) {
+                while (!p->allReady()) {
                     if (ms >= 0 && std::chrono::steady_clock::now() >= end) return false;
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
                 return true;
             });
         }
+    }
+    for (auto it = pending.begin(); it != pending.end();) {
         if ((*it)->allReady()) {
-            due.push_back(std::move(*it));
+            due.push_back(*it);
             it = pending.erase(it);
         } else {
             ++it;
         }
     }
     for (const auto& p : due) {
+        if (!p->realm || deadShaderRealms().contains(p->realm)) continue;
         ev::RealmScope scope(p->realm);
         const ev::Value fn = p->callback->get();
         if (ev::isFunction(fn)) ev::call(fn, ev::undefined(), {});
@@ -131,8 +142,9 @@ void settlePendingShaders(bool waitAll) {
 }
 
 void dropRealm(ev::Realm* realm) {
+    deadShaderRealms().insert(realm);
     auto& pending = pendingShaders();
-    std::erase_if(pending, [realm](const std::unique_ptr<PendingShader>& p) { return p->realm == realm; });
+    std::erase_if(pending, [realm](const std::shared_ptr<PendingShader>& p) { return p->realm == realm; });
 }
 
 void installSettle() {
@@ -178,7 +190,7 @@ const char* bro_scene_SceneNode_prepareShaderModule(void* self, const char* modu
         return tl_prepareErr.c_str();
     }
     installSettle();
-    auto p = std::make_unique<PendingShader>();
+    auto p = std::make_shared<PendingShader>();
     using Target = scene::SceneRenderer::CustomShaderTarget;
     p->ready.push_back(
         scene::SceneRenderer::prepareShaderModule(args.target, args.source, args.file, args.modules, args.knobs));
@@ -189,6 +201,7 @@ const char* bro_scene_SceneNode_prepareShaderModule(void* self, const char* modu
     }
     p->callback = std::make_unique<ev::Persistent>(ev::fromBits(callback));
     p->realm = ev::currentRealm();
+    deadShaderRealms().erase(p->realm);
     pendingShaders().push_back(std::move(p));
     return "";
 }

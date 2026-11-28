@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas2d_paths.h"
+#include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
 #include "canvas/canvas_scene.h"
 
@@ -105,24 +106,24 @@ bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
 
 void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     b.def("beginPath", 0, [el](Value, std::span<const Value>) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->beginPath();
         }
         return ev::undefined();
     });
 
     b.def("closePath", 0, [el](Value, std::span<const Value>) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->closePath();
         }
         return ev::undefined();
     });
 
     b.def("fill", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             std::string fillRule = "nonzero";
             if (path) {
@@ -137,8 +138,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("stroke", 1, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             if (path) {
                 cs->stroke(path->snapshot());
@@ -150,8 +151,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("clip", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             std::string fillRule = "nonzero";
             if (path) {
@@ -166,16 +167,16 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("reset", 0, [el](Value, std::span<const Value>) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->reset();
         }
         return ev::undefined();
     });
 
     b.def("fillRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
             float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
             float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
@@ -186,8 +187,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("strokeRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
             float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
             float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
@@ -198,8 +199,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("clearRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene()) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el)) {
+            auto* cs = liveCanvasSceneFor(el);
             float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
             float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
             float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
@@ -210,24 +211,24 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("moveTo", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene() && a.size() >= 2) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el) && a.size() >= 2) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->moveTo(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])));
         }
         return ev::undefined();
     });
 
     b.def("lineTo", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene() && a.size() >= 2) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el) && a.size() >= 2) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->lineTo(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])));
         }
         return ev::undefined();
     });
 
     b.def("rect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (el && el->canvasScene() && a.size() >= 4) {
-            auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (liveCanvasSceneFor(el) && a.size() >= 4) {
+            auto* cs = liveCanvasSceneFor(el);
             cs->rect(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])),
                      static_cast<float>(ev::toDouble(a[2])), static_cast<float>(ev::toDouble(a[3])));
         }
@@ -235,8 +236,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("roundRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 4) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 4) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         float x = static_cast<float>(ev::toDouble(a[0]));
         float y = static_cast<float>(ev::toDouble(a[1]));
         float w = static_cast<float>(ev::toDouble(a[2]));
@@ -252,8 +253,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("arc", 6, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 5) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 5) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         float cx = static_cast<float>(ev::toDouble(a[0]));
         float cy = static_cast<float>(ev::toDouble(a[1]));
         float r  = static_cast<float>(ev::toDouble(a[2]));
@@ -265,8 +266,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("arcTo", 5, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 5) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 5) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         cs->arcTo(static_cast<float>(ev::toDouble(a[0])),
                   static_cast<float>(ev::toDouble(a[1])),
                   static_cast<float>(ev::toDouble(a[2])),
@@ -276,8 +277,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("bezierCurveTo", 6, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 6) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 6) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         cs->bezierCurveTo(static_cast<float>(ev::toDouble(a[0])),
                           static_cast<float>(ev::toDouble(a[1])),
                           static_cast<float>(ev::toDouble(a[2])),
@@ -288,8 +289,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("quadraticCurveTo", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 4) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 4) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         cs->quadraticCurveTo(static_cast<float>(ev::toDouble(a[0])),
                              static_cast<float>(ev::toDouble(a[1])),
                              static_cast<float>(ev::toDouble(a[2])),
@@ -298,8 +299,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("ellipse", 8, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 7) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 7) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         float cx  = static_cast<float>(ev::toDouble(a[0]));
         float cy  = static_cast<float>(ev::toDouble(a[1]));
         float rx  = static_cast<float>(ev::toDouble(a[2]));
@@ -313,8 +314,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("polyline", 1, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.empty()) return ev::undefined();
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.empty()) return ev::undefined();
+        auto* cs = liveCanvasSceneFor(el);
         // a[0] is a rooted argument slot; a copy of it would go stale at the
         // first getElement that allocates.
         auto tinfo = ev::typedArrayInfo(a[0]);
@@ -339,8 +340,8 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
     });
 
     b.def("isPointInPath", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (!el || !el->canvasScene() || a.size() < 2) return ev::fromBool(false);
-        auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
+        if (!liveCanvasSceneFor(el) || a.size() < 2) return ev::fromBool(false);
+        auto* cs = liveCanvasSceneFor(el);
         if (auto* p = hostCanvasPath2DOf(a[0])) {
             float x = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
             float y = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;

@@ -102,33 +102,37 @@ void vec3DoubleOr(Value obj, const char* key, double out[3]) {
     }
 }
 
-bool readFloatVec(Value val, std::vector<float>& out) {
-    if (!ev::isObject(val)) return false;
+bool readFloatVec(Value valIn, std::vector<float>& out) {
+    if (!ev::isObject(valIn)) return false;
+    const Rooted val(valIn);
     if (auto info = ev::typedArrayInfo(val); info && info.elementKind == bronze::ElementKind::Float32) {
         const size_t n = info.byteLength / sizeof(float);
+        if (n > kMaxHostListLength) return false;
         out.resize(n);
         if (n > 0 && info.data) std::memcpy(out.data(), info.data, n * sizeof(float));
         return true;
     }
     const Value lenV = ev::getProperty(val, "length");
-    if (!ev::isNumber(lenV)) return false;
-    const uint32_t n = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+    uint32_t n = 0;
+    if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, n)) return false;
     out.resize(n);
     for (uint32_t i = 0; i < n; ++i) out[i] = static_cast<float>(ev::toDouble(ev::getElement(val, i)));
     return true;
 }
 
-bool readU32Vec(Value val, std::vector<uint32_t>& out) {
-    if (!ev::isObject(val)) return false;
+bool readU32Vec(Value valIn, std::vector<uint32_t>& out) {
+    if (!ev::isObject(valIn)) return false;
+    const Rooted val(valIn);
     if (auto info = ev::typedArrayInfo(val); info && info.elementKind == bronze::ElementKind::Uint32) {
         const size_t n = info.byteLength / sizeof(uint32_t);
+        if (n > kMaxHostListLength) return false;
         out.resize(n);
         if (n > 0 && info.data) std::memcpy(out.data(), info.data, n * sizeof(uint32_t));
         return true;
     }
     const Value lenV = ev::getProperty(val, "length");
-    if (!ev::isNumber(lenV)) return false;
-    const uint32_t n = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+    uint32_t n = 0;
+    if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, n)) return false;
     out.resize(n);
     for (uint32_t i = 0; i < n; ++i) out[i] = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getElement(val, i))));
     return true;
@@ -155,7 +159,8 @@ bromesh::VoxelState parseStateOpt(Value opts, bromesh::VoxelState fallback) {
     return fallback;
 }
 
-bromesh::DagVoxelizeOptions parseVoxOpts(Value opts, int depthDefault, bromesh::VoxelState stateDefault) {
+bromesh::DagVoxelizeOptions parseVoxOpts(Value optsIn, int depthDefault, bromesh::VoxelState stateDefault) {
+    const Rooted opts(optsIn);
     bromesh::DagVoxelizeOptions o;
     const int d = std::clamp(depthDefault, 1, 6);
     o.resolution = 4 << d;
@@ -183,13 +188,14 @@ Value makeArchetypeResult(scene::VoxelWorldNode* vw, uint32_t ref, bool isLeaf, 
     return o.get();
 }
 
-void parseRefArg(Value v, uint32_t& outRef, bool& outIsLeaf) {
-    if (ev::isNumber(v)) {
-        outRef = static_cast<uint32_t>(std::llround(ev::toDouble(v)));
+void parseRefArg(Value vIn, uint32_t& outRef, bool& outIsLeaf) {
+    if (ev::isNumber(vIn)) {
+        outRef = static_cast<uint32_t>(std::llround(ev::toDouble(vIn)));
         outIsLeaf = false;
         return;
     }
-    if (ev::isObject(v)) {
+    if (ev::isObject(vIn)) {
+        const Rooted v(vIn);
         outRef = static_cast<uint32_t>(std::llround(numberOr(v, "ref", static_cast<double>(bromesh::kDagNullNode))));
         outIsLeaf = boolOr(v, "isLeaf", false);
         return;
@@ -198,8 +204,9 @@ void parseRefArg(Value v, uint32_t& outRef, bool& outIsLeaf) {
     outIsLeaf = false;
 }
 
-void fillRegionFromOpts(Value opts, scene::VoxelRegion& r, bool isCreate) {
-    if (!ev::isObject(opts)) return;
+void fillRegionFromOpts(Value optsIn, scene::VoxelRegion& r, bool isCreate) {
+    if (!ev::isObject(optsIn)) return;
+    const Rooted opts(optsIn);
     vec3DoubleOr(opts, "center", r.center);
     vec3Or(opts, "right", r.right);
     vec3Or(opts, "up", r.up);
@@ -244,7 +251,8 @@ void fillRegionFromOpts(Value opts, scene::VoxelRegion& r, bool isCreate) {
               (r.flags & scene::kVoxelRegionHasCarve);
 }
 
-std::function<float(float, float, float)> buildAnalyticSdf(Value shapeVal) {
+std::function<float(float, float, float)> buildAnalyticSdf(Value shapeValIn) {
+    const Rooted shapeVal(shapeValIn);
     const std::string kind = stringOr(shapeVal, "kind", "sphere");
     float c[3] = {0.0f, 0.0f, 0.0f};
     vec3Or(shapeVal, "center", c);
@@ -414,9 +422,10 @@ bool syncWorldBuffers(WorldHandle* w, scene::VoxelWorldNode* vw, const double an
     return true;
 }
 
-Value buildSdfArchetype(Value self, std::span<const Value> args, bromesh::VoxelState defaultState) {
+Value buildSdfArchetype(Value selfIn, std::span<const Value> args, bromesh::VoxelState defaultState) {
+    const Rooted selfRoot(selfIn);
     scene::VoxelWorldNode* vw = nullptr;
-    worldOf(self, "VoxelWorld.addArchetypeFromSdf", &vw);
+    worldOf(selfRoot, "VoxelWorld.addArchetypeFromSdf", &vw);
     if (args.empty()) return ev::throwTypeError("addArchetypeFromSdf: shape or callback required");
 
     const Rooted shapeOrFn(args[0]);
@@ -435,6 +444,9 @@ Value buildSdfArchetype(Value self, std::span<const Value> args, bromesh::VoxelS
             return ev::isNumber(r.value) ? static_cast<float>(ev::toDouble(r.value)) : 1.0f;
         };
         ref = bromesh::voxelizeSdfToDag(vw->pool(), sdfCb, box, dagOpts, &outDepth);
+        // Re-validate node liveness in case the JS SDF callback destroyed the scene/node.
+        vw = nullptr;
+        worldOf(selfRoot, "VoxelWorld.addArchetypeFromSdf", &vw);
     } else if (ev::isObject(shapeOrFn)) {
         auto fn = buildAnalyticSdf(shapeOrFn);
         ref = bromesh::voxelizeSdfToDag(vw->pool(), fn, box, dagOpts, &outDepth);
@@ -570,7 +582,8 @@ struct JobHandle {
 
 ev::HostClass g_jobClass;
 
-bool readMeshArg(Value meshVal, bromesh::MeshData& mesh) {
+bool readMeshArg(Value meshValIn, bromesh::MeshData& mesh) {
+    const Rooted meshVal(meshValIn);
     if (const auto* md = bromesh::api::meshDataOf(meshVal)) {
         mesh = *md;
         return true;
@@ -585,18 +598,20 @@ bool readMeshArg(Value meshVal, bromesh::MeshData& mesh) {
     return true;
 }
 
-Value js_addArchetypeFromMeshLater(Value self, std::span<const Value> args) {
+Value js_addArchetypeFromMeshLater(Value selfIn, std::span<const Value> args) {
+    const Rooted self(selfIn);
     scene::VoxelWorldNode* vw = nullptr;
     worldOf(self, "VoxelWorld.addArchetypeFromMeshLater", &vw);
     if (args.empty() || !ev::isObject(args[0])) {
         return ev::throwTypeError("addArchetypeFromMeshLater: expected Mesh or { positions, indices }");
     }
+    const Rooted meshVal(args[0]);
+    const Rooted opts(args.size() >= 3 ? args[2] : ev::undefined());
+    const int depth = args.size() >= 2 && ev::isNumber(args[1]) ? std::clamp(static_cast<int>(ev::toDouble(args[1])), 1, 6) : 2;
     auto job = std::make_shared<VoxelizeJob>();
-    if (!readMeshArg(args[0], job->mesh)) {
+    if (!readMeshArg(meshVal, job->mesh)) {
         return ev::throwTypeError("addArchetypeFromMeshLater: positions and indices required");
     }
-    const int depth = args.size() >= 2 && ev::isNumber(args[1]) ? std::clamp(static_cast<int>(ev::toDouble(args[1])), 1, 6) : 2;
-    const Rooted opts(args.size() >= 3 ? args[2] : ev::undefined());
     job->opts = parseVoxOpts(opts, depth, bromesh::VoxelState::Solid);
     voxelizeWorker().push(job);
     auto h = std::make_unique<JobHandle>();
@@ -605,7 +620,8 @@ Value js_addArchetypeFromMeshLater(Value self, std::span<const Value> args) {
     const auto* wh = static_cast<WorldHandle*>(g_worldClass.unwrap(self));
     h->token = wh->token;
     h->nodeId = wh->nodeId;
-    return g_jobClass.createInstance(std::move(h));
+    return g_jobClass.make(
+        h.release(), [](void* p) { delete static_cast<JobHandle*>(p); }, ev::Finalize::Deferred);
 }
 
 void decorateJobClass(ev::ObjectBuilder& b) {
@@ -765,7 +781,10 @@ void decorateWorldClass(ev::ObjectBuilder& b) {
         worldOf(self, "VoxelWorld.registerAnimClip", &vw);
         if (a.empty() || !ev::isObject(a[0])) return ev::throwTypeError("registerAnimClip: expected array");
         const Rooted arr(a[0]);
-        const uint32_t len = static_cast<uint32_t>(std::max(0.0, numberOr(arr, "length", 0.0)));
+        uint32_t len = 0;
+        if (!lengthWithin(numberOr(arr, "length", 0.0), kMaxHostListLength, len)) {
+            return ev::throwRangeError("registerAnimClip: length exceeds limit");
+        }
         std::vector<uint32_t> frames;
         frames.reserve(len);
         for (uint32_t i = 0; i < len; ++i) {
@@ -828,7 +847,10 @@ void decorateWorldClass(ev::ObjectBuilder& b) {
         const uint32_t rid = static_cast<uint32_t>(std::llround(ev::toDouble(a[0])));
         const Rooted list(a[1]);
         const uint32_t td = static_cast<uint32_t>(std::clamp(static_cast<int>(std::llround(ev::toDouble(a[2]))), 1, 16));
-        const uint32_t len = static_cast<uint32_t>(std::max(0.0, numberOr(list, "length", 0.0)));
+        uint32_t len = 0;
+        if (!lengthWithin(numberOr(list, "length", 0.0), kMaxHostListLength, len)) {
+            return ev::throwRangeError("placeBatch: length exceeds limit");
+        }
         std::vector<bromesh::DagPlacement> batch;
         batch.reserve(len);
         for (uint32_t i = 0; i < len; ++i) {
@@ -945,12 +967,14 @@ void decorateWorldClass(ev::ObjectBuilder& b) {
         scene::VoxelWorldNode* vw = nullptr;
         worldOf(self, "VoxelWorld.mergeArchetypes", &vw);
         if (a.size() < 2) return ev::throwTypeError("mergeArchetypes: expected two archetypes");
+        const Rooted a0(a[0]);
+        const Rooted a1(a[1]);
         uint32_t bRef = bromesh::kDagNullNode, oRef = bromesh::kDagNullNode;
         bool bLeaf = false, oLeaf = false;
-        parseRefArg(a[0], bRef, bLeaf);
-        parseRefArg(a[1], oRef, oLeaf);
-        const int bDepth = ev::isObject(a[0]) ? intOr(a[0], "depth", 2, 0, 16) : 2;
-        const int oDepth = ev::isObject(a[1]) ? intOr(a[1], "depth", 2, 0, 16) : 2;
+        parseRefArg(a0, bRef, bLeaf);
+        parseRefArg(a1, oRef, oLeaf);
+        const int bDepth = ev::isObject(a0) ? intOr(a0, "depth", 2, 0, 16) : 2;
+        const int oDepth = ev::isObject(a1) ? intOr(a1, "depth", 2, 0, 16) : 2;
         const uint32_t merged = vw->pool().mergeSubtrees(bRef, bLeaf, oRef, oLeaf);
         vw->bumpRegionsGeneration();
         return makeArchetypeResult(vw, merged, bLeaf && oLeaf, std::max(bDepth, oDepth));

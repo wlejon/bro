@@ -50,7 +50,10 @@ struct WindowMessage {
 };
 
 static std::unordered_map<uint64_t, std::shared_ptr<WindowHandleState>> s_handleStates;
-static std::unordered_map<uint64_t, ev::Persistent> s_windowHandles;
+static std::unordered_map<uint64_t, ev::Persistent>& windowHandles() {
+    static auto* m = new std::unordered_map<uint64_t, ev::Persistent>();
+    return *m;
+}
 // handle.postMessage → the opened window's own window (MessageEvent there).
 static std::unordered_map<uint64_t, std::vector<WindowMessage>> s_childInboxes;
 // bro.window.parent.postMessage → the handle's 'message' listeners.
@@ -60,7 +63,10 @@ static std::vector<WindowMessage> s_openerInbox;
 // Each secondary window's `window.opener`: the WindowProxy-shaped object that
 // stands for the main window inside it, and the `source` of every message
 // the main window posts to it.
-static std::unordered_map<uint64_t, ev::Persistent> s_openerProxies;
+static std::unordered_map<uint64_t, ev::Persistent>& openerProxies() {
+    static auto* m = new std::unordered_map<uint64_t, ev::Persistent>();
+    return *m;
+}
 
 // The secondary window whose realm is running, or 0.
 static uint64_t currentWindowHostId() {
@@ -72,8 +78,9 @@ static uint64_t currentWindowHostId() {
 }
 
 static Value openerProxyFor(uint64_t hostId) {
-    auto it = s_openerProxies.find(hostId);
-    if (it != s_openerProxies.end()) return it->second.get();
+    auto& proxies = openerProxies();
+    auto it = proxies.find(hostId);
+    if (it != proxies.end()) return it->second.get();
 
     ObjectBuilder b;
     b.def("postMessage", 2, [hostId](Value, std::span<const Value> a) -> Value {
@@ -98,7 +105,7 @@ static Value openerProxyFor(uint64_t hostId) {
         return ev::undefined();
     });
     Value proxy = b.get();
-    auto [ins, _] = s_openerProxies.emplace(hostId, ev::Persistent(proxy));
+    auto [ins, _] = openerProxies().emplace(hostId, ev::Persistent(proxy));
     return ins->second.get();
 }
 
@@ -396,10 +403,11 @@ void installBroWindowParent(Value broWinIn) {
             return ev::throwTypeError("bro.window.parent.postMessage is only available in a secondary window");
         }
         if (a.empty()) return ev::undefined();
+        const Rooted payloadRoot(a[0]);
         std::vector<ev::Persistent> transfers = collectTransferList(a);
         Message msg;
         const std::vector<Value> transferVals = currentValues(transfers);
-        if (!serializeMessage(a[0], transferVals, msg)) {
+        if (!serializeMessage(payloadRoot.get(), transferVals, msg)) {
             return ev::throwTypeError("postMessage: value is not cloneable");
         }
         s_parentInbox.push_back({currentWindowHostId(), std::move(msg)});
@@ -428,7 +436,7 @@ Value openWindowHandle(engine::Engine* eng, const engine::WindowHostOptions& opt
     s_handleStates[id] = state;
 
     ev::Persistent handle(makeWindowHandle(state));
-    s_windowHandles.emplace(id, handle.get());
+    windowHandles().emplace(id, handle.get());
     return handle.get();
 }
 
@@ -535,9 +543,10 @@ ev::Persistent makeHandleEvent(const char* type, const ev::Persistent& handle) {
 }  // namespace
 
 void windowHostNotifyLoaded(uint64_t id) {
-    auto hIt = s_windowHandles.find(id);
+    auto& handles = windowHandles();
+    auto hIt = handles.find(id);
     auto sIt = s_handleStates.find(id);
-    if (hIt == s_windowHandles.end() || sIt == s_handleStates.end()) return;
+    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("load", handle);
     auto listeners = sIt->second->loadListeners;
@@ -545,9 +554,10 @@ void windowHostNotifyLoaded(uint64_t id) {
 }
 
 void windowHostNotifyResized(uint64_t id, int width, int height) {
-    auto hIt = s_windowHandles.find(id);
+    auto& handles = windowHandles();
+    auto hIt = handles.find(id);
     auto sIt = s_handleStates.find(id);
-    if (hIt == s_windowHandles.end() || sIt == s_handleStates.end()) return;
+    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
     sIt->second->width = width;
     sIt->second->height = height;
     ev::Persistent handle(hIt->second.get());
@@ -561,25 +571,27 @@ void windowHostNotifyResized(uint64_t id, int width, int height) {
 }
 
 void windowHostNotifyClosed(uint64_t id) {
-    auto hIt = s_windowHandles.find(id);
+    auto& handles = windowHandles();
+    auto hIt = handles.find(id);
     auto sIt = s_handleStates.find(id);
-    if (hIt == s_windowHandles.end() || sIt == s_handleStates.end()) return;
+    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
     sIt->second->closed = true;
     // Rooted here before the erase below drops the table's root.
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("close", handle);
     auto listeners = sIt->second->closeListeners;
-    s_windowHandles.erase(hIt);
+    handles.erase(hIt);
     s_childInboxes.erase(id);
-    s_openerProxies.erase(id);
+    openerProxies().erase(id);
     fireHandleListeners(listeners, handle, event);
 }
 
 void windowHostNotifyMessage(uint64_t id, Value dataIn) {
     ev::Persistent data(dataIn);
-    auto hIt = s_windowHandles.find(id);
+    auto& handles = windowHandles();
+    auto hIt = handles.find(id);
     auto sIt = s_handleStates.find(id);
-    if (hIt == s_windowHandles.end() || sIt == s_handleStates.end()) return;
+    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("message", handle);
     ObjectBuilder evObj(event.get());
@@ -621,8 +633,9 @@ void drainHostWindowMessages() {
             const uint64_t id = m.hostId;
             deliverWindowMessage(nullptr, std::make_shared<Message>(std::move(m.msg)),
                                  [id] {
-                                     auto hIt = s_windowHandles.find(id);
-                                     return hIt != s_windowHandles.end() ? hIt->second.get() : ev::null();
+                                     auto& handles = windowHandles();
+                                     auto hIt = handles.find(id);
+                                     return hIt != handles.end() ? hIt->second.get() : ev::null();
                                  },
                                  kHostPageOrigin);
         }
@@ -647,11 +660,11 @@ void drainHostWindowMessages() {
 
 void resetWindowHostOpenState() {
     s_handleStates.clear();
-    s_windowHandles.clear();
+    windowHandles().clear();
     s_childInboxes.clear();
     s_parentInbox.clear();
     s_openerInbox.clear();
-    s_openerProxies.clear();
+    openerProxies().clear();
 }
 
 Value handleWindowOpen(std::span<const Value> a) {

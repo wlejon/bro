@@ -58,6 +58,7 @@ struct WorkerAotRun {
     std::string appDir;      // what the rebuild is of, kept for a worker ending in the engine's teardown
     std::string aotDir;
     bool harvesting = false;
+    bool isMain = false;
     const uint64_t* coldEntries = nullptr;
     uint32_t coldEntryCount = 0;
     double startMs = 0.0;
@@ -146,6 +147,9 @@ public:
 
     bool isAlive() const { return alive_.load(std::memory_order_acquire); }
 
+    bool isDraining() const { return drainDepth_ > 0; }
+    void markGcFreed() { gcFreed_ = true; }
+
     void pinWrapper(Value wrapper) { self_.set(wrapper); }
     void unpinWrapper() { self_.set(ev::undefined()); }
     Value pinnedWrapper() const { return self_.get(); }
@@ -216,6 +220,8 @@ private:
     ev::Persistent onerror_;
     ev::Persistent self_;
     std::vector<Listener> listeners_;
+    int drainDepth_ = 0;
+    bool gcFreed_ = false;
 };
 
 // The file a Worker or importScripts URL names: a file:// or bro://app/ URL's

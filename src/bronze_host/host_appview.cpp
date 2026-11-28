@@ -101,13 +101,20 @@ AskAnswer askHostPage(uint64_t id, std::string_view capIn, const std::string& qu
     ev::Persistent ctor(ev::globalValue("CustomEvent").value);
     if (!ev::isObject(el.get()) || !ev::isFunction(ctor.get())) return AskAnswer::Unhandled;
     ev::Persistent detail(ev::createObject());
-    ev::setProperty(detail.get(), "capability", ev::fromUtf8(cap));
-    ev::setProperty(detail.get(), "question", ev::fromUtf8(question));
-    ev::setProperty(detail.get(), "what", ev::fromUtf8(what));
-    ev::setProperty(detail.get(), "app", ev::fromUtf8(c->name));
+    auto setStrProp = [](const ev::Persistent& obj, const char* key, const std::string& val) {
+        ev::Persistent s(ev::fromUtf8(val));
+        ev::setProperty(obj.get(), key, s.get());
+    };
+    setStrProp(detail, "capability", cap);
+    setStrProp(detail, "question", question);
+    setStrProp(detail, "what", what);
+    setStrProp(detail, "app", c->name);
     ev::Persistent init(ev::createObject());
     ev::setProperty(init.get(), "detail", detail.get());
-    ev::setProperty(init.get(), "cancelable", ev::fromBool(true));
+    {
+        Value b = ev::fromBool(true);
+        ev::setProperty(init.get(), "cancelable", b);
+    }
     ev::Persistent type(ev::fromUtf8("permissionrequest"));
     Value cargs[2] = {type.get(), init.get()};
     ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(cargs, 2));
@@ -237,13 +244,20 @@ void dispatchAppViewEvents() {
             ev::Persistent ctor(ev::globalValue("CustomEvent").value);
             if (!ev::isObject(t.element->get()) || !ev::isFunction(ctor.get())) return;
             ev::Persistent detail(ev::createObject());
-            if (terminated) ev::setProperty(detail.get(), "reason", ev::fromUtf8(t.text));
-            if (t.type == "apperror") ev::setProperty(detail.get(), "error", ev::fromUtf8(t.text));
-            if (terminated) ev::setProperty(detail.get(), "site", ev::fromUtf8(t.site));
+            auto setStrProp = [](const ev::Persistent& obj, const char* key, const std::string& val) {
+                ev::Persistent s(ev::fromUtf8(val));
+                ev::setProperty(obj.get(), key, s.get());
+            };
+            if (terminated) setStrProp(detail, "reason", t.text);
+            if (t.type == "apperror") setStrProp(detail, "error", t.text);
+            if (terminated) setStrProp(detail, "site", t.site);
             ev::Persistent init(ev::createObject());
             ev::setProperty(init.get(), "detail", detail.get());
             // A page that draws its own card cancels terminated.
-            ev::setProperty(init.get(), "cancelable", ev::fromBool(terminated));
+            {
+                Value b = ev::fromBool(terminated);
+                ev::setProperty(init.get(), "cancelable", b);
+            }
             ev::Persistent type(ev::fromUtf8(t.type));
             Value cargs[2] = {type.get(), init.get()};
             ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(cargs, 2));

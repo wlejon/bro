@@ -29,7 +29,6 @@
 #if BRO_WITH_SOUNDML
 #include <brosoundml/api.h>
 #include "audio_inference/audio_inference.h"
-#include "util/log.h"
 #endif
 #if BRO_WITH_DIFFUSION
 #include <brodiffusion/api.h>
@@ -89,7 +88,6 @@
 #if BRO_WITH_REMOTE
 #include "bronze_host/host_remote.h"
 #endif
-#include "api/api.h"  // brokit::api::resolveAssetPath
 #include <broimage/api.h>
 #include "render/image_codecs.h"
 
@@ -116,16 +114,17 @@ dynamics::World* bakeWorld(bronze::Value rootVal, uint32_t& mask) {
 }
 #endif
 
-bool collectNavGeometry(bronze::Value rootVal, std::vector<float>& xyz,
+bool collectNavGeometry(bronze::Value rootValIn, std::vector<float>& xyz,
                         std::vector<uint32_t>& indices, std::string& err) {
+    bronze::embed::Persistent rootVal(rootValIn);
 #if BRO_WITH_DYNAMICS
     {
         uint32_t mask = 0;
-        if (dynamics::World* world = bakeWorld(rootVal, mask)) world->fixedTriangles(mask, xyz, indices);
+        if (dynamics::World* world = bakeWorld(rootVal.get(), mask)) world->fixedTriangles(mask, xyz, indices);
     }
 #endif
 
-    bronze::Value fromTerrainV = bronze::embed::getProperty(rootVal, "fromTerrain");
+    bronze::Value fromTerrainV = bronze::embed::getProperty(rootVal.get(), "fromTerrain");
     if (bronze::embed::isUndefined(fromTerrainV) || bronze::embed::isNull(fromTerrainV)) return true;
 #if BRO_WITH_3D
     HostTerrainCell* tc = bronze::embed::isObject(fromTerrainV) ? terrainCellOf(fromTerrainV) : nullptr;
@@ -133,7 +132,7 @@ bool collectNavGeometry(bronze::Value rootVal, std::vector<float>& xyz,
         err = "bakeNavMesh: fromTerrain must be a scene.createTerrain() object";
         return false;
     }
-    bronze::Value boundsV = bronze::embed::getProperty(rootVal, "terrainBounds");
+    bronze::Value boundsV = bronze::embed::getProperty(rootVal.get(), "terrainBounds");
     if (!bronze::embed::isObject(boundsV)) {
         err = "bakeNavMesh: fromTerrain requires terrainBounds: {minX, minZ, maxX, maxZ}";
         return false;
@@ -154,7 +153,7 @@ bool collectNavGeometry(bronze::Value rootVal, std::vector<float>& xyz,
         return false;
     }
     auto readRootFloat = [&](const char* key, float def) -> float {
-        bronze::Value v = bronze::embed::getProperty(rootVal, key);
+        bronze::Value v = bronze::embed::getProperty(rootVal.get(), key);
         if (!bronze::embed::isNumber(v)) return def;
         const double d = bronze::embed::toDouble(v);
         return std::isfinite(d) ? static_cast<float>(d) : def;
@@ -164,8 +163,15 @@ bool collectNavGeometry(bronze::Value rootVal, std::vector<float>& xyz,
     float rayStart = readRootFloat("terrainRayStart", 100.0f);
     float rayLength = readRootFloat("terrainRayLength", 200.0f);
 
-    int nx = static_cast<int>(std::floor((maxX - minX) / step)) + 1;
-    int nz = static_cast<int>(std::floor((maxZ - minZ) / step)) + 1;
+    if (maxX < minX || maxZ < minZ) return true;
+    const double rawNx = std::floor(static_cast<double>(maxX - minX) / step) + 1.0;
+    const double rawNz = std::floor(static_cast<double>(maxZ - minZ) / step) + 1.0;
+    if (!(rawNx >= 2.0 && rawNz >= 2.0 && rawNx <= 4096.0 && rawNz <= 4096.0 && rawNx * rawNz <= 4194304.0)) {
+        err = "bakeNavMesh: terrain grid dimensions out of range";
+        return false;
+    }
+    const int nx = static_cast<int>(rawNx);
+    const int nz = static_cast<int>(rawNz);
     if (nx >= 2 && nz >= 2) {
         uint32_t baseIdx = static_cast<uint32_t>(xyz.size() / 3);
         for (int ix = 0; ix < nx; ++ix) {
@@ -201,16 +207,17 @@ bool collectNavGeometry(bronze::Value rootVal, std::vector<float>& xyz,
 #endif
 }
 
-bool collectNavObstacles(bronze::Value rootVal, float minX, float maxX, float minZ, float maxZ,
+bool collectNavObstacles(bronze::Value rootValIn, float minX, float maxX, float minZ, float maxZ,
                          std::vector<brogameagent::AABB>& outBoxes, std::string&) {
+    bronze::embed::Persistent rootVal(rootValIn);
 #if BRO_WITH_DYNAMICS
     {
         uint32_t mask = 0;
-        if (dynamics::World* dyn = bakeWorld(rootVal, mask)) {
+        if (dynamics::World* dyn = bakeWorld(rootVal.get(), mask)) {
             float lo = -1e9f, hi = 1e9f;
-            bronze::Value v = bronze::embed::getProperty(rootVal, "dynamicsMinY");
+            bronze::Value v = bronze::embed::getProperty(rootVal.get(), "dynamicsMinY");
             if (bronze::embed::isNumber(v)) lo = static_cast<float>(bronze::embed::toDouble(v));
-            v = bronze::embed::getProperty(rootVal, "dynamicsMaxY");
+            v = bronze::embed::getProperty(rootVal.get(), "dynamicsMaxY");
             if (bronze::embed::isNumber(v)) hi = static_cast<float>(bronze::embed::toDouble(v));
             for (const dynamics::Bounds& b : dyn->fixedBounds(mask)) {
                 if (b.max[1] < lo || b.min[1] > hi) continue;
@@ -536,10 +543,14 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addShutdownHook([] {
             brocompositor::api::shutdownCompositorAsync();
 #if defined(_WIN32)
+            brocompositor::api::setEventQueue(nullptr);
+            brocompositor::api::setCommandSink({});
             brocompositor::api::setShellRole({});
             brocompositor::api::setWindowIconSource({});
             s_winShellBackend.reset();
 #elif defined(__APPLE__)
+            brocompositor::api::setEventQueue(nullptr);
+            brocompositor::api::setCommandSink({});
             brocompositor::api::setShellRole({});
             s_macShellBackend.reset();
 #endif
@@ -598,6 +609,12 @@ void shutdownSiblingApisForReload() {
 #endif
 #if BRO_WITH_WL
     browl::api::shutdownWlAsync();
+#endif
+#if BRO_WITH_COMPOSITOR
+    brocompositor::api::shutdownCompositorAsync();
+#endif
+#if BRO_WITH_KERNEL
+    brokernel::api::shutdownKernelAsync();
 #endif
 #if BRO_WITH_A11Y
     broa11y::api::shutdownA11yAsync();

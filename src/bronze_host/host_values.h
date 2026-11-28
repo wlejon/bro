@@ -148,13 +148,13 @@ inline bool readFloatVector(Value v, std::vector<float>& out) {
     if (!v.isObject()) return false;
     const uint16_t kind = v.asObject<bronze::HeapObjectHeader>()->flags;
     if (kind == bronze::HeapKind::TypedArray) {
-        if (auto info = ev::typedArrayInfo(v)) {
-            if (info.data && (info.bytesPerElement == sizeof(float) || info.bytesPerElement == 0)) {
+        if (auto info = ev::typedArrayInfo(v); info && info.data) {
+            if (info.elementKind == ev::elements::Float32) {
                 const float* fp = reinterpret_cast<const float*>(info.data);
                 out.assign(fp, fp + info.elementCount);
                 return true;
             }
-            if (info.data && info.bytesPerElement == sizeof(double)) {
+            if (info.elementKind == ev::elements::Float64) {
                 const double* dp = reinterpret_cast<const double*>(info.data);
                 out.assign(dp, dp + info.elementCount);
                 return true;
@@ -205,14 +205,21 @@ inline bool readU32Vector(Value v, std::vector<uint32_t>& out) {
     if (!v.isObject()) return false;
     const uint16_t kind = v.asObject<bronze::HeapObjectHeader>()->flags;
     if (kind == bronze::HeapKind::TypedArray) {
-        if (auto info = ev::typedArrayInfo(v)) {
-            if (info.data && (info.bytesPerElement == sizeof(uint32_t) || info.bytesPerElement == 0)) {
+        if (auto info = ev::typedArrayInfo(v); info && info.data) {
+            if (info.elementKind == ev::elements::Uint32) {
                 const uint32_t* up = reinterpret_cast<const uint32_t*>(info.data);
                 out.assign(up, up + info.elementCount);
                 return true;
             }
-            if (info.data && info.bytesPerElement == sizeof(uint16_t)) {
+            if (info.elementKind == ev::elements::Uint16) {
                 const uint16_t* up = reinterpret_cast<const uint16_t*>(info.data);
+                out.clear();
+                out.reserve(info.elementCount);
+                for (uint32_t i = 0; i < info.elementCount; ++i) out.push_back(up[i]);
+                return true;
+            }
+            if (info.elementKind == ev::elements::Uint8 || info.elementKind == ev::elements::Uint8Clamped) {
+                const uint8_t* up = info.data;
                 out.clear();
                 out.reserve(info.elementCount);
                 for (uint32_t i = 0; i < info.elementCount; ++i) out.push_back(up[i]);

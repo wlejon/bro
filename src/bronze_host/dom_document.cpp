@@ -16,6 +16,7 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_range.h"
 #include "bronze_host/host_selection.h"
+#include "bronze_host/host_selection.h"
 #include "bronze_host/host_matchmedia.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_web_animations.h"
@@ -757,19 +758,26 @@ Value makeDocumentValue(dom::Document* fixed) {
 }
 
 namespace {
-std::unordered_map<dom::Document*, std::unique_ptr<ev::Persistent>> s_docWrappers;
+std::unordered_map<dom::Document*, std::unique_ptr<ev::Persistent>>& docWrappers() {
+    static auto* m = new std::unordered_map<dom::Document*, std::unique_ptr<ev::Persistent>>();
+    return *m;
 }
 
 // The app's document object (it follows the engine's document), as
 // registered in the app's realm.
-static ev::Persistent s_appDocumentValue;
+ev::Persistent& appDocumentValue() {
+    static auto* p = new ev::Persistent();
+    return *p;
+}
+}  // namespace
 
-void setAppDocumentValue(Value v) { s_appDocumentValue.set(v); }
+void setAppDocumentValue(Value v) { appDocumentValue().set(v); }
 
 ev::Persistent* hostDocumentWrapperSlot(dom::Document* doc) {
     if (!doc) return nullptr;
-    auto it = s_docWrappers.find(doc);
-    if (it == s_docWrappers.end() || !it->second) return nullptr;
+    auto& dw = docWrappers();
+    auto it = dw.find(doc);
+    if (it == dw.end() || !it->second) return nullptr;
     return it->second.get();
 }
 
@@ -781,12 +789,12 @@ Value hostDocumentValue(dom::Document* doc) {
     // contentDocument is).
     if (compartmentForDocument(doc) != currentCompartment()) return ev::null();
     if (hostEngine() && doc == hostEngine()->document()) {
-        if (ev::isObject(s_appDocumentValue.get())) return s_appDocumentValue.get();
+        if (ev::isObject(appDocumentValue().get())) return appDocumentValue().get();
         ev::GlobalValue g = ev::globalValue("document");
         if (g.found) return g.value;
     }
     hostSweepTouchDocument(doc);
-    auto& slot = s_docWrappers[doc];
+    auto& slot = docWrappers()[doc];
     if (!slot) slot = std::make_unique<ev::Persistent>();
     if (!ev::isUndefined(slot->get())) {
         return slot->get();
@@ -798,8 +806,9 @@ Value hostDocumentValue(dom::Document* doc) {
 
 void clearHostDocument(dom::Document* doc) {
     if (!doc) return;
+    clearHostSelection(doc->selection());
     hostSweepForgetDocument(doc);
-    s_docWrappers.erase(doc);
+    docWrappers().erase(doc);
     removeHostMediaQueriesForDocument(doc);
 }
 

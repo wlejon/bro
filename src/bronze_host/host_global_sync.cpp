@@ -17,23 +17,27 @@ namespace {
 
 // The app realm's host globals as installed, but its accessors, whose
 // functions stay on the global object: what a reload registers again.
-std::unordered_map<std::string, ev::Persistent> s_baselineValues;
+std::unordered_map<std::string, ev::Persistent>& baselineValues() {
+    static auto* m = new std::unordered_map<std::string, ev::Persistent>();
+    return *m;
+}
 
 }  // namespace
 
 void snapshotBaselineHostGlobals() {
-    s_baselineValues.clear();
+    auto& bv = baselineValues();
+    bv.clear();
     for (const std::string& key : ev::hostGlobalNames()) {
         if (isDeferredName(key.c_str())) continue;
         if (isHostGlobalAccessor(key)) continue;
         ev::GlobalValue gv = ev::globalValue(key);
-        if (gv.found) s_baselineValues[key].set(gv.value);
+        if (gv.found) bv[key].set(gv.value);
     }
 }
 
 void restoreBaselineHostGlobals() {
     // Registering again also clears the mark of a name the page overrode.
-    for (auto& [key, value] : s_baselineValues) registerHostGlobal(key.c_str(), value.get(), hostGlobalKind(key));
+    for (auto& [key, value] : baselineValues()) registerHostGlobal(key.c_str(), value.get(), hostGlobalKind(key));
 }
 
 }  // namespace bro::bronze_host

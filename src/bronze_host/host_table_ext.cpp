@@ -682,7 +682,8 @@ void attachQueryExtProto(ev::ObjectBuilder& proto) {
         if (!defer) rq->refresh();
         auto handle = std::make_unique<HostReactiveHandle>();
         handle->reactive = std::move(rq);
-        return g_reactiveClass.createInstance(std::move(handle));
+        return g_reactiveClass.make(
+            handle.release(), [](void* p) { delete static_cast<HostReactiveHandle*>(p); }, ev::Finalize::Deferred);
     });
 }
 

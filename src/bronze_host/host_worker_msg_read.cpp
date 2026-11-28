@@ -176,7 +176,8 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         ev::Persistent strRoot(ev::fromUtf8(s));
         Value ctor = getGlobal("BigInt");
         Value strV = strRoot.get();
-        return ev::call(ctor, ev::undefined(), std::span<const Value>(&strV, 1)).value;
+        auto r = ev::call(ctor, ev::undefined(), std::span<const Value>(&strV, 1));
+        return r.thrown ? ev::throwValue(r.value) : r.value;
     }
     case kArrayBuffer: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated arraybuffer length");
@@ -267,7 +268,8 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         ev::Persistent flagsV(ev::fromUtf8(flags));
         Value ctor = getGlobal("RegExp");
         const Value args[2] = { srcV.get(), flagsV.get() };
-        return ev::construct(ctor, std::span<const Value>(args, 2)).value;
+        auto r = ev::construct(ctor, std::span<const Value>(args, 2));
+        return r.thrown ? ev::throwValue(r.value) : r.value;
     }
     case kMap:
     case kSet: {
@@ -301,7 +303,9 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         ev::Persistent msgRoot(ev::fromUtf8(message));
         Value ctor = getGlobal(ctorName);
         Value msgVal = msgRoot.get();
-        ev::Persistent err(ev::construct(ctor, std::span<const Value>(&msgVal, 1)).value);
+        auto r = ev::construct(ctor, std::span<const Value>(&msgVal, 1));
+        if (r.thrown) return ev::throwValue(r.value);
+        ev::Persistent err(r.value);
         ev::Persistent nameV(ev::fromUtf8(name));
         err.set(ev::setProperty(err.get(), "name", nameV.get()));
         ev::Persistent stackV(ev::fromUtf8(stack));
@@ -315,7 +319,8 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         ev::Persistent ab(viewBuffer(depth));
         Value ctor = getGlobal("DataView");
         const Value args[3] = { ab.get(), ev::fromDouble(off), ev::fromDouble(viewBytes) };
-        return ev::construct(ctor, std::span<const Value>(args, 3)).value;
+        auto r = ev::construct(ctor, std::span<const Value>(args, 3));
+        return r.thrown ? ev::throwValue(r.value) : r.value;
     }
     case kArray: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated array length");
