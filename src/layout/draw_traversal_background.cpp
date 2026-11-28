@@ -175,7 +175,10 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                     // background-repeat
                     std::string repeat = layerRepeat.empty() ? "repeat" : layerRepeat;
 
-                    if (repeat == "no-repeat") {
+                    if (!std::isfinite(drawW) || !std::isfinite(drawH) || drawW <= 0.0f || drawH <= 0.0f ||
+                        !std::isfinite(posX) || !std::isfinite(posY)) {
+                        // Zero/negative/non-finite background-size paints nothing.
+                    } else if (repeat == "no-repeat") {
                         // Clip to the box so an oversized image (e.g.
                         // background-size: cover, or a natural-size image larger
                         // than the element) doesn't bleed past its bounds.
@@ -184,7 +187,7 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                         drawTile(posX, posY, drawW, drawH);
                         renderer_->restore();
                     } else {
-                        // Tile the image
+                        // Tile the image cleanly with bounded iteration count.
                         renderer_->save();
                         renderer_->setClip(x, y, w, h);
                         bool repeatX = (repeat == "repeat" || repeat == "repeat-x");
@@ -193,10 +196,18 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                         float startY = repeatY ? y - std::fmod(posY - y, drawH) - drawH : posY;
                         float endX = repeatX ? x + w : startX + drawW;
                         float endY = repeatY ? y + h : startY + drawH;
-                        for (float iy = startY; iy < endY; iy += drawH) {
-                            for (float ix = startX; ix < endX; ix += drawW) {
+                        int tileCount = 0;
+                        constexpr int kMaxBgTiles = 4096;
+                        for (float iy = startY; iy < endY && tileCount < kMaxBgTiles;) {
+                            for (float ix = startX; ix < endX && tileCount < kMaxBgTiles; ++tileCount) {
                                 drawTile(ix, iy, drawW, drawH);
+                                const float nextX = ix + drawW;
+                                if (!(nextX > ix)) break;
+                                ix = nextX;
                             }
+                            const float nextY = iy + drawH;
+                            if (!(nextY > iy)) break;
+                            iy = nextY;
                         }
                         renderer_->restore();
                     }
@@ -575,8 +586,8 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                             else if (!ws.empty() && ws != "auto") cellH = cellW;
                         }
                     }
-                    if (cellW < 0.5f) cellW = 0.5f;
-                    if (cellH < 0.5f) cellH = 0.5f;
+                    if (!(cellW >= 0.5f) || !std::isfinite(cellW)) cellW = std::max(0.5f, w);
+                    if (!(cellH >= 0.5f) || !std::isfinite(cellH)) cellH = std::max(0.5f, h);
 
                     float originX = x, originY = y;
                     if (!layerPosition.empty() && layerPosition != "0% 0%") {
@@ -596,7 +607,7 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                                 if (tok == "center") return (box - cell) / 2;
                                 if (!tok.empty() && tok.back() == '%') {
                                     float p = std::strtof(tok.c_str(), nullptr) / 100.0f;
-                                    return p * (box - cell);
+                                    return std::isfinite(p) ? p * (box - cell) : 0.0f;
                                 }
                                 return parseLengthPx(tok, box);
                             };
@@ -605,6 +616,8 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                             else originY = y + resolvePos(ps1, false, h, cellH);
                         }
                     }
+                    if (!std::isfinite(originX)) originX = x;
+                    if (!std::isfinite(originY)) originY = y;
 
                     bool tileX = (layerRepeat == "repeat" || layerRepeat == "repeat-x");
                     bool tileY = (layerRepeat == "repeat" || layerRepeat == "repeat-y");
@@ -613,7 +626,7 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                                     originX > x || originY > y ||
                                     originX + cellW < x + w || originY + cellH < y + h;
 
-                    // Build the tile list (for repeat, populate spans across the box).
+                    // Build the tile list (bounded to prevent OOM).
                     struct Cell { float gx, gy, gw, gh; };
                     std::vector<Cell> cells;
                     if (needTile) {
@@ -621,9 +634,18 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                         float startY = tileY ? y - std::fmod(originY - y, cellH) - cellH : originY;
                         float endX = tileX ? x + w : originX + cellW;
                         float endY = tileY ? y + h : originY + cellH;
-                        for (float iy = startY; iy < endY; iy += cellH)
-                            for (float ix = startX; ix < endX; ix += cellW)
+                        constexpr size_t kMaxGradientCells = 4096;
+                        for (float iy = startY; iy < endY && cells.size() < kMaxGradientCells;) {
+                            for (float ix = startX; ix < endX && cells.size() < kMaxGradientCells;) {
                                 cells.push_back({ix, iy, cellW, cellH});
+                                const float nextX = ix + cellW;
+                                if (!(nextX > ix)) break;
+                                ix = nextX;
+                            }
+                            const float nextY = iy + cellH;
+                            if (!(nextY > iy)) break;
+                            iy = nextY;
+                        }
                     } else {
                         cells.push_back({originX, originY, cellW, cellH});
                     }

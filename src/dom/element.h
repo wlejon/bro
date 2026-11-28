@@ -472,6 +472,7 @@ public:
     // Shadow DOM
     ShadowRoot* attachShadow(ShadowRoot::Mode mode);
     ShadowRoot* shadowRoot() const { return shadowRoot_; }
+    void clearShadowRoot() { shadowRoot_ = nullptr; }
     bool hasShadow() const { return shadowRoot_ != nullptr; }
 
     // Returns the ShadowRoot this element is inside, or nullptr if not in shadow DOM

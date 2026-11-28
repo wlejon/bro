@@ -205,7 +205,8 @@ private:
         return nullptr;
     }
 
-    Element* element() {
+    Element* element(int depth = 0) {
+        if (depth >= 512) return fail("XML nesting exceeds maximum depth");
         ++p_;  // '<'
         std::string qname;
         if (!name(qname)) return nullptr;
@@ -324,7 +325,7 @@ private:
                 }
                 if (startsWith("<!")) return fail("unexpected markup declaration");
                 flushText();
-                Element* child = element();
+                Element* child = element(depth + 1);
                 if (!child) return nullptr;
                 el->appendChild(child);
                 continue;

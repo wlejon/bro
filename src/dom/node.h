@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -82,7 +83,12 @@ protected:
     Document* document_ = nullptr;
     std::vector<Node*> children_;
     uint32_t id_ = nextId();
-    static uint32_t nextId() { static uint32_t counter = 0; return ++counter; }
+    static uint32_t nextId() {
+        static std::atomic<uint32_t> counter{0};
+        uint32_t id = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (id == 0) id = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+        return id;
+    }
 };
 
 } // namespace bro::dom

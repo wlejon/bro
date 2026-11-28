@@ -94,8 +94,15 @@ struct ElTerminal::Impl {
     uint64_t lastCommandsVersion = 0;
     uint64_t activityParsed = 0;   // the session's bytesParsed at the last `activity`
     uint64_t activityRemote = 0;   // ... and its remoteUpdates
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
+    // Must be called with fontMu held (e.g. from refreshFont()).
     render::FontRef font() const { return render::FontRef{family, size, weight, italic, ligatures}; }
+    render::FontRef fontSnapshot(std::string& familyOut) const {
+        std::lock_guard<std::mutex> g(fontMu);
+        familyOut = family;
+        return render::FontRef{familyOut, size, weight, italic, ligatures};
+    }
     terminal::CellMetrics cellMetrics() const {
         std::lock_guard<std::mutex> g(fontMu);
         return metrics;

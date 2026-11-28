@@ -160,6 +160,7 @@ private:
     bool pendingError_ = false;
     int errorCode_ = 0;
     std::string errorMessage_;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     bool endedFired_ = false;
     bool waiting_ = false;
     double lastTimeUpdateSec_ = -1.0;

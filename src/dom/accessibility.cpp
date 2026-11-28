@@ -35,10 +35,16 @@ bool isInlineTag(const std::string& t) {
     return false;
 }
 
+void appendBounded(std::string& out, std::string_view chunk, size_t maxBytes) {
+    if (out.size() >= maxBytes) return;
+    const size_t avail = maxBytes - out.size();
+    out.append(chunk.substr(0, avail));
+}
+
 void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     if (out.size() >= maxBytes) return;
     if (n->nodeType() == NodeType::Text) {
-        out += static_cast<const TextNode*>(n)->data();
+        appendBounded(out, static_cast<const TextNode*>(n)->data(), maxBytes);
         return;
     }
     if (n->nodeType() != NodeType::Element) return;
@@ -50,20 +56,24 @@ void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     const std::string tag = lowerTagName(el);
     if (tag == "script" || tag == "style" || tag == "template") return;
     if (tag == "img") {
-        if (el->hasAttribute("alt")) out += " " + el->getAttribute("alt") + " ";
+        if (el->hasAttribute("alt")) {
+            appendBounded(out, " ", maxBytes);
+            appendBounded(out, el->getAttribute("alt"), maxBytes);
+            appendBounded(out, " ", maxBytes);
+        }
         return;
     }
     // A block's text is a word apart; an inline element's runs on.
     const auto d = style.find("display");
     const std::string display = d != style.end() ? d->second : std::string();
     const bool inlineBox = display.empty() ? isInlineTag(tag) : display.rfind("inline", 0) == 0;
-    if (!inlineBox) out += ' ';
+    if (!inlineBox) appendBounded(out, " ", maxBytes);
     if (el->hasShadow()) {
         for (const Node* c : el->composedChildNodes()) appendRendered(c, out, maxBytes);
     } else {
         for (const Node* c : el->childNodes()) appendRendered(c, out, maxBytes);
     }
-    if (!inlineBox) out += ' ';
+    if (!inlineBox) appendBounded(out, " ", maxBytes);
 }
 
 std::string labelledBy(const Element* el, Document* doc) {
@@ -83,17 +93,24 @@ std::string labelledBy(const Element* el, Document* doc) {
     return collapseWhitespace(out);
 }
 
+const Element* findLabelForId(const Node* node, const std::string& targetId) {
+    if (!node || node->nodeType() != NodeType::Element) return nullptr;
+    const auto* el = static_cast<const Element*>(node);
+    if (lowerTagName(el) == "label" && el->getAttribute("for") == targetId) return el;
+    for (const Node* c : el->childNodes()) {
+        if (const Element* hit = findLabelForId(c, targetId)) return hit;
+    }
+    return nullptr;
+}
+
 // A form control's <label>: one naming it with for=, else one wrapping it.
 std::string labelFor(const Element* el, Document* doc) {
     if (doc && !el->id().empty()) {
-        std::vector<Element*> labels;
-        try {
-            labels = doc->querySelectorAll("label[for=\"" + el->id() + "\"]");
-        } catch (...) {
-        }
-        for (const Element* l : labels) {
-            std::string t = renderedText(l);
-            if (!t.empty()) return t;
+        if (const Element* root = doc->documentElement()) {
+            if (const Element* l = findLabelForId(root, el->id())) {
+                std::string t = renderedText(l);
+                if (!t.empty()) return t;
+            }
         }
     }
     for (const Element* p = el->parentElement(); p; p = p->parentElement()) {

@@ -22,6 +22,7 @@ public:
     std::string nodeName() const override { return "#shadow-root"; }
 
     Element* host() const { return host_; }
+    void setHost(Element* host) { host_ = host; }
     Mode mode() const { return mode_; }
     std::string modeString() const { return mode_ == Mode::Open ? "open" : "closed"; }
 

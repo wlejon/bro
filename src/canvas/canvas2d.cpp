@@ -73,9 +73,11 @@ static bool startsWith(const std::string& s, const char* lit) {
 // alpha 127 (0.498) where every browser keeps 128, and the serialized form
 // then failed to read back as the value that was set.
 static uint8_t unitToByte(float v) {
+    if (!std::isfinite(v)) return 0;
     return static_cast<uint8_t>(std::lround(std::min(1.0f, std::max(0.0f, v)) * 255.0f));
 }
 static uint8_t channelToByte(float v) {
+    if (!std::isfinite(v)) return 0;
     return static_cast<uint8_t>(std::lround(std::min(255.0f, std::max(0.0f, v))));
 }
 
@@ -99,20 +101,21 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
             return true;
         }
         if (str.size() == 7) { // #RRGGBB
-            int rv = hexVal(str[1]) * 16 + hexVal(str[2]);
-            int gv = hexVal(str[3]) * 16 + hexVal(str[4]);
-            int bv = hexVal(str[5]) * 16 + hexVal(str[6]);
-            if (rv < 0 || gv < 0 || bv < 0) return false;
-            r = (uint8_t)rv; g = (uint8_t)gv; b = (uint8_t)bv;
+            int r0 = hexVal(str[1]), r1 = hexVal(str[2]);
+            int g0 = hexVal(str[3]), g1 = hexVal(str[4]);
+            int b0 = hexVal(str[5]), b1 = hexVal(str[6]);
+            if (r0 < 0 || r1 < 0 || g0 < 0 || g1 < 0 || b0 < 0 || b1 < 0) return false;
+            r = (uint8_t)(r0 * 16 + r1); g = (uint8_t)(g0 * 16 + g1); b = (uint8_t)(b0 * 16 + b1);
             return true;
         }
         if (str.size() == 9) { // #RRGGBBAA
-            int rv = hexVal(str[1]) * 16 + hexVal(str[2]);
-            int gv = hexVal(str[3]) * 16 + hexVal(str[4]);
-            int bv = hexVal(str[5]) * 16 + hexVal(str[6]);
-            int av = hexVal(str[7]) * 16 + hexVal(str[8]);
-            if (rv < 0 || gv < 0 || bv < 0 || av < 0) return false;
-            r = (uint8_t)rv; g = (uint8_t)gv; b = (uint8_t)bv; a = (uint8_t)av;
+            int r0 = hexVal(str[1]), r1 = hexVal(str[2]);
+            int g0 = hexVal(str[3]), g1 = hexVal(str[4]);
+            int b0 = hexVal(str[5]), b1 = hexVal(str[6]);
+            int a0 = hexVal(str[7]), a1 = hexVal(str[8]);
+            if (r0 < 0 || r1 < 0 || g0 < 0 || g1 < 0 || b0 < 0 || b1 < 0 || a0 < 0 || a1 < 0) return false;
+            r = (uint8_t)(r0 * 16 + r1); g = (uint8_t)(g0 * 16 + g1);
+            b = (uint8_t)(b0 * 16 + b1); a = (uint8_t)(a0 * 16 + a1);
             return true;
         }
         return false;
@@ -122,9 +125,11 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
     if (startsWith(str, "hsl")) {
         auto p = str.find('(');
         auto e = str.find(')');
-        if (p == std::string::npos || e == std::string::npos) return false;
+        if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         float vals[4] = {0, 0, 0, 1.0f};
-        parseNumberList(str.data() + p + 1, str.data() + e, vals, 4);
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
+            !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
         float h = std::fmod(vals[0], 360.0f);
         if (h < 0) h += 360.0f;
         float s = std::min(100.0f, std::max(0.0f, vals[1])) / 100.0f;
@@ -151,9 +156,11 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
     if (startsWith(str, "rgba")) {
         auto p = str.find('(');
         auto e = str.find(')');
-        if (p == std::string::npos || e == std::string::npos) return false;
+        if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         float vals[4] = {0, 0, 0, 1.0f};
-        parseNumberList(str.data() + p + 1, str.data() + e, vals, 4);
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
+            !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
         r = channelToByte(vals[0]);
         g = channelToByte(vals[1]);
         b = channelToByte(vals[2]);
@@ -163,10 +170,12 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
     if (startsWith(str, "rgb")) {
         auto p = str.find('(');
         auto e = str.find(')');
-        if (p == std::string::npos || e == std::string::npos) return false;
+        if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         // CSS Color 4 allows an alpha in plain rgb() too: rgb(1 2 3 / 0.5).
         float vals[4] = {0, 0, 0, 1.0f};
-        parseNumberList(str.data() + p + 1, str.data() + e, vals, 4);
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
+            !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
         a = unitToByte(vals[3]);
         r = channelToByte(vals[0]);
         g = channelToByte(vals[1]);
@@ -230,7 +239,21 @@ ParsedFont parseCSSFont(const std::string& font) {
             if (std::isdigit(static_cast<unsigned char>(t[j])) || t[j] == '.') {
                 isSize = true;
             } else if (isSize) {
-                pf.size = std::strtof(t.c_str(), nullptr);
+                char* endPtr = nullptr;
+                float sz = std::strtof(t.c_str(), &endPtr);
+                if (endPtr != t.c_str() && std::isfinite(sz) && sz > 0.0f) {
+                    std::string unit = endPtr;
+                    for (char& uc : unit) uc = static_cast<char>(std::tolower(static_cast<unsigned char>(uc)));
+                    if (unit == "pt") sz *= 96.0f / 72.0f;
+                    else if (unit == "pc") sz *= 16.0f;
+                    else if (unit == "in") sz *= 96.0f;
+                    else if (unit == "cm") sz *= 96.0f / 2.54f;
+                    else if (unit == "mm") sz *= 96.0f / 25.4f;
+                    else if (unit == "q") sz *= 96.0f / 101.6f;
+                    else if (unit == "em" || unit == "rem") sz *= 16.0f;
+                    else if (unit == "%") sz *= 0.16f;
+                    pf.size = sz;
+                }
                 // Everything after this token is the family list, taken
                 // verbatim — commas and internal spaces (e.g. "Segoe UI")
                 // must survive for comma-separated fallback resolution.

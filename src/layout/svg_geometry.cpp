@@ -50,9 +50,12 @@ struct FillBounds {
 // applies that when mapping into the parent's space). Returns false when the
 // element has no geometry (empty container, unresolved <use>, <text> without
 // metrics, non-rendered element).
-bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
-                     SvgTextMeasurer* meas, FillBounds& out, int depth) {
-    if (depth > 24) return false;
+bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
+                         SvgTextMeasurer* meas, FillBounds& out, int depth,
+                         std::vector<const dom::Element*>& activeUse, int& visited) {
+    constexpr int kMaxVisits = 16384;
+    if (!el || depth > 12 || visited >= kMaxVisits) return false;
+    ++visited;
     std::string tag = lower(el->tagName());
     if (isNonRendered(tag)) return false;
 
@@ -65,15 +68,16 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
     }
     if (tag == "rect" || tag == "image" || tag == "foreignobject") {
         float w = attrFloat(el, "width"), h = attrFloat(el, "height");
-        if (w < 0 || h < 0) return false;
         float x = attrFloat(el, "x"), y = attrFloat(el, "y");
+        if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(x) || !std::isfinite(y) || w < 0 || h < 0)
+            return false;
         out.join(x, y, x + w, y + h);
         return true;
     }
     if (tag == "circle") {
         float r = attrFloat(el, "r");
-        if (r < 0) return false;
         float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        if (!std::isfinite(r) || !std::isfinite(cx) || !std::isfinite(cy) || r < 0) return false;
         out.join(cx - r, cy - r, cx + r, cy + r);
         return true;
     }
@@ -81,22 +85,26 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
         float rx = attrFloat(el, "rx", -1.0f), ry = attrFloat(el, "ry", -1.0f);
         if (rx < 0) rx = ry; // rx="auto" tracks ry and vice versa
         if (ry < 0) ry = rx;
-        if (rx < 0 || ry < 0) return false;
         float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(cx) || !std::isfinite(cy) || rx < 0 || ry < 0)
+            return false;
         out.join(cx - rx, cy - ry, cx + rx, cy + ry);
         return true;
     }
     if (tag == "line") {
         float x1 = attrFloat(el, "x1"), y1 = attrFloat(el, "y1");
         float x2 = attrFloat(el, "x2"), y2 = attrFloat(el, "y2");
+        if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) || !std::isfinite(y2)) return false;
         out.join(std::min(x1, x2), std::min(y1, y2), std::max(x1, x2), std::max(y1, y2));
         return true;
     }
     if (tag == "polyline" || tag == "polygon") {
         std::vector<float> pts = parseNumberList(attrOf(el, "points"));
         if (pts.size() < 2) return false;
-        for (size_t i = 0; i + 1 < pts.size(); i += 2)
+        for (size_t i = 0; i + 1 < pts.size(); i += 2) {
+            if (!std::isfinite(pts[i]) || !std::isfinite(pts[i + 1])) continue;
             out.join(pts[i], pts[i + 1], pts[i], pts[i + 1]);
+        }
         return true;
     }
     if (tag == "path") {
@@ -114,19 +122,23 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
         if (href.size() < 2 || href[0] != '#') return false;
         const dom::Element* target = findById(idScope, href.substr(1));
         if (!target || target == el) return false;
+        if (std::find(activeUse.begin(), activeUse.end(), el) != activeUse.end() ||
+            std::find(activeUse.begin(), activeUse.end(), target) != activeUse.end())
+            return false;
+        activeUse.push_back(el);
+        struct PopGuard {
+            std::vector<const dom::Element*>& s;
+            ~PopGuard() { s.pop_back(); }
+        } pop{activeUse};
         std::string ttag = lower(target->tagName());
         if (ttag == "symbol" || ttag == "svg") {
-            // A referenced symbol/svg becomes a nested viewport at the
-            // use's x/y, sized by the use's width/height and mapped through
-            // the symbol's viewBox. (isNonRendered would reject the symbol
-            // in the plain path below — it only renders when used.)
             FillBounds cb;
             bool any = false;
             for (const dom::Element* child : target->children()) {
                 std::string ctag = lower(child->tagName());
                 if (isNonRendered(ctag)) continue;
                 FillBounds c1;
-                if (!localFillBounds(child, idScope, meas, c1, depth + 1)) continue;
+                if (!localFillBoundsImpl(child, idScope, meas, c1, depth + 1, activeUse, visited)) continue;
                 SkRect mapped = ownTransform(child, ctag)
                                     .mapRect(SkRect::MakeLTRB(c1.l, c1.t, c1.r, c1.b));
                 cb.joinRect(mapped);
@@ -144,9 +156,7 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
             return true;
         }
         FillBounds tb;
-        if (!localFillBounds(target, idScope, meas, tb, depth + 1)) return false;
-        // The referenced element is rendered as if cloned under <use>: its
-        // own transform applies, then the use's x/y translation.
+        if (!localFillBoundsImpl(target, idScope, meas, tb, depth + 1, activeUse, visited)) return false;
         SkMatrix m = ownTransform(target, ttag);
         m.postTranslate(attrFloat(el, "x"), attrFloat(el, "y"));
         SkRect mapped = m.mapRect(SkRect::MakeLTRB(tb.l, tb.t, tb.r, tb.b));
@@ -162,7 +172,7 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
             auto it = cs.find("display");
             if (it != cs.end() && it->second == "none") continue;
             FillBounds cb;
-            if (!localFillBounds(child, idScope, meas, cb, depth + 1)) continue;
+            if (!localFillBoundsImpl(child, idScope, meas, cb, depth + 1, activeUse, visited)) continue;
             SkRect mapped = ownTransform(child, ctag)
                                 .mapRect(SkRect::MakeLTRB(cb.l, cb.t, cb.r, cb.b));
             out.joinRect(mapped);
@@ -172,6 +182,13 @@ bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
     }
     // Unknown elements have no box.
     return false;
+}
+
+bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
+                     SvgTextMeasurer* meas, FillBounds& out, int depth) {
+    std::vector<const dom::Element*> activeUse;
+    int visited = 0;
+    return localFillBoundsImpl(el, idScope, meas, out, depth, activeUse, visited);
 }
 
 } // namespace

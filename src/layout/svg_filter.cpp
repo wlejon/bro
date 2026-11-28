@@ -198,6 +198,7 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
     };
 
     for (const dom::Element* fe : filter->children()) {
+        if (prims.size() >= 256 || data.size() >= 8u * 1024u * 1024u) break;
         const std::string tag = lower(fe->tagName());
         if (tag.rfind("fe", 0) != 0) continue;
         SvgFilterPrimitive p;
@@ -214,7 +215,7 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
             if (v.empty()) return;
             char* end = nullptr;
             float f = std::strtof(v.c_str(), &end);
-            if (end == v.c_str()) return;
+            if (end == v.c_str() || !std::isfinite(f)) return;
             const bool pct = *end == '%';
             if (primObb) out = (isSize ? 0.0f : bbStart) + (pct ? f / 100.0f : f) * bbSize;
             else out = pct ? f / 100.0f * vp : f;
@@ -353,9 +354,11 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
             p.kind = Kind::Flood;
             p.color = bromath::Color{0, 0, 0, 0};
             const dom::Element* target = hrefTarget(fe, ctx.root);
-            if (target && ctx.depth < SvgPaintCtx::kMaxDepth && p.w > 0 && p.h > 0) {
-                const int rw = std::clamp(static_cast<int>(std::ceil(p.w)), 1, 512);
-                const int rh = std::clamp(static_cast<int>(std::ceil(p.h)), 1, 512);
+            const bool validBox = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.w) &&
+                                  std::isfinite(p.h) && p.w > 0 && p.h > 0;
+            if (target && ctx.depth < SvgPaintCtx::kMaxDepth && ctx.visited < SvgPaintCtx::kMaxVisits && validBox) {
+                const int rw = static_cast<int>(std::clamp(std::ceil(p.w), 1.0f, 512.0f));
+                const int rh = static_cast<int>(std::clamp(std::ceil(p.h), 1.0f, 512.0f));
                 render::RasterRenderer rr;
                 rr.beginFrame(rw, rh);
                 rr.clear(bromath::Color{0, 0, 0, 0});
@@ -386,13 +389,13 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
                     if (rr.surface()->readPixels(info, px.data(), static_cast<size_t>(rw) * 4, 0, 0))
                         packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
                 }
-            } else if (!target && ctx.images && *ctx.images && p.w > 0 && p.h > 0) {
+            } else if (!target && ctx.images && *ctx.images && validBox) {
                 const std::string& href = hrefOf(fe);
                 std::shared_ptr<const render::DecodedImage> img = href.empty() ? nullptr : (*ctx.images)(href);
                 if (img) {
                     if (img->isSvg && img->rgba.empty()) {
-                        const int rw = std::clamp(static_cast<int>(std::ceil(p.w)), 1, 512);
-                        const int rh = std::clamp(static_cast<int>(std::ceil(p.h)), 1, 512);
+                        const int rw = static_cast<int>(std::clamp(std::ceil(p.w), 1.0f, 512.0f));
+                        const int rh = static_cast<int>(std::clamp(std::ceil(p.h), 1.0f, 512.0f));
                         render::RasterRenderer rr;
                         rr.beginFrame(rw, rh);
                         rr.clear(bromath::Color{0, 0, 0, 0});

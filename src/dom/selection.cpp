@@ -170,10 +170,8 @@ void Selection::extend(Node* node, int offset) {
     Range probe;
     probe.setStart(anchorN, anchorO);
     probe.setEnd(anchorN, anchorO);
-    probe.setEnd(node, offset);
-    if (probe.startContainer() == node && probe.startOffset() == offset &&
-        !(anchorN == node && anchorO == offset)) {
-        // new point normalized to start -> it's before anchor
+    if (probe.comparePoint(node, offset) < 0) {
+        // new point is strictly before anchor
         range_->setStart(node, offset);
         range_->setEnd(anchorN, anchorO);
         direction_ = Backward;

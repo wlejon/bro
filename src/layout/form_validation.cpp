@@ -45,7 +45,7 @@ bool parseInt(const std::string& s, int& out) {
 }
 
 bool parseDouble(const std::string& s, double& out) {
-    try { size_t n = 0; double v = std::stod(s, &n); if (n != s.size()) return false; out = v; return true; }
+    try { size_t n = 0; double v = std::stod(s, &n); if (n != s.size() || !std::isfinite(v)) return false; out = v; return true; }
     catch (...) { return false; }
 }
 

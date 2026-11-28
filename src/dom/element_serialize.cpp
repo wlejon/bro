@@ -48,6 +48,7 @@ void Element::setTextContent(const std::string& text) {
         // empty text nodes, so the tree really does change shape.
         if (!text.empty()) {
             existing->setData(text);
+            if (tag_ == "STYLE" && document_) document_->markStyleElementChanged();
             markDirty();
             return;
         }

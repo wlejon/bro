@@ -159,13 +159,53 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
             }
         }
 
-        auto trIt = cs.find("transform");
-        bool hasT = (trIt != cs.end() && !trIt->second.empty()
-                     && trIt->second != "none");
-        if (!hasT && persp <= 0) continue;
+        auto propVal = [&cs](const char* name) -> std::string_view {
+            auto it = cs.find(name);
+            if (it == cs.end() || it->second.empty() || it->second == "none") return {};
+            return it->second;
+        };
+        auto splitWs = [](std::string_view sv) {
+            std::vector<std::string_view> out;
+            for (size_t i = 0; i < sv.size(); ) {
+                while (i < sv.size() && (sv[i] == ' ' || sv[i] == '\t' || sv[i] == '\n')) ++i;
+                size_t j = i;
+                while (j < sv.size() && sv[j] != ' ' && sv[j] != '\t' && sv[j] != '\n') ++j;
+                if (j > i) out.push_back(sv.substr(i, j - i));
+                i = j;
+            }
+            return out;
+        };
+        const std::string_view trV = propVal("translate");
+        const std::string_view roV = propVal("rotate");
+        const std::string_view scV = propVal("scale");
+        const std::string_view tfV = propVal("transform");
+        if (trV.empty() && roV.empty() && scV.empty() && tfV.empty() && persp <= 0) continue;
 
         Matrix3D mat;
-        if (hasT) mat = htmlayout::css::parseTransform3D(trIt->second, f.bw, f.bh);
+        auto concatCss = [&](const std::string& fn) {
+            mat = mat * htmlayout::css::parseTransform3D(fn, f.bw, f.bh);
+        };
+        if (!trV.empty()) {
+            auto t = splitWs(trV);
+            if (t.size() == 1) concatCss("translateX(" + std::string(t[0]) + ")");
+            else if (t.size() == 2) concatCss("translate(" + std::string(t[0]) + "," + std::string(t[1]) + ")");
+            else if (t.size() >= 3) concatCss("translate3d(" + std::string(t[0]) + "," + std::string(t[1]) + "," + std::string(t[2]) + ")");
+        }
+        if (!roV.empty()) {
+            auto r = splitWs(roV);
+            if (r.size() == 1) concatCss("rotate(" + std::string(r[0]) + ")");
+            else if (r.size() == 2 && (r[0] == "x" || r[0] == "X")) concatCss("rotateX(" + std::string(r[1]) + ")");
+            else if (r.size() == 2 && (r[0] == "y" || r[0] == "Y")) concatCss("rotateY(" + std::string(r[1]) + ")");
+            else if (r.size() == 2 && (r[0] == "z" || r[0] == "Z")) concatCss("rotateZ(" + std::string(r[1]) + ")");
+            else if (r.size() >= 4) concatCss("rotate3d(" + std::string(r[0]) + "," + std::string(r[1]) + "," + std::string(r[2]) + "," + std::string(r[3]) + ")");
+        }
+        if (!scV.empty()) {
+            auto s = splitWs(scV);
+            if (s.size() == 1) concatCss("scale(" + std::string(s[0]) + ")");
+            else if (s.size() == 2) concatCss("scale(" + std::string(s[0]) + "," + std::string(s[1]) + ")");
+            else if (s.size() >= 3) concatCss("scale3d(" + std::string(s[0]) + "," + std::string(s[1]) + "," + std::string(s[2]) + ")");
+        }
+        if (!tfV.empty()) mat = mat * htmlayout::css::parseTransform3D(tfV, f.bw, f.bh);
         if (mat.isIdentity() && persp <= 0) continue;
 
         float ox = f.bw * 0.5f, oy = f.bh * 0.5f, oz = 0.0f;

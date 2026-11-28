@@ -120,7 +120,7 @@ bool pumpImageLoads() {
     g_lastSettled = settled;
 
     // Settle into a batch first: a waiter may start another load.
-    std::vector<std::pair<dom::Element*, PendingLoad>> done;
+    std::vector<PendingLoad> done;
     auto& list = pending();
     for (auto it = list.begin(); it != list.end();) {
         dom::Element* el = it->el.get();
@@ -132,10 +132,12 @@ bool pumpImageLoads() {
             ++it;
             continue;
         }
-        done.emplace_back(el, std::move(*it));
+        done.emplace_back(std::move(*it));
         it = list.erase(it);
     }
-    for (auto& [el, load] : done) {
+    for (auto& load : done) {
+        dom::Element* el = load.el.get();
+        if (!el) continue;
         const bool ok = load.req->ready();
         if (ok)
             available(el, load.src, load.req);

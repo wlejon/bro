@@ -97,9 +97,11 @@ bool Document::reconcileStyleElements() {
                           retainedSheets_.end());
     if (retainedSheets_.size() != before) changed = true;
 
-    std::unordered_map<const Element*, RetainedSheet*> byOwner;
-    for (auto& rs : retainedSheets_)
-        if (rs.owner && !rs.scope) byOwner.emplace(rs.owner, &rs);
+    std::unordered_map<const Element*, size_t> byOwner;
+    for (size_t idx = 0; idx < retainedSheets_.size(); ++idx) {
+        const auto& rs = retainedSheets_[idx];
+        if (rs.owner && !rs.scope) byOwner.emplace(rs.owner, idx);
+    }
     bool appendedOnly = true;   // every new sheet comes after every existing one
     bool hasAdopted = false;
     for (auto& rs : retainedSheets_) hasAdopted = hasAdopted || (rs.adopted && !rs.scope);
@@ -113,7 +115,7 @@ bool Document::reconcileStyleElements() {
         auto it = byOwner.find(e);
         if (it != byOwner.end()) {
             if (seenNew) appendedOnly = false;
-            RetainedSheet& rs = *it->second;
+            RetainedSheet& rs = retainedSheets_[it->second];
             if (rs.edited) continue;
             std::string css = e->textContent();
             if (css == rs.source) continue;
@@ -210,12 +212,10 @@ void Document::setAdoptedSheets(void* scope, const std::vector<std::string>& css
 void Document::forgetSheetOwner(const Element* owner) {
     for (auto& rs : retainedSheets_) {
         if (rs.owner != owner) continue;
-        // A shadow tree's sheet stays scoped to its root, which may live on;
-        // a document sheet goes at the next reconcile.
         rs.owner = nullptr;
-        if (!rs.scope) {
+        if (!rs.adopted) {
+            rs.scope = nullptr;
             rs.disabled = true;
-            rs.adopted = false;
             sheetsStale_ = true;
             styleElsDirty_ = true;
         }

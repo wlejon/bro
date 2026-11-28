@@ -39,7 +39,10 @@ static constexpr uint32_t kMaxStreamChannels = 2;
 
 ElVideo::ElVideo(render::Renderer* renderer) : renderer_(renderer) {}
 ElVideo::~ElVideo() {
+    *alive_ = false;
     closeStreamingAudio();
+    stopAudioPlayback();
+    if (audioEngine_ && audioClipId_ >= 0) { audioEngine_->deleteClip(audioClipId_); audioClipId_ = -1; }
     delete pipeline_;
 }
 
@@ -50,6 +53,7 @@ void ElVideo::unload() {
     // audio playing under the new video.
     closeStreamingAudio();
     stopAudioPlayback();
+    if (audioEngine_ && audioClipId_ >= 0) audioEngine_->deleteClip(audioClipId_);
     audioClipId_ = -1;
     delete pipeline_;
     pipeline_ = nullptr;
@@ -477,7 +481,8 @@ bool ElVideo::isPlaying() const { return pipeline_ && pipeline_->isPlaying(); }
 // and pays for exactly the pictures it displays; what it does NOT pay for is
 // the audio ring, which `reanchorAudio` still defers while paused.
 void ElVideo::seekTo(double seconds) {
-    if (!pipeline_) return;
+    if (!pipeline_ || !std::isfinite(seconds)) return;
+    if (seconds < 0.0) seconds = 0.0;
     auto ns = static_cast<bro::video::TimeNs>(seconds * 1e9);
     const bool deferAudio = !pipeline_->isPlaying();
     pipeline_->seekTo(ns);
@@ -489,11 +494,11 @@ int ElVideo::stepFrame(int frames) {
     if (!pipeline_ || frames == 0) return 0;
     const bool deferAudio = !pipeline_->isPlaying();
     const int dir = frames > 0 ? 1 : -1;
-    const int want = frames > 0 ? frames : -frames;
-    int done = 0;
+    const int64_t want = frames > 0 ? frames : -static_cast<int64_t>(frames);
+    int64_t done = 0;
     while (done < want && pipeline_->stepFrame(dir)) ++done;
     if (done > 0) reanchorAudio(currentTime(), deferAudio);
-    return done;
+    return static_cast<int>(done);
 }
 
 // Shared tail of every deliberate jump in the timeline.
@@ -588,6 +593,7 @@ bool ElVideo::isSeeking() const {
 }
 
 void ElVideo::setVolume(double v) {
+    if (!std::isfinite(v)) return;
     if (v < 0.0) v = 0.0;
     if (v > 1.0) v = 1.0;
     if (volume_ == v) return;
@@ -644,6 +650,7 @@ void ElVideo::setMuted(bool m) {
 }
 
 void ElVideo::setPlaybackRate(double r) {
+    if (!std::isfinite(r)) return;
     if (r <= 0.0) r = 1.0;
     playbackRate_ = r;
     if (pipeline_) pipeline_->setRate(r);
@@ -792,6 +799,7 @@ const uint8_t* ElVideo::currentFrameRgba(int* outW, int* outH) {
 }
 
 void ElVideo::pumpEvents(bool advanceClock) {
+    const std::shared_ptr<bool> alive = alive_;
     // The load algorithm's own events, which come with or without a pipeline:
     // `emptied` for the resource it dropped, `error` for one it could not open.
     if (elem_ && pendingEmptied_) {
@@ -799,12 +807,14 @@ void ElVideo::pumpEvents(bool advanceClock) {
         dom::Event evt("emptied", false, false);
         evt.setIsTrusted(true);
         dom::dispatchDomEvent(elem_, evt);
+        if (!*alive) return;
     }
     if (elem_ && pendingError_) {
         pendingError_ = false;
         dom::Event evt("error", false, false);
         evt.setIsTrusted(true);
         dom::dispatchDomEvent(elem_, evt);
+        if (!*alive) return;
     }
     if (!pipeline_) return;
     // Keep the audio ring ahead of the mixer. Deliberately before the jsCtx_
@@ -820,101 +830,62 @@ void ElVideo::pumpEvents(bool advanceClock) {
     if (advanceClock && !pipeline_->hasVideo()) pipeline_->advance();
     if (!elem_) return;
 
-    // loadedmetadata fires once after a successful open(). HTMLMediaElement
-    // fires loadedmetadata even before the first frame has been decoded, but
-    // at this point we've already primed one frame so dimensions/duration are
-    // known — consistent with readyState >= HAVE_METADATA.
-    if (pendingLoadedMetadata_) {
-        pendingLoadedMetadata_ = false;
-        dom::Event evt("loadedmetadata", false, false);
+    auto fire = [&](const char* type) -> bool {
+        dom::Event evt(type, false, false);
         evt.setIsTrusted(true);
         dom::dispatchDomEvent(elem_, evt);
-        // durationchange fires alongside loadedmetadata when duration first
-        // becomes known. Also fires if duration changes later (e.g. on reload).
+        return *alive && pipeline_ != nullptr && elem_ != nullptr;
+    };
+
+    if (pendingLoadedMetadata_) {
+        pendingLoadedMetadata_ = false;
+        if (!fire("loadedmetadata")) return;
         const double dur = duration();
         if (dur != lastDurationSec_) {
             lastDurationSec_ = dur;
-            dom::Event devt("durationchange", false, false);
-            devt.setIsTrusted(true);
-            dom::dispatchDomEvent(elem_, devt);
+            if (!fire("durationchange")) return;
         }
-        dom::Event canplay("canplay", false, false);
-        canplay.setIsTrusted(true);
-        dom::dispatchDomEvent(elem_, canplay);
+        if (!fire("canplay")) return;
     }
 
-    // canplaythrough: bro predecodes audio into a single clip and demuxes
-    // video from a local file, so once metadata + first frame are ready we
-    // can assert the stream will play through without buffering.
     if (pendingCanPlayThrough_ && !pendingLoadedMetadata_ && isReady()) {
         pendingCanPlayThrough_ = false;
-        dom::Event evt("canplaythrough", false, false);
-        evt.setIsTrusted(true);
-        dom::dispatchDomEvent(elem_, evt);
+        if (!fire("canplaythrough")) return;
     }
 
     const double t = currentTime();
 
-    // waiting / playing: while the clock advances but no decoded frame is
-    // available, the element is "stalled at the edge of decoded data". Fire
-    // 'waiting' when that happens, 'playing' when a frame appears again.
-    // A file with no picture is never "stalled at the edge of decoded data":
-    // there is no decoded data to be at the edge of, and testing hasFrame()
-    // would leave it firing 'waiting' for the whole of its length.
     if (pipeline_->isPlaying() && !pipeline_->isEnded() && pipeline_->hasVideo()) {
         const bool hasFrame = pipeline_->hasFrame();
         if (!hasFrame && !waiting_) {
             waiting_ = true;
-            dom::Event evt("waiting", false, false);
-            evt.setIsTrusted(true);
-            dom::dispatchDomEvent(elem_, evt);
+            if (!fire("waiting")) return;
         } else if (hasFrame && waiting_) {
             waiting_ = false;
-            dom::Event evt("playing", false, false);
-            evt.setIsTrusted(true);
-            dom::dispatchDomEvent(elem_, evt);
+            if (!fire("playing")) return;
         }
     } else if (waiting_ && !pipeline_->isPlaying()) {
-        // Paused while waiting — drop the flag so a later play() can recover.
         waiting_ = false;
     }
 
-    // timeupdate: throttle to kTimeUpdateIntervalSec of media time. Fires
-    // while playing OR after a seek (seekTo resets lastTimeUpdateSec_).
     if (pipeline_->isPlaying() || lastTimeUpdateSec_ < 0.0) {
         if (lastTimeUpdateSec_ < 0.0 ||
             std::fabs(t - lastTimeUpdateSec_) >= kTimeUpdateIntervalSec) {
             lastTimeUpdateSec_ = t;
-            dom::Event evt("timeupdate", false, false);
-            evt.setIsTrusted(true);
-            dom::dispatchDomEvent(elem_, evt);
+            if (!fire("timeupdate")) return;
         }
     }
 
-    // ended: fire once when the resource is over — see isEnded(), which is
-    // where the "over" is decided and why it is not simply the last picture.
     if (!endedFired_ && isEnded() && isReady()) {
         endedFired_ = true;
-        pipeline_->pause();
-        stopAudioPlayback();
-        // When loop is set, rewind and resume instead of firing ended — matches
-        // HTMLMediaElement.loop behavior (no ended event while looping). The
-        // markup's loop attribute counts as much as the property: the
-        // property's setter is what sets loop_, and a parsed attribute never
-        // went through it.
-        if (loop_ || (elem_ && elem_->hasAttribute("loop"))) {
-            seekTo(0.0);
+        if (loop_ || elem_->hasAttribute("loop")) {
+            if (audioStreamId_ < 0) stopAudioPlayback();
             pipeline_->play();
-            if (audioStreamId_ >= 0 && audioEngine_) {
-                audioEngine_->setPlaybackPlaying(audioStreamId_, true);
-            } else if (audioClipId_ >= 0 && !muted_) {
-                startAudioPlayback(0.0);
-            }
-            endedFired_ = false;
+            seekTo(0.0);
         } else {
-            dom::Event evt("ended", false, false);
-            evt.setIsTrusted(true);
-            dom::dispatchDomEvent(elem_, evt);
+            pipeline_->pause();
+            stopAudioPlayback();
+            fire("ended");
         }
     }
 }
@@ -969,6 +940,7 @@ void ElVideo::setVolume(double v) {
 }
 void ElVideo::setMuted(bool m) { muted_ = m; }
 void ElVideo::setPlaybackRate(double r) {
+    if (!std::isfinite(r)) return;
     if (r <= 0.0) r = 1.0;
     playbackRate_ = r;
 }

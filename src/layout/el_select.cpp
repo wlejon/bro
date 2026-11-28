@@ -21,60 +21,64 @@ std::vector<ElSelect::Option> ElSelect::getOptions() const {
     std::vector<Option> opts;
     if (!elem_) return opts;
 
-    // Walk DOM children looking for <option> elements
-    for (auto* child : elem_->children()) {
-        if (child->tagName() != "OPTION" && child->tagName() != "option") continue;
+    auto collect = [&](auto&& self, dom::Element* parent) -> void {
+        for (auto* child : parent->children()) {
+            const std::string& tag = child->tagName();
+            if (tag == "OPTGROUP" || tag == "optgroup") {
+                self(self, child);
+                continue;
+            }
+            if (tag != "OPTION" && tag != "option") continue;
 
-        Option opt;
-        opt.value = child->getAttribute("value");
+            Option opt;
+            opt.value = child->getAttribute("value");
 
-        // Get text content
-        std::string text = child->textContent();
-        // Trim whitespace
-        while (!text.empty() && (text.front() == ' ' || text.front() == '\n' || text.front() == '\t'))
-            text.erase(text.begin());
-        while (!text.empty() && (text.back() == ' ' || text.back() == '\n' || text.back() == '\t'))
-            text.pop_back();
-        opt.text = text;
+            std::string text = child->textContent();
+            while (!text.empty() && (text.front() == ' ' || text.front() == '\n' || text.front() == '\t'))
+                text.erase(text.begin());
+            while (!text.empty() && (text.back() == ' ' || text.back() == '\n' || text.back() == '\t'))
+                text.pop_back();
+            opt.text = text;
 
-        // Spec: an option's value is its text only when there is NO value
-        // attribute. An explicit value="" stays "" — placeholder options
-        // (<option value="">pick one…</option>) rely on select.value === ''.
-        if (!child->hasAttribute("value")) opt.value = opt.text;
+            if (!child->hasAttribute("value")) opt.value = opt.text;
 
-        // text-transform is a rendering property and inherits into the option,
-        // so it applies to the label the control paints — both the closed
-        // select and the dropdown, which both read this list. Applied after
-        // the value fallback above: the value the page reads back is the
-        // author's string, never the uppercased one.
-        {
-            const auto& style = child->computedStyle();
-            auto tt = style.find("text-transform");
-            if (tt != style.end() && !tt->second.empty())
-                opt.text = DrawTraversal::applyTextTransform(opt.text, tt->second);
+            {
+                const auto& style = child->computedStyle();
+                auto tt = style.find("text-transform");
+                if (tt != style.end() && !tt->second.empty())
+                    opt.text = DrawTraversal::applyTextTransform(opt.text, tt->second);
+            }
+            opts.push_back(std::move(opt));
         }
-        opts.push_back(std::move(opt));
-    }
+    };
+    collect(collect, elem_);
     return opts;
 }
 
 void ElSelect::initSelectedIndex() {
     if (!elem_) return;
-    // A value assigned through element.selectedIndex before this control existed
-    // wins over the markup default — the script spoke last.
     if (elem_->hasPendingSelectedIndex()) {
         selectedIndex_ = elem_->pendingSelectedIndex();
         return;
     }
     int idx = 0;
-    for (auto* child : elem_->children()) {
-        if (child->tagName() != "OPTION" && child->tagName() != "option") continue;
-        if (child->hasAttribute("selected")) {
-            selectedIndex_ = idx;
-            return;
+    auto findSel = [&](auto&& self, dom::Element* parent) -> bool {
+        for (auto* child : parent->children()) {
+            const std::string& tag = child->tagName();
+            if (tag == "OPTGROUP" || tag == "optgroup") {
+                if (self(self, child)) return true;
+                continue;
+            }
+            if (tag != "OPTION" && tag != "option") continue;
+            if (child->hasAttribute("selected")) {
+                selectedIndex_ = idx;
+                return true;
+            }
+            ++idx;
         }
-        ++idx;
-    }
+        return false;
+    };
+    findSel(findSel, elem_);
 }
 
 render::FontRef ElSelect::getFontRef() const {
@@ -131,7 +135,7 @@ void ElSelect::draw(render::Renderer* renderer,
                     float docOffsetX, float docOffsetY) {
     if (!renderer || !elem_) return;
 
-    // Use the caller's renderer (raster thread has its own)
+    struct RendererGuard { render::Renderer*& slot; render::Renderer* prev; ~RendererGuard() { if (prev) slot = prev; } } rguard{renderer_, renderer_};
     renderer_ = renderer;
 
     float x = box.contentRect.x + offsetX;

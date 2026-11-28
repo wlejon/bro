@@ -44,7 +44,7 @@ struct ScrollLayerSource {
     /// stacking-context walk puts them (`piece` of them, this pass).
     enum Part : uint8_t { Content = 0, ThumbV = 1, ThumbH = 2, Piece = 3 };
     uint8_t part = Content;
-    uint16_t piece = 0;
+    uint32_t piece = 0;
 };
 
 /// A DMA-BUF client buffer: foreign toplevel or client surface imported via brodmabuf

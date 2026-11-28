@@ -119,6 +119,7 @@ int clusterPrev(const std::string& text, size_t start, size_t end,
 int clusterNext(const std::string& text, size_t start, size_t end,
                        int pos, const render::FontRef& fr, render::Renderer* r) {
     const int hi = static_cast<int>(std::min(end, text.size()));
+    if (pos < static_cast<int>(start)) pos = static_cast<int>(start);
     if (pos >= hi) return hi;
     if (const render::ShapedRun* run = shapedRunFor(text, start, end, fr, r)) {
         auto span = run->clusterRange(static_cast<size_t>(pos) - start);

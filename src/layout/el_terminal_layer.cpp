@@ -24,8 +24,9 @@ void ElTerminal::draw(render::Renderer* renderer, float x, float y, float w, flo
     if (!m.frame) m.frame = m.session->acquireFrame();
     if (!m.frame || !renderer || w <= 0 || h <= 0) return;
     m.layerDirty = false;  // what is shown has been painted (inline or into the layer)
+    std::string fontFamily;
     terminal::PaintOptions opts;
-    opts.font = m.font();  // family views m.family, stable for the paint
+    opts.font = m.fontSnapshot(fontFamily);
     opts.focused = m.focused;
     opts.blinkOn = m.blinkOn;
     opts.preedit = preedit_;

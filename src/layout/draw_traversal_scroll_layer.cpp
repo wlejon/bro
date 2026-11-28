@@ -288,7 +288,7 @@ void DrawTraversal::paintScrollPiece(dom::Element* scroller, std::vector<WalkIte
     LayerBreak lb;
     lb.element = scroller;
     lb.source = render::ScrollLayerSource{scroller->nodeId(), scrollLayerHost_->scrollLayerPass(),
-                                          render::ScrollLayerSource::Piece, static_cast<uint16_t>(index)};
+                                          render::ScrollLayerSource::Piece, index};
     lb.quad = pl.quad;
     noteVolatile(SpanMiss::LayerBreak);
     layerBreakCb_(lb);

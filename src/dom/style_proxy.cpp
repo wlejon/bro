@@ -3,10 +3,39 @@
 #include "dom/document.h"
 #include "css/properties.h"
 #include <algorithm>
-#include <sstream>
 #include <cctype>
+#include <sstream>
+#include <string_view>
 
 namespace bro::dom {
+
+namespace {
+
+struct StyleAttrNoticeGuard {
+    Document* doc = nullptr;
+    Element* owner = nullptr;
+    std::string oldValue;
+
+    explicit StyleAttrNoticeGuard(Element* el, const StyleProxy& proxy) : owner(el) {
+        if (!el) return;
+        Document* d = el->document();
+        if (!d || !d->hasMutationObservers()) return;
+        doc = d;
+        oldValue = proxy.cssText();
+    }
+    ~StyleAttrNoticeGuard() {
+        if (!doc || !owner) return;
+        static const std::string kStyleAttr("style");
+        Document::MutationNotice notice;
+        notice.kind = Document::MutationNotice::Kind::Attributes;
+        notice.target = owner;
+        notice.attributeName = &kStyleAttr;
+        notice.oldValue = &oldValue;
+        doc->notifyMutation(notice);
+    }
+};
+
+}  // namespace
 
 StyleProxy::StyleProxy(Element* owner)
     : owner_(owner)
@@ -46,6 +75,7 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
     // Skip if value unchanged — avoids expensive style sync + layout
     auto it = properties_.find(name);
     if (it != properties_.end() && it->second == value) return;
+    StyleAttrNoticeGuard notice(owner_, *this);
     properties_[name] = value;
     invalidateCssText();
     // `el.style.border = 'inherit'` ties this element to a parent property that
@@ -71,10 +101,11 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
 }
 
 void StyleProxy::removeProperty(const std::string& name) {
-    if (properties_.erase(name) > 0) {
-        invalidateCssText();
-        if (owner_) owner_->markStyleDirty();   // see setProperty
-    }
+    if (properties_.find(name) == properties_.end()) return;
+    StyleAttrNoticeGuard notice(owner_, *this);
+    properties_.erase(name);
+    invalidateCssText();
+    if (owner_) owner_->markStyleDirty();   // see setProperty
 }
 
 const std::string& StyleProxy::cssText() const {
@@ -95,34 +126,42 @@ const std::string& StyleProxy::cssText() const {
 }
 
 void StyleProxy::setCssText(const std::string& text) {
+    StyleAttrNoticeGuard notice(owner_, *this);
     properties_.clear();
     invalidateCssText();
 
-    // Parse "key: value; key: value; ..." format
-    std::istringstream iss(text);
-    std::string declaration;
-    while (std::getline(iss, declaration, ';')) {
-        auto colonPos = declaration.find(':');
-        if (colonPos == std::string::npos) continue;
+    auto trim = [](std::string_view sv) -> std::string {
+        size_t s = 0;
+        while (s < sv.size() && std::isspace(static_cast<unsigned char>(sv[s]))) ++s;
+        size_t e = sv.size();
+        while (e > s && std::isspace(static_cast<unsigned char>(sv[e - 1]))) --e;
+        return std::string(sv.substr(s, e - s));
+    };
 
-        std::string key = declaration.substr(0, colonPos);
-        std::string val = declaration.substr(colonPos + 1);
-
-        // Trim whitespace
-        auto trimStart = [](std::string& s) {
-            s.erase(s.begin(), std::find_if(s.begin(), s.end(),
-                [](unsigned char c) { return !std::isspace(c); }));
-        };
-        auto trimEnd = [](std::string& s) {
-            s.erase(std::find_if(s.rbegin(), s.rend(),
-                [](unsigned char c) { return !std::isspace(c); }).base(), s.end());
-        };
-
-        trimStart(key);
-        trimEnd(key);
-        trimStart(val);
-        trimEnd(val);
-
+    // Parse "key: value; key: value; ..." while ignoring ';' inside quotes or parentheses.
+    size_t start = 0;
+    int parenDepth = 0;
+    char quote = 0;
+    const size_t n = text.size();
+    for (size_t i = 0; i <= n; ++i) {
+        if (i < n) {
+            const char c = text[i];
+            if (quote) {
+                if (c == '\\' && i + 1 < n) { ++i; continue; }
+                if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') { quote = c; continue; }
+            if (c == '(') { ++parenDepth; continue; }
+            if (c == ')' && parenDepth > 0) { --parenDepth; continue; }
+            if (c != ';' || parenDepth > 0) continue;
+        }
+        const std::string_view decl(text.data() + start, i - start);
+        start = i + 1;
+        const size_t colonPos = decl.find(':');
+        if (colonPos == std::string_view::npos) continue;
+        std::string key = trim(decl.substr(0, colonPos));
+        std::string val = trim(decl.substr(colonPos + 1));
         if (!key.empty() && !val.empty()) {
             properties_[key] = val;
             if (val == "inherit") noteIfForcedInherit(key);   // see setProperty

@@ -338,13 +338,15 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                         gap = parseLengthPx(cgIt->second, w);
                     }
                     int count = 1;
+                    constexpr int kMaxColumnRules = 1024;
                     if (hasCount) {
-                        count = std::max(1, std::atoi(ccIt->second.c_str()));
+                        count = std::clamp(std::atoi(ccIt->second.c_str()), 1, kMaxColumnRules);
                     } else {
                         float colW = parseLengthPx(cwIt->second, w);
-                        if (colW > 0) {
-                            count = std::max(1, static_cast<int>(
-                                (w + gap) / (colW + gap)));
+                        if (std::isfinite(colW) && std::isfinite(gap) && colW > 0.0f && (colW + gap) > 0.0f) {
+                            const double raw = std::floor(static_cast<double>(w + gap) / static_cast<double>(colW + gap));
+                            if (std::isfinite(raw))
+                                count = static_cast<int>(std::clamp(raw, 1.0, static_cast<double>(kMaxColumnRules)));
                         }
                     }
                     float colW = (w - gap * (count - 1)) / count;

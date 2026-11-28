@@ -443,7 +443,8 @@ public:
     bool classChangeAffectsSiblings(const std::string& oldCls,
                                     const std::string& newCls) const;
     bool siblingQualifiers() const;
-    void promoteLayoutDirty() { layoutDirty_ = true; }
+    void promoteLayoutDirty() { layoutDirty_ = true; ++mutationEpoch_; }
+    void markStyleElementChanged() { styleElsDirty_ = true; }
     bool isDirty() const { return dirty_; }
     bool isLayoutDirty() const { return layoutDirty_; }
     void clearDirty() { dirty_ = false; layoutDirty_ = false; }
@@ -814,6 +815,7 @@ private:
     bool structureDirty_ = false;
     bool rebuildLayoutTree_ = false;
     bool styleElsDirty_ = false;  // a <style> may need adding to the cascade
+    bool hadGeneratedContent_ = false;
     bool fullLayout_ = true;
     // The cascade (or an inline write) forced `inherit` on a non-inherited
     // property somewhere, so resolveStylesRecursive cannot scope a restyle by

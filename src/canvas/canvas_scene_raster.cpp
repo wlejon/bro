@@ -13,11 +13,14 @@
 #include <include/core/SkPixmap.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace bro::canvas {
 
 void CanvasScene::stageCommandsForRaster() {
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    stagedRasterOnly_.store(preferRaster_ || isOrphaned(), std::memory_order_release);
     if (commands_.empty()) return;
     if (stagedCommands_.empty()) {
         std::swap(commands_, stagedCommands_);
@@ -59,11 +62,17 @@ static bool tryStreamingPutImageDataFastPath(SkSurface* surface,
         const CanvasCmd& cmd = cmds[i];
         if (cmd.type != CanvasCmd::kPutImageData || !cmd.src.isEmpty() || !cmd.img) return false;
         if (!cmd.img->peekPixels(&pms[i])) return false;
+        if (!std::isfinite(cmd.p[0]) || !std::isfinite(cmd.p[1]) ||
+            cmd.p[0] < -1e7f || cmd.p[0] > 1e7f || cmd.p[1] < -1e7f || cmd.p[1] > 1e7f)
+            return false;
         const int dx = static_cast<int>(cmd.p[0]);
         const int dy = static_cast<int>(cmd.p[1]);
         // writePixels will clip silently to the surface, but reject obviously
         // bad offsets so we do not mask an engine bug with an empty write.
-        if (dx + pms[i].width() <= 0 || dy + pms[i].height() <= 0 || dx >= sw || dy >= sh) return false;
+        if (static_cast<int64_t>(dx) + pms[i].width() <= 0 ||
+            static_cast<int64_t>(dy) + pms[i].height() <= 0 ||
+            dx >= sw || dy >= sh)
+            return false;
         rects[i] = SkIRect::MakeXYWH(dx, dy, pms[i].width(), pms[i].height());
     }
     for (size_t i = 0; i < cmds.size(); ++i) {
@@ -261,13 +270,13 @@ bool CanvasScene::adoptImage(std::vector<CanvasCmd>& cmds) {
     return adopted_ != nullptr;
 }
 
-void CanvasScene::releaseAdopted(const std::vector<CanvasCmd>& cmds) {
+void CanvasScene::releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceRaster, bool checkOrphaned) {
     if (!adopted_) return;
     sk_sp<SkImage> was = std::move(adopted_);
     // surface_ was the image drawn at the size it showed at (showAdopted).
     surface_.reset();
     surfWidth_ = surfHeight_ = 0;
-    SkCanvas* c = skCanvas();
+    SkCanvas* c = skCanvas(forceRaster, checkOrphaned);
     if (c && (cmds.empty() || cmds.front().type != CanvasCmd::kReset)) {
         c->save();
         c->resetMatrix();
@@ -288,6 +297,7 @@ void CanvasScene::showAdopted(float cssW, float cssH, bool fresh) {
     };
     const int w = fit(cssW, adopted_->width());
     const int h = fit(cssH, adopted_->height());
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     if (!fresh && surface_ && surfWidth_ == w && surfHeight_ == h) return;
     auto lock = g->lock();
     if (!surface_ || surfWidth_ != w || surfHeight_ != h) {
@@ -306,24 +316,37 @@ void CanvasScene::showAdopted(float cssW, float cssH, bool fresh) {
 }
 
 void CanvasScene::flushStagedCommands() {
-    if (stagedCommands_.empty()) return;
+    std::vector<CanvasCmd> cmds;
+    {
+        std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+        if (stagedCommands_.empty()) return;
+        std::swap(cmds, stagedCommands_);
+    }
 
-    readyUploads(stagedCommands_);
+    readyUploads(cmds);
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     auto lock = lockGpu();
-    if (adoptImage(stagedCommands_)) return;
-    releaseAdopted(stagedCommands_);
-    adoptUploads(stagedCommands_);
+    const bool rasterOnly = stagedRasterOnly_.load(std::memory_order_acquire);
+    if (adoptImage(cmds)) return;
+    releaseAdopted(cmds, rasterOnly, false);
+    adoptUploads(cmds);
     unfinished_ = surface_.isGpu();
-    if (tryStreamingPutImageDataFastPath(surface_.surface.get(), stagedCommands_)) {
-        stagedCommands_.clear();
+    if (tryStreamingPutImageDataFastPath(surface_.surface.get(), cmds)) {
+        dirty_ = true;
+        snapshotValid_ = false;
+        snapshotPremulValid_ = false;
+        snapshotImageValid_ = false;
         return;
     }
 
-    auto* c = skCanvas();
-    if (!c) { stagedCommands_.clear(); return; }
+    auto* c = skCanvas(rasterOnly, false);
+    if (!c) return;
 
-    replayCommands(c, stagedCommands_);
-    stagedCommands_.clear();
+    replayCommands(c, cmds);
+    dirty_ = true;
+    snapshotValid_ = false;
+    snapshotPremulValid_ = false;
+    snapshotImageValid_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +357,7 @@ void CanvasScene::flushCommands() {
     if (commands_.empty()) return;
 
     readyUploads(commands_);
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     auto lock = lockGpu();
     if (adoptImage(commands_)) return;
     releaseAdopted(commands_);
@@ -341,6 +365,10 @@ void CanvasScene::flushCommands() {
     unfinished_ = surface_.isGpu();
     if (tryStreamingPutImageDataFastPath(surface_.surface.get(), commands_)) {
         commands_.clear();
+        dirty_ = true;
+        snapshotValid_ = false;
+        snapshotPremulValid_ = false;
+        snapshotImageValid_ = false;
         return;
     }
 
@@ -413,6 +441,7 @@ void CanvasScene::rasterize(bool mayDefer) {
     // A canvas drawn while detached kept a raster surface; once attached to
     // the DOM for compositing, upgrade it to a GPU surface in-place.
     if (!orphaned && surface_ && !surface_.isGpu() && gpu()) {
+        std::lock_guard<std::recursive_mutex> sl(sceneMu_);
         auto lock = lockGpu();
         sk_sp<SkImage> prev = surface_.surface->makeImageSnapshot();
         preferRaster_ = false;
@@ -440,6 +469,7 @@ void CanvasScene::rasterize(bool mayDefer) {
     // compositor to sample.
     if (unfinished_) {
         if (render::SkiaGpu* g = gpu()) {
+            std::lock_guard<std::recursive_mutex> sl(sceneMu_);
             auto lock = g->lock();
             g->finish(surface_.surface.get());
         }

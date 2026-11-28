@@ -62,6 +62,16 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     // entries while the keys are still alive to be compared.
     if (transitionManager_) transitionManager_->forgetDocument(this);
     if (animationManager_) animationManager_->forgetDocument(this);
+    for (auto& [n, _] : ownedNodes_) {
+        if (n) {
+            for (NodeObserver obs : nodeFreedObservers_) obs(this, n);
+        }
+    }
+    scrolled_.clear();
+    scrollContainers_.clear();
+    videoElements_.clear();
+    scrollToBottomElements_.clear();
+    detachCandidates_.clear();
     pendingFrees_.clear();
     pendingSet_.clear();
     ownedNodes_.clear();
@@ -414,17 +424,28 @@ void Document::parseInnerHTML(Element* parent, const std::string& html) {
     parent->markStructureDirty();
 }
 
+static void unregisterSubtreeIds(Document& doc, Node* n) {
+    if (!n) return;
+    if (n->nodeType() == NodeType::Element) {
+        auto* el = static_cast<Element*>(n);
+        if (!el->id().empty()) doc.unregisterElementId(el->id(), el);
+    }
+    for (Node* c : n->childNodes()) unregisterSubtreeIds(doc, c);
+}
+
 void Document::releaseChildrenPreservingElements(Node* parent, std::vector<Node*>* deferFree) {
     if (!parent) return;
     // A copy: the loops below unparent and free, both of which would invalidate
     // an iterator into the live vector.
     std::vector<Node*> oldKids = parent->childNodes();
-    for (Node* child : oldKids) child->setParent(nullptr);
+    for (Node* child : oldKids) {
+        notifyNodeRemoved(child);
+        child->setParent(nullptr);
+    }
     parent->childNodes().clear();
     for (Node* child : oldKids) {
         if (child->nodeType() == NodeType::Element) {
-            auto* el = static_cast<Element*>(child);
-            if (!el->id().empty()) unregisterElementId(el->id(), el);
+            unregisterSubtreeIds(*this, child);
             continue;   // detached, not destroyed — see the header
         }
         if (deferFree) { deferFree->push_back(child); continue; }

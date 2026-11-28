@@ -125,15 +125,29 @@ struct Document::GenContentState {
     }
 };
 
+static void clearPseudosRecursive(Node* n) {
+    if (!n || n->nodeType() != NodeType::Element) return;
+    auto* el = static_cast<Element*>(n);
+    el->clearPseudos();
+    if (el->hasShadow() && el->shadowRoot()) {
+        for (Node* c : el->shadowRoot()->childNodes()) clearPseudosRecursive(c);
+    }
+    for (Node* c : el->childNodes()) clearPseudosRecursive(c);
+}
+
 void Document::resolveGeneratedContent() {
     if (!documentElement_) return;
 
-    // No ::before/::after rule anywhere ⇒ no element can carry generated
-    // content, and none ever did, so there is nothing to resolve or clear.
+    // No ::before/::after rule anywhere ⇒ clear once if any previously existed, then skip.
     if (!cascade_.hasPseudoElementRules("before") &&
         !cascade_.hasPseudoElementRules("after")) {
+        if (hadGeneratedContent_) {
+            clearPseudosRecursive(documentElement_);
+            hadGeneratedContent_ = false;
+        }
         return;
     }
+    hadGeneratedContent_ = true;
 
     // counter()/counters()/quotes read state that accumulates across the whole
     // document in tree order, so they leave us no choice but to walk all of it.

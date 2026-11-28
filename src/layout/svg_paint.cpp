@@ -46,6 +46,7 @@ void applyMatrix(render::Renderer* r, const SkMatrix& m) {
 }
 
 uint8_t toByte(float a) {
+    if (!std::isfinite(a)) a = 0.0f;
     return static_cast<uint8_t>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
 }
 
@@ -147,7 +148,9 @@ SkPath runOutline(render::Renderer* r, const SvgTextRun& run) {
 } // namespace
 
 SkRect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
-    if (ctx.depth > SvgPaintCtx::kMaxDepth) return SkRect::MakeEmpty();
+    if (!el || ctx.depth > SvgPaintCtx::kMaxDepth || ctx.visited >= SvgPaintCtx::kMaxVisits)
+        return SkRect::MakeEmpty();
+    ++ctx.visited;
     const std::string tag = lower(el->tagName());
     if (isGroupTag(tag)) {
         SkRect r = SkRect::MakeEmpty();
@@ -166,6 +169,15 @@ SkRect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
     if (tag == "use") {
         const dom::Element* target = hrefTarget(el, ctx.root);
         if (!target) return SkRect::MakeEmpty();
+        if (std::find(ctx.activeUse.begin(), ctx.activeUse.end(), el) != ctx.activeUse.end() ||
+            std::find(ctx.activeUse.begin(), ctx.activeUse.end(), target) != ctx.activeUse.end()) {
+            return SkRect::MakeEmpty();
+        }
+        ctx.activeUse.push_back(el);
+        struct PopGuard {
+            std::vector<const dom::Element*>& s;
+            ~PopGuard() { s.pop_back(); }
+        } pop{ctx.activeUse};
         ++ctx.depth;
         SkRect tb;
         const std::string ttag = lower(target->tagName());
@@ -642,8 +654,10 @@ void paintForeignObject(SvgPaintCtx& ctx, const dom::Element* el) {
     const std::string ov = styleOr(el, "overflow", "hidden");
     if (ov != "visible") r->setClip(x, y, w, h);
     r->translate(x, y);
+    if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
     DrawTraversal dt(r);
-    dt.setViewport(static_cast<int>(std::ceil(w)), static_cast<int>(std::ceil(h)), 0);
+    dt.setViewport(static_cast<int>(std::clamp(std::ceil(w), 1.0f, 16384.0f)),
+                   static_cast<int>(std::clamp(std::ceil(h), 1.0f, 16384.0f)), 0);
     if (fo->document()) dt.setBasePath(fo->document()->basePath());
     ++ctx.depth;
     dt.drawSubtree(fo, 0.0f, 0.0f);
@@ -686,7 +700,15 @@ void paintContent(SvgPaintCtx& ctx, const dom::Element* el, const std::string& t
         paintText(ctx, el);   // walks its own tspans; do not recurse
     } else if (tag == "use") {
         const dom::Element* target = hrefTarget(el, ctx.root);
-        if (!target || ctx.depth >= SvgPaintCtx::kMaxDepth) return;
+        if (!target || ctx.depth >= SvgPaintCtx::kMaxDepth || ctx.visited >= SvgPaintCtx::kMaxVisits) return;
+        if (std::find(ctx.activeUse.begin(), ctx.activeUse.end(), el) != ctx.activeUse.end() ||
+            std::find(ctx.activeUse.begin(), ctx.activeUse.end(), target) != ctx.activeUse.end())
+            return;
+        ctx.activeUse.push_back(el);
+        struct PopGuard {
+            std::vector<const dom::Element*>& s;
+            ~PopGuard() { s.pop_back(); }
+        } pop{ctx.activeUse};
         ctx.r->save();
         applyMatrix(ctx.r, useTransform(el, target));
         ++ctx.depth;
@@ -715,6 +737,8 @@ void paintContent(SvgPaintCtx& ctx, const dom::Element* el, const std::string& t
 } // namespace
 
 void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
+    if (!el || ctx.visited >= SvgPaintCtx::kMaxVisits) return;
+    ++ctx.visited;
     const std::string tag = lower(el->tagName());
     if (isNonRendered(tag) || displayNone(el)) return;
     render::Renderer* r = ctx.r;

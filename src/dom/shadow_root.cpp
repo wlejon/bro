@@ -17,16 +17,20 @@ ShadowRoot::ShadowRoot(Element* host, Mode mode)
 // Shadow-scoped queries
 // ---------------------------------------------------------------------------
 
+static Element* findByIdSubtree(Node* node, const std::string& id) {
+    if (!node || node->nodeType() != NodeType::Element) return nullptr;
+    auto* elem = static_cast<Element*>(node);
+    if (elem->id() == id) return elem;
+    if (elem->hasShadow()) return nullptr;
+    for (Node* child : elem->childNodes()) {
+        if (Element* hit = findByIdSubtree(child, id)) return hit;
+    }
+    return nullptr;
+}
+
 Element* ShadowRoot::getElementById(const std::string& id) {
     for (auto* child : children_) {
-        if (child->nodeType() == NodeType::Element) {
-            auto* elem = static_cast<Element*>(child);
-            if (elem->id() == id) return elem;
-            // Recurse
-            std::vector<Element*> results;
-            collectElements(child, "#" + id, results);
-            if (!results.empty()) return results[0];
-        }
+        if (Element* hit = findByIdSubtree(child, id)) return hit;
     }
     return nullptr;
 }
@@ -207,7 +211,7 @@ void ShadowRoot::distributeSlots() {
         if (slotName.empty()) {
             if (!defaultSlot) defaultSlot = slot;
         } else {
-            namedSlots[slotName] = i;
+            namedSlots.emplace(slotName, i);
         }
     }
 

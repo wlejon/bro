@@ -69,6 +69,7 @@ void CanvasScene::setStrokePattern(std::shared_ptr<CanvasPatternData> pattern) {
 }
 
 void CanvasScene::setLineWidth(float w) {
+    if (!std::isfinite(w) || w <= 0.0f) return;
     state_.lineWidthVal = w;
     state_.strokePaint.setStrokeWidth(w);
 }
@@ -76,6 +77,7 @@ void CanvasScene::setLineWidth(float w) {
 float CanvasScene::lineWidth() const { return state_.lineWidthVal; }
 
 void CanvasScene::setGlobalAlpha(float a) {
+    if (!std::isfinite(a)) return;
     state_.globalAlphaVal = std::clamp(a, 0.0f, 1.0f);
 }
 
@@ -98,6 +100,7 @@ void CanvasScene::setLineJoin(int join) {
 int CanvasScene::lineJoin() const { return state_.lineJoinVal; }
 
 void CanvasScene::setMiterLimit(float limit) {
+    if (!std::isfinite(limit) || limit <= 0.0f) return;
     state_.miterLimitVal = limit;
     state_.strokePaint.setStrokeMiter(limit);
 }
@@ -231,6 +234,8 @@ void CanvasScene::applyFont() {
     // string's measured width away from what the font specifies.
     f.setSubpixel(true);
 
+    static constexpr size_t kMaxFontCache = 256;
+    if (fontCache_.size() >= kMaxFontCache) fontCache_.clear();
     fontCache_[fontStr] = {tf, f, pf.family, style};
     font_ = f;
     fontFamily_ = pf.family;

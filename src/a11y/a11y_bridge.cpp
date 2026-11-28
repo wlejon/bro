@@ -2,6 +2,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
+#include "dom/node.h"
 #include "dom/accessibility.h"
 
 #if BRO_WITH_A11Y
@@ -19,6 +20,7 @@ AccessibilityBridge::~AccessibilityBridge() {
 }
 
 bool AccessibilityBridge::initialize(dom::Document* document, void* nativeWindow) {
+    shutdown();
     if (!document) return false;
     document_ = document;
 
@@ -54,8 +56,10 @@ bool AccessibilityBridge::initialize(dom::Document* document, void* nativeWindow
 
 void AccessibilityBridge::shutdown() {
 #if BRO_WITH_A11Y
-    if (initialized_ || bridge_ || tree_) {
+    if (bridge_ && broa11y::api::getBridge() == bridge_) {
         broa11y::api::setBridge(nullptr);
+    }
+    if (tree_ && broa11y::api::getTree() == tree_) {
         broa11y::api::setTree(nullptr);
     }
     if (bridge_) {
@@ -137,7 +141,8 @@ void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a1
     a11yNode->set_state(broa11y::State::Checked, checked);
 }
 
-void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId parentId) {
+void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId parentId,
+                                             std::unordered_set<broa11y::NodeId>& visited) {
     if (!el) return;
 
     if (el->hasAttribute("aria-hidden") && el->getAttribute("aria-hidden") == "true") {
@@ -151,9 +156,22 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
     }
 
     auto role = mapElementRole(el);
+    const uint32_t domId = el->nodeId();
     auto it = elementMap_.find(el);
-    broa11y::NodeId nodeId = (it != elementMap_.end()) ? it->second : tree_->allocate_id();
-    elementMap_[el] = nodeId;
+    broa11y::NodeId nodeId = broa11y::kInvalidNodeId;
+    if (it != elementMap_.end()) {
+        if (it->second.domId == domId) {
+            nodeId = it->second.a11yId;
+        } else {
+            tree_->remove_node(it->second.a11yId);
+            elementMap_.erase(it);
+        }
+    }
+    if (nodeId == broa11y::kInvalidNodeId) {
+        nodeId = tree_->allocate_id();
+        elementMap_[el] = MappedNode{domId, nodeId};
+    }
+    visited.insert(nodeId);
 
     broa11y::Node* node = tree_->get_node(nodeId);
     if (!node) {
@@ -173,8 +191,10 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
         }
     }
 
-    for (auto* child : el->children()) {
-        syncElementSubtree(child, nodeId);
+    for (dom::Node* child : el->composedChildNodes()) {
+        if (child && child->nodeType() == dom::NodeType::Element) {
+            syncElementSubtree(static_cast<dom::Element*>(child), nodeId, visited);
+        }
     }
 }
 #endif
@@ -184,12 +204,22 @@ void AccessibilityBridge::updateTree() {
     if (!document_ || !tree_) return;
     tree_->begin_transaction();
 
+    std::unordered_set<broa11y::NodeId> visited;
     auto* rootEl = document_->documentElement();
     if (rootEl) {
-        syncElementSubtree(rootEl, broa11y::kInvalidNodeId);
+        syncElementSubtree(rootEl, broa11y::kInvalidNodeId, visited);
         auto it = elementMap_.find(rootEl);
-        if (it != elementMap_.end()) {
-            tree_->set_root_id(it->second);
+        if (it != elementMap_.end() && it->second.domId == rootEl->nodeId()) {
+            tree_->set_root_id(it->second.a11yId);
+        }
+    }
+
+    for (auto it = elementMap_.begin(); it != elementMap_.end(); ) {
+        if (visited.find(it->second.a11yId) == visited.end()) {
+            tree_->remove_node(it->second.a11yId);
+            it = elementMap_.erase(it);
+        } else {
+            ++it;
         }
     }
 
@@ -199,6 +229,19 @@ void AccessibilityBridge::updateTree() {
 }
 
 void AccessibilityBridge::rebuild() {
+#if BRO_WITH_A11Y
+    if (tree_) {
+        tree_->begin_transaction();
+        for (const auto& [el, mapped] : elementMap_) {
+            (void)el;
+            tree_->remove_node(mapped.a11yId);
+        }
+        elementMap_.clear();
+        tree_->commit_transaction();
+    } else {
+        elementMap_.clear();
+    }
+#endif
     updateTree();
 }
 
@@ -207,8 +250,8 @@ void AccessibilityBridge::onFocusChanged(dom::Element* focusedElement) {
     if (!tree_) return;
     if (focusedElement) {
         auto it = elementMap_.find(focusedElement);
-        if (it != elementMap_.end()) {
-            tree_->set_focus(it->second);
+        if (it != elementMap_.end() && it->second.domId == focusedElement->nodeId()) {
+            tree_->set_focus(it->second.a11yId);
         }
     } else {
         tree_->clear_focus();
@@ -223,8 +266,8 @@ void AccessibilityBridge::onElementChanged(dom::Element* element) {
 #if BRO_WITH_A11Y
     if (!tree_ || !element) return;
     auto it = elementMap_.find(element);
-    if (it != elementMap_.end()) {
-        broa11y::Node* node = tree_->get_node(it->second);
+    if (it != elementMap_.end() && it->second.domId == element->nodeId()) {
+        broa11y::Node* node = tree_->get_node(it->second.a11yId);
         if (node) {
             node->set_name(computeAccessibleName(element));
             auto box = dom::absoluteBorderBox(element);

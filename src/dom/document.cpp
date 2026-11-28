@@ -140,10 +140,14 @@ void Document::unregisterRange(Range* r) {
 
 void Document::notifyNodeRemoved(Node* removed) {
     if (!removed) return;
+    auto composedNext = [](const Node* n) -> const Node* {
+        if (const auto* sr = dynamic_cast<const ShadowRoot*>(n)) return sr->host();
+        return n->parentNode();
+    };
     if (focusedElement_) {
         bool contains = (focusedElement_ == removed);
         if (!contains) {
-            for (Node* p = focusedElement_->parentNode(); p; p = p->parentNode()) {
+            for (const Node* p = composedNext(focusedElement_); p; p = composedNext(p)) {
                 if (p == removed) { contains = true; break; }
             }
         }
@@ -156,7 +160,7 @@ void Document::notifyNodeRemoved(Node* removed) {
     if (!topLayer_.empty()) {
         std::vector<Element*> leaving;
         for (const auto& e : topLayer_) {
-            for (const Node* p = e.element; p; p = p->parentNode()) {
+            for (const Node* p = e.element; p; p = composedNext(p)) {
                 if (p == removed) { leaving.push_back(e.element); break; }
             }
         }

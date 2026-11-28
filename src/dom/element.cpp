@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,11 +31,10 @@ namespace bro::dom {
 // Node implementations
 // ---------------------------------------------------------------------------
 
-// Walk up from any node to its owning Document (via the nearest Element).
+// Walk up from any node to its owning Document (via node or ancestor).
 static Document* findDocument(Node* node) {
     for (Node* n = node; n; n = n->parentNode()) {
-        if (n->nodeType() == NodeType::Element)
-            return static_cast<Element*>(n)->document();
+        if (n->document()) return n->document();
     }
     return nullptr;
 }
@@ -157,8 +157,15 @@ static void adoptIntoParentDocument(Node* parent, Node* node) {
     target->adoptNode(node);
 }
 
+static bool isAncestorOrSelf(const Node* candidateAncestor, const Node* node) {
+    for (const Node* p = node; p; p = p->parentNode()) {
+        if (p == candidateAncestor) return true;
+    }
+    return false;
+}
+
 void Node::appendChild(Node* child) {
-    if (!child) return;
+    if (!child || isAncestorOrSelf(child, this)) return;
     adoptIntoParentDocument(this, child);
     if (child->parent_) {
         child->parent_->removeChild(child);
@@ -204,6 +211,8 @@ void Node::insertBefore(Node* newChild, Node* refChild) {
         appendChild(newChild);  // invalidates, adopts, and fires its own notice
         return;
     }
+    if (newChild == refChild || isAncestorOrSelf(newChild, this)) return;
+    if (std::find(children_.begin(), children_.end(), refChild) == children_.end()) return;
     adoptIntoParentDocument(this, newChild);
     if (newChild->parent_) {
         newChild->parent_->removeChild(newChild);
@@ -227,12 +236,18 @@ void Node::insertBefore(Node* newChild, Node* refChild) {
 #if BRO_DOM_FREED_ELEMENT_GUARD
 // See element.h. Function-local static so it outlives every Element (the DOM is
 // torn down long before static destruction ordering matters here).
+static std::mutex& freedElementsMutex() {
+    static std::mutex m;
+    return m;
+}
+
 static std::unordered_set<const void*>& freedElements() {
     static std::unordered_set<const void*> s;
     return s;
 }
 
 bool wasElementFreed(const void* p) {
+    std::lock_guard<std::mutex> lock(freedElementsMutex());
     return freedElements().count(p) != 0;
 }
 
@@ -261,7 +276,10 @@ Element::~Element() {
     }
     magic_ = 0xDEAD;
 #if BRO_DOM_FREED_ELEMENT_GUARD
-    freedElements().insert(this);
+    {
+        std::lock_guard<std::mutex> lock(freedElementsMutex());
+        freedElements().insert(this);
+    }
 #endif
 }
 
@@ -283,7 +301,10 @@ Element::Element(const std::string& tag)
 #if BRO_DOM_FREED_ELEMENT_GUARD
     // This address is an Element again — retire any stale freed-record for it,
     // so recycled storage never produces a false positive.
-    freedElements().erase(this);
+    {
+        std::lock_guard<std::mutex> lock(freedElementsMutex());
+        freedElements().erase(this);
+    }
 #endif
     for (auto& c : tag_) {
         c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -523,28 +544,31 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         markStructureDirty();
     } else {
         markDirty();
+        if (document_ && document_->siblingQualifiers()) markLaterSiblingsDirty();
     }
 }
 
 void Element::removeAttribute(const std::string& name) {
     if (name == "style") {
+        if (!hasStyleAttr_ && style_.empty()) return;
+        if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
         style_.setCssText("");
         hasStyleAttr_ = false;
         return;
     }
+    auto existing = attributes_.find(name);
+    if (existing == attributes_.end()) return;
     if (name == "id" && document_) {
-        std::string oldId = getAttribute("id");
+        std::string oldId = existing->second;
         if (!oldId.empty()) document_->unregisterElementId(oldId, this);
     }
-    if (document_ && hasAttribute(name)) document_->invalidateHasAround(this, /*includeSelf=*/false);
-    const bool sideways = document_ && hasAttribute(name) &&
-        (name == "class" ? document_->classChangeAffectsSiblings(getAttribute("class"), "")
-                         : name == "id" && document_->siblingQualifiers());
+    if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
+    const std::string oldValue = existing->second;
+    const bool sideways = document_ &&
+        (name == "class" ? document_->classChangeAffectsSiblings(oldValue, "")
+                         : document_->siblingQualifiers());
     {
-        auto existing = attributes_.find(name);
-        AttributeNoticeGuard notice(this, name,
-                                    existing != attributes_.end() ? &existing->second
-                                                                  : nullptr);
+        AttributeNoticeGuard notice(this, name, &oldValue);
         attributes_.erase(name);
     }
     if (name == "slot" || name == "name") slotAttributeChanged(this, name);
@@ -711,6 +735,7 @@ void Element::setScrollLeftValue(float v) {
 
 void Element::notePathDirty(bool style, bool layout) {
     notePaintChanged();
+    if (layout && document_) document_->promoteLayoutDirty();
     for (Node* p = parent_; p; ) {
         if (p->nodeType() == NodeType::Element) {
             auto* e = static_cast<Element*>(p);
@@ -880,6 +905,8 @@ ShadowRoot* Element::attachShadow(ShadowRoot::Mode mode) {
     if (shadowRoot_) return nullptr;
     if (!document_) return nullptr;
     shadowRoot_ = document_->allocateShadowRoot(this, mode);
+    markStructureDirty();
+    markDirty();
     return shadowRoot_;
 }
 

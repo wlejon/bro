@@ -14,6 +14,8 @@
 #include "dom/node.h"
 #include "dom/shadow_root.h"
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -149,12 +151,16 @@ public:
             ctrl->getContentSize(w, h);
             return true;
         }
+        auto parseFiniteNonNeg = [](const std::string& s, float fallback) -> float {
+            if (s.empty()) return fallback;
+            char* end = nullptr;
+            float v = std::strtof(s.c_str(), &end);
+            return (end != s.c_str() && std::isfinite(v) && v >= 0.0f) ? v : fallback;
+        };
         // <canvas> is a replaced element with default 300x150 intrinsic size
         if (elem_->tagName() == "canvas" || elem_->tagName() == "CANVAS") {
-            std::string wa = elem_->getAttribute("width");
-            std::string ha = elem_->getAttribute("height");
-            w = wa.empty() ? 300.0f : std::strtof(wa.c_str(), nullptr);
-            h = ha.empty() ? 150.0f : std::strtof(ha.c_str(), nullptr);
+            w = parseFiniteNonNeg(elem_->getAttribute("width"), 300.0f);
+            h = parseFiniteNonNeg(elem_->getAttribute("height"), 150.0f);
             return true;
         }
         // <iframe> is a replaced element hosting a sub-document. Its box is set
@@ -164,10 +170,8 @@ public:
         // An <appview> is the same box around an app. A stopped one showing
         // its shadow tree (bro's error card) is an ordinary box around that.
         if (elem_->isFrameHost() && (elem_->iframeDoc() || !elem_->hasShadow())) {
-            std::string wa = elem_->getAttribute("width");
-            std::string ha = elem_->getAttribute("height");
-            w = wa.empty() ? 300.0f : std::strtof(wa.c_str(), nullptr);
-            h = ha.empty() ? 150.0f : std::strtof(ha.c_str(), nullptr);
+            w = parseFiniteNonNeg(elem_->getAttribute("width"), 300.0f);
+            h = parseFiniteNonNeg(elem_->getAttribute("height"), 150.0f);
             return true;
         }
         // <img> is a replaced element. Resolve intrinsic dimensions from:
@@ -175,10 +179,8 @@ public:
         //   2. SVG data URL: parse <svg width=... height=...> from the src
         //   3. aspect-ratio derivation when only one axis is specified
         if (elem_->tagName() == "img" || elem_->tagName() == "IMG") {
-            std::string wa = elem_->getAttribute("width");
-            std::string ha = elem_->getAttribute("height");
-            float attrW = wa.empty() ? -1.0f : std::strtof(wa.c_str(), nullptr);
-            float attrH = ha.empty() ? -1.0f : std::strtof(ha.c_str(), nullptr);
+            float attrW = parseFiniteNonNeg(elem_->getAttribute("width"), -1.0f);
+            float attrH = parseFiniteNonNeg(elem_->getAttribute("height"), -1.0f);
             float intrW = -1.0f, intrH = -1.0f;
             std::string src = elem_->getAttribute("src");
             // Extract intrinsic w/h from an SVG data URL by string-parsing the
@@ -205,7 +207,7 @@ public:
                                 auto endQ = tag.find(quote, p);
                                 if (endQ == std::string::npos) return -1.0f;
                                 std::string v = tag.substr(p, endQ - p);
-                                return std::strtof(v.c_str(), nullptr);
+                                return parseFiniteNonNeg(v, -1.0f);
                             };
                             intrW = extractAttr("width");
                             intrH = extractAttr("height");
@@ -480,7 +482,7 @@ private:
         elem_->setLayoutGen(gen_);
         elem_->setRetainedLayout(nullptr);
     }
-    static uint64_t& nextGen() { static uint64_t g = 0; return g; }
+    static std::atomic<uint64_t>& nextGen() { static std::atomic<uint64_t> g{0}; return g; }
 
     // The parent's previous layout children, during a rebuild, and where in
     // them the next match is expected (children usually keep their order).

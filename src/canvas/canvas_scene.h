@@ -9,6 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -185,7 +186,7 @@ public:
     }
     void setIntrinsicWidth(int w)  { intrinsicW_.store(w, std::memory_order_relaxed); }
     void setIntrinsicHeight(int h) { intrinsicH_.store(h, std::memory_order_relaxed); }
-    void ensureSurface(int w, int h);
+    void ensureSurface(int w, int h, bool forceRaster = false, bool checkOrphaned = true);
 
     void setViewportScroll(float scrollY) { viewportScrollY_ = scrollY; }
     /// The backing element is gone (destroyed, or its wrapper finalized): the
@@ -508,7 +509,7 @@ private:
     /// Before commands draw on the surface again: the surface made at the
     /// canvas's size, the adopted image drawn into it unless `cmds` start
     /// with a reset, and the adoption dropped. The caller holds the lock.
-    void releaseAdopted(const std::vector<CanvasCmd>& cmds);
+    void releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceRaster = false, bool checkOrphaned = true);
     /// On the GPU: surface_ becomes the adopted image drawn (mipmapped) at
     /// the size it shows at, cssW x cssH at the device scale, no larger than
     /// the image, for the compositor to sample as any canvas. Redrawn when
@@ -520,7 +521,7 @@ private:
 
     int queryLayoutWidth() const;
     int queryLayoutHeight() const;
-    SkCanvas* skCanvas();
+    SkCanvas* skCanvas(bool forceRaster = false, bool checkOrphaned = true);
     SkPaint makeFillPaint() const;
     SkPaint makeStrokePaint() const;
     // The paint for a drawImage: globalAlpha and the composite op, unless a
@@ -695,6 +696,8 @@ private:
 
     // Commands handed to the engine's raster thread (stageCommandsForRaster).
     std::vector<CanvasCmd> stagedCommands_;
+    std::atomic<bool> stagedRasterOnly_{false};
+    mutable std::recursive_mutex sceneMu_;
 };
 
 } // namespace bro::canvas

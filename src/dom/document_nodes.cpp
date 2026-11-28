@@ -152,6 +152,9 @@ void Document::adoptOne(Node* node, Document* src) {
                 src->removeScrollToBottomElement(elem);
                 addScrollToBottomElement(elem);
             }
+            if (elem->tagName() == "STYLE" || elem->tagName() == "LINK") {
+                src->forgetSheetOwner(elem);
+            }
             if (!src->topLayer_.empty()) src->removeFromTopLayer(elem);
             if (src->transitionManager_) src->transitionManager_->forgetElement(elem);
             if (src->animationManager_) src->animationManager_->forgetElement(elem);
@@ -185,12 +188,17 @@ Node* Document::adoptNode(Node* node) {
     }
     if (auto* p = node->parentNode()) p->removeChild(node);
 
-    // Deepest-last walk: every node in the subtree changes owner.
+    // Deepest-last walk: every node in the subtree (including shadow roots & template contents) changes owner.
     std::vector<Node*> stack{node};
     while (!stack.empty()) {
         Node* n = stack.back();
         stack.pop_back();
         for (auto* child : n->childNodes()) stack.push_back(child);
+        if (n->nodeType() == NodeType::Element) {
+            auto* elem = static_cast<Element*>(n);
+            if (ShadowRoot* sr = elem->shadowRoot()) stack.push_back(sr);
+            if (Element* tc = elem->templateContent()) stack.push_back(tc);
+        }
         adoptOne(n, src);
     }
     markDirty();
@@ -254,6 +262,12 @@ void Document::freeNode(Node* node) {
         if (Element* content = elem->templateContent()) {
             elem->setTemplateContent(nullptr);
             if (Document* d = content->document()) d->noteDetachCandidate(content);
+        }
+        // Free its attached ShadowRoot too instead of orphaning it with a dangling host_.
+        if (ShadowRoot* sr = elem->shadowRoot()) {
+            elem->clearShadowRoot();
+            sr->setHost(nullptr);
+            freeNode(sr);
         }
         // And the top layer, which the paint and hit-test paths walk.
         if (!topLayer_.empty()) removeFromTopLayer(elem);

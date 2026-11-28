@@ -411,7 +411,8 @@ bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m, SkRect& ou
             // every half em (the glyphs placed there are about that wide).
             SvgPathMeasure pm(run.pathD);
             const float step = std::max(1.0f, run.font.size * 0.5f);
-            const int n = std::max(1, static_cast<int>(std::ceil(run.width / step)));
+            const double rawN = std::isfinite(run.width) ? std::ceil(run.width / step) : 1.0;
+            const int n = static_cast<int>(std::clamp(rawN, 1.0, 4096.0));
             bool placed = false;
             float pl = 0, pt = 0, pr = 0, pb = 0;
             for (int k = 0; k <= n; ++k) {

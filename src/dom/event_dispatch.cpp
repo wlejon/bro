@@ -3,6 +3,7 @@
 #include "dom/element.h"
 #include "dom/event_target.h"
 #include "dom/event.h"
+#include "dom/node_handle.h"
 #include "dom/shadow_root.h"
 
 namespace bro::dom {
@@ -13,11 +14,11 @@ constexpr int CAPTURING_PHASE = 1;
 constexpr int AT_TARGET = 2;
 constexpr int BUBBLING_PHASE = 3;
 
-// One step of the event path: an element or a shadow root, and the target
-// as a listener there sees it (retargeted to a host outside its tree).
+// One step of the event path: a handle to an element or a shadow root, and a
+// handle to the retargeted target as a listener there sees it.
 struct EventPathEntry {
-    Node* node = nullptr;
-    Node* retargetedTarget = nullptr;
+    NodeHandle<Node> node;
+    NodeHandle<Node> retargetedTarget;
 };
 
 bool isInsideShadowRoot(const Node* n, const ShadowRoot* sr) {
@@ -28,7 +29,7 @@ bool isInsideShadowRoot(const Node* n, const ShadowRoot* sr) {
 // DOM "get the parent" from the target up: an assigned node's parent is its
 // slot, a shadow root's its host (unless the event is not composed and
 // started inside the root, where the path ends at the root).
-std::vector<EventPathEntry> buildEventPath(Node* target, const Event& event,
+std::vector<EventPathEntry> buildEventPath(Node* target, Document* doc, const Event& event,
                                            bool& stoppedAtShadowBoundary) {
     std::vector<EventPathEntry> path;
     Node* current = target;
@@ -36,7 +37,7 @@ std::vector<EventPathEntry> buildEventPath(Node* target, const Event& event,
     stoppedAtShadowBoundary = false;
 
     while (current) {
-        path.push_back({current, effectiveTarget});
+        path.push_back({NodeHandle<Node>(doc, current), NodeHandle<Node>(doc, effectiveTarget)});
         if (auto* sr = dynamic_cast<ShadowRoot*>(current)) {
             if (!sr->host()) break;
             if (isInsideShadowRoot(effectiveTarget, sr)) {
@@ -98,12 +99,12 @@ void invokeAttributeHandler(Element* el, Event& event, int phase) {
     }
 }
 
-void invokeListeners(NativeListenerList* listeners, Event& event, int phase) {
+void invokeListeners(const NodeHandle<Node>& handle, NativeListenerList* listeners, Event& event, int phase) {
     if (!listeners || event.immediatePropagationStopped()) return;
     auto& list = *listeners;
     auto snapshot = list.snapshot(event.type());
     for (auto& entry : snapshot) {
-        if (event.immediatePropagationStopped()) break;
+        if (event.immediatePropagationStopped() || !handle.get()) break;
         if (!entry || entry->removed || !entry->cb) continue;
         const bool capture = entry->opts.capture;
         const bool runs = (phase == AT_TARGET) ||
@@ -115,14 +116,18 @@ void invokeListeners(NativeListenerList* listeners, Event& event, int phase) {
     }
 }
 
-void invokeEntryListeners(Node* node, Event& event, int phase) {
+void invokeEntryListeners(const NodeHandle<Node>& handle, Event& event, int phase) {
+    Node* node = handle.get();
+    if (!node) return;
     if (auto* sr = dynamic_cast<ShadowRoot*>(node)) {
-        invokeListeners(sr->nativeListeners(), event, phase);
+        invokeListeners(handle, sr->nativeListeners(), event, phase);
         return;
     }
     auto* el = static_cast<Element*>(node);
     invokeAttributeHandler(el, event, phase);
-    invokeListeners(el->nativeListeners(), event, phase);
+    el = static_cast<Element*>(handle.get());
+    if (!el || event.immediatePropagationStopped()) return;
+    invokeListeners(handle, el->nativeListeners(), event, phase);
 }
 
 void dispatchToWindow(Document* doc, Event& event, bool isCapture) {
@@ -150,63 +155,67 @@ void setAttributeHandlerHook(AttributeHandlerHook hook) {
 
 namespace {
 
+static bool isRootedInDocument(const Node* rootNode, const Document* doc) {
+    if (!rootNode || !doc) return false;
+    return rootNode == doc->documentElement();
+}
+
 void dispatchAlongPath(Node* target, Document* targetDoc, Event& event) {
     setEventTarget(event, target);
     bool stoppedAtShadowBoundary = false;
-    auto path = buildEventPath(target, event, stoppedAtShadowBoundary);
+    auto path = buildEventPath(target, targetDoc, event, stoppedAtShadowBoundary);
     if (path.empty()) return;
 
-    Document* doc = stoppedAtShadowBoundary ? nullptr : targetDoc;
+    Node* rawOutermost = path.back().node.get();
+    const bool connectedToWindow = !stoppedAtShadowBoundary && isRootedInDocument(rawOutermost, targetDoc);
+    Document* doc = connectedToWindow ? targetDoc : nullptr;
+    NodeHandle<Node> outermostHandle = path.back().retargetedTarget;
 
-    // What `event.target` reads as at each step of the walk. Shadow
-    // encapsulation is exactly this: a listener OUTSIDE the shadow tree is
-    // told the HOST was clicked, because the component's internals are not
-    // its host page's business — a page that wrote
-    // `if (e.target === myWidget)` must not be defeated by the widget having
-    // grown a shadow root. buildEventPath already computed it per entry; this
-    // is where it is applied, and the real target is restored afterwards so a
-    // caller reading the event once the dispatch is over still sees it.
-    Node* const outermost = path.back().retargetedTarget;
+    auto dispatchStep = [&](const EventPathEntry& e, int phase) {
+        Node* n = e.node.get();
+        Node* rt = e.retargetedTarget.get();
+        if (!n) return;
+        setEventTarget(event, rt ? rt : n);
+        setEventCurrentTarget(event, n);
+        event.setEventPhase(phase);
+        invokeEntryListeners(e.node, event, phase);
+    };
 
     // 1. Capture phase: window -> root -> target (exclusive)
-    if (!event.propagationStopped()) {
-        setEventTarget(event, outermost);
-        dispatchToWindow(doc, event, /*isCapture=*/true);
+    if (!event.propagationStopped() && Document::isLiveDocument(doc)) {
+        if (Node* om = outermostHandle.get()) {
+            setEventTarget(event, om);
+            dispatchToWindow(doc, event, /*isCapture=*/true);
+        }
     }
     for (int i = static_cast<int>(path.size()) - 1; i > 0; --i) {
         if (event.propagationStopped()) break;
-        setEventTarget(event, path[i].retargetedTarget);
-        setEventCurrentTarget(event, path[i].node);
-        event.setEventPhase(CAPTURING_PHASE);
-        invokeEntryListeners(path[i].node, event, CAPTURING_PHASE);
+        dispatchStep(path[i], CAPTURING_PHASE);
     }
 
     // 2. At-target phase
     if (!event.propagationStopped()) {
-        setEventTarget(event, path[0].retargetedTarget);
-        setEventCurrentTarget(event, path[0].node);
-        event.setEventPhase(AT_TARGET);
-        invokeEntryListeners(path[0].node, event, AT_TARGET);
+        dispatchStep(path[0], AT_TARGET);
     }
 
     // 3. Bubble phase: target parent -> root -> window
     if (event.bubbles()) {
         for (size_t i = 1; i < path.size(); ++i) {
             if (event.propagationStopped()) break;
-            setEventTarget(event, path[i].retargetedTarget);
-            setEventCurrentTarget(event, path[i].node);
-            event.setEventPhase(BUBBLING_PHASE);
-            invokeEntryListeners(path[i].node, event, BUBBLING_PHASE);
+            dispatchStep(path[i], BUBBLING_PHASE);
         }
-        if (!event.propagationStopped()) {
-            setEventTarget(event, outermost);
-            dispatchToWindow(doc, event, /*isCapture=*/false);
+        if (!event.propagationStopped() && Document::isLiveDocument(doc)) {
+            if (Node* om = outermostHandle.get()) {
+                setEventTarget(event, om);
+                dispatchToWindow(doc, event, /*isCapture=*/false);
+            }
         }
     }
 
-    // After the walk: target stays, currentTarget and the phase are cleared
-    // (DOM 2.9 dispatch, steps 12-14).
-    setEventTarget(event, target);
+    // After the walk: keep retargeted outer target so closed shadow internals never leak.
+    Node* postTarget = outermostHandle.get();
+    if (postTarget) setEventTarget(event, postTarget);
+    else event.setTarget(nullptr);
     event.setCurrentTarget(nullptr);
     event.setEventPhase(0);
 }

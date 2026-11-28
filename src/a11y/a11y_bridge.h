@@ -8,6 +8,8 @@
 
 #if BRO_WITH_A11Y
 #include <broa11y/broa11y.h>
+#include <cstdint>
+#include <unordered_set>
 #endif
 
 namespace bro::dom {
@@ -55,25 +57,30 @@ public:
     broa11y::Bridge* platformBridge() const { return bridge_.get(); }
     broa11y::NodeId nodeIdForElement(const dom::Element* el) const {
         auto it = elementMap_.find(el);
-        return it != elementMap_.end() ? it->second : broa11y::kInvalidNodeId;
+        return it != elementMap_.end() ? it->second.a11yId : broa11y::kInvalidNodeId;
     }
     broa11y::Node* nodeForElement(const dom::Element* el) const {
         if (!tree_) return nullptr;
         auto it = elementMap_.find(el);
-        return it != elementMap_.end() ? tree_->get_node(it->second) : nullptr;
+        return it != elementMap_.end() ? tree_->get_node(it->second.a11yId) : nullptr;
     }
 #endif
 
 private:
 #if BRO_WITH_A11Y
+    struct MappedNode {
+        uint32_t domId = 0;
+        broa11y::NodeId a11yId = broa11y::kInvalidNodeId;
+    };
     broa11y::Role mapElementRole(const dom::Element* el) const;
-    void syncElementSubtree(dom::Element* el, broa11y::NodeId parentId);
+    void syncElementSubtree(dom::Element* el, broa11y::NodeId parentId,
+                            std::unordered_set<broa11y::NodeId>& visited);
     std::string computeAccessibleName(const dom::Element* el) const;
     void updateElementState(dom::Element* el, broa11y::Node* a11yNode);
 
     std::shared_ptr<broa11y::Tree> tree_;
     std::shared_ptr<broa11y::Bridge> bridge_;
-    std::unordered_map<const dom::Element*, broa11y::NodeId> elementMap_;
+    std::unordered_map<const dom::Element*, MappedNode> elementMap_;
 #endif
     dom::Document* document_ = nullptr;
     bool initialized_ = false;

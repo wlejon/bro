@@ -41,6 +41,8 @@ bool ElInput::takeChange(dom::Element* el) {
 
 KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     KeyHandleResult r;
+    if (!el || el->hasAttribute("disabled")) return r;
+    const bool readOnly = el->hasAttribute("readonly");
     auto itype = inputType(el);
 
     // Checkbox/radio: Space clicks them at its keyup, which the engine runs
@@ -88,6 +90,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     // recording chokepoint at the bottom never sees these as fresh edits.
     // Empty-stack undo and spent redo are handled no-ops.
     if (platform::hasPrimaryMod(mod) && (keycode == platform::kc::Z || keycode == platform::kc::Y)) {
+        if (readOnly) { r.handled = true; return r; }
         const bool isRedo = (keycode == platform::kc::Y) || shift;
         std::string v = val;
         TextUndoStack::Sel s{sel_.anchor, sel_.caret};
@@ -111,6 +114,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     TextUndoStack::Kind kind = TextUndoStack::Kind::Discrete;
 
     if (keycode == platform::kc::Backspace) {
+        if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
             el->setAttribute("value", val);
             r.dispatchInput = true;
@@ -127,6 +131,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         }
         r.handled = true;
     } else if (keycode == platform::kc::Delete) {
+        if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
             el->setAttribute("value", val);
             r.dispatchInput = true;
@@ -159,6 +164,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         r.handled = true;
     } else if (itype == InputType::Number &&
                (keycode == platform::kc::Up || keycode == platform::kc::Down)) {
+        if (readOnly) return r;
         float v = val.empty() ? 0.0f : static_cast<float>(atof(val.c_str()));
         float step = rangeStep();
         v += (keycode == platform::kc::Up) ? step : -step;
@@ -228,7 +234,9 @@ KeyHandleResult ElInput::pasteText(dom::Element* el, const std::string& text) {
 KeyHandleResult ElInput::insertText_(dom::Element* el, const std::string& text,
                                      bool fromPaste) {
     KeyHandleResult r;
-    if (!focused_ || !isTextType(el)) return r;
+    if (!focused_ || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly") ||
+        !isTextType(el))
+        return r;
 
     // Number type: only allow numeric characters. Filtering happens before
     // history recording — a rejected keystroke records nothing.
@@ -278,13 +286,16 @@ KeyHandleResult ElInput::compositionUpdate(dom::Element* el,
                                            const std::string& text,
                                            int cursorCp) {
     KeyHandleResult r;
-    if (!focused_ || !el || !isTextType(el)) return r;
+    if (!focused_ || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly") ||
+        !isTextType(el))
+        return r;
     // Number inputs take no composition — the eventual raw TEXT_INPUT commit
     // still runs through insertText_'s numeric filter.
     if (inputType(el) == InputType::Number) return r;
 
     std::string val = el->getAttribute("value");
-    sel_.clampTo(static_cast<int>(val.size()));
+    const int len = static_cast<int>(val.size());
+    sel_.clampTo(len);
 
     if (!comp_.active) {
         // First update: snapshot for the single undo entry the commit will
@@ -298,6 +309,8 @@ KeyHandleResult ElInput::compositionUpdate(dom::Element* el,
         // A composition never merges into a preceding typing run.
         undo_.breakCoalescing();
     } else {
+        comp_.start = std::clamp(comp_.start, 0, len);
+        comp_.length = std::clamp(comp_.length, 0, len - comp_.start);
         val.erase(static_cast<size_t>(comp_.start),
                   static_cast<size_t>(comp_.length));
     }
@@ -320,7 +333,7 @@ KeyHandleResult ElInput::compositionUpdate(dom::Element* el,
 KeyHandleResult ElInput::compositionCommit(dom::Element* el,
                                            const std::string& text) {
     KeyHandleResult r;
-    if (!comp_.active || !el) return r;
+    if (!comp_.active || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return r;
 
     std::string val = el->getAttribute("value");
     // Guard against out-of-band writes that bypassed clearHistory().
@@ -514,7 +527,7 @@ std::string ElInput::selectedText() const {
 }
 
 bool ElInput::cutSelection(dom::Element* el) {
-    if (!el || sel_.collapsed()) return false;
+    if (!el || el->hasAttribute("disabled") || el->hasAttribute("readonly") || sel_.collapsed()) return false;
     std::string val = el->getAttribute("value");
     sel_.clampTo(static_cast<int>(val.size()));
     const std::string beforeVal = val;

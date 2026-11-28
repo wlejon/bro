@@ -22,8 +22,11 @@ struct SvgPaintCtx {
     const dom::Element* root = nullptr;       // id scope for url(#id) / href
     const SvgImageResolver* images = nullptr; // <image> href → pixels
     int depth = 0;                            // reference nesting (use, pattern, mask, marker)
+    int visited = 0;                          // total node-expansion budget across <use>/bounds
     float vpW = 0, vpH = 0;                   // the nearest viewport, user units (percentages)
     static constexpr int kMaxDepth = 12;
+    static constexpr int kMaxVisits = 16384;
+    std::vector<const dom::Element*> activeUse;  // active <use> elements on recursion stack
 };
 
 // Paint one element (and its subtree) in the current user space.

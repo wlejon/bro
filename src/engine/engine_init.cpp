@@ -713,6 +713,14 @@ void Engine::initAppRealm() {
     // <template> elements go through gumbo like everything else: the tree
     // builder puts their children in the inert content fragment
     // (Document::buildTreeFromGumbo), so the app document needs no pre-pass.
+    // Tear down any prior accessibility bridge before replacing document_ so it
+    // never holds a dangling Document* during parsing or font loading.
+#if BRO_WITH_A11Y
+    if (a11yBridge_) {
+        a11yBridge_->shutdown();
+        a11yBridge_.reset();
+    }
+#endif
     document_ = std::make_unique<dom::Document>();
     document_->setScrollAbsorber(&layerScrollAbsorber_);
     document_->setBasePath(manifest_.basePath);
@@ -778,7 +786,6 @@ void Engine::initAppRealm() {
         updateDocumentHeight();
         if (aotBuildDir_.empty()) syncIframes();
 #if BRO_WITH_A11Y
-        if (a11yBridge_) a11yBridge_->shutdown();
         a11yBridge_ = std::make_unique<a11y::AccessibilityBridge>();
         void* a11yNativeWin = nullptr;
 #if defined(_WIN32)

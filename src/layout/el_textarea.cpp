@@ -1,4 +1,5 @@
 #include "layout/el_textarea.h"
+#include "layout/el_textarea_internal.h"
 #include "layout/control_text.h"
 #include "layout/draw_traversal.h"
 #include "layout/pseudo_style.h"
@@ -27,10 +28,15 @@ std::string ElTextarea::getAttr(const std::string& name) const {
 // once any edit has occurred; before that, the initial content from HTML
 // (e.g. `<textarea>foo</textarea>`) lives in textContent. Readers must check
 // the attribute first, then fall back to textContent.
-static std::string readCurrentValue(dom::Element* el) {
+namespace detail {
+std::string readTextareaValue(dom::Element* el) {
     if (!el) return "";
     if (el->hasAttribute("value")) return el->getAttribute("value");
     return el->textContent();
+}
+} // namespace detail
+static inline std::string readCurrentValue(dom::Element* el) {
+    return detail::readTextareaValue(el);
 }
 
 void ElTextarea::armChange(dom::Element* el) {
@@ -59,7 +65,7 @@ int ElTextarea::rows() const {
     std::string r = getAttr("rows");
     if (!r.empty()) {
         int v = atoi(r.c_str());
-        if (v > 0) return v;
+        if (v > 0) return std::clamp(v, 1, 1024);
     }
     return 2;
 }
@@ -68,7 +74,7 @@ int ElTextarea::cols() const {
     std::string c = getAttr("cols");
     if (!c.empty()) {
         int v = atoi(c.c_str());
-        if (v > 0) return v;
+        if (v > 0) return std::clamp(v, 1, 1024);
     }
     return 20;
 }
@@ -99,15 +105,11 @@ render::FontRef ElTextarea::getFontRef() const {
 // between characters). Both rendering and cursor navigation run off the same
 // visual-line list so the caret, scrolling, and up/down agree with what's drawn.
 
-namespace {
-struct VisLine { size_t start; size_t end; };  // byte range [start,end); end excludes any '\n'
-}
+namespace detail {
 
-// Break `text` into visual lines wrapped to `maxWidth`. maxWidth <= 0 disables
-// wrapping (hard newlines only). Uses `r`/`fr` to measure — must be a live renderer.
-static std::vector<VisLine> buildVisualLines(const std::string& text, float maxWidth,
-                                             const render::FontRef& fr, render::Renderer* r) {
-    std::vector<VisLine> out;
+std::vector<TextareaVisLine> buildTextareaVisualLines(const std::string& text, float maxWidth,
+                                                      const render::FontRef& fr, render::Renderer* r) {
+    std::vector<TextareaVisLine> out;
     auto measure = [&](size_t a, size_t b) -> float {
         if (b <= a || !r) return 0.0f;
         return r->measureText(std::string_view(text).substr(a, b - a), fr).width;
@@ -149,9 +151,19 @@ static std::vector<VisLine> buildVisualLines(const std::string& text, float maxW
                     continue;
                 }
                 if (measure(segStart, wordEnd) > maxWidth && segStart == wordStart) {
-                    // Single word wider than the whole line — hard-break between chars.
-                    size_t j = wordStart + 1;
-                    while (j < wordEnd && measure(segStart, j + 1) <= maxWidth) ++j;
+                    // Single word wider than the whole line — binary-search UTF-8 char boundaries.
+                    std::vector<size_t> bounds;
+                    for (size_t k = static_cast<size_t>(utf8Next(text, static_cast<int>(wordStart))); k <= wordEnd; ) {
+                        bounds.push_back(k);
+                        if (k == wordEnd) break;
+                        k = static_cast<size_t>(utf8Next(text, static_cast<int>(k)));
+                    }
+                    size_t lo = 0, hi = bounds.size();
+                    while (lo + 1 < hi) {
+                        size_t mid = lo + (hi - lo) / 2;
+                        if (measure(segStart, bounds[mid]) <= maxWidth) lo = mid; else hi = mid;
+                    }
+                    size_t j = bounds.empty() ? wordEnd : bounds[lo];
                     out.push_back({segStart, j});
                     segStart = j;
                     i = j;
@@ -167,7 +179,7 @@ static std::vector<VisLine> buildVisualLines(const std::string& text, float maxW
     return out;
 }
 
-static bool shouldSoftWrap(dom::Element* el) {
+bool shouldTextareaSoftWrap(dom::Element* el) {
     if (!el) return true;
     const std::string& wrap = el->getAttribute("wrap");
     if (wrap == "off") return false;
@@ -183,13 +195,27 @@ static bool shouldSoftWrap(dom::Element* el) {
 // the caret at the START of the next line on a soft-wrap boundary (both lines
 // touch at that offset) while keeping it at the END of the line before a hard
 // '\n' (the next line starts one byte later, so it doesn't match).
-static int caretVisualLine(const std::vector<VisLine>& vls, int pos) {
+int caretTextareaVisualLine(const std::vector<TextareaVisLine>& vls, int pos) {
     int idx = 0;
     for (int k = 0; k < static_cast<int>(vls.size()); ++k) {
         if (pos >= static_cast<int>(vls[k].start) && pos <= static_cast<int>(vls[k].end)) idx = k;
         else if (pos < static_cast<int>(vls[k].start)) break;
     }
     return idx;
+}
+
+} // namespace detail
+
+using VisLine = detail::TextareaVisLine;
+static inline std::vector<VisLine> buildVisualLines(const std::string& text, float maxWidth,
+                                                    const render::FontRef& fr, render::Renderer* r) {
+    return detail::buildTextareaVisualLines(text, maxWidth, fr, r);
+}
+static inline bool shouldSoftWrap(dom::Element* el) {
+    return detail::shouldTextareaSoftWrap(el);
+}
+static inline int caretVisualLine(const std::vector<VisLine>& vls, int pos) {
+    return detail::caretTextareaVisualLine(vls, pos);
 }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +249,8 @@ static int lineLength(const std::string& val, int start) {
 
 KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod) {
     KeyHandleResult r;
+    if (!el || el->hasAttribute("disabled")) return r;
+    const bool readOnly = el->hasAttribute("readonly");
     std::string val = readCurrentValue(el);
     const int len = static_cast<int>(val.size());
     sel_.clampTo(len);
@@ -241,6 +269,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
     // recording chokepoint at the bottom never sees these as fresh edits.
     // Empty-stack undo and spent redo are handled no-ops.
     if (platform::hasPrimaryMod(mod) && (keycode == platform::kc::Z || keycode == platform::kc::Y)) {
+        if (readOnly) { r.handled = true; return r; }
         const bool isRedo = (keycode == platform::kc::Y) || shift;
         std::string v = val;
         TextUndoStack::Sel s{sel_.anchor, sel_.caret};
@@ -264,6 +293,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
     TextUndoStack::Kind kind = TextUndoStack::Kind::Discrete;
 
     if (keycode == platform::kc::Backspace) {
+        if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
             el->setAttribute("value", val);
             r.dispatchInput = true;
@@ -280,6 +310,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
         }
         r.handled = true;
     } else if (keycode == platform::kc::Delete) {
+        if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
             el->setAttribute("value", val);
             r.dispatchInput = true;
@@ -295,6 +326,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
         }
         r.handled = true;
     } else if (keycode == platform::kc::Return || keycode == platform::kc::KpEnter) {
+        if (readOnly) { r.handled = true; return r; }
         std::string discarded;
         deleteSelection_(val, discarded);   // Enter replaces a selection
         int at = sel_.caret;
@@ -325,7 +357,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
             int target = li + (keycode == platform::kc::Up ? -1 : 1);
             if (target >= 0 && target < static_cast<int>(vls.size())) {
                 int tlen = static_cast<int>(vls[target].end - vls[target].start);
-                moveCaret(static_cast<int>(vls[target].start) + std::min(col, tlen));
+                moveCaret(utf8SnapBack(val, static_cast<int>(vls[target].start) + std::min(col, tlen)));
             }
         } else {
             int line, col;
@@ -333,14 +365,14 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
             if (keycode == platform::kc::Up) {
                 if (line > 0) {
                     int prev = lineStart(val, line - 1);
-                    moveCaret(prev + std::min(col, lineLength(val, prev)));
+                    moveCaret(utf8SnapBack(val, prev + std::min(col, lineLength(val, prev))));
                 }
             } else {
                 int nextStart = -1, curLine = 0;
                 for (int i = 0; i < static_cast<int>(val.size()); ++i) {
                     if (val[i] == '\n') { if (curLine == line) { nextStart = i + 1; break; } ++curLine; }
                 }
-                if (nextStart >= 0) moveCaret(nextStart + std::min(col, lineLength(val, nextStart)));
+                if (nextStart >= 0) moveCaret(utf8SnapBack(val, nextStart + std::min(col, lineLength(val, nextStart))));
             }
         }
         r.handled = true;
@@ -408,7 +440,7 @@ KeyHandleResult ElTextarea::pasteText(dom::Element* el, const std::string& text)
 KeyHandleResult ElTextarea::insertText_(dom::Element* el, const std::string& text,
                                         bool fromPaste) {
     KeyHandleResult r;
-    if (!focused_) return r;
+    if (!focused_ || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return r;
 
     std::string val = readCurrentValue(el);
     sel_.clampTo(static_cast<int>(val.size()));
@@ -450,10 +482,11 @@ KeyHandleResult ElTextarea::compositionUpdate(dom::Element* el,
                                               const std::string& text,
                                               int cursorCp) {
     KeyHandleResult r;
-    if (!focused_ || !el) return r;
+    if (!focused_ || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return r;
 
     std::string val = readCurrentValue(el);
-    sel_.clampTo(static_cast<int>(val.size()));
+    const int len = static_cast<int>(val.size());
+    sel_.clampTo(len);
 
     if (!comp_.active) {
         comp_.beforeVal = val;
@@ -464,6 +497,8 @@ KeyHandleResult ElTextarea::compositionUpdate(dom::Element* el,
         comp_.active = true;
         undo_.breakCoalescing();
     } else {
+        comp_.start = std::clamp(comp_.start, 0, len);
+        comp_.length = std::clamp(comp_.length, 0, len - comp_.start);
         val.erase(static_cast<size_t>(comp_.start),
                   static_cast<size_t>(comp_.length));
     }
@@ -485,7 +520,7 @@ KeyHandleResult ElTextarea::compositionUpdate(dom::Element* el,
 KeyHandleResult ElTextarea::compositionCommit(dom::Element* el,
                                               const std::string& text) {
     KeyHandleResult r;
-    if (!comp_.active || !el) return r;
+    if (!comp_.active || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return r;
 
     std::string val = readCurrentValue(el);
     const int len = static_cast<int>(val.size());
@@ -748,7 +783,7 @@ std::string ElTextarea::selectedText() const {
 }
 
 bool ElTextarea::cutSelection(dom::Element* el) {
-    if (!el || sel_.collapsed()) return false;
+    if (!el || el->hasAttribute("disabled") || el->hasAttribute("readonly") || sel_.collapsed()) return false;
     std::string val = readCurrentValue(el);
     sel_.clampTo(static_cast<int>(val.size()));
     const std::string beforeVal = val;
@@ -775,216 +810,6 @@ bool ElTextarea::deleteSelection_(std::string& val, std::string& removed) {
     val.erase(s, e - s);
     sel_.collapseTo(s);
     return true;
-}
-
-void ElTextarea::draw(render::Renderer* renderer,
-                      const htmlayout::layout::LayoutBox& box,
-                      const htmlayout::css::ComputedStyle& /*style*/,
-                      float offsetX, float offsetY,
-                      float docOffsetX, float docOffsetY) {
-    if (!renderer || !elem_) return;
-
-    // Use the caller's renderer (raster thread has its own)
-    renderer_ = renderer;
-
-    float x = box.contentRect.x + offsetX;
-    float y = box.contentRect.y + offsetY;
-    float w = box.contentRect.width;
-    float h = box.contentRect.height;
-
-    if (w <= 0 || h <= 0) return;
-
-    // Remember this pass's doc→surface translation so contentBox() can put the
-    // control back in the space the engine's mouse coordinates arrive in.
-    docOffsetX_ = docOffsetX;
-    docOffsetY_ = docOffsetY;
-
-    std::string val = readCurrentValue(elem_);
-    std::string placeholder = getAttr("placeholder");
-    std::string text;
-    bool isPlaceholder = false;
-
-    if (!val.empty()) {
-        text = val;
-    } else if (!placeholder.empty()) {
-        // Shown until there is content, focused or not, as browsers do: the
-        // caret is drawn over it at offset 0. (An IME preedit lives in the
-        // value, so composing text hides it.)
-        text = placeholder;
-        isPlaceholder = true;
-    }
-
-    // ::placeholder styling from the cascade (color/opacity/font-*). Empty
-    // when no rule targets it — the legacy gray paint applies unchanged.
-    htmlayout::css::ComputedStyle phStyle;
-    if (isPlaceholder) phStyle = resolveStyledPseudo(elem_, "placeholder");
-
-    render::FontRef fontRef = getFontRef();
-    if (!phStyle.empty()) applyPseudoFont(phStyle, fontRef);
-    auto lm = render::LineMetrics::from(renderer_->measureText("M", fontRef));
-    float lineHeight = lm.lineHeight();
-
-    float contentH = h;
-
-    // Soft-wrap to the content width, and remember that width so cursor
-    // navigation (up/down/home/end) wraps against exactly what this frame drew.
-    wrapWidth_ = shouldSoftWrap(elem_) ? w : 0.0f;
-    auto vls = buildVisualLines(text, wrapWidth_, fontRef, renderer_);
-    auto lineStr = [&](const VisLine& v) { return text.substr(v.start, v.end - v.start); };
-
-    float maxScroll = std::max(0.0f, static_cast<float>(vls.size()) * lineHeight - contentH);
-    if (focused_ && pendingCaretScroll_) {
-        int cpos = std::clamp(sel_.caret, 0, static_cast<int>(val.size()));
-        int cursorLine = caretVisualLine(vls, cpos);
-        float cursorY = cursorLine * lineHeight;
-        if (cursorY < scrollY_) scrollY_ = cursorY;
-        else if (cursorY + lineHeight > scrollY_ + contentH)
-            scrollY_ = cursorY + lineHeight - contentH;
-        pendingCaretScroll_ = false;
-    }
-    scrollY_ = std::clamp(scrollY_, 0.0f, maxScroll);
-    elem_->setScrollTopValue(scrollY_);
-
-    renderer_->save();
-    renderer_->setClip(x, y, w, h);
-
-    // Honor the element's computed `color` for the value text (so app themes
-    // with light text on dark fields read correctly) and the caret. Fall back
-    // to black only when no color is set. The placeholder is always a muted
-    // gray regardless of the theme color.
-    bromath::Color textColor = cfromColor8({0, 0, 0, 255});
-    if (elem_) {
-        auto& style = elem_->computedStyle();
-        auto cIt = style.find("color");
-        if (cIt != style.end() && !cIt->second.empty()) {
-            bromath::Color parsed;
-            if (DrawTraversal::tryParseColor(cIt->second, parsed)) textColor = parsed;
-        }
-    }
-    bromath::Color color = isPlaceholder ? cfromColor8({128, 128, 128, 180})
-                                        : textColor;
-    if (isPlaceholder && !phStyle.empty()) {
-        // ::placeholder color (inherits the textarea's color when the rule
-        // doesn't set one) with its opacity applied on top.
-        pseudoColor(phStyle, "color", color);
-        color.a *= pseudoOpacity(phStyle);
-    }
-
-    float baseX = x;
-    float baseY = y - scrollY_;
-
-    // Selection wash, behind the text. A selection spanning rows paints one band
-    // per visual line: the intersection of the selected range with that line.
-    // Rows fully inside the range extend a little past their last glyph to show
-    // the swallowed newline, as browsers do.
-    htmlayout::css::ComputedStyle selStyle;
-    int selS = 0, selE = 0;
-    bool hasSel = false;
-    if (focused_ && !isPlaceholder && hasSelection()) {
-        hasSel = true;
-        selS = std::clamp(sel_.start(), 0, static_cast<int>(text.size()));
-        selE = std::clamp(sel_.end(), 0, static_cast<int>(text.size()));
-        // ::selection may restyle the wash (background-color) and the selected
-        // glyphs (color, repainted after the main text pass below).
-        selStyle = resolveStyledPseudo(elem_, "selection");
-        const bromath::Color wash = selectionWash(selStyle, accentColor_());
-        const float breakW = renderer_->measureText(" ", fontRef).width;
-        for (int i = 0; i < static_cast<int>(vls.size()); ++i) {
-            float lineY = baseY + i * lineHeight;
-            if (lineY + lineHeight < y) continue;
-            if (lineY > y + h) break;
-
-            int ls = static_cast<int>(vls[i].start);
-            int le = static_cast<int>(vls[i].end);
-            int a = std::max(selS, ls);
-            int b = std::min(selE, le);
-            if (a > b) continue;                    // line outside the selection
-            if (a == b && !(selS <= ls && selE > le)) continue;  // nothing on this row
-
-            float ax = baseX + caretXInRun(text, vls[i].start, vls[i].end, static_cast<size_t>(a),
-                                          fontRef, renderer_);
-            float bx = baseX + caretXInRun(text, vls[i].start, vls[i].end, static_cast<size_t>(b),
-                                          fontRef, renderer_);
-            // The line break itself is selected: carry the band past the text.
-            if (selE > le) bx += breakW;
-            if (bx > ax) renderer_->fillRect(ax, lineY, bx - ax, lineHeight, wash);
-        }
-    }
-
-    for (int i = 0; i < static_cast<int>(vls.size()); ++i) {
-        float lineY = baseY + i * lineHeight;
-        if (lineY + lineHeight < y) continue;
-        if (lineY > y + h) break;
-        if (vls[i].end > vls[i].start) {
-            renderer_->drawText(lineStr(vls[i]), baseX, lineY + lm.ascent, fontRef, color);
-        }
-    }
-
-    // ::selection color: repaint each line's selected run over the wash, at
-    // the same measured offset the wash used so the glyphs land on themselves.
-    // Skipped when the resolved color matches the base text color (a rule that
-    // only sets background-color inherits the element's color), so the common
-    // case doesn't double-draw anti-aliased edges.
-    bromath::Color selColor;
-    if (hasSel && selE > selS && !selStyle.empty() &&
-        pseudoColor(selStyle, "color", selColor) &&
-        (selColor.r != color.r || selColor.g != color.g ||
-         selColor.b != color.b || selColor.a != color.a)) {
-        for (int i = 0; i < static_cast<int>(vls.size()); ++i) {
-            float lineY = baseY + i * lineHeight;
-            if (lineY + lineHeight < y) continue;
-            if (lineY > y + h) break;
-            int ls = static_cast<int>(vls[i].start);
-            int le = static_cast<int>(vls[i].end);
-            int a = std::max(selS, ls);
-            int b = std::min(selE, le);
-            if (b <= a) continue;
-            float ax = baseX + caretXInRun(text, vls[i].start, vls[i].end, static_cast<size_t>(a),
-                                          fontRef, renderer_);
-            renderer_->drawText(
-                std::string_view(text).substr(static_cast<size_t>(a),
-                                              static_cast<size_t>(b - a)),
-                ax, lineY + lm.ascent, fontRef, selColor);
-        }
-    }
-
-    if (focused_) {
-        int cpos = std::clamp(sel_.caret, 0, static_cast<int>(val.size()));
-        int cursorLine = caretVisualLine(vls, cpos);
-
-        float cursorX = baseX + caretXInRun(text, vls[cursorLine].start, vls[cursorLine].end,
-                                           static_cast<size_t>(cpos), fontRef, renderer_);
-
-        float cursorTop = baseY + cursorLine * lineHeight;
-        float cursorBottom = cursorTop + lineHeight;
-        renderer_->drawLine(cursorX, cursorTop, cursorX, cursorBottom, textColor, 1.0f);
-
-        // IME preedit: thin underline under the provisional run, one segment
-        // per visual line it spans, just below each line's baseline.
-        if (comp_.active && comp_.length > 0 && !isPlaceholder) {
-            const int n = static_cast<int>(text.size());
-            const int ps = std::clamp(comp_.start, 0, n);
-            const int pe = std::clamp(comp_.start + comp_.length, ps, n);
-            for (int i = 0; pe > ps && i < static_cast<int>(vls.size()); ++i) {
-                float lineY = baseY + i * lineHeight;
-                if (lineY + lineHeight < y) continue;
-                if (lineY > y + h) break;
-                int a = std::max(ps, static_cast<int>(vls[i].start));
-                int b = std::min(pe, static_cast<int>(vls[i].end));
-                if (b <= a) continue;
-                float ux0 = baseX + caretXInRun(text, vls[i].start, vls[i].end,
-                                               static_cast<size_t>(a), fontRef,
-                                               renderer_);
-                float ux1 = baseX + caretXInRun(text, vls[i].start, vls[i].end,
-                                               static_cast<size_t>(b), fontRef,
-                                               renderer_);
-                float uy = lineY + lm.ascent + 2.0f;
-                renderer_->drawLine(ux0, uy, ux1, uy, textColor, 1.0f);
-            }
-        }
-    }
-
-    renderer_->restore();
 }
 
 } // namespace bro::layout

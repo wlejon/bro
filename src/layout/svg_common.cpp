@@ -31,7 +31,7 @@ float attrFloat(const dom::Element* el, const char* name, float fallback) {
     if (v.empty()) return fallback;
     char* end = nullptr;
     float f = std::strtof(v.c_str(), &end);
-    return end == v.c_str() ? fallback : f;
+    return (end == v.c_str() || !std::isfinite(f)) ? fallback : f;
 }
 
 std::vector<float> parseNumberList(const std::string& s) {
@@ -42,7 +42,7 @@ std::vector<float> parseNumberList(const std::string& s) {
         if (!*p) break;
         char* end = nullptr;
         float f = std::strtof(p, &end);
-        if (end == p) break;
+        if (end == p || !std::isfinite(f)) break;
         out.push_back(f);
         p = end;
     }
@@ -324,9 +324,9 @@ float styleFloat(const dom::Element* el, const char* prop, float fallback) {
     if (!v) return fallback;
     char* end = nullptr;
     float f = std::strtof(v->c_str(), &end);
-    if (end == v->c_str()) return fallback;
+    if (end == v->c_str() || !std::isfinite(f)) return fallback;
     if (*end == '%') f /= 100.0f;   // opacity-like properties: 50% == 0.5
-    return f;
+    return std::isfinite(f) ? f : fallback;
 }
 
 namespace {

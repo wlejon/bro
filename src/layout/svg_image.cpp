@@ -55,7 +55,9 @@ std::vector<uint8_t> dataUriBytes(const std::string& uri) {
     if (meta.find(";base64") != std::string::npos) return util::base64Decode(body);
     std::vector<uint8_t> out;
     for (size_t i = 0; i < body.size(); ++i) {
-        if (body[i] == '%' && i + 2 < body.size()) {
+        if (body[i] == '%' && i + 2 < body.size() &&
+            std::isxdigit(static_cast<unsigned char>(body[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(body[i + 2]))) {
             out.push_back(static_cast<uint8_t>(std::strtol(body.substr(i + 1, 2).c_str(), nullptr, 16)));
             i += 2;
         } else {

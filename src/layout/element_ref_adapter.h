@@ -3,6 +3,7 @@
 #include "css/selector.h"
 #include "dom/element.h"
 #include "dom/node.h"
+#include "dom/node_handle.h"
 #include "dom/shadow_root.h"
 #include <string>
 #include <string_view>
@@ -144,14 +145,18 @@ public:
         return count;
     }
 
+    static dom::Node* composedParentNode(dom::Node* node) {
+        if (!node) return nullptr;
+        if (node->nodeType() == dom::NodeType::DocumentFragment) {
+            if (auto* sr = dynamic_cast<dom::ShadowRoot*>(node)) return sr->host();
+        }
+        return node->parentNode();
+    }
+
     bool isHovered() const override {
-        // :hover matches the element directly under the pointer AND all of its
-        // ancestors (CSS Selectors L4). Walk up from the hovered element and
-        // match if elem_ is anywhere on that chain — otherwise hovering a
-        // child (e.g. a row's text span) would fail to :hover the parent row.
-        if (!elem_ || !hoveredElement_) return false;
-        for (auto* node = static_cast<dom::Node*>(hoveredElement_); node;
-             node = node->parentNode()) {
+        dom::Element* hovered = hoveredElement_.get();
+        if (!elem_ || !hovered) return false;
+        for (dom::Node* node = hovered; node; node = composedParentNode(node)) {
             if (node == elem_) return true;
         }
         return false;
@@ -159,7 +164,7 @@ public:
     bool isFocused() const override {
         return elem_ && elem_->document() && elem_ == elem_->document()->activeElement();
     }
-    bool isActive() const override { return elem_ && elem_ == activeElement_; }
+    bool isActive() const override { return elem_ && elem_ == activeElement_.get(); }
 
     bool isLink() const override {
         if (!elem_) return false;
@@ -173,11 +178,10 @@ public:
         if (!elem_ || !elem_->document()) return false;
         auto* active = elem_->document()->activeElement();
         if (!active) return false;
-        // Walk up from active element to see if it's a descendant of this element
-        auto* node = static_cast<dom::Node*>(active);
+        dom::Node* node = active;
         while (node) {
             if (node == elem_) return true;
-            node = node->parentNode();
+            node = composedParentNode(node);
         }
         return false;
     }
@@ -256,8 +260,13 @@ public:
     bool isPlaceholderShown() const override {
         if (!elem_) return false;
         if (!elem_->hasAttribute("placeholder")) return false;
-        std::string val = elem_->getAttribute("value");
-        return val.empty();
+        const std::string& tag = elem_->tagName();
+        if (tag == "TEXTAREA" || tag == "textarea") {
+            return elem_->hasAttribute("value")
+                       ? elem_->getAttribute("value").empty()
+                       : elem_->textContent().empty();
+        }
+        return elem_->getAttribute("value").empty();
     }
 
     bool isIndeterminate() const override {
@@ -347,8 +356,8 @@ public:
     };
 
     // Global state setters (called by Engine before style resolution)
-    static void setHoveredElement(dom::Element* el) { hoveredElement_ = el; }
-    static void setActiveElement(dom::Element* el) { activeElement_ = el; }
+    static void setHoveredElement(dom::Element* el) { hoveredElement_.assign(el ? el->document() : nullptr, el); }
+    static void setActiveElement(dom::Element* el) { activeElement_.assign(el ? el->document() : nullptr, el); }
 
     // Clear the adapter cache (call between frames or after DOM mutations)
     static void clearCache() { cache_.clear(); }
@@ -367,8 +376,8 @@ private:
     dom::Element* elem_;
     mutable std::vector<ElementRef*> childrenView_;
 
-    static inline thread_local dom::Element* hoveredElement_ = nullptr;
-    static inline thread_local dom::Element* activeElement_ = nullptr;
+    static inline thread_local dom::ElementHandle hoveredElement_{};
+    static inline thread_local dom::ElementHandle activeElement_{};
     static inline thread_local dom::Element* scopingRoot_ = nullptr;
     static inline thread_local bool hasScopingRoot_ = false;
     static inline thread_local bool inDomQuery_ = false;

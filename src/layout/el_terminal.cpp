@@ -92,6 +92,7 @@ ElTerminal::ElTerminal(render::Renderer* renderer)
 }
 
 ElTerminal::~ElTerminal() {
+    if (impl_ && impl_->alive) *impl_->alive = false;
     auto& r = termRegistry();
     r.erase(std::remove(r.begin(), r.end(), this), r.end());
     // The session's destructor stops the parser thread and the child. The

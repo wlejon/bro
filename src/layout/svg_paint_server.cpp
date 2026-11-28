@@ -257,31 +257,40 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPat
     SkMatrix inv;
     if (!pt.invert(&inv)) return;
     const SkRect cover = inv.mapRect(area.getBounds());
-    const int i0 = static_cast<int>(std::floor((cover.fLeft - px) / pw));
-    const int i1 = static_cast<int>(std::ceil((cover.fRight - px) / pw));
-    const int j0 = static_cast<int>(std::floor((cover.fTop - py) / ph));
-    const int j1 = static_cast<int>(std::ceil((cover.fBottom - py) / ph));
-    // A tile far smaller than the area (a 0.01-unit pattern on a page-sized
-    // rect) would be millions of copies; past this many, the pattern is drawn
-    // over as much of the area as the budget covers.
+    if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pw) || !std::isfinite(ph) ||
+        pw <= 0.0f || ph <= 0.0f || !cover.isFinite())
+        return;
+    const double dI0 = std::floor((cover.fLeft - px) / pw);
+    const double dI1 = std::ceil((cover.fRight - px) / pw);
+    const double dJ0 = std::floor((cover.fTop - py) / ph);
+    const double dJ1 = std::ceil((cover.fBottom - py) / ph);
+    if (!std::isfinite(dI0) || !std::isfinite(dI1) || !std::isfinite(dJ0) || !std::isfinite(dJ1)) return;
+    constexpr double kMaxIndexSpan = 1e6;
+    const double clampedI1 = std::min(dI1, dI0 + kMaxIndexSpan);
+    const double clampedJ1 = std::min(dJ1, dJ0 + kMaxIndexSpan);
+    if (dI0 < -1e15 || dI0 > 1e15 || dJ0 < -1e15 || dJ0 > 1e15) return;
+    const int64_t i0 = static_cast<int64_t>(dI0);
+    const int64_t i1 = static_cast<int64_t>(clampedI1);
+    const int64_t j0 = static_cast<int64_t>(dJ0);
+    const int64_t j1 = static_cast<int64_t>(clampedJ1);
     constexpr long kMaxTiles = 4096;
-    const long tiles = static_cast<long>(i1 - i0) * static_cast<long>(j1 - j0);
-    if (tiles <= 0) return;
+    if (i1 <= i0 || j1 <= j0) return;
 
     render::Renderer* r = ctx.r;
     r->save();
     SkPath clip = area;
     r->clipSvgPath(toD(clip), clip.getFillType() == SkPathFillType::kEvenOdd ? render::PathFillRule::EvenOdd
                                                                                : render::PathFillRule::NonZero);
-    const bool layer = opacity < 0.999f;
-    if (layer) r->saveLayerAlpha(static_cast<uint8_t>(std::lround(opacity * 255.0f)));
+    const float safeOp = std::isfinite(opacity) ? std::clamp(opacity, 0.0f, 1.0f) : 1.0f;
+    const bool layer = safeOp < 0.999f;
+    if (layer) r->saveLayerAlpha(static_cast<uint8_t>(std::lround(safeOp * 255.0f)));
     applyMatrix(r, pt);
     const std::string overflow = styleOr(pattern, "overflow", "hidden");
     const bool clipTile = overflow != "visible" && overflow != "auto";
     ++ctx.depth;
     long drawn = 0;
-    for (int j = j0; j < j1 && drawn < kMaxTiles; ++j) {
-        for (int i = i0; i < i1 && drawn < kMaxTiles; ++i, ++drawn) {
+    for (int64_t j = j0; j < j1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++j) {
+        for (int64_t i = i0; i < i1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++i, ++drawn) {
             r->save();
             r->translate(px + static_cast<float>(i) * pw, py + static_cast<float>(j) * ph);
             if (clipTile) r->setClip(0, 0, pw, ph);

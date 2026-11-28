@@ -8,8 +8,7 @@ namespace bro::dom {
 // Walk up to find the owning Document so mutations can update live ranges.
 static Document* ownerDoc(Node* node) {
     for (Node* n = node; n; n = n->parentNode()) {
-        if (n->nodeType() == NodeType::Element)
-            return static_cast<Element*>(n)->document();
+        if (n->document()) return n->document();
     }
     return nullptr;
 }
@@ -69,6 +68,9 @@ void TextNode::setLayoutBox(const htmlayout::layout::LayoutBox& box) {
 void TextNode::noteDataChanged(bool wasEmpty) {
     Element* e = paintingElement(this);
     if (!e) return;
+    if (e->tagName() == "STYLE") {
+        if (Document* doc = e->document()) doc->markStyleElementChanged();
+    }
     if (wasEmpty != data_.empty()) {
         e->markDirty();
         return;

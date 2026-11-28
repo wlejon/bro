@@ -22,10 +22,13 @@ void ElInput::draw(render::Renderer* renderer,
                    float docOffsetX, float docOffsetY) {
     if (!renderer || !elem_) return;
 
-    // Use the caller's renderer (may differ from construction renderer,
-    // e.g. raster thread has its own SkiaRenderer). Leave it set — the
-    // raster thread is idle when the main thread uses control methods,
-    // so no race condition.
+    // Temporarily swap renderer_ for this draw call and restore afterwards so a
+    // transient stack renderer (e.g. <foreignObject>) never leaves a dangling ptr.
+    struct RendererGuard {
+        render::Renderer*& slot;
+        render::Renderer* prev;
+        ~RendererGuard() { if (prev) slot = prev; }
+    } rguard{renderer_, renderer_};
     renderer_ = renderer;
 
     float x = box.contentRect.x + offsetX;
@@ -125,7 +128,6 @@ void ElInput::drawText_(float x, float y, float w, float h) {
         }
         scrollX_ = std::clamp(scrollX_, 0.0f, std::max(0.0f, fullW - availW + 1.0f));
     }
-    if (elem_) elem_->setScrollLeftValue(scrollX_);
     float drawX = x - scrollX_;
 
     renderer_->save();
