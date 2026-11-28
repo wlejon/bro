@@ -164,7 +164,7 @@ void WebGLVkContext::resumeTransformFeedback() {
 // bindBufferBase / bindBufferRange on TRANSFORM_FEEDBACK_BUFFER: the bound
 // object's binding `index`. Size 0 is the whole buffer.
 bool WebGLVkContext::bindFeedbackBuffer(GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    if (index >= kMaxFeedbackBuffers || offset < 0 || offset % 4 != 0 || size % 4 != 0) {
+    if (index >= kMaxFeedbackBuffers || offset < 0 || size < 0 || offset % 4 != 0 || size % 4 != 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return false;
     }
@@ -238,8 +238,9 @@ bool WebGLVkContext::prepareFeedback(GLenum mode, uint32_t count, uint32_t insta
         const uint64_t room = binding.size > 0 ? std::min<uint64_t>(static_cast<uint64_t>(binding.size),
                                                                     size > offset ? size - offset : 0)
                                                : (size > offset ? size - offset : 0);
-        const uint64_t needed = (f.records + records) * prog.iface.feedbackStrides[b] * 4;
-        if (needed > room) {
+        const uint64_t strideBytes = static_cast<uint64_t>(prog.iface.feedbackStrides[b]) * 4;
+        const uint64_t totalRecs = static_cast<uint64_t>(f.records) + records;
+        if (totalRecs < f.records || (strideBytes != 0 && totalRecs > room / strideBytes)) {
             LOG_ERROR("WebGLVkContext: transform feedback buffer %u has no room for the draw's records", b);
             setSyntheticError(GL_INVALID_OPERATION);
             return false;
@@ -271,14 +272,17 @@ bool WebGLVkContext::prepareFeedback(GLenum mode, uint32_t count, uint32_t insta
 void WebGLVkContext::feedbackDrawn(GLenum mode, const DrawShape& shape) {
     FeedbackObject& f = feedbacks_[boundFeedback_];
     const VkProgramResource& prog = programs_[f.program];
-    const uint32_t records = shape.feedbackPush.count * shape.instances;
-    f.records += records;
+    const uint64_t records = static_cast<uint64_t>(shape.feedbackPush.count) * shape.instances;
+    f.records += static_cast<uint32_t>(records);
     for (uint32_t b = 0; b < prog.iface.feedbackBuffers; ++b) {
         auto bIt = buffers_.find(f.buffers[b].buffer);
         if (bIt == buffers_.end()) continue;
         const auto begin = static_cast<VkDeviceSize>(f.buffers[b].offset);
-        const VkDeviceSize end = f.buffers[b].size > 0 ? begin + static_cast<VkDeviceSize>(f.buffers[b].size)
-                                                       : bIt->second.size;
+        if (begin >= bIt->second.size) continue;
+        const VkDeviceSize end =
+            f.buffers[b].size > 0
+                ? begin + std::min<VkDeviceSize>(static_cast<VkDeviceSize>(f.buffers[b].size), bIt->second.size - begin)
+                : bIt->second.size;
         bufferWrittenByGpu(bIt->first, bIt->second, begin, end);
     }
     if (activeFeedbackQuery_ != 0) {
@@ -309,6 +313,10 @@ void WebGLVkContext::feedbackDescriptors(const VkProgramResource& prog, DrawShap
             continue;
         }
         const VkDeviceSize offset = static_cast<VkDeviceSize>(f.buffers[b].offset);
+        if (offset > bIt->second.size) {
+            out.push_back({feedbackPlaceholder_.buffer, 0, VK_WHOLE_SIZE});
+            continue;
+        }
         const VkDeviceSize aligned = align > 0 ? offset / align * align : offset;
         shape.feedbackPush.wordOffset[b] = static_cast<uint32_t>((offset - aligned) / 4);
         out.push_back({bIt->second.buffer, aligned, VK_WHOLE_SIZE});

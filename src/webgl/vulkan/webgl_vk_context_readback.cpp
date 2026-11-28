@@ -6,6 +6,7 @@
 // the buffer's own bytes is a GPU copy nothing waits for.
 
 #include "webgl/vulkan/webgl_vk_context.h"
+#include "webgl/vulkan/webgl_checked_math.h"
 #include "webgl/vulkan/webgl_vk_formats.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
@@ -92,7 +93,12 @@ size_t WebGLVkContext::readPixelsByteCount(GLsizei width, GLsizei height, GLenum
         return 0;
     }
     if (width == 0 || height == 0) return 0;
-    return packedSize(pack_, format, type, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    const size_t bytes = packedSize(pack_, format, type, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    if (bytes == std::numeric_limits<size_t>::max()) {
+        setSyntheticError(GL_INVALID_OPERATION);
+        return 0;
+    }
+    return bytes;
 }
 
 void WebGLVkContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
@@ -200,6 +206,7 @@ bool WebGLVkContext::readPixelsCopyToBuffer(GLint x, GLint y, GLsizei width, GLs
         return false;
     const uint32_t texel = colorTexelSize(src.format);
     const PackLayout layout = packLayout(pack_, format, type, static_cast<uint32_t>(width));
+    if (!layout.valid) return false;
     // Rows a whole number of texels apart, every row start 4-byte aligned:
     // what VkBufferImageCopy can express.
     if (texel == 0 || layout.rowStride % texel != 0 || layout.rowStride % 4 != 0) return false;
@@ -209,11 +216,20 @@ bool WebGLVkContext::readPixelsCopyToBuffer(GLint x, GLint y, GLsizei width, GLs
     const int32_t y1 = static_cast<int32_t>(std::min<int64_t>(int64_t{y} + height, src.height));
     if (x1 <= x0 || y1 <= y0) return true;   // nothing inside the framebuffer: nothing written
     const uint32_t w = static_cast<uint32_t>(x1 - x0), h = static_cast<uint32_t>(y1 - y0);
-    const VkDeviceSize base = static_cast<VkDeviceSize>(offset) + layout.offset +
-                              static_cast<VkDeviceSize>(y0 - y) * layout.rowStride +
-                              static_cast<VkDeviceSize>(x0 - x) * layout.pixelSize;
+    uint64_t rowOff = 0, colOff = 0, base = 0, tailRows = 0, tailPixels = 0, span = 0;
+    if (offset < 0 ||
+        !checkedMulU64(static_cast<uint64_t>(y0 - y), layout.rowStride, rowOff) ||
+        !checkedMulU64(static_cast<uint64_t>(x0 - x), layout.pixelSize, colOff) ||
+        !checkedAddU64(static_cast<uint64_t>(offset), layout.offset, base) ||
+        !checkedAddU64(base, rowOff, base) ||
+        !checkedAddU64(base, colOff, base) ||
+        !checkedMulU64(static_cast<uint64_t>(h - 1), layout.rowStride, tailRows) ||
+        !checkedMulU64(static_cast<uint64_t>(w), texel, tailPixels) ||
+        !checkedAddU64(tailRows, tailPixels, span) ||
+        !checkedRangeU64(base, span, pbo.size)) {
+        return false;
+    }
     if (base % 4 != 0 || base % texel != 0) return false;
-    const VkDeviceSize span = static_cast<VkDeviceSize>(h - 1) * layout.rowStride + VkDeviceSize{w} * texel;
 
     // GL row y0 + r lands at base + r * rowStride. A top-down image (the
     // canvas) has those rows in reverse, so it copies a row per region.

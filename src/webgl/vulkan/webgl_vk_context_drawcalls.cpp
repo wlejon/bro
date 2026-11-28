@@ -174,7 +174,8 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         return;
     }
     VkBufferResource& ibo = *found;
-    if (offset + static_cast<uint64_t>(count) * bytes > ibo.shadowData.size()) {
+    const uint64_t bufSize = static_cast<uint64_t>(ibo.shadowData.size());
+    if (static_cast<uint64_t>(offset) > bufSize || static_cast<uint64_t>(count) > (bufSize - offset) / bytes) {
         LOG_ERROR("WebGLVkContext: drawElements reads past the end of the element array buffer");
         setSyntheticError(GL_INVALID_OPERATION);
         return;

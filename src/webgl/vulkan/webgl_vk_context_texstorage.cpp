@@ -4,6 +4,7 @@
 // and copied into the image in the command stream.
 
 #include "webgl/vulkan/webgl_vk_context.h"
+#include "webgl/vulkan/webgl_checked_math.h"
 #include "webgl/vulkan/webgl_vk_formats.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
@@ -228,7 +229,12 @@ void WebGLVkContext::zeroTexels(VkTextureResource& tex, uint32_t level, uint32_t
         // Compressed images are not cleared, but copied from zero blocks.
         const uint32_t w = levelSize(tex.width, level), h = levelSize(tex.height, level);
         const uint32_t d = tex.is3D() ? levelSize(tex.depth, level) : 1;
-        const size_t bytes = compressedImageSize(tex.tf, w, h, d) * layerCount;
+        size_t bytes = 0;
+        const size_t imgBytes = compressedImageSize(tex.tf, w, h, d);
+        if (imgBytes == std::numeric_limits<size_t>::max() || !checkedMulSize(imgBytes, layerCount, bytes)) {
+            setSyntheticError(GL_OUT_OF_MEMORY);
+            return;
+        }
         flushIfOverBudget();
         cmd = transferCommands();
         render::UploadSlice zeros = stage(nullptr, bytes, 16);
@@ -257,8 +263,14 @@ void WebGLVkContext::writeTexels(VkTextureResource& tex, uint32_t level, int32_t
     const bool stencil = tf.kind == TexKind::DepthStencil;
     const uint32_t texel = depthStencil ? storageTexelSize(tf.format, VK_IMAGE_ASPECT_DEPTH_BIT)
                                         : colorTexelSize(tf.format);
-    const VkDeviceSize count = static_cast<VkDeviceSize>(width) * height * depth;
-    render::UploadSlice texels = stage(nullptr, count * texel, 16);
+    uint64_t count = 0;
+    uint64_t byteCount = 0;
+    if (!checkedMulU64(width, height, count) || !checkedMulU64(count, depth, count) ||
+        !checkedMulU64(count, texel, byteCount)) {
+        setSyntheticError(GL_OUT_OF_MEMORY);
+        return;
+    }
+    render::UploadSlice texels = stage(nullptr, byteCount, 16);
     render::UploadSlice stencils = stencil ? stage(nullptr, count, 16) : render::UploadSlice{};
     if (!texels || (stencil && !stencils)) return;
     unpackPixels(unpackState(src), src.data, src.format, src.type, width, height, depth, tf,
@@ -428,7 +440,12 @@ void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internal
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    PixelSource src{rgba, static_cast<size_t>(srcWidth) * srcHeight * 4, GL_RGBA, GL_UNSIGNED_BYTE, true,
+    size_t srcBytes = 0;
+    if (!checkedMulSize(srcWidth, srcHeight, srcBytes) || !checkedMulSize(srcBytes, 4, srcBytes)) {
+        setSyntheticError(GL_OUT_OF_MEMORY);
+        return;
+    }
+    PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
                     srcWidth, srcHeight, false, false, premultiplied};
     // The source's data is RGBA8 whatever format / type say; they choose the
     // internal format and are validated as such.
@@ -447,8 +464,9 @@ void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internal
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
-                     static_cast<uint32_t>(height), 1) > src.size) {
+    const size_t req = unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
+                                    static_cast<uint32_t>(height), 1);
+    if (req == std::numeric_limits<size_t>::max() || req > src.size) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
@@ -478,8 +496,13 @@ void WebGLVkContext::texSubImage2DSource(GLenum target, GLint level, GLint xoffs
     }
     if (width < 0) width = static_cast<GLsizei>(srcWidth);
     if (height < 0) height = static_cast<GLsizei>(srcHeight);
+    size_t srcBytes = 0;
+    if (!checkedMulSize(srcWidth, srcHeight, srcBytes) || !checkedMulSize(srcBytes, 4, srcBytes)) {
+        setSyntheticError(GL_OUT_OF_MEMORY);
+        return;
+    }
     // The format check is done; the data itself is RGBA8.
-    PixelSource src{rgba, static_cast<size_t>(srcWidth) * srcHeight * 4, GL_RGBA, GL_UNSIGNED_BYTE, true,
+    PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
                     srcWidth, srcHeight, false, false, premultiplied};
     const TexLevel& lv = tex->levels[l];
     if (!(lv.faces & (1u << faceOf(target))) || lv.format.isDepthOrStencil()) {
@@ -491,8 +514,9 @@ void WebGLVkContext::texSubImage2DSource(GLenum target, GLint level, GLint xoffs
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
-    if (unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
-                     static_cast<uint32_t>(height), 1) > src.size) {
+    const size_t req = unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
+                                    static_cast<uint32_t>(height), 1);
+    if (req == std::numeric_limits<size_t>::max() || req > src.size) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }

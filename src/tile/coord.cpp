@@ -86,11 +86,11 @@ int distance(Topology topo, Cell a, Cell b, Conn conn) {
     if (topo == Topology::Hex)
         return hexDistance(toHex(a), toHex(b));
 
-    int dx = std::abs(a.x - b.x);
-    int dy = std::abs(a.y - b.y);
+    const int64_t dx = std::abs(static_cast<int64_t>(a.x) - b.x);
+    const int64_t dy = std::abs(static_cast<int64_t>(a.y) - b.y);
     if (conn == Conn::Vertex)
-        return dx > dy ? dx : dy;          // Chebyshev
-    return dx + dy;                        // Manhattan
+        return static_cast<int>(dx > dy ? dx : dy); // Chebyshev
+    return static_cast<int>(dx + dy);               // Manhattan
 }
 
 // -------------------------------------------------------------------------

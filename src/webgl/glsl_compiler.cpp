@@ -85,17 +85,21 @@ std::vector<uint32_t> compileRawGlslToSpirv(std::string_view source, ShaderStage
         appendLog(log, "", glslang_shader_get_info_log(shader));
     } else {
         glslang_program_t* program = glslang_program_create();
-        glslang_program_add_shader(program, shader);
-        if (!glslang_program_link(program, messages)) {
-            appendLog(log, "", glslang_program_get_info_log(program));
+        if (!program) {
+            appendLog(log, "glslang: could not create a program object", nullptr);
         } else {
-            glslang_program_SPIRV_generate(program, glStage);
-            spirv.resize(glslang_program_SPIRV_get_size(program));
-            glslang_program_SPIRV_get(program, spirv.data());
-            if (const char* msg = glslang_program_SPIRV_get_messages(program); msg && *msg)
-                appendLog(log, "", msg);
+            glslang_program_add_shader(program, shader);
+            if (!glslang_program_link(program, messages)) {
+                appendLog(log, "", glslang_program_get_info_log(program));
+            } else {
+                glslang_program_SPIRV_generate(program, glStage);
+                spirv.resize(glslang_program_SPIRV_get_size(program));
+                glslang_program_SPIRV_get(program, spirv.data());
+                if (const char* msg = glslang_program_SPIRV_get_messages(program); msg && *msg)
+                    appendLog(log, "", msg);
+            }
+            glslang_program_delete(program);
         }
-        glslang_program_delete(program);
     }
     glslang_shader_delete(shader);
 
@@ -128,6 +132,8 @@ std::vector<uint32_t> compileGlslToSpirv(std::string_view source, ShaderStage st
     if (spirv.empty()) return {};
 
     std::lock_guard<std::mutex> lock(s_mutex);
+    constexpr size_t kMaxGlslMemo = 1024;
+    if (s_memo.size() >= kMaxGlslMemo) s_memo.clear();
     s_memo[key] = spirv;
     return spirv;
 }

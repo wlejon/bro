@@ -292,15 +292,19 @@ void appendExprKey(const ExprArena& arena, uint32_t id, std::ostringstream& os) 
     if (n.op == ExprOp::ColRef) {
         os << n.tableSide << "." << n.resolvedCol;
     } else if (n.op == ExprOp::Const) {
-        os << static_cast<int>(n.literal.type) << ",";
-        if (n.literal.type == ColType::F32 || n.literal.type == ColType::F64) {
-            uint64_t bits = 0;
-            std::memcpy(&bits, &n.literal.f64, 8);
-            os << bits;
-        } else if (n.literal.type == ColType::String) {
-            os << n.cachedDictId << ":" << n.literal.str.size() << ":" << n.literal.str;
+        if (n.literal.isNull) {
+            os << "null";
         } else {
-            os << n.literal.i64 << "/" << n.literal.u64;
+            os << static_cast<int>(n.literal.type) << ",";
+            if (n.literal.type == ColType::F32 || n.literal.type == ColType::F64) {
+                uint64_t bits = 0;
+                std::memcpy(&bits, &n.literal.f64, 8);
+                os << bits;
+            } else if (n.literal.type == ColType::String) {
+                os << n.cachedDictId << ":" << n.literal.str.size() << ":" << n.literal.str;
+            } else {
+                os << n.literal.i64 << "/" << n.literal.u64;
+            }
         }
     } else {
         appendExprKey(arena, n.lhs, os);

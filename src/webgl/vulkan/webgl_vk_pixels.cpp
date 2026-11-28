@@ -1,9 +1,11 @@
 #include "webgl/vulkan/webgl_vk_pixels.h"
+#include "webgl/vulkan/webgl_checked_math.h"
 #include "webgl/vulkan/webgl_vk_formats.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace bro::webgl::vk {
 
@@ -325,13 +327,28 @@ size_t unpackedSize(const UnpackState& state, GLenum format, GLenum type, uint32
                     uint32_t depth) {
     const uint32_t pixel = clientPixelSize(format, type);
     if (pixel == 0 || width == 0 || height == 0 || depth == 0) return 0;
+    constexpr size_t kOverflow = std::numeric_limits<size_t>::max();
     const size_t rowLength = state.rowLength > 0 ? static_cast<size_t>(state.rowLength) : width;
     const size_t imageHeight = state.imageHeight > 0 ? static_cast<size_t>(state.imageHeight) : height;
-    const size_t rowStride = alignUp(rowLength * pixel, static_cast<size_t>(state.alignment));
-    const size_t imageStride = rowStride * imageHeight;
-    return (static_cast<size_t>(state.skipImages) + depth - 1) * imageStride +
-           (static_cast<size_t>(state.skipRows) + height - 1) * rowStride +
-           (static_cast<size_t>(state.skipPixels) + width) * pixel;
+    const size_t align = state.alignment > 0 ? static_cast<size_t>(state.alignment) : 1;
+    size_t rowBytes = 0;
+    if (!checkedMulSize(rowLength, pixel, rowBytes) || rowBytes > kOverflow - (align - 1)) return kOverflow;
+    const size_t rowStride = alignUp(rowBytes, align);
+    size_t imageStride = 0;
+    if (!checkedMulSize(rowStride, imageHeight, imageStride)) return kOverflow;
+    size_t imgIdx = 0, rowIdx = 0, pxEnd = 0, b0 = 0, b1 = 0, b2 = 0, total = 0;
+    if (state.skipImages < 0 || state.skipRows < 0 || state.skipPixels < 0 ||
+        !checkedAddSize(static_cast<size_t>(state.skipImages), depth - 1, imgIdx) ||
+        !checkedAddSize(static_cast<size_t>(state.skipRows), height - 1, rowIdx) ||
+        !checkedAddSize(static_cast<size_t>(state.skipPixels), width, pxEnd) ||
+        !checkedMulSize(imgIdx, imageStride, b0) ||
+        !checkedMulSize(rowIdx, rowStride, b1) ||
+        !checkedMulSize(pxEnd, pixel, b2) ||
+        !checkedAddSize(b0, b1, total) ||
+        !checkedAddSize(total, b2, total)) {
+        return kOverflow;
+    }
+    return total;
 }
 
 void unpackPixels(const UnpackState& state, const void* srcIn, GLenum format, GLenum type, uint32_t width,
@@ -393,12 +410,14 @@ void unpackPixels(const UnpackState& state, const void* srcIn, GLenum format, GL
                 Texel t = decodeClient(format, type, in);
                 if (premultiply) {
                     // In 8-bit terms when the data is 8-bit, as browsers do.
-                    for (int c = 0; c < 3; ++c) {
-                        t.f[c] = type == GL_UNSIGNED_BYTE ? static_cast<float>((in[c] * in[3] + 127) / 255) / 255.0f
-                                                          : t.f[c] * t.f[3];
-                    }
-                    if (format == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_BYTE)
+                    if (format == GL_RGBA && type == GL_UNSIGNED_BYTE) {
+                        for (int c = 0; c < 3; ++c)
+                            t.f[c] = static_cast<float>((in[c] * in[3] + 127) / 255) / 255.0f;
+                    } else if (format == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_BYTE) {
                         t.f[0] = t.f[1] = t.f[2] = static_cast<float>((in[0] * in[1] + 127) / 255) / 255.0f;
+                    } else {
+                        for (int c = 0; c < 3; ++c) t.f[c] *= t.f[3];
+                    }
                 }
                 encodeStorage(tf, t, out);
             }
@@ -410,16 +429,36 @@ PackLayout packLayout(const PackState& state, GLenum format, GLenum type, uint32
     PackLayout layout;
     layout.pixelSize = clientPixelSize(format, type);
     const size_t rowLength = state.rowLength > 0 ? static_cast<size_t>(state.rowLength) : width;
-    layout.rowStride = alignUp(rowLength * layout.pixelSize, static_cast<size_t>(state.alignment));
-    layout.offset = static_cast<size_t>(state.skipRows) * layout.rowStride +
-                    static_cast<size_t>(state.skipPixels) * layout.pixelSize;
+    const size_t align = state.alignment > 0 ? static_cast<size_t>(state.alignment) : 1;
+    size_t rowBytes = 0;
+    if (state.skipRows < 0 || state.skipPixels < 0 ||
+        !checkedMulSize(rowLength, layout.pixelSize, rowBytes) ||
+        rowBytes > std::numeric_limits<size_t>::max() - (align - 1)) {
+        layout.valid = false;
+        return layout;
+    }
+    layout.rowStride = alignUp(rowBytes, align);
+    size_t rOff = 0, pOff = 0;
+    if (!checkedMulSize(static_cast<size_t>(state.skipRows), layout.rowStride, rOff) ||
+        !checkedMulSize(static_cast<size_t>(state.skipPixels), layout.pixelSize, pOff) ||
+        !checkedAddSize(rOff, pOff, layout.offset)) {
+        layout.valid = false;
+    }
     return layout;
 }
 
 size_t packedSize(const PackState& state, GLenum format, GLenum type, uint32_t width, uint32_t height) {
     const PackLayout layout = packLayout(state, format, type, width);
+    if (!layout.valid) return std::numeric_limits<size_t>::max();
     if (layout.pixelSize == 0 || width == 0 || height == 0) return 0;
-    return layout.offset + (height - 1) * layout.rowStride + static_cast<size_t>(width) * layout.pixelSize;
+    size_t rows = 0, lastRow = 0, total = 0;
+    if (!checkedMulSize(static_cast<size_t>(height - 1), layout.rowStride, rows) ||
+        !checkedMulSize(static_cast<size_t>(width), layout.pixelSize, lastRow) ||
+        !checkedAddSize(layout.offset, rows, total) ||
+        !checkedAddSize(total, lastRow, total)) {
+        return std::numeric_limits<size_t>::max();
+    }
+    return total;
 }
 
 void packTexel(VkFormat storage, const uint8_t* src, GLenum format, GLenum type, uint8_t* dst, bool alphaOne) {

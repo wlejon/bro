@@ -31,20 +31,25 @@ struct BlitRect {
 // when nothing remains. The source edges are rounded to whole texels.
 bool clipAxis(int32_t& s0, int32_t& s1, int32_t& d0, int32_t& d1, int32_t slimit, int32_t dlo, int32_t dhi) {
     if (s0 == s1 || d0 == d1) return false;
-    const double scale = static_cast<double>(s1 - s0) / (d1 - d0);
-    auto srcAt = [&](double t) { return s0 + (t - d0) * scale; };
-    auto dstAt = [&](double s) { return d0 + (s - s0) / scale; };
+    const double scale = static_cast<double>(int64_t{s1} - s0) / (int64_t{d1} - d0);
+    auto srcAt = [&](double t) { return static_cast<double>(s0) + (t - d0) * scale; };
+    auto dstAt = [&](double s) { return static_cast<double>(d0) + (s - s0) / scale; };
     const double tA = dstAt(0.0), tB = dstAt(slimit);
     const double tmin = std::min(tA, tB), tmax = std::max(tA, tB);
-    int32_t lo = std::max({std::min(d0, d1), dlo, static_cast<int32_t>(std::ceil(tmin - 0.5))});
-    int32_t hi = std::min({std::max(d0, d1), dhi, static_cast<int32_t>(std::ceil(tmax - 0.5))});
-    if (hi <= lo) return false;
+    const double dMin = std::min(d0, d1), dMax = std::max(d0, d1);
+    const double loD = std::max({dMin, static_cast<double>(dlo), std::ceil(tmin - 0.5)});
+    const double hiD = std::min({dMax, static_cast<double>(dhi), std::ceil(tmax - 0.5)});
+    if (!(hiD > loD)) return false;
+    const int32_t lo = static_cast<int32_t>(loD), hi = static_cast<int32_t>(hiD);
     const int32_t nd0 = d0 < d1 ? lo : hi, nd1 = d0 < d1 ? hi : lo;
-    const auto ns0 = static_cast<int32_t>(std::lround(srcAt(nd0)));
-    const auto ns1 = static_cast<int32_t>(std::lround(srcAt(nd1)));
+    const double s0D = std::round(srcAt(nd0));
+    const double s1D = std::round(srcAt(nd1));
+    if (!std::isfinite(s0D) || !std::isfinite(s1D) || s0D == s1D) return false;
+    const int32_t ns0 = static_cast<int32_t>(std::clamp(s0D, 0.0, static_cast<double>(slimit)));
+    const int32_t ns1 = static_cast<int32_t>(std::clamp(s1D, 0.0, static_cast<double>(slimit)));
     if (ns0 == ns1) return false;
-    s0 = std::clamp(ns0, 0, slimit);
-    s1 = std::clamp(ns1, 0, slimit);
+    s0 = ns0;
+    s1 = ns1;
     d0 = nd0;
     d1 = nd1;
     return s0 != s1;
@@ -134,7 +139,8 @@ void WebGLVkContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLin
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (srcSamples > VK_SAMPLE_COUNT_1_BIT && (srcX1 - srcX0 != dstX1 - dstX0 || srcY1 - srcY0 != dstY1 - dstY0)) {
+    if (srcSamples > VK_SAMPLE_COUNT_1_BIT &&
+        (int64_t{srcX1} - srcX0 != int64_t{dstX1} - dstX0 || int64_t{srcY1} - srcY0 != int64_t{dstY1} - dstY0)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
@@ -171,8 +177,10 @@ void WebGLVkContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLin
     if (scissorTest_) {
         clipX0 = std::max(clipX0, scissor_.offset.x);
         clipY0 = std::max(clipY0, scissor_.offset.y);
-        clipX1 = std::min(clipX1, scissor_.offset.x + static_cast<int32_t>(scissor_.extent.width));
-        clipY1 = std::min(clipY1, scissor_.offset.y + static_cast<int32_t>(scissor_.extent.height));
+        clipX1 = static_cast<int32_t>(
+            std::min<int64_t>(clipX1, static_cast<int64_t>(scissor_.offset.x) + scissor_.extent.width));
+        clipY1 = static_cast<int32_t>(
+            std::min<int64_t>(clipY1, static_cast<int64_t>(scissor_.offset.y) + scissor_.extent.height));
     }
     // The read framebuffer's size: its smallest attachment.
     uint32_t srcW = UINT32_MAX, srcH = UINT32_MAX;

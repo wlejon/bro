@@ -120,7 +120,7 @@ Value tableRowsToJsArray(const bro::table::TableSnapshot& snap);
 Value tableRowToJsObject(const bro::table::TableSnapshot& snap, uint32_t chunkIdx, uint32_t rowIdx);
 Value chunkColumnTypedView(const bro::table::ColumnChunk& colChunk,
                            const std::shared_ptr<const bro::table::ColumnChunk>& keepAlive,
-                           uint32_t rowCount);
+                           uint32_t rowCount, bool readOnly = false);
 
 /// Parses `where(cond)` input (ExprRef or plain `{ col: literal }` filter object).
 bool appendWhereCondition(Value condVal, std::vector<std::shared_ptr<const JsExprNode>>& out,

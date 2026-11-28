@@ -210,15 +210,16 @@ void WebGLVkContext::setDynamicState(VkCommandBuffer cmd, VkExtent2D extent, boo
         // fragment does (an empty scissor; the pipeline keeps its fragment
         // state).
     } else if (scissorTest_) {
-        int32_t x0 = std::max(0, scissor_.offset.x);
-        int32_t top = scissorTop(extent);
-        int32_t y0 = std::max(0, top);
-        int32_t x1 = std::min(static_cast<int32_t>(extent.width),
-                              scissor_.offset.x + static_cast<int32_t>(scissor_.extent.width));
-        int32_t y1 = std::min(static_cast<int32_t>(extent.height),
-                              top + static_cast<int32_t>(scissor_.extent.height));
+        const int32_t x0 = std::max(0, scissor_.offset.x);
+        const int32_t top = scissorTop(extent);
+        const int32_t y0 = std::max(0, top);
+        const int32_t x1 = static_cast<int32_t>(
+            std::min<int64_t>(extent.width, static_cast<int64_t>(scissor_.offset.x) + scissor_.extent.width));
+        const int32_t y1 = static_cast<int32_t>(
+            std::min<int64_t>(extent.height, static_cast<int64_t>(top) + scissor_.extent.height));
         sc.offset = {x0, y0};
-        sc.extent = {static_cast<uint32_t>(std::max(0, x1 - x0)), static_cast<uint32_t>(std::max(0, y1 - y0))};
+        sc.extent = {static_cast<uint32_t>(std::max<int64_t>(0, int64_t{x1} - x0)),
+                     static_cast<uint32_t>(std::max<int64_t>(0, int64_t{y1} - y0))};
     } else {
         sc.extent = extent;
     }
@@ -373,7 +374,10 @@ bool WebGLVkContext::bindProgramResources(VkCommandBuffer cmd, VkProgramResource
     if (prog.drawResolvedSerial != bindingSerial_) {
         bool changed = false;
         if (!resolveProgramBindings(prog, changed)) return false;
-        if (changed) prog.drawSet = VK_NULL_HANDLE;
+        if (changed) {
+            prog.drawSet = VK_NULL_HANDLE;
+            prog.drawMarkedSegmentSerial = 0;
+        }
         prog.drawResolvedSerial = bindingSerial_;
     }
 

@@ -934,6 +934,83 @@ void testRangeIndexSelectivityCosting() {
     std::cout << "testRangeIndexSelectivityCosting OK\n";
 }
 
+void testBrotableV4CompressedIndexes() {
+    Table tbl({
+        {"id", ColType::I32},
+        {"kind", ColType::Dict},
+        {"x", ColType::F64},
+        {"y", ColType::F64},
+        {"note", ColType::String},
+    });
+    for (int i = 0; i < 500; ++i) {
+        addRow(tbl, {
+            ScalarValue::makeI32(i),
+            ScalarValue::makeString((i & 1) ? "hero" : "npc"),
+            (i % 10 == 0) ? ScalarValue::makeNull() : ScalarValue::makeF64(i * 1.0),
+            ScalarValue::makeF64(i * 2.0),
+            (i % 7 == 0) ? ScalarValue::makeNull() : ScalarValue::makeString("n" + std::to_string(i)),
+        });
+    }
+    CHECK(tbl.createIndex("id"));
+    CHECK(tbl.createRangeIndex("x"));
+    CHECK(tbl.createRangeIndex("kind"));
+    CHECK(tbl.createRangeIndex("note"));
+    CHECK(tbl.createSpatialIndex("pos", {2, 3}, 8.0));
+
+    SaveOptions opts;
+    opts.compress = true;
+    auto snap = tbl.snapshot();
+    std::vector<uint8_t> bytes = serializeSnapshotBytes(*snap, opts);
+    CHECK(bytes.size() > 80);
+    CHECK(std::memcmp(bytes.data(), "BROTBL04", 8) == 0);
+
+    const auto tmp = std::filesystem::temp_directory_path() / "bro_table_prod_v4.brotable";
+    std::string err;
+    CHECK(saveSnapshotToFile(*snap, tmp.string(), opts, &err));
+
+    auto checkLoaded = [&](const std::shared_ptr<Table>& loaded) {
+        CHECK(loaded != nullptr);
+        CHECK(loaded->hasIndex(0));
+        CHECK(loaded->hasRangeIndex(1));
+        CHECK(loaded->hasRangeIndex(2));
+        CHECK(loaded->hasRangeIndex(4));
+        CHECK(loaded->hasSpatialIndex("pos"));
+        expectTablesEqual(*loaded, tbl);
+
+        auto s = loaded->snapshot();
+        QueryPlan pq;
+        pq.filters.push_back(pq.exprs.bin(ExprOp::Eq, pq.exprs.col("id"),
+                                          pq.exprs.lit(ScalarValue::makeI32(42))));
+        CHECK(bindQueryPlan(pq, *s, err));
+        auto hr = executeQuery(*s, pq);
+        CHECK(hr.ok && hr.usedIndex && hr.table->rowCount() == 1);
+
+        QueryPlan rq;
+        rq.filters.push_back(rq.exprs.bin(ExprOp::Ge, rq.exprs.col("x"),
+                                          rq.exprs.lit(ScalarValue::makeF64(400.0))));
+        rq.orderBy.push_back(OrderByItem{rq.exprs.col("x"), true});
+        rq.limit = 5;
+        CHECK(bindQueryPlan(rq, *s, err));
+        auto rr = executeQuery(*s, rq);
+        CHECK(rr.ok && rr.usedRangeIndex && rr.table->rowCount() == 5);
+
+        QueryPlan spq;
+        spq.spatialFilter.kind = SpatialFilterSpec::Kind::Radius;
+        spq.spatialFilter.indexName = "pos";
+        spq.spatialFilter.a[0] = 25.0;
+        spq.spatialFilter.a[1] = 50.0;
+        spq.spatialFilter.radius = 20.0;
+        CHECK(bindQueryPlan(spq, *s, err));
+        auto sr = executeQuery(*s, spq);
+        CHECK(sr.ok && sr.usedSpatialIndex && sr.table->rowCount() > 0);
+    };
+
+    checkLoaded(deserializeTableBytes(bytes.data(), bytes.size(), &err));
+    checkLoaded(loadTableFromFile(tmp.string(), &err));
+    std::filesystem::remove(tmp);
+    std::cout << "testBrotableV4CompressedIndexes OK\n";
+}
+
 }  // namespace
 
 int main() {
@@ -945,6 +1022,7 @@ int main() {
     testIndexFreelistChurnAndNearestKnn();
     testParallelFastGroupBy();
     testBrotableV3StreamingAndMappedIndexes();
+    testBrotableV4CompressedIndexes();
     testExplainQuery();
     testRangeIndexSelectivityCosting();
     std::cout << "test_table_production OK\n";

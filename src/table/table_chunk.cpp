@@ -182,7 +182,12 @@ void ColumnChunk::setString(uint32_t row, std::string_view s) {
         span.len = static_cast<uint32_t>(s.size());
         return;
     }
-    const uint32_t off = static_cast<uint32_t>(stringArena_.size());
+    const size_t curSize = stringArena_.size();
+    if (s.size() > std::numeric_limits<uint32_t>::max() ||
+        curSize > std::numeric_limits<uint32_t>::max() - s.size()) {
+        throw std::length_error("ColumnChunk::setString: string arena exceeds 4 GiB limit");
+    }
+    const uint32_t off = static_cast<uint32_t>(curSize);
     stringArena_.insert(stringArena_.end(), s.begin(), s.end());
     span = {off, static_cast<uint32_t>(s.size())};
 }
@@ -307,7 +312,7 @@ void TableChunk::setAlive(uint32_t row, bool alive) {
 
 std::shared_ptr<ColumnChunk>& TableChunk::mutableColumn(size_t colIdx) {
     auto& ptr = columns[colIdx];
-    if (ptr.use_count() > 1) {
+    if (ptr.use_count() > 1 || (ptr && ptr->isMapped())) {
         ptr = ptr->clone();
     }
     return ptr;

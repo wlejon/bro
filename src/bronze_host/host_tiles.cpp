@@ -119,6 +119,8 @@ struct Cache {
     Cache& operator=(const Cache&) = delete;
     tilecache::TileTree tree;
     bool destroyed = false;      // destroy(): its GPU memory is released
+    bool inUpdate = false;       // re-entrancy guard around JS produce() callback
+    uint64_t clearGen = 0;       // bumped by clear() to detect clearing inside produce()
     uint32_t border = 0;
     uint32_t cells = 0;          // a tile's cells along an edge, borders included
     uint32_t producePerUpdate = 8;
@@ -138,12 +140,21 @@ struct Cache {
     // away. Each batch's are read back without waiting and given to the tree.
     std::shared_ptr<brokernel::api::GpuBuffer> rangePool;
     std::shared_ptr<brokernel::api::GpuBuffer> detailPool;
-    struct Report {
-        std::shared_ptr<render::ComputeReadback> ranges, detail;
-        uint64_t batchId = 0;
+    struct ReportSlice {
         uint32_t firstSlot = 0;
+        uint32_t count = 0;
+        std::shared_ptr<render::ComputeReadback> ranges, detail;
         std::vector<tilecache::Production> tiles;
         bool ready() const { return (!ranges || ranges->ready()) && (!detail || detail->ready()); }
+    };
+    struct Report {
+        std::vector<ReportSlice> slices;
+        uint64_t batchId = 0;
+        bool ready() const {
+            for (const ReportSlice& s : slices)
+                if (!s.ready()) return false;
+            return true;
+        }
     };
     std::deque<Report> reports;
 
@@ -252,19 +263,27 @@ Value vec3(const tilecache::Vec3d& v) {
     return a.get();
 }
 
+uint32_t clampLength(double len) {
+    if (!std::isfinite(len) || len <= 0.0) return 0;
+    return static_cast<uint32_t>(std::min<double>(len, 1000000.0));
+}
+
 // The ranges and detail producers wrote, for the readbacks the GPU has
 // finished: each tile still in the slot it was produced into gets its own.
 void collectReports(Cache& c) {
     while (!c.reports.empty() && c.reports.front().batchId <= c.retiredBatchId && c.reports.front().ready()) {
         const Cache::Report& rb = c.reports.front();
-        const auto* ranges = rb.ranges ? static_cast<const float*>(rb.ranges->data()) : nullptr;
-        const auto* detail = rb.detail ? static_cast<const float*>(rb.detail->data()) : nullptr;
-        for (const tilecache::Production& p : rb.tiles) {
-            if (c.tree.slotOf(p.id) != static_cast<int32_t>(p.slot)) continue;
-            const uint32_t k = p.slot - rb.firstSlot;
-            if (ranges && std::isfinite(ranges[2 * k]) && std::isfinite(ranges[2 * k + 1]))
-                c.tree.setRange(p.id, {ranges[2 * k], ranges[2 * k + 1]});
-            if (detail && std::isfinite(detail[k])) c.tree.setDetail(p.id, detail[k]);
+        for (const Cache::ReportSlice& s : rb.slices) {
+            const auto* ranges = s.ranges ? static_cast<const float*>(s.ranges->data()) : nullptr;
+            const auto* detail = s.detail ? static_cast<const float*>(s.detail->data()) : nullptr;
+            for (const tilecache::Production& p : s.tiles) {
+                if (c.tree.slotOf(p.id) != static_cast<int32_t>(p.slot)) continue;
+                const uint32_t k = p.slot - s.firstSlot;
+                if (k >= s.count) continue;
+                if (ranges && std::isfinite(ranges[2 * k]) && std::isfinite(ranges[2 * k + 1]))
+                    c.tree.setRange(p.id, {ranges[2 * k], ranges[2 * k + 1]});
+                if (detail && std::isfinite(detail[k])) c.tree.setDetail(p.id, detail[k]);
+            }
         }
         c.reports.pop_front();
     }
@@ -322,7 +341,12 @@ void writeLookup(Cache& c) {
     for (uint32_t i = 1; i <= n; ++i) words[4 * i + 2] = words[4 * i + 3] = -1;
     for (const tilecache::Production& t : c.tree.readyTiles()) {
         uint32_t h = tilecache::lookupHash(t.id) & (n - 1);
-        while (words[4 * (h + 1) + 3] >= 0) h = (h + 1) & (n - 1);
+        uint32_t probes = 0;
+        while (words[4 * (h + 1) + 3] >= 0 && probes < n) {
+            h = (h + 1) & (n - 1);
+            ++probes;
+        }
+        if (probes >= n) break;
         int32_t* e = words.data() + 4 * (h + 1);
         e[0] = static_cast<int32_t>(t.id.x);
         e[1] = static_cast<int32_t>(t.id.y);
@@ -385,7 +409,8 @@ void pace(Cache& c) {
     }
     c.wantMs = c.tree.pending() * c.tileMs;
     double total = 0.0;
-    for (const Cache* o : s_live) total += o->wantMs;
+    for (const Cache* o : s_live)
+        if (!o->destroyed) total += o->wantMs;
     const double share = total > 0.0 ? budget * c.wantMs / total : 0.0;
     double dearest = c.tileMs;
     for (const double ms : c.levelMs) dearest = std::max(dearest, ms);
@@ -428,6 +453,7 @@ void timeBatch(Cache& c, const Cache::InFlight& f) {
         if (it == byLevel.end()) byLevel.push_back({p.id.level, est});
         else it->second += est;
     }
+    if (!(predicted > 0.0)) return;
     const double scale = ms / predicted;
     for (const auto& [level, est] : byLevel) {
         if (level >= c.levelMs.size()) c.levelMs.resize(level + 1, -1.0);
@@ -471,6 +497,13 @@ Value js_update(Value self, std::span<const Value> args) {
     if (render::VulkanCompute* compute = engineCompute(); compute && compute->inBackground())
         return ev::throwTypeError("TileCache.update: inside bro.kernel.background (production runs there already)");
     Cache* c = cacheOf(self, "TileCache.update");
+    if (c->inUpdate) return ev::throwTypeError("TileCache.update: re-entrant update");
+    struct InUpdateGuard {
+        Cache* c;
+        ~InUpdateGuard() { c->inUpdate = false; }
+    } updateGuard{c};
+    c->inUpdate = true;
+    const uint64_t startGen = c->clearGen;
     const Rooted selfRoot(self);
     const Rooted view(args.empty() ? ev::undefined() : args[0]);
     double pos[3];
@@ -502,7 +535,7 @@ Value js_update(Value self, std::span<const Value> args) {
     // focus: [{ position, radius, cell }]: places wanted whatever is seen.
     const Rooted focus(ev::getProperty(view, "focus"));
     if (ev::isObject(focus)) {
-        const double n = numberOr(focus, "length", 0);
+        const uint32_t n = clampLength(numberOr(focus, "length", 0));
         for (uint32_t i = 0; i < n; ++i) {
             const Rooted f(ev::getElement(focus, i));
             double fp[3];
@@ -613,7 +646,7 @@ Value js_update(Value self, std::span<const Value> args) {
             const std::string want = ev::toUtf8(hargs[0]);
             const Rooted arr(ev::getProperty(bSelf, "layers"));
             if (!ev::isObject(arr)) return ev::fromBool(false);
-            const double n = numberOr(arr, "length", 0);
+            const uint32_t n = clampLength(numberOr(arr, "length", 0));
             for (uint32_t i = 0; i < n; ++i)
                 if (ev::toUtf8(ev::getElement(arr, i)) == want) return ev::fromBool(true);
             return ev::fromBool(false);
@@ -625,28 +658,51 @@ Value js_update(Value self, std::span<const Value> args) {
         if (r.thrown) {
             // The batch stays missing; the next update offers it again.
             const Rooted thrown(r.value);
-            if (selective && c->invalidatedLayers.empty()) c->invalidatedLayers = activeLayers;
-            for (const tilecache::Production& p : batch) c->tree.abandon(p.id);
-            if (compute) compute->endBackground();
-            writeDrawList(*c);
+            if (!c->destroyed && c->clearGen == startGen) {
+                if (selective && c->invalidatedLayers.empty()) c->invalidatedLayers = activeLayers;
+                for (const tilecache::Production& p : batch) c->tree.abandon(p.id);
+                writeDrawList(*c);
+            }
+            if (compute && compute->inBackground()) compute->endBackground();
             return ev::throwValue(thrown);
+        }
+        if (c->destroyed || c->clearGen != startGen) {
+            if (compute && compute->inBackground()) compute->endBackground();
+            return ev::fromDouble(0.0);
         }
     }
     const uint64_t batchId = !batch.empty() ? ++c->nextBatchId : 0;
     if ((c->rangePool || c->detailPool) && !batch.empty()) {
+        std::vector<tilecache::Production> bySlot = batch;
+        std::sort(bySlot.begin(), bySlot.end(),
+                  [](const tilecache::Production& a, const tilecache::Production& b) { return a.slot < b.slot; });
         Cache::Report rb;
         rb.batchId = batchId;
-        uint32_t last = 0;
-        rb.firstSlot = UINT32_MAX;
-        for (const tilecache::Production& p : batch) {
-            rb.firstSlot = std::min(rb.firstSlot, p.slot);
-            last = std::max(last, p.slot);
+        bool okSlices = true;
+        size_t i = 0;
+        while (i < bySlot.size()) {
+            const uint32_t first = bySlot[i].slot;
+            uint32_t last = first;
+            size_t j = i + 1;
+            while (j < bySlot.size() && bySlot[j].slot - last <= 8) {
+                last = bySlot[j].slot;
+                ++j;
+            }
+            Cache::ReportSlice sl;
+            sl.firstSlot = first;
+            sl.count = last - first + 1;
+            sl.tiles.assign(bySlot.begin() + static_cast<std::ptrdiff_t>(i),
+                            bySlot.begin() + static_cast<std::ptrdiff_t>(j));
+            if (c->rangePool) sl.ranges = engineReadLater(c->rangePool, size_t{8} * first, size_t{8} * sl.count);
+            if (c->detailPool) sl.detail = engineReadLater(c->detailPool, size_t{4} * first, size_t{4} * sl.count);
+            if ((c->rangePool && !sl.ranges) || (c->detailPool && !sl.detail)) {
+                okSlices = false;
+                break;
+            }
+            rb.slices.push_back(std::move(sl));
+            i = j;
         }
-        const size_t n = last - rb.firstSlot + 1;
-        if (c->rangePool) rb.ranges = engineReadLater(c->rangePool, size_t{8} * rb.firstSlot, size_t{8} * n);
-        if (c->detailPool) rb.detail = engineReadLater(c->detailPool, size_t{4} * rb.firstSlot, size_t{4} * n);
-        rb.tiles = batch;
-        if ((!c->rangePool || rb.ranges) && (!c->detailPool || rb.detail)) c->reports.push_back(std::move(rb));
+        if (okSlices && !rb.slices.empty()) c->reports.push_back(std::move(rb));
     }
     if (!batch.empty()) {
         // Ready once the GPU has done it (retireBatches, a later update).
@@ -752,7 +808,7 @@ std::optional<Value> takeRefreshLayers(Cache* c, Value arg, const char* what) {
             return ev::throwRangeError(std::string(what) + ": no layer '" + name + "'");
     } else if (ev::isObject(arg)) {
         const Rooted arr(arg);
-        const double n = numberOr(arr, "length", 0);
+        const uint32_t n = clampLength(numberOr(arr, "length", 0));
         for (uint32_t i = 0; i < n; ++i) {
             const std::string name = ev::toUtf8(ev::getElement(arr, i));
             if (!addLayer(name))
@@ -802,6 +858,7 @@ void decorateCache(ev::ObjectBuilder& b) {
     });
     b.def("clear", 0, [](Value self, std::span<const Value>) -> Value {
         Cache* c = cacheOf(self, "TileCache.clear");
+        ++c->clearGen;
         c->tree.clear();
         c->drawn.clear();
         c->reports.clear();
@@ -882,7 +939,7 @@ std::vector<std::string> keysOf(Value obj) {
     if (r.thrown) ev::throwValue(r.value);
     const Rooted arr(r.value);
     std::vector<std::string> out;
-    const double n = numberOr(arr, "length", 0);
+    const uint32_t n = clampLength(numberOr(arr, "length", 0));
     for (uint32_t i = 0; i < n; ++i) out.push_back(ev::toUtf8(ev::getElement(arr, i)));
     return out;
 }

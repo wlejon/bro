@@ -19,11 +19,17 @@ template <class... Ts, class F>
 void replayPayload(vk::WebGLVkContext* gl, const uint8_t* rec, WebGLReplayState& state, TypeList<Ts...> types,
                    F&& f) {
     const PayloadView p = payloadOf(rec, types);
+    struct BlobGuard {
+        WebGLReplayState& state;
+        const PayloadView& p;
+        ~BlobGuard() {
+            if (p.blob) {
+                state.blobs.give(p.blob);
+                state.blobBytes.fetch_sub(static_cast<size_t>(p.bytes), std::memory_order_release);
+            }
+        }
+    } guard{state, p};
     if (gl) cmd::decodeArgs<Ts...>(rec, [&](auto... a) { f(p, a...); });
-    if (p.blob) {
-        state.blobs.give(p.blob);
-        state.blobBytes.fetch_sub(static_cast<size_t>(p.bytes), std::memory_order_release);
-    }
 }
 
 std::string payloadString(const PayloadView& p) {
@@ -36,8 +42,14 @@ void replaySource(vk::WebGLVkContext* gl, const uint8_t* rec, WebGLReplayState& 
     cmd::decodeArgs<Ts...>(rec, [&](auto... a) {
         void* held = std::get<sizeof...(Ts) - 1>(std::make_tuple(a...));
         std::unique_ptr<rec::PixelRef> ref(static_cast<rec::PixelRef*>(held));
+        struct CountGuard {
+            WebGLReplayState& state;
+            size_t counted;
+            ~CountGuard() {
+                if (counted) state.blobBytes.fetch_sub(counted, std::memory_order_release);
+            }
+        } guard{state, ref->counted};
         if (gl) f(*ref, a...);
-        if (ref->counted) state.blobBytes.fetch_sub(ref->counted, std::memory_order_release);
     });
 }
 
@@ -108,73 +120,108 @@ void replayCustom(vk::WebGLVkContext* gl, Op op, const uint8_t* rec, WebGLReplay
         case Op::CompileShader:
             cmd::decodeArgs<WebGLShader, void*>(rec, [gl](WebGLShader s, void* held) {
                 std::shared_ptr<ShaderSlot> slot = takeRef<ShaderSlot>(held);
+                struct PublishGuard {
+                    ShaderSlot* slot;
+                    bool done = false;
+                    ~PublishGuard() {
+                        if (!done && slot) {
+                            slot->compile = std::make_shared<const ShaderCompile>();
+                            slot->compiles.fetch_add(1, std::memory_order_release);
+                        }
+                    }
+                } guard{slot.get()};
                 if (gl) {
                     replayCompileShader(*gl, s, slot.get());
-                } else if (slot) {
-                    // No backend (one that could not be made): a failed compile,
-                    // published, so no client waits for it.
-                    slot->compile = std::make_shared<const ShaderCompile>();
-                    slot->compiles.fetch_add(1, std::memory_order_release);
+                    guard.done = true;
                 }
             });
             return;
         case Op::LinkProgram:
             cmd::decodeArgs<WebGLProgram, void*>(rec, [gl](WebGLProgram p, void* held) {
                 std::shared_ptr<ProgramSlot> slot = takeRef<ProgramSlot>(held);
+                struct PublishGuard {
+                    ProgramSlot* slot;
+                    bool done = false;
+                    ~PublishGuard() {
+                        if (!done && slot) {
+                            slot->link = emptyProgramLink();
+                            slot->links.fetch_add(1, std::memory_order_release);
+                        }
+                    }
+                } guard{slot.get()};
                 if (gl) {
                     replayLinkProgram(*gl, p, slot.get());
-                } else if (slot) {
-                    slot->link = emptyProgramLink();
-                    slot->links.fetch_add(1, std::memory_order_release);
+                    guard.done = true;
                 }
             });
             return;
         case Op::CreateQuery:
             cmd::decodeArgs<GLuint, void*>(rec, [gl, &state](GLuint id, void* held) {
                 std::shared_ptr<QuerySlot> slot = takeRef<QuerySlot>(held);
-                if (!gl) return;
-                gl->createQuery(id);
-                state.createQuery(id, std::move(slot));
+                struct StateGuard {
+                    WebGLReplayState& state;
+                    GLuint id;
+                    std::shared_ptr<QuerySlot>& slot;
+                    ~StateGuard() { state.createQuery(id, std::move(slot)); }
+                } guard{state, id, slot};
+                if (gl) gl->createQuery(id);
             });
             return;
         case Op::DeleteQuery:
             cmd::decodeArgs<GLuint>(rec, [gl, &state](GLuint id) {
-                if (!gl) return;
-                gl->deleteQuery(id);
-                state.deleteQuery(id);
+                struct StateGuard {
+                    WebGLReplayState& state;
+                    GLuint id;
+                    ~StateGuard() { state.deleteQuery(id); }
+                } guard{state, id};
+                if (gl) gl->deleteQuery(id);
             });
             return;
         case Op::BeginQuery:
             cmd::decodeArgs<GLenum, GLuint>(rec, [gl, &state](GLenum target, GLuint id) {
-                if (!gl) return;
-                gl->beginQuery(target, id);
-                state.queryTouched(id);
+                struct StateGuard {
+                    WebGLReplayState& state;
+                    GLuint id;
+                    ~StateGuard() { state.queryTouched(id); }
+                } guard{state, id};
+                if (gl) gl->beginQuery(target, id);
             });
             return;
         case Op::EndQuery:
             cmd::decodeArgs<GLenum, GLuint>(rec, [gl, &state](GLenum target, GLuint id) {
-                if (!gl) return;
-                gl->endQuery(target);
-                state.queryTouched(id);
+                struct StateGuard {
+                    WebGLReplayState& state;
+                    GLuint id;
+                    ~StateGuard() { state.queryTouched(id); }
+                } guard{state, id};
+                if (gl) gl->endQuery(target);
             });
             return;
         case Op::QueryCounter:
             cmd::decodeArgs<GLuint, GLenum>(rec, [gl, &state](GLuint id, GLenum target) {
-                if (!gl) return;
-                gl->queryCounter(id, target);
-                state.queryTouched(id);
+                struct StateGuard {
+                    WebGLReplayState& state;
+                    GLuint id;
+                    ~StateGuard() { state.queryTouched(id); }
+                } guard{state, id};
+                if (gl) gl->queryCounter(id, target);
             });
             return;
         case Op::FenceSync:
             cmd::decodeArgs<GLuint, GLenum, GLbitfield, void*>(
                 rec, [gl](GLuint id, GLenum condition, GLbitfield flags, void* held) {
                     std::shared_ptr<FenceSlot> slot = takeRef<FenceSlot>(held);
-                    if (!gl) {
-                        if (slot) slot->ticketPlus1.store(1, std::memory_order_release);  // ticket 0: complete
-                        return;
+                    struct FenceGuard {
+                        FenceSlot* slot;
+                        uint64_t ticket = 0;
+                        ~FenceGuard() {
+                            if (slot) slot->ticketPlus1.store(ticket + 1, std::memory_order_release);
+                        }
+                    } guard{slot.get()};
+                    if (gl) {
+                        gl->fenceSync(id, condition, flags);
+                        guard.ticket = gl->syncTicket(id);
                     }
-                    gl->fenceSync(id, condition, flags);
-                    slot->ticketPlus1.store(gl->syncTicket(id) + 1, std::memory_order_release);
                 });
             return;
         default:

@@ -309,11 +309,14 @@ bool tryRangeTopKFastPath(const TableSnapshot& left, const QueryPlan& plan,
     const RangeIndex* ridx = left.findRangeIndex(colIdx);
 
     const size_t start = static_cast<size_t>(std::max<int64_t>(0, plan.offset));
-    const size_t need = start + static_cast<size_t>(plan.limit);
+    const size_t lim = static_cast<size_t>(plan.limit);
+    const size_t need = (start > std::numeric_limits<size_t>::max() - lim)
+                            ? std::numeric_limits<size_t>::max()
+                            : (start + lim);
     const bool desc = plan.orderBy[0].descending;
 
     std::vector<RowLoc> locs;
-    locs.reserve(need + 16);
+    locs.reserve(std::min<size_t>(need, left.totalAliveRows) + 16);
     ScalarValue boundKey;
     bool haveBound = false;
     ridx->forEachOrdered(desc, [&](RowLoc loc) {

@@ -271,6 +271,10 @@ void WebGLVkContext::bufferDataImpl(GLenum target, GLsizeiptr size, const void* 
         res.shadowData.swap(*take);
     } else {
         // Built aside and swapped in: `data` may alias the old contents.
+        if (static_cast<uint64_t>(size) > std::numeric_limits<size_t>::max()) {
+            setSyntheticError(GL_OUT_OF_MEMORY);
+            return;
+        }
         std::vector<uint8_t> contents(static_cast<size_t>(size), 0);
         if (data && size > 0) std::memcpy(contents.data(), data, static_cast<size_t>(size));
         res.shadowData.swap(contents);
@@ -318,7 +322,8 @@ void WebGLVkContext::bufferSubDataImpl(GLenum target, GLintptr offset, GLsizeipt
         return;
     }
     VkBufferResource& res = buffers_[bufId];
-    if (!res.isValid() || offset + size > static_cast<GLintptr>(res.size)) {
+    if (!res.isValid() || static_cast<uint64_t>(offset) > res.size ||
+        static_cast<uint64_t>(size) > res.size - static_cast<uint64_t>(offset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -346,7 +351,8 @@ void WebGLVkContext::getBufferSubData(GLenum target, GLintptr srcByteOffset, voi
         return;
     }
     VkBufferResource& res = buffers_[bufId];
-    if (srcByteOffset + length > static_cast<GLintptr>(res.shadowData.size())) {
+    if (static_cast<uint64_t>(srcByteOffset) > res.shadowData.size() ||
+        static_cast<uint64_t>(length) > res.shadowData.size() - static_cast<uint64_t>(srcByteOffset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -504,8 +510,10 @@ void WebGLVkContext::copyBufferSubData(GLenum readTarget, GLenum writeTarget,
     VkBufferResource& readRes = buffers_[readId];
     VkBufferResource& writeRes = buffers_[writeId];
 
-    if (readOffset + size > static_cast<GLintptr>(readRes.shadowData.size()) ||
-        writeOffset + size > static_cast<GLintptr>(writeRes.shadowData.size())) {
+    if (static_cast<uint64_t>(readOffset) > readRes.shadowData.size() ||
+        static_cast<uint64_t>(size) > readRes.shadowData.size() - static_cast<uint64_t>(readOffset) ||
+        static_cast<uint64_t>(writeOffset) > writeRes.shadowData.size() ||
+        static_cast<uint64_t>(size) > writeRes.shadowData.size() - static_cast<uint64_t>(writeOffset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -549,7 +557,8 @@ void* WebGLVkContext::mapBufferRange(GLenum target, GLintptr offset, GLsizeiptr 
         setSyntheticError(GL_INVALID_OPERATION);
         return nullptr;
     }
-    if (!res.isValid() || offset + length > static_cast<GLintptr>(res.size)) {
+    if (!res.isValid() || static_cast<uint64_t>(offset) > res.size ||
+        static_cast<uint64_t>(length) > res.size - static_cast<uint64_t>(offset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return nullptr;
     }
@@ -597,7 +606,8 @@ void WebGLVkContext::flushMappedBufferRange(GLenum target, GLintptr offset, GLsi
     }
     VkBufferResource& res = buffers_[bufId];
     // `offset` is relative to the mapped range (ES 3.0 2.10.3).
-    if (offset < 0 || length < 0 || offset + length > static_cast<GLintptr>(res.mappedLength)) {
+    if (offset < 0 || length < 0 || static_cast<uint64_t>(offset) > res.mappedLength ||
+        static_cast<uint64_t>(length) > res.mappedLength - static_cast<uint64_t>(offset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }

@@ -48,12 +48,12 @@ public:
         return brokernel::api::BufferResidency::Host;
     }
     void* hostDataForCpu() override {
-        return col_ ? const_cast<uint8_t*>(col_->rawData()) : nullptr;
+        return (writable_ && col_ && !col_->isMapped()) ? const_cast<uint8_t*>(col_->rawData()) : nullptr;
     }
     bool prepareForCpu(std::string*) override { return col_ != nullptr; }
 
     bool write(size_t offset, const void* data, size_t n, std::string* err) override {
-        if (!writable_) {
+        if (!writable_ || !col_ || col_->isMapped()) {
             if (err) *err = "read-only snapshot KernelBuffer";
             return false;
         }

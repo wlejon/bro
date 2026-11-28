@@ -164,8 +164,14 @@ int32_t TileTree::ensureChild(int32_t parent, uint32_t i) {
 }
 
 int32_t TileTree::ensure(const TileId& id) {
+    if (id.root >= config_.domain.rootCount() || id.level > config_.maxLevel) return -1;
+    const uint32_t dim = 1u << id.level;
+    if (id.x >= dim || id.y >= dim) return -1;
     if (const int32_t i = find(id); i >= 0) return i;
-    return ensureChild(ensure(id.parent()), quadrant(id));   // roots are always there
+    if (id.level == 0) return -1;
+    const int32_t p = ensure(id.parent());
+    if (p < 0) return -1;
+    return ensureChild(p, quadrant(id));   // roots are always there
 }
 
 void TileTree::resolve(Node& n) const {
@@ -179,7 +185,9 @@ void TileTree::resolve(Node& n) const {
 
 void TileTree::setDetail(const TileId& id, double d) {
     if (!(d >= 0)) return;   // NaN or negative: no report
-    Node& n = nodes_[ensure(id)];
+    const int32_t i = ensure(id);
+    if (i < 0) return;
+    Node& n = nodes_[i];
     n.ownDetail = d;
     n.hasDetail = true;
     n.detail = d;
@@ -213,7 +221,9 @@ HeightRange TileTree::range(const TileId& id) const {
 
 void TileTree::setRange(const TileId& id, HeightRange r) {
     if (!(r.lo <= r.hi)) return;   // NaN or inverted: not a range
-    Node& n = nodes_[ensure(id)];
+    const int32_t i = ensure(id);
+    if (i < 0) return;
+    Node& n = nodes_[i];
     n.own = r;
     n.hasOwn = true;
     n.range = r;   // its descendants take it up as the next select reaches them
@@ -708,9 +718,13 @@ std::vector<DrawTile> TileTree::drawSet() const {
     for (uint32_t i = 0; i < out.size(); ++i) {
         const Bounds& b = out[i].bounds;
         const double dx = b.center.x - eye_.x, dy = b.center.y - eye_.y, dz = b.center.z - eye_.z;
-        order[i] = {std::sqrt(dx * dx + dy * dy + dz * dz) - b.radius, i};
+        const double d = std::sqrt(dx * dx + dy * dy + dz * dz) - b.radius;
+        order[i] = {std::isfinite(d) ? d : std::numeric_limits<double>::max(), i};
     }
-    std::sort(order.begin(), order.end());
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return a.second < b.second;
+    });
     std::vector<DrawTile> sorted;
     sorted.reserve(out.size());
     for (const auto& o : order) sorted.push_back(out[o.second]);

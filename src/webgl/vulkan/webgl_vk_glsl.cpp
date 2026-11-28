@@ -9,6 +9,7 @@
 #include <SPIRV/GlslangToSpv.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -489,7 +490,7 @@ void reflectUniforms(glslang::TProgram& program, ProgramInterface& iface) {
             // it: reflection lists every member of the block, and marks the
             // stages of those it found dereferenced.
             if (r.stages == 0) continue;
-            u.offset = static_cast<uint32_t>(r.offset);
+            u.offset = static_cast<uint32_t>(std::max(r.offset, 0));
             u.arrayStride = u.size > 1 ? std140ArrayStride(u.type) : 0;
             u.matrixStride = t.isMatrix() ? 16 : 0;
             giveLocations(u);
@@ -580,8 +581,10 @@ bool resolveFeedbackName(const std::string& name,
             const size_t close = name.find(']', i);
             if (close == std::string::npos || close == i + 1 || !out.type->isArray() || out.elementOf) return false;
             const std::string digits = name.substr(i + 1, close - i - 1);
-            if (digits.find_first_not_of("0123456789") != std::string::npos) return false;
-            if (std::stoul(digits) >= static_cast<unsigned long>(std::max(0, out.type->getOuterArraySize())))
+            unsigned long idx = 0;
+            const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), idx);
+            if (ec != std::errc{} || ptr != digits.data() + digits.size() ||
+                idx >= static_cast<unsigned long>(std::max(0, out.type->getOuterArraySize())))
                 return false;
             out.elementOf = true;
             i = close + 1;

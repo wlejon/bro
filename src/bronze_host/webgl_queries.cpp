@@ -571,10 +571,22 @@ void installWebGLQueries(ObjectBuilder& b) {
     defMethod(b, "clientWaitSync", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::fromDouble(0x911D);  // WAIT_FAILED
-        return ev::fromDouble(cl->clientWaitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), numAt(a, 2)));
+        const double timeoutNs = numAt(a, 2);
+        if (std::isnan(timeoutNs)) {
+            cl->syntheticError(GL_INVALID_VALUE);
+            return ev::fromDouble(0x911D);  // WAIT_FAILED
+        }
+        return ev::fromDouble(cl->clientWaitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), timeoutNs));
     });
     defMethod(b, "waitSync", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->waitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), numAt(a, 2));
+        if (auto* cl = client(c)) {
+            const double timeoutNs = numAt(a, 2);
+            if (std::isnan(timeoutNs)) {
+                cl->syntheticError(GL_INVALID_VALUE);
+                return ev::undefined();
+            }
+            cl->waitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), timeoutNs);
+        }
         return ev::undefined();
     });
     defMethod(b, "getSyncParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {

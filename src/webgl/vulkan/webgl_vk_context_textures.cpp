@@ -159,8 +159,20 @@ bool WebGLVkContext::setSamplerParameter(SamplerState& state, GLenum pname, GLin
             (pname == GL_TEXTURE_WRAP_S ? state.wrapS : pname == GL_TEXTURE_WRAP_T ? state.wrapT : state.wrapR) =
                 static_cast<GLenum>(v);
             return true;
-        case GL_TEXTURE_MIN_LOD: state.minLod = isFloat ? f : static_cast<GLfloat>(i); return true;
-        case GL_TEXTURE_MAX_LOD: state.maxLod = isFloat ? f : static_cast<GLfloat>(i); return true;
+        case GL_TEXTURE_MIN_LOD:
+            if (isFloat && std::isnan(f)) {
+                setSyntheticError(GL_INVALID_VALUE);
+                return false;
+            }
+            state.minLod = isFloat ? f : static_cast<GLfloat>(i);
+            return true;
+        case GL_TEXTURE_MAX_LOD:
+            if (isFloat && std::isnan(f)) {
+                setSyntheticError(GL_INVALID_VALUE);
+                return false;
+            }
+            state.maxLod = isFloat ? f : static_cast<GLfloat>(i);
+            return true;
         case GL_TEXTURE_COMPARE_MODE:
             if (v != GL_NONE && v != GL_COMPARE_REF_TO_TEXTURE) break;
             state.compareMode = static_cast<GLenum>(v);
@@ -208,6 +220,10 @@ void WebGLVkContext::texParameterf(GLenum target, GLenum pname, GLfloat param) {
     VkTextureResource* tex = textureForTarget(target, kTextureTargets);
     if (!tex) return;
     if (pname == GL_TEXTURE_BASE_LEVEL || pname == GL_TEXTURE_MAX_LEVEL) {
+        if (!std::isfinite(param) || param < -0.5f || param > 2147483647.0f) {
+            setSyntheticError(GL_INVALID_VALUE);
+            return;
+        }
         texParameteri(target, pname, static_cast<GLint>(std::lround(param)));
         return;
     }

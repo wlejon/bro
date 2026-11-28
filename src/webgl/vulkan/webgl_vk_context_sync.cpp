@@ -8,6 +8,8 @@
 
 #include "webgl/vulkan/webgl_vk_context.h"
 
+#include <cmath>
+
 namespace bro::webgl::vk {
 
 namespace {
@@ -57,7 +59,7 @@ GLenum WebGLVkContext::clientWaitSync(GLuint id, GLbitfield flags, double timeou
         setSyntheticError(GL_INVALID_OPERATION);  // deleted
         return kWaitFailed;
     }
-    if ((flags & ~kSyncFlushCommandsBit) != 0 || timeoutNs < 0) {
+    if ((flags & ~kSyncFlushCommandsBit) != 0 || !(timeoutNs >= 0.0)) {
         setSyntheticError(GL_INVALID_VALUE);
         return kWaitFailed;
     }

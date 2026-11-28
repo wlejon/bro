@@ -86,9 +86,10 @@ std::vector<uint8_t> serialize(const TileGrid& g) {
     // Layer names
     const std::vector<std::string>& names = g.layerNames();
     for (const std::string& name : names) {
-        putU16(out, static_cast<uint16_t>(name.size()));
-        for (char ch : name)
-            putU8(out, static_cast<uint8_t>(ch));
+        const size_t nlen = std::min<size_t>(name.size(), std::numeric_limits<uint16_t>::max());
+        putU16(out, static_cast<uint16_t>(nlen));
+        for (size_t i = 0; i < nlen; ++i)
+            putU8(out, static_cast<uint8_t>(name[i]));
     }
 
     // Layer planes (layer-major then row-major)
@@ -171,6 +172,8 @@ std::optional<TileGrid> deserialize(const std::vector<uint8_t>& bytes) {
                                   2ull +              // elevation    (int16)
                                   4ull;               // flags        (uint32)
     const uint64_t cells = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
+    if (cells > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+        return std::nullopt;
     const size_t remaining = bytes.size() - off;
     if (cells > remaining / bytesPerCell)
         return std::nullopt; // truncated: fewer payload bytes than cells claimed

@@ -150,10 +150,14 @@ std::shared_ptr<const CompiledKernel> compileFusedUdfFilterKernel(
         if (!udf.nanBoxedCallee) {
             if (cparam == Type::f64() || cparam == Type::f32() || cparam == Type::i64() || cparam == Type::i32()) {
                 callType = cparam;
+            } else {
+                return fail("compileFusedUdfFilterKernel: unsupported callee parameter type");
             }
         } else {
-            // NaNBoxed callee accepts Tagged: pass unboxed f64 for floats, i32 for ints/bools.
-            callType = colTypeIsFloat(ct) ? Type::f64() : Type::i32();
+            // NaNBoxed callee accepts Tagged: unbox floats as f64, 64-bit/unsigned ints as i64, others as i32.
+            if (colTypeIsFloat(ct)) callType = Type::f64();
+            else if (ct == ColType::I64 || ct == ColType::U32) callType = Type::i64();
+            else callType = Type::i32();
         }
         callArgs.push_back(emitColValueForCallee(b, ct, argColPtrs[k], row64, callType));
     }

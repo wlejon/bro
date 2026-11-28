@@ -413,10 +413,11 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (!tryIndexArg(args, 0, ci) || ci >= tbl->chunkCount()) return ev::undefined();
         const int colIdx = resolveColumnArg(tbl->schema(), argAt(args, 1));
         if (colIdx < 0) return ev::undefined();
+        tbl->ensureChunkUnique(ci);
         const auto& ch = tbl->chunk(ci);
         return chunkColumnTypedView(*ch.columns[static_cast<size_t>(colIdx)],
                                     ch.columns[static_cast<size_t>(colIdx)],
-                                    ch.rowCount);
+                                    ch.rowCount, /*readOnly=*/false);
     });
 
     proto.def("decodeDict", 1, [](Value thisVal, std::span<const Value> args) -> Value {
@@ -571,7 +572,7 @@ void decorateSnapshotProto(ev::ObjectBuilder& proto) {
         const auto& fc = snap->chunks[ci];
         return chunkColumnTypedView(*fc.columns[static_cast<size_t>(colIdx)],
                                     fc.columns[static_cast<size_t>(colIdx)],
-                                    fc.rowCount);
+                                    fc.rowCount, /*readOnly=*/true);
     });
 
     proto.def("decodeDict", 1, [](Value thisVal, std::span<const Value> args) -> Value {
@@ -760,7 +761,7 @@ Value tableRowsToJsArray(const bro::table::TableSnapshot& snap) {
 
 Value chunkColumnTypedView(const bro::table::ColumnChunk& colChunk,
                            const std::shared_ptr<const bro::table::ColumnChunk>& keepAlive,
-                           uint32_t rowCount) {
+                           uint32_t rowCount, bool readOnly) {
     using namespace bro::table;
     bronze::ElementKind kind{};
     switch (colChunk.type()) {
@@ -778,8 +779,15 @@ Value chunkColumnTypedView(const bro::table::ColumnChunk& colChunk,
     if (rowCount == 0) {
         return ev::createTypedArray(kind, 0);
     }
-    const uint32_t byteLen =
-        rowCount * static_cast<uint32_t>(colTypeElemSize(colChunk.type()));
+    const size_t byteLen =
+        static_cast<size_t>(rowCount) * static_cast<size_t>(colTypeElemSize(colChunk.type()));
+    if (readOnly || colChunk.isMapped() || keepAlive.use_count() > 1) {
+        Value arr = ev::createTypedArray(kind, rowCount);
+        if (auto ta = ev::typedArrayInfo(arr); ta && ta.data && byteLen > 0) {
+            std::memcpy(ta.data, colChunk.rawData(), byteLen);
+        }
+        return arr;
+    }
     auto* pin = new std::shared_ptr<const ColumnChunk>(keepAlive);
     uint8_t* ptr = const_cast<uint8_t*>(colChunk.rawData());
     ev::Persistent ab(ev::createExternalArrayBuffer(ptr, byteLen, releaseChunkPin, pin));

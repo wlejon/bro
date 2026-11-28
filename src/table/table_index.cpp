@@ -132,6 +132,7 @@ void HashIndex::insert(uint64_t key, RowLoc loc) {
         nodeIdx = freeHead_;
         freeHead_ = nodes_[nodeIdx].next;
     } else {
+        if (nodes_.size() >= kInvalidNode) return;
         nodeIdx = static_cast<uint32_t>(nodes_.size());
         nodes_.emplace_back();
     }
@@ -198,28 +199,42 @@ bool HashIndex::scalarToKey(ColType colType, const ScalarValue& v,
     if (v.isNull) return false;
     switch (colType) {
     case ColType::I32: {
-        int32_t iv = (v.type == ColType::F32 || v.type == ColType::F64)
-                         ? static_cast<int32_t>(v.f64)
-                         : static_cast<int32_t>(v.i64);
+        int32_t iv = 0;
+        if (v.type == ColType::F32 || v.type == ColType::F64) {
+            if (!std::isfinite(v.f64) || v.f64 < -2147483648.0 || v.f64 > 2147483647.0) return false;
+            iv = static_cast<int32_t>(v.f64);
+        } else {
+            iv = static_cast<int32_t>(v.i64);
+        }
         outKey = static_cast<uint64_t>(static_cast<uint32_t>(iv));
         return true;
     }
     case ColType::U32: {
-        uint32_t uv = (v.type == ColType::F32 || v.type == ColType::F64)
-                          ? static_cast<uint32_t>(static_cast<int64_t>(v.f64))
-                          : static_cast<uint32_t>(v.u64);
+        uint32_t uv = 0;
+        if (v.type == ColType::F32 || v.type == ColType::F64) {
+            if (!std::isfinite(v.f64) || v.f64 < 0.0 || v.f64 > 4294967295.0) return false;
+            uv = static_cast<uint32_t>(v.f64);
+        } else {
+            uv = static_cast<uint32_t>(v.u64);
+        }
         outKey = uv;
         return true;
     }
     case ColType::I64: {
-        int64_t iv = (v.type == ColType::F32 || v.type == ColType::F64)
-                         ? static_cast<int64_t>(v.f64)
-                         : v.i64;
+        int64_t iv = 0;
+        if (v.type == ColType::F32 || v.type == ColType::F64) {
+            if (!std::isfinite(v.f64) || v.f64 < -9223372036854775808.0 || v.f64 >= 9223372036854775808.0)
+                return false;
+            iv = static_cast<int64_t>(v.f64);
+        } else {
+            iv = v.i64;
+        }
         outKey = static_cast<uint64_t>(iv);
         return true;
     }
     case ColType::F32: {
         float fv = static_cast<float>(v.f64);
+        if (std::isnan(fv)) return false;
         if (fv == 0.0f) fv = 0.0f;
         uint32_t bits = 0;
         std::memcpy(&bits, &fv, 4);
@@ -227,6 +242,7 @@ bool HashIndex::scalarToKey(ColType colType, const ScalarValue& v,
         return true;
     }
     case ColType::F64:
+        if (colTypeIsFloat(v.type) && std::isnan(v.f64)) return false;
         outKey = canonicalFloatKey(v.f64);
         return true;
     case ColType::Bool:

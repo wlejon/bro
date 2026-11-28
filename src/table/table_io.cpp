@@ -724,9 +724,7 @@ std::shared_ptr<TableSnapshot> parseSnapshotImpl(const uint8_t* data, size_t siz
             if (err) *err = "corrupted .brotable v3/v4 index section offset";
             return nullptr;
         }
-        std::shared_ptr<const void> idxOwner =
-            (owner && fmtVer != kFormatVersionV4) ? chunkOwner : std::shared_ptr<const void>{};
-        if (!parseIndexSectionV3(cur, hashCount, rangeCount, spatialCount, *snap, idxOwner, err)) {
+        if (!parseIndexSectionV3(cur, hashCount, rangeCount, spatialCount, *snap, chunkOwner, err)) {
             return nullptr;
         }
         if (cur.pos != size || metaHasher.finish() != expectedMetaCsum) {

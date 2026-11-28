@@ -51,6 +51,7 @@ struct PackLayout {
     size_t offset = 0;
     size_t rowStride = 0;
     uint32_t pixelSize = 0;
+    bool valid = true;
 };
 PackLayout packLayout(const PackState& state, GLenum format, GLenum type, uint32_t width);
 

@@ -7,6 +7,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace bro::webgl::vk {
 
@@ -53,20 +54,23 @@ VkSampler WebGLVkContext::samplerFor(const SamplerState& state, const TexFormat&
     info.addressModeU = addressMode(state.wrapS);
     info.addressModeV = addressMode(state.wrapT);
     info.addressModeW = addressMode(state.wrapR);
+    const float rawMinLod = std::isfinite(state.minLod) ? state.minLod : -1000.0f;
+    const float rawMaxLod = std::isfinite(state.maxLod) ? state.maxLod : 1000.0f;
     if (mipmapped) {
-        info.minLod = state.minLod;
-        info.maxLod = std::max(state.maxLod, state.minLod);
+        info.minLod = rawMinLod;
+        info.maxLod = std::max(rawMaxLod, rawMinLod);
     } else {
         // GL's own LOD clamp still decides between the two filters.
-        info.minLod = std::clamp(state.minLod, 0.0f, 0.25f);
-        info.maxLod = std::clamp(state.maxLod, info.minLod, 0.25f);
+        info.minLod = std::clamp(rawMinLod, 0.0f, 0.25f);
+        info.maxLod = std::clamp(rawMaxLod, info.minLod, 0.25f);
     }
     if (tf.isDepthOrStencil() && state.compareMode == GL_COMPARE_REF_TO_TEXTURE) {
         info.compareEnable = VK_TRUE;
         info.compareOp = glCompareOpToVk(state.compareFunc);
     }
     const float maxAnisotropy = context_.deviceProperties().limits.maxSamplerAnisotropy;
-    if (context_.features().samplerAnisotropy && state.maxAnisotropy > 1.0f && linearOk) {
+    if (context_.features().samplerAnisotropy && std::isfinite(state.maxAnisotropy) && state.maxAnisotropy > 1.0f &&
+        linearOk) {
         info.anisotropyEnable = VK_TRUE;
         info.maxAnisotropy = std::min(state.maxAnisotropy, maxAnisotropy);
     }
@@ -80,6 +84,17 @@ VkSampler WebGLVkContext::samplerFor(const SamplerState& state, const TexFormat&
     key.maxLod = info.maxLod;
     key.anisotropy = info.anisotropyEnable ? info.maxAnisotropy : 0.0f;
     if (auto it = samplerCache_.find(key); it != samplerCache_.end()) return it->second;
+    constexpr size_t kMaxCachedSamplers = 2048;
+    if (samplerCache_.size() >= kMaxCachedSamplers) {
+        std::vector<VkSampler> stale;
+        stale.reserve(samplerCache_.size());
+        for (const auto& [k, s] : samplerCache_) stale.push_back(s);
+        samplerCache_.clear();
+        render::VulkanContext* ctx = &context_;
+        stream_.defer([ctx, stale = std::move(stale)] {
+            for (VkSampler s : stale) vkDestroySampler(ctx->device(), s, nullptr);
+        });
+    }
     VkSampler sampler = VK_NULL_HANDLE;
     if (vkCreateSampler(context_.device(), &info, nullptr, &sampler) != VK_SUCCESS) {
         LOG_ERROR("WebGLVkContext: failed to create a sampler");

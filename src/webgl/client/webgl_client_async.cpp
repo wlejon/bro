@@ -20,6 +20,7 @@
 #include "webgl/vulkan/webgl_vk_context.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace bro::webgl {
 
@@ -229,7 +230,7 @@ GLenum WebGLClient::clientWaitSync(GLuint id, GLbitfield flags, double timeoutNs
         syntheticError(GL_INVALID_OPERATION);  // deleted
         return kWaitFailed;
     }
-    if ((flags & ~kSyncFlushCommandsBit) != 0 || timeoutNs < 0) {
+    if ((flags & ~kSyncFlushCommandsBit) != 0 || !(timeoutNs >= 0.0)) {
         syntheticError(GL_INVALID_VALUE);
         return kWaitFailed;
     }

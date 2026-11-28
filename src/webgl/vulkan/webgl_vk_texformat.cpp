@@ -3,6 +3,7 @@
 // compressed formats with the extensions that expose them.
 
 #include "webgl/vulkan/webgl_vk_texformat.h"
+#include "webgl/vulkan/webgl_checked_math.h"
 #include "webgl/vulkan/webgl_vk_formats.h"
 
 #include <initializer_list>
@@ -381,9 +382,13 @@ bool resolveCompressedFormat(GLenum internalformat, TexFormat& out) {
 
 size_t compressedImageSize(const TexFormat& tf, uint32_t width, uint32_t height, uint32_t depth) {
     if (!tf.compressed || tf.blockWidth == 0 || tf.blockHeight == 0) return 0;
-    const size_t bw = (width + tf.blockWidth - 1) / tf.blockWidth;
-    const size_t bh = (height + tf.blockHeight - 1) / tf.blockHeight;
-    return bw * bh * depth * tf.blockBytes;
+    const size_t bw = (static_cast<size_t>(width) + tf.blockWidth - 1) / tf.blockWidth;
+    const size_t bh = (static_cast<size_t>(height) + tf.blockHeight - 1) / tf.blockHeight;
+    size_t n = 0;
+    if (!checkedMulSize(bw, bh, n) || !checkedMulSize(n, depth, n) || !checkedMulSize(n, tf.blockBytes, n)) {
+        return std::numeric_limits<size_t>::max();
+    }
+    return n;
 }
 
 size_t compressedExtensions(const CompressedExtension*& out) {

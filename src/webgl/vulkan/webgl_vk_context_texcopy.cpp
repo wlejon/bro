@@ -102,7 +102,8 @@ void WebGLVkContext::compressedImage(GLenum target, GLint level, GLenum internal
     }
     const auto w = static_cast<uint32_t>(width), h = static_cast<uint32_t>(height),
                d = static_cast<uint32_t>(depth);
-    if (size != compressedImageSize(tf, w, h, d)) {
+    const size_t expected = compressedImageSize(tf, w, h, d);
+    if (expected == std::numeric_limits<size_t>::max() || size != expected) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -155,7 +156,8 @@ void WebGLVkContext::compressedSubImage(GLenum target, GLint level, GLint xoffse
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (size != compressedImageSize(tf, w, h, d)) {
+    const size_t expectedSub = compressedImageSize(tf, w, h, d);
+    if (expectedSub == std::numeric_limits<size_t>::max() || size != expectedSub) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }

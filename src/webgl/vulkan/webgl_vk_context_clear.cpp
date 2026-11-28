@@ -56,15 +56,16 @@ void WebGLVkContext::clearAttachments(const VkClearAttachment* atts, uint32_t co
     int32_t x1 = static_cast<int32_t>(extent.width), y1 = static_cast<int32_t>(extent.height);
     if (scissorTest_) {
         x0 = std::max(x0, scissor_.offset.x);
-        x1 = std::min(x1, scissor_.offset.x + static_cast<int32_t>(scissor_.extent.width));
+        x1 = static_cast<int32_t>(
+            std::min<int64_t>(x1, static_cast<int64_t>(scissor_.offset.x) + scissor_.extent.width));
         const int32_t top = scissorTop(extent);
         y0 = std::max(y0, top);
-        y1 = std::min(y1, top + static_cast<int32_t>(scissor_.extent.height));
+        y1 = static_cast<int32_t>(std::min<int64_t>(y1, static_cast<int64_t>(top) + scissor_.extent.height));
     }
     if (x1 <= x0 || y1 <= y0) return;
     VkClearRect rect{};
     rect.rect.offset = {x0, y0};
-    rect.rect.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)};
+    rect.rect.extent = {static_cast<uint32_t>(int64_t{x1} - x0), static_cast<uint32_t>(int64_t{y1} - y0)};
     rect.layerCount = 1;
     vkCmdClearAttachments(commands(), count, atts, 1, &rect);
 }

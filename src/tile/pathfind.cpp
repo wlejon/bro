@@ -3,6 +3,7 @@
 #include "tile/pathfind.h"
 
 #include <algorithm>
+#include <cmath>
 #include <queue>
 #include <vector>
 
@@ -64,6 +65,7 @@ std::vector<float> distanceFieldWeighted(const TileGrid& g, const std::vector<Ce
         }
     };
     std::priority_queue<Node, std::vector<Node>, Cmp> open;
+    std::vector<uint8_t> closed(static_cast<size_t>(n), 0);
 
     for (const Cell& s : sources) {
         if (!g.inBounds(s)) continue;
@@ -77,7 +79,8 @@ std::vector<float> distanceFieldWeighted(const TileGrid& g, const std::vector<Ce
     while (!open.empty()) {
         Node cur = open.top(); open.pop();
         int ci = cur.index;
-        if (cur.d > dist[ci]) continue; // stale entry
+        if (closed[ci] || cur.d > dist[ci]) continue; // stale or finalized
+        closed[ci] = 1;
         Cell c = g.cellOf(static_cast<size_t>(ci));
         Neighbors nb = neighbors(topo, c, conn);
         for (const Cell& nbc : nb) {
@@ -85,6 +88,7 @@ std::vector<float> distanceFieldWeighted(const TileGrid& g, const std::vector<Ce
             if (!pass(g, nbc)) continue;
             size_t i = g.index(nbc);
             float step = cost ? cost(g, c, nbc) : 1.0f;
+            if (!std::isfinite(step) || step < 0.0f) continue;
             float nd = cur.d + step;
             if (dist[i] < 0.0f || nd < dist[i]) {
                 dist[i] = nd;
@@ -119,6 +123,7 @@ std::vector<Cell> aStar(const TileGrid& g, Cell start, Cell goal, const PassFn& 
         }
     };
     std::priority_queue<Node, std::vector<Node>, Cmp> open;
+    std::vector<uint8_t> closed(static_cast<size_t>(n), 0);
 
     const int startIdx = static_cast<int>(g.index(start));
     const int goalIdx = static_cast<int>(g.index(goal));
@@ -129,10 +134,12 @@ std::vector<Cell> aStar(const TileGrid& g, Cell start, Cell goal, const PassFn& 
     while (!open.empty()) {
         Node cur = open.top(); open.pop();
         int ci = cur.index;
+        if (closed[ci]) continue;
         Cell c = g.cellOf(static_cast<size_t>(ci));
         // Skip stale entries (a better path was already popped).
         float expectedF = gScore[ci] + static_cast<float>(distance(topo, c, goal, conn));
-        if (cur.f > expectedF) continue;
+        if (!(cur.f <= expectedF)) continue;
+        closed[ci] = 1;
 
         if (ci == goalIdx) {
             // Reconstruct start..goal.
@@ -148,6 +155,7 @@ std::vector<Cell> aStar(const TileGrid& g, Cell start, Cell goal, const PassFn& 
             if (!pass(g, nbc)) continue;
             size_t i = g.index(nbc);
             float step = cost ? cost(g, c, nbc) : 1.0f;
+            if (!std::isfinite(step) || step < 0.0f) continue;
             float tentative = gScore[ci] + step;
             if (tentative < gScore[i]) {
                 gScore[i] = tentative;

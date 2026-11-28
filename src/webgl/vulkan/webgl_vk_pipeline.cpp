@@ -181,6 +181,22 @@ VkPipeline WebGLVkPipelineCache::getOrCreatePipeline(const PipelineKey& key, VkP
 
     VkPipeline pipeline = createPipeline(key, layout);
     if (pipeline != VK_NULL_HANDLE) {
+        constexpr size_t kMaxCachedPipelines = 2048;
+        if (pipelines_.size() >= kMaxCachedPipelines) {
+            VkDevice dev = context_.device();
+            std::vector<VkPipeline> stale;
+            stale.reserve(pipelines_.size());
+            for (const auto& pair : pipelines_) {
+                if (pair.second != VK_NULL_HANDLE) stale.push_back(pair.second);
+            }
+            pipelines_.clear();
+            ++generation_;
+            if (dev != VK_NULL_HANDLE && !stale.empty()) {
+                stream_.defer([dev, stale = std::move(stale)] {
+                    for (VkPipeline p : stale) vkDestroyPipeline(dev, p, nullptr);
+                });
+            }
+        }
         pipelines_[key] = pipeline;
         lastKey_ = key;
         lastLayout_ = layout;

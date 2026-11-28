@@ -170,10 +170,18 @@ public:
 
     /// bufferData with `size` bytes of `data`, or allocation only (data null).
     void bufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage) {
+        if (size < 0) {
+            syntheticError(GL_INVALID_VALUE);
+            return;
+        }
         const uint64_t bytes = data ? static_cast<uint64_t>(size) : kNullPayload;
         putPayload(Op::BufferData, kBufferDataArgs, data, bytes, target, usage, size);
     }
     void bufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void* data) {
+        if (size < 0) {
+            syntheticError(GL_INVALID_VALUE);
+            return;
+        }
         putPayload(Op::BufferSubData, kBufferSubDataArgs, data, static_cast<uint64_t>(size), target, offset);
     }
 

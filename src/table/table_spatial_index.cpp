@@ -191,6 +191,7 @@ void SpatialIndex::insert(double x, double y, double z, RowLoc loc) {
         nodeIdx = freeHead_;
         freeHead_ = nodes_[nodeIdx].next;
     } else {
+        if (nodes_.size() >= kInvalidNode) return;
         nodeIdx = static_cast<uint32_t>(nodes_.size());
         nodes_.emplace_back();
     }
@@ -243,16 +244,25 @@ void SpatialIndex::queryAABB(double minX, double minY, double minZ,
     const Node* np = nodeData();
     const size_t nCnt = nodeCount();
     if (!bp || bCnt == 0 || !np || nCnt == 0 || entryCount_ == 0 ||
-        minX > maxX || minY > maxY || (dims_ >= 3 && minZ > maxZ)) {
+        !std::isfinite(minX) || !std::isfinite(minY) || !std::isfinite(maxX) || !std::isfinite(maxY) ||
+        minX > maxX || minY > maxY ||
+        (dims_ >= 3 && (!std::isfinite(minZ) || !std::isfinite(maxZ) || minZ > maxZ))) {
         return;
     }
     const int32_t x0 = cellCoord(minX), x1 = cellCoord(maxX);
     const int32_t y0 = cellCoord(minY), y1 = cellCoord(maxY);
     const int32_t z0 = (dims_ >= 3) ? cellCoord(minZ) : 0;
     const int32_t z1 = (dims_ >= 3) ? cellCoord(maxZ) : 0;
-    const uint64_t span = static_cast<uint64_t>(x1 - x0 + 1) *
-                          static_cast<uint64_t>(y1 - y0 + 1) *
-                          static_cast<uint64_t>(z1 - z0 + 1);
+    const int64_t dx = static_cast<int64_t>(x1) - x0 + 1;
+    const int64_t dy = static_cast<int64_t>(y1) - y0 + 1;
+    const int64_t dz = static_cast<int64_t>(z1) - z0 + 1;
+    uint64_t span = 0;
+    if (dx <= 0 || dy <= 0 || dz <= 0 || dx > 16384 || dy > 16384 || dz > 16384 ||
+        static_cast<uint64_t>(dx) * static_cast<uint64_t>(dy) > 16384ULL) {
+        span = 16385ULL;
+    } else {
+        span = static_cast<uint64_t>(dx) * static_cast<uint64_t>(dy) * static_cast<uint64_t>(dz);
+    }
 
     auto testNode = [&](const Node& n) {
         if (n.x < minX || n.x > maxX || n.y < minY || n.y > maxY) return;
@@ -298,7 +308,8 @@ void SpatialIndex::queryRadius(double cx, double cy, double cz, double radius,
     const Node* np = nodeData();
     const size_t nCnt = nodeCount();
     if (!bp || bCnt == 0 || !np || nCnt == 0 || radius < 0.0 ||
-        entryCount_ == 0 || !std::isfinite(radius)) {
+        entryCount_ == 0 || !std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(radius) ||
+        (dims_ >= 3 && !std::isfinite(cz))) {
         return;
     }
     const double r2 = radius * radius;
@@ -311,9 +322,16 @@ void SpatialIndex::queryRadius(double cx, double cy, double cz, double radius,
     const int32_t y0 = cellCoord(minY), y1 = cellCoord(maxY);
     const int32_t z0 = (dims_ >= 3) ? cellCoord(minZ) : 0;
     const int32_t z1 = (dims_ >= 3) ? cellCoord(maxZ) : 0;
-    const uint64_t span = static_cast<uint64_t>(x1 - x0 + 1) *
-                          static_cast<uint64_t>(y1 - y0 + 1) *
-                          static_cast<uint64_t>(z1 - z0 + 1);
+    const int64_t dx = static_cast<int64_t>(x1) - x0 + 1;
+    const int64_t dy = static_cast<int64_t>(y1) - y0 + 1;
+    const int64_t dz = static_cast<int64_t>(z1) - z0 + 1;
+    uint64_t span = 0;
+    if (dx <= 0 || dy <= 0 || dz <= 0 || dx > 16384 || dy > 16384 || dz > 16384 ||
+        static_cast<uint64_t>(dx) * static_cast<uint64_t>(dy) > 16384ULL) {
+        span = 16385ULL;
+    } else {
+        span = static_cast<uint64_t>(dx) * static_cast<uint64_t>(dy) * static_cast<uint64_t>(dz);
+    }
 
     auto checkNode = [&](const Node& n) {
         const double dx = n.x - cx;
@@ -404,7 +422,7 @@ void SpatialIndex::queryNearest(double cx, double cy, double cz, size_t k, doubl
     const int32_t gcy = cellCoord(cy);
     const int32_t gcz = (dims_ >= 3) ? cellCoord(cz) : 0;
     const int32_t maxRing = hasMaxR
-                                ? static_cast<int32_t>(std::ceil(maxRadius / cellSize_)) + 1
+                                ? static_cast<int32_t>(std::min<double>(std::ceil(maxRadius / cellSize_) + 1.0, 32.0))
                                 : 16;
 
     int32_t ring = 0;

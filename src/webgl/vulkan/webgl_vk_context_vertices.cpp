@@ -282,14 +282,21 @@ const VaoInputCache* WebGLVkContext::bindVertexInputs(const VkProgramResource& p
         // instances.
         const uint32_t divisor = attr.divisor;
         const uint32_t first = divisor == 0 ? shape.first : 0;
-        const uint32_t end = divisor == 0 ? shape.end : (shape.instances + divisor - 1) / divisor;
+        const uint32_t end =
+            divisor == 0 ? shape.end
+                         : static_cast<uint32_t>((static_cast<uint64_t>(shape.instances) + divisor - 1) / divisor);
         const uint32_t elemBytes = elementBytes(attr);
         const uint64_t stride = attr.stride != 0 ? static_cast<uint64_t>(attr.stride) : elemBytes;
-        if (end > first &&
-            attr.offset + (end - 1) * stride + elemBytes > static_cast<uint64_t>(buf.shadowData.size())) {
-            LOG_ERROR("WebGLVkContext: vertex attribute %u reads past the end of its buffer", loc);
-            setSyntheticError(GL_INVALID_OPERATION);
-            return nullptr;
+        const uint64_t bufSize = static_cast<uint64_t>(buf.shadowData.size());
+        if (end > first) {
+            const uint64_t spanCount = static_cast<uint64_t>(end - 1);
+            if (attr.offset < 0 || static_cast<uint64_t>(attr.offset) > bufSize ||
+                elemBytes > bufSize - static_cast<uint64_t>(attr.offset) ||
+                (stride != 0 && spanCount > (bufSize - static_cast<uint64_t>(attr.offset) - elemBytes) / stride)) {
+                LOG_ERROR("WebGLVkContext: vertex attribute %u reads past the end of its buffer", loc);
+                setSyntheticError(GL_INVALID_OPERATION);
+                return nullptr;
+            }
         }
         bufs[i] = &buf;
         if (buf.isValid()) validMask |= 1u << i;
@@ -325,7 +332,9 @@ const VaoInputCache* WebGLVkContext::bindVertexInputs(const VkProgramResource& p
                 const VkVertexAttribute& attr = vao.attributes[inputs[i].location];
                 VkBufferResource& buf = *bufs[i];
                 const uint32_t divisor = attr.divisor;
-                const uint32_t end = divisor == 0 ? shape.end : (shape.instances + divisor - 1) / divisor;
+                const uint32_t end =
+                    divisor == 0 ? shape.end
+                                 : static_cast<uint32_t>((static_cast<uint64_t>(shape.instances) + divisor - 1) / divisor);
                 const uint64_t stride = attr.stride != 0 ? static_cast<uint64_t>(attr.stride) : elementBytes(attr);
                 const uint32_t outStride = c.layout.bindings[vbos.size()].stride;
                 const uint32_t outEnd = divisor > 1 ? shape.instances : end;
