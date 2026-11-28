@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -490,7 +491,8 @@ public:
         }
         // The poller is in a held poll; unregistering answered it ("gone").
         poller.join();
-        for (auto& t : workers_) t.join();
+        for (auto& w : workers_)
+            if (w.thread.joinable()) w.thread.join();
         return pollFailed_ ? 2 : 0;
     }
 
@@ -598,7 +600,25 @@ private:
         if (exec_.empty()) return emit(line);
         writeFile(dir / "request.txt", v.get("text").string);
         std::lock_guard<std::mutex> lk(workersMu_);
-        workers_.emplace_back([this, id, dir] { runExec(id, dir); });
+        for (auto it = workers_.begin(); it != workers_.end(); ) {
+            if (it->done->load(std::memory_order_acquire)) {
+                if (it->thread.joinable()) it->thread.join();
+                it = workers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (workers_.size() >= 16) {
+            answer(id, "inbox server busy (max concurrent exec workers reached)", {}, true);
+            return;
+        }
+        auto doneFlag = std::make_shared<std::atomic<bool>>(false);
+        workers_.push_back(ExecWorker{
+            std::thread([this, id, dir, doneFlag] {
+                struct Mark { std::shared_ptr<std::atomic<bool>> d; ~Mark() { d->store(true, std::memory_order_release); } } mark{doneFlag};
+                runExec(id, dir);
+            }),
+            doneFlag});
     }
 
     // One line from the agent on stdin.
@@ -713,7 +733,11 @@ private:
     std::string dir_, exec_, runtimeDir_;
     std::mutex tokenMu_, answerMu_, outMu_, workersMu_;
     std::string token_;
-    std::vector<std::thread> workers_;
+    struct ExecWorker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<ExecWorker> workers_;
     std::atomic<bool> pollFailed_{false};
 };
 

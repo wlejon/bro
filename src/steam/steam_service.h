@@ -197,6 +197,14 @@ struct SteamEvent {
     LobbyState* lobby = nullptr;                // LobbyUpdated only; poll() deletes
     std::vector<LobbyState>* lobbyList = nullptr; // LobbyList only; poll() deletes
     std::vector<uint8_t>* blob = nullptr;       // Voice* only; poll() deletes
+
+    ~SteamEvent() {
+        delete friends;
+        delete avatar;
+        delete lobby;
+        delete lobbyList;
+        delete blob;
+    }
 };
 
 class SteamService;
@@ -240,9 +248,12 @@ public:
 private:
     friend class SteamService;
     SteamSubscriber(SteamService* service, uint32_t id) : service_(service), id_(id) {}
+    ~SteamSubscriber() { events_.clear(); }
 
     SteamService* service_;
     uint32_t id_;
+    bool polling_ = false;
+    bool destroyed_ = false;
     Spsc<SteamEvent> events_;
 };
 

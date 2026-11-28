@@ -136,29 +136,40 @@ public:
         }
         writerOpen_ = true;
 
-        if (!segment_.Init(&writer_)) {
-            setErr("Segment::Init failed");
+        auto abortOpen = [&] {
+            if (opusEnc_) {
+                opus_encoder_destroy(opusEnc_);
+                opusEnc_ = nullptr;
+            }
+            if (writerOpen_) {
+                writer_.Close();
+                writerOpen_ = false;
+            }
+            finished_ = true;
             if (err) *err = lastErr_;
             return false;
+        };
+
+        if (!segment_.Init(&writer_)) {
+            setErr("Segment::Init failed");
+            return abortOpen();
         }
         segment_.set_mode(mkvmuxer::Segment::kFile);
         segment_.OutputCues(true);
         auto* info = segment_.GetSegmentInfo();
         info->set_writing_app("bro");
 
-        if (hasVideo_ && !addVideoTrack(err)) return false;
+        if (hasVideo_ && !addVideoTrack(err)) return abortOpen();
 
         // ---- Optional Opus audio track ----
         if (cfg_.audioSampleRate > 0) {
             if (!isOpusSampleRate(cfg_.audioSampleRate)) {
                 setErr("audioSampleRate must be 8000, 12000, 16000, 24000, or 48000");
-                if (err) *err = lastErr_;
-                return false;
+                return abortOpen();
             }
             if (cfg_.audioChannels < 1 || cfg_.audioChannels > 2) {
                 setErr("audioChannels must be 1 or 2");
-                if (err) *err = lastErr_;
-                return false;
+                return abortOpen();
             }
             int oerr = 0;
             opusEnc_ = opus_encoder_create(cfg_.audioSampleRate,
@@ -167,8 +178,7 @@ public:
             if (!opusEnc_ || oerr != OPUS_OK) {
                 setErr(std::string("opus_encoder_create failed: ") +
                        opus_strerror(oerr));
-                if (err) *err = lastErr_;
-                return false;
+                return abortOpen();
             }
             opus_encoder_ctl(opusEnc_, OPUS_SET_BITRATE(
                 cfg_.audioBitrateKbps * 1000));
@@ -185,15 +195,13 @@ public:
                                                    cfg_.audioChannels, 0);
             if (audioTrackId_ == 0) {
                 setErr("AddAudioTrack failed");
-                if (err) *err = lastErr_;
-                return false;
+                return abortOpen();
             }
             auto* atrack = static_cast<mkvmuxer::AudioTrack*>(
                 segment_.GetTrackByNumber(audioTrackId_));
             if (!atrack) {
                 setErr("GetTrackByNumber(audio) returned null");
-                if (err) *err = lastErr_;
-                return false;
+                return abortOpen();
             }
             atrack->set_codec_id("A_OPUS");
             auto opusHead = makeOpusHead(cfg_.audioChannels,
@@ -600,11 +608,16 @@ private:
         if (end > streamEndNs_) streamEndNs_ = end;
     }
     bool flushPending() {
-        std::stable_sort(pending_.begin(), pending_.end(),
+        std::vector<PendingPacket> batch;
+        {
+            std::lock_guard<std::mutex> lock(packetMutex_);
+            batch.swap(pending_);
+        }
+        std::stable_sort(batch.begin(), batch.end(),
             [](const PendingPacket& a, const PendingPacket& b) {
                 return a.pts_ns < b.pts_ns;
             });
-        for (auto& p : pending_) {
+        for (auto& p : batch) {
             const bool wrote = p.discardPaddingNs > 0
                 ? segment_.AddFrameWithDiscardPadding(
                       p.data.data(), p.data.size(), p.discardPaddingNs,
@@ -617,7 +630,6 @@ private:
             }
             if (p.trackId == videoTrackId_) ++framesWritten_;
         }
-        pending_.clear();
         return true;
     }
 

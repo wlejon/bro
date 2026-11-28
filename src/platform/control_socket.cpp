@@ -165,6 +165,7 @@ void ControlSocket::stop() {
     std::lock_guard<std::mutex> lk(impl_->mu);
     // Its connections close and the endpoint goes with the loop.
     impl_->loop.reset();
+    impl_->requests.clear();
     impl_->conns.clear();
     impl_->replies.clear();
 #if !defined(_WIN32)

@@ -134,7 +134,8 @@ platform::screen::Status Engine::grabDesktop(int x, int y, int width, int height
             height = static_cast<int>(h);
         }
         const int x0 = std::max(x, 0), y0 = std::max(y, 0);
-        const int x1 = std::min(x + width, static_cast<int>(w)), y1 = std::min(y + height, static_cast<int>(h));
+        const int x1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(x) + width, w));
+        const int y1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(y) + height, h));
         if (x1 <= x0 || y1 <= y0) {
             why = "the rectangle is outside the screen";
             return platform::screen::Status::Failed;

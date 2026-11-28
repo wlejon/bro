@@ -3,10 +3,16 @@
 #include "video/webm_demuxer.h"
 
 #include <algorithm>
+#include <mutex>
 
 namespace bro::video {
 
 namespace {
+
+std::mutex& registryMutex() {
+    static std::mutex m;
+    return m;
+}
 
 std::vector<MediaBackend>& registry() {
     static std::vector<MediaBackend> r;
@@ -17,7 +23,7 @@ std::vector<MediaBackend>& registry() {
 // rather than from a static initializer. Order across translation units is
 // unspecified for static init, so a host registering at startup could
 // otherwise land either side of the built-in depending on link order.
-void ensureBuiltins() {
+void ensureBuiltinsLocked() {
     static bool done = false;
     if (done) return;
     done = true;
@@ -44,7 +50,8 @@ void ensureBuiltins() {
 } // namespace
 
 void registerMediaBackend(MediaBackend backend) {
-    ensureBuiltins();
+    std::lock_guard<std::mutex> lk(registryMutex());
+    ensureBuiltinsLocked();
     auto& r = registry();
     // Stable within a priority: first registered is tried first, so a host
     // adding two backends at the same level gets the order it wrote them.
@@ -54,7 +61,8 @@ void registerMediaBackend(MediaBackend backend) {
 }
 
 const std::vector<MediaBackend>& mediaBackends() {
-    ensureBuiltins();
+    std::lock_guard<std::mutex> lk(registryMutex());
+    ensureBuiltinsLocked();
     return registry();
 }
 

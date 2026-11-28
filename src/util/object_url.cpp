@@ -48,13 +48,15 @@ void setObjectURLResolver(ObjectURLResolver resolver) {
 }
 
 std::shared_ptr<const ObjectURLData> lookupObjectURL(const std::string& url) {
+    ObjectURLResolver resolverCopy;
     {
         std::lock_guard<std::mutex> lock(tableMutex());
         auto it = table().find(url);
         if (it != table().end()) return it->second;
+        resolverCopy = g_resolver;
     }
-    if (g_resolver) {
-        return g_resolver(url);
+    if (resolverCopy) {
+        return resolverCopy(url);
     }
     return nullptr;
 }

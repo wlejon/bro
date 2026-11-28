@@ -543,16 +543,22 @@ int runProfile(Conn& c, const std::vector<std::string>& argv) {
         return 1;
     }
     const std::string data = runtimeDir() + "/perf-" + std::to_string(processId()) + ".data";
-    char cmd[1024];
-    std::snprintf(cmd, sizeof(cmd),
-                  "perf record -q -F 1999 -p %ld -o '%s' -- sleep %.3f >/dev/null 2>&1 && "
-                  "perf report -i '%s' --stdio --no-children --sort dso,symbol --percent-limit 0.3 "
-                  "2>/dev/null | grep -v '^#' | grep -v '^$' | sed 's/ *$//' | head -n %d; "
-                  "echo; echo '--- by thread (tid:name) ---'; "
-                  "perf report -i '%s' --stdio --no-children --sort pid 2>/dev/null | grep -v '^#' | "
-                  "grep -v '^$' | sed 's/ *$//' | head -n 20; rm -f '%s'",
-                  pid, data.c_str(), secs, data.c_str(), top, data.c_str(), data.c_str());
-    return std::system(cmd) == 0 ? 0 : 1;
+    if (data.find('\'') != std::string::npos || data.find('\n') != std::string::npos) {
+        std::fprintf(stderr, "bro-ctl: unsupported characters in runtimeDir path\n");
+        return 1;
+    }
+    const std::string cmd =
+        "perf record -q -F 1999 -p " + std::to_string(pid) + " -o '" + data + "' -- sleep " +
+        std::to_string(secs) + " >/dev/null 2>&1 && perf report -i '" + data +
+        "' --stdio --no-children --sort dso,symbol --percent-limit 0.3 "
+        "2>/dev/null | grep -v '^#' | grep -v '^$' | sed 's/ *$//' | head -n " +
+        std::to_string(top) +
+        "; echo; echo '--- by thread (tid:name) ---'; "
+        "perf report -i '" +
+        data + "' --stdio --no-children --sort pid 2>/dev/null | grep -v '^#' | "
+        "grep -v '^$' | sed 's/ *$//' | head -n 20; rm -f '" +
+        data + "'";
+    return std::system(cmd.c_str()) == 0 ? 0 : 1;
 }
 
 // A fresh connection to the same engine c talks to (the inbox's serve keeps

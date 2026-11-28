@@ -5,7 +5,9 @@
 #include <steam/steamnetworkingsockets.h>
 #include <steam/isteamnetworkingutils.h>
 
+#include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cstring>
 
 namespace bro::net {
@@ -66,6 +68,7 @@ void NetSubscriber::closeHost() {
 }
 
 void NetSubscriber::poll() {
+    polling_ = true;
     while (NetEvent* ev = events_.pop()) {
         switch (ev->type) {
             case NetEvent::HostResult:
@@ -91,6 +94,11 @@ void NetSubscriber::poll() {
                 break;
         }
         delete ev;
+        if (destroyed_) break;
+    }
+    polling_ = false;
+    if (destroyed_) {
+        service_->destroySubscriber(this);
     }
 }
 
@@ -153,6 +161,16 @@ static void sendMessagesCompat(S* sockets, SteamNetworkingMessage_t** msg,
 // path (one copy into the GNS-owned buffer, same as SendMessageToConnection).
 static void sendOnLane(ISteamNetworkingSockets* sockets, uint32_t conn,
                        const std::vector<uint8_t>& data, const SendOptions& opts) {
+    if (data.size() > static_cast<size_t>(INT_MAX)) {
+        LOG_WARN("[net] send on conn %u rejected: payload too large (%zu bytes)",
+                 conn, data.size());
+        return;
+    }
+    if (opts.channel < 0 || opts.channel > 65535) {
+        LOG_WARN("[net] send on conn %u rejected: invalid channel %d",
+                 conn, opts.channel);
+        return;
+    }
     SteamNetworkingMessage_t* msg =
         SteamNetworkingUtils()->AllocateMessage(static_cast<int>(data.size()));
     if (!msg) return;
@@ -188,11 +206,16 @@ NetService::~NetService() {
     cv_.notify_one();
     if (thread_.joinable()) thread_.join();
 
-    // Any stragglers pushed after the thread drained and exited: just free
-    // the command nodes. The thread's shutdown already handled subscriber
-    // ownership, so we must NOT delete subscriberPtr here (double-free risk).
+    // Any stragglers pushed after the thread drained and exited (or if threadMain
+    // exited early before processing cmdQueue_): delete any unregistered
+    // subscribers whose Register command is still queued, then free commands.
     {
         std::lock_guard<std::mutex> lk(m_);
+        for (const auto& cmd : cmdQueue_) {
+            if (cmd && cmd->type == NetCommand::Register) {
+                delete cmd->subscriberPtr;
+            }
+        }
         cmdQueue_.clear();
     }
 
@@ -212,6 +235,10 @@ NetSubscriber* NetService::createSubscriber() {
 
 void NetService::destroySubscriber(NetSubscriber* sub) {
     if (!sub) return;
+    if (sub->polling_) {
+        sub->destroyed_ = true;
+        return;
+    }
     auto* c = new NetCommand();
     c->type = NetCommand::Unregister;
     c->subscriberId = sub->id();
@@ -253,7 +280,16 @@ void NetService::postEventTo(uint32_t subscriberId, NetEvent* ev) {
     // Spill rather than drop. Once anything is spilled, everything spills until
     // the backlog clears — otherwise a later event could overtake an earlier
     // one and the app would see a disconnect before its connect.
+    static constexpr size_t kMaxOverflowEvents = 16384;
     if (!sub->overflow_.empty() || !sub->events_.push(ev)) {
+        if (sub->overflow_.size() >= kMaxOverflowEvents) {
+            if (sub->overflow_.size() == kMaxOverflowEvents) {
+                LOG_WARN("[net] subscriber %u overflow cap (%zu) reached — dropping new events",
+                         subscriberId, kMaxOverflowEvents);
+            }
+            delete ev;
+            return;
+        }
         sub->overflow_.push_back(ev);
 
         // Incoming messages are throttled against ring space, so a backlog that
@@ -296,6 +332,14 @@ void NetService::onStatus(SteamNetConnectionStatusChangedCallback_t* info) {
             auto lit = listenOwner_.find(info->m_info.m_hListenSocket);
             if (lit != listenOwner_.end()) {
                 uint32_t owner = lit->second;
+                size_t ownerConns = 0;
+                for (const auto& [c, o] : connectionOwner_) {
+                    if (o == owner) ++ownerConns;
+                }
+                if (ownerConns >= 1024) {
+                    sockets_->CloseConnection(conn, 0, "connection limit", false);
+                    break;
+                }
                 if (sockets_->AcceptConnection(conn) != k_EResultOK) {
                     sockets_->CloseConnection(conn, 0, "accept failed", false);
                     break;
@@ -453,6 +497,8 @@ void NetService::handleCommand(NetCommand& cmd) {
             break;
         }
         case NetCommand::Send: {
+            auto cit = connectionOwner_.find(cmd.connection);
+            if (cit == connectionOwner_.end() || cit->second != cmd.subscriberId) break;
             sendOnLane(sockets_, cmd.connection, cmd.data, cmd.send);
             break;
         }
@@ -464,8 +510,10 @@ void NetService::handleCommand(NetCommand& cmd) {
             break;
         }
         case NetCommand::Disconnect: {
+            auto cit = connectionOwner_.find(cmd.connection);
+            if (cit == connectionOwner_.end() || cit->second != cmd.subscriberId) break;
             sockets_->CloseConnection(cmd.connection, cmd.reason, "", false);
-            connectionOwner_.erase(cmd.connection);
+            connectionOwner_.erase(cit);
             break;
         }
         case NetCommand::CloseHost: {

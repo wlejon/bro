@@ -83,6 +83,7 @@ void* findInterface(const SteamFlatApi& api, HSteamUser user,
 // =============================================================================
 
 void SteamSubscriber::poll() {
+    polling_ = true;
     while (SteamEvent* ev = events_.pop()) {
         switch (ev->type) {
             case SteamEvent::Pulse:
@@ -92,6 +93,7 @@ void SteamSubscriber::poll() {
                 if (ev->friends) {
                     if (onFriends) onFriends(*ev->friends);
                     delete ev->friends; // ownership transferred to us via the event
+                    ev->friends = nullptr;
                 }
                 break;
             case SteamEvent::OverlayActivated:
@@ -106,6 +108,7 @@ void SteamSubscriber::poll() {
                         onAvatar(ev->avatar->reqId, ev->avatar->w, ev->avatar->h,
                                  ev->avatar->rgba.data(), ev->avatar->rgba.size());
                     delete ev->avatar; // ownership transferred via the event
+                    ev->avatar = nullptr;
                 }
                 break;
             case SteamEvent::LobbyCreated:
@@ -118,6 +121,7 @@ void SteamSubscriber::poll() {
                 if (ev->lobby) {
                     if (onLobbyUpdated) onLobbyUpdated(*ev->lobby);
                     delete ev->lobby; // ownership transferred via the event
+                    ev->lobby = nullptr;
                 }
                 break;
             case SteamEvent::LobbyLeft:
@@ -127,6 +131,7 @@ void SteamSubscriber::poll() {
                 if (ev->lobbyList) {
                     if (onLobbyList) onLobbyList(ev->reqId, *ev->lobbyList);
                     delete ev->lobbyList; // ownership transferred via the event
+                    ev->lobbyList = nullptr;
                 }
                 break;
             case SteamEvent::LobbyInvite:
@@ -139,6 +144,7 @@ void SteamSubscriber::poll() {
                 if (ev->blob) {
                     if (onVoiceCaptured) onVoiceCaptured(ev->blob->data(), ev->blob->size());
                     delete ev->blob; // ownership transferred via the event
+                    ev->blob = nullptr;
                 }
                 break;
             case SteamEvent::VoiceDecoded:
@@ -146,10 +152,16 @@ void SteamSubscriber::poll() {
                     if (onVoiceDecoded)
                         onVoiceDecoded(ev->reqId, ev->i32, ev->blob->data(), ev->blob->size());
                     delete ev->blob; // ownership transferred via the event
+                    ev->blob = nullptr;
                 }
                 break;
         }
         delete ev;
+        if (destroyed_) break;
+    }
+    polling_ = false;
+    if (destroyed_) {
+        service_->destroySubscriber(this);
     }
 }
 
@@ -180,6 +192,11 @@ SteamService::~SteamService() {
     // subscribers it owned (double-free risk otherwise).
     {
         std::lock_guard<std::mutex> lk(m_);
+        for (const auto& cmd : cmdQueue_) {
+            if (cmd && cmd->type == SteamCommand::Register) {
+                delete cmd->subscriberPtr;
+            }
+        }
         cmdQueue_.clear();
     }
 
@@ -212,6 +229,10 @@ SteamSubscriber* SteamService::createSubscriber() {
 
 void SteamService::destroySubscriber(SteamSubscriber* sub) {
     if (!sub) return;
+    if (sub->polling_) {
+        sub->destroyed_ = true;
+        return;
+    }
     auto* c = new SteamCommand();
     c->type = SteamCommand::Unregister;
     c->subscriberId = sub->id();
@@ -293,6 +314,15 @@ void SteamService::handleCommand(SteamCommand& cmd) {
             break;
         case SteamCommand::Unregister:
             subscribers_.erase(cmd.subscriberId);
+            for (auto& [sid, list] : pendingAvatars_) {
+                list.erase(std::remove_if(list.begin(), list.end(),
+                                          [&](const PendingAvatar& p) { return p.subscriberId == cmd.subscriberId; }),
+                           list.end());
+            }
+            for (auto it = pendingCalls_.begin(); it != pendingCalls_.end(); ) {
+                if (it->second.subscriberId == cmd.subscriberId) it = pendingCalls_.erase(it);
+                else ++it;
+            }
             delete cmd.subscriberPtr;
             break;
         case SteamCommand::SetRichPresence:
@@ -445,16 +475,22 @@ void SteamService::handleCommand(SteamCommand& cmd) {
             if (iUser_ && api_.User_DecompressVoice && !cmd.bytes.empty()) {
                 // Decode into a scratch buffer; grow + retry once on BufferTooSmall.
                 uint32_t cap = kVoiceDecodeChunk;
+                bool decoded = false;
                 for (int attempt = 0; attempt < 2; ++attempt) {
                     pcm->resize(cap);
                     uint32_t written = 0;
                     int vr = api_.User_DecompressVoice(iUser_, cmd.bytes.data(),
                                                        static_cast<uint32_t>(cmd.bytes.size()),
                                                        pcm->data(), cap, &written, rate);
-                    if (vr == kEVoiceResultOK) { pcm->resize(written); break; }
+                    if (vr == kEVoiceResultOK) {
+                        pcm->resize(written);
+                        decoded = true;
+                        break;
+                    }
                     if (vr == kEVoiceResultBufferSmall) { cap *= 2; continue; }
-                    pcm->clear(); break; // NoData / corrupted / restricted
+                    break; // NoData / corrupted / restricted
                 }
+                if (!decoded) pcm->clear();
             }
             auto* ev = new SteamEvent();
             ev->type = SteamEvent::VoiceDecoded;
@@ -531,6 +567,9 @@ bool SteamService::emitAvatarIfReady(uint32_t subscriberId, uint32_t reqId,
         uint32_t w = 0, h = 0;
         if (!(api_.Utils_GetImageSize(iUtils_, handle, &w, &h) && w > 0 && h > 0)) {
             delete ad; return false; // size not ready yet
+        }
+        if (w > 4096 || h > 4096) {
+            delete ad; return false;
         }
         ad->rgba.resize(static_cast<size_t>(w) * h * 4);
         if (!api_.Utils_GetImageRGBA(iUtils_, handle, ad->rgba.data(),

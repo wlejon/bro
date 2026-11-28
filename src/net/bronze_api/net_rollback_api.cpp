@@ -112,7 +112,7 @@ std::unordered_map<uint32_t, std::shared_ptr<JsRollbackHost>>& rollbackRegistry(
 std::shared_ptr<JsRollbackHost> lookupRollbackHost(Value self) {
     if (!ev::isObject(self)) return nullptr;
     Value idVal = ev::getProperty(self, "__broRollbackId");
-    if (!idVal.isNumber()) return nullptr;
+    if (!idVal.isNumber() || !std::isfinite(idVal.asNumber()) || idVal.asNumber() < 0.0) return nullptr;
     uint32_t id = static_cast<uint32_t>(idVal.asNumber());
     std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
     auto& reg = rollbackRegistry();
@@ -339,19 +339,29 @@ Value createRollbackSessionValue(std::span<const Value> args) {
     host->tickFn.set(tickVal.get());
 
     if (ev::isObject(optsObj.get())) {
+        auto finiteClamp = [](Value v, uint32_t lo, uint32_t hi, uint32_t fallback) -> uint32_t {
+            if (!v.isNumber()) return fallback;
+            double d = v.asNumber();
+            if (!std::isfinite(d)) return fallback;
+            if (d < static_cast<double>(lo)) return lo;
+            if (d > static_cast<double>(hi)) return hi;
+            return static_cast<uint32_t>(d);
+        };
+
         Value pc = ev::getProperty(optsObj.get(), "playerCount");
         if (pc.isUndefined()) pc = ev::getProperty(optsObj.get(), "numPlayers");
-        if (pc.isNumber()) cfg.playerCount = std::max<uint32_t>(1u, static_cast<uint32_t>(pc.asNumber()));
+        cfg.playerCount = finiteClamp(pc, 1u, 32u, cfg.playerCount);
 
         Value lp = ev::getProperty(optsObj.get(), "localPlayerId");
         if (lp.isUndefined()) lp = ev::getProperty(optsObj.get(), "localPlayer");
-        if (lp.isNumber()) cfg.localPlayerId = static_cast<uint32_t>( std::max(0, static_cast<int>(lp.asNumber())));
+        cfg.localPlayerId = finiteClamp(lp, 0u, cfg.playerCount - 1u, cfg.localPlayerId);
+        if (cfg.localPlayerId >= cfg.playerCount) cfg.localPlayerId = 0u;
 
         Value mrf = ev::getProperty(optsObj.get(), "maxRollbackFrames");
-        if (mrf.isNumber()) cfg.maxRollbackFrames = std::max<uint32_t>(4u, static_cast<uint32_t>(mrf.asNumber()));
+        cfg.maxRollbackFrames = finiteClamp(mrf, 4u, 4096u, cfg.maxRollbackFrames);
 
         Value ss = ev::getProperty(optsObj.get(), "stateSize");
-        if (ss.isNumber()) cfg.stateSize = std::max<uint32_t>(4u, static_cast<uint32_t>(ss.asNumber()));
+        cfg.stateSize = finiteClamp(ss, 4u, 16u * 1024u * 1024u, cfg.stateSize);
 
         Value au = ev::getProperty(optsObj.get(), "allowUnverified");
         if (au.isBool()) cfg.allowUnverified = au.asBool();
@@ -482,7 +492,7 @@ Value createRollbackSessionValue(std::span<const Value> args) {
                 uint32_t lp = h->session->localPlayerId();
                 if (lp < pc) {
                     provided[lp] = i32At(a, 0);
-                    mask |= (1u << lp);
+                    if (lp < 32u) mask |= (1u << lp);
                 }
             } else if (ev::isTypedArray(a[0])) {
                 auto info = ev::typedArrayInfo(a[0]);
@@ -491,19 +501,19 @@ Value createRollbackSessionValue(std::span<const Value> args) {
                     size_t n = std::min<size_t>(pc, info.elementCount);
                     for (size_t p = 0; p < n; ++p) {
                         provided[p] = ptr[p];
-                        mask |= (1u << p);
+                        if (p < 32u) mask |= (1u << p);
                     }
                 }
             } else if (ev::isObject(a[0])) {
                 ev::Persistent inObj(a[0]);
                 Value lenVal = ev::getProperty(inObj.get(), "length");
-                if (lenVal.isNumber()) {
+                if (lenVal.isNumber() && std::isfinite(lenVal.asNumber()) && lenVal.asNumber() >= 0.0) {
                     size_t n = std::min<size_t>(pc, static_cast<size_t>(lenVal.asNumber()));
                     for (size_t p = 0; p < n; ++p) {
                         Value el = ev::getElement(inObj.get(), static_cast<uint32_t>(p));
                         if (el.isNumber()) {
                             provided[p] = jsToInt32(el.asNumber());
-                            mask |= (1u << p);
+                            if (p < 32u) mask |= (1u << p);
                         }
                     }
                 } else {
@@ -511,7 +521,7 @@ Value createRollbackSessionValue(std::span<const Value> args) {
                         Value el = ev::getElement(inObj.get(), p);
                         if (el.isNumber()) {
                             provided[p] = jsToInt32(el.asNumber());
-                            mask |= (1u << p);
+                            if (p < 32u) mask |= (1u << p);
                         }
                     }
                 }
@@ -661,6 +671,29 @@ Value createRollbackSessionValue(std::span<const Value> args) {
         out.set("actualChecksum", ev::fromUtf8(res.actualChecksum));
         out.set("determinismLintPassed", ev::fromBool(res.determinismLintPassed));
         return out.get();
+    });
+
+    sb.def("destroy", 0, [](Value self, std::span<const Value>) -> Value {
+        if (!ev::isObject(self)) return ev::undefined();
+        Value idVal = ev::getProperty(self, "__broRollbackId");
+        if (!idVal.isNumber() || !std::isfinite(idVal.asNumber()) || idVal.asNumber() < 0.0) {
+            return ev::undefined();
+        }
+        uint32_t id = static_cast<uint32_t>(idVal.asNumber());
+        std::shared_ptr<JsRollbackHost> host;
+        {
+            std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
+            auto& reg = rollbackRegistry();
+            auto it = reg.find(id);
+            if (it != reg.end()) {
+                host = std::move(it->second);
+                reg.erase(it);
+            }
+        }
+        if (host) {
+            host->session.reset();
+        }
+        return ev::undefined();
     });
 
     return sb.get();

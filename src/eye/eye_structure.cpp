@@ -324,7 +324,11 @@ EyeStructureResult analyzeStructure(scene::SceneGraph& graph, const EyeStructure
     std::vector<size_t> sweepOrder(n);
     std::iota(sweepOrder.begin(), sweepOrder.end(), 0);
     std::sort(sweepOrder.begin(), sweepOrder.end(), [&](size_t a, size_t b) {
-        return entries[a].worldBox.min.x < entries[b].worldBox.min.x;
+        const float ax = entries[a].worldBox.min.x;
+        const float bx = entries[b].worldBox.min.x;
+        const bool af = std::isfinite(ax), bf = std::isfinite(bx);
+        if (af != bf) return af;
+        return af ? (ax < bx) : (a < b);
     });
 
     for (size_t sa = 0; sa < n; ++sa) {
@@ -352,7 +356,7 @@ EyeStructureResult analyzeStructure(scene::SceneGraph& graph, const EyeStructure
     for (size_t i = 0; i < n; ++i) {
         if (reached[i] || entries[i].ignored) continue;
         double nearestDist = std::numeric_limits<double>::infinity();
-        size_t nearestIdx = 0;
+        std::optional<size_t> nearestIdx;
         for (size_t j = 0; j < n; ++j) {
             if (j == i) continue;
             const double bg = aabbGap(entries[i].worldBox, entries[j].worldBox);
@@ -373,13 +377,17 @@ EyeStructureResult analyzeStructure(scene::SceneGraph& graph, const EyeStructure
         iss.kind = "floating";
         iss.severity = "error";
         iss.nodeA = entries[i].name;
-        iss.nodeB = entries[nearestIdx].name;
-        iss.value = nearestDist;
+        iss.nodeB = nearestIdx ? entries[*nearestIdx].name : std::string{};
+        iss.value = std::isfinite(nearestDist) ? nearestDist : 0.0;
         iss.point[0] = ctr.x; iss.point[1] = ctr.y; iss.point[2] = ctr.z;
         iss.radius = std::max(0.24, 0.55 * bromath::vlen(ext));
         char buf[160];
-        std::snprintf(buf, sizeof(buf), "%s is floating/disconnected (nearest: %s at %.3fu)",
-                      entries[i].name.c_str(), entries[nearestIdx].name.c_str(), nearestDist);
+        if (nearestIdx) {
+            std::snprintf(buf, sizeof(buf), "%s is floating/disconnected (nearest: %s at %.3fu)",
+                          entries[i].name.c_str(), entries[*nearestIdx].name.c_str(), nearestDist);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%s is floating/disconnected", entries[i].name.c_str());
+        }
         iss.message = buf;
         res.issues.push_back(std::move(iss));
     }

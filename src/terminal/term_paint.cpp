@@ -243,8 +243,8 @@ void TermPainter::drawDeco(render::Renderer* r, const DecoOp& d, float x, float 
         case bropty::Underline::Dashed: {
             // One segment per period, starting at the span's left edge.
             const bool dotted = d.style == bropty::Underline::Dotted;
-            const float on = dotted ? t : std::max(2.0f * t, m.cellW * 0.5f);
-            const float period = dotted ? 2.0f * t : on + std::max(t, m.cellW * 0.25f);
+            const float on = dotted ? std::max(0.5f, t) : std::max(2.0f * std::max(0.5f, t), m.cellW * 0.5f);
+            const float period = std::max(1.0f, dotted ? 2.0f * t : on + std::max(t, m.cellW * 0.25f));
             for (float sx = x0; sx < x1; sx += period)
                 r->drawLine(sx, y, std::min(x1, sx + on), y, c, t);
             break;
@@ -254,7 +254,7 @@ void TermPainter::drawDeco(render::Renderer* r, const DecoOp& d, float x, float 
             const float amp = std::max(t, std::min(m.cellH - m.underlineY - t, m.descent * 0.4f));
             const float cy = std::min(y, rowTop + m.cellH - amp - t * 0.5f);
             std::string path = "M" + fmt(x0) + " " + fmt(cy);
-            const float half = m.cellW * 0.5f;
+            const float half = std::max(1.0f, m.cellW * 0.5f);
             bool up = true;
             for (float sx = x0; sx + 0.01f < x1; sx += half) {
                 const float ex = std::min(x1, sx + half);
@@ -270,7 +270,7 @@ void TermPainter::drawDeco(render::Renderer* r, const DecoOp& d, float x, float 
 
 void TermPainter::paint(render::Renderer* r, const bropty::Frame& f, float x, float y, float w, float h,
                         const CellMetrics& m, const PaintOptions& opts) {
-    if (!r || !f.palette) return;
+    if (!r || !f.palette || m.cellW <= 0.0f || m.cellH <= 0.0f) return;
     const bropty::Palette& pal = *f.palette;
     const bool rv = f.modes.reverse_video;
     ++paintCount_;
@@ -365,7 +365,7 @@ void TermPainter::drawHover(render::Renderer* r, const bropty::Frame& f, float x
         bropty::Rgb c = defaultFg(pal, rv);
         if (size_t(hl.y) < f.lines.size() && f.lines[size_t(hl.y)]) {
             const bropty::RowView v = f.lines[size_t(hl.y)]->view();
-            if (v.cells && hl.col0 < v.cols) c = resolveCell(v.style(hl.col0), pal, rv).fg;
+            if (v.cells && hl.col0 >= 0 && hl.col0 < v.cols) c = resolveCell(v.style(hl.col0), pal, rv).fg;
         }
         const float x0 = std::round((x + float(hl.col0) * m.cellW) * s) / s;
         const float x1 = std::round((x + float(hl.col1) * m.cellW) * s) / s;
@@ -381,8 +381,8 @@ void TermPainter::drawCursor(render::Renderer* r, const bropty::Frame& f, float 
     int col = std::clamp(f.cursor.col, 0, f.cols - 1);
     const bropty::FrameRow* row = size_t(f.cursor_y) < f.lines.size() ? f.lines[size_t(f.cursor_y)].get() : nullptr;
     bropty::RowView v = row ? row->view() : bropty::RowView{};
-    if (v.cells && col > 0 && v[col].wide() == bropty::Wide::SpacerTail) --col;
-    const int width = (v.cells && v[col].wide() == bropty::Wide::Lead && col + 1 < f.cols) ? 2 : 1;
+    if (v.cells && col > 0 && col < v.cols && v[col].wide() == bropty::Wide::SpacerTail) --col;
+    const int width = (v.cells && col < v.cols && v[col].wide() == bropty::Wide::Lead && col + 1 < f.cols) ? 2 : 1;
     const float cx = std::round(x + float(col) * m.cellW);
     const float cw = std::round(x + float(col + width) * m.cellW) - cx;
 
@@ -405,14 +405,16 @@ void TermPainter::drawCursor(render::Renderer* r, const bropty::Frame& f, float 
 
     if (!opts.focused) {
         // Unfocused: a hollow block whatever the shape.
-        r->drawRect(cx + 0.5f, top + 0.5f, cw - 1.0f, m.cellH - 1.0f, cc);
+        if (cw > 1.0f && m.cellH > 1.0f) {
+            r->drawRect(cx + 0.5f, top + 0.5f, cw - 1.0f, m.cellH - 1.0f, cc);
+        }
         return;
     }
     switch (f.cursor.shape) {
         case bropty::CursorShape::Block: {
             r->fillRect(cx, top, cw, m.cellH, cc);
             // The glyph under it, in the cell's background colour.
-            if (v.cells) {
+            if (v.cells && col < v.cols) {
                 const bropty::Cell& cell = v[col];
                 const bropty::Style& st = v.style(col);
                 const ResolvedCell rc = resolveCell(st, pal, rv);

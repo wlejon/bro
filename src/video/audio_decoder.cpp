@@ -16,6 +16,9 @@ public:
     }
 
     bool init() {
+        if (sampleRate_ == 0 || sampleRate_ > 384000 || channels_ == 0 || channels_ > 8) {
+            return false;
+        }
         int err = 0;
         dec_ = opus_decoder_create(static_cast<opus_int32>(sampleRate_),
                                    static_cast<int>(channels_), &err);
@@ -38,7 +41,10 @@ public:
             out.samples.data(),
             kMaxFramesPerChannel,
             /*decode_fec=*/0);
-        if (decoded < 0) return false;
+        if (decoded < 0) {
+            out.samples.clear();
+            return false;
+        }
 
         out.samples.resize(static_cast<size_t>(decoded) * channels_);
         out.sampleRate = sampleRate_;

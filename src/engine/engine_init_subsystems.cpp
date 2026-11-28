@@ -380,12 +380,16 @@ void Engine::loadCustomFonts() {
     std::string basePath = document_->basePath();
 
     for (auto& ff : fontFaces) {
-        bool alreadyLoaded = std::any_of(
-            loadedFonts_.begin(), loadedFonts_.end(),
-            [&](const LoadedFont& lf) {
-                return lf.family == ff.family && lf.weight == ff.weight &&
-                       lf.italic == ff.italic;
-            });
+        bool alreadyLoaded = false;
+        {
+            std::lock_guard<std::mutex> flk(loadedFontsMu_);
+            alreadyLoaded = std::any_of(
+                loadedFonts_.begin(), loadedFonts_.end(),
+                [&](const LoadedFont& lf) {
+                    return lf.family == ff.family && lf.weight == ff.weight &&
+                           lf.italic == ff.italic;
+                });
+        }
         if (alreadyLoaded) continue;
 
         // The src list's usable entries in order (htmlayout drops eot/svg):
@@ -446,7 +450,11 @@ bool Engine::loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::str
         return false;
     }
     LOG_INFO("Loaded @font-face '%s' from '%s'", ff.family.c_str(), path.c_str());
-    loadedFonts_.push_back({ff.family, std::move(keep), data, size, ff.weight, ff.italic});
+    {
+        std::lock_guard<std::mutex> flk(loadedFontsMu_);
+        loadedFonts_.push_back({ff.family, std::move(keep), data, size, ff.weight, ff.italic});
+        loadedFontsEpoch_.fetch_add(1, std::memory_order_release);
+    }
     return true;
 }
 } // namespace bro::engine

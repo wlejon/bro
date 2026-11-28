@@ -288,24 +288,26 @@ EyeProbeResult probeScene(scene::SceneGraph& graph, const EyeProbeOptions& opts)
                            std::clamp((y0 + y1) / 2 - 10, 2, std::max(2, canvasImg.height - 14)),
                            dbuf, 1, 100, 235, 255, true);
         }
-        for (const auto& s : res.samples) {
-            const int sx = std::clamp(static_cast<int>(std::lround(s.normX * canvasImg.width)), 4, canvasImg.width - 5);
-            const int sy = std::clamp(static_cast<int>(std::lround(s.normY * canvasImg.height)), 4, canvasImg.height - 5);
-            const uint8_t cr = s.hit ? 255 : 220;
-            const uint8_t cg = s.hit ? 215 : 80;
-            const uint8_t cb = s.hit ? 65 : 80;
-            draw::drawCircle(canvasImg, sx, sy, 6, 2, cr, cg, cb, 240);
-            draw::drawLine(canvasImg, sx - 9, sy, sx + 9, sy, 1, cr, cg, cb, 220);
-            draw::drawLine(canvasImg, sx, sy - 9, sx, sy + 9, 1, cr, cg, cb, 220);
-            char buf[96];
-            if (s.hit) {
-                std::snprintf(buf, sizeof(buf), "%s:(%.2f,%.2f,%.2f)", s.label.c_str(), s.point[0], s.point[1], s.point[2]);
-            } else {
-                std::snprintf(buf, sizeof(buf), "%s:miss", s.label.c_str());
+        if (canvasImg.width >= 10 && canvasImg.height >= 10) {
+            for (const auto& s : res.samples) {
+                const int sx = std::clamp(static_cast<int>(std::lround(s.normX * canvasImg.width)), 4, canvasImg.width - 5);
+                const int sy = std::clamp(static_cast<int>(std::lround(s.normY * canvasImg.height)), 4, canvasImg.height - 5);
+                const uint8_t cr = s.hit ? 255 : 220;
+                const uint8_t cg = s.hit ? 215 : 80;
+                const uint8_t cb = s.hit ? 65 : 80;
+                draw::drawCircle(canvasImg, sx, sy, 6, 2, cr, cg, cb, 240);
+                draw::drawLine(canvasImg, sx - 9, sy, sx + 9, sy, 1, cr, cg, cb, 220);
+                draw::drawLine(canvasImg, sx, sy - 9, sx, sy + 9, 1, cr, cg, cb, 220);
+                char buf[96];
+                if (s.hit) {
+                    std::snprintf(buf, sizeof(buf), "%s:(%.2f,%.2f,%.2f)", s.label.c_str(), s.point[0], s.point[1], s.point[2]);
+                } else {
+                    std::snprintf(buf, sizeof(buf), "%s:miss", s.label.c_str());
+                }
+                draw::drawText(canvasImg, std::clamp(sx + 8, 2, std::max(2, canvasImg.width - 170)),
+                               std::clamp(sy - 12, 2, std::max(2, canvasImg.height - 14)),
+                               buf, 1, cr, cg, cb, true);
             }
-            draw::drawText(canvasImg, std::clamp(sx + 8, 2, std::max(2, canvasImg.width - 170)),
-                           std::clamp(sy - 12, 2, std::max(2, canvasImg.height - 14)),
-                           buf, 1, cr, cg, cb, true);
         }
         res.visual = std::move(canvasImg);
         std::error_code ec;

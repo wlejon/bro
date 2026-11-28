@@ -401,7 +401,9 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
     r->width = std::max(16u, static_cast<uint32_t>(std::lround(fw * scale)) & ~1u);
     r->height = std::max(16u, static_cast<uint32_t>(std::lround(fh * scale)) & ~1u);
     const size_t frameBytes = static_cast<size_t>(r->width) * r->height * 4;
-    const size_t capBytes = static_cast<size_t>(call->number("max-mb", 3072)) << 20;
+    double rawMb = call->number("max-mb", 3072);
+    if (!std::isfinite(rawMb)) rawMb = 3072.0;
+    const size_t capBytes = static_cast<size_t>(std::clamp(rawMb, 1.0, 4096.0)) << 20;
     r->maxFrames = std::max<size_t>(1, capBytes / frameBytes);
     // What was on screen before the recording is not part of it.
     r->lastSerial = presenter->readbackSerial();
@@ -465,7 +467,9 @@ void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
     r->width = std::max(16u, static_cast<uint32_t>(std::lround(fw * scale)) & ~1u);
     r->height = std::max(16u, static_cast<uint32_t>(std::lround(fh * scale)) & ~1u);
     const size_t frameBytes = static_cast<size_t>(r->width) * r->height * 4;
-    const size_t capBytes = static_cast<size_t>(call->number("max-mb", 3072)) << 20;
+    double rawMb = call->number("max-mb", 3072);
+    if (!std::isfinite(rawMb)) rawMb = 3072.0;
+    const size_t capBytes = static_cast<size_t>(std::clamp(rawMb, 1.0, 4096.0)) << 20;
     r->maxFrames = std::max<size_t>(1, capBytes / frameBytes);
     r->frames.reserve(std::min<size_t>(r->maxFrames, static_cast<size_t>(secs * 250)));
 
@@ -511,6 +515,10 @@ void registerControlRecordCommands(ControlServer& s) {
                       "its vblank (DRM) or present time (windowed): frames/, contact.png, timeline.json, "
                       "summary.txt, frames.ffconcat",
                       [&s](const ControlCallPtr& c) { cmdRecord(s, c); });
+}
+
+void clearActiveControlRecording() {
+    g_active.reset();
 }
 
 }  // namespace bro::engine

@@ -142,8 +142,9 @@ inline RGB magmaColor(double t) noexcept {
         {0.99474, 0.62435, 0.42740},
         {0.98705, 0.99144, 0.74950},
     };
+    if (!std::isfinite(t)) t = 0.0;
     t = std::clamp(t, 0.0, 1.0) * 5.0;
-    const int idx = std::min(4, static_cast<int>(t));
+    const int idx = std::clamp(static_cast<int>(t), 0, 4);
     const double f = t - idx;
     const double r = kStops[idx][0] + (kStops[idx + 1][0] - kStops[idx][0]) * f;
     const double g = kStops[idx][1] + (kStops[idx + 1][1] - kStops[idx][1]) * f;

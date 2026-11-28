@@ -201,6 +201,8 @@ private:
 
     NetService* service_;
     uint32_t id_;
+    bool polling_ = false;
+    bool destroyed_ = false;
     Spsc<NetEvent> events_;
 
     // Producer-side spillover, touched only by the service thread (so it needs

@@ -130,6 +130,10 @@ bool captureOutput(Session& s, browl::Output& out, bool cursor, std::vector<uint
         return false;
     }
     const bool flip = (info.flags & 1u) != 0;  // ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT
+    if (static_cast<uint64_t>(info.stride) < static_cast<uint64_t>(w) * 4) {
+        why = "the compositor's capture stride is smaller than row width";
+        return false;
+    }
     const auto* base = static_cast<const uint8_t*>(buffer->data());
     for (int y = 0; y < h; ++y) {
         const uint8_t* src = base + static_cast<size_t>(flip ? h - 1 - y : y) * info.stride;
@@ -174,7 +178,8 @@ Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bo
         height = vy1 - vy0;
     }
     const int cx0 = std::max(x, vx0), cy0 = std::max(y, vy0);
-    const int cx1 = std::min(x + width, vx1), cy1 = std::min(y + height, vy1);
+    const int cx1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(x) + width, vx1));
+    const int cy1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(y) + height, vy1));
     if (cx1 <= cx0 || cy1 <= cy0) {
         why = "the rectangle is outside the desktop";
         return Status::Failed;

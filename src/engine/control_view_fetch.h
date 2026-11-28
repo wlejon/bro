@@ -10,6 +10,14 @@ struct Fetch {
     bool ok = false;
     std::string payload;
     int window = 0;
+
+    std::pair<bool, std::string> result() {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!done.load(std::memory_order_acquire)) {
+            return {false, payload.empty() ? std::string("timed out") : payload};
+        }
+        return {ok, payload};
+    }
 };
 using FetchPtr = std::shared_ptr<Fetch>;
 
@@ -20,7 +28,10 @@ FetchPtr startFetch(const std::string& endpoint, std::vector<std::string> argv, 
         std::string err;
         auto stream = brolink::connect_local(brolink::local_address(control::kApp, endpoint), &err);
         if (!stream) {
-            f->payload = "cannot reach " + endpoint + ": " + err;
+            {
+                std::lock_guard<std::mutex> lk(f->mu);
+                f->payload = "cannot reach " + endpoint + ": " + err;
+            }
             f->done.store(true, std::memory_order_release);
             return;
         }
@@ -45,6 +56,7 @@ FetchPtr startFetch(const std::string& endpoint, std::vector<std::string> argv, 
                     bool ok = false;
                     std::string payload;
                     if (m.type == control::kReply && control::decodeReply(m.payload, id, ok, payload) && id == 1) {
+                        std::lock_guard<std::mutex> lk(f->mu);
                         f->ok = ok;
                         f->payload = std::move(payload);
                         got = true;
@@ -56,7 +68,10 @@ FetchPtr startFetch(const std::string& endpoint, std::vector<std::string> argv, 
                 split.feed(buf, r);
             }
         }
-        if (!got && f->payload.empty()) f->payload = endpoint + " closed the connection";
+        if (!got) {
+            std::lock_guard<std::mutex> lk(f->mu);
+            if (f->payload.empty()) f->payload = endpoint + " closed the connection";
+        }
         f->done.store(true, std::memory_order_release);
     }).detach();
     return f;

@@ -13,6 +13,7 @@ WaylandCompositor::~WaylandCompositor() {
 }
 
 bool WaylandCompositor::init(const CompositorConfig& config, std::string* error) {
+    shutdown();
 #if BRO_HAVE_WAYLAND_SERVER
     brocompositor::wl::ServerConfig sCfg;
     if (config.headless) {
@@ -47,12 +48,27 @@ bool WaylandCompositor::init(const CompositorConfig& config, std::string* error)
 
 void WaylandCompositor::shutdown() {
 #if BRO_HAVE_WAYLAND_SERVER
+    sampledImages_.clear();
     shmSurfaces_.clear();
     wm_.reset();
     backend_.reset();
 #endif
     running_ = false;
     socketName_.clear();
+    lastPointerX_ = 0.0;
+    lastPointerY_ = 0.0;
+    pointerConstraint_ = PointerConstraint::None;
+    dragIconSurface_ = 0;
+    dragIconSequence_ = 0;
+    dragIconW_ = 0;
+    dragIconH_ = 0;
+    dragIconPixels_.clear();
+    cursorSurface_ = 0;
+    cursorSequence_ = 0;
+    cursorW_ = 0;
+    cursorH_ = 0;
+    cursorPixels_.clear();
+    hostDragEnds_.clear();
 }
 
 bool WaylandCompositor::isRunning() const {
@@ -172,10 +188,18 @@ bool WaylandCompositor::pollEvents() {
 #endif
 }
 
+namespace {
+uint32_t monotonicTimeMsU32() {
+    const double ms = util::currentTimeMs();
+    if (!std::isfinite(ms) || ms < 0.0) return 0u;
+    return static_cast<uint32_t>(static_cast<uint64_t>(ms));
+}
+} // namespace
+
 void WaylandCompositor::injectKey(uint32_t keycode, bool pressed) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (backend_) {
-        uint32_t t = static_cast<uint32_t>(util::currentTimeMs());
+        uint32_t t = monotonicTimeMsU32();
         // The modifiers that follow the key come from the seat's keymap
         // (brocompositor tracks them): with {} here clients never saw Shift,
         // and typed "4" for "$".
@@ -207,7 +231,7 @@ void WaylandCompositor::injectPointerWarp(double x, double y, double dx, double 
 void WaylandCompositor::injectPointerButton(uint32_t button, bool pressed) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (backend_) {
-        uint32_t t = static_cast<uint32_t>(util::currentTimeMs());
+        uint32_t t = monotonicTimeMsU32();
         backend_->pointer_button(t, button, pressed);
         backend_->pointer_frame();
     }
@@ -219,7 +243,7 @@ void WaylandCompositor::injectPointerButton(uint32_t button, bool pressed) {
 void WaylandCompositor::injectPointerAxis(uint32_t orientation, double delta, int32_t discrete) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (backend_) {
-        uint32_t t = static_cast<uint32_t>(util::currentTimeMs());
+        uint32_t t = monotonicTimeMsU32();
         backend_->pointer_axis(t, orientation, delta, discrete, 0);
         backend_->pointer_frame();
     }

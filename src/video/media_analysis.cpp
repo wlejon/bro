@@ -228,8 +228,13 @@ bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
         auto bucketOf = [&](size_t i) {
             const TimeNs t = frame.pts + static_cast<TimeNs>(i * 1000000000ULL / rate);
             if (t < from) return -1;
-            if (t >= to) return buckets;
-            return static_cast<int>((t - from) * buckets / span);
+            if (t >= to || span <= 0) return buckets;
+#ifdef __SIZEOF_INT128__
+            return static_cast<int>(static_cast<__int128>(t - from) * buckets / span);
+#else
+            const int b = static_cast<int>((static_cast<double>(t - from) / static_cast<double>(span)) * buckets);
+            return std::clamp(b, 0, buckets - 1);
+#endif
         };
 
         // A codec frame is ~20 ms and a bucket is duration/buckets wide, so in
@@ -333,16 +338,22 @@ bool grabThumbnails(const std::string& path, int count, int height,
     const bool turned = (rot == 90 || rot == 270);
     const uint32_t dispW = turned ? track->height : track->width;
     const uint32_t dispH = turned ? track->width : track->height;
+    if (dispW == 0 || dispH == 0 || count <= 0 || height <= 0) return false;
 
     const int tw = std::max(1, static_cast<int>(std::lround(
         double(height) * double(dispW) / double(dispH))));
+    const uint64_t rowBytes = static_cast<uint64_t>(tw) * static_cast<uint64_t>(count) * 4ULL;
+    const uint64_t totalBytes = rowBytes * static_cast<uint64_t>(height);
+    if (rowBytes > static_cast<uint64_t>(INT32_MAX) || totalBytes > 256ULL * 1024 * 1024) {
+        return false;
+    }
     out.width = tw;
     out.height = height;
     out.count = count;
     out.rotationDegrees = rot;
     out.times.assign(static_cast<size_t>(count), -1);
-    out.rgba.assign(static_cast<size_t>(tw) * count * height * 4, 0);
-    const int stride = tw * count * 4;
+    out.rgba.assign(static_cast<size_t>(totalBytes), 0);
+    const int stride = static_cast<int>(rowBytes);
 
     opened.source->setActiveTracks({track->id});
 
@@ -368,7 +379,11 @@ bool grabThumbnails(const std::string& path, int count, int height,
         // frame of content rather than whatever black the file opens on.
         const TimeNs target =
             span > 0
-                ? from + static_cast<TimeNs>(span * (2 * int64_t(i) + 1) / (2 * int64_t(count)))
+#ifdef __SIZEOF_INT128__
+                ? from + static_cast<TimeNs>(static_cast<__int128>(span) * (2 * int64_t(i) + 1) / (2 * int64_t(count)))
+#else
+                ? from + static_cast<TimeNs>(static_cast<double>(span) * (2 * int64_t(i) + 1) / (2.0 * int64_t(count)))
+#endif
                 : 0;
 
         const bool needSeek = pos < 0 || target < pos || (target - pos) > kResumeGapNs;

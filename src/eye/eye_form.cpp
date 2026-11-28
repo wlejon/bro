@@ -164,9 +164,13 @@ EyeFormResult analyzeMeshForm(const bromesh::MeshData& mesh, const EyeFormOption
     std::vector<uint8_t> isBoundaryVert(wVc, 0);
 
     for (size_t t = 0; t < tc; ++t) {
-        const uint32_t i0 = remap[mesh.indices[t * 3 + 0]];
-        const uint32_t i1 = remap[mesh.indices[t * 3 + 1]];
-        const uint32_t i2 = remap[mesh.indices[t * 3 + 2]];
+        const uint32_t raw0 = mesh.indices[t * 3 + 0];
+        const uint32_t raw1 = mesh.indices[t * 3 + 1];
+        const uint32_t raw2 = mesh.indices[t * 3 + 2];
+        if (raw0 >= remap.size() || raw1 >= remap.size() || raw2 >= remap.size()) continue;
+        const uint32_t i0 = remap[raw0];
+        const uint32_t i1 = remap[raw1];
+        const uint32_t i2 = remap[raw2];
         wTris[t] = {i0, i1, i2};
         if (i0 == i1 || i1 == i2 || i2 == i0) continue;
 

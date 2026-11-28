@@ -24,6 +24,7 @@
 #pragma comment(lib, "dbghelp.lib")
 #else
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <signal.h>
 // <ucontext.h> is an #error on Apple without _XOPEN_SOURCE; the struct itself
 // lives in the sys/ header there.
@@ -54,6 +55,9 @@ std::atomic<bool> g_installed{false};
 // CrashMode::Exit: the process ends at once (no system box). Otherwise the
 // crash goes on to the system's own handling (WER) after the report.
 bool g_exitOnCrash = true;
+#ifndef _WIN32
+int g_nullFd = -1;
+#endif
 
 #ifdef _WIN32
 // Where the minidump goes (setCrashDumpPath), written by a faulted thread:
@@ -393,7 +397,7 @@ void walkThreadState(void* uctx) {
     uintptr_t sp = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_sp(ss));
     std::fprintf(stderr, "thread stack:\n");
     for (unsigned frame = 0; frame < 32 && fp != 0 && (fp % 8) == 0 && fp >= sp; ++frame) {
-        if (write(-1, reinterpret_cast<const void*>(fp), 16) < 0 && errno == EFAULT) break;
+        if (g_nullFd >= 0 && write(g_nullFd, reinterpret_cast<const void*>(fp), 16) < 0 && errno == EFAULT) break;
         const auto* rec = reinterpret_cast<const uintptr_t*>(fp);
         uintptr_t next_fp = rec[0];
         uintptr_t lr = rec[1] & ((uintptr_t{1} << 48) - 1);
@@ -411,7 +415,7 @@ void walkThreadState(void* uctx) {
     uintptr_t rsp = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
     std::fprintf(stderr, "thread stack:\n");
     for (unsigned frame = 0; frame < 32 && rbp != 0 && (rbp % 8) == 0 && rbp >= rsp; ++frame) {
-        if (write(-1, reinterpret_cast<const void*>(rbp), 16) < 0 && errno == EFAULT) break;
+        if (g_nullFd >= 0 && write(g_nullFd, reinterpret_cast<const void*>(rbp), 16) < 0 && errno == EFAULT) break;
         const auto* rec = reinterpret_cast<const uintptr_t*>(rbp);
         uintptr_t next_rbp = rec[0];
         uintptr_t ret_ip = rec[1];
@@ -558,6 +562,9 @@ void signalHandler(int sig, siginfo_t* info, void* uctx) {
 alignas(16) char g_altStack[128 * 1024];
 
 void installSignals() {
+    if (g_nullFd < 0) {
+        g_nullFd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+    }
     stack_t ss;
     std::memset(&ss, 0, sizeof(ss));
     ss.ss_sp = g_altStack;

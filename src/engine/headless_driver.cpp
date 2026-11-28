@@ -343,7 +343,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
         if (hooks.beforeEngine) hooks.beforeEngine();
 
-        auto* engine = new bro::engine::Engine(config);
+        std::unique_ptr<bro::engine::Engine> engine = std::make_unique<bro::engine::Engine>(config);
         engine->run();
 
         // --aot-build: the engine's page load compiled the units instead of
@@ -351,7 +351,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         // this realm, so the run ends here, with the build's verdict.
         if (!aotBuildDir.empty()) {
             const int status = (bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
-            delete engine;
+            engine.reset();
             if (hooks.beforeExit) hooks.beforeExit();
             fflush(stdout);
             fflush(stderr);
@@ -374,7 +374,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 fprintf(stderr, "--print-native-manifest: %s\n", err.c_str());
                 status = 1;
             }
-            delete engine;
+            engine.reset();
             if (hooks.beforeExit) hooks.beforeExit();
             _exit(status);
         }
@@ -418,26 +418,30 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             if (!bro::bronze_host::isWebHostGlobalsInstalled()) {
                 bro::bronze_host::installWebHostGlobals(*engine);
             }
-            bool done = false, ok = false;
-            std::string payload;
-            engine->control().dispatch({"eval", oss.str()}, [&](bool o, std::string p) {
-                ok = o;
-                payload = std::move(p);
-                done = true;
+            struct EvalState {
+                bool done = false;
+                bool ok = false;
+                std::string payload;
+            };
+            auto evalState = std::make_shared<EvalState>();
+            engine->control().dispatch({"eval", oss.str()}, [evalState](bool o, std::string p) {
+                evalState->ok = o;
+                evalState->payload = std::move(p);
+                evalState->done = true;
             });
-            for (int step = 0; !done && step < 1000 && !bro::util::interrupted(); ++step) {
+            for (int step = 0; !evalState->done && step < 1000 && !bro::util::interrupted(); ++step) {
                 engine->advanceTime(16);
             }
             engine->flush();
             drainAppReloads();
-            if (!done) {
+            if (!evalState->done) {
                 std::cerr << "-e: the result did not settle\n";
                 exitCode = 1;
-            } else if (!ok) {
-                std::cerr << payload << "\n";
+            } else if (!evalState->ok) {
+                std::cerr << evalState->payload << "\n";
                 exitCode = 1;
-            } else if (payload != "undefined") {
-                std::cout << payload << std::endl;
+            } else if (evalState->payload != "undefined") {
+                std::cout << evalState->payload << std::endl;
             }
             if (bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) {
                 exitCode = 1;
@@ -456,7 +460,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             }
         }
 
-        delete engine;
+        engine.reset();
 
         // A skipped run that did not also fail is neither a pass nor a fail.
         if (exitCode == 0 && bro::bronze_host::wasTestSkipped()) exitCode = 77;

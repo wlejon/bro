@@ -21,6 +21,9 @@
 #if BRO_WITH_A11Y
 #include "a11y/a11y_bridge.h"
 #endif
+#if BRO_WITH_COMPOSITOR
+#include <brocompositor/api.h>
+#endif
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -129,6 +132,14 @@ void Engine::teardown() {
     }
     // No command may arrive for an engine on its way out.
     if (control_) control_->stop();
+    clearActiveControlRecording();
+#if BRO_WITH_COMPOSITOR
+    brocompositor::api::setWindowManager(nullptr);
+    brocompositor::api::setCommandSink({});
+    brocompositor::api::setPointerSource({});
+    brocompositor::api::setActivationTokenSource({});
+    brocompositor::api::setWindowIconSource({});
+#endif
     bronze_host::stopScriptPumpWatchdog();
     removePagePump();
 #if BRO_WITH_3D
@@ -230,12 +241,14 @@ void Engine::teardown() {
     // Skia's context goes once nothing draws with it or holds one of its
     // surface images (the layer lists in the frame presenter do), and before
     // the device it lives on.
+    frameSkiaImages_.clear();
     framePresenter_.reset();
     skiaGpu_.reset();
 
     // The Vulkan device goes last: scene graphs, WebGL contexts and anything
     // a final GC finalized above release their Vulkan objects into it. Then
     // nothing may reach it through the default-context pointers any more.
+    drmCtx_.reset();
     vulkanPresenter_.reset();
     vulkanSwapchain_.reset();
     vulkanContext_.reset();

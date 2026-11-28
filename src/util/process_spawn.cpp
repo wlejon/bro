@@ -56,6 +56,7 @@ std::wstring windowsCommandLine(const std::vector<std::string>& argv) {
 }
 
 bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err) {
+    if (argv.empty()) { err = "empty argv"; return false; }
     std::wstring cmd = windowsCommandLine(argv);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -73,6 +74,7 @@ bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd,
 }
 
 int runAndWait(const std::vector<std::string>& argv, std::string& err, const std::string& outputFile) {
+    if (argv.empty()) { err = "empty argv"; return -1; }
     std::wstring cmd = windowsCommandLine(argv);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -95,7 +97,8 @@ int runAndWait(const std::vector<std::string>& argv, std::string& err, const std
         si.hStdError = out;
         si.hStdInput = in;
     }
-    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT,
+    const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr,
+                                        !outputFile.empty() ? TRUE : FALSE, CREATE_UNICODE_ENVIRONMENT,
                                         nullptr, nullptr, &si, &pi);
     const DWORD startError = GetLastError();
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);

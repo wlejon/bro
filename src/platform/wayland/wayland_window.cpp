@@ -111,8 +111,9 @@ bool WaylandWindow::applyConfigure(const browl::WindowSnapshot& snap) {
         logicalH_ = snap.configured_size.height;
         changed = true;
     }
-    if (snap.scale120 != scale120_) {
-        scale120_ = snap.scale120 ? snap.scale120 : 120;
+    const uint32_t nextScale = snap.scale120 ? snap.scale120 : 120;
+    if (nextScale != scale120_) {
+        scale120_ = nextScale;
         scaleChanged_ = true;
         changed = true;
     }
@@ -170,7 +171,10 @@ void WaylandWindow::beforePresent(uint64_t tag) {
     const browl::RequestId id = conn_.display().request_presentation_feedback(window_->wl_surface_ptr());
     std::lock_guard<std::mutex> lock(presentMu_);
     frameRequest_ = frame;
-    if (id) pendingFeedback_[id] = tag;
+    if (id) {
+        if (pendingFeedback_.size() > 512) pendingFeedback_.clear();
+        pendingFeedback_[id] = tag;
+    }
 }
 
 bool WaylandWindow::holdFrame() {

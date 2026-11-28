@@ -37,7 +37,8 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, double stepMs) {
     PipelineRun run;
     if (displayMode_ != DisplayMode::Headless || frames <= 0) return run;
 
-    if (!headlessPipelineStarted_) {
+    const bool startedHere = !headlessPipelineStarted_;
+    if (startedHere) {
         headlessPipelineStarted_ = true;
         // What a window brings up beside its frames: the event loop (over the
         // hidden window), the audio-inference worker, the source
@@ -53,6 +54,11 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, double stepMs) {
         installMainLoopWaker();
         LOG_INFO("Headless: windowed frame pipeline started (event loop: %s)", eventLoop_ ? "yes" : "no");
     }
+    struct WakerGuard {
+        Engine* self;
+        bool active;
+        ~WakerGuard() { if (active) self->removeMainLoopWaker(); }
+    } wakerGuard{this, startedHere};
 
     // A clock that last moved under advanceTime (or an earlier run) starts
     // this run from now, not from then.

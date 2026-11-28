@@ -54,23 +54,45 @@ AudioInference::~AudioInference() {
 }
 
 void AudioInference::startThread() {
-    if (thread_.joinable()) return;
+    std::lock_guard<std::recursive_mutex> inLk(inlineMu_);
+    std::lock_guard<std::mutex> lk(m_);
+    if (started_ || thread_.joinable()) return;
+    shutdown_ = false;
+    started_ = true;
     thread_ = std::thread([this]() { workerFunc(); });
+}
+
+bool AudioInference::threaded() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return started_;
 }
 
 AudioInference::TaskId AudioInference::addTask(std::shared_ptr<PcmRing> ring,
                                                ProcessFn process) {
-    const TaskId id = nextId_.fetch_add(1, std::memory_order_relaxed);
+    TaskId id = kInvalidTask;
+    do {
+        id = nextId_.fetch_add(1, std::memory_order_relaxed);
+    } while (id == kInvalidTask);
+    bool isThreaded = false;
     {
         std::lock_guard<std::mutex> lk(m_);
         cmdQueue_.push_back(Command{Command::Add, id, std::move(ring), std::move(process)});
         ++cmdsPushed_;
+        isThreaded = started_;
     }
     cv_.notify_all();
     // Not threaded (headless): apply immediately on the calling thread so the
     // task list is current for the next stepInline and stale models are not
     // pinned in the command queue across stop()/listen() cycles.
-    if (!thread_.joinable()) drainCommands();
+    if (!isThreaded) {
+        std::lock_guard<std::recursive_mutex> inLk(inlineMu_);
+        bool nowThreaded = false;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            nowThreaded = started_;
+        }
+        if (!nowThreaded) drainCommands();
+    }
     return id;
 }
 
@@ -81,13 +103,26 @@ AudioInference::TaskId AudioInference::addPump(std::function<void()> pump) {
 void AudioInference::removeTask(TaskId id) {
     if (id == kInvalidTask) return;
     std::uint64_t target = 0;
+    bool isThreaded = false;
     {
         std::lock_guard<std::mutex> lk(m_);
         cmdQueue_.push_back(Command{Command::Remove, id, nullptr, ProcessFn{}});
         target = ++cmdsPushed_;
+        isThreaded = started_;
     }
     cv_.notify_all();
-    if (!thread_.joinable()) { drainCommands(); return; }
+    if (!isThreaded) {
+        std::lock_guard<std::recursive_mutex> inLk(inlineMu_);
+        bool nowThreaded = false;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            nowThreaded = started_;
+        }
+        if (!nowThreaded) {
+            drainCommands();
+            return;
+        }
+    }
 
     // Threaded: BLOCK until the worker has applied this command. removeTask is a
     // barrier, not a fire-and-forget: callers detach a tenant precisely so they
@@ -109,7 +144,7 @@ void AudioInference::removeTask(TaskId id) {
     // and shutdown() are both main-thread, so they never race.
     std::unique_lock<std::mutex> lk(m_);
     cv_.wait(lk, [this, target] {
-        return cmdsApplied_ >= target || shutdown_;
+        return cmdsApplied_ >= target || shutdown_ || !started_;
     });
 }
 
@@ -195,19 +230,29 @@ void AudioInference::workerFunc() {
 }
 
 void AudioInference::stepInline() {
-    if (thread_.joinable()) return;    // threaded: the worker drives
+    std::lock_guard<std::recursive_mutex> inLk(inlineMu_);
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (started_) return;    // threaded: the worker drives
+    }
     drainCommands();
     pumpTasks();
 }
 
 void AudioInference::shutdown() {
-    if (thread_.joinable()) {
-        {
-            std::lock_guard<std::mutex> lk(m_);
+    std::lock_guard<std::recursive_mutex> inLk(inlineMu_);
+    std::thread toJoin;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (thread_.joinable()) {
             shutdown_ = true;
+            started_ = false;
+            toJoin = std::move(thread_);
         }
+    }
+    if (toJoin.joinable()) {
         cv_.notify_all();
-        thread_.join();
+        toJoin.join();
         return;
     }
     // Never threaded (headless): destroy tasks on the calling thread. tickWake's

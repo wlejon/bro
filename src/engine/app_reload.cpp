@@ -28,6 +28,9 @@
 #if BRO_WITH_COMPOSITOR
 #include <brocompositor/api.h>
 #endif
+#if BRO_WITH_A11Y
+#include "a11y/a11y_bridge.h"
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -321,6 +324,11 @@ void Engine::writeAotHarvests() {
 
 void Engine::performAppReload() {
     LOG_INFO("Reloading app '%s'", appDir_.c_str());
+    struct ReloadGuard {
+        bool& flag;
+        ~ReloadGuard() { flag = false; }
+    } reloadGuard{appReloading_};
+    appReloading_ = true;
     // The page's last word, while its realm still runs: `pagehide`, as a
     // browser fires it before a reload, so an app can put what it is in the
     // middle of into sessionStorage (which outlives the reload) and pick it
@@ -386,6 +394,8 @@ void Engine::performAppReload() {
     webAnimationManager_.clearAll();
     promotedElements_.clear();
     basePromotedSet_.clear();
+    baseScrollLayers_.clear();
+    captureScrollLayers_.clear();
     baseCommands_.clear();
     prevBaseCommands_.clear();
     ++baseGeneration_;
@@ -397,9 +407,25 @@ void Engine::performAppReload() {
     baseValid_ = false;
     appBaseDirty_ = true;
     lastLayoutContentW_ = lastLayoutContentH_ = -1;
+    hoveredHtmlNode_ = nullptr;
+    hoveredHtmlElement_.reset();
+    htmlNodeMouseDownNode_ = nullptr;
+    htmlNodeMouseDownElement_.reset();
+    dragDrop_.cancel();
     pointerCaptures_.clear();
     touchContacts_.clear();
+    {
+        std::lock_guard<std::mutex> flk(loadedFontsMu_);
+        loadedFonts_.clear();
+        loadedFontsEpoch_.fetch_add(1, std::memory_order_release);
+    }
 
+#if BRO_WITH_A11Y
+    if (a11yBridge_) {
+        a11yBridge_->shutdown();
+        a11yBridge_.reset();
+    }
+#endif
     if (document_) {
         bro::bronze_host::clearHostElementsForDocument(document_.get());
     }

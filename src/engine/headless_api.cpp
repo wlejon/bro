@@ -99,7 +99,7 @@ void Engine::flush() {
         frameTrace_->current().styleMs += tLayout - tStyle;
 
         if (document_->isLayoutDirty() || document_->isStructureDirty() || !document_->layoutRoot()) {
-            document_->performLayout(static_cast<float>(viewportWidth_),
+            document_->performLayout(static_cast<float>(contentWidth()),
                                      static_cast<float>(contentHeight()),
                                      *textMetrics_);
             updateDocumentHeight();
@@ -221,12 +221,13 @@ void Engine::flush() {
         cs->rasterize(/*mayDefer=*/true);
         if (!cs->elementGone()) continue;
         canvasSceneRegistry_.erase(cs->sceneId());
-        if (auto* el = static_cast<dom::Element*>(cs->backingElement()))
-            el->setCanvasScene(nullptr);
+        if (auto* el = static_cast<dom::Element*>(cs->backingElement())) {
+            if (document_ && document_->isNodeLive(el)) el->setCanvasScene(nullptr);
+        }
     }
     canvasScenes_.erase(
         std::remove_if(canvasScenes_.begin(), canvasScenes_.end(),
-            [](auto& cs) { return cs->elementGone(); }),
+            [](const auto& cs) { return cs->elementGone(); }),
         canvasScenes_.end());
 
     // Headless has no present: the first flush after the page loaded is its
@@ -323,7 +324,8 @@ void Engine::advanceTime(double ms) {
         frameTrace_->current().jsMs = util::currentTimeMs() - tTick;
 
         if (audioInference_) audioInference_->stepInline();
-        for (auto& pump : framePumps_) pump();
+        auto pumps = framePumps_;
+        for (auto& pump : pumps) pump();
 
         tickSystemPanels(virtualTime_);
         stageSystemPanelCanvases();
@@ -420,7 +422,14 @@ std::vector<uint8_t> Engine::capturePixels() {
     }
     canvasScenes_.erase(
         std::remove_if(canvasScenes_.begin(), canvasScenes_.end(),
-            [](auto& cs) { return cs->elementGone(); }),
+            [this](auto& cs) {
+                if (!cs->elementGone()) return false;
+                if (auto* el = static_cast<dom::Element*>(cs->backingElement())) {
+                    if (document_ && document_->isNodeLive(el)) el->setCanvasScene(nullptr);
+                }
+                canvasSceneRegistry_.erase(cs->sceneId());
+                return true;
+            }),
         canvasScenes_.end());
 
     if (isSystemVisible()) {

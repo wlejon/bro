@@ -170,7 +170,7 @@ EyeFitResult fitVisualParams(
         for (const auto& mt : opts.measures) {
             double defScale = 1.0;
             const double actual = readMetric(outFrame, mt.name, defScale);
-            const double scale = mt.scale > 0.0 ? mt.scale : defScale;
+            const double scale = std::max(1e-9, (mt.scale > 0.0 && std::isfinite(mt.scale)) ? mt.scale : defScale);
             d += (std::abs(actual - mt.target) / scale) * mt.weight;
         }
         if (cand.hasAudit) {
@@ -179,7 +179,7 @@ EyeFitResult fitVisualParams(
         if (cand.hasCustomScore) {
             d += cand.customScore * opts.customScorerWeight;
         }
-        outDist = d;
+        outDist = std::isfinite(d) ? d : 1e18;
         return true;
     };
 
@@ -192,7 +192,9 @@ EyeFitResult fitVisualParams(
         std::vector<double> x0(n);
         for (int i = 0; i < n; ++i) {
             const auto& p = opts.params[i];
-            x0[i] = p.hasStart ? std::clamp(p.start, p.min, p.max) : fromUnit(0.5, p);
+            const double lo = std::min(p.min, p.max);
+            const double hi = std::max(p.min, p.max);
+            x0[i] = p.hasStart ? std::clamp(p.start, lo, hi) : fromUnit(0.5, p);
         }
         double d = 0.0;
         EyeMeasurement mf;
@@ -325,7 +327,7 @@ EyeFitResult fitVisualParams(
                 for (int i = 0; i < n; ++i) meanU[i] += weights[k] * pop[k].u[i];
             }
 
-            const double oldSigma = sigma;
+            const double oldSigma = std::max(1e-6, sigma);
             std::vector<double> yW(n);
             for (int i = 0; i < n; ++i) yW[i] = (meanU[i] - oldMean[i]) / oldSigma;
 
@@ -348,6 +350,7 @@ EyeFitResult fitVisualParams(
             }
             const double psNorm = std::sqrt(psNorm2);
             sigma *= std::exp((cs / damps) * (psNorm / chiN - 1.0));
+            if (!std::isfinite(sigma)) sigma = 0.25;
             sigma = std::clamp(sigma, 1e-6, 0.5);
 
             const double pcFactor = std::sqrt(cc * (2.0 - cc) * muEff);

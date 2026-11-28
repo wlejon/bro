@@ -92,6 +92,7 @@ void report(const std::string& msg) {
 }  // namespace
 
 extern "C" BRO_API int bro_run_app(int argc, char** argv, const char* identity, size_t identityLen) {
+    try {
     using namespace bro::engine;
     AppExeIdentity id;
     if (!identity || !parseAppExeIdentity(std::string_view(identity, identityLen), id)) {
@@ -156,4 +157,11 @@ extern "C" BRO_API int bro_run_app(int argc, char** argv, const char* identity, 
     report("bro: cannot start " + bro + " (" + err + "); running " + id.app + " in this process");
     bro::runtime::AppExeLaunch launch{id.app, {}};
     return bro::runtime::runWindowed(argc, argv, &launch);
+    } catch (const std::exception& e) {
+        report(std::string("bro: fatal error: ") + e.what());
+        return 1;
+    } catch (...) {
+        report("bro: fatal unknown error");
+        return 1;
+    }
 }

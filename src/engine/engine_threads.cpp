@@ -52,10 +52,13 @@ bool subtreeHasBackdropFilter(const dom::Node* node) {
 void Engine::layoutThreadFunc() {
     auto layoutRenderer = std::make_unique<render::RasterRenderer>();
 
-    // Register custom fonts on the layout renderer so text measurement uses them
-    for (auto& font : loadedFonts_) {
-        layoutRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
-                                           font.italic);
+    uint64_t syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> flk(loadedFontsMu_);
+        for (auto& font : loadedFonts_) {
+            layoutRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
+                                               font.italic);
+        }
     }
 
     layout::SkiaTextMetrics layoutTextMetrics(layoutRenderer.get());
@@ -64,6 +67,19 @@ void Engine::layoutThreadFunc() {
 
     while (layoutPipeline_->waitForRequest()) {
         layoutPipeline_->markBusy();
+        const uint64_t epoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+        if (epoch != syncedFontsEpoch) {
+            std::vector<LoadedFont> fontsCopy;
+            {
+                std::lock_guard<std::mutex> flk(loadedFontsMu_);
+                syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+                fontsCopy = loadedFonts_;
+            }
+            for (auto& font : fontsCopy) {
+                layoutRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
+                                                   font.weight, font.italic);
+            }
+        }
         auto snap = layoutPipeline_->loadSnapshot();
 
         if (document_) {
@@ -196,15 +212,32 @@ void Engine::rasterThreadFunc() {
     auto rasterRenderer = std::make_unique<render::SkiaRenderer>();
     render::SkiaGpu* gpu = skiaGpu_.get();
     rasterRenderer->setGpu(gpu);
-    for (auto& font : loadedFonts_) {
-        rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
-                                           font.italic);
+    uint64_t syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> flk(loadedFontsMu_);
+        for (auto& font : loadedFonts_) {
+            rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
+                                               font.italic);
+        }
     }
 
     LOG_INFO("Raster thread started");
 
     while (framePresenter_->waitForRequest()) {
         framePresenter_->markBusy();
+        const uint64_t epoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+        if (epoch != syncedFontsEpoch) {
+            std::vector<LoadedFont> fontsCopy;
+            {
+                std::lock_guard<std::mutex> flk(loadedFontsMu_);
+                syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+                fontsCopy = loadedFonts_;
+            }
+            for (auto& font : fontsCopy) {
+                rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
+                                                   font.weight, font.italic);
+            }
+        }
         const double tRaster = util::currentTimeMs();
         auto snap = framePresenter_->loadSnapshot();
 

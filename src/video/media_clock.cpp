@@ -1,6 +1,7 @@
 #include "video/media_clock.h"
 
 #include <chrono>
+#include <cmath>
 
 namespace bro::video {
 
@@ -52,7 +53,7 @@ void FileClock::seekTo(TimeNs pts) {
 }
 
 void FileClock::setRate(double rate) {
-    if (rate <= 0.0) rate = 1.0;
+    if (!std::isfinite(rate) || rate <= 0.0) rate = 1.0;
     std::lock_guard<std::mutex> lk(m_);
     if (rate == rate_) return;
     // Re-anchor so the current stream position stays continuous across the
@@ -181,7 +182,7 @@ void AudioSlavedClock::seekTo(TimeNs pts) {
 }
 
 void AudioSlavedClock::setRate(double rate) {
-    if (rate <= 0.0) rate = 1.0;
+    if (!std::isfinite(rate) || rate <= 0.0) rate = 1.0;
     std::lock_guard<std::mutex> lk(m_);
     if (rate == rate_) return;
     if (playing_) {

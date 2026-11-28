@@ -38,6 +38,7 @@ public:
     bool decode(const MediaPacket& pkt) override {
         if (!inited_ && !init()) return false;
         if (!pkt.data || pkt.data->empty()) return true;
+        if (pkt.data->size() > UINT32_MAX) return false;
 
         const int64_t pts = pkt.pts;
         const auto err = vpx_codec_decode(&ctx_, pkt.data->data(),
@@ -59,6 +60,7 @@ public:
         if (!inited_) return false;
         vpx_image_t* img = vpx_codec_get_frame(&ctx_, &iter_);
         if (!img) return false;
+        if (img->fmt != VPX_IMG_FMT_I420) return false;
 
         out.width = img->d_w;
         out.height = img->d_h;

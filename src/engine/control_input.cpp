@@ -120,7 +120,8 @@ struct InputPlayer {
         steps.push_back(s);
     }
     void glide(float x, float y, double ms) {
-        const int n = std::max(1, static_cast<int>(ms / 8.0));
+        if (!std::isfinite(ms)) ms = 8.0;
+        const int n = std::clamp(static_cast<int>(ms / 8.0), 1, 2000);
         const float x0 = px, y0 = py;
         for (int i = 1; i <= n; ++i) {
             const float f = static_cast<float>(i) / n;
@@ -131,7 +132,8 @@ struct InputPlayer {
         }
     }
     void glideBy(float dx, float dy, double ms) {
-        const int n = std::max(1, static_cast<int>(ms / 8.0));
+        if (!std::isfinite(ms)) ms = 8.0;
+        const int n = std::clamp(static_cast<int>(ms / 8.0), 1, 2000);
         float prevX = 0, prevY = 0;
         for (int i = 1; i <= n; ++i) {
             const float f = static_cast<float>(i) / n;
@@ -320,7 +322,9 @@ void cmdWheel(ControlServer& s, const ControlCallPtr& call) {
         p->wait(16);
     }
     // One detent per step, a notch every 16 ms, as a wheel turned by hand.
-    const int steps = std::max(1, static_cast<int>(call->number("steps", std::max(std::fabs(dy), std::fabs(dx)))));
+    double rawSteps = call->number("steps", std::max(std::fabs(dy), std::fabs(dx)));
+    if (!std::isfinite(rawSteps)) rawSteps = 1.0;
+    const int steps = std::clamp(static_cast<int>(rawSteps), 1, 1000);
     for (int i = 0; i < steps; ++i) {
         p->wheel(static_cast<int>(std::lround(dx * 120 / steps)), static_cast<int>(std::lround(dy * 120 / steps)));
         p->wait(16);

@@ -164,7 +164,8 @@ void Engine::run() {
 
             if (audioEngine_) audioEngine_->update();
 
-            for (auto& pump : framePumps_) pump();
+            auto pumps = framePumps_;
+            for (auto& pump : pumps) pump();
 
             if (!running_ || serverStopRequested_ || bro::util::interrupted()) break;
 
@@ -220,6 +221,10 @@ void Engine::run() {
     eventLoop_->setModalWindowEventHook([this]() { modalFrame(); });
     startControl();
     installMainLoopWaker();
+    struct WakerGuard {
+        Engine* self;
+        ~WakerGuard() { self->removeMainLoopWaker(); }
+    } wakerGuard{this};
 
     while (running_) {
         if (bro::util::interrupted()) {
@@ -229,7 +234,6 @@ void Engine::run() {
         windowedFrame();
     }
 
-    removeMainLoopWaker();
     shutdown();
 }
 
@@ -244,75 +248,89 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onQuit = [this]() { running_ = false; };
     eventLoop_->onCloseRequested = [this](uint32_t id) { handleWindowCloseRequested(id); };
     eventLoop_->onResize = [this, mainWin](uint32_t id, uint32_t w, uint32_t h) {
+        if (appReloading_) return;
         if (mainWin(id)) handleResize((int)w, (int)h);
         else handleHostResized(id, (int)w, (int)h);
     };
     eventLoop_->onMouseDown = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
+        if (appReloading_) return;
         if (mainWin(id)) handleMouseDown(x, y, (int)b);
         else hostMouseDown(host(id), x, y, (int)b);
     };
     eventLoop_->onMouseUp = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
+        if (appReloading_) return;
         if (mainWin(id)) handleMouseUp(x, y, (int)b);
         else hostMouseUp(host(id), x, y, (int)b);
     };
     eventLoop_->onMouseMove = [this, mainWin, host](uint32_t id, float x, float y, float xr, float yr) {
+        if (appReloading_) return;
         if (mainWin(id)) handleMouseMove(x, y, xr, yr);
         else hostMouseMove(host(id), x, y, xr, yr);
     };
     eventLoop_->onKeyDown = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
+        if (appReloading_) return;
         if (!r) traceKeyPress();
         if (mainWin(id)) handleKeyDown(k, s, (int)m, r);
         else hostKeyDown(host(id), k, s, (int)m, r);
     };
     eventLoop_->onKeyUp = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
+        if (appReloading_) return;
         if (mainWin(id)) handleKeyUp(k, s, (int)m, r);
         else hostKeyUp(host(id), k, s, (int)m, r);
     };
     eventLoop_->onTextInput = [this, mainWin, host](uint32_t id, const std::string& t) {
+        if (appReloading_) return;
         if (mainWin(id)) handleTextInput(t);
         else hostTextInput(host(id), t);
     };
     eventLoop_->onTextEditing = [this, mainWin, host](uint32_t id, const std::string& t, int32_t s, int32_t l) {
+        if (appReloading_) return;
         if (mainWin(id)) handleTextEditing(t, s, l);
         else hostTextEditing(host(id), t, s, l);
     };
     eventLoop_->onWheel = [this, mainWin, host](uint32_t id, float x, float y, float dx, float dy) {
+        if (appReloading_) return;
         if (mainWin(id)) handleWheel(x, y, dx, dy);
         else hostWheel(host(id), x, y, dx, dy);
     };
     eventLoop_->onDropFile = [this, mainWin, host](uint32_t id, const std::vector<std::string>& p, float x, float y) {
+        if (appReloading_) return;
         if (mainWin(id)) handleDropFile(p, x, y);
         else hostDropFile(host(id), p, x, y);
     };
     eventLoop_->onDropText = [this, mainWin, host](uint32_t id, const std::string& t, float x, float y) {
+        if (appReloading_) return;
         if (mainWin(id)) handleDropText(t, x, y);
         else hostDropText(host(id), t, x, y);
     };
     eventLoop_->onOwnDragMotion = [this, mainWin](uint32_t id, float x, float y) {
+        if (appReloading_) return;
         if (mainWin(id)) handleOwnDragMotion(x, y);
     };
     eventLoop_->onOwnDragLeave = [this, mainWin](uint32_t id) {
+        if (appReloading_) return;
         if (mainWin(id)) handleOwnDragLeave();
     };
     eventLoop_->onOwnDragDrop = [this, mainWin](uint32_t id, float x, float y) {
+        if (appReloading_) return;
         if (mainWin(id)) handleOwnDragDrop(x, y);
     };
-    eventLoop_->onOwnDragEnd = [this](const std::string& action) { handleOwnDragEnd(action); };
+    eventLoop_->onOwnDragEnd = [this](const std::string& action) { if (!appReloading_) handleOwnDragEnd(action); };
     eventLoop_->onFingerDown = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (mainWin(wid)) handleTouchDown(id, x, y, p);
+        if (!appReloading_ && mainWin(wid)) handleTouchDown(id, x, y, p);
     };
     eventLoop_->onFingerMove = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (mainWin(wid)) handleTouchMove(id, x, y, p);
+        if (!appReloading_ && mainWin(wid)) handleTouchMove(id, x, y, p);
     };
     eventLoop_->onFingerUp = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (mainWin(wid)) handleTouchUp(id, x, y);
+        if (!appReloading_ && mainWin(wid)) handleTouchUp(id, x, y);
     };
     eventLoop_->onFingerCancel = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (mainWin(wid)) handleTouchCancel(id, x, y);
+        if (!appReloading_ && mainWin(wid)) handleTouchCancel(id, x, y);
     };
-    eventLoop_->onGamepadAdded = [this](uint32_t id) { handleGamepadAdded(id); };
-    eventLoop_->onGamepadRemoved = [this](uint32_t id) { handleGamepadRemoved(id); };
-    eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { handleGamepadButton(id, b, down); };
+    eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) handleGamepadAdded(id); };
+    eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) handleGamepadRemoved(id); };
+    eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { if (!appReloading_) handleGamepadButton(id, b, down); };
     eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
         if (mainWin(id)) pointerInWindow_ = false;
@@ -556,7 +574,10 @@ void Engine::windowedFrame(bool modal) {
             rec.jsMs = util::currentTimeMs() - tJs;
         }
 
-        for (auto& pump : framePumps_) pump();
+        {
+            auto pumps = framePumps_;
+            for (auto& pump : pumps) pump();
+        }
 
 #if BRO_WITH_3D
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
@@ -662,12 +683,12 @@ void Engine::removeModalEventWatch() {
 void Engine::flushLayoutForRead(dom::Document* doc) {
     if (!doc || !textMetrics_ || !doc->isDirty() || !doc->documentElement()) return;
     if (doc->layoutIsCurrent()) return;
-    if (layoutPipeline_ && !layoutPipeline_->isIdle()) return;
+    if (doc == document_.get() && layoutPipeline_ && !layoutPipeline_->isIdle()) return;
 
     float width = 0.0f, height = 0.0f;
     dom::Element* hovered = nullptr;
     if (doc == document_.get()) {
-        width  = static_cast<float>(viewportWidth_);
+        width  = static_cast<float>(contentWidth());
         height = static_cast<float>(contentHeight());
         hovered = hoveredElement_.get();
     } else {

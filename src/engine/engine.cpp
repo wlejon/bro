@@ -744,7 +744,8 @@ canvas::CanvasScene* Engine::canvasSceneById(uint64_t id) const {
 }
 
 void Engine::fireFrameCallbacks(double dtMs) {
-    for (auto& cb : frameCallbacks_) cb(dtMs);
+    auto cbs = frameCallbacks_;
+    for (auto& cb : cbs) cb(dtMs);
 }
 
 // Headless/capture API (flush, advanceTime, eval, screenshot, capturePixels,

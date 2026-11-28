@@ -123,14 +123,20 @@ DrmInputEvent DrmInputPlatform::keyEvent(uint32_t key, bool pressed) {
     const Scancode scancode = evdevKeyToScancode(key);
     const Keycode keycode = defaultKeyFromScancode(scancode);
 
-    auto track = [&](KeyMods bit) {
-        if (pressed) modifiers_ |= bit;
+    auto track = [&](KeyMods bit, uint8_t& mask, uint8_t sub) {
+        if (pressed) mask |= sub;
+        else mask &= static_cast<uint8_t>(~sub);
+        if (mask) modifiers_ |= bit;
         else modifiers_ &= ~bit;
     };
-    if (scancode == sc::LShift || scancode == sc::RShift) track(kmod::Shift);
-    else if (scancode == sc::LCtrl || scancode == sc::RCtrl) track(kmod::Ctrl);
-    else if (scancode == sc::LAlt || scancode == sc::RAlt) track(kmod::Alt);
-    else if (scancode == sc::LGui || scancode == sc::RGui) track(kmod::Gui);
+    if (scancode == sc::LShift) track(kmod::Shift, shiftMask_, 1);
+    else if (scancode == sc::RShift) track(kmod::Shift, shiftMask_, 2);
+    else if (scancode == sc::LCtrl) track(kmod::Ctrl, ctrlMask_, 1);
+    else if (scancode == sc::RCtrl) track(kmod::Ctrl, ctrlMask_, 2);
+    else if (scancode == sc::LAlt) track(kmod::Alt, altMask_, 1);
+    else if (scancode == sc::RAlt) track(kmod::Alt, altMask_, 2);
+    else if (scancode == sc::LGui) track(kmod::Gui, guiMask_, 1);
+    else if (scancode == sc::RGui) track(kmod::Gui, guiMask_, 2);
 
     DrmInputEvent out;
     out.type = pressed ? DrmInputEvent::Type::KeyDown : DrmInputEvent::Type::KeyUp;
@@ -251,6 +257,7 @@ void DrmInputPlatform::pollEvents(const DrmInputHandler& handler) {
                 double x = libinput_event_touch_get_x_transformed(tch, screenWidth_);
                 double y = libinput_event_touch_get_y_transformed(tch, screenHeight_);
 
+                touchSlots_[slot] = {static_cast<float>(x), static_cast<float>(y)};
                 DrmInputEvent out;
                 out.type = DrmInputEvent::Type::TouchDown;
                 out.touchId = static_cast<uint64_t>(slot);
@@ -265,6 +272,7 @@ void DrmInputPlatform::pollEvents(const DrmInputHandler& handler) {
                 double x = libinput_event_touch_get_x_transformed(tch, screenWidth_);
                 double y = libinput_event_touch_get_y_transformed(tch, screenHeight_);
 
+                touchSlots_[slot] = {static_cast<float>(x), static_cast<float>(y)};
                 DrmInputEvent out;
                 out.type = DrmInputEvent::Type::TouchMove;
                 out.touchId = static_cast<uint64_t>(slot);
@@ -277,11 +285,17 @@ void DrmInputPlatform::pollEvents(const DrmInputHandler& handler) {
                 auto* tch = libinput_event_get_touch_event(ev);
                 int slot = libinput_event_touch_get_seat_slot(tch);
 
+                float lx = cursorX_, ly = cursorY_;
+                if (auto it = touchSlots_.find(slot); it != touchSlots_.end()) {
+                    lx = it->second.first;
+                    ly = it->second.second;
+                    touchSlots_.erase(it);
+                }
                 DrmInputEvent out;
                 out.type = DrmInputEvent::Type::TouchUp;
                 out.touchId = static_cast<uint64_t>(slot);
-                out.x = cursorX_;
-                out.y = cursorY_;
+                out.x = lx;
+                out.y = ly;
                 if (handler) handler(out);
                 break;
             }

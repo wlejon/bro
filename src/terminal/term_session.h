@@ -368,6 +368,16 @@ private:
     int muxCellW_ = 0, muxCellH_ = 0;  // the cell size last sent (mu_)
     bool muxSized_ = false;
 
+    std::mutex wakeMu_;
+    std::condition_variable wakeCv_;
+    bool wakeFlag_ = false;  // wakeMu_
+    std::atomic<bool> wakePending_{false};
+    // Wakes asked for (wake()), and the newest the parser thread has served:
+    // a parse slice that began after it was asked (settle()).
+    std::atomic<uint64_t> wakesAsked_{0};
+    uint64_t wakesServed_ = 0;  // wakeMu_
+    std::condition_variable servedCv_;
+
     mutable std::mutex mu_;  // guards session_, the views, the sync state, mux_
     bropty::Session session_;
     // The view the frames come from: over the local Terminal, or over the
@@ -425,15 +435,6 @@ private:
     std::atomic<double> lastPublishMs_{0.0};
     static double nowMs();
 
-    std::mutex wakeMu_;
-    std::condition_variable wakeCv_;
-    bool wakeFlag_ = false;  // wakeMu_
-    std::atomic<bool> wakePending_{false};
-    // Wakes asked for (wake()), and the newest the parser thread has served:
-    // a parse slice that began after it was asked (settle()).
-    std::atomic<uint64_t> wakesAsked_{0};
-    uint64_t wakesServed_ = 0;  // wakeMu_
-    std::condition_variable servedCv_;
     // A publish was skipped because the renderer had not taken the previous
     // frame; acquireFrame() wakes the parser to make it.
     std::atomic<bool> publishOwed_{false};

@@ -50,14 +50,14 @@ std::string defaultShell() {
 TermSession::TermSession(int cols, int rows, size_t scrollbackRows)
     : session_([&] {
           bropty::TerminalOptions o;
-          o.cols = std::max(1, cols);
-          o.rows = std::max(1, rows);
+          o.cols = std::clamp(cols, 1, 1000);
+          o.rows = std::clamp(rows, 1, 1000);
           o.scrollback_rows = scrollbackRows;
           return o;
       }()),
       readBuf_(std::make_unique<char[]>(kReadChunk)),
-      cols_(std::max(1, cols)),
-      rows_(std::max(1, rows)) {
+      cols_(std::clamp(cols, 1, 1000)),
+      rows_(std::clamp(rows, 1, 1000)) {
     localView_ = std::make_unique<bropty::TerminalView>(session_.terminal());
     view_ = localView_.get();
     src_ = &view_->source();
@@ -229,8 +229,10 @@ bool TermSession::focus(bool focused) {
 }
 
 bool TermSession::resize(int cols, int rows, int cellPxW, int cellPxH) {
-    cols = std::max(1, cols);
-    rows = std::max(1, rows);
+    cols = std::clamp(cols, 1, 1000);
+    rows = std::clamp(rows, 1, 1000);
+    if (cellPxW > 0) cellPxW = std::min(cellPxW, 1024);
+    if (cellPxH > 0) cellPxH = std::min(cellPxH, 1024);
     bool changed = false;
     {
         std::lock_guard<std::mutex> g(mu_);

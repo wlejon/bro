@@ -23,7 +23,10 @@ std::string percentDecode(std::string_view s) {
             const int hi = hexValue(s[i + 1]);
             const int lo = hexValue(s[i + 2]);
             if (hi >= 0 && lo >= 0) {
-                out.push_back(char(hi * 16 + lo));
+                const unsigned char decoded = static_cast<unsigned char>(hi * 16 + lo);
+                if (decoded >= 0x20 && decoded != 0x7f) {
+                    out.push_back(static_cast<char>(decoded));
+                }
                 i += 2;
                 continue;
             }

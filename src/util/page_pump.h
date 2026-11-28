@@ -119,7 +119,7 @@ decltype(auto) waitPumping(const std::shared_future<T>& f, PumpReason reason = P
 /// page thread (script, its thread-locals) to finish.
 template <class Fn>
 auto runPumping(Fn&& fn) -> std::invoke_result_t<Fn&> {
-    if (!pumpsWhileWaiting()) return fn();
+    if (!pumpsWhileWaiting() || inPagePump()) return fn();
     auto f = std::async(std::launch::async, [&fn]() -> std::invoke_result_t<Fn&> { return fn(); });
     return waitPumping(f);
 }

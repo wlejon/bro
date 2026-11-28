@@ -396,7 +396,9 @@ std::string TermSession::muxScrollbackText() const {
             out += chunk->row(i).text();
             any = true;
         }
-        at = chunk->start + int64_t(chunk->rows.size());
+        const int64_t nextAt = chunk->start + int64_t(chunk->rows.size());
+        if (nextAt <= at) break;
+        at = nextAt;
         // A blocking request applies whatever else arrived: maybe a detach.
         if (mirrorGone(*m.client, m.id)) {
             const_cast<TermSession*>(this)->muxMirrorLost();

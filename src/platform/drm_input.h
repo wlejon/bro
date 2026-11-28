@@ -4,6 +4,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
 
 #if defined(__linux__) && BRO_WITH_SEAT && BRO_HAVE_LIBINPUT
 #include <libinput.h>
@@ -103,6 +105,8 @@ private:
     float cursorX_ = 0.0f;
     float cursorY_ = 0.0f;
     int32_t modifiers_ = 0;
+    uint8_t shiftMask_ = 0, ctrlMask_ = 0, altMask_ = 0, guiMask_ = 0;
+    std::unordered_map<int, std::pair<float, float>> touchSlots_;
 
 #if defined(__linux__) && BRO_WITH_SEAT && BRO_HAVE_LIBINPUT
     struct udev* udev_ = nullptr;

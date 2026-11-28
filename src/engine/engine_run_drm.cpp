@@ -11,6 +11,7 @@
 #include "engine/layout_pipeline.h"
 #include "engine/navmesh_subsystem.h"
 #include "engine/replaced_elements.h"
+#include "engine/scene_audio_sync.h"
 #include "platform/desktop_hotkeys.h"
 #include "render/vulkan_presenter.h"
 #if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
@@ -364,8 +365,13 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
         lastFrameTimeMs_ = nowMs;
         bro::engine::pumpNavMeshObstacles(frameDt);
 #if BRO_WITH_3D
-        for (auto& sg : sceneGraphs_) sg.graph->tickAnimations(frameDt);
+        for (auto& sg : sceneGraphs_) {
+            sg.graph->syncAgents(frameDt);
+            sg.graph->tickAnimations(frameDt);
+        }
+        SceneAudioSync::sync(frameDt);
 #endif
+        drainWheelSmoothing(frameDt);
     }
 
     const double now = util::currentTimeMs();
@@ -377,8 +383,14 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     syncWebGLCanvasSizes();
     const double tJs = util::currentTimeMs();
     if (!timePaused_) fireFrameCallbacks(scaledFrameDtMs);
-    for (auto& pump : framePumps_) pump();
+    {
+        auto pumps = framePumps_;
+        for (auto& pump : pumps) pump();
+    }
     frameTrace_->current().jsMs = util::currentTimeMs() - tJs;
+
+    awaitTerminalEcho(now);
+    if (layoutPipeline_ && layoutPipeline_->isIdle() && hoverRecheckDue()) recheckHover();
 
 #if BRO_WITH_3D
     if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {

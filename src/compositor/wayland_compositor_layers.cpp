@@ -32,10 +32,15 @@ bool isShmBgra(const brocompositor::SharedImage& img) {
 
 // Reads a wl_shm BGRA/XRGB buffer into tightly packed premultiplied BGRA (XRGB made opaque).
 bool readShmImage(const brocompositor::SharedImage& img, std::vector<uint8_t>& out) {
-    if (img.width == 0 || img.height == 0 || img.planes.empty()) return false;
+    if (img.width == 0 || img.height == 0 || img.width > 16384 || img.height > 16384 || img.planes.empty()) {
+        return false;
+    }
     const auto& plane = img.planes[0];
     const size_t rowBytes = static_cast<size_t>(img.width) * 4;
     if (plane.stride < rowBytes) return false;
+    if (static_cast<size_t>(plane.stride) > (SIZE_MAX - static_cast<size_t>(plane.offset)) / img.height) {
+        return false;
+    }
     const size_t len = static_cast<size_t>(plane.offset) + static_cast<size_t>(plane.stride) * img.height;
     const int fd = brocompositor::wl::fd_of(plane.handle);
     if (fd < 0) return false;
@@ -89,8 +94,9 @@ void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& 
         dmabufSrc.height = imgOpt->height;
         dmabufSrc.drmFormat = imgOpt->drm_format;
         dmabufSrc.modifier = imgOpt->drm_modifier;
-        dmabufSrc.planeCount = static_cast<uint32_t>(imgOpt->planes.size());
-        for (size_t p = 0; p < imgOpt->planes.size() && p < 4; ++p) {
+        const size_t planeCount = std::min<size_t>(imgOpt->planes.size(), 4);
+        dmabufSrc.planeCount = static_cast<uint32_t>(planeCount);
+        for (size_t p = 0; p < planeCount; ++p) {
             dmabufSrc.fds[p] = brocompositor::wl::fd_of(imgOpt->planes[p].handle);
             dmabufSrc.strides[p] = imgOpt->planes[p].stride;
             dmabufSrc.offsets[p] = imgOpt->planes[p].offset;

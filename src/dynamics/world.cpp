@@ -50,29 +50,32 @@ static b3Quat quatFromBasis(b3Vec3 x, b3Vec3 y, b3Vec3 z) {
     const float trace = x.x + y.y + z.z;
     b3Quat q;
     if (trace > 0.0f) {
-        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        const float s = std::sqrt(std::max(1e-12f, trace + 1.0f)) * 2.0f;
         q.s = 0.25f * s;
         q.v.x = (y.z - z.y) / s;
         q.v.y = (z.x - x.z) / s;
         q.v.z = (x.y - y.x) / s;
     } else if (x.x > y.y && x.x > z.z) {
-        const float s = std::sqrt(1.0f + x.x - y.y - z.z) * 2.0f;
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + x.x - y.y - z.z)) * 2.0f;
         q.s = (y.z - z.y) / s;
         q.v.x = 0.25f * s;
         q.v.y = (y.x + x.y) / s;
         q.v.z = (z.x + x.z) / s;
     } else if (y.y > z.z) {
-        const float s = std::sqrt(1.0f + y.y - x.x - z.z) * 2.0f;
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + y.y - x.x - z.z)) * 2.0f;
         q.s = (z.x - x.z) / s;
         q.v.x = (y.x + x.y) / s;
         q.v.y = 0.25f * s;
         q.v.z = (z.y + y.z) / s;
     } else {
-        const float s = std::sqrt(1.0f + z.z - x.x - y.y) * 2.0f;
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + z.z - x.x - y.y)) * 2.0f;
         q.s = (x.y - y.x) / s;
         q.v.x = (z.x + x.z) / s;
         q.v.y = (z.y + y.z) / s;
         q.v.z = 0.25f * s;
+    }
+    if (!std::isfinite(q.s) || !std::isfinite(q.v.x) || !std::isfinite(q.v.y) || !std::isfinite(q.v.z)) {
+        return b3Quat_identity;
     }
     return b3NormalizeQuat(q);
 }
@@ -249,6 +252,7 @@ void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world
 void World::setWorkers(int workers) { b3World_SetWorkerCount(impl_->world, std::clamp(workers, 1, 16)); }
 
 std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeight) {
+    if (!(radius > 0.0f) || !(halfHeight >= 0.0f)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
     const float volume = 3.14159265f * radius * radius * (2.0f * halfHeight + 1.33333333f * radius);
@@ -259,9 +263,9 @@ std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeigh
 }
 
 std::uint32_t World::addHull(const BodyDesc& d, const float* xyz, int points) {
-    if (points < 4) return kWorld;
+    if (!xyz || points < 4) return kWorld;
     std::vector<b3Vec3> pts(static_cast<std::size_t>(points));
-    for (int i = 0; i < points; i++) pts[static_cast<std::size_t>(i)] = v3(xyz + 3 * i);
+    for (int i = 0; i < points; i++) pts[static_cast<std::size_t>(i)] = v3(xyz + 3 * static_cast<std::size_t>(i));
     b3HullData* hull = b3CreateHull(pts.data(), points, points);
     if (!hull) return kWorld;
     b3BodyId id;
@@ -274,9 +278,9 @@ std::uint32_t World::addHull(const BodyDesc& d, const float* xyz, int points) {
 
 std::uint32_t World::addMesh(const BodyDesc& d, const float* xyz, int vertices, const std::int32_t* indices,
                              int triangles) {
-    if (vertices < 3 || triangles < 1) return kWorld;
+    if (!xyz || !indices || vertices < 3 || triangles < 1) return kWorld;
     std::vector<b3Vec3> verts(static_cast<std::size_t>(vertices));
-    for (int i = 0; i < vertices; i++) verts[static_cast<std::size_t>(i)] = v3(xyz + 3 * i);
+    for (int i = 0; i < vertices; i++) verts[static_cast<std::size_t>(i)] = v3(xyz + 3 * static_cast<std::size_t>(i));
     std::vector<std::int32_t> idx(indices, indices + 3 * static_cast<std::size_t>(triangles));
     for (std::int32_t i : idx) {
         if (i < 0 || i >= vertices) return kWorld;
@@ -424,8 +428,11 @@ bool World::isAwake(std::uint32_t body) const {
 
 void World::awake(std::vector<Awake>& out) const {
     out.clear();
+    std::vector<std::uint8_t> seen(impl_->bodies.size(), 0u);
     const auto take = [&](std::uint32_t body) {
         if (!hasBody(body) || impl_->bodies[body].fixed) return;
+        if (seen[body]) return;
+        seen[body] = 1u;
         const b3BodyId id = impl_->bodies[body].id;
         if (b3Body_GetType(id) == b3_staticBody || !b3Body_IsAwake(id)) return;
         Awake a;
@@ -462,6 +469,7 @@ Structure* World::structure(std::uint32_t structure) const {
 }
 
 std::uint32_t World::addSphere(const BodyDesc& d, float radius) {
+    if (!(radius > 0.0f)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
     const b3ShapeDef sd = impl_->shape(d, 4.18879020f * radius * radius * radius);
@@ -492,7 +500,7 @@ void World::removeBody(std::uint32_t body) {
 
 std::uint32_t World::addJoint(const JointDesc& d) {
     const bool wa = d.a == kWorld, wb = d.b == kWorld;
-    if ((!wa && !hasBody(d.a)) || (!wb && !hasBody(d.b)) || (wa && wb)) return kWorld;
+    if ((!wa && !hasBody(d.a)) || (!wb && !hasBody(d.b)) || d.a == d.b) return kWorld;
     const b3BodyId ida = wa ? impl_->ground : impl_->bodies[d.a].id;
     const b3BodyId idb = wb ? impl_->ground : impl_->bodies[d.b].id;
     // Joint reference orientation depends on Box3D convention:
@@ -557,8 +565,8 @@ std::uint32_t World::addJoint(const JointDesc& d) {
             b3RevoluteJointDef jd = b3DefaultRevoluteJointDef();
             base(jd.base);
             jd.enableLimit = d.enableLimit;
-            jd.lowerAngle = d.lower;
-            jd.upperAngle = d.upper;
+            jd.lowerAngle = std::min(d.lower, d.upper);
+            jd.upperAngle = std::max(d.lower, d.upper);
             jd.enableMotor = d.enableMotor;
             jd.motorSpeed = d.motorSpeed;
             jd.maxMotorTorque = std::max(0.0f, d.maxMotorEffort);
@@ -652,6 +660,10 @@ std::uint32_t World::addJoint(const JointDesc& d) {
             id = b3CreateFilterJoint(impl_->world, &jd);
             break;
         }
+    }
+    if (!b3Joint_IsValid(id)) {
+        impl_->freeJoints.push_back(slot);
+        return kWorld;
     }
     JointRec& r = impl_->joints[slot];
     r.id = id;

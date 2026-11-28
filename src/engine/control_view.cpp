@@ -346,8 +346,8 @@ void collectView(ControlServer& s, const Scope& sc, ViewDone done) {
         std::set<int> answered;
         for (const auto& f : fetches) {
             const WinInfo* w = findWin(wins, f->window);
-            if (!w || !f->ok) continue;
-            const std::string& p = f->payload;
+            auto [fOk, p] = f->result();
+            if (!w || !fOk) continue;
             const size_t eol = p.find('\n');
             const std::string head = p.substr(0, eol);
             const uint64_t rev = head.rfind("@view ", 0) == 0 ? parseRev(head.substr(6)) : 0;
@@ -839,7 +839,7 @@ void cmdShot(ControlServer& s, const ControlCallPtr& call) {
         argv.push_back(region);
     }
     auto f = startFetch(ep, std::move(argv), n);
-    whenAll(s, {f}, 5000, [f, call]() { f->ok ? call->ok(f->payload) : call->fail(f->payload); });
+    whenAll(s, {f}, 5000, [f, call]() { auto [ok, p] = f->result(); ok ? call->ok(p) : call->fail(p); });
 }
 
 void cmdWhoHasKeys(ControlServer& s, const ControlCallPtr& call) {
@@ -870,7 +870,7 @@ void cmdClipboard(ControlServer& s, const ControlCallPtr& call) {
         if (w.focused) ep = endpointForPid(w.pid);
     if (ep.empty()) return local();
     auto f = startFetch(ep, {"clipboard", "--local"}, 0);
-    whenAll(s, {f}, 2000, [f, call]() { f->ok ? call->ok(f->payload) : call->fail(f->payload); });
+    whenAll(s, {f}, 2000, [f, call]() { auto [ok, p] = f->result(); ok ? call->ok(p) : call->fail(p); });
 }
 
 }  // namespace

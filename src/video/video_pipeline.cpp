@@ -54,7 +54,10 @@ void VideoPipeline::startWorker() {
 
 void VideoPipeline::stopWorker() {
     if (!workerRunning_) return;
-    stopWorker_ = true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopWorker_ = true;
+    }
     cvWorker_.notify_all();
     if (workerThread_.joinable()) {
         workerThread_.join();
@@ -270,7 +273,10 @@ void VideoPipeline::seekTo(TimeNs pts) {
     // the ring — see `popCurrent`.
     seekEpoch_.fetch_add(1, std::memory_order_release);
 
-    pendingSeekPts_ = pts;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pendingSeekPts_ = pts;
+    }
     cvWorker_.notify_one();
     if (clock_) clock_->seekTo(pts);
 }
@@ -569,9 +575,13 @@ void VideoPipeline::recycleCaller(Picture&& p) {
 void VideoPipeline::storeFrame(Picture& dst, const VideoFrame& frame) {
     const int w = static_cast<int>(frame.width);
     const int h = static_cast<int>(frame.height);
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
 
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    if (!frame.y || !frame.u || !frame.v ||
+        frame.strideY < w || frame.strideU < cw || frame.strideV < cw) {
+        return;
+    }
     const size_t ySize = static_cast<size_t>(w) * h;
     const size_t cSize = static_cast<size_t>(cw) * ch;
     dst.yuv.resize(ySize + cSize * 2);
@@ -736,12 +746,14 @@ void VideoPipeline::workerLoop() {
             cvCaller_.notify_all();
         }
 
+        workerSeeking_.store(true, std::memory_order_release);
         int64_t seekTarget = pendingSeekPts_.exchange(-1);
         if (seekTarget >= 0) {
             performWorkerSeek(static_cast<TimeNs>(seekTarget));
             cvCaller_.notify_all();
             continue;
         }
+        workerSeeking_.store(false, std::memory_order_release);
 
         Picture recycled;
         while (recycleQueue_.tryPop(recycled)) {

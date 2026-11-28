@@ -359,7 +359,7 @@ EyeImage resampleRgba(EyeImageView src, int dstW, int dstH) {
 void computeFftPowerMap(EyeImageView img, int fftSize, std::vector<float>& outLogNorm, EyeTiling* outTiling) {
     outLogNorm.clear();
     if (outTiling) *outTiling = EyeTiling{};
-    if (!img.valid() || fftSize < 16 || (fftSize & (fftSize - 1)) != 0) return;
+    if (!img.valid() || fftSize < 16 || fftSize > 4096 || (fftSize & (fftSize - 1)) != 0) return;
 
     const int N = fftSize;
     std::vector<double> gray(static_cast<size_t>(N) * N, 0.0);
@@ -375,7 +375,7 @@ void computeFftPowerMap(EyeImageView img, int fftSize, std::vector<float>& outLo
             mean += l;
         }
     }
-    mean /= static_cast<double>(N * N);
+    mean /= static_cast<double>(N) * static_cast<double>(N);
 
     // Detrend linear gradient plane before Hann windowing so smooth ramps
     // and directional lighting gradients do not create axis DFT leakage.

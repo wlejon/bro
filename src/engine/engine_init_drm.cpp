@@ -53,6 +53,10 @@ void Engine::initDrm(const EngineConfig& config) {
     if (cardFd < 0) {
         throw std::runtime_error("DRM initialization failed: cannot open DRM card node " + cardNode);
     }
+    struct FdGuard {
+        int fd = -1;
+        ~FdGuard() { if (fd >= 0) ::close(fd); }
+    } cardGuard{cardFd};
 
     render::VulkanContextConfig vkCfg;
     vkCfg.headless = true;
@@ -71,6 +75,8 @@ void Engine::initDrm(const EngineConfig& config) {
 
     if (!vulkanPresenter_->initKms(cardFd)) {
         LOG_WARN("Engine: VulkanPresenter::initKms failed on card %s", cardNode.c_str());
+    } else {
+        cardGuard.fd = -1;
     }
 
     viewportWidth_ = vulkanPresenter_->width() ? vulkanPresenter_->width() : static_cast<uint32_t>(config.graphics.width);

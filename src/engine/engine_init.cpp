@@ -357,7 +357,7 @@ void Engine::construct(const EngineConfig& config) {
     render::SkiaGpu* headlessSkiaGpu = nullptr;
     std::string gpuInitError;
     std::thread gpuInit;
-    double gpuMs = -1.0, gpuReadyAt = -1.0, windowDoneAt = -1.0;
+    double gpuMs = 0.0, gpuReadyAt = -1.0, windowDoneAt = -1.0;
     std::atomic<bool> gpuInitDone{false};
     struct JoinOnExit {
         std::thread& t;
@@ -781,7 +781,7 @@ void Engine::initAppRealm() {
         document_->setAnimationManager(&animationManager_);
         document_->setWebAnimationManager(&webAnimationManager_);
         document_->resolveStyles();
-        document_->performLayout(static_cast<float>(viewportWidth_),
+        document_->performLayout(static_cast<float>(contentWidth()),
                                  static_cast<float>(contentHeight()), *textMetrics_);
         updateDocumentHeight();
         if (aotBuildDir_.empty()) syncIframes();

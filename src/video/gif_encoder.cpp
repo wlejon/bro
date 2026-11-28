@@ -130,19 +130,21 @@ void medianCut(const std::vector<RGBPixel>& opaque,
 void mapToIndices(const uint8_t* rgba, int srcStride, int w, int h,
                   const std::vector<RGBPixel>& palette, int paletteOffset,
                   std::vector<uint8_t>& outIndices) {
+    if (w <= 0 || h <= 0 || !rgba) { outIndices.clear(); return; }
     outIndices.assign(static_cast<size_t>(w) * h, 0);
-    if (palette.empty()) return;
+    if (palette.empty() || paletteOffset < 0 || paletteOffset >= 256) return;
+    const size_t maxPal = std::min(palette.size(), static_cast<size_t>(256 - paletteOffset));
 
     for (int y = 0; y < h; ++y) {
-        const uint8_t* src = rgba + y * srcStride;
-        uint8_t* dst = outIndices.data() + y * w;
+        const uint8_t* src = rgba + static_cast<size_t>(y) * srcStride;
+        uint8_t* dst = outIndices.data() + static_cast<size_t>(y) * w;
         for (int x = 0; x < w; ++x) {
             const uint8_t a = src[3];
             if (a < 128) { dst[x] = 0; src += 4; continue; }
             const int r = src[0], g = src[1], b = src[2];
             int bestIdx = paletteOffset;
             int bestDist = INT32_MAX;
-            for (size_t i = 0; i < palette.size(); ++i) {
+            for (size_t i = 0; i < maxPal; ++i) {
                 const auto& p = palette[i];
                 const int dr = r - p.r, dg = g - p.g, db = b - p.b;
                 const int d = dr*dr + dg*dg + db*db;
@@ -286,8 +288,9 @@ public:
         }
         // The GIF header stores each side in 16 bits; a larger size would be
         // written truncated while the frame buffers were sized to the full one.
-        if (cfg_.width > 65535 || cfg_.height > 65535) {
-            setErr("width/height must be at most 65535 (the GIF format's limit)");
+        if (cfg_.width > 65535 || cfg_.height > 65535 ||
+            static_cast<uint64_t>(cfg_.width) * static_cast<uint64_t>(cfg_.height) > 16ULL * 1024 * 1024) {
+            setErr("width/height must be at most 65535 and <= 16M pixels");
             if (err) *err = lastErr_;
             return false;
         }
@@ -313,18 +316,27 @@ public:
 
         // NETSCAPE 2.0 application extension (loop forever / N times)
         writeNetscapeLoop(cfg_.loopCount);
+        if (std::ferror(f_)) {
+            std::fclose(f_);
+            f_ = nullptr;
+            setErr("I/O error writing GIF header");
+            if (err) *err = lastErr_;
+            return false;
+        }
         return true;
     }
 
     bool addFrameRGBA(const uint8_t* rgba, int srcStride) override {
         if (!f_) { setErr("encoder closed"); return false; }
+        if (!rgba) { setErr("null rgba frame"); return false; }
         if (srcStride <= 0) srcStride = cfg_.width * 4;
+        else if (srcStride < cfg_.width * 4) { setErr("srcStride too small"); return false; }
 
         const int targetColors = (1 << cfg_.paletteBits) - 1;  // -1 for transparent slot
         std::vector<RGBPixel> opaque;
         opaque.reserve(static_cast<size_t>(cfg_.width) * cfg_.height);
         for (int y = 0; y < cfg_.height; ++y) {
-            const uint8_t* src = rgba + y * srcStride;
+            const uint8_t* src = rgba + static_cast<size_t>(y) * srcStride;
             for (int x = 0; x < cfg_.width; ++x) {
                 if (src[3] >= 128) {
                     opaque.push_back({src[0], src[1], src[2]});
@@ -364,6 +376,10 @@ public:
         // GIF spec: min code size must be >= 2.
         const int minCs = std::max(2, ctBits);
         encodeLZW(indices, minCs, f_);
+        if (std::ferror(f_)) {
+            setErr("I/O error writing GIF frame");
+            return false;
+        }
         ++framesWritten_;
         nextDelayCs_ = cfg_.delayCs;
         return true;
@@ -378,8 +394,13 @@ public:
         if (!f_) return true;
         const uint8_t trailer = 0x3B;
         std::fwrite(&trailer, 1, 1, f_);
-        std::fclose(f_);
+        const bool hadErr = std::ferror(f_) != 0;
+        const bool closeOk = std::fclose(f_) == 0;
         f_ = nullptr;
+        if (hadErr || !closeOk) {
+            setErr("I/O error finishing GIF");
+            return false;
+        }
         return true;
     }
 
@@ -425,7 +446,8 @@ private:
         writeU16LE(f_, static_cast<uint16_t>(cfg_.width));
         writeU16LE(f_, static_cast<uint16_t>(cfg_.height));
         // packed: local color table flag + ctBits-1 in low 3 bits
-        const uint8_t packed = static_cast<uint8_t>(0x80 | ((ctBits - 1) & 0x07));
+        const int clampedBits = std::clamp(ctBits, 1, 8);
+        const uint8_t packed = static_cast<uint8_t>(0x80 | ((clampedBits - 1) & 0x07));
         std::fwrite(&packed, 1, 1, f_);
     }
 

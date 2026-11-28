@@ -422,7 +422,7 @@ int32_t RollbackSession::predictedInputFor(uint32_t frame, uint32_t playerId) co
 RollbackAdvanceResult RollbackSession::advanceFrameSingle(int32_t localInput) {
     std::vector<int32_t> inputs(playerCount_, 0);
     inputs[localPlayerId_] = localInput;
-    const uint32_t mask = (1u << localPlayerId_);
+    const uint32_t mask = (localPlayerId_ < 32u) ? (1u << localPlayerId_) : 0u;
     return advanceFrame(inputs, mask);
 }
 
@@ -441,7 +441,7 @@ RollbackAdvanceResult RollbackSession::advanceFrame(std::span<const int32_t> pro
             // Already confirmed via an earlier receiveRemoteInput(f, p, ...)
             continue;
         }
-        const bool wasProvided = (p < providedInputs.size()) && (((providedMask >> p) & 1u) != 0u);
+        const bool wasProvided = (p < providedInputs.size()) && (p < 32u) && (((providedMask >> p) & 1u) != 0u);
         if (wasProvided) {
             rec.inputs[p] = providedInputs[p];
             if (p == localPlayerId_) {
@@ -491,6 +491,11 @@ RollbackRemoteInputResult RollbackSession::receiveRemoteInput(uint32_t frame,
     out.desyncDetected = desyncDetected_;
 
     if (playerId >= playerCount_) {
+        return out;
+    }
+
+    const uint32_t maxAhead = std::max<uint32_t>(maxRollbackFrames_, 1024u);
+    if (frame > currentFrame_ + maxAhead) {
         return out;
     }
 
@@ -661,10 +666,12 @@ ReplayVerifyResult RollbackSession::verifyReplay(std::span<const uint8_t> replay
     uint32_t frames = readU32LE(replayBytes, 12);
     uint32_t initSize = readU32LE(replayBytes, 16);
     uint64_t expectedCs = readU64LE(replayBytes, 20);
-    if (version != 1u || players == 0u) return res;
+    if (version != 1u || players == 0u || players > 32u) return res;
 
-    size_t needed = 28u + static_cast<size_t>(initSize) +
-                    static_cast<size_t>(frames) * static_cast<size_t>(players) * sizeof(uint32_t);
+    const size_t headerAndInit = 28u + static_cast<size_t>(initSize);
+    const size_t perFrame = static_cast<size_t>(players) * sizeof(uint32_t);
+    if (static_cast<uint64_t>(frames) > (SIZE_MAX - headerAndInit) / perFrame) return res;
+    size_t needed = headerAndInit + static_cast<size_t>(frames) * perFrame;
     if (replayBytes.size() < needed) return res;
 
     std::vector<uint8_t> state(replayBytes.begin() + 28, replayBytes.begin() + 28 + initSize);

@@ -1,6 +1,8 @@
 #include "util/crash_reports.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -49,6 +52,7 @@ std::string readTail(const fs::path& p, size_t maxBytes) {
     if (!in) return {};
     in.seekg(0, std::ios::end);
     const std::streamoff size = in.tellg();
+    if (size <= 0) return {};
     const std::streamoff from = size > static_cast<std::streamoff>(maxBytes) ? size - static_cast<std::streamoff>(maxBytes) : 0;
     in.seekg(from);
     std::string out(static_cast<size_t>(size - from), '\0');
@@ -112,15 +116,42 @@ std::string hostName() {
 }
 
 #ifdef BRO_HAVE_CURL
+std::atomic<bool> g_cancelReports{false};
+
+std::string urlEncode(const std::string& s) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0x0F]);
+            out.push_back(kHex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+bool isHttpUrl(const std::string& url) {
+    return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
+}
+
+int curlProgress(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return g_cancelReports.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
 size_t discard(char*, size_t size, size_t n, void*) { return size * n; }
 
 // One file of a report, POSTed as its body; true when the receiver took it.
 bool post(const CrashReportInfo& info, const std::string& report, const char* file, const std::string& kind,
           const std::string& body) {
+    if (!isHttpUrl(info.url) || g_cancelReports.load(std::memory_order_relaxed)) return false;
     CURL* easy = curl_easy_init();
     if (!easy) return false;
-    const std::string url = info.url + (info.url.find('?') == std::string::npos ? "?" : "&") + "report=" + report +
-                            "&file=" + file;
+    const std::string url = info.url + (info.url.find('?') == std::string::npos ? "?" : "&") +
+                            "report=" + urlEncode(report) + "&file=" + urlEncode(file);
     struct curl_slist* headers = nullptr;
     auto add = [&](const char* name, const std::string& value) {
         // Header values stay on one line.
@@ -144,6 +175,8 @@ bool post(const CrashReportInfo& info, const std::string& report, const char* fi
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(easy, CURLOPT_TIMEOUT, 120L);
     curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, curlProgress);
     curl_easy_setopt(easy, CURLOPT_USERAGENT, "bro-crash-report");
     const CURLcode rc = curl_easy_perform(easy);
     long status = 0;
@@ -248,9 +281,42 @@ void noteCleanExit() {
     std::fflush(stderr);
 }
 
+namespace {
+std::mutex g_reportMu;
+std::thread g_reportThread;
+bool g_reportAtexitRegistered = false;
+
+void joinReportThreadAtExit() {
+#ifdef BRO_HAVE_CURL
+    g_cancelReports.store(true, std::memory_order_relaxed);
+#endif
+    std::thread t;
+    {
+        std::lock_guard<std::mutex> lk(g_reportMu);
+        if (g_reportThread.joinable()) t = std::move(g_reportThread);
+    }
+    if (t.joinable()) t.join();
+}
+} // namespace
+
 void sendCrashReports(const std::string& logDir, const CrashReportInfo& info) {
     if (info.url.empty() || logDir.empty()) return;
-    std::thread([logDir, info] { sendPendingCrashReports(logDir, info); }).detach();
+    if (info.url.rfind("https://", 0) != 0 && info.url.rfind("http://", 0) != 0) return;
+    std::thread prev;
+    {
+        std::lock_guard<std::mutex> lk(g_reportMu);
+        if (!g_reportAtexitRegistered) {
+            std::atexit(joinReportThreadAtExit);
+            g_reportAtexitRegistered = true;
+        }
+        if (g_reportThread.joinable()) prev = std::move(g_reportThread);
+    }
+    if (prev.joinable()) prev.join();
+    std::lock_guard<std::mutex> lk(g_reportMu);
+#ifdef BRO_HAVE_CURL
+    g_cancelReports.store(false, std::memory_order_relaxed);
+#endif
+    g_reportThread = std::thread([logDir, info] { sendPendingCrashReports(logDir, info); });
 }
 
 } // namespace bro::util

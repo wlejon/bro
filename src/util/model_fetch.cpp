@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -154,6 +155,10 @@ void commonOpts(CURL* easy, const std::string& url, ModelFetchJob* job) {
     curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https,file");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#endif
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 20L);
     // A stalled transfer (under 1 byte/s for 60 s) is an error, retried.
     curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
@@ -165,8 +170,13 @@ void commonOpts(CURL* easy, const std::string& url, ModelFetchJob* job) {
 }
 
 size_t toString(void* data, size_t size, size_t nmemb, void* userp) {
-    static_cast<std::string*>(userp)->append(static_cast<const char*>(data), size * nmemb);
-    return size * nmemb;
+    static constexpr size_t kMaxListingBytes = 16u * 1024u * 1024u;
+    if (size != 0 && nmemb > kMaxListingBytes / size) return 0;
+    const size_t n = size * nmemb;
+    auto* s = static_cast<std::string*>(userp);
+    if (s->size() > kMaxListingBytes || n > kMaxListingBytes - s->size()) return 0;
+    s->append(static_cast<const char*>(data), n);
+    return n;
 }
 
 enum class Got { Ok, NotFound, Transient, Fatal, Cancelled };
@@ -237,11 +247,15 @@ Got listTree(ModelFetchJob* job, const ModelSource& src, const std::string& dir,
         if (type != "file") continue;
         FileEntry f;
         f.path = path;
-        f.size = e.get("size").isNumber() ? static_cast<uint64_t>(e.get("size").number) : 0;
+        auto numU64 = [](const JsonValue& jv) -> uint64_t {
+            if (!jv.isNumber() || !std::isfinite(jv.number) || jv.number < 0.0 || jv.number > 1e16) return 0;
+            return static_cast<uint64_t>(jv.number);
+        };
+        f.size = numU64(e.get("size"));
         const JsonValue& lfs = e.get("lfs");
         if (lfs.isObject() && lfs.get("oid").isString()) {
             f.sha256 = lfs.get("oid").string;
-            if (lfs.get("size").isNumber()) f.size = static_cast<uint64_t>(lfs.get("size").number);
+            if (lfs.get("size").isNumber()) f.size = numU64(lfs.get("size"));
         } else {
             f.sha1 = e.get("oid").string;
         }
@@ -388,8 +402,15 @@ FileResult fetchFile(ModelFetchJob* job, const ModelSource& src, const FileEntry
                                                                                 : "sha256 " + f.sha256),
                     "integrity"};
         }
-        fs::remove(dest, ec);
         fs::rename(part, dest, ec);
+#if defined(_WIN32)
+        if (ec) {
+            std::error_code rmEc;
+            fs::remove(dest, rmEc);
+            ec.clear();
+            fs::rename(part, dest, ec);
+        }
+#endif
         if (ec) return {Got::Fatal, "cannot rename " + part.string() + ": " + ec.message(), "io"};
         return {Got::Ok, {}, {}};
     }
@@ -468,7 +489,10 @@ void ModelFetchJob::run() {
         const fs::path target = (stage / fs::path(rel)).lexically_normal();
         // A listing naming a path outside the folder is not one to trust.
         const std::string ts = target.string(), ss = stage.string();
-        if (rel.empty() || ts.size() <= ss.size() || ts.compare(0, ss.size(), ss) != 0) {
+        const bool withinStage = ts.size() > ss.size() && ts.compare(0, ss.size(), ss) == 0 &&
+                                 (ss.back() == '/' || ss.back() == '\\' ||
+                                  ts[ss.size()] == '/' || ts[ss.size()] == '\\');
+        if (rel.empty() || !withinStage) {
             finish(State::Failed, {}, "the listing names an unsafe path: " + f.path, "integrity");
             return;
         }

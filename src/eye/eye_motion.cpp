@@ -13,9 +13,19 @@
 namespace bro::eye {
 namespace {
 
-std::vector<EyeImage> normalizeFrames(const std::vector<EyeImageView>& frames, int& outW, int& outH) {
-    outW = frames[0].width;
-    outH = frames[0].height;
+std::vector<EyeImage> normalizeFrames(const std::vector<EyeImageView>& frames, int& outW, int& outH,
+                                      std::vector<size_t>& outOrigIndices) {
+    outW = 0;
+    outH = 0;
+    outOrigIndices.clear();
+    for (const auto& f : frames) {
+        if (f.valid()) {
+            outW = f.width;
+            outH = f.height;
+            break;
+        }
+    }
+    if (outW <= 0 || outH <= 0) return {};
     const int longSide = std::max(outW, outH);
     if (longSide > 320) {
         const double s = 320.0 / longSide;
@@ -24,9 +34,11 @@ std::vector<EyeImage> normalizeFrames(const std::vector<EyeImageView>& frames, i
     }
     std::vector<EyeImage> scaled;
     scaled.reserve(frames.size());
-    for (const auto& f : frames) {
-        if (!f.valid()) continue;
-        scaled.push_back(resampleRgba(f, outW, outH));
+    outOrigIndices.reserve(frames.size());
+    for (size_t i = 0; i < frames.size(); ++i) {
+        if (!frames[i].valid()) continue;
+        scaled.push_back(resampleRgba(frames[i], outW, outH));
+        outOrigIndices.push_back(i);
     }
     return scaled;
 }
@@ -49,7 +61,8 @@ EyeMotionResult analyzeMotion(const std::vector<EyeImageView>& frames, const Eye
     if (frames.size() < 2 || !frames[0].valid()) return res;
 
     int w = 0, h = 0;
-    std::vector<EyeImage> work = normalizeFrames(frames, w, h);
+    std::vector<size_t> origIndices;
+    std::vector<EyeImage> work = normalizeFrames(frames, w, h, origIndices);
     if (work.size() < 2) return res;
 
     res.width = frames[0].width;
@@ -122,10 +135,14 @@ EyeMotionResult analyzeMotion(const std::vector<EyeImageView>& frames, const Eye
             step.centroidX = wxSum / wSum;
             step.centroidY = wySum / wSum;
         }
-        std::nth_element(des.begin(), des.begin() + static_cast<size_t>(0.95 * pxCount), des.end());
-        step.deltaEP95 = des[static_cast<size_t>(0.95 * (pxCount - 1))];
+        if (!des.empty()) {
+            const size_t p95Idx = static_cast<size_t>(0.95 * (des.size() - 1));
+            std::nth_element(des.begin(), des.begin() + p95Idx, des.end());
+            step.deltaEP95 = des[p95Idx];
+        }
 
-        const EyeComparison cmp = compareImages(a.view(), b.view(), {4, 4, static_cast<int>(std::lround(opts.threshold))});
+        const int thresh = std::isfinite(opts.threshold) ? static_cast<int>(std::lround(opts.threshold)) : 5;
+        const EyeComparison cmp = compareImages(a.view(), b.view(), {4, 4, thresh});
         step.ssim = cmp.ssim;
         step.staticStep = (step.changedRatio < 0.001 && step.deltaEMean < 0.15);
         if (step.staticStep) ++res.staticPairCount;
@@ -173,7 +190,7 @@ EyeMotionResult analyzeMotion(const std::vector<EyeImageView>& frames, const Eye
         dts.reserve(nSteps);
         double dtSum = 0.0;
         for (size_t k = 0; k < nSteps; ++k) {
-            const double dt = std::max(0.0, opts.timestampsMs[k + 1] - opts.timestampsMs[k]);
+            const double dt = std::max(0.0, opts.timestampsMs[origIndices[k + 1]] - opts.timestampsMs[origIndices[k]]);
             res.steps[k].dtMs = dt;
             dts.push_back(dt);
             dtSum += dt;

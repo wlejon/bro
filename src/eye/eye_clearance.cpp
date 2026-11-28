@@ -311,27 +311,29 @@ EyeClearanceResult analyzeClearance(scene::SceneGraph& graph,
                 p[2] = static_cast<uint8_t>(std::clamp(luma * 0.78 + 26.0, 0.0, 255.0));
                 p[3] = 255;
             }
-            const float cw = static_cast<float>(graph.canvasWidth() > 0 ? graph.canvasWidth() : w);
-            const float ch = static_cast<float>(graph.canvasHeight() > 0 ? graph.canvasHeight() : h);
-            for (size_t ci = 0; ci < std::min<size_t>(res.collisions.size(), 18); ++ci) {
-                const auto& c = res.collisions[ci];
-                float lx = 0.0f, ly = 0.0f, depth = 0.0f;
-                if (!graph.projectLocal({static_cast<float>(c.centroid[0]), static_cast<float>(c.centroid[1]), static_cast<float>(c.centroid[2])},
-                                        lx, ly, depth) || depth <= 0.0f) {
-                    continue;
+            const float cw = static_cast<float>(graph.canvasWidth() > 0 ? graph.canvasWidth() : std::max(1, w));
+            const float ch = static_cast<float>(graph.canvasHeight() > 0 ? graph.canvasHeight() : std::max(1, h));
+            if (img.width >= 14 && img.height >= 14) {
+                for (size_t ci = 0; ci < std::min<size_t>(res.collisions.size(), 18); ++ci) {
+                    const auto& c = res.collisions[ci];
+                    float lx = 0.0f, ly = 0.0f, depth = 0.0f;
+                    if (!graph.projectLocal({static_cast<float>(c.centroid[0]), static_cast<float>(c.centroid[1]), static_cast<float>(c.centroid[2])},
+                                            lx, ly, depth) || depth <= 0.0f) {
+                        continue;
+                    }
+                    const int px = std::clamp(static_cast<int>(std::lround((lx / cw) * img.width)), 6, img.width - 7);
+                    const int py = std::clamp(static_cast<int>(std::lround((ly / ch) * img.height)), 6, img.height - 7);
+                    const uint8_t cr = c.dynamic ? 255 : 255;
+                    const uint8_t cg = c.dynamic ? 68 : 185;
+                    const uint8_t cb = c.dynamic ? 82 : 60;
+                    draw::drawCircle(img, px, py, 9, 2, cr, cg, cb, 245);
+                    draw::drawLine(img, px - 12, py, px + 12, py, 1, cr, cg, cb, 220);
+                    draw::drawLine(img, px, py - 12, px, py + 12, 1, cr, cg, cb, 220);
+                    char tag[96];
+                    std::snprintf(tag, sizeof(tag), "%s x %s (%dt@p%d)", c.nodeA.c_str(), c.nodeB.c_str(), c.hitTriangles, c.poseIndex);
+                    draw::drawText(img, std::clamp(px + 10, 4, std::max(4, img.width - 210)),
+                                   std::clamp(py - 8, 4, std::max(4, img.height - 14)), tag, 1, cr, cg, cb, true);
                 }
-                const int px = std::clamp(static_cast<int>(std::lround((lx / cw) * img.width)), 6, img.width - 7);
-                const int py = std::clamp(static_cast<int>(std::lround((ly / ch) * img.height)), 6, img.height - 7);
-                const uint8_t cr = c.dynamic ? 255 : 255;
-                const uint8_t cg = c.dynamic ? 68 : 185;
-                const uint8_t cb = c.dynamic ? 82 : 60;
-                draw::drawCircle(img, px, py, 9, 2, cr, cg, cb, 245);
-                draw::drawLine(img, px - 12, py, px + 12, py, 1, cr, cg, cb, 220);
-                draw::drawLine(img, px, py - 12, px, py + 12, 1, cr, cg, cb, 220);
-                char tag[96];
-                std::snprintf(tag, sizeof(tag), "%s x %s (%dt@p%d)", c.nodeA.c_str(), c.nodeB.c_str(), c.hitTriangles, c.poseIndex);
-                draw::drawText(img, std::clamp(px + 10, 4, std::max(4, img.width - 210)),
-                               std::clamp(py - 8, 4, std::max(4, img.height - 14)), tag, 1, cr, cg, cb, true);
             }
             char banner[96];
             if (res.ok) {

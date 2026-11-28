@@ -217,7 +217,7 @@ struct Structure::Impl {
             float ch[3];
             for (int k = 0; k < 3; k++) {
                 m.h[k] = std::max(md.h[k], 0.005f);
-                n[k] = std::max(1, static_cast<int>(std::floor(2.0f * m.h[k] / chunk + 0.5f)));
+                n[k] = std::clamp(static_cast<int>(std::floor(2.0f * m.h[k] / chunk + 0.5f)), 1, 64);
                 ch[k] = m.h[k] / static_cast<float>(n[k]);
             }
             m.cell0 = static_cast<std::uint32_t>(cells.size());
@@ -353,10 +353,18 @@ struct Structure::Impl {
 
     template <class F>
     void eachGrid(V3 mn, V3 mx, F&& f, bool make) {
+        if (!std::isfinite(mn.x) || !std::isfinite(mn.y) || !std::isfinite(mn.z) ||
+            !std::isfinite(mx.x) || !std::isfinite(mx.y) || !std::isfinite(mx.z) ||
+            mn.x > mx.x || mn.y > mx.y || mn.z > mx.z) {
+            return;
+        }
         const auto cell = [](float v) { return static_cast<int>(std::floor(v / kGridCell)); };
-        for (int x = cell(mn.x); x <= cell(mx.x); x++) {
-            for (int y = cell(mn.y); y <= cell(mx.y); y++) {
-                for (int z = cell(mn.z); z <= cell(mx.z); z++) {
+        const int x0 = cell(mn.x), x1 = std::min(cell(mx.x), x0 + 128);
+        const int y0 = cell(mn.y), y1 = std::min(cell(mx.y), y0 + 128);
+        const int z0 = cell(mn.z), z1 = std::min(cell(mx.z), z0 + 128);
+        for (int x = x0; x <= x1; x++) {
+            for (int y = y0; y <= y1; y++) {
+                for (int z = z0; z <= z1; z++) {
                     if (make) {
                         f(grid[gridKey(x, y, z)]);
                     } else {
@@ -940,6 +948,14 @@ struct Structure::Impl {
 
     void strikes(float dt) {
         if (blows.empty()) return;
+        std::sort(blows.begin(), blows.end(), [](const Blow& a, const Blow& b) {
+            if (a.member != b.member) return a.member < b.member;
+            if (a.other != b.other) return a.other < b.other;
+            if (a.point.x != b.point.x) return a.point.x < b.point.x;
+            if (a.point.y != b.point.y) return a.point.y < b.point.y;
+            if (a.point.z != b.point.z) return a.point.z < b.point.z;
+            return a.energy < b.energy;
+        });
         std::vector<std::uint32_t> freed;
         bool any = false;
         for (const Blow& b : blows) {
@@ -963,7 +979,8 @@ struct Structure::Impl {
             float carried = 0;
             for (std::uint32_t c : freed) carried += cells[c].mass;
             if (mass > 0) {
-                const float keep = had > used ? std::sqrt(1.0f - used / had) : 0.0f;
+                const float ratio = (used < had) ? std::max(0.0f, 1.0f - used / had) : 0.0f;
+                const float keep = std::sqrt(ratio);
                 v = v * (keep * mass / (mass + carried));
                 to(lin, v);
                 world.setVelocity(b.other, lin, ang);
@@ -1021,7 +1038,7 @@ struct Structure::Impl {
             if (block.size() < cells.size()) block.resize(cells.size());
             for (std::size_t i = rest; i < near.size(); i++) {
                 const std::uint32_t c = near[i].second;
-                const int band = std::min(static_cast<int>(std::log2(std::max(near[i].first, reach) / reach)), 8);
+                const int band = std::clamp(static_cast<int>(std::log2(std::max(near[i].first, reach) / reach)), 0, 8);
                 const float across = 2.0f * chunk * static_cast<float>(1 << band);
                 const V3 r = (cells[c].p - at) * (1.0f / across);
                 block[c] = gridKey(static_cast<int>(std::floor(r.x)), static_cast<int>(std::floor(r.y)), static_cast<int>(std::floor(r.z))) ^
@@ -1092,7 +1109,7 @@ struct Structure::Impl {
     // whole body, in the space it was built in. Returns whether a joint let go.
     bool strain(std::uint32_t pi, V3 force, std::vector<std::uint32_t>& out) {
         const Piece& p = pieces[pi];
-        if (p.cells.size() < 4) return false;
+        if (p.cells.size() < 4 || !(p.mass > 0.0f)) return false;
         const float f = length(force);
         if (!(f > 0.5f * p.mass * g)) return false;
         const V3 dir = force * (1.0f / f);
@@ -1173,7 +1190,7 @@ struct Structure::Impl {
     // `force` is the push on the whole body, in the space it was built in.
     bool bend(std::uint32_t pi, V3 force, float window) {
         const Piece& p = pieces[pi];
-        if (p.cells.size() < kBeam) return false;
+        if (p.cells.size() < kBeam || !(p.mass > 0.0f) || !(window > 0.0f)) return false;
         if (!(length(force) > 0.5f * p.mass * g)) return false;
         const V3 acc = force * (1.0f / p.mass);
         const std::int32_t own = cells[p.cells[0]].piece;
@@ -1595,6 +1612,7 @@ void Structure::after(float dt) {
                     float lin[3], ang[3];
                     s.world.velocity(p.body, lin, ang);
                     s2 = dot(from(lin), from(lin));
+                    if (!std::isfinite(s2)) s2 = 0.0f;
                 }
                 cands.push_back({static_cast<int>(p.cells.size()), s2, pi});
             }

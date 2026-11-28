@@ -90,7 +90,7 @@ public:
     void startThread();
 
     // True once a worker thread is running (Windowed/Server).
-    bool threaded() const { return thread_.joinable(); }
+    bool threaded() const;
 
     // Register a tenant. The subsystem drains `ring` each pump and calls
     // `process(drained, n)` on the inference thread. The shared_ptr keeps the
@@ -156,11 +156,13 @@ private:
     // the worker's applied count catches up (commands apply in FIFO order).
     // The worker's pacing wait also sits on cv_, so a pushed command wakes
     // it immediately instead of waiting out the drain interval.
-    std::mutex                 m_;
+    mutable std::mutex         m_;
+    std::recursive_mutex       inlineMu_;  // serializes non-threaded inline operations
     std::condition_variable    cv_;
     std::deque<Command>        cmdQueue_;
     std::uint64_t              cmdsPushed_  = 0;
     std::uint64_t              cmdsApplied_ = 0;
+    bool                       started_     = false;
     bool                       shutdown_    = false;
 
     std::vector<Task>          tasks_;     // worker-owned

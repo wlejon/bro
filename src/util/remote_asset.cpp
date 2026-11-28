@@ -5,6 +5,7 @@
 #include "util/user_dirs.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -114,8 +115,12 @@ std::string readFile(const std::string& path) {
 
 #ifdef BRO_HAVE_CURL
 size_t writeToString(void* data, size_t size, size_t nmemb, void* userp) {
+    static constexpr size_t kMaxAssetBytes = 128u * 1024u * 1024u;
+    if (size != 0 && nmemb > kMaxAssetBytes / size) return 0;
     const size_t n = size * nmemb;
-    static_cast<std::string*>(userp)->append(static_cast<char*>(data), n);
+    auto* s = static_cast<std::string*>(userp);
+    if (s->size() > kMaxAssetBytes || n > kMaxAssetBytes - s->size()) return 0;
+    s->append(static_cast<char*>(data), n);
     return n;
 }
 
@@ -130,6 +135,10 @@ std::string httpGet(const std::string& url, long& status, std::string& error) {
     curl_easy_setopt(easy, CURLOPT_WRITEDATA, &body);
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#endif
     curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(easy, CURLOPT_USERAGENT, "bro");
@@ -236,7 +245,8 @@ std::string fetchRemoteCached(const std::string& url) {
         std::filesystem::path(cached).parent_path(), ec);
     // Write through a temporary and rename, so a killed run cannot leave a
     // truncated file that every later run then happily serves from cache.
-    const std::string tmp = cached + ".part";
+    static std::atomic<uint64_t> tmpSeq{0};
+    const std::string tmp = cached + ".part." + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (out) out.write(body.data(), static_cast<std::streamsize>(body.size()));

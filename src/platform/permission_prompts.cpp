@@ -136,11 +136,13 @@ AskResult ask(const std::string& endpoint, const Question& q) {
     // call it hung); a quit ends the wait with no answer.
     const bool pump = !desktop::isHeadless();
     bool shut = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     std::unique_lock<std::mutex> lk(mu);
     while (!done) {
-        if (!shut && util::interrupted()) {
+        if (!shut && (util::interrupted() || std::chrono::steady_clock::now() >= deadline)) {
             shut = true;
             stream->shutdown();
+            if (util::interrupted() || std::chrono::steady_clock::now() >= deadline) break;
         }
         lk.unlock();
         if (pump) pumpEvents();
@@ -202,7 +204,7 @@ struct Server::Impl final : brolink::LoopHandler {
             {
                 std::lock_guard<std::mutex> lk(mu);
                 outstanding.insert(id);
-                events.push_back(std::move(e));
+                if (events.size() < 1024) events.push_back(std::move(e));
             }
             util::wakeMainLoop();
         }

@@ -182,10 +182,11 @@ bool controlGrabScreen(Engine& engine, std::vector<uint8_t>& rgba, uint32_t& wid
 void controlWhenGrabbable(ControlServer& s, std::function<void()> then) {
     Engine& e = s.engine();
     render::VulkanPresenter* p = e.vulkanPresenter();
-    if (e.displayMode() != DisplayMode::Windowed || e.isDesktopShell() || !p || p->isHeadless() ||
-        p->capturePresents())
+    if (e.displayMode() != DisplayMode::Windowed || e.isDesktopShell() || !p || p->isHeadless())
         return then();
-    // Read back one present, then stop: an idle window presents again for it.
+    // Read back one present, then stop once all concurrent callers finish.
+    static std::atomic<int> s_grabbableWaiters{0};
+    s_grabbableWaiters.fetch_add(1, std::memory_order_relaxed);
     p->setCapturePresents(true);
     e.presentNextFrame();
     const uint64_t serial = p->readbackSerial();
@@ -198,7 +199,9 @@ void controlWhenGrabbable(ControlServer& s, std::function<void()> then) {
             return false;
         }
         then();
-        if (p) p->setCapturePresents(false);
+        if (s_grabbableWaiters.fetch_sub(1, std::memory_order_relaxed) <= 1 && p) {
+            p->setCapturePresents(false);
+        }
         return true;
     });
 }
@@ -344,8 +347,15 @@ void screenshotNow(ControlServer& s, const ControlCallPtr& call) {
     const int ow = std::max(1, static_cast<int>(std::lround(cw * scale)));
     const int oh = std::max(1, static_cast<int>(std::lround(ch * scale)));
 
-    // The encode (tens of ms at full size) does not hold the frame loop.
+    // The encode (tens of ms at full size) does not hold the frame loop, bounded
+    // to 4 concurrent encoders to avoid memory exhaustion under bursts.
+    static std::atomic<int> s_activeEncodes{0};
+    if (s_activeEncodes.load(std::memory_order_relaxed) >= 4) {
+        return call->fail("too many concurrent screenshot encodes in progress");
+    }
+    s_activeEncodes.fetch_add(1, std::memory_order_relaxed);
     std::thread([call, path, rgba = std::move(rgba), w, cx, cy, cw, ch, ow, oh]() {
+        struct Dec { ~Dec() { s_activeEncodes.fetch_sub(1, std::memory_order_relaxed); } } dec;
         const uint8_t* src = rgba.data() + (static_cast<size_t>(cy) * w + cx) * 4;
         std::vector<uint8_t> out;
         const uint8_t* pixels = src;

@@ -6,6 +6,7 @@
 #include "util/log.h"
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -35,7 +36,11 @@ constexpr uint32_t kChatMemberLeftMask = 0x0002 /*Left*/ | 0x0004 /*Disconnected
 constexpr int kEResultOK = 1;
 constexpr int kEVoiceResultOK = 0;
 
+#ifdef _WIN32
 #pragma pack(push, 8)
+#else
+#pragma pack(push, 4)
+#endif
 struct PersonaStateChange_t {
     uint64_t m_ulSteamID;
     int      m_nChangeFlags;
@@ -197,7 +202,9 @@ void SteamService::decodeVoice(uint32_t subscriberId, uint32_t reqId,
     c->subscriberId = subscriberId;
     c->reqId = reqId;
     c->i32 = desiredSampleRate;
-    c->bytes.assign(compressed, compressed + len);
+    if (compressed && len > 0) {
+        c->bytes.assign(compressed, compressed + len);
+    }
     postCommand(c);
 }
 
@@ -338,12 +345,17 @@ void SteamService::dispatchCallback(const CallbackMsg_t& msg) {
         case kCbGameRichPresenceJoinRequest:
             if (msg.m_pubParam && msg.m_cubParam >= (int)sizeof(GameRichPresenceJoinRequested_t)) {
                 auto* p = reinterpret_cast<const GameRichPresenceJoinRequested_t*>(msg.m_pubParam);
-                emitToAll(SteamEvent::JoinRequested, p->m_steamIDFriend, p->m_rgchConnect);
+                const size_t cLen = strnlen(p->m_rgchConnect, sizeof(p->m_rgchConnect));
+                emitToAll(SteamEvent::JoinRequested, p->m_steamIDFriend,
+                          std::string(p->m_rgchConnect, cLen));
             }
             break;
 
         case kCbSteamAPICallCompleted: {
-            if (!msg.m_pubParam || !api_.ManualDispatch_GetAPICallResult) break;
+            if (!msg.m_pubParam || msg.m_cubParam < (int)sizeof(SteamAPICallCompleted_t) ||
+                !api_.ManualDispatch_GetAPICallResult) {
+                break;
+            }
             auto* cc = reinterpret_cast<const SteamAPICallCompleted_t*>(msg.m_pubParam);
             auto it = pendingCalls_.find(cc->m_hAsyncCall);
             if (it == pendingCalls_.end()) break;

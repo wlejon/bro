@@ -65,7 +65,9 @@ inline const uint8_t* glyph5x7(char c) {
 
 inline void putPx(EyeImage& img, int x, int y, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     if (x < 0 || y < 0 || x >= img.width || y >= img.height) return;
-    uint8_t* p = img.rgba.data() + (static_cast<size_t>(y) * img.width + x) * 4;
+    const size_t idx = (static_cast<size_t>(y) * img.width + x) * 4;
+    if (idx + 3 >= img.rgba.size()) return;
+    uint8_t* p = img.rgba.data() + idx;
     if (a == 255) {
         p[0] = r; p[1] = g; p[2] = b; p[3] = 255;
     } else if (a > 0) {
@@ -163,6 +165,9 @@ inline EyeImage fitPanel(EyeImageView src, int maxDim) {
 }
 
 inline void blitPanel(EyeImage& dst, int dx, int dy, const EyeImage& src) {
+    if (src.width <= 0 || src.height <= 0 || dst.width <= 0 || dst.height <= 0) return;
+    if (src.rgba.size() < static_cast<size_t>(src.width) * src.height * 4) return;
+    if (dst.rgba.size() < static_cast<size_t>(dst.width) * dst.height * 4) return;
     for (int y = 0; y < src.height; ++y) {
         if (dy + y < 0 || dy + y >= dst.height) continue;
         for (int x = 0; x < src.width; ++x) {
@@ -197,6 +202,7 @@ inline EyeVisualResult assembleSheet(const std::vector<EyeImage>& panels,
 
     const int totalW = pad + cols * (cellW + pad);
     const int totalH = pad + rows * (headerH + cellH + pad);
+    if (totalW <= 0 || totalH <= 0 || totalW > 16384 || totalH > 16384) return res;
 
     EyeImage canvas{totalW, totalH, std::vector<uint8_t>(static_cast<size_t>(totalW) * totalH * 4, 24)};
     for (size_t i = 3; i < canvas.rgba.size(); i += 4) canvas.rgba[i] = 255;

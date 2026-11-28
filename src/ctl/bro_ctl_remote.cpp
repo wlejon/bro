@@ -2,6 +2,7 @@
 #include "ctl/bro_ctl_remote.h"
 
 #include "platform/control_protocol.h"
+#include "util/json_out.h"
 
 #include <broremote/connect.h>
 #include <broremote/text_client.h>
@@ -174,15 +175,20 @@ private:
         }
         if (what == "status") {
             const auto up = std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - started_).count();
-            std::string s = "{\"host\":\"" + target_.host + "\",\"socket\":\"" + target_.socket +
-                            "\",\"pid\":" + std::to_string(brolink::current_pid()) +
-                            ",\"connected\":" + (text_->connected() ? "true" : "false") +
-                            ",\"server\":\"" + text_->welcome().name + "\",\"protocol\":\"" +
-                            std::to_string(text_->welcome().major) + "." + std::to_string(text_->welcome().minor) +
-                            "\",\"uptimeSeconds\":" + std::to_string(up) + ",\"requests\":" +
-                            std::to_string(requests_) + ",\"idleSeconds\":" + std::to_string(target_.idleSeconds) +
-                            "}";
-            loop_->write(id, control::encodeReply(rid, true, s));
+            bro::util::JsonOut j;
+            j.beginObject()
+                .key("host").string(target_.host)
+                .key("socket").string(target_.socket)
+                .key("pid").integer(static_cast<int64_t>(brolink::current_pid()))
+                .key("connected").boolean(text_->connected())
+                .key("server").string(text_->welcome().name)
+                .key("protocol").string(std::to_string(text_->welcome().major) + "." +
+                                        std::to_string(text_->welcome().minor))
+                .key("uptimeSeconds").integer(up)
+                .key("requests").integer(static_cast<int64_t>(requests_))
+                .key("idleSeconds").integer(static_cast<int64_t>(target_.idleSeconds))
+                .endObject();
+            loop_->write(id, control::encodeReply(rid, true, j.take()));
             return;
         }
         loop_->write(id, control::encodeReply(rid, false, "@agent status | stop"));

@@ -290,6 +290,7 @@ static void attachParentConsole() {
 namespace bro::runtime {
 
 int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedHooks& hooks) {
+    try {
     // A crash reports its reason and stack to stderr, which is the app's log
     // once the launch redirects it there: the log of a crash on a user's
     // machine ends with why, not mid-line.
@@ -548,6 +549,15 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // crash report (a fatal error is reported too).
     if (!fatal) bro::util::noteCleanExit();
     return exitCode;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "bro: fatal error: %s\n", e.what());
+        bro::engine::releaseSingleInstance();
+        return 1;
+    } catch (...) {
+        fprintf(stderr, "bro: fatal unknown error\n");
+        bro::engine::releaseSingleInstance();
+        return 1;
+    }
 }
 
 int runWindowed(int argc, char* argv[], const AppExeLaunch* exe) {

@@ -417,6 +417,8 @@ private:
     int lastLayoutContentW_ = -1, lastLayoutContentH_ = -1;
 
     std::vector<LoadedFont> loadedFonts_;
+    mutable std::mutex loadedFontsMu_;
+    std::atomic<uint64_t> loadedFontsEpoch_{0};
     std::unique_ptr<render::RecordingRenderer> recordingRenderer_;
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
     std::unique_ptr<layout::SkiaTextMetrics> textMetrics_;
@@ -425,6 +427,7 @@ private:
     SelectionSnapshot selectionSnapshot_;
 
     bool running_ = false;
+    bool appReloading_ = false;
     bool shutdownDone_ = false;
     int viewportWidth_;
     int viewportHeight_;

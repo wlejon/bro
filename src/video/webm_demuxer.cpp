@@ -101,15 +101,21 @@ bool WebMDemuxer::open(const std::string& path) {
 
         if (track->GetType() == mkvparser::Track::kVideo) {
             const auto* vt = static_cast<const mkvparser::VideoTrack*>(track);
+            const long long w = vt->GetWidth();
+            const long long h = vt->GetHeight();
+            if (w <= 0 || h <= 0 || w > 65535 || h > 65535) continue;
             ti.kind = TrackKind::Video;
-            ti.width = static_cast<uint32_t>(vt->GetWidth());
-            ti.height = static_cast<uint32_t>(vt->GetHeight());
+            ti.width = static_cast<uint32_t>(w);
+            ti.height = static_cast<uint32_t>(h);
             ti.rotationDegrees = rotationFromProjection(vt->GetProjection());
         } else if (track->GetType() == mkvparser::Track::kAudio) {
             const auto* at = static_cast<const mkvparser::AudioTrack*>(track);
+            const double sr = at->GetSamplingRate();
+            const long long ch = at->GetChannels();
+            if (!(sr > 0.0) || sr > 384000.0 || ch <= 0 || ch > 32) continue;
             ti.kind = TrackKind::Audio;
-            ti.sampleRate = static_cast<uint32_t>(at->GetSamplingRate());
-            ti.channels = static_cast<uint32_t>(at->GetChannels());
+            ti.sampleRate = static_cast<uint32_t>(sr);
+            ti.channels = static_cast<uint32_t>(ch);
         } else {
             continue;
         }
@@ -161,8 +167,12 @@ bool WebMDemuxer::readPacket(MediaPacket& out) {
 
     const mkvparser::Block* block = blockEntry_->GetBlock();
     const mkvparser::Block::Frame& frame = block->GetFrame(blockFrameIndex_);
+    if (frame.len < 0 || static_cast<uint64_t>(frame.len) > 64ULL * 1024 * 1024) {
+        lastError_ = "frame length out of bounds";
+        return false;
+    }
 
-    auto buf = std::make_shared<std::vector<uint8_t>>(frame.len);
+    auto buf = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(frame.len));
     if (frame.Read(reader_.get(), buf->data()) != 0) {
         lastError_ = "frame read failed";
         return false;
@@ -204,7 +214,11 @@ bool WebMDemuxer::seekTo(TimeNs pts) {
 
     const mkvparser::Cues* cues = segment_->GetCues();
     if (cues) {
-        while (!cues->DoneParsing()) cues->LoadCuePoint();
+        size_t cueLoads = 0;
+        while (!cues->DoneParsing() && cueLoads < 1000000) {
+            cues->LoadCuePoint();
+            ++cueLoads;
+        }
         const mkvparser::CuePoint* cp = nullptr;
         const mkvparser::CuePoint::TrackPosition* tp = nullptr;
         if (cues->Find(pts, seekTrack, cp, tp) && cp && tp) {

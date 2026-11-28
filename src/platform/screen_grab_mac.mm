@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <mutex>
 
 namespace bro::platform::screen {
 
@@ -127,7 +129,8 @@ Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bo
         height = vy1 - vy0;
     }
     const int cx0 = std::max(x, vx0), cy0 = std::max(y, vy0);
-    const int cx1 = std::min(x + width, vx1), cy1 = std::min(y + height, vy1);
+    const int cx1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(x) + width, vx1));
+    const int cy1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(y) + height, vy1));
     if (cx1 <= cx0 || cy1 <= cy0) {
         why = "the rectangle is outside the desktop";
         return Status::Failed;
@@ -189,19 +192,38 @@ Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bo
             cfg.height = static_cast<size_t>(d.info.height);
             cfg.showsCursor = cursor ? YES : NO;
             cfg.scalesToFit = YES;
-            __block CGImageRef image = nullptr;
-            __block NSError* shotErr = nil;
-            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            struct ShotState {
+                std::mutex mu;
+                bool timedOut = false;
+                CGImageRef image = nullptr;
+                NSError* err = nil;
+                dispatch_semaphore_t done = nullptr;
+            };
+            auto state = std::make_shared<ShotState>();
+            state->done = dispatch_semaphore_create(0);
             [SCScreenshotManager captureImageWithFilter:filter
                                           configuration:cfg
                                       completionHandler:^(CGImageRef img, NSError* e) {
-                                          if (img) image = CGImageRetain(img);
-                                          shotErr = e;
-                                          dispatch_semaphore_signal(done);
+                                          {
+                                              std::lock_guard<std::mutex> lk(state->mu);
+                                              if (!state->timedOut && img) state->image = CGImageRetain(img);
+                                              state->err = e;
+                                          }
+                                          dispatch_semaphore_signal(state->done);
                                       }];
-            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, kWaitNs)) != 0) {
+            if (dispatch_semaphore_wait(state->done, dispatch_time(DISPATCH_TIME_NOW, kWaitNs)) != 0) {
+                std::lock_guard<std::mutex> lk(state->mu);
+                state->timedOut = true;
+                if (state->image) { CGImageRelease(state->image); state->image = nullptr; }
                 lastWhy = "ScreenCaptureKit did not deliver the image";
                 continue;
+            }
+            CGImageRef image = nullptr;
+            NSError* shotErr = nil;
+            {
+                std::lock_guard<std::mutex> lk(state->mu);
+                image = state->image;
+                shotErr = state->err;
             }
             if (!image) {
                 lastWhy = shotErr ? std::string("ScreenCaptureKit: ") + shotErr.localizedDescription.UTF8String

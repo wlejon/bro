@@ -172,6 +172,7 @@ private:
 void registerEngineControlCommands(ControlServer& server);
 void registerControlInputCommands(ControlServer& server);
 void registerControlRecordCommands(ControlServer& server);
+void clearActiveControlRecording();
 /// The agent view (control_view.cpp, docs/agent-view.md): view, windows,
 /// shot, the handle forms of the input commands. Registered after the input
 /// commands, which it wraps.

@@ -129,12 +129,14 @@ void preloadEngine(const std::string& libbro, char** argv) {
     // there, goes to the dlopen as it is (and from there to the stock bro).
     if (libbro.empty() || libbro.find_first_of(" :") != std::string::npos || access(libbro.c_str(), R_OK) != 0)
         return;
-    const char* prev = std::getenv("LD_PRELOAD");
-    setenv(kPreloadVar, prev ? (std::string("=") + prev).c_str() : "-", 1);
-    setenv("LD_PRELOAD", prev && *prev ? (libbro + ":" + prev).c_str() : libbro.c_str(), 1);
+    const char* rawPrev = std::getenv("LD_PRELOAD");
+    const bool hadPrev = rawPrev != nullptr;
+    const std::string prevCopy = hadPrev ? std::string(rawPrev) : std::string();
+    setenv(kPreloadVar, hadPrev ? (std::string("=") + prevCopy).c_str() : "-", 1);
+    setenv("LD_PRELOAD", !prevCopy.empty() ? (libbro + ":" + prevCopy).c_str() : libbro.c_str(), 1);
     execv("/proc/self/exe", argv);
     // Not re-run: as we were.
-    if (prev) setenv("LD_PRELOAD", prev, 1);
+    if (hadPrev) setenv("LD_PRELOAD", prevCopy.c_str(), 1);
     else unsetenv("LD_PRELOAD");
     unsetenv(kPreloadVar);
 }
@@ -164,6 +166,7 @@ int main(int argc, char** argv) {
         auto abi = reinterpret_cast<AbiFn>(GetProcAddress(lib, "bro_entry_abi"));
         auto appMain = reinterpret_cast<AppMainFn>(GetProcAddress(lib, "bro_run_app"));
         if (abi && appMain && abi() == BRO_ENTRY_ABI) return appMain(argc, argv, text.c_str(), text.size());
+        FreeLibrary(lib);
         why = "it speaks another entry ABI";
     } else {
         why = "it did not load (error " + std::to_string(GetLastError()) + ")";
@@ -200,6 +203,7 @@ int main(int argc, char** argv) {
         auto abi = reinterpret_cast<AbiFn>(dlsym(lib, "bro_entry_abi"));
         auto appMain = reinterpret_cast<AppMainFn>(dlsym(lib, "bro_run_app"));
         if (abi && appMain && abi() == BRO_ENTRY_ABI) return appMain(argc, argv, text.c_str(), text.size());
+        FreeLibrary(lib);
         why = "it speaks another entry ABI";
     } else {
         const char* e = dlerror();

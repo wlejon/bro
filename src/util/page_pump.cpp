@@ -37,15 +37,18 @@ void setPagePump(PagePump pump) { g_pump.store(pump, std::memory_order_release);
 
 bool inPagePump() { return t_inPump; }
 
-bool pumpsWhileWaiting() { return g_pump.load(std::memory_order_acquire) != nullptr && onPageThread(); }
+bool pumpsWhileWaiting() { return g_pump.load(std::memory_order_acquire) != nullptr && onPageThread() && !t_inPump; }
 
 void pumpPageThread(PumpReason reason) {
     if (t_inPump || !onPageThread()) return;
     PagePump pump = g_pump.load(std::memory_order_acquire);
     if (!pump) return;
+    struct Guard {
+        bool& f;
+        ~Guard() { f = false; }
+    } guard{t_inPump};
     t_inPump = true;
     pump(reason);
-    t_inPump = false;
     notePagePump();
 }
 

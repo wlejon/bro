@@ -1,5 +1,6 @@
 #include "util/storage_file.h"
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -200,7 +201,8 @@ bool writeStorageFile(const std::string& path, const std::map<std::string, std::
         std::error_code mkdirEc;
         fs::create_directories(parent, mkdirEc);
     }
-    const std::string tmp = path + ".tmp";
+    static std::atomic<uint64_t> tmpSeq{0};
+    const std::string tmp = path + ".tmp." + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
     {
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) return false;
