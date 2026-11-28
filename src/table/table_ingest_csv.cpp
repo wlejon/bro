@@ -256,8 +256,10 @@ public:
         }
         ++rawLineIdx_;
 
-        // Skip a single completely empty trailing blank line.
-        if (row.size() == 1 && row[0].empty() && totalDataRows_ == 0 && headerConsumed_) return;
+        // A blank line is no record, wherever it falls (before this, only blank lines
+        // seen while the types were being inferred were dropped; later ones became
+        // all-null rows).
+        if (row.size() == 1 && row[0].empty()) return;
 
         if (!headerConsumed_) {
             headerConsumed_ = true;
@@ -396,7 +398,9 @@ private:
                 }
                 case ColType::I32: {
                     int64_t iv = 0;
-                    ok = parseI64Token(sv, iv);
+                    // A value past int32 (the type was inferred from the first rows) is null,
+                    // like any other value the column's type cannot hold, never wrapped.
+                    ok = parseI64Token(sv, iv) && iv >= INT32_MIN && iv <= INT32_MAX;
                     int32_t v = ok ? static_cast<int32_t>(iv) : 0;
                     std::memcpy(colFixed_[c].data() + static_cast<size_t>(idx) * 4, &v, 4);
                     break;
@@ -526,6 +530,11 @@ std::shared_ptr<Table> ingestCsvFromMemory(const char* data, size_t size,
     if (size > 0 && !data) {
         if (outError) *outError = "ingestCsvFromMemory: null data pointer";
         return nullptr;
+    }
+    if (size >= 3 && static_cast<uint8_t>(data[0]) == 0xEF && static_cast<uint8_t>(data[1]) == 0xBB &&
+        static_cast<uint8_t>(data[2]) == 0xBF) {
+        data += 3;
+        size -= 3;
     }
     if (!parser.feed(data ? data : "", size, true,
                      [&](const std::vector<std::string>& row) { sink.acceptRow(row); },

@@ -19,18 +19,20 @@ struct LeafColInfo {
     int32_t maxDefLevel = 0;
     int32_t fixedLen = 0;
     int32_t convertedType = -1;
+    bool repeated = false;  // under a REPEATED field: has repetition levels, which are not read
 };
 
 void extractLeafSchema(const std::vector<PqSchemaElem>& elems, std::vector<LeafColInfo>& out) {
     if (elems.empty()) return;
     size_t idx = 0;
-    std::function<void(int, int)> walk = [&](int remainingChildren, int defLevel) {
+    std::function<void(int, int, bool)> walk = [&](int remainingChildren, int defLevel, bool repeated) {
         while (remainingChildren > 0 && idx < elems.size()) {
             const PqSchemaElem& e = elems[idx++];
             --remainingChildren;
             const int curDef = (e.hasRep && e.rep != 0) ? (defLevel + 1) : defLevel;
+            const bool curRep = repeated || (e.hasRep && e.rep == 2);
             if (e.numChildren > 0 && !e.hasType) {
-                walk(e.numChildren, curDef);
+                walk(e.numChildren, curDef, curRep);
             } else {
                 LeafColInfo lc;
                 lc.name = e.name;
@@ -38,12 +40,20 @@ void extractLeafSchema(const std::vector<PqSchemaElem>& elems, std::vector<LeafC
                 lc.maxDefLevel = curDef;
                 lc.fixedLen = e.typeLen;
                 lc.convertedType = e.hasConverted ? e.converted : -1;
+                lc.repeated = curRep;
                 out.push_back(std::move(lc));
             }
         }
     };
     const PqSchemaElem& root = elems[idx++];
-    walk(root.numChildren, 0);
+    walk(root.numChildren, 0, false);
+}
+
+// The bits a level up to maxLevel is packed in: ceil(log2(maxLevel + 1)).
+uint32_t levelBitWidth(int32_t maxLevel) {
+    uint32_t bw = 0;
+    while (maxLevel > 0) { ++bw; maxLevel >>= 1; }
+    return bw;
 }
 
 ColType parquetPhysToBroType(const LeafColInfo& lc, bool stringAsDict) {
@@ -138,6 +148,14 @@ bool ingestParquetFromProvider(const PqFileMeta& meta, const ParquetIngestOption
     std::vector<ColumnDef> defs;
     defs.reserve(selectedSrcCols.size());
     for (size_t idx : selectedSrcCols) {
+        if (allCols[idx].repeated) {
+            if (err) *err = "parquet: repeated (list) column not supported: " + allCols[idx].name;
+            return false;
+        }
+        if (allCols[idx].physType == PQ_INT96) {
+            if (err) *err = "parquet: INT96 column not supported: " + allCols[idx].name;
+            return false;
+        }
         defs.push_back(ColumnDef{allCols[idx].name, parquetPhysToBroType(allCols[idx], opts.stringAsDict)});
     }
     outTable = std::make_shared<Table>(defs);
@@ -237,7 +255,7 @@ bool ingestParquetFromProvider(const PqFileMeta& meta, const ParquetIngestOption
                         std::memcpy(&defLen, pageBuf.data() + off, 4);
                         off += 4;
                         if (defLen > pageBuf.size() - off) { if (err) *err = "parquet: def len OOB"; return false; }
-                        const uint32_t bw = (lc.maxDefLevel <= 1) ? 1u : 2u;
+                        const uint32_t bw = levelBitWidth(lc.maxDefLevel);
                         if (!decodeRleHybrid(pageBuf.data() + off, defLen, bw, pageVals, defLevels, err)) {
                             return false;
                         }
@@ -253,7 +271,7 @@ bool ingestParquetFromProvider(const PqFileMeta& meta, const ParquetIngestOption
                         return false;
                     }
                     if (lc.maxDefLevel > 0 && defLen > 0) {
-                        const uint32_t bw = (lc.maxDefLevel <= 1) ? 1u : 2u;
+                        const uint32_t bw = levelBitWidth(lc.maxDefLevel);
                         if (!decodeRleHybrid(compPtr + repLen, defLen, bw, pageVals, defLevels, err)) {
                             return false;
                         }
@@ -302,12 +320,14 @@ bool ingestParquetFromProvider(const PqFileMeta& meta, const ParquetIngestOption
                     if (useDict) {
                         if (nnCursor >= dictIndices.size()) break;
                         const uint32_t dIdx = dictIndices[nnCursor++];
+                        // size_t, not uint32: an index near 2^32 wraps dIdx * 4 + 4 past the check.
+                        const size_t di = dIdx;
                         if (lc.physType == PQ_INT32 || lc.physType == PQ_FLOAT) {
-                            if (dIdx * 4 + 4 > dict.scalars.size()) { if (err) *err = "parquet: dict idx OOB"; return false; }
-                            std::memcpy(colFixed[oc].data() + rowOut * 4, dict.scalars.data() + dIdx * 4, 4);
+                            if (di * 4 + 4 > dict.scalars.size()) { if (err) *err = "parquet: dict idx OOB"; return false; }
+                            std::memcpy(colFixed[oc].data() + rowOut * 4, dict.scalars.data() + di * 4, 4);
                         } else if (lc.physType == PQ_INT64 || lc.physType == PQ_DOUBLE) {
-                            if (dIdx * 8 + 8 > dict.scalars.size()) { if (err) *err = "parquet: dict idx OOB"; return false; }
-                            std::memcpy(colFixed[oc].data() + rowOut * 8, dict.scalars.data() + dIdx * 8, 8);
+                            if (di * 8 + 8 > dict.scalars.size()) { if (err) *err = "parquet: dict idx OOB"; return false; }
+                            std::memcpy(colFixed[oc].data() + rowOut * 8, dict.scalars.data() + di * 8, 8);
                         } else {
                             if (dIdx >= dict.strings.size()) { if (err) *err = "parquet: string dict idx OOB"; return false; }
                             const std::string& s = dict.strings[dIdx];

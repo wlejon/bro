@@ -372,6 +372,10 @@ bool decodeRleHybrid(const uint8_t* data, size_t len, uint32_t bitWidth, uint32_
         out.assign(count, 0u);
         return true;
     }
+    if (bitWidth > 32) {
+        if (err) *err = "parquet: RLE bit width over 32";
+        return false;
+    }
 
     size_t pos = 0;
     const size_t valBytes = (bitWidth + 7u) / 8u;
