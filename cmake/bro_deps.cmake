@@ -143,11 +143,7 @@ function(_bro_deps_resolve names)
                 set(ref HEAD)
             endif()
             file(DOWNLOAD "https://api.github.com/repos/${gh}/commits/${ref}" "${dir}/${name}.txt"
-                 HTTPHEADER "Accept: application/vnd.github.sha" TIMEOUT 60 TLS_VERIFY ON STATUS st)
-            list(GET st 0 _bro_dl_code)
-            if(NOT _bro_dl_code EQUAL 0)
-                file(REMOVE "${dir}/${name}.txt")
-            endif()
+                 HTTPHEADER "Accept: application/vnd.github.sha" TIMEOUT 60 STATUS st)
         endif()
     endforeach()
     if(cmd)
@@ -312,7 +308,6 @@ function(bro_dependency name)
         # add_subdirectory() below decides EXCLUDE_FROM_ALL and the binary dir.
         # Extraction-time timestamps, so a changed commit rebuilds what it changed.
         FetchContent_Declare(${lc} URL ${urls} DOWNLOAD_NAME "${dl_name}"
-                             TLS_VERIFY ON
                              DOWNLOAD_EXTRACT_TIMESTAMP FALSE
                              SOURCE_SUBDIR _bro_deps_populate_only)
         FetchContent_MakeAvailable(${lc})
