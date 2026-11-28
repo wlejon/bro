@@ -67,7 +67,9 @@ SYSTEMD_USER_DIR="${TARGET_PREFIX}/lib/systemd/user"
 
 if [[ "$UNINSTALL" -eq 1 ]]; then
     echo ">>> Uninstalling bro from ${TARGET_PREFIX}..."
-    rm -f "${BIN_DIR}/bro" "${BIN_DIR}/bro-headless" "${BIN_DIR}/bro-server"
+    rm -f "${BIN_DIR}/bro" "${BIN_DIR}/bro-headless" "${BIN_DIR}/bro-server" \
+          "${BIN_DIR}/bro-app-stub" "${BIN_DIR}/bro-ctl" "${BIN_DIR}/bromux"
+    rm -f "${BIN_DIR}"/libbro*.so* "${BIN_DIR}"/libbronze*.so*
     rm -rf "${BRO_SHARE}"
     rm -f "${SESSIONS_DIR}/bro.desktop"
     rm -f "${APPLICATIONS_DIR}/bro.desktop"
@@ -97,17 +99,17 @@ SRC_BIN_DIR="$(dirname "$BRO_BIN")"
 
 # 1. Binary directory
 mkdir -p "${BIN_DIR}"
-for bin in bro bro-headless bro-server; do
+for bin in bro bro-headless bro-server bro-app-stub bro-ctl bromux; do
     if [[ -x "${SRC_BIN_DIR}/${bin}" ]]; then
         install -m 755 "${SRC_BIN_DIR}/${bin}" "${BIN_DIR}/${bin}"
         echo "  Installed ${BIN_DIR}/${bin}"
     fi
 done
 
-# Shared libraries beside binaries (e.g. libbronze_shared.so)
+# Shared libraries beside binaries (e.g. libbronze_shared.so), preserving symlinks
 shopt -s nullglob
 for lib in "${SRC_BIN_DIR}"/*.so*; do
-    install -m 755 "$lib" "${BIN_DIR}/"
+    cp -a "$lib" "${BIN_DIR}/"
     echo "  Installed $(basename "$lib") to ${BIN_DIR}/"
 done
 shopt -u nullglob

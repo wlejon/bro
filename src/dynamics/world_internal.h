@@ -1,0 +1,232 @@
+#pragma once
+
+#include "dynamics/world.h"
+#include "dynamics/structure.h"
+
+#include "box3d/box3d.h"
+#include "box3d/math_functions.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace bro::dynamics {
+
+namespace world_detail {
+
+inline b3Vec3 v3(const float* p) { return b3Vec3{p[0], p[1], p[2]}; }
+inline b3Quat quat(const float* q) { return b3Quat{{q[0], q[1], q[2]}, q[3]}; }
+
+inline Pose poseOf(const b3WorldTransform& t) {
+    Pose p;
+    p.p[0] = static_cast<float>(t.p.x);
+    p.p[1] = static_cast<float>(t.p.y);
+    p.p[2] = static_cast<float>(t.p.z);
+    p.q[0] = t.q.v.x;
+    p.q[1] = t.q.v.y;
+    p.q[2] = t.q.v.z;
+    p.q[3] = t.q.s;
+    return p;
+}
+
+inline void* tag(std::uint32_t slot) { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(slot) + 1); }
+inline std::uint32_t slotOf(void* userData) {
+    return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(userData) - 1);
+}
+
+struct JointRec {
+    b3JointId id = b3_nullJointId;
+    JointKind kind = JointKind::Weld;
+    std::uint32_t a = kWorld, b = kWorld;
+    bool alive = false;
+};
+
+inline b3Vec3 normalizeOr(b3Vec3 v, b3Vec3 fallback) {
+    const float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return len > 1e-6f ? b3Vec3{v.x / len, v.y / len, v.z / len} : fallback;
+}
+
+inline b3Quat quatFromBasis(b3Vec3 x, b3Vec3 y, b3Vec3 z) {
+    const float trace = x.x + y.y + z.z;
+    b3Quat q;
+    if (trace > 0.0f) {
+        const float s = std::sqrt(std::max(1e-12f, trace + 1.0f)) * 2.0f;
+        q.s = 0.25f * s;
+        q.v.x = (y.z - z.y) / s;
+        q.v.y = (z.x - x.z) / s;
+        q.v.z = (x.y - y.x) / s;
+    } else if (x.x > y.y && x.x > z.z) {
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + x.x - y.y - z.z)) * 2.0f;
+        q.s = (y.z - z.y) / s;
+        q.v.x = 0.25f * s;
+        q.v.y = (y.x + x.y) / s;
+        q.v.z = (z.x + x.z) / s;
+    } else if (y.y > z.z) {
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + y.y - x.x - z.z)) * 2.0f;
+        q.s = (z.x - x.z) / s;
+        q.v.x = (y.x + x.y) / s;
+        q.v.y = 0.25f * s;
+        q.v.z = (z.y + y.z) / s;
+    } else {
+        const float s = std::sqrt(std::max(1e-12f, 1.0f + z.z - x.x - y.y)) * 2.0f;
+        q.s = (x.y - y.x) / s;
+        q.v.x = (z.x + x.z) / s;
+        q.v.y = (z.y + y.z) / s;
+        q.v.z = 0.25f * s;
+    }
+    if (!std::isfinite(q.s) || !std::isfinite(q.v.x) || !std::isfinite(q.v.y) || !std::isfinite(q.v.z)) {
+        return b3Quat_identity;
+    }
+    return b3NormalizeQuat(q);
+}
+
+struct BodyRec {
+    b3BodyId id = b3_nullBodyId;
+    std::vector<std::uint32_t> joints;
+    b3MeshData* mesh = nullptr;  // a mesh body's triangles, which its shape reads in place
+    b3HeightFieldData* heightField = nullptr;
+    std::uint32_t layers = 1;
+    std::uint32_t structure = kWorld;  // the structure it is a body of
+    bool fixed = false;
+    bool alive = false;
+};
+
+inline void put(float* out, b3Vec3 v) {
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+}
+
+inline void putPos(float* out, const b3Pos& p) {
+    out[0] = static_cast<float>(p.x);
+    out[1] = static_cast<float>(p.y);
+    out[2] = static_cast<float>(p.z);
+}
+
+}  // namespace world_detail
+
+struct World::Impl {
+    b3WorldId world = b3_nullWorldId;
+    b3BodyId ground = b3_nullBodyId;  // what a joint to the world itself is made to
+    std::vector<world_detail::BodyRec> bodies;
+    std::vector<world_detail::JointRec> joints;
+    std::vector<std::uint32_t> freeBodies, freeJoints;
+    std::vector<std::uint32_t> fresh;  // the moving bodies made since the last step
+    std::vector<std::unique_ptr<Structure>> structures;
+    std::vector<Moved> moved;
+    std::vector<std::uint32_t> broken;
+    std::vector<Touch> touched;
+    std::vector<Hit> hits;
+    std::vector<Awake> awake;
+    mutable std::vector<b3ContactData> contactScratch;
+    int bodyCount = 0, jointCount = 0;
+    double stepMs = 0;
+
+    // A contact of a structure's body, before it is solved: the structure says whether
+    // the other is stopped by it.
+    static bool preSolve(b3ShapeId shapeA, b3ShapeId shapeB, b3Pos point, b3Vec3 normal, void* context) {
+        Impl& self = *static_cast<Impl*>(context);
+        std::uint32_t a, b;
+        if (!self.bodyOf(shapeA, a) || !self.bodyOf(shapeB, b)) return true;
+        const float p[3] = {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)};
+        const float n[3] = {normal.x, normal.y, normal.z};
+        bool stops = true;
+        for (int side = 0; side < 2; side++) {
+            const std::uint32_t mine = side ? b : a, other = side ? a : b;
+            const std::uint32_t s = self.bodies[mine].structure;
+            if (s < self.structures.size() && self.structures[s]) {
+                stops = self.structures[s]->meet(mine, other, p, n) && stops;
+            }
+        }
+        return stops;
+    }
+
+    // The body a shape is on, by its number; false for one that is not ours.
+    bool bodyOf(b3ShapeId shape, std::uint32_t& out) const {
+        void* u = b3Body_GetUserData(b3Shape_GetBody(shape));
+        if (!u) return false;
+        out = world_detail::slotOf(u);
+        return true;
+    }
+
+    std::uint32_t add(const BodyDesc& d, b3BodyId& out, bool fixed = false) {
+        b3BodyDef bd = b3DefaultBodyDef();
+        fixed = fixed || (!d.kinematic && !(d.mass > 0.0f));
+        bd.type = fixed ? b3_staticBody : d.kinematic ? b3_kinematicBody : b3_dynamicBody;
+        bd.position = b3Pos{d.pose.p[0], d.pose.p[1], d.pose.p[2]};
+        bd.rotation = world_detail::quat(d.pose.q);
+        bd.linearVelocity = world_detail::v3(d.velocity);
+        bd.angularVelocity = world_detail::v3(d.angular);
+        bd.linearDamping = d.linearDamping;
+        bd.angularDamping = d.angularDamping;
+        bd.gravityScale = d.gravityScale;
+        bd.isBullet = d.bullet;
+        if (d.sleepThreshold > 0.0f) bd.sleepThreshold = d.sleepThreshold;
+        std::uint32_t slot;
+        if (!freeBodies.empty()) {
+            slot = freeBodies.back();
+            freeBodies.pop_back();
+        } else {
+            slot = static_cast<std::uint32_t>(bodies.size());
+            bodies.emplace_back();
+        }
+        bd.userData = world_detail::tag(slot);
+        out = b3CreateBody(world, &bd);
+        bodies[slot].id = out;
+        bodies[slot].alive = true;
+        bodies[slot].fixed = fixed;
+        bodies[slot].layers = d.layers;
+        bodies[slot].structure = d.structure;
+        bodies[slot].mesh = nullptr;
+        bodies[slot].heightField = nullptr;
+        bodies[slot].joints.clear();
+        bodyCount++;
+        if (!fixed) fresh.push_back(slot);
+        if (d.planar && !fixed && !d.kinematic) {
+            b3MotionLockJointDef jd = b3DefaultMotionLockJointDef();
+            jd.base.bodyIdA = ground;
+            jd.base.bodyIdB = out;
+            jd.base.localFrameA.p = world_detail::v3(d.pose.p);
+            jd.base.localFrameA.q = b3Quat_identity;
+            jd.base.localFrameB.p = b3Vec3{0, 0, 0};
+            jd.base.localFrameB.q = b3InvMulQuat(bd.rotation, b3Quat_identity);
+            jd.lockLinearZ = true;
+            jd.lockAngularXY = true;
+            b3CreateMotionLockJoint(world, &jd);
+        }
+        return slot;
+    }
+
+    b3ShapeDef shape(const BodyDesc& d, float volume) const {
+        b3ShapeDef sd = b3DefaultShapeDef();
+        sd.density = d.mass > 0.0f && volume > 0.0f ? d.mass / volume : 0.0f;
+        sd.baseMaterial.friction = d.friction;
+        sd.baseMaterial.restitution = d.restitution;
+        sd.filter.categoryBits = d.layers;
+        sd.filter.maskBits = d.mask;
+        sd.enableContactEvents = d.events;
+        sd.enableHitEvents = d.events;
+        sd.enablePreSolveEvents = d.structure != kWorld;
+        return sd;
+    }
+
+    void dropJoint(std::uint32_t j, bool destroy) {
+        world_detail::JointRec& r = joints[j];
+        if (!r.alive) return;
+        if (destroy && b3Joint_IsValid(r.id)) b3DestroyJoint(r.id, true);
+        for (std::uint32_t body : {r.a, r.b}) {
+            if (body == kWorld || body >= bodies.size()) continue;
+            auto& list = bodies[body].joints;
+            for (std::size_t i = 0; i < list.size(); i++) {
+                if (list[i] == j) { list[i] = list.back(); list.pop_back(); break; }
+            }
+        }
+        r.alive = false;
+        r.id = b3_nullJointId;
+        freeJoints.push_back(j);
+        jointCount--;
+    }
+};
+
+}  // namespace bro::dynamics

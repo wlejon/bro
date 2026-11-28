@@ -35,7 +35,7 @@ reports `{ available: false }`, so apps feature-detect instead of crashing.
 | `minimal` | HTML/CSS/JS + Canvas2D + WebGL + audio. 2D renderer only. | no | no |
 | `desktop` | Full renderer (3D scene graph, rigid-body dynamics, audio, core game-AI), terminal, desktop libraries, remote. No vcpkg services (net/video/AVIF/Steam) and no AI tower. | no | no |
 | **`app`** (default) | Full renderer (3D scene graph, rigid-body dynamics, audio, core game-AI), terminal, desktop libraries, remote + networking, video, Steam. No AI tower. | yes | no |
-| `full` | Everything, adding the on-device AI tower (tensor, LM, diffusion, vision, audio-ML). | yes | opt-in |
+| `full` | Everything, adding the on-device AI tower (tensor, LM, diffusion, vision, audio-ML; CUDA JIT on Linux/Windows by default). | yes | no |
 
 - **`minimal`** builds, links, and runs with no vcpkg, no CUDA, and no
   `brotensor`. It's the HTML/CSS/JS + Canvas2D + WebGL floor, plus audio (broaudio
@@ -52,20 +52,22 @@ reports `{ available: false }`, so apps feature-detect instead of crashing.
 
   Most of `tests/` needs features this profile doesn't have, so the full suite
   is not the check here.
-- **`desktop`** enables the full renderer, `<terminal>`, `bro.remote`, and all
-  desktop-environment libraries (`bro.vfs`, `bro.sys`, `bro.compositor`, …)
-  while leaving out the vcpkg-backed services (`BRO_WITH_NET`, `BRO_WITH_VIDEO`,
-  `BRO_WITH_AVIF`, `BRO_WITH_STEAM`) and the AI tower, so it builds with no
-  vcpkg and no CUDA.
+- **`desktop`** enables the full renderer, `<terminal>`, `bro.remote`, and bro's
+  built-in desktop libraries (`bro.displays`, `bro.compositor`, `bro.seat`, `bro.wl`,
+  `bro.a11y`) while leaving out the vcpkg-backed services (`BRO_WITH_NET`,
+  `BRO_WITH_VIDEO`, `BRO_WITH_AVIF`, `BRO_WITH_STEAM`) and the AI tower, so it
+  builds with no vcpkg and no CUDA.
 - **`app`** (default) is a complete web/app/game runtime. It needs vcpkg
   only because networking (GameNetworkingSockets) and video decode (libvpx/webm)
   pull vcpkg ports. A runtime where `bro.net` and `<video>` silently didn't work
   would be surprising, so they're in the default.
-- **`full`** adds the AI tower. The CUDA GPU backend stays **opt-in even here**
-  (`-DBRO_WITH_TENSOR_CUDA=ON`, needs the CUDA toolkit), since it's the single largest
-  build-time cost. On Linux the Vulkan backend (`BRO_WITH_TENSOR_VULKAN`, the
-  AMD GPU path, and any other Vulkan 1.2+ GPU) is auto-detected when `glslc` and
-  the Vulkan headers and loader are present.
+- **`full`** adds the AI tower. On Linux and Windows, `BRO_WITH_TENSOR_CUDA`
+  defaults **ON** in `full` (pure-C++ Brass MIR -> PTX JIT + dynamic driver
+  loader, requiring no CUDA Toolkit installation; pass `-DBRO_WITH_TENSOR_CUDA=OFF`
+  to omit it). On Linux the Vulkan compute backend (`BRO_WITH_TENSOR_VULKAN`,
+  the AMD GPU path, and any other Vulkan 1.2+ GPU) compiles Brass MIR directly
+  to SPIR-V (no `glslc` needed) and is auto-detected when Vulkan headers and the
+  loader are present.
 
 Enabling a flag force-enables its prerequisites (e.g. `-DBRO_WITH_DIFFUSION=ON`
 pulls in `LM` → `TENSOR`), so inconsistent combinations are impossible. See

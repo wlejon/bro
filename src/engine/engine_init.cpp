@@ -57,7 +57,9 @@
 #if BRO_WITH_NET
 #include "net/net_service.h"
 #endif
+#if BRO_WITH_STEAM
 #include "steam/steam_service.h"
+#endif
 #if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"

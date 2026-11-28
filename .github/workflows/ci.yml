@@ -146,9 +146,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/vcpkg-bincache
-          key: vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**') }}
           restore-keys: |
-            vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-
             vcpkg-bin-${{ matrix.triplet }}-
 
       # Dependencies (gamenetworkingsockets, libvpx, libwebm, opus,
@@ -199,7 +198,6 @@ jobs:
           fi
           cmake -B build \
             -DBRO_PROFILE=app \
-            -DBROGAMEAGENT_WITH_NAVMESH=ON \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \

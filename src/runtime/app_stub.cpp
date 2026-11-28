@@ -203,7 +203,7 @@ int main(int argc, char** argv) {
         auto abi = reinterpret_cast<AbiFn>(dlsym(lib, "bro_entry_abi"));
         auto appMain = reinterpret_cast<AppMainFn>(dlsym(lib, "bro_run_app"));
         if (abi && appMain && abi() == BRO_ENTRY_ABI) return appMain(argc, argv, text.c_str(), text.size());
-        FreeLibrary(lib);
+        dlclose(lib);
         why = "it speaks another entry ABI";
     } else {
         const char* e = dlerror();

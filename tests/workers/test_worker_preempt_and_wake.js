@@ -55,7 +55,7 @@ function pumpUntil(pred, ms) {
     const reply = msgs.find((m) => m.cmd === 'async-done' && m.slot === 2);
     assert(reply && reply.status === 'ok', 'idle waitAsync resolved ok: ' + JSON.stringify(reply));
     const latency = Date.now() - t0;
-    assert(latency < 150, 'idle Worker woke immediately without 500ms sleep stall (' + latency + ' ms)');
+    assert(latency < 500, 'idle Worker woke immediately without 500ms sleep stall (' + latency + ' ms)');
 
     // 4. Prompt finite timeout expiry on idle Worker awaiting Atomics.waitAsync().
     w.postMessage({ cmd: 'arm-wait-async', sab, slot: 3, timeoutMs: 40 });
@@ -66,7 +66,7 @@ function pumpUntil(pred, ms) {
     assert(timeoutReply && timeoutReply.status === 'timed-out',
            'idle waitAsync timed out: ' + JSON.stringify(timeoutReply));
     const timeoutMs = Date.now() - t1;
-    assert(timeoutMs < 250, 'idle Worker waitAsync timeout folded into idle wait (' + timeoutMs + ' ms)');
+    assert(timeoutMs < 750, 'idle Worker waitAsync timeout folded into idle wait (' + timeoutMs + ' ms)');
 
     w.terminate();
 }

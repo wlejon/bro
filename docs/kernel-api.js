@@ -457,19 +457,33 @@ if (bro.kernel.gpu) {
 // respecting std430-compatible struct layout.
 //
 //   const view = mod.structView('StructName', typedArrayOrKernelBuffer);
-//     view.byteStride / view.count / view.fields
+//     view.byteStride / view.count / view.fields / view.bytes
 //     view.get(index, fieldName)
 //     view.set(index, fieldName, value)
 //     view.getStruct(index) / view.setStruct(index, obj)
+//     view.exportFieldNative(fieldName, 'bro.getPos')  // fast per-element getter/accessor native
+//   const layout = mod.structLayout('Particle');        // { bytes, align, fields: [...] }
 //
 // Dual-residency KernelBuffers allow running on both CPU (`kernel.run`) and GPU
 // (`kernel.dispatch`) with automatic coherence tracking:
 //   bro.kernel.createBuffer(sizeOrTypedArray, { residency: 'gpu' | 'host' | 'shared' })
 //   buffer.residency   // 'gpu' | 'host' | 'shared'
+//   await buffer.readAsync(Float32Array)                // async GPU->host readback without stalling
 //
-// Stateless scalar point kernels can also be exported as direct Bronze native
+// Batched GPU dispatches into a single GPU command submission:
+//   bro.kernel.batch(() => { k1.dispatch(...); k2.dispatch(...); });
+//
+// Point/store/helper kernels can also be exported as direct Bronze native
 // functions via JIT trampolines (callable from subsequent scripts / eval / new Function):
 //   kernel.exportNative('bro.myFastFn')
+//
+// `.bk` files can also be imported directly as ES modules (registering transitive
+// dependencies and exporting `__source`, entry kernels via `.kernel()`, and `pub fn` via `.fn()`):
+//   import mod, { k, fn, __source } from './sim.bk';
+//
+// Sandbox verification and hardening options:
+//   const mod = bro.kernel.compile(src, { hardenSandbox: true, sandboxMaxLoopIterations: 100000 });
+//   const sb = kernel.verifySandbox(); // { passed, proofTier, hardeningTier, globalBoundsProven }
 
 // ============================================================================
 // 10. Runtime @knobs & Differentiable Knobs (mod.knobGrad)
@@ -528,8 +542,8 @@ if (bro.kernel.gpu) {
 // Zero-copy dispatch directly over GpuTensor storage (no staging copies),
 // including automatic parameter spilling past 128B into BDA parameter buffers:
 //   bro.kernel.dispatchTensors(kernel, gridShape, ...args);
-//   // CPU tensors run directly against host pointers; Vulkan tensors pack
-//   // BDA push constants and submit directly onto brotensor's Vulkan stream.
+//   bro.kernel.dispatchTensorsVerified(kernel, gridShape, ...args); // runs sandbox verification before dispatch
+//   // Runs on CPU, Vulkan (BDA push constants), CUDA, and Metal tensor backends.
 
 // ============================================================================
 // 14. Enums, Nominal Newtypes, sizeof/offsetof & registerConstants

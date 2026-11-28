@@ -58,8 +58,8 @@ bro_move_aside_before_link(libbro)
 # only what the entry points reach.
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
-    bro_canvas bro_glsl bro_webgl bro_table bro_audio_inference bro_steam bro_engine bro_bronze_host bro_bronze_js)
-foreach(_t bro_tile bro_terminal bro_a11y bro_compositor bro_scene bro_net bro_video bro_webp bro_avif broimage)
+    bro_canvas bro_glsl bro_webgl bro_table bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
+foreach(_t bro_tile bro_tilecache bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene bro_net bro_steam bro_video bro_eye bro_webp bro_avif broimage)
     if(TARGET ${_t})
         list(APPEND _bro_engine_archives ${_t})
     endif()
@@ -198,13 +198,20 @@ if(NOT TARGET bromath::bromath)
     add_library(bromath::bromath INTERFACE IMPORTED)
     set_target_properties(bromath::bromath PROPERTIES INTERFACE_LINK_LIBRARIES \"bromath\")
 endif()
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
+    set(_bro_cfg_inc [==[$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>>]==])
+    set(_bro_cfg_def [==[$<REMOVE_DUPLICATES:$<FILTER:$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>,EXCLUDE,^VK_NO_PROTOTYPES(=1)?$>>]==])
+else()
+    set(_bro_cfg_inc [==[$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>]==])
+    set(_bro_cfg_def [==[$<FILTER:$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>,EXCLUDE,^VK_NO_PROTOTYPES(=1)?$>] ==])
+endif()
 if(NOT TARGET bro::libbro)
     add_library(bro::libbro SHARED IMPORTED)
     set_target_properties(bro::libbro PROPERTIES
         IMPORTED_LOCATION \"$<TARGET_FILE:libbro>\"
         IMPORTED_IMPLIB \"$<TARGET_LINKER_FILE:libbro>\"
-        INTERFACE_INCLUDE_DIRECTORIES [==[$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>]==]
-        INTERFACE_COMPILE_DEFINITIONS [==[$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>]==]
+        INTERFACE_INCLUDE_DIRECTORIES ${_bro_cfg_inc}
+        INTERFACE_COMPILE_DEFINITIONS ${_bro_cfg_def}
         INTERFACE_LINK_LIBRARIES \"$<TARGET_FILE:bronze_runtime_shared>\")
 endif()
 if(NOT TARGET broimage)

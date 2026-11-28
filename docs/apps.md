@@ -133,9 +133,10 @@ Keyed by the id, created on first read:
 
 `BRO_APP_HOME=<dir>` puts all four under `<dir>/{config,data,cache,log}`. Tests
 and portable installs use it to keep an app away from the user's own state,
-the desktop settings it keeps through `bro.conf` included: under
-`BRO_APP_HOME` those live in `<dir>/config/settings.ini`, not the user's own
-store, and no session bus is listened to.
+the settings it keeps: under
+`BRO_APP_HOME` those live under `<dir>/config`, not the user's own
+store, and no session bus is listened to. (When hosted in `helm`, desktop
+settings stored via `bro.conf` follow the same rule.)
 
 An app with a declared `id` also keeps bro's own per-app settings (window
 geometry, engine preferences; [settings.md](settings.md)) in
@@ -275,7 +276,11 @@ means. Nothing assumes an app is friendly. The catalogue is one table,
 | `permissions` | `bro.permissions`, every app's grants ([permissions-api.js](permissions-api.js)) | shell |
 
 Everything else (the DOM, canvas, WebGL, the scene, audio output, timers,
-`bro.conf`, the app's own directories) needs nothing.
+the app's own directories) needs nothing. In a `helm` desktop host, additional
+desktop namespaces (`bro.conf`, `bro.sys`, `bro.vfs`, `bro.apps`, `bro.thumb`,
+`bro.mpris`, `bro.clip`, `bro.pulse`, `bro.portal`, `bro.cred`) are gated by
+their corresponding capabilities (`files`, `mpris`, `clip`, `pulse`, `sys.*`,
+`portal`, `cred`).
 
 **Declaring.** `permissions` in bro.json lists what the app may ask for.
 Declaring grants nothing; a capability the app did not declare is denied

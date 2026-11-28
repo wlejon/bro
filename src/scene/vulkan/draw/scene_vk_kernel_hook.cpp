@@ -27,6 +27,7 @@
 #include "scene.bk.src.h"
 #include "atmosphere.bk.src.h"
 #include "local_lighting.bk.src.h"
+#include "lighting_helpers.bk.src.h"
 #include "lighting.bk.src.h"
 #include "custom.bk.src.h"
 #include "impostor.bk.src.h"
@@ -96,7 +97,7 @@ std::string engineSource(const char* file, const char* embedded) {
 }
 
 constexpr const char* kEngineModules[] = {
-    "wind", "scene", "atmosphere", "local_lighting", "lighting", "custom", "volume", "near",
+    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "custom", "volume", "near",
     "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
 };
 
@@ -131,6 +132,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("scene", engineSource("common/scene.bk", kBkSceneSrc));
     compiler.register_module("atmosphere", engineSource("common/atmosphere.bk", kBkAtmosphereSrc));
     compiler.register_module("local_lighting", engineSource("common/local_lighting.bk", kBkLocalLightingSrc));
+    compiler.register_module("lighting_helpers", engineSource("common/lighting_helpers.bk", kBkLightingHelpersSrc));
     compiler.register_module("lighting", engineSource("common/lighting.bk", kBkLightingSrc));
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));

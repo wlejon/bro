@@ -261,13 +261,13 @@ Value makeBroGpuValue() {
     // The build's answer, not the driver's: what this binary COULD register.
     gpu.accessor("compiledBackends", [](Value, std::span<const Value>) {
         std::vector<const char*> names{"cpu"};
-#if BRO_WITH_TENSOR_CUDA
+#if (defined(BROTENSOR_HAS_CUDA) && BROTENSOR_HAS_CUDA) || (!defined(BROTENSOR_HAS_CUDA) && BRO_WITH_TENSOR_CUDA)
         names.push_back("cuda");
 #endif
-#if BRO_WITH_TENSOR_METAL
+#if (defined(BROTENSOR_HAS_METAL) && BROTENSOR_HAS_METAL) || (!defined(BROTENSOR_HAS_METAL) && BRO_WITH_TENSOR_METAL)
         names.push_back("metal");
 #endif
-#if BRO_WITH_TENSOR_VULKAN
+#if (defined(BROTENSOR_HAS_VULKAN) && BROTENSOR_HAS_VULKAN) || (!defined(BROTENSOR_HAS_VULKAN) && BRO_WITH_TENSOR_VULKAN)
         names.push_back("vulkan");
 #endif
         return stringArray(names);

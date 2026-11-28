@@ -45,6 +45,7 @@ extern "C" void bro_cssom_main();
 extern "C" void bro_interface_tags_main();
 extern "C" void bro_attr_main();
 extern "C" void bro_geometry_main();
+extern "C" void bro_geometry_svg_main();
 extern "C" void bro_intl_locale_main();
 extern "C" void bro_events_main();
 extern "C" void bro_clipboard_main();
@@ -146,6 +147,7 @@ void installGeometryModule() {
     // factories on it (host_geometry_hooks.cpp).
     installGeometryHooks();
     bronze::embed::runEntry(bro_geometry_main);
+    bronze::embed::runEntry(bro_geometry_svg_main);
     for (const char* name : {"DOMRectReadOnly", "DOMRect", "DOMRectList", "DOMPointReadOnly", "DOMPoint",
                              "DOMMatrixReadOnly", "DOMMatrix", "WebKitCSSMatrix", "DOMQuad", "SVGMatrix",
                              "SVGPoint", "SVGRect", "SVGTransform", "SVGTransformList",

@@ -44,7 +44,9 @@
 #if BRO_WITH_NET
 #include "net/net_service.h"
 #endif
+#if BRO_WITH_STEAM
 #include "steam/steam_service.h"
+#endif
 #include "webgl/webgl2_context.h"
 #include "webgl/client/webgl_thread.h"
 #include "platform/desktop_hotkeys.h"
@@ -77,7 +79,9 @@ void Engine::stopBackgroundServices() {
 #if BRO_WITH_NET
     netService_.reset();
 #endif
+#if BRO_WITH_STEAM
     steamService_.reset();
+#endif
 }
 
 void Engine::shutdown() {

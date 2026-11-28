@@ -182,4 +182,11 @@
 //   // bro.tensor (`BRO_WITH_TENSOR`):
 //   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu' });
 //   const t2 = bro.table.fromTensor(t, ['x', 'y']);
+//
+// ----------------------------------------------------------------------------
+// Disk Kernel Cache
+// ----------------------------------------------------------------------------
+//   Compiled query, aggregate, and UDF-fusion native kernels are cached on disk
+//   under `<user cache dir>/table-cache/` (capped at 64 MB). Set
+//   `BRO_TABLE_CACHE=0` to disable, or `BRO_TABLE_CACHE_DIR=<dir>` to override.
 

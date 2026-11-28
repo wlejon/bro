@@ -341,9 +341,10 @@ class World {
      *
      * @param {{members: Object[], ties?: number[][], frames?: Object[], chunk?: number,
      *          safety?: number, friction?: number, restitution?: number,
-     *          layers?: number, mask?: number}} o
+     *          layers?: number, mask?: number, maxPieces?: number}} o
      *   `safety` (2): a joint holds this many times what it carried as built,
-     *   if that is more than its material does.
+     *   if that is more than its material does. `maxPieces`: optional budget
+     *   capping the number of live pieces a fractured structure retains.
      * @returns {Structure}
      *
      * @example

@@ -3,7 +3,7 @@
 // Each bro.<ns> is fuzzed in a child bro-headless of its own
 // (fuzz_child.js) as an app with no capabilities; a child that dies, or
 // hangs, names the call it was in. FUZZ_NS=mesh,image runs only those.
-// Children run eight at a time; a run is as long as its slowest namespace.
+// Children run up to four at a time (bounded for 16 GB hosts); a run is as long as its slowest namespace.
 
 const cp = require('child_process');
 const fs = require('fs');
@@ -23,7 +23,8 @@ const namespaces = Object.keys(bro).filter((k) => {
 });
 assert(namespaces.length > 0, 'there are namespaces to fuzz');
 
-const kParallel = 8;
+const jobsEnv = parseInt(process.env.BRO_FUZZ_JOBS || process.env.BRO_TEST_JOBS || '4', 10);
+const kParallel = Number.isFinite(jobsEnv) ? Math.max(1, Math.min(4, jobsEnv)) : 4;
 const kChildMs = 180000;
 const findings = [];
 const slow = [];
@@ -42,8 +43,8 @@ function finish(ns, last, out, status, signal, hung, ms) {
     // A child still running at kChildMs is in one native call that has not
     // returned: work as large as the arguments asked for (a bake over a mesh
     // the earlier calls subdivided), or a loop that never ends. Natives run to
-    // completion, so it is reported, not
-    // failed; the call is named so a real loop is found.
+    // completion, so it is reported, not failed; the call is named so a real
+    // loop is found.
     if (hung) {
         slow.push(`bro.${ns} still in ${at || '(before the first call)'} after ${kChildMs / 1000} s`);
         return;

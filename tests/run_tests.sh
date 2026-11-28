@@ -167,7 +167,7 @@ SHELL_GRANTS="shell,compositor,seat,cred,portal,permissions"
 SOURCE_ROOTS=("$PROJECT_DIR/src")
 SIBLING_LIBS=()
 while read -r SIB GROUP _REST; do
-    [[ "$GROUP" == "engine" || "$GROUP" == "terminal" ]] && SIBLING_LIBS+=("$SIB")
+    [[ "$GROUP" == "engine" || "$GROUP" == "terminal" || "$GROUP" == "compiler" || "$GROUP" == "desktop" ]] && SIBLING_LIBS+=("$SIB")
 done < <(grep -v '^#' "$PROJECT_DIR/scripts/repos.txt" 2>/dev/null)
 for SIB in "${SIBLING_LIBS[@]}"; do
     [[ -d "$PROJECT_DIR/../$SIB/src" ]] && SOURCE_ROOTS+=("$PROJECT_DIR/../$SIB/src")
@@ -373,7 +373,11 @@ NATIVE_TESTS=(bro_vulkan_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_agent_view_test bro_frame_damage_test
               bro_world_service_test bro_atmosphere_test bro_shadow_pages_test
               bro_sdf_gpu_tracer_test bro_tilecache_test bro_crash_reports_test
-              bro_eye_test bro_eye_structure_test)
+              bro_eye_test bro_eye_structure_test
+              bro_state_model_test bro_table_test bro_table_advanced_test
+              bro_table_production_test bro_table_m2_test bro_net_rollback_test
+              bro_host_class_realm_test bro_glsl_compiler_test bro_voxel_dag_test
+              bro_software_cursor_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""
 [[ "$BRO" == *.exe ]] && EXE_SUFFIX=".exe"
@@ -531,7 +535,7 @@ run_one_test() {
     # namespaces, which only a host can grant, so they get those as well.
     local GRANTS="$ASK_GRANTS"
     case "$REL" in
-        compositor/*|cred/*|displays/*|portal/*|seat/*|sys/*|wl/*)
+        compositor/*|displays/*|seat/*|wl/*)
             GRANTS="$ASK_GRANTS,$SHELL_GRANTS"
             ;;
     esac
@@ -550,7 +554,7 @@ run_one_test() {
     # grant store.
     local CONF_HOME=""
     case "$REL" in
-        conf/*|models/*|appview/*)
+        models/*|appview/*)
             CONF_HOME=$(mktemp -d "${TMPDIR:-/tmp}/bro_conf.XXXXXX")
             EXTRA_ENV+=( "BRO_APP_HOME=$(to_win_path "$CONF_HOME")" )
             ;;
@@ -857,6 +861,12 @@ if [[ $FAILED -gt 0 ]]; then
     for E in "${ERRORS[@]}"; do
         echo "    - $E"
     done
+    echo "────────────────────────────────────"
+    exit 1
+fi
+
+if [[ $TOTAL -eq 0 ]] || { [[ $PASSED -eq 0 && $SKIPPED -gt 0 && "${BRO_ALLOW_ALL_SKIP:-0}" != "1" ]]; }; then
+    echo "  ERROR: no runnable tests passed ($TOTAL total, $SKIPPED skipped). Set BRO_ALLOW_ALL_SKIP=1 to allow."
     echo "────────────────────────────────────"
     exit 1
 fi

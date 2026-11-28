@@ -35,6 +35,7 @@ embed_vk_shader(common/wind.bk                  kBkWindSrc)
 embed_vk_shader(common/scene.bk                 kBkSceneSrc)
 embed_vk_shader(common/atmosphere.bk            kBkAtmosphereSrc)
 embed_vk_shader(common/local_lighting.bk        kBkLocalLightingSrc)
+embed_vk_shader(common/lighting_helpers.bk      kBkLightingHelpersSrc)
 embed_vk_shader(common/lighting.bk              kBkLightingSrc)
 embed_vk_shader(common/custom.bk                kBkCustomSrc)
 embed_vk_shader(common/impostor.bk              kBkImpostorSrc)
@@ -132,6 +133,7 @@ add_library(bro_scene STATIC
     vulkan/draw/scene_vk_kernel_hook.cpp
     vulkan/draw/scene_vk_kernel_hook_varyings.cpp
     vulkan/draw/scene_mesh_drawer.cpp
+    vulkan/draw/scene_mesh_drawer_pipelines.cpp
     vulkan/draw/scene_mesh_drawer_inspect.cpp
     vulkan/draw/scene_draw_list.cpp
     vulkan/draw/pass_mesh.cpp

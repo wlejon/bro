@@ -1,0 +1,186 @@
+#include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/draw/scene_mesh_drawer_internal.h"
+
+#include "render/vulkan_pipeline_cache.h"
+#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
+#include "scene/vulkan/frame/scene_targets.h"
+#include "scene/vulkan/frame/scene_vk_device.h"
+#include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "util/log.h"
+
+#include <string>
+#include <vector>
+
+namespace bro::scene::vk {
+
+using namespace mesh_drawer_detail;
+
+uint32_t SceneMeshDrawer::rasterVariant(const MeshDraw& draw) const {
+    return (draw.translucent ? raster::kTranslucent : 0u) |
+           (draw.twoSided ? raster::kTwoSided : 0u) |
+           (draw.lines ? raster::kLines : 0u) | (draw.mirrored ? raster::kMirrored : 0u) |
+           (draw.noDepthTest ? raster::kNoDepth : 0u) | (draw.coverage ? raster::kCoverage : 0u) |
+           (draw.push.extra[0] != 0.0f || draw.push.pbrParams[2] > 0.0f ? raster::kCuts : 0u);
+}
+
+VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, MeshKind kind, uint32_t rasterBits,
+                                          const TargetFormat& target, const char* what, bool streams,
+                                          const char* vsEntry, const char* fsEntry) {
+    std::vector<VkVertexInputBindingDescription> bindings;
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    if (streams) vertexInput(kind, bindings, attributes);
+
+    const bool lines = (rasterBits & raster::kLines) != 0;
+    const bool cullBack = (rasterBits & (raster::kTwoSided | raster::kLines)) == 0;
+    std::vector<VkDynamicState> dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                           VK_DYNAMIC_STATE_DEPTH_BIAS};
+    if (lines && wideLines_) dynamic.push_back(VK_DYNAMIC_STATE_LINE_WIDTH);
+
+    SceneVkPipelineBuilder b;
+    if (render::pipelineStatsEnabled()) {
+        b.setLabel(std::string(what) + " kind " + std::to_string(static_cast<int>(kind)) +
+                   (SceneTargets::carriesIndirect(target) ? " indirect" : "") + " raster " +
+                   std::to_string(rasterBits));
+    }
+    b.setShaderStages(vs, fs, vsEntry, fsEntry)
+     .setVertexInput(bindings, attributes)
+     .setInputTopology(lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+     .setPolygonMode(VK_POLYGON_MODE_FILL)
+     .setCullMode(cullBack ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
+                  (rasterBits & raster::kMirrored) ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE)
+     .setTarget(target)
+     .setDepthBias(true)
+     .setDynamicStates(dynamic);
+    if (rasterBits & raster::kCoverage) b.setAlphaToCoverage(true);
+    if (rasterBits & raster::kTranslucent) {
+        b.enableAlphaBlending(1);
+        if (rasterBits & raster::kNoDepth) {
+            b.disableDepthTest();
+        } else {
+            b.enableDepthTest(false);
+        }
+    } else {
+        // Every attachment is written: the sub-pixel mark by every build of
+        // the fragment stage, the indirect-light one, when the target has
+        // it, by the indirect variant.
+        b.disableBlending(target.colorCount).enableDepthTest(true);
+    }
+    return b.build(device_, layout_);
+}
+
+VkPipeline SceneMeshDrawer::builtinPipeline(const MeshDraw& draw, const TargetFormat& target) {
+    const uint32_t rasterBits = rasterVariant(draw);
+    // Built off the frame thread (drawn with its sibling across the cut bit
+    // if that is in, as customPipeline does, else skipped until it is).
+    const uint32_t variant = static_cast<uint32_t>(draw.kind) * raster::kCount + rasterBits;
+    VkPipeline p = builtin_.get(variant, target, [&] {
+        const int f = draw.kind == MeshKind::Tube ? 2 : vegetationShading(draw.kind) ? 1 : 0;
+        const int i = SceneTargets::carriesIndirect(target) ? 1 : 0;
+        const int c = (rasterBits & raster::kCuts) != 0 ? 1 : 0;
+        const int v = static_cast<int>(draw.kind);
+        return buildPipeline(vs_[v], fs_[f][i][c], draw.kind, rasterBits, target, "mesh", true,
+                             kVsEntries[v], kFsEntries[f][i][c]);
+    }, true, variant ^ raster::kCuts);
+    return p;
+}
+
+SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState& cs, MeshKind kind) {
+    std::string key = cs.key + '\x1e' + static_cast<char>('0' + static_cast<int>(kind)) + (probeActive_ ? "\x1eprobe" : "");
+    if (const uint64_t rg = kernelHookReloadGeneration()) key += '\x1b' + std::to_string(rg);
+    auto it = custom_.find(key);
+    if (it != custom_.end()) return it->second->failed ? nullptr : it->second.get();
+
+    auto prog = std::make_unique<CustomProgram>();
+    std::string err;
+    const auto target = shaderTarget(kind);
+    KernelMeshHook hook;
+    bool ok = compileKernelMeshHook(target, cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs, probeActive_);
+    if (ok) {
+        prog->iface = std::move(hook.iface);
+        prog->hasLight = hook.hasLight;
+        prog->probes = std::move(hook.probes);
+        if (hook.hasVertex) {
+            prog->vs = SceneVkShaderModule::create(device_, hook.vs.spirv);
+            prog->vsEntry = hook.vs.entry;
+            prog->vsSpirv = std::move(hook.vs.spirv);
+            prog->vsCosts = std::move(hook.vs.costs);
+        } else {
+            prog->vsEntry = kVsPassthroughEntries[static_cast<int>(target)];
+            KernelHookStage bin;
+            std::string stageErr;
+            if (compileKernelMeshStage(prog->vsEntry.c_str(), bin, stageErr)) {
+                prog->vsSpirv = std::move(bin.spirv);
+                prog->vsCosts = std::move(bin.costs);
+            }
+        }
+        if (hook.hasFragment) {
+            prog->fs = SceneVkShaderModule::create(device_, hook.fs.spirv);
+            prog->fsEntry = hook.fs.entry;
+            prog->fsSpirv = std::move(hook.fs.spirv);
+            prog->fsCosts = std::move(hook.fs.costs);
+        } else {
+            KernelHookStage bin;
+            std::string stageErr;
+            if (compileKernelMeshStage("mesh_frag", bin, stageErr)) {
+                prog->fsSpirv = std::move(bin.spirv);
+                prog->fsCosts = std::move(bin.costs);
+            }
+        }
+        ok = (!hook.hasVertex || prog->vs) && (!hook.hasFragment || prog->fs);
+        if (!ok) err = "Failed to create VkShaderModule";
+    }
+    if (!ok) {
+        LOG_ERROR("SceneMeshDrawer: Failed compiling a mesh module: %s", err.c_str());
+        prog->failed = true;
+        custom_.emplace(std::move(key), std::move(prog));
+        return nullptr;
+    }
+    return custom_.emplace(std::move(key), std::move(prog)).first->second.get();
+}
+
+VkPipeline SceneMeshDrawer::customPipeline(CustomProgram& prog, const MeshDraw& draw, const TargetFormat& target) {
+    const MeshKind kind = draw.kind;
+    const uint32_t rasterBits = rasterVariant(draw);
+    VkPipeline p = prog.pipelines.get(rasterBits, target, [&]() -> VkPipeline {
+        const bool indirect = SceneTargets::carriesIndirect(target);
+        const bool cuts = (rasterBits & raster::kCuts) != 0;
+        const auto st = shaderTarget(kind);
+        VkShaderModule vs = prog.vs ? prog.vs : vsPassthrough_[static_cast<int>(st)];
+        VkShaderModule fs = fs_[0][indirect ? 1 : 0][cuts ? 1 : 0];
+        const char* fsEntry = kFsEntries[0][indirect ? 1 : 0][cuts ? 1 : 0];
+        if (prog.fs) {
+            if (indirect || cuts) {
+                if (prog.indirectFailed) return VK_NULL_HANDLE;
+                VkShaderModule& dst = indirect ? (cuts ? prog.fsIndirectCuts : prog.fsIndirect) : prog.fsCuts;
+                std::string& dstEntry =
+                    indirect ? (cuts ? prog.fsIndirectCutsEntry : prog.fsIndirectEntry) : prog.fsCutsEntry;
+                if (!dst) {
+                    KernelHookStage bin;
+                    std::string err;
+                    if (!compileKernelMeshHookFragment(draw.custom->module, draw.custom->moduleFile,
+                                                       draw.custom->modules, prog.hasLight, indirect, cuts, bin,
+                                                       err, draw.custom->knobs, probeActive_)) {
+                        LOG_ERROR("SceneMeshDrawer: Failed compiling module variant: %s", err.c_str());
+                        prog.indirectFailed = true;
+                        return VK_NULL_HANDLE;
+                    }
+                    dst = SceneVkShaderModule::create(device_, bin.spirv);
+                    dstEntry = bin.entry;
+                }
+                fs = dst;
+                fsEntry = dstEntry.c_str();
+            } else {
+                fs = prog.fs;
+                fsEntry = prog.fsEntry.c_str();
+            }
+        }
+        return buildPipeline(vs, fs, kind, rasterBits, target, "custom mesh", true, prog.vsEntry.c_str(), fsEntry);
+    }, !probeActive_, rasterBits ^ raster::kCuts);
+    // (While it builds, its sibling across the cut bit draws the same
+    // surface, all of it or what the cut leaves: a node gaining or losing a
+    // cut (a near clip, an alpha cutoff, a fade) keeps drawing, rather than
+    // vanishing for the seconds a large hook's pipeline takes.)
+    return p;
+}
+
+}  // namespace bro::scene::vk

@@ -174,10 +174,12 @@ void installBroRoots(engine::Engine& engine) {
         }
     }
 #endif
+#if BRO_WITH_STEAM
     {
         ev::Persistent steam(makeBroSteamValue());
         ev::setProperty(bro->get(), "steam", steam.get());
     }
+#endif
     {
         ev::Persistent menu(makeBroMenuValue());
         ev::setProperty(bro->get(), "menu", menu.get());
@@ -310,24 +312,13 @@ void installBroRoots(engine::Engine& engine) {
     if (engine.installHostRootApis()) {
         engine.installHostRootApis()(engine);
     }
-    static constexpr struct { const char* name; const char* flag; } kDesktopExt[] = {
-        {"apps",   "BRO_WITH_APPS"},
-        {"vfs",    "BRO_WITH_VFS"},
-        {"thumb",  "BRO_WITH_THUMB"},
-        {"cred",   "BRO_WITH_CRED"},
-        {"sys",    "BRO_WITH_SYS"},
-        {"portal", "BRO_WITH_PORTAL"},
-        {"clip",   "BRO_WITH_CLIP"},
-        {"mpris",  "BRO_WITH_MPRIS"},
-        {"pulse",  "BRO_WITH_PULSE"},
-        {"conf",   "BRO_WITH_CONF"},
-        {"decor",  "BRO_WITH_DECOR"},
-        {"keys",   "BRO_WITH_KEYS"},
-        {"ime",    "BRO_WITH_IME"},
+    static constexpr const char* kDesktopExt[] = {
+        "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",
+        "mpris", "pulse", "conf", "decor", "keys", "ime",
     };
-    for (const auto& ext : kDesktopExt) {
-        if (ev::isUndefined(ev::getProperty(bro->get(), ext.name))) {
-            setUnavailable(ext.name, ext.flag);
+    for (const char* name : kDesktopExt) {
+        if (ev::isUndefined(ev::getProperty(bro->get(), name))) {
+            setUnavailable(name, "helm host extension (not built into standalone bro)");
         }
     }
     // The privileged namespaces, by what the app is granted
@@ -512,20 +503,22 @@ void installWorkerBroRoot() {
 #if !BRO_WITH_DIFFUSION
     setUnavailable("diffusion", "BRO_WITH_DIFFUSION");
 #endif
+#if !BRO_WITH_STEAM
+    setUnavailable("steam", "BRO_WITH_STEAM");
+#endif
 #if !BRO_WITH_TENSOR
     setUnavailable("tensor", "BRO_WITH_TENSOR");
 #endif
 #if !BRO_WITH_TRIPOSPLAT
     setUnavailable("triposplat", "BRO_WITH_TRIPOSPLAT");
 #endif
-    setUnavailable("apps", "BRO_WITH_APPS");
-    setUnavailable("vfs", "BRO_WITH_VFS");
-    setUnavailable("keys", "BRO_WITH_KEYS");
-    setUnavailable("decor", "BRO_WITH_DECOR");
-    setUnavailable("clip", "BRO_WITH_CLIP");
-    setUnavailable("mpris", "BRO_WITH_MPRIS");
-    setUnavailable("pulse", "BRO_WITH_PULSE");
-    setUnavailable("ime", "BRO_WITH_IME");
+    static constexpr const char* kDesktopExtWorker[] = {
+        "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",
+        "mpris", "pulse", "conf", "decor", "keys", "ime",
+    };
+    for (const char* name : kDesktopExtWorker) {
+        setUnavailable(name, "helm host extension (not built into standalone bro)");
+    }
     markAvailableNamespaces();
 }
 

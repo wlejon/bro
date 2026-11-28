@@ -24,7 +24,9 @@
 #include "net/net_service.h"
 #endif
 #include "audio_inference/audio_inference.h"
+#if BRO_WITH_STEAM
 #include "steam/steam_service.h"
+#endif
 #include "engine/scene_audio_sync.h"
 #if BRO_WITH_3D
 #include "scene/scene_graph.h"
@@ -715,10 +717,12 @@ AudioInference* Engine::audioInference() {
     return audioInference_.get();
 }
 
+#if BRO_WITH_STEAM
 steam::SteamService* Engine::steamService() {
     if (!steamService_ && !shutdownDone_) steamService_ = std::make_unique<steam::SteamService>();
     return steamService_.get();
 }
+#endif
 
 net::NetService* Engine::netService() {
 #if BRO_WITH_NET

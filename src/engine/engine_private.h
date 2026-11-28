@@ -540,7 +540,9 @@ private:
 #if BRO_WITH_NET
     std::unique_ptr<net::NetService> netService_;
 #endif
+#if BRO_WITH_STEAM
     std::unique_ptr<steam::SteamService> steamService_;
+#endif
 #if BRO_WITH_3D
     std::vector<SceneGraphEntry> sceneGraphs_;
 

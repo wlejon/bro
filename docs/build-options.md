@@ -112,27 +112,16 @@ gated ones also need their capability at run time ([apps.md](apps.md#permissions
 
 | Flag | Library | Namespace | Platforms (default on) |
 |---|---|---|---|
-| `BRO_WITH_CONF` | broconf | `bro.conf` | all |
 | `BRO_WITH_THEMES` | brothemes | `bro.themes` | all |
-| `BRO_WITH_KEYS` | brokeys | `bro.keys` | all |
 | `BRO_WITH_SEARCH` | brosearch | `bro.search` | all |
-| `BRO_WITH_APPS` | broapps | `bro.apps` | all |
-| `BRO_WITH_VFS` | brovfs | `bro.vfs` | all |
-| `BRO_WITH_THUMB` | brothumb | `bro.thumb` | all |
-| `BRO_WITH_CRED` | brocred | `bro.cred` | all |
-| `BRO_WITH_SYS` | brosys | `bro.sys` | all |
 | `BRO_WITH_DISPLAYS` | brodisplays | `bro.displays` | all |
 | `BRO_WITH_COMPOSITOR` | brocompositor | `bro.compositor` | all |
 | `BRO_WITH_A11Y` | broa11y | `bro.a11y` | all |
-| `BRO_WITH_DECOR` | brodecor | `bro.decor` | all |
-| `BRO_WITH_CLIP` | broclip | `bro.clip` | all |
-| `BRO_WITH_MPRIS` | brompris | `bro.mpris` | all |
-| `BRO_WITH_PULSE` | bropulse | `bro.pulse` | all |
-| `BRO_WITH_IME` | broime | `bro.ime` | all |
 | `BRO_WITH_SEAT` | broseat | `bro.seat` | Linux |
 | `BRO_WITH_WL` | browl | `bro.wl` | Linux |
-| `BRO_WITH_PORTAL` | broportal | `bro.portal` | Linux |
 | `BRO_WITH_DMABUF` | brodmabuf | (C++ only: dmabuf import, KMS) | Linux |
+
+*(Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, `clip`, `mpris`, `pulse`, `conf`, `decor`, `keys`, `ime` — live in `helm` rather than `bro`, and expose unavailable stubs unless hosted by `helm`.)*
 
 ### Tier 2: the AI tower (brotensor is the base)
 
@@ -192,6 +181,7 @@ once, after the profile is applied and before `add_subdirectory(third_party)`
 (`_bro_require` in the top-level `CMakeLists.txt`):
 
 ```
+TENSOR_CUDA / METAL / VULKAN → TENSOR
 TRIPOSPLAT → VISION, DIFFUSION, 3D
 DIFFUSION  → LM
 SOUNDML    → LM, AUDIO
@@ -199,7 +189,7 @@ LM         → TENSOR
 VISION     → TENSOR
 GAMEAI_NN  → GAMEAI, TENSOR
 FLORA      → 3D
-3D         → GAMEAI
+3D         → GAMEAI, KERNEL
 ```
 
 ## Skia: orthogonal but required

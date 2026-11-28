@@ -104,6 +104,8 @@ BRO_SERVER_EXE="$(bin_path bro-server)"
 # (docs/apps.md, "The app's executable"); the engine itself is libbro, which
 # the shared-library glob below picks up beside the executables.
 BRO_APP_STUB_EXE="$(bin_path bro-app-stub)"
+BRO_CTL_EXE="$(bin_path bro-ctl)"
+BROMUX_EXE="$(bin_path bromux)"
 
 if [[ ! -x "$BRO_EXE" ]]; then
     echo "error: $BRO_EXE not found. Build first:" >&2
@@ -119,7 +121,7 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 # --- Executables -----------------------------------------------------------
-for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE"; do
+for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE" "$BRO_CTL_EXE" "$BROMUX_EXE"; do
     if [[ -x "$src" ]]; then
         cp "$src" "$OUT_DIR/"
     else
@@ -129,11 +131,16 @@ done
 
 # --- Shared libraries next to exes ----------------------------------------
 # Windows: *.dll copied by CMake next to the exe. Mac/Linux: any *.dylib/*.so.
-# Search all three bin dirs since each target has its own output directory.
+# Deduplicate directories since most targets share the same output folder.
 shopt -s nullglob
+SEEN_BIN_DIRS=""
 for bin in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE"; do
     bin_dir="$(dirname "$bin")"
-    for lib in $bin_dir/$LIB_GLOB; do
+    case "|$SEEN_BIN_DIRS|" in
+        *"|$bin_dir|"*) continue ;;
+    esac
+    SEEN_BIN_DIRS="${SEEN_BIN_DIRS}|${bin_dir}"
+    for lib in "$bin_dir"/$LIB_GLOB; do
         cp -a "$lib" "$OUT_DIR/"
     done
 done
@@ -148,10 +155,13 @@ shopt -u nullglob
 if [[ "$PLATFORM" != "win" ]]; then
     STRIP_FLAGS=()
     [[ "$PLATFORM" == "macos" ]] && STRIP_FLAGS=(-x)
-    for t in bro bro-headless bro-server bro-app-stub; do
+    for t in bro bro-headless bro-server bro-app-stub bro-ctl bromux; do
         if [[ -f "$OUT_DIR/$t" ]]; then
             strip "${STRIP_FLAGS[@]}" "$OUT_DIR/$t" 2>/dev/null \
                 || echo "warning: strip failed for $t, shipping unstripped" >&2
+            if [[ "$PLATFORM" == "linux" ]] && command -v patchelf >/dev/null 2>&1; then
+                patchelf --set-rpath '$ORIGIN' "$OUT_DIR/$t" 2>/dev/null || true
+            fi
         fi
     done
     # The engine library: its exported (dynamic) symbols stay, the static
@@ -160,6 +170,9 @@ if [[ "$PLATFORM" != "win" ]]; then
         if [[ -f "$OUT_DIR/$t" ]]; then
             if [[ "$PLATFORM" == "macos" ]]; then strip -x "$OUT_DIR/$t" 2>/dev/null; else strip --strip-unneeded "$OUT_DIR/$t" 2>/dev/null; fi \
                 || echo "warning: strip failed for $t, shipping unstripped" >&2
+            if [[ "$PLATFORM" == "linux" && "$t" == "libbro.so" ]] && command -v patchelf >/dev/null 2>&1; then
+                patchelf --set-rpath '$ORIGIN' "$OUT_DIR/$t" 2>/dev/null || true
+            fi
         fi
     done
 fi

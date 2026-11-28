@@ -1,6 +1,10 @@
 add_library(bro_dynamics STATIC
     world.cpp
+    world_joints.cpp
     structure.cpp
+    structure_build.cpp
+    structure_solver.cpp
+    structure_fracture.cpp
 )
 
 target_include_directories(bro_dynamics PUBLIC ${bro_SOURCE_DIR}/src)

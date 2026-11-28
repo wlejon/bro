@@ -119,7 +119,10 @@ set_source_files_properties(app_exe.cpp PROPERTIES COMPILE_DEFINITIONS "BRO_VERS
 if(WIN32)
     target_link_libraries(bro_engine PRIVATE ole32 shell32 shlwapi propsys version)
 endif()
-target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference bro_steam broaudio bro_util)
+target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference broaudio bro_util)
+if(BRO_WITH_STEAM)
+    target_link_libraries(bro_engine PUBLIC bro_steam)
+endif()
 # The source watcher behind the edit loop (app_reload.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)

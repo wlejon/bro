@@ -74,6 +74,7 @@ if(BRO_BUILD_TESTS)
 
     add_executable(bro_table_production_test
         tests/test_table_production.cpp
+        tests/test_table_production_ext.cpp
     )
     target_link_libraries(bro_table_production_test PRIVATE
         bro_table

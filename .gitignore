@@ -17,6 +17,7 @@ cmake-build-*/
 .vs/
 .vscode/
 .idea/
+/.cache/
 *.user
 *.suo
 *.sln
@@ -33,6 +34,7 @@ third_party/skia/lib/
 third_party/skia/skia-checkout/
 third_party/skia/include/
 third_party/skia/src/
+third_party/skia/skia-src.tar.gz*
 
 # Generated Vulkan import lib (MinGW only)
 third_party/libvulkan-1.a

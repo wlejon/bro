@@ -107,8 +107,17 @@ bool inAppBundle() {
 
 std::string resourceDir() {
     const std::string dir = executableDir();
-    if (!inAppBundle()) return dir;
-    return dir.substr(0, dir.size() - std::string_view("MacOS").size()) + "Resources";
+    if (inAppBundle()) {
+        return dir.substr(0, dir.size() - std::string_view("MacOS").size()) + "Resources";
+    }
+#if !defined(_WIN32) && !defined(__APPLE__)
+    std::error_code ec;
+    if (!std::filesystem::exists(dir + "/system", ec) &&
+        std::filesystem::exists(dir + "/../share/bro/system", ec)) {
+        return (std::filesystem::path(dir) / "../share/bro").lexically_normal().string();
+    }
+#endif
+    return dir;
 }
 
 std::string defaultSettingsPath() {

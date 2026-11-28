@@ -25,7 +25,7 @@ const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bro_perm_
 const app = path.join(scratch, 'revokeapp');
 fs.mkdirSync(app, { recursive: true });
 fs.writeFileSync(path.join(app, 'bro.json'), JSON.stringify({
-    id: 'org.bro.test.PermRevoke', name: 'Revoke', permissions: ['net', 'mic', 'spawn', 'sys.power', 'clip'],
+    id: 'org.bro.test.PermRevoke', name: 'Revoke', permissions: ['net', 'mic', 'spawn', 'displays', 'remote'],
 }));
 fs.writeFileSync(path.join(app, 'index.html'), '<!DOCTYPE html><html><body>revoke</body></html>');
 
@@ -88,26 +88,26 @@ if (!fs.existsSync(windowed)) {
     // ---- a gated namespace, and a function kept from it -----------------------------------
     {
         const { R } = run(
-            'R.sysOut = !!(bro.sys.available === false && /compiled without/.test(String(bro.sys.reason)));\n' +
-            'if (!R.sysOut) {\n' +
-            '    R.before = bro.sys.power.available;\n' +
-            '    const kept = bro.sys.power.getState;\n' +
+            'R.dispOut = !!(bro.displays.available === false && /compiled without/.test(String(bro.displays.reason)));\n' +
+            'if (!R.dispOut) {\n' +
+            '    R.before = bro.displays.available;\n' +
+            '    const kept = bro.displays.getSnapshot;\n' +
             '    attempt("keptBefore", () => kept());\n' +
-            '    bro.permissions.set(APP, "sys.power", "deny");\n' +
-            '    R.after = bro.sys.power.available;\n' +
-            '    R.reason = String(bro.sys.power.reason);\n' +
-            '    attempt("callAfter", () => bro.sys.power.getState());\n' +
+            '    bro.permissions.set(APP, "displays", "deny");\n' +
+            '    R.after = bro.displays.available;\n' +
+            '    R.reason = String(bro.displays.reason);\n' +
+            '    attempt("callAfter", () => bro.displays.getSnapshot());\n' +
             '    attempt("keptAfter", () => kept());\n' +
             '}\n',
-            { allow: ['sys.power'] });
-        if (R.sysOut) {
-            console.log('test_permissions_revoke: bro.sys is compiled out of this build; namespace revocation not tested');
+            { allow: ['displays'] });
+        if (R.dispOut) {
+            console.log('test_permissions_revoke: bro.displays is compiled out of this build; namespace revocation not tested');
         } else {
             assert(R.before === true, 'the granted namespace is live: ' + R.before);
-            assert(notRefused(R.keptBefore, 'sys.power'), 'its function answers: ' + R.keptBefore);
-            assert(R.after === false && R.reason.indexOf('(sys.power)') >= 0, 'revoked, it is the stub: ' + R.after + ' ' + R.reason);
-            assert(revoked(R.callAfter, 'sys.power'), 'a call through it is a PermissionRevoked: ' + R.callAfter);
-            assert(revoked(R.keptAfter, 'sys.power'), 'and so is a function kept from before: ' + R.keptAfter);
+            assert(notRefused(R.keptBefore, 'displays'), 'its function answers: ' + R.keptBefore);
+            assert(R.after === false && R.reason.indexOf('(displays)') >= 0, 'revoked, it is the stub: ' + R.after + ' ' + R.reason);
+            assert(revoked(R.callAfter, 'displays'), 'a call through it is a PermissionRevoked: ' + R.callAfter);
+            assert(revoked(R.keptAfter, 'displays'), 'and so is a function kept from before: ' + R.keptAfter);
         }
     }
 
@@ -193,16 +193,16 @@ if (!fs.existsSync(windowed)) {
     {
         const { R } = run(
             'bro.permissions.devMode = true;\n' +
-            'R.on = bro.app.permissions.granted.indexOf("clip") >= 0;\n' +
-            'R.clipOn = bro.clip.available;\n' +
+            'R.on = bro.app.permissions.granted.indexOf("remote") >= 0;\n' +
+            'R.remoteOn = bro.remote.available;\n' +
             'bro.permissions.devMode = false;\n' +
-            'R.off = bro.app.permissions.granted.indexOf("clip") >= 0;\n' +
-            'R.clipOff = bro.clip.available;\n');
+            'R.off = bro.app.permissions.granted.indexOf("remote") >= 0;\n' +
+            'R.remoteOff = bro.remote.available;\n');
         assert(R.on === true, 'dev mode grants a declared capability while the app runs');
         assert(R.off === false, 'and turning it off takes it back: ' + JSON.stringify(R));
-        if (R.clipOn !== false || R.clipOff !== false) {
-            // bro.clip compiled in: the namespace follows.
-            assert(R.clipOn === true && R.clipOff === false, 'bro.clip follows dev mode: ' + R.clipOn + ' ' + R.clipOff);
+        if (R.remoteOn !== false || R.remoteOff !== false) {
+            // bro.remote compiled in: the namespace follows.
+            assert(R.remoteOn === true && R.remoteOff === false, 'bro.remote follows dev mode: ' + R.remoteOn + ' ' + R.remoteOff);
         }
     }
 }

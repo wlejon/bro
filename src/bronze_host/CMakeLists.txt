@@ -178,7 +178,6 @@ set(BRO_BRONZE_HOST_SOURCES
     host_eye_structure.cpp
     host_eye_lookdev.cpp
     host_eye_diagnose.cpp
-    host_steam.cpp
     host_menu.cpp
     host_video.cpp
     host_element_video.cpp
@@ -202,6 +201,9 @@ set(BRO_BRONZE_HOST_SOURCES
 # registerBroNatives skips the 3D families under #if BRO_WITH_3D), js/dynamics.js
 # and the 3D modules are not entered, and the namespaces are the unavailable
 # stubs host_bro_root.cpp installs.
+if(BRO_WITH_STEAM)
+    list(APPEND BRO_BRONZE_HOST_SOURCES host_steam.cpp)
+endif()
 if(BRO_WITH_DYNAMICS)
     list(APPEND BRO_BRONZE_HOST_SOURCES
         native_dynamics.cpp
@@ -394,12 +396,12 @@ if(BRO_WITH_KERNEL)
     target_link_libraries(bro_bronze_host PUBLIC brokernel brokernel_api bro_tilecache)
     # bro's half of `bro.kernel` (host_kernel_gpu.h): kernels on the engine's
     # device, and `bro.tiles` (host_tiles.h), tile caches filled by kernels.
-    target_sources(bro_bronze_host PRIVATE host_kernel_gpu.cpp host_kernel_es_loader.cpp host_tiles.cpp)
+    target_sources(bro_bronze_host PRIVATE host_kernel_gpu.cpp host_kernel_es_loader.cpp host_tiles.cpp host_tiles_ops.cpp)
     if(BRO_WITH_TENSOR)
         target_sources(bro_bronze_host PRIVATE host_kernel_tensor.cpp)
     endif()
     if(BRO_WITH_3D)
-        target_sources(bro_bronze_host PRIVATE host_voxeldag.cpp)
+        target_sources(bro_bronze_host PRIVATE host_voxeldag.cpp host_voxeldag_archetypes.cpp)
     endif()
 endif()
 
@@ -635,6 +637,7 @@ else()
     bro_compile_js(cssom      bro_cssom_main)
     bro_compile_js(attr       bro_attr_main)
     bro_compile_js(geometry   bro_geometry_main)
+    bro_compile_js(geometry_svg bro_geometry_svg_main)
     bro_compile_js(intl_locale bro_intl_locale_main)
     bro_compile_js(interface_tags bro_interface_tags_main)
     bro_compile_js(events     bro_events_main)

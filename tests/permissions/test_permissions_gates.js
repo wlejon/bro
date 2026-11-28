@@ -97,44 +97,42 @@ const micProbe =
     if (g.gum !== 'compiled out') assert(!refused(g.gum, 'mic'), 'getUserMedia not refused with mic: ' + g.gum);
 }
 
-// ---- bro.sys, member by member ----------------------------------------------------------
-const sysProbe =
-    'R.sysOut = !!(bro.sys.available === false && /compiled without/.test(String(bro.sys.reason)));\n' +
-    'if (!R.sysOut) {\n' +
-    '    R.power = bro.sys.power.available === false ? String(bro.sys.power.reason) : "live";\n' +
-    '    R.processes = bro.sys.processes.available === false ? String(bro.sys.processes.reason) : "live";\n' +
-    '    attempt("powerCall", () => bro.sys.power.getState());\n' +
-    '    attempt("listProcesses", () => bro.sys.listProcesses());\n' +
+// ---- bro.displays and bro.remote gated by capability ---------------------------------
+const displaysProbe =
+    'R.dispOut = !!(bro.displays.available === false && /compiled without/.test(String(bro.displays.reason)));\n' +
+    'if (!R.dispOut) {\n' +
+    '    R.dispAvail = bro.displays.available;\n' +
+    '    attempt("getSnapshot", () => bro.displays.getSnapshot());\n' +
     '}\n';
 {
-    const r = run(sysProbe, ['--grant', 'sys.power']);
-    if (r.sysOut) {
-        console.log('test_permissions_gates: bro.sys is compiled out of this build; its members not tested');
-    } else {
-        assert(r.power === 'live', 'the granted member is live: ' + r.power);
-        assert(refused(r.processes, 'sys.processes'), 'an ungranted member is a stub saying why: ' + r.processes);
-        assert(refused(r.listProcesses, 'sys.processes'), 'and its alias refuses: ' + r.listProcesses);
-        assert(!refused(r.powerCall, 'sys.power'), 'the granted member answers: ' + r.powerCall);
+    const r = run(displaysProbe);
+    if (!r.dispOut) {
+        assert(r.dispAvail === false, 'bro.displays unavailable without grant');
+        assert(refused(r.getSnapshot, 'displays'), 'bro.displays.getSnapshot refused without displays: ' + r.getSnapshot);
+    }
+    const g = run(displaysProbe, ['--grant', 'displays']);
+    if (!g.dispOut) {
+        assert(g.dispAvail === true, 'bro.displays live with grant');
+        assert(!refused(g.getSnapshot, 'displays'), 'bro.displays.getSnapshot not refused with displays: ' + g.getSnapshot);
     }
 }
 
-// ---- bro.conf: the app's own section is its own; the desktop's is `files`' ----------
-const confProbe =
-    'R.confOut = !(bro.conf && bro.conf.available !== false && typeof bro.conf.set === "function");\n' +
-    'if (!R.confOut) {\n' +
-    '    const id = "org.bro.test.PermGates";\n' +
-    '    attempt("schema", () => bro.conf.registerSchema({ id, path: id, keys: { mine: { type: "string", default: "a" } } }));\n' +
-    '    settle("own", Promise.resolve().then(() => bro.conf.set(id + ".mine", "b")));\n' +
-    '    settle("desktop", Promise.resolve().then(() => bro.conf.set("desktop.interface.theme", "BroDark")));\n' +
-    '    pump();\n' +
+const remoteProbe =
+    'R.remOut = !!(bro.remote.available === false && /compiled without/.test(String(bro.remote.reason)));\n' +
+    'if (!R.remOut) {\n' +
+    '    R.remAvail = bro.remote.available;\n' +
+    '    attempt("status", () => bro.remote.status());\n' +
     '}\n';
 {
-    const r = run(confProbe);
-    if (r.confOut) {
-        console.log('test_permissions_gates: bro.conf is compiled out of this build; not tested');
-    } else {
-        assert(r.own === 'ok', 'an app writes its own bro.conf section without files: ' + r.own);
-        assert(refused(r.desktop, 'files'), 'and not the desktop\'s: ' + r.desktop);
+    const r = run(remoteProbe);
+    if (!r.remOut) {
+        assert(r.remAvail === false, 'bro.remote unavailable without grant');
+        assert(refused(r.status, 'remote'), 'bro.remote.status refused without remote: ' + r.status);
+    }
+    const g = run(remoteProbe, ['--grant', 'remote']);
+    if (!g.remOut) {
+        assert(g.remAvail === true, 'bro.remote live with grant');
+        assert(!refused(g.status, 'remote'), 'bro.remote.status not refused with remote: ' + g.status);
     }
 }
 

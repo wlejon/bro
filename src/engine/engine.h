@@ -437,8 +437,13 @@ public:
     AudioInference* audioInference();
     const AudioInference* audioInference() const { return audioInference_.get(); }
     AudioInference* existingAudioInference() const { return audioInference_.get(); }
+#if BRO_WITH_STEAM
     steam::SteamService* steamService();
     const steam::SteamService* steamService() const { return steamService_.get(); }
+#else
+    steam::SteamService* steamService() { return nullptr; }
+    const steam::SteamService* steamService() const { return nullptr; }
+#endif
     /// What this process costs and who holds it (engine_memory.cpp, `bro-ctl
     /// mem`): private/shared memory by kind of mapping, threads by name, the C
     /// heap, GPU memory, the JS heap, Skia's caches, the subsystems running.

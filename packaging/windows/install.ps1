@@ -2,11 +2,19 @@
 [CmdletBinding()]
 param (
     [string]$InstallDir = "$Env:ProgramFiles\bro",
-    [string]$BuildDir = "..\build\Release",
+    [string]$BuildDir = "",
     [switch]$Uninstall
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrEmpty($BuildDir)) {
+    if (Test-Path "..\build\bro.exe") {
+        $BuildDir = "..\build"
+    } else {
+        $BuildDir = "..\build\Release"
+    }
+}
 
 if ($Uninstall) {
     Write-Host ">>> Uninstalling bro from $InstallDir..."
@@ -33,8 +41,16 @@ if (-not (Test-Path $AppsDir)) {
     New-Item -ItemType Directory -Path $AppsDir -Force | Out-Null
 }
 
-# Copy binaries and runtime DLLs
-Get-ChildItem -Path $BuildDir -Include @("bro.exe", "bro-headless.exe", "bro-server.exe", "*.dll") -Recurse | ForEach-Object {
+# Copy binaries and runtime DLLs from top-level build/output directory only
+$WantedBins = @("bro.exe", "bro-headless.exe", "bro-server.exe", "bro-app-stub.exe", "bro-ctl.exe", "bromux.exe")
+foreach ($exe in $WantedBins) {
+    $src = Join-Path $BuildDir $exe
+    if (Test-Path $src) {
+        Copy-Item $src -Destination $InstallDir -Force
+        Write-Host "  Installed $exe"
+    }
+}
+Get-ChildItem -Path $BuildDir -Filter "*.dll" -File | ForEach-Object {
     Copy-Item $_.FullName -Destination $InstallDir -Force
     Write-Host "  Installed $($_.Name)"
 }

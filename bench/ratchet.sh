@@ -68,7 +68,15 @@ if [ -z "$WORK" ]; then WORK=$(mktemp -d "${TMPDIR:-/tmp}/bro-ratchet.XXXXXX"); 
 mkdir -p "$WORK"
 
 wants() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-now_ms() { date +%s%3N; }
+now_ms() {
+  local v
+  v="$(date +%s%3N 2>/dev/null || true)"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then
+    echo "$v"
+  else
+    python3 -c 'import time; print(int(time.time() * 1000))'
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # Machine load: percent of all logical CPUs busy over a few seconds, sampled
@@ -143,12 +151,14 @@ margin_for() {
 
 golden_of() {
   [ -f "$GOLDENS" ] || return
-  awk -v k="\"$1\"" -F':' '$1 ~ k { gsub(/[ ,\t\r]/, "", $2); print $2; exit }' "$GOLDENS"
+  awk -v k="\"$1\"" -F':' '{ gsub(/^[ \t]+|[ \t]+$/, "", $1) } $1 == k { gsub(/[ ,\t\r]/, "", $2); print $2; exit }' "$GOLDENS"
 }
 
 run_logged() { # run_logged <log> <cmd...>: runs with a timeout, output to <log>
   local log=$1; shift
-  timeout -s KILL "$PROBE_TIMEOUT" "$@" > "$log" 2>&1
+  local tbin="timeout"
+  command -v timeout >/dev/null 2>&1 || tbin="gtimeout"
+  "$tbin" -s KILL "$PROBE_TIMEOUT" "$@" > "$log" 2>&1
 }
 
 # ---------------------------------------------------------------------------

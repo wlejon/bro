@@ -271,7 +271,11 @@ endif()
 # left out. SIMD variants are included and self-gate at compile time on
 # WEBP_USE_* plus a runtime CPU check, so listing them costs nothing on
 # targets that can't use them.
-option(BRO_WITH_WEBP "WebP image decoding (libwebp from the Skia source bundle)" ON)
+# BRO_WITH_WEBP is declared in the top-level CMakeLists.txt (defaults ON here
+# if included standalone).
+if(NOT DEFINED BRO_WITH_WEBP)
+    option(BRO_WITH_WEBP "WebP image decoding (libwebp from the Skia source bundle)" ON)
+endif()
 
 if(BRO_WITH_WEBP)
     set(_webp_src "${_skia_src}/third_party/externals/libwebp/src")

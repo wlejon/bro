@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Apps live in `../broworkshop/`** (launcher + starter apps: `games/`, `tools/`, `demos/`, `ai/`). bro is the runtime only; run any app by passing its directory to `bro` or `bro-headless`. Naked `bro` opens the project manager (`system/projects/`); new projects seed from `system/skeletons/<name>/`; registry persists in the OS user-data dir. See [docs/projects.md](docs/projects.md). A folder with `bro.json` + a page is a desktop app (helm's core apps are folders in `../helmapps/`): manifest identity/single-instance/permissions, `bro.app`, and `bro --install` (desktop entries) are in [docs/apps.md](docs/apps.md); app capabilities go into bro, never into the app.
 
-**Modular build:** `-DBRO_PROFILE=<minimal|app|desktop|full>`, individual `-DBRO_WITH_*` flags override. Default `app` = full renderer + net/video/steam (needs vcpkg), no AI tower. `desktop` = full renderer + desktop substrate, no vcpkg/AI. `minimal` = 2D/canvas/WebGL/audio floor, no vcpkg. `full` adds the AI tower (CUDA opt-in via `-DBRO_WITH_TENSOR_CUDA=ON`). Compiled-out features install `{ available: false }` JS stubs. See [BUILDING.md](BUILDING.md), [docs/build-options.md](docs/build-options.md).
+**Modular build:** `-DBRO_PROFILE=<minimal|app|desktop|full>`, individual `-DBRO_WITH_*` flags override. Default `app` = full renderer + net/video/steam (needs vcpkg), no AI tower. `desktop` = full renderer + desktop substrate, no vcpkg/AI. `minimal` = 2D/canvas/WebGL/audio floor, no vcpkg. `full` adds the AI tower (pure-C++ CUDA JIT on Linux/Windows by default; Metal opt-in on macOS; Vulkan auto-detected on Linux). Compiled-out features install `{ available: false }` JS stubs. See [BUILDING.md](BUILDING.md), [docs/build-options.md](docs/build-options.md).
 
 Windows (VS multi-config generator; do not use MinGW, and use one build dir picking the config at build time):
 ```bash
@@ -65,7 +65,7 @@ Every repo in the ecosystem (these, the desktop substrate libraries, the apps) i
 | broaudio | `broaudio` | real-time audio engine (synthesis, effects, spatial, MIDI) |
 | bromesh | `bromesh` | mesh generation/manipulation/analysis/IO |
 | broflora | `broflora` | ecosystem simulation (plants, foliage, blooms) |
-| brotensor | `brotensor` | unified Tensor + device-neutral ops including the full training surface; CPU always, CUDA/Metal/Vulkan opt-in |
+| brotensor | `brotensor` | unified Tensor + device-neutral ops including the full training surface; CPU always, CUDA JIT (default in `full` on Linux/Windows), Metal, and Vulkan backends |
 | brogameagent | `brogameagent` | game AI: navmesh, pathfinding, steering, perception |
 | brolm | `brolm` | text-model inference: tokenizers, CLIP/T5 encoders, LLMs |
 | brodiffusion | `brodiffusion` | diffusion text-to-image: U-Net/VAE, schedulers, LoRA |
@@ -79,7 +79,7 @@ Every repo in the ecosystem (these, the desktop substrate libraries, the apps) i
 | brolink | `brolink` | local IPC and ssh transport backing `bro-ctl` (`src/platform/control_socket.cpp`, `src/ctl/`), `bromux` and `broremote` |
 | brovideo | `brovideo` | hardware video encode/decode (Linux VA-API, Windows Media Foundation, Raw) behind `broremote` (`BRO_WITH_REMOTE`) |
 | broremote | `broremote` | remote sessions behind `bro.remote` and `<remoteview>`: frames to a viewer (VA-API / Media Foundation / Raw), its input back (`BRO_WITH_REMOTE`; Windows/Linux) |
-| broconf · brokeys · broapps · brovfs · brothumb · broseat · brocred · brosys · brodisplays · broportal · brocompositor · browl · broa11y · brodmabuf · brodbus · brodecor · broclip · brompris · bropulse · broime | `<name>` / `<name>_api` | desktop substrate libraries (`bro.conf`, `bro.keys`, `bro.apps`, `bro.vfs`, `bro.thumb`, `bro.seat`, `bro.cred`, `bro.sys`, `bro.displays`, `bro.portal`, `bro.compositor`, `bro.wl`, `bro.a11y`, `bro.decor`, `bro.clip`, `bro.mpris`, `bro.pulse`, `bro.ime`; `brodmabuf` and `brodbus` are C++-only under Linux) |
+| broseat · brodisplays · brocompositor · browl · broa11y · brodmabuf · brodbus | `<name>` / `<name>_api` | desktop substrate libraries built with bro (`bro.seat`, `bro.displays`, `bro.compositor`, `bro.wl`, `bro.a11y`; `brodmabuf` and `brodbus` are C++-only under Linux; additional desktop extensions such as `conf`/`apps`/`vfs`/`sys`/`clip` live in `helm`) |
 | brass | `brass` | JIT / AOT native code generator backend for bronze |
 | brokernel | `brokernel` / `brokernel_api` | the kernel language for world code: one source through brass to SPIR-V and native code (`bro.kernel`, `BRO_WITH_KERNEL`) |
 | bronze | `bronze` / `bronze-cli` / `bronze::runtime_shared` | JavaScript compiler + shared runtime (mandatory) |
@@ -192,27 +192,15 @@ Annotated `.js` files with JSDoc + examples. Read the file before using or chang
 | `iframe-api.js` | `<iframe src=dir>`: isolated sub-document (own realm/DOM/timers), input routed in; the page's own app, reached as a same-origin frame |
 | `appview-api.js` | `<appview src=dir>`: another app running inline as a compartment of its own: its own `bro.app` identity and grants, `permissionrequest` prompts answered by the page, `expose(name, fn)` → `bro.app.host[name]` across the membrane, postMessage only, `start`/`stop`/`running` |
 | `terminal-api.js` | `<terminal>` (HTMLTerminalElement) + `bro.terminal`: native terminal element over bropty; spawn/write/feed/kill, screen/scrollback/frame text, key/IME/paste routing; mouse selection + reporting, scrollback view, search, links, OSC events (title/cwd/bell/notification/progress/OSC 52/OSC 133 commands), options + theme (CSS `--terminal-*`), own compositor layer |
-| `conf-api.js` | `bro.conf`: layered desktop settings store with schemas, defaults, validation, and watcher handles |
-| `themes-api.js` | `bro.themes`: colour schemes + WCAG/APCA contrast, color spaces, theme import/export |
-| `keys-api.js` | `bro.keys`: keybinding engine with chords, sequences, when-clause evaluation, and VS Code json |
 | `search-api.js` | `bro.search`: fzf-compatible fuzzy matching, ripgrep-style directory walk and regex grep |
-| `apps-api.js` | `bro.apps`: desktop app catalog, execution, FreeDesktop icons, MIME associations, and recent files |
-| `vfs-api.js` | `bro.vfs`: async file ops (copy/move/remove), XDG trash + undo/redo, watchers, and directory models |
-| `thumb-api.js` | `bro.thumb`: FreeDesktop thumbnailer cache and generator with dimensions and format sniffing |
 | `seat-api.js` | `bro.seat`: session state, VT switching, lock screen events, and idle inhibition |
-| `cred-api.js` | `bro.cred`: lock screen authentication, PAM, biometrics (fprintd), Secret Service, and polkit agent |
-| `sys-api.js` | `bro.sys`: power/battery, PipeWire audio, NetworkManager Wi-Fi/Ethernet, Bluetooth, notifications, StatusNotifierItem tray, processes, the systemd journal (`journal`: query/page/follow, promises), and UDisks2 disks (`disks`: drives/blocks, mount/unmount/eject/powerOff, SMART, change events) |
 | `displays-api.js` | `bro.displays`: display snapshot, test-then-revert configuration, night light, and backlight brightness |
-| `portal-api.js` | `bro.portal`: XDG Desktop Portal backends for file chooser, screenshot, screencast, and open URI |
 | `compositor-api.js` | `bro.compositor`: window-management policy, workspace switching, tiling/floating layout modes, and event hooks |
 | `wl-api.js` | `bro.wl`: Wayland client protocols: wlr-layer-shell panels/docks, foreign-toplevel, session lock, and screencopy |
-| `decor-api.js` | `bro.decor`: SSD window frame metrics, titlebar layout, button hit-testing, RGBA rendering, and 9-slice drop shadows |
-| `clip-api.js` | `bro.clip`: clipboard history ring store, MIME content-addressed blobs, pins, and OS clipboard watcher |
-| `mpris-api.js` | `bro.mpris`: FreeDesktop MPRIS2 media controller (player discovery, metadata, transport controls, live events) and player service publisher (`createService`/`publish`) |
-| `pulse-api.js` | `bro.pulse`: PipeWire / PulseAudio audio routing graph, default sink/source, per-stream volume/mute, and role policy |
-| `ime-api.js` | `bro.ime`: input method compose sequences, dead keys, candidate popup placement, and dictionary prefix trie |
 | `a11y-api.js` | `bro.a11y`: accessibility tree inspection, node query/mutation, live-region announcements, and custom widget roles |
 | `remote-api.js` | `bro.remote`: host this screen for a remote viewer (local or over ssh): `host({socket, codecs, bitrateKbps, fps})` / `stop` / `status` (incl. audio status: PipeWire restarts are reconnected) / attach + detach events; frames from the presenter (KMS dmabuf under DRM), viewer input routed as local input; the viewer side: `connect({ssh, socket, audio})` sessions (status/stats/probes/sendInput) shown by `<remoteview>` (own layer, D3D11→Vulkan zero-copy on Windows, raw key capture + release chord, pointer/relative motion) |
+
+> Desktop shell extension docs (`apps-api.js`, `clip-api.js`, `conf-api.js`, `cred-api.js`, `decor-api.js`, `ime-api.js`, `keys-api.js`, `mpris-api.js`, `portal-api.js`, `pulse-api.js`, `sys-api.js`, `thumb-api.js`, `vfs-api.js`) correspond to namespaces provided by a desktop host (`helm`), not compiled into standalone `bro`.
 
 Built-in engine globals on `bro` also include the symbolic solver & verification helpers (`bro.solve`, `bro.solveAll`, `bro.solveWithCert`, `bro.prove`, `bro.fuzz`, `bro.optimize`, `bro.superoptimize`, `bro.rewriteSource`, `bro.layout.solve`; bronze's checkers over brass's bitvector solver, documented in `solve-api.js`) and the voice pipeline helper (`bro.createVoiceAgent`).
 

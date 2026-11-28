@@ -19,12 +19,20 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     endif()
 endif()
 
+set(BRO_PROFILE "app" CACHE STRING "Feature profile: minimal | app | desktop | full")
+set_property(CACHE BRO_PROFILE PROPERTY STRINGS minimal app desktop full)
+if(NOT BRO_PROFILE STREQUAL "minimal" AND NOT BRO_PROFILE STREQUAL "desktop"
+   AND NOT BRO_PROFILE STREQUAL "app" AND NOT BRO_PROFILE STREQUAL "full")
+    message(FATAL_ERROR "Unknown BRO_PROFILE: '${BRO_PROFILE}'. Expected one of: minimal, desktop, app, full.")
+endif()
+
 # vcpkg toolchain. Resolution order:
 #   1. -DCMAKE_TOOLCHAIN_FILE=... on the command line (respected as-is)
-#   2. $VCPKG_ROOT environment variable
-#   3. Auto-detect at common install locations (so a fresh `cmake -B build-xxx`
-#      works on machines where vcpkg lives in a predictable place).
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+#   2. $VCPKG_ROOT environment variable (skipped for minimal/desktop which need no vcpkg)
+#   3. Auto-detect at common install locations (skipped for minimal/desktop)
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE
+   AND NOT BRO_PROFILE STREQUAL "minimal"
+   AND NOT BRO_PROFILE STREQUAL "desktop")
     if(DEFINED ENV{VCPKG_ROOT})
         set(_bro_vcpkg_root "$ENV{VCPKG_ROOT}")
     else()
@@ -47,6 +55,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
 endif()
 
 project(bro VERSION 0.1.0 LANGUAGES C CXX)
+enable_testing()
 
 # BRO_COMPILER_CACHE (default ON): compile through ccache, else sccache, when
 # one is on the PATH, every target in the tree included (the siblings are
@@ -104,7 +113,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Bound compilation and link concurrency for Ninja to prevent OOM on memory-constrained systems (e.g. 16GB RAM with 32 hardware threads).
-if(CMAKE_GENERATOR STREQUAL "Ninja")
+if(CMAKE_GENERATOR MATCHES "^Ninja")
     if(NOT DEFINED BRO_COMPILE_JOBS)
         set(BRO_COMPILE_JOBS 4 CACHE STRING "Maximum parallel compile jobs for Ninja (prevents OOM)")
     endif()
@@ -186,9 +195,6 @@ endif()
 # "minimal" is the 2D/canvas/WebGL + audio floor — it links, runs, and renders
 # with no vcpkg, no Box3D/bromesh/brogameagent, and no AI tower (the renderer and
 # service subsystems are gated behind their BRO_WITH_* flags at the engine seam).
-set(BRO_PROFILE "app" CACHE STRING "Feature profile: minimal | app | desktop | full")
-set_property(CACHE BRO_PROFILE PROPERTY STRINGS minimal app desktop full)
-
 # Per-profile defaults.  minimal = 2D/canvas/WebGL + audio (broaudio is
 # self-contained and <audio>/Web Audio is core HTML, so it stays in every
 # profile).  desktop = full UI/compositor + desktop services (no AI).
@@ -206,7 +212,7 @@ elseif(BRO_PROFILE STREQUAL "app")
     set(_d_render ON)
     set(_d_ai     OFF)
     set(_d_svc    ON)   # net + video + steam: a proper web/app runtime by default
-else()  # full
+elseif(BRO_PROFILE STREQUAL "full")
     set(_d_render ON)
     set(_d_ai     ON)
     set(_d_svc    ON)
@@ -214,9 +220,10 @@ endif()
 
 # Audio is on in *every* profile, including minimal: broaudio + audio_inference
 # are brotensor/vcpkg-free and self-contained, and <audio>/Web Audio is a core
-# part of HTML. The flag stays (so a niche audio-less build is still possible),
-# but it defaults ON regardless of profile. Video is deliberately NOT symmetric:
-# <video> decode needs libvpx (vcpkg), so it lives in the service tier.
+# part of HTML. Turning BRO_WITH_AUDIO=OFF disables the JS bro.audio/bro.mic
+# bindings while broaudio remains linked for core media support. Video is
+# deliberately NOT symmetric: <video> decode needs libvpx (vcpkg), so it lives
+# in the service tier.
 set(_d_audio ON)
 
 # Tier 1 — renderer feature groups (all brotensor-free, all vcpkg-free).
@@ -321,35 +328,6 @@ option(BRO_WITH_SOUNDML      "Audio ML: stt/tts/diar/wake/kws (brosoundml)"  ${_
 option(BRO_WITH_TRIPOSPLAT   "Image -> 3D gaussian-splat pipeline"           ${_d_ai})
 option(BRO_WITH_GAMEAI_NN    "brogameagent neural/learning layer"            ${_d_ai})
 
-# brotensor's cmake helper (BrotensorVulkan.cmake) for the auto-detection
-# below, from the brotensor bro will add (fetched now, added in third_party/).
-set(_bro_brotensor_cmake_dir "")
-if(BRO_WITH_TENSOR)
-    bro_dependency(brotensor SOURCE_ONLY)
-    if(EXISTS "${brotensor_SOURCE_DIR}/cmake/BrotensorVulkan.cmake")
-        set(_bro_brotensor_cmake_dir "${brotensor_SOURCE_DIR}/cmake")
-    endif()
-endif()
-
-# The Vulkan compute backend (brotensor docs/vulkan.md: single-source Brass MIR
-# lowered to SPIR-V for any Vulkan 1.2+ driver), the AMD GPU path. Unlike CUDA
-# / Metal it is additive: it can sit beside CUDA, which then stays the default
-# device (CUDA > Metal > Vulkan > CPU). Auto-detected on Linux, the first time
-# this build directory is configured, when the Vulkan headers and the Vulkan
-# loader are both present (brotensor_vulkan_detect);
-# -DBRO_WITH_TENSOR_VULKAN=ON/OFF decides it explicitly.
-set(_bro_vulkan_default OFF)
-if(NOT DEFINED CACHE{BRO_WITH_TENSOR_VULKAN} AND BRO_WITH_TENSOR AND NOT BRO_WITH_TENSOR_METAL
-   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _bro_brotensor_cmake_dir)
-    include("${_bro_brotensor_cmake_dir}/BrotensorVulkan.cmake")
-    brotensor_vulkan_detect(_bro_vulkan_ok)
-    if(_bro_vulkan_ok)
-        message(STATUS "bro: Vulkan headers and loader found; enabling BRO_WITH_TENSOR_VULKAN")
-        set(_bro_vulkan_default ON)
-    endif()
-endif()
-option(BRO_WITH_TENSOR_VULKAN "brotensor Vulkan backend (Brass MIR -> SPIR-V, Vulkan headers)" ${_bro_vulkan_default})
-
 # Auto-enable prerequisites (a feature forces on what it needs). Ordered
 # top-down through the dependency DAG so a single pass resolves everything.
 function(_bro_require flag dep)
@@ -360,7 +338,9 @@ function(_bro_require flag dep)
 endfunction()
 _bro_require(BRO_WITH_TENSOR_CUDA  BRO_WITH_TENSOR)
 _bro_require(BRO_WITH_TENSOR_METAL BRO_WITH_TENSOR)
-_bro_require(BRO_WITH_TENSOR_VULKAN BRO_WITH_TENSOR)
+if(DEFINED CACHE{BRO_WITH_TENSOR_VULKAN} AND BRO_WITH_TENSOR_VULKAN)
+    _bro_require(BRO_WITH_TENSOR_VULKAN BRO_WITH_TENSOR)
+endif()
 _bro_require(BRO_WITH_TRIPOSPLAT   BRO_WITH_VISION)
 _bro_require(BRO_WITH_TRIPOSPLAT   BRO_WITH_DIFFUSION)
 _bro_require(BRO_WITH_TRIPOSPLAT   BRO_WITH_3D)
@@ -381,6 +361,31 @@ _bro_require(BRO_WITH_3D           BRO_WITH_GAMEAI)
 # The scene's shader hooks are brokernel modules (scene_vk_kernel_hook.cpp).
 _bro_require(BRO_WITH_3D           BRO_WITH_KERNEL)
 
+# brotensor's cmake helper (BrotensorVulkan.cmake) for the auto-detection
+# below, from the brotensor bro will add (fetched now, added in third_party/).
+# Runs AFTER _bro_require() so enabling BRO_WITH_LM/VISION/etc. in a non-full
+# profile still forces BRO_WITH_TENSOR=ON before Vulkan auto-detection runs.
+set(_bro_brotensor_cmake_dir "")
+if(BRO_WITH_TENSOR)
+    bro_dependency(brotensor SOURCE_ONLY)
+    if(EXISTS "${brotensor_SOURCE_DIR}/cmake/BrotensorVulkan.cmake")
+        set(_bro_brotensor_cmake_dir "${brotensor_SOURCE_DIR}/cmake")
+    endif()
+endif()
+
+set(_bro_vulkan_default OFF)
+if(NOT DEFINED CACHE{BRO_WITH_TENSOR_VULKAN} AND BRO_WITH_TENSOR AND NOT BRO_WITH_TENSOR_METAL
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _bro_brotensor_cmake_dir)
+    include("${_bro_brotensor_cmake_dir}/BrotensorVulkan.cmake")
+    brotensor_vulkan_detect(_bro_vulkan_ok)
+    if(_bro_vulkan_ok)
+        message(STATUS "bro: Vulkan headers and loader found; enabling BRO_WITH_TENSOR_VULKAN")
+        set(_bro_vulkan_default ON)
+    endif()
+endif()
+option(BRO_WITH_TENSOR_VULKAN "brotensor Vulkan backend (Brass MIR -> SPIR-V, Vulkan headers)" ${_bro_vulkan_default})
+_bro_require(BRO_WITH_TENSOR_VULKAN BRO_WITH_TENSOR)
+
 # Forward feature choices into the sibling repos (must happen before
 # third_party/ is added — brotensor's backend is fixed at first add_subdirectory,
 # and broimage/brogameagent decide their brotensor dependency from these).
@@ -400,6 +405,10 @@ else()
     set(BROGAMEAGENT_WITH_NAVMESH OFF CACHE BOOL "" FORCE)
 endif()
 if(BRO_WITH_TENSOR_CUDA)
+    if(BRO_WITH_TENSOR_METAL)
+        message(STATUS "bro: BRO_WITH_TENSOR_CUDA=ON forces BRO_WITH_TENSOR_METAL=OFF")
+        set(BRO_WITH_TENSOR_METAL OFF CACHE BOOL "" FORCE)
+    endif()
     set(BROTENSOR_WITH_CUDA    ON  CACHE BOOL "" FORCE)
     set(BROTENSOR_WITH_METAL   OFF CACHE BOOL "" FORCE)
     set(BROGAMEAGENT_WITH_CUDA ON  CACHE BOOL "" FORCE)
@@ -416,9 +425,8 @@ else()
     set(BROGAMEAGENT_WITH_METAL OFF CACHE BOOL "" FORCE)
 endif()
 # Vulkan sits beside whichever backend the chain above picked (on an AMD
-# machine, none: Vulkan is the only GPU backend). brodiffusion and brovisionml
-# read BROTENSOR_WITH_VULKAN for their GLSL kernels; brolm and brosoundml need
-# none.
+# machine, none: Vulkan is the only GPU backend). brotensor/broimage/etc.
+# lower Brass MIR to SPIR-V directly when BROTENSOR_WITH_VULKAN is ON.
 if(BRO_WITH_TENSOR_VULKAN)
     set(BROTENSOR_WITH_VULKAN     ON  CACHE BOOL "" FORCE)
     set(BROGAMEAGENT_WITH_VULKAN  ON  CACHE BOOL "" FORCE)

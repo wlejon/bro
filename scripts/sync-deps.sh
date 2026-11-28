@@ -43,7 +43,7 @@ if ((${#names[@]} == 0)); then
     done < "$bro/scripts/repos.txt"
 fi
 
-ref_re='(bro_dependency\([A-Za-z0-9_.-]+ GITHUB wlejon/[A-Za-z0-9_.-]+) REF [0-9a-f]{40}'
+ref_re='(bro_dependency\([A-Za-z0-9_.-]+( +GITHUB +wlejon/[A-Za-z0-9_.-]+)?) +REF +[0-9a-f]{40}'
 issues=0
 for name in bro "${names[@]}"; do
     dir="$root/$name"
@@ -68,7 +68,10 @@ for name in bro "${names[@]}"; do
                 echo "$name: $file: ${hit%% REF *}: REF dropped"
             fi
         done < <(grep -Eo "$ref_re" "$dir/$file")
-        ((check)) || sed -i -E "s#$ref_re#\\1#g" "$dir/$file"
+        if ((!check)); then
+            tmp="$(mktemp "${dir}/${file}.XXXXXX")"
+            sed -E "s#$ref_re#\\1#g" "$dir/$file" > "$tmp" && mv "$tmp" "$dir/$file"
+        fi
     done < <(git -C "$dir" ls-files --cached --others --exclude-standard -- \
                  'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake' | sort -u)
 done

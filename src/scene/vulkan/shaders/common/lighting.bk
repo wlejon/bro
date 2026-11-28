@@ -6,6 +6,7 @@ module lighting;
 import scene;
 import atmosphere;
 import local_lighting;
+import lighting_helpers;
 from scene import camera;
 
 pub const MAX_LIGHTS: i32 = 32;
@@ -150,22 +151,7 @@ pub fn sun_light(pos: vec3<f32>) -> vec3<f32> {
 // `world_y`: exponential-squared height fog when the density is set, else
 // the linear start / end ramp, else none.
 fn fog_factor(cam_dist: f32, world_y: f32) -> f32 {
-    var density: f32 = camera.fog_params.z;
-    if (density > 0.0) {
-        let d = max(cam_dist - camera.fog_params.w, 0.0);
-        let falloff = camera.fog_color.w;
-        if (falloff > 0.0) {
-            density *= exp(-falloff * world_y);
-        }
-        let x = density * d;
-        return 1.0 - exp(-x * x);
-    }
-    let fog_end = camera.fog_params.y;
-    if (fog_end > 0.0) {
-        let f = clamp((cam_dist - camera.fog_params.x) / (fog_end - camera.fog_params.x), 0.0, 1.0);
-        return f * f;
-    }
-    return 0.0;
+    return lighting_helpers::fog_factor(cam_dist, world_y, camera.fog_params, camera.fog_color.w);
 }
 
 // The air between the eye and a point, as what survives of the point's
@@ -177,97 +163,10 @@ pub struct Air {
     fade: f32,
 }
 
-// The air between this view's eye and camera-relative `pos`, from the
-// atmosphere's tables. Inside the main camera's frustum: its aerial-
-// perspective volume (froxels over the frustum, slices squared in depth, a
-// point nearer than the first slice taking the share of it its distance is),
-// read across slices by a cubic B-spline (two linear lookups at the pairs'
-// weighted centres, Sigg and Hadwiger 2005): linear between slices, a slow
-// gradient shows each slice's edge. Outside it, and from high in the air
-// where a slice is deeper than the air under the eye (the froxels' share,
-// sky_view.w, 1 low in the air and 0 above): the transmittance from the
-// transmittance table (the ratio of the two points' to the top) and the
-// in-scatter as the sky-view table's radiance along the ray, by the share of
-// the ray's air that lies before the point.
 fn atmosphere_air(pos: vec3<f32>) -> Air {
-    let atm = lighting.atm;
-    let e = atm.sun_illuminance.xyz / atmosphere::TABLE_SCALE;   // both tables read here are scaled
-    let p = pos + atm.froxel.xyz;   // relative to the froxel camera
-    let clip = scene::mul4(atm.froxel_view_proj, vec4<f32>(p, 1.0));
-    var ndc: vec2<f32> = vec2<f32>(2.0, 2.0);
-    if (clip.w > 0.0) {
-        ndc = clip.xy / clip.w;
-    }
-    var froxels: f32 = atm.sky_view.w;
-    var f_t: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
-    var f_l: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    if (froxels > 0.0 && abs(ndc.x) <= 1.02 && abs(ndc.y) <= 1.02) {
-        let wn = atmosphere::froxel_w(atm.froxel.w, length(p));
-        let n = atmosphere::FROXEL_SLICES;
-        let x = clamp(wn.x, 0.5 / n, 1.0 - 0.5 / n) * n - 0.5;
-        let i = floor(x);
-        let f = x - i;
-        let g = 1.0 - f;
-        let f2 = f * f;
-        let f3 = f2 * f;
-        let bx = g * g * g / 6.0;
-        let by = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
-        let bz = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
-        let bw = f3 / 6.0;
-        let g0 = bx + by;
-        let g1 = bz + bw;
-        let w0 = clamp((i - 1.0 + by / g0 + 0.5) / n, 0.5 / n, 1.0 - 0.5 / n);
-        let w1 = clamp((i + 1.0 + bw / g1 + 0.5) / n, 0.5 / n, 1.0 - 0.5 / n);
-        let uv = ndc * 0.5 + 0.5;
-        let l = atm_inscatter.sample_lod(linear, vec3<f32>(uv, w0), 0.0).xyz * g0 +
-                atm_inscatter.sample_lod(linear, vec3<f32>(uv, w1), 0.0).xyz * g1;
-        let t = atm_air_transmittance.sample_lod(linear, vec3<f32>(uv, w0), 0.0).xyz * g0 +
-                atm_air_transmittance.sample_lod(linear, vec3<f32>(uv, w1), 0.0).xyz * g1;
-        f_l = l * wn.y * e;
-        f_t = mix(vec3<f32>(1.0, 1.0, 1.0), t, wn.y);
-        if (froxels >= 1.0) {
-            return Air { transmittance: f_t, inscatter: f_l, fade: 0.0 };
-        }
-    } else {
-        froxels = 0.0;
-    }
-    let d = length(pos);
-    let ro = atmosphere::origin(atm, vec3<f32>(0.0, 0.0, 0.0));
-    let rd = pos / max(d, 0.0001);
-    let pp = ro + pos;
-    let r0 = length(ro);
-    let r1 = length(pp);
-    let mu0 = dot(ro, rd) / r0;
-    let mu1 = dot(pp, rd) / r1;
-    let t_ground = atmosphere::ground_hit(atm, ro, rd);
-    var t_full: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
-    var t_ray: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
-    if (t_ground >= 0.0) {
-        // Toward the ground: the reversed ray, from the point back up past
-        // the eye (a = T(point..eye) * b); the sky view's ray ends at the
-        // ground, so its air is the eye's to there (t_full), not all of it.
-        let a = atmosphere::transmittance_to_top(atm, atm_transmittance, linear, r1, -mu1);
-        let b = atmosphere::transmittance_to_top(atm, atm_transmittance, linear, r0, -mu0);
-        let pg = ro + rd * t_ground;
-        let gt = atmosphere::transmittance_to_top(atm, atm_transmittance, linear, atm.shell.x, -dot(pg, rd) / length(pg));
-        let bb = max(b, vec3<f32>(0.000001, 0.000001, 0.000001));
-        t_ray = clamp(a / bb, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
-        t_full = clamp(gt / bb, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
-    } else {
-        let a = atmosphere::transmittance_to_top(atm, atm_transmittance, linear, r0, mu0);
-        let b = atmosphere::transmittance_to_top(atm, atm_transmittance, linear, r1, mu1);
-        t_ray = clamp(a / max(b, vec3<f32>(0.000001, 0.000001, 0.000001)), vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
-        t_full = a;
-    }
-    let up = ro / r0;
-    let sf = atmosphere::sun_frame(atm, up);
-    let h = vec2<f32>(dot(rd, sf.axes[0]), dot(rd, sf.axes[1]));
-    let hl = length(h);
-    let cos_az = hl > 0.00001 ? h.x / hl : 1.0;
-    let sky = atm_sky_view.sample_lod(linear, atmosphere::sky_view_uv(atm, atm.sky_view.x, dot(rd, up), cos_az), 0.0).xyz;
-    let share = clamp((1.0 - t_ray) / max(1.0 - t_full, vec3<f32>(0.0001, 0.0001, 0.0001)),
-                      vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
-    return Air { transmittance: mix(t_ray, f_t, froxels), inscatter: mix(sky * share * e, f_l, froxels), fade: 0.0 };
+    let a = lighting_helpers::atmosphere_air(
+        lighting.atm, atm_inscatter, atm_air_transmittance, atm_transmittance, atm_sky_view, linear, pos);
+    return Air { transmittance: a.transmittance, inscatter: a.inscatter, fade: 0.0 };
 }
 
 // The air between the eye and a point at camera-relative `pos`, `cam_dist`
@@ -375,57 +274,13 @@ fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
 }
 
 fn shadow_filter_page(first: vec2<f32>, texel: vec2<f32>, inv: f32, ref_z: f32, spread: f32) -> f32 {
-    let base = texel * inv;
-    let min_uv = (first - (SP_BORDER as f32) + 1.0) * inv;
-    let max_uv = (first + ((SP_PAGE + SP_BORDER) as f32) - 1.0) * inv;
-    let hk = ((lighting.params.y as i32) - 1) / 2;
-    if hk <= 0 || spread == 0.0 {
-        return shadow_pool.compare(shadow_compare, clamp(base, min_uv, max_uv), ref_z);
-    }
-    if spread < 0.0 {
-        let o = vec2<f32>(inv * (-spread * 0.5 * (hk as f32)), inv * (-spread * 0.5 * (hk as f32)));
-        return 0.25 * (shadow_pool.compare(shadow_compare, clamp(base + vec2<f32>(-o.x, -o.y), min_uv, max_uv), ref_z) +
-                       shadow_pool.compare(shadow_compare, clamp(base + vec2<f32>( o.x, -o.y), min_uv, max_uv), ref_z) +
-                       shadow_pool.compare(shadow_compare, clamp(base + vec2<f32>(-o.x,  o.y), min_uv, max_uv), ref_z) +
-                       shadow_pool.compare(shadow_compare, clamp(base + vec2<f32>( o.x,  o.y), min_uv, max_uv), ref_z));
-    }
-    var s: f32 = 0.0;
-    let step_uv = vec2<f32>(inv * spread, inv * spread);
-    for (var y: i32 = -hk; y <= hk; y += 1) {
-        for (var x: i32 = -hk; x <= hk; x += 1) {
-            let uv = clamp(base + vec2<f32>(x as f32, y as f32) * step_uv, min_uv, max_uv);
-            s += shadow_pool.compare(shadow_compare, uv, ref_z);
-        }
-    }
-    let side = (2 * hk + 1) as f32;
-    return s / (side * side);
+    return lighting_helpers::filter_shadow(
+        shadow_pool, shadow_compare, lighting.params.y as i32, first, texel, inv, ref_z, spread);
 }
 
 fn shadow_filter_overlay(first: vec2<f32>, texel: vec2<f32>, inv: f32, ref_z: f32, spread: f32) -> f32 {
-    let base = texel * inv;
-    let min_uv = (first - (SP_BORDER as f32) + 1.0) * inv;
-    let max_uv = (first + ((SP_PAGE + SP_BORDER) as f32) - 1.0) * inv;
-    let hk = ((lighting.params.y as i32) - 1) / 2;
-    if hk <= 0 || spread == 0.0 {
-        return shadow_overlay.compare(shadow_compare, clamp(base, min_uv, max_uv), ref_z);
-    }
-    if spread < 0.0 {
-        let o = vec2<f32>(inv * (-spread * 0.5 * (hk as f32)), inv * (-spread * 0.5 * (hk as f32)));
-        return 0.25 * (shadow_overlay.compare(shadow_compare, clamp(base + vec2<f32>(-o.x, -o.y), min_uv, max_uv), ref_z) +
-                       shadow_overlay.compare(shadow_compare, clamp(base + vec2<f32>( o.x, -o.y), min_uv, max_uv), ref_z) +
-                       shadow_overlay.compare(shadow_compare, clamp(base + vec2<f32>(-o.x,  o.y), min_uv, max_uv), ref_z) +
-                       shadow_overlay.compare(shadow_compare, clamp(base + vec2<f32>( o.x,  o.y), min_uv, max_uv), ref_z));
-    }
-    var s: f32 = 0.0;
-    let step_uv = vec2<f32>(inv * spread, inv * spread);
-    for (var y: i32 = -hk; y <= hk; y += 1) {
-        for (var x: i32 = -hk; x <= hk; x += 1) {
-            let uv = clamp(base + vec2<f32>(x as f32, y as f32) * step_uv, min_uv, max_uv);
-            s += shadow_overlay.compare(shadow_compare, uv, ref_z);
-        }
-    }
-    let side = (2 * hk + 1) as f32;
-    return s / (side * side);
+    return lighting_helpers::filter_shadow(
+        shadow_overlay, shadow_compare, lighting.params.y as i32, first, texel, inv, ref_z, spread);
 }
 
 fn shadow_probe(m: i32, mip: i32, texel_w: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> ShadowHit {
@@ -510,48 +365,15 @@ fn sun_probe(first: i32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> SunProbe
     };
 }
 
-// One tap of a sun page: the 2x2 texels about texel position `t` (the
-// pool's texels), each compared against the receiver plane at the quad's
-// centre less half the quad's depth across it (`slack`), weighted bilinearly.
-fn sun_tap(lo: vec2<f32>, hi: vec2<f32>, t: vec2<f32>, t0: vec2<f32>, ref_z: f32, grad: vec2<f32>, slack: f32) -> f32 {
-    let tc = clamp(t, lo, hi);
-    let g0 = floor(tc - 0.5);
-    let f = tc - 0.5 - g0;
-    let c = g0 + 1.0;
-    let r = ref_z + dot(grad, c - t0) - slack;
-    let v = shadow_pool.gather(shadow_compare, c * lighting.params.z, r);
-    return mix(mix(v.w, v.z, f.x), mix(v.x, v.y, f.x), f.y);
-}
-
-// A sun page filtered on the receiver plane (shadow_filter_page's taps).
+// A sun page filtered on the receiver plane (lighting_helpers::sun_page_filter).
 fn sun_page_at(first: i32, level: i32, hit: ShadowHit, sp: SunProbe, spread: f32) -> f32 {
     let map0 = lighting.shadow_maps[first];
     let texel_w = map0.bias.z * exp2(level as f32);
     let grad = sp.g * (texel_w / max(map0.depth.y - map0.depth.x, 0.000001));
-    let slack = 0.5 * (abs(grad.x) + abs(grad.y));
     let pf = shadow_page_first(hit);
-    let t0 = pf + hit.in_page;
-    let lo = pf - (SP_BORDER as f32) + 1.0;
-    let hi = pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0;
-    let hk = ((lighting.params.y as i32) - 1) / 2;
-    if hk <= 0 || spread == 0.0 {
-        return sun_tap(lo, hi, t0, t0, hit.ref_z, grad, slack);
-    }
-    if spread < 0.0 {
-        let o = -spread * 0.5 * (hk as f32);
-        return 0.25 * (sun_tap(lo, hi, t0 + vec2<f32>(-o, -o), t0, hit.ref_z, grad, slack) +
-                       sun_tap(lo, hi, t0 + vec2<f32>( o, -o), t0, hit.ref_z, grad, slack) +
-                       sun_tap(lo, hi, t0 + vec2<f32>(-o,  o), t0, hit.ref_z, grad, slack) +
-                       sun_tap(lo, hi, t0 + vec2<f32>( o,  o), t0, hit.ref_z, grad, slack));
-    }
-    var s: f32 = 0.0;
-    for (var y: i32 = -hk; y <= hk; y += 1) {
-        for (var x: i32 = -hk; x <= hk; x += 1) {
-            s += sun_tap(lo, hi, t0 + vec2<f32>(x as f32, y as f32) * spread, t0, hit.ref_z, grad, slack);
-        }
-    }
-    let side = (2 * hk + 1) as f32;
-    return s / (side * side);
+    return lighting_helpers::sun_page_filter(
+        shadow_pool, shadow_compare, lighting.params.y as i32, lighting.params.z,
+        pf, pf + hit.in_page, hit.ref_z, grad, spread);
 }
 
 fn sun_locate(first: i32, level: i32, sp: SunProbe) -> ShadowHit {
@@ -767,43 +589,10 @@ fn eval_enclosure(pos: vec3<f32>) -> local_lighting::Enclosure {
 
 fn eval_local_light(idx: i32, s: Surface, n_dot_v: f32, f0: vec3<f32>) -> vec3<f32> {
     let base = idx * 4;
-    let pt = local_lights[base];
-    let dr = local_lights[base + 1];
-    let ci = local_lights[base + 2];
-    let sp = local_lights[base + 3];
-    let to_light = pt.xyz - s.position;
-    let d = length(to_light);
-    if (d < 0.0001 || d > dr.w) { return vec3<f32>(0.0, 0.0, 0.0); }
-    let l = to_light / d;
-    var atten: f32 = local_lighting::dist_attenuation(d, dr.w);
-    if ((pt.w as i32) == 2) {
-        let c = dot(-l, dr.xyz);
-        let t = clamp((c - sp.y) / max(sp.x - sp.y, 0.0001), 0.0, 1.0);
-        atten *= t * t * (3.0 - 2.0 * t);
-    }
-    if (atten <= 0.0) { return vec3<f32>(0.0, 0.0, 0.0); }
-    let radiance = ci.xyz * ci.w * atten;
-    let nl = dot(s.normal, l);
-    var out: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    if (s.two_sided && s.subsurface > 0.0 && s.translucency <= 0.0) {
-        let wrap = max(0.0, dot(-s.normal, l) + s.subsurface) * s.subsurface;
-        out += s.base_color * radiance * wrap * 0.6;
-    }
-    let leafy = s.translucency > 0.0;
-    if (leafy) {
-        let through = smoothstep(-0.3, 0.4, 0.3 - nl);
-        let back = pow(max(dot(-s.view, l), 0.0), 3.0);
-        let amount = s.translucency * through * (0.1 + 0.9 * back);
-        let tcol = sqrt(max(s.base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
-        out += tcol * radiance * amount;
-    }
-    let n_dot_l = max(nl, 0.0);
-    let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
-    if (diff_nl <= 0.0) { return out; }
-    out += local_lighting::eval_pbr_light(
-        s.normal, s.view, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
-        l, diff_nl, n_dot_l, radiance);
-    return out;
+    return lighting_helpers::eval_local_light_sample(
+        local_lights[base], local_lights[base + 1], local_lights[base + 2], local_lights[base + 3],
+        s.position, s.normal, s.view, s.base_color, s.metallic, s.roughness,
+        s.two_sided, s.subsurface, s.translucency, n_dot_v, f0);
 }
 
 pub fn multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
@@ -925,27 +714,11 @@ pub fn direct_light(s: Surface) -> vec3<f32> {
 }
 
 fn probe_radiance(pos: vec3<f32>, r: vec3<f32>, rough: f32) -> vec4<f32> {
-    let lp = scene::mul4(lighting.probe_world_to_local, vec4<f32>(pos, 1.0)).xyz;
-    let edge_dist = (vec3<f32>(0.5, 0.5, 0.5) - abs(lp)) * lighting.probe_box_size.xyz;
-    let dmin = min(min(edge_dist.x, edge_dist.y), edge_dist.z);
-    let blend_dist = lighting.probe_params.y;
-    let w = select(blend_dist > 0.0, clamp(dmin / blend_dist, 0.0, 1.0), step(0.0, dmin));
-    var dir: vec3<f32> = r;
-    if lighting.probe_box_size.w > 0.5 {
-        let w2l = lighting.probe_world_to_local;
-        var ld: vec3<f32> = w2l[0].xyz * r.x + w2l[1].xyz * r.y + w2l[2].xyz * r.z;
-        ld = vec3<f32>(select(abs(ld.x) < 1e-6, 1e-6, ld.x),
-                       select(abs(ld.y) < 1e-6, 1e-6, ld.y),
-                       select(abs(ld.z) < 1e-6, 1e-6, ld.z));
-        let inv_d = 1.0 / ld;
-        let tm = max((vec3<f32>(-0.5, -0.5, -0.5) - lp) * inv_d, (vec3<f32>(0.5, 0.5, 0.5) - lp) * inv_d);
-        let t_hit = min(min(tm.x, tm.y), tm.z);
-        let hit = scene::mul4(lighting.probe_local_to_world, vec4<f32>(lp + ld * t_hit, 1.0)).xyz;
-        let d2 = hit - lighting.probe_pos.xyz;
-        if dot(d2, d2) > 1e-8 { dir = d2; }
-    }
-    let rad = probe_map.sample_lod(linear, dir, rough * lighting.probe_params.z).xyz;
-    return vec4<f32>(rad, w);
+    let dw = lighting_helpers::probe_dir_weight(
+        pos, r, lighting.probe_world_to_local, lighting.probe_local_to_world,
+        lighting.probe_pos, lighting.probe_box_size, lighting.probe_params.y);
+    let rad = probe_map.sample_lod(linear, dw.xyz, rough * lighting.probe_params.z).xyz;
+    return vec4<f32>(rad, dw.w);
 }
 
 pub fn sky_along(dir: vec3<f32>) -> vec3<f32> {
@@ -1048,40 +821,9 @@ pub fn ambient(s: Surface) -> vec3<f32> {
 }
 
 pub fn cell_shade(pos: vec3<f32>, geom_normal: vec3<f32>) -> f32 {
-    let r_cell = max(lighting.shade_params.x, 0.000001);
-    let nudged = pos - geom_normal * (0.05 * r_cell);
-    let p = nudged.xz - lighting.shade_origin.xz;
-    var cx: i32 = 0;
-    var cy: i32 = 0;
-    if lighting.shade_params.y > 0.5 {
-        let r = p.y / (1.5 * r_cell);
-        let q = p.x / (1.7320508 * r_cell) - r * 0.5;
-        let x = q;
-        let z = r;
-        let y = -x - z;
-        var rx: f32 = floor(x + 0.5);
-        var ry: f32 = floor(y + 0.5);
-        var rz: f32 = floor(z + 0.5);
-        let dx = abs(rx - x);
-        let dy = abs(ry - y);
-        let dz = abs(rz - z);
-        if dx > dy && dx > dz {
-            rx = -ry - rz;
-        } else if dy > dz {
-            ry = -rx - rz;
-        } else {
-            rz = -rx - ry;
-        }
-        let hq = rx as i32;
-        let hr = rz as i32;
-        cy = hr;
-        cx = hq + (hr - (hr & 1)) / 2;
-    } else {
-        cx = floor(p.x / r_cell) as i32;
-        cy = floor(p.y / r_cell) as i32;
-    }
-    if cx < 0 || cy < 0 || cx >= (lighting.shade_params.z as i32) || cy >= (lighting.shade_params.w as i32) {
+    let cc = lighting_helpers::cell_shade_coord(pos, geom_normal, lighting.shade_origin, lighting.shade_params);
+    if cc.x < 0 || cc.y < 0 || cc.x >= (lighting.shade_params.z as i32) || cc.y >= (lighting.shade_params.w as i32) {
         return 1.0;
     }
-    return shade_map.fetch(vec2<i32>(cx, cy), 0).x;
+    return shade_map.fetch(cc, 0).x;
 }

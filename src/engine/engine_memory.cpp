@@ -392,7 +392,9 @@ std::string Engine::memoryReport(bool detail) {
 #if BRO_WITH_NET
     out += std::string(" net:") + on(netService_ != nullptr);
 #endif
+#if BRO_WITH_STEAM
     out += std::string(" steam:") + on(steamService_ != nullptr);
+#endif
 #if BRO_WITH_3D
     out += " scenes:" + std::to_string(sceneGraphs_.size());
 #endif

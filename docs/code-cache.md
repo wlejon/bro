@@ -70,3 +70,7 @@ The scene's graphics pipelines (the mesh drawer's, the shadow casters') and its 
 ## Vulkan pipeline cache
 
 `<user cache dir>/pipeline-cache/`, one file per GPU and driver, dropped past 128 MB. `BRO_PIPELINE_CACHE=0` keeps it in memory only, `BRO_PIPELINE_CACHE_DIR=<dir>` moves it. Deleting it is always safe.
+
+## Table query kernel cache
+
+`bro.table` persists compiled JIT query/aggregate/UDF-fusion kernels on disk under `<user cache dir>/table-cache/` (held to a 64 MB cap). `BRO_TABLE_CACHE=0` disables it and `BRO_TABLE_CACHE_DIR=<dir>` overrides the cache directory.

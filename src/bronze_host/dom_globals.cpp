@@ -240,7 +240,9 @@ void hostFrame(double dtMs) {
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
     pollNet();                                           // 3d
+#if BRO_WITH_STEAM
     drainSteamEvents();                                  // 3e
+#endif
     drainHostWindowMessages();                           // 3f
     fireHostTimers(g_host->clockMs);                     // 4
     fireAnimationFrames();                               // 5
@@ -697,7 +699,9 @@ void resetGlobalExpandos() {
     }
     clearWindowListeners();
     resetWindowHostOpenState();
+#if BRO_WITH_STEAM
     cleanupSteamBindings();
+#endif
     std::vector<std::string> names;
     if (globalOwnPropertyNames(names)) {
         std::unordered_set<std::string> baseline(s_baselineGlobalProps.begin(), s_baselineGlobalProps.end());

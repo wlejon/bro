@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write          # publish/replace the rolling release
+  contents: read           # elevated to write only in publish
 
 env:
   # Must match vcpkg.json's builtin-baseline — the manifest pins port versions,
@@ -53,6 +53,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     # id-token lets the Windows job mint a GitHub OIDC token and exchange it for
     # an Azure one (see the signing steps). Declared per-job rather than at the
     # top level so only this job can request it; publish keeps contents:write.
@@ -153,9 +154,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/vcpkg-bincache
-          key: vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**') }}
           restore-keys: |
-            vcpkg-bin-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-
             vcpkg-bin-${{ matrix.triplet }}-
 
       # Dependencies (gamenetworkingsockets, libvpx, libwebm, opus,
@@ -186,18 +186,16 @@ jobs:
 
       - name: Configure
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # native GPU-arch detection can't run on a GPU-less runner, so target a
           # broad set (major cubins + newest PTX) for a widely-runnable binary.
           GPU_ARGS=""
           if [ "${{ matrix.cuda }}" = "true" ]; then
-            # Compile brotensor's CUDA backend IN. BRO_WITH_TENSOR_CUDA is off even
-            # in the full profile (it's opt-in), so without this the nightly ships
-            # a CPU-only AI tower — bro.gpu reports 'cpu' and models never touch
-            # the GPU. This is what makes the release notes' "uses your NVIDIA GPU
-            # when present" actually true. brotensor's CUDA backend compiles as
-            # pure C++ (Brass MIR -> PTX JIT + dynamic driver loader), requiring no
-            # CUDA Toolkit installation or nvcc flags.
+            # BRO_WITH_TENSOR_CUDA is ON by default in full on Linux/Windows
+            # (pure-C++ Brass MIR -> PTX JIT + dynamic driver loader; no CUDA
+            # Toolkit installation required), passed explicitly here for clarity.
             GPU_ARGS="-DBRO_WITH_TENSOR_CUDA=ON"
           elif [ "$RUNNER_OS" = "macOS" ]; then
             # macOS: compile the Metal backend IN (also opt-in, same reason). Metal
@@ -215,7 +213,6 @@ jobs:
           fi
           cmake -B build \
             -DBRO_PROFILE=full \
-            -DBROGAMEAGENT_WITH_NAVMESH=ON \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
@@ -416,7 +413,7 @@ jobs:
           # what a user runs as bro.exe is, and an unsigned binary inside a
           # signed package is the one a machine blocks.
           foreach ($exe in @('bro.exe','bro-headless.exe','bro-server.exe',
-                             'bronze_runtime_shared.dll')) {
+                             'bro-app-stub.exe','libbro.dll','bronze_runtime_shared.dll')) {
             $p = Join-Path $env:PKG_DIR $exe
             if (-not (Test-Path $p)) { Write-Host "MISSING $exe"; $bad += $exe; continue }
             $sig = Get-AuthenticodeSignature $p
@@ -432,6 +429,8 @@ jobs:
           d=$(ls -d bro-${VERSION}-*/ | sed 's:/$::' | head -1)
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "../${d}.zip" "$d" >/dev/null
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            ditto -c -k --keepParent "$d" "../${d}.zip"
           else
             zip -qr "../${d}.zip" "$d"
           fi
@@ -447,6 +446,7 @@ jobs:
     name: Publish rolling nightly
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -471,15 +471,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
           NOTES="Automated nightly build from \`${GITHUB_SHA::7}\` on $(date -u +%Y-%m-%d).
 
           Single self-contained binary per platform — uses your NVIDIA GPU when present, falls back to CPU otherwise (macOS uses Metal). bro is pre-alpha; nightly is the current release channel.
 
           JavaScript is compiled by the engine itself: \`bro myapp\` compiles the app's scripts in process, and \`bro --install myapp\` gives it an executable of its own whose scripts are compiled ahead of time on what its first run did. No compiler, linker or toolchain is needed on the machine."
-          gh release create nightly \
-            --target "$GITHUB_SHA" \
-            --title "Nightly ($(date -u +%Y-%m-%d))" \
-            --notes "$NOTES" \
-            --latest \
-            artifacts/*.zip
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly artifacts/*.zip --clobber
+            gh release edit nightly \
+              --target "$GITHUB_SHA" \
+              --title "Nightly ($(date -u +%Y-%m-%d))" \
+              --notes "$NOTES" \
+              --latest
+          else
+            gh release create nightly \
+              --target "$GITHUB_SHA" \
+              --title "Nightly ($(date -u +%Y-%m-%d))" \
+              --notes "$NOTES" \
+              --latest \
+              artifacts/*.zip
+          fi
