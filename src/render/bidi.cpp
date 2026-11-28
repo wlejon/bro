@@ -35,10 +35,11 @@ uint32_t nextUtf8(std::string_view s, std::size_t& i) {
     const unsigned char c0 = at(i);
     std::size_t need = 0;
     uint32_t cp = 0;
-    if ((c0 & 0x80) == 0x00)      { cp = c0;        need = 0; }
-    else if ((c0 & 0xE0) == 0xC0) { cp = c0 & 0x1F; need = 1; }
-    else if ((c0 & 0xF0) == 0xE0) { cp = c0 & 0x0F; need = 2; }
-    else if ((c0 & 0xF8) == 0xF0) { cp = c0 & 0x07; need = 3; }
+    uint32_t minCp = 0;
+    if ((c0 & 0x80) == 0x00)      { cp = c0;        need = 0; minCp = 0; }
+    else if ((c0 & 0xE0) == 0xC0) { cp = c0 & 0x1F; need = 1; minCp = 0x80; }
+    else if ((c0 & 0xF0) == 0xE0) { cp = c0 & 0x0F; need = 2; minCp = 0x800; }
+    else if ((c0 & 0xF8) == 0xF0) { cp = c0 & 0x07; need = 3; minCp = 0x10000; }
     else                          { ++i; return 0xFFFD; }
     if (i + need >= s.size()) {
         // Truncated sequence at the end of the string.
@@ -49,6 +50,10 @@ uint32_t nextUtf8(std::string_view s, std::size_t& i) {
         const unsigned char cc = at(i + k);
         if ((cc & 0xC0) != 0x80) { ++i; return 0xFFFD; }
         cp = (cp << 6) | (cc & 0x3F);
+    }
+    if (cp < minCp || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        ++i;
+        return 0xFFFD;
     }
     i += need + 1;
     return cp;

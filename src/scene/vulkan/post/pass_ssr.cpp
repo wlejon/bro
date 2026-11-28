@@ -84,6 +84,7 @@ void PassSSR::record(SceneFrame& frame) {
 
     const SceneTargets& t = frame.gpu.targets;
     VkDescriptorSet set = device_->frameSet(setLayout_);
+    if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, t.colorSnapshot.view, frame.gpu.defaults.sampler);
     writer.writeImage(1, t.depthSnapshot.view, t.depthSnapshot.sampler);   // nearest: depths never blend

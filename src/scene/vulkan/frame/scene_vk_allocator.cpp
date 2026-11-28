@@ -13,7 +13,10 @@ namespace {
 uint32_t bytesPerTexel(VkFormat format) {
     switch (format) {
     case VK_FORMAT_R8_UNORM: return 1;
-    case VK_FORMAT_R8G8_UNORM: return 2;
+    case VK_FORMAT_R8G8_UNORM:
+    case VK_FORMAT_R16_UNORM:
+    case VK_FORMAT_R16_SFLOAT: return 2;
+    case VK_FORMAT_R16G16B16A16_UNORM:
     case VK_FORMAT_R16G16B16A16_SFLOAT:
     case VK_FORMAT_R32G32_SFLOAT: return 8;
     case VK_FORMAT_R32G32B32A32_SFLOAT: return 16;
@@ -82,22 +85,26 @@ void SceneVkAllocator::destroyBuffer(SceneVkBuffer& buffer) {
 bool SceneVkAllocator::stageAndUploadBuffer(VkBuffer dstBuffer, const void* data, VkDeviceSize size,
                                             VkDeviceSize dstOffset) {
     if (!data || size == 0) return true;
+    VkCommandBuffer cmd = device_.uploadCommands();
+    if (cmd == VK_NULL_HANDLE) return false;
     render::UploadSlice staging = device_.frameUpload(size, 4);
     if (!staging) return false;
     std::memcpy(staging.mapped, data, static_cast<size_t>(size));
     VkBufferCopy region{staging.offset, dstOffset, size};
-    vkCmdCopyBuffer(device_.uploadCommands(), staging.buffer, dstBuffer, 1, &region);
+    vkCmdCopyBuffer(cmd, staging.buffer, dstBuffer, 1, &region);
     return true;
 }
 
 bool SceneVkAllocator::stageAndUploadBuffer(VkBuffer dstBuffer, VkDeviceSize size, VkDeviceSize dstOffset,
                                             const std::function<void(uint8_t*)>& fill) {
     if (size == 0) return true;
+    VkCommandBuffer cmd = device_.uploadCommands();
+    if (cmd == VK_NULL_HANDLE) return false;
     render::UploadSlice staging = device_.frameUpload(size, 4);
     if (!staging) return false;
     fill(static_cast<uint8_t*>(staging.mapped));
     VkBufferCopy region{staging.offset, dstOffset, size};
-    vkCmdCopyBuffer(device_.uploadCommands(), staging.buffer, dstBuffer, 1, &region);
+    vkCmdCopyBuffer(cmd, staging.buffer, dstBuffer, 1, &region);
     return true;
 }
 
@@ -211,6 +218,7 @@ bool SceneVkAllocator::uploadImage(SceneVkImage& image, const void* data, VkDevi
     std::memcpy(staging.mapped, data, static_cast<size_t>(size));
 
     VkCommandBuffer cmd = device_.uploadCommands();
+    if (cmd == VK_NULL_HANDLE) return false;
     const VkImageAspectFlags aspect = render::imageAspectFor(image.format);
     const VkImageSubresourceRange whole{aspect, 0, image.mipLevels, 0, image.arrayLayers};
     // Every subresource shares one tracked layout; settle the whole image in
@@ -256,6 +264,7 @@ void SceneVkAllocator::copyBufferToImageRegions(SceneVkImage& image, VkBuffer so
                                                 std::span<const VkBufferImageCopy> regions) {
     if (!image.isValid() || source == VK_NULL_HANDLE || regions.empty()) return;
     VkCommandBuffer cmd = device_.uploadCommands();
+    if (cmd == VK_NULL_HANDLE) return;
     const VkImageAspectFlags aspect = render::imageAspectFor(image.format);
     const VkImageSubresourceRange whole{aspect, 0, image.mipLevels, 0, image.arrayLayers};
     // Texels not copied keep theirs: the old layout is kept rather than
@@ -303,7 +312,8 @@ bool SceneVkAllocator::createTexture2D(const void* pixelData, const TextureDesc&
     samplerInfo.mipmapMode = desc.mipmapMode;
     samplerInfo.maxLod = static_cast<float>(mipLevels);
 
-    if (vkCreateSampler(device_.device(), &samplerInfo, nullptr, &outImage.sampler) != VK_SUCCESS) {
+    outImage.sampler = device_.sampler(samplerInfo);
+    if (outImage.sampler == VK_NULL_HANDLE) {
         LOG_ERROR("SceneVkAllocator: Failed to create sampler for texture");
         destroyImage(outImage);
         return false;
@@ -463,7 +473,8 @@ bool SceneVkAllocator::createTexture3D(const void* voxelData, uint32_t size, VkF
     samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    if (vkCreateSampler(dev, &samplerInfo, nullptr, &outImage.sampler) != VK_SUCCESS) {
+    outImage.sampler = device_.sampler(samplerInfo);
+    if (outImage.sampler == VK_NULL_HANDLE) {
         LOG_ERROR("SceneVkAllocator: Failed creating sampler for 3D image");
         destroyImage(outImage);
         return false;
@@ -513,13 +524,11 @@ void SceneVkAllocator::transitionImageLayout(VkCommandBuffer cmd, VkImage image,
 }
 
 void SceneVkAllocator::destroyImage(SceneVkImage& image) {
-    if (image.image != VK_NULL_HANDLE || image.view != VK_NULL_HANDLE || image.sampler != VK_NULL_HANDLE ||
-        image.allocId != 0) {
+    if (image.image != VK_NULL_HANDLE || image.view != VK_NULL_HANDLE || image.allocId != 0) {
         render::VulkanContext* ctx = &device_.context();
         VkDevice dev = device_.device();
         SceneVkImage dead = image;
         device_.defer([ctx, dev, dead] {
-            if (dead.sampler != VK_NULL_HANDLE) vkDestroySampler(dev, dead.sampler, nullptr);
             if (dead.view != VK_NULL_HANDLE) vkDestroyImageView(dev, dead.view, nullptr);
             if (dead.image != VK_NULL_HANDLE) vkDestroyImage(dev, dead.image, nullptr);
             if (dead.allocId != 0) ctx->memoryPool().free(dev, dead.allocId);

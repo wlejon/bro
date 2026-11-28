@@ -62,7 +62,58 @@ void SceneVkDevice::shutdown() {
         });
         shadowCompareSampler_ = VK_NULL_HANDLE;
     }
+    if (!samplers_.empty()) {
+        std::vector<VkSampler> dead;
+        dead.reserve(samplers_.size());
+        for (const SamplerEntry& e : samplers_) {
+            if (e.sampler != VK_NULL_HANDLE) dead.push_back(e.sampler);
+        }
+        samplers_.clear();
+        context_.frames().defer([dev = context_.device(), dead = std::move(dead)] {
+            for (VkSampler s : dead) vkDestroySampler(dev, s, nullptr);
+        });
+    }
     initialized_ = false;
+}
+
+VkSampler SceneVkDevice::sampler(const VkSamplerCreateInfo& rawInfo) {
+    VkSamplerCreateInfo key{};
+    key.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    key.flags = rawInfo.flags;
+    key.magFilter = rawInfo.magFilter;
+    key.minFilter = rawInfo.minFilter;
+    key.mipmapMode = rawInfo.mipmapMode;
+    key.addressModeU = rawInfo.addressModeU;
+    key.addressModeV = rawInfo.addressModeV;
+    key.addressModeW = rawInfo.addressModeW;
+    key.mipLodBias = rawInfo.mipLodBias;
+    key.anisotropyEnable = rawInfo.anisotropyEnable;
+    key.maxAnisotropy = rawInfo.anisotropyEnable
+        ? std::min(rawInfo.maxAnisotropy, context_.deviceProperties().limits.maxSamplerAnisotropy)
+        : 1.0f;
+    key.compareEnable = rawInfo.compareEnable;
+    key.compareOp = rawInfo.compareOp;
+    key.minLod = rawInfo.minLod;
+    key.maxLod = rawInfo.maxLod;
+    key.borderColor = rawInfo.borderColor;
+    key.unnormalizedCoordinates = rawInfo.unnormalizedCoordinates;
+
+    auto eq = [](const VkSamplerCreateInfo& a, const VkSamplerCreateInfo& b) {
+        return a.flags == b.flags && a.magFilter == b.magFilter && a.minFilter == b.minFilter &&
+               a.mipmapMode == b.mipmapMode && a.addressModeU == b.addressModeU &&
+               a.addressModeV == b.addressModeV && a.addressModeW == b.addressModeW &&
+               a.mipLodBias == b.mipLodBias && a.anisotropyEnable == b.anisotropyEnable &&
+               a.maxAnisotropy == b.maxAnisotropy && a.compareEnable == b.compareEnable &&
+               a.compareOp == b.compareOp && a.minLod == b.minLod && a.maxLod == b.maxLod &&
+               a.borderColor == b.borderColor && a.unnormalizedCoordinates == b.unnormalizedCoordinates;
+    };
+    for (const SamplerEntry& e : samplers_) {
+        if (eq(e.info, key)) return e.sampler;
+    }
+    VkSampler s = VK_NULL_HANDLE;
+    if (vkCreateSampler(context_.device(), &key, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    samplers_.push_back({key, s});
+    return s;
 }
 
 void SceneVkDevice::waitIdle() const {
@@ -135,6 +186,7 @@ VkCommandBuffer SceneVkDevice::joinCompute(VkCommandBuffer cmd) {
 VkCommandBuffer SceneVkDevice::uploadCommands() {
     if (uploadCmd_ != VK_NULL_HANDLE) return uploadCmd_;
     uploadCmd_ = context_.frames().beginCommands();
+    if (uploadCmd_ == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     // Copies into resources earlier submissions still read or wrote.
     render::cmdMemoryBarrier(uploadCmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT,

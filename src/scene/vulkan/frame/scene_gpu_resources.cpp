@@ -395,7 +395,8 @@ bool SceneGpuResources::createUserTexture(MeshNode::UserTexture& tex, UserTextur
                                                     : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.addressModeW = tex.volume && tex.repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.maxLod = static_cast<float>(mips);
-    if (vkCreateSampler(allocator_.device().device(), &info, nullptr, &out.image.sampler) != VK_SUCCESS) {
+    out.image.sampler = allocator_.device().sampler(info);
+    if (out.image.sampler == VK_NULL_HANDLE) {
         allocator_.destroyImage(out.image);
         return false;
     }

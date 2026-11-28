@@ -41,7 +41,7 @@ bool decodeAv1(const uint8_t* obus, std::size_t size, broimage::YuvSink sink, vo
     bool got = false;
     // Feed it, taking pictures as they come; once everything is sent,
     // get_picture drains what is in flight. A still is one temporal unit.
-    for (int drains = 0; drains < 16;) {
+    for (int drains = 0, iters = 0; drains < 16 && iters < 256; ++iters) {
         if (data.sz > 0) {
             res = dav1d_send_data(c, &data);
             if (res < 0 && res != DAV1D_ERR(EAGAIN)) break;

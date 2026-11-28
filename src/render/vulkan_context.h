@@ -297,7 +297,7 @@ private:
     // Declared after the memory pool: destroyed before it (frames free their
     // upload chunks back into the pool).
     mutable VulkanQueue queue_;  // thread-safe; const helpers submit through it
-    VulkanQueue uploadQueue_;    // the transfer family's, when apart from graphics
+    mutable VulkanQueue uploadQueue_;    // the transfer family's, when apart from graphics
     bool hasUploadQueue_ = false;
     mutable VulkanQueue asyncCompute_;   // a compute family's without graphics
     bool hasAsyncCompute_ = false;

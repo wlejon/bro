@@ -151,13 +151,13 @@ void VulkanDmabufImporter::retire(std::unique_ptr<ImportedClientBuffer> buf) {
 }
 
 void VulkanDmabufImporter::clear() {
+    std::vector<std::unique_ptr<ImportedClientBuffer>> dying;
+    dying.reserve(cache_.size());
     for (auto& [id, buf] : cache_) {
-        if (buf && buf->view != VK_NULL_HANDLE) {
-            vkDestroyImageView(context_.device(), buf->view, nullptr);
-            buf->view = VK_NULL_HANDLE;
-        }
+        if (buf) dying.push_back(std::move(buf));
     }
     cache_.clear();
+    for (auto& buf : dying) retire(std::move(buf));
 }
 
 } // namespace bro::render

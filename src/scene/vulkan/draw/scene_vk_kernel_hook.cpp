@@ -224,7 +224,9 @@ StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult(
             it = done ? s_stages.erase(it) : std::next(it);
         }
     }
-    StageFuture f = std::async(std::launch::async, run).share();
+    auto promise = std::make_shared<std::promise<StageResult>>();
+    StageFuture f = promise->get_future().share();
+    enqueueCompileTask([run, promise] { promise->set_value(run()); });
     s_stages.emplace(std::move(key), f);
     return f;
 }

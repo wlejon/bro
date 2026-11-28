@@ -183,8 +183,8 @@ int TerrainManager::update(float camX, float camY, float camZ) {
     bool camMoved = !(camChunk == lastCamChunk_);
     lastCamChunk_ = camChunk;
 
+    const int maxPerFrame = config_.maxLoadsPerUpdate;
     int totalLoaded = 0;
-    int maxPerFrame = config_.maxLoadsPerUpdate;
     int levelCount = std::max(1, config_.lodLevelCount);
 
     // Refresh stale chunks before loading new ones. They share the budget: a
@@ -192,8 +192,7 @@ int TerrainManager::update(float camX, float camY, float camZ) {
     // does not exist yet, and letting both run at full budget in the same frame
     // is how a streaming source turns into a stutter.
     totalLoaded += processRegen(maxPerFrame);
-    maxPerFrame -= totalLoaded;
-    if (maxPerFrame <= 0) return totalLoaded;
+    if (totalLoaded >= maxPerFrame) return totalLoaded;
 
     struct LoadCandidate {
         int cx, cz, lod, dist;

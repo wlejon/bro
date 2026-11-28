@@ -57,8 +57,12 @@ SkiaRenderer::~SkiaRenderer() {
     fonts_.clear();
     // GPU objects go under the context lock.
     evictGpuImages(/*all=*/true);
-    {
+    if (gpu_) {
         SkiaGpu::Lock lock = gpu_->lock();
+        recorder_.reset();
+        touched_.clear();
+        afterSubmit_.clear();
+    } else {
         recorder_.reset();
         touched_.clear();
         afterSubmit_.clear();
@@ -173,6 +177,10 @@ const SkiaRenderer::FontEntry* SkiaRenderer::getOrCreateFont(FontRef ref) {
     FontKey key{std::string(ref.family), ref.size, ref.weight, ref.italic, ref.geometric};
     auto it = fonts_.find(key);
     if (it != fonts_.end()) return &it->second;
+    if (fonts_.size() >= 1024) {
+        shaper_.clear();
+        fonts_.clear();
+    }
 
     SkFontStyle style(ref.weight,
                       SkFontStyle::kNormal_Width,
@@ -546,12 +554,12 @@ bool SkiaRenderer::registerCustomFont(const std::string& family, const FontBytes
     auto typeface = makeTypefaceFromBytes(bytes.keep, bytes.data, bytes.size);
     if (!typeface) return false;
     customFonts_.push_back({family, weight, italic, typeface});
-    noteFontRegistered();
     // The same descriptor can now resolve to a different face, so every run
     // shaped against the old one is stale — and so is every cached SkFont
     // (runs hold SkFonts derived from fonts_, so they go first).
     shaper_.clear();
     fonts_.clear();
+    fallbackCache_.clear();
     noteFontRegistered();
     return true;
 }
@@ -622,11 +630,15 @@ void SkiaRenderer::drawImage(const void* data, size_t len, float x, float y, flo
 void SkiaRenderer::drawPixelsRGBA(const uint8_t* rgba, int srcW, int srcH, int stride,
                                   float x, float y, float w, float h) {
     if (!canvas_ || !rgba || srcW <= 0 || srcH <= 0) return;
-    if (stride <= 0) stride = srcW * 4;
+    size_t rowBytes = static_cast<size_t>(stride);
+    if (stride <= 0) {
+        if (static_cast<size_t>(srcW) > SIZE_MAX / 4) return;
+        rowBytes = static_cast<size_t>(srcW) * 4;
+    }
 
     SkImageInfo info = SkImageInfo::Make(srcW, srcH, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
     SkBitmap bmp;
-    if (!bmp.installPixels(info, const_cast<uint8_t*>(rgba), static_cast<size_t>(stride))) return;
+    if (!bmp.installPixels(info, const_cast<uint8_t*>(rgba), rowBytes)) return;
     auto image = bmp.asImage();
     if (!image) return;
     canvas_->drawImageRect(image, SkRect::MakeXYWH(x, y, w, h),

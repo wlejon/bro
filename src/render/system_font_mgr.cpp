@@ -173,7 +173,9 @@ sk_sp<SkTypeface> makeTypefaceFromBytes(std::shared_ptr<const void> keep, const 
         skData = SkData::MakeWithCopy(data, size);
     }
     auto typeface = SkFontMgr::RefEmpty()->makeFromData(skData);
-    if (!typeface) typeface = systemFontMgr()->makeFromData(skData);
+    if (!typeface) {
+        if (SkFontMgr* mgr = systemFontMgr()) typeface = mgr->makeFromData(skData);
+    }
     return typeface;
 }
 

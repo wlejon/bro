@@ -69,7 +69,8 @@ bool SceneTargets::createSampled(SceneVkAllocator& allocator, SceneVkImage& out,
     info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    return vkCreateSampler(device_, &info, nullptr, &out.sampler) == VK_SUCCESS;
+    out.sampler = allocator.device().sampler(info);
+    return out.sampler != VK_NULL_HANDLE;
 }
 
 bool SceneTargets::createAttachment(SceneVkAllocator& allocator, SceneVkImage& out, VkFormat format,

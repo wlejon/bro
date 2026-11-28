@@ -173,6 +173,7 @@ void PassGaussianSplat::drawNode(SceneFrame& frame, VkPipeline pipeline, Gaussia
     u.viewport[1] = static_cast<float>(view.height);
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
     VkDescriptorSet set = device_->frameSet(setLayout_);
+    if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
     writer.updateSet(device_->device(), set);

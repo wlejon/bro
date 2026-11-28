@@ -380,6 +380,7 @@ VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const std::vector<fl
     std::memcpy(bones.data(), palette.data(), std::min(palette.size(), bones.size()) * sizeof(float));
     const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(bones.data(), bones.size() * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
+    if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
     writer.updateSet(device_, set);
@@ -411,6 +412,7 @@ VkDescriptorSet SceneMeshDrawer::segmentSet(SceneFrame& frame, float (&header)[1
     }
     if (vegetation) std::memcpy(dst + kHeader + vegStart, vegetation->data(), vegFloats * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
+    if (set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(1, slice.buffer, bytes, slice.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.updateSet(device_, set);
@@ -463,6 +465,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     const VkDescriptorBufferInfo uboInfo = frame.gpu.device.frameUniform(ubo.data(), ubo.size());
 
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->customLayout);
+    if (uboInfo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, uboInfo.buffer, uboInfo.range, uboInfo.offset);
     constexpr VkDescriptorType kImage = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -593,6 +596,7 @@ VkDescriptorSet materialSet(SceneFrame& frame, const SceneDefaults& d, const Mat
     if (!albedoView && !m.normal && !m.metallicRoughness && !m.emissive && !m.occlusion) return VK_NULL_HANDLE;
 
     VkDescriptorSet set = frame.gpu.device.frameSet(d.materialLayout);
+    if (set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, albedoView ? albedoView : d.white.view, albedoView ? albedoSampler : d.sampler);
     writer.writeImage(1, m.normal ? m.normal->view : d.flatNormal.view, m.normal ? m.normal->sampler : d.sampler);

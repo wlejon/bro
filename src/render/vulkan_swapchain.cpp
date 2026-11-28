@@ -101,6 +101,11 @@ void VulkanSwapchain::retireSwapchainObjects() {
     presentSemaphores_.clear();
     images_.clear();
     swapchain_ = VK_NULL_HANDLE;
+    // Wait for any queued/in-flight present operations on the present queue to
+    // finish consuming old binary presentSemaphores_ before destroying them.
+    if (!sems.empty() && device != VK_NULL_HANDLE) {
+        context_.queue().waitPresentIdle();
+    }
     context_.frames().defer([device, views = std::move(views), sems = std::move(sems), old]() {
         for (VkImageView v : views) vkDestroyImageView(device, v, nullptr);
         for (VkSemaphore s : sems) vkDestroySemaphore(device, s, nullptr);
@@ -111,6 +116,8 @@ void VulkanSwapchain::retireSwapchainObjects() {
 void VulkanSwapchain::cleanup() {
     VkDevice device = context_.device();
     if (device != VK_NULL_HANDLE) {
+        context_.queue().drain();
+        context_.queue().waitPresentIdle();
         context_.queue().waitIdle();
         for (VkImageView v : imageViews_) vkDestroyImageView(device, v, nullptr);
         for (VkSemaphore s : presentSemaphores_) vkDestroySemaphore(device, s, nullptr);
@@ -298,7 +305,53 @@ bool VulkanSwapchain::recreate() {
     }
     if (swapchain_ != VK_NULL_HANDLE) retireSwapchainObjects();
 
+    uint32_t actualImageCount = 0;
+    vkGetSwapchainImagesKHR(device, newSwapchain, &actualImageCount, nullptr);
+    std::vector<VkImage> newImages(actualImageCount);
+    if (actualImageCount == 0 ||
+        vkGetSwapchainImagesKHR(device, newSwapchain, &actualImageCount, newImages.data()) != VK_SUCCESS) {
+        LOG_ERROR("VulkanSwapchain: Failed querying swapchain images");
+        vkDestroySwapchainKHR(device, newSwapchain, nullptr);
+        needsRecreate_ = true;
+        return false;
+    }
+
+    std::vector<VkImageView> newViews(newImages.size(), VK_NULL_HANDLE);
+    std::vector<VkSemaphore> newSemaphores(newImages.size(), VK_NULL_HANDLE);
+    auto destroyPartial = [&] {
+        for (VkImageView v : newViews) {
+            if (v != VK_NULL_HANDLE) vkDestroyImageView(device, v, nullptr);
+        }
+        for (VkSemaphore s : newSemaphores) {
+            if (s != VK_NULL_HANDLE) vkDestroySemaphore(device, s, nullptr);
+        }
+        vkDestroySwapchainKHR(device, newSwapchain, nullptr);
+        needsRecreate_ = true;
+    };
+    for (size_t i = 0; i < newImages.size(); ++i) {
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = newImages[i];
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = surfaceFormat.format;
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(device, &viewInfo, nullptr, &newViews[i]) != VK_SUCCESS) {
+            LOG_ERROR("VulkanSwapchain: Failed to create swapchain image views");
+            destroyPartial();
+            return false;
+        }
+        newSemaphores[i] = createBinarySemaphore(device);
+        if (newSemaphores[i] == VK_NULL_HANDLE) {
+            LOG_ERROR("VulkanSwapchain: Failed to create present semaphores");
+            destroyPartial();
+            return false;
+        }
+    }
+
     swapchain_ = newSwapchain;
+    images_ = std::move(newImages);
+    imageViews_ = std::move(newViews);
+    presentSemaphores_ = std::move(newSemaphores);
     imageFormat_ = surfaceFormat.format;
     readable_ = (createInfo.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     presentMode_ = presentMode;
@@ -306,31 +359,6 @@ bool VulkanSwapchain::recreate() {
     extent_ = extent;
     vsync_ = wantVsync_;
     needsRecreate_ = false;
-
-    uint32_t actualImageCount = 0;
-    vkGetSwapchainImagesKHR(device, swapchain_, &actualImageCount, nullptr);
-    images_.resize(actualImageCount);
-    vkGetSwapchainImagesKHR(device, swapchain_, &actualImageCount, images_.data());
-
-    imageViews_.assign(images_.size(), VK_NULL_HANDLE);
-    presentSemaphores_.assign(images_.size(), VK_NULL_HANDLE);
-    for (size_t i = 0; i < images_.size(); ++i) {
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = images_[i];
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = imageFormat_;
-        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(device, &viewInfo, nullptr, &imageViews_[i]) != VK_SUCCESS) {
-            LOG_ERROR("VulkanSwapchain: Failed to create swapchain image views");
-            return false;
-        }
-        presentSemaphores_[i] = createBinarySemaphore(device);
-        if (presentSemaphores_[i] == VK_NULL_HANDLE) {
-            LOG_ERROR("VulkanSwapchain: Failed to create present semaphores");
-            return false;
-        }
-    }
     return true;
 }
 

@@ -115,7 +115,7 @@ bool SceneEnvironment::setup(SceneVkDevice& device, SceneVkAllocator&, const Sce
     info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.maxAnisotropy = 1.0f;
-    if (vkCreateSampler(dev_, &info, nullptr, &equirectSampler_) != VK_SUCCESS) equirectSampler_ = VK_NULL_HANDLE;
+    equirectSampler_ = device.sampler(info);
 
     const VkDescriptorSetLayout skySets[2] = {defaults.cameraLayout, defaults.lightingLayout};
     VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
@@ -163,7 +163,6 @@ void SceneEnvironment::cleanup(SceneVkDevice& device, SceneVkAllocator& allocato
     }
     if (bakeSetLayout_) vkDestroyDescriptorSetLayout(dev_, bakeSetLayout_, nullptr);
     bakeSetLayout_ = VK_NULL_HANDLE;
-    if (equirectSampler_) vkDestroySampler(dev_, equirectSampler_, nullptr);
     equirectSampler_ = VK_NULL_HANDLE;
 }
 
@@ -323,6 +322,7 @@ void SceneEnvironment::renderFaces(SceneGpu& gpu, VkCommandBuffer cmd, SceneVkIm
 
 VkDescriptorSet SceneEnvironment::samplerSet(SceneGpu& gpu, VkImageView view, VkSampler sampler) {
     VkDescriptorSet set = gpu.device.frameSet(bakeSetLayout_);
+    if (set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, view, sampler);
     writer.updateSet(dev_, set);

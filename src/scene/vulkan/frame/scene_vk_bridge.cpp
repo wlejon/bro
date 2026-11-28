@@ -147,6 +147,11 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     stalls::current() = &clock;
     pipeline_async::takeSkips();   // (the frame's own from here)
     VkCommandBuffer cmd = device_.beginFrame();
+    if (cmd == VK_NULL_HANDLE) {
+        clock.finish();
+        stalls::current() = nullptr;
+        return false;
+    }
     clock.step("begin frame");
     timer_.begin(cmd);
     SceneFrame frame(cmd, gpu_, graph, renderer);
@@ -359,8 +364,8 @@ void SceneVkBridge::recordInspectCopy(VkCommandBuffer cmd) {
     const VkImageLayout depthWas = depth.currentLayout;
     SceneFrameGraph::transition(cmd, ldr, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     SceneFrameGraph::transition(cmd, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    render::cmdBufferBarrier(cmd, inspectBuffer_.buffer, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_HOST_BIT,
-                             VK_ACCESS_HOST_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    render::cmdBufferBarrier(cmd, inspectBuffer_.buffer, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_WRITE_BIT);
     VkBufferImageCopy regions[2]{};
     regions[0].bufferRowLength = ldr.width;
@@ -420,6 +425,7 @@ bool SceneVkBridge::readInspectSnapshot(std::vector<uint8_t>& outRgba,
         inspectW_ != w || inspectH_ != h) {
         if (!ensureInspectBuffer()) return false;
         VkCommandBuffer cmd = device_.frames().beginCommands();
+        if (cmd == VK_NULL_HANDLE) return false;
         recordInspectCopy(cmd);
         inspectTicket_ = device_.frames().submit(cmd);
         inspectSerial_ = renderSerial_;
@@ -455,6 +461,7 @@ std::vector<uint8_t> SceneVkBridge::readTonemapPixelsRGBA(int& outW, int& outH) 
             // Not predicted: copy now, in a submission of its own.
             if (!ensureReadbackBuffer()) return {};
             VkCommandBuffer cmd = device_.frames().beginCommands();
+            if (cmd == VK_NULL_HANDLE) return {};
             recordReadback(cmd);
             readbackTicket_ = device_.frames().submit(cmd);
             readbackRecordedSerial_ = renderSerial_;

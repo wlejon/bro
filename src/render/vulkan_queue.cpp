@@ -248,7 +248,10 @@ uint64_t VulkanQueue::enqueue(Op&& op) {
         presentedSince_ = false;
     }
     ++queuedOps_;
-    if (op.fence != VK_NULL_HANDLE) queuedFences_.push_back(op.fence);
+    if (op.fence != VK_NULL_HANDLE) {
+        std::erase(failedFences_, op.fence);
+        queuedFences_.push_back(op.fence);
+    }
     pending_.push_back(std::move(op));
     lock.unlock();
     workCv_.notify_one();
@@ -264,18 +267,20 @@ void VulkanQueue::run() {
         const bool present = pending_.front().kind == Op::Kind::Present;
         uint64_t ticket = 0;
         VkFence fence = VK_NULL_HANDLE;
+        bool ok = true;
         {
             Op op = std::move(pending_.front());
             pending_.pop_front();
             ticket = op.ticket;
             fence = op.fence;
             lock.unlock();
-            execute(op);
+            ok = execute(op);
         }
         lock.lock();
         if (fence != VK_NULL_HANDLE) {
             auto it = std::find(queuedFences_.begin(), queuedFences_.end(), fence);
             if (it != queuedFences_.end()) queuedFences_.erase(it);
+            if (!ok) failedFences_.push_back(fence);
         }
         if (present) ++presentsDone_;
         else submittedTicket_ = std::max(submittedTicket_, ticket);
@@ -286,7 +291,7 @@ void VulkanQueue::run() {
     doneCv_.notify_all();
 }
 
-void VulkanQueue::execute(Op& op) {
+bool VulkanQueue::execute(Op& op) {
     if (op.kind == Op::Kind::Present) {
         std::lock_guard<std::mutex> driver(gDriverCallsMutex);
         VkPresentInfoKHR info{};
@@ -299,7 +304,7 @@ void VulkanQueue::execute(Op& op) {
         VkResult res = isDeviceLost() ? VK_ERROR_DEVICE_LOST : vkQueuePresentKHR(presentQueue_, &info);
         if (res == VK_ERROR_DEVICE_LOST) noteFailure("vkQueuePresentKHR", res);
         if (op.onPresent) op.onPresent(res);
-        return;
+        return res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR;
     }
     // Held before the driver lock: the other queue's thread takes it to make
     // the submission this one waits for.
@@ -309,10 +314,11 @@ void VulkanQueue::execute(Op& op) {
         std::lock_guard<std::mutex> driver(gDriverCallsMutex);
         res = submitOp(op);
     }
-    if (res == VK_SUCCESS) return;
+    if (res == VK_SUCCESS) return true;
     noteFailure(op.fence != VK_NULL_HANDLE || op.batches.size() > 1 ? "foreign vkQueueSubmit" : "vkQueueSubmit",
                 res);
     signalAnyway(op.ticket);
+    return false;
 }
 
 VkResult VulkanQueue::submitOp(Op& op) {
@@ -364,7 +370,7 @@ void VulkanQueue::signalAnyway(uint64_t ticket) {
         std::lock_guard<std::mutex> driver(gDriverCallsMutex);
         if (vkQueueSubmit(queue_, 1, &info, VK_NULL_HANDLE) == VK_SUCCESS) return;
     }
-    if (ticket > 1) {
+    if (ticket > 1 && !isDeviceLost()) {
         const uint64_t before = ticket - 1;
         VkSemaphoreWaitInfo wait{};
         wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
@@ -373,11 +379,13 @@ void VulkanQueue::signalAnyway(uint64_t ticket) {
         wait.pValues = &before;
         vkWaitSemaphores(device_, &wait, 2'000'000'000ull);
     }
-    VkSemaphoreSignalInfo signal{};
-    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
-    signal.semaphore = timeline_;
-    signal.value = ticket;
-    vkSignalSemaphore(device_, &signal);
+    if (timeline_ != VK_NULL_HANDLE) {
+        VkSemaphoreSignalInfo signal{};
+        signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+        signal.semaphore = timeline_;
+        signal.value = ticket;
+        vkSignalSemaphore(device_, &signal);
+    }
 }
 
 // A wait on another queue's timeline is submitted only once that queue has
@@ -421,12 +429,21 @@ bool VulkanQueue::waitCompletionHandlers(uint64_t timeoutNs) {
     VkFence fence = VK_NULL_HANDLE;
     if (vkCreateFence(device_, &info, nullptr, &fence) != VK_SUCCESS) return false;
     bool ok = submitForeign(0, nullptr, fence) == VK_SUCCESS;
+    bool failed = !ok;
     if (ok) {
         waitFenceSubmitted(fence);
-        ok = vkWaitForFences(device_, 1, &fence, VK_TRUE, timeoutNs) == VK_SUCCESS;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto it = std::find(failedFences_.begin(), failedFences_.end(), fence);
+            if (it != failedFences_.end()) {
+                failedFences_.erase(it);
+                failed = true;
+            }
+        }
+        ok = !failed && vkWaitForFences(device_, 1, &fence, VK_TRUE, timeoutNs) == VK_SUCCESS;
     }
     // (A fence still pending is not destroyed: the queue may yet signal it.)
-    if (ok || isDeviceLost()) vkDestroyFence(device_, fence, nullptr);
+    if (ok || failed || isDeviceLost()) vkDestroyFence(device_, fence, nullptr);
     return ok;
 }
 
@@ -434,6 +451,13 @@ void VulkanQueue::waitPresented() {
     std::unique_lock<std::mutex> lock(mutex_);
     const uint64_t target = presentsQueued_;
     doneCv_.wait(lock, [&] { return presentsDone_ >= target || !running_; });
+}
+
+void VulkanQueue::waitPresentIdle() {
+    drain();
+    if (isDeviceLost() || presentQueue_ == VK_NULL_HANDLE) return;
+    std::lock_guard<std::mutex> driver(gDriverCallsMutex);
+    if (!isDeviceLost()) vkQueueWaitIdle(presentQueue_);
 }
 
 uint64_t VulkanQueue::completedTicket() const {
@@ -493,15 +517,16 @@ bool VulkanQueue::wait(uint64_t ticket, uint64_t timeoutNs) {
 }
 
 bool VulkanQueue::submitImmediate(const std::function<void(VkCommandBuffer)>& record) {
+    if (device_ == VK_NULL_HANDLE || isDeviceLost()) return false;
     std::lock_guard<std::mutex> lock(immediateMutex_);
-    vkResetCommandPool(device_, immediatePool_, 0);
+    if (vkResetCommandPool(device_, immediatePool_, 0) != VK_SUCCESS) return false;
 
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(immediateCmd_, &begin);
+    if (vkBeginCommandBuffer(immediateCmd_, &begin) != VK_SUCCESS) return false;
     record(immediateCmd_);
-    vkEndCommandBuffer(immediateCmd_);
+    if (vkEndCommandBuffer(immediateCmd_) != VK_SUCCESS) return false;
 
     QueueSubmit batch;
     batch.commandBuffers.push_back(immediateCmd_);

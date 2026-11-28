@@ -5,6 +5,7 @@
 
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <string>
 #include <utility>
@@ -156,5 +157,9 @@ private:
     std::shared_future<VkPipeline> future_;
     bool started_ = false, failed_ = false;
 };
+
+/// Post `work` to the scene's bounded shader/pipeline compile thread pool
+/// (never spawning unbounded OS threads during prewarm/reload bursts).
+void enqueueCompileTask(std::function<void()> work);
 
 } // namespace bro::scene::vk

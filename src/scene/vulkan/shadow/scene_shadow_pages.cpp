@@ -49,11 +49,14 @@ bool SceneShadowPages::ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t 
 bool SceneShadowPages::ensureRequests(SceneGpu& gpu, VkDeviceSize bytes) {
     requestBytes_ = bytes;
     if (requests_.isValid() && requests_.size >= bytes) return true;
-    gpu.allocator.destroyBuffer(requests_);
-    for (Readback& r : ring_) {
-        gpu.allocator.destroyBuffer(r.buffer);
-        r = {};
-    }
+    auto resetAll = [&] {
+        gpu.allocator.destroyBuffer(requests_);
+        for (Readback& r : ring_) {
+            gpu.allocator.destroyBuffer(r.buffer);
+            r = {};
+        }
+    };
+    resetAll();
     if (!gpu.allocator.createBuffer(bytes,
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -64,8 +67,10 @@ bool SceneShadowPages::ensureRequests(SceneGpu& gpu, VkDeviceSize bytes) {
         // millisecond a frame.)
         if (!gpu.allocator.createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gpu.allocator.readbackMemory(),
                                         r.buffer) ||
-            !r.buffer.mappedData)
+            !r.buffer.mappedData) {
+            resetAll();
             return false;
+        }
     }
     return true;
 }
@@ -112,17 +117,20 @@ bool SceneShadowPages::beginFrame(SceneGpu& gpu, SceneRenderer& renderer) {
 }
 
 void SceneShadowPages::recordReadback(VkCommandBuffer cmd, uint64_t serial) {
+    if (!requests_.isValid() || requestBytes_ == 0) return;
     Readback& r = ring_[next_];
+    if (!r.buffer.isValid()) return;
     next_ = (next_ + 1) % kRing;
     // (A slot still waiting to be read is overwritten: its requests are older.)
     r.serial = serial;
+    r.bytes = requestBytes_;
     r.recorded = true;
     r.pending = false;
-    render::cmdBufferBarrier(cmd, requests_.buffer, 0, requestBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+    render::cmdBufferBarrier(cmd, requests_.buffer, 0, r.bytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    const VkBufferCopy region{0, 0, requestBytes_};
+    const VkBufferCopy region{0, 0, r.bytes};
     vkCmdCopyBuffer(cmd, requests_.buffer, r.buffer.buffer, 1, &region);
-    render::cmdBufferBarrier(cmd, r.buffer.buffer, 0, requestBytes_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+    render::cmdBufferBarrier(cmd, r.buffer.buffer, 0, r.bytes, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
 }
 
@@ -143,7 +151,7 @@ void SceneShadowPages::takeRequests(SceneVkDevice& device, ShadowPages& pages) {
     std::sort(done, done + n, [](const Readback* a, const Readback* b) { return a->serial < b->serial; });
     for (int i = 0; i < n; ++i) {
         const auto* bits = static_cast<const uint32_t*>(done[i]->buffer.mappedData);
-        pages.request(done[i]->serial, std::span<const uint32_t>(bits, static_cast<size_t>(requestBytes_ / 4)));
+        pages.request(done[i]->serial, std::span<const uint32_t>(bits, static_cast<size_t>(done[i]->bytes / 4)));
         done[i]->pending = false;
     }
 }

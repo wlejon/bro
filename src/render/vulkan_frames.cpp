@@ -86,7 +86,14 @@ void VulkanFrames::beginFrame() {
         // Hooks submit work still open in the closing frame. Iterate a copy: a
         // hook may remove itself (or another) while running.
         auto hooks = frameEndHooks_;
-        for (auto& [id, hook] : hooks) hook();
+        auto isLive = [&](HookId id) {
+            for (const auto& [hid, _] : frameEndHooks_)
+                if (hid == id) return true;
+            return false;
+        };
+        for (auto& [id, hook] : hooks) {
+            if (isLive(id)) hook();
+        }
         Slot& closing = slots_[frameIndex()];
         if (!closing.used && !queue().isComplete(slots_[(serial_ + 1) % kFramesInFlight].ticket)) return;
         if (closing.openCommandBuffers > 0) {
@@ -140,7 +147,7 @@ void VulkanFrames::recycle(Slot& slot) {
     // A frame that needed more than one upload chunk gets one chunk big
     // enough for all of it next time (up to 4 chunks), so the arena settles
     // at one buffer without pinning a huge transient burst forever.
-    if (slot.uploads.size() > 1) {
+    if (slot.uploads.size() > 1 || (slot.uploads.size() == 1 && slot.uploads[0].size > kUploadChunkSize * 4)) {
         VkDeviceSize total = 0;
         for (auto& chunk : slot.uploads) {
             total += chunk.size;
@@ -230,13 +237,17 @@ VkCommandBuffer VulkanFrames::nextBuffer(VkCommandPool pool, std::vector<VkComma
         }
         buffers.push_back(cmd);
     }
-    VkCommandBuffer cmd = buffers[next++];
-    Slot& slot = slots_[frameIndex()];
-    slot.used = true;
+    VkCommandBuffer cmd = buffers[next];
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS) {
+        LOG_ERROR("VulkanFrames: vkBeginCommandBuffer failed");
+        return VK_NULL_HANDLE;
+    }
+    ++next;
+    Slot& slot = slots_[frameIndex()];
+    slot.used = true;
     ++slot.openCommandBuffers;
     return cmd;
 }
@@ -412,9 +423,14 @@ bool VulkanFrames::reclaimCompleted(bool wait) {
     pending_.clear();
     for (auto& fn : pend) fn();
 
-    slot.ticket = gfxTicket;
-    slot.computeTicket = compTicket;
-    recycle(slot);
+    for (auto& s : slots_) {
+        // Never wipe the currently active frame slot's arenas while other
+        // subsystems in this frame may still hold upload slices or descriptors.
+        if (&s == &slot && (s.used || s.computeUsed)) continue;
+        s.ticket = gfxTicket;
+        s.computeTicket = compTicket;
+        recycle(s);
+    }
     return true;
 }
 

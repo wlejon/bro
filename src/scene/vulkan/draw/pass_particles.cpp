@@ -160,6 +160,7 @@ void PassParticles::record(SceneFrame& frame) {
         push.params[2] = tex ? 1.0f : 0.0f;
 
         VkDescriptorSet set = device_->frameSet(materialLayout_);
+        if (set == VK_NULL_HANDLE) continue;
         SceneVkDescriptorWriter writer;
         writer.writeImage(0, tex ? tex->view : d.white.view, tex ? tex->sampler : d.sampler);
         writer.writeImage(1, depth.view, depth.sampler);

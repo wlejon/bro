@@ -208,10 +208,12 @@ std::shared_ptr<AnimatedImage> AnimatedImage::make(std::unique_ptr<broimage::Fra
     m.count = dec->frame_count();
     m.plays = dec->loop_count();
     const std::vector<int> stored = dec->delays_ms();
+    if (m.width <= 0 || m.height <= 0 || static_cast<size_t>(m.width) > (SIZE_MAX / 4) / static_cast<size_t>(m.height))
+        return nullptr;
     const size_t frameBytes = size_t(m.width) * size_t(m.height) * 4;
     const size_t limit = animationBudgetBytes();
 
-    if (frameBytes > 0 && size_t(m.count - 1) * frameBytes <= limit) {
+    if (frameBytes > 0 && size_t(m.count - 1) <= limit / frameBytes) {
         a->cachesAll_ = true;
         m.frames.resize(size_t(m.count));
         broimage::AnimationFrame f;

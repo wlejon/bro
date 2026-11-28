@@ -7,6 +7,7 @@
 #include "scene/kernel_source_scan.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -91,7 +92,9 @@ struct CustomShaderState {
             bool found = false;
             for (auto& existing : knobs) {
                 if (existing.first == name) {
-                    if (existing.second != val) {
+                    const bool same = (existing.second == val) ||
+                                      (std::isnan(existing.second) && std::isnan(val));
+                    if (!same) {
                         existing.second = val;
                         changed = true;
                     }

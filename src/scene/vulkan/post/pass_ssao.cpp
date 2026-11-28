@@ -89,7 +89,8 @@ bool PassSSAO::setup(SceneGpu& gpu) {
     sampler.magFilter = VK_FILTER_LINEAR;
     sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(dev, &sampler, nullptr, &clampSampler_) != VK_SUCCESS) return false;
+    clampSampler_ = gpu.device.sampler(sampler);
+    if (clampSampler_ == VK_NULL_HANDLE) return false;
 
     SceneVkDescriptorLayoutBuilder ssaoSet;
     ssaoSet.addBinding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -131,8 +132,7 @@ void PassSSAO::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage& img : ao_) gpu.allocator.destroyImage(img);
     gpu.allocator.destroyImage(noise_);
-    gpu.device.defer([dev, s = clampSampler_, p0 = ssaoPipeline_, p1 = blurPipeline_] {
-        if (s) vkDestroySampler(dev, s, nullptr);
+    gpu.device.defer([dev, p0 = ssaoPipeline_, p1 = blurPipeline_] {
         if (p0) destroyScenePipeline(dev, p0, nullptr);
         if (p1) destroyScenePipeline(dev, p1, nullptr);
     });
@@ -174,10 +174,8 @@ void PassSSAO::record(SceneFrame& frame) {
     u.params[2] = static_cast<float>(ao_[0].width) / 4.0f;
     u.params[3] = static_cast<float>(ao_[0].height) / 4.0f;
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
-
-    // Estimate into ao_[0], blur across into ao_[1] and down back into ao_[0]
-    // (each tap weighed by its depth against the centre's: no halo across an edge).
     VkDescriptorSet ssaoSet = device_->frameSet(ssaoSetLayout_);
+    if (ubo.buffer == VK_NULL_HANDLE || ssaoSet == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, frame.gpu.targets.depthSnapshot.view, frame.gpu.targets.depthSnapshot.sampler);
     writer.writeImage(1, noise_.view, noise_.sampler);
@@ -191,6 +189,7 @@ void PassSSAO::record(SceneFrame& frame) {
         SceneVkImage& src = ao_[pass];
         SceneVkImage& dst = ao_[1 - pass];
         VkDescriptorSet set = device_->frameSet(blurSetLayout_);
+        if (set == VK_NULL_HANDLE) return;
         SceneVkDescriptorWriter blurWriter;
         blurWriter.writeImage(0, src.view, clampSampler_);
         blurWriter.writeImage(1, frame.gpu.targets.depthSnapshot.view, frame.gpu.targets.depthSnapshot.sampler);
@@ -261,6 +260,7 @@ void PassAoApply::record(SceneFrame& frame) {
     if (!pipeline) return;
 
     VkDescriptorSet set = device_->frameSet(setLayout_);
+    if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, ssao_.visibility().view, frame.gpu.defaults.sampler);
     writer.writeImage(1, frame.gpu.targets.indirect.view, frame.gpu.defaults.sampler);

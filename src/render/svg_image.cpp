@@ -54,7 +54,7 @@ float svgTagLength(const std::string& tag, const char* name) {
     const char* s = raw.c_str();
     char* end = nullptr;
     const float v = std::strtof(s, &end);
-    if (end == s) return -1.0f;
+    if (end == s || !std::isfinite(v)) return -1.0f;
     std::string unit(end);
     while (!unit.empty() && std::isspace(static_cast<unsigned char>(unit.back()))) unit.pop_back();
     for (char& c : unit) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -69,7 +69,8 @@ float svgTagLength(const std::string& tag, const char* name) {
     else if (unit == "em") scale = 16.0f;
     else if (unit == "ex") scale = 8.0f;
     else return -1.0f;   // % or something unknown
-    return v * scale;
+    const float out = v * scale;
+    return std::isfinite(out) ? out : -1.0f;
 }
 
 /// The outer `<svg …>` tag's text, empty when there isn't one.
@@ -91,7 +92,7 @@ bool svgTagViewBox(const std::string& tag, float v[4]) {
     for (int k = 0; k < 4; ++k) {
         while (*s == ',' || std::isspace(static_cast<unsigned char>(*s))) ++s;
         v[k] = std::strtof(s, &end);
-        if (end == s) return false;
+        if (end == s || !std::isfinite(v[k])) return false;
         s = end;
     }
     return v[2] > 0 && v[3] > 0;
@@ -141,8 +142,17 @@ bool rasterizeSvgMarkup(const char* data, size_t len, int reqW, int reqH,
     SvgPainter painter = g_painter.load();
     if (!painter) return false;
 
+    constexpr int kMaxDim = 8192;
     float intrW = 0, intrH = 0;
     svgIntrinsicSize(data, len, intrW, intrH);
+    if (reqW <= 0 && (!std::isfinite(intrW) || intrW > static_cast<float>(kMaxDim))) {
+        LOG_WARN("SVG: refusing to rasterize oversized intrinsic width");
+        return false;
+    }
+    if (reqH <= 0 && (!std::isfinite(intrH) || intrH > static_cast<float>(kMaxDim))) {
+        LOG_WARN("SVG: refusing to rasterize oversized intrinsic height");
+        return false;
+    }
     int w = reqW > 0 ? reqW : static_cast<int>(std::lround(intrW));
     int h = reqH > 0 ? reqH : static_cast<int>(std::lround(intrH));
     // A document with neither a size nor a viewBox has no opinion at all, so
@@ -152,7 +162,6 @@ bool rasterizeSvgMarkup(const char* data, size_t len, int reqW, int reqH,
 
     // A vector image has no natural pixel bound, so a bad or hostile viewBox
     // ("0 0 1e9 1e9") would otherwise ask for a terabyte of surface.
-    constexpr int kMaxDim = 8192;
     if (w > kMaxDim || h > kMaxDim) {
         LOG_WARN("SVG: refusing to rasterize %dx%d (limit %d per side)", w, h, kMaxDim);
         return false;

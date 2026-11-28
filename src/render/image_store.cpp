@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -63,7 +64,13 @@ bool decodeWithSkCodec(const uint8_t* bytes, size_t len, DecodedImage& out) {
     std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(data);
     if (!codec) return false;
     const SkImageInfo src = codec->getInfo();
-    if (src.width() <= 0 || src.height() <= 0) return false;
+    constexpr int kMaxDecodeDim = 16384;
+    constexpr size_t kMaxDecodePixels = size_t{16384} * 16384;
+    if (src.width() <= 0 || src.height() <= 0 ||
+        src.width() > kMaxDecodeDim || src.height() > kMaxDecodeDim ||
+        static_cast<size_t>(src.width()) * static_cast<size_t>(src.height()) > kMaxDecodePixels) {
+        return false;
+    }
     const SkImageInfo info = SkImageInfo::Make(src.width(), src.height(), kRGBA_8888_SkColorType,
                                                kUnpremul_SkAlphaType);
     std::vector<uint8_t> px(static_cast<size_t>(src.width()) * src.height() * 4);
@@ -113,8 +120,8 @@ bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage
             out.height = raster.height;
             out.rgba = std::move(raster.pixels);
         } else {
-            out.width = static_cast<int>(sw);
-            out.height = static_cast<int>(sh);
+            out.width = (std::isfinite(sw) && sw > 0.0f && sw <= 8192.0f) ? static_cast<int>(std::lround(sw)) : 0;
+            out.height = (std::isfinite(sh) && sh > 0.0f && sh <= 8192.0f) ? static_cast<int>(std::lround(sh)) : 0;
         }
         out.oriented = orient;
         return true;
@@ -185,8 +192,9 @@ bool probeImageData(const uint8_t* bytes, size_t len, bool orient, int& width, i
     if (looksLikeSvg(chars, len)) {
         float sw = 0, sh = 0;
         svgIntrinsicSize(chars, len, sw, sh);
-        width = static_cast<int>(sw);
-        height = static_cast<int>(sh);
+        if (!std::isfinite(sw) || !std::isfinite(sh) || sw > 8192.0f || sh > 8192.0f) return false;
+        width = sw > 0.0f ? static_cast<int>(std::lround(sw)) : 0;
+        height = sh > 0.0f ? static_cast<int>(std::lround(sh)) : 0;
         isSvg = true;
         return true;
     }
@@ -247,7 +255,8 @@ struct ImageStore::Impl {
     bool stopping = false;
 
     void evictLocked() {
-        while (cached > budget) {
+        constexpr size_t kMaxEntries = 4096;
+        while (cached > budget || entries.size() > kMaxEntries) {
             auto victim = entries.end();
             for (auto it = entries.begin(); it != entries.end(); ++it) {
                 if (!it->second.req->settled()) continue;  // never a pending one
@@ -372,9 +381,11 @@ void ImageStore::run(const std::shared_ptr<ImageRequest>& req, ImageWork work) {
         std::lock_guard<std::mutex> lk(impl_->mu);
         if (!req->key_.empty()) {
             auto it = impl_->entries.find(req->key_);
-            if (it != impl_->entries.end() && it->second.req == req && req->image_) {
-                it->second.bytes = req->image_->bytes();
-                impl_->cached += it->second.bytes;
+            if (it != impl_->entries.end() && it->second.req == req) {
+                if (req->image_) {
+                    it->second.bytes = req->image_->bytes();
+                    impl_->cached += it->second.bytes;
+                }
                 impl_->evictLocked();
             }
         }
@@ -395,6 +406,11 @@ std::shared_ptr<ImageRequest> ImageStore::request(const std::string& key, ImageW
             return it->second.req;
         }
         req = std::make_shared<ImageRequest>();
+        if (impl_->stopping) {
+            req->error_ = "image store stopping";
+            req->state_.store(ImageRequest::State::Failed, std::memory_order_release);
+            return req;
+        }
         req->key_ = key;
         Impl::Entry e;
         e.req = req;
@@ -420,6 +436,11 @@ std::shared_ptr<ImageRequest> ImageStore::submit(ImageWork work) {
     auto req = std::make_shared<ImageRequest>();
     {
         std::lock_guard<std::mutex> lk(impl_->mu);
+        if (impl_->stopping) {
+            req->error_ = "image store stopping";
+            req->state_.store(ImageRequest::State::Failed, std::memory_order_release);
+            return req;
+        }
         impl_->queue.push_back(Impl::Job{req, std::move(work)});
         ensureDecoderLocked();
         ++impl_->inFlight;

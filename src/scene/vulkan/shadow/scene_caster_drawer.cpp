@@ -199,6 +199,7 @@ VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKi
     std::string key = cs.key + (caster == ShadowCaster::Skinned ? "_skin" : caster == ShadowCaster::Instanced ? "_inst" : "_static");
     if (twoSided) key += "_2s";
     if (cutout) key += "_cut";
+    if (const uint64_t rg = kernelHookReloadGeneration()) key += '\x1b' + std::to_string(rg);
     auto it = custom_.find(key);
     if (it != custom_.end()) return it->second;
 
@@ -215,6 +216,18 @@ VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKi
     if (pipeline == VK_NULL_HANDLE) {
         LOG_WARN("SceneCasterDrawer: a custom vertex hook does not build as a shadow caster; the mesh casts its "
                  "undisplaced silhouette: %s", err.c_str());
+    }
+    if (custom_.size() >= 128 && device_) {
+        std::vector<VkPipeline> dead;
+        dead.reserve(custom_.size());
+        for (const auto& [k, p] : custom_) {
+            if (p != VK_NULL_HANDLE) dead.push_back(p);
+        }
+        custom_.clear();
+        VkDevice dev = device_->device();
+        device_->defer([dev, dead = std::move(dead)] {
+            for (VkPipeline p : dead) destroyScenePipeline(dev, p, nullptr);
+        });
     }
     custom_.emplace(std::move(key), pipeline);
     return pipeline;

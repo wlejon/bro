@@ -440,6 +440,8 @@ bool KmsDirectPresenter::presentComposited(
 
     if (!presenter.recordFrame(cmd, frame, target, kAcquireStages, layout)) {
         LOG_WARN("KmsDirectPresenter: recordFrame failed");
+        cmdTransitionImage(cmd, target.image, colorRange(), layout, VK_IMAGE_LAYOUT_GENERAL);
+        frames.submit(cmd);
         return false;
     }
 
@@ -768,8 +770,10 @@ void KmsDirectPresenter::close() {
         if (!waitForSlotRelease(i))
             LOG_WARN("KmsDirectPresenter: closing with scanout slot %zu still held", i);
     }
+    if (vkDevice_ != VK_NULL_HANDLE) vkDeviceWaitIdle(vkDevice_);
     damageDiff_.reset();
     damagePrevSlot_ = SIZE_MAX;
+    directFbs_.clear();
     for (auto& s : scanoutSlots_) {
         if (s.vkView != VK_NULL_HANDLE && vkDevice_ != VK_NULL_HANDLE) {
             vkDestroyImageView(vkDevice_, s.vkView, nullptr);

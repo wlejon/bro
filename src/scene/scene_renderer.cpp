@@ -369,6 +369,8 @@ void SceneRenderer::render3D() {
         vkBridge_ = std::make_unique<vk::SceneVkBridge>(*defaultVulkanContext_);
         if (!vkBridge_->init()) {
             LOG_ERROR("scene: the Vulkan scene renderer failed to initialise; 3D content will not draw");
+            vkBridge_.reset();
+            return;
         }
     }
 
@@ -466,6 +468,10 @@ bool SceneRenderer::compileShaderModule(CustomShaderTarget target, const std::st
         key += name;
         key += '=';
         key += std::to_string(value);
+    }
+    if (const uint64_t rg = vk::kernelHookReloadGeneration()) {
+        key += '\x1b';
+        key += std::to_string(rg);
     }
     // Shaders read from the source tree, or set B's compiles: the engine's
     // sources change under the key, so nothing is remembered (as the stages).
@@ -582,7 +588,10 @@ std::vector<SceneNodeProbeResult> SceneRenderer::probe(int x, int y) {
     if (!defaultVulkanContext_) return {};
     if (!vkBridge_) {
         vkBridge_ = std::make_unique<vk::SceneVkBridge>(*defaultVulkanContext_);
-        if (!vkBridge_->init()) return {};
+        if (!vkBridge_->init()) {
+            vkBridge_.reset();
+            return {};
+        }
     }
     cullStats_ = CullStats{};
     cullingActive_ = frustumCullingEnabled_;
@@ -608,9 +617,12 @@ bool SceneRenderer::loadColorLUT(const std::string& path, int size, float amount
         return false;
     }
     const int n = size > 0 ? size : img.height;
-    if (n < 2 || img.height != n || img.width != n * n) {
-        LOG_ERROR("loadColorLUT: '%s' is %dx%d, expected a %dx%d strip (size^2 x size, size=%d)", path.c_str(),
-                  img.width, img.height, n * n, n, n);
+    constexpr int kMaxLutSize = 256;
+    if (n < 2 || n > kMaxLutSize || img.height != n ||
+        static_cast<int64_t>(img.width) != static_cast<int64_t>(n) * n || img.channels <= 0 ||
+        img.pixels.size() < static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * static_cast<size_t>(img.channels)) {
+        LOG_ERROR("loadColorLUT: '%s' is %dx%d (channels=%d), invalid for LUT size=%d", path.c_str(),
+                  img.width, img.height, img.channels, n);
         return false;
     }
 

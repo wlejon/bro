@@ -51,10 +51,24 @@ sk_sp<SkImage> decodeImageBytes(const void* data, size_t len) {
         return nullptr;
     }
 
+    if (img->width <= 0 || img->height <= 0 || img->channels != 4) {
+        delete img;
+        return nullptr;
+    }
+    const size_t rowBytes = static_cast<size_t>(img->width) * 4;
+    if (img->height > 0 && rowBytes > SIZE_MAX / static_cast<size_t>(img->height)) {
+        delete img;
+        return nullptr;
+    }
+    const size_t needBytes = rowBytes * static_cast<size_t>(img->height);
+    if (img->pixels.size() < needBytes) {
+        delete img;
+        return nullptr;
+    }
     SkImageInfo info = SkImageInfo::Make(img->width, img->height,
                                          kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
     SkBitmap bmp;
-    if (!bmp.installPixels(info, img->pixels.data(), img->width * 4,
+    if (!bmp.installPixels(info, img->pixels.data(), rowBytes,
             [](void*, void* ctx) {
                 delete static_cast<broimage::Image*>(ctx);
             }, img)) {

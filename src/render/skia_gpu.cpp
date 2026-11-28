@@ -356,24 +356,30 @@ void SkiaGpu::finish(std::span<SkSurface* const> surfaces) {
 void SkiaGpu::retire(VkImage image, VkImageView view, uint64_t allocId) {
     // Every submission that could still use the image has been made: Skia's
     // (its release proc ran) and whoever composited it (they dropped their
-    // reference after submitting).
-    const uint64_t ticket = vulkan_.queue().retireTicket();
+    // reference after submitting). Seal post-present work so the ticket always
+    // retires even without subsequent submits.
+    const uint64_t ticket = vulkan_.queue().sealTicket();
     std::lock_guard<std::mutex> lock(retireMutex_);
     retired_.push_back({image, view, allocId, ticket});
     liveImages_.fetch_sub(1, std::memory_order_relaxed);
 }
 
 void SkiaGpu::collect() {
-    freeUploadStaging(/*all=*/false);
+    const bool lost = vulkan_.queue().isDeviceLost();
+    freeUploadStaging(/*all=*/lost);
     std::vector<Retired> done;
     {
         std::lock_guard<std::mutex> lock(retireMutex_);
         if (retired_.empty()) return;
-        const uint64_t completed = vulkan_.queue().completedTicket();
-        auto split = std::partition(retired_.begin(), retired_.end(),
-                                    [&](const Retired& r) { return r.ticket > completed; });
-        done.assign(split, retired_.end());
-        retired_.erase(split, retired_.end());
+        if (lost) {
+            done.swap(retired_);
+        } else {
+            const uint64_t completed = vulkan_.queue().completedTicket();
+            auto split = std::partition(retired_.begin(), retired_.end(),
+                                        [&](const Retired& r) { return r.ticket > completed; });
+            done.assign(split, retired_.end());
+            retired_.erase(split, retired_.end());
+        }
     }
     for (const Retired& r : done) {
         if (r.view != VK_NULL_HANDLE) vkDestroyImageView(vulkan_.device(), r.view, nullptr);

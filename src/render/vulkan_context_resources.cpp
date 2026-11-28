@@ -315,6 +315,7 @@ void VulkanContext::copyBufferToImage(VkBuffer buffer, VkImage image,
 {
     bool ownsCmd = (cmd == VK_NULL_HANDLE);
     if (ownsCmd) cmd = beginSingleTimeCommands();
+    if (cmd == VK_NULL_HANDLE) return;
 
     VkBufferImageCopy region{};
     region.bufferOffset = 0;
@@ -338,6 +339,7 @@ void VulkanContext::copyImageToBuffer(VkImage image, VkBuffer buffer,
 {
     bool ownsCmd = (cmd == VK_NULL_HANDLE);
     if (ownsCmd) cmd = beginSingleTimeCommands();
+    if (cmd == VK_NULL_HANDLE) return;
 
     VkBufferImageCopy region{};
     region.bufferOffset = 0;
@@ -363,6 +365,7 @@ void VulkanContext::transitionImageLayout(VkImage image, VkFormat format,
 {
     bool ownsCmd = (cmd == VK_NULL_HANDLE);
     if (ownsCmd) cmd = beginSingleTimeCommands();
+    if (cmd == VK_NULL_HANDLE) return;
 
     VkImageSubresourceRange range{};
     range.aspectMask = imageAspectFor(format);
@@ -377,6 +380,7 @@ void VulkanContext::transitionImageLayout(VkImage image, VkFormat format,
 
 void VulkanContext::waitIdle() const {
     if (device_ == VK_NULL_HANDLE) return;
+    if (hasUploadQueue_) uploadQueue_.waitIdle();
     if (hasAsyncCompute_) asyncCompute_.waitIdle();
     queue_.waitIdle();
 }

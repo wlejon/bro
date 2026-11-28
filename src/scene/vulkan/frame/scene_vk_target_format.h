@@ -6,6 +6,7 @@
 // attachment; a probe face at 1x) keeps one pipeline per TargetFormat in a
 // PipelineVariants map instead of rebuilding when the target changes.
 
+#include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 
 #include <vulkan/vulkan.h>
@@ -166,7 +167,7 @@ public:
         if (pipelines_.empty()) return;
         VkDevice dev = device.device();
         device.defer([dev, ps = std::move(pipelines_)] {
-            for (auto& [k, p] : ps) vkDestroyPipeline(dev, p, nullptr);
+            for (auto& [k, p] : ps) destroyScenePipeline(dev, p, nullptr);
         });
         pipelines_.clear();
     }

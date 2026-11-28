@@ -93,6 +93,7 @@ private:
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     struct Readback {
         SceneVkBuffer buffer;
+        VkDeviceSize bytes = 0;
         uint64_t serial = 0;
         uint64_t ticket = 0;
         bool recorded = false;   // copied into by a frame not yet submitted

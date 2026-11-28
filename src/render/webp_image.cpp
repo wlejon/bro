@@ -36,15 +36,18 @@ public:
         WebPData data{f->bytes_->data(), f->bytes_->size()};
         f->dec_ = WebPAnimDecoderNew(&data, &opts);
         WebPAnimInfo info;
+        constexpr uint32_t kMaxDim = 16384;
+        constexpr uint32_t kMaxFrames = 100000;
         if (!f->dec_ || !WebPAnimDecoderGetInfo(f->dec_, &info) || info.canvas_width == 0 ||
-            info.canvas_height == 0 || info.frame_count == 0) {
+            info.canvas_height == 0 || info.frame_count == 0 || info.canvas_width > kMaxDim ||
+            info.canvas_height > kMaxDim || info.frame_count > kMaxFrames) {
             if (why) *why = "the WebP animation could not be read";
             return nullptr;
         }
-        f->w_ = int(info.canvas_width);
-        f->h_ = int(info.canvas_height);
-        f->frames_ = int(info.frame_count);
-        f->loops_ = int(info.loop_count);
+        f->w_ = static_cast<int>(info.canvas_width);
+        f->h_ = static_cast<int>(info.canvas_height);
+        f->frames_ = static_cast<int>(info.frame_count);
+        f->loops_ = static_cast<int>(std::min<uint32_t>(info.loop_count, 65535u));
         if (const WebPDemuxer* demux = WebPAnimDecoderGetDemuxer(f->dec_)) {
             WebPIterator it;
             if (WebPDemuxGetFrame(demux, 1, &it)) {
@@ -165,7 +168,11 @@ bool decodeWebP(const void* data, std::size_t len,
     // is why there is no separate signature sniff.
     int w = 0, h = 0;
     if (!WebPGetInfo(bytes, len, &w, &h)) return false;
-    if (w <= 0 || h <= 0) return false;
+    constexpr int kMaxDim = 16384;
+    if (w <= 0 || h <= 0 || w > kMaxDim || h > kMaxDim ||
+        static_cast<std::size_t>(w) > (SIZE_MAX / 4) / static_cast<std::size_t>(h)) {
+        return false;
+    }
 
     uint8_t* pixels = WebPDecodeRGBA(bytes, len, &w, &h);
     if (!pixels) return false;

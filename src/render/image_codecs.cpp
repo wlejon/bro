@@ -11,6 +11,7 @@
 
 #include "broimage/codec.h"
 
+#include <cmath>
 #include <mutex>
 
 namespace bro::render {
@@ -28,9 +29,11 @@ bool svgSniff(const uint8_t* d, std::size_t n) {
 bool svgProbe(const uint8_t* d, std::size_t n, int& w, int& h, int& channels) {
     float fw = 0, fh = 0;
     svgIntrinsicSize(reinterpret_cast<const char*>(d), n, fw, fh);
-    if (fw < 1.0f || fh < 1.0f) return false;
-    w = static_cast<int>(fw);
-    h = static_cast<int>(fh);
+    constexpr float kMaxSvgDim = 8192.0f;
+    if (!std::isfinite(fw) || !std::isfinite(fh) || fw < 1.0f || fh < 1.0f || fw > kMaxSvgDim || fh > kMaxSvgDim)
+        return false;
+    w = static_cast<int>(std::lround(fw));
+    h = static_cast<int>(std::lround(fh));
     channels = 4;
     return true;
 }

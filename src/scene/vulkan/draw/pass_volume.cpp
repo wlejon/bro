@@ -45,7 +45,8 @@ bool PassVolume::setup(SceneGpu& gpu) {
     sampler.magFilter = VK_FILTER_LINEAR;
     sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(dev, &sampler, nullptr, &sampler_) != VK_SUCCESS) return false;
+    sampler_ = gpu.device.sampler(sampler);
+    if (sampler_ == VK_NULL_HANDLE) return false;
 
     // The passes' images (postfx.bk volume_latest_frag / volume_resolve_frag
     // say which each binds), the uniforms at 3.
@@ -115,8 +116,7 @@ void PassVolume::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
 void PassVolume::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage* img : images()) gpu.allocator.destroyImage(*img);
-    gpu.device.defer([dev, s = sampler_, p = resolve_, l = latest_] {
-        if (s) vkDestroySampler(dev, s, nullptr);
+    gpu.device.defer([dev, p = resolve_, l = latest_] {
         if (p) destroyScenePipeline(dev, p, nullptr);
         if (l) destroyScenePipeline(dev, l, nullptr);
     });
@@ -193,6 +193,7 @@ PassVolumeNear::Grid* PassVolumeNear::make(SceneFrame& frame, uint32_t nodeId) {
 }
 
 void PassVolumeNear::record(SceneFrame& frame) {
+    if (!device_->context().features().fragmentStoresAndAtomics) return;
     VkCommandBuffer cmd = frame.cmd;
     bool any = false;
     uint32_t index = 0;
@@ -209,6 +210,7 @@ void PassVolumeNear::record(SceneFrame& frame) {
             any = true;
         }
         VkDescriptorSet set = device_->frameSet(frame.gpu.meshes.volumeNearSetLayout());
+        if (set == VK_NULL_HANDLE) continue;
         SceneVkDescriptorWriter writer;
         writer.writeImage(6, grid->light.view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
                           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
@@ -269,6 +271,7 @@ void PassVolume::record(SceneFrame& frame) {
     const SceneDefaults& d = frame.gpu.defaults;
     const SceneVkImage& depth = frame.gpu.targets.depthSnapshot;
     VkDescriptorSet set = frame.gpu.device.frameSet(d.materialLayout);
+    if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, depth.view, depth.sampler);
     writer.writeImage(1, d.flatNormal.view, d.sampler);
@@ -318,6 +321,7 @@ void PassVolume::record(SceneFrame& frame) {
         VkDescriptorSet drawSet = set;
         if (const PassVolumeNear::Grid* grid = near_.grid(frame, draw.nodeId)) {
             drawSet = frame.gpu.device.frameSet(d.materialLayout);
+            if (drawSet == VK_NULL_HANDLE) continue;
             SceneVkDescriptorWriter gw;
             gw.writeImage(0, depth.view, depth.sampler);
             gw.writeImage(1, grid->light.view, sampler_, VK_IMAGE_LAYOUT_GENERAL);
@@ -362,6 +366,7 @@ void PassVolume::record(SceneFrame& frame) {
     u.interleave[1] = oy;
     u.interleave[2] = kBlend;
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
+    if (ubo.buffer == VK_NULL_HANDLE) return;
     SceneFrameGraph::transition(cmd, history_[prev], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     SceneFrameGraph::transition(cmd, counts_[prev], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     SceneFrameGraph::transition(cmd, latestFrame_[prev], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -369,6 +374,7 @@ void PassVolume::record(SceneFrame& frame) {
 
     // 1. The latest frame: every pixel's newest march (volume_latest_frag).
     VkDescriptorSet latestSet = device_->frameSet(setLayout_);
+    if (latestSet == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter lw;
     lw.writeImage(0, medium_.view, sampler_);
     lw.writeImage(1, mediumDepth_.view, sampler_);
@@ -387,6 +393,7 @@ void PassVolume::record(SceneFrame& frame) {
 
     // 2. The result and its march counts (volume_resolve_frag).
     VkDescriptorSet resolveSet = device_->frameSet(setLayout_);
+    if (resolveSet == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter rw;
     rw.writeImage(0, latest.view, sampler_);
     rw.writeImage(1, mediumDepth_.view, sampler_);
@@ -496,6 +503,7 @@ void PassVolumeComposite::record(SceneFrame& frame) {
     });
     if (!pipeline) return;
     VkDescriptorSet set = device_->frameSet(setLayout_);
+    if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, volumes_.result().view, volumes_.sampler());
     writer.updateSet(device_->device(), set);
@@ -507,6 +515,7 @@ void PassVolumeComposite::record(SceneFrame& frame) {
 SceneMeshDrawer::CustomProgram* SceneMeshDrawer::volumeProgram(const CustomShaderState& cs) {
     std::string key = cs.key + "\x1evolume";
     if (probeActive_) key += "\x1eprobe";
+    if (const uint64_t rg = kernelHookReloadGeneration()) key += '\x1b' + std::to_string(rg);
     auto it = custom_.find(key);
     if (it != custom_.end()) return it->second->failed ? nullptr : it->second.get();
 
@@ -596,6 +605,7 @@ void SceneMeshDrawer::recordVolumeNear(VkCommandBuffer cmd, VkDescriptorSet came
                                        VkDescriptorSet nearSet, const MeshDraw& draw, uint32_t index) {
     if (!volumeHasMedium(draw)) return;
     CustomProgram* prog = volumeProgram(*draw.custom);
+    if (!prog) return;
     VkPipeline pipeline = prog->nearPipelines.get(0u, TargetFormat{}, [&] {
         SceneVkPipelineBuilder b;
         b.addShaderStage(VK_SHADER_STAGE_VERTEX_BIT, vsVolume_, "volume_vert")

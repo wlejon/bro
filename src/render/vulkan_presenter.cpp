@@ -268,8 +268,13 @@ bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame
     cmdImageBarrier(cmd, toDst);
     targetLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
+    std::vector<VkImage> transitionedImages;
+    transitionedImages.reserve(frame.images.size());
     for (const PresentImage& image : frame.images) {
         if (!image || image.view == VK_NULL_HANDLE) continue;
+        if (std::find(transitionedImages.begin(), transitionedImages.end(), image.image) != transitionedImages.end())
+            continue;
+        transitionedImages.push_back(image.image);
         ImageBarrier acquire;
         acquire.image = image.image;
         acquire.oldLayout = image.layout;
@@ -284,9 +289,13 @@ bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame
 
     const bool recorded = recordLayers(cmd, frame, target, targetLayout);
 
+    transitionedImages.clear();
     for (const PresentImage& image : frame.images) {
         if (!image || image.view == VK_NULL_HANDLE || image.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
             continue;
+        if (std::find(transitionedImages.begin(), transitionedImages.end(), image.image) != transitionedImages.end())
+            continue;
+        transitionedImages.push_back(image.image);
         ImageBarrier release;
         release.image = image.image;
         release.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -401,6 +410,8 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
     if (cmd == VK_NULL_HANDLE) return false;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     const bool recorded = recordFrame(cmd, frame, target, kAcquireStages, layout);
+    const uint32_t prevRbW = readbackW_, prevRbH = readbackH_;
+    const bool prevRbBgra = readbackBgra_;
     const bool capture = recorded && capturePresents_ && swapchain_->readable() && recordReadback(cmd, target, layout);
 
     // Whatever the recording left the image in, it ends ready to present: a
@@ -410,7 +421,14 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
     const uint64_t ticket = frames.submit(
         cmd, {{swapchain_->acquireSemaphore(), kAcquireStages, 0}},
         {{swapchain_->presentSemaphore(imageIndex), 0}});
-    if (ticket == 0) return false;
+    if (ticket == 0) {
+        if (capture) {
+            readbackW_ = prevRbW;
+            readbackH_ = prevRbH;
+            readbackBgra_ = prevRbBgra;
+        }
+        return false;
+    }
     if (capture) readbackTicket_ = ticket;
     const SwapchainResult presented = swapchain_->present(imageIndex, ticket);
     return recorded && presented != SwapchainResult::Error;

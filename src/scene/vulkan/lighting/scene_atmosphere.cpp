@@ -88,7 +88,8 @@ bool SceneAtmosphere::setup(SceneGpu& gpu) {
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxAnisotropy = 1.0f;
-    if (vkCreateSampler(dev, &si, nullptr, &sampler_) != VK_SUCCESS) return false;
+    sampler_ = gpu.device.sampler(si);
+    if (sampler_ == VK_NULL_HANDLE) return false;
 
     SceneVkDescriptorLayoutBuilder b;
     b.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
@@ -143,7 +144,6 @@ void SceneAtmosphere::cleanup(SceneGpu& gpu) {
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
-    if (sampler_) gpu.device.defer([dev, s = sampler_] { vkDestroySampler(dev, s, nullptr); });
     sampler_ = VK_NULL_HANDLE;
 }
 
@@ -469,6 +469,7 @@ bool SceneAtmosphere::read(SceneGpu& gpu, AtmosphereTables& out) {
                      {&slot.skyView, &out.skyView, {}},           {&skyLight_, &out.skyLight, {}},
                      {&slot.inscatter, &out.inscatter, {}},       {&slot.transmittance, &out.airTransmittance, {}}};
     VkCommandBuffer cmd = device.frames().beginCommands();
+    if (cmd == VK_NULL_HANDLE) return false;
     render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
     bool ok = true;

@@ -451,6 +451,15 @@ struct ComputeOwner {
     VkQueryPool spanPool = VK_NULL_HANDLE;
     std::vector<uint32_t> freeSpans;
 
+    struct DeferredFree {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        uint64_t allocId = 0;
+        VkDeviceSize bytes = 0;
+    };
+    std::vector<DeferredFree> deferred;
+    bool deferredScheduled = false;
+    void drainDeferred();
+
     // The background stream's serials (VulkanCompute::beginBackground): a
     // mark of the work recorded up to it, which becomes a queue ticket when
     // the stream is submitted. Submissions oldest first, by the newest

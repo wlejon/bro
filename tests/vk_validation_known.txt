@@ -4,5 +4,3 @@
 # Every id added here needs a one-line justification and the chunk that owns
 # the fix.
 
-# MoltenVK on macOS runners caps maxSamplerAllocationCount at 96; Ganesh + scene samplers exceed this until sampler pooling lands.
-VUID-vkCreateSampler-maxSamplerAllocationCount-04110

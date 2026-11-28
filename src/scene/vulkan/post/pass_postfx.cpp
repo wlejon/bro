@@ -20,7 +20,7 @@ namespace {
 
 constexpr VkImageUsageFlags kTargetUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
-VkSampler linearClamp(VkDevice dev) {
+VkSampler linearClamp(SceneVkDevice& device) {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = VK_FILTER_LINEAR;
@@ -28,15 +28,14 @@ VkSampler linearClamp(VkDevice dev) {
     info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     info.maxAnisotropy = 1.0f;
-    VkSampler s = VK_NULL_HANDLE;
-    if (vkCreateSampler(dev, &info, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
-    return s;
+    return device.sampler(info);
 }
 
 /// A frame set of `views` on combined-sampler bindings 0..n-1.
 VkDescriptorSet samplerSet(SceneVkDevice& device, VkDescriptorSetLayout layout, VkSampler sampler,
                            std::initializer_list<VkImageView> views) {
     VkDescriptorSet set = device.frameSet(layout);
+    if (set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     uint32_t binding = 0;
     for (VkImageView v : views) writer.writeImage(binding++, v, sampler);
@@ -47,6 +46,7 @@ VkDescriptorSet samplerSet(SceneVkDevice& device, VkDescriptorSetLayout layout, 
 /// A full-screen pass into `target`, left sampleable.
 void drawInto(SceneFrame& frame, SceneVkImage& target, VkPipeline pipeline, VkPipelineLayout layout,
               VkDescriptorSet set, const void* push, uint32_t pushBytes) {
+    if (set == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE || !target.isValid()) return;
     SceneFrameGraph::transition(frame.cmd, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     fullscreen::draw(frame.gpu.device, frame.cmd, target, pipeline, layout, set, push, pushBytes);
     SceneFrameGraph::transition(frame.cmd, target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -60,22 +60,25 @@ void destroyPipelines(SceneVkDevice& device, std::initializer_list<VkPipeline*> 
     }
 }
 
-void destroyLayouts(VkDevice dev, std::initializer_list<VkPipelineLayout*> layouts,
+void destroyLayouts(SceneVkDevice& device, std::initializer_list<VkPipelineLayout*> layouts,
                     std::initializer_list<VkDescriptorSetLayout*> setLayouts) {
-    for (VkPipelineLayout* l : layouts) {
-        if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
-        *l = VK_NULL_HANDLE;
-    }
-    for (VkDescriptorSetLayout* l : setLayouts) {
-        if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
-        *l = VK_NULL_HANDLE;
-    }
-}
-
-void destroySampler(SceneVkDevice& device, VkSampler& sampler) {
     VkDevice dev = device.device();
-    if (sampler) device.defer([dev, s = sampler] { vkDestroySampler(dev, s, nullptr); });
-    sampler = VK_NULL_HANDLE;
+    std::vector<VkPipelineLayout> pLayouts;
+    for (VkPipelineLayout* l : layouts) {
+        if (*l) pLayouts.push_back(*l);
+        *l = VK_NULL_HANDLE;
+    }
+    std::vector<VkDescriptorSetLayout> dLayouts;
+    for (VkDescriptorSetLayout* l : setLayouts) {
+        if (*l) dLayouts.push_back(*l);
+        *l = VK_NULL_HANDLE;
+    }
+    if (!pLayouts.empty() || !dLayouts.empty()) {
+        device.defer([dev, pLayouts = std::move(pLayouts), dLayouts = std::move(dLayouts)] {
+            for (VkPipelineLayout l : pLayouts) vkDestroyPipelineLayout(dev, l, nullptr);
+            for (VkDescriptorSetLayout l : dLayouts) vkDestroyDescriptorSetLayout(dev, l, nullptr);
+        });
+    }
 }
 
 }  // namespace
@@ -85,7 +88,7 @@ void destroySampler(SceneVkDevice& device, VkSampler& sampler) {
 bool PassPostFx::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     VkDevice dev = gpu.device.device();
-    sampler_ = linearClamp(dev);
+    sampler_ = linearClamp(gpu.device);
     singleSetLayout_ = fullscreen::samplerSetLayout(dev, 1);
     {
         // HDR, bloom, LUT, and the exposure's state.
@@ -135,8 +138,8 @@ void PassPostFx::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyImage(lut_);
     exposure_.cleanup(gpu);
     destroyPipelines(gpu.device, {&brightPipeline_, &blurPipeline_, &tonemapPipeline_});
-    destroySampler(gpu.device, sampler_);
-    destroyLayouts(gpu.device.device(), {&brightLayout_, &blurLayout_, &tonemapLayout_},
+    sampler_ = VK_NULL_HANDLE;
+    destroyLayouts(gpu.device, {&brightLayout_, &blurLayout_, &tonemapLayout_},
                    {&singleSetLayout_, &tonemapSetLayout_});
 }
 
@@ -192,7 +195,8 @@ void PassPostFx::record(SceneFrame& frame) {
     SceneVkImage& out = output(frame);
     // A debug view's values show as they are (SceneRenderer::setDebugView).
     const bool debug = r.debugView() != 0;
-    const bool bloomOn = !debug && r.bloomEnabled() && r.bloomIntensity() > 0.0f && bloom_[1].isValid();
+    const bool bloomOn =
+        !debug && r.bloomEnabled() && r.bloomIntensity() > 0.0f && bloom_[0].isValid() && bloom_[1].isValid();
     if (bloomOn) bloom(frame, hdr);
     const bool lut = !debug && ensureLut(frame.gpu, r) && r.colorLUTAmount() > 0.0f;
     exposure_.record(frame, hdr);
@@ -210,6 +214,7 @@ void PassPostFx::record(SceneFrame& frame) {
         push.lutOffset = 0.5f / size;
     }
     VkDescriptorSet set = device_->frameSet(tonemapSetLayout_);
+    if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, hdr.view, sampler_);
     writer.writeImage(1, bloomOn ? bloom_[0].view : hdr.view, sampler_);
@@ -228,7 +233,7 @@ void PassPostFx::submitted(SceneGpu&, uint64_t ticket) { exposure_.submitted(tic
 bool PassTiltShift::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     VkDevice dev = gpu.device.device();
-    sampler_ = linearClamp(dev);
+    sampler_ = linearClamp(gpu.device);
     singleSetLayout_ = fullscreen::samplerSetLayout(dev, 1);
     compositeSetLayout_ = fullscreen::samplerSetLayout(dev, 2);   // sharp, blurred
     if (!sampler_ || !singleSetLayout_ || !compositeSetLayout_) return false;
@@ -264,12 +269,12 @@ void PassTiltShift::cleanup(SceneGpu& gpu) {
     for (SceneVkImage& img : blur_) gpu.allocator.destroyImage(img);
     gpu.allocator.destroyImage(out_);
     destroyPipelines(gpu.device, {&blurPipeline_, &compositePipeline_});
-    destroySampler(gpu.device, sampler_);
-    destroyLayouts(gpu.device.device(), {&blurLayout_, &compositeLayout_}, {&singleSetLayout_, &compositeSetLayout_});
+    sampler_ = VK_NULL_HANDLE;
+    destroyLayouts(gpu.device, {&blurLayout_, &compositeLayout_}, {&singleSetLayout_, &compositeSetLayout_});
 }
 
 bool PassTiltShift::active(const SceneFrame& frame) const {
-    return frame.tilt && frame.ldrResult && out_.isValid() && blur_[1].isValid();
+    return frame.tilt && frame.ldrResult && out_.isValid() && blur_[0].isValid() && blur_[1].isValid();
 }
 
 void PassTiltShift::declare(const SceneFrame& frame, PassIO& io) const {
@@ -291,6 +296,7 @@ void PassTiltShift::record(SceneFrame& frame) {
     const float push[5] = {r.tiltShiftFocusCenter(), r.tiltShiftFocusWidth(), r.tiltShiftFeather(),
                            r.tiltShiftSaturation(), r.tiltShiftContrast()};
     VkDescriptorSet set = samplerSet(*device_, compositeSetLayout_, sampler_, {sharp.view, blur_[1].view});
+    if (set == VK_NULL_HANDLE) return;
     if (frame.fxaa) {
         drawInto(frame, out_, compositePipeline_, compositeLayout_, set, push, sizeof(push));
         frame.ldrResult = &out_;
@@ -306,7 +312,7 @@ void PassTiltShift::record(SceneFrame& frame) {
 bool PassFxaa::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     VkDevice dev = gpu.device.device();
-    sampler_ = linearClamp(dev);
+    sampler_ = linearClamp(gpu.device);
     setLayout_ = fullscreen::samplerSetLayout(dev, 1);
     if (!sampler_ || !setLayout_) return false;
     layout_ = fullscreen::layout(dev, setLayout_, 4 * sizeof(float));
@@ -320,8 +326,8 @@ bool PassFxaa::setup(SceneGpu& gpu) {
 
 void PassFxaa::cleanup(SceneGpu& gpu) {
     destroyPipelines(gpu.device, {&pipeline_});
-    destroySampler(gpu.device, sampler_);
-    destroyLayouts(gpu.device.device(), {&layout_}, {&setLayout_});
+    sampler_ = VK_NULL_HANDLE;
+    destroyLayouts(gpu.device, {&layout_}, {&setLayout_});
 }
 
 bool PassFxaa::active(const SceneFrame& frame) const {

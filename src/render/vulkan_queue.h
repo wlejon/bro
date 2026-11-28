@@ -95,6 +95,8 @@ public:
     void waitFenceSubmitted(VkFence fence);
     /// Block until every present queued so far has been made.
     void waitPresented();
+    /// Wait for queued presents and idle the present queue (rare swapchain teardown).
+    void waitPresentIdle();
     /// Block until the queue's thread has made every call queued so far.
     void drain();
 
@@ -169,7 +171,7 @@ private:
     };
 
     void run();
-    void execute(Op& op);
+    bool execute(Op& op);
     VkResult submitOp(Op& op);
     void signalAnyway(uint64_t ticket);
     void holdForOtherQueues(const Op& op);
@@ -201,6 +203,7 @@ private:
     uint64_t presentsQueued_ = 0;      // guarded
     uint64_t presentsDone_ = 0;        // guarded
     std::vector<VkFence> queuedFences_;  // foreign fences not yet submitted (guarded)
+    std::vector<VkFence> failedFences_;  // foreign fences whose submit failed (guarded)
 
     std::mutex immediateMutex_;
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;

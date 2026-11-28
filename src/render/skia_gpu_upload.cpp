@@ -35,7 +35,9 @@ constexpr uint64_t kUnclaimedHoldMs = 10000;
 constexpr VkDeviceSize kCopyBandBytes = 16u << 20;
 
 std::mutex gTargetMutex;
+std::condition_variable gTargetCv;
 SkiaGpu* gTarget = nullptr;  // guarded by gTargetMutex
+size_t gTargetReaders = 0;   // guarded by gTargetMutex
 
 uint64_t nowMs() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -143,15 +145,22 @@ std::shared_ptr<GpuImageUpload> SkiaGpu::findOnTarget(uint64_t pixelsId) {
 
 SkiaGpu::MemoryStats SkiaGpu::targetMemoryStats() {
     MemoryStats m;
-    // Not under gTargetMutex while taking the Skia lock: a draw holding the
-    // lock may look an upload up on the target (findOnTarget). The target is
-    // the engine's SkiaGpu, alive while a page can ask.
+    // Pin gTarget via gTargetReaders instead of holding gTargetMutex while
+    // taking the Skia lock (a draw holding the lock may look an upload up
+    // via findOnTarget).
     SkiaGpu* gpu = nullptr;
     {
         std::lock_guard<std::mutex> targetLock(gTargetMutex);
         gpu = gTarget;
+        if (!gpu) return m;
+        ++gTargetReaders;
     }
-    if (!gpu) return m;
+    struct ReleaseReader {
+        ~ReleaseReader() {
+            std::lock_guard<std::mutex> targetLock(gTargetMutex);
+            if (--gTargetReaders == 0) gTargetCv.notify_all();
+        }
+    } releaseReader;
     m.valid = true;
     if (gpu->context_) {
         Lock lock(*gpu);
@@ -164,7 +173,6 @@ SkiaGpu::MemoryStats SkiaGpu::targetMemoryStats() {
             m.ganeshVmaUsed = static_cast<size_t>(used);
         }
     }
-    gpu->vulkan_.compute().reclaim();
     const VulkanAllocatorStats s = gpu->vulkan_.memoryPool().stats();
     m.poolHostVisibleBytes = s.hostVisibleBytes;
     m.poolDeviceOnlyBytes = s.deviceOnlyBytes;
@@ -273,7 +281,7 @@ void SkiaGpu::uploaderLoop() {
             // as the picture) goes as soon as the copy completes. Waited in
             // short slices so a new upload is not held up behind it.
             vulkan_.queue().wait(oldestCopy, 4'000'000);
-            freeUploadStaging(false);
+            freeUploadStaging(vulkan_.queue().isDeviceLost());
         }
     }
 }
@@ -562,15 +570,20 @@ void SkiaGpu::runUpload(GpuImageUpload& up) {
 
 void SkiaGpu::freeUploadStaging(bool all) {
     if (all) vulkan_.queue().waitIdle();
+    const bool drainAll = all || vulkan_.queue().isDeviceLost();
     std::vector<UploadStaging> done;
     {
         std::lock_guard<std::mutex> lock(uploadMutex_);
         if (uploadStaging_.empty()) return;
-        const uint64_t completed = vulkan_.queue().completedTicket();
-        auto split = std::stable_partition(uploadStaging_.begin(), uploadStaging_.end(),
-                                           [&](const UploadStaging& s) { return s.ticket > completed; });
-        done.assign(split, uploadStaging_.end());
-        uploadStaging_.erase(split, uploadStaging_.end());
+        if (drainAll) {
+            done.swap(uploadStaging_);
+        } else {
+            const uint64_t completed = vulkan_.queue().completedTicket();
+            auto split = std::stable_partition(uploadStaging_.begin(), uploadStaging_.end(),
+                                               [&](const UploadStaging& s) { return s.ticket > completed; });
+            done.assign(split, uploadStaging_.end());
+            uploadStaging_.erase(split, uploadStaging_.end());
+        }
     }
     for (const UploadStaging& s : done) {
         vkDestroyCommandPool(vulkan_.device(), s.pool, nullptr);
@@ -580,8 +593,9 @@ void SkiaGpu::freeUploadStaging(bool all) {
 
 void SkiaGpu::stopUploads() {
     {
-        std::lock_guard<std::mutex> lock(gTargetMutex);
+        std::unique_lock<std::mutex> lock(gTargetMutex);
         if (gTarget == this) gTarget = nullptr;
+        gTargetCv.wait(lock, [] { return gTargetReaders == 0; });
     }
     std::deque<std::weak_ptr<GpuImageUpload>> queued;
     std::unordered_map<uint64_t, PublishedUpload> published;

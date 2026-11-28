@@ -7,12 +7,79 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 namespace bro::scene::vk {
+
+namespace {
+
+class CompilePool {
+public:
+    CompilePool() {
+        const unsigned hw = std::thread::hardware_concurrency();
+        const unsigned count = std::min<unsigned>(4, std::max<unsigned>(1, hw));
+        workers_.reserve(count);
+        for (unsigned i = 0; i < count; ++i) {
+            workers_.emplace_back([this] { workerLoop(); });
+        }
+    }
+    ~CompilePool() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        for (std::thread& t : workers_) {
+            if (t.joinable()) t.join();
+        }
+    }
+    void push(std::function<void()> work) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (stop_) return;
+            queue_.push_back(std::move(work));
+        }
+        cv_.notify_one();
+    }
+
+private:
+    void workerLoop() {
+        for (;;) {
+            std::function<void()> task;
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_.wait(lk, [this] { return stop_ || !queue_.empty(); });
+                if (stop_ && queue_.empty()) return;
+                task = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            if (task) task();
+        }
+    }
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> queue_;
+    std::vector<std::thread> workers_;
+    bool stop_ = false;
+};
+
+CompilePool& compilePool() {
+    static CompilePool pool;
+    return pool;
+}
+
+}  // namespace
+
+void enqueueCompileTask(std::function<void()> work) {
+    if (work) compilePool().push(std::move(work));
+}
 
 VkShaderModule SceneVkShaderModule::create(VkDevice device, const uint32_t* code, size_t sizeBytes) {
     if (!device || !code || sizeBytes == 0) return VK_NULL_HANDLE;
@@ -240,11 +307,13 @@ VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layou
         c->used = true;
         auto copy = std::make_shared<SceneVkPipelineBuilder>(*this);
         pipeline_async::s_inFlight.fetch_add(1, std::memory_order_relaxed);
-        c->future = std::async(std::launch::async, [copy, device, layout] {
-                        VkPipeline p = copy->build(device, layout);
-                        pipeline_async::s_inFlight.fetch_sub(1, std::memory_order_relaxed);
-                        return p;
-                    }).share();
+        auto promise = std::make_shared<std::promise<VkPipeline>>();
+        c->future = promise->get_future().share();
+        enqueueCompileTask([copy, device, layout, promise] {
+            VkPipeline p = copy->build(device, layout);
+            pipeline_async::s_inFlight.fetch_sub(1, std::memory_order_relaxed);
+            promise->set_value(p);
+        });
         return VK_NULL_HANDLE;
     }
     VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
@@ -356,11 +425,14 @@ namespace {
 template <typename Build>
 std::shared_future<VkPipeline> buildOnThread(Build build) {
     pipeline_async::s_inFlight.fetch_add(1, std::memory_order_relaxed);
-    return std::async(std::launch::async, [build] {
-               VkPipeline p = build();
-               pipeline_async::s_inFlight.fetch_sub(1, std::memory_order_relaxed);
-               return p;
-           }).share();
+    auto promise = std::make_shared<std::promise<VkPipeline>>();
+    std::shared_future<VkPipeline> f = promise->get_future().share();
+    enqueueCompileTask([build = std::move(build), promise] {
+        VkPipeline p = build();
+        pipeline_async::s_inFlight.fetch_sub(1, std::memory_order_relaxed);
+        promise->set_value(p);
+    });
+    return f;
 }
 }  // namespace
 

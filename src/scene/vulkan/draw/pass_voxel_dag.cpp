@@ -402,6 +402,7 @@ void PassVoxelDag::record(SceneFrame& frame) {
         const GpuPool& gp = syncNodePool(frame.gpu, vw->id(), *vw);
 
         VkDescriptorSet set2 = device_->frameSet(set2Layout_);
+        if (set2 == VK_NULL_HANDLE) continue;
         SceneVkDescriptorWriter w;
         w.writeImage(0, depth.view, depth.sampler);
         w.writeBuffer(1, uboInfo.buffer, uboInfo.range, uboInfo.offset);
@@ -434,7 +435,7 @@ bool PassVoxelShadow::setup(SceneGpu& gpu) {
 
 void PassVoxelShadow::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    if (pipeline_) vkDestroyPipeline(dev, pipeline_, nullptr);
+    if (pipeline_) destroyScenePipeline(dev, pipeline_, nullptr);
     pipeline_ = VK_NULL_HANDLE;
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
@@ -590,6 +591,7 @@ void PassVoxelShadow::record(SceneFrame& frame) {
 
             const PassVoxelDag::GpuPool& gp = dag_.syncNodePool(frame.gpu, w.node->id(), *w.node);
             VkDescriptorSet set2 = device.frameSet(dag_.set2Layout_);
+            if (set2 == VK_NULL_HANDLE) continue;
             SceneVkDescriptorWriter wr;
             // (The scene depth is not read by the casters.)
             wr.writeImage(0, frame.gpu.targets.depthSnapshot.view, frame.gpu.targets.depthSnapshot.sampler);

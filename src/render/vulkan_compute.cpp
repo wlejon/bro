@@ -79,23 +79,34 @@ VulkanQueue& queueOf(VulkanContext& context, bool background) {
 
 void destroyComputeBufferDeferred(VulkanContext* ctx, const std::shared_ptr<ComputeOwner>& owner, VkDeviceSize cap,
                                   VkBuffer buffer, uint64_t alloc) {
-    ctx->frames().defer([ctx, owner, cap, buffer, alloc] {
-#if defined(__APPLE__)
-        // MoltenVK's MVKDevice::encodeGPUAddressableBuffers binds every live
-        // SHADER_DEVICE_ADDRESS VkBuffer into every BDA compute dispatch until
-        // vkDestroyBuffer. Wait for any in-flight graphics or async-compute
-        // submissions that could still reference its MTLBuffer before destroying it.
-        if (const uint64_t gfxTicket = ctx->queue().lastSubmittedTicket()) ctx->queue().wait(gfxTicket);
-        if (VulkanQueue* asyncQueue = ctx->asyncComputeQueue()) {
-            if (const uint64_t compTicket = asyncQueue->lastSubmittedTicket()) asyncQueue->wait(compTicket);
-        }
-#endif
-        owner->deferredBytes = owner->deferredBytes > cap ? owner->deferredBytes - cap : 0;
-        ctx->destroyBuffer(buffer, alloc);
-    });
+    owner->deferred.push_back({buffer, alloc, cap});
+    if (owner->deferredScheduled) return;
+    owner->deferredScheduled = true;
+    ctx->frames().defer([owner] { owner->drainDeferred(); });
 }
 
 } // namespace
+
+void ComputeOwner::drainDeferred() {
+    deferredScheduled = false;
+    if (deferred.empty() || !context) return;
+#if defined(__APPLE__)
+    // MoltenVK's MVKDevice::encodeGPUAddressableBuffers binds every live
+    // SHADER_DEVICE_ADDRESS VkBuffer into every BDA compute dispatch until
+    // vkDestroyBuffer. Wait for any in-flight graphics or async-compute
+    // submissions that could still reference its MTLBuffer before destroying it.
+    if (const uint64_t gfxTicket = context->queue().lastSubmittedTicket()) context->queue().wait(gfxTicket);
+    if (VulkanQueue* asyncQueue = context->asyncComputeQueue()) {
+        if (const uint64_t compTicket = asyncQueue->lastSubmittedTicket()) asyncQueue->wait(compTicket);
+    }
+#endif
+    auto items = std::move(deferred);
+    deferred.clear();
+    for (const DeferredFree& d : items) {
+        deferredBytes = deferredBytes > d.bytes ? deferredBytes - d.bytes : 0;
+        if (d.allocId != 0) context->destroyBuffer(d.buffer, d.allocId);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // ComputeBuffer / ComputePipeline
@@ -141,12 +152,8 @@ ComputeReadback::~ComputeReadback() {
     owner_->readbacks.erase(this);
     if (buffer_ == VK_NULL_HANDLE && allocId_ == 0) return;
     VulkanContext* ctx = owner_->context;
-    const VkDeviceSize sz = size_;
-    owner_->deferredBytes += sz;
-    ctx->frames().defer([ctx, owner = owner_, sz, buffer = buffer_, alloc = allocId_] {
-        owner->deferredBytes = owner->deferredBytes > sz ? owner->deferredBytes - sz : 0;
-        ctx->destroyBuffer(buffer, alloc);
-    });
+    owner_->deferredBytes += size_;
+    destroyComputeBufferDeferred(ctx, owner_, size_, buffer_, allocId_);
 }
 
 void ComputeReadback::release() {
@@ -252,6 +259,7 @@ void VulkanCompute::shutdown() {
     for (ComputeBuffer* b : owner_->buffers) b->release();
     for (ComputePipeline* p : owner_->pipelines) p->release();
     for (ComputeReadback* r : owner_->readbacks) r->release();
+    owner_->drainDeferred();
     owner_->buffers.clear();
     owner_->pipelines.clear();
     owner_->readbacks.clear();
@@ -299,14 +307,15 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createBuffer(VkDeviceSize size, st
                                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                      VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    const bool shared = async();
     if (!context_->createBuffer(capacity, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b->buffer_, memory, offset,
-                                b->allocId_, mapped)) {
+                                b->allocId_, mapped, shared)) {
         if (!background_ && owner_->deferredBytes > 0) {
             reclaim();
         }
         if (b->buffer_ == VK_NULL_HANDLE &&
             !context_->createBuffer(capacity, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b->buffer_, memory, offset,
-                                    b->allocId_, mapped)) {
+                                    b->allocId_, mapped, shared)) {
             fail(error, "could not allocate a " + std::to_string(capacity) + "-byte GPU buffer");
             return nullptr;
         }
@@ -319,8 +328,9 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createBuffer(VkDeviceSize size, st
 
     // It reads zero until written.
     const ComputeAccess fill{b->address_, capacity, true};
-    VkCommandBuffer cmd = commands({&fill, 1});
-    vkCmdFillBuffer(cmd, b->buffer_, 0, VK_WHOLE_SIZE, 0);
+    if (VkCommandBuffer cmd = commands({&fill, 1}); cmd != VK_NULL_HANDLE) {
+        vkCmdFillBuffer(cmd, b->buffer_, 0, VK_WHOLE_SIZE, 0);
+    }
     return b;
 }
 
@@ -446,6 +456,7 @@ VkCommandBuffer VulkanCompute::commands(std::span<const ComputeAccess> access) {
         context_->frames().ensureFrame();
         const bool bg = recordingBackground();
         s.open = bg && async() ? context_->frames().beginComputeCommands() : context_->frames().beginCommands();
+        if (s.open == VK_NULL_HANDLE) return VK_NULL_HANDLE;
         // A background release is timed whole, from when its work starts
         // (after the graphics it waits for) to its end: what it takes of the
         // gap between frames. Its first buffer opens the stamp, its last
@@ -502,6 +513,7 @@ VkCommandBuffer VulkanCompute::commands(std::span<const ComputeAccess> access) {
 }
 
 void VulkanCompute::barrier(Stream& s) {
+    if (s.open == VK_NULL_HANDLE) return;
     memoryBarrier(s.open, kComputeStages, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, kComputeStages,
                   kComputeAccess);
     s.reads.clear();
@@ -589,6 +601,7 @@ bool VulkanCompute::write(ComputeBuffer& buffer, VkDeviceSize offset, const void
     std::memcpy(slice.mapped, data, static_cast<size_t>(size));
     const ComputeAccess to{buffer.address_ + offset, size, true};
     VkCommandBuffer cmd = commands({&to, 1});
+    if (cmd == VK_NULL_HANDLE) return false;
     copyBufferChunked(cmd, slice.buffer, slice.offset, buffer.buffer_, offset, size);
     return true;
 }
@@ -602,6 +615,7 @@ bool VulkanCompute::write(ComputeBuffer& buffer, VkDeviceSize offset, VkDeviceSi
     fill(static_cast<uint8_t*>(slice.mapped));
     const ComputeAccess to{buffer.address_ + offset, size, true};
     VkCommandBuffer cmd = commands({&to, 1});
+    if (cmd == VK_NULL_HANDLE) return false;
     copyBufferChunked(cmd, slice.buffer, slice.offset, buffer.buffer_, offset, size);
     return true;
 }
@@ -645,6 +659,7 @@ bool VulkanCompute::dispatch(const ComputePipeline& pipeline, std::span<const ui
     if (!context_ || pipeline.pipeline_ == VK_NULL_HANDLE || push.size() != pipeline.pushBytes_) return false;
     if (groups[0] == 0 || groups[1] == 0 || groups[2] == 0) return true;
     VkCommandBuffer cmd = commands(access);
+    if (cmd == VK_NULL_HANDLE) return false;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline_);
     if (!push.empty()) {
         vkCmdPushConstants(cmd, pipeline.layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, static_cast<uint32_t>(push.size()),
@@ -738,6 +753,11 @@ std::shared_ptr<ComputeSpan> VulkanCompute::beginSpan() {
     span->frame_ = context_->frames().frameSerial();
     owner_->freeSpans.pop_back();
     VkCommandBuffer cmd = commands({});
+    if (cmd == VK_NULL_HANDLE) {
+        owner_->freeSpans.push_back(span->query_);
+        span->owner_.reset();
+        return nullptr;
+    }
     vkCmdResetQueryPool(cmd, owner_->spanPool, span->query_, 2);
     // At the bottom: once everything before it is done, so the span holds
     // only its own work.
@@ -748,6 +768,7 @@ std::shared_ptr<ComputeSpan> VulkanCompute::beginSpan() {
 void VulkanCompute::endSpan(ComputeSpan& span) {
     if (!context_ || span.owner_ != owner_ || span.ticket_) return;
     VkCommandBuffer cmd = commands({});
+    if (cmd == VK_NULL_HANDLE) return;
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, owner_->spanPool, span.query_ + 1);
     span.crossed_ = context_->frames().frameSerial() != span.frame_;
     span.ticket_ = span.background_ ? markBackground() : flush();
@@ -807,7 +828,7 @@ bool VulkanCompute::read(const ComputeBuffer& buffer, VkDeviceSize offset, void*
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkDeviceSize memOffset = 0;
         if (!context_->createBuffer(grown, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, readback_, memory, memOffset,
-                                    readbackAlloc_, readbackMapped_)) {
+                                    readbackAlloc_, readbackMapped_, async())) {
             LOG_ERROR("VulkanCompute: could not allocate a %zu-byte readback buffer", static_cast<size_t>(grown));
             return false;
         }
@@ -815,6 +836,7 @@ bool VulkanCompute::read(const ComputeBuffer& buffer, VkDeviceSize offset, void*
     }
     const ComputeAccess from{buffer.address_ + offset, size, false};
     VkCommandBuffer cmd = commands({&from, 1});
+    if (cmd == VK_NULL_HANDLE) return false;
     copyBufferChunked(cmd, buffer.buffer_, offset, readback_, 0, size);
     memoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                   VK_ACCESS_HOST_READ_BIT);
@@ -824,7 +846,14 @@ bool VulkanCompute::read(const ComputeBuffer& buffer, VkDeviceSize offset, void*
     std::memcpy(out, readbackMapped_, static_cast<size_t>(size));
     if (!bg) {
         graphicsStream_.prevBatchTicket = 0;
-        if (!backgroundStream_.holds()) context_->frames().reclaimCompleted(/*wait=*/false);
+        if (!backgroundStream_.holds() && !owner_->deferred.empty()) {
+            const uint64_t gfxLast = context_->queue().lastSubmittedTicket();
+            VulkanQueue* aq = context_->asyncComputeQueue();
+            if ((!gfxLast || context_->queue().isComplete(gfxLast)) &&
+                (!aq || !aq->lastSubmittedTicket() || aq->isComplete(aq->lastSubmittedTicket()))) {
+                owner_->drainDeferred();
+            }
+        }
     }
     return true;
 }
@@ -842,12 +871,13 @@ std::shared_ptr<ComputeReadback> VulkanCompute::readLater(const ComputeBuffer& b
         props |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize memOffset = 0;
+    const bool shared = async();
     if (!context_->createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, r->buffer_, memory, memOffset,
-                                r->allocId_, r->mapped_)) {
+                                r->allocId_, r->mapped_, shared)) {
         if (!background_ && owner_->deferredBytes > 0) reclaim();
         if (r->buffer_ == VK_NULL_HANDLE &&
             !context_->createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, props, r->buffer_, memory, memOffset,
-                                    r->allocId_, r->mapped_)) {
+                                    r->allocId_, r->mapped_, shared)) {
             LOG_ERROR("VulkanCompute: could not allocate a %zu-byte readback buffer", static_cast<size_t>(size));
             return nullptr;
         }
@@ -856,6 +886,7 @@ std::shared_ptr<ComputeReadback> VulkanCompute::readLater(const ComputeBuffer& b
     owner_->readbacks.insert(r.get());
     const ComputeAccess from{buffer.address_ + offset, size, false};
     VkCommandBuffer cmd = commands({&from, 1});
+    if (cmd == VK_NULL_HANDLE) return nullptr;
     copyBufferChunked(cmd, buffer.buffer_, offset, r->buffer_, 0, size);
     memoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                   VK_ACCESS_HOST_READ_BIT);
@@ -881,7 +912,10 @@ void VulkanCompute::reclaim() {
     if (backgroundStream_.holds()) return;
     flush();
     graphicsStream_.prevBatchTicket = 0;
-    context_->frames().reclaimCompleted(/*wait=*/true);
+    if (owner_->deferred.empty()) return;
+    context_->queue().waitIdle();
+    if (VulkanQueue* asyncQueue = context_->asyncComputeQueue()) asyncQueue->waitIdle();
+    owner_->drainDeferred();
 }
 
 uint64_t VulkanCompute::flushStream(Stream& s, bool isBackground) {

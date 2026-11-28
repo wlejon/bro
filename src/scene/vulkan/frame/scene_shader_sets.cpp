@@ -53,13 +53,17 @@ std::unordered_map<VkPipeline, PipelineRecord>& pipelines() {
     static std::unordered_map<VkPipeline, PipelineRecord> m;
     return m;
 }
-std::unordered_map<VkDevice, render::VulkanQueue*>& deviceQueues() {
-    static std::unordered_map<VkDevice, render::VulkanQueue*> m;
+struct DeviceQueueEntry {
+    render::VulkanQueue* queue = nullptr;
+    size_t refs = 0;
+};
+std::unordered_map<VkDevice, DeviceQueueEntry>& deviceQueues() {
+    static std::unordered_map<VkDevice, DeviceQueueEntry> m;
     return m;
 }
 render::VulkanQueue* queueForDevice(VkDevice device) {
     auto it = deviceQueues().find(device);
-    if (it != deviceQueues().end() && it->second) return it->second;
+    if (it != deviceQueues().end() && it->second.queue) return it->second.queue;
     if (auto* ctx = SceneRenderer::defaultVulkanContext()) {
         if (ctx->device() == device) return &ctx->queue();
     }
@@ -157,9 +161,17 @@ void noteDeviceQueue(VkDevice device, render::VulkanQueue* queue) {
     if (!device) return;
     std::lock_guard<std::recursive_mutex> g(lock());
     if (queue) {
-        deviceQueues()[device] = queue;
+        auto& entry = deviceQueues()[device];
+        entry.queue = queue;
+        ++entry.refs;
     } else {
-        deviceQueues().erase(device);
+        auto it = deviceQueues().find(device);
+        if (it == deviceQueues().end()) return;
+        if (it->second.refs > 1) {
+            --it->second.refs;
+            return;
+        }
+        deviceQueues().erase(it);
         for (auto& [p, rec] : pipelines()) {
             if (rec.device == device) rec.queue = nullptr;
         }

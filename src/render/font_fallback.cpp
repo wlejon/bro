@@ -102,6 +102,7 @@ sk_sp<SkTypeface> FontFallbackCache::lookup(uint32_t primaryId, int32_t cp) cons
 }
 
 void FontFallbackCache::store(uint32_t primaryId, int32_t cp, sk_sp<SkTypeface> face) {
+    if (map_.size() >= 8192) map_.clear();
     map_[Key{primaryId, cp}] = std::move(face);
 }
 
@@ -127,10 +128,12 @@ void FontFallbackCache::rememberFallback(uint32_t primaryId, const sk_sp<SkTypef
     for (const auto& existing : perPrimary) {
         if (existing && existing->uniqueID() == faceId) return;
     }
+    if (perPrimary.size() >= 64) perPrimary.erase(perPrimary.begin());
     perPrimary.push_back(face);
     for (const auto& existing : sharedFallbacks_) {
         if (existing && existing->uniqueID() == faceId) return;
     }
+    if (sharedFallbacks_.size() >= 256) sharedFallbacks_.erase(sharedFallbacks_.begin());
     sharedFallbacks_.push_back(face);
 }
 
