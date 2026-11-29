@@ -180,6 +180,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_table_interop.cpp
     host_table_gpu_pack.cpp
     host_table_io_ext.cpp
+    host_table_advanced.cpp
+    host_table_stream_arrow.cpp
     host_steam.cpp
     native_dynamics.cpp
     natives/dynamics/native_dynamics_register.cpp

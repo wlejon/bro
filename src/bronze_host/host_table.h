@@ -82,6 +82,7 @@ struct HostQueryBuilder {
     std::vector<OrderCfg> orderBy;
 
     brotable::SpatialFilterSpec spatial;
+    std::vector<brotable::WindowSpec> windows;
 
     int64_t limit = -1;
     int64_t offset = 0;
@@ -143,6 +144,10 @@ HostQueryBuilder* hostQueryBuilderOf(Value val);
 Value cloneQueryBuilderAnd(Value self, const std::function<void(HostQueryBuilder&)>& fn);
 brotable::QueryPlan buildJsQueryPlan(const HostQueryBuilder& qb);
 brotable::ExecOptions parseQueryExecOptions(std::span<const Value> args, size_t idx);
+std::shared_ptr<const JsExprNode> unwrapJsExprOf(Value v, bool stringIsCol = true);
+uint32_t lowerJsExprInto(brotable::ExprArena& arena,
+                         const std::shared_ptr<const JsExprNode>& node);
+bool parseJsWindowSpec(Value specVal, brotable::WindowSpec& out, std::string& err);
 
 void attachTableExtProto(ev::ObjectBuilder& proto);
 void attachSnapshotExtProto(ev::ObjectBuilder& proto);
@@ -162,5 +167,15 @@ void populateTableInteropNamespace(ev::ObjectBuilder& ns);
 /// Multi-column & 3D instance GPU packing hooks (implemented in host_table_gpu_pack.cpp).
 void attachTableGpuPackProto(ev::ObjectBuilder& proto);
 void attachSnapshotGpuPackProto(ev::ObjectBuilder& proto);
+
+/// Timeline, CSR Graph + Dominators, Windows & Derived columns (host_table_advanced.cpp).
+void attachTableAdvancedProto(ev::ObjectBuilder& proto);
+void attachSnapshotAdvancedProto(ev::ObjectBuilder& proto);
+void populateTableAdvancedNamespace(ev::ObjectBuilder& ns);
+
+/// Streaming ingest, ring-buffer, dirty packing & Arrow IPC (host_table_stream_arrow.cpp).
+void attachTableStreamArrowProto(ev::ObjectBuilder& proto);
+void attachSnapshotStreamArrowProto(ev::ObjectBuilder& proto);
+void populateTableStreamArrowNamespace(ev::ObjectBuilder& ns);
 
 }  // namespace bro::bronze_host

@@ -145,6 +145,7 @@ QueryPlan buildPlanFromJs(const HostQueryBuilder& qb) {
         plan.orderBy.push_back(OrderByItem{lowerExprTree(plan.exprs, ob.expr), ob.descending});
     }
     plan.spatialFilter = qb.spatial;
+    plan.windows = qb.windows;
     plan.limit = qb.limit;
     plan.offset = qb.offset;
     return plan;
@@ -412,6 +413,34 @@ void decorateQueryBuilderProto(ev::ObjectBuilder& proto) {
         });
     });
 
+    proto.def("window", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        if (!hasArg(args, 0) || !ev::isObject(args[0])) {
+            return ev::throwTypeError("Query.window: expects window spec object or array");
+        }
+        std::vector<WindowSpec> added;
+        std::string err;
+        ev::Persistent root(args[0]);
+        if (isJsArray(root.get())) {
+            const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(root.get(), "length")));
+            for (uint32_t i = 0; i < n; ++i) {
+                WindowSpec ws;
+                if (!parseJsWindowSpec(ev::getElement(root.get(), i), ws, err)) {
+                    return ev::throwTypeError("Query.window: " + err);
+                }
+                added.push_back(std::move(ws));
+            }
+        } else {
+            WindowSpec ws;
+            if (!parseJsWindowSpec(root.get(), ws, err)) {
+                return ev::throwTypeError("Query.window: " + err);
+            }
+            added.push_back(std::move(ws));
+        }
+        return cloneQueryAnd(thisVal, [&](HostQueryBuilder& next) {
+            next.windows.insert(next.windows.end(), added.begin(), added.end());
+        });
+    });
+
     auto execFn = [](Value thisVal, std::span<const Value> args) -> Value {
         HostQueryBuilder* qb = queryOf(thisVal);
         if (!qb) return ev::throwTypeError("Query.run: invalid receiver");
@@ -573,6 +602,9 @@ void populateQueryNamespace(ev::ObjectBuilder& ns) {
     ns.def("lit", 1, [](Value, std::span<const Value> args) -> Value {
         return wrapExpr(makeLitNode(jsValueToScalar(argAt(args, 0), ColType::F64, false)));
     });
+    ns.def("u64", 1, [](Value, std::span<const Value> args) -> Value {
+        return wrapExpr(makeLitNode(jsValueToScalar(argAt(args, 0), ColType::U64, true)));
+    });
     ns.def("cond", 3, [](Value, std::span<const Value> args) -> Value {
         return wrapExpr(makeCondNode(unwrapExprOr(argAt(args, 0), true),
                                      unwrapExprOr(argAt(args, 1), false),
@@ -683,6 +715,16 @@ brotable::QueryPlan buildJsQueryPlan(const HostQueryBuilder& qb) {
 
 brotable::ExecOptions parseQueryExecOptions(std::span<const Value> args, size_t idx) {
     return parseExecOptions(args, idx);
+}
+
+std::shared_ptr<const JsExprNode> unwrapJsExprOf(Value v, bool stringIsCol) {
+    if (v.isUndefined()) return nullptr;
+    return unwrapExprOr(v, stringIsCol);
+}
+
+uint32_t lowerJsExprInto(brotable::ExprArena& arena,
+                         const std::shared_ptr<const JsExprNode>& node) {
+    return lowerExprTree(arena, node);
 }
 
 }  // namespace bro::bronze_host

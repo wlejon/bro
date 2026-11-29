@@ -242,6 +242,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
             case brotable::ColType::I32: outKind = ev::elements::Int32; return true;
             case brotable::ColType::U32: outKind = ev::elements::Uint32; return true;
             case brotable::ColType::I64: outKind = ev::elements::BigInt64; return true;
+            case brotable::ColType::U64: outKind = ev::elements::BigUint64; return true;
             case brotable::ColType::F32: outKind = ev::elements::Float32; return true;
             case brotable::ColType::F64: outKind = ev::elements::Float64; return true;
             case brotable::ColType::Bool: outKind = ev::elements::Uint8; return true;
@@ -480,6 +481,8 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         return tableRowsToJsArray(*snap);
     });
     attachTableExtProto(proto);
+    attachTableAdvancedProto(proto);
+    attachTableStreamArrowProto(proto);
 }
 
 void decorateSnapshotProto(ev::ObjectBuilder& proto) {
@@ -704,6 +707,9 @@ brotable::ScalarValue jsValueToScalar(Value v, brotable::ColType targetType, boo
     case ColType::I64:
         if (v.isNumber()) return ScalarValue::makeI64(static_cast<int64_t>(v.asNumber()));
         return ScalarValue::makeI64(ev::toInt64(v));
+    case ColType::U64:
+        if (v.isNumber()) return ScalarValue::makeU64(static_cast<uint64_t>(std::max(0.0, v.asNumber())));
+        return ScalarValue::makeU64(ev::toUint64(v));
     case ColType::F32:
         return ScalarValue::makeF32(static_cast<float>(v.isNumber() ? v.asNumber() : ev::toDouble(v)));
     case ColType::F64:
@@ -726,6 +732,7 @@ Value scalarToJsValue(const brotable::ScalarValue& sv) {
     case ColType::I32: return ev::fromDouble(static_cast<double>(sv.i64));
     case ColType::U32: return ev::fromDouble(static_cast<double>(sv.u64));
     case ColType::I64: return ev::fromDouble(static_cast<double>(sv.i64));
+    case ColType::U64: return ev::fromDouble(static_cast<double>(sv.u64));
     case ColType::F32: return ev::fromDouble(sv.f64);
     case ColType::F64: return ev::fromDouble(sv.f64);
     case ColType::Bool: return ev::fromBool(sv.i64 != 0);
@@ -771,6 +778,7 @@ Value chunkColumnTypedView(const brotable::ColumnChunk& colChunk,
         kind = ev::elements::Uint32;
         break;
     case ColType::I64: kind = ev::elements::BigInt64; break;
+    case ColType::U64: kind = ev::elements::BigUint64; break;
     case ColType::F32: kind = ev::elements::Float32; break;
     case ColType::F64: kind = ev::elements::Float64; break;
     case ColType::Bool: kind = ev::elements::Uint8; break;
@@ -820,6 +828,8 @@ Value makeBroTableValue() {
     ns.set("CHUNK_ROWS", static_cast<uint32_t>(brotable::kChunkRows));
     populateQueryNamespace(ns);
     populateTableExtNamespace(ns);
+    populateTableAdvancedNamespace(ns);
+    populateTableStreamArrowNamespace(ns);
     return ns.obj.get();
 }
 

@@ -137,6 +137,7 @@ Value materializeColumnArray(const TableSnapshot& snap, size_t colIdx) {
         case ColType::I32: kind = ev::elements::Int32; break;
         case ColType::U32: kind = ev::elements::Uint32; break;
         case ColType::I64: kind = ev::elements::BigInt64; break;
+        case ColType::U64: kind = ev::elements::BigUint64; break;
         case ColType::F32: kind = ev::elements::Float32; break;
         case ColType::F64: kind = ev::elements::Float64; break;
         case ColType::Bool: kind = ev::elements::Uint8; break;
@@ -195,6 +196,31 @@ bool snapshotHasMappedChunk(const TableSnapshot& snap) {
     return false;
 }
 
+Value buildReactiveRefreshObj(HostReactiveHandle* h, const ReactiveRefreshResult& rr) {
+    ev::Persistent tblVal(rr.table ? wrapHostTable(rr.table) : ev::null());
+    ObjectBuilder ob;
+    ob.set("table", tblVal.get());
+    ob.set("changed", ev::fromBool(rr.changed));
+    ob.set("version", ev::fromDouble(static_cast<double>(rr.version)));
+    ob.set("recomputedChunks", ev::fromDouble(static_cast<double>(rr.recomputedChunks)));
+    ob.set("reusedChunks", ev::fromDouble(static_cast<double>(rr.reusedChunks)));
+    ob.set("usedIncrementalAgg", ev::fromBool(rr.usedIncrementalAgg));
+    ob.set("usedIncrementalJoin", ev::fromBool(rr.usedIncrementalJoin));
+    ev::Persistent resObj(ob.get());
+
+    if (rr.changed && !h->listeners.empty()) {
+        std::vector<ev::Persistent> callbacks;
+        callbacks.reserve(h->listeners.size());
+        for (const auto& fn : h->listeners) callbacks.emplace_back(fn.get());
+        for (const auto& fn : callbacks) {
+            Value arg = resObj.get();
+            ev::CallResult cr = ev::call(fn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+            if (cr.thrown) return ev::throwValue(cr.value);
+        }
+    }
+    return resObj.get();
+}
+
 void decorateReactiveProto(ev::ObjectBuilder& proto) {
     proto.accessor("table", [](Value thisVal, std::span<const Value>) -> Value {
         HostReactiveHandle* h = reactiveOf(thisVal);
@@ -216,29 +242,19 @@ void decorateReactiveProto(ev::ObjectBuilder& proto) {
     proto.def("refresh", 0, [](Value thisVal, std::span<const Value>) -> Value {
         HostReactiveHandle* h = reactiveOf(thisVal);
         if (!h || !h->reactive) return ev::throwTypeError("ReactiveQuery.refresh: disposed or invalid");
-        ReactiveRefreshResult rr = h->reactive->refresh();
-        ev::Persistent tblVal(rr.table ? wrapHostTable(rr.table) : ev::null());
-        ObjectBuilder ob;
-        ob.set("table", tblVal.get());
-        ob.set("changed", ev::fromBool(rr.changed));
-        ob.set("version", ev::fromDouble(static_cast<double>(rr.version)));
-        ob.set("recomputedChunks", ev::fromDouble(static_cast<double>(rr.recomputedChunks)));
-        ob.set("reusedChunks", ev::fromDouble(static_cast<double>(rr.reusedChunks)));
-        ob.set("usedIncrementalAgg", ev::fromBool(rr.usedIncrementalAgg));
-        ob.set("usedIncrementalJoin", ev::fromBool(rr.usedIncrementalJoin));
-        ev::Persistent resObj(ob.get());
+        return buildReactiveRefreshObj(h, h->reactive->refresh());
+    });
 
-        if (rr.changed && !h->listeners.empty()) {
-            std::vector<ev::Persistent> callbacks;
-            callbacks.reserve(h->listeners.size());
-            for (const auto& fn : h->listeners) callbacks.emplace_back(fn.get());
-            for (const auto& fn : callbacks) {
-                Value arg = resObj.get();
-                ev::CallResult cr = ev::call(fn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
-                if (cr.thrown) return ev::throwValue(cr.value);
-            }
+    proto.def("refreshFromSnapshot", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        HostReactiveHandle* h = reactiveOf(thisVal);
+        if (!h || !h->reactive) {
+            return ev::throwTypeError("ReactiveQuery.refreshFromSnapshot: disposed or invalid");
         }
-        return resObj.get();
+        auto snap = hasArg(args, 0) ? snapshotOrTableOf(args[0]) : nullptr;
+        if (!snap) {
+            return ev::throwTypeError("ReactiveQuery.refreshFromSnapshot: expected TableSnapshot or Table");
+        }
+        return buildReactiveRefreshObj(h, h->reactive->refreshFromSnapshot(snap));
     });
 
     proto.def("onChange", 1, [](Value thisVal, std::span<const Value> args) -> Value {
@@ -566,6 +582,8 @@ void attachSnapshotExtProto(ev::ObjectBuilder& proto) {
 
     attachSnapshotInteropProto(proto);
     attachSnapshotIoExtProto(proto);
+    attachSnapshotAdvancedProto(proto);
+    attachSnapshotStreamArrowProto(proto);
 }
 
 void attachQueryExtProto(ev::ObjectBuilder& proto) {
@@ -668,8 +686,8 @@ void attachQueryExtProto(ev::ObjectBuilder& proto) {
     proto.def("reactive", 1, [](Value thisVal, std::span<const Value> args) -> Value {
         ensureReactiveClassInstalled();
         HostQueryBuilder* qb = hostQueryBuilderOf(thisVal);
-        if (!qb || !qb->mutableSource) {
-            return ev::throwTypeError("Query.reactive: requires a mutable Table query source");
+        if (!qb || (!qb->mutableSource && !qb->snapshotSource)) {
+            return ev::throwTypeError("Query.reactive: requires a Table or TableSnapshot source");
         }
         ExecOptions opts = parseQueryExecOptions(args, 0);
         bool defer = false;
@@ -678,8 +696,14 @@ void attachQueryExtProto(ev::ObjectBuilder& proto) {
             if (!d.isUndefined()) defer = ev::toBool(d);
         }
         QueryPlan plan = buildJsQueryPlan(*qb);
-        auto rq = std::make_shared<ReactiveQuery>(qb->mutableSource, std::move(plan), opts);
-        if (!defer) rq->refresh();
+        std::shared_ptr<ReactiveQuery> rq;
+        if (qb->mutableSource) {
+            rq = std::make_shared<ReactiveQuery>(qb->mutableSource, std::move(plan), opts);
+            if (!defer) rq->refresh();
+        } else {
+            rq = std::make_shared<ReactiveQuery>(std::move(plan), opts);
+            if (!defer && qb->snapshotSource) rq->refreshFromSnapshot(qb->snapshotSource);
+        }
         auto handle = std::make_unique<HostReactiveHandle>();
         handle->reactive = std::move(rq);
         return g_reactiveClass.make(

@@ -139,6 +139,7 @@ void convertColumnSlice(const ColumnChunk& col, ColType ct, uint32_t rowBegin, u
             case ColType::Dict: val = static_cast<DstT>(reinterpret_cast<const int32_t*>(raw)[r]); break;
             case ColType::U32: val = static_cast<DstT>(reinterpret_cast<const uint32_t*>(raw)[r]); break;
             case ColType::I64: val = static_cast<DstT>(reinterpret_cast<const int64_t*>(raw)[r]); break;
+            case ColType::U64: val = static_cast<DstT>(reinterpret_cast<const uint64_t*>(raw)[r]); break;
             case ColType::Bool: val = static_cast<DstT>(raw[r] != 0 ? 1 : 0); break;
             case ColType::String: break;
         }
@@ -197,6 +198,12 @@ void writePackedCell(ColumnChunk& col, ColType ct, uint32_t row, PackDtype dt, c
         case ColType::I64: {
             int64_t out = isFloat ? static_cast<int64_t>(fval) : ival;
             std::memcpy(col.rawData() + static_cast<size_t>(row) * sizeof(int64_t), &out, sizeof(int64_t));
+            break;
+        }
+        case ColType::U64: {
+            uint64_t out = isFloat ? static_cast<uint64_t>(std::max(0.0, fval))
+                                   : static_cast<uint64_t>(std::max<int64_t>(0, ival));
+            std::memcpy(col.rawData() + static_cast<size_t>(row) * sizeof(uint64_t), &out, sizeof(uint64_t));
             break;
         }
         case ColType::Bool: {
