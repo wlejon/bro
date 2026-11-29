@@ -23,7 +23,7 @@ endif()
 #   1. -DCMAKE_TOOLCHAIN_FILE=... on the command line (respected as-is)
 #   2. $VCPKG_ROOT environment variable
 #   3. Auto-detect at common install locations
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     if(DEFINED ENV{VCPKG_ROOT})
         set(_bro_vcpkg_root "$ENV{VCPKG_ROOT}")
     else()
