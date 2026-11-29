@@ -3,9 +3,9 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "embed/embed_typed_array.h"
-#include "table/table_ingest_csv.h"
-#include "table/table_ingest_parquet.h"
-#include "table/table_io_bundle.h"
+#include <brotable/table_ingest_csv.h>
+#include <brotable/table_ingest_parquet.h>
+#include <brotable/table_io_bundle.h>
 #include "util/asset_path.h"
 
 #include <algorithm>
@@ -18,7 +18,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-using namespace bro::table;
+using namespace brotable;
 
 Value ioBytesToUint8Array(const std::vector<uint8_t>& bytes) {
     Value arr = ev::createTypedArray(ev::elements::Uint8, static_cast<uint32_t>(bytes.size()));

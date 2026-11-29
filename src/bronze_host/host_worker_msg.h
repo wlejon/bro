@@ -8,7 +8,7 @@
 
 #include <bromesh/mesh_data.h>
 
-namespace bro::table {
+namespace brotable {
 class TableSnapshot;
 }
 
@@ -65,7 +65,7 @@ struct Message {
     mutable std::vector<ByteBlock> buffers;
     std::vector<SharedBufferSlot> sharedBuffers;
     std::vector<SerializedImage> transferredImages;
-    std::vector<std::shared_ptr<const bro::table::TableSnapshot>> sharedSnapshots;
+    std::vector<std::shared_ptr<const brotable::TableSnapshot>> sharedSnapshots;
     bool isError = false;
     std::string errorMessage;
     std::string errorFilename;

@@ -374,8 +374,7 @@ NATIVE_TESTS=(bro_vulkan_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_world_service_test bro_atmosphere_test bro_shadow_pages_test
               bro_sdf_gpu_tracer_test bro_tilecache_test bro_crash_reports_test
               bro_eye_test bro_eye_structure_test
-              bro_state_model_test bro_table_test bro_table_advanced_test
-              bro_table_production_test bro_table_m2_test bro_net_rollback_test
+              bro_state_model_test bro_net_rollback_test
               bro_host_class_realm_test bro_glsl_compiler_test bro_voxel_dag_test
               bro_software_cursor_test)
 BRO_DIR="$(dirname "$BRO")"

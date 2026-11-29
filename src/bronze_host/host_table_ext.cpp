@@ -5,9 +5,9 @@
 #include "bronze_host/host_values.h"
 #include "embed/embed_host_class.h"
 #include "embed/embed_typed_array.h"
-#include "table/query_exec.h"
-#include "table/table_io.h"
-#include "table/table_reactive.h"
+#include <brotable/query_exec.h>
+#include <brotable/table_io.h>
+#include <brotable/table_reactive.h>
 #include "util/asset_path.h"
 
 #include <algorithm>
@@ -23,7 +23,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-using namespace bro::table;
+using namespace brotable;
 
 ev::HostClass g_reactiveClass;
 

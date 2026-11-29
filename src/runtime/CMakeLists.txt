@@ -58,8 +58,8 @@ bro_move_aside_before_link(libbro)
 # only what the entry points reach.
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
-    bro_canvas bro_glsl bro_webgl bro_table bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
-foreach(_t bro_tile bro_tilecache bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene bro_net bro_steam bro_video bro_eye bro_webp bro_avif broimage brosoundml brolm brodbus brotensor_core)
+    bro_canvas bro_glsl bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
+foreach(_t bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene bro_net bro_steam bro_video bro_eye bro_webp bro_avif broimage brosoundml brolm brodbus brotensor_core)
     if(TARGET ${_t})
         list(APPEND _bro_engine_archives ${_t})
     endif()

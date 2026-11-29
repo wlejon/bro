@@ -3,7 +3,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_values.h"
 #include "embed/embed_host_class.h"
-#include "table/table.h"
+#include <brotable/table.h>
 
 #include "bronze_host/host_kernel_gpu.h"
 #include <brokernel/api.h>
@@ -24,7 +24,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-using namespace bro::table;
+using namespace brotable;
 
 Value interopArgAt(std::span<const Value> args, size_t i) {
     return hasArg(args, i) ? args[i] : ev::undefined();

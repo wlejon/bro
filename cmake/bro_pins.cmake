@@ -16,7 +16,7 @@ bro_dependency(libjpeg-turbo GITHUB libjpeg-turbo/libjpeg-turbo REF c85e6b905bf2
 # fresh configure resolve every head in one concurrent batch.
 bro_dependencies(
     # The JavaScript, Lua and kernel toolchain.
-    bronze brass brasslua brokernel
+    bronze brass brasslua brokernel brotable
     # Engine libraries (FastNoise2 is the fork of Auburn's, its positions far
     # from the origin exact).
     bromath htmlayout brokit broimage broaudio bromesh broflora brotensor

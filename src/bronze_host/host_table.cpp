@@ -5,8 +5,8 @@
 #include "bronze_host/host_values.h"
 #include "embed/embed_host_class.h"
 #include "embed/embed_typed_array.h"
-#include "table/query_exec.h"
-#include "table/query_jit.h"
+#include <brotable/query_exec.h>
+#include <brotable/query_jit.h>
 
 #include <cmath>
 #include <cstdint>
@@ -23,10 +23,10 @@ ev::HostClass g_tableClass;
 ev::HostClass g_snapshotClass;
 
 void releaseChunkPin(void* user, uint8_t*) {
-    delete static_cast<std::shared_ptr<const bro::table::ColumnChunk>*>(user);
+    delete static_cast<std::shared_ptr<const brotable::ColumnChunk>*>(user);
 }
 
-int resolveColumnArg(const bro::table::Schema& schema, Value arg) {
+int resolveColumnArg(const brotable::Schema& schema, Value arg) {
     if (arg.isNumber()) {
         int idx = static_cast<int>(arg.asNumber());
         if (idx >= 0 && static_cast<size_t>(idx) < schema.size()) return idx;
@@ -46,7 +46,7 @@ bool tryIndexArg(std::span<const Value> args, size_t pos, size_t& outIdx) {
     return true;
 }
 
-bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std::string& err) {
+bool parseSchemaSpec(Value arg, std::vector<brotable::ColumnDef>& outDefs, std::string& err) {
     if (!ev::isObject(arg)) {
         err = "schema must be an object or array";
         return false;
@@ -71,8 +71,8 @@ bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std
                 err = "invalid array schema entry";
                 return false;
             }
-            bro::table::ColType ct{};
-            if (name.empty() || !bro::table::parseColType(typeStr, ct)) {
+            brotable::ColType ct{};
+            if (name.empty() || !brotable::parseColType(typeStr, ct)) {
                 err = "invalid column schema entry: " + name + ":" + typeStr;
                 return false;
             }
@@ -80,7 +80,7 @@ bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std
                 err = "duplicate column name '" + name + "'";
                 return false;
             }
-            outDefs.push_back(bro::table::ColumnDef{std::move(name), ct});
+            outDefs.push_back(brotable::ColumnDef{std::move(name), ct});
         }
         return !outDefs.empty();
     }
@@ -103,8 +103,8 @@ bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std
     for (uint32_t i = 0; i < n; ++i) {
         std::string name = ev::toUtf8(ev::getElement(keysArr.get(), i));
         std::string typeStr = ev::toUtf8(ev::getProperty(root.get(), name));
-        bro::table::ColType ct{};
-        if (name.empty() || !bro::table::parseColType(typeStr, ct)) {
+        brotable::ColType ct{};
+        if (name.empty() || !brotable::parseColType(typeStr, ct)) {
             err = "unknown column type '" + typeStr + "' for column '" + name + "'";
             return false;
         }
@@ -112,7 +112,7 @@ bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std
             err = "duplicate column name '" + name + "'";
             return false;
         }
-        outDefs.push_back(bro::table::ColumnDef{std::move(name), ct});
+        outDefs.push_back(brotable::ColumnDef{std::move(name), ct});
     }
     if (outDefs.empty()) {
         err = "schema must define at least one column";
@@ -121,20 +121,20 @@ bool parseSchemaSpec(Value arg, std::vector<bro::table::ColumnDef>& outDefs, std
     return true;
 }
 
-Value schemaToJsArray(const bro::table::Schema& schema) {
+Value schemaToJsArray(const brotable::Schema& schema) {
     return ev::hostArrayOf(schema.columns.size(), [&schema](size_t i) -> Value {
         ObjectBuilder item;
         item.set("name", ev::fromUtf8(schema.columns[i].name));
-        item.set("type", ev::fromUtf8(bro::table::colTypeName(schema.columns[i].type)));
+        item.set("type", ev::fromUtf8(brotable::colTypeName(schema.columns[i].type)));
         return item.get();
     });
 }
 
-bool readRowFromJs(const bro::table::Table& tbl, Value rowVal,
-                   std::vector<bro::table::ScalarValue>& out) {
+bool readRowFromJs(const brotable::Table& tbl, Value rowVal,
+                   std::vector<brotable::ScalarValue>& out) {
     const auto& schema = tbl.schema();
     const size_t nCols = schema.size();
-    out.assign(nCols, bro::table::ScalarValue::makeNull());
+    out.assign(nCols, brotable::ScalarValue::makeNull());
     if (!ev::isObject(rowVal)) return false;
 
     ev::Persistent root(rowVal);
@@ -161,7 +161,7 @@ bool readRowFromJs(const bro::table::Table& tbl, Value rowVal,
 }
 
 template <bool MutableTable>
-std::shared_ptr<const bro::table::TableSnapshot> getSnapshotForQuery(Value self) {
+std::shared_ptr<const brotable::TableSnapshot> getSnapshotForQuery(Value self) {
     if constexpr (MutableTable) {
         auto tbl = hostMutableTableOf(self);
         return tbl ? tbl->snapshot() : nullptr;
@@ -199,11 +199,11 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
     proto.def("insert", 1, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.insert: invalid receiver");
-        std::vector<bro::table::ScalarValue> row;
+        std::vector<brotable::ScalarValue> row;
         if (!hasArg(args, 0) || !readRowFromJs(*tbl, args[0], row)) {
             return ev::throwTypeError("Table.insert: expected row object or array");
         }
-        bro::table::RowLoc loc = tbl->appendRow(row);
+        brotable::RowLoc loc = tbl->appendRow(row);
         ObjectBuilder ret;
         ret.set("chunk", ev::fromDouble(loc.chunkIdx));
         ret.set("row", ev::fromDouble(loc.rowIdx));
@@ -220,7 +220,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (isJsArray(root.get())) {
             const uint32_t count =
                 static_cast<uint32_t>(ev::toDouble(ev::getProperty(root.get(), "length")));
-            std::vector<bro::table::ScalarValue> row;
+            std::vector<brotable::ScalarValue> row;
             for (uint32_t i = 0; i < count; ++i) {
                 Value rv = ev::getElement(root.get(), i);
                 if (readRowFromJs(*tbl, rv, row)) tbl->appendRow(row);
@@ -237,16 +237,16 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         bool foundAny = false;
         bool allTypedNumeric = true;
 
-        auto expectedElementKind = [](bro::table::ColType ct, bronze::ElementKind& outKind) -> bool {
+        auto expectedElementKind = [](brotable::ColType ct, bronze::ElementKind& outKind) -> bool {
             switch (ct) {
-            case bro::table::ColType::I32: outKind = ev::elements::Int32; return true;
-            case bro::table::ColType::U32: outKind = ev::elements::Uint32; return true;
-            case bro::table::ColType::I64: outKind = ev::elements::BigInt64; return true;
-            case bro::table::ColType::F32: outKind = ev::elements::Float32; return true;
-            case bro::table::ColType::F64: outKind = ev::elements::Float64; return true;
-            case bro::table::ColType::Bool: outKind = ev::elements::Uint8; return true;
-            case bro::table::ColType::Dict:
-            case bro::table::ColType::String:
+            case brotable::ColType::I32: outKind = ev::elements::Int32; return true;
+            case brotable::ColType::U32: outKind = ev::elements::Uint32; return true;
+            case brotable::ColType::I64: outKind = ev::elements::BigInt64; return true;
+            case brotable::ColType::F32: outKind = ev::elements::Float32; return true;
+            case brotable::ColType::F64: outKind = ev::elements::Float64; return true;
+            case brotable::ColType::Bool: outKind = ev::elements::Uint8; return true;
+            case brotable::ColType::Dict:
+            case brotable::ColType::String:
                 return false;
             }
             return false;
@@ -292,12 +292,12 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
             tbl->appendTypedBatch(batchLen, rawPtrs.data());
             return ev::fromDouble(static_cast<double>(batchLen));
         }
-        std::vector<bro::table::ScalarValue> row(nCols);
+        std::vector<brotable::ScalarValue> row(nCols);
         for (uint32_t i = 0; i < batchLen; ++i) {
             for (size_t c = 0; c < nCols; ++c) {
                 Value cv = colVals[c].get();
                 if (cv.isUndefined() || cv.isNull()) {
-                    row[c] = bro::table::ScalarValue::makeNull();
+                    row[c] = brotable::ScalarValue::makeNull();
                 } else {
                     Value cell = ev::getElement(cv, i);
                     row[c] = jsValueToScalar(cell, tbl->schema().columns[c].type);
@@ -315,7 +315,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (!tryIndexArg(args, 0, rowIdx)) return ev::undefined();
         const int colIdx = resolveColumnArg(tbl->schema(), argAt(args, 1));
         if (colIdx < 0) return ev::undefined();
-        bro::table::RowLoc loc{};
+        brotable::RowLoc loc{};
         if (!tbl->resolveAliveRow(rowIdx, loc)) return ev::undefined();
         return scalarToJsValue(tbl->getCell(loc, static_cast<size_t>(colIdx)));
     });
@@ -325,7 +325,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (!tbl) return ev::throwTypeError("Table.row: invalid receiver");
         size_t rowIdx = 0;
         if (!tryIndexArg(args, 0, rowIdx)) return ev::undefined();
-        bro::table::RowLoc loc{};
+        brotable::RowLoc loc{};
         if (!tbl->resolveAliveRow(rowIdx, loc)) return ev::undefined();
         ObjectBuilder obj;
         for (size_t c = 0; c < tbl->columnCount(); ++c) {
@@ -340,7 +340,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (!tbl) return ev::throwTypeError("Table.updateRow: invalid receiver");
         size_t rowIdx = 0;
         if (!tryIndexArg(args, 0, rowIdx)) return ev::fromBool(false);
-        bro::table::RowLoc loc{};
+        brotable::RowLoc loc{};
         if (!tbl->resolveAliveRow(rowIdx, loc)) return ev::fromBool(false);
         if (!hasArg(args, 1) || !ev::isObject(args[1])) return ev::fromBool(false);
         ev::Persistent patch(args[1]);
@@ -359,7 +359,7 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         if (!tbl) return ev::throwTypeError("Table.removeRow: invalid receiver");
         size_t rowIdx = 0;
         if (!tryIndexArg(args, 0, rowIdx)) return ev::fromBool(false);
-        bro::table::RowLoc loc{};
+        brotable::RowLoc loc{};
         if (!tbl->resolveAliveRow(rowIdx, loc)) return ev::fromBool(false);
         return ev::fromBool(tbl->removeRow(loc));
     });
@@ -635,44 +635,44 @@ void ensureTableClassesInstalled() {
     }
 }
 
-std::shared_ptr<bro::table::Table> hostMutableTableOf(Value val) {
+std::shared_ptr<brotable::Table> hostMutableTableOf(Value val) {
     if (!g_tableClass.installed()) return nullptr;
     auto* h = static_cast<HostTableHandle*>(g_tableClass.unwrap(val));
     return h ? h->table : nullptr;
 }
 
-int resolveTableColumnArg(const bro::table::Schema& schema, Value arg) {
+int resolveTableColumnArg(const brotable::Schema& schema, Value arg) {
     return resolveColumnArg(schema, arg);
 }
 
-std::shared_ptr<const bro::table::TableSnapshot> hostTableSnapshotOf(Value val) {
+std::shared_ptr<const brotable::TableSnapshot> hostTableSnapshotOf(Value val) {
     if (!g_snapshotClass.installed()) return nullptr;
     auto* h = static_cast<HostTableSnapshotHandle*>(g_snapshotClass.unwrap(val));
     return h ? h->snapshot : nullptr;
 }
 
-std::shared_ptr<const bro::table::TableSnapshot> snapshotOrTableOf(Value val) {
+std::shared_ptr<const brotable::TableSnapshot> snapshotOrTableOf(Value val) {
     if (auto snap = hostTableSnapshotOf(val)) return snap;
     if (auto tbl = hostMutableTableOf(val)) return tbl->snapshot();
     return nullptr;
 }
 
-Value wrapHostTable(std::shared_ptr<bro::table::Table> table) {
+Value wrapHostTable(std::shared_ptr<brotable::Table> table) {
     ensureTableClassesInstalled();
     auto handle = std::make_unique<HostTableHandle>();
     handle->table = std::move(table);
     return g_tableClass.createInstance(std::move(handle));
 }
 
-Value wrapHostTableSnapshot(std::shared_ptr<const bro::table::TableSnapshot> snapshot) {
+Value wrapHostTableSnapshot(std::shared_ptr<const brotable::TableSnapshot> snapshot) {
     ensureTableClassesInstalled();
     auto handle = std::make_unique<HostTableSnapshotHandle>();
     handle->snapshot = std::move(snapshot);
     return g_snapshotClass.createInstance(std::move(handle));
 }
 
-bro::table::ScalarValue jsValueToScalar(Value v, bro::table::ColType targetType, bool hasTarget) {
-    using namespace bro::table;
+brotable::ScalarValue jsValueToScalar(Value v, brotable::ColType targetType, bool hasTarget) {
+    using namespace brotable;
     if (v.isUndefined() || v.isNull()) return ScalarValue::makeNull();
     if (!hasTarget) {
         if (v.isBool()) return ScalarValue::makeBool(v.asBool());
@@ -719,8 +719,8 @@ bro::table::ScalarValue jsValueToScalar(Value v, bro::table::ColType targetType,
     return ScalarValue::makeNull();
 }
 
-Value scalarToJsValue(const bro::table::ScalarValue& sv) {
-    using namespace bro::table;
+Value scalarToJsValue(const brotable::ScalarValue& sv) {
+    using namespace brotable;
     if (sv.isNull) return ev::null();
     switch (sv.type) {
     case ColType::I32: return ev::fromDouble(static_cast<double>(sv.i64));
@@ -736,7 +736,7 @@ Value scalarToJsValue(const bro::table::ScalarValue& sv) {
     return ev::undefined();
 }
 
-Value tableRowToJsObject(const bro::table::TableSnapshot& snap, uint32_t chunkIdx, uint32_t rowIdx) {
+Value tableRowToJsObject(const brotable::TableSnapshot& snap, uint32_t chunkIdx, uint32_t rowIdx) {
     ObjectBuilder obj;
     for (size_t c = 0; c < snap.columnCount(); ++c) {
         obj.set(snap.schema.columns[c].name.c_str(),
@@ -745,13 +745,13 @@ Value tableRowToJsObject(const bro::table::TableSnapshot& snap, uint32_t chunkId
     return obj.get();
 }
 
-Value tableRowsToJsArray(const bro::table::TableSnapshot& snap) {
-    std::vector<bro::table::RowLoc> aliveLocs;
+Value tableRowsToJsArray(const brotable::TableSnapshot& snap) {
+    std::vector<brotable::RowLoc> aliveLocs;
     aliveLocs.reserve(snap.rowCount());
     for (uint32_t ci = 0; ci < snap.chunks.size(); ++ci) {
         const auto& fc = snap.chunks[ci];
         for (uint32_t r = 0; r < fc.rowCount; ++r) {
-            if (fc.isAlive(r)) aliveLocs.push_back(bro::table::RowLoc{ci, r});
+            if (fc.isAlive(r)) aliveLocs.push_back(brotable::RowLoc{ci, r});
         }
     }
     return ev::hostArrayOf(aliveLocs.size(), [&snap, &aliveLocs](size_t i) -> Value {
@@ -759,10 +759,10 @@ Value tableRowsToJsArray(const bro::table::TableSnapshot& snap) {
     });
 }
 
-Value chunkColumnTypedView(const bro::table::ColumnChunk& colChunk,
-                           const std::shared_ptr<const bro::table::ColumnChunk>& keepAlive,
+Value chunkColumnTypedView(const brotable::ColumnChunk& colChunk,
+                           const std::shared_ptr<const brotable::ColumnChunk>& keepAlive,
                            uint32_t rowCount, bool readOnly) {
-    using namespace bro::table;
+    using namespace brotable;
     bronze::ElementKind kind{};
     switch (colChunk.type()) {
     case ColType::I32: kind = ev::elements::Int32; break;
@@ -798,15 +798,15 @@ Value makeBroTableValue() {
     ensureTableClassesInstalled();
     ev::ObjectBuilder ns;
     ns.def("create", 1, [](Value, std::span<const Value> args) -> Value {
-        std::vector<bro::table::ColumnDef> defs;
+        std::vector<brotable::ColumnDef> defs;
         std::string err;
         if (!hasArg(args, 0) || !parseSchemaSpec(args[0], defs, err)) {
             return ev::throwTypeError("bro.table.create: " + err);
         }
-        return wrapHostTable(std::make_shared<bro::table::Table>(std::move(defs)));
+        return wrapHostTable(std::make_shared<brotable::Table>(std::move(defs)));
     });
     ns.def("jitCacheStats", 0, [](Value, std::span<const Value>) -> Value {
-        auto st = bro::table::CompiledPlanCache::instance().stats();
+        auto st = brotable::CompiledPlanCache::instance().stats();
         ObjectBuilder obj;
         obj.set("hits", ev::fromDouble(static_cast<double>(st.hits)));
         obj.set("misses", ev::fromDouble(static_cast<double>(st.misses)));
@@ -814,10 +814,10 @@ Value makeBroTableValue() {
         return obj.get();
     });
     ns.def("clearJitCache", 0, [](Value, std::span<const Value>) -> Value {
-        bro::table::CompiledPlanCache::instance().clear();
+        brotable::CompiledPlanCache::instance().clear();
         return ev::undefined();
     });
-    ns.set("CHUNK_ROWS", static_cast<uint32_t>(bro::table::kChunkRows));
+    ns.set("CHUNK_ROWS", static_cast<uint32_t>(brotable::kChunkRows));
     populateQueryNamespace(ns);
     populateTableExtNamespace(ns);
     return ns.obj.get();

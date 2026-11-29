@@ -37,6 +37,7 @@ Each has a JavaScript binding, `<name>_api` under its own `src/api/`, that bro m
 |------|------|------------|-----------|
 | [bromath](https://github.com/wlejon/bromath) | Header-only math: vectors, quaternions, matrices, transforms, colour, curves, RNG/hash, spatial hash | none | Windows, Linux, macOS |
 | [htmlayout](https://github.com/wlejon/htmlayout) | HTML5 parsing, CSS cascade and selectors, block/inline/flex/grid layout, hit testing | none | Windows, Linux, macOS |
+| [brotable](https://github.com/wlejon/brotable) | Mutable, reactive, SIMD-JIT-compiled columnar table engine (COW snapshots, hash/range/spatial indexes, CSV/Parquet, mmap; `bro` mounts `bro.table` in `bronze_host`) | brass | Windows, Linux, macOS |
 | [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), FastNoise2, bronze, brass | Windows, Linux, macOS |
 | [box3d](https://github.com/wlejon/box3d) | The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own | none | Windows, Linux, macOS |
 | [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT) bro builds: positions relative to a double origin, so a field's fine octaves hold far from zero. Its default branch is `master`; no JavaScript binding of its own (brokit's `FastNoise`) | none | Windows, Linux, macOS |

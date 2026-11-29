@@ -1,7 +1,7 @@
 #include "bronze_host/host_table.h"
 
 #include "embed/embed.h"
-#include "table/table.h"
+#include <brotable/table.h>
 
 #include "bronze_host/host_kernel_gpu.h"
 #include <brokernel/api.h>
@@ -18,7 +18,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-using namespace bro::table;
+using namespace brotable;
 
 class HostPackKernelBuffer final : public brokernel::api::GpuBuffer {
 public:

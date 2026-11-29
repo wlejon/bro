@@ -94,6 +94,9 @@ bro_dependency(brotensor)
 # Added before broimage and broaudio so both detect TARGET brokernel.
 bro_dependency(brokernel OPTIONS BROKERNEL_BUILD_TESTS=OFF BROKERNEL_BUILD_BENCH=OFF)
 
+# --- brotable (reactive, SIMD-JIT columnar table engine) ---
+bro_dependency(brotable OPTIONS BROTABLE_BUILD_TESTS=OFF BROTABLE_BUILD_BENCH=OFF)
+
 # --- broimage (image decode/encode + composable kernels) ---
 # Must be added before brokit, whose bro.image kernels delegate into broimage.
 #

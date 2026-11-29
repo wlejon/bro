@@ -2,7 +2,7 @@
 
 #include "bronze_host/host_builder.h"
 #include "embed/embed_host_class.h"
-#include "table/query_exec.h"
+#include <brotable/query_exec.h>
 
 #include <memory>
 #include <string>
@@ -12,7 +12,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-using namespace bro::table;
+using namespace brotable;
 
 ev::HostClass g_exprClass;
 ev::HostClass g_aggClass;
@@ -501,11 +501,11 @@ bool appendWhereCondition(Value condVal, std::vector<std::shared_ptr<const JsExp
     return false;
 }
 
-Value applyTableUpdateDirect(const std::shared_ptr<bro::table::Table>& tbl,
+Value applyTableUpdateDirect(const std::shared_ptr<brotable::Table>& tbl,
                              const std::vector<std::shared_ptr<const JsExprNode>>& filters,
                              Value patchObj,
-                             const bro::table::SpatialFilterSpec* spatial,
-                             bro::table::ExecOptions opts) {
+                             const brotable::SpatialFilterSpec* spatial,
+                             brotable::ExecOptions opts) {
     if (!ev::isObject(patchObj)) return ev::throwTypeError("update: expected column map object");
     QueryPlan plan;
     for (const auto& f : filters) plan.filters.push_back(lowerExprTree(plan.exprs, f));
@@ -527,10 +527,10 @@ Value applyTableUpdateDirect(const std::shared_ptr<bro::table::Table>& tbl,
     return obj.get();
 }
 
-Value applyTableDeleteDirect(const std::shared_ptr<bro::table::Table>& tbl,
+Value applyTableDeleteDirect(const std::shared_ptr<brotable::Table>& tbl,
                              const std::vector<std::shared_ptr<const JsExprNode>>& filters,
-                             const bro::table::SpatialFilterSpec* spatial,
-                             bro::table::ExecOptions opts) {
+                             const brotable::SpatialFilterSpec* spatial,
+                             brotable::ExecOptions opts) {
     QueryPlan plan;
     for (const auto& f : filters) plan.filters.push_back(lowerExprTree(plan.exprs, f));
     if (spatial) plan.spatialFilter = *spatial;
@@ -545,8 +545,8 @@ Value applyTableDeleteDirect(const std::shared_ptr<bro::table::Table>& tbl,
     return obj.get();
 }
 
-Value createQueryBuilderValue(std::shared_ptr<bro::table::Table> mutableTbl,
-                              std::shared_ptr<const bro::table::TableSnapshot> frozenSnap) {
+Value createQueryBuilderValue(std::shared_ptr<brotable::Table> mutableTbl,
+                              std::shared_ptr<const brotable::TableSnapshot> frozenSnap) {
     ensureTableClassesInstalled();
     auto qb = std::make_unique<HostQueryBuilder>();
     qb->mutableSource = std::move(mutableTbl);
@@ -677,11 +677,11 @@ Value cloneQueryBuilderAnd(Value self, const std::function<void(HostQueryBuilder
     return cloneQueryAnd(self, fn);
 }
 
-bro::table::QueryPlan buildJsQueryPlan(const HostQueryBuilder& qb) {
+brotable::QueryPlan buildJsQueryPlan(const HostQueryBuilder& qb) {
     return buildPlanFromJs(qb);
 }
 
-bro::table::ExecOptions parseQueryExecOptions(std::span<const Value> args, size_t idx) {
+brotable::ExecOptions parseQueryExecOptions(std::span<const Value> args, size_t idx) {
     return parseExecOptions(args, idx);
 }
 
