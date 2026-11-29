@@ -2,7 +2,8 @@
 // bro.table: off-heap chunked columnar store & brass JIT query engine
 // ============================================================================
 //
-// An off-heap, chunk-oriented columnar table (`bro::table::Table`) with:
+// An off-heap, chunk-oriented columnar table (`brotable::Table`, the brotable
+// sibling; the binding is bro's `src/bronze_host/host_table*.cpp`) with:
 // - 4096-row fixed-capacity chunks (`bro.table.CHUNK_ROWS`) for zero-copy
 //   TypedArray views whose backing pointers never move during appends.
 // - Copy-on-write immutable snapshots (`TableSnapshot`) with O(1) refcounted
@@ -17,6 +18,7 @@
 //   'i32'    Int32Array      signed 32-bit integer
 //   'u32'    Uint32Array     unsigned 32-bit integer
 //   'i64'    BigInt64Array   signed 64-bit integer
+//   'u64'    BigUint64Array  unsigned 64-bit integer (literal: bro.table.u64(x))
 //   'f32'    Float32Array    32-bit float
 //   'f64'    Float64Array    64-bit float
 //   'bool'   Uint8Array      1-byte boolean (0/1)
@@ -150,6 +152,7 @@
 // Per-Chunk Dirty Tracking & Incremental ReactiveQuery
 // ----------------------------------------------------------------------------
 //   tbl.structureVersion;
+//   tbl.chunkId(0);           // process-unique id of chunk 0, stable while eviction shifts indices
 //   tbl.chunkDirtyVersion(0);
 //   tbl.dirtyChunksSince(prevVersion);
 //   tbl.markChunkDirty(chunkIdx);
@@ -179,9 +182,109 @@
 //   tbl.readFromKernelBuffer(0, 'hp', kb);       // or tbl.readFromKernelBuffer('hp', packed)
 //   tbl.notifyColumnUpdated('hp');               // rebuilds indexes after direct chunkKernelBuffer writes
 //
+//   // Pack specs: { layout: 'aos' | 'soa', strideBytes?, fields: [name | { col, dtype, scale, bias, byteOffset }] }
+//   // (dtype 'f32' (default) / 'f64' / 'i32' / 'u32'; each value is written as value * scale + bias).
+//   // Every pack answers { ok, rowsPacked, bytesWritten, strideBytes, chunksTouched }; Table and TableSnapshot both have them.
+//   const spec = { layout: 'aos', fields: ['x', 'y', 'z', { col: 'hp', scale: 0.01 }] };
+//   tbl.packInto(float32Array, spec);                        // every alive row, into a caller TypedArray
+//   tbl.packDirtyInto(float32Array, sinceVersion, spec);     // only chunks with dirtyVersion > sinceVersion
+//   tbl.packDirtyToKernelBuffer(sinceVersion, spec, kb);     // AoS; a GPU buffer gets each dirty chunk's slice uploaded
+//   tbl.packChunkToKernelBuffer(chunkIdx, dstRowOffset, spec, kb); // one chunk's alive rows at a row slot (fixed-slot GPU rings)
+//
 //   // bro.tensor:
 //   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu' });
 //   const t2 = bro.table.fromTensor(t, ['x', 'y']);
+//
+// ----------------------------------------------------------------------------
+// Streaming Ingest & Ring-Buffer Tables
+// ----------------------------------------------------------------------------
+//   // Rows staged into chunks off the table; a drain moves the published chunks in.
+//   const st = bro.table.createStream({ t: 'f64', x: 'f32', y: 'f32' },
+//       { maxChunks: 64,            // ring: the drained Table keeps the newest 64 chunks (0 = unbounded)
+//         maxPendingChunks: 64,     // bounded producer -> consumer queue
+//         dropOnOverflow: false }); // true: drop rows when the queue is full instead of waiting
+//   st.pushRow({ t: 0, x: 1, y: 2 });                      // or a positional array
+//   st.pushTypedBatch(n, { t: f64s, x: f32s, y: f32s });   // n rows of typed columns; answers rows taken
+//   st.flush();                                            // publish the partly filled chunk
+//   const added = st.drain(tbl);                           // rows moved into tbl
+//   const snap = st.drainAndSnapshot(tbl);                 // drain, then snapshot
+//   st.stats();  // { rowsPushed, rowsPublished, chunksPublished, chunksEvicted, droppedRows, pendingChunks }
+//
+//   tbl.appendZeroCopyChunk(rowCount, { t: f64s, x: f32s }); // read-only chunk over the arrays' buffers (no string columns)
+//   tbl.evictOldestChunks(4);                                // drop chunks from the front; answers how many
+//   tbl.restoreRow({ chunkIdx, rowIdx }, row);               // put a row back at its location (undo)
+//
+// ----------------------------------------------------------------------------
+// Arrow IPC
+// ----------------------------------------------------------------------------
+//   const bytes = tbl.toArrowIpc();            // Uint8Array, Arrow IPC stream (TableSnapshot too)
+//   tbl.saveArrowIpc('out/entities.arrow');
+//   const t1 = bro.table.fromArrowIpc(bytes);  // Table
+//   const t2 = bro.table.loadArrowIpc('out/entities.arrow');
+//   const s3 = bro.table.mmapArrowIpc('out/entities.arrow'); // TableSnapshot over the mapped file
+//
+// ----------------------------------------------------------------------------
+// Window Functions & Derived Columns
+// ----------------------------------------------------------------------------
+//   // Answers a new Table: the input's columns plus one per spec (Table and TableSnapshot).
+//   const w = tbl.evaluateWindows([
+//       { op: 'rowNumber', alias: 'n', partitionBy: 'kind', orderBy: { by: 'score', desc: true } },
+//       { op: 'lag', col: 'hp', alias: 'prevHp', partitionBy: ['kind'], orderBy: 't', offset: 1, defaultValue: 0 },
+//       { op: 'rollingAvg', col: 'hp', alias: 'hpAvg', orderBy: 't', framePreceding: 9, frameFollowing: 0 },
+//   ]);
+//   // ops: rowNumber, rank, denseRank, lag, lead, delta, cumSum, rollingSum/Avg/Min/Max (snake_case accepted)
+//
+//   const d = tbl.materializeDerived([
+//       { name: 'speed', type: 'f32', expr: q.sqrt(q.col('vx').mul(q.col('vx')).add(q.col('vy').mul(q.col('vy')))) },
+//   ], { jit: true });   // a new Table with the expression columns appended
+//
+// ----------------------------------------------------------------------------
+// Timelines (tick history over a live Table)
+// ----------------------------------------------------------------------------
+//   const tl = bro.table.createTimeline(tbl, { keyframeInterval: 64, maxTicks: 0 });
+//   // keyframeInterval: a full COW keyframe every N commits; maxTicks > 0 keeps only the newest N ticks.
+//   const loc = tl.appendRow({ id: 7, hp: 100 });     // tracked mutations: { chunkIdx, rowIdx }
+//   tl.updateCell(loc, 'hp', 90);
+//   tl.removeRow(loc);
+//   tl.commit(tick, 'tag');                           // the staged mutations become tick `tick` (non-decreasing)
+//   tl.commitSnapshot(tick);                          // or diff the live table against the last tick (after bulk writes)
+//   tl.tickCount; tl.minTick; tl.maxTick; tl.liveTable;
+//   const past = tl.snapshotAt(tick);                 // TableSnapshot at the latest tick <= tick (scrub cache)
+//   const edit = tl.materializeAt(tick);              // mutable Table at that tick
+//   const { added, removed, modified } = tl.diff(t0, t1);
+//   // added/removed: [{ loc, values }]; modified: [{ loc, colIdx, oldValue, newValue }]
+//   tl.save('saves/run.tl'); const back = bro.table.loadTimeline('saves/run.tl');
+//
+// ----------------------------------------------------------------------------
+// Graphs over Edge Tables
+// ----------------------------------------------------------------------------
+//   const g = bro.table.createGraph(edges, { srcCol: 'src', dstCol: 'dst', weightCol: 'w',
+//                                           directed: true, buildReverse: true });  // CSR index
+//   g.nodeCount; g.edgeCount; g.snapshotVersion;
+//   g.refresh(edges);                          // rebuilds only if the edge table changed
+//   g.degreeOut(id); g.degreeIn(id);
+//   g.neighborsOut(id);                        // [{ neighbor, weight, edgeLoc }]
+//   g.bfs([root], { maxDepth: 3, reverse: false });       // Table (node_id, depth, parent_id)
+//   g.shortestPath(a, b, { weighted: true });  // { found, nodes, edgeLocs, totalWeight }
+//   g.connectedComponents({ weak: true });     // Table (node_id, component_id, component_size)
+//   g.topologicalSort();                       // { hasCycle, order }
+//   g.subgraphEdges(ids, { induced: true });   // edge locations
+//   g.dominators(root, { nodes: nodeTbl, nodeIdCol: 'id', selfWeightCol: 'bytes' });
+//   // Table (node_id, idom, dom_depth, self_weight, retained_weight)
+//
+// ----------------------------------------------------------------------------
+// JS Heap Snapshots
+// ----------------------------------------------------------------------------
+//   // The calling realm's heap as two tables (after a collection unless { collect: false }):
+//   const { nodes, edges, stats } = bro.table.captureHeapSnapshot();
+//   // nodes: id, addr (u64), kind, kind_name, label, gen, self_bytes, external_bytes, total_bytes
+//   // edges: src, dst, kind, weight
+//   // stats: { nodeCount, edgeCount, totalSelfBytes, externalBytes, youngUsedBytes, oldUsedBytes,
+//   //          committedBytes, collectionCount, captureMs }
+//   // Node 0 is the GC root (kind 0 'Root' nodes beneath it group the globals and
+//   // host roots). Retained sizes: the dominator tree from it.
+//   const hg = bro.table.createGraph(edges);
+//   const retained = hg.dominators(0, { nodes, selfWeightCol: 'self_bytes' });
 //
 // ----------------------------------------------------------------------------
 // Disk Kernel Cache
