@@ -176,6 +176,46 @@ Value runPackDirtyToKernelBuffer(const TableSnapshot& snap, uint64_t sinceVer,
     return packResultToJs(r);
 }
 
+Value runPackChunkToKernelBuffer(const TableSnapshot& snap, size_t chunkIdx, size_t dstRowOffset,
+                                 Value specVal, Value kbVal) {
+    auto kb = brokernel::api::bufferOf(kbVal);
+    if (!kb) return ev::throwTypeError("packChunkToKernelBuffer: expects KernelBuffer target");
+    if (chunkIdx >= snap.chunks.size()) {
+        return ev::throwRangeError("packChunkToKernelBuffer: chunkIdx out of bounds");
+    }
+    PackSpec spec;
+    std::string err;
+    if (!parsePackSpecJs(snap.schema, specVal, spec, err)) {
+        return ev::throwTypeError("packChunkToKernelBuffer: " + err);
+    }
+    spec.layout = PackLayout::AoS;
+    size_t stride = 0;
+    const auto& fc = snap.chunks[chunkIdx];
+    const size_t chunkBytes = computePackedBytes(spec, fc.aliveCount, &stride);
+    const size_t byteOff = dstRowOffset * stride;
+    if (byteOff > kb->bytes() || chunkBytes > kb->bytes() - byteOff) {
+        return ev::throwRangeError("packChunkToKernelBuffer: destination slice exceeds KernelBuffer size");
+    }
+    if (fc.aliveCount == 0) {
+        PackResult empty;
+        empty.strideBytes = stride;
+        return packResultToJs(empty);
+    }
+    if (kb->residency() == brokernel::api::BufferResidency::Host && kb->hostDataForCpu()) {
+        uint8_t* dst = static_cast<uint8_t*>(kb->hostDataForCpu()) + byteOff;
+        PackResult r = packChunkInto(snap, chunkIdx, spec, dst, chunkBytes);
+        if (!r.ok) return ev::throwError("packChunkToKernelBuffer: " + r.error);
+        return packResultToJs(r);
+    }
+    std::vector<uint8_t> stage(chunkBytes, 0);
+    PackResult r = packChunkInto(snap, chunkIdx, spec, stage.data(), stage.size());
+    if (!r.ok) return ev::throwError("packChunkToKernelBuffer: " + r.error);
+    if (r.bytesWritten > 0 && !kb->write(byteOff, stage.data(), r.bytesWritten, &err)) {
+        return ev::throwError("packChunkToKernelBuffer: " + err);
+    }
+    return packResultToJs(r);
+}
+
 Value bytesVecToUint8(const std::vector<uint8_t>& bytes) {
     Value arr = ev::createTypedArray(ev::elements::Uint8, static_cast<uint32_t>(bytes.size()));
     if (!bytes.empty()) {
@@ -404,6 +444,16 @@ void attachTableStreamArrowProto(ev::ObjectBuilder& proto) {
         return runPackDirtyToKernelBuffer(*tbl->snapshot(), since, args[1], args[2]);
     });
 
+    proto.def("packChunkToKernelBuffer", 4, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto tbl = hostMutableTableOf(thisVal);
+        if (!tbl || args.size() < 4) {
+            return ev::throwTypeError("Table.packChunkToKernelBuffer: expects (chunkIdx, dstRowOffset, packSpec, targetKb)");
+        }
+        const size_t ci = static_cast<size_t>(std::max(0.0, ev::toDouble(args[0])));
+        const size_t dstRow = static_cast<size_t>(std::max(0.0, ev::toDouble(args[1])));
+        return runPackChunkToKernelBuffer(*tbl->snapshot(), ci, dstRow, args[2], args[3]);
+    });
+
     proto.def("toArrowIpc", 0, [](Value thisVal, std::span<const Value>) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.toArrowIpc: invalid receiver");
@@ -446,6 +496,16 @@ void attachSnapshotStreamArrowProto(ev::ObjectBuilder& proto) {
         }
         const uint64_t since = static_cast<uint64_t>(std::max(0.0, ev::toDouble(args[0])));
         return runPackDirtyToKernelBuffer(*snap, since, args[1], args[2]);
+    });
+
+    proto.def("packChunkToKernelBuffer", 4, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto snap = hostTableSnapshotOf(thisVal);
+        if (!snap || args.size() < 4) {
+            return ev::throwTypeError("TableSnapshot.packChunkToKernelBuffer: expects (chunkIdx, dstRowOffset, packSpec, targetKb)");
+        }
+        const size_t ci = static_cast<size_t>(std::max(0.0, ev::toDouble(args[0])));
+        const size_t dstRow = static_cast<size_t>(std::max(0.0, ev::toDouble(args[1])));
+        return runPackChunkToKernelBuffer(*snap, ci, dstRow, args[2], args[3]);
     });
 
     proto.def("toArrowIpc", 0, [](Value thisVal, std::span<const Value>) -> Value {

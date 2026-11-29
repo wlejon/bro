@@ -407,6 +407,22 @@ void decorateTableProto(ev::ObjectBuilder& proto) {
         return ev::fromDouble(tbl->chunk(ci).rowCount);
     });
 
+    proto.def("chunkId", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto tbl = hostMutableTableOf(thisVal);
+        if (!tbl) return ev::fromDouble(0);
+        size_t ci = 0;
+        if (!tryIndexArg(args, 0, ci) || ci >= tbl->chunkCount()) return ev::fromDouble(0);
+        return ev::fromDouble(static_cast<double>(tbl->chunk(ci).chunkId));
+    });
+
+    proto.def("chunkDirtyVersion", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto tbl = hostMutableTableOf(thisVal);
+        if (!tbl) return ev::fromDouble(0);
+        size_t ci = 0;
+        if (!tryIndexArg(args, 0, ci) || ci >= tbl->chunkCount()) return ev::fromDouble(0);
+        return ev::fromDouble(static_cast<double>(tbl->chunkDirtyVersion(ci)));
+    });
+
     proto.def("chunkColumnView", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.chunkColumnView: invalid receiver");
@@ -563,6 +579,22 @@ void decorateSnapshotProto(ev::ObjectBuilder& proto) {
         size_t ci = 0;
         if (!tryIndexArg(args, 0, ci) || ci >= snap->chunks.size()) return ev::fromDouble(0);
         return ev::fromDouble(snap->chunks[ci].rowCount);
+    });
+
+    proto.def("chunkId", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto snap = hostTableSnapshotOf(thisVal);
+        if (!snap) return ev::fromDouble(0);
+        size_t ci = 0;
+        if (!tryIndexArg(args, 0, ci) || ci >= snap->chunks.size()) return ev::fromDouble(0);
+        return ev::fromDouble(static_cast<double>(snap->chunks[ci].chunkId));
+    });
+
+    proto.def("chunkDirtyVersion", 1, [](Value thisVal, std::span<const Value> args) -> Value {
+        auto snap = hostTableSnapshotOf(thisVal);
+        if (!snap) return ev::fromDouble(0);
+        size_t ci = 0;
+        if (!tryIndexArg(args, 0, ci) || ci >= snap->chunks.size()) return ev::fromDouble(0);
+        return ev::fromDouble(static_cast<double>(snap->chunks[ci].dirtyVersion));
     });
 
     proto.def("chunkColumnView", 2, [](Value thisVal, std::span<const Value> args) -> Value {
