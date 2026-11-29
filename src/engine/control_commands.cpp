@@ -20,7 +20,7 @@
 #include "util/json_out.h"
 #include "util/time.h"
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
 
@@ -137,7 +137,7 @@ bool controlResolvePoint(Engine& engine, const std::vector<std::string>& args, s
 
 bool controlGrabScreen(Engine& engine, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height,
                        std::string* why) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (engine.displayMode() == DisplayMode::Drm) {
         auto* kms = engine.vulkanPresenter() ? engine.vulkanPresenter()->kmsDirectPresenter() : nullptr;
         if (!kms) {

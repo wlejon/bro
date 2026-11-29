@@ -12,8 +12,6 @@
 // per frame and several seconds for an inversion, so all three of its ops
 // take `onDone`.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision_ops_internal.h"
 
 #include <algorithm>
@@ -407,5 +405,3 @@ void installVisionGenerativeOps() {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

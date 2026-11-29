@@ -7,15 +7,11 @@
 #include "platform/drm_input.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
-#if BRO_WITH_3D
 #include "scene/scene_renderer.h"
-#endif
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"  // DrmPlatformContext owns one
-#endif
 #include "util/log.h"
 
 #include <stdexcept>
@@ -23,9 +19,6 @@
 #ifdef __linux__
 #include <fcntl.h>
 #include <unistd.h>
-#endif
-
-#if defined(__linux__) && BRO_WITH_DMABUF
 #include <brodmabuf/gbm.h>
 #endif
 
@@ -35,7 +28,7 @@ DrmPlatformContext::DrmPlatformContext() = default;
 DrmPlatformContext::~DrmPlatformContext() = default;
 
 void Engine::initDrm(const EngineConfig& config) {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     drmCtx_ = std::make_unique<DrmPlatformContext>();
     drmCtx_->seat = std::make_unique<platform::DrmSeatPlatform>();
     if (!drmCtx_->seat->initSeat("seat0")) {
@@ -64,9 +57,7 @@ void Engine::initDrm(const EngineConfig& config) {
     if (!vulkanContext_->init()) {
         throw std::runtime_error("DRM VulkanContext initialization failed");
     }
-#if BRO_WITH_3D
     scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
-#endif
 
     vulkanPresenter_ = std::make_unique<render::VulkanPresenter>(*vulkanContext_);
     if (!vulkanPresenter_->init()) {
@@ -114,12 +105,10 @@ void Engine::initDrm(const EngineConfig& config) {
     LOG_INFO("Engine: screen capture: kill -USR2 %d (to %s), or write a path into %s",
              static_cast<int>(::getpid()), defaultScreenCapturePath().c_str(), screenCaptureRequestPath().c_str());
 
-#if BRO_WITH_COMPOSITOR
     startShellCompositor(viewportWidth_, viewportHeight_, "wayland-0", /*xwayland=*/true);
-#endif
 #else
     (void)config;
-    throw std::runtime_error("DRM display mode is only supported on Linux with seat and dmabuf enabled");
+    throw std::runtime_error("DRM display mode is only supported on Linux");
 #endif
 }
 

@@ -262,122 +262,112 @@ endif()
 #
 # So compile libwebp's decoder straight out of the Skia source bundle, exactly
 # as HarfBuzz and the ICU bidi subset above are compiled. Same rationale as
-# text shaping: no vcpkg, no Skia rebuild, and ON in every profile including
-# minimal, because a build where .webp silently fails to decode is a different
-# renderer rather than a smaller one.
+# text shaping: no vcpkg, no Skia rebuild, and always on, because a build
+# where .webp silently fails to decode is a different renderer rather than
+# a smaller one.
 #
 # Decode only. The source lists mirror libwebp's own Makefile.am decoder
 # targets (dec/ + dsp/ and utils/ COMMON_SOURCES); encoder, mux and demux are
 # left out. SIMD variants are included and self-gate at compile time on
 # WEBP_USE_* plus a runtime CPU check, so listing them costs nothing on
 # targets that can't use them.
-# BRO_WITH_WEBP is declared in the top-level CMakeLists.txt (defaults ON here
-# if included standalone).
-if(NOT DEFINED BRO_WITH_WEBP)
-    option(BRO_WITH_WEBP "WebP image decoding (libwebp from the Skia source bundle)" ON)
+set(_webp_src "${_skia_src}/third_party/externals/libwebp/src")
+
+# Same actionable-failure policy as text shaping: a bundle without libwebp
+# should report clearly instead of producing a build that quietly can't open a
+# format the docs say is supported.
+if(NOT EXISTS "${_webp_src}/dec/webp_dec.c")
+    message(FATAL_ERROR
+        "The Skia source bundle has no libwebp at:\n"
+        "  third_party/skia/src/third_party/externals/libwebp/src\n\n"
+        "The bundle for release tag '${BRO_SKIA_RELEASE_TAG}' predates it "
+        "(or was published without externals). Re-fetch the bundle.")
+endif()
+# Animated WebP needs demux/ too, which bundles before it was added lack
+# even though they carry the decoder; check it separately so the failure
+# says what is missing instead of CMake's bare "Cannot find source file".
+if(NOT EXISTS "${_webp_src}/demux/demux.c" OR NOT EXISTS "${_webp_src}/demux/anim_decode.c")
+    message(FATAL_ERROR
+        "The Skia source bundle's libwebp has no demux/ at:\n"
+        "  third_party/skia/src/third_party/externals/libwebp/src/demux\n\n"
+        "Animated WebP decodes through libwebp's demux (demux.c, anim_decode.c), "
+        "which the bundle for release tag '${BRO_SKIA_RELEASE_TAG}' does not "
+        "carry. The current bundle does: delete "
+        "third_party/skia/src/.bundle-sha256 and configure again to refetch it.")
 endif()
 
-if(BRO_WITH_WEBP)
-    set(_webp_src "${_skia_src}/third_party/externals/libwebp/src")
-
-    # Same actionable-failure policy as text shaping: a bundle without libwebp
-    # should name the flag, not produce a build that quietly can't open a
-    # format the docs say is supported.
-    if(NOT EXISTS "${_webp_src}/dec/webp_dec.c")
-        message(FATAL_ERROR
-            "BRO_WITH_WEBP=ON but the Skia source bundle has no libwebp at:\n"
-            "  third_party/skia/src/third_party/externals/libwebp/src\n\n"
-            "The bundle for release tag '${BRO_SKIA_RELEASE_TAG}' predates it "
-            "(or was published without externals). Re-fetch the bundle, or "
-            "configure with -DBRO_WITH_WEBP=OFF to build without WebP.")
-    endif()
-    # Animated WebP needs demux/ too, which bundles before it was added lack
-    # even though they carry the decoder; check it separately so the failure
-    # says what is missing instead of CMake's bare "Cannot find source file".
-    if(NOT EXISTS "${_webp_src}/demux/demux.c" OR NOT EXISTS "${_webp_src}/demux/anim_decode.c")
-        message(FATAL_ERROR
-            "BRO_WITH_WEBP=ON but the Skia source bundle's libwebp has no demux/ at:\n"
-            "  third_party/skia/src/third_party/externals/libwebp/src/demux\n\n"
-            "Animated WebP decodes through libwebp's demux (demux.c, anim_decode.c), "
-            "which the bundle for release tag '${BRO_SKIA_RELEASE_TAG}' does not "
-            "carry. The current bundle does: delete "
-            "third_party/skia/src/.bundle-sha256 and configure again to refetch "
-            "it, or configure with -DBRO_WITH_WEBP=OFF to build without WebP.")
-    endif()
-
-    add_library(webp_decode STATIC
-        # dec/ — the decoder proper
-        "${_webp_src}/dec/alpha_dec.c"
-        "${_webp_src}/dec/buffer_dec.c"
-        "${_webp_src}/dec/frame_dec.c"
-        "${_webp_src}/dec/idec_dec.c"
-        "${_webp_src}/dec/io_dec.c"
-        "${_webp_src}/dec/quant_dec.c"
-        "${_webp_src}/dec/tree_dec.c"
-        "${_webp_src}/dec/vp8_dec.c"
-        "${_webp_src}/dec/vp8l_dec.c"
-        "${_webp_src}/dec/webp_dec.c"
-        # demux/ — the container walk and the animation compositor behind
-        # animated WebP (render/webp_image.cpp's frame decoder)
-        "${_webp_src}/demux/demux.c"
-        "${_webp_src}/demux/anim_decode.c"
-        # dsp/ COMMON_SOURCES + the decode SIMD variants
-        "${_webp_src}/dsp/alpha_processing.c"
-        "${_webp_src}/dsp/alpha_processing_sse2.c"
-        "${_webp_src}/dsp/alpha_processing_sse41.c"
-        "${_webp_src}/dsp/alpha_processing_neon.c"
-        "${_webp_src}/dsp/cpu.c"
-        "${_webp_src}/dsp/dec.c"
-        "${_webp_src}/dsp/dec_clip_tables.c"
-        "${_webp_src}/dsp/dec_sse2.c"
-        "${_webp_src}/dsp/dec_sse41.c"
-        "${_webp_src}/dsp/dec_neon.c"
-        "${_webp_src}/dsp/filters.c"
-        "${_webp_src}/dsp/filters_sse2.c"
-        "${_webp_src}/dsp/filters_neon.c"
-        "${_webp_src}/dsp/lossless.c"
-        "${_webp_src}/dsp/lossless_sse2.c"
-        "${_webp_src}/dsp/lossless_sse41.c"
-        "${_webp_src}/dsp/lossless_neon.c"
-        "${_webp_src}/dsp/rescaler.c"
-        "${_webp_src}/dsp/rescaler_sse2.c"
-        "${_webp_src}/dsp/rescaler_neon.c"
-        "${_webp_src}/dsp/upsampling.c"
-        "${_webp_src}/dsp/upsampling_sse2.c"
-        "${_webp_src}/dsp/upsampling_sse41.c"
-        "${_webp_src}/dsp/upsampling_neon.c"
-        "${_webp_src}/dsp/yuv.c"
-        "${_webp_src}/dsp/yuv_sse2.c"
-        "${_webp_src}/dsp/yuv_sse41.c"
-        "${_webp_src}/dsp/yuv_neon.c"
-        # utils/ COMMON_SOURCES
-        "${_webp_src}/utils/bit_reader_utils.c"
-        "${_webp_src}/utils/color_cache_utils.c"
-        "${_webp_src}/utils/filters_utils.c"
-        "${_webp_src}/utils/huffman_utils.c"
-        "${_webp_src}/utils/palette.c"
-        "${_webp_src}/utils/quant_levels_dec_utils.c"
-        "${_webp_src}/utils/random_utils.c"
-        "${_webp_src}/utils/rescaler_utils.c"
-        "${_webp_src}/utils/thread_utils.c"
-        "${_webp_src}/utils/utils.c"
-    )
-    # libwebp includes its own headers as "src/dec/..." etc., so the include
-    # root is the directory ABOVE src/, while consumers want <webp/decode.h>
-    # which lives at src/webp/decode.h.
-    target_include_directories(webp_decode PUBLIC
-        "${_webp_src}/.."
-        "${_webp_src}"
-    )
-    set_target_properties(webp_decode PROPERTIES C_STANDARD 99)
-    if(MSVC)
-        target_compile_options(webp_decode PRIVATE /W0)
-    else()
-        target_compile_options(webp_decode PRIVATE -w)
-        # thread_utils.c wants pthreads where they exist.
-        find_package(Threads)
-        if(Threads_FOUND)
-            target_link_libraries(webp_decode PRIVATE Threads::Threads)
-        endif()
+add_library(webp_decode STATIC
+    # dec/ — the decoder proper
+    "${_webp_src}/dec/alpha_dec.c"
+    "${_webp_src}/dec/buffer_dec.c"
+    "${_webp_src}/dec/frame_dec.c"
+    "${_webp_src}/dec/idec_dec.c"
+    "${_webp_src}/dec/io_dec.c"
+    "${_webp_src}/dec/quant_dec.c"
+    "${_webp_src}/dec/tree_dec.c"
+    "${_webp_src}/dec/vp8_dec.c"
+    "${_webp_src}/dec/vp8l_dec.c"
+    "${_webp_src}/dec/webp_dec.c"
+    # demux/ — the container walk and the animation compositor behind
+    # animated WebP (render/webp_image.cpp's frame decoder)
+    "${_webp_src}/demux/demux.c"
+    "${_webp_src}/demux/anim_decode.c"
+    # dsp/ COMMON_SOURCES + the decode SIMD variants
+    "${_webp_src}/dsp/alpha_processing.c"
+    "${_webp_src}/dsp/alpha_processing_sse2.c"
+    "${_webp_src}/dsp/alpha_processing_sse41.c"
+    "${_webp_src}/dsp/alpha_processing_neon.c"
+    "${_webp_src}/dsp/cpu.c"
+    "${_webp_src}/dsp/dec.c"
+    "${_webp_src}/dsp/dec_clip_tables.c"
+    "${_webp_src}/dsp/dec_sse2.c"
+    "${_webp_src}/dsp/dec_sse41.c"
+    "${_webp_src}/dsp/dec_neon.c"
+    "${_webp_src}/dsp/filters.c"
+    "${_webp_src}/dsp/filters_sse2.c"
+    "${_webp_src}/dsp/filters_neon.c"
+    "${_webp_src}/dsp/lossless.c"
+    "${_webp_src}/dsp/lossless_sse2.c"
+    "${_webp_src}/dsp/lossless_sse41.c"
+    "${_webp_src}/dsp/lossless_neon.c"
+    "${_webp_src}/dsp/rescaler.c"
+    "${_webp_src}/dsp/rescaler_sse2.c"
+    "${_webp_src}/dsp/rescaler_neon.c"
+    "${_webp_src}/dsp/upsampling.c"
+    "${_webp_src}/dsp/upsampling_sse2.c"
+    "${_webp_src}/dsp/upsampling_sse41.c"
+    "${_webp_src}/dsp/upsampling_neon.c"
+    "${_webp_src}/dsp/yuv.c"
+    "${_webp_src}/dsp/yuv_sse2.c"
+    "${_webp_src}/dsp/yuv_sse41.c"
+    "${_webp_src}/dsp/yuv_neon.c"
+    # utils/ COMMON_SOURCES
+    "${_webp_src}/utils/bit_reader_utils.c"
+    "${_webp_src}/utils/color_cache_utils.c"
+    "${_webp_src}/utils/filters_utils.c"
+    "${_webp_src}/utils/huffman_utils.c"
+    "${_webp_src}/utils/palette.c"
+    "${_webp_src}/utils/quant_levels_dec_utils.c"
+    "${_webp_src}/utils/random_utils.c"
+    "${_webp_src}/utils/rescaler_utils.c"
+    "${_webp_src}/utils/thread_utils.c"
+    "${_webp_src}/utils/utils.c"
+)
+# libwebp includes its own headers as "src/dec/..." etc., so the include
+# root is the directory ABOVE src/, while consumers want <webp/decode.h>
+# which lives at src/webp/decode.h.
+target_include_directories(webp_decode PUBLIC
+    "${_webp_src}/.."
+    "${_webp_src}"
+)
+set_target_properties(webp_decode PROPERTIES C_STANDARD 99)
+if(MSVC)
+    target_compile_options(webp_decode PRIVATE /W0)
+else()
+    target_compile_options(webp_decode PRIVATE -w)
+    # thread_utils.c wants pthreads where they exist.
+    find_package(Threads)
+    if(Threads_FOUND)
+        target_link_libraries(webp_decode PRIVATE Threads::Threads)
     endif()
 endif()

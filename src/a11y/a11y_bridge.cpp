@@ -5,9 +5,7 @@
 #include "dom/node.h"
 #include "dom/accessibility.h"
 
-#if BRO_WITH_A11Y
 #include <broa11y/api.h>
-#endif
 
 #include <cctype>
 
@@ -24,7 +22,6 @@ bool AccessibilityBridge::initialize(dom::Document* document, void* nativeWindow
     if (!document) return false;
     document_ = document;
 
-#if BRO_WITH_A11Y
     tree_ = std::make_shared<broa11y::Tree>();
 #if defined(__linux__)
     (void)nativeWindow;
@@ -47,15 +44,9 @@ bool AccessibilityBridge::initialize(dom::Document* document, void* nativeWindow
     initialized_ = true;
     updateTree();
     return true;
-#else
-    (void)nativeWindow;
-    initialized_ = true;
-    return true;
-#endif
 }
 
 void AccessibilityBridge::shutdown() {
-#if BRO_WITH_A11Y
     if (bridge_ && broa11y::api::getBridge() == bridge_) {
         broa11y::api::setBridge(nullptr);
     }
@@ -68,12 +59,10 @@ void AccessibilityBridge::shutdown() {
     }
     tree_.reset();
     elementMap_.clear();
-#endif
     document_ = nullptr;
     initialized_ = false;
 }
 
-#if BRO_WITH_A11Y
 static std::string lowerTag(const dom::Element* el) {
     if (!el) return "";
     std::string tag = el->tagName();
@@ -197,10 +186,8 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
         }
     }
 }
-#endif
 
 void AccessibilityBridge::updateTree() {
-#if BRO_WITH_A11Y
     if (!document_ || !tree_) return;
     tree_->begin_transaction();
 
@@ -225,11 +212,9 @@ void AccessibilityBridge::updateTree() {
 
     tree_->commit_transaction();
     if (bridge_) bridge_->process_events();
-#endif
 }
 
 void AccessibilityBridge::rebuild() {
-#if BRO_WITH_A11Y
     if (tree_) {
         tree_->begin_transaction();
         for (const auto& [el, mapped] : elementMap_) {
@@ -241,12 +226,10 @@ void AccessibilityBridge::rebuild() {
     } else {
         elementMap_.clear();
     }
-#endif
     updateTree();
 }
 
 void AccessibilityBridge::onFocusChanged(dom::Element* focusedElement) {
-#if BRO_WITH_A11Y
     if (!tree_) return;
     if (focusedElement) {
         auto it = elementMap_.find(focusedElement);
@@ -257,13 +240,9 @@ void AccessibilityBridge::onFocusChanged(dom::Element* focusedElement) {
         tree_->clear_focus();
     }
     if (bridge_) bridge_->process_events();
-#else
-    (void)focusedElement;
-#endif
 }
 
 void AccessibilityBridge::onElementChanged(dom::Element* element) {
-#if BRO_WITH_A11Y
     if (!tree_ || !element) return;
     auto it = elementMap_.find(element);
     if (it != elementMap_.end() && it->second.domId == element->nodeId()) {
@@ -276,30 +255,20 @@ void AccessibilityBridge::onElementChanged(dom::Element* element) {
         }
     }
     if (bridge_) bridge_->process_events();
-#else
-    (void)element;
-#endif
 }
 
 void AccessibilityBridge::announce(std::string_view message, bool assertive) {
-#if BRO_WITH_A11Y
     if (!tree_) return;
     tree_->announce(message, assertive
         ? broa11y::AnnouncementPriority::Assertive
         : broa11y::AnnouncementPriority::Polite);
     if (bridge_) bridge_->process_events();
-#else
-    (void)message;
-    (void)assertive;
-#endif
 }
 
 void AccessibilityBridge::processEvents() {
-#if BRO_WITH_A11Y
     if (bridge_) {
         bridge_->process_events();
     }
-#endif
 }
 
 } // namespace bro::a11y

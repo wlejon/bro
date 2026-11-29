@@ -12,9 +12,7 @@
 #include "canvas/canvas_scene.h"
 #include "webgl/webgl2_context.h"
 #include "webgl/client/webgl_thread.h"
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#endif
 #include "util/log.h"
 #include "util/subresource_access.h"
 #include <include/core/SkData.h>
@@ -172,15 +170,9 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     return csPtr;
 }
 
-#if BRO_WITH_3D
 static void severSceneGraphLink(dom::Element* el);
-#endif
 
 scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
-#if !BRO_WITH_3D
-    (void)canvas;
-    return nullptr;
-#else
     if (!vulkanContext_) return nullptr;
 
     // A CanvasScene for `canvas` — the 2D layer a graph's sprites and shapes
@@ -272,18 +264,12 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
     graphPtr->setParked(true);
     graphPtr->rebindCanvas(canvas);
     return graphPtr;
-#endif  // BRO_WITH_3D
 }
 
 size_t Engine::sceneContextCount() const {
-#if BRO_WITH_3D
     return sceneGraphs_.size();
-#else
-    return 0;
-#endif
 }
 
-#if BRO_WITH_3D
 dom::Element* Engine::liveElementOf(const SceneGraphEntry& entry) const {
     if (!entry.element || !entry.document) return nullptr;
     if (!dom::Document::isLiveDocument(entry.document)) return nullptr;
@@ -333,7 +319,6 @@ void Engine::clearSceneGraphs() {
     for (auto& sg : sceneGraphs_) severSceneGraphLink(liveElementOf(sg));
     sceneGraphs_.clear();
 }
-#endif  // BRO_WITH_3D
 
 dom::ListenerHandle Engine::addWindowEventListener(const std::string& type,
                                                    dom::EventCallback cb,

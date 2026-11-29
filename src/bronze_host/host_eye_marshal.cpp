@@ -10,10 +10,8 @@
 #include "eye/eye_types.h"
 #include "broimage/decode.h"
 
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "scene/scene_graph.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -101,7 +99,6 @@ bool extractImage(Value v, EyeImage& out, bool allowLiveCapture, std::string& er
         return true;
     }
 
-#if BRO_WITH_3D
     if (ev::isObject(v)) {
         if (void* raw = ev::handleData(v)) {
             auto* cell = static_cast<HostSceneGraphCell*>(raw);
@@ -125,7 +122,6 @@ bool extractImage(Value v, EyeImage& out, bool allowLiveCapture, std::string& er
             }
         }
     }
-#endif
 
     if (ev::isObject(v)) {
         ev::Persistent root(v);

@@ -1,8 +1,6 @@
 // ElTerminal core: the registry, the font and the grid it sizes, the child,
 // keys and text, and the per-frame pump. The layer, the mouse, the view, the
-// events and the theme are in their own el_terminal_*.cpp; a build without
-// BRO_WITH_TERMINAL compiles el_terminal_off.cpp instead of all of them but
-// this file's shared half.
+// events and the theme are in their own el_terminal_*.cpp.
 
 #include "layout/el_terminal.h"
 
@@ -19,15 +17,10 @@
 #include <limits>
 #include <mutex>
 
-#if BRO_WITH_TERMINAL
 #include "layout/el_terminal_impl.h"
 #include "terminal/term_cwd.h"
-#endif
 
 namespace bro::layout {
-
-// ===========================================================================
-// Shared by both builds
 
 std::vector<ElTerminal*>& termRegistry() {
     static std::vector<ElTerminal*> r;
@@ -73,11 +66,6 @@ ElTerminal* ElTerminal::byId(uint64_t id) {
         if (t->layerId_ == id) return t;
     return nullptr;
 }
-
-#if BRO_WITH_TERMINAL
-
-// ===========================================================================
-// Compiled in
 
 bool ElTerminal::available() { return true; }
 
@@ -483,7 +471,5 @@ double ElTerminal::nextRepaintInMs(double nowMs) const {
     }
     return in;
 }
-
-#endif  // BRO_WITH_TERMINAL
 
 } // namespace bro::layout

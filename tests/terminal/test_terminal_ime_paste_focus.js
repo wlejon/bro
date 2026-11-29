@@ -33,9 +33,9 @@ function hex(s) {
     return Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!fs.existsSync(CHILD)) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!fs.existsSync(CHILD)) {
     skipTest('bro_pty_child is not built beside bro-headless (BRO_BUILD_TESTS)');
 } else {
     const other = document.createElement('input');

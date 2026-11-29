@@ -389,15 +389,9 @@ std::string Engine::memoryReport(bool detail) {
     out += "subsystems";
     out += std::string(" audio:") + on(audioEngine_ != nullptr);
     out += std::string(" audio-inference:") + on(audioInference_ != nullptr);
-#if BRO_WITH_NET
     out += std::string(" net:") + on(netService_ != nullptr);
-#endif
-#if BRO_WITH_STEAM
     out += std::string(" steam:") + on(steamService_ != nullptr);
-#endif
-#if BRO_WITH_3D
     out += " scenes:" + std::to_string(sceneGraphs_.size());
-#endif
     out += "\n";
     // The wrapper modules entered when a program first touches them.
     const std::string loaded = bronze_host::loadedModuleGroups();

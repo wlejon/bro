@@ -27,10 +27,8 @@
 #include <brolink/stream.h>
 #include <brolink/wire.h>
 
-#if BRO_WITH_COMPOSITOR
 #include <brocompositor/api.h>
 #include <brocompositor/window_manager.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -111,20 +109,14 @@ std::string appName(Engine& e) {
 // Whether this engine is the session's display (a compositor of its own,
 // or the desktop shell over the system's) with a window manager to list.
 bool aggregates(ControlServer& s) {
-#if BRO_WITH_COMPOSITOR
     Engine& e = s.engine();
     if (e.shellCompositorSocket().empty() && !e.isDesktopShell()) return false;
     return brocompositor::api::getWindowManager() != nullptr;
-#else
-    (void)s;
-    return false;
-#endif
 }
 
 // Top of the stack first.
 std::vector<WinInfo> desktopWindows(ControlServer& s) {
     std::vector<WinInfo> out;
-#if BRO_WITH_COMPOSITOR
     auto wm = brocompositor::api::getWindowManager();
     if (!wm) return out;
     ViewState& st = stateOf(s);
@@ -152,9 +144,6 @@ std::vector<WinInfo> desktopWindows(ControlServer& s) {
         w.minimized = v->snapshot.minimized;
         out.push_back(std::move(w));
     }
-#else
-    (void)s;
-#endif
     return out;
 }
 

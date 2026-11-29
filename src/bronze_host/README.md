@@ -102,9 +102,9 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   `js/bro_core.js`.
 - A class an app can `instanceof` goes through `HostClass` (`host_class.cpp`).
 - **Register a host global in every build.** Reading an unregistered manifest
-  name throws `ReferenceError` at the read (`bronze_global_get`). A compiled-out
-  feature registers its names bound to `undefined` (e.g. `VideoEncoder` with
-  `BRO_WITH_VIDEO=0`), so feature detection sees `undefined` without throwing.
+  name throws `ReferenceError` at the read (`bronze_global_get`). A
+  platform-gated feature registers its names bound to `undefined` on
+  unsupported platforms, so feature detection sees `undefined` without throwing.
 
 ## WebGL bindings
 

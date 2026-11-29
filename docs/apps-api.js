@@ -21,8 +21,8 @@
  * - Recent files management (`getRecent`, `addRecent`, `clearRecent`)
  * - Live catalog watching and platform capability inspection (`watch`, `unwatch`, `getCapabilities`)
  *
- * General API: Mounted automatically in Bronze when `BRO_WITH_APPS` is enabled
- * (no special `"permissions"` entry in `bro.json` is required).
+ * General API: Hosted by `helm` (unavailable stub in standalone `bro`;
+ * no special `"permissions"` entry in `bro.json` is required).
  *
  * THE CATALOG IS BUILT OFF THE PAGE THREAD. Reading every installed app's
  * desktop entry (Start-menu shortcuts on Windows, .desktop files on Linux,

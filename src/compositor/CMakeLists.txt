@@ -11,7 +11,7 @@ target_link_libraries(bro_compositor PUBLIC
 target_link_libraries(bro_compositor PRIVATE
     brocompositor_api
 )
-if(BRO_WITH_DMABUF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(bro_compositor PUBLIC brodmabuf::brodmabuf)
 endif()
 # brocompositor builds its Wayland server role only on Linux with wlroots
@@ -27,7 +27,7 @@ target_compile_definitions(bro_compositor PUBLIC BRO_HAVE_WAYLAND_SERVER=${_bro_
 
 # The tests run bro as a Wayland compositor with real clients, so they exist
 # only where the Wayland server does.
-if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
+if(BRO_BUILD_TESTS AND _bro_wayland_server)
     find_package(Vulkan REQUIRED)
     add_executable(bro_nested_compositor_test tests/test_nested_compositor.cpp)
     target_link_libraries(bro_nested_compositor_test PRIVATE
@@ -40,7 +40,7 @@ if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
         Vulkan::Vulkan
         brocompositor
     )
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bro_nested_compositor_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_nested_compositor_test PRIVATE ${bro_SOURCE_DIR}/src)
@@ -52,7 +52,7 @@ if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
         bro_util
         brocompositor
     )
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bro_shell_surfaces_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_shell_surfaces_test PRIVATE ${bro_SOURCE_DIR}/src)
@@ -64,7 +64,7 @@ if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
         bro_util
         brocompositor
     )
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bro_xwayland_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_xwayland_test PRIVATE ${bro_SOURCE_DIR}/src)
@@ -76,7 +76,7 @@ if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
         bro_util
         brocompositor
     )
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bro_daily_driver_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_daily_driver_test PRIVATE ${bro_SOURCE_DIR}/src)
@@ -88,7 +88,7 @@ if(BRO_BUILD_TESTS AND BRO_WITH_COMPOSITOR AND _bro_wayland_server)
         bro_util
         brocompositor
     )
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(bro_window_stacking_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_window_stacking_test PRIVATE ${bro_SOURCE_DIR}/src)

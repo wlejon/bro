@@ -9,7 +9,7 @@
  * - Theme import/export across formats (VS Code, Windows Terminal, iTerm2, Kitty, Alacritty, Ghostty, Base16, Base24)
  * - Color spaces (sRGB, Linear RGB, Oklab, Oklch, Lab, XYZ, HSL, HSV) and gamut fitting
  *
- * Mounted automatically in Bronze when `BRO_WITH_THEMES` is enabled.
+ * Always built into `bro`.
  */
 
 // ============================================================================

@@ -6,7 +6,7 @@
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
-#if defined(__linux__) && defined(BRO_WITH_DMABUF) && BRO_WITH_DMABUF
+#ifdef __linux__
 #include <brodmabuf/buffer.h>
 #include <brodmabuf/vulkan.h>
 #include <unistd.h>
@@ -16,7 +16,7 @@
 
 namespace bro::render {
 
-#if defined(__linux__) && defined(BRO_WITH_DMABUF) && BRO_WITH_DMABUF
+#ifdef __linux__
 
 namespace {
 
@@ -159,6 +159,6 @@ LayerImage DmabufPictureBridge::image(const BridgedPicture& picture) {
     return out;
 }
 
-#endif  // defined(__linux__) && defined(BRO_WITH_DMABUF) && BRO_WITH_DMABUF
+#endif  // __linux__
 
 }  // namespace bro::render

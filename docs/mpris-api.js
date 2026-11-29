@@ -17,7 +17,7 @@
  *   from a bro app so desktop shells, lock screens, media keys, and `playerctl`
  *   can inspect and control playback.
  *
- * Mounted automatically in Bronze when `BRO_WITH_MPRIS` is enabled.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

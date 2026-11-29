@@ -25,7 +25,7 @@
  *
  * Gated by the `compositor` capability, a shell capability (docs/apps.md, Permissions): only
  * the host executable grants it (helm's main, or `--grant compositor`); it is never asked for,
- * and for every other app it is the unavailable stub. Compiled in with `BRO_WITH_COMPOSITOR`.
+ * and for every other app it is the unavailable stub. Always built into `bro`.
  *
  * Backends: under `bro --drm` (bro.window.displayMode === 'drm') the calls drive bro's own
  * Wayland server (brocompositor over wlroots), which honours everything here. Elsewhere the

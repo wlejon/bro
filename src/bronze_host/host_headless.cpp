@@ -17,10 +17,7 @@
 #include "platform/desktop_notifications.h"
 #include "platform/dialogs.h"
 #include "util/log.h"
-
-#if BRO_WITH_AUDIO
 #include <broaudio/api.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -94,9 +91,7 @@ void installHeadlessGlobals(engine::Engine& engine) {
         [&engine](Value, std::span<const Value> a) -> Value {
             double ms = a.empty() ? 0.0 : ev::toDouble(a[0]);
             engine.advanceTime(ms);
-#if BRO_WITH_AUDIO
             broaudio::api::drainMicChunks();
-#endif
             pumpBrokitTicks();
             pollNet();
             engine.control().pump();
@@ -170,9 +165,7 @@ void installHeadlessGlobals(engine::Engine& engine) {
 
                 lock.unlock();
                 engine.advanceTime(dtMs);
-#if BRO_WITH_AUDIO
                 broaudio::api::drainMicChunks();
-#endif
                 pumpBrokitTicks();
                 pollNet();
                 engine.control().pump();
@@ -229,9 +222,7 @@ void installHeadlessGlobals(engine::Engine& engine) {
         [&engine](Value, std::span<const Value> a) -> Value {
             double ms = a.empty() ? 0.0 : ev::toDouble(a[0]);
             engine.advanceTime(ms);
-#if BRO_WITH_AUDIO
             broaudio::api::drainMicChunks();
-#endif
             pumpBrokitTicks();
             pollNet();
             engine.control().pump();
@@ -307,23 +298,16 @@ void installHeadlessGlobals(engine::Engine& engine) {
             return ev::undefined();
         }, 1, "skipTest"));
 
-    // 5c. missingGpuContext(kind): getContext(kind) returned null. Only a
-    // build without the feature is allowed that: it SKIPs. Otherwise a null
+    // 5c. missingGpuContext(kind): getContext(kind) returned null. A null
     // 'webgl2' / 'scene' context is a bug and FAILS the run, instead of
     // passing it untested.
     regBoth("missingGpuContext", ev::makeFunction(
         [&engine](Value, std::span<const Value> a) -> Value {
             std::string kind = a.empty() ? "gpu" : ev::toUtf8(a[0]);
-            const bool compiledOut = kind == "scene" && !BRO_WITH_3D;
-            if (compiledOut) {
-                LOG_INFO("SKIP: no '%s' context (3D compiled out)", kind.c_str());
-                s_testSkipped = true;
-            } else {
-                LOG_ERROR("ASSERTION FAILED: getContext('%s') returned null on a GPU run",
-                          kind.c_str());
-                setTestFailure(true);
-                engine.setTestFailure(true);
-            }
+            LOG_ERROR("ASSERTION FAILED: getContext('%s') returned null on a GPU run",
+                      kind.c_str());
+            setTestFailure(true);
+            engine.setTestFailure(true);
             return ev::undefined();
         }, 1, "missingGpuContext"));
 

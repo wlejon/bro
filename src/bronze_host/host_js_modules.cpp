@@ -25,12 +25,8 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
-#if BRO_WITH_NET
 #include "net/bronze_api/net_rollback_api.h"
-#endif
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
-#endif
 #include "embed/embed.h"
 
 #include <memory>
@@ -224,18 +220,14 @@ void installBroCoreModule() {
 
 void installNetModule() {
     bronze::embed::runEntry(bro_net_main);
-#if BRO_WITH_NET
     installNetRollbackExtensions();
-#endif
 }
 
-#if BRO_WITH_DYNAMICS
 // js/dynamics.js mounts bro.dynamics over __bro_native.dynamics, in the main
 // realm and in a Worker's.
 void installDynamicsModule() {
     bronze::embed::runEntry(bro_dynamics_main);
 }
-#endif
 
 void installTerrainModule() {
     bronze::embed::runEntry(bro_terrain_main);
@@ -276,9 +268,7 @@ void installSceneModule() {
     bronze::embed::runEntry(bro_scene_extras_main);
     // js/scene_impostor.js: SceneGraph.bakeImpostor, over the members above.
     bronze::embed::runEntry(bro_scene_impostor_main);
-#if BRO_WITH_3D
     installSceneSdfExtensions();
-#endif
 }
 
 void installMotionModule() {
@@ -484,7 +474,6 @@ void installDeferredModules() {
         const ev::Persistent image(broMember("image"));
         deferMember(g, image.get(), "gpu");
     }
-#if BRO_WITH_VISION
     // bro.vision.wildlife (js/vision_wildlife.js) on the `bro.vision` the
     // roots built.
     {
@@ -493,8 +482,6 @@ void installDeferredModules() {
         const ev::Persistent vision(broMember("vision"));
         deferMember(g, vision.get(), "wildlife");
     }
-#endif
-#if BRO_WITH_3D
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.
     {
@@ -514,8 +501,6 @@ void installDeferredModules() {
             deferMember(g, bro.get(), ns);
         }
     }
-#endif
-#if BRO_WITH_NET
     // The sync factory before js/net.js, which mounts `bro.net.sync` from
     // `globalThis.__bro_net_sync` at its own load.
     {
@@ -527,14 +512,11 @@ void installDeferredModules() {
         const ev::Persistent bro(ev::globalValue("bro").value);
         deferMember(g, bro.get(), "net");
     }
-#endif
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
     {
         ModuleGroup& g = newGroup("motion", &installMotionModule);
         const ev::Persistent bro(ev::globalValue("bro").value);
         deferMember(g, bro.get(), "motion");
     }
-#endif
 }
 
 }  // namespace bro::bronze_host

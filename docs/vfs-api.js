@@ -29,8 +29,8 @@
  * - MIME type detection and volume listing (`getMime`, `volumes`, `listVolumes`)
  * - Disk usage of a whole tree, live while it is counted (`usage`)
  *
- * General API: Mounted automatically in Bronze when `BRO_WITH_VFS` is enabled
- * (no special `"permissions"` entry in `bro.json` is required).
+ * General API: Hosted by `helm` (unavailable stub in standalone `bro`;
+ * no special `"permissions"` entry in `bro.json` is required).
  */
 
 // ============================================================================

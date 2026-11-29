@@ -28,7 +28,7 @@ time naming the missing files.
 | `third_party/externals/harfbuzz/src/` | HarfBuzz. Built as the upstream unity TU `harfbuzz.cc`. |
 | `third_party/harfbuzz/` | `config-override.h` (the `std::mutex` shim Skia injects) + `LICENSE`. |
 | `third_party/externals/icu/source/common/` | ICU's UAX#9 bidi subset — 14 `.cpp` and their header closure. **Not** full ICU: `source/i18n/`, `source/data/`, and the 30 MB data blob are not needed and must not be shipped. |
-| `third_party/externals/libwebp/src/{dec,dsp,utils,webp}/` + `enc/*.h` + `demux/{demux,anim_decode}.c` | libwebp's decoder (`BRO_WITH_WEBP`, ON in every profile), plus the demux container walk and animation compositor behind animated WebP. Decode only — `enc/` and `mux/` sources are not shipped. The enc **headers** are, because `dsp/lossless.h` includes `enc/histogram_enc.h`; without them `dsp/lossless.c` will not compile. |
+| `third_party/externals/libwebp/src/{dec,dsp,utils,webp}/` + `enc/*.h` + `demux/{demux,anim_decode}.c` | libwebp's decoder, plus the demux container walk and animation compositor behind animated WebP. Decode only — `enc/` and `mux/` sources are not shipped. The enc **headers** are, because `dsp/lossless.h` includes `enc/histogram_enc.h`; without them `dsp/lossless.c` will not compile. |
 
 `modules/skshaper/src/SkShaper_harfbuzz.cpp` and `SkShaper_skunicode.cpp` are
 **already** in the existing bundle — `modules/` is shipped whole. So is the

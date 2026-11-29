@@ -34,31 +34,26 @@ function maxDiff(a, b) {
 }
 
 assert(typeof bro === 'object' && bro.music, 'bro.music namespace exists');
+assert(bro.music.available === true, 'bro.music.available === true');
 
-if (bro.music.available === false) {
-    const err = expectThrows(() => bro.music.loadSeparator('x'), 'stub loadSeparator()');
-    assert(String(err.message).includes('compiled without'), 'stub error names the build flag: ' + err.message);
-    console.log('bro.music is the unavailable stub; stub contract OK');
+assert(typeof bro.music.loadSeparator === 'function', 'loadSeparator is a function');
+let err = expectThrows(() => bro.music.loadSeparator(), 'loadSeparator() with no args');
+assert(err instanceof TypeError, 'no-args loadSeparator throws TypeError');
+err = expectThrows(() => bro.music.loadSeparator('tests/music/__none__'), 'loadSeparator(missing)');
+assert(!(err instanceof TypeError) && String(err.message).includes('loadSeparator'),
+       'missing model dir is a runtime Error with the loader prefix: ' + err.message);
+err = expectThrows(() => bro.music.loadSeparator('tests/music', { stems: 7 }), 'loadSeparator stems: 7');
+assert(err instanceof TypeError, 'a non-string stems option throws TypeError');
+
+const fs = require('node:fs');
+const WEIGHTS = process.env.BRO_WEIGHTS || '../brosoundml/weights';
+const DIR = WEIGHTS + '/htdemucs_ft';
+if (!fs.existsSync(DIR + '/config.json')) {
+    skipTest('no htdemucs_ft under ' + DIR);
+} else if (!bro.gpu || !bro.gpu.available) {
+    skipTest('no GPU backend');
 } else {
-    assert(typeof bro.music.loadSeparator === 'function', 'loadSeparator is a function');
-    let err = expectThrows(() => bro.music.loadSeparator(), 'loadSeparator() with no args');
-    assert(err instanceof TypeError, 'no-args loadSeparator throws TypeError');
-    err = expectThrows(() => bro.music.loadSeparator('tests/music/__none__'), 'loadSeparator(missing)');
-    assert(!(err instanceof TypeError) && String(err.message).includes('loadSeparator'),
-           'missing model dir is a runtime Error with the loader prefix: ' + err.message);
-    err = expectThrows(() => bro.music.loadSeparator('tests/music', { stems: 7 }), 'loadSeparator stems: 7');
-    assert(err instanceof TypeError, 'a non-string stems option throws TypeError');
-
-    const fs = require('node:fs');
-    const WEIGHTS = process.env.BRO_WEIGHTS || '../brosoundml/weights';
-    const DIR = WEIGHTS + '/htdemucs_ft';
-    if (!fs.existsSync(DIR + '/config.json')) {
-        skipTest('no htdemucs_ft under ' + DIR);
-    } else if (!bro.gpu || !bro.gpu.available) {
-        skipTest('no GPU backend');
-    } else {
-        run(DIR);
-    }
+    run(DIR);
 }
 
 // 10 s of planar stereo at 48 kHz: a harmonic line with vibrato, a bass line,

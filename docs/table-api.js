@@ -170,7 +170,7 @@
 // ----------------------------------------------------------------------------
 // bro.kernel & bro.tensor Zero-Copy / Bulk Interop
 // ----------------------------------------------------------------------------
-//   // bro.kernel (`BRO_WITH_KERNEL`):
+//   // bro.kernel:
 //   const kb = tbl.chunkKernelBuffer(0, 'hp');   // zero-copy Host KernelBuffer (COW-detached)
 //   const packed = tbl.toKernelBuffer('hp', { residency: 'host' }); // or 'shared'/'gpu'
 //   const aos = tbl.packToKernelBuffer(['x', 'y', 'z', 's'], { layout: 'aos', dtype: 'f32', strideFloats: 4, residency: 'gpu' });
@@ -179,7 +179,7 @@
 //   tbl.readFromKernelBuffer(0, 'hp', kb);       // or tbl.readFromKernelBuffer('hp', packed)
 //   tbl.notifyColumnUpdated('hp');               // rebuilds indexes after direct chunkKernelBuffer writes
 //
-//   // bro.tensor (`BRO_WITH_TENSOR`):
+//   // bro.tensor:
 //   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu' });
 //   const t2 = bro.table.fromTensor(t, ['x', 'y']);
 //

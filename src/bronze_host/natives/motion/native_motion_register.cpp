@@ -72,12 +72,9 @@ bool registerNatives_motion(std::string* error) {
         fn("__bro_native.motion.ArdyMotionPipeline_generate_fps", BRO_NATIVE_FN(bro_motion_ArdyMotionPipeline_generate_fps), "f64", {}, error) &&
         fn("__bro_native.motion.ArdyMotionPipeline_generate_positions", BRO_NATIVE_FN(bro_motion_ArdyMotionPipeline_generate_positions), "f32[]", {}, error) &&
         fn("__bro_native.motion.ArdyMotionPipeline_generate_parents", BRO_NATIVE_FN(bro_motion_ArdyMotionPipeline_generate_parents), "i32[]", {}, error) &&
-        fn("__bro_native.motion.ArdyMotionPipeline_generate_footContacts", BRO_NATIVE_FN(bro_motion_ArdyMotionPipeline_generate_footContacts), "f32[]", {}, error);
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
-    ok = ok &&
+        fn("__bro_native.motion.ArdyMotionPipeline_generate_footContacts", BRO_NATIVE_FN(bro_motion_ArdyMotionPipeline_generate_footContacts), "f32[]", {}, error) &&
         fn("__bro_native.motion.init", BRO_NATIVE_FN(bro_motion_init), "void", {}, error) &&
         fn("__bro_native.motion.load", BRO_NATIVE_FN(bro_motion_load), "__bro_native.motion.ArdyMotionPipeline", {"bool", "str", "bool", "str", "bool", "str"}, error);
-#endif
     if (!ok) return false;
     publishPrototype("motion", "__bro_native.motion.ArdyMotionPipeline", "ArdyMotionPipelineProto");
     return true;

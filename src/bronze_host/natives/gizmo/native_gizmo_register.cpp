@@ -12,8 +12,6 @@
 #include "bronze_host/native_table.h"
 #include "bronze_host/host_natives.h"
 
-#if BRO_WITH_3D
-
 #include "embed/embed.h"
 
 #include <initializer_list>
@@ -66,16 +64,3 @@ bool registerGizmoNatives(std::string* error) {
 }
 
 }  // namespace bro::bronze_host
-
-#else  // !(BRO_WITH_3D)
-
-#include <string>
-
-namespace bro::bronze_host {
-
-// Compiled out: nothing is registered and gizmo.js is not to be installed.
-bool registerNatives_gizmo(std::string*) { return true; }
-
-}  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_3D

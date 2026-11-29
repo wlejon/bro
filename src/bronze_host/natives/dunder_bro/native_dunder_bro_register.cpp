@@ -88,9 +88,7 @@ bool registerNatives_dunder_bro(std::string* error) {
         fn("__bro_native.inspector.setDock", BRO_NATIVE_FN(bro_dunder_bro_inspector_setDock), "void", {"str"}, error) &&
         fn("__bro_native.inspector.setSize", BRO_NATIVE_FN(bro_dunder_bro_inspector_setSize), "void", {"f64"}, error) &&
         fn("__bro_native.inspector.setPickerMode", BRO_NATIVE_FN(bro_dunder_bro_inspector_setPickerMode), "void", {"bool"}, error) &&
-        fn("__bro_native.inspector.toggle", BRO_NATIVE_FN(bro_dunder_bro_inspector_toggle), "void", {}, error);
-#if BRO_WITH_3D
-    ok = ok &&
+        fn("__bro_native.inspector.toggle", BRO_NATIVE_FN(bro_dunder_bro_inspector_toggle), "void", {}, error) &&
         getter("__bro_native.perf.scene.meshDrawn", BRO_NATIVE_FN(bro_dunder_bro_scene_meshDrawn_get), "f64", error) &&
         getter("__bro_native.perf.scene.meshCulled", BRO_NATIVE_FN(bro_dunder_bro_scene_meshCulled_get), "f64", error) &&
         getter("__bro_native.perf.scene.instancedDrawn", BRO_NATIVE_FN(bro_dunder_bro_scene_instancedDrawn_get), "f64", error) &&
@@ -108,7 +106,6 @@ bool registerNatives_dunder_bro(std::string* error) {
         getter("__bro_native.perf.scene.shadowPagesNeeded", BRO_NATIVE_FN(bro_dunder_bro_scene_shadowPagesNeeded_get), "f64", error) &&
         getter("__bro_native.perf.scene.shadowPagesDrawn", BRO_NATIVE_FN(bro_dunder_bro_scene_shadowPagesDrawn_get), "f64", error) &&
         getter("__bro_native.perf.scene.shadowPagesResident", BRO_NATIVE_FN(bro_dunder_bro_scene_shadowPagesResident_get), "f64", error);
-#endif
     if (!ok) return false;
     return true;
 }

@@ -32,9 +32,7 @@
 #include "bronze_host/host_screen_capture.h"
 #include "engine/engine.h"
 #include "util/log.h"
-#if BRO_WITH_3D
 #include "scene/sdf_gpu_tracer.h"
-#endif
 
 #include <string>
 #include <vector>
@@ -53,9 +51,7 @@ const char* strResult(std::string s) {
 
 bool registerBroNatives(std::string* error) {
     if (!registerBroNativeTables(error)) return false;
-#if BRO_WITH_3D
     installSceneAgents();
-#endif
     return true;
 }
 
@@ -85,14 +81,10 @@ void publish(const char* name, const ev::Persistent& root) {
 
 }  // namespace
 
-// `flag` is either a feature flag (BRO_WITH_X: the namespace is compiled out)
-// or, for a namespace the build has but this app may not use, the reason in
-// words. Either way the stub reports `available: false` and `reason`, and
-// every other property is a function that throws that reason.
-Value makeUnavailableNamespace(const std::string& name, const std::string& flag) {
-    const std::string reason = flag.rfind("BRO_WITH_", 0) == 0
-        ? "this build was compiled without " + flag
-        : flag;
+// For a namespace not available on this platform or host, the stub reports
+// `available: false` and `reason`, and every other property is a function
+// that throws that reason.
+Value makeUnavailableNamespace(const std::string& name, const std::string& reason) {
     ObjectBuilder base;
     base.set("available", ev::fromBool(false));
     base.set("reason", ev::fromUtf8(reason));
@@ -132,13 +124,11 @@ void installBroRoots(engine::Engine& engine) {
                    "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                    "flora", "tensor", "profiler", "models", "dynamics"}));
-#if BRO_WITH_3D
     {
         ev::Persistent scene(ev::createObject());
         Value perf = ev::getProperty(native->get(), "perf");
         ev::setProperty(perf, "scene", scene.get());
     }
-#endif
     publish("bro", *bro);
     publish("__bro", *dunder);
     publish("__bro_native", *native);
@@ -163,7 +153,6 @@ void installBroRoots(engine::Engine& engine) {
         ev::Persistent tbl(makeBroTableValue());
         ev::setProperty(bro->get(), "table", tbl.get());
     }
-#if BRO_WITH_3D
     {
         // The SDF tracer's cached pipelines go before the engine's device.
         // Once per engine.
@@ -173,13 +162,10 @@ void installBroRoots(engine::Engine& engine) {
             engine.addShutdownHook([] { scene::SdfGpuTracer::releasePipelines(); });
         }
     }
-#endif
-#if BRO_WITH_STEAM
     {
         ev::Persistent steam(makeBroSteamValue());
         ev::setProperty(bro->get(), "steam", steam.get());
     }
-#endif
     {
         ev::Persistent menu(makeBroMenuValue());
         ev::setProperty(bro->get(), "menu", menu.get());
@@ -199,113 +185,24 @@ void installBroRoots(engine::Engine& engine) {
     }
     attachBroSolveApis(bro->get());
 
-    // Feature-gated unavailable namespace stubs (Proxy throwing on any call)
-    auto setUnavailable = [&](const char* name, const char* flag) {
-        ev::Persistent stub(makeUnavailableNamespace(name, flag));
-        ev::setProperty(bro->get(), name, stub.get());
-    };
-
-#if !BRO_WITH_VIDEO && !BRO_WITH_AUDIO
-    setUnavailable("media", "BRO_WITH_VIDEO");
-#endif
-#if !BRO_WITH_NET
-    setUnavailable("net", "BRO_WITH_NET");
-#endif
     // bro.terminal: the <terminal> element's namespace (host_element_terminal.cpp).
-#if BRO_WITH_TERMINAL
     {
         ev::Persistent terminal(makeBroTerminalValue());
         ev::setProperty(bro->get(), "terminal", terminal.get());
     }
-#else
-    setUnavailable("terminal", "BRO_WITH_TERMINAL");
+
+    // Platform-gated unavailable namespace stubs (Proxy throwing on any call)
+    auto setUnavailable = [&](const char* name, const char* reason) {
+        ev::Persistent stub(makeUnavailableNamespace(name, reason));
+        ev::setProperty(bro->get(), name, stub.get());
+    };
+
+#ifndef __linux__
+    setUnavailable("seat", "only available on Linux");
+    setUnavailable("wl", "only available on Linux");
 #endif
-#if !BRO_WITH_FLORA
-    setUnavailable("flora", "BRO_WITH_FLORA");
-#endif
-#if !BRO_WITH_KERNEL
-    setUnavailable("kernel", "BRO_WITH_KERNEL");
-#endif
-#if !BRO_WITH_GAMEAI
-    setUnavailable("ai", "BRO_WITH_GAMEAI");
-#endif
-#if !BRO_WITH_3D
-    // Everything the 3D families own: bromesh's namespaces (bromesh_api is
-    // not linked, host_sibling_apis.cpp) and the scene-graph natives (not in
-    // the library, CMakeLists.txt). Without this the makeRoot placeholders
-    // would read as empty objects rather than as the documented stub.
-    setUnavailable("mesh", "BRO_WITH_3D");
-    setUnavailable("rigging", "BRO_WITH_3D");
-    setUnavailable("scene", "BRO_WITH_3D");
-    setUnavailable("terrain", "BRO_WITH_3D");
-    setUnavailable("tile_world", "BRO_WITH_3D");
-    setUnavailable("lighting", "BRO_WITH_3D");
-    setUnavailable("animation", "BRO_WITH_3D");
-    setUnavailable("gizmo", "BRO_WITH_3D");
-#endif
-#if !BRO_WITH_DYNAMICS
-    setUnavailable("dynamics", "BRO_WITH_DYNAMICS");
-#endif
-#if !BRO_WITH_AUDIO
-    // bro.mic is broaudio's (installAudio mounts it on the makeRoot
-    // placeholder); without the stub the empty placeholder would be marked
-    // available by markAvailableNamespaces and `bro.mic.start` would be
-    // undefined rather than a call that names the flag.
-    setUnavailable("mic", "BRO_WITH_AUDIO");
-#endif
-#if !BRO_WITH_LM
-    setUnavailable("lm", "BRO_WITH_LM");
-#endif
-#if !BRO_WITH_SOUNDML
-    setUnavailable("stt", "BRO_WITH_SOUNDML");
-    setUnavailable("tts", "BRO_WITH_SOUNDML");
-    setUnavailable("diar", "BRO_WITH_SOUNDML");
-    setUnavailable("rave", "BRO_WITH_SOUNDML");
-    setUnavailable("music", "BRO_WITH_SOUNDML");
-    setUnavailable("wake", "BRO_WITH_SOUNDML");
-    setUnavailable("kws", "BRO_WITH_SOUNDML");
-    setUnavailable("sense", "BRO_WITH_SOUNDML");
-    setUnavailable("gesture", "BRO_WITH_SOUNDML");
-    setUnavailable("listen", "BRO_WITH_SOUNDML");
-#endif
-#if !BRO_WITH_VISION
-    setUnavailable("vision", "BRO_WITH_VISION");
-#endif
-#if !BRO_WITH_DIFFUSION
-    setUnavailable("diffusion", "BRO_WITH_DIFFUSION");
-#endif
-#if !BRO_WITH_TENSOR
-    setUnavailable("tensor", "BRO_WITH_TENSOR");
-#endif
-#if !BRO_WITH_TRIPOSPLAT
-    setUnavailable("triposplat", "BRO_WITH_TRIPOSPLAT");
-#endif
-#if !(BRO_WITH_DIFFUSION && BRO_WITH_LM)
-    setUnavailable("motion", "BRO_WITH_DIFFUSION+BRO_WITH_LM");
-#endif
-#if !BRO_WITH_THEMES
-    setUnavailable("themes", "BRO_WITH_THEMES");
-#endif
-#if !BRO_WITH_SEARCH
-    setUnavailable("search", "BRO_WITH_SEARCH");
-#endif
-#if !BRO_WITH_SEAT
-    setUnavailable("seat", "BRO_WITH_SEAT");
-#endif
-#if !BRO_WITH_DISPLAYS
-    setUnavailable("displays", "BRO_WITH_DISPLAYS");
-#endif
-#if !BRO_WITH_COMPOSITOR
-    setUnavailable("compositor", "BRO_WITH_COMPOSITOR");
-#endif
-#if !BRO_WITH_WL
-    setUnavailable("wl", "BRO_WITH_WL");
-#endif
-#if !BRO_WITH_A11Y
-    setUnavailable("a11y", "BRO_WITH_A11Y");
-#endif
-#if !BRO_WITH_REMOTE
-    setUnavailable("remote", "BRO_WITH_REMOTE");
+#ifdef __APPLE__
+    setUnavailable("remote", "only available on Linux and Windows");
 #endif
     // Host-extension root APIs (helm desktop runtime): mounted before permission
     // gating and before unavailable-stub fallback for unmounted extensions.
@@ -343,9 +240,7 @@ void installBroRoots(engine::Engine& engine) {
     installSettingsObserver(engine);
     installBroCoreModule();
     installModelsModule();
-#if BRO_WITH_DYNAMICS
     installDynamicsModule();
-#endif
     installProfilerModule();
     registerProfilerMainThread();
 }
@@ -401,10 +296,8 @@ void markAvailableNamespaces() {
 // js/net_sync.js, js/net.js, js/motion.js, js/server.js — in the main
 // realm's order.
 // bro_core.js is not entered: it is compiled against every native and would
-// refuse to bind on a thread that registered only these. A feature this
-// build compiled out gets the same `available: false` stub the main realm
-// shows. The engine-bound namespaces (time, window, settings, the scene,
-// audio) are not here at all.
+// refuse to bind on a thread that registered only these. The engine-bound
+// namespaces (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));
     auto* native = new ev::Persistent(makeRoot({"net", "server", "motion", "vision", "dynamics"}));
@@ -413,21 +306,16 @@ void installWorkerBroRoot() {
 
     std::string err;
     bool ok = registerServerNatives(&err) && registerMotionNatives(&err) && registerVisionNatives(&err) &&
-              registerDynamicsNatives(&err);
-#if BRO_WITH_NET
-    ok = ok && registerNetNatives(&err);
-#endif
+              registerDynamicsNatives(&err) && registerNetNatives(&err);
     if (!ok) {
         LOG_ERROR("bronze_host: worker native registration failed: %s", err.c_str());
         return;
     }
 
     installWorkerSiblingApis();
-#if BRO_WITH_VISION
     // Onto the worker's own bro.vision; paths come from the caller here
     // (no bro.models in a worker).
     installVisionWildlifeModule();
-#endif
     {
         ev::Persistent math(makeBroMathValue());
         ev::setProperty(bro->get(), "math", math.get());
@@ -450,68 +338,15 @@ void installWorkerBroRoot() {
     }
     attachBroSolveApis(bro->get());
 
-    auto setUnavailable = [&](const char* name, const char* flag) {
-        ev::Persistent stub(makeUnavailableNamespace(name, flag));
+    auto setUnavailable = [&](const char* name, const char* reason) {
+        ev::Persistent stub(makeUnavailableNamespace(name, reason));
         ev::setProperty(bro->get(), name, stub.get());
     };
-#if BRO_WITH_NET
     installNetSyncModule();
     installNetModule();
-#else
-    setUnavailable("net", "BRO_WITH_NET");
-#endif
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
     installMotionModule();
-#else
-    setUnavailable("motion", "BRO_WITH_DIFFUSION+BRO_WITH_LM");
-#endif
     installServerModule();
-#if BRO_WITH_DYNAMICS
     installDynamicsModule();
-#else
-    setUnavailable("dynamics", "BRO_WITH_DYNAMICS");
-#endif
-#if !BRO_WITH_VIDEO && !BRO_WITH_AUDIO
-    setUnavailable("media", "BRO_WITH_VIDEO");
-#endif
-#if !BRO_WITH_FLORA
-    setUnavailable("flora", "BRO_WITH_FLORA");
-#endif
-#if !BRO_WITH_KERNEL
-    setUnavailable("kernel", "BRO_WITH_KERNEL");
-#endif
-#if !BRO_WITH_GAMEAI
-    setUnavailable("ai", "BRO_WITH_GAMEAI");
-#endif
-#if !BRO_WITH_3D
-    setUnavailable("mesh", "BRO_WITH_3D");
-    setUnavailable("rigging", "BRO_WITH_3D");
-#endif
-#if !BRO_WITH_LM
-    setUnavailable("lm", "BRO_WITH_LM");
-#endif
-#if !BRO_WITH_SOUNDML
-    setUnavailable("stt", "BRO_WITH_SOUNDML");
-    setUnavailable("tts", "BRO_WITH_SOUNDML");
-    setUnavailable("diar", "BRO_WITH_SOUNDML");
-    setUnavailable("rave", "BRO_WITH_SOUNDML");
-    setUnavailable("music", "BRO_WITH_SOUNDML");
-#endif
-#if !BRO_WITH_VISION
-    setUnavailable("vision", "BRO_WITH_VISION");
-#endif
-#if !BRO_WITH_DIFFUSION
-    setUnavailable("diffusion", "BRO_WITH_DIFFUSION");
-#endif
-#if !BRO_WITH_STEAM
-    setUnavailable("steam", "BRO_WITH_STEAM");
-#endif
-#if !BRO_WITH_TENSOR
-    setUnavailable("tensor", "BRO_WITH_TENSOR");
-#endif
-#if !BRO_WITH_TRIPOSPLAT
-    setUnavailable("triposplat", "BRO_WITH_TRIPOSPLAT");
-#endif
     static constexpr const char* kDesktopExtWorker[] = {
         "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",
         "mpris", "pulse", "conf", "decor", "keys", "ime",

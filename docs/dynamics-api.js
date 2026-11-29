@@ -14,7 +14,7 @@
  * Bodies and joints are small integers, reused once removed. Vectors are
  * arrays ([x, y, z]); a rotation is a quaternion [x, y, z, w]. Units are SI.
  *
- * `bro.dynamics.available` is false in a build without BRO_WITH_DYNAMICS.
+ * Always built into `bro` (`bro.dynamics.available === true`).
  */
 
 /**

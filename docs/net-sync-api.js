@@ -21,9 +21,8 @@
 // the place to create scene nodes/elements; your destroy hook is where they
 // are torn down.
 //
-// Present whenever bro.net is (main document and workers). In builds compiled
-// without BRO_WITH_NET, `bro.net.available === false` and `bro.net.sync` does
-// not exist.
+// Always built into `bro` and present wherever `bro.net` is (main document
+// and workers; `bro.net.available === true`).
 //
 // -----------------------------------------------------------------------------
 // Topology and authority model

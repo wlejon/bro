@@ -79,10 +79,7 @@ async function sustained(ms, pageToo) {
 }
 
 async function run() {
-    if (!bro.terminal || !bro.terminal.available) {
-        skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-        return;
-    }
+    assert(bro.terminal && bro.terminal.available, '<terminal> is available');
     await forMs(200);
     assert(t.cols > 60 && t.rows > 30, 'the terminal fills most of the window: ' + t.cols + 'x' + t.rows);
 

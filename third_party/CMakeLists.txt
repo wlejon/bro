@@ -87,13 +87,10 @@ bro_dependency(brasslua TARGET brasslua_bronze
 # bro is the FIRST loader of brotensor, so its backend is the one the cache
 # vars forwarded in the top-level CMakeLists.txt chose, and every later
 # sibling finds the target instead of resolving its own.
-if(BRO_WITH_TENSOR)
-    bro_dependency(brotensor)
-endif()
+bro_dependency(brotensor)
 
 # --- brokernel (the GPU language: brass to SPIR-V + native) ---
-# Every profile: the engine's own GPU stages are brokernel (the presenter's
-# included). BRO_WITH_KERNEL adds its script binding, bro.kernel.
+# The engine's own GPU stages and bro.kernel script binding use brokernel.
 # Added before broimage and broaudio so both detect TARGET brokernel.
 bro_dependency(brokernel OPTIONS BROKERNEL_BUILD_TESTS=OFF BROKERNEL_BUILD_BENCH=OFF)
 
@@ -161,77 +158,52 @@ bro_dependency(SDL TARGET SDL3-static
 bro_dependency(broaudio)
 
 # --- brolink (the agent control channel's, bromux's and broremote's transport) ---
-# Local IPC and the ssh proxy, dependency-free. Every profile: the control
-# channel (src/platform/control_socket.cpp, bro-ctl) is always built. Added
-# here, once, so bromux and broremote find the same target.
+# Local IPC and the ssh proxy, dependency-free. Added here, once, so bromux
+# and broremote find the same target.
 bro_dependency(brolink OPTIONS BROLINK_BUILD_TESTS=OFF)
 
-# --- brosearch + brothemes + bropty + bromux (the <terminal> element) ---
+# --- brosearch + brothemes + bropty + bromux (the <terminal> element + desktop substrate) ---
 # bropty is the VT emulator and PTY/ConPTY layer behind <terminal>; brosearch
-# is its regex scrollback search, brothemes its minimum-contrast adjustment,
-# bromux the server behind persistent sessions. Only their libraries are
-# built: bro's own terminal tests (src/terminal) cover the integration, and the
-# pty_child helper they drive is compiled from bropty's source by bro.
-if(BRO_WITH_TERMINAL)
-    bro_dependency(brosearch OPTIONS BROSEARCH_BUILD_TESTS=OFF BROSEARCH_BUILD_TOOLS=OFF)
-    bro_dependency(brothemes OPTIONS BROTHEMES_BUILD_TESTS=OFF BROTHEMES_BUILD_TOOLS=OFF)
-    bro_dependency(bropty OPTIONS BROPTY_BUILD_TESTS=OFF BROPTY_BUILD_TOOLS=OFF)
-    # Its `bromux` executable (the server the client starts on demand) lands
-    # beside bro.
-    bro_dependency(bromux OPTIONS BROMUX_BUILD_TESTS=OFF)
-    # MSVC links an executable that exports symbols with an import library
-    # named after it in its ARCHIVE directory: for the `bromux` server that
-    # is <config>/bromux.lib, the static library it links, and the link fails
-    # (LNK1149). Name the import library apart.
-    if(TARGET bromux_cli AND MSVC)
-        set_target_properties(bromux_cli PROPERTIES ARCHIVE_OUTPUT_NAME bromux_cli)
-    endif()
+# is its regex scrollback search (and bro.search), brothemes its minimum-contrast
+# adjustment (and bro.themes), bromux the server behind persistent sessions.
+# Only their libraries are built: bro's own terminal tests (src/terminal) cover
+# the integration, and the pty_child helper they drive is compiled from
+# bropty's source by bro.
+bro_dependency(brosearch OPTIONS BROSEARCH_BUILD_TESTS=OFF BROSEARCH_BUILD_TOOLS=OFF)
+bro_dependency(brothemes OPTIONS BROTHEMES_BUILD_TESTS=OFF BROTHEMES_BUILD_TOOLS=OFF)
+bro_dependency(bropty OPTIONS BROPTY_BUILD_TESTS=OFF BROPTY_BUILD_TOOLS=OFF)
+# Its `bromux` executable (the server the client starts on demand) lands
+# beside bro.
+bro_dependency(bromux OPTIONS BROMUX_BUILD_TESTS=OFF)
+# MSVC links an executable that exports symbols with an import library
+# named after it in its ARCHIVE directory: for the `bromux` server that
+# is <config>/bromux.lib, the static library it links, and the link fails
+# (LNK1149). Name the import library apart.
+if(TARGET bromux_cli AND MSVC)
+    set_target_properties(bromux_cli PROPERTIES ARCHIVE_OUTPUT_NAME bromux_cli)
 endif()
 
 # --- bromesh (mesh generation + manipulation library) ---
-# Backs the 3D scene graph (mesh/terrain/tile nodes); broflora forces 3D on.
-if(BRO_WITH_3D)
-    bro_dependency(bromesh)
-endif()
+bro_dependency(bromesh)
 
 # --- broflora (ecosystem simulation: Makowski et al. "Synthetic Silviculture") ---
-if(BRO_WITH_FLORA)
-    bro_dependency(broflora)
-endif()
+bro_dependency(broflora)
 
 # --- brogameagent (game AI: navmesh, pathfinding, steering, behavior trees) ---
-# Embedded by value in the 3D scene graph, so 3D forces GAMEAI on.
-if(BRO_WITH_GAMEAI)
-    bro_dependency(brogameagent)
-endif()
+bro_dependency(brogameagent)
 
 # --- The AI tower ---
 # brolm before brosoundml (a brosoundml tokenizer links a brolm one) and before
 # brodiffusion, which also needs brovisionml (TripoSplat).
-if(BRO_WITH_LM)
-    bro_dependency(brolm)
-endif()
-if(BRO_WITH_SOUNDML)
-    bro_dependency(brosoundml)
-endif()
-if(BRO_WITH_VISION)
-    bro_dependency(brovisionml)
-endif()
-if(BRO_WITH_DIFFUSION)
-    bro_dependency(brodiffusion)
-endif()
+bro_dependency(brolm)
+bro_dependency(brosoundml)
+bro_dependency(brovisionml)
+bro_dependency(brodiffusion)
 
 # --- Desktop substrate ---
-if(BRO_WITH_THEMES)
-    bro_dependency(brothemes OPTIONS BROTHEMES_BUILD_TESTS=OFF BROTHEMES_BUILD_TOOLS=OFF)
-endif()
-if(BRO_WITH_SEARCH)
-    bro_dependency(brosearch OPTIONS BROSEARCH_BUILD_TESTS=OFF BROSEARCH_BUILD_TOOLS=OFF)
-endif()
-
 # brodbus: the shared sd-bus layer of broseat on Linux (libsystemd).
-set(_bro_wants_brodbus OFF)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BRO_WITH_SEAT)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_bro_wants_brodbus OFF)
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
         pkg_check_modules(_bro_libsystemd QUIET libsystemd)
@@ -239,42 +211,33 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BRO_WITH_SEAT)
             set(_bro_wants_brodbus ON)
         endif()
     endif()
-endif()
-if(_bro_wants_brodbus)
-    bro_dependency(brodbus OPTIONS BRODBUS_BUILD_TESTS=OFF)
-endif()
-
-if(BRO_WITH_SEAT)
+    if(_bro_wants_brodbus)
+        bro_dependency(brodbus OPTIONS BRODBUS_BUILD_TESTS=OFF)
+    endif()
     bro_dependency(broseat OPTIONS BROSEAT_BUILD_TESTS=OFF)
 endif()
-if(BRO_WITH_DISPLAYS)
-    bro_dependency(brodisplays OPTIONS BRODISPLAYS_BUILD_TESTS=OFF)
+bro_dependency(brodisplays OPTIONS BRODISPLAYS_BUILD_TESTS=OFF)
+if(EXISTS "$ENV{HOME}/opt/bc-wlr/lib/pkgconfig/wlroots-0.18.pc")
+    set(ENV{PKG_CONFIG_PATH} "$ENV{HOME}/opt/bc-wlr/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 endif()
-if(BRO_WITH_COMPOSITOR)
-    if(EXISTS "$ENV{HOME}/opt/bc-wlr/lib/pkgconfig/wlroots-0.18.pc")
-        set(ENV{PKG_CONFIG_PATH} "$ENV{HOME}/opt/bc-wlr/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
-    endif()
-    # Its scripted Wayland clients (bc_wl_client, ...) come with bro's tests,
-    # beside bro-headless: the compositor tests drive them against bro's
-    # server, built from the same brocompositor.
-    bro_dependency(brocompositor OPTIONS BROCOMPOSITOR_BUILD_TESTS=OFF
-                   BROCOMPOSITOR_BUILD_TEST_CLIENTS=${BRO_BUILD_TESTS})
-    # The dependency is EXCLUDE_FROM_ALL; the clients are part of a test build.
-    if(TARGET bc_wl_client)
-        add_custom_target(bro_wl_test_clients ALL)
-        add_dependencies(bro_wl_test_clients bc_wl_client bc_wl_input_client bc_wl_session_client)
-    endif()
-    if(WIN32 AND TARGET brocompositor_win AND EXISTS "${CMAKE_BINARY_DIR}/cppwinrt")
-        target_include_directories(brocompositor_win PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
-    endif()
+# Its scripted Wayland clients (bc_wl_client, ...) come with bro's tests,
+# beside bro-headless: the compositor tests drive them against bro's
+# server, built from the same brocompositor.
+bro_dependency(brocompositor OPTIONS BROCOMPOSITOR_BUILD_TESTS=OFF
+               BROCOMPOSITOR_BUILD_TEST_CLIENTS=${BRO_BUILD_TESTS})
+# The dependency is EXCLUDE_FROM_ALL; the clients are part of a test build.
+if(TARGET bc_wl_client)
+    add_custom_target(bro_wl_test_clients ALL)
+    add_dependencies(bro_wl_test_clients bc_wl_client bc_wl_input_client bc_wl_session_client)
 endif()
-if(BRO_WITH_WL)
+if(WIN32 AND TARGET brocompositor_win AND EXISTS "${CMAKE_BINARY_DIR}/cppwinrt")
+    target_include_directories(brocompositor_win PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     bro_dependency(browl OPTIONS BROWL_BUILD_TESTS=OFF)
 endif()
-if(BRO_WITH_A11Y)
-    bro_dependency(broa11y OPTIONS BROA11Y_BUILD_TESTS=OFF)
-endif()
-if(BRO_WITH_DMABUF)
+bro_dependency(broa11y OPTIONS BROA11Y_BUILD_TESTS=OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     bro_dependency(brodmabuf OPTIONS BRODMABUF_BUILD_TESTS=OFF)
 endif()
 
@@ -282,7 +245,7 @@ endif()
 # brovideo is the hardware video codec layer (VA-API, Media Foundation) that
 # broremote streams the composited frame through; on Linux it takes brodmabuf
 # from above. broremote's own tools, viewer and tests build in its own tree.
-if(BRO_WITH_REMOTE)
+if(NOT APPLE)
     bro_dependency(brovideo OPTIONS BROVIDEO_BUILD_TESTS=OFF)
     bro_dependency(broremote OPTIONS BROREMOTE_BUILD_TESTS=OFF BROREMOTE_BUILD_TOOLS=OFF
                                      BROREMOTE_BUILD_VIEWER=OFF)
@@ -291,17 +254,13 @@ endif()
 # --- Box3D ---
 # The fork (wlejon/box3d) of Erin Catto's rigid-body engine, under src/dynamics.
 # Added as a subproject it builds its library alone: no samples, tests or docs.
-if(BRO_WITH_DYNAMICS AND NOT TARGET box3d)
+if(NOT TARGET box3d)
     bro_dependency(box3d TARGET box3d)
 endif()
 
 # --- GameNetworkingSockets (via vcpkg) ---
-# Gated: this is one of only two vcpkg dependencies, so a minimal (net-off)
-# build needs no vcpkg for it.
-if(BRO_WITH_NET)
-    find_package(Protobuf CONFIG REQUIRED)
-    find_package(GameNetworkingSockets CONFIG REQUIRED)
-endif()
+find_package(Protobuf CONFIG REQUIRED)
+find_package(GameNetworkingSockets CONFIG REQUIRED)
 
 # --- Skia (pre-built, optional) ---
 include(skia/skia.cmake)

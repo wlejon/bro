@@ -15,12 +15,10 @@
 #include "eye/eye_scene.h"
 #include "eye/eye_visualize.h"
 
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
 #include "scene/vulkan/frame/scene_view_inspect.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -93,10 +91,6 @@ Value jsEyeAudit(Value, std::span<const Value> a) {
 }
 
 Value jsEyeScene(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.scene is unavailable: compiled without BRO_WITH_3D");
-#else
     auto* eng = hostEngine();
     if (!eng) {
         return ev::throwError("bro.eye.scene is unavailable in Worker realms");
@@ -162,7 +156,6 @@ Value jsEyeScene(Value, std::span<const Value> a) {
     }
     o.set("frame", measurementToJs(r.frame));
     return o.get();
-#endif
 }
 
 Value jsEyeVisualize(Value, std::span<const Value> a) {
@@ -210,7 +203,6 @@ Value jsEyeVisualize(Value, std::span<const Value> a) {
     Value src = argAt(a, 0);
     std::string err;
 
-#if BRO_WITH_3D
     if (vopts.mode == "turntable" || vopts.mode == "raking") {
         EyeVisualResult sceneSheetRes;
         std::string sceneErr;
@@ -267,7 +259,6 @@ Value jsEyeVisualize(Value, std::span<const Value> a) {
             }
         }
     }
-#endif
 
     if (ownedImages.empty()) {
         if (hostIsArray(src)) {
@@ -290,7 +281,6 @@ Value jsEyeVisualize(Value, std::span<const Value> a) {
     }
 
     if (vopts.mode == "audit") {
-#if BRO_WITH_3D
         bool handledScene = false;
         if (ev::isObject(src)) {
             if (void* raw = ev::handleData(src)) {
@@ -307,13 +297,6 @@ Value jsEyeVisualize(Value, std::span<const Value> a) {
             vopts.audit = &ownedAudit;
             vopts.issueCoordScale = hostEngine()->renderScale();
         }
-#else
-        if (hostEngine()) {
-            ownedAudit = auditDocument(*hostEngine(), {});
-            vopts.audit = &ownedAudit;
-            vopts.issueCoordScale = hostEngine()->renderScale();
-        }
-#endif
     }
 
     if (vopts.mode == "rails" && hostEngine()) {

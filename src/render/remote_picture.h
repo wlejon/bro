@@ -98,7 +98,7 @@ struct DmabufPlaneDesc {
 class DmabufPictureBridge {
 public:
     /// Main thread. Null (with *err saying why) where it cannot work: not
-    /// Linux / BRO_WITH_DMABUF, or the Vulkan device lacks DMA-BUF import.
+    /// Linux, or the Vulkan device lacks DMA-BUF import.
     static std::shared_ptr<DmabufPictureBridge> create(VulkanContext& context, std::string* err);
     ~DmabufPictureBridge();
     DmabufPictureBridge(const DmabufPictureBridge&) = delete;

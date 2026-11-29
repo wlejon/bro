@@ -6,9 +6,7 @@
 // docs/terminal-api.js). The emulator, its child process and the thread that
 // joins them are a terminal::TermSession (src/terminal), and the drawing is a
 // terminal::TermPainter. This header names neither, so dom/ and every other
-// includer compile the same whether or not BRO_WITH_TERMINAL is on; in a build
-// without it the controller is an inert box (available() is false, no session
-// exists; el_terminal_off.cpp).
+// includer compile cleanly without pulling in terminal internals.
 //
 // The implementation is split by concern: el_terminal.cpp (font, layout,
 // the child, keys, the per-frame pump), el_terminal_layer.cpp (the paint,
@@ -50,7 +48,7 @@ public:
     ElTerminal(const ElTerminal&) = delete;
     ElTerminal& operator=(const ElTerminal&) = delete;
 
-    // Compiled in (BRO_WITH_TERMINAL)?
+    // Terminal support compiled in (always true).
     static bool available();
 
     void setElement(dom::Element* el) { elem_ = el; }

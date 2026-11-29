@@ -122,10 +122,6 @@ bool registerDunderBroNatives(std::string* error);
 inline bool registerMeshNatives(std::string*) { return true; }
 bool registerNetNatives(std::string* error);
 inline bool registerRiggingNatives(std::string*) { return true; }
-// The dynamics natives are in the library only with BRO_WITH_DYNAMICS
-// (CMakeLists.txt); without it there is nothing to register and
-// js/dynamics.js is not entered.
-#if BRO_WITH_DYNAMICS
 // bro.dynamics (native_dynamics.cpp, natives/dynamics/): worlds of
 // dynamics::World, each the thread's that made it.
 bool registerDynamicsNatives(std::string* error);
@@ -135,9 +131,6 @@ dynamics::World* dynamicsWorld(int32_t id);
 // The world of an option holding a bro.dynamics World (`fromDynamics`, a ground follow's
 // `world`); -1 when it holds none.
 int32_t dynamicsWorldId(bronze::Value world);
-#else
-inline bool registerDynamicsNatives(std::string*) { return true; }
-#endif
 bool registerAnimationNatives(std::string* error);
 bool registerTerrainNatives(std::string* error);
 bool registerTileWorldNatives(std::string* error);

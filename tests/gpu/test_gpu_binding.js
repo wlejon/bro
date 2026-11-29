@@ -1,10 +1,8 @@
 // Binding tests for bro.gpu — the always-present runtime GPU-backend probe.
 // bro.gpu never loads weights, so the whole surface is testable here:
 // available/backend/devices shape, memoryInfo/deviceName/trim contracts, and
-// cross-property consistency. When built without BRO_WITH_TENSOR the namespace
-// is a static stub, but it is deliberately behaviorally identical to a real
-// CPU-only binding (available:false, backend:'cpu', devices:['cpu'], probe
-// methods returning null/null/false) — so one contract covers both builds.
+// cross-property consistency. On GPU-less hosts, available is false,
+// backend is 'cpu', devices is ['cpu'], and probe methods return null/null/false.
 
 assert(typeof bro === 'object', 'bro global exists');
 assert(bro.gpu !== undefined && bro.gpu !== null, 'bro.gpu namespace exists');

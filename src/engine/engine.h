@@ -88,9 +88,7 @@ private:
 public:
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
     using SelectionSnapshot = bro::engine::SelectionSnapshot; using WebGLEntry = bro::engine::WebGLEntry;
-#if BRO_WITH_3D
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
-#endif
     using TouchContact = bro::engine::TouchContact; using GestureState = bro::engine::GestureState;
     using EditableComposition = bro::engine::EditableComposition; using IframeDoc = bro::engine::IframeDoc;
     using SystemDocument = bro::engine::SystemDocument; using WindowHost = bro::engine::WindowHost; using WindowHostOptions = bro::engine::WindowHostOptions;
@@ -332,11 +330,7 @@ public:
 
     // Headless & DOM API
     dom::Document* document() const { return document_.get(); }
-#if BRO_WITH_A11Y
     a11y::AccessibilityBridge* a11yBridge() const { return a11yBridge_.get(); }
-#else
-    a11y::AccessibilityBridge* a11yBridge() const { return nullptr; }
-#endif
     render::Renderer* renderer() const { return renderer_.get(); }
 
     dom::ListenerHandle addWindowEventListener(const std::string& type,
@@ -437,13 +431,8 @@ public:
     AudioInference* audioInference();
     const AudioInference* audioInference() const { return audioInference_.get(); }
     AudioInference* existingAudioInference() const { return audioInference_.get(); }
-#if BRO_WITH_STEAM
     steam::SteamService* steamService();
     const steam::SteamService* steamService() const { return steamService_.get(); }
-#else
-    steam::SteamService* steamService() { return nullptr; }
-    const steam::SteamService* steamService() const { return nullptr; }
-#endif
     /// What this process costs and who holds it (engine_memory.cpp, `bro-ctl
     /// mem`): private/shared memory by kind of mapping, threads by name, the C
     /// heap, GPU memory, the JS heap, Skia's caches, the subsystems running.
@@ -599,11 +588,9 @@ public:
     std::vector<std::string> overlayPanelNames() const;
     void dispatchClickOn(dom::Element* target);
 
-#if BRO_WITH_3D
     GizmoManager& gizmo() { return *gizmo_; }
     const GizmoManager& gizmo() const { return *gizmo_; }
     scene::CullStats sceneCullStats() const;
-#endif
 
     MenuBar& menuBar() { return menuBar_; }
     const MenuBar& menuBar() const { return menuBar_; }

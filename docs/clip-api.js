@@ -16,7 +16,7 @@
  *
  * Gated by the `clip` capability (docs/apps.md, Permissions): an app that declares it in
  * bro.json's `permissions` is asked at first touch; until granted it is the unavailable stub.
- * Compiled in with `BRO_WITH_CLIP`.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

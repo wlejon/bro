@@ -1,7 +1,6 @@
 #pragma once
 
 // ElTerminal's state, shared by its implementation files (el_terminal*.cpp).
-// Compiled-in builds only (BRO_WITH_TERMINAL).
 
 #include "layout/el_terminal.h"
 #include "layout/term_layer.h"

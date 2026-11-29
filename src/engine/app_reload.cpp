@@ -10,10 +10,8 @@
 #include "layout/el_terminal.h"
 #include "layout/element_ref_adapter.h"
 #include "render/skia_backend.h"
-#if BRO_WITH_3D
 #include "engine/gizmo.h"
 #include "scene/scene_graph.h"
-#endif
 #include "webgl/webgl2_context.h"
 #include "util/log.h"
 #include "util/time.h"
@@ -25,12 +23,8 @@
 #include "bronze_host/host_js_modules.h"
 #include "embed/embed.h"
 #include "api/fs_watch.h"
-#if BRO_WITH_COMPOSITOR
 #include <brocompositor/api.h>
-#endif
-#if BRO_WITH_A11Y
 #include "a11y/a11y_bridge.h"
-#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -351,10 +345,8 @@ void Engine::performAppReload() {
     resetMenuBarDefaults();
     onMenuChanged();
 
-#if BRO_WITH_3D
     if (gizmo_) gizmo_->clearCallbacks();
     clearSceneGraphs();
-#endif
 
     inspector_.selected = nullptr;
     inspector_.pickerHover = nullptr;
@@ -420,12 +412,10 @@ void Engine::performAppReload() {
         loadedFontsEpoch_.fetch_add(1, std::memory_order_release);
     }
 
-#if BRO_WITH_A11Y
     if (a11yBridge_) {
         a11yBridge_->shutdown();
         a11yBridge_.reset();
     }
-#endif
     if (document_) {
         bro::bronze_host::clearHostElementsForDocument(document_.get());
     }
@@ -450,12 +440,10 @@ void Engine::performAppReload() {
     bro::bronze_host::clearMenuHandlers();
     bro::bronze_host::shutdownSiblingApisForReload();
     if (onShutdownForReload_) onShutdownForReload_();
-#if BRO_WITH_COMPOSITOR
     // The compositor outlives the page (a shell host reloading its shell):
     // the old page's listeners and edge reservations go with it, or the new
     // page's bar would be reserved on top of the old one's.
     brocompositor::api::resetCompositorScript();
-#endif
 
     // The registry of module namespaces the page published goes with it.
     // Kept, it would make the new page's compile bind every file the old one

@@ -17,9 +17,7 @@
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_telemetry.h"
 #include "engine/engine.h"
-#if BRO_WITH_3D
 #include "scene/scene_renderer.h"
-#endif
 #include "natives/dunder_bro/native_dunder_bro_decl.h"
 
 #include <cstdio>
@@ -68,7 +66,6 @@ double windowHeight(int32_t i) { auto* w = windowAt(i); return w ? w->height : 0
 bool windowFocused(int32_t i) { auto* w = windowAt(i); return w && w->focused; }
 bool windowMinimized(int32_t i) { auto* w = windowAt(i); return w && w->minimized; }
 
-#if BRO_WITH_3D
 scene::CullStats cull() {
     auto* eng = hostEngine();
     return eng ? eng->sceneCullStats() : scene::CullStats{};
@@ -90,7 +87,6 @@ double sceneShadowCulled() { return cull().shadowCulled; }
 double sceneShadowPagesNeeded() { return cull().shadowPagesNeeded; }
 double sceneShadowPagesDrawn() { return cull().shadowPagesDrawn; }
 double sceneShadowPagesResident() { return cull().shadowPagesResident; }
-#endif
 
 // ---- bronze (runtime telemetry) --------------------------------------------
 
@@ -226,7 +222,6 @@ double bro_dunder_bro_perf_windowHeight(int32_t index) { return windowHeight(ind
 bool bro_dunder_bro_perf_windowFocused(int32_t index) { return windowFocused(index); }
 bool bro_dunder_bro_perf_windowMinimized(int32_t index) { return windowMinimized(index); }
 
-#if BRO_WITH_3D
 double bro_dunder_bro_scene_meshDrawn_get(void) { return sceneMeshDrawn(); }
 double bro_dunder_bro_scene_meshCulled_get(void) { return sceneMeshCulled(); }
 double bro_dunder_bro_scene_instancedDrawn_get(void) { return sceneInstancedDrawn(); }
@@ -244,7 +239,6 @@ double bro_dunder_bro_scene_shadowCulled_get(void) { return sceneShadowCulled();
 double bro_dunder_bro_scene_shadowPagesNeeded_get(void) { return sceneShadowPagesNeeded(); }
 double bro_dunder_bro_scene_shadowPagesDrawn_get(void) { return sceneShadowPagesDrawn(); }
 double bro_dunder_bro_scene_shadowPagesResident_get(void) { return sceneShadowPagesResident(); }
-#endif
 
 double bro_dunder_bro_bronze_heapUsedBytes_get(void) { return heapUsedBytes(); }
 double bro_dunder_bro_bronze_heapCommittedBytes_get(void) { return heapCommittedBytes(); }

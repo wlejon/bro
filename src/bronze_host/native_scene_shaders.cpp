@@ -3,9 +3,7 @@
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_rooted.h"
-#if BRO_WITH_KERNEL
 #include "bronze_host/host_kernel_gpu.h"
-#endif
 #include <bromesh/mesh_data.h>
 #include <bromesh/manipulation/normals.h>
 #include <bromesh/api.h>
@@ -398,9 +396,7 @@ bool bro_scene_SceneNode_setShaderBuffer(void* self, const char* name, uint64_t 
     const Rooted value(ev::fromBits(bufferBits));
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
     if (!ev::isNull(value) && !ev::isUndefined(value)) {
-#if BRO_WITH_KERNEL
         buffer = computeBufferOf(value);
-#endif
         if (!buffer) {
             ev::throwTypeError("setShaderBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
             return false;
@@ -423,9 +419,7 @@ bool bro_scene_SceneNode_setInstanceCountBuffer(void* self, uint64_t bufferBits,
     const Rooted value(ev::fromBits(bufferBits));
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
     if (!ev::isNull(value) && !ev::isUndefined(value)) {
-#if BRO_WITH_KERNEL
         buffer = computeBufferOf(value);
-#endif
         if (!buffer) {
             ev::throwTypeError("setInstanceCountBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
             return false;
@@ -446,9 +440,7 @@ bool bro_scene_SceneNode_setInstanceCullSpheres(void* self, uint64_t bufferBits,
     const Rooted value(ev::fromBits(bufferBits));
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
     if (!ev::isNull(value) && !ev::isUndefined(value)) {
-#if BRO_WITH_KERNEL
         buffer = computeBufferOf(value);
-#endif
         if (!buffer) {
             ev::throwTypeError("setInstanceCullSpheres: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
             return false;
@@ -484,9 +476,7 @@ bool bro_scene_SceneNode_setShaderTextureBuffer(void* self, const char* name, ui
     if (!n || !name) return false;
     const Rooted value(ev::fromBits(bufferBits));
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
-#if BRO_WITH_KERNEL
     buffer = computeBufferOf(value);
-#endif
     if (!buffer) {
         ev::throwTypeError("setShaderTexture: buffer is not a KernelBuffer (bro.kernel.createBuffer)");
         return false;

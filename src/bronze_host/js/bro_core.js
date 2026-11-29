@@ -554,8 +554,7 @@
         }
         return out;
     }, undefined);
-    // The 3D cull counters exist only in a build with the scene graph
-    // (BRO_WITH_3D); the namespace object is there exactly when they are.
+    // The 3D cull counters from the scene graph.
     if (__bro_native.perf.scene) {
         accessor(__bro.perf, 'scene', () => ({
             meshDrawn: __bro_native.perf.scene.meshDrawn,

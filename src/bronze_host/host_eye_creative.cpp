@@ -6,13 +6,11 @@
 #include "bronze_host/host_values.h"
 
 #include "eye/eye_motion.h"
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "eye/eye_clearance.h"
 #include "eye/eye_closeup.h"
 #include "eye/eye_probe.h"
 #include "scene/scene_graph.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -155,9 +153,6 @@ Value jsEyeMotion(Value, std::span<const Value> a) {
 }
 
 Value jsEyeProbe(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    return ev::throwError("bro.eye.probe requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.probe is unavailable in Worker realms");
     if (a.empty() || !ev::isObject(a[0])) {
         return ev::throwTypeError("bro.eye.probe(scene, opts?) requires a SceneGraph");
@@ -259,14 +254,9 @@ Value jsEyeProbe(Value, std::span<const Value> a) {
     }));
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 Value jsEyeClearance(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.clearance requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.clearance is unavailable in Worker realms");
     if (a.empty() || !ev::isObject(a[0])) {
         return ev::throwTypeError("bro.eye.clearance(scene, opts?) requires a SceneGraph");
@@ -345,14 +335,9 @@ Value jsEyeClearance(Value, std::span<const Value> a) {
     }));
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 Value jsEyeCloseup(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.closeup requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.closeup is unavailable in Worker realms");
     if (a.empty() || !ev::isObject(a[0])) {
         return ev::throwTypeError("bro.eye.closeup(scene, opts?) requires a SceneGraph");
@@ -423,7 +408,6 @@ Value jsEyeCloseup(Value, std::span<const Value> a) {
     }));
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 }  // namespace bro::bronze_host::eye_detail

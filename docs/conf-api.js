@@ -8,7 +8,7 @@
  * defaults, schema validation, type conversions, and asynchronous change notifications
  * across processes and threads.
  *
- * Availability: Gated by `BRO_WITH_CONF`. Check `bro.conf.available`.
+ * Availability: Hosted by `helm` (unavailable stub in standalone `bro`). Check `bro.conf.available`.
  *
  * Access: the store is the user's desktop settings, so `set` and `reset`
  * change the user's desktop configuration and need `files` (docs/apps.md,

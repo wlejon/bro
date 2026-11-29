@@ -33,7 +33,7 @@
 #include "util/log.h"
 #include "util/time.h"
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #include "render/scanout_capture.h"
 #endif
@@ -82,7 +82,7 @@ struct Recording {
     ControlCallPtr call;
     bool overflow = false;
     uint64_t lastSerial = 0;  // windowed: the presenter's last read-back present
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     std::unique_ptr<render::ScanoutCapture> capture;
 #endif
 };
@@ -351,7 +351,7 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
     r->call->ok(j.take());
 }
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 void finish(Engine& e, std::shared_ptr<Recording> r) {
     auto* kms = e.vulkanPresenter() ? e.vulkanPresenter()->kmsDirectPresenter() : nullptr;
     if (kms) kms->setFrameTap(nullptr);
@@ -454,7 +454,7 @@ void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
     if (dir.empty()) dir = controlRuntimePath("record");
     const double scale = std::clamp(call->number("scale", 0.5), 0.1, 1.0);
     if (e.displayMode() != DisplayMode::Drm) return recordWindowed(s, e, call, secs, std::move(dir), scale);
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     auto* kms = e.vulkanPresenter() ? e.vulkanPresenter()->kmsDirectPresenter() : nullptr;
     if (!kms || !e.vulkanContext()) return call->fail("record needs bro --drm (it records the scanout)");
 

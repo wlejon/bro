@@ -1,8 +1,7 @@
 #pragma once
 
 // What the engine asks of whoever drives <remoteview> elements: the remote
-// viewer (bronze_host/host_remote_view.cpp, in a build with
-// BRO_WITH_REMOTE). The engine knows the element (layout::ElRemoteView) and
+// viewer (bronze_host/host_remote_view.cpp). The engine knows the element (layout::ElRemoteView) and
 // where its layer goes; the host owns the session, its pictures and the wire.
 // Main thread throughout.
 //

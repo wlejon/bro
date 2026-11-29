@@ -1,8 +1,7 @@
 name: Nightly
 
-# Builds the full profile (renderer + net/video/steam + AI tower) for
-# Linux / Windows / macOS-arm64 every night and publishes the binaries to a
-# single rolling "nightly" release, marked Latest. The tag is re-pointed each
+# Builds the full runtime for Linux / Windows / macOS-arm64 every night
+# and publishes the binaries to a single rolling "nightly" release, marked Latest. The tag is re-pointed each
 # run, so downloaders always find one "latest nightly". If hand-cut vX.Y.Z
 # releases resume, revisit the --latest flag in Publish below — nightly claims
 # Latest unconditionally today because it is the only channel bro ships.
@@ -64,7 +63,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # jobs: bounded -j so a heavy full-profile TU set doesn't OOM the runner.
+          # jobs: bounded -j so heavy TUs don't OOM the runner.
           # macOS-15 has ~7 GB, so 3; the 16 GB Linux/Windows runners take 4.
           - { name: linux,   os: ubuntu-24.04, cuda: true,  triplet: x64-linux,   jobs: 4 }
           - { name: windows, os: windows-2022, cuda: true,  triplet: x64-windows, jobs: 4 }
@@ -189,19 +188,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # native GPU-arch detection can't run on a GPU-less runner, so target a
-          # broad set (major cubins + newest PTX) for a widely-runnable binary.
-          GPU_ARGS=""
-          if [ "${{ matrix.cuda }}" = "true" ]; then
-            # BRO_WITH_TENSOR_CUDA is ON by default in full on Linux/Windows
-            # (pure-C++ Brass MIR -> PTX JIT + dynamic driver loader; no CUDA
-            # Toolkit installation required), passed explicitly here for clarity.
-            GPU_ARGS="-DBRO_WITH_TENSOR_CUDA=ON"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            # macOS: compile the Metal backend IN (also opt-in, same reason). Metal
-            # is always present on Apple hardware, so no toolkit install is needed.
-            GPU_ARGS="-DBRO_WITH_TENSOR_METAL=ON"
-          fi
           GEN_ARGS="-G Ninja"
           if [ "$RUNNER_OS" = "Windows" ]; then
             # Ninja (with the MSVC env set above) so the sccache compiler launcher
@@ -212,12 +198,10 @@ jobs:
             GEN_ARGS="-G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
           fi
           cmake -B build \
-            -DBRO_PROFILE=full \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            $GPU_ARGS \
             $GEN_ARGS
 
       - name: Build

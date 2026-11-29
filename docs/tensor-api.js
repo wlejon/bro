@@ -27,12 +27,10 @@
 //   bro.tensor.backend     // "cpu" | "cuda" | "vulkan" | "metal" (lowercased device
 //                          //  name, "cuda:1" on a non-default CUDA device)
 //
-// `available` is true whenever bro was built with BRO_WITH_TENSOR (the `full`
-// profile). When bro is built without it, bro.tensor is the compiled-out stub
-// `{ available: false }` and nothing else is there, so guard every use. With
-// tensor compiled in but no GPU backend, `backend` reads "cpu" and the ops
-// still run, just on the CPU. Gate heavy ML work on `backend !== "cpu"` (or
-// on `bro.gpu.available`), never on `available` alone.
+// `bro.tensor` is always built into `bro` (`available === true`). When no GPU
+// backend is active at runtime, `backend` reads "cpu" and the ops still run,
+// just on the CPU. Gate heavy ML work on `backend !== "cpu"` (or on
+// `bro.gpu.available`), never on `available` alone.
 //
 // Dtypes (bro.tensor.dtype):
 //   fp32 0   fp16 1   int8 2   int32 3   bf16 4   f64 5
@@ -848,7 +846,7 @@ gpu.adamStep(param, grad, m, v, lr, beta1, beta2, eps, step);
 // -----------------------------------------------------------------------------
 //
 //   bro.tensor.init();
-//   if (!bro.tensor.available) throw new Error('built without BRO_WITH_TENSOR');
+//   if (!bro.tensor.available) throw new Error('bro.tensor unavailable');
 //
 //   const B = 32, D_in = 16, D_out = 4;
 //   const W  = bro.tensor.createTensor(D_out, D_in);

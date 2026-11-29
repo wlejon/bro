@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <utility>
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_HAVE_LIBINPUT
+#if defined(__linux__) && BRO_HAVE_LIBINPUT
 #include <libinput.h>
 #include <libudev.h>
 #endif
@@ -108,7 +108,7 @@ private:
     uint8_t shiftMask_ = 0, ctrlMask_ = 0, altMask_ = 0, guiMask_ = 0;
     std::unordered_map<int, std::pair<float, float>> touchSlots_;
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_HAVE_LIBINPUT
+#if defined(__linux__) && BRO_HAVE_LIBINPUT
     struct udev* udev_ = nullptr;
     struct libinput* li_ = nullptr;
 #endif

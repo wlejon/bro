@@ -6,9 +6,9 @@
 // This is only the element's side: a process-unique id the layer break names
 // (render::RemoteViewLayerSource), the stream size as the intrinsic size,
 // and the capture state. The session, its pictures and its input belong to
-// the engine's RemoteViewHost (bronze_host/host_remote_view.cpp, in a build
-// with BRO_WITH_REMOTE), which finds the controller by id. Main thread
-// only, except getContentSize() (layout's thread), which reads two atomics.
+// the engine's RemoteViewHost (bronze_host/host_remote_view.cpp), which finds
+// the controller by id. Main thread only, except getContentSize() (layout's
+// thread), which reads two atomics.
 
 #include <atomic>
 #include <cstdint>

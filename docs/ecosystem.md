@@ -27,35 +27,35 @@ desktop libs  (bro)  brodisplays brocompositor broa11y broseat brodmabuf brodbus
 | [bronze](https://github.com/wlejon/bronze) | JavaScript compiler and shared runtime: AOT to native modules, plus in-process JIT. bro runs every app's script through it | brass | Windows x64, Linux x64, macOS arm64 |
 | [brass](https://github.com/wlejon/brass) | Code-generation backend, GPU compiler, formal verification & runtime: MIR, JIT/AOT for x86-64 and AArch64, SPIR-V / PTX / MSL GPU targets, bitvector SMT solver, moving GC | none | Windows, Linux, macOS |
 | [brasslua](https://github.com/wlejon/brasslua) | Lua 5.4 JIT/AOT compiler and runtime on `brass` with shared `brass::gc::Heap` and `bronze::embed` bridge (`brasslua_bronze`) | brass, bronze (optional) | Windows, Linux, macOS |
-| [brokernel](https://github.com/wlejon/brokernel) | The kernel language for world code: one WGSL-like source (modules, generics, f64, grids and stencils) compiled through brass to SPIR-V for the GPU and native code for the CPU, with FastNoise2's nodes as `std::noise`; bro mounts its binding as `bro.kernel` (`BRO_WITH_KERNEL`) | brass, bronze for its JS binding (FastNoise2 for its tests and bench) | Windows, Linux, macOS |
+| [brokernel](https://github.com/wlejon/brokernel) | The kernel language for world code: one WGSL-like source (modules, generics, f64, grids and stencils) compiled through brass to SPIR-V for the GPU and native code for the CPU, with FastNoise2's nodes as `std::noise`; bro mounts its binding as `bro.kernel` | brass, bronze for its JS binding (FastNoise2 for its tests and bench) | Windows, Linux, macOS |
 
 ## Engine libraries (linked by bro)
 
 Each has a JavaScript binding, `<name>_api` under its own `src/api/`, that bro mounts (bromath and htmlayout have none). Those bindings need bronze and brass beside the library.
 
-| Repo | Role | Depends on | bro gate |
-|------|------|------------|----------|
-| [bromath](https://github.com/wlejon/bromath) | Header-only math: vectors, quaternions, matrices, transforms, colour, curves, RNG/hash, spatial hash | none | always |
-| [htmlayout](https://github.com/wlejon/htmlayout) | HTML5 parsing, CSS cascade and selectors, block/inline/flex/grid layout, hit testing | none | always |
-| [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), FastNoise2, bronze, brass | always |
-| [box3d](https://github.com/wlejon/box3d) | The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own | none | `BRO_WITH_DYNAMICS` |
-| [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT) bro builds: positions relative to a double origin, so a field's fine octaves hold far from zero. Its default branch is `master`; no JavaScript binding of its own (brokit's `FastNoise`) | none | always (`FastNoise`) |
-| [broimage](https://github.com/wlejon/broimage) | Image decode/encode, geometric and colour ops, composable typed-buffer kernels, ML preprocessing | bromath, brotensor (optional), bronze, brass | always |
-| [broaudio](https://github.com/wlejon/broaudio) | Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3 | bromath, bronze, brass | `BRO_WITH_AUDIO` |
-| [bromesh](https://github.com/wlejon/bromesh) | Mesh generation, CSG, simplification, rigging, glTF/FBX/STL I/O | bromath, bronze, brass | `BRO_WITH_3D` |
-| [broflora](https://github.com/wlejon/broflora) | Plant ecosystem simulation emitting branch and foliage geometry | bromath, bromesh, bronze, brass | `BRO_WITH_FLORA` |
-| [brotensor](https://github.com/wlejon/brotensor) | One tensor type, device-neutral ops including training; CPU always, CUDA / Metal / Vulkan optional | bronze, brass | `BRO_WITH_TENSOR` |
-| [brogameagent](https://github.com/wlejon/brogameagent) | Game AI: navigation, steering, perception, MCTS planners, an autograd-free NN stack | bromath, brotensor (NN half), bronze, brass | `BRO_WITH_GAMEAI` |
-| [brolm](https://github.com/wlejon/brolm) | Text-model inference: tokenizers, CLIP/T5 encoders, LLMs from safetensors and GGUF | bromath, brotensor, broimage, bronze, brass | `BRO_WITH_LM` |
-| [brodiffusion](https://github.com/wlejon/brodiffusion) | Diffusion inference: text-to-image, image-to-3D, text-to-motion, terrain | bromath, brotensor, brolm, broimage, brovisionml, bronze, brass | `BRO_WITH_DIFFUSION` |
-| [brosoundml](https://github.com/wlejon/brosoundml) | Audio-ML inference: TTS, STT, diarization, RAVE, keyword spotting, wake words | bromath, brotensor, broimage (for brolm), brolm, broaudio, bronze, brass | `BRO_WITH_SOUNDML` |
-| [brovisionml](https://github.com/wlejon/brovisionml) | Vision-ML inference: segmentation, depth, normals, matting, pose, ControlNet annotators | bromath, brotensor, broimage, bronze, brass | `BRO_WITH_VISION` |
+| Repo | Role | Depends on | Platforms |
+|------|------|------------|-----------|
+| [bromath](https://github.com/wlejon/bromath) | Header-only math: vectors, quaternions, matrices, transforms, colour, curves, RNG/hash, spatial hash | none | Windows, Linux, macOS |
+| [htmlayout](https://github.com/wlejon/htmlayout) | HTML5 parsing, CSS cascade and selectors, block/inline/flex/grid layout, hit testing | none | Windows, Linux, macOS |
+| [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), FastNoise2, bronze, brass | Windows, Linux, macOS |
+| [box3d](https://github.com/wlejon/box3d) | The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own | none | Windows, Linux, macOS |
+| [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT) bro builds: positions relative to a double origin, so a field's fine octaves hold far from zero. Its default branch is `master`; no JavaScript binding of its own (brokit's `FastNoise`) | none | Windows, Linux, macOS |
+| [broimage](https://github.com/wlejon/broimage) | Image decode/encode, geometric and colour ops, composable typed-buffer kernels, ML preprocessing | bromath, brotensor, brokernel, bronze, brass | Windows, Linux, macOS |
+| [broaudio](https://github.com/wlejon/broaudio) | Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3 | bromath, brokernel, bronze, brass | Windows, Linux, macOS |
+| [bromesh](https://github.com/wlejon/bromesh) | Mesh generation, CSG, simplification, rigging, glTF/FBX/STL I/O | bromath, bronze, brass | Windows, Linux, macOS |
+| [broflora](https://github.com/wlejon/broflora) | Plant ecosystem simulation emitting branch and foliage geometry | bromath, bromesh, bronze, brass | Windows, Linux, macOS |
+| [brotensor](https://github.com/wlejon/brotensor) | One tensor type, device-neutral ops including training; CPU always, CUDA JIT + Vulkan on Linux/Windows, Metal on macOS | bronze, brass | Windows, Linux, macOS |
+| [brogameagent](https://github.com/wlejon/brogameagent) | Game AI: navigation, steering, perception, MCTS planners, an autograd-free NN stack | bromath, brotensor (NN half), bronze, brass | Windows, Linux, macOS |
+| [brolm](https://github.com/wlejon/brolm) | Text-model inference: tokenizers, CLIP/T5 encoders, LLMs from safetensors and GGUF | bromath, brotensor, broimage, bronze, brass | Windows, Linux, macOS |
+| [brodiffusion](https://github.com/wlejon/brodiffusion) | Diffusion inference: text-to-image, image-to-3D, text-to-motion, terrain | bromath, brotensor, brolm, broimage, brovisionml, bronze, brass | Windows, Linux, macOS |
+| [brosoundml](https://github.com/wlejon/brosoundml) | Audio-ML inference: TTS, STT, diarization, RAVE, keyword spotting, wake words | bromath, brotensor, broimage (for brolm), brolm, broaudio, bronze, brass | Windows, Linux, macOS |
+| [brovisionml](https://github.com/wlejon/brovisionml) | Vision-ML inference: segmentation, depth, normals, matting, pose, ControlNet annotators | bromath, brotensor, broimage, bronze, brass | Windows, Linux, macOS |
 
 All of them build and test on Windows, Linux and macOS.
 
 ## Terminal libraries (linked by bro)
 
-`brolink` is always linked (Tier 0, backing `bro-ctl` as well as `bromux` and `broremote`). `bropty` and `bromux` link under `BRO_WITH_TERMINAL` for the `<terminal>` element; neither they nor `brolink` have a JavaScript binding or depend on bro or bronze. `brosearch` and `brothemes` link under `BRO_WITH_TERMINAL` and/or `BRO_WITH_SEARCH` (`bro.search`) and `BRO_WITH_THEMES` (`bro.themes`), and their `<name>_api` bindings need bronze and brass.
+`brolink` backs `bro-ctl` as well as `bromux` and `broremote`; `bropty` and `bromux` power `<terminal>`. Neither they nor `brolink` have a JavaScript binding or depend on bro or bronze. `brosearch` (`bro.search`) and `brothemes` (`bro.themes`) also ship `<name>_api` bindings that need bronze and brass.
 
 | Repo | Role | Depends on | Platforms |
 |------|------|------------|-----------|
@@ -72,15 +72,15 @@ Standalone C++20 libraries retained in `bro` for the compositor, Wayland client/
 | Repo | Role | Depends on | Platforms | Host / gate |
 |------|------|------------|-----------|-------------|
 | [brocas](https://github.com/wlejon/brocas) | Content-addressed storage: BLAKE3, FastCDC chunking, Merkle DAG manifests, a sync wire protocol | none | Windows, Linux, macOS | — |
-| [brodisplays](https://github.com/wlejon/brodisplays) | Display configuration: enumeration, modes, scale, EDID, HDR, gamma and night light, hot-plug, test-then-revert | bronze, brass | Windows, macOS, Linux (X11 and Wayland) | `bro` (`BRO_WITH_DISPLAYS`) |
-| [brocompositor](https://github.com/wlejon/brocompositor) | Window management and compositing: a portable WM core, a shell over DWM on Windows, window tracking on macOS, a wlroots Wayland compositor on Linux whose output the host renders | brodisplays, bronze, brass | Windows, Linux, macOS | `bro` (`BRO_WITH_COMPOSITOR`) |
-| [broa11y](https://github.com/wlejon/broa11y) | Accessibility tree with AT-SPI 2, UI Automation and NSAccessibility bridges | bronze, brass | Windows, Linux, macOS | `bro` (`BRO_WITH_A11Y`) |
-| [broseat](https://github.com/wlejon/broseat) | Session and seat management: libseat / logind device access, systemd user session, XDG autostart, inhibitors | brodbus, bronze, brass | Linux | `bro` (`BRO_WITH_SEAT`) |
-| [brodmabuf](https://github.com/wlejon/brodmabuf) | GPU buffer sharing: DMA-BUF and DRM formats, GBM allocation, Vulkan external memory, DRM sync objects | none | Linux | `bro` (`BRO_WITH_DMABUF`) |
+| [brodisplays](https://github.com/wlejon/brodisplays) | Display configuration: enumeration, modes, scale, EDID, HDR, gamma and night light, hot-plug, test-then-revert | bronze, brass | Windows, macOS, Linux (X11 and Wayland) | `bro` |
+| [brocompositor](https://github.com/wlejon/brocompositor) | Window management and compositing: a portable WM core, a shell over DWM on Windows, window tracking on macOS, a wlroots Wayland compositor on Linux whose output the host renders | brodisplays, bronze, brass | Windows, Linux, macOS | `bro` |
+| [broa11y](https://github.com/wlejon/broa11y) | Accessibility tree with AT-SPI 2, UI Automation and NSAccessibility bridges | bronze, brass | Windows, Linux, macOS | `bro` |
+| [broseat](https://github.com/wlejon/broseat) | Session and seat management: libseat / logind device access, systemd user session, XDG autostart, inhibitors | brodbus, bronze, brass | Linux | `bro` (Linux) |
+| [brodmabuf](https://github.com/wlejon/brodmabuf) | GPU buffer sharing: DMA-BUF and DRM formats, GBM allocation, Vulkan external memory, DRM sync objects | none | Linux | `bro` (Linux) |
 | [brodbus](https://github.com/wlejon/brodbus) | D-Bus layer: connection setup with private bus Hello, signal matching, property caching, message containers, and test fixtures | none | Linux (Windows and macOS build stubs that report unavailable) | `bro` / `helm` |
-| [browl](https://github.com/wlejon/browl) | Wayland shell-protocol client: layer shell, session lock, foreign toplevels, screencopy, idle inhibit | bronze, brass | Linux | `bro` (`BRO_WITH_WL`) |
-| [brovideo](https://github.com/wlejon/brovideo) | Hardware video encode and decode through platform APIs only: VA-API encode and decode on Linux (H.264, HEVC, AV1; dmabuf with its acquire fence, or CPU NV12), Media Foundation encode and decode on Windows (D3D11 textures or CPU NV12; H.264, HEVC, AV1), VideoToolbox encode and decode on macOS (H.264, HEVC), the Raw codec everywhere, and a capability probe. broremote's codec layer, with no remoting concepts | brodmabuf (Linux) | Linux (VA-API), Windows (Media Foundation), macOS (VideoToolbox) | `bro` (`BRO_WITH_REMOTE`) |
-| [broremote](https://github.com/wlejon/broremote) | Remote sessions: a server the host feeds composited frames (dmabuf or CPU) and drains input from, encoding through brovideo, and the viewer's session with no window (`ViewerSession`, shown by bro's `<remoteview>`; `broremote probe` for scripted checks) that reaches it locally or over ssh. Backs `bro.remote` and `helm --remote` | brovideo, brolink, bronze, brass | Linux (VA-API), Windows (Media Foundation and Raw) | `bro` (`BRO_WITH_REMOTE`) |
+| [browl](https://github.com/wlejon/browl) | Wayland shell-protocol client: layer shell, session lock, foreign toplevels, screencopy, idle inhibit | bronze, brass | Linux | `bro` (Linux) |
+| [brovideo](https://github.com/wlejon/brovideo) | Hardware video encode and decode through platform APIs only: VA-API encode and decode on Linux (H.264, HEVC, AV1; dmabuf with its acquire fence, or CPU NV12), Media Foundation encode and decode on Windows (D3D11 textures or CPU NV12; H.264, HEVC, AV1), VideoToolbox encode and decode on macOS (H.264, HEVC), the Raw codec everywhere, and a capability probe. broremote's codec layer, with no remoting concepts | brodmabuf (Linux) | Linux (VA-API), Windows (Media Foundation), macOS (VideoToolbox) | `bro` (Linux, Windows) |
+| [broremote](https://github.com/wlejon/broremote) | Remote sessions: a server the host feeds composited frames (dmabuf or CPU) and drains input from, encoding through brovideo, and the viewer's session with no window (`ViewerSession`, shown by bro's `<remoteview>`; `broremote probe` for scripted checks) that reaches it locally or over ssh. Backs `bro.remote` and `helm --remote` | brovideo, brolink, bronze, brass | Linux (VA-API), Windows (Media Foundation and Raw) | `bro` (Linux, Windows) |
 
 ## Apps and tools
 

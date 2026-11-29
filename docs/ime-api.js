@@ -12,7 +12,7 @@
  * - Screen-aware IME candidate popup placement (`computePopupPlacement`)
  * - Prefix dictionary trie lookup and insertion (`findPrefixSuggestions`, `insertWord`)
  *
- * Mounted automatically in Bronze when `BRO_WITH_IME` is enabled.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

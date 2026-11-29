@@ -24,20 +24,14 @@
 #include <utility>
 #include <vector>
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#endif
-#if BRO_WITH_KERNEL
 #include "bronze_host/host_kernel_gpu.h"
 #include "render/kernel_canvas.h"
 #include "render/vulkan_compute.h"
-#endif
 
 namespace bro::bronze_host {
 
-#if BRO_WITH_3D
 Value createSceneGraphValue(scene::SceneGraph* sg, dom::Element* canvas);
-#endif
 
 namespace {
 
@@ -247,7 +241,6 @@ Value makeBitmapRendererContextValue(const ev::Persistent& canvasRoot, dom::Elem
     return ev::setPrototype(b.get(), proto);
 }
 
-#if BRO_WITH_KERNEL
 // KernelCanvasContext — getContext('kernel') (docs/kernel-api.js): the
 // canvas shows a KernelBuffer's texels, copied on the GPU into the image its
 // layer composites (render::KernelCanvas), after the kernels that wrote them.
@@ -296,7 +289,6 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
     Value proto = g_kernelCanvasClass.prototype();
     return ev::setPrototype(b.get(), proto);
 }
-#endif
 
 }  // namespace
 
@@ -469,7 +461,6 @@ void decorateCanvasProto(ObjectBuilder& b) {
             return ctxRoot.get();
         }
         if (type == "kernel") {
-#if BRO_WITH_KERNEL
             if (inChildCompartment()) return ev::null();
             auto* eng = hostEngine();
             if (!eng) return ev::null();
@@ -482,12 +473,8 @@ void decorateCanvasProto(ObjectBuilder& b) {
             ev::setProperty(canvasRoot.get(), "__bro_ctxkernel__", ctxRoot.get());
             cs->contextType = type;
             return ctxRoot.get();
-#else
-            return ev::null();
-#endif
         }
         if (type == "scene") {
-#if BRO_WITH_3D
             if (inChildCompartment()) return ev::null();
             auto* eng = hostEngine();
             if (!eng) return ev::null();
@@ -501,9 +488,6 @@ void decorateCanvasProto(ObjectBuilder& b) {
             ev::setProperty(canvasRoot.get(), "__bro_scene__", scnRoot.get());
             cs->contextType = type;
             return scnRoot.get();
-#else
-            return ev::null();
-#endif
         }
         if (type != "webgl2" && type != "webgl") return ev::null();
         if (inChildCompartment()) return ev::null();
@@ -606,7 +590,6 @@ Value makeCanvasElementValue(dom::Element* el) {
     return makeCanvasValue(el);
 }
 
-#if BRO_WITH_3D
 // SceneGraph.attachTo's half on the canvas (native_scene_attach.cpp): the
 // canvas enters 'scene' mode and getContext('scene') answers `scene` from now
 // on. An empty string when that is allowed; else why not (the canvas already
@@ -621,6 +604,5 @@ std::string adoptSceneContext(dom::Element* el, Value canvasValue, Value scene) 
     ev::setProperty(canvasValue, "__bro_scene__", scene);
     return "";
 }
-#endif
 
 }  // namespace bro::bronze_host

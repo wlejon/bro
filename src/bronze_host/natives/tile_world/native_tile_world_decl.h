@@ -24,8 +24,6 @@
 // result in a per-thread slot, answering nothing (or the list's length), and the
 // <op>_<member> / <op>_at natives read from that slot until the next call.
 //
-// Gate: BRO_WITH_3D (native_tile_world_register.cpp registers nothing when it is off).
-//
 // Names classes of: scene — register those subsystems first.
 #pragma once
 

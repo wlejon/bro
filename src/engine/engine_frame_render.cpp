@@ -16,12 +16,10 @@
 #include "engine/engine_drm.h"
 #include "render/software_cursor.h"
 #include "render/vulkan_presenter.h"
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -316,7 +314,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         const bool presented = presentCurrentFrame(/*mayHold=*/true);
         rec.presentMs = presented ? util::currentTimeMs() - tPresent : 0.0;
         if (!presented) rec.presentAtMs = 0.0;
-#if BRO_WITH_DMABUF
+#ifdef __linux__
         if (auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr) {
             rec.gpuWaitMs = presented ? kms->lastPresentTiming().gpuWaitMs : 0.0;
             rec.flipWaitMs = presented ? kms->lastPresentTiming().flipWaitMs : 0.0;

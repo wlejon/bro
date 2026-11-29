@@ -21,10 +21,8 @@
 #include "render/skia_backend.h"
 #include "webgl/webgl2_context.h"
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
-#endif
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkData.h>
@@ -90,10 +88,7 @@ void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
     drawTraversal_->setTerminalLayers(!promotedOnly);
     // A shell host's client windows go where its desktop level ends,
     // interleaved with the frames it draws for them (window_frames.h).
-    bool hasCompositor = false;
-#if BRO_WITH_COMPOSITOR
-    hasCompositor = isShellApp() && drmCtx_ && drmCtx_->compositor;
-#endif
+    const bool hasCompositor = isShellApp() && drmCtx_ && drmCtx_->compositor;
     const bool clientWindows = !promotedOnly && hasCompositor;
     drawTraversal_->setShellClientWindowsLayer(clientWindows);
     std::vector<layout::DrawTraversal::ClientWindowSlot> clientSlots;

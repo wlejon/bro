@@ -23,10 +23,10 @@
 #include "platform/desktop_session.h"
 #endif
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
 #include "platform/drm_input.h"
 #endif
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
 #include "compositor/wayland_compositor.h"
 #endif
 
@@ -47,7 +47,7 @@ void Engine::injectDeviceInput(const DeviceInput& in) {
     const float cssX = toCss(in.x, viewportWidth_, framePixelWidth());
     const float cssY = toCss(in.y, viewportHeight_, framePixelHeight());
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->input) {
         // DrmInputPlatform's screen is the viewport (engine_init_drm.cpp).
         platform::DrmInputPlatform& seat = *drmCtx_->input;
@@ -139,7 +139,7 @@ void Engine::injectDeviceInput(const DeviceInput& in) {
 
 std::string Engine::screenCursorShape() const {
     std::string shape = resolvedCursor_;
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     // The client's cursor while the pointer is on a client (or a window is
     // being dragged); over the shell, the shell's.
     if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->compositor &&
@@ -153,7 +153,7 @@ std::string Engine::screenCursorShape() const {
 }
 
 bool Engine::screenPointerLocked() const {
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->compositor && drmCtx_->pointerOnClient &&
         drmCtx_->compositor->pointerConstraint() == compositor::WaylandCompositor::PointerConstraint::Locked)
         return true;

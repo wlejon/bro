@@ -6,11 +6,9 @@
 #include "engine/engine.h"
 #include "engine/engine_drm.h"
 #include "platform/window.h"
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
 #include <brocompositor/api.h>
-#endif
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
 #include "platform/drm_input.h"
 #endif
 #include "util/log.h"
@@ -22,7 +20,6 @@
 namespace bro::engine {
 
 bool Engine::startShellCompositor(uint32_t width, uint32_t height, const std::string& socketName, bool xwayland) {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_) drmCtx_ = std::make_unique<DrmPlatformContext>();
     compositor::CompositorConfig cfg;
     cfg.headless = true;
@@ -80,35 +77,22 @@ bool Engine::startShellCompositor(uint32_t width, uint32_t height, const std::st
     }
 #endif
     return true;
-#else
-    (void)width;
-    (void)height;
-    (void)socketName;
-    (void)xwayland;
-    return false;
-#endif
 }
 
 std::string Engine::shellCompositorSocket() const {
-#if BRO_WITH_COMPOSITOR
     if (drmCtx_ && drmCtx_->compositor && drmCtx_->compositor->isRunning())
         return drmCtx_->compositor->socketName();
-#endif
     return {};
 }
 
 // The compositor's client events, then the frames brought up to date with
 // the stack they left. True when anything happened.
 bool Engine::pollShellCompositor() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor) return false;
     const bool events = drmCtx_->compositor->pollEvents();
     finishShellDrags();
     syncShellWindowFrames();
     return events || drmCtx_->frames.animating();
-#else
-    return false;
-#endif
 }
 
 // The page's drag (beginNativeDrag) offered to the clients: the compositor
@@ -116,7 +100,6 @@ bool Engine::pollShellCompositor() {
 // pointer between it (over a client) and the page's own drag (over the
 // shell) until it ends.
 bool Engine::startShellDrag(const platform::DragSource& drag) {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
     const uint32_t actions = (drag.allowCopy ? 1u : 0u) | (drag.allowMove ? 2u : 0u);
     const uint64_t id = drmCtx_->compositor->startHostDrag(drag.data, actions ? actions : 1u);
@@ -130,17 +113,12 @@ bool Engine::startShellDrag(const platform::DragSource& drag) {
     ctx.shellDragHotX = drag.hotX;
     ctx.shellDragHotY = drag.hotY;
     return true;
-#else
-    (void)drag;
-    return false;
-#endif
 }
 
 // A shell drag the compositor reports over: dropped on a client, the page
 // hears dragend with what that client did; released over the shell, the
 // page's drop already ran (routeShellDragPointer).
 void Engine::finishShellDrags() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor) return;
     auto& ctx = *drmCtx_;
     for (const auto& end : ctx.compositor->takeHostDragEnds()) {
@@ -151,11 +129,9 @@ void Engine::finishShellDrags() {
         uiDirty_ = true;  // the label goes
         handleOwnDragEnd(end.action == 2 ? "move" : end.action == 1 ? "copy" : "none");
     }
-#endif
 }
 
 void Engine::syncShellWindowFrames() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor) return;
     std::vector<FrameWindow> stack;
     if (isShellApp()) {
@@ -190,11 +166,10 @@ void Engine::syncShellWindowFrames() {
     const double nowMs = displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs();
     drmCtx_->frames.sync(isShellApp() ? document_.get() : nullptr, std::move(stack), nowMs);
     if (restacked) markAppBaseDirty();
-#endif
 }
 
 bool Engine::injectHostPointer(const std::string& type, float x, float y, int button, float wheelDy) {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     using EvType = platform::DrmInputEvent::Type;
     platform::DrmInputEvent ev;
     if (type == "move") ev.type = EvType::MouseMove;

@@ -9,8 +9,6 @@
 // on transparent black, OpenPose through the library's own canonical
 // skeleton canvas, SegFormer through the library's ADE20K palette.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision_ops_internal.h"
 
 #include <algorithm>
@@ -363,5 +361,3 @@ void installVisionAnnotatorOps() {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

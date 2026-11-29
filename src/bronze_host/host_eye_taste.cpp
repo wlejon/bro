@@ -10,7 +10,6 @@
 #include "eye/eye_layout.h"
 #include "eye/eye_visualize.h"
 
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "eye/eye_form.h"
 #include "scene/nodes/camera_node.h"
@@ -21,7 +20,6 @@
 #include "scene/vulkan/frame/scene_view_inspect.h"
 #include <bromath/aabb.h>
 #include <bromesh/api.h>
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -340,10 +338,6 @@ Value jsEyeCompose(Value, std::span<const Value> a) {
 }
 
 Value jsEyeForm(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.form is unavailable: compiled without BRO_WITH_3D");
-#else
     if (a.empty() || !ev::isObject(a[0])) {
         return ev::throwTypeError("bro.eye.form(meshOrScene, opts?) requires a Mesh or SceneGraph");
     }
@@ -373,10 +367,8 @@ Value jsEyeForm(Value, std::span<const Value> a) {
         }
     }
     return ev::throwTypeError("bro.eye.form(meshOrScene, opts?) requires a Mesh or SceneGraph");
-#endif
 }
 
-#if BRO_WITH_3D
 bool trySceneTasteVisualize(Value src,
                             const EyeVisualizeOptions& vopts,
                             EyeVisualResult& outResult,
@@ -559,6 +551,5 @@ bool trySceneTasteVisualize(Value src,
     outResult = visualizeImages(pViews, sheetOpts);
     return !outResult.rgba.empty();
 }
-#endif
 
 }  // namespace bro::bronze_host::eye_detail

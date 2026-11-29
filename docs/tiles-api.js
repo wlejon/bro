@@ -61,7 +61,7 @@
 // - The draw set covers every root exactly once: a wanted tile whose
 //   children are not all resident yet draws itself.
 //
-// Present with bro.kernel (BRO_WITH_KERNEL), on the main thread, and needs
+// Always built in with bro.kernel on the main thread, and needs
 // its GPU (`bro.kernel.gpu`): createCache throws without one.
 
 // ============================================================================

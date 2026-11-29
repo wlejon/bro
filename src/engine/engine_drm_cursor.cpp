@@ -7,13 +7,11 @@
 #include "engine/engine.h"
 #include "render/software_cursor.h"
 #include "render/vulkan_presenter.h"
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
 
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
-#endif
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImage.h>
@@ -30,7 +28,6 @@
 
 namespace bro::engine {
 
-#if BRO_WITH_COMPOSITOR
 namespace {
 
 // The picture of the client that has the pointer, when it set one
@@ -43,17 +40,15 @@ bool clientCursor(DrmPlatformContext* ctx, bool shellApp, compositor::WaylandCom
 }
 
 }  // namespace
-#endif
 
 bool Engine::drmPlaceHardwareCursor() {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return false;
     if (!kms->hasCursorPlane() || kms->cursorRefused()) {
         kms->setCursor(false, 0, 0);
         return false;
     }
-#if BRO_WITH_COMPOSITOR
     // A client's own picture, scaled to device pixels: on the plane when it
     // fits there, else drawn into the frame (drawClientCursorIntoFrame).
     compositor::WaylandCompositor::CursorPixels cur;
@@ -100,7 +95,6 @@ bool Engine::drmPlaceHardwareCursor() {
                        static_cast<int32_t>(std::lround((lastMouseY_ - cur.hotY) * sy)));
         return true;
     }
-#endif
     const std::string shape = cursorVisible_ && !lockedElement_.get() ? screenCursorShape() : std::string("none");
     if (shape == "none" || shape.empty()) {
         kms->setCursor(false, 0, 0);
@@ -167,7 +161,6 @@ bool Engine::drmPlaceHardwareCursor() {
 // part of the frame's key (its picture and where it is), so a frame with a
 // drag moving is never held.
 void Engine::compositeDragIcon() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor) return;
     const float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
     const float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
@@ -221,7 +214,6 @@ void Engine::compositeDragIcon() {
     if (!image) return;
     canvas->drawImageRect(image, SkRect::MakeXYWH(icon.x * sx, icon.y * sy, icon.w * sx, icon.h * sy),
                           SkSamplingOptions(SkFilterMode::kLinear), nullptr);
-#endif
 }
 
 // A client's cursor picture drawn into the frame, its hotspot on the
@@ -229,7 +221,6 @@ void Engine::compositeDragIcon() {
 // headless shell host (no plane), where a screenshot shows it. Part of the
 // frame's key (picture, hotspot, place).
 bool Engine::drawClientCursorIntoFrame() {
-#if BRO_WITH_COMPOSITOR
     if (!cursorVisible_ || lockedElement_.get()) return false;
     compositor::WaylandCompositor::CursorPixels cur;
     if (!clientCursor(drmCtx_.get(), isShellApp(), cur)) return false;
@@ -247,9 +238,6 @@ bool Engine::drawClientCursorIntoFrame() {
     canvas->drawImageRect(image, SkRect::MakeXYWH(x * sx, y * sy, cur.w * sx, cur.h * sy),
                           SkSamplingOptions(SkFilterMode::kNearest), nullptr);
     return true;
-#else
-    return false;
-#endif
 }
 
 }  // namespace bro::engine

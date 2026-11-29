@@ -54,23 +54,15 @@
 #include "bronze_host/script_pump.h"
 #include "api/fs_watch.h"  // Engine owns unique_ptr<FsWatcher>s; the ctor's unwind deletes them
 #include "audio_inference/audio_inference.h"
-#if BRO_WITH_NET
 #include "net/net_service.h"
-#endif
-#if BRO_WITH_STEAM
 #include "steam/steam_service.h"
-#endif
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
-#endif
 #include <broaudio/engine.h>
 #include "canvas/canvas_scene.h"
 #include "webgl/webgl2_context.h"
 #include "dom/document.h"
-#if BRO_WITH_A11Y
 #include "a11y/a11y_bridge.h"
-#endif
 #include "dom/element.h"
 #include "dom/event.h"
 #include "layout/draw_traversal.h"
@@ -88,13 +80,11 @@
 #include <stdexcept>
 #include <utility>
 
-#if BRO_WITH_3D
 // (Declared in scene_vk_target_format.h, which needs the scene's Vulkan
 // function table.)
 namespace bro::scene::vk::pipeline_async {
 void setAsync(bool on);
 }
-#endif
 
 namespace bro::engine {
 
@@ -174,9 +164,7 @@ void Engine::construct(const EngineConfig& config) {
     // the engine's own scene stages start compiling now, on threads of their
     // own, for the first scene's setup to find built.
     render::configureKernelCache();
-#if BRO_WITH_3D
     if (config.displayMode != DisplayMode::Server && !config.noGpu) scene::SceneRenderer::prewarmBuiltinShaders();
-#endif
     // Before any image decodes: rasterizing an SVG image paints it with the
     // layout's SVG traversal.
     layout::installSvgImagePainter();
@@ -319,9 +307,7 @@ void Engine::construct(const EngineConfig& config) {
     // headless runs the frames a window shows. Its reads (capturePixels) and
     // a page's captureFrame draw what their frame skipped (perf.asyncShaders
     // overrides).
-#if BRO_WITH_3D
     scene::vk::pipeline_async::setAsync(displayMode_ != DisplayMode::Server);
-#endif
 
     if (displayMode_ == DisplayMode::Server) {
         LOG_INFO("Server mode initializing (headless server tick loop)");
@@ -516,9 +502,7 @@ void Engine::construct(const EngineConfig& config) {
         });
         if (gpuInit.joinable()) gpuInit.join();
         if (!gpuInitError.empty()) throw std::runtime_error(gpuInitError);
-#if BRO_WITH_3D
         scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
-#endif
         LOG_INFO("Engine: Headless Vulkan initialized successfully");
         auto skia = std::make_unique<render::SkiaRenderer>();
         skia->setGpu(headlessSkiaGpu);
@@ -544,9 +528,7 @@ void Engine::construct(const EngineConfig& config) {
                 throw std::runtime_error("Windowed Vulkan presenter initialization failed");
             }
             vulkanPresenter_->setCapturePresents(capturePresentsRequested());
-#if BRO_WITH_3D
             scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
-#endif
             render::SkiaGpu* skiaGpu = createSkiaGpu();
             if (!skiaGpu) throw std::runtime_error("Windowed Skia initialization failed (no Ganesh context on the device)");
             auto skia = std::make_unique<render::SkiaRenderer>();
@@ -622,9 +604,7 @@ void Engine::construct(const EngineConfig& config) {
 
     resetMenuBarDefaults();
 
-#if BRO_WITH_3D
     gizmo_ = std::make_unique<GizmoManager>();
-#endif
 
     recordingRenderer_ = std::make_unique<render::RecordingRenderer>(nullptr, renderer_.get());
     drawTraversal_ = std::make_unique<layout::DrawTraversal>(recordingRenderer_.get());
@@ -717,12 +697,10 @@ void Engine::initAppRealm() {
     // (Document::buildTreeFromGumbo), so the app document needs no pre-pass.
     // Tear down any prior accessibility bridge before replacing document_ so it
     // never holds a dangling Document* during parsing or font loading.
-#if BRO_WITH_A11Y
     if (a11yBridge_) {
         a11yBridge_->shutdown();
         a11yBridge_.reset();
     }
-#endif
     document_ = std::make_unique<dom::Document>();
     document_->setScrollAbsorber(&layerScrollAbsorber_);
     document_->setBasePath(manifest_.basePath);
@@ -787,14 +765,12 @@ void Engine::initAppRealm() {
                                  static_cast<float>(contentHeight()), *textMetrics_);
         updateDocumentHeight();
         if (aotBuildDir_.empty()) syncIframes();
-#if BRO_WITH_A11Y
         a11yBridge_ = std::make_unique<a11y::AccessibilityBridge>();
         void* a11yNativeWin = nullptr;
 #if defined(_WIN32)
         if (window_) a11yNativeWin = platform::desktop::hwndOf(window_.get());
 #endif
         a11yBridge_->initialize(document_.get(), a11yNativeWin);
-#endif
     }
 
     // bro-server runs its server script, not the page: index.html's scripts

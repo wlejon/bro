@@ -35,9 +35,9 @@ function makeTerminal() {
 const shell = WIN ? { command: 'cmd.exe', args: ['/d'] } : { command: '/bin/sh', args: [], env: { PS1: '$ ' } };
 const shellName = WIN ? /^cmd\.exe$/i : /sh$/;
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!bro.terminal.persistentAvailable) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!bro.terminal.persistentAvailable) {
     skipTest('persistent sessions are compiled out (no bromux)');
 } else {
     const t = makeTerminal();

@@ -1,7 +1,5 @@
 // native_scene_clip.cpp — AnimationPlayer and Clip native implementations.
 
-#if BRO_WITH_3D
-
 #include "bronze_host/native_scene_internal.h"
 #include "natives/animation/native_animation_decl.h"
 #include "bronze_host/host_natives.h"
@@ -550,5 +548,3 @@ void bro_animation_AnimationPlayer_setOnEvent(void* self, uint64_t cbBits) {
 namespace bro::bronze_host {
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_3D

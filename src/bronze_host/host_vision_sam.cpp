@@ -9,8 +9,6 @@
 // the array form ([[x,y], ...]) and the object form ([{x, y, label?}, ...]),
 // an explicit `labels` array winning over the per-point fields.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision_ops_internal.h"
 
 #include <array>
@@ -336,5 +334,3 @@ void installVisionSamOps() {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

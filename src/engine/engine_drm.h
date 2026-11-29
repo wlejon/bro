@@ -21,16 +21,14 @@ struct LeasedSurfaceFrame;
 
 namespace bro::engine {
 
-// The seat and input types are compiled only with BRO_WITH_SEAT
-// (src/platform/CMakeLists.txt); without it the context is empty.
+// Seat and input types are Linux-only (src/platform/CMakeLists.txt).
 struct DrmPlatformContext {
     DrmPlatformContext();
     ~DrmPlatformContext();
-#if BRO_WITH_SEAT
+#ifdef __linux__
     std::unique_ptr<platform::DrmSeatPlatform> seat;
     std::unique_ptr<platform::DrmInputPlatform> input;
 #endif
-#if BRO_WITH_COMPOSITOR
     std::unique_ptr<compositor::WaylandCompositor> compositor;
     std::vector<compositor::LeasedSurfaceFrame> leasedFrames;
     // The last presented frame's leases, held until its flip lands (the
@@ -39,7 +37,6 @@ struct DrmPlatformContext {
     // A direct scanout's leases once its flip has landed: its buffer is on
     // screen until the next flip lands, and goes back then.
     std::vector<compositor::LeasedSurfaceFrame> onScreenLeases;
-#endif
     // The flip in flight scans a client buffer out directly.
     bool flipIsDirect = false;
     // Where each held key's press went, so its auto-repeats and its release

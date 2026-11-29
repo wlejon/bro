@@ -22,16 +22,11 @@
 #include "util/log.h"
 #include "webgl/webgl2_context.h"
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
-#endif
-
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
-#endif
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/vulkan_dmabuf_importer.h"
 #include "render/kms_direct_presenter.h"
 #endif
@@ -84,7 +79,6 @@ struct Overloaded : Fs... {
 template <class... Fs>
 Overloaded(Fs...) -> Overloaded<Fs...>;
 
-#if BRO_WITH_COMPOSITOR
 // Which client frames a frame samples: each surface's frame sequence, which
 // a new buffer (or a commit that changed what it shows) advances.
 uint64_t clientFramesKey(const std::vector<compositor::LeasedSurfaceFrame>& leased) {
@@ -98,7 +92,6 @@ uint64_t clientFramesKey(const std::vector<compositor::LeasedSurfaceFrame>& leas
     }
     return k;
 }
-#endif
 
 } // namespace
 
@@ -106,7 +99,7 @@ uint64_t clientFramesKey(const std::vector<compositor::LeasedSurfaceFrame>& leas
 // the device) and runs the destructors deferred until it finished.
 void Engine::beginGpuFrame() {
     if (vulkanContext_) vulkanContext_->frames().beginFrame();
-#if BRO_WITH_COMPOSITOR && BRO_WITH_DMABUF
+#ifdef __linux__
     // Client buffers the compositor has retired: their imports go (deferred
     // past the frames that sampled them), or each one a client ever showed
     // would stay in VRAM, and in every submission's buffer list.
@@ -339,7 +332,6 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                     if (SkCanvas* canvas = frameSegmentCanvas()) at.draw(canvas, img, quad);
             },
             [&](const render::SceneLayerSource& src) {
-#if BRO_WITH_3D
                 frameVolatile_ = true;  // rendered every frame
                 for (auto& sg : sceneGraphs_) {
                     if (!sg.graph || sg.elementId != src.elementId) continue;
@@ -347,9 +339,6 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                         placeLayerImage(sg.graph->renderer().outputImage(), quad);
                     return;
                 }
-#else
-                (void)src;
-#endif
             },
             [&](const render::WebGLLayerSource& src) {
                 frameVolatile_ = true;  // its drawing buffer is redrawn in place
@@ -374,7 +363,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 }
             },
             [&](const render::DmabufLayerSource& src) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
                 if (!vulkanPresenter_ || !vulkanPresenter_->dmabufImporter()) return;
                 static uint64_t s_dmabufFrameCounter = 0;
                 ++s_dmabufFrameCounter;
@@ -403,7 +392,6 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
 #endif
             },
             [&](const render::ClientWindowsLayerSource& src) {
-#if BRO_WITH_COMPOSITOR
                 if (!drmCtx_ || !drmCtx_->compositor) return;
                 drmCtx_->clientLayersComposited = true;
                 // The run this break names, from the pass that recorded it.
@@ -419,9 +407,6 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 if (!clientLayers.empty()) compositeLayers(clientLayers);
                 drmCtx_->leasedFrames.insert(drmCtx_->leasedFrames.end(), std::make_move_iterator(leased.begin()),
                                              std::make_move_iterator(leased.end()));
-#else
-                (void)src;
-#endif
             },
         }, layer.content);
     }
@@ -430,7 +415,6 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
 // The client windows of a frame whose paint pass had no client-window break
 // (an app that is not a shell, a compile frame): all of them, on top.
 void Engine::compositeRemainingClientWindows() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor || drmCtx_->clientLayersComposited) return;
     drmCtx_->clientLayersComposited = true;
     std::vector<engine::UILayer> clientLayers;
@@ -439,18 +423,16 @@ void Engine::compositeRemainingClientWindows() {
     if (!clientLayers.empty()) compositeLayers(clientLayers);
     drmCtx_->leasedFrames.insert(drmCtx_->leasedFrames.end(), std::make_move_iterator(leased.begin()),
                                  std::make_move_iterator(leased.end()));
-#endif
 }
 
 // Leased client frames go back once the frame that sampled them is done.
 void Engine::releaseClientWindowFrames() {
-#if BRO_WITH_COMPOSITOR
     if (!drmCtx_ || !drmCtx_->compositor || drmCtx_->leasedFrames.empty()) return;
     // A present returns once its flip is committed; the flip landing is when
     // these client frames reach the screen, so they wait for it
     // (drmFlipLanded). Without a flip in flight (a failed commit) they go
     // back now, with frame callbacks only.
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr) {
         if (kms->flipPending()) {
             auto& held = drmCtx_->flipLeases;
@@ -463,7 +445,6 @@ void Engine::releaseClientWindowFrames() {
 #endif
     drmCtx_->compositor->releaseClientLayers(drmCtx_->leasedFrames, nullptr);
     drmCtx_->leasedFrames.clear();
-#endif
 }
 
 static render::PresentPixels layerOf(SkSurface* surface) {
@@ -501,7 +482,7 @@ render::PresentFrame Engine::describeCompositedFrame() {
 // keeps it), and its lease until the next flip has replaced it
 // (drmFlipLanded). What is under it does not show.
 bool Engine::presentDirectScanout() {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (displayMode_ != DisplayMode::Drm || !drmCtx_ || directImage_ == SIZE_MAX) return false;
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return false;
@@ -523,7 +504,7 @@ bool Engine::presentDirectScanout() {
 bool Engine::holdUnchangedFrame() {
     if (frameVolatile_ || !presentedKeyValid_ || frameKey_ != presentedKey_) return false;
     if (displayMode_ == DisplayMode::Drm) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
         if (!kms) return false;
         // The pointer moved over a picture that did not change: the cursor

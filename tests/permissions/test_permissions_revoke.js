@@ -88,27 +88,20 @@ if (!fs.existsSync(windowed)) {
     // ---- a gated namespace, and a function kept from it -----------------------------------
     {
         const { R } = run(
-            'R.dispOut = !!(bro.displays.available === false && /compiled without/.test(String(bro.displays.reason)));\n' +
-            'if (!R.dispOut) {\n' +
-            '    R.before = bro.displays.available;\n' +
-            '    const kept = bro.displays.getSnapshot;\n' +
-            '    attempt("keptBefore", () => kept());\n' +
-            '    bro.permissions.set(APP, "displays", "deny");\n' +
-            '    R.after = bro.displays.available;\n' +
-            '    R.reason = String(bro.displays.reason);\n' +
-            '    attempt("callAfter", () => bro.displays.getSnapshot());\n' +
-            '    attempt("keptAfter", () => kept());\n' +
-            '}\n',
+            'R.before = bro.displays.available;\n' +
+            'const kept = bro.displays.getSnapshot;\n' +
+            'attempt("keptBefore", () => kept());\n' +
+            'bro.permissions.set(APP, "displays", "deny");\n' +
+            'R.after = bro.displays.available;\n' +
+            'R.reason = String(bro.displays.reason);\n' +
+            'attempt("callAfter", () => bro.displays.getSnapshot());\n' +
+            'attempt("keptAfter", () => kept());\n',
             { allow: ['displays'] });
-        if (R.dispOut) {
-            console.log('test_permissions_revoke: bro.displays is compiled out of this build; namespace revocation not tested');
-        } else {
-            assert(R.before === true, 'the granted namespace is live: ' + R.before);
-            assert(notRefused(R.keptBefore, 'displays'), 'its function answers: ' + R.keptBefore);
-            assert(R.after === false && R.reason.indexOf('(displays)') >= 0, 'revoked, it is the stub: ' + R.after + ' ' + R.reason);
-            assert(revoked(R.callAfter, 'displays'), 'a call through it is a PermissionRevoked: ' + R.callAfter);
-            assert(revoked(R.keptAfter, 'displays'), 'and so is a function kept from before: ' + R.keptAfter);
-        }
+        assert(R.before === true, 'the granted namespace is live: ' + R.before);
+        assert(notRefused(R.keptBefore, 'displays'), 'its function answers: ' + R.keptBefore);
+        assert(R.after === false && R.reason.indexOf('(displays)') >= 0, 'revoked, it is the stub: ' + R.after + ' ' + R.reason);
+        assert(revoked(R.callAfter, 'displays'), 'a call through it is a PermissionRevoked: ' + R.callAfter);
+        assert(revoked(R.keptAfter, 'displays'), 'and so is a function kept from before: ' + R.keptAfter);
     }
 
     // ---- revoked from another process ------------------------------------------------------

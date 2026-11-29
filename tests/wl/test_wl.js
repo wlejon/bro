@@ -4,10 +4,10 @@
 assert(typeof bro.wl === 'object', 'bro.wl namespace exists');
 assert(typeof bro.wl.available === 'boolean', 'bro.wl.available is boolean');
 
-// A build without BRO_WITH_WL (Windows, macOS) has the stub, whose every
-// method throws; a Wayland build in headless is also unavailable (no display)
-// but answers the queries below.
-if (typeof bro.wl.reason === 'string' && bro.wl.reason.includes('compiled without')) {
+// Non-Linux platforms (Windows, macOS) expose the unavailable stub whose every
+// method throws; on Linux in headless mode bro.wl is available without a host
+// Wayland display and answers the queries below.
+if (typeof bro.wl.reason === 'string' && bro.wl.reason.includes('only available on Linux')) {
     skipTest(`bro.wl: ${bro.wl.reason}`);
 } else {
     // 1. Outputs & Seats queries return empty arrays without host connection

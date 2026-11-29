@@ -43,7 +43,7 @@
 #include "engine/engine.h"
 #include "render/frame_damage.h"
 #include "render/vulkan_presenter.h"
-#if BRO_WITH_DMABUF && defined(__linux__)
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
 #include "util/log.h"
@@ -110,7 +110,7 @@ struct RemoteHostState {
     uint32_t d3dPrevBandY1 = 0;
     bool d3dDeviceFailed = false;
 #endif
-#if BRO_WITH_DMABUF && defined(__linux__)
+#ifdef __linux__
     render::KmsDirectPresenter* kms = nullptr;  // the presenter whose listener is ours
 #endif
 };
@@ -134,7 +134,7 @@ void setDamage(broremote::Frame& frame, bool known, const std::vector<render::Da
     for (const render::DamageRect& r : damage) frame.damage.push_back({r.x, r.y, r.width, r.height});
 }
 
-#if BRO_WITH_DMABUF && defined(__linux__)
+#ifdef __linux__
 void onScanout(const render::KmsScanoutFrame& f) {
     broremote::Server* server = g_host.server;
     render::KmsDirectPresenter* kms = g_host.kms;
@@ -175,7 +175,7 @@ void setFeeding(bool on) {
     g_host.lastCpuFrameMs = -std::numeric_limits<double>::infinity();
     switch (e.displayMode()) {
         case DisplayMode::Drm: {
-#if BRO_WITH_DMABUF && defined(__linux__)
+#ifdef __linux__
             if (on) {
                 render::KmsDirectPresenter* kms = presenter ? presenter->kmsDirectPresenter() : nullptr;
                 if (!kms || !kms->isActive()) {

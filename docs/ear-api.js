@@ -24,7 +24,7 @@
  *
  * measure / compare / spectrogram / fit live in broaudio
  * (include/broaudio/ear/ear.h and ear/fit.h hold the C++ contract) and are
- * present in every build profile, including minimal, and in Worker realms. They run synchronously on the calling thread,
+ * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
  * input gives the same numbers and the same pixels, so a loop of "generate a
  * variant, score it, keep the better one" is reproducible headless.
@@ -592,8 +592,7 @@ bro.ear.fit = function(graph, opts) {};
 // 512-d joint space), hand-written on brotensor in brosoundml and pinned
 // against transformers' ClapModel to ~1e-6 on embeddings (brosoundml
 // docs/clap.md). brosoundml mounts loadClap and ClapModel onto the same
-// `bro.ear` object when the build has BRO_WITH_SOUNDML; test for it with
-// `typeof bro.ear.loadClap === 'function'`. GPU by default: ~50 ms per 10 s
+// `bro.ear` object (always built into `bro`). GPU by default: ~50 ms per 10 s
 // window on the GPU, several seconds on CPU.
 //
 // Weights: brosoundml/weights/clap (scripts/download-clap.sh, then

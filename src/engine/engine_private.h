@@ -382,9 +382,7 @@ private:
     std::unique_ptr<render::SkiaGpu> skiaGpu_;
     render::SkiaGpu* createSkiaGpu();
     std::unique_ptr<dom::Document> document_;
-#if BRO_WITH_A11Y
     std::unique_ptr<a11y::AccessibilityBridge> a11yBridge_;
-#endif
     TransitionManager transitionManager_;
     AnimationManager animationManager_;
     WebAnimationManager webAnimationManager_;
@@ -518,9 +516,7 @@ private:
     std::unordered_map<int, dom::Element*> inspectorNodeMap_;
     int inspectorNextId_ = 0;
     SettingsObserver settingsObserver_;
-#if BRO_WITH_3D
     std::unique_ptr<GizmoManager> gizmo_;
-#endif
     std::unique_ptr<OverlayManager> overlayMgr_;
     std::unique_ptr<Settings> settings_;
     std::unique_ptr<broaudio::Engine> audioEngine_;
@@ -537,19 +533,13 @@ private:
     uint64_t nextPendingWorkSource_ = 1;
     std::vector<std::function<void(double)>> frameCallbacks_;
     void fireFrameCallbacks(double dtMs);
-#if BRO_WITH_NET
     std::unique_ptr<net::NetService> netService_;
-#endif
-#if BRO_WITH_STEAM
     std::unique_ptr<steam::SteamService> steamService_;
-#endif
-#if BRO_WITH_3D
     std::vector<SceneGraphEntry> sceneGraphs_;
 
     dom::Element* liveElementOf(const SceneGraphEntry& entry) const;
     void pruneDetachedSceneGraphs();
     void clearSceneGraphs();
-#endif
     double lastFrameTimeMs_ = 0.0;
 
     double timeScale_ = 1.0;

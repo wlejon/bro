@@ -10,11 +10,9 @@
 #include "engine/engine.h"
 #include "engine/capture_path.h"
 #include "canvas/canvas_scene.h"
-#if BRO_WITH_3D
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
 #include "scene/scene_renderer.h"
-#endif
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
@@ -756,7 +754,6 @@ void installHeadlessFrame(engine::Engine& engine) {
             num("reuseFailAvailW", static_cast<double>(p.reuseFailAvailW));
             num("reuseFailAvailH", static_cast<double>(p.reuseFailAvailH));
             num("reuseFailOverride", static_cast<double>(p.reuseFailOverride));
-#if BRO_WITH_3D
             {
                 scene::CullStats s = engine.sceneCullStats();
                 ev::Persistent sc(ev::createObject());
@@ -790,7 +787,6 @@ void installHeadlessFrame(engine::Engine& engine) {
                 snum("worldWorstError", s.worldWorstError);
                 o.set(ev::setProperty(o.get(), "scene", sc.get()));
             }
-#endif
             {
                 auto tel = getHostTelemetry();
                 ev::Persistent bz(ev::createObject());

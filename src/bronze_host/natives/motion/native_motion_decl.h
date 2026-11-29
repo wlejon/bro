@@ -76,18 +76,14 @@ void bro_motion_ArdyMotionPipeline_generate_parents(bronze_native_buffer* out);
 //   result: f32[] in *out; out->release == NULL, the runtime copies
 void bro_motion_ArdyMotionPipeline_generate_footContacts(bronze_native_buffer* out);
 
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
 // bro.motion.init
 //   registered at __bro_native.motion.init
 void bro_motion_init(void);
-#endif
 
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
 // bro.motion.load
 //   registered at __bro_native.motion.load
 //   opts_checkpoint_given, opts_textEncoder_given, opts_device_given: false when the value was not passed (no declared default)
 void* bro_motion_load(bool opts_checkpoint_given, const char* opts_checkpoint, bool opts_textEncoder_given, const char* opts_textEncoder, bool opts_device_given, const char* opts_device);
-#endif
 
 #ifdef __cplusplus
 }  // extern "C"

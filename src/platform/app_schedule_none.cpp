@@ -6,7 +6,7 @@ namespace bro::platform::schedule {
 
 namespace {
 constexpr const char* kWhy =
-    "this build cannot schedule launches (systemd is reached over D-Bus, which needs the desktop substrate, BRO_WITH_SEAT)";
+    "this build cannot schedule launches (libsystemd / D-Bus not found at configure time)";
 }
 
 std::string backend(std::string* why) {

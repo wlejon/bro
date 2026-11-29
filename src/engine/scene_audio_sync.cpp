@@ -1,7 +1,5 @@
 #include "engine/scene_audio_sync.h"
 
-#if BRO_WITH_3D
-
 #include <broaudio/engine.h>
 #include "scene/nodes/mesh_node.h"
 #include <bromath/mat.h>
@@ -239,18 +237,3 @@ void SceneAudioSync::bindAudioListenerToCamera(std::weak_ptr<scene::SceneGraph::
 }
 
 } // namespace bro::engine
-
-#else // !BRO_WITH_3D
-
-namespace bro::engine {
-void SceneAudioSync::install(broaudio::Engine* /*engine*/) {}
-void SceneAudioSync::shutdown() {}
-void SceneAudioSync::sync(float /*dtSec*/) {}
-void SceneAudioSync::attachAudioEmitter(std::weak_ptr<scene::SceneGraph::LivenessToken>,
-                                        scene::SceneNode*, int, bool) {}
-void SceneAudioSync::detachAudioEmitter(uint32_t) {}
-void SceneAudioSync::bindAudioListenerToCamera(std::weak_ptr<scene::SceneGraph::LivenessToken>,
-                                              scene::SceneGraph*, bool) {}
-} // namespace bro::engine
-
-#endif

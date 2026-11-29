@@ -99,26 +99,19 @@ const micProbe =
 
 // ---- bro.displays and bro.remote gated by capability ---------------------------------
 const displaysProbe =
-    'R.dispOut = !!(bro.displays.available === false && /compiled without/.test(String(bro.displays.reason)));\n' +
-    'if (!R.dispOut) {\n' +
-    '    R.dispAvail = bro.displays.available;\n' +
-    '    attempt("getSnapshot", () => bro.displays.getSnapshot());\n' +
-    '}\n';
+    'R.dispAvail = bro.displays.available;\n' +
+    'attempt("getSnapshot", () => bro.displays.getSnapshot());\n';
 {
     const r = run(displaysProbe);
-    if (!r.dispOut) {
-        assert(r.dispAvail === false, 'bro.displays unavailable without grant');
-        assert(refused(r.getSnapshot, 'displays'), 'bro.displays.getSnapshot refused without displays: ' + r.getSnapshot);
-    }
+    assert(r.dispAvail === false, 'bro.displays unavailable without grant');
+    assert(refused(r.getSnapshot, 'displays'), 'bro.displays.getSnapshot refused without displays: ' + r.getSnapshot);
     const g = run(displaysProbe, ['--grant', 'displays']);
-    if (!g.dispOut) {
-        assert(g.dispAvail === true, 'bro.displays live with grant');
-        assert(!refused(g.getSnapshot, 'displays'), 'bro.displays.getSnapshot not refused with displays: ' + g.getSnapshot);
-    }
+    assert(g.dispAvail === true, 'bro.displays live with grant');
+    assert(!refused(g.getSnapshot, 'displays'), 'bro.displays.getSnapshot not refused with displays: ' + g.getSnapshot);
 }
 
 const remoteProbe =
-    'R.remOut = !!(bro.remote.available === false && /compiled without/.test(String(bro.remote.reason)));\n' +
+    'R.remOut = !!(bro.remote.available === false && /only available on Linux and Windows/.test(String(bro.remote.reason)));\n' +
     'if (!R.remOut) {\n' +
     '    R.remAvail = bro.remote.available;\n' +
     '    attempt("status", () => bro.remote.status());\n' +

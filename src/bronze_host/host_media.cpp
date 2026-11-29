@@ -5,22 +5,14 @@
 #include "bronze_host/host_access.h"
 #include "util/asset_path.h"
 
-#if BRO_WITH_VIDEO || BRO_WITH_AUDIO
 #include <cctype>
 #include <cmath>
 #include <string>
 #include <vector>
-#if BRO_WITH_VIDEO
 #include "video/media_analysis.h"
-#endif
-#if BRO_WITH_AUDIO
 #include "broaudio/io/audio_tags.h"
-#endif
-#endif
 
 namespace bro::bronze_host {
-
-#if BRO_WITH_VIDEO || BRO_WITH_AUDIO
 
 namespace {
 
@@ -49,7 +41,6 @@ static std::string readableMediaPath(const std::string& src) {
     return path;
 }
 
-#if BRO_WITH_VIDEO
 static int intOption(Value opts, const char* name, int fallback) {
     if (!ev::isObject(opts)) return fallback;
     Value v = ev::getProperty(opts, name);
@@ -135,9 +126,7 @@ static Value js_media_thumbnails(Value, std::span<const Value> a) {
     out.set("data", data);
     return out.get();
 }
-#endif
 
-#if BRO_WITH_AUDIO
 #ifndef BROAUDIO_HAS_AAC
 #define BROAUDIO_HAS_AAC 0
 #endif
@@ -257,30 +246,17 @@ static Value js_media_tags(Value, std::span<const Value> a) {
     }
     return out.get();
 }
-#endif
 
 } // namespace
 
 Value makeBroMediaValue() {
     ObjectBuilder media;
     media.set("available", ev::fromBool(true));
-#if BRO_WITH_VIDEO
     media.def("peaks", 2, js_media_peaks);
     media.def("thumbnails", 2, js_media_thumbnails);
-#endif
-#if BRO_WITH_AUDIO
     media.def("tags", 1, js_media_tags);
     media.def("canDecode", 1, js_media_canDecode);
-#endif
     return media.get();
 }
-
-#else
-
-Value makeBroMediaValue() {
-    return makeUnavailableNamespace("media", "BRO_WITH_VIDEO");
-}
-
-#endif
 
 } // namespace bro::bronze_host

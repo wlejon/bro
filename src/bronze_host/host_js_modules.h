@@ -70,7 +70,7 @@ void installNetSyncModule();
 void installImageGpuModule();
 // js/vision_wildlife.js: `__bro_vision_wildlife` mounted as
 // bro.vision.wildlife. Main realm and Worker realms, after the sibling APIs
-// built `bro.vision`; BRO_WITH_VISION builds only.
+// built `bro.vision`.
 void installVisionWildlifeModule();
 // js/bro_core.js: the public bro.time / bro.window / bro.settings /
 // bro.appDir surface and the panels' __bro.*, assembled over the natives
@@ -85,7 +85,7 @@ void installBroCoreModule();
 // each exactly once per realm.
 void installNetModule();
 void installServerModule();
-// js/dynamics.js: bro.dynamics over __bro_native.dynamics (BRO_WITH_DYNAMICS).
+// js/dynamics.js: bro.dynamics over __bro_native.dynamics.
 void installDynamicsModule();
 void installTerrainModule();
 void installTileWorldModule();

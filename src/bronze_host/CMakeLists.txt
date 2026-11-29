@@ -190,73 +190,49 @@ set(BRO_BRONZE_HOST_SOURCES
     host_table_interop.cpp
     host_table_gpu_pack.cpp
     host_table_io_ext.cpp
+    host_steam.cpp
+    native_dynamics.cpp
+    natives/dynamics/native_dynamics_register.cpp
+    native_scene_nodes.cpp
+    native_scene_lights.cpp
+    native_scene_shaders.cpp
+    native_scene_shader_args.cpp
+    native_scene_extras.cpp
+    native_scene_attach.cpp
+    native_scene_core.cpp
+    native_scene_camera.cpp
+    native_scene_env.cpp
+    native_scene_factories.cpp
+    native_scene_particles.cpp
+    native_scene_terrain.cpp
+    native_scene_tile.cpp
+    native_scene_tile_ops.cpp
+    native_scene_tile_objects.cpp
+    native_scene_lighting.cpp
+    native_scene_anim.cpp
+    native_scene_clip.cpp
+    native_scene_gizmo.cpp
+    native_scene_sdf.cpp
+    natives/scene/native_scene_register.cpp
+    natives/terrain/native_terrain_register.cpp
+    natives/tile_world/native_tile_world_register.cpp
+    natives/lighting/native_lighting_register.cpp
+    natives/animation/native_animation_register.cpp
+    natives/gizmo/native_gizmo_register.cpp
+    host_vision_jobs.cpp
+    host_vision_ops.cpp
+    host_vision_sam.cpp
+    host_vision_sam2.cpp
+    host_vision_generative.cpp
+    host_vision_annotators.cpp
+    host_kernel_gpu.cpp
+    host_kernel_es_loader.cpp
+    host_tiles.cpp
+    host_tiles_ops.cpp
+    host_kernel_tensor.cpp
+    host_voxeldag.cpp
+    host_voxeldag_archetypes.cpp
 )
-
-# The dynamics and scene natives are bodies over src/dynamics and src/scene,
-# which a build without BRO_WITH_DYNAMICS / BRO_WITH_3D does not configure at
-# all (src/CMakeLists.txt), so their headers — Box3D's, bromesh's — are not on
-# the include path. The natives/*/native_*_register.cpp files carry no #if
-# of their own, so the list is conditioned here. Without the flag nothing
-# registers (host_natives.h answers registerDynamicsNatives inline;
-# registerBroNatives skips the 3D families under #if BRO_WITH_3D), js/dynamics.js
-# and the 3D modules are not entered, and the namespaces are the unavailable
-# stubs host_bro_root.cpp installs.
-if(BRO_WITH_STEAM)
-    list(APPEND BRO_BRONZE_HOST_SOURCES host_steam.cpp)
-endif()
-if(BRO_WITH_DYNAMICS)
-    list(APPEND BRO_BRONZE_HOST_SOURCES
-        native_dynamics.cpp
-        natives/dynamics/native_dynamics_register.cpp
-    )
-endif()
-
-if(BRO_WITH_3D)
-    list(APPEND BRO_BRONZE_HOST_SOURCES
-        native_scene_nodes.cpp
-        native_scene_lights.cpp
-        native_scene_shaders.cpp
-        native_scene_shader_args.cpp
-        native_scene_extras.cpp
-        native_scene_attach.cpp
-        native_scene_core.cpp
-        native_scene_camera.cpp
-        native_scene_env.cpp
-        native_scene_factories.cpp
-        native_scene_particles.cpp
-        native_scene_terrain.cpp
-        native_scene_tile.cpp
-        native_scene_tile_ops.cpp
-        native_scene_tile_objects.cpp
-        native_scene_lighting.cpp
-        native_scene_anim.cpp
-        native_scene_clip.cpp
-        native_scene_gizmo.cpp
-        native_scene_sdf.cpp
-        natives/scene/native_scene_register.cpp
-        natives/terrain/native_terrain_register.cpp
-        natives/tile_world/native_tile_world_register.cpp
-        natives/lighting/native_lighting_register.cpp
-        natives/animation/native_animation_register.cpp
-        natives/gizmo/native_gizmo_register.cpp
-    )
-endif()
-
-# bro's half of `bro.vision` (host_vision.h): the ImageBitmap results and the
-# worker-thread jobs brovisionml cannot provide from a standalone library.
-# Gated with the sibling itself, because these files reach into
-# brovisionml_api's own src/api headers for the model wrappers — the whole
-# point being that the model call and the result shape keep one definition.
-if(BRO_WITH_VISION)
-    list(APPEND BRO_BRONZE_HOST_SOURCES
-        host_vision_jobs.cpp
-        host_vision_ops.cpp
-        host_vision_sam.cpp
-        host_vision_sam2.cpp
-        host_vision_generative.cpp
-        host_vision_annotators.cpp
-    )
-endif()
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
 target_include_directories(bro_bronze_host PUBLIC
@@ -375,91 +351,21 @@ target_link_libraries(bro_bronze_host
 # process) and the web half (fetch, URL, Blob, encoding, AbortController,
 # WebSocket, streams, crypto, indexedDB, ...) of the realm; host_brokit.cpp
 # installs both and says which installers it skips in favour of bro's own.
-target_link_libraries(bro_bronze_host PUBLIC brokit_api broimage_api)
+target_link_libraries(bro_bronze_host PUBLIC
+    brokit_api broimage_api brogameagent brogameagent_api broaudio_api broflora_api
+    brokernel brokernel_api bro_tilecache brotensor_api brolm_api brosoundml_api
+    brodiffusion_api brovisionml_api bromesh_api brothemes brothemes_api
+    brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
+    broa11y broa11y_api bro_webp
+)
 
-# The gated siblings' api libraries exist only when third_party/ configured
-# the sibling (BRO_WITH_GAMEAI / BRO_WITH_AUDIO); a bare name on a link line
-# would otherwise be taken for a file, brogameagent.lib, that no build makes.
-if(BRO_WITH_GAMEAI)
-    target_link_libraries(bro_bronze_host PUBLIC brogameagent brogameagent_api)
-endif()
-
-if(BRO_WITH_AUDIO)
-    target_link_libraries(bro_bronze_host PUBLIC broaudio_api)
-endif()
-
-if(BRO_WITH_FLORA)
-    target_link_libraries(bro_bronze_host PUBLIC broflora_api)
-endif()
-
-if(BRO_WITH_KERNEL)
-    target_link_libraries(bro_bronze_host PUBLIC brokernel brokernel_api bro_tilecache)
-    # bro's half of `bro.kernel` (host_kernel_gpu.h): kernels on the engine's
-    # device, and `bro.tiles` (host_tiles.h), tile caches filled by kernels.
-    target_sources(bro_bronze_host PRIVATE host_kernel_gpu.cpp host_kernel_es_loader.cpp host_tiles.cpp host_tiles_ops.cpp)
-    if(BRO_WITH_TENSOR)
-        target_sources(bro_bronze_host PRIVATE host_kernel_tensor.cpp)
-    endif()
-    if(BRO_WITH_3D)
-        target_sources(bro_bronze_host PRIVATE host_voxeldag.cpp host_voxeldag_archetypes.cpp)
-    endif()
-endif()
-
-if(BRO_WITH_TENSOR)
-    target_link_libraries(bro_bronze_host PUBLIC brotensor_api)
-endif()
-
-if(BRO_WITH_LM)
-    target_link_libraries(bro_bronze_host PUBLIC brolm_api)
-endif()
-
-if(BRO_WITH_SOUNDML)
-    target_link_libraries(bro_bronze_host PUBLIC brosoundml_api)
-endif()
-
-if(BRO_WITH_DIFFUSION)
-    target_link_libraries(bro_bronze_host PUBLIC brodiffusion_api)
-endif()
-
-if(BRO_WITH_VISION)
-    target_link_libraries(bro_bronze_host PUBLIC brovisionml_api)
-endif()
-
-if(BRO_WITH_3D)
-    target_link_libraries(bro_bronze_host PUBLIC bromesh_api)
-endif()
-
-if(BRO_WITH_THEMES)
-    target_link_libraries(bro_bronze_host PUBLIC brothemes brothemes_api)
-endif()
-
-if(BRO_WITH_SEARCH)
-    target_link_libraries(bro_bronze_host PUBLIC brosearch brosearch_api)
-endif()
-
-if(BRO_WITH_SEAT)
-    target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api)
-endif()
-
-if(BRO_WITH_DISPLAYS)
-    target_link_libraries(bro_bronze_host PUBLIC brodisplays brodisplays_api)
-endif()
-
-if(BRO_WITH_COMPOSITOR)
-    target_link_libraries(bro_bronze_host PUBLIC brocompositor brocompositor_api)
-endif()
-
-if(BRO_WITH_WL)
-    target_link_libraries(bro_bronze_host PUBLIC browl browl_api)
-endif()
-
-if(BRO_WITH_A11Y)
-    target_link_libraries(bro_bronze_host PUBLIC broa11y broa11y_api)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api browl browl_api)
 endif()
 
 # bro.remote: broremote's binding, and the host side it reaches through its
 # hooks (host_remote.cpp: frames from the presenter, input into the engine).
-if(BRO_WITH_REMOTE)
+if(NOT APPLE)
     target_sources(bro_bronze_host PRIVATE host_remote.cpp host_remote_view.cpp)
     target_link_libraries(bro_bronze_host PUBLIC broremote broremote_api)
     if(WIN32)
@@ -473,10 +379,6 @@ if(BRO_WITH_REMOTE)
         target_compile_definitions(bro_remote_host_test PRIVATE
             BRO_REMOTE_TEST_DIR="${bro_SOURCE_DIR}/tests/remote")
     endif()
-endif()
-
-if(BRO_WITH_WEBP)
-    target_link_libraries(bro_bronze_host PUBLIC bro_webp)
 endif()
 
 if(BRO_BUILD_TESTS)
@@ -496,8 +398,6 @@ if(BRO_BUILD_TESTS)
     target_compile_features(bro_host_class_realm_test PRIVATE cxx_std_20)
     add_test(NAME bro_host_class_realm_test COMMAND bro_host_class_realm_test)
 endif()
-
-bro_apply_feature_defs(bro_bronze_host)
 
 # --- bro's own JavaScript, compiled by bronze at build time: bro_bronze_js ---
 # Each js/<name>.js is compiled to an object with its own entry symbol, the
@@ -549,7 +449,6 @@ else()
     target_link_libraries(bro-native-manifest PRIVATE bronze::embed)
     target_include_directories(bro-native-manifest PRIVATE
         $<TARGET_PROPERTY:bro_bronze_host,INCLUDE_DIRECTORIES>)
-    bro_apply_feature_defs(bro-native-manifest)
     bro_bronze_stage_runtime(bro-native-manifest)
     # A build tool needs no PDB and no reference/COMDAT pruning.
     if(MSVC)

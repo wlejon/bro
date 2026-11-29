@@ -1,11 +1,6 @@
 name: CI
 
-# Build check for the default (app) profile on every push/PR: the full renderer
-# + net/video/steam, no AI tower/CUDA so it stays fast. This is the signal
-# behind the "CI" badge. The heavier full+CUDA build runs in nightly.yml.
-#
-# The `minimal` job below covers the other end: the profile BUILDING.md hands
-# to someone who has just cloned and has no vcpkg. See its own comment.
+# Build check on every push/PR across Linux, Windows, and macOS.
 
 on:
   push:
@@ -197,7 +192,6 @@ jobs:
             GEN_ARGS="-G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64"
           fi
           cmake -B build \
-            -DBRO_PROFILE=app \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
@@ -218,7 +212,7 @@ jobs:
 
       - name: Build
         # Bounded jobs: a bare --parallel passes unlimited -j to make and OOM-kills
-        # the runner (exit 143). app profile has no AI tower, so 4 is safe on 16 GB.
+        # the runner (exit 143).
         run: cmake --build build --config Release --parallel 4
 
       # run_tests.sh runs the tests/**/test_*.js suite (its default; there is
@@ -256,118 +250,3 @@ jobs:
             echo "### macOS: tests not run" >> "$GITHUB_STEP_SUMMARY"
             echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  # The onramp. `cmake -B build -DBRO_PROFILE=minimal` is what BUILDING.md tells
-  # someone to run when they have just cloned and do not have vcpkg, so it is the
-  # first thing a newcomer's machine actually does. Compiled-out stubs, link
-  # order with a stray zstd on PATH, and features that must report themselves
-  # unavailable are none of them visible from the app profile, where every
-  # flag is on and the #else branches are never even parsed. Hence a job whose
-  # whole job is to have the flags off.
-  #
-  # Deliberately bare: no vcpkg, no brass, no bronze, nothing in the configure
-  # line that BUILDING.md does not print. If this job needs a flag added to keep
-  # working, that flag belongs in the docs first.
-  minimal:
-    name: minimal (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Linux also runs the built binary: a build that links but cannot open
-          # a document is not what "it just works" means.
-          - { name: linux,   os: ubuntu-24.04, smoke: true  }
-          - { name: windows, os: windows-2022, smoke: false }
-          - { name: macos,   os: macos-15,     smoke: false }
-    steps:
-      - uses: actions/checkout@v7
-
-      # Minimal profile Linux build dependencies: Vulkan headers + loader,
-      # Lavapipe for the smoke run, windowing, fonts and audio.
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          for attempt in 1 2 3 4 5; do
-            sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
-              ninja-build nasm libvulkan-dev mesa-vulkan-drivers \
-              libgl1-mesa-dev libegl1-mesa-dev \
-              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
-              libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
-              libfreetype-dev libfontconfig1-dev libpng-dev libjpeg-dev libwebp-dev && break
-            sudo dpkg --configure -a || true
-            [ "$attempt" -lt 5 ] && sleep 15 || exit 1
-          done
-
-      - name: Ninja, tools and Vulkan (macOS)
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-        run: brew install ninja nasm molten-vk vulkan-loader vulkan-headers
-
-      - name: MSVC dev environment (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Vulkan SDK (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: scripts/ci/install-vulkan-sdk-windows.sh
-
-      - name: Seed sccache tool cache
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            ARCH="x64"; ASSET="sccache-v0.19.0-x86_64-pc-windows-msvc.tar.gz"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            ARCH="arm64"; ASSET="sccache-v0.19.0-aarch64-apple-darwin.tar.gz"
-          else
-            ARCH="x64"; ASSET="sccache-v0.19.0-x86_64-unknown-linux-musl.tar.gz"
-          fi
-          DEST="$RUNNER_TOOL_CACHE/sccache/0.19.0/$ARCH"
-          mkdir -p "$DEST"
-          if (cd "$DEST" && gh release download v0.19.0 -R mozilla/sccache -p "$ASSET" -O "$ASSET" && tar -xzf "$ASSET" --strip-components=1 && rm -f "$ASSET"); then
-            touch "${DEST}.complete"
-          fi
-
-      - name: sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-        with:
-          version: "v0.19.0"
-
-      - name: Configure
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          GEN_ARGS="-G Ninja"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            GEN_ARGS="-G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -DVCPKG_MANIFEST_MODE=OFF"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            GEN_ARGS="-G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64"
-          fi
-          cmake -B build \
-            -DBRO_PROFILE=minimal \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            $GEN_ARGS
-
-      - name: Build
-        run: cmake --build build --config Release --parallel 4
-
-      # Not the full suite -- most of tests/ needs features this profile does not
-      # have. This asserts the floor minimal promises (HTML parses, layout
-      # measures, Canvas2D draws) and then that every gated `bro.*` namespace is
-      # still present and says why it is unavailable.
-      - name: Smoke (headless Vulkan / Lavapipe)
-        if: matrix.smoke
-        shell: bash
-        run: ./build/bro-headless tests/_smoke_app tests/_smoke_app/minimal_smoke.js

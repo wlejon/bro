@@ -146,8 +146,8 @@ public:
     VkImageView offscreenView() const { return offscreen_.view; }
 
     /// DMA-BUF client buffer importer and KMS direct presenter. Both types are
-    /// defined only when BRO_WITH_DMABUF is on; otherwise these return null.
-#if BRO_WITH_DMABUF
+    /// defined only on Linux; on other platforms these return null.
+#ifdef __linux__
     VulkanDmabufImporter* dmabufImporter() { return dmabufImporter_.get(); }
     const VulkanDmabufImporter* dmabufImporter() const { return dmabufImporter_.get(); }
     KmsDirectPresenter* kmsDirectPresenter() { return kmsPresenter_.get(); }
@@ -252,7 +252,7 @@ private:
     VkPipelineLayout blendPipelineLayout_ = VK_NULL_HANDLE;
     std::map<VkFormat, VkPipeline> blendPipelines_;
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     std::unique_ptr<VulkanDmabufImporter> dmabufImporter_;
     std::unique_ptr<KmsDirectPresenter> kmsPresenter_;
 #endif

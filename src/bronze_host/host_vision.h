@@ -37,8 +37,6 @@
 // buildSegmentation), so the model calls and the result shapes have one
 // source of truth, not two.
 
-#if BRO_WITH_VISION
-
 #include "embed/embed.h"
 
 #include <atomic>
@@ -149,5 +147,3 @@ void installVisionGenerativeOps();  // BiRefNet, StyleGAN3
 void installVisionAnnotatorOps();   // Hed, Lineart, Mlsd, Openpose, Segformer
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

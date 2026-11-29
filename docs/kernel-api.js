@@ -25,10 +25,9 @@
  * fuse into FMAs. So a kernel's two builds agree to a few f32 ulps, not to
  * the bit (brokernel README.md).
  *
- * Mounted in every realm (the page's and a Worker's) when `BRO_WITH_KERNEL`
- * is enabled (every profile, minimal included); a build without it has
- * `bro.kernel.available === false`. The GPU half is the main thread's only:
- * a Worker has `bro.kernel.gpu === false`.
+ * Always built into `bro` and mounted in every realm (the page's and a
+ * Worker's; `bro.kernel.available === true`). The GPU half is the main
+ * thread's only: a Worker has `bro.kernel.gpu === false`.
  */
 
 console.log('brokernel', bro.kernel.version);

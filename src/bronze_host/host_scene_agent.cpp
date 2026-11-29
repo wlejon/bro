@@ -1,14 +1,10 @@
-#if BRO_WITH_3D
-
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_class.h"
 #include "host_ai_internal.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_node.h"
 #include "scene/agent_binding.h"
-#if BRO_WITH_DYNAMICS
 #include "dynamics/world.h"
-#endif
 #include "bronze_host/host_natives.h"
 
 #include <brogameagent/api.h>
@@ -487,7 +483,6 @@ void installSceneNodeAgent(ObjectBuilder& b) {
                         return terrainSampleHeight(tc, x, z, rayStart, rayLength, outY);
                     });
                 } else if (mode == "raycast") {
-#if BRO_WITH_DYNAMICS
                     // Down a ray through a bro.dynamics world, onto the layers of `mask`.
                     const int32_t worldId = dynamicsWorldId(ev::getProperty(gf.get(), "world"));
                     if (worldId < 0) {
@@ -506,9 +501,6 @@ void installSceneNodeAgent(ObjectBuilder& b) {
                         outY = hit.point[1];
                         return true;
                     });
-#else
-                    return ev::throwTypeError("attachAgent: groundFollow mode 'raycast' requires a build with BRO_WITH_DYNAMICS");
-#endif
                 } else {
                     return ev::throwTypeError("attachAgent: groundFollow.mode must be 'terrain' or 'raycast'");
                 }
@@ -628,5 +620,3 @@ void installSceneNodeAgent(ObjectBuilder& b) {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_3D

@@ -12,7 +12,7 @@ target_link_libraries(bro-ctl PRIVATE brolink)
 # --remote: a remote session's engine over broremote's text lane, so with
 # remote hosting built in, bro-ctl links broremote (its TextClient and the
 # ssh connect; nothing of bro's still).
-if(BRO_WITH_REMOTE)
+if(NOT APPLE)
     target_sources(bro-ctl PRIVATE bro_ctl_remote.cpp)
     target_link_libraries(bro-ctl PRIVATE broremote)
     target_compile_definitions(bro-ctl PRIVATE BRO_CTL_REMOTE=1)

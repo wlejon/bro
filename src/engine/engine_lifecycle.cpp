@@ -18,12 +18,8 @@
 #include "api/fs_watch.h"
 
 #include "canvas/canvas_scene.h"
-#if BRO_WITH_A11Y
 #include "a11y/a11y_bridge.h"
-#endif
-#if BRO_WITH_COMPOSITOR
 #include <brocompositor/api.h>
-#endif
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -36,17 +32,11 @@
 #include "render/system_font_mgr.h"
 #include "render/skia_backend.h"
 #include "render/recording_renderer.h"
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
-#endif
 #include "audio_inference/audio_inference.h"
-#if BRO_WITH_NET
 #include "net/net_service.h"
-#endif
-#if BRO_WITH_STEAM
 #include "steam/steam_service.h"
-#endif
 #include "webgl/webgl2_context.h"
 #include "webgl/client/webgl_thread.h"
 #include "platform/desktop_hotkeys.h"
@@ -56,13 +46,8 @@
 #include "platform/window.h"
 #include "render/renderer.h"
 #include "layout/draw_traversal.h"
-#if BRO_WITH_3D
-#include "engine/gizmo.h"
-#endif
 #include <broaudio/engine.h>
-#if BRO_WITH_TENSOR
 #include <brotensor/runtime.h>
-#endif
 #include "util/interrupt.h"
 #include "util/log.h"
 
@@ -76,12 +61,8 @@ namespace bro::engine {
 
 void Engine::stopBackgroundServices() {
     bro::bronze_host::terminateAllWorkers();
-#if BRO_WITH_NET
     netService_.reset();
-#endif
-#if BRO_WITH_STEAM
     steamService_.reset();
-#endif
 }
 
 void Engine::shutdown() {
@@ -120,9 +101,7 @@ void Engine::shutdown() {
     closeAllGamepads();
     destroyAllWindowHosts();
     removeModalEventWatch();
-#if BRO_WITH_A11Y
     if (a11yBridge_) a11yBridge_->shutdown();
-#endif
 }
 
 Engine::~Engine() { teardown(); }
@@ -137,18 +116,14 @@ void Engine::teardown() {
     // No command may arrive for an engine on its way out.
     if (control_) control_->stop();
     clearActiveControlRecording();
-#if BRO_WITH_COMPOSITOR
     brocompositor::api::setWindowManager(nullptr);
     brocompositor::api::setCommandSink({});
     brocompositor::api::setPointerSource({});
     brocompositor::api::setActivationTokenSource({});
     brocompositor::api::setWindowIconSource({});
-#endif
     bronze_host::stopScriptPumpWatchdog();
     removePagePump();
-#if BRO_WITH_3D
     scene::SceneRenderer::waitForBuiltinShaders();
-#endif
     render::waitForSystemFontMgr();
     render::flushKernelCache();
     platform::Dialogs::setWindow(nullptr);
@@ -169,9 +144,7 @@ void Engine::teardown() {
     bro::bronze_host::terminateAllWorkers();
     bro::bronze_host::releaseDynamicsWorlds();
 
-#if BRO_WITH_TENSOR
     brotensor::shutdown();
-#endif
 
     screenshotHtmlPool_.clear();
     screenshotSystemPool_.clear();
@@ -191,9 +164,7 @@ void Engine::teardown() {
 
     menuBar_.releaseHandlers();
 
-#if BRO_WITH_3D
     clearSceneGraphs();
-#endif
 
     if (document_) {
         document_->forEachLiveElement(
@@ -224,17 +195,13 @@ void Engine::teardown() {
     captureScrollLayers_.clear();
     drawTraversal_.reset();
 
-#if BRO_WITH_3D
     if (gizmo_) gizmo_->clearCallbacks();
     clearSceneGraphs();
-#endif
 
     audioInference_.reset();
     SceneAudioSync::shutdown();
     bro::bronze_host::hostCollectGarbage();
-#if BRO_WITH_A11Y
     if (a11yBridge_) a11yBridge_.reset();
-#endif
     document_.reset();
     audioEngine_.reset();
     renderer_.reset();
@@ -256,9 +223,7 @@ void Engine::teardown() {
     vulkanPresenter_.reset();
     vulkanSwapchain_.reset();
     vulkanContext_.reset();
-#if BRO_WITH_3D
     scene::SceneRenderer::setDefaultVulkanContext(nullptr);
-#endif
 }
 
 void Engine::handleResize(int w, int h) {
@@ -302,11 +267,9 @@ void Engine::handleResize(int w, int h) {
             cs->reset();
         }
 
-#if BRO_WITH_3D
         for (auto& sg : sceneGraphs_) {
             if (sg.graph) sg.graph->setDeviceScale(deviceScale_.render);
         }
-#endif
 
         dom::Event resizeEvt("resize", /*bubbles=*/false, /*cancelable=*/false);
         resizeEvt.setIsTrusted(true);

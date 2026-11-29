@@ -14,11 +14,9 @@ bronze::Value formToJs(const eye::EyeFormResult& r);
 bronze::Value jsEyeCompose(bronze::Value, std::span<const bronze::Value> a);
 bronze::Value jsEyeForm(bronze::Value, std::span<const bronze::Value> a);
 
-#if BRO_WITH_3D
 bool trySceneTasteVisualize(bronze::Value src,
                             const eye::EyeVisualizeOptions& vopts,
                             eye::EyeVisualResult& outResult,
                             std::string& outErr);
-#endif
 
 }  // namespace bro::bronze_host::eye_detail

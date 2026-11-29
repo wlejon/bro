@@ -23,11 +23,9 @@
 #include "platform/keys.h"
 #include "platform/window.h"
 
-#if BRO_WITH_3D
 #include "layout/draw_traversal.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/html_node.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +35,6 @@
 
 namespace bro::engine {
 
-#if BRO_WITH_3D
 namespace {
 // Whether an element paints a background of its own (a visible colour or an
 // image / gradient): what makes an HtmlNode's <html>/<body> backdrop solid.
@@ -52,7 +49,6 @@ bool paintsBackground(dom::Element* el) {
            layout::DrawTraversal::tryParseColor(bg->second, c) && c.a > 0.0f;
 }
 }  // namespace
-#endif
 
 dom::Element* Engine::iframeSetHover(dom::Element* frameEl, float docX, float docY) {
     if (!frameEl || !frameEl->iframeDoc()) return nullptr;
@@ -283,13 +279,11 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         return;
     }
 
-#if BRO_WITH_3D
     if (gizmoHandleMouseMove(docX, docY)) {
         lastMouseX_ = x;
         lastMouseY_ = y;
         return;
     }
-#endif
 
     dom::TextNode* selAnchor = selectionAnchorNode_.get();
     if (selectionDragging_ && document_ && textMetrics_ && selAnchor) {
@@ -432,7 +426,6 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         terminalMouseMove(target, prevHover, docX, docY);
         updateCursorFromHover(hoveredElement_.get());
 
-#if BRO_WITH_3D
         scene::HtmlNode* hnNode = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
@@ -467,17 +460,13 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
             hoveredHtmlNode_ = hnNode;
             uiDirty_ = true;
         }
-#endif
 
-#if BRO_WITH_3D
         if (hnHit) {
             int mod = currentModState();
             dispatchHtmlNodeMouseEvent("mousemove", hnEl, hnPxX, hnPxY,
                                         -1, pressedButtons_, mod,
                                         xrel, yrel, /*bubbles=*/true);
-        } else
-#endif
-        if (target) {
+        } else if (target) {
             int mod = currentModState();
             dom::MouseEvent moveEvt("mousemove", true, true);
             populateMouseEvent(moveEvt, x, y, -1, pressedButtons_,
@@ -496,7 +485,6 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
     if (displayMode_ == DisplayMode::Drm) cursorVisible_ = true;
 }
 
-#if BRO_WITH_3D
 scene::SceneGraph* Engine::sceneGraphForElement(const dom::Element* el) const {
     if (!el) return nullptr;
     for (auto& sg : sceneGraphs_) {
@@ -504,7 +492,6 @@ scene::SceneGraph* Engine::sceneGraphForElement(const dom::Element* el) const {
     }
     return nullptr;
 }
-#endif
 
 bool Engine::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) const {
     if (!el) return false;
@@ -514,7 +501,6 @@ bool Engine::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) c
     return true;
 }
 
-#if BRO_WITH_3D
 bool Engine::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float docY,
                                     scene::HtmlNode*& outNode, dom::Element*& outEl,
                                     float& outLocalPxX, float& outLocalPxY) {
@@ -599,6 +585,5 @@ void Engine::dispatchHtmlNodeMouseEvent(const std::string& type,
 
     dispatchEvent(target, evt);
 }
-#endif
 
 } // namespace bro::engine

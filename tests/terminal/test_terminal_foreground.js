@@ -32,9 +32,9 @@ function shell() {
     return { command: '/bin/sh', args: [] };
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!fs.existsSync(CHILD)) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!fs.existsSync(CHILD)) {
     skipTest('bro_pty_child is not beside bro-headless');
 } else {
     const t = document.createElement('terminal');

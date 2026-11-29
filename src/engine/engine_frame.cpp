@@ -17,9 +17,7 @@
 #include "layout/box.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/skia_text_metrics.h"
-#if BRO_WITH_NET
 #include "net/net_service.h"
-#endif
 #include "audio_inference/audio_inference.h"
 #include "platform/desktop_platform.h"
 #include "platform/event_loop.h"
@@ -29,9 +27,7 @@
 #include "render/skia_backend.h"
 
 #include <broaudio/engine.h>
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#endif
 #include "webgl/webgl2_context.h"
 #include "util/interrupt.h"
 #include "util/log.h"
@@ -532,9 +528,7 @@ void Engine::windowedFrame(bool modal) {
             tPhase = t;
         }
 
-#if BRO_WITH_3D
         pruneDetachedSceneGraphs();
-#endif
         pruneDeadWebGLContexts();
 
         {
@@ -546,13 +540,11 @@ void Engine::windowedFrame(bool modal) {
             if (frameDt > 0.1f) frameDt = 0.1f;
             lastFrameTimeMs_ = nowMs;
             bro::engine::pumpNavMeshObstacles(frameDt);
-#if BRO_WITH_3D
             for (auto& sg : sceneGraphs_) {
                 sg.graph->syncAgents(frameDt);
                 sg.graph->tickAnimations(frameDt);
             }
             SceneAudioSync::sync(frameDt);
-#endif
             float wheelDt = wallFrameDtMs > 0.0
                 ? static_cast<float>(wallFrameDtMs / 1000.0)
                 : 1.0f / 60.0f;
@@ -579,7 +571,6 @@ void Engine::windowedFrame(bool modal) {
             for (auto& pump : pumps) pump();
         }
 
-#if BRO_WITH_3D
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
             for (auto& sg : sceneGraphs_) {
                 if (sg.graph) sg.graph->materializeHtmlNodes(skia);
@@ -599,7 +590,6 @@ void Engine::windowedFrame(bool modal) {
             sg.graph->setDeviceScale(deviceScale_.render);
             sg.graph->render();
         }
-#endif
 
         awaitTerminalEcho(frameStart);
 
@@ -611,11 +601,9 @@ void Engine::windowedFrame(bool modal) {
         bool animActive = layoutPipeline_->animationsActive();
 
         bool sceneHtmlDirty = false;
-#if BRO_WITH_3D
         for (auto& sg : sceneGraphs_) {
             if (sg.graph && sg.graph->hasPendingHtmlWork()) { sceneHtmlDirty = true; break; }
         }
-#endif
 
         bool baseWasDirty = document_ && document_->isDirty();
 

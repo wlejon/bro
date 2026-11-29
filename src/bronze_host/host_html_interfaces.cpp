@@ -8,7 +8,7 @@
 #include "bronze_host/host_appview.h"
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_element_terminal.h"
-#if BRO_WITH_REMOTE
+#if !defined(__APPLE__)
 #include "bronze_host/host_remote_view.h"
 #endif
 #include "bronze_host/host_builder.h"
@@ -423,7 +423,7 @@ void installHtmlInterfaces() {
         {g_htmlTemplateElementClass, "HTMLTemplateElement", decorateTemplateProto},
         {g_htmlDialogElementClass, "HTMLDialogElement", decorateDialogProto},
         {g_htmlTerminalElementClass, "HTMLTerminalElement", decorateTerminalProto},
-#if BRO_WITH_REMOTE
+#if !defined(__APPLE__)
         {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement", decorateRemoteViewProto},
 #else
         {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement"},

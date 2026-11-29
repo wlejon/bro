@@ -5,12 +5,10 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "eye/eye_conformance.h"
 #include "eye/eye_diagnose.h"
 #include "scene/scene_graph.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +18,6 @@
 
 namespace bro::bronze_host::eye_detail {
 
-#if BRO_WITH_3D
 using namespace bro::eye;
 
 static std::string strProp(Value obj, const char* key, const std::string& def = {}) {
@@ -48,13 +45,8 @@ static scene::SceneGraph* unwrapGraph(Value v) {
     auto* cell = static_cast<HostSceneGraphCell*>(raw);
     return cell->tag == kHostSceneGraphTag ? cell->graph() : nullptr;
 }
-#endif
 
 Value jsEyeDiagnose(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.diagnose requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.diagnose is unavailable in Worker realms");
     scene::SceneGraph* graph = !a.empty() ? unwrapGraph(a[0]) : nullptr;
     if (!graph) return ev::throwTypeError("bro.eye.diagnose(scene, opts?) requires a live SceneGraph");
@@ -127,14 +119,9 @@ Value jsEyeDiagnose(Value, std::span<const Value> a) {
     }));
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 Value jsEyeConformance(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.conformance requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.conformance is unavailable in Worker realms");
     scene::SceneGraph* graph = !a.empty() ? unwrapGraph(a[0]) : nullptr;
     if (!graph) return ev::throwTypeError("bro.eye.conformance(scene, opts?) requires a live SceneGraph");
@@ -199,7 +186,6 @@ Value jsEyeConformance(Value, std::span<const Value> a) {
     }));
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 }  // namespace bro::bronze_host::eye_detail

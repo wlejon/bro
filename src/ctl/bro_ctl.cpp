@@ -668,7 +668,7 @@ int main(int argc, char** argv) {
         }
         return runCommands(c, args, out);
 #else
-        std::fprintf(stderr, "bro-ctl: --remote needs a build with BRO_WITH_REMOTE (broremote)\n");
+        std::fprintf(stderr, "bro-ctl: --remote is only supported on Linux and Windows\n");
         return 2;
 #endif
     }

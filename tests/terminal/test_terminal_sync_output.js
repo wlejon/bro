@@ -17,39 +17,37 @@ function waitFor(pred, what, ms) {
     return false;
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else {
-    const t = document.createElement('terminal');
-    document.body.appendChild(t);
-    flush();
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
 
-    t.feed('stable');
-    waitFor(() => t.frameText().includes('stable'), 'the first frame');
+const t = document.createElement('terminal');
+document.body.appendChild(t);
+flush();
 
-    // Held: parsed, not presented.
-    t.feed('\x1b[?2026h\x1b[2J\x1b[Hhalf drawn');
-    advanceTime(16);
-    assert(t.screenText().includes('half drawn'), 'the update is parsed');
-    assert(!t.frameText().includes('half drawn') && t.frameText().includes('stable'),
-           'and not presented: ' + JSON.stringify(t.frameText()));
+t.feed('stable');
+waitFor(() => t.frameText().includes('stable'), 'the first frame');
 
-    // Ended: presented whole.
-    t.feed(' and finished\x1b[?2026l');
-    waitFor(() => t.frameText().includes('half drawn and finished'), 'the finished update');
-    assert(!t.frameText().includes('stable'), 'the old screen is gone');
+// Held: parsed, not presented.
+t.feed('\x1b[?2026h\x1b[2J\x1b[Hhalf drawn');
+advanceTime(16);
+assert(t.screenText().includes('half drawn'), 'the update is parsed');
+assert(!t.frameText().includes('half drawn') && t.frameText().includes('stable'),
+       'and not presented: ' + JSON.stringify(t.frameText()));
 
-    // Back to back: the finished update is presented, its successor is not.
-    t.feed('\x1b[?2026h\x1b[2J\x1b[Hframe A\x1b[?2026l\x1b[?2026h\x1b[2J\x1b[Hframe B partial');
-    waitFor(() => t.frameText().includes('frame A'), 'frame A');
-    assert(!t.frameText().includes('frame B'), 'frame B is still held');
-    t.feed('\x1b[?2026l');
-    waitFor(() => t.frameText().includes('frame B partial'), 'frame B');
+// Ended: presented whole.
+t.feed(' and finished\x1b[?2026l');
+waitFor(() => t.frameText().includes('half drawn and finished'), 'the finished update');
+assert(!t.frameText().includes('stable'), 'the old screen is gone');
 
-    // Never ended: shown after the timeout.
-    const t0 = perf.now();
-    t.feed('\x1b[?2026h\x1b[2J\x1b[Hstuck update');
-    waitFor(() => t.frameText().includes('stuck update'), 'the timed-out update');
-    const held = perf.now() - t0;
-    assert(held >= 150, 'held for the timeout first (' + held.toFixed(0) + ' ms)');
-}
+// Back to back: the finished update is presented, its successor is not.
+t.feed('\x1b[?2026h\x1b[2J\x1b[Hframe A\x1b[?2026l\x1b[?2026h\x1b[2J\x1b[Hframe B partial');
+waitFor(() => t.frameText().includes('frame A'), 'frame A');
+assert(!t.frameText().includes('frame B'), 'frame B is still held');
+t.feed('\x1b[?2026l');
+waitFor(() => t.frameText().includes('frame B partial'), 'frame B');
+
+// Never ended: shown after the timeout.
+const t0 = perf.now();
+t.feed('\x1b[?2026h\x1b[2J\x1b[Hstuck update');
+waitFor(() => t.frameText().includes('stuck update'), 'the timed-out update');
+const held = perf.now() - t0;
+assert(held >= 150, 'held for the timeout first (' + held.toFixed(0) + ' ms)');

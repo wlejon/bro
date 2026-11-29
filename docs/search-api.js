@@ -20,7 +20,7 @@
  * - Parallel regex/literal file and buffer search (`grep`, `grepSync`, `grepBuffer`)
  * - Linear-time regex engine (`Regex`, `regex`) and cooperative cancellation (`CancellationToken`)
  *
- * Mounted automatically in Bronze when `BRO_WITH_SEARCH` is enabled.
+ * Always built into `bro`.
  */
 
 console.log('bro.search version:', bro.search.version);

@@ -90,10 +90,10 @@ bro.gpu.backend;
 bro.gpu.devices;
 
 /**
- * The tensor backends COMPILED INTO this binary: a static build-time fact from
- * the BRO_WITH_TENSOR_CUDA / _METAL / _VULKAN flags, independent of whether a
- * matching GPU is present. 'cpu' is always included; 'cuda'/'metal'/'vulkan'
- * appear when built in.
+ * The tensor backends supported by this binary on the current platform
+ * (Linux/Windows: 'cuda' and 'vulkan'; macOS: 'metal'), independent of
+ * whether a matching GPU driver or device is present. 'cpu' is always
+ * included.
  *
  * This is distinct from `devices` (and `backend`/`available`): those report the
  * runtime device and read ['cpu']/'cpu'/false on a machine with no GPU driver

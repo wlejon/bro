@@ -22,9 +22,9 @@ function waitFor(pred, what, ms) {
     return false;
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!fs.existsSync(CHILD)) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!fs.existsSync(CHILD)) {
     skipTest('bro_pty_child is not built beside bro-headless (BRO_BUILD_TESTS)');
 } else {
     const t = document.createElement('terminal');

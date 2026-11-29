@@ -33,13 +33,11 @@
 
 #include <algorithm>
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
 #include "platform/drm_input.h"
 #include <linux/input-event-codes.h>
 #endif
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
-#endif
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -51,7 +49,7 @@ double Engine::activityClockMs() const {
 }
 
 bool Engine::hostIdleInhibited() const {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF && BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if defined(__linux__) && BRO_HAVE_WAYLAND_SERVER
     if (drmCtx_ && drmCtx_->compositor && drmCtx_->compositor->backend())
         return drmCtx_->compositor->backend()->idle_inhibited();
 #endif
@@ -72,13 +70,13 @@ bool Engine::shellOwnsDrmPointerAt(float x, float y) {
     return shellClaimsPointerAt(x, y);
 }
 
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
 
 namespace {
 
 using EvType = platform::DrmInputEvent::Type;
 
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
 uint32_t waylandButton(const platform::DrmInputEvent& ev) {
     if (ev.rawButton) return ev.rawButton;
     if (ev.button == 3) return BTN_RIGHT;
@@ -139,7 +137,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
     if (routed.consumed) return true;
 
     if (!drmCtx_) return false;
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     // Escape gives up the shell's drag carried to the clients.
     if (drmCtx_->shellDrag != 0 && drmCtx_->compositor && (ev.rawKeycode == KEY_ESC || ev.keycode == 0x1B)) {
         if (down && !ev.repeat) drmCtx_->compositor->cancelHostDrag();
@@ -148,7 +146,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
 #endif
     const uint32_t code = hk.code;
     bool clientFocused = false;
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     auto* comp = drmCtx_->compositor.get();
     clientFocused = comp && comp->isRunning() && comp->focusedWindow() != 0;
 #endif
@@ -167,7 +165,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
     }
     if (!toClient && !toShell) (shellOwns ? toShell : toClient) = true;
 
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     if (toClient && comp && comp->isRunning()) {
         uint32_t k = ev.rawKeycode ? ev.rawKeycode : static_cast<uint32_t>(ev.scancode);
         comp->injectKey(k, down);
@@ -186,7 +184,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
 // >= 1000) are above every window, its desktop below them all.
 bool Engine::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
     if (frameWindow) *frameWindow = 0;
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
     if (shellOwnsDrmPointerAt(x, y)) return false;
     auto* comp = drmCtx_->compositor.get();
@@ -224,7 +222,7 @@ bool Engine::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
 // True when a client window took the event and the shell must not see it.
 // A press goes where the pointer is; its moves and its release follow it.
 bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
     auto* comp = drmCtx_->compositor.get();
     auto& ctx = *drmCtx_;
@@ -268,9 +266,7 @@ bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
                 }
             }
             if (px != x || py != y) {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
                 if (ctx.input) ctx.input->setCursorPosition(static_cast<float>(px), static_cast<float>(py));
-#endif
                 lastMouseX_ = static_cast<float>(px);
                 lastMouseY_ = static_cast<float>(py);
             }
@@ -386,7 +382,7 @@ bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
 // release drops it where it is: on a client through the compositor, which
 // reports the end (finishShellDrags); on the shell as the page's drop.
 bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
-#if BRO_WITH_COMPOSITOR && BRO_HAVE_WAYLAND_SERVER
+#if BRO_HAVE_WAYLAND_SERVER
     auto& ctx = *drmCtx_;
     auto* comp = ctx.compositor.get();
     switch (ev.type) {

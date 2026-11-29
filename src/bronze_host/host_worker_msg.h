@@ -6,9 +6,7 @@
 #include <string>
 #include <vector>
 
-#if BRO_WITH_3D
 #include <bromesh/mesh_data.h>
-#endif
 
 namespace bro::table {
 class TableSnapshot;
@@ -72,14 +70,12 @@ struct Message {
     std::string errorMessage;
     std::string errorFilename;
     int errorLineno = 0;
-#if BRO_WITH_3D
     // A Mesh listed in the transfer list crosses by pointer: the sender's
     // handle is left empty and the receiver's realm mints a Mesh of its own
     // class over the data (bromesh::api::makeMeshValue). Consumed by
     // deserializeMessage, which is why the slots are mutable behind a const
     // message: a transfer is one-shot, like a detached ArrayBuffer.
     mutable std::vector<std::unique_ptr<bromesh::MeshData>> transferredMeshes;
-#endif
 };
 
 // The structured-clone writer. `val` and every entry of `transfers` need only

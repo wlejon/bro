@@ -101,16 +101,11 @@ add_library(bro_engine STATIC
     menu_bar.cpp
     inspector_highlight.cpp
     inspector_tree.cpp
+    navmesh_subsystem.cpp
+    gizmo.cpp
+    gizmo_mesh.cpp
+    gizmo_routing.cpp
 )
-# navmesh_subsystem.cpp needs brogameagent; compile only when BRO_WITH_GAMEAI.
-if(BRO_WITH_GAMEAI)
-    target_sources(bro_engine PRIVATE navmesh_subsystem.cpp)
-endif()
-# gizmo.cpp / gizmo_routing.cpp are 3D-only (scene::MeshNode + bromesh); compile
-# them only when BRO_WITH_3D. Their engine call sites are #if-guarded too.
-if(BRO_WITH_3D)
-    target_sources(bro_engine PRIVATE gizmo.cpp gizmo_mesh.cpp gizmo_routing.cpp)
-endif()
 target_include_directories(bro_engine PUBLIC ${bro_SOURCE_DIR}/src)
 # engineVersion() (app_exe.cpp) leads with bro's own version.
 set_source_files_properties(app_exe.cpp PROPERTIES COMPILE_DEFINITIONS "BRO_VERSION_STRING=\"${PROJECT_VERSION}\"")
@@ -119,10 +114,7 @@ set_source_files_properties(app_exe.cpp PROPERTIES COMPILE_DEFINITIONS "BRO_VERS
 if(WIN32)
     target_link_libraries(bro_engine PRIVATE ole32 shell32 shlwapi propsys version)
 endif()
-target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference broaudio bro_util)
-if(BRO_WITH_STEAM)
-    target_link_libraries(bro_engine PUBLIC bro_steam)
-endif()
+target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference broaudio bro_util bro_steam bro_net bro_dynamics bro_scene brogameagent bro_a11y bro_compositor)
 # The source watcher behind the edit loop (app_reload.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)
@@ -130,27 +122,7 @@ target_link_libraries(bro_engine PRIVATE brokit_api)
 target_link_libraries(bro_engine PRIVATE brolink)
 # <img> intrinsic sizing probes WebP headers too, so the engine needs the same
 # decoder the two image paths use (render/webp_image.h).
-if(BRO_WITH_WEBP)
-    target_link_libraries(bro_engine PRIVATE bro_webp)
-endif()
-if(BRO_WITH_NET)
-    target_link_libraries(bro_engine PUBLIC bro_net)
-endif()
-if(BRO_WITH_DYNAMICS)
-    target_link_libraries(bro_engine PUBLIC bro_dynamics)
-endif()
-if(BRO_WITH_3D)
-    target_link_libraries(bro_engine PUBLIC bro_scene)
-endif()
-if(BRO_WITH_GAMEAI)
-    target_link_libraries(bro_engine PUBLIC brogameagent)
-endif()
-if(BRO_WITH_A11Y)
-    target_link_libraries(bro_engine PUBLIC bro_a11y)
-endif()
-if(BRO_WITH_COMPOSITOR)
-    target_link_libraries(bro_engine PUBLIC bro_compositor)
-endif()
+target_link_libraries(bro_engine PRIVATE bro_webp)
 
 if(BRO_BUILD_TESTS)
     # The reload preflight alone: it needs the manifest reader and nothing
@@ -174,7 +146,3 @@ if(BRO_BUILD_TESTS)
         bro_dom bro_layout bro_render bro_platform bro_util htmlayout gumbo skia)
     target_compile_features(bro_state_model_test PRIVATE cxx_std_20)
 endif()
-
-# Stamp BRO_WITH_* compile definitions so engine_init.cpp can #if on features
-# whose install() takes an engine-owned service pointer (net/audio).
-bro_apply_feature_defs(bro_engine)

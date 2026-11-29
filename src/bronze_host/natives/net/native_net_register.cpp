@@ -12,8 +12,6 @@
 #include "bronze_host/native_table.h"
 #include "bronze_host/host_natives.h"
 
-#if BRO_WITH_NET
-
 #include "embed/embed.h"
 
 #include <initializer_list>
@@ -87,18 +85,3 @@ bool registerNetNatives(std::string* error) {
 }
 
 }  // namespace bro::bronze_host
-
-#else  // !(BRO_WITH_NET)
-
-#include <string>
-
-namespace bro::bronze_host {
-
-// Compiled out: nothing is registered and net.js is not to be installed.
-bool registerNatives_net(std::string*) { return true; }
-
-bool registerNetNatives(std::string*) { return true; }
-
-}  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_NET

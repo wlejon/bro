@@ -1,7 +1,7 @@
 // bro.music binding tests (YuE2 song generation + the YuE2 VAE).
 //
-// Weights-free: the namespace (or the available:false stub), loader argument
-// validation, clean errors on missing model dirs.
+// Weights-free: the namespace, loader argument validation, clean errors on
+// missing model dirs.
 // Weights-gated (BRO_WEIGHTS or ../brosoundml/weights, needing yue2-vae and a
 // GPU backend): the VAE through JS. A synthetic 2 s stereo signal is encoded,
 // then decoded whole, tiled, and streamed in chunks (onChunk); the three must
@@ -17,50 +17,45 @@ function expectThrows(fn, what) {
 
 assert(typeof bro === 'object', 'bro global exists');
 assert(bro.music !== undefined && bro.music !== null, 'bro.music namespace exists');
+assert(bro.music.available === true, 'bro.music.available === true');
 
-if (bro.music.available === false) {
-    const err = expectThrows(() => bro.music.loadVae('x'), 'stub loadVae()');
-    assert(String(err.message).includes('compiled without'), 'stub error names the build flag: ' + err.message);
-    console.log('bro.music is the unavailable stub; stub contract OK');
+assert(typeof bro.music.loadYuE2 === 'function', 'loadYuE2 is a function');
+assert(typeof bro.music.loadVae === 'function', 'loadVae is a function');
+assert(bro.music.init() === undefined, 'init() returns undefined');
+
+let err = expectThrows(() => bro.music.loadVae(), 'loadVae() with no args');
+assert(err instanceof TypeError, 'no-args loadVae throws TypeError');
+err = expectThrows(() => bro.music.loadYuE2(7), 'loadYuE2(7)');
+assert(err instanceof TypeError, 'non-string path throws TypeError');
+err = expectThrows(() => bro.music.loadVae('tests/music/__none__'), 'loadVae(missing)');
+assert(!(err instanceof TypeError) && String(err.message).includes('loadVae'),
+       'missing VAE dir is a runtime Error with the loader prefix: ' + err.message);
+err = expectThrows(() => bro.music.loadYuE2('tests/music/__none__'), 'loadYuE2(missing)');
+assert(String(err.message).includes('loadYuE2'), 'missing model dir names loadYuE2: ' + err.message);
+err = expectThrows(() => bro.music.loadYuE2('tests/music', { arWeights: 'int4' }), 'loadYuE2 arWeights int4');
+assert(String(err.message).includes('arWeights'), 'a bad arWeights names the option: ' + err.message);
+
+// A stream's knob clamps with no model loaded (a stream's knobRanges is
+// the same object: tests/music/test_music_stream.js), a fresh object each
+// read.
+const kr = bro.music.knobRanges;
+assert(JSON.stringify(kr) === JSON.stringify({
+    energy: { min: -2, max: 1 }, texture: { min: -2, max: 2 },
+    percussion: { min: -6, max: 6 }, arrangement: { min: -2, max: 1 },
+    density: { min: -1.5, max: 1 }, timbre: { min: -1.5, max: 1 } }),
+    'bro.music.knobRanges is the clamps Yue2Knobs applies: ' + JSON.stringify(kr));
+kr.energy.min = 99;
+assert(bro.music.knobRanges.energy.min === -2, 'each read is a fresh object');
+
+const fs = require('node:fs');
+const WEIGHTS = process.env.BRO_WEIGHTS || '../brosoundml/weights';
+const VAE_DIR = WEIGHTS + '/yue2-vae';
+if (!fs.existsSync(VAE_DIR + '/model.safetensors')) {
+    skipTest('no YuE2 VAE under ' + VAE_DIR);
+} else if (!bro.gpu || !bro.gpu.available) {
+    skipTest('no GPU backend');
 } else {
-    assert(typeof bro.music.loadYuE2 === 'function', 'loadYuE2 is a function');
-    assert(typeof bro.music.loadVae === 'function', 'loadVae is a function');
-    assert(bro.music.init() === undefined, 'init() returns undefined');
-
-    let err = expectThrows(() => bro.music.loadVae(), 'loadVae() with no args');
-    assert(err instanceof TypeError, 'no-args loadVae throws TypeError');
-    err = expectThrows(() => bro.music.loadYuE2(7), 'loadYuE2(7)');
-    assert(err instanceof TypeError, 'non-string path throws TypeError');
-    err = expectThrows(() => bro.music.loadVae('tests/music/__none__'), 'loadVae(missing)');
-    assert(!(err instanceof TypeError) && String(err.message).includes('loadVae'),
-           'missing VAE dir is a runtime Error with the loader prefix: ' + err.message);
-    err = expectThrows(() => bro.music.loadYuE2('tests/music/__none__'), 'loadYuE2(missing)');
-    assert(String(err.message).includes('loadYuE2'), 'missing model dir names loadYuE2: ' + err.message);
-    err = expectThrows(() => bro.music.loadYuE2('tests/music', { arWeights: 'int4' }), 'loadYuE2 arWeights int4');
-    assert(String(err.message).includes('arWeights'), 'a bad arWeights names the option: ' + err.message);
-
-    // A stream's knob clamps with no model loaded (a stream's knobRanges is
-    // the same object: tests/music/test_music_stream.js), a fresh object each
-    // read.
-    const kr = bro.music.knobRanges;
-    assert(JSON.stringify(kr) === JSON.stringify({
-        energy: { min: -2, max: 1 }, texture: { min: -2, max: 2 },
-        percussion: { min: -6, max: 6 }, arrangement: { min: -2, max: 1 },
-        density: { min: -1.5, max: 1 }, timbre: { min: -1.5, max: 1 } }),
-        'bro.music.knobRanges is the clamps Yue2Knobs applies: ' + JSON.stringify(kr));
-    kr.energy.min = 99;
-    assert(bro.music.knobRanges.energy.min === -2, 'each read is a fresh object');
-
-    const fs = require('node:fs');
-    const WEIGHTS = process.env.BRO_WEIGHTS || '../brosoundml/weights';
-    const VAE_DIR = WEIGHTS + '/yue2-vae';
-    if (!fs.existsSync(VAE_DIR + '/model.safetensors')) {
-        skipTest('no YuE2 VAE under ' + VAE_DIR);
-    } else if (!bro.gpu || !bro.gpu.available) {
-        skipTest('no GPU backend');
-    } else {
-        runVae(bro.music.loadVae(VAE_DIR));
-    }
+    runVae(bro.music.loadVae(VAE_DIR));
 }
 
 function pumpUntil(desc, fn, seconds) {

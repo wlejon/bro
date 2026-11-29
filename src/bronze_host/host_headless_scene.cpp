@@ -8,7 +8,6 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_brokit.h"
 #include "engine/engine.h"
-#if BRO_WITH_3D
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
 #include "scene/scene_renderer.h"
@@ -25,13 +24,9 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
-#endif
 
 namespace bro::bronze_host {
 
-#if !BRO_WITH_3D
-void installHeadlessScenePerf(engine::Engine&, const std::function<void(const char*, uint32_t, ev::NativeFn)>&) {}
-#else
 namespace {
 
 constexpr double kFrameMs = 1000.0 / 30.0;
@@ -637,6 +632,5 @@ void installHeadlessScenePerf(engine::Engine& engine,
             return r.value;
         });
 }
-#endif
 
 } // namespace bro::bronze_host

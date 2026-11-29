@@ -1,8 +1,7 @@
 # bro_terminal — what the <terminal> element (layout/el_terminal.*) is built
 # on: the session (bropty Terminal + PTY + the parser thread), the painter
 # (a bropty Frame through bro's Renderer) and SDL key translation. No DOM,
-# no layout: it sits between render and layout. Only configured with
-# BRO_WITH_TERMINAL (src/CMakeLists.txt).
+# no layout: it sits between render and layout.
 
 add_library(bro_terminal STATIC
     term_session.cpp

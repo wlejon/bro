@@ -7,9 +7,8 @@
  * bropty (VT/xterm, kitty keyboard protocol, synchronized output, wide and
  * combining characters, truecolor), the process runs on a PTY (ConPTY on
  * Windows), and the screen is drawn through bro's own text path in the
- * element's CSS font. Built with BRO_WITH_TERMINAL (on in the `app` and `full`
- * profiles); without it `bro.terminal.available` is false and the element is
- * an inert box.
+ * element's CSS font. Always built into `bro` (`bro.terminal.available` is
+ * true).
  *
  * Layout: a replaced element, `display: block` in a monospace font by
  * default. Its intrinsic size is `cols` x `rows` cells (attributes, default

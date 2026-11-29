@@ -2,7 +2,7 @@
 // bro Video API, <video> playback + WebM/GIF encoders
 // =============================================================================
 //
-// Two surfaces, both gated behind BRO_WITH_VIDEO (vcpkg: libvpx/libwebm/Opus):
+// Two surfaces, always built into bro (vcpkg: libvpx/libwebm/Opus):
 //
 //   1. <video> element playback, an HTMLMediaElement subset backed by the
 //      engine's WebM pipeline (VP9 video + Opus audio, local files). See the

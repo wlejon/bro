@@ -3,17 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#else
-namespace bro::scene {
-class SceneNode;
-class SceneGraph {
-public:
-    struct LivenessToken {};
-};
-}
-#endif
 
 namespace broaudio { class Engine; }
 

@@ -15,9 +15,7 @@
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
 #include "runtime/heap.h"
-#if BRO_WITH_3D
 #include <bromesh/api.h>
-#endif
 #include <array>
 #include <cstdlib>
 #include <deque>
@@ -237,16 +235,11 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
     case kTransferMesh: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated mesh transfer index");
         const uint32_t idx = r_.u32();
-#if BRO_WITH_3D
         if (idx >= msg_.transferredMeshes.size() || !msg_.transferredMeshes[idx]) {
             return ev::throwTypeError("postMessage: invalid mesh transfer index");
         }
         std::unique_ptr<bromesh::MeshData> data = std::move(msg_.transferredMeshes[idx]);
         return bromesh::api::makeMeshValue(std::move(*data));
-#else
-        (void)idx;
-        return ev::throwTypeError("postMessage: Mesh transfer needs BRO_WITH_3D");
-#endif
     }
     case kTypedArray: {
         if (!r_.ok(1 + 4 + 4)) return ev::throwTypeError("postMessage: truncated typed array header");

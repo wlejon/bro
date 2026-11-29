@@ -62,9 +62,9 @@ function throws(fn) {
     return false;
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!fs.existsSync(CHILD)) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!fs.existsSync(CHILD)) {
     skipTest('bro_pty_child is not built beside bro-headless (BRO_BUILD_TESTS)');
 } else {
     const THEME = { background: '#101010', foreground: '#c0c0c0', cursor: '#808080', ansi: [, '#aa0000'] };

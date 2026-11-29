@@ -63,14 +63,12 @@ struct KernelCanvasEntry {
     uint32_t elementId = 0;
 };
 
-#if BRO_WITH_3D
 struct SceneGraphEntry {
     std::unique_ptr<scene::SceneGraph> graph;
     dom::Element* element = nullptr;
     dom::Document* document = nullptr;
     uint32_t elementId = 0;
 };
-#endif
 
 /// Touch contact table entry
 struct TouchContact {

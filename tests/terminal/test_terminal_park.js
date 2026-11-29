@@ -17,9 +17,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (process.platform === 'win32') {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (process.platform === 'win32') {
     skipTest('the shell steps are POSIX sh');
 } else {
     const root = path.join(os.tmpdir(), 'bro-terminal-park-' + process.pid);

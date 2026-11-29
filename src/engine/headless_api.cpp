@@ -18,9 +18,7 @@
 #include "render/command_buffer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
-#if BRO_WITH_NET
 #include "net/net_service.h"
-#endif
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -30,9 +28,7 @@
 #include "layout/image_loading.h"
 #include "layout/skia_text_metrics.h"
 #include "canvas/canvas_scene.h"
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#endif
 #include "webgl/webgl2_context.h"
 
 #include <broaudio/engine.h>
@@ -183,7 +179,6 @@ void Engine::flush() {
     // what changed under it (the windowed loop does it at its next frame).
     if (hoverRecheckDue()) recheckHover();
 
-#if BRO_WITH_3D
     if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
         for (auto& sg : sceneGraphs_) {
             if (sg.graph) sg.graph->materializeHtmlNodes(skia);
@@ -210,7 +205,6 @@ void Engine::flush() {
     if (!inTimeStep_) renderPendingScenes();
 
     pruneDetachedSceneGraphs();
-#endif  // BRO_WITH_3D
 
     pruneDeadWebGLContexts();
 
@@ -237,20 +231,16 @@ void Engine::flush() {
 }
 
 void Engine::renderPendingScenes(bool forRead) {
-#if BRO_WITH_3D
     if (!sceneRenderPending_ || (forRead && inTimeStep_)) return;
     sceneRenderPending_ = false;
     for (auto& sg : sceneGraphs_)
         if (sg.graph) sg.graph->render();
     sceneDrawnForRead_ = forRead;
-#endif
 }
 
 void Engine::redrawSkippedScenes() {
-#if BRO_WITH_3D
     for (auto& sg : sceneGraphs_)
         if (sg.graph && sg.graph->cullStats().pipelineSkips > 0) sg.graph->renderForRead();
-#endif
 }
 
 void Engine::advanceTime(double ms) {
@@ -335,7 +325,6 @@ void Engine::advanceTime(double ms) {
 
         bro::engine::pumpNavMeshObstacles(static_cast<float>(scaledStep * 0.001));
 
-#if BRO_WITH_3D
         {
             float aiDt = static_cast<float>(scaledStep * 0.001);
             for (auto& sg : sceneGraphs_) {
@@ -344,7 +333,6 @@ void Engine::advanceTime(double ms) {
             }
             SceneAudioSync::sync(aiDt);
         }
-#endif
 
         const double tFlush = util::currentTimeMs();
         frameTrace_->current().tickMs = tFlush - tTick;
@@ -391,7 +379,6 @@ std::vector<uint8_t> Engine::capturePixels() {
 
     syncWebGLCanvasSizes();
 
-#if BRO_WITH_3D
     for (auto& sg : sceneGraphs_) {
         if (sg.graph) sg.graph->materializeHtmlNodes(skia);
     }
@@ -414,7 +401,6 @@ std::vector<uint8_t> Engine::capturePixels() {
     // the skipping frame left, the shadow pages, redrawn by the window's own
     // rule).
     redrawSkippedScenes();
-#endif
 
     for (auto& cs : canvasScenes_) {
         cs->setViewportScroll(scrollY_);
@@ -548,7 +534,6 @@ bool Engine::screenshot(const std::string& path, int cx, int cy, int cw, int ch)
 // reading one waits for that render's ticket (`wait`), or takes the oldest
 // render finished and not read yet. Without one, the previous answer stands.
 double Engine::gpuFrameMs(bool wait) {
-#if BRO_WITH_3D
     renderPendingScenes(true);
     double sum = 0.0;
     bool timed = false;
@@ -558,13 +543,11 @@ double Engine::gpuFrameMs(bool wait) {
         if (ms >= 0.0) { sum += ms; timed = true; }
     }
     if (timed) lastGpuFrameMs_ = sum;
-#endif
     return lastGpuFrameMs_;
 }
 
 double Engine::refineBudgetMs() {
     double budget = -1.0;
-#if BRO_WITH_3D
     if (!vulkanContext_) return budget;
     // What the GPU must keep free of it: the present, the swapchain's
     // handoff and a frame's CPU-side jitter.
@@ -578,7 +561,6 @@ double Engine::refineBudgetMs() {
         const double b = std::max(kLeastShare * target, target - ms - kMarginMs);
         budget = budget < 0.0 ? b : std::min(budget, b);
     }
-#endif
     return budget;
 }
 
@@ -587,25 +569,19 @@ bool Engine::gpuPasses(std::vector<std::pair<std::string, double>>& passes,
     passes.clear();
     compute.clear();
     computed = false;
-#if BRO_WITH_3D
     scene::SceneRenderer::timeGpuPasses();
     renderPendingScenes(true);
     bool any = false;
     for (auto& sg : sceneGraphs_)
         if (sg.graph && sg.graph->renderer().gpuPasses(passes, compute, computed)) any = true;
     return any;
-#else
-    return false;
-#endif
 }
 
 std::vector<std::string> Engine::scenePendingWork() {
     std::vector<std::string> out;
-#if BRO_WITH_3D
     renderPendingScenes(true);
     for (auto& sg : sceneGraphs_)
         if (sg.graph) sg.graph->renderer().pendingWork(out);
-#endif
     // (Wall-clock work, as pipelines are: perf.settle waits for it in time.)
     if (const size_t images = layout::imageLoadsPending(); images > 0)
         out.push_back("images: " + std::to_string(images) + " decoding");
@@ -624,12 +600,8 @@ void Engine::removePendingWorkSource(uint64_t id) {
 }
 
 void Engine::advanceSceneExposure(float seconds) {
-#if BRO_WITH_3D
     for (auto& sg : sceneGraphs_)
         if (sg.graph) sg.graph->renderer().advanceExposureTime(seconds);
-#else
-    (void)seconds;
-#endif
 }
 
 dom::Element* Engine::querySelector(const std::string& selector) const {
@@ -650,7 +622,6 @@ void Engine::dispatchClickOn(dom::Element* target) {
     dispatchEvent(target, event);
 }
 
-#if BRO_WITH_3D
 scene::CullStats Engine::sceneCullStats() const {
     scene::CullStats sum;
     for (const auto& sg : sceneGraphs_) {
@@ -684,6 +655,5 @@ scene::CullStats Engine::sceneCullStats() const {
     }
     return sum;
 }
-#endif
 
 } // namespace bro::engine

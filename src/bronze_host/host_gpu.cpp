@@ -8,16 +8,10 @@
 // silent wrong answer bro.lm and its siblings would then default to. init()
 // is idempotent, and the probe is what makes the getters LAZY: an app that
 // never touches ML pays for no driver load.
-//
-// Compiled out with BRO_WITH_TENSOR (the minimal profile links no brotensor
-// at all): then `bro.gpu` is not registered, like every other compiled-out
-// namespace, rather than answering a canned "cpu".
 
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
-
-#if BRO_WITH_TENSOR
 
 #include <brotensor/runtime.h>
 #include <brotensor/tensor.h>
@@ -261,13 +255,13 @@ Value makeBroGpuValue() {
     // The build's answer, not the driver's: what this binary COULD register.
     gpu.accessor("compiledBackends", [](Value, std::span<const Value>) {
         std::vector<const char*> names{"cpu"};
-#if (defined(BROTENSOR_HAS_CUDA) && BROTENSOR_HAS_CUDA) || (!defined(BROTENSOR_HAS_CUDA) && BRO_WITH_TENSOR_CUDA)
+#if defined(BROTENSOR_HAS_CUDA) && BROTENSOR_HAS_CUDA
         names.push_back("cuda");
 #endif
-#if (defined(BROTENSOR_HAS_METAL) && BROTENSOR_HAS_METAL) || (!defined(BROTENSOR_HAS_METAL) && BRO_WITH_TENSOR_METAL)
+#if defined(BROTENSOR_HAS_METAL) && BROTENSOR_HAS_METAL
         names.push_back("metal");
 #endif
-#if (defined(BROTENSOR_HAS_VULKAN) && BROTENSOR_HAS_VULKAN) || (!defined(BROTENSOR_HAS_VULKAN) && BRO_WITH_TENSOR_VULKAN)
+#if defined(BROTENSOR_HAS_VULKAN) && BROTENSOR_HAS_VULKAN
         names.push_back("vulkan");
 #endif
         return stringArray(names);
@@ -324,48 +318,3 @@ Value makeBroGpuValue() {
 }
 
 }  // namespace bro::bronze_host
-
-#else  // !BRO_WITH_TENSOR
-
-#include <string>
-
-namespace bro::bronze_host {
-
-Value makeBroGpuValue() {
-    ObjectBuilder gpu;
-    gpu.accessor("available", [](Value, std::span<const Value>) {
-        return ev::fromBool(false);
-    }, nullptr);
-    gpu.accessor("backend", [](Value, std::span<const Value>) {
-        return ev::fromUtf8("cpu");
-    }, nullptr);
-    gpu.accessor("devices", [](Value, std::span<const Value>) {
-        return hostArrayOf(1, [](size_t) { return ev::fromUtf8("cpu"); });
-    }, nullptr);
-    gpu.accessor("compiledBackends", [](Value, std::span<const Value>) {
-        return hostArrayOf(1, [](size_t) { return ev::fromUtf8("cpu"); });
-    }, nullptr);
-    // The one registered device is the CPU: 1 for "cpu" and for the default
-    // (no / non-string argument), 0 for any named GPU backend — the same
-    // answer the real binding gives on a box without one.
-    gpu.def("deviceCount", 1, [](Value, std::span<const Value> a) {
-        if (a.empty() || !ev::isString(a[0])) return ev::fromDouble(1);
-        const std::string spec = ev::toUtf8(a[0]);
-        const bool cpu = spec == "cpu" || spec.rfind("cpu:", 0) == 0;
-        return ev::fromDouble(cpu ? 1 : 0);
-    });
-    gpu.def("memoryInfo", 1, [](Value, std::span<const Value>) {
-        return ev::null();
-    });
-    gpu.def("deviceName", 1, [](Value, std::span<const Value>) {
-        return ev::null();
-    });
-    gpu.def("trim", 2, [](Value, std::span<const Value>) {
-        return ev::fromBool(false);
-    });
-    return gpu.get();
-}
-
-}  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_TENSOR

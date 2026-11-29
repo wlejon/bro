@@ -3,10 +3,8 @@
 #include "embed/embed.h"
 #include "table/table.h"
 
-#if BRO_WITH_KERNEL
 #include "bronze_host/host_kernel_gpu.h"
 #include <brokernel/api.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -21,8 +19,6 @@ namespace bro::bronze_host {
 namespace {
 
 using namespace bro::table;
-
-#if BRO_WITH_KERNEL
 
 class HostPackKernelBuffer final : public brokernel::api::GpuBuffer {
 public:
@@ -458,12 +454,9 @@ Value unpackTableFromKernelBuffer(Table& tbl, Value colsArg, Value kbVal, Value 
     return ev::fromDouble(static_cast<double>(copyRows));
 }
 
-#endif  // BRO_WITH_KERNEL
-
 }  // namespace
 
 void attachTableGpuPackProto(ev::ObjectBuilder& proto) {
-#if BRO_WITH_KERNEL
     proto.def("packToKernelBuffer", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.packToKernelBuffer: invalid receiver");
@@ -475,21 +468,14 @@ void attachTableGpuPackProto(ev::ObjectBuilder& proto) {
         if (!tbl) return ev::throwTypeError("Table.unpackFromKernelBuffer: invalid receiver");
         return unpackTableFromKernelBuffer(*tbl, argAt(args, 0), argAt(args, 1), argAt(args, 2));
     });
-#else
-    (void)proto;
-#endif
 }
 
 void attachSnapshotGpuPackProto(ev::ObjectBuilder& proto) {
-#if BRO_WITH_KERNEL
     proto.def("packToKernelBuffer", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto snap = hostTableSnapshotOf(thisVal);
         if (!snap) return ev::throwTypeError("TableSnapshot.packToKernelBuffer: invalid receiver");
         return packTableColumnsToKernelBuffer(*snap, argAt(args, 0), argAt(args, 1));
     });
-#else
-    (void)proto;
-#endif
 }
 
 }  // namespace bro::bronze_host

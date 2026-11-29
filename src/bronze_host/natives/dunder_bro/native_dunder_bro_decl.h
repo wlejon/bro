@@ -102,107 +102,73 @@ bool bro_dunder_bro_perf_windowFocused(int32_t index);
 //   registered at __bro_native.perf.windowMinimized
 bool bro_dunder_bro_perf_windowMinimized(int32_t index);
 
-#if BRO_WITH_3D
 // __bro.perf.scene.meshDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.meshDrawn
 double bro_dunder_bro_scene_meshDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.meshCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.meshCulled
 double bro_dunder_bro_scene_meshCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.instancedDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.instancedDrawn
 double bro_dunder_bro_scene_instancedDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.instancedCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.instancedCulled
 double bro_dunder_bro_scene_instancedCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.splatDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.splatDrawn
 double bro_dunder_bro_scene_splatDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.splatCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.splatCulled
 double bro_dunder_bro_scene_splatCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.particlesDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.particlesDrawn
 double bro_dunder_bro_scene_particlesDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.particlesCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.particlesCulled
 double bro_dunder_bro_scene_particlesCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.billboardsDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.billboardsDrawn
 double bro_dunder_bro_scene_billboardsDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.billboardsCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.billboardsCulled
 double bro_dunder_bro_scene_billboardsCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.decalsDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.decalsDrawn
 double bro_dunder_bro_scene_decalsDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.decalsCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.decalsCulled
 double bro_dunder_bro_scene_decalsCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.shadowDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.shadowDrawn
 double bro_dunder_bro_scene_shadowDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.shadowCulled read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.shadowCulled
 double bro_dunder_bro_scene_shadowCulled_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.shadowPagesNeeded read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.shadowPagesNeeded
 double bro_dunder_bro_scene_shadowPagesNeeded_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.shadowPagesDrawn read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.shadowPagesDrawn
 double bro_dunder_bro_scene_shadowPagesDrawn_get(void);
-#endif
 
-#if BRO_WITH_3D
 // __bro.perf.scene.shadowPagesResident read
 //   registered as a namespace property (getter) at __bro_native.perf.scene.shadowPagesResident
 double bro_dunder_bro_scene_shadowPagesResident_get(void);
-#endif
 
 // __bro.bronze.heapUsedBytes read
 //   registered as a namespace property (getter) at __bro_native.bronze.heapUsedBytes

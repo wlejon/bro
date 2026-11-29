@@ -30,9 +30,9 @@ function findBash() {
 }
 
 const BASH = findBash();
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!BASH) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!BASH) {
     skipTest('no bash to run');
 } else {
     const t = document.createElement('terminal');

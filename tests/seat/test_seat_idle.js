@@ -4,8 +4,8 @@
 // injected input and the clock is advanceTime()'s, so this is deterministic.
 assert(typeof bro.seat === 'object', 'bro.seat namespace exists');
 if (!bro.seat.available || typeof bro.seat.setIdleTimeout !== 'function') {
-    // Compiled out (BRO_WITH_SEAT off, Windows): the stub's methods throw.
-    skipTest('bro.seat has no idle timer in this build');
+    // Non-Linux (stub): methods throw.
+    skipTest('bro.seat has no idle timer on this OS');
 } else {
     const log = [];
     bro.seat.on('idle', (e) => log.push(e.idle));

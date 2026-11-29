@@ -13,7 +13,7 @@
  * - Canvas / custom widget hooks (`registerWidgetHook`, `unregisterWidgetHook`)
  * - Accessibility event subscriptions (`on`, `off`, `addEventListener`, `removeEventListener`)
  *
- * General API: Mounted in Bronze when `BRO_WITH_A11Y` is enabled; available to all applications.
+ * General API: Always built into `bro` and available to all applications.
  */
 
 // ============================================================================

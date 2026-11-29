@@ -99,42 +99,32 @@ target_link_libraries(bro_render PRIVATE brokernel)
 # host_image.cpp) — and neither of those links the other. See
 # webp_image.h for the full why, and skia_modules.cmake for why libwebp is
 # compiled from the Skia source bundle rather than pulled from vcpkg.
-if(BRO_WITH_WEBP)
-    add_library(bro_webp STATIC webp_image.cpp)
-    target_include_directories(bro_webp PUBLIC ${bro_SOURCE_DIR}/src)
-    target_link_libraries(bro_webp PRIVATE webp_decode broimage::broimage)
-    target_compile_definitions(bro_webp PUBLIC BRO_WITH_WEBP=1)
-    target_link_libraries(bro_render PRIVATE bro_webp)
-else()
-    target_compile_definitions(bro_render PRIVATE BRO_WITH_WEBP=0)
-endif()
+add_library(bro_webp STATIC webp_image.cpp)
+target_include_directories(bro_webp PUBLIC ${bro_SOURCE_DIR}/src)
+target_link_libraries(bro_webp PRIVATE webp_decode broimage::broimage)
+target_link_libraries(bro_render PRIVATE bro_webp)
 
 # AVIF's AV1 decode: dav1d (BSD-2) from vcpkg, registered with broimage,
 # which reads the HEIF container and converts the YUV itself. vcpkg's dav1d
 # is a meson build with no CMake package: found by header and library.
-if(BRO_WITH_AVIF)
-    find_path(DAV1D_INCLUDE_DIR dav1d/dav1d.h REQUIRED)
-    find_library(DAV1D_LIBRARY_RELEASE NAMES dav1d libdav1d REQUIRED)
-    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
-        find_library(DAV1D_LIBRARY_DEBUG NAMES dav1d libdav1d
-                     PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib" NO_DEFAULT_PATH)
-    endif()
-    add_library(bro_avif STATIC avif_av1.cpp)
-    target_include_directories(bro_avif PUBLIC ${bro_SOURCE_DIR}/src)
-    target_include_directories(bro_avif PRIVATE ${DAV1D_INCLUDE_DIR})
-    if(DAV1D_LIBRARY_DEBUG)
-        target_link_libraries(bro_avif PRIVATE optimized ${DAV1D_LIBRARY_RELEASE} debug ${DAV1D_LIBRARY_DEBUG})
-    else()
-        target_link_libraries(bro_avif PRIVATE ${DAV1D_LIBRARY_RELEASE})
-    endif()
-    target_link_libraries(bro_avif PRIVATE broimage::broimage)
-    target_compile_definitions(bro_render PRIVATE BRO_WITH_AVIF=1)
-    target_link_libraries(bro_render PRIVATE bro_avif)
-else()
-    target_compile_definitions(bro_render PRIVATE BRO_WITH_AVIF=0)
+find_path(DAV1D_INCLUDE_DIR dav1d/dav1d.h REQUIRED)
+find_library(DAV1D_LIBRARY_RELEASE NAMES dav1d libdav1d REQUIRED)
+if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    find_library(DAV1D_LIBRARY_DEBUG NAMES dav1d libdav1d
+                 PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib" NO_DEFAULT_PATH)
 endif()
+add_library(bro_avif STATIC avif_av1.cpp)
+target_include_directories(bro_avif PUBLIC ${bro_SOURCE_DIR}/src)
+target_include_directories(bro_avif PRIVATE ${DAV1D_INCLUDE_DIR})
+if(DAV1D_LIBRARY_DEBUG)
+    target_link_libraries(bro_avif PRIVATE optimized ${DAV1D_LIBRARY_RELEASE} debug ${DAV1D_LIBRARY_DEBUG})
+else()
+    target_link_libraries(bro_avif PRIVATE ${DAV1D_LIBRARY_RELEASE})
+endif()
+target_link_libraries(bro_avif PRIVATE broimage::broimage)
+target_link_libraries(bro_render PRIVATE bro_avif)
 
-if(BRO_WITH_DMABUF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(bro_render PRIVATE
         vulkan_dmabuf_importer.cpp
         remote_picture_dmabuf.cpp
@@ -142,9 +132,6 @@ if(BRO_WITH_DMABUF)
         scanout_capture.cpp
     )
     target_link_libraries(bro_render PUBLIC brodmabuf::brodmabuf)
-    target_compile_definitions(bro_render PUBLIC BRO_WITH_DMABUF=1)
-else()
-    target_compile_definitions(bro_render PUBLIC BRO_WITH_DMABUF=0)
 endif()
 
 if(BRO_BUILD_TESTS)
@@ -168,7 +155,7 @@ if(BRO_BUILD_TESTS)
     target_link_libraries(bro_pci_link_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
     target_include_directories(bro_pci_link_test PRIVATE ${bro_SOURCE_DIR}/src)
 
-    if(BRO_WITH_DMABUF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(bro_vulkan_dmabuf_test tests/test_dmabuf_presenter.cpp)
         target_link_libraries(bro_vulkan_dmabuf_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan brodmabuf::brodmabuf)
         target_include_directories(bro_vulkan_dmabuf_test PRIVATE ${bro_SOURCE_DIR}/src)

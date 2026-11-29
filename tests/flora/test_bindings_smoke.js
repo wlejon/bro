@@ -4,14 +4,7 @@
 //
 // Uses no scene state — a bare bro.json (or none) is fine.
 
-// bro.flora is compile-gated (BRO_WITH_FLORA); the stub sets available:false.
-if (bro.flora && bro.flora.available === false) {
-    skipTest('bro.flora not compiled in (BRO_WITH_FLORA off)');
-} else {
-    runFloraSmoke();
-}
-
-function runFloraSmoke() {
+assert(bro.flora && bro.flora.available === true, 'bro.flora is available');
 
 // ── 1. Test Prototype Factories ─────────────────────────────────────────
 console.log('Testing prototype factories...');
@@ -280,5 +273,3 @@ assert(clusterOptObj && clusterOptObj.vertexCount > 0 && clusterOptObj.triangleC
 console.log('All leaf cluster phyllotaxy modes verified successfully');
 
 console.log('flora_bindings_smoke ok');
-
-} // runFloraSmoke

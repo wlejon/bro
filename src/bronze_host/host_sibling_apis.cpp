@@ -10,67 +10,34 @@
 #include "util/log.h"
 #include "util/main_loop_wake.h"
 
-#if BRO_WITH_AUDIO
 #include <broaudio/api.h>
-#endif
-#if BRO_WITH_GAMEAI
 #include <brogameagent/api.h>
 #include <brogameagent/types.h>
 #include "engine/navmesh_subsystem.h"
-#endif
-#if BRO_WITH_TENSOR
 #include <brotensor/api.h>
-#endif
-#if BRO_WITH_LM
 #include <brolm/api.h>
-#endif
 #include "api/api.h"  // brokit::api::resolveAssetPath
 
-#if BRO_WITH_SOUNDML
 #include <brosoundml/api.h>
 #include "audio_inference/audio_inference.h"
-#endif
-#if BRO_WITH_DIFFUSION
 #include <brodiffusion/api.h>
-#endif
-#if BRO_WITH_VISION
 #include <brovisionml/api.h>
 #include "bronze_host/host_vision.h"
-#endif
-#if BRO_WITH_FLORA
 #include <broflora/api/api.h>
-#endif
-#if BRO_WITH_KERNEL
 #include "bronze_host/host_kernel_gpu.h"
-#if BRO_WITH_TENSOR
 #include "bronze_host/host_kernel_tensor.h"
-#endif
 #include "bronze_host/host_tiles.h"
 #include <brokernel/api.h>
-#if BRO_WITH_3D
 #include "bronze_host/host_voxeldag.h"
-#endif
-#endif
-#if BRO_WITH_3D
 #include <bromesh/api.h>
 #include "bronze_host/native_scene_internal.h"
-#endif
-#if BRO_WITH_DYNAMICS
 #include "dynamics/world.h"
-#endif
-#if BRO_WITH_THEMES
 #include <brothemes/api.h>
-#endif
-#if BRO_WITH_SEARCH
 #include <brosearch/api.h>
-#endif
-#if BRO_WITH_SEAT
+#ifdef __linux__
 #include <broseat/api.h>
 #endif
-#if BRO_WITH_DISPLAYS
 #include <brodisplays/api.h>
-#endif
-#if BRO_WITH_COMPOSITOR
 #include <brocompositor/api.h>
 #if defined(_WIN32)
 #include <brocompositor/win/shell_backend.h>
@@ -78,14 +45,11 @@
 #elif defined(__APPLE__)
 #include <brocompositor/mac/shell_backend.h>
 #endif
-#endif
-#if BRO_WITH_WL
+#ifdef __linux__
 #include <browl/api.h>
 #endif
-#if BRO_WITH_A11Y
 #include <broa11y/api.h>
-#endif
-#if BRO_WITH_REMOTE
+#if !defined(__APPLE__)
 #include "bronze_host/host_remote.h"
 #endif
 #include <broimage/api.h>
@@ -99,9 +63,6 @@ namespace bro::bronze_host {
 
 namespace {
 
-#if BRO_WITH_GAMEAI
-
-#if BRO_WITH_DYNAMICS
 // A bake's `fromDynamics` (a bro.dynamics World) and `dynamicsMask` (the layers of its
 // fixed bodies to read, all when absent).
 dynamics::World* bakeWorld(bronze::Value rootVal, uint32_t& mask) {
@@ -112,21 +73,17 @@ dynamics::World* bakeWorld(bronze::Value rootVal, uint32_t& mask) {
     if (bronze::embed::isNumber(mv)) mask = static_cast<uint32_t>(static_cast<int64_t>(bronze::embed::toDouble(mv)));
     return world;
 }
-#endif
 
 bool collectNavGeometry(bronze::Value rootValIn, std::vector<float>& xyz,
                         std::vector<uint32_t>& indices, std::string& err) {
     bronze::embed::Persistent rootVal(rootValIn);
-#if BRO_WITH_DYNAMICS
     {
         uint32_t mask = 0;
         if (dynamics::World* world = bakeWorld(rootVal.get(), mask)) world->fixedTriangles(mask, xyz, indices);
     }
-#endif
 
     bronze::Value fromTerrainV = bronze::embed::getProperty(rootVal.get(), "fromTerrain");
     if (bronze::embed::isUndefined(fromTerrainV) || bronze::embed::isNull(fromTerrainV)) return true;
-#if BRO_WITH_3D
     HostTerrainCell* tc = bronze::embed::isObject(fromTerrainV) ? terrainCellOf(fromTerrainV) : nullptr;
     if (!tc) {
         err = "bakeNavMesh: fromTerrain must be a scene.createTerrain() object";
@@ -201,16 +158,11 @@ bool collectNavGeometry(bronze::Value rootValIn, std::vector<float>& xyz,
         }
     }
     return true;
-#else
-    err = "bakeNavMesh: fromTerrain requires a 3D-enabled build";
-    return false;
-#endif
 }
 
 bool collectNavObstacles(bronze::Value rootValIn, float minX, float maxX, float minZ, float maxZ,
                          std::vector<brogameagent::AABB>& outBoxes, std::string&) {
     bronze::embed::Persistent rootVal(rootValIn);
-#if BRO_WITH_DYNAMICS
     {
         uint32_t mask = 0;
         if (dynamics::World* dyn = bakeWorld(rootVal.get(), mask)) {
@@ -228,9 +180,6 @@ bool collectNavObstacles(bronze::Value rootValIn, float minX, float maxX, float 
             }
         }
     }
-#else
-    (void)rootVal; (void)minX; (void)maxX; (void)minZ; (void)maxZ; (void)outBoxes;
-#endif
     return true;
 }
 
@@ -245,8 +194,6 @@ void installGameAiApi() {
     brogameagent::api::installGameAi();
 }
 
-#endif  // BRO_WITH_GAMEAI
-
 }  // namespace
 
 void installSiblingApis(engine::Engine& engine) {
@@ -258,7 +205,6 @@ void installSiblingApis(engine::Engine& engine) {
             if (s_activeEngine == &engine) s_activeEngine = nullptr;
         });
     }
-#if BRO_WITH_AUDIO
     // AudioContext and the node classes need no root; bro.mic mounts onto
     // the `bro` root and re-sets the global to the object it found.
     // The engine's audio is opened on a script's first use of it, so a page
@@ -273,13 +219,7 @@ void installSiblingApis(engine::Engine& engine) {
     // bro.ear (measure / compare / spectrogram) adds to `bro.ear` rather than
     // replacing it; brosoundml mounts loadClap onto the same object below.
     broaudio::api::installEar();
-#else
-    (void)engine;
-#endif
-#if BRO_WITH_GAMEAI
     installGameAiApi();
-#endif
-#if BRO_WITH_3D
     // bro.mesh / bro.rigging and their classes (Mesh, MeshBVH, Skeleton,
     // ...), which bromesh registers as host globals itself. Its file
     // loaders and savers take paths the way fs.* does.
@@ -287,13 +227,9 @@ void installSiblingApis(engine::Engine& engine) {
     bromesh::api::installMesh();
     bromesh::api::installRigging();
     installSdfGraphGpuExtensions();
-#endif
-#if BRO_WITH_TENSOR
     brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
     brotensor::api::installTensor();
     adoptGlobalProperty("GpuTensor");
-#endif
-#if BRO_WITH_LM
     brolm::api::setPathResolver(&brokit::api::resolveAssetPath);
     brolm::api::installLM();
     for (const char* name : {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
@@ -315,8 +251,6 @@ void installSiblingApis(engine::Engine& engine) {
         });
         engine.addShutdownHook([] { brolm::api::shutdownLM(); });
     }
-#endif
-#if BRO_WITH_SOUNDML
     // One installer covers stt, tts, diar, rave, wake, kws, sense, gesture
     // and listen. Its async jobs (background loads / inferences) deliver
     // their JS callbacks from the engine's frame pump, and are cancelled +
@@ -357,8 +291,6 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addFramePump([] { brosoundml::api::tickSoundML(); });
         engine.addShutdownHook([] { brosoundml::api::shutdownSoundML(); });
     }
-#endif
-#if BRO_WITH_DIFFUSION
     // bro.diffusion and bro.triposplat together.
     brodiffusion::api::setPathResolver(&brokit::api::resolveAssetPath);
     brodiffusion::api::installDiffusion();
@@ -376,8 +308,6 @@ void installSiblingApis(engine::Engine& engine) {
         });
         engine.addShutdownHook([] { brodiffusion::api::shutdownDiffusionAsync(); });
     }
-#endif
-#if BRO_WITH_VISION
     brovisionml::api::setPathResolver(&brokit::api::resolveAssetPath);
     brovisionml::api::installVision();
     // ...then bro's half: the `image` / `matte` ImageBitmaps a standalone
@@ -385,25 +315,16 @@ void installSiblingApis(engine::Engine& engine) {
     // heavy op. host_vision.h says why the ops are re-driven here instead of
     // wrapped. It also registers the per-frame drain and the shutdown hook.
     installVisionHostOps(&engine);
-#endif
-#if BRO_WITH_FLORA
     broflora::api::installFlora();
     adoptGlobalProperty("FloraWorld");
-#endif
-#if BRO_WITH_KERNEL
     // bro's half first: the engine's GPU device, which installKernel mounts
     // as the GPU half (host_kernel_gpu.h).
     installKernelGpu(engine);
     brokernel::api::installKernel();
     installKernelBackground();
-#if BRO_WITH_TENSOR
     installKernelTensorInterop();
-#endif
     installTiles(engine);
-#if BRO_WITH_3D
     installVoxelDag(engine);
-#endif
-#endif
     {
         // `bro.image` is ONE object with two sources: the kernels, codecs
         // and ops from broimage_api (which creates it, now that `bro` is
@@ -415,11 +336,8 @@ void installSiblingApis(engine::Engine& engine) {
         render::registerImageCodecs();
         broimage::api::installImage();
     }
-#if BRO_WITH_THEMES
     bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
     bro::themes::api::installThemes();
-#endif
-#if BRO_WITH_SEARCH
     brosearch::api::installSearch();
     if (installHooks) {
         engine.addFramePump([] {
@@ -428,8 +346,7 @@ void installSiblingApis(engine::Engine& engine) {
         });
         engine.addShutdownHook([] { brosearch::api::shutdownSearchAsync(); });
     }
-#endif
-#if BRO_WITH_SEAT
+#ifdef __linux__
     broseat::api::installSeat();
     if (installHooks) {
         // The idle timer (bro.seat.setIdleTimeout) runs on the engine's
@@ -449,7 +366,6 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addShutdownHook([] { broseat::api::shutdownSeatAsync(); });
     }
 #endif
-#if BRO_WITH_DISPLAYS
     brodisplays::api::installDisplays();
     if (installHooks) {
         engine.addFramePump([] {
@@ -458,8 +374,6 @@ void installSiblingApis(engine::Engine& engine) {
         });
         engine.addShutdownHook([] { brodisplays::api::shutdownDisplaysAsync(); });
     }
-#endif
-#if BRO_WITH_COMPOSITOR
     brocompositor::api::installCompositor();
     if (installHooks) {
 #if defined(_WIN32)
@@ -556,8 +470,7 @@ void installSiblingApis(engine::Engine& engine) {
 #endif
         });
     }
-#endif
-#if BRO_WITH_WL
+#ifdef __linux__
     browl::api::setAutoConnect(engine.displayMode() != engine::DisplayMode::Headless);
     browl::api::installWl();
     if (installHooks) {
@@ -568,7 +481,6 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addShutdownHook([] { browl::api::shutdownWlAsync(); });
     }
 #endif
-#if BRO_WITH_A11Y
     broa11y::api::installA11y();
     if (installHooks) {
         engine.addFramePump([] {
@@ -577,8 +489,7 @@ void installSiblingApis(engine::Engine& engine) {
         });
         engine.addShutdownHook([] { broa11y::api::shutdownA11yAsync(); });
     }
-#endif
-#if BRO_WITH_REMOTE
+#if !defined(__APPLE__)
     // bro.remote, with its frame pump and shutdown hook (host_remote.cpp).
     installRemoteHost(engine);
 #endif
@@ -586,39 +497,21 @@ void installSiblingApis(engine::Engine& engine) {
 
 void shutdownSiblingApisForReload() {
     releaseDynamicsWorlds();
-#if BRO_WITH_LM
     brolm::api::shutdownLM();
-#endif
-#if BRO_WITH_SOUNDML
     brosoundml::api::shutdownSoundML();
-#endif
-#if BRO_WITH_DIFFUSION
     brodiffusion::api::shutdownDiffusionAsync();
-#endif
-#if BRO_WITH_VISION
     shutdownVisionJobs();
-#endif
-#if BRO_WITH_SEARCH
     brosearch::api::shutdownSearchAsync();
-#endif
-#if BRO_WITH_SEAT
+#ifdef __linux__
     broseat::api::shutdownSeatAsync();
 #endif
-#if BRO_WITH_DISPLAYS
     brodisplays::api::shutdownDisplaysAsync();
-#endif
-#if BRO_WITH_WL
+#ifdef __linux__
     browl::api::shutdownWlAsync();
 #endif
-#if BRO_WITH_COMPOSITOR
     brocompositor::api::shutdownCompositorAsync();
-#endif
-#if BRO_WITH_KERNEL
     brokernel::api::shutdownKernelAsync();
-#endif
-#if BRO_WITH_A11Y
     broa11y::api::shutdownA11yAsync();
-#endif
 }
 
 }  // namespace bro::bronze_host

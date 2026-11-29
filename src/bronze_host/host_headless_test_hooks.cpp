@@ -17,12 +17,9 @@
 #include <vector>
 #include <string>
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/gpu_upload_stats.h"
-#endif
 
-#if BRO_WITH_VISION
 #include "bronze_host/host_vision.h"
 
 #include <atomic>
@@ -31,13 +28,10 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
-#endif
 
 namespace bro::bronze_host {
 
-#if BRO_WITH_3D
 Value createSceneGraphValue(scene::SceneGraph* sg, dom::Element* canvas);
-#endif
 
 namespace {
 
@@ -114,7 +108,6 @@ dom::EventCallback makeLoggingListener(std::string tag, ListenerBehaviour behavi
     };
 }
 
-#if BRO_WITH_VISION
 // __host.visionProbe(width, height, opts?) — bro.vision's job machine
 // (runVisionOp / tickVisionJobs) and its rasterizers, driven by a synthetic
 // compute instead of a model, because every real vision op needs a
@@ -245,16 +238,13 @@ Value visionProbe(Value, std::span<const Value> a) {
     return runVisionOp(onDone, ev::undefined(), std::move(compute), std::move(build),
                        std::move(release));
 }
-#endif  // BRO_WITH_VISION
 
 } // namespace
 
 void installHeadlessTestHooks(engine::Engine& engine) {
     ObjectBuilder host;
 
-#if BRO_WITH_VISION
     host.def("visionProbe", 3, visionProbe);
-#endif
 
     host.def("engineResolvedAtInstall", 0, [](Value, std::span<const Value>) {
         return ev::fromBool(true);
@@ -334,13 +324,9 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         if (!el) return ev::throwTypeError("__host.sceneContext: not an Element");
         auto* eng = hostEngine();
         if (!eng) return ev::null();
-#if BRO_WITH_3D
         scene::SceneGraph* sg = eng->createSceneContext(el);
         if (!sg) return ev::null();
         return createSceneGraphValue(sg, el);
-#else
-        return ev::null();
-#endif
     });
 
     host.def("sceneLink", 1, [](Value, std::span<const Value> a) {
@@ -358,14 +344,12 @@ void installHeadlessTestHooks(engine::Engine& engine) {
     // and monotonic: a test diffs two reads.
     host.def("sceneUploadStats", 0, [](Value, std::span<const Value>) {
         ObjectBuilder out;
-#if BRO_WITH_3D
         auto& s = scene::gpuUploadStats();
         out.set("meshUploads", ev::fromDouble(double(s.meshUploads.load())));
         out.set("meshBytes", ev::fromDouble(double(s.meshBytes.load())));
         out.set("textureUploads", ev::fromDouble(double(s.textureUploads.load())));
         out.set("textureBytes", ev::fromDouble(double(s.textureBytes.load())));
         out.set("sceneContexts", ev::fromDouble(double(hostEngine() ? hostEngine()->sceneContextCount() : 0)));
-#endif
         return out.get();
     });
 

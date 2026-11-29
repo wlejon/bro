@@ -1,8 +1,8 @@
 #pragma once
-// <remoteview>: a bro.remote.connect() session's screen as an element
-// (BRO_WITH_REMOTE). host_remote_view.cpp is the engine's RemoteViewHost (the
-// pictures, the input) and HTMLRemoteViewElement's members; docs/remote-api.js
-// is the contract.
+// <remoteview>: a bro.remote.connect() session's screen as an element.
+// host_remote_view.cpp is the engine's RemoteViewHost (the pictures, the
+// input) and HTMLRemoteViewElement's members; docs/remote-api.js is the
+// contract.
 
 #include "bronze_host/host_builder.h"
 

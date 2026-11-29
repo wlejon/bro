@@ -16,7 +16,7 @@
  *
  * Gated by the `portal` capability, a shell capability (docs/apps.md, Permissions): only the
  * host executable grants it (helm's main, or `--grant portal`); it is never asked for, and for
- * every other app it is the unavailable stub. Compiled in with `BRO_WITH_PORTAL`.
+ * every other app it is the unavailable stub. Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

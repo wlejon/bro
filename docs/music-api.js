@@ -744,7 +744,7 @@ class YuE2Vae {
 
 // ── Namespace ────────────────────────────────────────────────────────────────
 
-/** False in a build without BRO_WITH_SOUNDML (every call then throws). @type {boolean} */
+/** Whether `bro.music` is available (always `true` in `bro`). @type {boolean} */
 bro.music.available;
 
 /** Probe and initialise the tensor backends (idempotent). */

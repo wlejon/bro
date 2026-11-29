@@ -5,11 +5,9 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 
-#if BRO_WITH_3D
 #include "bronze_host/native_scene_internal.h"
 #include "eye/eye_structure.h"
 #include "scene/scene_graph.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +17,6 @@
 
 namespace bro::bronze_host::eye_detail {
 
-#if BRO_WITH_3D
 using namespace bro::eye;
 
 static std::string strProp(Value obj, const char* key, const std::string& def = {}) {
@@ -132,13 +129,8 @@ static void parseStructureWalkOpts(Value walkVal, EyeStructureInteriorWalkOption
         }
     }
 }
-#endif
 
 Value jsEyeStructure(Value, std::span<const Value> a) {
-#if !BRO_WITH_3D
-    (void)a;
-    return ev::throwError("bro.eye.structure requires a 3D build (BRO_WITH_3D=ON)");
-#else
     if (!hostEngine()) return ev::throwError("bro.eye.structure is unavailable in Worker realms");
     if (a.empty() || !ev::isObject(a[0])) {
         return ev::throwTypeError("bro.eye.structure(scene, opts?) requires a SceneGraph");
@@ -351,7 +343,6 @@ Value jsEyeStructure(Value, std::span<const Value> a) {
     }
     if (!r.visualPath.empty()) o.set("path", ev::fromUtf8(r.visualPath));
     return o.get();
-#endif
 }
 
 }  // namespace bro::bronze_host::eye_detail

@@ -3,7 +3,7 @@
 // it writes read back with the frame count and the per-frame delays asked for;
 // the DOM-bound sources (a canvas, the viewport) are refused there.
 
-if (typeof VideoEncoder === 'undefined') skipTest('this build has no video encoders (BRO_WITH_VIDEO)');
+assert(typeof VideoEncoder === 'function', 'VideoEncoder is available');
 
 const fs = require('fs');
 const os = require('os');

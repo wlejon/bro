@@ -10,90 +10,23 @@ cmake -B build
 cmake --build build --config Release      # Windows (Visual Studio multi-config)
 ```
 
-That's it. **Skia downloads itself** (prebuilt, from the repo's GitHub releases)
-and the default `app` profile builds the full runtime. The only external
-dependency the default build needs is **vcpkg** (for networking + video); if you
-don't have it, build the `minimal` profile instead, which needs nothing beyond
-what configure downloads itself:
-
-```bash
-cmake -B build -DBRO_PROFILE=minimal      # HTML/CSS/JS + Canvas2D + WebGL + audio; no vcpkg
-```
+That's it. **Skia downloads itself** (prebuilt, from the repo's GitHub releases),
+**vcpkg** provides the external C/C++ ports (`gamenetworkingsockets`, `libvpx`,
+`libwebm`, `opus`, `dav1d`, `protobuf`, `recastnavigation`), and the build
+includes the full runtime and on-device AI tower (pure-C++ CUDA + Vulkan JIT on
+Linux/Windows, Metal on macOS).
 
 On Linux/macOS (single-config generators) drop `--config` and set the build type
-at configure time. See [Build commands](#build-commands) below.
-
-## Build profiles
-
-The build is modular. `-DBRO_PROFILE=<name>` picks how much of the runtime is
-compiled in; individual `-DBRO_WITH_*` flags override the profile per-feature.
-A feature that's compiled out still installs its JS namespace as a stub that
-reports `{ available: false }`, so apps feature-detect instead of crashing.
-
-| Profile | Contents | Needs vcpkg? | Needs CUDA? |
-|---|---|:--:|:--:|
-| `minimal` | HTML/CSS/JS + Canvas2D + WebGL + audio. 2D renderer only. | no | no |
-| `desktop` | Full renderer (3D scene graph, rigid-body dynamics, audio, core game-AI), terminal, desktop libraries, remote. No vcpkg services (net/video/AVIF/Steam) and no AI tower. | no | no |
-| **`app`** (default) | Full renderer (3D scene graph, rigid-body dynamics, audio, core game-AI), terminal, desktop libraries, remote + networking, video, Steam. No AI tower. | yes | no |
-| `full` | Everything, adding the on-device AI tower (tensor, LM, diffusion, vision, audio-ML; CUDA JIT on Linux/Windows by default). | yes | no |
-
-- **`minimal`** builds, links, and runs with no vcpkg, no CUDA, and no
-  `brotensor`. It's the HTML/CSS/JS + Canvas2D + WebGL floor, plus audio (broaudio
-  is self-contained and `<audio>`/Web Audio is core to HTML). `bro.scene`,
-  `bro.dynamics`, `bro.net`, `VideoEncoder`, and the whole `bro.lm`/`bro.diffusion`/…
-  tower report unavailable. CI builds this profile on all three platforms and
-  runs `tests/_smoke_app/minimal_smoke.js` against it — the floor above, plus a
-  check that every compiled-out namespace is still present and says which flag
-  it wants. Run it yourself the same way:
-
-  ```bash
-  ./build/bro-headless tests/_smoke_app tests/_smoke_app/minimal_smoke.js
-  ```
-
-  Most of `tests/` needs features this profile doesn't have, so the full suite
-  is not the check here.
-- **`desktop`** enables the full renderer, `<terminal>`, `bro.remote`, and bro's
-  built-in desktop libraries (`bro.displays`, `bro.compositor`, `bro.seat`, `bro.wl`,
-  `bro.a11y`) while leaving out the vcpkg-backed services (`BRO_WITH_NET`,
-  `BRO_WITH_VIDEO`, `BRO_WITH_AVIF`, `BRO_WITH_STEAM`) and the AI tower, so it
-  builds with no vcpkg and no CUDA.
-- **`app`** (default) is a complete web/app/game runtime. It needs vcpkg
-  only because networking (GameNetworkingSockets) and video decode (libvpx/webm)
-  pull vcpkg ports. A runtime where `bro.net` and `<video>` silently didn't work
-  would be surprising, so they're in the default.
-- **`full`** adds the AI tower. On Linux and Windows, `BRO_WITH_TENSOR_CUDA`
-  defaults **ON** in `full` (pure-C++ Brass MIR -> PTX JIT + dynamic driver
-  loader, requiring no CUDA Toolkit installation; pass `-DBRO_WITH_TENSOR_CUDA=OFF`
-  to omit it). On Linux the Vulkan compute backend (`BRO_WITH_TENSOR_VULKAN`,
-  the AMD GPU path, and any other Vulkan 1.2+ GPU) compiles Brass MIR directly
-  to SPIR-V (no `glslc` needed) and is auto-detected when Vulkan headers and the
-  loader are present.
-
-Enabling a flag force-enables its prerequisites (e.g. `-DBRO_WITH_DIFFUSION=ON`
-pulls in `LM` → `TENSOR`), so inconsistent combinations are impossible. See
-[docs/build-options.md](docs/build-options.md) for the full flag tier list, the
-dependency graph, and the stub mechanism.
-
-```bash
-cmake -B build                                        # app (default)
-cmake -B build -DBRO_PROFILE=minimal                  # 2D/canvas/WebGL floor, no vcpkg
-cmake -B build -DBRO_PROFILE=desktop                  # full renderer + desktop substrate, no vcpkg
-cmake -B build -DBRO_PROFILE=full                     # + AI tower (CPU)
-cmake -B build -DBRO_PROFILE=full -DBRO_WITH_TENSOR_CUDA=ON   # + AI tower on CUDA
-cmake -B build -DBRO_PROFILE=full -DBRO_WITH_TENSOR_VULKAN=ON # + AI tower on Vulkan (any Vulkan 1.2+ GPU)
-cmake -B build -DBRO_PROFILE=minimal -DBRO_WITH_3D=ON # minimal + the 3D scene graph (forces GAMEAI on)
-```
-
-> Note: `-DBRO_PROFILE` seeds flag defaults on the **first** configure of a build
-> dir. Switching the profile on an existing build dir won't move flags already in
-> the CMake cache. Reconfigure fresh (or clear the specific `BRO_WITH_*` cache
-> entries) to re-baseline.
+at configure time. See [Build commands](#build-commands) below and
+[docs/build-options.md](docs/build-options.md) for operational CMake options
+(`BRO_BUILD_EXECUTABLES`, `BRO_BUILD_TESTS`, `BRO_COMPILER_CACHE`,
+`BRO_COMPILE_JOBS`, `BRO_LINK_JOBS`, `BRO_FAST_LINK`, `BRO_FETCH_SKIA`).
 
 ### JavaScript execution (bronze)
 
 Bronze is bro's sole JavaScript engine: it compiles and runs JavaScript
 via [bronze](https://github.com/wlejon/bronze) (backed by [brass](https://github.com/wlejon/brass)).
-Bronze is **mandatory and included in all profiles**.
+Bronze is always built into the engine.
 
 
 bronze resolves like every other sibling (see
@@ -143,17 +76,16 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - **Vulkan SDK** (LunarG, 1.3+) for the headers and `vulkan-1.lib`; its
   installer sets `VULKAN_SDK`, which CMake finds. The `vulkan-1.dll` loader
   ships with every GPU driver.
-- **vcpkg**, only for the `app`/`full` profiles (networking + video). Set
-  `VCPKG_ROOT`, or pass `-DCMAKE_TOOLCHAIN_FILE=…`, or install it at a
-  common location (`../vcpkg`, `%HOME%/vcpkg`) where CMake auto-detects it.
-  The `minimal` and `desktop` profiles need no vcpkg.
+- **vcpkg** (networking + video + AVIF). Set `VCPKG_ROOT`, or pass
+  `-DCMAKE_TOOLCHAIN_FILE=…`, or install it at a common location (`../vcpkg`,
+  `%HOME%/vcpkg`) where CMake auto-detects it.
 
 **Linux (Debian/Ubuntu):**
 - **GCC 12+** or **Clang 15+**
 - **CMake** 3.24+ and **Ninja** (`-G Ninja`, or install `ninja-build`)
-- System packages (needed by all profiles, since Skia links them):
+- System packages (Skia + runtime):
   `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev`
-- **vcpkg**, only for `app`/`full` (networking + video). The video dep
+- **vcpkg** (networking + video + AVIF). The video dep
   (libvpx) assembles with **`nasm`**, so `sudo apt-get install nasm` (vcpkg
   auto-acquires it on Windows/macOS, but refuses to on Linux).
 - **Vulkan 1.3** headers and loader: `sudo apt-get install libvulkan-dev`
@@ -174,7 +106,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
     carries its own loader and MoltenVK (`scripts/package-release.sh`), so
     users install nothing. `brew install vulkan-validationlayers` for
     validation in tests.
-- **vcpkg**, only for `app`/`full`.
+- **vcpkg**.
 
 On Apple Silicon machines provisioned via Migration Assistant from an Intel Mac,
 verify Homebrew is the native arm64 build at `/opt/homebrew`. A leftover Intel
@@ -254,7 +186,7 @@ source bundle, which is not buildable.
 Whichever route you take, the Skia **source** tree must carry the shaping
 modules: `modules/skshaper`, `modules/skunicode`, and the bundled HarfBuzz and
 ICU sources. bro compiles those itself (`third_party/skia/skia_modules.cmake`)
-rather than taking them from the pre-built lib, in every profile: all text is
+rather than taking them from the pre-built lib: all text is
 shaped. Configure stops, naming the missing files, on a hand-built or older
 bundle that lacks them. See `third_party/skia/BUNDLE.md`.
 
@@ -310,9 +242,9 @@ reports it as the `engine image` line ([docs/agent-control.md](docs/agent-contro
   library bind inside it (`-Bsymbolic-functions`), so the exported surface
   costs no PLT hop on the engine's own calls.
 - **Windows** exports the C functions and nothing else. The engine's C++
-  surface, with eleven sibling libraries inside it, is never annotated for
-  export: a DLL's export table cannot hold it (65,535 entries; the full-profile
-  libbro.so on Linux defines 68,767 dynamic symbols, and `WINDOWS_EXPORT_ALL_SYMBOLS`
+  surface, with every sibling library inside it, is never annotated for
+  export: a DLL's export table cannot hold it (65,535 entries;
+  `libbro.so` on Linux defines tens of thousands of dynamic symbols, and `WINDOWS_EXPORT_ALL_SYMBOLS`
   would add every data symbol on top), so exporting everything fails outright,
   and hand-annotating every class in every repository with an export macro
   would be a tax on every header forever. A Windows embedder that needs the

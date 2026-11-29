@@ -11,10 +11,8 @@
 #include <brass/gpu/vulkan_driver.hpp>
 #include <brokernel/api.h>
 #include <brokernel/brokernel.h>
-#if BRO_WITH_TENSOR
 #include "bronze_host/host_kernel_tensor.h"
 #include <brotensor/tensor.h>
-#endif
 
 #include <cstring>
 #include <future>
@@ -364,7 +362,6 @@ private:
     bool run(brokernel::api::GpuProgram& program, const brokernel::CompiledKernel& kernel,
              const brokernel::GpuLaunch& launch, const render::ComputeBuffer* counts, size_t offset,
              std::string* err) {
-#if BRO_WITH_TENSOR
         {
             bool sawTensorVk = false;
             bool sawEngineVk = false;
@@ -401,7 +398,6 @@ private:
                 return dispatchSpirvOnBrotensor(tensorDev, kernel.spirv, launch, err);
             }
         }
-#endif
         if (lost(*device_, err)) return false;
         std::vector<uint8_t> block;
         if (std::string bad = brass::gpu::pack_push_constants(kernel.spirv, launch.args, block); !bad.empty()) {

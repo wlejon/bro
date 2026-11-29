@@ -33,9 +33,7 @@
 #include "canvas/canvas_scene.h"
 #include "platform/window.h"
 #include "platform/event_loop.h"
-#if BRO_WITH_3D
 #include "scene/scene_renderer.h"
-#endif
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImage.h>

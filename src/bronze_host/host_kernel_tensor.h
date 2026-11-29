@@ -12,10 +12,8 @@ namespace bro::bronze_host {
 
 void installKernelTensorInterop();
 
-#if BRO_WITH_TENSOR
 bool lookupBrotensorVulkanAddress(uint64_t addr, brotensor::Device& outDev);
 bool dispatchSpirvOnBrotensor(brotensor::Device vkDev, const brass::target::SpirvKernel& spirv,
                               const brokernel::GpuLaunch& launch, std::string* err);
-#endif
 
 } // namespace bro::bronze_host

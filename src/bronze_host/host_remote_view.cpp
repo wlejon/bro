@@ -221,7 +221,7 @@ void ensureBridge() {
     if (g.bridge) LOG_INFO("remoteview: decoded pictures go to the compositor on the GPU (D3D11 -> Vulkan)");
     else LOG_INFO("remoteview: pictures are uploaded from the CPU (%s)", g.bridgeError.c_str());
 #else
-#if defined(__linux__) && defined(BRO_WITH_DMABUF) && BRO_WITH_DMABUF
+#ifdef __linux__
     render::VulkanContext* ctx = g.engine ? g.engine->vulkanContext() : nullptr;
     if (ctx && ctx->isValid()) {
         g.dmabufBridge = render::DmabufPictureBridge::create(*ctx, &g.bridgeError);

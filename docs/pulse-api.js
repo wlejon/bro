@@ -14,7 +14,7 @@
  *
  * Gated by the `pulse` capability (docs/apps.md, Permissions): an app that declares it in
  * bro.json's `permissions` is asked at first touch; until granted it is the unavailable stub.
- * Compiled in with `BRO_WITH_PULSE`.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

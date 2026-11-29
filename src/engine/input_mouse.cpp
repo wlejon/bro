@@ -25,10 +25,8 @@
 #include "platform/window.h"
 #include "util/time.h"
 
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
 #include "scene/nodes/html_node.h"
-#endif
 
 #include <algorithm>
 #include <cctype>
@@ -148,12 +146,10 @@ void Engine::handleMouseDown(float x, float y, int button) {
         return;
     }
 
-#if BRO_WITH_3D
     if (gizmoHandleMouseDown(docX, docY, button)) {
         pressedButtons_ |= domButtonMask(button);
         return;
     }
-#endif
 
     pressedButtons_ |= domButtonMask(button);
     dispatchMouseButtonAction(button, true);
@@ -217,7 +213,6 @@ void Engine::handleMouseDown(float x, float y, int button) {
         }
         if (target) applyMouseOffset(evt, target);
 
-#if BRO_WITH_3D
         scene::HtmlNode* hnHit = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
@@ -233,7 +228,6 @@ void Engine::handleMouseDown(float x, float y, int button) {
         }
         htmlNodeMouseDownNode_ = nullptr;
         htmlNodeMouseDownElement_.reset();
-#endif
 
         if (button == 0) dragDrop_.arm(target, evtX, evtY);
 
@@ -418,11 +412,9 @@ void Engine::handleMouseUp(float x, float y, int button) {
         return;
     }
 
-#if BRO_WITH_3D
     if (gizmoHandleMouseUp(docX, docY, button)) {
         return;
     }
-#endif
 
     if (document_) {
         auto* activeEl = document_->activeElement();
@@ -454,7 +446,6 @@ void Engine::handleMouseUp(float x, float y, int button) {
             return;
         }
 
-#if BRO_WITH_3D
         scene::HtmlNode* hnHit = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
@@ -481,7 +472,6 @@ void Engine::handleMouseUp(float x, float y, int button) {
             htmlNodeMouseDownElement_.reset();
             return;
         }
-#endif
 
         dom::MouseEvent upEvt("mouseup");
         populateMouseEvent(upEvt, evtX, evtY, button, pressedButtons_,

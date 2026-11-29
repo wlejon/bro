@@ -14,22 +14,18 @@
 #include "engine/scene_audio_sync.h"
 #include "platform/desktop_hotkeys.h"
 #include "render/vulkan_presenter.h"
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
 #include "platform/drm_input.h"
 #include "platform/drm_seat.h"
 #include "render/kms_direct_presenter.h"
 #endif
-#if BRO_WITH_COMPOSITOR
 #include "compositor/wayland_compositor.h"
-#endif
 #include "canvas/canvas_scene.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
 #include "layout/box.h"
-#if BRO_WITH_3D
 #include "scene/scene_graph.h"
-#endif
 #include "webgl/webgl2_context.h"
 #include "util/interrupt.h"
 #include "util/time.h"
@@ -46,7 +42,7 @@
 namespace bro::engine {
 
 void Engine::runDrm() {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     running_ = true;
     windowFocused_ = true;
     if (splashVisible_) splashStartMs_ = util::currentTimeMs();
@@ -79,21 +75,19 @@ void Engine::runDrm() {
         kms->waitForFlip(100);
         kms->setFlipListener(nullptr);
     }
-#if BRO_WITH_COMPOSITOR
     if (drmCtx_ && drmCtx_->compositor) {
         drmCtx_->compositor->returnClientLayers(drmCtx_->onScreenLeases);
         drmCtx_->compositor->releaseClientLayers(drmCtx_->flipLeases, nullptr);
         drmCtx_->onScreenLeases.clear();
         drmCtx_->flipLeases.clear();
     }
-#endif
 
     shutdown();
 #endif
 }
 
 void Engine::drmFrame() {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     const double frameStart = util::currentTimeMs();
     // The clock advances to the vblank this frame will be shown at, not to
     // when the frame happened to start: frame starts move about within the
@@ -157,7 +151,7 @@ void Engine::drmFrame() {
 // after the last flip that is still ahead of now. Without a flip yet (or off
 // KMS), the start time itself.
 double Engine::drmPresentTargetMs(double frameStart) const {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return frameStart;
     const double period = kms->refreshPeriodMs();
@@ -186,7 +180,7 @@ double Engine::drmPresentTargetMs(double frameStart) const {
 // shell document starts the next frame at once instead, so its handlers get
 // the whole period to make the next vblank rather than the budget.
 void Engine::drmPaceNextFrame(double frameStart) {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return;
     FrameRecord& rec = frameTrace_->current();
@@ -228,13 +222,11 @@ void Engine::drmPaceNextFrame(double frameStart) {
         rec.pacingWaitMs += util::currentTimeMs() - t0;
         return;
     }
-#if BRO_WITH_COMPOSITOR
     // Leases held for a flip that will not land (a VT switch dropped it).
     if (!kms->flipPending() && drmCtx_ && drmCtx_->compositor && !drmCtx_->flipLeases.empty()) {
         drmCtx_->compositor->releaseClientLayers(drmCtx_->flipLeases, nullptr);
         drmCtx_->flipLeases.clear();
     }
-#endif
     const double period = kms->refreshPeriodMs();
     const double lastVblank = kms->lastFlip().vblankMs;
     const bool held = heldFrame_ == frameNumber_;
@@ -269,7 +261,7 @@ void Engine::drmPaceNextFrame(double frameStart) {
 }
 
 bool Engine::drmDispatchBetweenFrames() {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     drmDrainLayoutEvents();  // the layout pass this frame signalled is done
     const bool wasDirty = document_ && document_->isDirty();
     control_->pump();
@@ -281,11 +273,10 @@ bool Engine::drmDispatchBetweenFrames() {
 }
 
 void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     const double period = kms ? kms->refreshPeriodMs() : 0.0;
     frameTrace_->notePresentation(drmFlipFrame_, vblankMs, sequence, period);
-#if BRO_WITH_COMPOSITOR
     if (drmCtx_ && drmCtx_->compositor) {
         auto* comp = drmCtx_->compositor.get();
         // Whatever was scanned out directly has left the screen now — unless
@@ -306,7 +297,6 @@ void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
             drmCtx_->flipLeases.clear();
         }
     }
-#endif
     if (drmCtx_) drmCtx_->flipIsDirect = false;
 #else
     (void)vblankMs;
@@ -336,7 +326,7 @@ void Engine::drmDrainLayoutEvents() {
 
 // Seat (VT switches), libinput, then the compositor's client events.
 void Engine::drmPollPlatform() {
-#if defined(__linux__) && BRO_WITH_SEAT && BRO_WITH_DMABUF
+#ifdef __linux__
     if (!drmCtx_) return;
     if (drmCtx_->seat) drmCtx_->seat->pollEvents();
     if (drmCtx_->input)
@@ -352,9 +342,7 @@ void Engine::drmPollPlatform() {
 // Scenes, panels, iframes, frame callbacks: everything that advances
 // with the clock before layout is signalled.
 double Engine::drmTickWorld(double scaledFrameDtMs) {
-#if BRO_WITH_3D
     pruneDetachedSceneGraphs();
-#endif
     pruneDeadWebGLContexts();
 
     {
@@ -364,13 +352,11 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
         frameDt = std::clamp(frameDt, 0.0f, 0.1f);
         lastFrameTimeMs_ = nowMs;
         bro::engine::pumpNavMeshObstacles(frameDt);
-#if BRO_WITH_3D
         for (auto& sg : sceneGraphs_) {
             sg.graph->syncAgents(frameDt);
             sg.graph->tickAnimations(frameDt);
         }
         SceneAudioSync::sync(frameDt);
-#endif
         drainWheelSmoothing(frameDt);
     }
 
@@ -392,7 +378,6 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     awaitTerminalEcho(now);
     if (layoutPipeline_ && layoutPipeline_->isIdle() && hoverRecheckDue()) recheckHover();
 
-#if BRO_WITH_3D
     if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
         for (auto& sg : sceneGraphs_)
             if (sg.graph) sg.graph->materializeHtmlNodes(skia);
@@ -408,7 +393,6 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
         sg.graph->setDeviceScale(deviceScale_.render);
         sg.graph->render();
     }
-#endif
 
     return now;
 }
@@ -418,14 +402,12 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
 bool Engine::drmSignalLayout(bool baseWasDirty) {
     const bool animActive = layoutPipeline_->animationsActive();
     bool sceneHtmlDirty = false;
-#if BRO_WITH_3D
     for (auto& sg : sceneGraphs_) {
         if (sg.graph && sg.graph->hasPendingHtmlWork()) {
             sceneHtmlDirty = true;
             break;
         }
     }
-#endif
     if (!layoutPipeline_->isIdle() || !framePresenter_->isRasterIdle() || !document_) return false;
     if (!(baseWasDirty || animActive || sceneHtmlDirty || !hasRenderedOnce_)) return false;
 

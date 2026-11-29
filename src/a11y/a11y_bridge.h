@@ -6,11 +6,9 @@
 #include <unordered_map>
 #include <vector>
 
-#if BRO_WITH_A11Y
 #include <broa11y/broa11y.h>
 #include <cstdint>
 #include <unordered_set>
-#endif
 
 namespace bro::dom {
 class Document;
@@ -52,7 +50,6 @@ public:
 
     bool isRunning() const { return initialized_; }
 
-#if BRO_WITH_A11Y
     broa11y::Tree* tree() const { return tree_.get(); }
     broa11y::Bridge* platformBridge() const { return bridge_.get(); }
     broa11y::NodeId nodeIdForElement(const dom::Element* el) const {
@@ -64,10 +61,8 @@ public:
         auto it = elementMap_.find(el);
         return it != elementMap_.end() ? tree_->get_node(it->second.a11yId) : nullptr;
     }
-#endif
 
 private:
-#if BRO_WITH_A11Y
     struct MappedNode {
         uint32_t domId = 0;
         broa11y::NodeId a11yId = broa11y::kInvalidNodeId;
@@ -81,7 +76,6 @@ private:
     std::shared_ptr<broa11y::Tree> tree_;
     std::shared_ptr<broa11y::Bridge> bridge_;
     std::unordered_map<const dom::Element*, MappedNode> elementMap_;
-#endif
     dom::Document* document_ = nullptr;
     bool initialized_ = false;
 };

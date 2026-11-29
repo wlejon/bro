@@ -102,7 +102,7 @@ For a 3D scene, `canvas.getContext('scene')` has a C++ equivalent:
 
 ```cpp
 bro::scene::SceneGraph* scene = engine->createSceneContext(canvas);
-if (!scene) { /* no GPU, or BRO_WITH_3D off — same null getContext returns */ }
+if (!scene) { /* no GPU — same null getContext returns */ }
 ```
 
 It is idempotent per canvas: asking twice, or from both C++ and JS, yields the

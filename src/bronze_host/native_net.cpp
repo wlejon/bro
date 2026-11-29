@@ -5,13 +5,8 @@
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_rooted.h"
 #include "engine/engine.h"
-#if BRO_WITH_NET
-// net_service.h pulls in GameNetworkingSockets, which a build without
-// BRO_WITH_NET does not have (src/net is not even configured); the stubs
-// below the gate need none of it.
 #include "net/net_service.h"
 #include <steam/isteamnetworkingutils.h>
-#endif
 #include "util/log.h"
 #include "natives/net/native_net_decl.h"
 #include "embed/embed.h"
@@ -29,8 +24,6 @@
 #include <vector>
 
 namespace bro::bronze_host {
-
-#if BRO_WITH_NET
 
 namespace {
 
@@ -317,22 +310,11 @@ extern "C" void bro_net_broadcastCloneRaw(uint64_t valBits, uint64_t optsBits) {
     sub->broadcast(std::move(framed), opts);
 }
 
-
-
-#else  // !BRO_WITH_NET
-
-void pollNet() {}
-void releaseNetState() {}
-
-#endif  // BRO_WITH_NET
-
 }  // namespace bro::bronze_host
 
 extern "C" {
 
 using namespace bro::bronze_host;
-
-#if BRO_WITH_NET
 
 void bro_net_host(int32_t port, uint64_t callback) {
     auto* sub = getNetSubscriber();
@@ -515,22 +497,5 @@ void bro_net_setPeerSimulatedLoss(int32_t peerId, double chance, double latencyM
         }
     }
 }
-
-#else  // !BRO_WITH_NET
-
-void bro_net_host(int32_t, uint64_t) {}
-void bro_net_unhost(void) {}
-int32_t bro_net_connect(const char*, int32_t, uint64_t) { return 0; }
-void bro_net_disconnect(int32_t, int32_t) {}
-void bro_net_disconnectAll(void) {}
-void bro_net_send(int32_t, const uint8_t*, uint32_t, int32_t) {}
-void bro_net_broadcast(const uint8_t*, uint32_t, int32_t) {}
-void bro_net_peers(bronze_native_buffer* out) { out->data = nullptr; out->length = 0; }
-const char* bro_net_getPeerAddress(int32_t) { return ""; }
-const char* bro_net_stats(void) { return "null"; }
-const char* bro_net_getPeerStats(int32_t) { return "null"; }
-void bro_net_setPeerSimulatedLoss(int32_t, double, double, double) {}
-
-#endif  // BRO_WITH_NET
 
 }  // extern "C"

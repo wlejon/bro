@@ -46,9 +46,9 @@ function session(id) {
     return bro.terminal.sessions({ server: SERVER }).find((s) => s.id === id);
 }
 
-if (!bro.terminal || !bro.terminal.available) {
-    skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-} else if (!bro.terminal.persistentAvailable) {
+assert(bro.terminal && bro.terminal.available, '<terminal> is available');
+
+if (!bro.terminal.persistentAvailable) {
     skipTest('persistent sessions are compiled out (no bromux)');
 } else {
     assert(Array.isArray(bro.terminal.sessions({ server: SERVER })) &&

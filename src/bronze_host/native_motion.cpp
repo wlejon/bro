@@ -21,7 +21,6 @@
 #include <string>
 #include <vector>
 
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
 #include "util/interrupt.h"
 
 #include <brodiffusion/ardy/denoiser.h>
@@ -40,7 +39,6 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
-#endif
 
 namespace ev = bronze::embed;
 
@@ -74,8 +72,6 @@ void fillBuffer(bronze_native_buffer* out, const void* data, std::size_t n) {
     out->release = nullptr;   // the runtime copies during the call
     out->ctx     = nullptr;
 }
-
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
 
 namespace bt   = ::brotensor;
 namespace st   = ::brotensor::safetensors;
@@ -238,17 +234,6 @@ void runGenerate(BroArdyMotionPipelineImpl& w, const std::string& text,
     for (int j = 0; j < J; ++j) slot.parents[static_cast<std::size_t>(j)] = jp[j];
 }
 
-#else  // !(BRO_WITH_DIFFUSION && BRO_WITH_LM)
-
-// The class still registers on a build without the tower (the wrapper chains
-// its prototype unconditionally); no native ever hands out an instance.
-struct BroArdyMotionPipelineImpl {
-    std::string deviceName = "CPU";
-    bool loaded() const { return false; }
-};
-
-#endif
-
 }  // namespace
 
 extern "C" {
@@ -277,7 +262,6 @@ void bro_motion_ArdyMotionPipeline_generate(void* self, const char* text,
         ev::throwTypeError("motion: pipeline not loaded");
         return;
     }
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
     const int frames = opts_frames < 1 ? 1 : opts_frames;
     const int steps  = opts_steps  < 1 ? 1 : opts_steps;
     try {
@@ -289,10 +273,6 @@ void bro_motion_ArdyMotionPipeline_generate(void* self, const char* text,
         ev::throwError(std::string("motion.generate failed: ") + e.what());
         return;
     }
-#else
-    (void)text; (void)opts_frames; (void)opts_steps; (void)opts_cfg; (void)opts_seed; (void)opts_heading;
-    ev::throwError("bro.motion: compiled without BRO_WITH_DIFFUSION+BRO_WITH_LM");
-#endif
 }
 
 int32_t bro_motion_ArdyMotionPipeline_generate_frames(void) {
@@ -318,8 +298,6 @@ void bro_motion_ArdyMotionPipeline_generate_parents(bronze_native_buffer* out) {
 void bro_motion_ArdyMotionPipeline_generate_footContacts(bronze_native_buffer* out) {
     fillBuffer(out, tl_motionSlot.footContacts.data(), tl_motionSlot.footContacts.size());
 }
-
-#if BRO_WITH_DIFFUSION && BRO_WITH_LM
 
 void bro_motion_init(void) {
     try {
@@ -354,8 +332,6 @@ void* bro_motion_load(bool opts_checkpoint_given, const char* opts_checkpoint,
         return nullptr;
     }
 }
-
-#endif  // BRO_WITH_DIFFUSION && BRO_WITH_LM
 
 }  // extern "C"
 

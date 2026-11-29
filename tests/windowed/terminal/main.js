@@ -23,10 +23,7 @@ async function until(pred, maxFrames) {
 }
 
 async function run() {
-    if (!bro.terminal || !bro.terminal.available) {
-        skipTest('<terminal> is compiled out of this build (BRO_WITH_TERMINAL)');
-        return;
-    }
+    assert(bro.terminal && bro.terminal.available, '<terminal> is available');
     const t = document.getElementById('t');
     await frames(5);
     const r = t.getBoundingClientRect();

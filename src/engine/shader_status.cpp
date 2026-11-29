@@ -16,25 +16,18 @@
 #include <cmath>
 #include <string>
 
-#if BRO_WITH_3D
 // (Declared in scene_vk_target_format.h, which needs the scene's Vulkan
 // function table; this is the one function the engine reads from it.)
 namespace bro::scene::vk::pipeline_async {
 int inFlight();
 }
-#endif
 
 namespace bro::engine {
 
 namespace {
 
-// A build without the scene builds nothing.
 int pipelinesBuilding() {
-#if BRO_WITH_3D
     return scene::vk::pipeline_async::inFlight();
-#else
-    return 0;
-#endif
 }
 
 std::string workText(bool compiling, double compileProgress) {

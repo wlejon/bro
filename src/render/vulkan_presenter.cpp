@@ -3,7 +3,7 @@
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/vulkan_dmabuf_importer.h"
 #include "render/kms_direct_presenter.h"
 #endif
@@ -84,7 +84,7 @@ bool VulkanPresenter::init() {
         width_ = swapchain_->extent().width;
         height_ = swapchain_->extent().height;
     }
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     dmabufImporter_ = std::make_unique<VulkanDmabufImporter>(context_);
     dmabufImporter_->init();
     kmsPresenter_ = std::make_unique<KmsDirectPresenter>();
@@ -93,7 +93,7 @@ bool VulkanPresenter::init() {
 }
 
 bool VulkanPresenter::enableKmsScanout(int drmFd) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (!kmsPresenter_) {
         kmsPresenter_ = std::make_unique<KmsDirectPresenter>();
     }
@@ -105,7 +105,7 @@ bool VulkanPresenter::enableKmsScanout(int drmFd) {
 }
 
 bool VulkanPresenter::initKms(int drmFd) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (!kmsPresenter_) {
         kmsPresenter_ = std::make_unique<KmsDirectPresenter>();
     }
@@ -123,7 +123,7 @@ bool VulkanPresenter::initKms(int drmFd) {
 }
 
 bool VulkanPresenter::isHeadless() const {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (kmsPresenter_ && kmsPresenter_->isActive()) return false;
 #endif
     return swapchain_ == nullptr;
@@ -228,7 +228,7 @@ bool VulkanPresenter::ensureReadbackBuffer(VkDeviceSize size) {
 bool VulkanPresenter::present(const PresentFrame& frame) {
     // An empty frame is just the clear color, given a size to clear.
     if (!frame.below && !frame.hasImages() && !swapchain_ && (frame.width == 0 || frame.height == 0)) return false;
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (kmsPresenter_ && kmsPresenter_->isActive()) {
         return presentToKms(frame);
     }
@@ -237,7 +237,7 @@ bool VulkanPresenter::present(const PresentFrame& frame) {
 }
 
 bool VulkanPresenter::presentToKms(const PresentFrame& frame) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (!kmsPresenter_ || !kmsPresenter_->isActive()) return false;
     return kmsPresenter_->presentComposited(context_, *this, frame);
 #else

@@ -23,7 +23,7 @@
  * `killProcess`). A member the app declares is asked for at first touch; until granted it is
  * the unavailable stub (`available === false`, `reason`, every call throws), while the
  * granted members are live. Listing processes therefore never brings power-off with it.
- * Compiled in with `BRO_WITH_SYS`.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

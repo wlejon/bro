@@ -33,14 +33,10 @@
 #include "engine/engine.h"
 #include "engine/grant_store.h"
 #include "engine/install_record.h"
-#if BRO_WITH_TERMINAL
 #include "terminal/term_session.h"
-#endif
 #include "util/log.h"
 #include "util/time.h"
-#if BRO_WITH_AUDIO
 #include <broaudio/capture_gate.h>
-#endif
 
 #include "embed/embed_access.h"
 
@@ -458,10 +454,7 @@ void installAccessPolicy() {
         }
         return "unknown access";
     });
-#if BRO_WITH_TERMINAL
     terminal::setSpawnGate([](const std::string& what) { return appPermissions().use("spawn", what); });
-#endif
-#if BRO_WITH_AUDIO
     // broaudio's capture paths below the embedding API (the engine's
     // microphone, its taps, loopback) ask this one gate too, so the
     // microphone is gated in the native rather than in each script-facing
@@ -475,7 +468,6 @@ void installAccessPolicy() {
             return bronze::embed::holdAccess(AccessKind::Capture, what, std::move(revoke));
         },
         [](uint64_t token) { bronze::embed::releaseAccess(token); });
-#endif
 }
 
 void installPermissionsPump(engine::Engine& engine) {

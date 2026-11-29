@@ -20,7 +20,7 @@
  * - Platform generator capabilities (`getCapabilities`)
  * - Base cache directory discovery (`getBaseDir`)
  *
- * Mounted automatically in Bronze when `BRO_WITH_THUMB` is enabled.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  *
  * The cache lives in the platform's thumbnail directory
  * (`$XDG_CACHE_HOME/thumbnails`, `%LOCALAPPDATA%\thumbnails`), except under

@@ -84,45 +84,34 @@ target_link_libraries(bro_platform PRIVATE broimage::broimage ${CMAKE_DL_LIBS})
 # DRM input reads libinput through udev; without both it reports itself
 # unavailable (DrmInputPlatform::init returns false).
 set(_bro_have_libinput 0)
-if(BRO_WITH_SEAT)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(bro_platform PRIVATE drm_seat.cpp drm_input.cpp)
     target_link_libraries(bro_platform PUBLIC broseat)
-    if(UNIX AND NOT APPLE)
-        find_package(PkgConfig QUIET)
-        if(PKG_CONFIG_FOUND)
-            pkg_check_modules(LIBINPUT QUIET IMPORTED_TARGET libinput)
-            pkg_check_modules(LIBUDEV QUIET IMPORTED_TARGET libudev)
-            if(TARGET PkgConfig::LIBINPUT AND TARGET PkgConfig::LIBUDEV)
-                target_link_libraries(bro_platform PRIVATE PkgConfig::LIBINPUT PkgConfig::LIBUDEV)
-                set(_bro_have_libinput 1)
-            else()
-                message(STATUS "bro: libinput or libudev not found; DRM input is unavailable")
-            endif()
+    find_package(PkgConfig QUIET)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(LIBINPUT QUIET IMPORTED_TARGET libinput)
+        pkg_check_modules(LIBUDEV QUIET IMPORTED_TARGET libudev)
+        if(TARGET PkgConfig::LIBINPUT AND TARGET PkgConfig::LIBUDEV)
+            target_link_libraries(bro_platform PRIVATE PkgConfig::LIBINPUT PkgConfig::LIBUDEV)
+            set(_bro_have_libinput 1)
+        else()
+            message(STATUS "bro: libinput or libudev not found; DRM input is unavailable")
         endif()
     endif()
 endif()
 target_compile_definitions(bro_platform PUBLIC BRO_HAVE_LIBINPUT=${_bro_have_libinput})
 
-# The Wayland window system (wayland/): a Wayland client of its own through
-# browl, picked over SDL's Wayland backend when $WAYLAND_DISPLAY is set
-# (selectDesktopWindowSystem). Linux with browl only; elsewhere
-# waylandWindowSystem() reports it absent.
+# The Wayland window system (wayland/) and desktop pixel grab (screen_grab_wayland.cpp):
+# Linux through browl; elsewhere waylandWindowSystem() reports it absent.
 set(_bro_have_wayland 0)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BRO_WITH_WL AND TARGET browl)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(bro_platform PRIVATE
         wayland/wayland_window_system.cpp wayland/wayland_window.cpp
-        wayland/wayland_event_loop.cpp wayland/wayland_keys.cpp wayland/portal_theme.cpp)
+        wayland/wayland_event_loop.cpp wayland/wayland_keys.cpp wayland/portal_theme.cpp
+        screen_grab_wayland.cpp)
     # Vulkan::Vulkan for vkGetInstanceProcAddr (vkCreateWaylandSurfaceKHR).
     target_link_libraries(bro_platform PRIVATE browl Vulkan::Vulkan)
     set(_bro_have_wayland 1)
-endif()
-# The desktop's pixels on Linux (screen_grab.h): wlr-screencopy through browl.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    if(_bro_have_wayland)
-        target_sources(bro_platform PRIVATE screen_grab_wayland.cpp)
-    else()
-        target_sources(bro_platform PRIVATE screen_grab_none.cpp)
-    endif()
     # Scheduled launches (app_schedule.h): systemd user timers over D-Bus.
     if(TARGET brodbus::brodbus)
         target_sources(bro_platform PRIVATE app_schedule_systemd.cpp)
@@ -133,7 +122,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 target_compile_definitions(bro_platform PRIVATE BRO_HAVE_WAYLAND_BACKEND=${_bro_have_wayland})
 
-if(BRO_BUILD_TESTS AND BRO_WITH_SEAT AND BRO_WITH_DMABUF)
+if(BRO_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(bro_drm_screen_test tests/test_drm_screen.cpp)
     target_link_libraries(bro_drm_screen_test PRIVATE
         bro_platform

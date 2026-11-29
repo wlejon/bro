@@ -18,8 +18,6 @@
 // in `VisionJob`, which only the per-thread registry owns and only
 // tickVisionJobs()/shutdownVisionJobs() destroy.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision.h"
 
 #include "bronze_host/host_globals_internal.h"
@@ -398,5 +396,3 @@ void installVisionHostOps(engine::Engine* engine) {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

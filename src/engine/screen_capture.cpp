@@ -15,7 +15,7 @@
 #include "render/vulkan_presenter.h"
 #include "util/log.h"
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
 
@@ -76,7 +76,7 @@ bool Engine::captureScreen(const std::string& path, std::string* why) {
         return false;
     };
     if (path.empty()) return fail("no path");
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (displayMode_ == DisplayMode::Drm) {
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
         if (!kms) return fail("no KMS presenter");
@@ -95,7 +95,7 @@ bool Engine::captureScreen(const std::string& path, std::string* why) {
 }
 
 std::vector<platform::screen::Display> Engine::desktopDisplays(std::string* why) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (displayMode_ == DisplayMode::Drm) {
         // The display bro scans out to, by the size of its last frame.
         platform::screen::Grab g;
@@ -117,7 +117,7 @@ std::vector<platform::screen::Display> Engine::desktopDisplays(std::string* why)
 
 platform::screen::Status Engine::grabDesktop(int x, int y, int width, int height, platform::screen::Grab& out,
                                              std::string& why, bool cursor) {
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (displayMode_ == DisplayMode::Drm) {
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
         if (!kms) {
@@ -178,7 +178,7 @@ void Engine::pollScreenCaptureTriggers() {
     }
     if (target.empty()) return;
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     // The scanout readback happens here, between frames; the encode does not
     // hold the next frame up.
     if (displayMode_ == DisplayMode::Drm) {

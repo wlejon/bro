@@ -10,8 +10,6 @@
 // One op at a time per model: a tracker shares its model's GPU workspaces,
 // so the busy guard of both classes is keyed on the model.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision_ops_internal.h"
 
 #include <functional>
@@ -297,5 +295,3 @@ void installVisionSam2Ops() {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

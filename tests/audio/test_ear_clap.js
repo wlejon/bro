@@ -53,9 +53,8 @@ function sameBits(a, b) {
 
 assert(bro.ear && typeof bro.ear.measure === 'function', 'bro.ear.measure is installed');
 
-if (typeof bro.ear.loadClap !== 'function') {
-    skipTest('bro.ear.loadClap is absent (built without BRO_WITH_SOUNDML)');
-} else if (!fs.existsSync(CLAP_DIR + '/model.safetensors')) {
+assert(typeof bro.ear.loadClap === 'function', 'bro.ear.loadClap is a function');
+if (!fs.existsSync(CLAP_DIR + '/model.safetensors')) {
     skipTest('CLAP weights not found at ' + CLAP_DIR);
 } else if (!bro.gpu.available) {
     skipTest('no GPU backend (' + bro.gpu.backend + ')');

@@ -16,7 +16,7 @@
 #include "util/log.h"
 #include "util/time.h"
 
-#if BRO_WITH_DMABUF
+#ifdef __linux__
 #include "render/kms_direct_presenter.h"
 #endif
 
@@ -45,7 +45,7 @@ void Engine::traceFrameBegin(double frameStart) {
             if (p.presented) frameTrace_->notePresentation(p.tag, p.presentedMs, p.sequence, p.refreshMs);
         if (vulkanSwapchain_) vulkanSwapchain_->setPresentTag(frameNumber_);
     }
-#if BRO_WITH_DMABUF
+#ifdef __linux__
     if (auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr) {
         flipCountAtFrameStart_ = kms->lastFlip().count;
         if (frameTrace_->refreshPeriodMs() <= 0.0) frameTrace_->setRefreshPeriodMs(kms->refreshPeriodMs());

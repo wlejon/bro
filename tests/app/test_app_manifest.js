@@ -163,7 +163,7 @@ const norm = (p) => real(p).replace(/\\/g, '/').toLowerCase();
         'granted: bro.app.permissions.granted})', home, ['--grant', 'remote']);
     assert(JSON.stringify(g.granted) === '["remote"]', 'the host granted remote: ' + JSON.stringify(g));
     if (g.remote === false) {
-        assert(/compiled without/.test(g.reason), 'bro.remote is unavailable only because it is compiled out: ' + g.reason);
+        assert(/only available on Linux and Windows/.test(g.reason), 'bro.remote is unavailable only on macOS: ' + g.reason);
     }
     assert(g.comp === false, 'compositor, not granted, stays a stub');
 }

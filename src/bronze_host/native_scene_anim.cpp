@@ -1,7 +1,5 @@
 // native_scene_anim.cpp — Tween native implementations and animation namespace registration.
 
-#if BRO_WITH_3D
-
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_natives.h"
 #include "natives/animation/native_animation_decl.h"
@@ -325,5 +323,3 @@ void bro_animation_Tween_setOnFinished(void* self, uint64_t cbBits) {
 namespace bro::bronze_host {
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_3D

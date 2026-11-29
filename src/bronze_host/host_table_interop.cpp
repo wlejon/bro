@@ -5,16 +5,12 @@
 #include "embed/embed_host_class.h"
 #include "table/table.h"
 
-#if BRO_WITH_KERNEL
 #include "bronze_host/host_kernel_gpu.h"
 #include <brokernel/api.h>
-#endif
 
-#if BRO_WITH_TENSOR
 #include <brotensor/api.h>
 #include <brotensor/kernel_interop.h>
 #include <brotensor/runtime.h>
-#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -33,8 +29,6 @@ using namespace bro::table;
 Value interopArgAt(std::span<const Value> args, size_t i) {
     return hasArg(args, i) ? args[i] : ev::undefined();
 }
-
-#if BRO_WITH_KERNEL
 
 class TableChunkKernelBuffer final : public brokernel::api::GpuBuffer {
 public:
@@ -260,10 +254,6 @@ Value readColumnFromKernelBuffer(Table& tbl, std::span<const Value> args) {
     return ev::fromDouble(static_cast<double>(srcIdx));
 }
 
-#endif  // BRO_WITH_KERNEL
-
-#if BRO_WITH_TENSOR
-
 bool parseTensorDtypeString(const std::string& s, brotensor::Dtype& out) {
     if (s == "f32" || s == "fp32" || s == "float32") { out = brotensor::Dtype::FP32; return true; }
     if (s == "f64" || s == "fp64" || s == "float64") { out = brotensor::Dtype::F64; return true; }
@@ -396,12 +386,9 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
     }
 }
 
-#endif  // BRO_WITH_TENSOR
-
 }  // namespace
 
 void attachTableInteropProto(ev::ObjectBuilder& proto) {
-#if BRO_WITH_KERNEL
     proto.def("chunkKernelBuffer", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.chunkKernelBuffer: invalid receiver");
@@ -432,21 +419,15 @@ void attachTableInteropProto(ev::ObjectBuilder& proto) {
         return readColumnFromKernelBuffer(*tbl, args);
     });
     attachTableGpuPackProto(proto);
-#else
-    (void)proto;
-#endif
 
-#if BRO_WITH_TENSOR
     proto.def("toTensor", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = hostMutableTableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.toTensor: invalid receiver");
         return exportSnapshotToTensor(*tbl->snapshot(), interopArgAt(args, 0), interopArgAt(args, 1));
     });
-#endif
 }
 
 void attachSnapshotInteropProto(ev::ObjectBuilder& proto) {
-#if BRO_WITH_KERNEL
     proto.def("chunkKernelBuffer", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto snap = hostTableSnapshotOf(thisVal);
         if (!snap) return ev::throwTypeError("TableSnapshot.chunkKernelBuffer: invalid receiver");
@@ -470,21 +451,15 @@ void attachSnapshotInteropProto(ev::ObjectBuilder& proto) {
         return packColumnToKernelBuffer(*snap, static_cast<size_t>(col), interopArgAt(args, 1));
     });
     attachSnapshotGpuPackProto(proto);
-#else
-    (void)proto;
-#endif
 
-#if BRO_WITH_TENSOR
     proto.def("toTensor", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto snap = hostTableSnapshotOf(thisVal);
         if (!snap) return ev::throwTypeError("TableSnapshot.toTensor: invalid receiver");
         return exportSnapshotToTensor(*snap, interopArgAt(args, 0), interopArgAt(args, 1));
     });
-#endif
 }
 
 void populateTableInteropNamespace(ev::ObjectBuilder& ns) {
-#if BRO_WITH_TENSOR
     ns.def("fromTensor", 2, [](Value, std::span<const Value> args) -> Value {
         if (!hasArg(args, 0)) {
             return ev::throwTypeError("bro.table.fromTensor: expects (tensor, colNamesOrSchema?)");
@@ -595,9 +570,6 @@ void populateTableInteropNamespace(ev::ObjectBuilder& ns) {
         tbl->appendTypedBatch(static_cast<uint32_t>(rows), ptrs.data());
         return wrapHostTable(std::move(tbl));
     });
-#else
-    (void)ns;
-#endif
 }
 
 }  // namespace bro::bronze_host

@@ -10,7 +10,7 @@
  * - VS Code keybindings.json import and export
  * - Layout-aware chord parsing and event matching (`qwerty`, `azerty`, `dvorak`, `colemak`)
  *
- * Mounted automatically in Bronze when `BRO_WITH_KEYS` is enabled.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

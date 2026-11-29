@@ -430,7 +430,7 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 // `readHeifInfo` work on any HEIF, decoder or not. The coded pixels then go
 // to a codec:
 //
-//   AVIF  dav1d, built into bro (BRO_WITH_AVIF, vcpkg); same on every
+//   AVIF  dav1d, always built into bro (vcpkg); same on every
 //         platform. 8, 10 and 12 bit; 4:2:0, 4:2:2, 4:4:4 and monochrome;
 //         BT.601/709/2020 (and the other H.273 matrices, identity, YCgCo),
 //         full or limited range, from the item's nclx (else the bitstream's).

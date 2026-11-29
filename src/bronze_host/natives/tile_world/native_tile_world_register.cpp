@@ -12,8 +12,6 @@
 #include "bronze_host/native_table.h"
 #include "bronze_host/host_natives.h"
 
-#if BRO_WITH_3D
-
 #include "embed/embed.h"
 
 #include <initializer_list>
@@ -203,16 +201,3 @@ bool registerTileWorldNatives(std::string* error) {
 }
 
 }  // namespace bro::bronze_host
-
-#else  // !(BRO_WITH_3D)
-
-#include <string>
-
-namespace bro::bronze_host {
-
-// Compiled out: nothing is registered and tile_world.js is not to be installed.
-bool registerNatives_tile_world(std::string*) { return true; }
-
-}  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_3D

@@ -7,8 +7,6 @@
 // decode) and their error text — is the sibling's, read from
 // brovisionml/src/api/native_vision_models.cpp so the two agree.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision_ops_internal.h"
 
 #include <algorithm>
@@ -213,5 +211,3 @@ void installVisionDepthOps() {
 }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

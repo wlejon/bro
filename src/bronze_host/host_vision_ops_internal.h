@@ -11,8 +11,6 @@
 // and the result shape keep ONE definition, and what bro adds on top is the
 // ImageBitmap and the thread.
 
-#if BRO_WITH_VISION
-
 #include "bronze_host/host_vision.h"
 #include "bronze_host/host_builder.h"  // ObjectBuilder
 
@@ -88,5 +86,3 @@ inline bool visionFloatsOpt(Value opts, const char* key, std::vector<float>& out
     }
 
 }  // namespace bro::bronze_host
-
-#endif  // BRO_WITH_VISION

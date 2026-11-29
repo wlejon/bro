@@ -44,8 +44,6 @@
 #include "bronze_host/host_builder.h"  // ObjectBuilder, argAt
 #include "bronze_host/host_natives.h"  // onWorkerThread
 
-#if BRO_WITH_VIDEO
-
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -58,11 +56,7 @@
 #include <utility>
 #include <vector>
 
-#endif  // BRO_WITH_VIDEO
-
 namespace bro::bronze_host {
-
-#if BRO_WITH_VIDEO
 
 namespace {
 
@@ -634,34 +628,5 @@ void installVideoGlobals() {
     g_gifEncoderClass.install("GifEncoder", 1, gifEncoderCtor,
                               decorateGifEncoderProto);
 }
-
-#else  // !BRO_WITH_VIDEO
-
-// ---------------------------------------------------------------------------
-// The video-less build
-// ---------------------------------------------------------------------------
-//
-// The names are still registered, bound to `undefined`. That is not a nicety —
-// it is the only thing that works, and the rule generalises to every name in
-// web_host.globals, so it is written here where the first compiled-out feature
-// found it:
-//
-//   A NAME IN THE MANIFEST MUST BE REGISTERED IN EVERY BUILD, whatever value it
-//   gets. Lowering admits manifest names as global reads; at run time
-//   bronze_global_get asks the builtins, then the host registry, then
-//   globalThis, and throws ReferenceError (`runtime/rt_global_cache.cpp`) if
-//   none hold it. Without registering `VideoEncoder` as `undefined` when video
-//   is compiled out, feature checks referencing `VideoEncoder` directly (not
-//   `typeof`) or missing from `globalThis` fail instead of reading `undefined`.
-//
-// Registered undefined explicitly resolves to undefined (`runtime/host_globals.h`),
-// so `typeof VideoEncoder === 'undefined'` and `VideoEncoder === undefined` hold,
-// matching the feature detection in `docs/video-api.js` when video is absent.
-void installVideoGlobals() {
-    ev::registerGlobal("VideoEncoder", ev::undefined());
-    ev::registerGlobal("GifEncoder", ev::undefined());
-}
-
-#endif  // BRO_WITH_VIDEO
 
 }  // namespace bro::bronze_host

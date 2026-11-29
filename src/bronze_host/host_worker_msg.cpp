@@ -15,9 +15,7 @@
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
 #include "runtime/heap.h"
-#if BRO_WITH_3D
 #include <bromesh/api.h>
-#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -416,7 +414,6 @@ bool Writer::handle(uint32_t m) {
         out_.u32(idx);
         return true;
     }
-#if BRO_WITH_3D
     // A Mesh is TRANSFERABLE and never cloned: its MeshData moves across by
     // pointer and the sender's handle is left empty, the way a transferred
     // ArrayBuffer is detached. Cloning one silently would copy what is often
@@ -435,7 +432,6 @@ bool Writer::handle(uint32_t m) {
         out_.u32(idx);
         return true;
     }
-#endif
     if (isInstanceOf(mem_, m, "Node")) {
         ev::throwTypeError("postMessage: DOM Nodes are not cloneable");
         return false;
@@ -593,9 +589,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.sharedBuffers.clear();
     out.transferredImages.clear();
     out.sharedSnapshots.clear();
-#if BRO_WITH_3D
     out.transferredMeshes.clear();
-#endif
     if (target == CloneTarget::Wire && !transferRoots.empty()) {
         ev::throwTypeError("postMessage: a transfer list cannot cross the network");
         return false;

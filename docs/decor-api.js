@@ -11,7 +11,7 @@
  * - Frame, caption, title, icon, button, and shadow geometry calculation (`computeGeometry`)
  * - Point hit-testing against computed frame geometry for resize edges, caption drag, and window buttons (`hitTest`)
  *
- * Mounted automatically in Bronze when `BRO_WITH_DECOR` is enabled.
+ * Hosted by `helm` (unavailable stub in standalone `bro`).
  */
 
 // ============================================================================

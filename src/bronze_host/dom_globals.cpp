@@ -38,9 +38,7 @@
 #include "bronze_host/host_touch.h"
 #include "bronze_host/eval.h"
 
-#if BRO_WITH_AUDIO
 #include <broaudio/api.h>
-#endif
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_control.h"
 #include "util/main_loop_wake.h"
@@ -240,9 +238,7 @@ void hostFrame(double dtMs) {
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
     pollNet();                                           // 3d
-#if BRO_WITH_STEAM
     drainSteamEvents();                                  // 3e
-#endif
     drainHostWindowMessages();                           // 3f
     fireHostTimers(g_host->clockMs);                     // 4
     fireAnimationFrames();                               // 5
@@ -466,7 +462,6 @@ void installWebHostGlobals(engine::Engine& engine) {
     // the ordering, drain included, and says why each step sits where it does.
     engine.onFrame([](double dtMs) { hostFrame(dtMs); });
 
-#if BRO_WITH_AUDIO
     // broaudio's once-per-frame host call (broaudio/api.h): drainMicChunks
     // delivers bro.mic chunks and runs tickAsyncJobs, which evaluates
     // AudioParam automation into the playing sources, fires a finished
@@ -479,7 +474,6 @@ void installWebHostGlobals(engine::Engine& engine) {
         broaudio::api::drainMicChunks();
         if (ev::microtasksPending()) ev::drainMicrotasks();
     });
-#endif
 
     // Pictures decoded off the page thread (host_image.cpp): their loads
     // settle, and their decode() promises resolve, from a frame pump.
@@ -699,9 +693,7 @@ void resetGlobalExpandos() {
     }
     clearWindowListeners();
     resetWindowHostOpenState();
-#if BRO_WITH_STEAM
     cleanupSteamBindings();
-#endif
     std::vector<std::string> names;
     if (globalOwnPropertyNames(names)) {
         std::unordered_set<std::string> baseline(s_baselineGlobalProps.begin(), s_baselineGlobalProps.end());
