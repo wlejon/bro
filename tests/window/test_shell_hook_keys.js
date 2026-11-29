@@ -1,18 +1,18 @@
 // The Windows desktop shell's keyboard hook decision (platform::desktop::
 // shellHookAction), driven through the hotkey router a real hook uses:
-// __bro_native.window.simulateShellHookKey(key, mods, code, down, repeat,
+// __host.window.simulateShellHookKey(key, mods, code, down, repeat,
 // shellForeground) returns the routing bits 1 consumed, 2 fired, 4 grabbed
 // plus 8 suppressed, 16 mask armed, 32 release replayed behind the mask,
 // 64 forwarded to the document. No hook is installed here.
 
 const CONSUMED = 1, FIRED = 2, GRABBED = 4, SUPPRESS = 8, MASK = 16, REPLAY = 32, FORWARD = 64;
 const key = (k, mods, code, down, opts = {}) =>
-    __bro_native.window.simulateShellHookKey(k, mods || '', code, down, !!opts.repeat, !!opts.foreground);
+    __host.window.simulateShellHookKey(k, mods || '', code, down, !!opts.repeat, !!opts.foreground);
 
 assert(bro.window.hotkeyRouting === 'none', 'headless routes no hotkeys itself: ' + bro.window.hotkeyRouting);
 
 bro.window.unregisterAllGlobalHotkeys();
-__bro_native.window.resetHotkeyKeys();
+__host.window.resetHotkeyKeys();
 
 const fired = [];
 bro.window.registerGlobalHotkey('Super', () => fired.push('tap'));
@@ -88,4 +88,4 @@ key('left', 'alt', LEFT, false, { foreground: true });
 key('alt', '', ALT, false, { foreground: true });
 
 bro.window.unregisterAllGlobalHotkeys();
-__bro_native.window.resetHotkeyKeys();
+__host.window.resetHotkeyKeys();

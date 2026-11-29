@@ -97,9 +97,10 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   `host_bro_namespaces.h` and call it from `installBroRoots` (or a
   `host_js_modules.cpp` installer when the namespace defers until first use).
   `bro_bind_test` (`tests/test_embed_bind.cpp`) covers the binder.
-- A public shape built in JavaScript (`js/models.js`, `js/vision_wildlife.js`)
-  reads its entry points off `__bro_native.<ns>`, bound the same way; a new
-  bare root such a module reads goes in `js/module.globals`.
+- A namespace written in JavaScript (`js/vision_wildlife.js`) calls public
+  `bro.*` members like any app; a new bare root such a module reads goes in
+  `js/module.globals`. Headless-only test hooks go on `__host`
+  (`host_headless_test_hooks.cpp`, e.g. `__host.window`).
 - Sibling libraries: `installSiblingApis` (`host_sibling_apis.cpp`) is the only
   caller of any sibling `install*()`, once per realm. A second install
   `fatal()`s (brotensor) or makes classes that fail `instanceof` against the

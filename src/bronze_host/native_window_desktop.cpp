@@ -1,6 +1,6 @@
 // Desktop integration, focus/blur events, screen capture, tray, hotkeys,
-// single-instance, and headless test hooks for `bro.window` +
-// `__bro_native.window`. Split from native_window.cpp to keep files focused.
+// single-instance for `bro.window`, and headless's `__host.window` test hooks.
+// Split from native_window.cpp to keep files focused.
 
 #include "bronze_host/native_window.h"
 #include "bronze_host/native_window_internal.h"
@@ -465,7 +465,7 @@ void shutdownSingleInstanceFn() {
     platform::desktop::shutdownSingleInstance();
 }
 
-// ---- headless / test hooks (__bro_native.window) ---------------------------
+// ---- headless test hooks (__host.window) -----------------------------------
 
 void simulateFocusFn(bool gained) {
     if (auto* eng = hostEngine()) {
@@ -583,9 +583,8 @@ bool dispatchWindowSingleInstance(const std::string& argsJson) {
     return true;
 }
 
-void installWindowDesktopApi(ev::Value winObj, ev::Value nativeWinObj) {
+void installWindowDesktopApi(ev::Value winObj) {
     ev::Persistent winP(winObj);
-    ev::Persistent natP(nativeWinObj);
 
     if (!g_broWinObj) g_broWinObj = new ev::Persistent();
     g_broWinObj->set(winP.get());
@@ -617,25 +616,27 @@ void installWindowDesktopApi(ev::Value winObj, ev::Value nativeWinObj) {
         .fn<&unregisterAllGlobalHotkeysFn>("unregisterAllGlobalHotkeys")
         .rawFn("requestSingleInstance", 1, &requestSingleInstanceFn)
         .fn<&shutdownSingleInstanceFn>("shutdownSingleInstance");
+}
 
-    if (ev::isObject(natP.get())) {
-        ev::bindNamespace(natP.get(), "__bro_native.window")
-            .fn<&simulateFocusFn>("simulateFocus")
-            .fn<&resetBeepCountFn>("resetBeepCount")
-            .fn<&getBeepCountFn>("getBeepCount")
-            .fn<&getProgressStateFn>("getProgressState")
-            .fn<&getProgressValueFn>("getProgressValue")
-            .fn<&clearNotificationsFn>("clearNotifications")
-            .fn<&getNotificationCountFn>("getNotificationCount")
-            .fn<&getLastNotificationTitleFn>("getLastNotificationTitle")
-            .fn<&getLastNotificationBodyFn>("getLastNotificationBody")
-            .fn<&simulateTrayClickFn>("simulateTrayClick")
-            .fn<&simulateGlobalHotkeyFn>("simulateGlobalHotkey")
-            .fn<&simulateSingleInstanceFn>("simulateSingleInstance")
-            .fn<&simulateHotkeyKeyFn>("simulateHotkeyKey")
-            .fn<&simulateShellHookKeyFn>("simulateShellHookKey")
-            .fn<&resetHotkeyKeysFn>("resetHotkeyKeys");
-    }
+// Headless's `__host.window` (host_headless_test_hooks.cpp): what the tests
+// under tests/window drive and read in place of a real desktop.
+void installWindowTestHooks(ev::Value hostWindowObj) {
+    ev::bindNamespace(hostWindowObj, "__host.window")
+        .fn<&simulateFocusFn>("simulateFocus")
+        .fn<&resetBeepCountFn>("resetBeepCount")
+        .fn<&getBeepCountFn>("getBeepCount")
+        .fn<&getProgressStateFn>("getProgressState")
+        .fn<&getProgressValueFn>("getProgressValue")
+        .fn<&clearNotificationsFn>("clearNotifications")
+        .fn<&getNotificationCountFn>("getNotificationCount")
+        .fn<&getLastNotificationTitleFn>("getLastNotificationTitle")
+        .fn<&getLastNotificationBodyFn>("getLastNotificationBody")
+        .fn<&simulateTrayClickFn>("simulateTrayClick")
+        .fn<&simulateGlobalHotkeyFn>("simulateGlobalHotkey")
+        .fn<&simulateSingleInstanceFn>("simulateSingleInstance")
+        .fn<&simulateHotkeyKeyFn>("simulateHotkeyKey")
+        .fn<&simulateShellHookKeyFn>("simulateShellHookKey")
+        .fn<&resetHotkeyKeysFn>("resetHotkeyKeys");
 }
 
 }  // namespace bro::bronze_host

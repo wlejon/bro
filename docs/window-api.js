@@ -423,7 +423,7 @@ bro.window.captureScreen({ display: 'all' });
  * `bro.window.hotkeyRouting` says which delivery a host gives: 'keyboard' for both of these.
  * Other hosts accept the registration (an ordinary Windows app also reserves the chord with
  * RegisterHotKey; no hook) but do not deliver it yet ('system'), and headless only through
- * __bro_native.window.simulateGlobalHotkey ('none'); keep a keydown handler for those.
+ * the test hook __host.window.simulateGlobalHotkey ('none'); keep a keydown handler for those.
  *
  * @param {string} accelerator e.g. "Super+L", "CommandOrControl+Shift+T", "Alt+Tab", "Super"
  * @param {function({id:number, accelerator:string})} callback runs only for this registration

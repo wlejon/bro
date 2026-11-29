@@ -1,16 +1,13 @@
-// The `bro`, `__bro` and `__bro_native` roots, and everything mounted on them.
+// The `bro` and `__bro` roots, and everything mounted on them.
 //
-// THREE PLAIN OBJECTS are registered as host globals here, each holding one
+// TWO PLAIN OBJECTS are registered as host globals here, each holding one
 // plain object per namespace. `bro` carries the public namespaces; `__bro`
-// the system panels' namespaces (native_dunder_bro.cpp); `__bro_native` the
-// internal entry points a JavaScript module wraps (models for js/models.js,
-// vision for js/vision_wildlife*.js, window's headless hooks). Every
-// namespace is bound straight onto its object with bronze::embed::
-// bindNamespace / bindClass (embed/embed_bind.h), in the native_<ns>.cpp
-// that owns it.
+// the system panels' namespaces (native_dunder_bro.cpp). Every namespace is
+// bound straight onto its object with bronze::embed::bindNamespace /
+// bindClass (embed/embed_bind.h), in the native_<ns>.cpp that owns it.
 //
-// ORDER: roots first (a module's bare reads of `bro` / `__bro` /
-// `__bro_native` must find them registered when its entry runs), then the
+// ORDER: roots first (a module's bare reads of `bro` / `__bro` must find
+// them registered when its entry runs), then the
 // sibling libraries' APIs, once each (host_sibling_apis.cpp), then bro's own
 // hand-built values (math, text, gpu, table, ...), the platform stubs and
 // the permission-gated namespaces, then the embed_bind namespaces and the
@@ -92,11 +89,8 @@ void installBroRoots(engine::Engine& engine) {
                                              "flora", "tensor", "ai", "search", "profiler", "models", "dynamics"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
-    auto* native = new ev::Persistent(
-        makeRoot({"window", "vision", "models"}));
     publish("bro", *bro);
     publish("__bro", *dunder);
-    publish("__bro_native", *native);
 
     // Every sibling's JS API, once (host_sibling_apis.cpp), onto the roots
     // just published.
@@ -198,13 +192,11 @@ void installBroRoots(engine::Engine& engine) {
     installServerApi(bro->get());
     installProfilerApi(bro->get());
     installMotionApi(bro->get());
-    installVisionComputeApi(native->get());
-    installModelsNativeApi(native->get());
+    installModelsApi(bro->get());
     installSettingsObserver(engine);
-    installWindowApi(bro->get(), native->get());
+    installWindowApi(bro->get());
     installSettingsApi(bro->get());
     installDunderBroApi(dunder->get());
-    installModelsModule();
     installDynamicsApi(bro->get());
     registerProfilerMainThread();
 }
@@ -252,16 +244,14 @@ void markAvailableNamespaces() {
 }
 
 // The worker realm's roots, the same shape as the main realm's cut down to
-// what a worker owns: `bro` and `__bro_native` with the namespaces below,
-// the sibling libraries' compute APIs (installWorkerSiblingApis), then the
-// namespaces and wrapper modules a worker carries, bound on THIS thread
-// (HostClass constructors and prototypes are per realm). The engine-bound
-// namespaces (time, window, settings, the scene, audio) are not here at all.
+// what a worker owns: `bro` with the namespaces below, the sibling
+// libraries' compute APIs (installWorkerSiblingApis), then the namespaces and
+// wrapper modules a worker carries, bound on THIS thread (HostClass
+// constructors and prototypes are per realm). The engine-bound namespaces
+// (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));
-    auto* native = new ev::Persistent(makeRoot({"vision"}));
     publish("bro", *bro);
-    publish("__bro_native", *native);
 
     installWorkerSiblingApis();
     // Onto the worker's own bro.vision; paths come from the caller here
@@ -295,7 +285,6 @@ void installWorkerBroRoot() {
     };
     installServerApi(bro->get());
     installMotionApi(bro->get());
-    installVisionComputeApi(native->get());
     installNetSyncModule();
     installNetModule();
     installDynamicsApi(bro->get());

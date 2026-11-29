@@ -439,7 +439,7 @@
      * numbers; `matrix` is the rows end to end (a Float32Array, length a
      * multiple of dim) or an array of rows. The similarity is the dot product
      * (cosine for unit vectors, as analyze()'s embeddings are), summed as
-     * classifyCrop's are (__bro_native.vision.dotRows). Bad shapes answer [].
+     * classifyCrop's are (bro.math.dotRows). Bad shapes answer [].
      */
     wl.nearest = function nearest(query, matrix, n, opts) {
         const o = opts || {};
@@ -455,7 +455,7 @@
         } else if (!(matrix instanceof Float32Array)) rows = matrix ? Float32Array.from(matrix) : null;
         if (!rows || !rows.length || rows.length % dim) return [];
         const q = query instanceof Float32Array ? query : Float32Array.from(query);
-        const sims = __bro_native.vision.dotRows(q, rows, dim);
+        const sims = globalThis.bro.math.dotRows(q, rows, dim);
         const min = o.minSimilarity == null ? -Infinity : o.minSimilarity;
         const want = n == null ? 1 : Math.max(0, Math.floor(n));
         const out = [];

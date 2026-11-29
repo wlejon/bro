@@ -27,11 +27,11 @@ assert(setOk === true, 'setTray returns true');
 assert(bro.window.hasTray() === true, 'hasTray is true after setTray');
 
 // Simulate menu clicks
-__bro_native.window.simulateTrayClick('item1');
+__host.window.simulateTrayClick('item1');
 assert(item1Clicked === true, 'item 1 click handler fired');
 assert(item2Clicked === false, 'item 2 click handler not fired yet');
 
-__bro_native.window.simulateTrayClick('item2');
+__host.window.simulateTrayClick('item2');
 assert(item2Clicked === true, 'item 2 click handler fired');
 
 assert(bro.window.removeTray() === true, 'removeTray returns true');
@@ -52,7 +52,7 @@ const hkId = bro.window.registerGlobalHotkey('CommandOrControl+Shift+K', (e) => 
 assert(typeof hkId === 'number' && hkId > 0, 'hotkey registered with id > 0: ' + hkId);
 
 // Simulate hotkey trigger
-const simOk = __bro_native.window.simulateGlobalHotkey('CommandOrControl+Shift+K');
+const simOk = __host.window.simulateGlobalHotkey('CommandOrControl+Shift+K');
 assert(simOk === true, 'simulateGlobalHotkey returns true');
 assert(hotkeyFired === 1, 'hotkey callback fired once');
 
@@ -61,7 +61,7 @@ const unregOk = bro.window.unregisterGlobalHotkey(hkId);
 assert(unregOk === true, 'unregisterGlobalHotkey returns true');
 
 // After unregister, simulation returns false (not registered)
-const simAfter = __bro_native.window.simulateGlobalHotkey('CommandOrControl+Shift+K');
+const simAfter = __host.window.simulateGlobalHotkey('CommandOrControl+Shift+K');
 assert(simAfter === false, 'simulateGlobalHotkey returns false after unregister');
 assert(hotkeyFired === 1, 'hotkey callback not fired again');
 
@@ -70,8 +70,8 @@ const hk1 = bro.window.registerGlobalHotkey('Alt+F1', () => {});
 const hk2 = bro.window.registerGlobalHotkey('Alt+F2', () => {});
 assert(hk1 > 0 && hk2 > 0, 'multiple hotkeys registered');
 bro.window.unregisterAllGlobalHotkeys();
-assert(__bro_native.window.simulateGlobalHotkey('Alt+F1') === false, 'hk1 unregistered');
-assert(__bro_native.window.simulateGlobalHotkey('Alt+F2') === false, 'hk2 unregistered');
+assert(__host.window.simulateGlobalHotkey('Alt+F1') === false, 'hk1 unregistered');
+assert(__host.window.simulateGlobalHotkey('Alt+F2') === false, 'hk2 unregistered');
 
 // ---- Single Instance ---------------------------------------------------------
 assert(typeof bro.window.requestSingleInstance === 'function', 'requestSingleInstance exists');
@@ -90,7 +90,7 @@ const singleOk = bro.window.requestSingleInstance({
 assert(singleOk === true, 'requestSingleInstance returns true');
 
 // Simulate secondary instance message
-const simInstOk = __bro_native.window.simulateSingleInstance('test-single-instance-app', '["--open", "file.txt"]');
+const simInstOk = __host.window.simulateSingleInstance('test-single-instance-app', '["--open", "file.txt"]');
 assert(simInstOk === true, 'simulateSingleInstance returns true');
 assert(instanceCallCount === 1, 'onInstance callback called once');
 assert(Array.isArray(instanceArgsReceived), 'instanceArgsReceived is an array');

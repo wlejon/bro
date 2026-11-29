@@ -580,7 +580,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // Rng / Smoother constructors, so they have to exist when the root is
     // assembled (host_math_funcs.cpp reads them off their HostClass).
     installMathGlobals();
-    // The `bro` / `__bro` / `__bro_native` roots, every sibling library's
+    // The `bro` / `__bro` roots, every sibling library's
     // API over them (bro.mesh, bro.lm, bro.stt, bro.tensor, AudioContext,
     // AI, ... — host_sibling_apis.cpp, ONCE each), and bro's own namespaces
     // (host_bro_root.cpp). Nothing before this point

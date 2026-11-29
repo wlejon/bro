@@ -22,7 +22,6 @@ void bro_vision_wildlife_bursts_main() {}
 void bro_scene_impostor_main() {}
 void bro_lm_main() {}
 void bro_rave_main() {}
-void bro_models_main() {}
 void bro_gesture_main() {}
 void bro_sense_main() {}
 void bro_wake_main() {}

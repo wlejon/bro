@@ -423,7 +423,7 @@ same(wl.classifyCrop(PET_BIRD_ROWS, simsOver(PET_BIRD_ROWS, { 'Domestic Dog': 0.
 // ── the fast paths are the plain ones, number for number ─────────────────
 // classifyCrop's top K (no full sort) and taxaScores (taxon ids) against
 // the straightforward code they replaced, on rows with tied similarities
-// and names; __bro_native.vision.dotRows against the JavaScript loop.
+// and names; bro.math.dotRows against the JavaScript loop.
 {
     let seed = 7;
     const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
@@ -481,7 +481,7 @@ same(wl.classifyCrop(PET_BIRD_ROWS, simsOver(PET_BIRD_ROWS, { 'Domestic Dog': 0.
     const dim = 67, n = 45, nq = 3;   // rows not a multiple of the native block
     const text = new Float32Array(n * dim).map(() => rnd() - 0.5);
     const q = new Float32Array(nq * dim).map(() => rnd() - 0.5);
-    const got = __bro_native.vision.dotRows(q, text, dim);
+    const got = bro.math.dotRows(q, text, dim);
     assert(got instanceof Float32Array && got.length === nq * n, 'dotRows: a Float32Array, a row a query');
     const want = new Float32Array(nq * n);
     for (let k = 0; k < nq; k++) {
@@ -494,8 +494,8 @@ same(wl.classifyCrop(PET_BIRD_ROWS, simsOver(PET_BIRD_ROWS, { 'Domestic Dog': 0.
     let diff = 0;
     for (let i = 0; i < want.length; i++) if (got[i] !== want[i]) diff++;
     assert(diff === 0, 'dotRows: the JavaScript loop\'s numbers bit for bit (' + diff + ' differ)');
-    same([__bro_native.vision.dotRows(q, text, 0).length, __bro_native.vision.dotRows(q.subarray(1), text, dim).length,
-          __bro_native.vision.dotRows(new Float32Array(0), text, dim).length], [0, 0, 0], 'dotRows: empty for a bad shape');
+    same([bro.math.dotRows(q, text, 0).length, bro.math.dotRows(q.subarray(1), text, dim).length,
+          bro.math.dotRows(new Float32Array(0), text, dim).length], [0, 0, 0], 'dotRows: empty for a bad shape');
 }
 
 let boxN = 0;

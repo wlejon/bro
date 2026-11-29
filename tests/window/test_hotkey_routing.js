@@ -1,17 +1,17 @@
 // Global hotkeys as a host that owns the keyboard (DRM) routes them:
-// __bro_native.window.simulateHotkeyKey(key, mods, code, down, repeat) feeds
+// __host.window.simulateHotkeyKey(key, mods, code, down, repeat) feeds
 // one key event through the same router and returns bits
 // 1 consumed, 2 fired, 4 grabbed. Plus per-id callback dispatch and
 // bro.window.displayMode.
 
 const CONSUMED = 1, FIRED = 2, GRABBED = 4;
 const key = (k, mods, code, down, repeat) =>
-    __bro_native.window.simulateHotkeyKey(k, mods || '', code, down, !!repeat);
+    __host.window.simulateHotkeyKey(k, mods || '', code, down, !!repeat);
 
 assert(bro.window.displayMode === 'headless', 'displayMode is headless here: ' + bro.window.displayMode);
 
 bro.window.unregisterAllGlobalHotkeys();
-__bro_native.window.resetHotkeyKeys();
+__host.window.resetHotkeyKeys();
 
 const fired = [];
 const idL = bro.window.registerGlobalHotkey('Super+L', (e) => fired.push(['lock', e.id, e.accelerator]));
@@ -23,7 +23,7 @@ const idVol = bro.window.registerGlobalHotkey('VolumeUp', () => fired.push(['vol
 assert(idL > 0 && idSpace > 0 && idTap > 0 && idTab > 0 && idBack > 0 && idVol > 0, 'registered');
 
 // Only the matching callback runs (not every registered one).
-assert(__bro_native.window.simulateGlobalHotkey('Super+L') === true, 'simulate by accelerator');
+assert(__host.window.simulateGlobalHotkey('Super+L') === true, 'simulate by accelerator');
 assert(fired.length === 1 && fired[0][0] === 'lock' && fired[0][1] === idL, 'per-id dispatch: ' + JSON.stringify(fired));
 fired.length = 0;
 
@@ -90,4 +90,4 @@ key('super', '', SUPER, false);
 fired.length = 0;
 
 bro.window.unregisterAllGlobalHotkeys();
-__bro_native.window.resetHotkeyKeys();
+__host.window.resetHotkeyKeys();

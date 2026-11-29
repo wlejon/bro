@@ -1,17 +1,14 @@
-// native_vision.cpp — `__bro_native.vision`: the compute js/vision_wildlife.js
-// hands to C++. Plain arithmetic over typed arrays, no model: registered in
-// every build, on the main thread and on each Worker's.
+// bro.math.dotRows(queries, rows, dim) (docs/math-api.js): every query row's
+// dot product with every row of a matrix, the cosine similarities of
+// L2-normalised embeddings (bro.vision.wildlife scores a crop against ~2000
+// species prompts at 768 dims with it, well under a millisecond). On bro.math
+// in the main realm and every Worker's.
 //
-// dotRows is a crop's cosine similarity against every species prompt (the
-// embeddings are L2-normalised, so a dot product). In JavaScript that was
-// ~11 ms a crop against ~2000 prompts at 768 dims; here it is well under a
-// millisecond, and the numbers are the JavaScript loop's bit for bit: each
-// row's sum runs in float64 from i = 0 up, one product at a time. A float
-// times a float is exact in a double, so a fused multiply-add (where the
-// compiler contracts one) rounds the same as the separate add. The speed is
-// from summing kRowBlock rows side by side (independent chains, one load of
-// the query element for all of them) and from keeping a block of rows in
-// cache across every query, never from reordering a sum.
+// Each sum runs in float64 from i = 0 up, one product at a time, so the
+// answer is what the plain JavaScript loop gives. The speed is from summing
+// kRowBlock rows side by side (independent chains, one load of the query
+// element for all of them) and from keeping a block of rows in cache across
+// every query.
 
 #include "bronze_host/host_bro_namespaces.h"
 #include "embed/embed_bind.h"
@@ -27,7 +24,7 @@ namespace {
 
 constexpr uint32_t kRowBlock = 8;
 
-ev::Value visionDotRows(std::span<const float> queries,
+ev::Value dotRows(std::span<const float> queries,
                         std::span<const float> rows,
                         int32_t dim) {
     if (dim < 1 || queries.empty() || rows.empty() ||
@@ -84,12 +81,8 @@ ev::Value visionDotRows(std::span<const float> queries,
 
 namespace bro::bronze_host {
 
-void installVisionComputeApi(ev::Value nativeRoot) {
-    ev::Persistent root(nativeRoot);
-    ev::Value visionObj = ev::getProperty(root.get(), "vision");
-    if (!ev::isObject(visionObj)) return;
-    ev::bindNamespace(visionObj, "__bro_native.vision")
-        .fn<&visionDotRows>("dotRows");
+void installMathDotRows(ev::Value mathObj) {
+    ev::bindNamespace(mathObj, "bro.math").fn<&dotRows>("dotRows");
 }
 
 }  // namespace bro::bronze_host

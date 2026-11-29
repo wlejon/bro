@@ -23,6 +23,7 @@
 #include "scene/gpu_upload_stats.h"
 
 #include "bronze_host/host_vision.h"
+#include "bronze_host/native_window.h"
 
 #include <atomic>
 #include <chrono>
@@ -501,6 +502,12 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         res.set("value", out.get());
         return res.get();
     });
+
+    {
+        ev::Persistent win(ev::createObject());
+        installWindowTestHooks(win.get());
+        host.set("window", win.get());
+    }
 
     ev::registerGlobal("__host", host.get());
 }

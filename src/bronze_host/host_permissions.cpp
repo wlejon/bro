@@ -19,8 +19,7 @@
 //     'request' / 'cancel' prompts (host_permission_prompts.h).
 //
 // The privileged namespaces' sibling natives are reached only through the
-// namespace object: none registers a __bro_native entry or a global of its
-// own. So the proxy put in a namespace's place is the gate there. An app that
+// namespace object: none registers a global of its own. So the proxy put in a namespace's place is the gate there. An app that
 // was never handed the live object has no reference to it to keep.
 
 #include "bronze_host/host_bro_namespaces.h"

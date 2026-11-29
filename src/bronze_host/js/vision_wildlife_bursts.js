@@ -606,14 +606,14 @@
 
         // Cosine similarity of each embedding against every species prompt,
         // a Float32Array a species each, in one native pass over the prompts
-        // (__bro_native.vision.dotRows): each a float64 sum from the first
-        // dimension up, stored as a float, the numbers a JS loop
+        // (bro.math.dotRows): each a float64 sum from the first dimension up,
+        // stored as a float, the numbers a JS loop
         // `d += emb[i] * text[off + i]` gives, ~30 times faster.
         function similarities(embList) {
             const n = species.length;
             const q = new Float32Array(embList.length * dim);
             for (let k = 0; k < embList.length; k++) q.set(embList[k], k * dim);
-            const sims = __bro_native.vision.dotRows(q, text, dim);
+            const sims = globalThis.bro.math.dotRows(q, text, dim);
             return embList.map((_, k) => sims.subarray(k * n, (k + 1) * n));
         }
         // The softmax at the model's temperature: `score` is a probability

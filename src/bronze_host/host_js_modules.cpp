@@ -54,7 +54,6 @@ extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
 extern "C" void bro_scene_impostor_main();
-extern "C" void bro_models_main();
 
 namespace bro::bronze_host {
 
@@ -237,12 +236,6 @@ void installSceneModule() {
     adoptGlobalProperty("SceneGraph");
     // js/scene_impostor.js: SceneGraph.bakeImpostor, over the members above.
     bronze::embed::runEntry(bro_scene_impostor_main);
-}
-
-// js/models.js mounts bro.models over __bro_native.models; main realm only
-// (installBroRoots), since the setting it reads is the engine's.
-void installModelsModule() {
-    bronze::embed::runEntry(bro_models_main);
 }
 
 // ---- deferred groups ---------------------------------------------------------

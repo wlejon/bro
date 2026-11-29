@@ -148,12 +148,12 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dunder_bro.cpp
     native_net.cpp
     native_motion.cpp
-    native_vision.cpp
     native_profiler.cpp
     native_server.cpp
     host_scene_agent.cpp
     host_math_classes.cpp
     host_math_funcs.cpp
+    host_math_dot_rows.cpp
     host_gpu.cpp
     host_solve.cpp
     host_solve_layout.cpp
@@ -456,7 +456,6 @@ else()
     bro_compile_js(vision_wildlife bro_vision_wildlife_main)
     bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
     bro_compile_js(scene_impostor bro_scene_impostor_main)
-    bro_compile_js(models     bro_models_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.

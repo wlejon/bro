@@ -911,3 +911,23 @@ bro.math.gridCellOf = function(grid, p) {};
  */
 bro.math.gridCellCenter = function(grid, col, row) {};
 
+// ── Row dot products ────────────────────────────────────────────────────────
+
+/**
+ * Every query row's dot product with every row of a matrix: the cosine
+ * similarities of L2-normalised embeddings, scored against thousands of rows
+ * in well under a millisecond (CPU, main realm and Workers). Each sum runs in
+ * float64, so the answer is what a plain JavaScript loop gives.
+ * Answers an empty Float32Array for a bad shape (dim < 1, a length that is not
+ * a multiple of dim, or either side empty).
+ * @param {Float32Array} queries nq rows of `dim` floats, end to end
+ * @param {Float32Array} rows nr rows of `dim` floats, end to end
+ * @param {number} dim
+ * @returns {Float32Array} nq * nr similarities, query-major: [q * nr + r]
+ * @example
+ * const sims = bro.math.dotRows(cropEmbedding, speciesPrompts, 768);
+ * let best = 0;
+ * for (let r = 1; r < sims.length; r++) if (sims[r] > sims[best]) best = r;
+ */
+bro.math.dotRows = function(queries, rows, dim) {};
+

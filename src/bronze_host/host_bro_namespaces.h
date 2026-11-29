@@ -16,6 +16,7 @@ using Value = bronze::Value;
 // Math (host_math_classes.cpp / host_math_funcs.cpp)
 Value makeBroMathValue();
 void installMathGlobals();
+void installMathDotRows(Value mathObj);  // host_math_dot_rows.cpp
 
 // Text (host_text.cpp)
 Value makeBroTextValue();
@@ -57,11 +58,10 @@ void installPathsApi(Value broRoot);
 void installServerApi(Value broRoot);
 void installProfilerApi(Value broRoot);
 void installMotionApi(Value broRoot);
-void installVisionComputeApi(Value nativeRoot);
-void installModelsNativeApi(Value nativeRoot);
+void installModelsApi(Value broRoot);
 void installDunderBroApi(Value dunderRoot);
 void installSettingsApi(Value broRoot);
-void installWindowApi(Value broRoot, Value nativeRoot);
+void installWindowApi(Value broRoot);
 void installNetApi(Value broRoot);
 void installDynamicsApi(Value broRoot);
 void installLightingApi(Value broRoot);

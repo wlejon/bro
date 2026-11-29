@@ -18,7 +18,6 @@ platform::Window* windowCurrentPlatform();
 void windowSetSizeImpl(int32_t width, int32_t height);
 void windowGetSizeImpl(int& wOut, int& hOut);
 
-void installWindowDesktopApi(bronze::embed::Value winObj,
-                             bronze::embed::Value nativeWinObj);
+void installWindowDesktopApi(bronze::embed::Value winObj);
 
 }  // namespace bro::bronze_host

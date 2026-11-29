@@ -602,6 +602,7 @@ Value makeBroMathValue() {
     m.set("Rng", getRngConstructor());
     m.set("Smoother", getSmootherConstructor());
 
+    installMathDotRows(m.get());  // host_math_dot_rows.cpp
     return m.get();
 }
 

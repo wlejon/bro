@@ -3,14 +3,11 @@
 // The roots' installers (host_bro_root.cpp, host_sibling_apis.cpp) and the
 // cross-file entry points of bro's own namespaces (native_<ns>.cpp).
 //
-// `bro`, `__bro` and `__bro_native` are host globals holding one plain
-// object per namespace. A namespace is bound straight onto its object with
+// `bro` and `__bro` are host globals holding one plain object per
+// namespace. A namespace is bound straight onto its object with
 // bronze::embed::bindNamespace (functions and getter/setter props deduced
 // from C++ function pointers, rawFn / rawProp for hand-marshalled members)
-// and its classes with bindClass / ClassBinding (embed/embed_bind.h); there
-// is no JavaScript wrapper between the public path and the C++ unless a
-// js/<name>.js module builds the public shape over `__bro_native.<ns>`
-// (models, vision.wildlife).
+// and its classes with bindClass / ClassBinding (embed/embed_bind.h).
 
 #include <functional>
 #include <initializer_list>
@@ -39,9 +36,6 @@ void setWorkerServerControl(const WorkerServerControl* control);
 // life of the worker's script), so a binding can refuse what only the engine's
 // own thread may touch (the DOM, the composited viewport).
 bool onWorkerThread();
-// bro.models (native_models.cpp): where model weights live;
-// main realm only. js/models.js mounts it (installModelsModule).
-void installModelsModule();
 // The world a script's bro.dynamics World names on this thread (its `_id`), null once
 // destroyed: for the host's own readers of a world (nav bakes, an agent's ground follow).
 dynamics::World* dynamicsWorld(int32_t id);
@@ -67,8 +61,7 @@ struct ProfilerThreadScope {
 void pollNet();
 void releaseNetState();
 
-// Register the roots (`bro`, `__bro`, `__bro_native` with their namespace
-// objects), the sibling APIs, bro's own namespaces and the engine-side hooks
+// Register the roots (`bro`, `__bro` with their namespace objects), the sibling APIs, bro's own namespaces and the engine-side hooks
 // their callbacks ride on. Called once from installWebHostGlobals.
 void installBroRoots(engine::Engine& engine);
 

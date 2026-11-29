@@ -11,9 +11,7 @@
 # must be registered by C++ BEFORE the module's entry runs, or the read is a
 # fatal at first use.
 #
-# `bro`, `__bro` and `__bro_native` are the three roots host_bro_root.cpp
-# registers; js/models.js and js/vision_wildlife*.js build their public
-# shapes over `__bro_native.models` / `__bro_native.vision`.
+# `bro` and `__bro` are the two roots host_bro_root.cpp registers.
 globalThis
 console
 __bro_observers
@@ -21,7 +19,6 @@ __bro_cssom
 __bro_geometry
 bro
 __bro
-__bro_native
 Terrain
 TileWorld
 Tween

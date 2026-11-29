@@ -376,9 +376,8 @@ ev::Value resizeByGlobalFn(ev::Value /*self*/, std::span<const ev::Value> args) 
 
 }  // namespace
 
-void installWindowApi(ev::Value broRoot, ev::Value nativeRoot) {
+void installWindowApi(ev::Value broRoot) {
     ev::Persistent broP(broRoot);
-    ev::Persistent natP(nativeRoot);
 
     ev::bindNamespace(broP.get(), "bro")
         .fn<&windowQuitFn>("quit");
@@ -419,8 +418,7 @@ void installWindowApi(ev::Value broRoot, ev::Value nativeRoot) {
             .fn<&getSizeFn>("getSize")
             .rawFn("setSize", 2, &setSizeFn);
 
-        ev::Value nativeWinObj = ev::getProperty(natP.get(), "window");
-        installWindowDesktopApi(winP.get(), nativeWinObj);
+        installWindowDesktopApi(winP.get());
     }
 
     ev::registerGlobal("resizeTo", ev::makeFunction(&resizeToGlobalFn, 2, "resizeTo"));
