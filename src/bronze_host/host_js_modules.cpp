@@ -22,6 +22,7 @@
 // installer nine times.
 
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
@@ -50,8 +51,6 @@ extern "C" void bro_net_sync_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
-extern "C" void bro_net_main();
-extern "C" void bro_dynamics_main();
 extern "C" void bro_terrain_main();
 extern "C" void bro_tile_world_main();
 extern "C" void bro_lighting_main();
@@ -205,14 +204,9 @@ void installVisionWildlifeModule() {
 }
 
 void installNetModule() {
-    bronze::embed::runEntry(bro_net_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installNetApi(broRoot.get());
     installNetRollbackExtensions();
-}
-
-// js/dynamics.js mounts bro.dynamics over __bro_native.dynamics, in the main
-// realm and in a Worker's.
-void installDynamicsModule() {
-    bronze::embed::runEntry(bro_dynamics_main);
 }
 
 void installTerrainModule() {

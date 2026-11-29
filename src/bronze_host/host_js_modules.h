@@ -73,14 +73,12 @@ void installImageGpuModule();
 // built `bro.vision`.
 void installVisionWildlifeModule();
 // The 3D family (terrain, tile_world, lighting,
-// gizmo, animation, scene) and js/net.js:
+// gizmo, animation, scene):
 // each enters its module after installBroRoots and lifts the classes it defined.
 // The sibling libraries' own APIs (bro.mesh, bro.lm,
 // bro.stt, ...) are NOT here: installSiblingApis (host_natives.h) installs
 // each exactly once per realm.
 void installNetModule();
-// js/dynamics.js: bro.dynamics over __bro_native.dynamics.
-void installDynamicsModule();
 void installTerrainModule();
 void installTileWorldModule();
 void installLightingModule();

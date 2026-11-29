@@ -55,9 +55,7 @@ bool ctor(const char* path, void* f, void (*dtor)(void*),
 
 bool registerBroNativeTables(std::string* error) {
     bool ok = registerMeshNatives(error) &&
-              registerNetNatives(error) &&
               registerRiggingNatives(error) &&
-              registerDynamicsNatives(error) &&
               registerLmNatives(error) &&
               registerRaveNatives(error) &&
               registerMicNatives(error) &&

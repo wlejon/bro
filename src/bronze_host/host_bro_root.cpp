@@ -118,11 +118,11 @@ void installBroRoots(engine::Engine& engine) {
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
-        makeRoot({"window", "mesh", "net", "rigging",
+        makeRoot({"window", "mesh", "rigging",
                    "animation", "terrain", "tile_world", "lighting", "scene", "lm",
                    "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                   "flora", "tensor", "models", "dynamics"}));
+                   "flora", "tensor", "models"}));
     publish("bro", *bro);
     publish("__bro", *dunder);
     publish("__bro_native", *native);
@@ -244,7 +244,7 @@ void installBroRoots(engine::Engine& engine) {
     installSettingsApi(bro->get());
     installDunderBroApi(dunder->get());
     installModelsModule();
-    installDynamicsModule();
+    installDynamicsApi(bro->get());
     registerProfilerMainThread();
 }
 
@@ -303,16 +303,9 @@ void markAvailableNamespaces() {
 // namespaces (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));
-    auto* native = new ev::Persistent(makeRoot({"net", "vision", "dynamics"}));
+    auto* native = new ev::Persistent(makeRoot({"vision"}));
     publish("bro", *bro);
     publish("__bro_native", *native);
-
-    std::string err;
-    bool ok = registerDynamicsNatives(&err) && registerNetNatives(&err);
-    if (!ok) {
-        LOG_ERROR("bronze_host: worker native registration failed: %s", err.c_str());
-        return;
-    }
 
     installWorkerSiblingApis();
     // Onto the worker's own bro.vision; paths come from the caller here
@@ -349,7 +342,7 @@ void installWorkerBroRoot() {
     installVisionComputeApi(native->get());
     installNetSyncModule();
     installNetModule();
-    installDynamicsModule();
+    installDynamicsApi(bro->get());
     static constexpr const char* kDesktopExtWorker[] = {
         "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",
         "mpris", "pulse", "conf", "decor", "keys", "ime",

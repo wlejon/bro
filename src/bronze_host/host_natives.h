@@ -113,11 +113,7 @@ bool onWorkerThread();
 // main realm only. js/models.js mounts it (installModelsModule).
 void installModelsModule();
 inline bool registerMeshNatives(std::string*) { return true; }
-bool registerNetNatives(std::string* error);
 inline bool registerRiggingNatives(std::string*) { return true; }
-// bro.dynamics (native_dynamics.cpp, natives/dynamics/): worlds of
-// dynamics::World, each the thread's that made it.
-bool registerDynamicsNatives(std::string* error);
 // The world a script's bro.dynamics World names on this thread (its `_id`), null once
 // destroyed: for the host's own readers of a world (nav bakes, an agent's ground follow).
 dynamics::World* dynamicsWorld(int32_t id);
