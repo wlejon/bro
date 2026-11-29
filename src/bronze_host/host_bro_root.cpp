@@ -118,9 +118,9 @@ void installBroRoots(engine::Engine& engine) {
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
-        makeRoot({"time", "server", "window", "settings", "paths", "splash", "viewport", "perf", "bronze",
+        makeRoot({"server", "window", "settings", "paths", "splash", "viewport", "perf", "bronze",
                    "menu", "settingsUI", "inspector", "mesh", "net", "rigging",
-                   "animation", "terrain", "tile_world", "lighting", "gizmo", "scene", "lm",
+                   "animation", "terrain", "tile_world", "lighting", "scene", "lm",
                    "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                    "flora", "tensor", "profiler", "models", "dynamics"}));
@@ -237,6 +237,8 @@ void installBroRoots(engine::Engine& engine) {
     if (!registerBroNatives(&err)) {
         LOG_ERROR("bronze_host: native registration failed: %s", err.c_str());
     }
+    installTimeApi(bro->get());
+    installGizmoApi(bro->get());
     installSettingsObserver(engine);
     installBroCoreModule();
     installModelsModule();

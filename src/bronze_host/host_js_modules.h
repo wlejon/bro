@@ -90,7 +90,6 @@ void installDynamicsModule();
 void installTerrainModule();
 void installTileWorldModule();
 void installLightingModule();
-void installGizmoModule();
 void installAnimationModule();
 void installSceneModule();
 void installMotionModule();

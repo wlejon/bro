@@ -50,4 +50,8 @@ void clearAppOpenRecords();
 // Stubs for unavailable / compiled-out subsystems (host_bro_root.cpp)
 Value makeUnavailableNamespace(const std::string& name, const std::string& flag);
 
+// Directly bound namespaces (embed_bind.h)
+void installTimeApi(Value broRoot);
+void installGizmoApi(Value broRoot);
+
 }  // namespace bro::bronze_host

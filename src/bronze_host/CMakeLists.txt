@@ -148,7 +148,6 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dunder_bro.cpp
     native_net.cpp
     natives/net/native_net_register.cpp
-    natives/time/native_time_register.cpp
     natives/paths/native_paths_register.cpp
     natives/models/native_models_register.cpp
     natives/window/native_window_register.cpp
@@ -217,7 +216,6 @@ set(BRO_BRONZE_HOST_SOURCES
     natives/tile_world/native_tile_world_register.cpp
     natives/lighting/native_lighting_register.cpp
     natives/animation/native_animation_register.cpp
-    natives/gizmo/native_gizmo_register.cpp
     host_vision_jobs.cpp
     host_vision_ops.cpp
     host_vision_sam.cpp
@@ -395,6 +393,16 @@ if(BRO_BUILD_TESTS)
     target_link_libraries(bro_host_class_realm_test PRIVATE bronze::runtime_shared)
     target_compile_features(bro_host_class_realm_test PRIVATE cxx_std_20)
     add_test(NAME bro_host_class_realm_test COMMAND bro_host_class_realm_test)
+
+    add_executable(bro_bind_test
+        ${bro_SOURCE_DIR}/tests/test_embed_bind.cpp
+    )
+    target_include_directories(bro_bind_test PRIVATE
+        ${bronze_SOURCE_DIR}/src
+    )
+    target_link_libraries(bro_bind_test PRIVATE bronze::runtime_shared)
+    target_compile_features(bro_bind_test PRIVATE cxx_std_20)
+    add_test(NAME bro_bind_test COMMAND bro_bind_test)
 endif()
 
 # --- bro's own JavaScript, compiled by bronze at build time: bro_bronze_js ---
@@ -550,7 +558,6 @@ else()
     bro_compile_js(terrain    bro_terrain_main  NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(tile_world bro_tile_world_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(lighting   bro_lighting_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(gizmo      bro_gizmo_main    NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(animation  bro_animation_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene      bro_scene_main    NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene_graph bro_scene_graph_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")

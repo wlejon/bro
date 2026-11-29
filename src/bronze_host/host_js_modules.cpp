@@ -56,7 +56,6 @@ extern "C" void bro_dynamics_main();
 extern "C" void bro_terrain_main();
 extern "C" void bro_tile_world_main();
 extern "C" void bro_lighting_main();
-extern "C" void bro_gizmo_main();
 extern "C" void bro_animation_main();
 extern "C" void bro_scene_main();
 extern "C" void bro_scene_graph_main();
@@ -241,10 +240,6 @@ void installTileWorldModule() {
 
 void installLightingModule() {
     bronze::embed::runEntry(bro_lighting_main);
-}
-
-void installGizmoModule() {
-    bronze::embed::runEntry(bro_gizmo_main);
 }
 
 void installAnimationModule() {
@@ -489,7 +484,6 @@ void installDeferredModules() {
             installTerrainModule();
             installTileWorldModule();
             installLightingModule();
-            installGizmoModule();
             installAnimationModule();
             installSceneModule();
         });
@@ -497,7 +491,7 @@ void installDeferredModules() {
             deferGlobal(g, name);
         }
         const ev::Persistent bro(ev::globalValue("bro").value);
-        for (const char* ns : {"scene", "terrain", "tile_world", "lighting", "animation", "gizmo"}) {
+        for (const char* ns : {"scene", "terrain", "tile_world", "lighting", "animation"}) {
             deferMember(g, bro.get(), ns);
         }
     }

@@ -34,7 +34,6 @@ void bro_net_main() {}
 void bro_terrain_main() {}
 void bro_tile_world_main() {}
 void bro_lighting_main() {}
-void bro_gizmo_main() {}
 void bro_animation_main() {}
 void bro_scene_main() {}
 void bro_scene_graph_main() {}

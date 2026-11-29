@@ -23,13 +23,6 @@
     const fn = (obj, name, value) =>
         Object.defineProperty(obj, name, { value, writable: true, enumerable: true, configurable: true });
 
-    // ---- bro.time ----------------------------------------------------------
-    // Engine::setTimeScale clamps to [0, 100] and ignores a non-finite value;
-    // the setter passes what it was given so that one rule lives in one place.
-    accessor(bro.time, 'scale', () => __bro_native.time.scale, (v) => { __bro_native.time.scale = v; });
-    accessor(bro.time, 'paused', () => __bro_native.time.paused, (v) => { __bro_native.time.paused = !!v; });
-    accessor(bro.time, 'now', () => __bro_native.time.now, undefined);
-
     // ---- bro.appDir / bro.resolvePath ---------------------------------------
     accessor(bro, 'appDir', () => __bro_native.paths.appDir, undefined);
     fn(bro, 'resolvePath', function resolvePath(path) {

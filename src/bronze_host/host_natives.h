@@ -93,7 +93,6 @@ void installSceneAgents();
 
 // The per-namespace tables registerBroNativeTables runs, each in its
 // natives/<ns>/native_<ns>_register.cpp.
-bool registerTimeNatives(std::string* error);
 // bro.server (native_server.cpp): the engine's server loop on the main
 // thread (bro-server's tick rate, uptime and stop), and on a Worker's thread
 // the worker's own loop through the control the worker set with
@@ -135,7 +134,6 @@ bool registerAnimationNatives(std::string* error);
 bool registerTerrainNatives(std::string* error);
 bool registerTileWorldNatives(std::string* error);
 bool registerLightingNatives(std::string* error);
-bool registerGizmoNatives(std::string* error);
 bool registerSceneNatives(std::string* error);
 inline bool registerLmNatives(std::string*) { return true; }
 inline bool registerRaveNatives(std::string*) { return true; }
