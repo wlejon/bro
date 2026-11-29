@@ -33,6 +33,8 @@
 #include "dynamics/world.h"
 #include <brothemes/api.h>
 #include <brosearch/api.h>
+#include <brotable/api.h>
+#include "bronze_host/host_bro_namespaces.h"
 #ifdef __linux__
 #include <broseat/api.h>
 #endif
@@ -330,6 +332,9 @@ void installSiblingApis(engine::Engine& engine) {
     installKernelTensorInterop();
     installTiles(engine);
     installVoxelDag(engine);
+    brotable::api::setPathResolver(&brokit::api::resolveAssetPath);
+    addTableTensorExtension();
+    brotable::api::installTable();
     {
         broimage::api::setPathResolver(&brokit::api::resolveAssetPath);
         render::registerImageCodecs();

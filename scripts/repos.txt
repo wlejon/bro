@@ -29,7 +29,7 @@ bronze          compiler  dep        public   win,linux,mac    brass
 brass           compiler  dep        public   win,linux,mac    -
 brasslua        compiler  dep        public   win,linux,mac    brass,bronze
 brokernel       compiler  dep        public   win,linux,mac    brass,bronze,FastNoise2
-brotable        engine    dep        public   win,linux,mac    brass
+brotable        engine    dep        public   win,linux,mac    bronze,brass,brokernel
 bromath         engine    dep        public   win,linux,mac    -
 brokit          engine    dep        public   win,linux,mac    bromath,broimage,bronze,brass,FastNoise2
 FastNoise2      engine    dep        public   win,linux,mac    -

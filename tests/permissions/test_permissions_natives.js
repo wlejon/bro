@@ -6,7 +6,7 @@
 // bro.media, bro.window.captureScreen, a notification's and the tray's icon,
 // <img>), the desktop siblings (bro.vfs,
 // bro.search, bro.thumb, bro.apps' recent files, bro.conf's settings) and the
-// file IO of the media and model siblings (bro.mesh, bro.image, broaudio's
+// file IO of the media, model and data siblings (bro.mesh, bro.image, bro.table, broaudio's
 // AudioContext, bro.tensor, bro.lm).
 //
 // Each run is a child bro-headless of an app declaring nothing, with a home,
@@ -94,6 +94,9 @@ const probe =
     'else R.imageWrite = "absent";\n' +
     'if (has(bro.lm) && bro.lm.loadTokenizer) attempt("lmLoad", () => bro.lm.loadTokenizer(path.join(D, "tokenizer.json")));\n' +
     'else R.lmLoad = "absent";\n' +
+    // bro.table (brotable's api): a save asks Write, a load Read.
+    'attempt("tableSave", () => { const t = bro.table.create({ a: "f32" }); t.insert({ a: 1 }); t.save(path.join(D, "t.brotable")); });\n' +
+    'attempt("tableLoad", () => bro.table.load(path.join(D, "t.brotable")));\n' +
     // A subresource: an <img> naming the file loads or errors.
     'const img = document.createElement("img");\n' +
     'img.onload = () => { R.img = "ok"; }; img.onerror = () => { R.img = "error"; };\n' +
@@ -105,7 +108,8 @@ const probe =
 {
     const r = run(probe);
     const keys = ['videoEncoder', 'gifEncoder', 'mediaTags', 'captureScreen',
-                  'notifyIcon', 'trayIcon', 'vfs', 'search', 'appsRecent', 'conf', 'meshLoad', 'imageWrite', 'lmLoad'];
+                  'notifyIcon', 'trayIcon', 'vfs', 'search', 'appsRecent', 'conf', 'meshLoad', 'imageWrite', 'lmLoad',
+                  'tableSave', 'tableLoad'];
     for (const k of keys) {
         if (r[k] === 'absent') { console.log('test_permissions_natives: ' + k + ' compiled out'); continue; }
         assert(refused(r[k]), k + ' refused without files: ' + r[k]);
@@ -115,7 +119,7 @@ const probe =
     // says whatever the app was granted.
     for (const k of ['writeFile', 'screenshot']) assert(r[k] === 'ok', k + ' is the harness\'s: ' + r[k]);
     // A path refusal names the path, absolute.
-    for (const k of ['notifyIcon', 'vfs', 'search']) {
+    for (const k of ['notifyIcon', 'vfs', 'search', 'tableSave', 'tableLoad']) {
         if (r[k] === 'absent') continue;
         assert(r[k].split('|')[2].indexOf('Documents') >= 0, k + "'s refusal carries the path: " + r[k]);
     }
@@ -127,10 +131,10 @@ const probe =
 
 // ---- with `files` ---------------------------------------------------------------------
 {
-    for (const f of fs.readdirSync(docs)) if (/^(w\.txt|s\.png|v\.webm|g\.gif|c\.png|e\.png)$/.test(f)) fs.rmSync(path.join(docs, f));
+    for (const f of fs.readdirSync(docs)) if (/^(w\.txt|s\.png|v\.webm|g\.gif|c\.png|e\.png|t\.brotable)$/.test(f)) fs.rmSync(path.join(docs, f));
     const g = run(probe, ['--grant', 'files']);
     for (const k of ['writeFile', 'screenshot', 'videoEncoder', 'gifEncoder', 'mediaTags', 'notifyIcon', 'trayIcon',
-                     'vfs', 'search', 'appsRecent', 'conf', 'meshLoad', 'imageWrite']) {
+                     'vfs', 'search', 'appsRecent', 'conf', 'meshLoad', 'imageWrite', 'tableSave', 'tableLoad']) {
         if (g[k] === 'absent') continue;
         assert(g[k] === 'ok', k + ' works with files: ' + g[k]);
     }

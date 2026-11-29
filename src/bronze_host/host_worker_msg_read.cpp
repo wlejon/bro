@@ -12,7 +12,7 @@
 #include "bronze_host/host_worker_msg_format.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_js_modules.h"
-#include "bronze_host/host_table.h"
+#include <brotable/api.h>
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
 #include "runtime/heap.h"
@@ -231,7 +231,7 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated table snapshot index");
         const uint32_t idx = r_.u32();
         if (idx >= msg_.sharedSnapshots.size()) return ev::throwTypeError("postMessage: invalid table snapshot index");
-        return wrapHostTableSnapshot(msg_.sharedSnapshots[idx]);
+        return brotable::api::wrapSnapshot(msg_.sharedSnapshots[idx]);
     }
     case kTransferMesh: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated mesh transfer index");

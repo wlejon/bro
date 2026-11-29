@@ -9,7 +9,7 @@
 // ORDER: roots first (a module's bare reads of `bro` / `__bro` must find
 // them registered when its entry runs), then the
 // sibling libraries' APIs, once each (host_sibling_apis.cpp), then bro's own
-// hand-built values (math, text, gpu, table, ...), the platform stubs and
+// hand-built values (math, text, gpu, ...), the platform stubs and
 // the permission-gated namespaces, then the embed_bind namespaces and the
 // wrapper modules over them.
 
@@ -106,10 +106,6 @@ void installBroRoots(engine::Engine& engine) {
     {
         ev::Persistent gpu(makeBroGpuValue());
         ev::setProperty(bro->get(), "gpu", gpu.get());
-    }
-    {
-        ev::Persistent tbl(makeBroTableValue());
-        ev::setProperty(bro->get(), "table", tbl.get());
     }
     {
         // The SDF tracer's cached pipelines go before the engine's device.
@@ -264,10 +260,6 @@ void installWorkerBroRoot() {
     {
         ev::Persistent gpu(makeBroGpuValue());
         ev::setProperty(bro->get(), "gpu", gpu.get());
-    }
-    {
-        ev::Persistent tbl(makeBroTableValue());
-        ev::setProperty(bro->get(), "table", tbl.get());
     }
     {
         ev::Persistent media(makeBroMediaValue());

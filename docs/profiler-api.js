@@ -154,6 +154,40 @@ const profiler = {
    */
   profile(body, opts) {},
 
+  /**
+   * The main realm's JS heap as two bro.table Tables, after a collection
+   * unless `{ collect: false }`. The DOM's unreachable node wrappers are swept
+   * first so they are not counted as live (`sweepDom`, default: `collect`).
+   *
+   *   nodes: id, addr (u64), kind, kind_name, label, gen, self_bytes,
+   *          external_bytes, total_bytes
+   *   edges: src, dst, kind, weight
+   *
+   * Node 0 is the GC root (kind 0 'Root' nodes beneath it group the globals
+   * and host roots). Retained sizes are its dominator tree:
+   *
+   *   const { nodes, edges } = bro.profiler.heapSnapshot();
+   *   const retained = bro.table.createGraph(edges)
+   *       .dominators(0, { nodes, selfWeightCol: 'self_bytes' });
+   *
+   * @param {{collect?: boolean, sweepDom?: boolean}} [opts]
+   * @returns {{nodes: Table, edges: Table, stats: HeapSnapshotStats}}
+   */
+  heapSnapshot(opts) {},
+
   /** Whether a profile is running. @type {boolean} */
   running: false,
 };
+
+/**
+ * @typedef {Object} HeapSnapshotStats
+ * @property {number} nodeCount
+ * @property {number} edgeCount
+ * @property {number} totalSelfBytes
+ * @property {number} externalBytes
+ * @property {number} youngUsedBytes
+ * @property {number} oldUsedBytes
+ * @property {number} committedBytes
+ * @property {number} collectionCount
+ * @property {number} captureMs        Time to sweep, collect and capture.
+ */

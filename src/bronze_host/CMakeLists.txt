@@ -172,14 +172,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_element_terminal.cpp
     host_element_terminal_view.cpp
     host_media.cpp
-    host_table.cpp
-    host_table_query.cpp
-    host_table_ext.cpp
-    host_table_interop.cpp
-    host_table_gpu_pack.cpp
-    host_table_io_ext.cpp
-    host_table_advanced.cpp
-    host_table_stream_arrow.cpp
+    host_table_tensor.cpp
     host_steam.cpp
     native_dynamics.cpp
     native_dynamics_struct.cpp
@@ -323,7 +316,7 @@ target_link_libraries(bro_bronze_host
 # installs both and says which installers it skips in favour of bro's own.
 target_link_libraries(bro_bronze_host PUBLIC
     brokit_api broimage_api brogameagent brogameagent_api broaudio_api broflora_api
-    brokernel brokernel_api bro_tilecache brotensor_api brolm_api brosoundml_api
+    brokernel brokernel_api brotable_api bro_tilecache brotensor_api brolm_api brosoundml_api
     brodiffusion_api brovisionml_api bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
     broa11y broa11y_api bro_webp

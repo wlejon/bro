@@ -2,8 +2,9 @@
 // bro.table: off-heap chunked columnar store & brass JIT query engine
 // ============================================================================
 //
-// An off-heap, chunk-oriented columnar table (`brotable::Table`, the brotable
-// sibling; the binding is bro's `src/bronze_host/host_table*.cpp`) with:
+// An off-heap, chunk-oriented columnar table (`brotable::Table`; the binding is
+// brotable's own `brotable_api`, `src/api/`, with the tensor members added by
+// bro's `src/bronze_host/host_table_tensor.cpp`) with:
 // - 4096-row fixed-capacity chunks (`bro.table.CHUNK_ROWS`) for zero-copy
 //   TypedArray views whose backing pointers never move during appends.
 // - Copy-on-write immutable snapshots (`TableSnapshot`) with O(1) refcounted
@@ -181,6 +182,8 @@
 //   tbl.unpackFromKernelBuffer(['x', 'y'], aos, { layout: 'aos', strideFloats: 4 });
 //   tbl.readFromKernelBuffer(0, 'hp', kb);       // or tbl.readFromKernelBuffer('hp', packed)
 //   tbl.notifyColumnUpdated('hp');               // rebuilds indexes after direct chunkKernelBuffer writes
+//   // residency 'gpu' / 'shared' makes the buffer on the GPU bro.kernel dispatches on; a Worker has
+//   // none (its bro.kernel.gpu is false), so there they throw and a default residency is 'host'.
 //
 //   // Pack specs: { layout: 'aos' | 'soa', strideBytes?, fields: [name | { col, dtype, scale, bias, byteOffset }] }
 //   // (dtype 'f32' (default) / 'f64' / 'i32' / 'u32'; each value is written as value * scale + bias).
@@ -272,19 +275,8 @@
 //   g.dominators(root, { nodes: nodeTbl, nodeIdCol: 'id', selfWeightCol: 'bytes' });
 //   // Table (node_id, idom, dom_depth, self_weight, retained_weight)
 //
-// ----------------------------------------------------------------------------
-// JS Heap Snapshots
-// ----------------------------------------------------------------------------
-//   // The calling realm's heap as two tables (after a collection unless { collect: false }):
-//   const { nodes, edges, stats } = bro.table.captureHeapSnapshot();
-//   // nodes: id, addr (u64), kind, kind_name, label, gen, self_bytes, external_bytes, total_bytes
-//   // edges: src, dst, kind, weight
-//   // stats: { nodeCount, edgeCount, totalSelfBytes, externalBytes, youngUsedBytes, oldUsedBytes,
-//   //          committedBytes, collectionCount, captureMs }
-//   // Node 0 is the GC root (kind 0 'Root' nodes beneath it group the globals and
-//   // host roots). Retained sizes: the dominator tree from it.
-//   const hg = bro.table.createGraph(edges);
-//   const retained = hg.dominators(0, { nodes, selfWeightCol: 'self_bytes' });
+//   bro.profiler.heapSnapshot() gives the JS heap as two of these tables, a
+//   node table and an edge table to build a graph over (docs/profiler-api.js).
 //
 // ----------------------------------------------------------------------------
 // Disk Kernel Cache

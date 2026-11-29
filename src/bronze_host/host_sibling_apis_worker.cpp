@@ -20,6 +20,8 @@
 #include "bronze_host/host_kernel_tensor.h"
 #include <brothemes/api.h>
 #include <brosearch/api.h>
+#include <brotable/api.h>
+#include "bronze_host/host_bro_namespaces.h"
 #include <broimage/api.h>
 #include "render/image_codecs.h"
 
@@ -77,6 +79,9 @@ void installWorkerSiblingApis() {
     bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
     bro::themes::api::installThemes();
     brosearch::api::installSearch();
+    brotable::api::setPathResolver(&brokit::api::resolveAssetPath);
+    addTableTensorExtension();
+    brotable::api::installTable();
 }
 
 void tickWorkerSiblingApis() {

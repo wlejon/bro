@@ -24,8 +24,9 @@ Value makeBroTextValue();
 // bro.gpu (host_gpu.cpp): the runtime backend probe over brotensor/CPU fallback.
 Value makeBroGpuValue();
 
-// bro.table (host_table.cpp): off-heap chunked columnar store & brass JIT query engine.
-Value makeBroTableValue();
+// bro.table's tensor members (host_table_tensor.cpp), added to brotable's api
+// before installTable.
+void addTableTensorExtension();
 
 // Menu (host_menu.cpp)
 Value makeBroMenuValue();

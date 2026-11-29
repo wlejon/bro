@@ -237,6 +237,7 @@ set(BROWL_ENABLE_API         ON CACHE BOOL "Build Bronze JavaScript API for brow
 set(BROA11Y_ENABLE_API       ON CACHE BOOL "Build Bronze JavaScript API for broa11y" FORCE)
 set(BROREMOTE_ENABLE_API     ON CACHE BOOL "Build Bronze JavaScript API for broremote" FORCE)
 set(BROKERNEL_ENABLE_API     ON CACHE BOOL "Build Bronze JavaScript API for brokernel" FORCE)
+set(BROTABLE_ENABLE_API      ON CACHE BOOL "Build Bronze JavaScript API for brotable" FORCE)
 set(BROAUDIO_WITH_BROKERNEL  ON CACHE BOOL "Enable brokernel DSP support in broaudio" FORCE)
 set(BROIMAGE_WITH_BROKERNEL  ON CACHE BOOL "Enable brokernel filter support in broimage" FORCE)
 
