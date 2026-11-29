@@ -29,16 +29,6 @@ Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal
 | `BRO_FAST_LINK` | **ON** locally, **OFF** in CI (MSVC) | MSVC Release links use `/DEBUG:FASTLINK` and skip `/OPT:REF` / `/OPT:ICF` for fast local iteration; CI/packaging builds full pruned PDBs. Not `/INCREMENTAL` (which breaks bronze module stack maps). |
 | `BRO_FETCH_SKIA` | **ON** | Auto-downloads Skia (`chrome/m147`) headers, source bundle, and prebuilt Release library on first configure. Set `OFF` to use manually built local Skia artifacts. |
 
-## Native manifest
-
-`bro-native-manifest` prints the manifest bro's own JavaScript is compiled
-against. It links only the native tables (`natives/<ns>/native_<ns>_register.cpp`
-and `native_tables.cpp`, compiled with `BRO_NATIVE_TABLE_ONLY`; see
-`src/bronze_host/native_table.h`) and bronze, so an engine edit does not
-relink or rerun it. A new native's registration goes in its register file,
-never inline in a body `.cpp`; `tests/bronze_host/run_checks.sh natives`
-fails otherwise.
-
 ## Built-in JS PGO (`BRO_JS_HARVEST_DIR` / `BRO_JS_PROFILE_DIR`)
 
 `src/bronze_host/CMakeLists.txt` supports two-stage profile-guided AOT for

@@ -1,11 +1,6 @@
 // models.js — the public shape of bro.models (docs/models-api.js), assembled over the
-// natives under __bro_native.models (native_models_decl.h states each C entry point,
-// native_models_register.cpp registers them, both in natives/models/; the bodies are
-// native_models.cpp's). Hand-maintained: a native's signature changes in all four together.
-//
-// Every native is spelled by its full dotted path at the point of use: that is the
-// spelling the compiler lowers to a direct call. The roots this module reads as bare
-// identifiers are listed in module.globals beside it.
+// entry points native_models.cpp binds onto __bro_native.models. The roots this module
+// reads as bare identifiers are listed in module.globals beside it.
 (function () {
     'use strict';
 

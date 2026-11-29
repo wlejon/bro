@@ -234,9 +234,8 @@ target_include_directories(bro_bronze_host PUBLIC
 # from. So the runtime gets copied next to the executables.
 #
 # Copied ONCE, by one custom command every executable depends on — not by a
-# POST_BUILD step on each. bro, bro-server, bro-headless and bro-native-manifest
-# link at the same moment at the end of a parallel build, and four
-# copy_if_different's of the same file into the same directory race: the macOS
+# POST_BUILD step on each. bro's executables link at the same moment at the
+# end of a parallel build, and several copy_if_different's of the same file into the same directory race: the macOS
 # copy is clonefile() behind an unlink of the destination, so two of them
 # reliably lost the file the third had just put there (ENOENT, and the
 # executables deleted as failed). The destination is the one directory every
@@ -384,17 +383,8 @@ endif()
 # way brokit ships its polyfills (../brokit/src/api/CMakeLists.txt);
 # host_js_modules.cpp enters each one through bronze::embed::runEntry while
 # the host globals are installed. The objects make up bro_bronze_js, a
-# static library every executable links AFTER bro_bronze_host.
-#
-# WHY A SECOND LIBRARY. bro_core.js is compiled against the NATIVE MANIFEST
-# (`bronze build --native-manifest`): the list of `__bro_native.*` entry
-# points and signatures that turns its `__bro_native.time.scale` into a
-# direct call. That list is printed by bro-native-manifest, a tool that
-# links the native tables and calls the same registerBroNativeTables bro
-# calls at run time (native_manifest_tool.cpp, native_table.h) — so the
-# manifest is an output of the host, never a file a person keeps in step
-# with the C++ by hand. The objects stay out of bro_bronze_host so that
-# library never waits on the manifest.
+# static library every executable links AFTER bro_bronze_host, so the
+# library itself never waits on the bronze compiler.
 #
 # THE HOST-GLOBALS MANIFEST is js/module.globals, a checked-in list of the
 # bare identifiers these modules are allowed to read (globalThis, console,
@@ -418,23 +408,18 @@ else()
 
     # bro_compile_js(<name> <entry_symbol>):
     # js/<name>.js -> generated/<name>.o, entered through <entry_symbol>. The
-    # object depends on the compiler, the source and the manifest(s), so a
-    # change to any of them recompiles it.
+    # object depends on the compiler, the source, js/module.globals and its
+    # PGO profile, so a change to any of them recompiles it.
     set(BRO_JS_HARVEST_DIR "" CACHE PATH "Optional directory to harvest .tfb profiles from bro_bronze_js")
     set(BRO_JS_PROFILE_DIR "" CACHE PATH "Optional directory of <module>.tfb harvest profiles for bro_bronze_js")
     if(BRO_JS_HARVEST_DIR)
         file(MAKE_DIRECTORY "${BRO_JS_HARVEST_DIR}")
     endif()
     function(bro_compile_js JS_FILE ENTRY_SYMBOL)
-        cmake_parse_arguments(ARG "" "NATIVE_MANIFEST" "" ${ARGN})
         set(INPUT  "${CMAKE_CURRENT_SOURCE_DIR}/js/${JS_FILE}.js")
         set(OUTPUT "${BRO_JS_GEN_DIR}/${JS_FILE}.o")
         set(EXTRA_ARGS "")
         set(EXTRA_DEPS "")
-        if(ARG_NATIVE_MANIFEST)
-            set(EXTRA_ARGS --native-manifest "${ARG_NATIVE_MANIFEST}")
-            set(EXTRA_DEPS "${ARG_NATIVE_MANIFEST}")
-        endif()
         if(BRO_JS_HARVEST_DIR)
             list(APPEND EXTRA_ARGS --harvest-out "${BRO_JS_HARVEST_DIR}/${JS_FILE}.tfb")
         elseif(BRO_JS_PROFILE_DIR AND EXISTS "${BRO_JS_PROFILE_DIR}/${JS_FILE}.tfb")

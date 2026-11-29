@@ -1,23 +1,20 @@
-// The `bro` and `__bro` roots, the `__bro_native` root under them, and
-// registerBroNatives (the tables themselves are in native_tables.cpp).
-// host_natives.h states the convention this file is the anchor of.
+// The `bro`, `__bro` and `__bro_native` roots, and everything mounted on them.
 //
-// THREE PLAIN OBJECTS are registered as host globals here. `bro` carries the
-// public namespaces the wrapper fills (time, window, settings) and the bare
-// path members (appDir, resolvePath); `__bro` the system
-// panels' namespaces; `__bro_native` one empty object per native namespace,
-// so a DYNAMIC read of `__bro_native.perf` — the one the wrapper makes to
-// ask whether the 3D counters exist — lands on an object rather than
-// undefined. The natives themselves are not properties of anything: a
-// compiled `__bro_native.time.scale` is a direct call, and the object under
-// it is never consulted.
+// THREE PLAIN OBJECTS are registered as host globals here, each holding one
+// plain object per namespace. `bro` carries the public namespaces; `__bro`
+// the system panels' namespaces (native_dunder_bro.cpp); `__bro_native` the
+// internal entry points a JavaScript module wraps (models for js/models.js,
+// vision for js/vision_wildlife*.js, window's headless hooks). Every
+// namespace is bound straight onto its object with bronze::embed::
+// bindNamespace / bindClass (embed/embed_bind.h), in the native_<ns>.cpp
+// that owns it.
 //
 // ORDER: roots first (a module's bare reads of `bro` / `__bro` /
-// `__bro_native` must find the registry full when its entry runs), then the
-// sibling libraries' APIs, once each (host_sibling_apis.cpp), then the
-// natives (registration is per thread and needs no engine), then the engine
-// hook the settings callback rides on, then js/bro_core.js, which fills the
-// public objects from the natives.
+// `__bro_native` must find them registered when its entry runs), then the
+// sibling libraries' APIs, once each (host_sibling_apis.cpp), then bro's own
+// hand-built values (math, text, gpu, table, ...), the platform stubs and
+// the permission-gated namespaces, then the embed_bind namespaces and the
+// wrapper modules over them.
 
 #include "bronze_host/host_proxy.h"
 #include "bronze_host/host_js_modules.h"
@@ -38,12 +35,6 @@
 #include <vector>
 
 namespace bro::bronze_host {
-
-// bronze_host.h: the calling thread's registry as the manifest file an
-// ahead-of-time compile takes.
-bool writeNativeManifest(const std::string& path, std::string* error) {
-    return ev::writeNativeManifest(path, error);
-}
 
 namespace {
 
@@ -102,18 +93,13 @@ void installBroRoots(engine::Engine& engine) {
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
-        makeRoot({"window", "mesh", "rigging",
-                   "lm",
-                   "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
-                   "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                   "flora", "models"}));
+        makeRoot({"window", "vision", "models"}));
     publish("bro", *bro);
     publish("__bro", *dunder);
     publish("__bro_native", *native);
 
-    // Every sibling's JS API, once (host_sibling_apis.cpp): they mount onto
-    // the roots just published and register the natives bro_core.js and the
-    // manifest below are built over.
+    // Every sibling's JS API, once (host_sibling_apis.cpp), onto the roots
+    // just published.
     installSiblingApis(engine);
     {
         ev::Persistent math(makeBroMathValue());
@@ -153,7 +139,6 @@ void installBroRoots(engine::Engine& engine) {
         ev::setProperty(bro->get(), "eye", eye.get());
     }
     {
-        // Before bro_core.js, which adds the instance events over it.
         ev::Persistent app(makeBroAppValue());
         ev::setProperty(bro->get(), "app", app.get());
     }
@@ -268,14 +253,9 @@ void markAvailableNamespaces() {
 
 // The worker realm's roots, the same shape as the main realm's cut down to
 // what a worker owns: `bro` and `__bro_native` with the namespaces below,
-// the natives a worker carries registered on THIS thread (bronze's registry
-// is per thread, and a wrapper module binds its import table against the
-// thread that enters it), the sibling libraries' compute APIs over them
-// (installWorkerSiblingApis), then the wrapper modules — js/vision_wildlife.js,
-// js/net_sync.js, js/net.js, js/motion.js, js/server.js — in the main
-// realm's order.
-// bro_core.js is not entered: it is compiled against every native and would
-// refuse to bind on a thread that registered only these. The engine-bound
+// the sibling libraries' compute APIs (installWorkerSiblingApis), then the
+// namespaces and wrapper modules a worker carries, bound on THIS thread
+// (HostClass constructors and prototypes are per realm). The engine-bound
 // namespaces (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));

@@ -29,7 +29,7 @@
 // ../CMakeLists.txt, against js/module.globals) and entered from
 // installNotificationModule() (host_js_modules.cpp); the installer lifts
 // `Notification` into the host-global registry. bro.window.notify is read at
-// the point of use, so the module may load before bro_core.js.
+// the point of use, so the module may load before bro.window is bound.
 (function () {
     'use strict';
 

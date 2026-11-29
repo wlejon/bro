@@ -6,8 +6,9 @@
 //   bro.window.captureDisplays()        -> [{ index, name, x, y, width, height, scale, primary }]
 //   bro.window._captureDesktop(options) -> Promise<{ x, y, width, height, display, backend, pixels?, path? }>
 //
-// js/bro_core.js takes _captureDesktop off bro.window into captureScreen's
-// closure: captureScreen(options) is its public spelling.
+// installWindowDesktopApi (native_window_desktop.cpp) takes _captureDesktop off
+// bro.window into the compartment's captureDesktopSlot, so captureScreen(options)
+// is its only public spelling.
 
 #include "bronze_host/host_screen_capture.h"
 #include "bronze_host/host_access.h"

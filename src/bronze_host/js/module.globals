@@ -1,6 +1,5 @@
 # The --host-globals manifest for bro's OWN bronze-compiled modules
-# (bro_compile_js in ../CMakeLists.txt): observers.js, net_sync.js,
-# image_gpu.js, bro_core.js, mesh.js.
+# (every bro_compile_js in ../CMakeLists.txt).
 #
 # This is NOT the app manifest. An app is compiled against the registry of
 # the binary that runs it (registeredHostGlobals) — and that list cannot exist
@@ -13,11 +12,8 @@
 # fatal at first use.
 #
 # `bro`, `__bro` and `__bro_native` are the three roots host_bro_root.cpp
-# registers; bro_core.js fills the first two over the natives under the
-# third. `__bro_native` is also the namespace root of the native manifest
-# bro_core.js is compiled with, which the compiler adds to this list on its
-# own — it is spelled here as well so the list reads as what the module
-# names.
+# registers; js/models.js and js/vision_wildlife*.js build their public
+# shapes over `__bro_native.models` / `__bro_native.vision`.
 globalThis
 console
 __bro_observers

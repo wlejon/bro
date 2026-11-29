@@ -251,9 +251,9 @@ struct CompartmentDiagnostics {
 };
 std::vector<CompartmentDiagnostics> compartmentDiagnostics();
 
-/// One JS value per compartment, where the host once kept one per process: a
-/// dispatcher each compartment's bro_core.js registers, a per-document
-/// singleton (document.timeline). `set`/`get` act on the current
+/// One JS value per compartment, where a process-wide slot would leak one
+/// compartment's value into another: the desktop-capture hook bro.window
+/// captureScreen calls (native_window_desktop.cpp), a per-document singleton. `set`/`get` act on the current
 /// compartment's; a compartment's entry is dropped at its teardown.
 class PerCompartment {
 public:

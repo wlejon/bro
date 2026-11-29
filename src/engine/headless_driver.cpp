@@ -111,7 +111,6 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     std::vector<std::string> scriptArgs;
     bool claimInstance = false;
     std::string launchNotification;
-    std::string nativeManifestOut;
     std::string aotBuildDir;
     std::string aotRunDir;
     std::vector<std::string> hostGrants;
@@ -156,10 +155,6 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  Honour the app's \"singleInstance\": take its channel, or\n"
                 "                  hand `-- args` to the instance holding it and exit 0\n"
                 "                  (headless runs otherwise never claim it)\n"
-                "  --print-native-manifest <path>\n"
-                "                  Write the native manifest this binary registers (the\n"
-                "                  __bro_native.* entry points and signatures) to <path>\n"
-                "                  and exit\n"
                 "  --grant <cap>[,<cap>...]\n"
                 "                  Grant the app these capabilities for this run, as a\n"
                 "                  host does (tests, development; logged loudly).\n"
@@ -209,8 +204,6 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         } else if (strcmp(argv[i], "--scheduled") == 0 && i + 1 < argc) {
             // The OS started this run for bro.app.schedule: it happens once.
             completeScheduledLaunch(argv[++i]);
-        } else if (strcmp(argv[i], "--print-native-manifest") == 0 && i + 1 < argc) {
-            nativeManifestOut = argv[++i];
         } else if (strcmp(argv[i], "--aot-build") == 0 && i + 1 < argc) {
             aotBuildDir = argv[++i];
         } else if (strcmp(argv[i], "--aot") == 0 && i + 1 < argc) {
@@ -355,27 +348,6 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             if (hooks.beforeExit) hooks.beforeExit();
             fflush(stdout);
             fflush(stderr);
-            _exit(status);
-        }
-
-        // The native manifest this binary registers (the `__bro_native.*`
-        // entry points of the host globals' install), written to a file:
-        // tests/bronze_host's natives check compares it with the one bro's
-        // own JavaScript was compiled against. Before afterEngine, so the
-        // list is a property of this BINARY; the app dir is only what the
-        // Engine needs to exist.
-        if (!nativeManifestOut.empty()) {
-            if (!bro::bronze_host::isWebHostGlobalsInstalled()) {
-                bro::bronze_host::installWebHostGlobals(*engine);
-            }
-            int status = 0;
-            std::string err;
-            if (!bro::bronze_host::writeNativeManifest(nativeManifestOut, &err)) {
-                fprintf(stderr, "--print-native-manifest: %s\n", err.c_str());
-                status = 1;
-            }
-            engine.reset();
-            if (hooks.beforeExit) hooks.beforeExit();
             _exit(status);
         }
 

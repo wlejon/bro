@@ -1,19 +1,8 @@
-// No-op entry points for bro's bronze-compiled JS modules, linked in TWO
-// places instead of the compiled objects:
-//
-//   * bro-native-manifest (native_manifest_tool.cpp), the build-time tool
-//     that prints the manifest js/bro_core.js is compiled against. It links
-//     bro_bronze_host, whose host_js_modules.cpp names every entry — and the
-//     compiled objects cannot exist yet, because one of them is the output
-//     the tool's manifest is an input to. Nothing in the tool runs an entry.
-//
-//   * Unsupported host architectures (BRASS_HOST_BACKEND=OFF), mirroring
-//     brokit's fallback entry stubs: on platforms where brass does not emit
-//     machine code, these no-op stubs satisfy link-time symbols. On supported
-//     architectures (x86_64, AArch64), real compiled JS objects are linked.
-//
-// Everywhere else the executables link bro_bronze_js, the real objects from
-// js/, and this file is not in their link.
+// No-op entry points for bro's bronze-compiled JS modules, linked instead of
+// the compiled objects on host architectures brass emits no machine code for
+// (BRASS_HOST_BACKEND=OFF), mirroring brokit's fallback entry stubs. On
+// x86_64 and AArch64 the executables link bro_bronze_js, the real objects
+// from js/, and this file is not in their link.
 
 extern "C" {
 void bro_observers_main() {}

@@ -1,71 +1,16 @@
 #pragma once
 
-// The `bro` / `__bro` roots and the natives beneath them — the first surface
-// rebuilt on bronze's native mechanism (embed::registerNative) rather than on
-// hand marshalling.
+// The roots' installers (host_bro_root.cpp, host_sibling_apis.cpp) and the
+// cross-file entry points of bro's own namespaces (native_<ns>.cpp).
 //
-// THE CONVENTION, applied to every namespace here and meant for the ones that
-// mount later:
-//
-//   * `bro` and `__bro` are HOST GLOBALS holding plain objects, and every
-//     namespace under them (`bro.time`, `__bro.perf`) is a plain object too.
-//     Nothing on them is native: the public surface is JavaScript, assembled
-//     by js/bro_core.js, so `const t = bro.time; t.scale` and `Object.keys`
-//     and every other dynamic access work exactly as a program expects.
-//
-//   * The natives all live under ONE internal root, `__bro_native`, also a
-//     host global holding a plain object with one sub-object per namespace.
-//     `__bro_native.time.scale` is a getter/setter pair, `__bro_native.
-//     settings.get` a function, and so on. bro_core.js names each by its
-//     full dotted path, which is what the compiler lowers to a direct call —
-//     an alias (`const N = __bro_native`) would NOT be, because the lowering
-//     only short-circuits a free identifier's dotted path.
-//
-//   * Compound results are never a struct type: a fixed shape is exposed as
-//     its scalar pieces and assembled in the wrapper (a display is fourteen
-//     natives over a snapshot; a window position is two), and a genuinely
-//     dynamic value crosses as JSON text (`str`) the wrapper parses. Compound
-//     ARGUMENTS follow the same rule in reverse: a list of binding strings
-//     crosses as one newline-joined `str` (a binding never contains a
-//     newline).
-//
-//   * A callback is a `dynamic` parameter the C side keeps in a Persistent
-//     and invokes through embed::call from the engine's own hook point.
-//
-//   * A NATIVE CLASS (`__bro_native.mesh.Mesh`, native_mesh.cpp) is a
-//     registered constructor whose handle owns the C++ object, and its
-//     members are namespace FUNCTIONS taking the handle as a class-typed
-//     first parameter rather than native methods: the compiler lowers a
-//     method to a direct call only where it can see the receiver's class,
-//     and inside a wrapper's accessor the receiver is `this`, which it
-//     cannot. The PUBLIC class (js/mesh.js's `Mesh`) is a JavaScript class
-//     whose constructor returns the native handle (`return new
-//     __bro_native.mesh.Mesh(...)`), with the native prototype — published
-//     by C++ as `__bro_native.mesh.MeshPrototype` from
-//     embed::nativeClassPrototype — chained under the public prototype by
-//     Object.setPrototypeOf. So every handle IS an instance (`instanceof
-//     Mesh`, prototype methods, getters) and there is one object, not a
-//     wrapper around a handle. Exposing the native constructor directly was
-//     not an option: a native is not a property of `__bro_native.mesh`, so
-//     a dynamic `bro.mesh.Mesh` would read undefined.
-//
-//   * A typed-array RESULT (`f32[]`, `u32[]`, `u8[]`) fills the trailing
-//     bronze_native_buffer in one of two modes: COPY (release null) for
-//     storage the C++ side keeps — a mesh's attribute vectors, a per-thread
-//     scratch — and TRANSFER (release set) for a fresh result nobody else
-//     holds, which the program's array views in place until it is
-//     collected. native_mesh.cpp says which each of its natives uses and why.
-//
-// WHY THE NATIVES ARE NOT AT THE PUBLIC PATHS. A native registered as
-// `bro.time.scale` is reached only by a compiled `bro.time.scale` spelled in
-// full; every other access lands on the plain `bro.time` object, which would
-// then need a second, hand-marshalled copy of the same member to answer.
-// One internal root and one JavaScript wrapper is one definition per member.
-//
-// The manifest a build compiles bro_core.js against is written by
-// bro-native-manifest (native_manifest_tool.cpp), which links the native
-// tables (native_table.h) and calls registerBroNativeTables — the same
-// registrations bro makes at run time, so the two cannot drift.
+// `bro`, `__bro` and `__bro_native` are host globals holding one plain
+// object per namespace. A namespace is bound straight onto its object with
+// bronze::embed::bindNamespace (functions and getter/setter props deduced
+// from C++ function pointers, rawFn / rawProp for hand-marshalled members)
+// and its classes with bindClass / ClassBinding (embed/embed_bind.h); there
+// is no JavaScript wrapper between the public path and the C++ unless a
+// js/<name>.js module builds the public shape over `__bro_native.<ns>`
+// (models, vision.wildlife).
 
 #include <functional>
 #include <initializer_list>
@@ -122,16 +67,13 @@ struct ProfilerThreadScope {
 void pollNet();
 void releaseNetState();
 
-inline void publishMeshPrototypes(bronze::Value) {}
-inline void publishRiggingPrototypes(bronze::Value) {}
-
 // Register the roots (`bro`, `__bro`, `__bro_native` with their namespace
-// objects), the natives, the engine-side hooks the callbacks ride on, and
-// run js/bro_core.js on top. Called once from installWebHostGlobals.
+// objects), the sibling APIs, bro's own namespaces and the engine-side hooks
+// their callbacks ride on. Called once from installWebHostGlobals.
 void installBroRoots(engine::Engine& engine);
 
 // A Worker realm's `bro`: the root object with `bro.net` (and `bro.net.sync`)
-// over the net natives registered on the worker's thread, the compute
+// bound on the worker's thread, the compute
 // namespaces a worker is FOR (bro.mesh / bro.rigging and their classes,
 // bro.math, bro.image, bro.flora, bro.ai.game, bro.gpu / bro.tensor, bro.lm,
 // bro.stt / tts / diar / rave, bro.diffusion / triposplat, bro.vision,
@@ -156,8 +98,7 @@ void markAvailableNamespaces();
 void installSiblingApis(engine::Engine& engine);
 
 // The Worker realm's share of that list: the siblings whose state is per
-// thread (their HostClass constructors and install guards, bronze's native
-// registry), installed on the calling worker's thread over its own roots.
+// thread (their HostClass constructors and install guards), installed on the calling worker's thread over its own roots.
 // Called from installWorkerBroRoot; tickWorkerSiblingApis pumps the calling
 // thread's async jobs from the worker's loop.
 void installWorkerSiblingApis();

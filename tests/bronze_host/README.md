@@ -15,9 +15,6 @@ tests/bronze_host/run_checks.sh --list    # the names
 - `BRO_TEST_BRONZE=0` leaves them out of `run_tests.sh`;
   `BRO_TEST_BRONZE_SKIP=<names>` (space or comma separated) drops some.
 - A check skips (77) when there is no `bro-headless`.
-- `natives` is not a page: it compares the native registry
-  (`--print-native-manifest`) with the manifest bro's own JavaScript was
-  compiled against.
 
 ## Reading a failure
 

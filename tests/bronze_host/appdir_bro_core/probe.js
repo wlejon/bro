@@ -1,12 +1,10 @@
-// The bro core probe: `bro` and `__bro` on bronze's native mechanism —
+// The bro core probe: `bro` and `__bro` as embed_bind binds them —
 // bro.time, bro.appDir / bro.resolvePath, bro.window,
 // bro.settings, and the panels' __bro.* — as a COMPILED app reads them.
 //
 // Every `bro.time.scale` here is an ordinary property read of a plain object
-// whose accessor bro_core.js defined over `__bro_native.time.scale`; the
-// point of the probe is that the public shape is JavaScript all the way to
-// the native, so aliasing, enumeration and typeof behave as a program
-// expects. Values that vary by machine (paths, display names, refresh rates)
+// whose accessor native_time.cpp bound; the point of the probe is that
+// aliasing, enumeration and typeof behave as a program expects. Values that vary by machine (paths, display names, refresh rates)
 // are pinned by type, not by value; the settings file is shared by every
 // check in this tree, so the probe keeps to its own `probe.*` category and
 // clears it on both ends.

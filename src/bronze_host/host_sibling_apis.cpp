@@ -1,6 +1,5 @@
 // Sibling library JavaScript API installers (called once per Bronze realm after roots).
-// Each installer mounts once onto `bro` / `__bro_native` before registerBroNatives;
-// none are re-entrant. Header comments trimmed for file-size compliance; order:
+// Each installer mounts once onto `bro`; none are re-entrant. Header comments trimmed for file-size compliance; order:
 //   brotensor before ML inference stacks; installKernelGpu/Background/Tiles with kernel.
 
 #include "bronze_host/bronze_host.h"
