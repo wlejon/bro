@@ -125,7 +125,7 @@ void installDomListInterfaces() {
     g_htmlFormControlsCollectionClass.install("HTMLFormControlsCollection", 0, illegalListConstructor,
                                               nullptr);
     g_htmlFormControlsCollectionClass.inherit(g_htmlCollectionClass);
-    g_domTokenListClass.install("DOMTokenList", 0, illegalListConstructor, nullptr);
+    g_domTokenListClass.install("DOMTokenList", 0, illegalListConstructor, decorateDomTokenListProto);
     g_domStringMapClass.install("DOMStringMap", 0, illegalListConstructor, nullptr);
     g_mediaQueryListClass.install("MediaQueryList", 0, illegalListConstructor, nullptr);
 }

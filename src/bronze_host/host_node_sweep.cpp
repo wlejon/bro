@@ -774,6 +774,7 @@ void collectForSweep() {
     // idle spell's collection rather than making another one.
     if (isHostEvaluating()) ev::collectGarbage();
     else hostCollectGarbage();
+    if (ev::finalizersPending()) ev::drainFinalizers();
     s.stats.lastCollectMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
     ++s.stats.collections;
@@ -885,6 +886,7 @@ void hostDomSweepFrame(double dtMs) {
     };
     // The reaper frees the entries the last slice let go of; it gets half the
     // budget first and whatever is left last.
+    if (ev::finalizersPending()) ev::drainFinalizers();
     hostReapNodeStates(budget * 0.5);
     gather();
     const size_t groupsBefore = s.groups.size();

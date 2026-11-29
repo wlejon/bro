@@ -84,6 +84,16 @@ Value reflectGet(Value objIn, Value keyIn, Value receiverIn) {
     return r.value;
 }
 
+bool reflectHas(Value objIn, Value keyIn) {
+    ev::Persistent obj(objIn), key(keyIn);
+    if (!ev::isObject(obj.get())) return false;
+    ev::Persistent has(globalMember("Reflect", "has"));
+    if (!ev::isFunction(has.get())) return false;
+    const Value args[2] = {obj.get(), key.get()};
+    ev::CallResult r = ev::call(has.get(), ev::undefined(), std::span<const Value>(args, 2));
+    return !r.thrown && ev::toBool(r.value);
+}
+
 void installArrayLikeIteration(Value objIn, bool withForEach) {
     ev::Persistent obj(objIn);
     ev::Persistent iter(symbolIterator());

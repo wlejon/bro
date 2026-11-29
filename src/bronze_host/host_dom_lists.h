@@ -40,6 +40,9 @@ Value domTokenListProto();
 Value domStringMapProto();
 Value mediaQueryListProto();
 
+// Implemented on host_element_dataset.cpp; attached to DOMTokenList.prototype once per realm.
+void decorateDomTokenListProto(ObjectBuilder& b);
+
 // querySelectorAll's: the nodes as they were when it ran.
 Value makeStaticNodeList(const std::vector<dom::Element*>& nodes);
 

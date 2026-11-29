@@ -1,43 +1,17 @@
-// makeHostProxy: the property trap this layer spent its whole life without.
+// makeHostProxy: the property trap behind live DOM views (style, classList,
+// dataset, live lists, localStorage).
 //
-// WHY IT MATTERS MORE THAN ITS SIZE SUGGESTS. Three of the DOM's most-used
-// objects are LIVE VIEWS whose key set is not known when the object is built:
-// `el.dataset` (whatever data-* attributes exist, plus whatever the app adds),
-// `el.style` (363 CSS properties, plus custom `--*` ones an app invents), and
-// the computed declaration. The only shape available before was an accessor
-// pair per NAME per OBJECT, which forced two compromises this file exists to
-// undo: a curated ~110-property list, because 363 accessors on every element
-// of a thousand-element UI is not a cost anyone would pay; and no `dataset` at
-// all, because a dataset that silently drops `dataset.k = 'v'` is worse than no
-// dataset (src/bronze_host/README.md argued exactly that).
-//
-// A proxy over an EMPTY target constrains nothing. bronze's Proxy implements
-// the 10.5 essential invariants, and every one of those checks reads the
-// TARGET — never a trap — so an extensible target with no own properties makes
-// them all vacuous, and the traps below may answer however the DOM answers.
-// That is why `methods` is not on the target: keeping the target genuinely
-// empty is what makes `Object.keys(el.style)` exactly the set properties
-// rather than the set properties plus setProperty/getPropertyValue/cssText.
-//
-// SYMBOL KEYS. A get trap receives every key the program uses, and property
-// keys are strings or SYMBOLS. `toUtf8` of a symbol is a TypeError by spec
-// (rt_convert.cpp says so in as many words), so a trap that stringified its key
-// first would turn `style[Symbol.toPrimitive]` — a question any library may
-// ask — into a thrown error. `embed::isSymbol` is the guard. Symbol keys are
-// looked up on `methods` alone (a live list's `[Symbol.iterator]` is there,
-// host_list_iteration.h), through Reflect.get since getProperty takes a
-// string_view key, and answer undefined otherwise.
-//
-// LIFETIME. The traps live in a shared_ptr captured by each handler function;
-// embed::makeFunction parks closure state in the function's environment slot
-// and destroys it with the function object, so the pack dies when the last
-// trap does. `methods` is held in a Persistent inside that pack because it is
-// a heap value the collector may move.
+// Normal non-callable views share one per-realm Proxy handler object (6 shared
+// NativeFn traps via HostClass) and attach each view's callback pack + typed
+// shared_ptr state as a native handle payload on an empty Proxy target whose
+// [[Prototype]] is the WebIDL interface prototype. Each view allocates zero
+// handler objects, zero trap closures, and at most one Persistent (when a
+// `methods` surface is supplied).
 
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_proxy.h"
-#include "bronze_host/host_class.h"  // ev::setPrototype
-#include "bronze_host/host_builder.h"  // ObjectBuilder, argAt
+#include "bronze_host/host_class.h"
+#include "bronze_host/host_builder.h"
 #include "bronze_host/host_list_iteration.h"
 
 #include <memory>
@@ -52,11 +26,15 @@ namespace {
 struct TrapPack {
     HostProxyTraps t;
     ev::Persistent methods;
-    ev::Persistent proto;
 };
 
-// The elements of an argument list, each rooted: a vector is heap memory,
-// which the collector's stack scan does not see.
+HostClass g_hostProxyTargetClass;
+HostClass g_hostProxyHandlerClass;
+
+void destroyTrapPack(void* p) {
+    delete static_cast<TrapPack*>(p);
+}
+
 std::vector<ev::Persistent> listElements(Value listIn) {
     std::vector<ev::Persistent> out;
     if (!ev::isObject(listIn)) return out;
@@ -68,7 +46,6 @@ std::vector<ev::Persistent> listElements(Value listIn) {
     return out;
 }
 
-// The rooted elements' current values, read with nothing allocating after.
 std::vector<Value> currentValues(const std::vector<ev::Persistent>& rooted) {
     std::vector<Value> out;
     out.reserve(rooted.size());
@@ -76,100 +53,174 @@ std::vector<Value> currentValues(const std::vector<ev::Persistent>& rooted) {
     return out;
 }
 
-}  // namespace
+TrapPack* unwrapPack(Value target) {
+    if (!g_hostProxyTargetClass.installed()) return nullptr;
+    return static_cast<TrapPack*>(g_hostProxyTargetClass.unwrap(target));
+}
 
-Value makeHostProxy(HostProxyTraps traps) {
+Value sharedTrapGet(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    if (!pack) return ev::undefined();
+    Value key = argAt(a, 1);
+    Value target = argAt(a, 0);
+    Value receiver = argAt(a, 2);
+
+    if (ev::isSymbol(key)) {
+        if (!ev::isUndefined(pack->methods.get())) {
+            Value m = reflectGet(pack->methods.get(), key, receiver);
+            if (!ev::isUndefined(m)) return m;
+        }
+        Value proto = ev::getPrototype(target);
+        if (ev::isObject(proto)) return reflectGet(proto, key, receiver);
+        return ev::undefined();
+    }
+
+    if (!ev::isUndefined(pack->methods.get())) {
+        Value m = reflectGet(pack->methods.get(), key, receiver);
+        if (!ev::isUndefined(m)) return m;
+    }
+    Value proto = ev::getPrototype(target);
+    if (ev::isObject(proto)) {
+        Value m = reflectGet(proto, key, receiver);
+        if (!ev::isUndefined(m)) return m;
+    }
+
+    const std::string k = ev::toUtf8(key);
+    Value out = ev::undefined();
+    if (pack->t.get && pack->t.get(k, out)) return out;
+    return ev::undefined();
+}
+
+Value sharedTrapSet(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    if (!pack) return ev::fromBool(true);
+    Value key = argAt(a, 1);
+    if (ev::isSymbol(key)) return ev::fromBool(true);
+    const std::string k = ev::toUtf8(key);
+    if (pack->t.set) pack->t.set(k, argAt(a, 2));
+    return ev::fromBool(true);
+}
+
+Value sharedTrapHas(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    if (!pack) return ev::fromBool(false);
+    Value key = argAt(a, 1);
+    Value target = argAt(a, 0);
+    Value proto = ev::getPrototype(target);
+
+    if (!ev::isUndefined(pack->methods.get()) && reflectHas(pack->methods.get(), key))
+        return ev::fromBool(true);
+    if (ev::isObject(proto) && reflectHas(proto, key))
+        return ev::fromBool(true);
+    if (ev::isSymbol(key)) return ev::fromBool(false);
+    const std::string k = ev::toUtf8(key);
+    return ev::fromBool(pack->t.has && pack->t.has(k));
+}
+
+Value sharedTrapDelete(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    if (!pack) return ev::fromBool(true);
+    Value key = argAt(a, 1);
+    if (ev::isSymbol(key)) return ev::fromBool(true);
+    const std::string k = ev::toUtf8(key);
+    if (pack->t.remove) pack->t.remove(k);
+    return ev::fromBool(true);
+}
+
+Value sharedTrapOwnKeys(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    std::vector<std::string> keys;
+    if (pack && pack->t.ownKeys) keys = pack->t.ownKeys();
+    return hostArrayOf(keys.size(), [&keys](size_t i) { return ev::fromUtf8(keys[i]); });
+}
+
+Value sharedTrapOwnPropDesc(Value, std::span<const Value> a) {
+    TrapPack* pack = unwrapPack(argAt(a, 0));
+    if (!pack) return ev::undefined();
+    Value key = argAt(a, 1);
+    if (ev::isSymbol(key)) return ev::undefined();
+    const std::string k = ev::toUtf8(key);
+    if (!(pack->t.has && pack->t.has(k))) return ev::undefined();
+    Value out = ev::undefined();
+    if (pack->t.get) pack->t.get(k, out);
+    ObjectBuilder d;
+    d.set("value", out);
+    d.set("writable", ev::fromBool(true));
+    d.set("enumerable", ev::fromBool(true));
+    d.set("configurable", ev::fromBool(true));
+    return d.get();
+}
+
+void ensureProxyClassesInstalled() {
+    if (!g_hostProxyTargetClass.installed()) {
+        g_hostProxyTargetClass.install("__BroHostProxyTarget", 0, nullptr, nullptr, /*global=*/false);
+    }
+    if (!g_hostProxyHandlerClass.installed()) {
+        g_hostProxyHandlerClass.install(
+            "__BroHostProxyHandler", 0, nullptr,
+            [](ObjectBuilder& b) {
+                b.def("get", 3, sharedTrapGet);
+                b.def("set", 4, sharedTrapSet);
+                b.def("has", 2, sharedTrapHas);
+                b.def("deleteProperty", 2, sharedTrapDelete);
+                b.def("ownKeys", 1, sharedTrapOwnKeys);
+                b.def("getOwnPropertyDescriptor", 2, sharedTrapOwnPropDesc);
+            },
+            /*global=*/false);
+    }
+}
+
+Value makeCallableProxy(HostProxyTraps traps) {
     auto pack = std::make_shared<TrapPack>();
     pack->t = std::move(traps);
     pack->methods.set(pack->t.methods);
-    pack->proto.set(pack->t.proto);
-    // With an interface prototype, `methods` holds the instance's own members
-    // only: what it would inherit (constructor, toString, valueOf) comes from
-    // the prototype, so `style.constructor === CSSStyleDeclaration`.
-    if (ev::isObject(pack->methods.get()) && ev::isObject(pack->proto.get()))
+    ev::Persistent proto(pack->t.proto);
+    if (ev::isObject(pack->methods.get()) && ev::isObject(proto.get()) &&
+        !ev::isNull(ev::getPrototype(pack->methods.get()))) {
         pack->methods.set(ev::setPrototype(pack->methods.get(), ev::null()));
+    }
 
     ObjectBuilder h;
-
-    // get(target, key, receiver)
-    h.def("get", 3, [pack](Value, std::span<const Value> a) -> Value {
+    h.def("get", 3, [pack, protoVal = proto](Value, std::span<const Value> a) -> Value {
         Value key = argAt(a, 1);
-        if (ev::isSymbol(key)) {
-            // A list's `[Symbol.iterator]` is part of its method surface.
-            if (!ev::isUndefined(pack->methods.get())) {
-                Value m = getSymbolKeyed(pack->methods.get(), argAt(a, 1));
-                if (!ev::isUndefined(m)) return m;
-            }
-            if (ev::isUndefined(pack->proto.get())) return ev::undefined();
-            return reflectGet(pack->proto.get(), argAt(a, 1), argAt(a, 2));
-        }
-        const std::string k = ev::toUtf8(key);
-        // Methods first: they are the object's fixed surface, and no CSS
-        // property or data-* key exists named `setProperty` to collide.
+        Value receiver = argAt(a, 2);
         if (!ev::isUndefined(pack->methods.get())) {
-            Value m = ev::getProperty(pack->methods.get(), k.c_str());
+            Value m = reflectGet(pack->methods.get(), key, receiver);
             if (!ev::isUndefined(m)) return m;
         }
-        if (!ev::isUndefined(pack->proto.get())) {
-            Value m = reflectGet(pack->proto.get(), argAt(a, 1), argAt(a, 2));
+        if (ev::isObject(protoVal.get())) {
+            Value m = reflectGet(protoVal.get(), key, receiver);
             if (!ev::isUndefined(m)) return m;
         }
+        if (ev::isSymbol(key)) return ev::undefined();
         Value out = ev::undefined();
-        if (pack->t.get && pack->t.get(k, out)) return out;
+        if (pack->t.get && pack->t.get(ev::toUtf8(key), out)) return out;
         return ev::undefined();
     });
-
-    // set(target, key, value, receiver) — the boolean is what decides between
-    // a silent no-op and a TypeError, and compiled code is always strict.
-    // Answering true even for a dropped write is deliberate: the web's style
-    // object ignores an unknown property rather than throwing.
     h.def("set", 4, [pack](Value, std::span<const Value> a) -> Value {
         Value key = argAt(a, 1);
-        if (ev::isSymbol(key)) return ev::fromBool(true);
-        const std::string k = ev::toUtf8(key);
-        if (pack->t.set) pack->t.set(k, argAt(a, 2));
+        if (!ev::isSymbol(key) && pack->t.set) pack->t.set(ev::toUtf8(key), argAt(a, 2));
         return ev::fromBool(true);
     });
-
-    h.def("has", 2, [pack](Value, std::span<const Value> a) -> Value {
+    h.def("has", 2, [pack, protoVal = proto](Value, std::span<const Value> a) -> Value {
         Value key = argAt(a, 1);
-        if (ev::isSymbol(key)) {
-            for (const ev::Persistent* o : {&pack->methods, &pack->proto})
-                if (!ev::isUndefined(o->get()) && !ev::isUndefined(getSymbolKeyed(o->get(), argAt(a, 1))))
-                    return ev::fromBool(true);
-            return ev::fromBool(false);
-        }
-        const std::string k = ev::toUtf8(key);
-        for (const ev::Persistent* o : {&pack->methods, &pack->proto})
-            if (!ev::isUndefined(o->get()) && !ev::isUndefined(ev::getProperty(o->get(), k.c_str())))
-                return ev::fromBool(true);
-        return ev::fromBool(pack->t.has && pack->t.has(k));
+        if (!ev::isUndefined(pack->methods.get()) && reflectHas(pack->methods.get(), key))
+            return ev::fromBool(true);
+        if (ev::isObject(protoVal.get()) && reflectHas(protoVal.get(), key))
+            return ev::fromBool(true);
+        if (ev::isSymbol(key)) return ev::fromBool(false);
+        return ev::fromBool(pack->t.has && pack->t.has(ev::toUtf8(key)));
     });
-
     h.def("deleteProperty", 2, [pack](Value, std::span<const Value> a) -> Value {
         Value key = argAt(a, 1);
-        if (ev::isSymbol(key)) return ev::fromBool(true);
-        const std::string k = ev::toUtf8(key);
-        if (pack->t.remove) pack->t.remove(k);
+        if (!ev::isSymbol(key) && pack->t.remove) pack->t.remove(ev::toUtf8(key));
         return ev::fromBool(true);
     });
-
-    // ownKeys(target). Methods are deliberately absent — see the header: they
-    // are the object's API, not its data, and on the web they live on a
-    // prototype, where enumeration does not reach them either.
     h.def("ownKeys", 1, [pack](Value, std::span<const Value>) -> Value {
         std::vector<std::string> keys;
         if (pack->t.ownKeys) keys = pack->t.ownKeys();
-        return hostArrayOf(keys.size(),
-                           [&keys](size_t i) { return ev::fromUtf8(keys[i]); });
+        return hostArrayOf(keys.size(), [&keys](size_t i) { return ev::fromUtf8(keys[i]); });
     });
-
-    // getOwnPropertyDescriptor(target, key). Object.keys walks ownKeys and
-    // then asks this for each name, keeping only the enumerable ones — so
-    // without this trap the list above would be filtered away to nothing
-    // against an empty target. `configurable: true` is not a detail: a
-    // descriptor reported non-configurable for a property the target does not
-    // have is exactly what invariant 10.5.5 rejects.
     h.def("getOwnPropertyDescriptor", 2, [pack](Value, std::span<const Value> a) -> Value {
         Value key = argAt(a, 1);
         if (ev::isSymbol(key)) return ev::undefined();
@@ -184,10 +235,6 @@ Value makeHostProxy(HostProxyTraps traps) {
         d.set("configurable", ev::fromBool(true));
         return d.get();
     });
-
-    // apply(target, thisArg, argsArray) / construct(target, argsArray,
-    // newTarget) — present only for a callable view, because a trap defined on
-    // a non-callable target is a trap the language will never consult.
     if (pack->t.apply) {
         h.def("apply", 3, [pack](Value, std::span<const Value> a) -> Value {
             const std::vector<ev::Persistent> rooted = listElements(argAt(a, 2));
@@ -204,24 +251,58 @@ Value makeHostProxy(HostProxyTraps traps) {
     }
 
     ev::Persistent handler(h.get());
-    ev::Persistent target(ev::isUndefined(pack->t.target) ? ev::createObject()
-                                                          : pack->t.target);
-    if (ev::isObject(pack->t.proto)) ev::setPrototype(target.get(), pack->t.proto);
+    ev::Persistent target(ev::isUndefined(pack->t.target) ? ev::createObject() : pack->t.target);
+    if (ev::isObject(proto.get())) ev::setPrototype(target.get(), proto.get());
 
     ev::GlobalValue proxyCtor = ev::globalValue("Proxy");
-    if (!proxyCtor.found) {
-        // Nothing sane to degrade to: every caller here is a live view whose
-        // whole point is the trap. Answering the bare target at least keeps
-        // reads and writes from throwing, which is what a build with a
-        // Proxy-less runtime would want if one could exist.
-        return target.get();
-    }
+    if (!proxyCtor.found) return target.get();
     ev::Persistent ctor(proxyCtor.value);
-
     const Value args[2] = {target.get(), handler.get()};
     ev::CallResult r = ev::construct(ctor.get(), std::span<const Value>(args, 2));
-    if (r.thrown) return target.get();
-    return r.value;
+    return r.thrown ? target.get() : r.value;
+}
+
+}  // namespace
+
+void* hostProxyState(Value proxyOrTarget, uint32_t expectedKindTag) {
+    if (!g_hostProxyTargetClass.installed()) return nullptr;
+    Value target = ev::proxyTarget(proxyOrTarget);
+    if (ev::isUndefined(target)) target = proxyOrTarget;
+    TrapPack* pack = static_cast<TrapPack*>(g_hostProxyTargetClass.unwrap(target));
+    if (!pack || pack->t.kindTag != expectedKindTag) return nullptr;
+    return pack->t.state.get();
+}
+
+Value makeHostProxy(HostProxyTraps traps) {
+    if (!ev::isUndefined(traps.target) || traps.apply || traps.construct) {
+        return makeCallableProxy(std::move(traps));
+    }
+
+    ensureProxyClassesInstalled();
+
+    auto* pack = new TrapPack();
+    pack->t = std::move(traps);
+    ev::Persistent methodsP(pack->t.methods);
+    ev::Persistent protoP(pack->t.proto);
+    if (!ev::isUndefined(methodsP.get())) pack->methods.set(methodsP.get());
+
+    if (ev::isObject(pack->methods.get()) && ev::isObject(protoP.get()) &&
+        !ev::isNull(ev::getPrototype(pack->methods.get()))) {
+        pack->methods.set(ev::setPrototype(pack->methods.get(), ev::null()));
+    }
+
+    ev::Persistent target(
+        g_hostProxyTargetClass.make(pack, destroyTrapPack, ev::Finalize::Deferred));
+    if (ev::isObject(protoP.get())) {
+        ev::setPrototype(target.get(), protoP.get());
+    }
+
+    ev::GlobalValue proxyCtor = ev::globalValue("Proxy");
+    if (!proxyCtor.found) return target.get();
+    ev::Persistent ctor(proxyCtor.value);
+    const Value args[2] = {target.get(), g_hostProxyHandlerClass.prototype()};
+    ev::CallResult r = ev::construct(ctor.get(), std::span<const Value>(args, 2));
+    return r.thrown ? target.get() : r.value;
 }
 
 }  // namespace bro::bronze_host

@@ -37,6 +37,9 @@ void setToStringTag(Value obj, const std::string& name);
 /// What it throws propagates.
 Value reflectGet(Value obj, Value key, Value receiver);
 
+/// Reflect.has(obj, key): membership without invoking accessors.
+bool reflectHas(Value obj, Value key);
+
 void installArrayLikeIteration(Value obj, bool withForEach);
 
 /// `obj` (a list with no indexed elements of its own, DOMTokenList) iterates

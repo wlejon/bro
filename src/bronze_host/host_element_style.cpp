@@ -124,107 +124,144 @@ static Value styleDeclarationProto() {
     return ev::isObject(proto) ? proto : ev::undefined();
 }
 
-// What the cssom.js prototype's own accessors would read from the instance:
-// answered here so they never reach it.
-static void declarationExtras(ObjectBuilder& b, std::function<std::vector<std::string>()> names) {
-    b.accessor("parentRule", [](Value, std::span<const Value>) { return ev::null(); }, nullptr);
-    installSnapshotIteration(b.get(), [names = std::move(names)]() {
-        std::vector<std::string> list = names();
-        return hostArrayOf(list.size(), [&list](size_t i) { return ev::fromUtf8(list[i]); });
-    });
+constexpr uint32_t kHostProxyStyleDecl = 0x5354594Cu;
+
+struct StyleDeclState {
+    StateRef st;
+    bool computed = false;
+    StyleDeclState(HostNodeState* raw, bool isComputed) : st(raw), computed(isComputed) {}
+};
+
+StyleDeclState* styleDeclStateOf(Value self) {
+    return static_cast<StyleDeclState*>(hostProxyState(self, kHostProxyStyleDecl));
 }
 
-Value makeStyleObject(HostNodeState* raw) {
-    StateRef st(raw);
-    ObjectBuilder b;
-    b.def("setProperty", 2, [st](Value, std::span<const Value> a) {
+bool styleIndexKey(const std::string& key, size_t& out) {
+    if (key.empty() || key.size() > 9) return false;
+    for (char c : key)
+        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+    if (key.size() > 1 && key[0] == '0') return false;
+    out = static_cast<size_t>(std::stoul(key));
+    return true;
+}
+
+void stripConstructorAndProto(Value obj) {
+    ev::Persistent o(obj);
+    ev::GlobalValue refl = ev::globalValue("Reflect");
+    if (refl.found && ev::isObject(refl.value)) {
+        ev::Persistent r(refl.value);
+        ev::Persistent del(ev::getProperty(r.get(), "deleteProperty"));
+        if (ev::isFunction(del.get())) {
+            ev::Persistent key(ev::fromUtf8("constructor"));
+            const Value args[2] = {o.get(), key.get()};
+            ev::call(del.get(), ev::undefined(), std::span<const Value>(args, 2));
+        }
+    }
+    ev::setPrototype(o.get(), ev::null());
+}
+
+HostClass g_elementStyleMethodsClass;
+HostClass g_computedStyleMethodsClass;
+
+// What the cssom.js prototype's own accessors would read from the instance:
+// answered here so they never reach it.
+void installCommonDeclarationSurface(ObjectBuilder& b) {
+    b.accessor("parentRule", [](Value, std::span<const Value>) { return ev::null(); }, nullptr);
+    installArrayLikeIteration(b.get(), /*withForEach=*/true);
+}
+
+void decorateElementStyleMethods(ObjectBuilder& b) {
+    b.def("setProperty", 2, [](Value self, std::span<const Value> a) -> Value {
+        StyleDeclState* s = styleDeclStateOf(self);
+        if (!s) return ev::throwTypeError("Illegal invocation");
         Value nameV = argAt(a, 0), valV = argAt(a, 1);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::undefined();
+        if (!s->st->el || ev::isObject(nameV) || ev::isUndefined(nameV)) return ev::undefined();
         std::string name = ev::toUtf8(nameV);
-        std::string val = (!ev::isObject(valV) && !ev::isUndefined(valV))
-                              ? ev::toUtf8(valV) : "";
+        std::string val = (!ev::isObject(valV) && !ev::isUndefined(valV)) ? ev::toUtf8(valV) : "";
         bool allWhite = true;
         for (char ch : val) {
-            if (!std::isspace(static_cast<unsigned char>(ch))) {
-                allWhite = false;
-                break;
-            }
+            if (!std::isspace(static_cast<unsigned char>(ch))) { allWhite = false; break; }
         }
-        if (allWhite) st->el->style().removeProperty(name);
-        else st->el->style().setProperty(name, val);
+        if (allWhite) s->st->el->style().removeProperty(name);
+        else s->st->el->style().setProperty(name, val);
         return ev::undefined();
     });
-    b.def("getPropertyValue", 1, [st](Value, std::span<const Value> a) {
+    b.def("getPropertyValue", 1, [](Value self, std::span<const Value> a) -> Value {
+        StyleDeclState* s = styleDeclStateOf(self);
+        if (!s) return ev::throwTypeError("Illegal invocation");
         Value nameV = argAt(a, 0);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::fromUtf8("");
-        return ev::fromUtf8(st->el->style().getProperty(ev::toUtf8(nameV)));
+        if (!s->st->el || ev::isObject(nameV) || ev::isUndefined(nameV)) return ev::fromUtf8("");
+        return ev::fromUtf8(s->st->el->style().getProperty(ev::toUtf8(nameV)));
     });
-    b.def("getPropertyPriority", 1, [](Value, std::span<const Value>) {
-        return ev::fromUtf8("");
-    });
-    b.def("removeProperty", 1, [st](Value, std::span<const Value> a) {
+    b.def("getPropertyPriority", 1, [](Value, std::span<const Value>) { return ev::fromUtf8(""); });
+    b.def("removeProperty", 1, [](Value self, std::span<const Value> a) -> Value {
+        StyleDeclState* s = styleDeclStateOf(self);
+        if (!s) return ev::throwTypeError("Illegal invocation");
         Value nameV = argAt(a, 0);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::fromUtf8("");
+        if (!s->st->el || ev::isObject(nameV) || ev::isUndefined(nameV)) return ev::fromUtf8("");
         std::string name = ev::toUtf8(nameV);
-        std::string old = st->el->style().getProperty(name);
-        st->el->style().removeProperty(name);
+        std::string old = s->st->el->style().getProperty(name);
+        s->st->el->style().removeProperty(name);
         return ev::fromUtf8(old);
     });
-    b.def("item", 1, [st](Value, std::span<const Value> a) {
-        if (!st->el || a.empty()) return ev::fromUtf8("");
+    b.def("item", 1, [](Value self, std::span<const Value> a) -> Value {
+        StyleDeclState* s = styleDeclStateOf(self);
+        if (!s) return ev::throwTypeError("Illegal invocation");
+        if (!s->st->el || a.empty()) return ev::fromUtf8("");
         size_t idx = satCast<size_t>(ev::toDouble(a[0]));
-        const auto& props = st->el->style().properties();
+        const auto& props = s->st->el->style().properties();
         if (idx >= props.size()) return ev::fromUtf8("");
         auto it = props.begin();
         std::advance(it, idx);
         return ev::fromUtf8(it->first);
     });
     b.accessor("length",
-               [st](Value, std::span<const Value>) {
-                   if (!st->el) return ev::fromDouble(0.0);
-                   return ev::fromDouble(static_cast<double>(st->el->style().size()));
+               [](Value self, std::span<const Value>) -> Value {
+                   StyleDeclState* s = styleDeclStateOf(self);
+                   if (!s) return ev::throwTypeError("Illegal invocation");
+                   if (!s->st->el) return ev::fromDouble(0.0);
+                   return ev::fromDouble(static_cast<double>(s->st->el->style().size()));
                },
                nullptr);
     b.accessor("cssText",
-               [st](Value, std::span<const Value>) {
-                   if (!st->el) return ev::fromUtf8("");
-                   return ev::fromUtf8(st->el->style().cssText());
+               [](Value self, std::span<const Value>) -> Value {
+                   StyleDeclState* s = styleDeclStateOf(self);
+                   if (!s) return ev::throwTypeError("Illegal invocation");
+                   if (!s->st->el) return ev::fromUtf8("");
+                   return ev::fromUtf8(s->st->el->style().cssText());
                },
-               [st](Value, std::span<const Value> a) {
+               [](Value self, std::span<const Value> a) -> Value {
+                   StyleDeclState* s = styleDeclStateOf(self);
+                   if (!s) return ev::throwTypeError("Illegal invocation");
                    Value v = argAt(a, 0);
-                   if (!st->el || ev::isObject(v)) return ev::undefined();
-                   st->el->style().setCssText(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+                   if (!s->st->el || ev::isObject(v)) return ev::undefined();
+                   s->st->el->style().setCssText(ev::isUndefined(v) ? "" : ev::toUtf8(v));
                    return ev::undefined();
                });
+    installCommonDeclarationSurface(b);
+    stripConstructorAndProto(b.get());
+}
 
-    declarationExtras(b, [st]() {
-        std::vector<std::string> names;
-        if (st->el)
-            for (const auto& [name, value] : st->el->style().properties()) names.push_back(name);
-        return names;
-    });
+Value elementStyleMethods() {
+    if (!g_elementStyleMethodsClass.installed()) {
+        g_elementStyleMethodsClass.install("__BroElementStyleMethods", 0, nullptr,
+                                           decorateElementStyleMethods, /*global=*/false);
+    }
+    return g_elementStyleMethodsClass.prototype();
+}
 
+Value makeStyleObject(HostNodeState* raw) {
+    auto sd = std::make_shared<StyleDeclState>(raw, false);
     HostProxyTraps t;
-    t.methods = b.get();
+    t.methods = elementStyleMethods();
     t.proto = styleDeclarationProto();
-    // Every CSS property is a property of this object, set or not — that is
-    // what makes `style.gridAutoFlow` readable without a table saying so, and
-    // it is also what the web does: an unset property reads "".
-    t.get = [st](const std::string& key, Value& out) {
-        if (!st->el) return false;
-        bool isIndex = !key.empty();
-        for (char c : key) {
-            if (!std::isdigit(static_cast<unsigned char>(c))) {
-                isIndex = false;
-                break;
-            }
-        }
-        if (isIndex) {
-            size_t idx = static_cast<size_t>(std::stoul(key));
-            const auto& props = st->el->style().properties();
+    t.kindTag = kHostProxyStyleDecl;
+    t.state = sd;
+    t.get = [sd](const std::string& key, Value& out) {
+        if (!sd->st->el) return false;
+        size_t idx = 0;
+        if (styleIndexKey(key, idx)) {
+            const auto& props = sd->st->el->style().properties();
             if (idx < props.size()) {
                 auto it = props.begin();
                 std::advance(it, idx);
@@ -234,51 +271,46 @@ Value makeStyleObject(HostNodeState* raw) {
             out = ev::undefined();
             return true;
         }
-        out = ev::fromUtf8(st->el->style().getProperty(styleKeyToCss(key)));
+        out = ev::fromUtf8(sd->st->el->style().getProperty(styleKeyToCss(key)));
         return true;
     };
-    t.set = [st](const std::string& key, Value v) {
-        if (!st->el || ev::isObject(v)) return;
+    t.set = [sd](const std::string& key, Value v) {
+        if (!sd->st->el || ev::isObject(v)) return;
         if (key == "cssText") {
-            st->el->style().setCssText(ev::isUndefined(v) || ev::isNull(v) ? "" : ev::toUtf8(v));
+            sd->st->el->style().setCssText(ev::isUndefined(v) || ev::isNull(v) ? "" : ev::toUtf8(v));
             return;
         }
         const std::string css = styleKeyToCss(key);
         if (ev::isUndefined(v) || ev::isNull(v)) {
-            st->el->style().removeProperty(css);
+            sd->st->el->style().removeProperty(css);
         } else {
             std::string val = ev::toUtf8(v);
             bool allWhite = true;
             for (char ch : val) {
-                if (!std::isspace(static_cast<unsigned char>(ch))) {
-                    allWhite = false;
-                    break;
-                }
+                if (!std::isspace(static_cast<unsigned char>(ch))) { allWhite = false; break; }
             }
-            if (allWhite) st->el->style().removeProperty(css);
-            else st->el->style().setProperty(css, val);
+            if (allWhite) sd->st->el->style().removeProperty(css);
+            else sd->st->el->style().setProperty(css, val);
         }
     };
-    // Membership answers for every supported property, set or not, as on the
-    // web (supportedCssProperty), plus a set custom property. Enumeration
-    // answers for the SET properties only, which keeps `Object.keys(el.style)`
-    // the short useful list rather than all 363.
-    t.has = [st](const std::string& key) {
-        if (!st->el) return false;
+    t.has = [sd](const std::string& key) {
+        if (!sd->st->el) return false;
+        size_t idx = 0;
+        if (styleIndexKey(key, idx)) return idx < sd->st->el->style().size();
         const std::string css = styleKeyToCss(key);
-        return supportedCssProperty(css) || !st->el->style().getProperty(css).empty();
+        return supportedCssProperty(css) || !sd->st->el->style().getProperty(css).empty();
     };
-    t.ownKeys = [st]() {
+    t.ownKeys = [sd]() {
         std::vector<std::string> keys;
-        if (!st->el) return keys;
-        for (const auto& [name, value] : st->el->style().properties()) {
+        if (!sd->st->el) return keys;
+        for (const auto& [name, value] : sd->st->el->style().properties()) {
             (void)value;
             keys.push_back(name);
         }
         return keys;
     };
-    t.remove = [st](const std::string& key) {
-        if (st->el) st->el->style().removeProperty(styleKeyToCss(key));
+    t.remove = [sd](const std::string& key) {
+        if (sd->st->el) sd->st->el->style().removeProperty(styleKeyToCss(key));
     };
     return makeHostProxy(std::move(t));
 }
@@ -343,67 +375,59 @@ static std::string absoluteCssUrls(const std::string& value, dom::Document* doc)
     return out;
 }
 
-Value makeComputedStyleObject(HostNodeState* raw) {
-    StateRef st(raw);
-    ObjectBuilder b;
-    auto resolve = [st](const std::string& css) {
-        if (!st->el) return std::string();
-        hostEngine()->flushLayoutForRead(st->el->document());
-        return absoluteCssUrls(layout::computedProperty(st->el, css, hostEngine()->textMetrics()),
-                               st->el->document());
-    };
-    b.def("getPropertyValue", 1, [resolve](Value, std::span<const Value> a) {
+std::string resolveComputedCss(StyleDeclState* s, const std::string& css) {
+    if (!s || !s->st->el) return std::string();
+    hostEngine()->flushLayoutForRead(s->st->el->document());
+    return absoluteCssUrls(layout::computedProperty(s->st->el, css, hostEngine()->textMetrics()),
+                           s->st->el->document());
+}
+
+void decorateComputedStyleMethods(ObjectBuilder& b) {
+    b.def("getPropertyValue", 1, [](Value self, std::span<const Value> a) -> Value {
+        StyleDeclState* s = styleDeclStateOf(self);
+        if (!s) return ev::throwTypeError("Illegal invocation");
         Value nameV = argAt(a, 0);
         if (ev::isObject(nameV) || ev::isUndefined(nameV)) return ev::fromUtf8("");
-        return ev::fromUtf8(resolve(ev::toUtf8(nameV)));
+        return ev::fromUtf8(resolveComputedCss(s, ev::toUtf8(nameV)));
     });
-    b.def("getPropertyPriority", 1, [](Value, std::span<const Value>) {
-        return ev::fromUtf8("");
-    });
-    b.def("item", 1, [](Value, std::span<const Value>) {
-        return ev::fromUtf8("");
-    });
-    b.accessor("length", [](Value, std::span<const Value>) {
-        return ev::fromDouble(0.0);
-    }, nullptr);
-    b.accessor("cssText", [](Value, std::span<const Value>) {
-        return ev::fromUtf8("");
-    }, nullptr);
-    // Present and inert, because that is what they are on the web's computed
-    // declaration — a UI that calls them on the wrong object gets the web's
-    // behaviour rather than a TypeError from a missing method.
-    b.def("setProperty", 2, [](Value, std::span<const Value>) {
-        return ev::undefined();
-    });
-    b.def("removeProperty", 1, [](Value, std::span<const Value>) {
-        return ev::fromUtf8("");
-    });
+    b.def("getPropertyPriority", 1, [](Value, std::span<const Value>) { return ev::fromUtf8(""); });
+    b.def("item", 1, [](Value, std::span<const Value>) { return ev::fromUtf8(""); });
+    b.accessor("length", [](Value, std::span<const Value>) { return ev::fromDouble(0.0); }, nullptr);
+    b.accessor("cssText", [](Value, std::span<const Value>) { return ev::fromUtf8(""); }, nullptr);
+    b.def("setProperty", 2, [](Value, std::span<const Value>) { return ev::undefined(); });
+    b.def("removeProperty", 1, [](Value, std::span<const Value>) { return ev::fromUtf8(""); });
+    installCommonDeclarationSurface(b);
+    stripConstructorAndProto(b.get());
+}
 
-    declarationExtras(b, []() { return std::vector<std::string>(); });
+Value computedStyleMethods() {
+    if (!g_computedStyleMethodsClass.installed()) {
+        g_computedStyleMethodsClass.install("__BroComputedStyleMethods", 0, nullptr,
+                                            decorateComputedStyleMethods, /*global=*/false);
+    }
+    return g_computedStyleMethodsClass.prototype();
+}
 
+Value makeComputedStyleObject(HostNodeState* raw) {
+    auto sd = std::make_shared<StyleDeclState>(raw, true);
     HostProxyTraps t;
-    t.methods = b.get();
+    t.methods = computedStyleMethods();
     t.proto = styleDeclarationProto();
-    t.get = [resolve](const std::string& key, Value& out) {
-        out = ev::fromUtf8(resolve(styleKeyToCss(key)));
+    t.kindTag = kHostProxyStyleDecl;
+    t.state = sd;
+    t.get = [sd](const std::string& key, Value& out) {
+        out = ev::fromUtf8(resolveComputedCss(sd.get(), styleKeyToCss(key)));
         return true;
     };
-    // No `set` and no `remove`: the web's computed declaration ignores both,
-    // and leaving the callbacks empty is how this file spells that.
-    t.has = [resolve](const std::string& key) {
+    t.has = [sd](const std::string& key) {
         const std::string css = styleKeyToCss(key);
-        return supportedCssProperty(css) || !resolve(css).empty();
+        return supportedCssProperty(css) || !resolveComputedCss(sd.get(), css).empty();
     };
-    // Enumeration is the one place the curated list still earns its keep. The
-    // web enumerates every supported property; htmlayout has no registry to
-    // ask for that list, and resolving all 363 to find the non-empty ones
-    // would run a layout-flushed resolve per property per enumeration. This
-    // list is what an app that enumerates a computed style is looking for.
-    t.ownKeys = [resolve]() {
+    t.ownKeys = [sd]() {
         std::vector<std::string> keys;
         for (const char* camel : kStyleProps) {
             const std::string& css = dashedFor(camel);
-            if (!resolve(css).empty()) keys.push_back(css);
+            if (!resolveComputedCss(sd.get(), css).empty()) keys.push_back(css);
         }
         return keys;
     };

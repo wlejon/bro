@@ -47,6 +47,13 @@ struct HostProxyTraps {
     // its own callable target — an unnamed host function, so that it carries
     // no own `name`/`length` for the 10.5 invariants to check the traps
     // against — and the two traps that forward through it.
+    // Optional typed payload for shared prototype/method surfaces (e.g.
+    // DOMTokenList.prototype or shared CSSStyleDeclaration methods): a method
+    // unwraps `this` via hostProxyState(self, expectedKindTag) with zero
+    // per-instance closures.
+    uint32_t kindTag = 0;
+    std::shared_ptr<void> state;
+
     Value target = ev::undefined();
     std::function<Value(Value thisValue, std::span<const Value> args)> apply;
     std::function<Value(std::span<const Value> args)> construct;
@@ -55,5 +62,10 @@ struct HostProxyTraps {
 // The proxy itself. Builds its own empty target — see host_proxy.cpp for why
 // the target must stay empty for the 10.5 invariants to stay vacuous.
 Value makeHostProxy(HostProxyTraps traps);
+
+// Unwrap the shared payload attached via `HostProxyTraps::state` when `val`
+// (either the Proxy or its internal target) matches `expectedKindTag`, or
+// nullptr otherwise.
+void* hostProxyState(Value proxyOrTarget, uint32_t expectedKindTag);
 
 }  // namespace bro::bronze_host

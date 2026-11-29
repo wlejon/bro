@@ -2,6 +2,7 @@
 
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_values.h"
 #include "embed/embed_gc.h"
 #include "embed/embed_host_class.h"
@@ -670,12 +671,21 @@ void populateTableAdvancedNamespace(ev::ObjectBuilder& ns) {
 
     ns.def("captureHeapSnapshot", 1, [](Value, std::span<const Value> args) -> Value {
         bool collect = true;
+        bool sweepDom = true;
+        bool hasSweepArg = false;
         if (hasArg(args, 0) && ev::isObject(args[0])) {
             Value cv = ev::getProperty(args[0], "collect");
             if (!cv.isUndefined()) collect = ev::toBool(cv);
+            Value sv = ev::getProperty(args[0], "sweepDom");
+            if (!sv.isUndefined()) {
+                sweepDom = ev::toBool(sv);
+                hasSweepArg = true;
+            }
         }
+        if (!hasSweepArg) sweepDom = collect;
 
         const auto t0 = std::chrono::steady_clock::now();
+        if (sweepDom) hostDomSweepNow();
         ev::HeapSnapshot hs;
         if (!ev::captureHeapSnapshot(hs, collect)) {
             return ev::throwError("bro.table.captureHeapSnapshot: snapshot capture failed");
