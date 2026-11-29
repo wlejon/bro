@@ -749,8 +749,7 @@ void decorateWorldClass(ev::ObjectBuilder& b) {
 
 void installVoxelDag(engine::Engine& engine) {
     using namespace voxeldag_detail;
-    const std::string src = scene::vk::voxelDagModuleSource();
-    brokernel::api::registerHostModule("voxeldag", src);
+    brokernel::api::registerHostModule("voxeldag", scene::vk::voxelDagModuleSource());
     g_worldClass.install("VoxelWorld", 0, nullptr, decorateWorldClass, /*global=*/false);
     installVoxelDagJobClass();
     static bool s_workerHook = false;
@@ -764,7 +763,12 @@ void installVoxelDag(engine::Engine& engine) {
     const Rooted broObj(bro.value);
     ev::ObjectBuilder vd;
     vd.def("createWorld", 1, js_createWorld);
-    vd.set("module", src);
+    vd.accessor(
+        "module",
+        [](Value, std::span<const Value>) -> Value {
+            return ev::fromUtf8(scene::vk::voxelDagModuleSource());
+        },
+        nullptr);
     ev::setProperty(broObj, "voxeldag", vd.get());
 }
 

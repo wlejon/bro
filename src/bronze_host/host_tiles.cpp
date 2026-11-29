@@ -589,7 +589,12 @@ void installTiles(engine::Engine& engine) {
     const Rooted broObj(bro.value);
     ev::ObjectBuilder tiles;
     tiles.def("createCache", 1, js_createCache);
-    tiles.set("module", tilecache::tilesModuleSource());
+    tiles.accessor(
+        "module",
+        [](Value, std::span<const Value>) -> Value {
+            return ev::fromUtf8(tilecache::tilesModuleSource());
+        },
+        nullptr);
     ev::setProperty(broObj, "tiles", tiles.get());
 }
 

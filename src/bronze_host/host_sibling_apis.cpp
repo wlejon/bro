@@ -183,7 +183,9 @@ bool collectNavObstacles(bronze::Value rootValIn, float minX, float maxX, float 
     return true;
 }
 
-void installGameAiApi() {
+engine::Engine* g_activeSiblingEngine = nullptr;
+
+void installGameAiHooks() {
     brogameagent::api::NavMeshHooks hooks;
     hooks.registerNavMeshForPump = [](const std::shared_ptr<brogameagent::NavMesh>& m) {
         bro::engine::registerNavMeshForPump(m);
@@ -191,117 +193,114 @@ void installGameAiApi() {
     hooks.collectGeometry = &collectNavGeometry;
     hooks.collectObstacles = &collectNavObstacles;
     brogameagent::api::setNavMeshHooks(hooks);
-    brogameagent::api::installGameAi();
 }
 
 }  // namespace
 
-void installSiblingApis(engine::Engine& engine) {
-    static engine::Engine* s_activeEngine = nullptr;
-    const bool installHooks = (s_activeEngine != &engine);
-    if (!s_activeEngine) s_activeEngine = &engine;
-    if (installHooks) {
-        engine.addShutdownHook([&engine] {
-            if (s_activeEngine == &engine) s_activeEngine = nullptr;
-        });
-    }
-    // AudioContext and the node classes need no root; bro.mic mounts onto
-    // the `bro` root and re-sets the global to the object it found.
-    // The engine's audio is opened on a script's first use of it, so a page
-    // that never plays a sound never opens the audio device.
-    broaudio::api::setAudioEngineProvider([]() -> broaudio::Engine* {
-        return s_activeEngine ? s_activeEngine->audioEngine() : nullptr;
-    });
-    // Its file loaders, savers and preset IO take paths the way fs.* does.
-    broaudio::api::setPathResolver(&brokit::api::resolveAssetPath);
-    broaudio::api::installAudio();
-    broaudio::api::installMic();
-    // bro.ear (measure / compare / spectrogram) adds to `bro.ear` rather than
-    // replacing it; brosoundml mounts loadClap onto the same object below.
-    broaudio::api::installEar();
-    installGameAiApi();
-    // bro.mesh / bro.rigging and their classes (Mesh, MeshBVH, Skeleton,
-    // ...), which bromesh registers as host globals itself. Its file
-    // loaders and savers take paths the way fs.* does.
-    bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
-    bromesh::api::installMesh();
-    bromesh::api::installRigging();
-    installSdfGraphGpuExtensions();
-    brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
+void installGameAiJsApi() {
+    ensureTensorApi();
+    brogameagent::api::installGameAi();
+}
+
+void installFloraJsApi() {
+    broflora::api::installFlora();
+    adoptGlobalProperty("FloraWorld");
+}
+
+void installSearchJsApi() {
+    brosearch::api::installSearch();
+}
+
+void installTensorJsApi() {
     brotensor::api::installTensor();
     adoptGlobalProperty("GpuTensor");
-    brolm::api::setPathResolver(&brokit::api::resolveAssetPath);
+}
+
+void installLmJsApi() {
+    ensureTensorApi();
     brolm::api::installLM();
     for (const char* name : {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
                              "Llama3Tokenizer", "LMModel", "Qwen35Model", "Qwen3VLModel", "NllbModel",
                              "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar"}) {
         adoptGlobalProperty(name);
     }
+}
+
+void installDiffusionJsApi() {
+    ensureTensorApi();
+    brodiffusion::api::installDiffusion();
+}
+
+void installVisionJsApi() {
+    ensureTensorApi();
+    brovisionml::api::installVision();
+    if (g_activeSiblingEngine) installVisionHostOps(g_activeSiblingEngine);
+    deferVisionWildlifeMember();
+}
+
+void installSoundMlJsApi() {
+    ensureTensorApi();
+    brosoundml::api::installSoundML();
+}
+
+void installSiblingApis(engine::Engine& engine) {
+    const bool installHooks = (g_activeSiblingEngine != &engine);
+    if (!g_activeSiblingEngine) g_activeSiblingEngine = &engine;
     if (installHooks) {
-        // The LM tick fires generate() callbacks and settles LayaModel
-        // promises (predictAsync / loadLayaAsync). Their reactions run right
-        // after, in this frame, before it renders: a result the device
-        // finished mid-frame reaches the page one frame sooner than waiting
-        // for the next frame's microtask checkpoint. The shutdown hook stops
-        // every Laya scheduler's device threads before the runtime and
-        // brotensor go away.
+        engine.addShutdownHook([&engine] {
+            if (g_activeSiblingEngine == &engine) g_activeSiblingEngine = nullptr;
+        });
+    }
+    // AudioContext and the node classes need no root; bro.mic mounts onto
+    // the `bro` root and re-sets the global to the object it found.
+    broaudio::api::setAudioEngineProvider([]() -> broaudio::Engine* {
+        return g_activeSiblingEngine ? g_activeSiblingEngine->audioEngine() : nullptr;
+    });
+    broaudio::api::setPathResolver(&brokit::api::resolveAssetPath);
+    broaudio::api::installAudio();
+    broaudio::api::installMic();
+    broaudio::api::installEar();
+    installGameAiHooks();
+    bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
+    bromesh::api::installMesh();
+    bromesh::api::installRigging();
+    installSdfGraphGpuExtensions();
+    brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
+    brolm::api::setPathResolver(&brokit::api::resolveAssetPath);
+    if (installHooks) {
         engine.addFramePump([] {
             brolm::api::tickLMAsync();
             if (ev::microtasksPending()) ev::drainMicrotasks();
         });
         engine.addShutdownHook([] { brolm::api::shutdownLM(); });
     }
-    // One installer covers stt, tts, diar, rave, wake, kws, sense, gesture
-    // and listen. Its async jobs (background loads / inferences) deliver
-    // their JS callbacks from the engine's frame pump, and are cancelled +
-    // joined at shutdown before the runtime and brotensor go away.
-    //
-    // The listen host (bro.listen and the wake / kws / sense / gesture
-    // tenants) taps the engine's broaudio for its mic streams and runs each
-    // stream's feed as a pump on the engine's AudioInference worker — off
-    // the audio thread and off the main thread windowed, and inline under
-    // the virtual clock headless (stepInline from advanceTime), which is
-    // what keeps a scripted feed() deterministic. removeTask is the barrier
-    // the host relies on to mutate a stream's models after a detach.
     brosoundml::api::setPathResolver(&brokit::api::resolveAssetPath);
     brosoundml::api::setLogHook([](const std::string& line) { LOG_INFO("%s", line.c_str()); });
     brosoundml::api::setAudioEngineProvider([]() -> broaudio::Engine* {
-        return s_activeEngine ? s_activeEngine->audioEngine() : nullptr;
+        return g_activeSiblingEngine ? g_activeSiblingEngine->audioEngine() : nullptr;
     });
     {
-        // The AudioInference worker is made when the first stream asks for
-        // a pump, not for every page.
         brosoundml::api::InferenceScheduler sched;
         sched.addPump = [](std::function<void()> pump) -> std::uint32_t {
-            engine::AudioInference* inference = s_activeEngine ? s_activeEngine->audioInference() : nullptr;
+            engine::AudioInference* inference = g_activeSiblingEngine ? g_activeSiblingEngine->audioInference() : nullptr;
             return inference ? inference->addPump(std::move(pump)) : 0;
         };
         sched.removePump = [](std::uint32_t id) {
-            if (auto* inference = s_activeEngine ? s_activeEngine->existingAudioInference() : nullptr)
+            if (auto* inference = g_activeSiblingEngine ? g_activeSiblingEngine->existingAudioInference() : nullptr)
                 inference->removeTask(id);
         };
         sched.threaded = [] {
-            engine::AudioInference* inference = s_activeEngine ? s_activeEngine->audioInference() : nullptr;
+            engine::AudioInference* inference = g_activeSiblingEngine ? g_activeSiblingEngine->audioInference() : nullptr;
             return inference && inference->threaded();
         };
         brosoundml::api::setInferenceScheduler(std::move(sched));
     }
-    brosoundml::api::installSoundML();
     if (installHooks) {
         engine.addFramePump([] { brosoundml::api::tickSoundML(); });
         engine.addShutdownHook([] { brosoundml::api::shutdownSoundML(); });
     }
-    // bro.diffusion and bro.triposplat together.
     brodiffusion::api::setPathResolver(&brokit::api::resolveAssetPath);
-    brodiffusion::api::installDiffusion();
     if (installHooks) {
-        // A background generate (generateAsync, or generate/imageToImage/
-        // inpaint with onDone or async: true) delivers its onDone from this
-        // tick; without it the result waits for a script that calls
-        // bro.diffusion.tick() itself. Their reactions run in the same
-        // frame, as the LM tick's do. Ungated by bro.time pause, like every
-        // frame pump. The shutdown hook cancels and joins the jobs still
-        // running before the runtime and brotensor go away.
         engine.addFramePump([] {
             brodiffusion::api::tickDiffusionAsync();
             if (ev::microtasksPending()) ev::drainMicrotasks();
@@ -309,16 +308,6 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addShutdownHook([] { brodiffusion::api::shutdownDiffusionAsync(); });
     }
     brovisionml::api::setPathResolver(&brokit::api::resolveAssetPath);
-    brovisionml::api::installVision();
-    // ...then bro's half: the `image` / `matte` ImageBitmaps a standalone
-    // sibling cannot mint, and the worker-thread `onDone` form of every
-    // heavy op. host_vision.h says why the ops are re-driven here instead of
-    // wrapped. It also registers the per-frame drain and the shutdown hook.
-    installVisionHostOps(&engine);
-    broflora::api::installFlora();
-    adoptGlobalProperty("FloraWorld");
-    // bro's half first: the engine's GPU device, which installKernel mounts
-    // as the GPU half (host_kernel_gpu.h).
     installKernelGpu(engine);
     brokernel::api::installKernel();
     installKernelBackground();
@@ -326,19 +315,12 @@ void installSiblingApis(engine::Engine& engine) {
     installTiles(engine);
     installVoxelDag(engine);
     {
-        // `bro.image` is ONE object with two sources: the kernels, codecs
-        // and ops from broimage_api (which creates it, now that `bro` is
-        // registered), and `gpu`, which installImageGpuModule mounts right
-        // after installBroRoots returns. brokit carries a copy of the
-        // kernels too; broimage's are the ones installed.
         broimage::api::setPathResolver(&brokit::api::resolveAssetPath);
-        // WebP and SVG read by broimage — bro.thumb — as by <img>.
         render::registerImageCodecs();
         broimage::api::installImage();
     }
     bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
     bro::themes::api::installThemes();
-    brosearch::api::installSearch();
     if (installHooks) {
         engine.addFramePump([] {
             brosearch::api::tickSearchAsync();

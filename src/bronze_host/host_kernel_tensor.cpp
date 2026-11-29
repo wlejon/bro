@@ -1,4 +1,5 @@
 #include "bronze_host/host_kernel_tensor.h"
+#include "bronze_host/host_js_modules.h"
 
 #include "embed/embed.h"
 #include "embed/embed_object_builder.h"
@@ -330,6 +331,7 @@ Value js_kernelToTensor(Value, std::span<const Value> args) {
     }
 
     try {
+        ensureTensorApi();
         if (needBytes == 0) {
             return brotensor::api::createGpuTensorValue(brotensor::Tensor::empty_on(dev, rows, cols, dt));
         }

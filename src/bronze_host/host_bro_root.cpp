@@ -98,7 +98,7 @@ void installBroRoots(engine::Engine& engine) {
                                              "scene", "terrain", "tile_world", "lighting", "animation", "lm",
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                                             "flora", "tensor", "profiler", "models", "dynamics"}));
+                                             "flora", "tensor", "ai", "search", "profiler", "models", "dynamics"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(

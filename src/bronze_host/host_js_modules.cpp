@@ -266,6 +266,7 @@ struct ModuleGroup {
     bool started = false;
     void (*install)() = nullptr;
     std::vector<DeferredMember> members;
+    std::vector<std::string> globals;
     // The group's members and globals, for isDeferredName; emptied when it runs.
     std::vector<std::string> names;
 };
@@ -283,9 +284,9 @@ std::unordered_map<uint64_t, Groups>& groupsByCompartment() {
 
 Groups& groups() { return groupsByCompartment()[currentCompartment()->id]; }
 
-ModuleGroup* group3d() {
+ModuleGroup* findGroup(const char* label) {
     for (const auto& g : groups())
-        if (std::string_view(g->label) == "3d") return g.get();
+        if (std::string_view(g->label) == label) return g.get();
     return nullptr;
 }
 
@@ -299,6 +300,9 @@ void runGroup(ModuleGroup& g) {
         for (DeferredMember& m : g.members) {
             ev::deleteProperty(m.parent.get(), m.member);
             if (m.hadValue) m.parent.set(ev::setProperty(m.parent.get(), m.member, m.previous.get()));
+        }
+        for (const std::string& gn : g.globals) {
+            ev::forceLazyGlobal(gn);
         }
         g.install();
         g.names.clear();
@@ -356,6 +360,7 @@ void deferMember(ModuleGroup& g, Value parentIn, const char* member) {
 void deferGlobal(ModuleGroup& g, const char* name) {
     ModuleGroup* gp = &g;
     g.names.emplace_back(name);
+    g.globals.emplace_back(name);
     ev::registerLazyGlobal(name, [gp] { runGroup(*gp); });
 }
 
@@ -388,7 +393,18 @@ bool isDeferredName(const char* name) {
 }
 
 void ensure3DModules() {
-    if (ModuleGroup* g = group3d()) runGroup(*g);
+    if (ModuleGroup* g = findGroup("3d")) runGroup(*g);
+}
+
+void ensureTensorApi() {
+    if (ModuleGroup* g = findGroup("tensor")) runGroup(*g);
+}
+
+void deferVisionWildlifeMember() {
+    ModuleGroup* wg = findGroup("vision.wildlife");
+    if (wg && !wg->started && wg->members.empty()) {
+        deferMember(*wg, broMember("vision"), "wildlife");
+    }
 }
 
 void dropModuleGroups(uint64_t compartmentId) { groupsByCompartment().erase(compartmentId); }
@@ -414,20 +430,91 @@ std::string loadedModuleGroups() {
 }
 
 void installDeferredModules() {
+    const ev::Persistent bro(ev::globalValue("bro").value);
+
+    // Optional sibling JS APIs (gameai, flora, search, tensor, lm, diffusion, vision, soundml).
+    {
+        ModuleGroup& g = newGroup("gameai", &installGameAiJsApi);
+        for (const char* name : {"AI", "AINavGrid", "AINavMesh", "AIAgent", "AIAgentBinding",
+                                 "AIUnit", "AIHexNav", "AIWorld", "AIGenericMcts", "AIMcts",
+                                 "AIDecoupledMcts", "AITeamMcts", "AIOption", "AIOptionMcts"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "ai");
+    }
+    {
+        ModuleGroup& g = newGroup("flora", &installFloraJsApi);
+        deferGlobal(g, "FloraWorld");
+        deferGlobal(g, "__bro_flora_native");
+        deferMember(g, bro.get(), "flora");
+    }
+    {
+        ModuleGroup& g = newGroup("search", &installSearchJsApi);
+        for (const char* name : {"Regex", "CancellationToken", "FuzzyIndex", "GitignoreMatcher"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "search");
+    }
+    {
+        ModuleGroup& g = newGroup("tensor", &installTensorJsApi);
+        deferGlobal(g, "GpuTensor");
+        deferMember(g, bro.get(), "tensor");
+    }
+    {
+        ModuleGroup& g = newGroup("lm", &installLmJsApi);
+        for (const char* name : {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
+                                 "Llama3Tokenizer", "LMModel", "Qwen35Model", "Qwen3VLModel", "NllbModel",
+                                 "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "lm");
+    }
+    {
+        ModuleGroup& g = newGroup("diffusion", &installDiffusionJsApi);
+        for (const char* name : {"TripoSplatPipeline", "Pipeline", "PipelineState", "VAE", "TerrainWorld"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "diffusion");
+        deferMember(g, bro.get(), "triposplat");
+    }
+    {
+        ModuleGroup& wg = newGroup("vision.wildlife", [] {
+            if (ModuleGroup* vg = findGroup("vision")) runGroup(*vg);
+            installVisionWildlifeModule();
+        });
+        deferGlobal(wg, "__bro_vision_wildlife");
+
+        ModuleGroup& g = newGroup("vision", &installVisionJsApi);
+        for (const char* name : {"DepthEstimator", "Sam", "NormalEstimator", "Hed", "Lineart",
+                                 "Mlsd", "Openpose", "Segformer", "Birefnet", "StyleGAN3",
+                                 "Dinov2", "Dinov3", "VisionModel", "Sam2", "Sam2Tracker", "Owlv2"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "vision");
+    }
+    {
+        ModuleGroup& g = newGroup("soundml", &installSoundMlJsApi);
+        for (const char* name : {"GestureStreamView", "YuE2Endless", "ListenStream",
+                                 "SupertonicVoice", "SupertonicModel", "SenseStreamView",
+                                 "Sortformer", "SortformerSession", "ClusterDiarizer",
+                                 "WakeStreamView", "Voice", "KokoroSession", "KokoroModel",
+                                 "ClapModel", "Separator", "OmniVoice",
+                                 "QwenTtsSession", "QwenTtsModel", "SpeakerEncoder"}) {
+            deferGlobal(g, name);
+        }
+        for (const char* ns : {"stt", "tts", "diar", "rave", "music",
+                               "wake", "kws", "sense", "gesture", "listen"}) {
+            deferMember(g, bro.get(), ns);
+        }
+        deferMember(g, broMember("ear"), "loadClap");
+    }
+
     // bro.image.gpu (js/image_gpu.js) on the `bro.image` the roots built.
     {
         ModuleGroup& g = newGroup("image.gpu", &installImageGpuModule);
         deferGlobal(g, "__bro_image_gpu");
         const ev::Persistent image(broMember("image"));
         deferMember(g, image.get(), "gpu");
-    }
-    // bro.vision.wildlife (js/vision_wildlife.js) on the `bro.vision` the
-    // roots built.
-    {
-        ModuleGroup& g = newGroup("vision.wildlife", &installVisionWildlifeModule);
-        deferGlobal(g, "__bro_vision_wildlife");
-        const ev::Persistent vision(broMember("vision"));
-        deferMember(g, vision.get(), "wildlife");
     }
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.
@@ -442,7 +529,6 @@ void installDeferredModules() {
         for (const char* name : {"Terrain", "TileWorld", "Tween", "AnimationPlayer", "SceneNode", "SceneGraph"}) {
             deferGlobal(g, name);
         }
-        const ev::Persistent bro(ev::globalValue("bro").value);
         for (const char* ns : {"scene", "terrain", "tile_world", "lighting", "animation"}) {
             deferMember(g, bro.get(), ns);
         }
@@ -455,7 +541,6 @@ void installDeferredModules() {
             installNetModule();
         });
         deferGlobal(g, "__bro_net_sync");
-        const ev::Persistent bro(ev::globalValue("bro").value);
         deferMember(g, bro.get(), "net");
     }
 }

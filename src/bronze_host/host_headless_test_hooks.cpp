@@ -5,6 +5,7 @@
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_node_sweep.h"
+#include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_worker_msg.h"
 #include "engine/engine.h"
 #include "dom/document.h"
@@ -12,6 +13,7 @@
 #include "dom/event.h"
 #include "render/animated_image.h"
 #include "render/image_store.h"
+#include "render/vulkan_compute.h"
 
 #include <chrono>
 #include <vector>
@@ -458,6 +460,8 @@ void installHeadlessTestHooks(engine::Engine& engine) {
 
     host.def("gc", 0, [](Value, std::span<const Value>) {
         ev::collectGarbage();
+        ev::drainFinalizers();
+        if (auto* compute = engineCompute()) compute->reclaim();
         return ev::undefined();
     });
 

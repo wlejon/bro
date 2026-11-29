@@ -1,6 +1,7 @@
 #include "bronze_host/host_table.h"
 
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_values.h"
 #include "embed/embed_host_class.h"
 #include <brotable/table.h>
@@ -339,6 +340,7 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
 
     const int rows = static_cast<int>(snap.rowCount());
     const int cols = static_cast<int>(colIndices.size());
+    ensureTensorApi();
     if (rows == 0) {
         return brotensor::api::createGpuTensorValue(brotensor::Tensor::empty_on(dev, 0, cols, dt));
     }

@@ -97,6 +97,19 @@ void installDeferredModules();
 // Run the 3D group now: a SceneGraph made by getContext('scene') needs the
 // prototypes js/scene*.js install.
 void ensure3DModules();
+void ensureTensorApi();
+void deferVisionWildlifeMember();
+
+// Lazy sibling JS installers (registered eagerly for hooks/pumps in host_sibling_apis.cpp).
+void installGameAiJsApi();
+void installFloraJsApi();
+void installSearchJsApi();
+void installTensorJsApi();
+void installLmJsApi();
+void installDiffusionJsApi();
+void installVisionJsApi();
+void installSoundMlJsApi();
+
 // A compartment's deferred groups, at its teardown.
 void dropModuleGroups(uint64_t compartmentId);
 // Whether `name` (a `bro.<ns>` member or a global) belongs to a group that
