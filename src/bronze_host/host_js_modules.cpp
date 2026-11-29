@@ -50,7 +50,6 @@ extern "C" void bro_net_sync_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
-extern "C" void bro_core_main();
 extern "C" void bro_net_main();
 extern "C" void bro_dynamics_main();
 extern "C" void bro_terrain_main();
@@ -203,15 +202,6 @@ void installVisionWildlifeModule() {
     bronze::embed::runEntry(bro_vision_wildlife_bursts_main);
     adoptGlobalProperty("__bro_vision_wildlife");
     mountOnNamespace("vision", "wildlife", "__bro_vision_wildlife");
-}
-
-// Nothing to lift: bro_core.js defines members ON the three roots
-// host_bro_root.cpp registered before this runs, and adds no global of its
-// own. It is compiled against the native manifest (--native-manifest) as
-// well as js/module.globals, so its `__bro_native.x.y` spellings are direct
-// native calls.
-void installBroCoreModule() {
-    bronze::embed::runEntry(bro_core_main);
 }
 
 void installNetModule() {

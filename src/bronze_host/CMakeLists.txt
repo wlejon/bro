@@ -144,13 +144,11 @@ set(BRO_BRONZE_HOST_SOURCES
     native_paths.cpp
     native_models.cpp
     native_window.cpp
+    native_window_desktop.cpp
     native_settings.cpp
     native_dunder_bro.cpp
     native_net.cpp
     natives/net/native_net_register.cpp
-    natives/window/native_window_register.cpp
-    natives/settings/native_settings_register.cpp
-    natives/dunder_bro/native_dunder_bro_register.cpp
     native_motion.cpp
     native_vision.cpp
     native_profiler.cpp
@@ -229,9 +227,6 @@ add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/window
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/settings
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/dunder_bro
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/net
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/dynamics
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/scene
@@ -542,7 +537,6 @@ else()
     bro_compile_js(image_gpu  bro_image_gpu_main)
     bro_compile_js(vision_wildlife bro_vision_wildlife_main)
     bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
-    bro_compile_js(bro_core   bro_core_main  NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(net        bro_net_main      NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(dynamics   bro_dynamics_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(terrain    bro_terrain_main  NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")

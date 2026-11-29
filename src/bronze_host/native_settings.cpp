@@ -1,40 +1,38 @@
-// `__bro_native.settings` — behind bro.settings (docs/settings.md): the
-// three-layer store's reads and writes, the action-binding surface, the
-// polled action state, the display modes, and the change callback.
+// `bro.settings` (docs/settings.md): the three-layer store's reads and writes,
+// the action-binding surface, the polled action state, the display modes, and
+// the change callback.
 //
 // TYPES CROSS AS TEXT, in both directions, because the store itself is text
-// (a flat key → string file) and the engine types the keys it owns while
-// applying them. A read answers the resolved text and bro_core.js types it
-// by content — `true`/`false`, a number, JSON for an object the wrapper
-// stored — which is the one rule that works for the engine's keys and an
-// app's own alike. A write arrives already split by JS type (setBool,
-// setNumber, setString) so the store's own stringification runs, the same
-// one bro.json values go through.
+// (a flat key -> string file) and the engine types the keys it owns while
+// applying them. A read answers the resolved text typed by content —
+// `true`/`false`, a number, JSON for an object the caller stored — which is the
+// one rule that works for the engine's keys and an app's own alike. A write
+// splits by JS type so the store's own stringification runs, the same one
+// bro.json values go through.
 //
-// A LIST OF STRUCTS (the actions, the display modes, a category's values)
-// crosses as JSON the engine side emits and the wrapper parses. A LIST OF
-// STRINGS going IN (an action's keys) crosses as one newline-joined `str`: a
-// binding string is a key value or a `mouse:`/`gamepad:` spelling, and none
-// of those can contain a newline.
-//
-// THE CHANGE CALLBACK is a `dynamic` kept in a Persistent and called with
-// (category, key) from the host task queue, posted by Engine's settings
-// observer — the engine's own hook, which fires after it has applied the
-// change (installSettingsObserver, below, says why it is posted).
+// THE CHANGE CALLBACK is stored in a Persistent and called with (category, key)
+// from the host task queue, posted by Engine's settings observer — the
+// engine's own hook, which fires after it has applied the change.
 
 #include "bronze_host/host_access.h"
-#include "bronze_host/host_runtime.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_runtime.h"
+#include "embed/embed_bind.h"
+#include "embed/embed_object_builder.h"
 #include "engine/engine.h"
 #include "engine/settings.h"
-#include "util/model_dirs.h"
 #include "platform/window.h"
-#include "natives/settings/native_settings_decl.h"
+#include "util/model_dirs.h"
 
-#include <cstdio>
-#include <sstream>
+#include <cctype>
+#include <cstdlib>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace ev = bronze::embed;
 
 namespace bro::bronze_host {
 
@@ -45,198 +43,163 @@ engine::Settings* store() {
     return eng ? eng->settings() : nullptr;
 }
 
-// ---- JSON out --------------------------------------------------------------
-
-void jsonString(const std::string& s, std::string& out) {
-    out += '"';
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-                    out += buf;
-                } else {
-                    out += c;
-                }
+bool isNumericLiteral(std::string_view s) {
+    if (s.empty()) return false;
+    size_t i = 0;
+    if (s[i] == '-') ++i;
+    if (i >= s.size()) return false;
+    bool haveInt = false;
+    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+        haveInt = true;
+        ++i;
+    }
+    bool haveFrac = false;
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+            haveFrac = true;
+            ++i;
         }
+        if (!haveInt && !haveFrac) return false;
+    } else if (!haveInt) {
+        return false;
     }
-    out += '"';
-}
-
-void jsonNumber(double v, std::string& out) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    out += buf;
-}
-
-void jsonBool(bool v, std::string& out) { out += v ? "true" : "false"; }
-
-void jsonStringList(const std::vector<std::string>& items, std::string& out) {
-    out += '[';
-    for (size_t i = 0; i < items.size(); ++i) {
-        if (i) out += ',';
-        jsonString(items[i], out);
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+        if (i >= s.size() || !std::isdigit(static_cast<unsigned char>(s[i]))) return false;
+        while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
     }
-    out += ']';
+    return i == s.size();
 }
 
-void jsonActions(const std::vector<engine::ActionBinding>& actions, std::string& out) {
-    out += '[';
-    for (size_t i = 0; i < actions.size(); ++i) {
-        if (i) out += ',';
-        out += "{\"action\":";
-        jsonString(actions[i].action, out);
-        out += ",\"keys\":";
-        jsonStringList(actions[i].keys, out);
-        out += '}';
+ev::Value typedFromString(const std::string& text) {
+    if (text.empty()) return ev::undefined();
+    if (text == "true") return ev::fromBool(true);
+    if (text == "false") return ev::fromBool(false);
+    if (isNumericLiteral(text)) {
+        return ev::fromDouble(std::strtod(text.c_str(), nullptr));
     }
-    out += ']';
-}
-
-void jsonGraphics(const engine::GraphicsSettings& g, std::string& out) {
-    out += "{\"width\":"; jsonNumber(g.width, out);
-    out += ",\"height\":"; jsonNumber(g.height, out);
-    out += ",\"fullscreen\":"; jsonBool(g.fullscreen, out);
-    out += ",\"vsync\":"; jsonBool(g.vsync, out);
-    out += ",\"resizable\":"; jsonBool(g.resizable, out);
-    out += ",\"maxFps\":"; jsonNumber(g.maxFps, out);
-    out += '}';
-}
-
-void jsonAudio(const engine::AudioSettings& a, std::string& out) {
-    out += "{\"masterVolume\":"; jsonNumber(a.masterVolume, out);
-    out += ",\"musicVolume\":"; jsonNumber(a.musicVolume, out);
-    out += ",\"sfxVolume\":"; jsonNumber(a.sfxVolume, out);
-    out += ",\"muted\":"; jsonBool(a.muted, out);
-    out += '}';
-}
-
-void jsonInput(const engine::InputSettings& i, std::string& out) {
-    out += "{\"scrollSpeed\":"; jsonNumber(i.scrollSpeed, out);
-    out += ",\"doubleClickThresholdMs\":"; jsonNumber(i.doubleClickThresholdMs, out);
-    out += ",\"doubleClickDistancePx\":"; jsonNumber(i.doubleClickDistancePx, out);
-    out += '}';
-}
-
-void jsonAppearance(const engine::AppearanceSettings& a, std::string& out) {
-    out += "{\"colorScheme\":";
-    jsonString(a.colorScheme, out);
-    out += '}';
-}
-
-// An app's own category: every custom key under `<category>.`, its text as
-// stored. The wrapper types each value the way it types a single get.
-void jsonCustomCategory(const engine::SettingsData& data, const std::string& category,
-                        std::string& out) {
-    const std::string prefix = category + ".";
-    out += '{';
-    bool first = true;
-    for (const auto& [key, value] : data.custom) {
-        if (key.compare(0, prefix.size(), prefix) != 0) continue;
-        if (!first) out += ',';
-        first = false;
-        jsonString(key.substr(prefix.size()), out);
-        out += ':';
-        jsonString(value, out);
+    if (text[0] == '{' || text[0] == '[') {
+        ev::CallResult r = ev::parseJson(text);
+        if (!r.thrown) return r.value;
     }
-    out += '}';
+    return ev::fromUtf8(text);
 }
 
-std::string categoryJson(const engine::SettingsData& data, const std::string& category) {
-    std::string out;
-    if (category == "graphics") jsonGraphics(data.graphics, out);
-    else if (category == "audio") jsonAudio(data.audio, out);
-    else if (category == "input") jsonInput(data.input, out);
-    else if (category == "appearance") jsonAppearance(data.appearance, out);
-    else if (!category.empty()) jsonCustomCategory(data, category, out);
-    else {
-        out += "{\"graphics\":"; jsonGraphics(data.graphics, out);
-        out += ",\"audio\":"; jsonAudio(data.audio, out);
-        out += ",\"input\":"; jsonInput(data.input, out);
-        out += ",\"appearance\":"; jsonAppearance(data.appearance, out);
-        out += '}';
+std::string stringifyJs(ev::Value v) {
+    ev::Persistent vp(v);
+    auto jsonG = ev::globalValue("JSON");
+    if (!jsonG.found || !ev::isObject(jsonG.value)) return "{}";
+    ev::Persistent jp(jsonG.value);
+    ev::Value fn = ev::getProperty(jp.get(), "stringify");
+    if (!ev::isFunction(fn)) return "{}";
+    ev::Value arg = vp.get();
+    ev::CallResult r = ev::call(fn, jp.get(), std::span<const ev::Value>(&arg, 1));
+    if (r.thrown) ev::throwValue(r.value);
+    return ev::isUndefined(r.value) ? std::string() : ev::toUtf8(r.value);
+}
+
+bool isJsArray(ev::Value v) {
+    if (!ev::isObject(v)) return false;
+    ev::Persistent vp(v);
+    auto arrG = ev::globalValue("Array");
+    if (!arrG.found || !ev::isObject(arrG.value)) return false;
+    ev::Persistent ap(arrG.value);
+    ev::Value fn = ev::getProperty(ap.get(), "isArray");
+    if (!ev::isFunction(fn)) return false;
+    ev::Value arg = vp.get();
+    ev::CallResult r = ev::call(fn, ap.get(), std::span<const ev::Value>(&arg, 1));
+    return !r.thrown && ev::toBool(r.value);
+}
+
+std::vector<std::string> readKeyList(ev::Value v, const char* what) {
+    if (ev::isString(v)) {
+        const std::string s = ev::toUtf8(v);
+        if (s.empty()) return {};
+        return {s};
+    }
+    if (!isJsArray(v)) {
+        ev::throwTypeError(std::string(what) + ": keys must be an array of binding strings");
+    }
+    ev::Persistent arr(v);
+    ev::Value lenV = ev::getProperty(arr.get(), "length");
+    const uint32_t len = ev::isNumber(lenV) ? static_cast<uint32_t>(ev::toDouble(lenV)) : 0;
+    std::vector<std::string> out;
+    out.reserve(len);
+    for (uint32_t i = 0; i < len; ++i) {
+        std::string s = ev::toUtf8(ev::getElement(arr.get(), i));
+        if (!s.empty()) out.push_back(std::move(s));
     }
     return out;
 }
 
-std::vector<std::string> splitLines(const char* joined) {
-    std::vector<std::string> keys;
-    std::istringstream ss(joined);
-    std::string k;
-    while (std::getline(ss, k, '\n')) {
-        if (!k.empty()) keys.push_back(k);
+ev::Value buildGraphics(const engine::GraphicsSettings& g) {
+    ev::ObjectBuilder o;
+    o.set("width", static_cast<double>(g.width));
+    o.set("height", static_cast<double>(g.height));
+    o.set("fullscreen", g.fullscreen);
+    o.set("vsync", g.vsync);
+    o.set("resizable", g.resizable);
+    o.set("maxFps", static_cast<double>(g.maxFps));
+    return o.build();
+}
+
+ev::Value buildAudio(const engine::AudioSettings& a) {
+    ev::ObjectBuilder o;
+    o.set("masterVolume", static_cast<double>(a.masterVolume));
+    o.set("musicVolume", static_cast<double>(a.musicVolume));
+    o.set("sfxVolume", static_cast<double>(a.sfxVolume));
+    o.set("muted", a.muted);
+    return o.build();
+}
+
+ev::Value buildInput(const engine::InputSettings& i) {
+    ev::ObjectBuilder o;
+    o.set("scrollSpeed", static_cast<double>(i.scrollSpeed));
+    o.set("doubleClickThresholdMs", static_cast<double>(i.doubleClickThresholdMs));
+    o.set("doubleClickDistancePx", static_cast<double>(i.doubleClickDistancePx));
+    return o.build();
+}
+
+ev::Value buildAppearance(const engine::AppearanceSettings& a) {
+    ev::ObjectBuilder o;
+    o.set("colorScheme", a.colorScheme);
+    return o.build();
+}
+
+ev::Value buildCustomCategory(const engine::SettingsData& data, const std::string& category) {
+    const std::string prefix = category + ".";
+    ev::ObjectBuilder o;
+    for (const auto& [key, value] : data.custom) {
+        if (key.compare(0, prefix.size(), prefix) != 0) continue;
+        ev::Persistent tv(typedFromString(value));
+        o.set(key.substr(prefix.size()), tv.get());
     }
-    return keys;
+    return o.build();
 }
 
-// ---- the natives -----------------------------------------------------------
-
-const char* get(const char* key) {
-    auto* s = store();
-    return natives::strResult(s ? s->getString(key) : std::string());
-}
-
-const char* getAllJson(const char* category) {
-    auto* s = store();
-    if (!s) return "null";
-    return natives::strResult(categoryJson(s->current(), category));
-}
-
-// Defaults are the engine + bro.json layer, exposed for graphics only (the
-// one category a settings panel offers "reset to defaults" against).
-const char* getDefaultsJson(const char* category) {
-    auto* s = store();
-    if (!s) return "null";
-    const std::string cat = category;
-    std::string out;
-    if (cat == "graphics") {
-        jsonGraphics(s->graphicsDefaults(), out);
-    } else if (cat.empty()) {
-        out += "{\"graphics\":";
-        jsonGraphics(s->graphicsDefaults(), out);
-        out += '}';
-    } else {
-        out = "{}";
+ev::Value buildActions(const std::vector<engine::ActionBinding>& actions) {
+    ev::ArrayBuilder arr;
+    for (const auto& a : actions) {
+        ev::ArrayBuilder keys;
+        for (const auto& k : a.keys) keys.push(k);
+        ev::ObjectBuilder o;
+        o.set("action", a.action);
+        o.set("keys", keys.build());
+        arr.push(o.build());
     }
-    return natives::strResult(std::move(out));
+    return arr.build();
 }
 
 // `models.dirs` names folders bro reads model weights from, and an app's own
 // grants count them as readable from its next launch on: setting it is
 // reading them, so each asks the host's gate first (host_access.h).
-void requireSettingAccess(const char* key, const char* value) {
-    if (std::string_view(key) != "models.dirs") return;
+void requireSettingAccess(std::string_view key, const std::string& value) {
+    if (key != "models.dirs") return;
     for (const std::string& dir : util::modelDirs(value)) requirePathAccess(dir, false);
 }
 
-void setString(const char* key, const char* value) {
-    requireSettingAccess(key, value);
-    if (auto* s = store()) s->setUser(key, std::string(value));
-}
-void setNumber(const char* key, double value) { if (auto* s = store()) s->setUser(key, value); }
-void setBool(const char* key, bool value) { if (auto* s = store()) s->setUser(key, value); }
-void setDefaultString(const char* key, const char* value) {
-    requireSettingAccess(key, value);
-    if (auto* s = store()) s->setDefault(key, std::string(value));
-}
-void setDefaultNumber(const char* key, double value) { if (auto* s = store()) s->setDefault(key, value); }
-void setDefaultBool(const char* key, bool value) { if (auto* s = store()) s->setDefault(key, value); }
-
-// "" resets everything, a name one category.
-void reset(const char* category) {
-    auto* s = store();
-    if (!s) return;
-    if (*category) s->resetCategory(category);
-    else s->resetAll();
-}
-
-// deadzone < 0: none given, the store's default stands.
 // An action bound to a gamepad control needs controllers read (they are not
 // at startup: Engine::useGamepads).
 void useGamepadsFor(const std::vector<std::string>& keys) {
@@ -248,77 +211,194 @@ void useGamepadsFor(const std::vector<std::string>& keys) {
     }
 }
 
-void defineAction(const char* action, const char* keysJoined, double deadzone) {
+void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV) {
+    ev::Persistent kp(keyV);
+    ev::Persistent vp(valV);
+    const std::string key = ev::toUtf8(kp.get());
+    if (ev::isUndefined(vp.get())) {
+        ev::throwTypeError("bro.settings: a value is required for " + key);
+    }
     auto* s = store();
-    if (!s) return;
-    auto keys = splitLines(keysJoined);
+    if (ev::isBool(vp.get())) {
+        if (!s) return;
+        const bool b = ev::toBool(vp.get());
+        if (isDefault) s->setDefault(key, b);
+        else s->setUser(key, b);
+    } else if (ev::isNumber(vp.get())) {
+        if (!s) return;
+        const double d = ev::toDouble(vp.get());
+        if (isDefault) s->setDefault(key, d);
+        else s->setUser(key, d);
+    } else if (ev::isString(vp.get())) {
+        const std::string str = ev::toUtf8(vp.get());
+        requireSettingAccess(key, str);
+        if (!s) return;
+        if (isDefault) s->setDefault(key, str);
+        else s->setUser(key, str);
+    } else {
+        const std::string json = stringifyJs(vp.get());
+        requireSettingAccess(key, json);
+        if (!s) return;
+        if (isDefault) s->setDefault(key, json);
+        else s->setUser(key, json);
+    }
+}
+
+// ---- the bindings ----------------------------------------------------------
+
+ev::Value settingsGetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string key = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    auto* s = store();
+    return typedFromString(s ? s->getString(key) : std::string());
+}
+
+ev::Value settingsGetAllFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* s = store();
+    if (!s) return ev::createObject();
+    const std::string cat = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
+    const engine::SettingsData data = s->current();
+    if (cat == "graphics") return buildGraphics(data.graphics);
+    if (cat == "audio") return buildAudio(data.audio);
+    if (cat == "input") return buildInput(data.input);
+    if (cat == "appearance") return buildAppearance(data.appearance);
+    if (!cat.empty()) return buildCustomCategory(data, cat);
+
+    ev::ObjectBuilder o;
+    o.set("graphics", buildGraphics(data.graphics));
+    o.set("audio", buildAudio(data.audio));
+    o.set("input", buildInput(data.input));
+    o.set("appearance", buildAppearance(data.appearance));
+    return o.build();
+}
+
+ev::Value settingsGetDefaultsFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* s = store();
+    if (!s) return ev::createObject();
+    const std::string cat = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
+    if (cat == "graphics") return buildGraphics(s->graphicsDefaults());
+    if (cat.empty()) {
+        ev::ObjectBuilder o;
+        o.set("graphics", buildGraphics(s->graphicsDefaults()));
+        return o.build();
+    }
+    return ev::createObject();
+}
+
+ev::Value settingsSetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    writeSetting(false,
+                 args.empty() ? ev::undefined() : args[0],
+                 args.size() > 1 ? args[1] : ev::undefined());
+    return ev::undefined();
+}
+
+ev::Value settingsSetDefaultFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    writeSetting(true,
+                 args.empty() ? ev::undefined() : args[0],
+                 args.size() > 1 ? args[1] : ev::undefined());
+    return ev::undefined();
+}
+
+ev::Value settingsResetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* s = store();
+    if (!s) return ev::undefined();
+    const std::string cat = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
+    if (!cat.empty()) s->resetCategory(cat);
+    else s->resetAll();
+    return ev::undefined();
+}
+
+ev::Value settingsDefineActionFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    ev::Persistent nameP(args.empty() ? ev::undefined() : args[0]);
+    ev::Persistent keysP(args.size() > 1 ? args[1] : ev::undefined());
+    ev::Persistent optsP(args.size() > 2 ? args[2] : ev::undefined());
+    const std::string action = ev::toUtf8(nameP.get());
+    std::vector<std::string> keys = readKeyList(keysP.get(), "bro.settings.defineAction");
+    double deadzone = -1.0;
+    if (!ev::isNull(optsP.get()) && ev::isObject(optsP.get())) {
+        ev::Value dz = ev::getProperty(optsP.get(), "deadzone");
+        if (ev::isNumber(dz)) deadzone = ev::toDouble(dz);
+    }
+    auto* s = store();
+    if (!s) return ev::undefined();
     useGamepadsFor(keys);
     s->defineAction(action, keys);
     if (deadzone >= 0.0) s->setActionDeadzone(action, static_cast<float>(deadzone));
+    return ev::undefined();
 }
 
-void rebindAction(const char* action, const char* keysJoined) {
-    auto keys = splitLines(keysJoined);
+ev::Value settingsRebindActionFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    ev::Persistent nameP(args.empty() ? ev::undefined() : args[0]);
+    ev::Persistent keysP(args.size() > 1 ? args[1] : ev::undefined());
+    const std::string action = ev::toUtf8(nameP.get());
+    std::vector<std::string> keys = readKeyList(keysP.get(), "bro.settings.rebindAction");
     useGamepadsFor(keys);
     if (auto* s = store()) s->rebindAction(action, keys);
+    return ev::undefined();
 }
 
-void resetAction(const char* action) { if (auto* s = store()) s->resetAction(action); }
-void resetAllActions() { if (auto* s = store()) s->resetAllActions(); }
+ev::Value settingsResetActionFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    if (auto* s = store()) s->resetAction(action);
+    return ev::undefined();
+}
 
-const char* actionKeysJson(const char* action) {
+void settingsResetAllActions() {
+    if (auto* s = store()) s->resetAllActions();
+}
+
+ev::Value settingsGetActionKeysFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* s = store();
-    std::string out;
-    jsonStringList(s ? s->getKeysForAction(action) : std::vector<std::string>{}, out);
-    return natives::strResult(std::move(out));
+    ev::ArrayBuilder arr;
+    if (s) {
+        for (const auto& k : s->getKeysForAction(action)) arr.push(k);
+    }
+    return arr.build();
 }
 
-// "" for no action: the wrapper answers null, as documented.
-const char* keyAction(const char* key) {
+ev::Value settingsGetKeyActionFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string key = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* s = store();
-    return natives::strResult(s ? s->getActionForKey(key) : std::string());
+    const std::string a = s ? s->getActionForKey(key) : std::string();
+    return a.empty() ? ev::null() : ev::fromUtf8(a);
 }
 
-double actionStrength(const char* action) {
+ev::Value settingsGetActionStrengthFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* eng = hostEngine();
-    return eng ? static_cast<double>(eng->actionStrength(action)) : 0.0;
+    return ev::fromDouble(eng ? static_cast<double>(eng->actionStrength(action)) : 0.0);
 }
 
-bool isActionPressed(const char* action) {
+ev::Value settingsIsActionPressedFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* eng = hostEngine();
-    return eng && eng->actionPressed(action);
+    return ev::fromBool(eng && eng->actionPressed(action));
 }
 
-const char* actionsJson() {
+ev::Value settingsGetActions() {
     auto* s = store();
-    std::string out;
-    jsonActions(s ? s->getActions() : std::vector<engine::ActionBinding>{}, out);
-    return natives::strResult(std::move(out));
+    return buildActions(s ? s->getActions() : std::vector<engine::ActionBinding>{});
 }
 
-const char* appActionsJson() {
+ev::Value settingsGetAppActions() {
     auto* s = store();
-    std::string out;
-    jsonActions(s ? s->getAppActions() : std::vector<engine::ActionBinding>{}, out);
-    return natives::strResult(std::move(out));
+    return buildActions(s ? s->getAppActions() : std::vector<engine::ActionBinding>{});
 }
 
-const char* displayModesJson() {
+ev::Value settingsGetDisplayModes() {
     auto* eng = hostEngine();
     auto* win = eng ? eng->window() : nullptr;
-    std::string out = "[";
+    ev::ArrayBuilder arr;
     if (win) {
-        auto modes = win->getDisplayModes();
-        for (size_t i = 0; i < modes.size(); ++i) {
-            if (i) out += ',';
-            out += "{\"width\":"; jsonNumber(modes[i].width, out);
-            out += ",\"height\":"; jsonNumber(modes[i].height, out);
-            out += ",\"refreshRate\":"; jsonNumber(modes[i].refreshRate, out);
-            out += '}';
+        for (const auto& m : win->getDisplayModes()) {
+            ev::ObjectBuilder o;
+            o.set("width", static_cast<double>(m.width));
+            o.set("height", static_cast<double>(m.height));
+            o.set("refreshRate", m.refreshRate);
+            arr.push(o.build());
         }
     }
-    out += ']';
-    return natives::strResult(std::move(out));
+    return arr.build();
 }
 
 // ---- the change callback ---------------------------------------------------
@@ -328,12 +408,41 @@ const char* displayModesJson() {
 // against a runtime whose statics may already be gone.
 ev::Persistent* g_onChange = nullptr;
 
-void onChange(uint64_t fnBits) {
+ev::Value settingsOnChangeFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || !ev::isFunction(args[0])) {
+        ev::throwTypeError("bro.settings.onChange: listener must be a function");
+    }
     if (!g_onChange) g_onChange = new ev::Persistent();
-    g_onChange->set(ev::fromBits(fnBits));
+    g_onChange->set(args[0]);
+    return ev::undefined();
 }
 
 }  // namespace
+
+void installSettingsApi(ev::Value broRoot) {
+    ev::Persistent root(broRoot);
+    ev::Value settingsObj = ev::getProperty(root.get(), "settings");
+    if (!ev::isObject(settingsObj)) return;
+    ev::bindNamespace(settingsObj, "bro.settings")
+        .rawFn("get", 1, &settingsGetFn)
+        .rawFn("getAll", 1, &settingsGetAllFn)
+        .rawFn("getDefaults", 1, &settingsGetDefaultsFn)
+        .rawFn("set", 2, &settingsSetFn)
+        .rawFn("setDefault", 2, &settingsSetDefaultFn)
+        .rawFn("reset", 1, &settingsResetFn)
+        .rawFn("defineAction", 3, &settingsDefineActionFn)
+        .rawFn("rebindAction", 2, &settingsRebindActionFn)
+        .rawFn("resetAction", 1, &settingsResetActionFn)
+        .fn<&settingsResetAllActions>("resetAllActions")
+        .rawFn("getActionKeys", 1, &settingsGetActionKeysFn)
+        .rawFn("getKeyAction", 1, &settingsGetKeyActionFn)
+        .rawFn("getActionStrength", 1, &settingsGetActionStrengthFn)
+        .rawFn("isActionPressed", 1, &settingsIsActionPressedFn)
+        .fn<&settingsGetActions>("getActions")
+        .fn<&settingsGetAppActions>("getAppActions")
+        .fn<&settingsGetDisplayModes>("getDisplayModes")
+        .rawFn("onChange", 1, &settingsOnChangeFn);
+}
 
 // The engine's observer fires INSIDE the setUser that made the change — which
 // is inside the compiled program's own call to setNumber/setString/setBool.
@@ -356,39 +465,5 @@ void installSettingsObserver(engine::Engine& engine) {
         });
     });
 }
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-const char* bro_settings_get(const char* key) { return get(key); }
-const char* bro_settings_getAllJson(const char* category) { return getAllJson(category); }
-const char* bro_settings_getDefaultsJson(const char* category) { return getDefaultsJson(category); }
-void bro_settings_setString(const char* key, const char* value) { setString(key, value); }
-void bro_settings_setNumber(const char* key, double value) { setNumber(key, value); }
-void bro_settings_setBool(const char* key, bool value) { setBool(key, value); }
-void bro_settings_setDefaultString(const char* key, const char* value) { setDefaultString(key, value); }
-void bro_settings_setDefaultNumber(const char* key, double value) { setDefaultNumber(key, value); }
-void bro_settings_setDefaultBool(const char* key, bool value) { setDefaultBool(key, value); }
-void bro_settings_reset(const char* category) { reset(category); }
-void bro_settings_defineAction(const char* action, const char* keysJoined, double deadzone) { defineAction(action, keysJoined, deadzone); }
-void bro_settings_rebindAction(const char* action, const char* keysJoined) { rebindAction(action, keysJoined); }
-void bro_settings_resetAction(const char* action) { resetAction(action); }
-void bro_settings_resetAllActions(void) { resetAllActions(); }
-const char* bro_settings_actionKeysJson(const char* action) { return actionKeysJson(action); }
-const char* bro_settings_keyAction(const char* key) { return keyAction(key); }
-double bro_settings_actionStrength(const char* action) { return actionStrength(action); }
-bool bro_settings_isActionPressed(const char* action) { return isActionPressed(action); }
-const char* bro_settings_actionsJson(void) { return actionsJson(); }
-const char* bro_settings_appActionsJson(void) { return appActionsJson(); }
-const char* bro_settings_displayModesJson(void) { return displayModesJson(); }
-void bro_settings_onChange(uint64_t listener) { onChange(listener); }
-
-}  // extern "C"
-
-namespace bro::bronze_host {
-
 
 }  // namespace bro::bronze_host

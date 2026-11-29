@@ -118,17 +118,11 @@ void installBroRoots(engine::Engine& engine) {
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
-        makeRoot({"window", "settings", "splash", "viewport", "perf", "bronze",
-                   "menu", "settingsUI", "inspector", "mesh", "net", "rigging",
+        makeRoot({"window", "mesh", "net", "rigging",
                    "animation", "terrain", "tile_world", "lighting", "scene", "lm",
                    "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                    "flora", "tensor", "models", "dynamics"}));
-    {
-        ev::Persistent scene(ev::createObject());
-        Value perf = ev::getProperty(native->get(), "perf");
-        ev::setProperty(perf, "scene", scene.get());
-    }
     publish("bro", *bro);
     publish("__bro", *dunder);
     publish("__bro_native", *native);
@@ -246,7 +240,9 @@ void installBroRoots(engine::Engine& engine) {
     installVisionComputeApi(native->get());
     installModelsNativeApi(native->get());
     installSettingsObserver(engine);
-    installBroCoreModule();
+    installWindowApi(bro->get(), native->get());
+    installSettingsApi(bro->get());
+    installDunderBroApi(dunder->get());
     installModelsModule();
     installDynamicsModule();
     registerProfilerMainThread();

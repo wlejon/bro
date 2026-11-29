@@ -59,5 +59,8 @@ void installProfilerApi(Value broRoot);
 void installMotionApi(Value broRoot);
 void installVisionComputeApi(Value nativeRoot);
 void installModelsNativeApi(Value nativeRoot);
+void installDunderBroApi(Value dunderRoot);
+void installSettingsApi(Value broRoot);
+void installWindowApi(Value broRoot, Value nativeRoot);
 
 }  // namespace bro::bronze_host

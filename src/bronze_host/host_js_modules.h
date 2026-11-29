@@ -72,11 +72,6 @@ void installImageGpuModule();
 // bro.vision.wildlife. Main realm and Worker realms, after the sibling APIs
 // built `bro.vision`.
 void installVisionWildlifeModule();
-// js/bro_core.js: the public bro.time / bro.window / bro.settings /
-// bro.appDir surface and the panels' __bro.*, assembled over the natives
-// under __bro_native. Entered by installBroRoots (host_bro_root.cpp) after
-// the roots and natives are registered; lifts nothing.
-void installBroCoreModule();
 // The 3D family (terrain, tile_world, lighting,
 // gizmo, animation, scene) and js/net.js:
 // each enters its module after installBroRoots and lifts the classes it defined.

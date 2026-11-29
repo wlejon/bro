@@ -1,0 +1,641 @@
+// Desktop integration, focus/blur events, screen capture, tray, hotkeys,
+// single-instance, and headless test hooks for `bro.window` +
+// `__bro_native.window`. Split from native_window.cpp to keep files focused.
+
+#include "bronze_host/native_window.h"
+#include "bronze_host/native_window_internal.h"
+#include "bronze_host/host_access.h"
+#include "bronze_host/host_compartment.h"
+#include "bronze_host/host_runtime.h"
+#include "embed/embed_bind.h"
+#include "embed/embed_object_builder.h"
+#include "engine/app_runtime.h"
+#include "engine/engine.h"
+#include "platform/desktop_bell.h"
+#include "platform/desktop_hotkeys.h"
+#include "platform/desktop_notifications.h"
+#include "platform/desktop_progress.h"
+#include "platform/desktop_single_instance.h"
+#include "platform/desktop_tray.h"
+#include "platform/window.h"
+#include "util/log.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace ev = bronze::embed;
+
+namespace bro::bronze_host {
+
+namespace {
+
+ev::Persistent* g_broWinObj = nullptr;
+ev::Persistent* g_onFocusHandler = nullptr;
+ev::Persistent* g_onBlurHandler = nullptr;
+std::vector<ev::Persistent*> g_focusListeners;
+std::vector<ev::Persistent*> g_blurListeners;
+
+std::map<std::string, ev::Persistent*> g_trayItemCallbacks;
+std::map<uint32_t, ev::Persistent*> g_hotkeyCallbacks;
+ev::Persistent* g_singleInstanceCallback = nullptr;
+bool g_simulatedHookMasked = false;
+
+PerCompartment& captureDesktopSlot() {
+    static PerCompartment s_slot;
+    return s_slot;
+}
+
+void requireIconAccess(const char* icon) {
+    if (!icon || !*icon || !ev::accessGateActive()) return;
+    const std::string s(icon);
+    std::error_code ec;
+    const bool namesFile =
+        s.find_first_of("/\\") != std::string::npos ||
+        std::filesystem::exists(std::filesystem::path(std::u8string(s.begin(), s.end())), ec);
+    if (namesFile) requirePathAccess(s, false);
+}
+
+std::string jsonEscapeString(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+        }
+    }
+    out += '"';
+    return out;
+}
+
+ev::Value makeErrorWithCode(const std::string& msg, const char* code) {
+    ev::Persistent msgP(ev::fromUtf8(msg));
+    ev::Persistent errVal(ev::createObject());
+    auto ctor = ev::globalValue("Error");
+    if (ctor.found && ev::isFunction(ctor.value)) {
+        ev::Persistent cP(ctor.value);
+        ev::Value arg = msgP.get();
+        ev::CallResult r = ev::construct(cP.get(), std::span<const ev::Value>(&arg, 1));
+        if (!r.thrown) errVal.set(r.value);
+    }
+    ev::Persistent codeP(ev::fromUtf8(code));
+    ev::setProperty(errVal.get(), "code", codeP.get());
+    return errVal.get();
+}
+
+ev::Value rejectWithError(const std::string& msg, const char* code) {
+    ev::Persistent errP(makeErrorWithCode(msg, code));
+    auto promG = ev::globalValue("Promise");
+    if (promG.found && ev::isObject(promG.value)) {
+        ev::Persistent promP(promG.value);
+        ev::Value rejFn = ev::getProperty(promP.get(), "reject");
+        if (ev::isFunction(rejFn)) {
+            ev::Value arg = errP.get();
+            ev::CallResult r = ev::call(rejFn, promP.get(), std::span<const ev::Value>(&arg, 1));
+            if (!r.thrown) return r.value;
+        }
+    }
+    ev::throwValue(errP.get());
+}
+
+void addListenerTo(std::vector<ev::Persistent*>& list, ev::Value fn) {
+    const uint64_t bits = ev::toBits(fn);
+    for (ev::Persistent* p : list) {
+        if (p && ev::toBits(p->get()) == bits) return;
+    }
+    list.push_back(new ev::Persistent(fn));
+}
+
+void removeListenerFrom(std::vector<ev::Persistent*>& list, ev::Value fn) {
+    const uint64_t bits = ev::toBits(fn);
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i] && ev::toBits(list[i]->get()) == bits) {
+            delete list[i];
+            list.erase(list.begin() + static_cast<ptrdiff_t>(i));
+            return;
+        }
+    }
+}
+
+void clearMapCallbacks(std::map<std::string, ev::Persistent*>& m) {
+    for (auto& [k, p] : m) delete p;
+    m.clear();
+}
+
+// ---- focus & blur ----------------------------------------------------------
+
+ev::Value onFocusGet() {
+    return (g_onFocusHandler && ev::isFunction(g_onFocusHandler->get()))
+        ? g_onFocusHandler->get() : ev::null();
+}
+
+void onFocusSet(ev::Value cb) {
+    if (!g_onFocusHandler) g_onFocusHandler = new ev::Persistent();
+    g_onFocusHandler->set(ev::isFunction(cb) ? cb : ev::null());
+}
+
+ev::Value onBlurGet() {
+    return (g_onBlurHandler && ev::isFunction(g_onBlurHandler->get()))
+        ? g_onBlurHandler->get() : ev::null();
+}
+
+void onBlurSet(ev::Value cb) {
+    if (!g_onBlurHandler) g_onBlurHandler = new ev::Persistent();
+    g_onBlurHandler->set(ev::isFunction(cb) ? cb : ev::null());
+}
+
+ev::Value winAddEventListenerFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.size() < 2 || !ev::isFunction(args[1])) return ev::undefined();
+    ev::Persistent fnP(args[1]);
+    const std::string type = ev::toUtf8(args[0]);
+    if (type == "focus") addListenerTo(g_focusListeners, fnP.get());
+    else if (type == "blur") addListenerTo(g_blurListeners, fnP.get());
+    return ev::undefined();
+}
+
+ev::Value winRemoveEventListenerFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.size() < 2) return ev::undefined();
+    ev::Persistent fnP(args[1]);
+    const std::string type = ev::toUtf8(args[0]);
+    if (type == "focus") removeListenerFrom(g_focusListeners, fnP.get());
+    else if (type == "blur") removeListenerFrom(g_blurListeners, fnP.get());
+    return ev::undefined();
+}
+
+// ---- flash / beep / progress / notify --------------------------------------
+
+ev::Value flashFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const bool on = (args.empty() || ev::isUndefined(args[0])) ? true : ev::toBool(args[0]);
+    if (auto* child = windowChildHost()) {
+        return ev::fromBool(child->window ? child->window->flash(on) : true);
+    }
+    if (auto* w = windowCurrentPlatform()) {
+        return ev::fromBool(w->flash(on));
+    }
+    return ev::fromBool(true);
+}
+
+bool beepFn() {
+    return platform::desktop::beep();
+}
+
+int32_t parseProgressState(ev::Value v) {
+    if (ev::isString(v)) {
+        std::string s = ev::toUtf8(v);
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (s == "normal") return 1;
+        if (s == "error") return 2;
+        if (s == "indeterminate") return 3;
+        if (s == "paused") return 4;
+        return 0;
+    }
+    if (ev::isNumber(v)) {
+        const double d = ev::toDouble(v);
+        if (!std::isfinite(d)) return 0;
+        const int32_t s = static_cast<int32_t>(std::floor(d));
+        return std::max(0, std::min(4, s));
+    }
+    return 0;
+}
+
+ev::Value setProgressFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const int32_t s = args.empty() ? 0 : parseProgressState(args[0]);
+    int32_t v = 0;
+    if (args.size() > 1) {
+        const double d = ev::toDouble(args[1]);
+        if (std::isfinite(d)) {
+            v = std::max(0, std::min(100, static_cast<int32_t>(std::floor(d))));
+        }
+    }
+    auto* w = windowCurrentPlatform();
+    return ev::fromBool(
+        platform::desktop::setTaskbarProgress(w, static_cast<platform::desktop::ProgressState>(s), v));
+}
+
+ev::Value notifyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        ev::throwTypeError("bro.window.notify: title is required");
+    }
+    ev::Persistent titleP(args[0]);
+    ev::Persistent bodyP(args.size() > 1 ? args[1] : ev::undefined());
+    ev::Persistent optsP(args.size() > 2 ? args[2] : ev::undefined());
+
+    const std::string title = ev::toUtf8(titleP.get());
+    const std::string body = !ev::isUndefined(bodyP.get()) ? ev::toUtf8(bodyP.get()) : std::string();
+
+    platform::desktop::NotificationOptions opts;
+    if (!ev::isNull(optsP.get()) && ev::isObject(optsP.get())) {
+        ev::Value iconV = ev::getProperty(optsP.get(), "icon");
+        if (ev::toBool(iconV)) opts.icon = ev::toUtf8(iconV);
+        ev::Value toV = ev::getProperty(optsP.get(), "timeout");
+        if (ev::isNumber(toV)) opts.timeoutMs = static_cast<int32_t>(std::floor(ev::toDouble(toV)));
+        ev::Value silV = ev::getProperty(optsP.get(), "silent");
+        opts.silent = ev::toBool(silV);
+        ev::Value repV = ev::getProperty(optsP.get(), "replacesId");
+        if (ev::isNumber(repV)) opts.replacesId = static_cast<uint32_t>(ev::toDouble(repV));
+        ev::Value payV = ev::getProperty(optsP.get(), "payload");
+        if (!ev::isUndefined(payV)) opts.payload = ev::toUtf8(payV);
+
+        ev::Value actV = ev::getProperty(optsP.get(), "actions");
+        if (!ev::isNull(actV) && ev::isObject(actV)) {
+            ev::Persistent actP(actV);
+            ev::Value lenV = ev::getProperty(actP.get(), "length");
+            if (ev::isNumber(lenV)) {
+                const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+                for (uint32_t i = 0; i < len; ++i) {
+                    ev::Value itemV = ev::getElement(actP.get(), i);
+                    if (ev::isNull(itemV) || !ev::isObject(itemV)) continue;
+                    ev::Persistent itemP(itemV);
+                    ev::Value aV = ev::getProperty(itemP.get(), "action");
+                    if (ev::isUndefined(aV)) continue;
+                    const std::string aId = ev::toUtf8(aV);
+                    if (aId.empty()) continue;
+                    ev::Value tV = ev::getProperty(itemP.get(), "title");
+                    const std::string aTitle = ev::isUndefined(tV) ? aId : ev::toUtf8(tV);
+                    opts.actions.push_back({aId, aTitle});
+                }
+            }
+        }
+    }
+
+    requireIconAccess(opts.icon.c_str());
+    const engine::AppRuntimeInfo& app = engine::currentApp();
+    opts.appId = app.id;
+    opts.appName = app.manifest.name.empty() ? app.id : app.manifest.name;
+    auto* w = windowCurrentPlatform();
+    return ev::fromDouble(
+        static_cast<double>(platform::desktop::showNotification(w, title, body, opts)));
+}
+
+// ---- tray ------------------------------------------------------------------
+
+ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || ev::isNull(args[0]) || !ev::isObject(args[0])) {
+        ev::throwTypeError("bro.window.setTray: options object required");
+    }
+    ev::Persistent optsP(args[0]);
+    platform::desktop::TrayConfig config;
+    ev::Value iconV = ev::getProperty(optsP.get(), "icon");
+    if (ev::toBool(iconV)) config.icon = ev::toUtf8(iconV);
+    ev::Value tipV = ev::getProperty(optsP.get(), "tooltip");
+    if (ev::toBool(tipV)) config.tooltip = ev::toUtf8(tipV);
+
+    clearMapCallbacks(g_trayItemCallbacks);
+    ev::Value menuV = ev::getProperty(optsP.get(), "menu");
+    if (!ev::isNull(menuV) && ev::isObject(menuV)) {
+        ev::Persistent menuP(menuV);
+        ev::Value lenV = ev::getProperty(menuP.get(), "length");
+        if (ev::isNumber(lenV)) {
+            const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+            for (uint32_t i = 0; i < len; ++i) {
+                ev::Value itemV = ev::getElement(menuP.get(), i);
+                if (ev::isNull(itemV) || !ev::isObject(itemV)) continue;
+                ev::Persistent itemP(itemV);
+                ev::Value idV = ev::getProperty(itemP.get(), "id");
+                const std::string id = ev::toBool(idV) ? ev::toUtf8(idV) : ("item_" + std::to_string(i));
+                ev::Value clickV = ev::getProperty(itemP.get(), "click");
+                if (ev::isFunction(clickV)) {
+                    g_trayItemCallbacks[id] = new ev::Persistent(clickV);
+                }
+            }
+        }
+    }
+
+    requireIconAccess(config.icon.c_str());
+    return ev::fromBool(platform::desktop::setTray(windowCurrentPlatform(), config));
+}
+
+bool removeTrayFn() {
+    clearMapCallbacks(g_trayItemCallbacks);
+    return platform::desktop::removeTray();
+}
+
+bool hasTrayFn() { return platform::desktop::hasTray(); }
+bool isTrayAvailableFn() { return platform::desktop::isTrayAvailable(); }
+
+// ---- captureScreen ---------------------------------------------------------
+
+ev::Value captureScreenFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    ev::Value arg0 = args.empty() ? ev::undefined() : args[0];
+    if (!ev::isNull(arg0) && ev::isObject(arg0)) {
+        ev::Value fn = captureDesktopSlot().get();
+        if (!ev::isFunction(fn)) {
+            return rejectWithError("bro.window.captureScreen: desktop capture is not available in this realm",
+                                   "ENOTSUP");
+        }
+        ev::Persistent fnP(fn);
+        ev::Persistent optsP(arg0);
+        ev::Value callArg = optsP.get();
+        ev::CallResult r = ev::call(fnP.get(), ev::undefined(), std::span<const ev::Value>(&callArg, 1));
+        if (r.thrown) ev::throwValue(r.value);
+        return r.value;
+    }
+
+    const std::string path =
+        (ev::isUndefined(arg0) || ev::isNull(arg0)) ? std::string() : ev::toUtf8(arg0);
+    auto* eng = hostEngine();
+    if (!eng) return ev::null();
+    if (!path.empty()) requirePathAccess(path, true);
+    const std::string target = !path.empty() ? path : engine::Engine::defaultScreenCapturePath();
+    std::string why;
+    if (!eng->captureScreen(target, &why)) {
+        LOG_WARN("bro.window.captureScreen('%s') failed: %s", target.c_str(), why.c_str());
+        return ev::null();
+    }
+    return ev::fromUtf8(target);
+}
+
+// ---- global hotkeys --------------------------------------------------------
+
+ev::Value registerGlobalHotkeyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || !ev::isString(args[0])) {
+        ev::throwTypeError("bro.window.registerGlobalHotkey: accelerator string required");
+    }
+    const std::string accel = ev::toUtf8(args[0]);
+    if (accel.empty()) {
+        ev::throwTypeError("bro.window.registerGlobalHotkey: accelerator string required");
+    }
+    if (args.size() < 2 || !ev::isFunction(args[1])) {
+        ev::throwTypeError("bro.window.registerGlobalHotkey: callback function required");
+    }
+    ev::Persistent cbP(args[1]);
+    bool grab = false;
+    if (args.size() > 2 && !ev::isNull(args[2]) && ev::isObject(args[2])) {
+        ev::Value gV = ev::getProperty(args[2], "grab");
+        grab = ev::toBool(gV);
+    }
+
+    platform::desktop::HotkeyOptions opts;
+    opts.grab = grab;
+    const uint32_t id = platform::desktop::registerGlobalHotkey(
+        windowCurrentPlatform(), accel, [accel](uint32_t hid) {
+            auto it = g_hotkeyCallbacks.find(hid);
+            if (it == g_hotkeyCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
+            ev::Persistent cbLocal(it->second->get());
+            ev::ObjectBuilder evObj;
+            evObj.set("id", static_cast<double>(hid));
+            evObj.set("accelerator", accel);
+            ev::Persistent arg(evObj.build());
+            ev::Value a = arg.get();
+            ev::CallResult r = ev::call(cbLocal.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+            if (r.thrown) reportBronzeError("bro.window.registerGlobalHotkey", r.value);
+        }, opts);
+    if (id > 0) {
+        delete g_hotkeyCallbacks[id];
+        g_hotkeyCallbacks[id] = new ev::Persistent(cbP.get());
+    }
+    return ev::fromDouble(static_cast<double>(id));
+}
+
+bool unregisterGlobalHotkeyFn(double idVal) {
+    const uint32_t id = static_cast<uint32_t>(idVal);
+    if (auto it = g_hotkeyCallbacks.find(id); it != g_hotkeyCallbacks.end()) {
+        delete it->second;
+        g_hotkeyCallbacks.erase(it);
+    }
+    return platform::desktop::unregisterGlobalHotkey(id);
+}
+
+void unregisterAllGlobalHotkeysFn() {
+    for (auto& [k, p] : g_hotkeyCallbacks) delete p;
+    g_hotkeyCallbacks.clear();
+    platform::desktop::unregisterAllGlobalHotkeys();
+}
+
+// ---- single instance -------------------------------------------------------
+
+ev::Value requestSingleInstanceFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || ev::isNull(args[0]) || !ev::isObject(args[0])) {
+        ev::throwTypeError("bro.window.requestSingleInstance: options object required");
+    }
+    ev::Persistent optsP(args[0]);
+    ev::Value nameV = ev::getProperty(optsP.get(), "name");
+    const std::string name = ev::toBool(nameV) ? ev::toUtf8(nameV) : "default";
+
+    ev::Value onInstV = ev::getProperty(optsP.get(), "onInstance");
+    if (!g_singleInstanceCallback) g_singleInstanceCallback = new ev::Persistent();
+    g_singleInstanceCallback->set(ev::isFunction(onInstV) ? onInstV : ev::null());
+
+    std::string argsJson = "[";
+    ev::Value argsV = ev::getProperty(optsP.get(), "args");
+    if (!ev::isNull(argsV) && ev::isObject(argsV)) {
+        ev::Persistent arrP(argsV);
+        ev::Value lenV = ev::getProperty(arrP.get(), "length");
+        if (ev::isNumber(lenV)) {
+            const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+            for (uint32_t i = 0; i < len; ++i) {
+                if (i) argsJson += ',';
+                argsJson += jsonEscapeString(ev::toUtf8(ev::getElement(arrP.get(), i)));
+            }
+        }
+    }
+    argsJson += ']';
+
+    if (engine::currentApp().singleInstance) return ev::fromBool(true);
+    std::vector<std::string> currentArgs{argsJson};
+    const bool ok = platform::desktop::requestSingleInstance(
+        name.empty() ? "bro_app" : name, currentArgs,
+        [](const std::vector<std::string>& handed) {
+            dispatchWindowSingleInstance(handed.empty() ? std::string("[]") : handed[0]);
+        });
+    return ev::fromBool(ok);
+}
+
+void shutdownSingleInstanceFn() {
+    if (g_singleInstanceCallback) g_singleInstanceCallback->set(ev::null());
+    platform::desktop::shutdownSingleInstance();
+}
+
+// ---- headless / test hooks (__bro_native.window) ---------------------------
+
+void simulateFocusFn(bool gained) {
+    if (auto* eng = hostEngine()) {
+        eng->setWindowFocused(gained);
+        eng->dispatchWindowFocusChange(gained);
+    } else {
+        dispatchWindowFocus(gained);
+    }
+}
+
+void resetBeepCountFn() { platform::desktop::resetHeadlessBeepCount(); }
+int32_t getBeepCountFn() { return static_cast<int32_t>(platform::desktop::getHeadlessBeepCount()); }
+int32_t getProgressStateFn() { return static_cast<int32_t>(platform::desktop::getHeadlessProgressState()); }
+int32_t getProgressValueFn() { return platform::desktop::getHeadlessProgressValue(); }
+void clearNotificationsFn() { platform::desktop::clearRecordedNotifications(); }
+int32_t getNotificationCountFn() { return static_cast<int32_t>(platform::desktop::getRecordedNotifications().size()); }
+
+std::string getLastNotificationTitleFn() {
+    auto list = platform::desktop::getRecordedNotifications();
+    return list.empty() ? std::string() : list.back().title;
+}
+
+std::string getLastNotificationBodyFn() {
+    auto list = platform::desktop::getRecordedNotifications();
+    return list.empty() ? std::string() : list.back().body;
+}
+
+void simulateTrayClickFn(std::string_view itemId) {
+    const std::string key(itemId);
+    auto it = g_trayItemCallbacks.find(key);
+    if (it == g_trayItemCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
+    ev::Persistent cbP(it->second->get());
+    ev::ObjectBuilder evObj;
+    evObj.set("id", key);
+    ev::Persistent arg(evObj.build());
+    ev::Value a = arg.get();
+    ev::CallResult r = ev::call(cbP.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+    if (r.thrown) reportBronzeError("bro.window.tray", r.value);
+}
+
+bool simulateGlobalHotkeyFn(std::string_view accelerator) {
+    return platform::desktop::simulateGlobalHotkey(std::string(accelerator));
+}
+
+bool simulateSingleInstanceFn(std::string_view /*name*/, std::string_view argsJson) {
+    return dispatchWindowSingleInstance(argsJson.empty() ? std::string("[]") : std::string(argsJson));
+}
+
+int32_t simulateHotkeyKeyFn(std::string_view key, std::string_view mods,
+                            int32_t code, bool down, bool repeat) {
+    auto k = platform::desktop::hotkeyKeyFromNames(std::string(key), std::string(mods),
+                                                   static_cast<uint32_t>(code), down, repeat);
+    auto r = platform::desktop::routeHotkeyKey(k);
+    return (r.consumed ? 1 : 0) | (r.fired ? 2 : 0) | (r.grabbed ? 4 : 0);
+}
+
+int32_t simulateShellHookKeyFn(std::string_view key, std::string_view mods,
+                               int32_t code, bool down, bool repeat, bool shellForeground) {
+    namespace pd = platform::desktop;
+    auto k = pd::hotkeyKeyFromNames(std::string(key), std::string(mods),
+                                    static_cast<uint32_t>(code), down, repeat);
+    auto r = pd::routeHotkeyKey(k);
+    auto a = pd::shellHookAction(k, r, shellForeground, g_simulatedHookMasked);
+    if (a.mask) g_simulatedHookMasked = true;
+    if (!(k.mods & (pd::hotkey_mod::Alt | pd::hotkey_mod::Meta))) g_simulatedHookMasked = false;
+    return (r.consumed ? 1 : 0) | (r.fired ? 2 : 0) | (r.grabbed ? 4 : 0) | (a.suppress ? 8 : 0) |
+           (a.mask ? 16 : 0) | (a.replayRelease ? 32 : 0) | (a.forward ? 64 : 0);
+}
+
+void resetHotkeyKeysFn() {
+    platform::desktop::resetHotkeyKeyState();
+    g_simulatedHookMasked = false;
+}
+
+}  // namespace
+
+void dispatchWindowFocus(bool gained) {
+    const char* type = gained ? "focus" : "blur";
+    ev::ObjectBuilder evObj;
+    evObj.set("type", type);
+    evObj.set("target", g_broWinObj ? g_broWinObj->get() : ev::undefined());
+    ev::Persistent evP(evObj.build());
+
+    ev::Persistent* handler = gained ? g_onFocusHandler : g_onBlurHandler;
+    if (handler && ev::isFunction(handler->get())) {
+        ev::Persistent cb(handler->get());
+        ev::Value a = evP.get();
+        ev::CallResult r = ev::call(cb.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+        if (r.thrown) reportBronzeError("bro.window.focus", r.value);
+    }
+
+    const auto& list = gained ? g_focusListeners : g_blurListeners;
+    std::vector<std::unique_ptr<ev::Persistent>> snap;
+    snap.reserve(list.size());
+    for (ev::Persistent* p : list) {
+        if (p && ev::isFunction(p->get())) snap.push_back(std::make_unique<ev::Persistent>(p->get()));
+    }
+    for (const auto& cb : snap) {
+        ev::Value a = evP.get();
+        ev::CallResult r = ev::call(cb->get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+        if (r.thrown) reportBronzeError("bro.window.focus", r.value);
+    }
+}
+
+bool dispatchWindowSingleInstance(const std::string& argsJson) {
+    if (!g_singleInstanceCallback || !ev::isFunction(g_singleInstanceCallback->get())) {
+        return false;
+    }
+    ev::Persistent cbP(g_singleInstanceCallback->get());
+    ev::CallResult parsed = ev::parseJson(argsJson.empty() ? std::string("[]") : argsJson);
+    ev::Persistent argsP(!parsed.thrown ? parsed.value : ev::makeArray());
+    ev::Value a = argsP.get();
+    ev::CallResult r = ev::call(cbP.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+    if (r.thrown) reportBronzeError("bro.window.singleInstance", r.value);
+    return true;
+}
+
+void installWindowDesktopApi(ev::Value winObj, ev::Value nativeWinObj) {
+    ev::Persistent winP(winObj);
+    ev::Persistent natP(nativeWinObj);
+
+    if (!g_broWinObj) g_broWinObj = new ev::Persistent();
+    g_broWinObj->set(winP.get());
+
+    // Capture _captureDesktop installed by installBroWindowScreenCapture and hide the private hook.
+    ev::Value capFn = ev::getProperty(winP.get(), "_captureDesktop");
+    if (!ev::isUndefined(capFn)) {
+        captureDesktopSlot().set(capFn);
+        ev::deleteProperty(winP.get(), "_captureDesktop");
+    }
+
+    ev::bindNamespace(winP.get(), "bro.window")
+        .prop<&onFocusGet, &onFocusSet>("onfocus")
+        .prop<&onBlurGet, &onBlurSet>("onblur")
+        .rawFn("addEventListener", 2, &winAddEventListenerFn)
+        .rawFn("removeEventListener", 2, &winRemoveEventListenerFn)
+        .rawFn("flash", 1, &flashFn)
+        .rawFn("requestAttention", 1, &flashFn)
+        .fn<&beepFn>("beep")
+        .rawFn("setProgress", 2, &setProgressFn)
+        .rawFn("notify", 3, &notifyFn)
+        .rawFn("setTray", 1, &setTrayFn)
+        .fn<&removeTrayFn>("removeTray")
+        .fn<&hasTrayFn>("hasTray")
+        .fn<&isTrayAvailableFn>("isTrayAvailable")
+        .rawFn("captureScreen", 1, &captureScreenFn)
+        .rawFn("registerGlobalHotkey", 3, &registerGlobalHotkeyFn)
+        .fn<&unregisterGlobalHotkeyFn>("unregisterGlobalHotkey")
+        .fn<&unregisterAllGlobalHotkeysFn>("unregisterAllGlobalHotkeys")
+        .rawFn("requestSingleInstance", 1, &requestSingleInstanceFn)
+        .fn<&shutdownSingleInstanceFn>("shutdownSingleInstance");
+
+    if (ev::isObject(natP.get())) {
+        ev::bindNamespace(natP.get(), "__bro_native.window")
+            .fn<&simulateFocusFn>("simulateFocus")
+            .fn<&resetBeepCountFn>("resetBeepCount")
+            .fn<&getBeepCountFn>("getBeepCount")
+            .fn<&getProgressStateFn>("getProgressState")
+            .fn<&getProgressValueFn>("getProgressValue")
+            .fn<&clearNotificationsFn>("clearNotifications")
+            .fn<&getNotificationCountFn>("getNotificationCount")
+            .fn<&getLastNotificationTitleFn>("getLastNotificationTitle")
+            .fn<&getLastNotificationBodyFn>("getLastNotificationBody")
+            .fn<&simulateTrayClickFn>("simulateTrayClick")
+            .fn<&simulateGlobalHotkeyFn>("simulateGlobalHotkey")
+            .fn<&simulateSingleInstanceFn>("simulateSingleInstance")
+            .fn<&simulateHotkeyKeyFn>("simulateHotkeyKey")
+            .fn<&simulateShellHookKeyFn>("simulateShellHookKey")
+            .fn<&resetHotkeyKeysFn>("resetHotkeyKeys");
+    }
+}
+
+}  // namespace bro::bronze_host

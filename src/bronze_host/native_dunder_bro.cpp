@@ -1,27 +1,22 @@
-// `__bro_native.{splash,viewport,perf,bronze,menu,settingsUI,inspector}` —
+// `__bro.{splash,viewport,perf,bronze,menu,settingsUI,inspector}` —
 // the system panels' private surface (docs/system-panels.md), every member a
 // read of engine state or a call into it. system/perf.html, nav.html,
 // menu.html, splash.html, inspector.html and panel-runtime.js are the
-// consumers; js/bro_core.js shapes what they read from these pieces.
-//
-// The perf telemetry is GETTERS OVER THE ENGINE'S OWN COUNTERS: the engine
-// computes its 500 ms frame statistics for itself and answers them here, and
-// perf.html reads them each tick and writes its own DOM. No C++ writes a
-// panel's document.
-//
-// The secondary-window list crosses as scalar pieces by index over the live
-// vector, the menu tree and the inspector's node trees as JSON the engine
-// side already knows how to emit.
+// consumers.
 
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_runtime.h"
-#include "bronze_host/host_natives.h"
 #include "bronze_host/host_telemetry.h"
+#include "embed/embed_bind.h"
+#include "embed/embed_object_builder.h"
 #include "engine/engine.h"
 #include "scene/scene_renderer.h"
-#include "natives/dunder_bro/native_dunder_bro_decl.h"
 
-#include <cstdio>
+#include <cstdint>
+#include <span>
 #include <string>
+
+namespace ev = bronze::embed;
 
 namespace bro::bronze_host {
 
@@ -29,10 +24,19 @@ namespace {
 
 // ---- splash / viewport -----------------------------------------------------
 
-void splashDismiss() { if (auto* eng = hostEngine()) eng->dismissSplash(); }
+void splashDismiss() {
+    if (auto* eng = hostEngine()) eng->dismissSplash();
+}
 
-double viewportWidth() { auto* eng = hostEngine(); return eng ? eng->viewportWidth() : 1920; }
-double viewportHeight() { auto* eng = hostEngine(); return eng ? eng->viewportHeight() : 1080; }
+double viewportWidth() {
+    auto* eng = hostEngine();
+    return eng ? eng->viewportWidth() : 1920.0;
+}
+
+double viewportHeight() {
+    auto* eng = hostEngine();
+    return eng ? eng->viewportHeight() : 1080.0;
+}
 
 // ---- perf ------------------------------------------------------------------
 
@@ -44,49 +48,50 @@ double perfRaster() { auto* eng = hostEngine(); return eng ? eng->perfRasterMs()
 double perfGpu() { auto* eng = hostEngine(); return eng ? eng->perfGpuMs() : 0.0; }
 double perfDraw() { auto* eng = hostEngine(); return eng ? eng->perfDrawMs() : 0.0; }
 
-const engine::WindowHost* windowAt(int32_t i) {
-    auto* eng = hostEngine();
-    if (!eng || i < 0) return nullptr;
-    const auto& hosts = eng->windowHosts();
-    if (static_cast<size_t>(i) >= hosts.size()) return nullptr;
-    return hosts[static_cast<size_t>(i)].get();
+ev::Value perfWindowsGet() {
+    ev::ArrayBuilder arr;
+    if (auto* eng = hostEngine()) {
+        for (const auto& w : eng->windowHosts()) {
+            ev::ObjectBuilder o;
+            o.set("id", static_cast<double>(w->id));
+            o.set("title", w->opts.title);
+            o.set("width", static_cast<double>(w->width));
+            o.set("height", static_cast<double>(w->height));
+            o.set("focused", w->focused);
+            o.set("minimized", w->minimized);
+            arr.push(o.build());
+        }
+    }
+    return arr.build();
 }
-
-int32_t windowCount() {
-    auto* eng = hostEngine();
-    return eng ? static_cast<int32_t>(eng->windowHosts().size()) : 0;
-}
-double windowId(int32_t i) { auto* w = windowAt(i); return w ? static_cast<double>(w->id) : 0; }
-const char* windowTitle(int32_t i) {
-    auto* w = windowAt(i);
-    return natives::strResult(w ? w->opts.title : std::string());
-}
-double windowWidth(int32_t i) { auto* w = windowAt(i); return w ? w->width : 0; }
-double windowHeight(int32_t i) { auto* w = windowAt(i); return w ? w->height : 0; }
-bool windowFocused(int32_t i) { auto* w = windowAt(i); return w && w->focused; }
-bool windowMinimized(int32_t i) { auto* w = windowAt(i); return w && w->minimized; }
 
 scene::CullStats cull() {
     auto* eng = hostEngine();
     return eng ? eng->sceneCullStats() : scene::CullStats{};
 }
-double sceneMeshDrawn() { return cull().meshDrawn; }
-double sceneMeshCulled() { return cull().meshCulled; }
-double sceneInstancedDrawn() { return cull().instancedDrawn; }
-double sceneInstancedCulled() { return cull().instancedCulled; }
-double sceneSplatDrawn() { return cull().splatDrawn; }
-double sceneSplatCulled() { return cull().splatCulled; }
-double sceneParticlesDrawn() { return cull().particlesDrawn; }
-double sceneParticlesCulled() { return cull().particlesCulled; }
-double sceneBillboardsDrawn() { return cull().billboardsDrawn; }
-double sceneBillboardsCulled() { return cull().billboardsCulled; }
-double sceneDecalsDrawn() { return cull().decalsDrawn; }
-double sceneDecalsCulled() { return cull().decalsCulled; }
-double sceneShadowDrawn() { return cull().shadowDrawn; }
-double sceneShadowCulled() { return cull().shadowCulled; }
-double sceneShadowPagesNeeded() { return cull().shadowPagesNeeded; }
-double sceneShadowPagesDrawn() { return cull().shadowPagesDrawn; }
-double sceneShadowPagesResident() { return cull().shadowPagesResident; }
+
+ev::Value perfSceneGet() {
+    const scene::CullStats s = cull();
+    ev::ObjectBuilder o;
+    o.set("meshDrawn", static_cast<double>(s.meshDrawn));
+    o.set("meshCulled", static_cast<double>(s.meshCulled));
+    o.set("instancedDrawn", static_cast<double>(s.instancedDrawn));
+    o.set("instancedCulled", static_cast<double>(s.instancedCulled));
+    o.set("splatDrawn", static_cast<double>(s.splatDrawn));
+    o.set("splatCulled", static_cast<double>(s.splatCulled));
+    o.set("particlesDrawn", static_cast<double>(s.particlesDrawn));
+    o.set("particlesCulled", static_cast<double>(s.particlesCulled));
+    o.set("billboardsDrawn", static_cast<double>(s.billboardsDrawn));
+    o.set("billboardsCulled", static_cast<double>(s.billboardsCulled));
+    o.set("decalsDrawn", static_cast<double>(s.decalsDrawn));
+    o.set("decalsCulled", static_cast<double>(s.decalsCulled));
+    o.set("shadowDrawn", static_cast<double>(s.shadowDrawn));
+    o.set("shadowCulled", static_cast<double>(s.shadowCulled));
+    o.set("shadowPagesNeeded", static_cast<double>(s.shadowPagesNeeded));
+    o.set("shadowPagesDrawn", static_cast<double>(s.shadowPagesDrawn));
+    o.set("shadowPagesResident", static_cast<double>(s.shadowPagesResident));
+    return o.build();
+}
 
 // ---- bronze (runtime telemetry) --------------------------------------------
 
@@ -99,182 +104,207 @@ double shapeTransitions() { return static_cast<double>(getHostTelemetry().shapeT
 
 // ---- menu ------------------------------------------------------------------
 
-double menuHeight() { auto* eng = hostEngine(); return eng ? eng->menuBar().height : 28; }
-const char* menuTreeJson() {
+double menuHeight() {
     auto* eng = hostEngine();
-    return natives::strResult(eng ? eng->menuBar().toJSON() : std::string("[]"));
+    return eng ? eng->menuBar().height : 28.0;
 }
-void menuClick(const char* id) { if (auto* eng = hostEngine()) eng->triggerMenuAction(id); }
+
+ev::Value menuGetTree() {
+    auto* eng = hostEngine();
+    ev::CallResult r = ev::parseJson(eng ? eng->menuBar().toJSON() : std::string("[]"));
+    return !r.thrown ? r.value : ev::makeArray();
+}
+
+ev::Value menuClickFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string id = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    if (auto* eng = hostEngine()) eng->triggerMenuAction(id.c_str());
+    return ev::undefined();
+}
 
 // ---- settingsUI ------------------------------------------------------------
 
-void jsonString(const std::string& s, std::string& out) {
-    out += '"';
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-                    out += buf;
-                } else {
-                    out += c;
-                }
-        }
-    }
-    out += '"';
+ev::Value settingsShowFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string name = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    if (auto* eng = hostEngine()) eng->showSystemPanel(name.c_str());
+    return ev::undefined();
 }
 
-void settingsShow(const char* name) { if (auto* eng = hostEngine()) eng->showSystemPanel(name); }
-
-// Every system document as {name, tabLabel, group}; the wrapper filters for
-// getAllPanels (a tab label) and getSettingsPanels (the "settings" group).
-const char* panelsJson() {
-    auto* eng = hostEngine();
-    std::string out = "[";
-    if (eng) {
-        bool first = true;
+ev::Value settingsGetAllPanels() {
+    ev::ArrayBuilder arr;
+    if (auto* eng = hostEngine()) {
         for (const auto& d : eng->systemDocs()) {
-            if (!first) out += ',';
-            first = false;
-            out += "{\"name\":"; jsonString(d.name, out);
-            out += ",\"tabLabel\":"; jsonString(d.tabLabel, out);
-            out += ",\"group\":"; jsonString(d.group, out);
-            out += '}';
+            if (d.tabLabel.empty()) continue;
+            ev::ObjectBuilder o;
+            o.set("name", d.name);
+            o.set("tabLabel", d.tabLabel);
+            arr.push(o.build());
         }
     }
-    out += ']';
-    return natives::strResult(std::move(out));
+    return arr.build();
 }
 
-const char* activePanel() {
-    auto* eng = hostEngine();
-    return natives::strResult(eng ? eng->systemActivePanel() : std::string());
+ev::Value settingsGetSettingsPanels() {
+    ev::ArrayBuilder arr;
+    if (auto* eng = hostEngine()) {
+        for (const auto& d : eng->systemDocs()) {
+            if (d.group != "settings") continue;
+            ev::ObjectBuilder o;
+            o.set("name", d.name);
+            o.set("label", d.tabLabel);
+            arr.push(o.build());
+        }
+    }
+    return arr.build();
 }
+
+std::string activePanel() {
+    auto* eng = hostEngine();
+    return eng ? eng->systemActivePanel() : std::string();
+}
+
 void settingsToggle() { if (auto* eng = hostEngine()) eng->toggleSystemSettings(); }
 bool settingsIsVisible() { auto* eng = hostEngine(); return eng && eng->isSystemVisible(); }
-double contentTop() { auto* eng = hostEngine(); return eng ? eng->contentTop() : 0; }
+
+ev::Value settingsGetViewport() {
+    auto* eng = hostEngine();
+    ev::ObjectBuilder o;
+    o.set("width", viewportWidth());
+    o.set("height", viewportHeight());
+    o.set("contentTop", eng ? static_cast<double>(eng->contentTop()) : 0.0);
+    return o.build();
+}
 
 // ---- inspector -------------------------------------------------------------
 
-bool inspVisible() { auto* eng = hostEngine(); return eng && eng->inspector().visible; }
-const char* inspDock() {
+ev::Value inspGetLayout() {
     auto* eng = hostEngine();
-    return (eng && eng->inspector().dock == engine::InspectorDock::Bottom) ? "bottom" : "right";
+    ev::ObjectBuilder o;
+    o.set("visible", eng && eng->inspector().visible);
+    o.set("dock", (eng && eng->inspector().dock == engine::InspectorDock::Bottom) ? "bottom" : "right");
+    o.set("width", eng ? static_cast<double>(eng->inspector().width) : 320.0);
+    o.set("height", eng ? static_cast<double>(eng->inspector().height) : 280.0);
+    o.set("pickerMode", eng && eng->inspector().pickerMode);
+    o.set("viewportWidth", viewportWidth());
+    o.set("viewportHeight", viewportHeight());
+    o.set("menuTop", menuHeight());
+    return o.build();
 }
-double inspWidth() { auto* eng = hostEngine(); return eng ? eng->inspector().width : 320; }
-double inspHeight() { auto* eng = hostEngine(); return eng ? eng->inspector().height : 280; }
-bool inspPickerMode() { auto* eng = hostEngine(); return eng && eng->inspector().pickerMode; }
 
-const char* inspAppTreeJson(int32_t maxDepth) {
+ev::Value inspGetAppTreeFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const int32_t maxDepth = (!args.empty() && !ev::isUndefined(args[0]))
+        ? static_cast<int32_t>(ev::toDouble(args[0]))
+        : 2;
     auto* eng = hostEngine();
-    return natives::strResult(eng ? eng->inspectorAppTreeJson(maxDepth) : std::string("null"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspectorAppTreeJson(maxDepth) : std::string("null"));
+    return !r.thrown ? r.value : ev::null();
 }
-const char* inspChildrenJson(int32_t parentId) {
+
+ev::Value inspGetAppChildren(int32_t id) {
     auto* eng = hostEngine();
-    return natives::strResult(eng ? eng->inspectorChildrenJson(parentId) : std::string("[]"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspectorChildrenJson(id) : std::string("[]"));
+    return !r.thrown ? r.value : ev::makeArray();
 }
-const char* inspSelectedJson() {
+
+ev::Value inspGetSelected() {
     auto* eng = hostEngine();
-    return natives::strResult(eng ? eng->inspectorSelectedJson() : std::string("null"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspectorSelectedJson() : std::string("null"));
+    return !r.thrown ? r.value : ev::null();
 }
-void inspSelect(int32_t id) { if (auto* eng = hostEngine()) eng->inspectorSelectById(id); }
-void inspSetDock(const char* dock) {
+
+void inspSelect(int32_t id) {
+    if (auto* eng = hostEngine()) eng->inspectorSelectById(id);
+}
+
+ev::Value inspSetDockFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string dock = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     if (auto* eng = hostEngine()) {
-        eng->inspectorSetDock(std::string(dock) == "bottom" ? engine::InspectorDock::Bottom
-                                                            : engine::InspectorDock::Right);
+        eng->inspectorSetDock(dock == "bottom" ? engine::InspectorDock::Bottom
+                                             : engine::InspectorDock::Right);
     }
+    return ev::undefined();
 }
-void inspSetSize(double px) { if (auto* eng = hostEngine()) eng->inspectorSetSize(static_cast<int>(px)); }
-void inspSetPickerMode(bool on) { if (auto* eng = hostEngine()) eng->inspectorSetPickerMode(on); }
-void inspToggle() { if (auto* eng = hostEngine()) eng->toggleInspector(); }
+
+void inspSetSize(double px) {
+    if (auto* eng = hostEngine()) eng->inspectorSetSize(static_cast<int>(px));
+}
+
+void inspSetPickerMode(bool on) {
+    if (auto* eng = hostEngine()) eng->inspectorSetPickerMode(on);
+}
+
+void inspToggle() {
+    if (auto* eng = hostEngine()) eng->toggleInspector();
+}
 
 }  // namespace
 
-}  // namespace bro::bronze_host
+void installDunderBroApi(ev::Value dunderRoot) {
+    ev::Persistent root(dunderRoot);
 
-extern "C" {
+    if (ev::Value splash = ev::getProperty(root.get(), "splash"); ev::isObject(splash)) {
+        ev::bindNamespace(splash, "__bro.splash")
+            .fn<&splashDismiss>("dismiss");
+    }
 
-using namespace bro::bronze_host;
+    if (ev::Value viewport = ev::getProperty(root.get(), "viewport"); ev::isObject(viewport)) {
+        ev::bindNamespace(viewport, "__bro.viewport")
+            .prop<&viewportWidth>("width")
+            .prop<&viewportHeight>("height");
+    }
 
-void bro_dunder_bro_splash_dismiss(void) { splashDismiss(); }
+    if (ev::Value perf = ev::getProperty(root.get(), "perf"); ev::isObject(perf)) {
+        ev::bindNamespace(perf, "__bro.perf")
+            .prop<&perfFps>("fps")
+            .prop<&perfFrameTime>("frameTime")
+            .prop<&perfJs>("js")
+            .prop<&perfLayout>("layout")
+            .prop<&perfRaster>("raster")
+            .prop<&perfGpu>("gpu")
+            .prop<&perfDraw>("draw")
+            .prop<&perfWindowsGet>("windows")
+            .prop<&perfSceneGet>("scene");
+    }
 
-double bro_dunder_bro_viewport_width_get(void) { return viewportWidth(); }
-double bro_dunder_bro_viewport_height_get(void) { return viewportHeight(); }
+    if (ev::Value bronze = ev::getProperty(root.get(), "bronze"); ev::isObject(bronze)) {
+        ev::bindNamespace(bronze, "__bro.bronze")
+            .prop<&heapUsedBytes>("heapUsedBytes")
+            .prop<&heapCommittedBytes>("heapCommittedBytes")
+            .prop<&heapReservedBytes>("heapReservedBytes")
+            .prop<&gcCollections>("gcCollections")
+            .prop<&gcPauseNs>("gcPauseNs")
+            .prop<&shapeTransitions>("shapeTransitions");
+    }
 
-double bro_dunder_bro_perf_fps_get(void) { return perfFps(); }
-double bro_dunder_bro_perf_frameTime_get(void) { return perfFrameTime(); }
-double bro_dunder_bro_perf_js_get(void) { return perfJs(); }
-double bro_dunder_bro_perf_layout_get(void) { return perfLayout(); }
-double bro_dunder_bro_perf_raster_get(void) { return perfRaster(); }
-double bro_dunder_bro_perf_gpu_get(void) { return perfGpu(); }
-double bro_dunder_bro_perf_draw_get(void) { return perfDraw(); }
-int32_t bro_dunder_bro_perf_windowCount(void) { return windowCount(); }
-double bro_dunder_bro_perf_windowId(int32_t index) { return windowId(index); }
-const char* bro_dunder_bro_perf_windowTitle(int32_t index) { return windowTitle(index); }
-double bro_dunder_bro_perf_windowWidth(int32_t index) { return windowWidth(index); }
-double bro_dunder_bro_perf_windowHeight(int32_t index) { return windowHeight(index); }
-bool bro_dunder_bro_perf_windowFocused(int32_t index) { return windowFocused(index); }
-bool bro_dunder_bro_perf_windowMinimized(int32_t index) { return windowMinimized(index); }
+    if (ev::Value menu = ev::getProperty(root.get(), "menu"); ev::isObject(menu)) {
+        ev::bindNamespace(menu, "__bro.menu")
+            .fn<&menuHeight>("getHeight")
+            .fn<&menuGetTree>("getTree")
+            .rawFn("click", 1, &menuClickFn);
+    }
 
-double bro_dunder_bro_scene_meshDrawn_get(void) { return sceneMeshDrawn(); }
-double bro_dunder_bro_scene_meshCulled_get(void) { return sceneMeshCulled(); }
-double bro_dunder_bro_scene_instancedDrawn_get(void) { return sceneInstancedDrawn(); }
-double bro_dunder_bro_scene_instancedCulled_get(void) { return sceneInstancedCulled(); }
-double bro_dunder_bro_scene_splatDrawn_get(void) { return sceneSplatDrawn(); }
-double bro_dunder_bro_scene_splatCulled_get(void) { return sceneSplatCulled(); }
-double bro_dunder_bro_scene_particlesDrawn_get(void) { return sceneParticlesDrawn(); }
-double bro_dunder_bro_scene_particlesCulled_get(void) { return sceneParticlesCulled(); }
-double bro_dunder_bro_scene_billboardsDrawn_get(void) { return sceneBillboardsDrawn(); }
-double bro_dunder_bro_scene_billboardsCulled_get(void) { return sceneBillboardsCulled(); }
-double bro_dunder_bro_scene_decalsDrawn_get(void) { return sceneDecalsDrawn(); }
-double bro_dunder_bro_scene_decalsCulled_get(void) { return sceneDecalsCulled(); }
-double bro_dunder_bro_scene_shadowDrawn_get(void) { return sceneShadowDrawn(); }
-double bro_dunder_bro_scene_shadowCulled_get(void) { return sceneShadowCulled(); }
-double bro_dunder_bro_scene_shadowPagesNeeded_get(void) { return sceneShadowPagesNeeded(); }
-double bro_dunder_bro_scene_shadowPagesDrawn_get(void) { return sceneShadowPagesDrawn(); }
-double bro_dunder_bro_scene_shadowPagesResident_get(void) { return sceneShadowPagesResident(); }
+    if (ev::Value settingsUI = ev::getProperty(root.get(), "settingsUI"); ev::isObject(settingsUI)) {
+        ev::bindNamespace(settingsUI, "__bro.settingsUI")
+            .rawFn("show", 1, &settingsShowFn)
+            .fn<&settingsGetAllPanels>("getAllPanels")
+            .fn<&settingsGetSettingsPanels>("getSettingsPanels")
+            .fn<&activePanel>("getActivePanel")
+            .fn<&settingsToggle>("toggle")
+            .fn<&settingsIsVisible>("isVisible")
+            .fn<&settingsGetViewport>("getViewport");
+    }
 
-double bro_dunder_bro_bronze_heapUsedBytes_get(void) { return heapUsedBytes(); }
-double bro_dunder_bro_bronze_heapCommittedBytes_get(void) { return heapCommittedBytes(); }
-double bro_dunder_bro_bronze_heapReservedBytes_get(void) { return heapReservedBytes(); }
-double bro_dunder_bro_bronze_gcCollections_get(void) { return gcCollections(); }
-double bro_dunder_bro_bronze_gcPauseNs_get(void) { return gcPauseNs(); }
-double bro_dunder_bro_bronze_shapeTransitions_get(void) { return shapeTransitions(); }
-
-double bro_dunder_bro_menu_height(void) { return menuHeight(); }
-const char* bro_dunder_bro_menu_treeJson(void) { return menuTreeJson(); }
-void bro_dunder_bro_menu_click(const char* id) { menuClick(id); }
-
-void bro_dunder_bro_settingsUI_show(const char* name) { settingsShow(name); }
-const char* bro_dunder_bro_settingsUI_panelsJson(void) { return panelsJson(); }
-const char* bro_dunder_bro_settingsUI_activePanel(void) { return activePanel(); }
-void bro_dunder_bro_settingsUI_toggle(void) { settingsToggle(); }
-bool bro_dunder_bro_settingsUI_isVisible(void) { return settingsIsVisible(); }
-double bro_dunder_bro_settingsUI_contentTop(void) { return contentTop(); }
-
-bool bro_dunder_bro_inspector_visible_get(void) { return inspVisible(); }
-const char* bro_dunder_bro_inspector_dock_get(void) { return inspDock(); }
-double bro_dunder_bro_inspector_width_get(void) { return inspWidth(); }
-double bro_dunder_bro_inspector_height_get(void) { return inspHeight(); }
-bool bro_dunder_bro_inspector_pickerMode_get(void) { return inspPickerMode(); }
-const char* bro_dunder_bro_inspector_appTreeJson(int32_t maxDepth) { return inspAppTreeJson(maxDepth); }
-const char* bro_dunder_bro_inspector_childrenJson(int32_t parentId) { return inspChildrenJson(parentId); }
-const char* bro_dunder_bro_inspector_selectedJson(void) { return inspSelectedJson(); }
-void bro_dunder_bro_inspector_select(int32_t id) { inspSelect(id); }
-void bro_dunder_bro_inspector_setDock(const char* dock) { inspSetDock(dock); }
-void bro_dunder_bro_inspector_setSize(double px) { inspSetSize(px); }
-void bro_dunder_bro_inspector_setPickerMode(bool on) { inspSetPickerMode(on); }
-void bro_dunder_bro_inspector_toggle(void) { inspToggle(); }
-
-}  // extern "C"
-
-namespace bro::bronze_host {
-
+    if (ev::Value inspector = ev::getProperty(root.get(), "inspector"); ev::isObject(inspector)) {
+        ev::bindNamespace(inspector, "__bro.inspector")
+            .fn<&inspGetLayout>("getLayout")
+            .rawFn("getAppTree", 1, &inspGetAppTreeFn)
+            .fn<&inspGetAppChildren>("getAppChildren")
+            .fn<&inspGetSelected>("getSelected")
+            .fn<&inspSelect>("select")
+            .rawFn("setDock", 1, &inspSetDockFn)
+            .fn<&inspSetSize>("setSize")
+            .fn<&inspSetPickerMode>("setPickerMode")
+            .fn<&inspToggle>("toggle");
+    }
+}
 
 }  // namespace bro::bronze_host

@@ -109,12 +109,9 @@ void setWorkerServerControl(const WorkerServerControl* control);
 // life of the worker's script), so a binding can refuse what only the engine's
 // own thread may touch (the DOM, the composited viewport).
 bool onWorkerThread();
-bool registerWindowNatives(std::string* error);
-bool registerSettingsNatives(std::string* error);
 // bro.models (native_models.cpp): where model weights live;
 // main realm only. js/models.js mounts it (installModelsModule).
 void installModelsModule();
-bool registerDunderBroNatives(std::string* error);
 inline bool registerMeshNatives(std::string*) { return true; }
 bool registerNetNatives(std::string* error);
 inline bool registerRiggingNatives(std::string*) { return true; }
