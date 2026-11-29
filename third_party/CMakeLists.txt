@@ -72,9 +72,11 @@ endif()
 # bro always needs it ON: an app arrives as a module bro LOADS, and host and
 # module must bind to one runtime image. EXCLUDE_FROM_ALL (as for every
 # dependency) keeps bronze's CLI, backend and test binaries out of bro's
-# default target; bronze's own configure requires doctest.
+# default target; bronze's own configure requires doctest. Its CLI, which
+# compiles the engine's and the siblings' JS ahead of time, is likewise only
+# built top-level unless BRONZE_BUILD_CLI asks for it.
 bro_dependency(bronze TARGET bronze_runtime_shared
-               OPTIONS BRONZE_BUILD_SHARED_RUNTIME=ON BRONZE_BUILD_TESTS=OFF)
+               OPTIONS BRONZE_BUILD_SHARED_RUNTIME=ON BRONZE_BUILD_TESTS=OFF BRONZE_BUILD_CLI=ON)
 # Reported, not read: scripts/package-release.sh and the tests/bronze_host
 # scripts take bronze's headers from the tree this names.
 set(BRONZE_DIR "${bronze_SOURCE_DIR}" CACHE PATH "bronze source tree (chosen by bro_dependency)" FORCE)
