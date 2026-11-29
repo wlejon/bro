@@ -6,6 +6,7 @@
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_global_kinds.h"
+#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
@@ -207,6 +208,7 @@ void installNavigatorGlobal() {
         // navigator already exists. Looking the global up per call makes
         // the result the same whichever of the two installs ran first.
         md.def("getUserMedia", 1, [](Value, std::span<const Value> a) {
+            ensureAudioApi();
             ev::GlobalValue native = ev::globalValue("__nativeGetUserMedia");
             if (native.found && ev::isFunction(native.value)) {
                 ev::Persistent fn(native.value);

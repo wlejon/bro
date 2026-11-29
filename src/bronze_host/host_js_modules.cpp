@@ -23,6 +23,7 @@
 
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_brokit.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
@@ -356,7 +357,13 @@ void deferMember(ModuleGroup& g, Value parentIn, const char* member) {
         1));
     ev::deleteProperty(m.parent.get(), member);
     m.parent.set(ev::defineAccessor(m.parent.get(), member, getter.get(), setter.get(), /*enumerable=*/true));
-    g.names.push_back(name);
+    // Only top-level `bro.<ns>` names belong in `g.names` (checked by
+    // markAvailableNamespaces); sub-properties and `__brokit_modules` entries
+    // such as `require('net')` must not shadow `bro.net`.
+    const ev::GlobalValue broG = ev::globalValue("bro");
+    if (broG.found && m.parent.get() == broG.value) {
+        g.names.push_back(name);
+    }
     g.members.push_back(std::move(m));
 }
 
@@ -411,10 +418,21 @@ void ensureMeshApi() {
     if (ModuleGroup* g = findGroup("mesh")) runGroup(*g);
 }
 
+void ensureAudioApi() {
+    if (ModuleGroup* g = findGroup("audio")) runGroup(*g);
+}
+
 void deferVisionWildlifeMember() {
     ModuleGroup* wg = findGroup("vision.wildlife");
     if (wg && !wg->started && wg->members.empty()) {
         deferMember(*wg, broMember("vision"), "wildlife");
+    }
+}
+
+void deferEarLoadClapMember() {
+    ModuleGroup* sg = findGroup("soundml");
+    if (sg && !sg->started) {
+        deferMember(*sg, broMember("ear"), "loadClap");
     }
 }
 
@@ -517,7 +535,6 @@ void installDeferredModules() {
                                "wake", "kws", "sense", "gesture", "listen"}) {
             deferMember(g, bro.get(), ns);
         }
-        deferMember(g, broMember("ear"), "loadClap");
     }
 
     // bro.image.gpu (js/image_gpu.js) on the `bro.image` the roots built.
@@ -593,6 +610,51 @@ void installDeferredModules() {
             ev::setProperty(b.get(), "steam", steam.get());
         });
         deferMember(g, bro.get(), "steam");
+    }
+    {
+        ModuleGroup& g = newGroup("audio", &installAudioJsApi);
+        for (const char* name : {"AudioContext", "webkitAudioContext", "AudioNode", "AudioParam",
+                                 "AudioDestinationNode", "GainNode", "OscillatorNode", "AudioBuffer",
+                                 "AudioBufferSourceNode", "BiquadFilterNode", "AnalyserNode",
+                                 "PannerNode", "StereoPannerNode", "DelayNode",
+                                 "DynamicsCompressorNode", "WaveShaperNode", "ConvolverNode",
+                                 "ChannelSplitterNode", "ChannelMergerNode", "OfflineAudioContext",
+                                 "ConstantSourceNode", "IIRFilterNode",
+                                 "OfflineAudioCompletionEvent", "PeriodicWave", "VoiceAllocator",
+                                 "ModMatrix", "MidiInput", "MediaStream",
+                                 "MediaStreamAudioSourceNode", "Sequence", "SynthGraph",
+                                 "VerifiedDspNode", "__nativeGetUserMedia"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "audio");
+        deferMember(g, bro.get(), "ear");
+    }
+    {
+        ModuleGroup& g = newGroup("brokit.indexeddb", &installBrokitIndexedDbJsApi);
+        for (const char* name : {"indexedDB", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase",
+                                 "IDBTransaction", "IDBObjectStore", "IDBIndex", "IDBCursor",
+                                 "IDBCursorWithValue", "IDBKeyRange"}) {
+            deferGlobal(g, name);
+        }
+    }
+    {
+        ModuleGroup& g = newGroup("brokit.compression", &installBrokitCompressionJsApi);
+        deferGlobal(g, "CompressionStream");
+        deferGlobal(g, "DecompressionStream");
+    }
+    {
+        const ev::Persistent brokitModules(ev::globalValue("__brokit_modules").value);
+        {
+            ModuleGroup& g = newGroup("brokit.sqlite", &installBrokitSqliteJsApi);
+            deferMember(g, brokitModules.get(), "sqlite");
+        }
+        {
+            ModuleGroup& g = newGroup("brokit.net", &installBrokitNetJsApi);
+            deferGlobal(g, "WebSocketServer");
+            for (const char* name : {"net", "dgram", "http", "websocket-server"}) {
+                deferMember(g, brokitModules.get(), name);
+            }
+        }
     }
 }
 

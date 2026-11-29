@@ -240,6 +240,7 @@ void installVisionJsApi() {
 }
 
 void installSoundMlJsApi() {
+    ensureAudioApi();
     ensureTensorApi();
     brosoundml::api::installSoundML();
 }
@@ -258,6 +259,12 @@ void installA11yJsApi() {
     broa11y::api::installA11y();
 }
 
+void installAudioJsApi() {
+    broaudio::api::installAudio();
+    broaudio::api::installEar();
+    deferEarLoadClapMember();
+}
+
 void installSiblingApis(engine::Engine& engine) {
     const bool installHooks = (g_activeSiblingEngine != &engine);
     if (!g_activeSiblingEngine) g_activeSiblingEngine = &engine;
@@ -272,9 +279,7 @@ void installSiblingApis(engine::Engine& engine) {
         return g_activeSiblingEngine ? g_activeSiblingEngine->audioEngine() : nullptr;
     });
     broaudio::api::setPathResolver(&brokit::api::resolveAssetPath);
-    broaudio::api::installAudio();
     broaudio::api::installMic();
-    broaudio::api::installEar();
     installGameAiHooks();
     bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
     brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);

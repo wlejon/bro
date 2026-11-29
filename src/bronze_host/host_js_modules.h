@@ -100,7 +100,9 @@ void ensure3DModules();
 void ensureTensorApi();
 void ensureWebGLGlobals();
 void ensureMeshApi();
+void ensureAudioApi();
 void deferVisionWildlifeMember();
+void deferEarLoadClapMember();
 
 // Lazy sibling JS installers (registered eagerly for hooks/pumps in host_sibling_apis.cpp).
 void installGameAiJsApi();
@@ -114,6 +116,7 @@ void installSoundMlJsApi();
 void installMeshJsApi();
 void installThemesJsApi();
 void installA11yJsApi();
+void installAudioJsApi();
 
 // A compartment's deferred groups, at its teardown.
 void dropModuleGroups(uint64_t compartmentId);

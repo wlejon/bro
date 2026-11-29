@@ -129,6 +129,40 @@ bool askPending(const ev::Persistent& slot) {
 
 }  // namespace
 
+void installBrokitIndexedDbJsApi() {
+    brokit::api::installIndexedDB();
+    brokit::api::installIndexedDBJS();
+    adoptGlobalProperty("indexedDB", ev::GlobalKind::Readonly);
+    for (const char* name : {"IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
+                             "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue",
+                             "IDBKeyRange"}) {
+        adoptGlobalProperty(name);
+    }
+}
+
+void installBrokitCompressionJsApi() {
+    brokit::api::installCompression();
+    adoptGlobalProperty("CompressionStream");
+    adoptGlobalProperty("DecompressionStream");
+}
+
+void installBrokitSqliteJsApi() {
+    brokit::api::installSqlite();
+    brokit::api::installSqliteJS();
+}
+
+void installBrokitNetJsApi() {
+    brokit::api::installNet();
+    brokit::api::installNetJS();
+    brokit::api::installWebSocketServerJS();
+    brokit::api::installHttp();
+    brokit::api::installHttpJS();
+    adoptGlobalProperty("WebSocketServer");
+    if (g_pumps) {
+        g_pumps->netTick.set(globalProperty("__brokit_net_tick"));
+    }
+}
+
 void installBrokitGlobals(engine::Engine& engine) {
     namespace bk = brokit::api;
 
@@ -165,9 +199,6 @@ void installBrokitGlobals(engine::Engine& engine) {
     markProcessBrowser();
     bk::installOS();
     bk::installPath();
-    bk::installIndexedDB();
-    bk::installIndexedDBJS();
-    adoptGlobalProperty("indexedDB", ev::GlobalKind::Readonly);  // readonly attribute
     bk::installReadableStream();
     bk::installFetch();
     bk::installWritableStream();
@@ -181,7 +212,6 @@ void installBrokitGlobals(engine::Engine& engine) {
     bk::installFetchClasses();
     adoptGlobalProperty("fetch");
     bk::installXMLHttpRequest();
-    bk::installCompression();
     bk::installBase64();
     adoptGlobalProperty("btoa");
     adoptGlobalProperty("atob");
@@ -202,13 +232,6 @@ void installBrokitGlobals(engine::Engine& engine) {
     bk::installBuffer();
     adoptGlobalProperty("Buffer");
     adoptGlobalProperty("structuredClone");
-    bk::installNet();
-    bk::installNetJS();
-    bk::installWebSocketServerJS();
-    bk::installHttp();
-    bk::installHttpJS();
-    bk::installSqlite();
-    bk::installSqliteJS();
     bk::installRequire();
     // Not bk::installImage(): broimage_api installs the same typed-array
     // kernels (and the codecs beside them) onto `bro.image`, from
@@ -254,7 +277,6 @@ void installBrokitGlobals(engine::Engine& engine) {
     g_pumps = new BrokitPumps();
     g_pumps->fetchTick.set(globalProperty("__brokit_fetch_tick"));
     g_pumps->wsTick.set(globalProperty("__brokit_ws_tick"));
-    g_pumps->netTick.set(globalProperty("__brokit_net_tick"));
     g_pumps->fsWatchTick.set(globalProperty("__brokit_fs_watch_tick"));
     g_pumps->fsAsyncTick.set(globalProperty("__brokit_fs_async_tick"));
     g_pumps->fetchHasPending.set(globalProperty("__brokit_fetch_has_pending"));

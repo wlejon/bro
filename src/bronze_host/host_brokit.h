@@ -20,6 +20,12 @@ using Value = bronze::Value;
 
 void installBrokitGlobals(engine::Engine& engine);
 
+// Lazy installers invoked on first access by host_js_modules.cpp.
+void installBrokitIndexedDbJsApi();
+void installBrokitCompressionJsApi();
+void installBrokitSqliteJsApi();
+void installBrokitNetJsApi();
+
 // A brokit `File` read off disk (host_file_path.cpp): bytes, the MIME type
 // its extension implies, `lastModified`, and the non-standard `.path` — the
 // object a drop and an <input type=file> pick hand a page. `undefined` for
