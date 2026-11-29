@@ -352,7 +352,7 @@ void installSiblingApis(engine::Engine& engine) {
         // Headless, on its virtual clock, the session's other programs'
         // inhibitors are none of its business.
         engine.addFramePump([eng = &engine] {
-            if (s_activeEngine == eng) {
+            if (g_activeSiblingEngine == eng) {
                 broseat::api::tickIdle(eng->activityClockMs(), eng->lastUserActivityMs(),
                                        eng->hostIdleInhibited(),
                                        eng->displayMode() != engine::DisplayMode::Headless);
@@ -435,7 +435,7 @@ void installSiblingApis(engine::Engine& engine) {
 #if defined(_WIN32)
             // Attached on the window's own thread (this one), once it exists.
             static bool s_shellAttached = false;
-            if (!s_shellAttached && s_winShellBackend && s_activeEngine == eng &&
+            if (!s_shellAttached && s_winShellBackend && g_activeSiblingEngine == eng &&
                 eng->isDesktopShell() && eng->window()) {
                 if (void* hwnd = eng->window()->nativeHandle().hwnd) {
                     s_shellAttached = true;
