@@ -599,9 +599,6 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // such as `Mesh` is read off globalThis at the point of use, never at
     // load.
     installDeferredModules();
-    // bro.server in every mode: bro-server's loop, and in a windowed bro the
-    // members a script that also runs as a hosted server reads.
-    installServerModule();
     // Every feature namespace is mounted now: stamp `available: true` on the
     // compiled-in ones (the stubs already say false).
     markAvailableNamespaces();

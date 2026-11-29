@@ -1,26 +1,18 @@
 // native_motion.cpp — bro.motion: ARDY-G1 text-to-motion over brodiffusion's
-// ardy pipeline and brolm's LLM2Vec text encoder. The C entry points are the
-// ones natives/motion/native_motion_decl.h declares; the dictionary result of
-// generate() sits in a per-thread slot that js/motion.js reads member by
-// member right after the call.
+// ardy pipeline and brolm's LLM2Vec text encoder.
 //
-// The pipeline: load() builds
-// the denoiser + FSQ decoder + generator from an ARDY checkpoint directory and
-// the tokenizer + encoder from a merged LLM2Vec directory; generate() embeds the
-// prompt, samples the hybrid token sequence window by window, detokenizes it to
-// explicit ARDY features and inverts those to posed joints + foot contacts.
-// Everything is synchronous (docs/motion-api.js: run it in a Worker).
-
-#include "natives/motion/native_motion_decl.h"
+// The pipeline: load() builds the denoiser + FSQ decoder + generator from an
+// ARDY checkpoint directory and the tokenizer + encoder from a merged LLM2Vec
+// directory; generate() embeds the prompt, samples the hybrid token sequence
+// window by window, detokenizes it to explicit ARDY features and inverts those
+// to posed joints + foot contacts. Everything is synchronous
+// (docs/motion-api.js: run it in a Worker).
 
 #include "bronze_host/host_access.h"
-#include "bronze_host/host_natives.h"
-#include "embed/embed.h"
-
-#include <cstdint>
-#include <string>
-#include <vector>
-
+#include "bronze_host/host_bro_namespaces.h"
+#include "embed/embed_bind.h"
+#include "embed/embed_object_builder.h"
+#include "embed/embed_typed_array.h"
 #include "util/interrupt.h"
 
 #include <brodiffusion/ardy/denoiser.h>
@@ -34,48 +26,30 @@
 #include <brotensor/safetensors.h>
 #include <brotensor/tensor.h>
 
+#include <cstdint>
 #include <exception>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace ev = bronze::embed;
+namespace bt = ::brotensor;
+namespace st = ::brotensor::safetensors;
+namespace ardy = ::brodiffusion::ardy;
+
+namespace bro::bronze_host::motion_detail {
+
+struct BroArdyMotionPipelineImpl;
+thread_local ev::HostClass g_motionPipelineClass;
+
+}  // namespace bro::bronze_host::motion_detail
 
 namespace {
-
-// The MotionClip the wrapper assembles after generate(): filled by the call,
-// read by the ArdyMotionPipeline_generate_<member> natives until the next one.
-struct MotionGenerateSlot {
-    int32_t              frames = 0;
-    int32_t              joints = 0;
-    double               fps    = 25.0;
-    std::vector<float>   positions;
-    std::vector<int32_t> parents;
-    std::vector<float>   footContacts;
-
-    void clear() {
-        frames = 0;
-        joints = 0;
-        positions.clear();
-        parents.clear();
-        footContacts.clear();
-    }
-};
-
-thread_local MotionGenerateSlot tl_motionSlot;
-
-void fillBuffer(bronze_native_buffer* out, const void* data, std::size_t n) {
-    if (!out) return;
-    out->data    = const_cast<void*>(data);
-    out->length  = static_cast<uint32_t>(n);
-    out->release = nullptr;   // the runtime copies during the call
-    out->ctx     = nullptr;
-}
-
-namespace bt   = ::brotensor;
-namespace st   = ::brotensor::safetensors;
-namespace ardy = ::brodiffusion::ardy;
 
 // Minimal .npy reader for the ARDY stats files: skip the header (magic + version
 // + little-endian header length) and read `n` contiguous scalars.
@@ -128,6 +102,19 @@ const char* deviceName(bt::Device d) {
     }
 }
 
+struct MotionClipData {
+    int32_t frames = 0;
+    int32_t joints = 0;
+    double fps = 25.0;
+    std::vector<float> positions;
+    std::vector<int32_t> parents;
+    std::vector<float> footContacts;
+};
+
+}  // namespace
+
+namespace bro::bronze_host::motion_detail {
+
 struct BroArdyMotionPipelineImpl {
     std::unique_ptr<brolm::llama3::Tokenizer>  tok;
     std::unique_ptr<brolm::llm2vec::Encoder>   enc;
@@ -139,22 +126,36 @@ struct BroArdyMotionPipelineImpl {
     std::string                                deviceName = "CPU";
 
     bool loaded() const { return gen && enc && tok && denoiser; }
+
+    std::string deviceGet() const { return deviceName; }
+
+    ev::Value generateJs(std::optional<ev::Value> textVal, std::optional<ev::Value> optsVal);
 };
+
+}  // namespace bro::bronze_host::motion_detail
+
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::motion_detail::BroArdyMotionPipelineImpl,
+                            bro::bronze_host::motion_detail::g_motionPipelineClass,
+                            "ArdyMotionPipeline");
+
+namespace {
+
+using PipelineImpl = bro::bronze_host::motion_detail::BroArdyMotionPipelineImpl;
 
 // Builds the whole pipeline or throws: a failed load leaves nothing behind
 // (the unique_ptr members unwind), so a second attempt starts from scratch.
-std::unique_ptr<BroArdyMotionPipelineImpl> loadPipeline(const std::string& ckpt,
-                                                        const std::string& tenc,
-                                                        const std::string& dev) {
+std::unique_ptr<PipelineImpl> loadPipeline(const std::string& ckpt,
+                                           const std::string& tenc,
+                                           const std::string& dev) {
     bt::init();
     bt::Device device = autoDevice();
-    if (dev == "cpu")                       device = bt::Device::CPU;
-    else if (dev == "cuda")                 device = bt::Device::CUDA;
-    else if (dev == "metal")                device = bt::Device::Metal;
+    if (dev == "cpu")                        device = bt::Device::CPU;
+    else if (dev == "cuda")                  device = bt::Device::CUDA;
+    else if (dev == "metal")                 device = bt::Device::Metal;
     else if (dev == "vulkan" || dev == "vk") device = bt::Device::VULKAN;
     bt::set_default_device(device);
 
-    auto w = std::make_unique<BroArdyMotionPipelineImpl>();
+    auto w = std::make_unique<PipelineImpl>();
     w->device     = device;
     w->deviceName = deviceName(device);
 
@@ -185,9 +186,8 @@ std::unique_ptr<BroArdyMotionPipelineImpl> loadPipeline(const std::string& ckpt,
 
 // The generation proper; throws std::runtime_error("interrupted") when the
 // process is shutting down mid-run so a long clip does not hold teardown.
-void runGenerate(BroArdyMotionPipelineImpl& w, const std::string& text,
-                 int frames, int steps, float cfg, int seed, float heading,
-                 MotionGenerateSlot& slot) {
+MotionClipData runGenerate(PipelineImpl& w, const std::string& text,
+                           int frames, int steps, float cfg, int seed, float heading) {
     bt::DeviceScope scope(w.device);
 
     std::vector<float> feat;
@@ -217,89 +217,26 @@ void runGenerate(BroArdyMotionPipelineImpl& w, const std::string& text,
     ardy::ArdyMotionRep::Decoded dec = w.rep.inverse(mdbl.data(), F, /*is_normalized=*/true);
     const int J = ardy::ArdyMotionRep::kNumJoints;
 
-    slot.frames = F;
-    slot.joints = J;
-    slot.fps    = w.rep.fps();
+    MotionClipData out;
+    out.frames = F;
+    out.joints = J;
+    out.fps    = w.rep.fps();
 
-    slot.positions.assign(static_cast<std::size_t>(F) * J * 3, 0.0f);
-    for (std::size_t i = 0; i < slot.positions.size() && i < dec.posed_joints.size(); ++i)
-        slot.positions[i] = static_cast<float>(dec.posed_joints[i]);
+    out.positions.assign(static_cast<std::size_t>(F) * J * 3, 0.0f);
+    for (std::size_t i = 0; i < out.positions.size() && i < dec.posed_joints.size(); ++i)
+        out.positions[i] = static_cast<float>(dec.posed_joints[i]);
 
-    slot.footContacts.assign(static_cast<std::size_t>(F) * 4, 0.0f);
-    for (std::size_t i = 0; i < slot.footContacts.size() && i < dec.foot_contacts.size(); ++i)
-        slot.footContacts[i] = static_cast<float>(dec.foot_contacts[i]);
+    out.footContacts.assign(static_cast<std::size_t>(F) * 4, 0.0f);
+    for (std::size_t i = 0; i < out.footContacts.size() && i < dec.foot_contacts.size(); ++i)
+        out.footContacts[i] = static_cast<float>(dec.foot_contacts[i]);
 
-    slot.parents.resize(static_cast<std::size_t>(J));
+    out.parents.resize(static_cast<std::size_t>(J));
     const int* jp = ardy::G1Skeleton::joint_parents();
-    for (int j = 0; j < J; ++j) slot.parents[static_cast<std::size_t>(j)] = jp[j];
+    for (int j = 0; j < J; ++j) out.parents[static_cast<std::size_t>(j)] = jp[j];
+    return out;
 }
 
-}  // namespace
-
-extern "C" {
-
-void bro_motion_ArdyMotionPipeline_dtor(void* self) {
-    delete static_cast<BroArdyMotionPipelineImpl*>(self);
-}
-
-void* bro_motion_ArdyMotionPipeline_ctor(void) {
-    // Never reached from the wrapper (it refuses `new`); instances come from load().
-    return nullptr;
-}
-
-const char* bro_motion_ArdyMotionPipeline_device_get(void* self) {
-    auto* p = static_cast<BroArdyMotionPipelineImpl*>(self);
-    return p ? p->deviceName.c_str() : "CPU";
-}
-
-void bro_motion_ArdyMotionPipeline_generate(void* self, const char* text,
-                                           int32_t opts_frames, int32_t opts_steps,
-                                           double opts_cfg, int32_t opts_seed,
-                                           double opts_heading) {
-    tl_motionSlot.clear();
-    auto* p = static_cast<BroArdyMotionPipelineImpl*>(self);
-    if (!p || !p->loaded()) {
-        ev::throwTypeError("motion: pipeline not loaded");
-        return;
-    }
-    const int frames = opts_frames < 1 ? 1 : opts_frames;
-    const int steps  = opts_steps  < 1 ? 1 : opts_steps;
-    try {
-        runGenerate(*p, text ? text : "", frames, steps,
-                    static_cast<float>(opts_cfg), opts_seed,
-                    static_cast<float>(opts_heading), tl_motionSlot);
-    } catch (const std::exception& e) {
-        tl_motionSlot.clear();
-        ev::throwError(std::string("motion.generate failed: ") + e.what());
-        return;
-    }
-}
-
-int32_t bro_motion_ArdyMotionPipeline_generate_frames(void) {
-    return tl_motionSlot.frames;
-}
-
-int32_t bro_motion_ArdyMotionPipeline_generate_joints(void) {
-    return tl_motionSlot.joints;
-}
-
-double bro_motion_ArdyMotionPipeline_generate_fps(void) {
-    return tl_motionSlot.fps;
-}
-
-void bro_motion_ArdyMotionPipeline_generate_positions(bronze_native_buffer* out) {
-    fillBuffer(out, tl_motionSlot.positions.data(), tl_motionSlot.positions.size());
-}
-
-void bro_motion_ArdyMotionPipeline_generate_parents(bronze_native_buffer* out) {
-    fillBuffer(out, tl_motionSlot.parents.data(), tl_motionSlot.parents.size());
-}
-
-void bro_motion_ArdyMotionPipeline_generate_footContacts(bronze_native_buffer* out) {
-    fillBuffer(out, tl_motionSlot.footContacts.data(), tl_motionSlot.footContacts.size());
-}
-
-void bro_motion_init(void) {
+void motionInitFn() {
     try {
         bt::init();
     } catch (const std::exception& e) {
@@ -307,33 +244,133 @@ void bro_motion_init(void) {
     }
 }
 
-void* bro_motion_load(bool opts_checkpoint_given, const char* opts_checkpoint,
-                      bool opts_textEncoder_given, const char* opts_textEncoder,
-                      bool opts_device_given, const char* opts_device) {
-    // The wrapper only refuses `undefined`; a non-object (load(42)) reaches
-    // here with nothing given, and an empty path is as absent as a missing one.
-    const bool haveCkpt = opts_checkpoint_given && opts_checkpoint && *opts_checkpoint;
-    const bool haveTenc = opts_textEncoder_given && opts_textEncoder && *opts_textEncoder;
-    if (!haveCkpt || !haveTenc) {
-        ev::throwTypeError("load({ checkpoint, textEncoder }): checkpoint and textEncoder "
-                           "paths (strings) are required");
-        return nullptr;
+std::unique_ptr<PipelineImpl> motionLoadFn(std::optional<ev::Value> optsOpt) {
+    if (!optsOpt || ev::isNull(*optsOpt) || !ev::isObject(*optsOpt)) {
+        ev::throwTypeError(
+            "load({ checkpoint, textEncoder }): checkpoint and textEncoder paths (strings) are required");
     }
-    const std::string ckpt = opts_checkpoint;
-    const std::string tenc = opts_textEncoder;
-    const std::string dev  = (opts_device_given && opts_device) ? opts_device : "";
+    ev::Persistent opts(*optsOpt);
+    ev::Value ckptV = ev::getProperty(opts.get(), "checkpoint");
+    ev::Value tencV = ev::getProperty(opts.get(), "textEncoder");
+    ev::Value devV  = ev::getProperty(opts.get(), "device");
+    if (!ev::isString(ckptV) || !ev::isString(tencV)) {
+        ev::throwTypeError(
+            "load({ checkpoint, textEncoder }): checkpoint and textEncoder paths (strings) are required");
+    }
+    const std::string ckpt = ev::toUtf8(ckptV);
+    const std::string tenc = ev::toUtf8(tencV);
+    if (ckpt.empty() || tenc.empty()) {
+        ev::throwTypeError(
+            "load({ checkpoint, textEncoder }): checkpoint and textEncoder paths (strings) are required");
+    }
+    std::string dev;
+    if (!ev::isUndefined(devV)) {
+        dev = ev::toUtf8(devV);
+    }
+
     // Both are read: the host's gate first (host_access.h).
     bro::bronze_host::requirePathAccess(ckpt, false);
     bro::bronze_host::requirePathAccess(tenc, false);
     try {
-        return loadPipeline(ckpt, tenc, dev).release();
+        return loadPipeline(ckpt, tenc, dev);
     } catch (const std::exception& e) {
         ev::throwError(std::string("motion.load failed: ") + e.what());
-        return nullptr;
     }
 }
 
-}  // extern "C"
+}  // namespace
+
+ev::Value bro::bronze_host::motion_detail::BroArdyMotionPipelineImpl::generateJs(
+    std::optional<ev::Value> textVal, std::optional<ev::Value> optsVal) {
+    if (!textVal || ev::isUndefined(*textVal)) {
+        ev::throwTypeError("bro.motion.ArdyMotionPipeline.prototype.generate: text is required");
+    }
+    if (!loaded()) {
+        ev::throwTypeError("motion: pipeline not loaded");
+    }
+
+    int32_t optFrames = 104;
+    int32_t optSteps  = 10;
+    double  optCfg    = 2.5;
+    int32_t optSeed   = 0;
+    double  optHead   = 0.0;
+
+    ev::Persistent optsRoot(ev::undefined());
+    if (optsVal && !ev::isUndefined(*optsVal) && !ev::isNull(*optsVal) && ev::isObject(*optsVal)) {
+        optsRoot.set(*optsVal);
+        auto numOpt = [&](const char* key, double fallback) -> double {
+            ev::Value v = ev::getProperty(optsRoot.get(), key);
+            return ev::isUndefined(v) ? fallback : ev::toDouble(v);
+        };
+        optFrames = static_cast<int32_t>(numOpt("frames", 104.0));
+        optSteps  = static_cast<int32_t>(numOpt("steps", 10.0));
+        optCfg    = numOpt("cfg", 2.5);
+        optSeed   = static_cast<int32_t>(numOpt("seed", 0.0));
+        optHead   = numOpt("heading", 0.0);
+    }
+
+    const std::string text = ev::toUtf8(*textVal);
+    const int frames = optFrames < 1 ? 1 : optFrames;
+    const int steps  = optSteps  < 1 ? 1 : optSteps;
+
+    MotionClipData clip;
+    try {
+        clip = runGenerate(*this, text, frames, steps,
+                           static_cast<float>(optCfg), optSeed,
+                           static_cast<float>(optHead));
+    } catch (const std::exception& e) {
+        ev::throwError(std::string("motion.generate failed: ") + e.what());
+    }
+
+    auto fillF32 = [](const std::vector<float>& vec) -> ev::Value {
+        ev::Value arr = ev::createTypedArray(ev::elements::Float32, static_cast<uint32_t>(vec.size()));
+        if (!vec.empty()) {
+            ev::fillTypedArray(arr, {reinterpret_cast<const uint8_t*>(vec.data()), vec.size() * sizeof(float)});
+        }
+        return arr;
+    };
+
+    ev::Persistent posRoot(fillF32(clip.positions));
+
+    ev::Value parArr = ev::createTypedArray(ev::elements::Int32,
+                                            static_cast<uint32_t>(clip.parents.size()));
+    if (!clip.parents.empty()) {
+        ev::fillTypedArray(parArr, {reinterpret_cast<const uint8_t*>(clip.parents.data()),
+                                    clip.parents.size() * sizeof(int32_t)});
+    }
+    ev::Persistent parRoot(parArr);
+
+    ev::Persistent fcRoot(fillF32(clip.footContacts));
+
+    ev::ObjectBuilder out;
+    out.set("frames", clip.frames);
+    out.set("joints", clip.joints);
+    out.set("fps", clip.fps);
+    out.set("positions", posRoot.get());
+    out.set("parents", parRoot.get());
+    out.set("footContacts", fcRoot.get());
+    return out.build();
+}
 
 namespace bro::bronze_host {
+
+void installMotionApi(ev::Value broRoot) {
+    ev::Persistent root(broRoot);
+    ev::Value motionObj = ev::getProperty(root.get(), "motion");
+    if (!ev::isObject(motionObj)) return;
+    ev::Persistent motionRoot(motionObj);
+
+    ev::Value ctor = ev::bindClass<PipelineImpl>(false)
+        .nonConstructible()
+        .prop<&PipelineImpl::deviceGet>("device")
+        .method<&PipelineImpl::generateJs>("generate")
+        .install()
+        .constructor();
+    ev::setProperty(motionRoot.get(), "ArdyMotionPipeline", ctor);
+
+    ev::bindNamespace(motionRoot.get(), "bro.motion")
+        .fn<&motionInitFn>("init")
+        .fn<&motionLoadFn>("load");
+}
+
 }  // namespace bro::bronze_host

@@ -148,19 +148,13 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dunder_bro.cpp
     native_net.cpp
     natives/net/native_net_register.cpp
-    natives/paths/native_paths_register.cpp
-    natives/models/native_models_register.cpp
     natives/window/native_window_register.cpp
     natives/settings/native_settings_register.cpp
     natives/dunder_bro/native_dunder_bro_register.cpp
     native_motion.cpp
-    natives/motion/native_motion_register.cpp
     native_vision.cpp
-    natives/vision/native_vision_register.cpp
     native_profiler.cpp
-    natives/profiler/native_profiler_register.cpp
     native_server.cpp
-    natives/server/native_server_register.cpp
     host_scene_agent.cpp
     host_math_classes.cpp
     host_math_funcs.cpp
@@ -235,9 +229,6 @@ add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/time
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/paths
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/models
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/window
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/settings
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/dunder_bro
@@ -248,7 +239,6 @@ target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/tile_world
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/lighting
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/animation
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/gizmo
     # tinygltf's json.hpp, from the tinygltf tree bromesh resolved.
     $<$<TARGET_EXISTS:tinygltf>:$<TARGET_PROPERTY:tinygltf,INTERFACE_INCLUDE_DIRECTORIES>>
 )
@@ -550,8 +540,8 @@ else()
     bro_compile_js(notification bro_notification_main)
     bro_compile_js(net_sync   bro_net_sync_main)
     bro_compile_js(image_gpu  bro_image_gpu_main)
-    bro_compile_js(vision_wildlife bro_vision_wildlife_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
+    bro_compile_js(vision_wildlife bro_vision_wildlife_main)
+    bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
     bro_compile_js(bro_core   bro_core_main  NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(net        bro_net_main      NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(dynamics   bro_dynamics_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
@@ -563,10 +553,7 @@ else()
     bro_compile_js(scene_graph bro_scene_graph_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene_extras bro_scene_extras_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene_impostor bro_scene_impostor_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(motion     bro_motion_main     NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(server     bro_server_main     NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(profiler   bro_profiler_main   NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(models     bro_models_main     NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
+    bro_compile_js(models     bro_models_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.

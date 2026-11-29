@@ -1,41 +1,50 @@
-// `__bro_native.paths` — behind bro.appDir, bro.userDataDir and
-// bro.resolvePath (docs/paths-api.js documents them as bro.paths.*; the live
-// names are the bare ones on `bro`, and js/bro_core.js mounts them there).
+// `bro.appDir`, `bro.resolvePath`, `bro.resolveWritePath` directly on `bro`.
 
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_runtime.h"
-#include "bronze_host/host_natives.h"
+#include "embed/embed_bind.h"
 #include "engine/engine.h"
-#include "natives/paths/native_paths_decl.h"
 #include "util/asset_path.h"
-#include "util/user_dirs.h"
 
 #include <filesystem>
-#include <system_error>
 
-extern "C" {
+namespace ev = bronze::embed;
 
-const char* bro_paths_appDir_get(void) {
+namespace {
+
+std::string appDirGet() {
     auto* eng = bro::bronze_host::hostEngine();
-    std::string dir;
     if (eng && !eng->appDir().empty()) {
-        dir = std::filesystem::path(eng->appDir()).make_preferred().string();
+        return std::filesystem::path(eng->appDir()).make_preferred().string();
     }
-    return bro::bronze_host::natives::strResult(std::move(dir));
+    return {};
 }
 
-const char* bro_paths_resolvePath(const char* path) {
-    const std::string resolved = bro::util::resolveAssetPath(path ? path : "");
-    return bro::bronze_host::natives::strResult(std::filesystem::path(resolved).make_preferred().string());
+ev::Value resolvePathFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        ev::throwTypeError("bro.resolvePath: path required");
+    }
+    const std::string resolved = bro::util::resolveAssetPath(ev::toUtf8(args[0]));
+    return ev::fromUtf8(std::filesystem::path(resolved).make_preferred().string());
 }
 
-const char* bro_paths_resolveWritePath(const char* path) {
-    const std::string resolved = bro::util::resolveAssetWritePath(path ? path : "");
-    return bro::bronze_host::natives::strResult(std::filesystem::path(resolved).make_preferred().string());
+ev::Value resolveWritePathFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        ev::throwTypeError("bro.resolveWritePath: path required");
+    }
+    const std::string resolved = bro::util::resolveAssetWritePath(ev::toUtf8(args[0]));
+    return ev::fromUtf8(std::filesystem::path(resolved).make_preferred().string());
 }
 
-}  // extern "C"
+}  // namespace
 
 namespace bro::bronze_host {
 
+void installPathsApi(ev::Value broRoot) {
+    ev::bindNamespace(broRoot, "bro")
+        .prop<&appDirGet>("appDir")
+        .rawFn("resolvePath", 1, &resolvePathFn)
+        .rawFn("resolveWritePath", 1, &resolveWritePathFn);
+}
 
 }  // namespace bro::bronze_host

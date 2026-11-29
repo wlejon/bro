@@ -23,17 +23,6 @@
     const fn = (obj, name, value) =>
         Object.defineProperty(obj, name, { value, writable: true, enumerable: true, configurable: true });
 
-    // ---- bro.appDir / bro.resolvePath ---------------------------------------
-    accessor(bro, 'appDir', () => __bro_native.paths.appDir, undefined);
-    fn(bro, 'resolvePath', function resolvePath(path) {
-        if (path === undefined) throw new TypeError('bro.resolvePath: path required');
-        return __bro_native.paths.resolvePath(String(path));
-    });
-    fn(bro, 'resolveWritePath', function resolveWritePath(path) {
-        if (path === undefined) throw new TypeError('bro.resolveWritePath: path required');
-        return __bro_native.paths.resolveWritePath(String(path));
-    });
-
     // ---- bro.window --------------------------------------------------------
     accessor(bro.window, 'state', () => __bro_native.window.state, undefined);
     accessor(bro.window, 'borderless', () => __bro_native.window.borderless,

@@ -97,7 +97,6 @@ void installSceneAgents();
 // thread (bro-server's tick rate, uptime and stop), and on a Worker's thread
 // the worker's own loop through the control the worker set with
 // setWorkerServerControl before its script ran.
-bool registerServerNatives(std::string* error);
 struct WorkerServerControl {
     std::function<double()> tickRate;
     std::function<void(double)> setTickRate;
@@ -112,10 +111,8 @@ void setWorkerServerControl(const WorkerServerControl* control);
 bool onWorkerThread();
 bool registerWindowNatives(std::string* error);
 bool registerSettingsNatives(std::string* error);
-bool registerPathsNatives(std::string* error);
-// bro.models (native_models.cpp, natives/models/): where model weights live;
+// bro.models (native_models.cpp): where model weights live;
 // main realm only. js/models.js mounts it (installModelsModule).
-bool registerModelsNatives(std::string* error);
 void installModelsModule();
 bool registerDunderBroNatives(std::string* error);
 inline bool registerMeshNatives(std::string*) { return true; }
@@ -137,15 +134,11 @@ bool registerLightingNatives(std::string* error);
 bool registerSceneNatives(std::string* error);
 inline bool registerLmNatives(std::string*) { return true; }
 inline bool registerRaveNatives(std::string*) { return true; }
-bool registerMotionNatives(std::string* error);
-// bro.profiler (native_profiler.cpp, natives/profiler/): bronze's sampling
+// bro.profiler (native_profiler.cpp): bronze's sampling
 // profiler over the threads registered with it — the main thread by
 // registerProfilerMainThread as its realm is built, each Worker's for the
 // life of a ProfilerThreadScope on that thread.
-bool registerProfilerNatives(std::string* error);
 void registerProfilerMainThread();
-// js/profiler.js: bro.profiler over those natives (host_js_modules.cpp).
-void installProfilerModule();
 struct ProfilerThreadScope {
     explicit ProfilerThreadScope(const std::string& name);
     ~ProfilerThreadScope();
@@ -160,9 +153,6 @@ inline bool registerKwsNatives(std::string*) { return true; }
 inline bool registerListenNatives(std::string*) { return true; }
 inline bool registerTriposplatNatives(std::string*) { return true; }
 inline bool registerDiffusionNatives(std::string*) { return true; }
-// __bro_native.vision (native_vision.cpp, natives/vision/): plain compute for
-// js/vision_wildlife.js; every build, main realm and Workers.
-bool registerVisionNatives(std::string* error);
 inline bool registerDiarNatives(std::string*) { return true; }
 inline bool registerSttNatives(std::string*) { return true; }
 inline bool registerTtsNatives(std::string*) { return true; }

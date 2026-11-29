@@ -118,12 +118,12 @@ void installBroRoots(engine::Engine& engine) {
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
-        makeRoot({"server", "window", "settings", "paths", "splash", "viewport", "perf", "bronze",
+        makeRoot({"window", "settings", "splash", "viewport", "perf", "bronze",
                    "menu", "settingsUI", "inspector", "mesh", "net", "rigging",
                    "animation", "terrain", "tile_world", "lighting", "scene", "lm",
-                   "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
+                   "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                   "flora", "tensor", "profiler", "models", "dynamics"}));
+                   "flora", "tensor", "models", "dynamics"}));
     {
         ev::Persistent scene(ev::createObject());
         Value perf = ev::getProperty(native->get(), "perf");
@@ -239,11 +239,16 @@ void installBroRoots(engine::Engine& engine) {
     }
     installTimeApi(bro->get());
     installGizmoApi(bro->get());
+    installPathsApi(bro->get());
+    installServerApi(bro->get());
+    installProfilerApi(bro->get());
+    installMotionApi(bro->get());
+    installVisionComputeApi(native->get());
+    installModelsNativeApi(native->get());
     installSettingsObserver(engine);
     installBroCoreModule();
     installModelsModule();
     installDynamicsModule();
-    installProfilerModule();
     registerProfilerMainThread();
 }
 
@@ -302,13 +307,12 @@ void markAvailableNamespaces() {
 // namespaces (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));
-    auto* native = new ev::Persistent(makeRoot({"net", "server", "motion", "vision", "dynamics"}));
+    auto* native = new ev::Persistent(makeRoot({"net", "vision", "dynamics"}));
     publish("bro", *bro);
     publish("__bro_native", *native);
 
     std::string err;
-    bool ok = registerServerNatives(&err) && registerMotionNatives(&err) && registerVisionNatives(&err) &&
-              registerDynamicsNatives(&err) && registerNetNatives(&err);
+    bool ok = registerDynamicsNatives(&err) && registerNetNatives(&err);
     if (!ok) {
         LOG_ERROR("bronze_host: worker native registration failed: %s", err.c_str());
         return;
@@ -344,10 +348,11 @@ void installWorkerBroRoot() {
         ev::Persistent stub(makeUnavailableNamespace(name, reason));
         ev::setProperty(bro->get(), name, stub.get());
     };
+    installServerApi(bro->get());
+    installMotionApi(bro->get());
+    installVisionComputeApi(native->get());
     installNetSyncModule();
     installNetModule();
-    installMotionModule();
-    installServerModule();
     installDynamicsModule();
     static constexpr const char* kDesktopExtWorker[] = {
         "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",

@@ -53,5 +53,11 @@ Value makeUnavailableNamespace(const std::string& name, const std::string& flag)
 // Directly bound namespaces (embed_bind.h)
 void installTimeApi(Value broRoot);
 void installGizmoApi(Value broRoot);
+void installPathsApi(Value broRoot);
+void installServerApi(Value broRoot);
+void installProfilerApi(Value broRoot);
+void installMotionApi(Value broRoot);
+void installVisionComputeApi(Value nativeRoot);
+void installModelsNativeApi(Value nativeRoot);
 
 }  // namespace bro::bronze_host

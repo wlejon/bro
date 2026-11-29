@@ -7,12 +7,12 @@
 // Main realm only: the setting is the engine's settings store, which only the
 // engine's thread reads. A Worker is handed the directory the page found.
 
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_runtime.h"
-#include "bronze_host/host_natives.h"
+#include "embed/embed_bind.h"
 #include "engine/app_permissions.h"
 #include "engine/engine.h"
 #include "engine/settings.h"
-#include "natives/models/native_models_decl.h"
 #include "util/json_out.h"
 #include "util/model_dirs.h"
 #include "util/model_fetch.h"
@@ -21,8 +21,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace ev = bronze::embed;
 
 namespace {
 
@@ -107,35 +111,31 @@ const char* stateName(ModelFetchJob::State s) {
     return "failed";
 }
 
-}  // namespace
-
-extern "C" {
-
-const char* bro_models_dirs(void) {
+std::string modelsDirs() {
     std::string joined;
     for (const auto& d : currentDirs()) {
         if (!joined.empty()) joined += '\n';
         joined += d;
     }
-    return bro::bronze_host::natives::strResult(std::move(joined));
+    return joined;
 }
 
-const char* bro_models_find(const char* name) {
-    return bro::bronze_host::natives::strResult(
-        bro::util::findModel(name ? name : "", currentDirs()));
+std::string modelsFind(std::optional<std::string_view> name) {
+    return bro::util::findModel(name ? std::string(*name) : std::string{}, currentDirs());
 }
 
-const char* bro_models_sources(void) {
+std::string modelsSources() {
     std::string joined;
     for (const auto& s : bro::util::parseModelSources(settingString("models.sources"))) {
         if (!joined.empty()) joined += '\n';
         joined += s.label;
     }
-    return bro::bronze_host::natives::strResult(std::move(joined));
+    return joined;
 }
 
-int32_t bro_models_fetchStart(const char* name, bool listOnly) {
-    const std::string n = name ? name : "";
+int32_t modelsFetchStart(std::optional<std::string_view> name, std::optional<bool> listOnlyOpt) {
+    const std::string n = name ? std::string(*name) : std::string{};
+    const bool listOnly = listOnlyOpt.value_or(false);
     if (!bro::util::isModelName(n)) return 0;
     Registry& r = registry();
     // Both an install and a listing reach the network, so both need `net`.
@@ -189,7 +189,7 @@ int32_t bro_models_fetchStart(const char* name, bool listOnly) {
     return id;
 }
 
-const char* bro_models_fetchPoll(int32_t id) {
+std::string modelsFetchPoll(int32_t id) {
     Registry& r = registry();
     bro::util::JsonOut j;
     std::shared_ptr<SharedJob> drop;  // destroyed after the lock is released
@@ -203,7 +203,7 @@ const char* bro_models_fetchPoll(int32_t id) {
             j.key("error").string(ref->second);
             j.endObject();
             r.refused.erase(ref);
-            return bro::bronze_host::natives::strResult(j.str());
+            return j.str();
         }
         auto it = r.subs.find(id);
         if (it == r.subs.end()) {
@@ -212,7 +212,7 @@ const char* bro_models_fetchPoll(int32_t id) {
             j.key("code").string("io");
             j.key("error").string("no such fetch");
             j.endObject();
-            return bro::bronze_host::natives::strResult(j.str());
+            return j.str();
         }
         const ModelFetchJob::Snapshot s = it->second.shared->job->snapshot();
         const bool cancelled = it->second.cancelled;
@@ -238,10 +238,10 @@ const char* bro_models_fetchPoll(int32_t id) {
             }
         }
     }
-    return bro::bronze_host::natives::strResult(j.str());
+    return j.str();
 }
 
-void bro_models_fetchCancel(int32_t id) {
+void modelsFetchCancel(int32_t id) {
     Registry& r = registry();
     std::lock_guard<std::mutex> lk(r.mu);
     auto it = r.subs.find(id);
@@ -250,9 +250,21 @@ void bro_models_fetchCancel(int32_t id) {
     if (--it->second.shared->live == 0) it->second.shared->job->cancel();
 }
 
-}  // extern "C"
+}  // namespace
 
 namespace bro::bronze_host {
 
+void installModelsNativeApi(ev::Value nativeRoot) {
+    ev::Persistent root(nativeRoot);
+    ev::Value modelsObj = ev::getProperty(root.get(), "models");
+    if (!ev::isObject(modelsObj)) return;
+    ev::bindNamespace(modelsObj, "__bro_native.models")
+        .fn<&modelsDirs>("dirs")
+        .fn<&modelsFind>("find")
+        .fn<&modelsSources>("sources")
+        .fn<&modelsFetchStart>("fetchStart")
+        .fn<&modelsFetchPoll>("fetchPoll")
+        .fn<&modelsFetchCancel>("fetchCancel");
+}
 
 }  // namespace bro::bronze_host

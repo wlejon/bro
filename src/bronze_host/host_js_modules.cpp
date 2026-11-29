@@ -61,9 +61,6 @@ extern "C" void bro_scene_main();
 extern "C" void bro_scene_graph_main();
 extern "C" void bro_scene_extras_main();
 extern "C" void bro_scene_impostor_main();
-extern "C" void bro_motion_main();
-extern "C" void bro_server_main();
-extern "C" void bro_profiler_main();
 extern "C" void bro_models_main();
 
 namespace bro::bronze_host {
@@ -264,23 +261,6 @@ void installSceneModule() {
     // js/scene_impostor.js: SceneGraph.bakeImpostor, over the members above.
     bronze::embed::runEntry(bro_scene_impostor_main);
     installSceneSdfExtensions();
-}
-
-void installMotionModule() {
-    bronze::embed::runEntry(bro_motion_main);
-}
-
-// js/server.js mounts bro.server over the server natives; entered by the
-// main realm and by every Worker realm (host_bro_root.cpp), each over its
-// own `bro` root read off globalThis.
-void installServerModule() {
-    bronze::embed::runEntry(bro_server_main);
-}
-
-// js/profiler.js mounts bro.profiler over __bro_native.profiler; main realm
-// only (installBroRoots).
-void installProfilerModule() {
-    bronze::embed::runEntry(bro_profiler_main);
 }
 
 // js/models.js mounts bro.models over __bro_native.models; main realm only
@@ -505,11 +485,6 @@ void installDeferredModules() {
         deferGlobal(g, "__bro_net_sync");
         const ev::Persistent bro(ev::globalValue("bro").value);
         deferMember(g, bro.get(), "net");
-    }
-    {
-        ModuleGroup& g = newGroup("motion", &installMotionModule);
-        const ev::Persistent bro(ev::globalValue("bro").value);
-        deferMember(g, bro.get(), "motion");
     }
 }
 

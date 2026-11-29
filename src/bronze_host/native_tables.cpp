@@ -54,10 +54,7 @@ bool ctor(const char* path, void* f, void (*dtor)(void*),
 }  // namespace natives
 
 bool registerBroNativeTables(std::string* error) {
-    bool ok = registerServerNatives(error) &&
-              registerPathsNatives(error) &&
-              registerModelsNatives(error) &&
-              registerWindowNatives(error) &&
+    bool ok = registerWindowNatives(error) &&
               registerSettingsNatives(error) &&
               registerDunderBroNatives(error) &&
               registerMeshNatives(error) &&
@@ -66,8 +63,6 @@ bool registerBroNativeTables(std::string* error) {
               registerDynamicsNatives(error) &&
               registerLmNatives(error) &&
               registerRaveNatives(error) &&
-              registerMotionNatives(error) &&
-              registerProfilerNatives(error) &&
               registerMicNatives(error) &&
               registerSenseNatives(error) &&
               registerGestureNatives(error) &&
@@ -76,7 +71,6 @@ bool registerBroNativeTables(std::string* error) {
               registerListenNatives(error) &&
               registerTriposplatNatives(error) &&
               registerDiffusionNatives(error) &&
-              registerVisionNatives(error) &&
               registerDiarNatives(error) &&
               registerSttNatives(error) &&
               registerTtsNatives(error) &&
