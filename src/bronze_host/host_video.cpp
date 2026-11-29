@@ -68,8 +68,10 @@ namespace {
 // legal: a handle finalizer runs mid-collection and may not call the embed API,
 // and ~Persistent is the embed API (host_runtime.h). Everything here is plain
 // host memory plus a unique_ptr into src/video.
+HostClass g_videoEncoderClass;
+HostClass g_gifEncoderClass;
+
 struct HostVideoEncoder {
-    uint32_t tag = kHostVideoEncoderTag;  // must be first — see host_class.h
     std::unique_ptr<video::WebmEncoder> enc;
     int width = 0;
     int height = 0;
@@ -78,7 +80,6 @@ struct HostVideoEncoder {
 };
 
 struct HostGifEncoder {
-    uint32_t tag = kHostGifEncoderTag;  // must be first — see host_class.h
     std::unique_ptr<video::GifEncoder> enc;
     int width = 0;
     int height = 0;
@@ -92,15 +93,11 @@ void videoEncoderDtor(void* p) { delete static_cast<HostVideoEncoder*>(p); }
 void gifEncoderDtor(void* p) { delete static_cast<HostGifEncoder*>(p); }
 
 HostVideoEncoder* videoEncoderOf(Value v) {
-    auto* d = static_cast<HostVideoEncoder*>(ev::handleData(v));
-    if (!d || d->tag != kHostVideoEncoderTag) return nullptr;
-    return d;
+    return static_cast<HostVideoEncoder*>(g_videoEncoderClass.unwrap(v));
 }
 
 HostGifEncoder* gifEncoderOf(Value v) {
-    auto* d = static_cast<HostGifEncoder*>(ev::handleData(v));
-    if (!d || d->tag != kHostGifEncoderTag) return nullptr;
-    return d;
+    return static_cast<HostGifEncoder*>(g_gifEncoderClass.unwrap(v));
 }
 
 // ---------------------------------------------------------------------------
@@ -308,14 +305,6 @@ Value addFrameFromTypedArray(std::span<const Value> a, int width, int height,
 // ---------------------------------------------------------------------------
 // VideoEncoder
 // ---------------------------------------------------------------------------
-
-// Per thread, as ImageBitmap's (host_imagebitmap.cpp): the main realm and every
-// Worker realm install their own (installVideoGlobals), since a class's
-// prototype lives in one realm's heap. An encoder is used on the thread that
-// made it; the typed-array path needs nothing else, so a worker can render and
-// encode without the page.
-thread_local HostClass g_videoEncoderClass;
-thread_local HostClass g_gifEncoderClass;
 
 // Every member of both encoders is an accessor or a method that reads its
 // RECEIVER, so the whole surface moves to the prototype and an instance owns

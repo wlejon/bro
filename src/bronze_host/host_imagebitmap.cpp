@@ -25,8 +25,8 @@ namespace bro::bronze_host {
 
 namespace {
 
-static thread_local HostClass g_imageBitmapClass;
-static thread_local HostClass g_imageDataClass;
+static HostClass g_imageBitmapClass;
+static HostClass g_imageDataClass;
 
 static Value makeTypeError(const std::string& msg) {
     // The message string is made first: made after the constructor was read,
@@ -152,19 +152,11 @@ void HostImageBitmap::detach() {
 }
 
 const HostImageBitmap* hostImageBitmapOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    void* d = ev::handleData(v);
-    if (!d) return nullptr;
-    auto* bmp = static_cast<const HostImageBitmap*>(d);
-    return bmp->tag == 0x4849424D ? bmp : nullptr;
+    return static_cast<const HostImageBitmap*>(g_imageBitmapClass.unwrap(v));
 }
 
 HostImageBitmap* hostImageBitmapOfMut(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    void* d = ev::handleData(v);
-    if (!d) return nullptr;
-    auto* bmp = static_cast<HostImageBitmap*>(d);
-    return bmp->tag == 0x4849424D ? bmp : nullptr;
+    return static_cast<HostImageBitmap*>(g_imageBitmapClass.unwrap(v));
 }
 
 Value wrapHostImageBitmap(sk_sp<SkImage> img) {

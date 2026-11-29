@@ -135,6 +135,12 @@ void installWebGLObjectClasses() {
         g_objectClasses[kind].install(kObjectClassNames[kind], 0, nullptr, nullptr);
 }
 
+const HostClass& webglObjectClass(uint32_t kind) {
+    return (kind >= WebGLCell::Buffer && kind <= WebGLCell::Query)
+               ? g_objectClasses[kind]
+               : g_objectClasses[0];
+}
+
 Value createWebGLContextValue(webgl::WebGL2RenderingContext* c, Value canvasValue) {
     // The canvas object must survive the instance's allocation.
     ev::Persistent canvas(canvasValue);

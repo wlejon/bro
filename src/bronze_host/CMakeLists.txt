@@ -87,7 +87,6 @@ set(BRO_BRONZE_HOST_SOURCES
     host_platform.cpp
     host_parser.cpp
     host_proxy.cpp
-    host_class.cpp
     host_anchor_download.cpp
     host_access.cpp
     host_file_path.cpp
@@ -387,7 +386,6 @@ if(BRO_BUILD_TESTS)
     # the class's own sources over the shared runtime, not the whole layer.
     add_executable(bro_host_class_realm_test
         ${bro_SOURCE_DIR}/tests/test_host_class_realm.cpp
-        host_class.cpp
         host_profile.cpp
     )
     target_include_directories(bro_host_class_realm_test PRIVATE

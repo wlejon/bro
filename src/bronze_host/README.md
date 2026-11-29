@@ -100,7 +100,8 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
 - Install order (`installBroRoots`, `host_bro_root.cpp`): roots → sibling
   APIs → bro's hand-built namespaces and compiled-out stubs → natives →
   `js/bro_core.js`.
-- A class an app can `instanceof` goes through `HostClass` (`host_class.cpp`).
+- A class an app can `instanceof` goes through canonical `bronze::embed::HostClass`
+  (`host_class.h` / `host_builder.h`).
 - **Register a host global in every build.** Reading an unregistered manifest
   name throws `ReferenceError` at the read (`bronze_global_get`). A
   platform-gated feature registers its names bound to `undefined` on

@@ -100,11 +100,7 @@ void HostCanvasPath2D::addPath(const SkPath& p) {
 }
 
 HostCanvasPath2D* hostCanvasPath2DOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    void* p = ev::handleData(v);
-    if (!p) return nullptr;
-    auto* host = static_cast<HostCanvasPath2D*>(p);
-    return (host->tag == kHostPath2DTag) ? host : nullptr;
+    return static_cast<HostCanvasPath2D*>(g_path2DClass.unwrap(v));
 }
 
 Value makePath2DValue() {

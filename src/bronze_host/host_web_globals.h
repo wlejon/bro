@@ -5,6 +5,7 @@
 // CSS, brand constructors, document.fonts, and the video encoders.
 
 #include "embed/embed.h"
+#include "embed/embed_host_class.h"
 
 #include <functional>
 
@@ -20,7 +21,7 @@ namespace bro::bronze_host {
 namespace ev = bronze::embed;
 using Value = bronze::Value;
 
-class HostClass;
+using HostClass = bronze::embed::HostClass;
 
 // ---------------------------------------------------------------------------
 // Storage & Gamepad (dom_storage.cpp / dom_gamepad.cpp)

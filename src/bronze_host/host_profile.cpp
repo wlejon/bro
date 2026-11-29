@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,11 @@ struct Slot {
 // std::map, not unordered_map: slots are handed out by pointer and must never
 // move, and node-based containers are the ones that promise that. Touched only
 // at install time, so the ordered lookup costs nothing measurable.
+std::mutex& slotMutex() {
+    static std::mutex m;
+    return m;
+}
+
 std::map<std::string, Slot>& slotTable() {
     static std::map<std::string, Slot> table;
     return table;
@@ -97,6 +103,7 @@ void initOnce() {
 }
 
 Slot* slotFor(const char* name) {
+    std::lock_guard<std::mutex> lock(slotMutex());
     auto& table = slotTable();
     auto it = table.find(name);
     if (it == table.end()) {
@@ -106,7 +113,41 @@ Slot* slotFor(const char* name) {
     return &it->second;
 }
 
+ev::NativeFn embedMethodWrap(std::string_view name, ev::NativeFn fn) {
+    std::lock_guard<std::mutex> lock(slotMutex());
+    auto& table = slotTable();
+    std::string key(name);
+    auto it = table.find(key);
+    if (it == table.end()) {
+        it = table.emplace(key, Slot{}).first;
+        it->second.name = std::move(key);
+    }
+    Slot* slot = &it->second;
+    return [slot, inner = std::move(fn)](bronze::Value thisValue,
+                                        std::span<const bronze::Value> args) {
+        if (s_trace) std::fprintf(stderr, "HOSTCALL %s argc=%zu\n", slot->name.c_str(), args.size());
+        const uint64_t savedChild = t_childTicks;
+        t_childTicks = 0;
+        const uint64_t t0 = ticksNow();
+        bronze::Value result = inner(thisValue, args);
+        const uint64_t dt = ticksNow() - t0;
+        const uint64_t child = t_childTicks;
+        t_childTicks = savedChild + dt;
+        slot->count++;
+        slot->inclTicks += dt;
+        slot->selfTicks += (dt > child) ? (dt - child) : 0;
+        return result;
+    };
+}
+
 }  // namespace
+
+void initHostProfile() {
+    initOnce();
+    if (s_enabled) {
+        ev::setHostMethodWrapper(&embedMethodWrap);
+    }
+}
 
 bool hostProfileEnabled() {
     initOnce();

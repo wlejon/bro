@@ -9,7 +9,6 @@
 namespace bro::bronze_host {
 
 struct HostCanvasGradient {
-    uint32_t tag = 0x47524144u;  // 'GRAD'
     enum Kind : uint8_t { kLinear = 0, kRadial = 1 };
     Kind kind = kLinear;
     float p[6] = {};

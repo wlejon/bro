@@ -413,9 +413,8 @@ Value makeComputedStyleObject(HostNodeState* raw) {
 Value hostComputedStyleFor(Value elValue) {
     HostNodeState* st = nullptr;
     if (ev::isObject(elValue)) {
-        auto* candidate = static_cast<HostNodeState*>(ev::handleData(elValue));
-        if (candidate && candidate->tag == kHostElementTag && candidate->el)
-            st = candidate;
+        auto* candidate = static_cast<HostNodeState*>(elementHostClass().unwrap(elValue));
+        if (candidate && candidate->el) st = candidate;
     }
     hostSweepTouch(st);
     if (!st) {
@@ -434,7 +433,7 @@ Value hostComputedStyleFor(Value elValue) {
         Value c = makeComputedStyleObject(st);
         // makeComputedStyleObject allocates, so the entry pointer is re-taken
         // from the element's CURRENT address rather than trusted across the call.
-        st = static_cast<HostNodeState*>(ev::handleData(el));
+        st = static_cast<HostNodeState*>(elementHostClass().unwrap(el));
         st->computedObj.set(c);
         st->hasComputed = true;
     }

@@ -30,13 +30,10 @@ HostClass g_rangeClass;
 
 namespace {
 
-inline constexpr uint32_t kHostRangeTag = 0x524E4745u;  // 'RNGE'
-
 // Shared, not owned outright: the object a script holds may also be the
 // document Selection's live range (getRangeAt / addRange share it), and
 // either side can outlive the other.
 struct HostRangeCell {
-    uint32_t tag = kHostRangeTag;
     std::shared_ptr<bro::dom::Range> range;
 };
 
@@ -54,10 +51,7 @@ void noteRangeMutated(bro::dom::Range* r) {
 }
 
 HostRangeCell* hostRangeCellOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* cell = static_cast<HostRangeCell*>(ev::handleData(v));
-    if (!cell || cell->tag != kHostRangeTag) return nullptr;
-    return cell;
+    return static_cast<HostRangeCell*>(g_rangeClass.unwrap(v));
 }
 
 bro::dom::Element* nearestElementAncestor(dom::Node* node) {
@@ -500,7 +494,7 @@ Value wrapOwnedRange(bro::dom::Range* r) {
 
 Value wrapSharedRange(std::shared_ptr<bro::dom::Range> r) {
     if (!r) return ev::null();
-    auto* cell = new HostRangeCell{kHostRangeTag, std::move(r)};
+    auto* cell = new HostRangeCell{std::move(r)};
     return g_rangeClass.make(cell, hostRangeDtor);
 }
 

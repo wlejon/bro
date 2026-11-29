@@ -20,24 +20,16 @@ namespace {
 // ============================================================================
 // SpatialHash3D
 // ============================================================================
-inline constexpr uint32_t kHostSpatialHash3DTag = 0x53505348u; // 'SPSH'
-
 struct HostSpatialHash3D {
-    uint32_t tag = kHostSpatialHash3DTag;
     bromath::SpatialHash3D sh;
     explicit HostSpatialHash3D(float cs) : sh(cs) {}
 };
 
-static HostSpatialHash3D* getSpatialHash(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* h = static_cast<HostSpatialHash3D*>(ev::handleData(v));
-    return (h && h->tag == kHostSpatialHash3DTag) ? h : nullptr;
-}
+static HostClass g_spatialHashClass;
 
-// Per thread, like ImageBitmap's (host_imagebitmap.cpp): a Worker realm
-// installs its own bro.math classes, and a class's constructor is a
-// Persistent of the thread that installed it.
-static thread_local HostClass g_spatialHashClass;
+static HostSpatialHash3D* getSpatialHash(Value v) {
+    return static_cast<HostSpatialHash3D*>(g_spatialHashClass.unwrap(v));
+}
 
 static Value spatialHashCtor(Value, std::span<const Value> a) {
     float cs = 1.0f;
@@ -172,21 +164,16 @@ static void decorateSpatialHashProto(ObjectBuilder& proto) {
 // ============================================================================
 // Rng
 // ============================================================================
-inline constexpr uint32_t kHostRngTag = 0x4D524E47u; // 'MRNG'
-
 struct HostRng {
-    uint32_t tag = kHostRngTag;
     uint64_t state = 0;
     explicit HostRng(uint64_t s) : state(s) {}
 };
 
-static HostRng* getRng(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* r = static_cast<HostRng*>(ev::handleData(v));
-    return (r && r->tag == kHostRngTag) ? r : nullptr;
-}
+static HostClass g_rngClass;
 
-static thread_local HostClass g_rngClass;
+static HostRng* getRng(Value v) {
+    return static_cast<HostRng*>(g_rngClass.unwrap(v));
+}
 
 static Value rngCtor(Value, std::span<const Value> a) {
     uint64_t seed = 0;
@@ -285,20 +272,15 @@ static void decorateRngProto(ObjectBuilder& proto) {
 // ============================================================================
 // Smoother
 // ============================================================================
-inline constexpr uint32_t kHostSmootherTag = 0x534D5448u; // 'SMTH'
-
 struct HostSmoother {
-    uint32_t tag = kHostSmootherTag;
     bromath::Smoother s;
 };
 
-static HostSmoother* getSmoother(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* sm = static_cast<HostSmoother*>(ev::handleData(v));
-    return (sm && sm->tag == kHostSmootherTag) ? sm : nullptr;
-}
+static HostClass g_smootherClass;
 
-static thread_local HostClass g_smootherClass;
+static HostSmoother* getSmoother(Value v) {
+    return static_cast<HostSmoother*>(g_smootherClass.unwrap(v));
+}
 
 static Value smootherCtor(Value, std::span<const Value> a) {
     auto hs = std::make_unique<HostSmoother>();

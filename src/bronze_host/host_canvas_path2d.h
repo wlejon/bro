@@ -7,10 +7,7 @@
 
 namespace bro::bronze_host {
 
-constexpr uint32_t kHostPath2DTag = 0x50415448u; // 'PATH'
-
 struct HostCanvasPath2D {
-    uint32_t tag = kHostPath2DTag;
     SkPathBuilder builder;
 
     SkPath snapshot() const {

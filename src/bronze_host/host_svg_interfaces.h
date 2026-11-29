@@ -12,8 +12,9 @@ namespace bro::bronze_host {
 
 // Into the current realm, after Element.
 void installSvgInterfaces();
-// The prototype for an SVG-namespace element by its tag (any case): its own
-// interface's, or SVGElement's.
+// The class/prototype for an SVG-namespace element by its tag (any case): its
+// own interface's, or SVGElement's.
+const HostClass& svgInterfaceClass(const std::string& tagName);
 Value svgInterfaceProto(const std::string& tagName);
 
 }  // namespace bro::bronze_host

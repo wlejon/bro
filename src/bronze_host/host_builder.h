@@ -18,6 +18,8 @@
 #include "bronze_host/host_rooted.h"
 
 #include "embed/embed.h"
+#include "embed/embed_host_class.h"
+#include "embed/embed_object_builder.h"
 #include "runtime/array.h"
 #include "runtime/typed_array.h"  // ElementKind
 
@@ -275,88 +277,12 @@ inline bool bufferBytes(Value v, const uint8_t** outData, size_t* outLen,
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic property registration
+// Deterministic property registration & canonical builders
 // ---------------------------------------------------------------------------
 
-// Builds the context object property by property. The Persistent is the GC
-// anchor: setProperty allocates and may move the object, so every def() both
-// re-reads the current address and stores the post-call one. Registration
-// order is exactly source order — a fixed sequence of def() calls, never an
-// iteration over an unordered container — which is what keeps the object's
-// shape (and bronze's inline caches over it) deterministic run to run.
-struct ObjectBuilder {
-    ev::Persistent obj;
-
-    ObjectBuilder() : obj(ev::createObject()) {}
-    explicit ObjectBuilder(Value existing) : obj(existing) {}
-
-    void set(const char* name, Value v) {
-        // `v` is not held across any allocation here: setProperty roots its
-        // arguments internally, and obj.get() does not allocate.
-        obj.set(ev::setProperty(obj.get(), name, v));
-    }
-
-    // A WebIDL constant (ev::kConstantAttributes): read-only, enumerable,
-    // permanent. Same rooting as set().
-    void defineConstant(const char* name, Value v) {
-        obj.set(ev::defineProperty(obj.get(), name, v, ev::kConstantAttributes));
-    }
-
-    // All def() and accessor() registrations route through bronze's unified
-    // fast host-call path (makeFunction / fastHostTrampoline), except when
-    // BRO_HOST_PROFILE=1 wraps callables with hostProfileWrap for per-method timing.
-    template <typename F>
-    void def(const char* name, uint32_t arity, F&& fn) {
-        ev::Persistent f(
-            hostProfileEnabled()
-                ? ev::makeFunction(hostProfileWrap(name, ev::NativeFn(std::forward<F>(fn))), arity, name)
-                : ev::makeFunction(std::forward<F>(fn), arity, name));
-        obj.set(ev::setProperty(obj.get(), name, f.get()));
-    }
-
-    template <typename G>
-    void accessor(const char* name, G&& getter) {
-        const std::string getName = "get " + std::string(name);
-        ev::Persistent g(
-            hostProfileEnabled()
-                ? ev::makeFunction(hostProfileWrap(name, ev::NativeFn(std::forward<G>(getter))), 0, getName)
-                : ev::makeFunction(std::forward<G>(getter), 0, getName));
-        obj.set(ev::defineAccessor(obj.get(), name, g.get(), ev::undefined(), /*enumerable=*/true));
-    }
-
-    template <typename G, typename S>
-    void accessor(const char* name, G&& getter, S&& setter) {
-        const std::string getName = "get " + std::string(name);
-        const std::string setName = "set " + std::string(name);
-        const bool profiling = hostProfileEnabled();
-        ev::Persistent g(
-            profiling
-                ? ev::makeFunction(hostProfileWrap(name, ev::NativeFn(std::forward<G>(getter))), 0, getName)
-                : ev::makeFunction(std::forward<G>(getter), 0, getName));
-        Value sVal = ev::undefined();
-        if constexpr (std::is_same_v<std::decay_t<S>, std::nullptr_t>) {
-            (void)setter;
-        } else if constexpr (std::is_same_v<std::decay_t<S>, ev::NativeFn> ||
-                             std::is_pointer_v<std::decay_t<S>>) {
-            if (setter) {
-                sVal = profiling
-                           ? ev::makeFunction(hostProfileWrap(name, ev::NativeFn(std::forward<S>(setter))), 1, setName)
-                           : ev::makeFunction(std::forward<S>(setter), 1, setName);
-            }
-        } else {
-            sVal = profiling
-                       ? ev::makeFunction(hostProfileWrap(name, ev::NativeFn(std::forward<S>(setter))), 1, setName)
-                       : ev::makeFunction(std::forward<S>(setter), 1, setName);
-        }
-        ev::Persistent s(sVal);
-        obj.set(ev::defineAccessor(obj.get(), name, g.get(), s.get(), /*enumerable=*/true));
-    }
-
-    Value get() const { return obj.get(); }
-};
-// A real JS Array of `count` elements, element i from make(i).
-Value hostArrayOf(size_t count, const std::function<Value(size_t)>& make);
-
-class HostClass;
+using ObjectBuilder = bronze::embed::ObjectBuilder;
+using ArrayBuilder = bronze::embed::ArrayBuilder;
+using HostClass = bronze::embed::HostClass;
+using bronze::embed::hostArrayOf;
 
 }  // namespace bro::bronze_host

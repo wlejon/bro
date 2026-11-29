@@ -363,9 +363,7 @@ struct Call {
 // CSSAnimation / CSSTransition): a method borrowed onto another object, as
 // `Animation.prototype.play.call(other)`, must not read that object's handle.
 AnimationState* stateOf(Value self) {
-    if (!ev::isObject(self)) return nullptr;
-    auto* st = static_cast<AnimationState*>(ev::handleData(self));
-    return (st && st->tag == kHostAnimationTag) ? st : nullptr;
+    return static_cast<AnimationState*>(g_animationClass.unwrap(self));
 }
 
 Call callOf(Value self) {

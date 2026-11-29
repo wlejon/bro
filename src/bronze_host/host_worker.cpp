@@ -32,7 +32,7 @@ static std::mutex s_workersMutex;
 static std::vector<WorkerInstance*> s_activeWorkers;
 static std::atomic<uint64_t> s_workerIdSeq{1};
 
-static thread_local HostClass g_workerClass;
+static HostClass g_workerClass;
 
 static void hostWorkerDtor(void* p) {
     auto* w = static_cast<WorkerInstance*>(p);
@@ -50,9 +50,7 @@ static void hostWorkerDtor(void* p) {
 }
 
 static WorkerInstance* getWorker(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* w = static_cast<WorkerInstance*>(ev::handleData(v));
-    return (w && w->tag == kHostWorkerTag) ? w : nullptr;
+    return static_cast<WorkerInstance*>(g_workerClass.unwrap(v));
 }
 
 static std::string percentDecode(const std::string& s) {

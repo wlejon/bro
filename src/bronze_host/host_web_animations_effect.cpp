@@ -39,19 +39,16 @@ HostClass g_animationTimelineClass;
 HostClass g_documentTimelineClass;
 ev::Persistent* g_documentTimeline = nullptr;
 
-constexpr uint32_t kEffectTag = 0x4B464546u;  // 'KFEF'
 struct EffectState {
-    uint32_t tag = kEffectTag;
     uint64_t id = 0;
 };
 HostClass g_animationEffectClass;
 HostClass g_keyframeEffectClass;
 
 engine::WebAnimation* effectRecord(Value self) {
-    if (!ev::isObject(self)) return nullptr;
-    auto* es = static_cast<EffectState*>(ev::handleData(self));
+    auto* es = static_cast<EffectState*>(g_animationEffectClass.unwrap(self));
     engine::Engine* eng = hostEngine();
-    if (!es || es->tag != kEffectTag || !eng) return nullptr;
+    if (!es || !eng) return nullptr;
     engine::WebAnimationManager* mgr = eng->webAnimationManagerOf(es->id);
     return mgr ? mgr->find(es->id) : nullptr;
 }

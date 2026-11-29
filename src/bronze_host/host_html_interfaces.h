@@ -32,7 +32,8 @@ Value documentConstructor(Value, std::span<const Value>);
 // The interface prototype for a document object: HTMLDocument or XMLDocument.
 Value documentInterfaceProto(const dom::Document* doc);
 
-// The interface prototype an element is born on: by namespace, then tag.
+// The interface class and prototype an element is born on: by namespace, then tag.
+const HostClass& elementInterfaceClass(const dom::Element* el);
 Value elementInterfaceProto(const dom::Element* el);
 
 void decorateDocumentProto(ObjectBuilder& b);

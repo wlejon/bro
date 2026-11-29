@@ -83,10 +83,7 @@ void installCanvasGradientClass() {
 }
 
 HostCanvasGradient* hostCanvasGradientOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* g = static_cast<HostCanvasGradient*>(ev::handleData(v));
-    if (!g || g->tag != 0x47524144u) return nullptr;
-    return g;
+    return static_cast<HostCanvasGradient*>(g_canvasGradientClass.unwrap(v));
 }
 
 Value makeLinearGradientValue(float x0, float y0, float x1, float y1) {

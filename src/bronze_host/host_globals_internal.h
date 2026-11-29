@@ -24,7 +24,6 @@ namespace bro::bronze_host {
 // exists (render/gpu_image_upload.h), so the frame that first draws it finds
 // the texture made.
 struct HostImageBitmap {
-    uint32_t tag = 0x4849424D; // 'HIBM'
     sk_sp<SkImage> image;  // raster, over `pixels` (no copy)
     std::shared_ptr<const render::DecodedImage> pixels;  // straight-alpha RGBA8, width*height*4
     std::shared_ptr<render::GpuImageUpload> upload;      // page realm, big bitmaps only

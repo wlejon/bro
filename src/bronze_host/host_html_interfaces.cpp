@@ -511,57 +511,61 @@ void installHtmlInterfaces() {
 const HostClass& canvasRenderingContext2DHostClass() { return g_canvas2DContextClass; }
 const HostClass& dataTransferHostClass() { return g_dataTransferClass; }
 
-Value elementInterfaceProto(const dom::Element* el) {
+const HostClass& elementInterfaceClass(const dom::Element* el) {
     switch (el->ns()) {
-        case dom::Element::Namespace::SVG: return svgInterfaceProto(el->tagName());
-        case dom::Element::Namespace::MathML: return g_mathMLElementClass.prototype();
+        case dom::Element::Namespace::SVG: return svgInterfaceClass(el->tagName());
+        case dom::Element::Namespace::MathML: return g_mathMLElementClass;
         case dom::Element::Namespace::HTML: break;
-        default: return g_elementClass.prototype();
+        default: return g_elementClass;
     }
     std::string tag = el->tagName();
     for (char& c : tag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
-    if (tag == "canvas") return g_htmlCanvasElementClass.prototype();
-    if (tag == "img") return htmlImageElementClass().prototype();
-    if (tag == "div") return g_htmlDivElementClass.prototype();
-    if (tag == "input") return g_htmlInputElementClass.prototype();
-    if (tag == "select") return g_htmlSelectElementClass.prototype();
-    if (tag == "textarea") return g_htmlTextAreaElementClass.prototype();
-    if (tag == "button") return g_htmlButtonElementClass.prototype();
-    if (tag == "script") return g_htmlScriptElementClass.prototype();
-    if (tag == "style") return g_htmlStyleElementClass.prototype();
-    if (tag == "a") return g_htmlAnchorElementClass.prototype();
-    if (tag == "area") return g_htmlAreaElementClass.prototype();
-    if (tag == "span") return g_htmlSpanElementClass.prototype();
-    if (tag == "p") return g_htmlParagraphElementClass.prototype();
-    if (tag == "table") return g_htmlTableElementClass.prototype();
-    if (tag == "tr") return g_htmlTableRowElementClass.prototype();
-    if (tag == "td" || tag == "th") return g_htmlTableCellElementClass.prototype();
-    if (tag == "ul") return g_htmlUListElementClass.prototype();
-    if (tag == "li") return g_htmlLIElementClass.prototype();
-    if (tag == "form") return g_htmlFormElementClass.prototype();
-    if (tag == "iframe") return g_htmlIFrameElementClass.prototype();
-    if (tag == "appview") return g_htmlAppViewElementClass.prototype();
+    if (tag == "canvas") return g_htmlCanvasElementClass;
+    if (tag == "img") return htmlImageElementClass();
+    if (tag == "div") return g_htmlDivElementClass;
+    if (tag == "input") return g_htmlInputElementClass;
+    if (tag == "select") return g_htmlSelectElementClass;
+    if (tag == "textarea") return g_htmlTextAreaElementClass;
+    if (tag == "button") return g_htmlButtonElementClass;
+    if (tag == "script") return g_htmlScriptElementClass;
+    if (tag == "style") return g_htmlStyleElementClass;
+    if (tag == "a") return g_htmlAnchorElementClass;
+    if (tag == "area") return g_htmlAreaElementClass;
+    if (tag == "span") return g_htmlSpanElementClass;
+    if (tag == "p") return g_htmlParagraphElementClass;
+    if (tag == "table") return g_htmlTableElementClass;
+    if (tag == "tr") return g_htmlTableRowElementClass;
+    if (tag == "td" || tag == "th") return g_htmlTableCellElementClass;
+    if (tag == "ul") return g_htmlUListElementClass;
+    if (tag == "li") return g_htmlLIElementClass;
+    if (tag == "form") return g_htmlFormElementClass;
+    if (tag == "iframe") return g_htmlIFrameElementClass;
+    if (tag == "appview") return g_htmlAppViewElementClass;
     if (tag == "h1" || tag == "h2" || tag == "h3" ||
         tag == "h4" || tag == "h5" || tag == "h6") {
-        return g_htmlHeadingElementClass.prototype();
+        return g_htmlHeadingElementClass;
     }
-    if (tag == "option") return g_htmlOptionElementClass.prototype();
-    if (tag == "details") return g_htmlDetailsElementClass.prototype();
-    if (tag == "template") return g_htmlTemplateElementClass.prototype();
-    if (tag == "dialog") return g_htmlDialogElementClass.prototype();
-    if (tag == "terminal") return g_htmlTerminalElementClass.prototype();
-    if (tag == "remoteview") return g_htmlRemoteViewElementClass.prototype();
-    if (tag == "html") return g_htmlHtmlElementClass.prototype();
-    if (tag == "body") return g_htmlBodyElementClass.prototype();
-    if (tag == "video") return g_htmlVideoElementClass.prototype();
-    if (tag == "audio") return g_audioClass.prototype();
+    if (tag == "option") return g_htmlOptionElementClass;
+    if (tag == "details") return g_htmlDetailsElementClass;
+    if (tag == "template") return g_htmlTemplateElementClass;
+    if (tag == "dialog") return g_htmlDialogElementClass;
+    if (tag == "terminal") return g_htmlTerminalElementClass;
+    if (tag == "remoteview") return g_htmlRemoteViewElementClass;
+    if (tag == "html") return g_htmlHtmlElementClass;
+    if (tag == "body") return g_htmlBodyElementClass;
+    if (tag == "video") return g_htmlVideoElementClass;
+    if (tag == "audio") return g_audioClass;
     if (g_extraTagByName) {
         auto it = g_extraTagByName->find(tag);
-        if (it != g_extraTagByName->end()) return it->second->prototype();
+        if (it != g_extraTagByName->end()) return *it->second;
     }
 
-    return g_htmlElementClass.prototype();
+    return g_htmlElementClass;
+}
+
+Value elementInterfaceProto(const dom::Element* el) {
+    return elementInterfaceClass(el).prototype();
 }
 
 }  // namespace bro::bronze_host

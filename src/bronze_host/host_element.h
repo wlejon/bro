@@ -5,6 +5,8 @@
 // and geometry (host_element_*.cpp).
 
 #include "embed/embed.h"
+#include "embed/embed_host_class.h"
+#include "embed/embed_object_builder.h"
 
 #include <string>
 #include <vector>
@@ -20,10 +22,9 @@ namespace bro::bronze_host {
 namespace ev = bronze::embed;
 using Value = bronze::Value;
 
-class HostClass;
+using HostClass = bronze::embed::HostClass;
 struct HostNodeState;
-// host_builder.h owns it; a file that only names it needs nothing more.
-struct ObjectBuilder;
+using ObjectBuilder = bronze::embed::ObjectBuilder;
 
 // THE element wrapper for `el` — built on first ask, the same value every time
 // after that, because identity is what a UI tests (`event.target === this.dom`).

@@ -5,6 +5,7 @@
 // nullable-string conversion.
 
 #include "embed/embed.h"
+#include "embed/embed_host_class.h"
 #include "runtime/array.h"
 #include "runtime/heap.h"
 #include "bronze_host/host_numeric.h"
@@ -27,7 +28,7 @@ using Value = bronze::Value;
 // `make(i)` runs with the array already rooted and its result is stored
 // immediately, which is what keeps this inside the GC rule: a pre-built
 // std::vector<Value> would be stale from its second element onwards.
-Value hostArrayOf(size_t count, const std::function<Value(size_t)>& make);
+using bronze::embed::hostArrayOf;
 
 inline Value makeEmptyArray() {
     return hostArrayOf(0, [](size_t) { return ev::undefined(); });

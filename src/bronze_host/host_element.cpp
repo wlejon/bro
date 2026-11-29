@@ -110,8 +110,7 @@ dom::Element* siblingOf(dom::Element* el, int direction) {
 // object the call arrived on.
 HostNodeState* nodeStateOf(Value v) {
     if (!ev::isObject(v)) return nullptr;
-    auto* st = static_cast<HostNodeState*>(ev::handleData(v));
-    if (st && st->tag == kHostElementTag) {
+    if (auto* st = static_cast<HostNodeState*>(nodeHostClass().unwrap(v))) {
         hostSweepTouch(st);
         return st;
     }
@@ -237,51 +236,6 @@ dom::Element* hostFullscreenElement() {
     return s_fullscreenElement;
 }
 
-// ---------------------------------------------------------------------------
-// The pieces other files in this layer use
-// ---------------------------------------------------------------------------
-Value hostArrayOf(size_t count, const std::function<Value(size_t)>& make) {
-    // THE ARRAY comes from parseJson, because the embed API has no createArray
-    // and createObject makes a PLAIN object — no Array.prototype, no iterator.
-    //
-    // FILLING IT goes through Array.prototype.push, because embed::setElement
-    // cannot: it is setProperty under a numeric-string key, and setProperty
-    // refuses any receiver that is not a plain object (embed_object.cpp's
-    // requirePlainObject) — an array is exactly what it refuses. push is a real
-    // builtin reached through the same generic property read compiled code
-    // uses, so this is the array's own append path rather than a poke at its
-    // storage.
-    //
-    // One call per element rather than one call with `count` arguments: a
-    // pre-built argument vector would be exactly the bug host_runtime.h's GC
-    // rule warns about, since every Value in it past the first allocation is
-    // stale. `make(i)` runs with the array rooted and its result is pushed
-    // immediately.
-    ev::CallResult parsed = ev::parseJson("[]");
-    if (parsed.thrown) {
-        LOG_ERROR("bronze host: could not allocate an array");
-        return ev::undefined();
-    }
-    ev::Persistent arr(parsed.value);
-    if (count == 0) return arr.get();
-
-    ev::Persistent push(ev::getProperty(arr.get(), "push"));
-    if (!ev::isFunction(push.get())) {
-        LOG_ERROR("bronze host: array has no push");
-        return arr.get();
-    }
-    for (size_t i = 0; i < count; ++i) {
-        Value v = make(i);
-        ev::CallResult r = ev::call(push.get(), arr.get(),
-                                    std::span<const Value>(&v, 1));
-        if (r.thrown) {
-            reportBronzeError("hostArrayOf", r.value);
-            break;
-        }
-    }
-    return arr.get();
-}
-
 dom::Element* hostElementOf(Value v) {
     HostNodeState* st = nodeStateOf(v);
     return st ? st->el : nullptr;
@@ -346,7 +300,7 @@ Value hostElementValue(dom::Element* el) {
 void noteHostElementValue(dom::Element* el, Value v) {
     HostNodeState* st = stateFor(el);
     if (!st) return;
-    if (ev::handleData(v) != st) st->pinned = true;
+    if (nodeHostClass().unwrap(v) != st) st->pinned = true;
     st->jsObj.set(v);
 }
 
@@ -366,9 +320,8 @@ Value makeNodeHandleObject(dom::Node* node) {
 }
 
 Value makeElementHandleObject(dom::Element* el) {
-    Value tagProto = elementInterfaceProto(el);
     HostNodeState* st = stateFor(el);
-    return ev::makeHandle(st, stateHandleDtor(st), ev::Finalize::InSweep, tagProto);
+    return elementInterfaceClass(el).make(st, stateHandleDtor(st));
 }
 
 HostNodeState* hostNodeStateOfValue(Value v) { return nodeStateOf(v); }

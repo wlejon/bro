@@ -142,14 +142,18 @@ void installSvgInterfaces() {
 
 const HostClass& svgElementHostClass() { return g_svgBaseClasses[0]; }
 
-Value svgInterfaceProto(const std::string& tagName) {
+const HostClass& svgInterfaceClass(const std::string& tagName) {
     std::string tag = tagName;
     for (char& c : tag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (g_svgByTag) {
         auto it = g_svgByTag->find(tag);
-        if (it != g_svgByTag->end()) return it->second->prototype();
+        if (it != g_svgByTag->end()) return *it->second;
     }
-    return g_svgBaseClasses[0].prototype();
+    return g_svgBaseClasses[0];
+}
+
+Value svgInterfaceProto(const std::string& tagName) {
+    return svgInterfaceClass(tagName).prototype();
 }
 
 }  // namespace bro::bronze_host

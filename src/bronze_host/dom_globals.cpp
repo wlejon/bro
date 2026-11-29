@@ -433,6 +433,7 @@ void installWebHostGlobals(engine::Engine& engine) {
         LOG_WARN("bronze_host: installWebHostGlobals called twice; ignoring");
         return;
     }
+    initHostProfile();
 
     // Every registerGlobal below, and in the install* calls at the foot, is
     // the whole contract: registeredHostGlobals() reads the names back off

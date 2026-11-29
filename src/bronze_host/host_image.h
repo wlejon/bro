@@ -55,7 +55,6 @@ Value makeImageValue();
 // allocation. That is what lets the texture upload path read width/height
 // through embed calls and only then hand the pixels to the WebGL context.
 struct HostImage {
-    uint32_t tag = kHostImageTag;  // must be first — see the tag note in host_class.h
     std::string src;
     int width = 0;   // natural size (upright: image-orientation from-image)
     int height = 0;

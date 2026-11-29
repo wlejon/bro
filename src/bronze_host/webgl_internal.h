@@ -98,8 +98,13 @@ Value wrapUniformLocation(webgl::WebGLUniformLocation loc);
 
 // nullptr for null/undefined/foreign values and kind mismatches — id-0
 // fail-soft, so a wrong argument is a no-op rather than a crash.
+const HostClass& webglObjectClass(uint32_t kind);
+const HostClass& webgl2RenderingContextHostClass();
+const HostClass& webglRenderingContextHostClass();
+
 inline WebGLCell* cellOf(Value v, uint32_t kind) {
-    auto* cell = static_cast<WebGLCell*>(ev::handleData(v));
+    if (kind < WebGLCell::Buffer || kind > WebGLCell::Query) return nullptr;
+    auto* cell = static_cast<WebGLCell*>(webglObjectClass(kind).unwrap(v));
     if (!cell || cell->kind != kind) return nullptr;
     return cell;
 }
@@ -129,20 +134,16 @@ inline webgl::WebGLClient* client(webgl::WebGL2RenderingContext* c) { return c ?
 // Family installers
 // ---------------------------------------------------------------------------
 
-// The payload of a context object: the tag (host_class.h) in WebGLCell::kind's
-// position, so neither unwrap mistakes one for the other, and the context.
-// `c` outlives the program: the Engine owns it until teardown, and nothing
-// bronze finalizes ever dereferences it.
 struct WebGLContextCell {
-    uint32_t tag = kHostWebGLContextTag;
     webgl::WebGL2RenderingContext* context = nullptr;
 };
 
-// The context a WebGL2RenderingContext object stands for; nullptr for any
-// other value.
+// The context a WebGL2RenderingContext / WebGLRenderingContext object stands
+// for; nullptr for any other value.
 inline webgl::WebGL2RenderingContext* contextOf(Value v) {
-    auto* cell = static_cast<WebGLContextCell*>(ev::handleData(v));
-    return cell && cell->tag == kHostWebGLContextTag ? cell->context : nullptr;
+    auto* cell = static_cast<WebGLContextCell*>(webgl2RenderingContextHostClass().unwrap(v));
+    if (!cell) cell = static_cast<WebGLContextCell*>(webglRenderingContextHostClass().unwrap(v));
+    return cell ? cell->context : nullptr;
 }
 
 // A method of WebGL2RenderingContext.prototype: `fn(c, args)` runs against

@@ -93,20 +93,15 @@ static void parseLaneWaypoints(Value arr, brogameagent::CapabilitySet& set) {
 // Self Proxy for Think Hook
 // ---------------------------------------------------------------------------
 
-inline constexpr uint32_t kHostSelfProxyTag = 0x53454C46u;  // 'SELF'
-
 struct HostSelfProxyCell {
-    uint32_t tag = kHostSelfProxyTag;
     scene::AgentBinding* binding = nullptr;
 };
 
-inline HostSelfProxyCell* selfProxyCellOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* h = static_cast<HostSelfProxyCell*>(ev::handleData(v));
-    return (h && h->tag == kHostSelfProxyTag) ? h : nullptr;
-}
-
 static HostClass g_selfProxyClass;
+
+inline HostSelfProxyCell* selfProxyCellOf(Value v) {
+    return static_cast<HostSelfProxyCell*>(g_selfProxyClass.unwrap(v));
+}
 
 static bool extractXZ(Value val, float& x, float& z) {
     if (!ev::isObject(val)) return false;

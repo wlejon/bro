@@ -50,6 +50,8 @@ struct ListenerRef {
     dom::Document* realm = nullptr;
 };
 
+inline constexpr uint32_t kHostElementTag = 0x454C454Du;  // 'ELEM' (__bro_node_id__ fallback)
+
 struct HostNodeState {
     uint32_t tag = kHostElementTag;  // must be first — see the tag note in host_class.h
     dom::Node* node = nullptr;

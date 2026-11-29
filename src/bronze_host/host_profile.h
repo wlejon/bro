@@ -23,8 +23,12 @@
 // For WebGL, which never re-enters, the two are equal.
 
 #include "embed/embed.h"
+#include "embed/embed_object_builder.h"
 
 namespace bro::bronze_host {
+
+// Initializes the BRO_HOST_PROFILE hook on bronze::embed::setHostMethodWrapper.
+void initHostProfile();
 
 // True when BRO_HOST_PROFILE=1 was in the environment at first use. Read it
 // through hostProfileEnabled(); the flag is initialised lazily on first wrap.

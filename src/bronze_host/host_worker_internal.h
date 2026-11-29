@@ -67,8 +67,6 @@ struct WorkerAotRun {
 class WorkerInstance {
 public:
     // First, as host_class.h's handle tags are.
-    const uint32_t tag = kHostWorkerTag;
-
     // `inlineSource`, when not empty, is the script's text (a blob: or data:
     // URL's); `scriptPath` then only names it. `moduleScript`: made with
     // {type: 'module'}; otherwise the script is a classic script, whose

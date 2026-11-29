@@ -22,10 +22,7 @@ HostClass g_selectionClass;
 
 namespace {
 
-inline constexpr uint32_t kHostSelectionTag = 0x53454C43u;  // 'SELC'
-
 struct HostSelectionCell {
-    uint32_t tag = kHostSelectionTag;
     bro::dom::Selection* selection = nullptr;
 };
 
@@ -34,10 +31,7 @@ void hostSelectionDtor(void* p) {
 }
 
 HostSelectionCell* hostSelectionCellOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* cell = static_cast<HostSelectionCell*>(ev::handleData(v));
-    if (!cell || cell->tag != kHostSelectionTag) return nullptr;
-    return cell;
+    return static_cast<HostSelectionCell*>(g_selectionClass.unwrap(v));
 }
 
 std::unordered_map<bro::dom::Selection*, ev::Persistent>& selectionWrappers() {
@@ -246,7 +240,7 @@ Value wrapSelection(bro::dom::Selection* s) {
     if (it != sw.end() && !it->second.get().isUndefined()) {
         return it->second.get();
     }
-    auto* cell = new HostSelectionCell{kHostSelectionTag, s};
+    auto* cell = new HostSelectionCell{s};
     Value v = g_selectionClass.make(cell, hostSelectionDtor);
     sw[s].set(v);
     return v;

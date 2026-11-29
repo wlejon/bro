@@ -6,6 +6,7 @@
 // (host_dom_events.cpp).
 
 #include "embed/embed.h"
+#include "embed/embed_object_builder.h"
 #include "dom/event_target.h"
 
 #include <functional>
@@ -24,8 +25,7 @@ namespace bro::bronze_host {
 namespace ev = bronze::embed;
 using Value = bronze::Value;
 
-// host_builder.h owns it; a file that only names it needs nothing more.
-struct ObjectBuilder;
+using ObjectBuilder = bronze::embed::ObjectBuilder;
 struct ListenerRef;  // host_node.h
 
 // ---------------------------------------------------------------------------

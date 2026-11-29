@@ -15,7 +15,6 @@ namespace bro::bronze_host {
 // call pattern.setTransform() after assigning the pattern and have the next
 // draw see it; the scene resolves the shader at record time, on the JS thread.
 struct HostCanvasPattern {
-    uint32_t tag = 0x50415454u;  // 'PATT'
     std::shared_ptr<canvas::CanvasPatternData> data;
 };
 

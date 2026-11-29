@@ -174,10 +174,7 @@ PatternSource resolvePatternSource(Value srcIn) {
 }  // namespace
 
 HostCanvasPattern* hostCanvasPatternOf(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    auto* p = static_cast<HostCanvasPattern*>(ev::handleData(v));
-    if (!p || p->tag != 0x50415454u) return nullptr;
-    return p;
+    return static_cast<HostCanvasPattern*>(g_canvasPatternClass.unwrap(v));
 }
 
 Value createCanvasPatternValue(std::span<const Value> a) {
