@@ -1,96 +1,295 @@
+// native_scene_shaders.cpp — Custom shader, uniform, buffer, texture, and
+// instanced cull bindings on SceneNode.
+
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
-#include "bronze_host/host_natives.h"
-#include "bronze_host/host_values.h"
-#include "bronze_host/host_rooted.h"
 #include "bronze_host/host_kernel_gpu.h"
-#include <bromesh/mesh_data.h>
-#include <bromesh/manipulation/normals.h>
-#include <bromesh/api.h>
+#include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
-#include "scene/nodes/particles3d_node.h"
-#include "scene/nodes/particle_node.h"
-#include "scene/nodes/decal_node.h"
-#include "scene/nodes/sprite_node.h"
+
 #include <json.hpp>
 
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+extern "C" {
+const char* bro_scene_SceneNode_prepareShaderModule(void* self, const char* module, const char* file,
+                                                    const char* modulesJson, uint64_t callback);
+}
+
 namespace bro::bronze_host {
+namespace {
 
 using json = nlohmann::json;
 
-static thread_local std::string tl_shaderErr;
-static thread_local double tl_visRangeBuf[3];
+struct ParsedShaderArgs {
+    std::string source;
+    std::string file;
+    std::string payload;
+    std::vector<std::pair<std::string, std::vector<double>>> uniforms;
+};
 
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-bool bro_scene_SceneNode_hasShader(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->hasCustomShader();
+Value makeJsError(const char* ctorName, const std::string& msg) {
+    ev::Persistent msgVal(ev::fromUtf8(msg));
+    auto g = ev::globalValue(ctorName);
+    if (g.found) {
+        Value arg = msgVal.get();
+        ev::CallResult res = ev::construct(g.value, std::span<const Value>(&arg, 1));
+        if (!res.thrown) return res.value;
     }
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        return static_cast<scene::InstancedMeshNode*>(n)->hasCustomShader();
+    return msgVal.get();
+}
+
+ev::CallResult stringifyJson(Value vIn) {
+    const ev::Persistent v(vIn);
+    const ev::Persistent jsonVal(ev::globalValue("JSON").value);
+    Value stringifyFn = ev::getProperty(jsonVal.get(), "stringify");
+    const Value arg = v.get();
+    return ev::call(stringifyFn, jsonVal.get(), std::span<const Value>(&arg, 1));
+}
+
+Value objectKeys(Value obj) {
+    const ev::Persistent o(obj);
+    const ev::Persistent objCtor(ev::globalValue("Object").value);
+    Value keysFn = ev::getProperty(objCtor.get(), "keys");
+    const Value arg = o.get();
+    ev::CallResult res = ev::call(keysFn, objCtor.get(), std::span<const Value>(&arg, 1));
+    return res.thrown ? makeEmptyArray() : res.value;
+}
+
+bool parseUniformNumericValue(Value val, std::vector<double>& out) {
+    out.clear();
+    if (ev::isNumber(val)) {
+        out.push_back(ev::toDouble(val));
+        return true;
+    }
+    if (auto ta = ev::typedArrayInfo(val); ta.data) {
+        return readSceneDoubles(val, out);
+    }
+    if (hostIsArray(val)) {
+        const ev::Persistent arr(val);
+        Value lenV = ev::getProperty(arr.get(), "length");
+        uint32_t len = 0;
+        if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len)) return false;
+        out.resize(len);
+        for (uint32_t i = 0; i < len; ++i) {
+            Value el = ev::getElement(arr.get(), i);
+            if (!ev::isNumber(el)) return false;
+            out[i] = ev::toDouble(el);
+        }
+        return true;
     }
     return false;
 }
 
-const char* bro_scene_SceneNode_setShaderModule(void* self, const char* module, const char* file,
-                                                const char* modulesJson) {
-    auto* n = nodeOf(self);
-    auto* cell = nodeCellOf(self);
+void applyShaderUniform(scene::SceneNode* n, const std::string& name, const std::vector<double>& vals) {
+    if (!n || name.empty() || vals.empty()) return;
+    float fvals[4] = {0, 0, 0, 0};
+    int comps = std::clamp(static_cast<int>(vals.size()), 1, 4);
+    for (int i = 0; i < comps; ++i) fvals[i] = static_cast<float>(vals[static_cast<size_t>(i)]);
+    if (n->type() == scene::SceneNode::Type::Mesh) {
+        static_cast<scene::MeshNode*>(n)->setCustomShaderUniform(name.c_str(), comps, fvals);
+    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
+        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderUniform(name.c_str(), comps, fvals);
+    }
+}
+
+bool parseShaderModuleArgs(std::span<const Value> args, ParsedShaderArgs& out, std::string& err) {
+    ev::Persistent sourceV(args.size() > 0 ? args[0] : ev::undefined());
+    ev::Persistent fileV(args.size() > 1 ? args[1] : ev::undefined());
+    ev::Persistent modulesV(args.size() > 2 ? args[2] : ev::undefined());
+    ev::Persistent knobsV(args.size() > 3 ? args[3] : ev::undefined());
+    ev::Persistent uniformsV(ev::undefined());
+
+    if (ev::isObject(sourceV.get())) {
+        const ev::Persistent opts(sourceV.get());
+        fileV.set(ev::getProperty(opts.get(), "file"));
+        modulesV.set(ev::getProperty(opts.get(), "modules"));
+        uniformsV.set(ev::getProperty(opts.get(), "uniforms"));
+        knobsV.set(ev::getProperty(opts.get(), "knobs"));
+        sourceV.set(ev::getProperty(opts.get(), "module"));
+    } else if (ev::isObject(fileV.get())) {
+        const ev::Persistent opts(fileV.get());
+        fileV.set(ev::getProperty(opts.get(), "file"));
+        modulesV.set(ev::getProperty(opts.get(), "modules"));
+        uniformsV.set(ev::getProperty(opts.get(), "uniforms"));
+        knobsV.set(ev::getProperty(opts.get(), "knobs"));
+    }
+
+    if (!ev::isString(sourceV.get())) {
+        err = "setShaderModule expects the module's source";
+        return false;
+    }
+    out.source = ev::toUtf8(sourceV.get());
+    if (out.source.empty()) {
+        err = "setShaderModule expects the module's source";
+        return false;
+    }
+
+    if (!ev::isUndefined(fileV.get())) {
+        if (!ev::isString(fileV.get())) {
+            err = "file must be a string";
+            return false;
+        }
+        out.file = ev::toUtf8(fileV.get());
+    } else {
+        out.file.clear();
+    }
+
+    const bool hasModules = !ev::isUndefined(modulesV.get());
+    if (hasModules && (ev::isNull(modulesV.get()) || !ev::isObject(modulesV.get()))) {
+        err = "modules must map names to sources";
+        return false;
+    }
+    const bool hasKnobs = !ev::isUndefined(knobsV.get());
+    if (hasKnobs && (ev::isNull(knobsV.get()) || !ev::isObject(knobsV.get()))) {
+        err = "knobs must map names to numbers or booleans";
+        return false;
+    }
+
+    out.uniforms.clear();
+    if (!ev::isUndefined(uniformsV.get())) {
+        if (ev::isNull(uniformsV.get()) || !ev::isObject(uniformsV.get())) {
+            err = "uniforms must be an object";
+            return false;
+        }
+        const ev::Persistent keysArr(objectKeys(uniformsV.get()));
+        uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
+        for (uint32_t i = 0; i < klen; ++i) {
+            std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
+            Value v = ev::getProperty(uniformsV.get(), k);
+            std::vector<double> nums;
+            if (!parseUniformNumericValue(v, nums)) {
+                err = "Uniform values must be numeric";
+                return false;
+            }
+            out.uniforms.emplace_back(std::move(k), std::move(nums));
+        }
+    }
+
+    out.payload.clear();
+    if (hasModules || hasKnobs) {
+        ev::Persistent payloadObj(ev::createObject());
+        if (hasModules) {
+            const ev::Persistent keysArr(objectKeys(modulesV.get()));
+            uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
+            for (uint32_t i = 0; i < klen; ++i) {
+                std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
+                ev::Persistent valP(ev::getProperty(modulesV.get(), k));
+                payloadObj.set(ev::setProperty(payloadObj.get(), k, valP.get()));
+            }
+        }
+        if (hasKnobs) {
+            payloadObj.set(ev::setProperty(payloadObj.get(), "__knobs__", knobsV.get()));
+        }
+        ev::CallResult js = stringifyJson(payloadObj.get());
+        if (!js.thrown && ev::isString(js.value)) out.payload = ev::toUtf8(js.value);
+    }
+    return true;
+}
+
+bool applyShaderModuleImpl(HostSceneNodeCell* cell, const ParsedShaderArgs& parsed, std::string& outErr) {
+    auto* n = cell ? cell->node() : nullptr;
     auto* g = cell ? cell->graph() : nullptr;
     if (!n || !g) {
-        tl_shaderErr = "setShaderModule: node or scene destroyed";
-        return tl_shaderErr.c_str();
+        outErr = "setShaderModule: node or scene destroyed";
+        return false;
     }
     ShaderModuleArgs args;
     std::string err;
-    if (!readShaderModuleArgs(n, module, file, modulesJson, args, err)) {
-        tl_shaderErr = "setShaderModule: " + err;
-        return tl_shaderErr.c_str();
+    if (!readShaderModuleArgs(n, parsed.source.c_str(), parsed.file.c_str(), parsed.payload.c_str(), args, err)) {
+        outErr = "setShaderModule: " + err;
+        return false;
     }
-    const auto target = args.target;
-    const bool isSkinned = args.isSkinned;
-    const std::string& source = args.source;
-    const std::string& name = args.file;
-    auto& modules = args.modules;
-    auto& knobs = args.knobs;
     bool hasVertex = false;
-    if (!g->compileShaderModule(target, source, name, modules, hasVertex, err, knobs)) {
-        tl_shaderErr = err.empty() ? "module compilation failed" : err;
-        return tl_shaderErr.c_str();
+    if (!g->compileShaderModule(args.target, args.source, args.file, args.modules, hasVertex, err, args.knobs)) {
+        outErr = err.empty() ? "module compilation failed" : err;
+        return false;
     }
-    if (isSkinned) {
+    if (args.isSkinned) {
         bool staticVertex = false;
         std::string errStatic;
-        g->compileShaderModule(scene::SceneRenderer::CustomShaderTarget::Static, source, name, modules, staticVertex,
-                               errStatic, knobs);
+        g->compileShaderModule(scene::SceneRenderer::CustomShaderTarget::Static, args.source, args.file,
+                               args.modules, staticVertex, errStatic, args.knobs);
     }
     if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setCustomShaderModule(source, name, std::move(modules), hasVertex,
-                                                                std::move(knobs));
+        static_cast<scene::MeshNode*>(n)->setCustomShaderModule(
+            args.source, args.file, std::move(args.modules), hasVertex, std::move(args.knobs));
     } else {
-        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderModule(source, name, std::move(modules), hasVertex,
-                                                                         std::move(knobs));
+        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderModule(
+            args.source, args.file, std::move(args.modules), hasVertex, std::move(args.knobs));
     }
-    return "";
+    for (const auto& [k, v] : parsed.uniforms) {
+        applyShaderUniform(n, k, v);
+    }
+    return true;
 }
 
-const char* bro_scene_SceneNode_setShaderKnobs(void* self, const char* knobsJson) {
-    auto* n = nodeOf(self);
-    auto* cell = nodeCellOf(self);
-    auto* g = cell ? cell->graph() : nullptr;
-    if (!n || !g) {
-        tl_shaderErr = "setShaderKnobs: node or scene destroyed";
-        return tl_shaderErr.c_str();
+Value nodeSetShaderModule(Value self, std::span<const Value> args) {
+    ParsedShaderArgs parsed;
+    std::string err;
+    if (!parseShaderModuleArgs(args, parsed, err)) {
+        return ev::throwTypeError(err);
     }
+    if (!applyShaderModuleImpl(unwrapSceneNodeCell(self), parsed, err)) {
+        return ev::throwError(err);
+    }
+    return self;
+}
+
+Value nodeSetShaderAsync(Value self, std::span<const Value> args) {
+    ev::Persistent promise(ev::createPromise());
+    ParsedShaderArgs parsed;
+    std::string err;
+    if (!parseShaderModuleArgs(args, parsed, err)) {
+        ev::Persistent errVal(makeJsError("TypeError", err));
+        ev::rejectPromise(promise.get(), errVal.get());
+        return promise.get();
+    }
+
+    auto nodeRef = std::make_shared<ev::Persistent>(self);
+    auto promRef = std::make_shared<ev::Persistent>(promise.get());
+    ev::Persistent cbFn(ev::makeFunction(
+        [nodeRef, promRef, parsed](Value, std::span<const Value>) -> Value {
+            std::string applyErr;
+            auto* cell = unwrapSceneNodeCell(nodeRef->get());
+            if (!applyShaderModuleImpl(cell, parsed, applyErr)) {
+                ev::Persistent errVal(makeJsError("Error", applyErr));
+                ev::rejectPromise(promRef->get(), errVal.get());
+            } else {
+                ev::resolvePromise(promRef->get(), nodeRef->get());
+            }
+            return ev::undefined();
+        },
+        0, ""));
+
+    auto* cell = unwrapSceneNodeCell(self);
+    const char* prepErr = bro_scene_SceneNode_prepareShaderModule(
+        cell, parsed.source.c_str(), parsed.file.c_str(), parsed.payload.c_str(), ev::toBits(cbFn.get()));
+    if (prepErr && prepErr[0] != '\0') {
+        ev::Persistent errVal(makeJsError("Error", prepErr));
+        ev::rejectPromise(promise.get(), errVal.get());
+    }
+    return promise.get();
+}
+
+Value nodeSetShaderKnobs(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isNull(args[0]) || !ev::isObject(args[0])) {
+        return ev::throwTypeError("setShaderKnobs expects an object mapping knob names to numbers or booleans");
+    }
+    ev::CallResult js = stringifyJson(args[0]);
+    if (js.thrown) return ev::undefined();
+    std::string knobsJson = ev::isString(js.value) ? ev::toUtf8(js.value) : std::string{};
+
+    auto* cell = unwrapSceneNodeCell(self);
+    auto* n = cell ? cell->node() : nullptr;
+    auto* g = cell ? cell->graph() : nullptr;
+    if (!n || !g) return ev::throwError("setShaderKnobs: node or scene destroyed");
+
     const scene::CustomShaderState* cs = nullptr;
-    scene::SceneRenderer::CustomShaderTarget target = scene::SceneRenderer::CustomShaderTarget::Static;
+    auto target = scene::SceneRenderer::CustomShaderTarget::Static;
     if (n->type() == scene::SceneNode::Type::Mesh) {
         auto* mn = static_cast<scene::MeshNode*>(n);
         cs = mn->customShader();
@@ -100,19 +299,17 @@ const char* bro_scene_SceneNode_setShaderKnobs(void* self, const char* knobsJson
         cs = static_cast<scene::InstancedMeshNode*>(n)->customShader();
         target = scene::SceneRenderer::CustomShaderTarget::Instanced;
     } else {
-        tl_shaderErr = "setShaderKnobs: node is not a MeshNode or InstancedMeshNode";
-        return tl_shaderErr.c_str();
+        return ev::throwError("setShaderKnobs: node is not a MeshNode or InstancedMeshNode");
     }
     if (!cs || !cs->isModule()) {
-        tl_shaderErr = "setShaderKnobs: node has no custom shader module";
-        return tl_shaderErr.c_str();
+        return ev::throwError("setShaderKnobs: node has no custom shader module");
     }
+
     std::vector<std::pair<std::string, double>> overrides;
-    if (knobsJson && *knobsJson) {
+    if (!knobsJson.empty()) {
         auto j = json::parse(knobsJson, nullptr, false);
         if (j.is_discarded() || !j.is_object()) {
-            tl_shaderErr = "setShaderKnobs: expected an object mapping knob names to numbers/booleans";
-            return tl_shaderErr.c_str();
+            return ev::throwError("setShaderKnobs: expected an object mapping knob names to numbers/booleans");
         }
         for (auto it = j.begin(); it != j.end(); ++it) {
             if (it.value().is_number()) {
@@ -120,11 +317,11 @@ const char* bro_scene_SceneNode_setShaderKnobs(void* self, const char* knobsJson
             } else if (it.value().is_boolean()) {
                 overrides.emplace_back(it.key(), it.value().get<bool>() ? 1.0 : 0.0);
             } else {
-                tl_shaderErr = "setShaderKnobs: knob '" + it.key() + "' must be a number or boolean";
-                return tl_shaderErr.c_str();
+                return ev::throwError("setShaderKnobs: knob '" + it.key() + "' must be a number or boolean");
             }
         }
     }
+
     std::vector<std::pair<std::string, double>> merged = cs->knobs;
     for (const auto& [k, v] : overrides) {
         bool found = false;
@@ -136,25 +333,24 @@ const char* bro_scene_SceneNode_setShaderKnobs(void* self, const char* knobsJson
     std::string err;
     bool hasVertex = false;
     if (!g->compileShaderModule(target, cs->module, cs->moduleFile, cs->modules, hasVertex, err, merged)) {
-        tl_shaderErr = err.empty() ? "knob specialization failed" : err;
-        return tl_shaderErr.c_str();
+        return ev::throwError(err.empty() ? "knob specialization failed" : err);
     }
     if (n->type() == scene::SceneNode::Type::Mesh) {
         static_cast<scene::MeshNode*>(n)->setCustomShaderKnobs(std::move(overrides));
     } else {
         static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderKnobs(std::move(overrides));
     }
-    return "";
+    return self;
 }
 
-const char* bro_scene_SceneNode_shaderStatsJson(void* self) {
-    static thread_local std::string tl_statsJson;
-    auto* n = nodeOf(self);
-    auto* cell = nodeCellOf(self);
+Value nodeShaderStats(Value self, std::span<const Value>) {
+    auto* cell = unwrapSceneNodeCell(self);
+    auto* n = cell ? cell->node() : nullptr;
     auto* g = cell ? cell->graph() : nullptr;
-    if (!n || !g) return "";
+    if (!n || !g) return ev::null();
     scene::NodeShaderStats stats;
-    if (!g->shaderStats(n->id(), stats)) return "";
+    if (!g->shaderStats(n->id(), stats)) return ev::null();
+
     auto stageToJson = [](const scene::ShaderStageStats& s) {
         json j = json::object();
         j["spirvBytes"] = s.spirvBytes;
@@ -165,8 +361,6 @@ const char* bro_scene_SceneNode_shaderStatsJson(void* self) {
         j["stores"] = s.stores;
         j["branches"] = s.branches;
         j["loops"] = s.loops;
-        // Source functions by what each built (the stage is one inlined
-        // function): self, total with its callees, total's share of the stage.
         json fns = json::array();
         const double whole = s.functionCosts.empty() ? 0.0 : double(s.functionCosts.front().total);
         for (const auto& c : s.functionCosts) {
@@ -195,328 +389,25 @@ const char* bro_scene_SceneNode_shaderStatsJson(void* self) {
     if (stats.fragment.present) out["fragment"] = stageToJson(stats.fragment);
     if (stats.vertex.present) out["vertex"] = stageToJson(stats.vertex);
     if (stats.nearStage.present) out["near"] = stageToJson(stats.nearStage);
-    tl_statsJson = out.dump();
-    return tl_statsJson.c_str();
+    ev::CallResult parsed = ev::parseJson(out.dump());
+    return parsed.thrown ? ev::null() : parsed.value;
 }
 
-void bro_scene_SceneGraph_reloadShaders(void* self, const char* sourcesJson) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    // { name: source }: a hook whose file or imported module is a name takes it.
-    std::vector<std::pair<std::string, std::string>> sources;
-    if (sourcesJson && *sourcesJson) {
-        auto j = json::parse(sourcesJson, nullptr, false);
-        if (j.is_object()) {
-            for (auto it = j.begin(); it != j.end(); ++it) {
-                if (it.value().is_string()) sources.emplace_back(it.key(), it.value().get<std::string>());
-            }
-        }
-    }
-    g->reloadShaders(sources);
+int32_t textureFormatCode(Value formatVal) {
+    if (ev::isUndefined(formatVal)) return 0;
+    if (!ev::isString(formatVal)) return -1;
+    std::string f = ev::toUtf8(formatVal);
+    if (f == "float32") return 0;
+    if (f == "unorm8") return 1;
+    if (f == "unorm16") return 2;
+    if (f == "float16") return 3;
+    return -1;
 }
 
-const char* bro_scene_SceneGraph_probeJson(void* self, int32_t x, int32_t y) {
-    static thread_local std::string tl_probeJson;
-    auto* g = graphOf(self);
-    if (!g) return "{}";
-    const auto results = g->probe(x, y);
-    json out = json::object();
-    json nodesObj = json::object();
-    for (const auto& r : results) {
-        json nodeJson = json::object();
-        for (const auto& pv : r.values) {
-            json val;
-            if (pv.components <= 1) {
-                val = pv.values[0];
-            } else {
-                val = json::array();
-                for (int c = 0; c < pv.components; ++c) val.push_back(pv.values[c]);
-            }
-            nodeJson[pv.name] = val;
-            out[pv.name] = val;
-        }
-        nodesObj[r.nodeName] = nodeJson;
-        if (!out.contains(r.nodeName)) {
-            out[r.nodeName] = nodeJson;
-        }
-    }
-    out["nodes"] = std::move(nodesObj);
-    tl_probeJson = out.dump();
-    return tl_probeJson.c_str();
-}
-
-void bro_scene_SceneNode_clearShader(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->clearCustomShader();
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->clearCustomShader();
-    }
-}
-
-void bro_scene_SceneNode_setShaderUniform(void* self, const char* name, const double* vals, uint32_t count) {
-    auto* n = nodeOf(self);
-    if (!n || !name || !vals || count == 0) return;
-    float fvals[4] = {0, 0, 0, 0};
-    int comps = std::clamp(static_cast<int>(count), 1, 4);
-    for (int i = 0; i < comps; ++i) fvals[i] = static_cast<float>(vals[i]);
-
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setCustomShaderUniform(name, comps, fvals);
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderUniform(name, comps, fvals);
-    }
-}
-
-void bro_scene_SceneNode_setLodMeshes(void* self, const char* jsonLods) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh || !jsonLods) return;
-    auto* mn = static_cast<scene::MeshNode*>(n);
-    std::vector<scene::MeshNode::LodLevel> levels;
-    auto j = json::parse(jsonLods, nullptr, false);
-    if (j.is_array()) {
-        for (const auto& item : j) {
-            if (!item.is_object()) continue;
-            scene::MeshNode::LodLevel lvl;
-            lvl.maxDist = item.value("maxDist", 0.0f);
-            if (item.contains("meshPositions") && item["meshPositions"].is_array()) {
-                for (auto v : item["meshPositions"]) lvl.mesh.positions.push_back(v.get<float>());
-            }
-            if (item.contains("meshNormals") && item["meshNormals"].is_array()) {
-                for (auto v : item["meshNormals"]) lvl.mesh.normals.push_back(v.get<float>());
-            }
-            if (item.contains("meshIndices") && item["meshIndices"].is_array()) {
-                for (auto v : item["meshIndices"]) lvl.mesh.indices.push_back(v.get<uint32_t>());
-            }
-            levels.push_back(std::move(lvl));
-        }
-    }
-    mn->setLodMeshes(std::move(levels));
-}
-
-// SceneNode.updateMesh (docs/scene-nodes-api.js): swap a MeshNode's geometry
-// without touching the node. `mesh` is either a Mesh handle or a
-// {positions, indices, normals?, uvs?, colors?, tangents?} object, which is
-// the shape createMesh reads; normals are computed when absent or when
-// asked for, exactly as createMesh does it.
-void bro_scene_SceneNode_updateMesh(void* self, uint64_t meshBits, bool recomputeNormals) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("updateMesh: node is not a MeshNode");
-        return;
-    }
-    const Rooted meshVal(ev::fromBits(meshBits));
-    if (!ev::isObject(meshVal)) {
-        ev::throwTypeError("updateMesh: expected a Mesh or { positions, indices, ... }");
-        return;
-    }
-    bromesh::MeshData meshData;
-    if (const auto* md = bromesh::api::meshDataOf(meshVal)) {
-        meshData = *md;
-    } else {
-        if (!readFloatVector(ev::getProperty(meshVal, "positions"), meshData.positions) ||
-            !readU32Vector(ev::getProperty(meshVal, "indices"), meshData.indices)) {
-            ev::throwTypeError("updateMesh: positions (Float32Array) and indices (Uint32Array) are required");
-            return;
-        }
-        readFloatVector(ev::getProperty(meshVal, "normals"), meshData.normals);
-        readFloatVector(ev::getProperty(meshVal, "uvs"), meshData.uvs);
-        readFloatVector(ev::getProperty(meshVal, "colors"), meshData.colors);
-        readFloatVector(ev::getProperty(meshVal, "tangents"), meshData.tangents);
-    }
-    if ((recomputeNormals || meshData.normals.empty()) && !meshData.positions.empty()) {
-        bromesh::computeNormals(meshData);
-    }
-    static_cast<scene::MeshNode*>(n)->setMesh(std::move(meshData));
-}
-
-int32_t bro_scene_SceneNode_lodCount(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->lodCount();
-    }
-    return 0;
-}
-
-int32_t bro_scene_SceneNode_lodLevel(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->selectedLod();
-    }
-    return 0;
-}
-
-void bro_scene_SceneNode_visibilityRange_set(void* self, double begin, double end, double margin) {
-    auto* n = nodeOf(self);
-    if (n) {
-        n->setVisibilityRange(static_cast<float>(begin), static_cast<float>(end), static_cast<float>(margin));
-    }
-}
-
-void bro_scene_SceneNode_visibilityRange_clear(void* self) {
-    auto* n = nodeOf(self);
-    if (n) {
-        n->clearVisibilityRange();
-    }
-}
-
-void bro_scene_SceneNode_visibilityRange_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->hasVisibilityRange()) {
-        tl_visRangeBuf[0] = n->visibilityRangeBegin();
-        tl_visRangeBuf[1] = n->visibilityRangeEnd();
-        tl_visRangeBuf[2] = n->visibilityRangeMargin();
-        copyBuffer(tl_visRangeBuf, 3, out);
-    } else {
-        copyBuffer<double>(nullptr, 0, out);
-    }
-}
-
-bool bro_scene_SceneGraph_isValid(void* self) {
-    return graphOf(self) != nullptr;
-}
-
-void bro_scene_SceneNode_setBaseColorTextureFromScene(void* self, void* sourceScene) {
-    auto* n = nodeOf(self);
-    auto* srcGraph = graphOf(sourceScene);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh || !srcGraph) return;
-    auto* mn = static_cast<scene::MeshNode*>(n);
-    auto srcToken = srcGraph->outputTextureSource();
-    std::weak_ptr<scene::SceneGraph::OutputTextureSource> weak = srcToken;
-    mn->setExternalSceneProvider([weak]() -> scene::SceneGraph* {
-        auto locked = weak.lock();
-        return locked ? locked->graph : nullptr;
-    });
-}
-
-bool bro_scene_SceneNode_setShaderBuffer(void* self, const char* name, uint64_t bufferBits) {
-    auto* n = nodeOf(self);
-    if (!n || !name) return false;
-    const Rooted value(ev::fromBits(bufferBits));
-    std::shared_ptr<bro::render::ComputeBuffer> buffer;
-    if (!ev::isNull(value) && !ev::isUndefined(value)) {
-        buffer = computeBufferOf(value);
-        if (!buffer) {
-            ev::throwTypeError("setShaderBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
-            return false;
-        }
-    }
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setCustomShaderBuffer(name, std::move(buffer));
-        return true;
-    }
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderBuffer(name, std::move(buffer));
-        return true;
-    }
-    return false;
-}
-
-bool bro_scene_SceneNode_setInstanceCountBuffer(void* self, uint64_t bufferBits, int32_t word) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return false;
-    const Rooted value(ev::fromBits(bufferBits));
-    std::shared_ptr<bro::render::ComputeBuffer> buffer;
-    if (!ev::isNull(value) && !ev::isUndefined(value)) {
-        buffer = computeBufferOf(value);
-        if (!buffer) {
-            ev::throwTypeError("setInstanceCountBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
-            return false;
-        }
-        if (word < 0 || (static_cast<uint64_t>(word) + 1) * 4 > buffer->size()) {
-            ev::throwRangeError("setInstanceCountBuffer: the word is outside the buffer");
-            return false;
-        }
-    }
-    static_cast<scene::InstancedMeshNode*>(n)->setInstanceCountBuffer(std::move(buffer),
-                                                                      static_cast<uint32_t>(word < 0 ? 0 : word));
-    return true;
-}
-
-bool bro_scene_SceneNode_setInstanceCullSpheres(void* self, uint64_t bufferBits, double maxDistance, double fade, double minDistance) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return false;
-    const Rooted value(ev::fromBits(bufferBits));
-    std::shared_ptr<bro::render::ComputeBuffer> buffer;
-    if (!ev::isNull(value) && !ev::isUndefined(value)) {
-        buffer = computeBufferOf(value);
-        if (!buffer) {
-            ev::throwTypeError("setInstanceCullSpheres: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
-            return false;
-        }
-    }
-    if (!(maxDistance >= 0.0) || !(fade >= 0.0 && fade <= 1.0) || !(minDistance >= 0.0)) {
-        ev::throwRangeError("setInstanceCullSpheres: maxDistance and minDistance are 0 or more and fade from 0 to 1");
-        return false;
-    }
-    static_cast<scene::InstancedMeshNode*>(n)->setInstanceCullSpheres(std::move(buffer), static_cast<float>(maxDistance),
-                                                                      static_cast<float>(fade), static_cast<float>(minDistance));
-    return true;
-}
-
-bool bro_scene_SceneNode_setCullBounds(void* self, bool set, double dx0, double dy0, double dz0, double dx1, double dy1, double dz1) {
-    const float x0 = float(dx0), y0 = float(dy0), z0 = float(dz0), x1 = float(dx1), y1 = float(dy1), z1 = float(dz1);
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return false;
-    auto* m = static_cast<scene::InstancedMeshNode*>(n);
-    if (!set) {
-        m->setCullBounds(std::nullopt);
-        return true;
-    }
-    m->setCullBounds(bromath::AABB3{{x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, z0 < z1 ? z0 : z1},
-                                    {x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0, z0 < z1 ? z1 : z0}});
-    return true;
-}
-
-bool bro_scene_SceneNode_setShaderTextureBuffer(void* self, const char* name, uint64_t bufferBits, int32_t width,
-                                                int32_t height, int32_t layers, int32_t channels, bool repeat,
-                                                bool volume, int32_t encoding, int32_t atlas) {
-    auto* n = nodeOf(self);
-    if (!n || !name) return false;
-    const Rooted value(ev::fromBits(bufferBits));
-    std::shared_ptr<bro::render::ComputeBuffer> buffer;
-    buffer = computeBufferOf(value);
-    if (!buffer) {
-        ev::throwTypeError("setShaderTexture: buffer is not a KernelBuffer (bro.kernel.createBuffer)");
-        return false;
-    }
-    if (n->type() != scene::SceneNode::Type::Mesh && n->type() != scene::SceneNode::Type::InstancedMesh) return false;
-    if (channels != 1 && channels != 2 && channels != 4) {
-        ev::throwRangeError("setShaderTexture: channels must be 1, 2 or 4 for a buffer");
-        return false;
-    }
-    using Enc = scene::MeshNode::UserTexture::Encoding;
-    if (encoding < 0 || encoding > static_cast<int32_t>(Enc::Float16)) {
-        ev::throwRangeError("setShaderTexture: format is 'float32', 'unorm8', 'unorm16' or 'float16'");
-        return false;
-    }
-    const Enc enc = static_cast<Enc>(encoding);
-    if (atlas < 1 || (atlas > 1 && (volume || layers <= 0))) {
-        ev::throwRangeError("setShaderTexture: atlas is at least 1, and above 1 only for layers");
-        return false;
-    }
-    const uint64_t bytes = static_cast<uint64_t>(std::max(width, 0)) * static_cast<uint64_t>(std::max(height, 0)) *
-                           static_cast<uint64_t>(std::max(layers, 1)) * static_cast<uint64_t>(channels) *
-                           static_cast<uint64_t>(scene::MeshNode::encodingBytes(enc));
-    if (buffer->size() < bytes) {
-        ev::throwRangeError("setShaderTexture: the buffer holds fewer than width * height * layers texels");
-        return false;
-    }
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->setCustomShaderTextureBuffer(
-            name, width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
-    }
-    return static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderTextureBuffer(
-        name, width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
-}
-
-bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t x, int32_t y,
-                                          int32_t width, int32_t height,
-                                          const float* data, uint32_t dataCount,
-                                          bool mipmap, bool isSub, bool repeat, int32_t layers, bool volume,
-                                          int32_t channels, int32_t format) {
-    auto* n = nodeOf(self);
+bool setShaderTextureImpl(scene::SceneNode* n, const char* name, int32_t x, int32_t y,
+                          int32_t width, int32_t height, const float* data, uint32_t dataCount,
+                          bool mipmap, bool isSub, bool repeat, int32_t layers, bool volume,
+                          int32_t channels, int32_t format) {
     if (!n || !name) return false;
     if (channels != 1 && channels != 2 && channels != 4) {
         ev::throwRangeError("setShaderTexture: channels must be 1, 2 or 4");
@@ -526,7 +417,6 @@ bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t 
         ev::throwRangeError("setShaderTexture: format is 'float32', 'unorm8', 'unorm16' or 'float16'");
         return false;
     }
-    // A new slot (or a whole one) is staged as floats, then stored at `format`.
     auto encode = [&](auto* mn) -> bool {
         if (isSub || width <= 0 || height <= 0) return true;
         return mn->setCustomShaderTextureEncoding(name, static_cast<scene::MeshNode::UserTexture::Encoding>(format));
@@ -536,9 +426,6 @@ bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t 
             ev::throwTypeError("setShaderTexture: a 3D slot (depth) is written whole, not by sub-rects");
             return false;
         }
-        // An array slot: `layers` slices of width * height texels of
-        // `channels` floats, one after another in `data`, for a
-        // sampler2DArray (a sampler3D's z with `volume`).
         if (layers > 0 && !isSub) {
             if (width <= 0 || height <= 0) {
                 mn->clearCustomShaderTexture(name);
@@ -553,14 +440,10 @@ bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t 
             if (!mn->setCustomShaderTextureArray(name, width, height, layers, channels, mipmap, repeat, false, volume))
                 return false;
             for (int32_t l = 0; l < layers; ++l)
-                if (!mn->setCustomShaderTextureArrayLayer(name, l, data + slice * static_cast<uint64_t>(l))) return false;
+                if (!mn->setCustomShaderTextureArrayLayer(name, l, data + slice * static_cast<uint64_t>(l)))
+                    return false;
             return true;
         }
-        // The slot copies width * height * channels floats out of `data`:
-        // `channels` for a new slot, the slot's own count for a sub-rect
-        // write (an engine-made slot may be RGBA). A shorter array is
-        // refused rather than read past. A zero or negative extent is the
-        // documented release, which reads nothing.
         uint64_t texel = static_cast<uint64_t>(channels);
         if (isSub) {
             for (const auto& t : mn->customShaderTextures()) {
@@ -575,9 +458,8 @@ bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t 
         }
         if (isSub) {
             return mn->updateCustomShaderTexture(name, x, y, width, height, data);
-        } else {
-            return mn->setCustomShaderTexture(name, width, height, data, mipmap, repeat, false, channels);
         }
+        return mn->setCustomShaderTexture(name, width, height, data, mipmap, repeat, false, channels);
     };
     if (n->type() == scene::SceneNode::Type::Mesh) {
         auto* mn = static_cast<scene::MeshNode*>(n);
@@ -590,293 +472,235 @@ bool bro_scene_SceneNode_setShaderTexture(void* self, const char* name, int32_t 
     return false;
 }
 
-// A whole slot from bytes (0-255 read as 0 to 1), kept as 'unorm8': what a
-// decoded image holds, with no float array made for it in script.
-bool bro_scene_SceneNode_setShaderTextureBytes(void* self, const char* name, int32_t width, int32_t height,
-                                               const uint8_t* data, uint32_t dataCount,
-                                               bool mipmap, bool repeat, int32_t layers, bool volume,
-                                               int32_t channels) {
-    std::vector<float> f(data ? dataCount : 0);
-    for (size_t i = 0; i < f.size(); ++i) f[i] = static_cast<float>(data[i]) * (1.0f / 255.0f);
-    return bro_scene_SceneNode_setShaderTexture(self, name, 0, 0, width, height, f.data(),
-                                                static_cast<uint32_t>(f.size()), mipmap, false, repeat,
-                                                layers, volume, channels, 1);
+Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
+    if (args.size() < 2 || !ev::toBool(args[0]) || !ev::toBool(args[1])) return self;
+    std::string name = ev::toUtf8(args[0]);
+    if (name.empty() || !ev::isObject(args[1])) return self;
+
+    auto* n = unwrapSceneNode(self);
+    const ev::Persistent opts(args[1]);
+
+    Value depthV = ev::getProperty(opts.get(), "depth");
+    Value layersV = ev::getProperty(opts.get(), "layers");
+    const bool volume = !ev::isUndefined(depthV);
+    if (volume && !ev::isUndefined(layersV)) {
+        return ev::throwTypeError("setShaderTexture: layers or depth, not both");
+    }
+    int32_t width = satCast<int32_t>(ev::toDouble(ev::getProperty(opts.get(), "width")));
+    int32_t height = satCast<int32_t>(ev::toDouble(ev::getProperty(opts.get(), "height")));
+    int32_t layers = volume ? satCast<int32_t>(ev::toDouble(depthV))
+                            : satCast<int32_t>(ev::toDouble(layersV));
+    if (volume && layers <= 0 && width > 0) {
+        return ev::throwRangeError("setShaderTexture: depth must be positive");
+    }
+
+    Value chV = ev::getProperty(opts.get(), "channels");
+    int32_t channels = ev::toBool(chV) ? satCast<int32_t>(ev::toDouble(chV)) : 1;
+    bool repeat = ev::toBool(ev::getProperty(opts.get(), "repeat"));
+    bool mipmap = ev::toBool(ev::getProperty(opts.get(), "mipmap"));
+
+    Value formatV = ev::getProperty(opts.get(), "format");
+    int32_t format = textureFormatCode(formatV);
+    if (format < 0) {
+        return ev::throwRangeError("setShaderTexture: format is 'float32', 'unorm8', 'unorm16' or 'float16'");
+    }
+
+    Value bufV = ev::getProperty(opts.get(), "buffer");
+    if (ev::toBool(bufV)) {
+        Value atlasV = ev::getProperty(opts.get(), "atlas");
+        int32_t atlas = ev::isUndefined(atlasV) ? 1 : satCast<int32_t>(ev::toDouble(atlasV));
+        auto buffer = computeBufferOf(bufV);
+        if (!buffer) {
+            return ev::throwTypeError("setShaderTexture: buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+        }
+        if (!n || (n->type() != scene::SceneNode::Type::Mesh && n->type() != scene::SceneNode::Type::InstancedMesh)) {
+            return self;
+        }
+        if (channels != 1 && channels != 2 && channels != 4) {
+            return ev::throwRangeError("setShaderTexture: channels must be 1, 2 or 4 for a buffer");
+        }
+        using Enc = scene::MeshNode::UserTexture::Encoding;
+        const Enc enc = static_cast<Enc>(format);
+        if (atlas < 1 || (atlas > 1 && (volume || layers <= 0))) {
+            return ev::throwRangeError("setShaderTexture: atlas is at least 1, and above 1 only for layers");
+        }
+        const uint64_t bytes = static_cast<uint64_t>(std::max(width, 0)) * static_cast<uint64_t>(std::max(height, 0)) *
+                               static_cast<uint64_t>(std::max(layers, 1)) * static_cast<uint64_t>(channels) *
+                               static_cast<uint64_t>(scene::MeshNode::encodingBytes(enc));
+        if (buffer->size() < bytes) {
+            return ev::throwRangeError("setShaderTexture: the buffer holds fewer than width * height * layers texels");
+        }
+        if (n->type() == scene::SceneNode::Type::Mesh) {
+            static_cast<scene::MeshNode*>(n)->setCustomShaderTextureBuffer(
+                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
+        } else {
+            static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderTextureBuffer(
+                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
+        }
+        return self;
+    }
+
+    Value xV = ev::getProperty(opts.get(), "x");
+    Value yV = ev::getProperty(opts.get(), "y");
+    const bool isSub = !ev::isUndefined(xV) || !ev::isUndefined(yV);
+    const int32_t x = ev::toBool(xV) ? satCast<int32_t>(ev::toDouble(xV)) : 0;
+    const int32_t y = ev::toBool(yV) ? satCast<int32_t>(ev::toDouble(yV)) : 0;
+
+    Value dataV = ev::getProperty(opts.get(), "data");
+    if (auto ta = ev::typedArrayInfo(dataV);
+        ta.data && (ta.elementKind == ev::elements::Uint8 || ta.elementKind == ev::elements::Uint8Clamped)) {
+        if (isSub) {
+            return ev::throwTypeError("setShaderTexture: bytes write a whole slot, not a sub-rect");
+        }
+        if (!ev::isUndefined(formatV) && format != 1) {
+            return ev::throwRangeError("setShaderTexture: bytes are kept as 'unorm8'");
+        }
+        std::vector<float> f(ta.elementCount);
+        for (size_t i = 0; i < ta.elementCount; ++i) f[i] = static_cast<float>(ta.data[i]) * (1.0f / 255.0f);
+        setShaderTextureImpl(n, name.c_str(), 0, 0, width, height, f.data(), static_cast<uint32_t>(f.size()),
+                             mipmap, false, repeat, layers, volume, channels, 1);
+        return self;
+    }
+
+    std::vector<float> fdata;
+    if (ev::toBool(dataV)) readFloatVector(dataV, fdata);
+    setShaderTextureImpl(n, name.c_str(), x, y, width, height, fdata.data(), static_cast<uint32_t>(fdata.size()),
+                         mipmap, isSub, repeat, layers, volume, channels, format);
+    return self;
 }
 
-}  // extern "C"
-
-namespace {
-
-// An RGBA8 upload copies width * height * 4 bytes out of `data`: a shorter
-// array (or a size past the host buffer cap) throws instead of being read
-// past. A zero side is the clear, and reads nothing.
-bool rgbaUploadFits(const char* who, int32_t width, int32_t height, const uint8_t* data, uint32_t len) {
-    if (!data || width <= 0 || height <= 0) return true;
-    if (!rgbaBufferFits(width, height) ||
-        static_cast<uint64_t>(len) < static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4u) {
-        ev::throwRangeError(std::string(who) + ": data holds fewer than width * height * 4 bytes");
-        return false;
+Value nodeSetShaderBuffer(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::toBool(args[0])) return self;
+    std::string name = ev::toUtf8(args[0]);
+    if (name.empty()) return self;
+    auto* n = unwrapSceneNode(self);
+    if (!n) return self;
+    Value bufV = args.size() > 1 ? args[1] : ev::undefined();
+    std::shared_ptr<bro::render::ComputeBuffer> buffer;
+    if (!ev::isNull(bufV) && !ev::isUndefined(bufV)) {
+        buffer = computeBufferOf(bufV);
+        if (!buffer) {
+            return ev::throwTypeError("setShaderBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+        }
     }
-    return true;
+    if (n->type() == scene::SceneNode::Type::Mesh) {
+        static_cast<scene::MeshNode*>(n)->setCustomShaderBuffer(name.c_str(), std::move(buffer));
+    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
+        static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderBuffer(name.c_str(), std::move(buffer));
+    }
+    return self;
+}
+
+Value nodeSetInstanceCountBuffer(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    Value bufV = args.empty() ? ev::undefined() : args[0];
+    int32_t word = args.size() > 1 ? satCast<int32_t>(ev::toDouble(args[1])) : 0;
+    std::shared_ptr<bro::render::ComputeBuffer> buffer;
+    if (!ev::isNull(bufV) && !ev::isUndefined(bufV)) {
+        buffer = computeBufferOf(bufV);
+        if (!buffer) {
+            return ev::throwTypeError("setInstanceCountBuffer: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+        }
+        if (word < 0 || (static_cast<uint64_t>(word) + 1) * 4 > buffer->size()) {
+            return ev::throwRangeError("setInstanceCountBuffer: the word is outside the buffer");
+        }
+    }
+    static_cast<scene::InstancedMeshNode*>(n)->setInstanceCountBuffer(
+        std::move(buffer), static_cast<uint32_t>(word < 0 ? 0 : word));
+    return self;
+}
+
+Value nodeSetInstanceCullSpheres(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    Value bufV = args.empty() ? ev::undefined() : args[0];
+    double maxDist = 0.0, fade = 0.0, minDist = 0.0;
+    if (args.size() > 1 && ev::isObject(args[1])) {
+        const ev::Persistent opts(args[1]);
+        Value mdV = ev::getProperty(opts.get(), "maxDistance");
+        Value fV = ev::getProperty(opts.get(), "fade");
+        Value mnV = ev::getProperty(opts.get(), "minDistance");
+        if (!ev::isUndefined(mdV) && !ev::isNull(mdV)) maxDist = ev::toDouble(mdV);
+        if (!ev::isUndefined(fV) && !ev::isNull(fV)) fade = ev::toDouble(fV);
+        if (!ev::isUndefined(mnV) && !ev::isNull(mnV)) minDist = ev::toDouble(mnV);
+    }
+    std::shared_ptr<bro::render::ComputeBuffer> buffer;
+    if (!ev::isNull(bufV) && !ev::isUndefined(bufV)) {
+        buffer = computeBufferOf(bufV);
+        if (!buffer) {
+            return ev::throwTypeError("setInstanceCullSpheres: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+        }
+    }
+    if (!(maxDist >= 0.0) || !(fade >= 0.0 && fade <= 1.0) || !(minDist >= 0.0)) {
+        return ev::throwRangeError("setInstanceCullSpheres: maxDistance and minDistance are 0 or more and fade from 0 to 1");
+    }
+    static_cast<scene::InstancedMeshNode*>(n)->setInstanceCullSpheres(
+        std::move(buffer), static_cast<float>(maxDist), static_cast<float>(fade), static_cast<float>(minDist));
+    return self;
+}
+
+Value nodeSetCullBounds(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    auto* m = static_cast<scene::InstancedMeshNode*>(n);
+    if (args.size() < 2 || !ev::toBool(args[0]) || !ev::toBool(args[1])) {
+        m->setCullBounds(std::nullopt);
+        return self;
+    }
+    std::vector<double> bmin, bmax;
+    if (!readSceneDoubles(args[0], bmin) || !readSceneDoubles(args[1], bmax) || bmin.size() < 3 || bmax.size() < 3) {
+        m->setCullBounds(std::nullopt);
+        return self;
+    }
+    float x0 = static_cast<float>(bmin[0]), y0 = static_cast<float>(bmin[1]), z0 = static_cast<float>(bmin[2]);
+    float x1 = static_cast<float>(bmax[0]), y1 = static_cast<float>(bmax[1]), z1 = static_cast<float>(bmax[2]);
+    m->setCullBounds(bromath::AABB3{{std::min(x0, x1), std::min(y0, y1), std::min(z0, z1)},
+                                    {std::max(x0, x1), std::max(y0, y1), std::max(z0, z1)}});
+    return self;
 }
 
 }  // namespace
 
-extern "C" {
-
-void bro_scene_SceneNode_setBaseColorTextureData(void* self, int32_t width, int32_t height,
-                                                 const uint8_t* data, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (!rgbaUploadFits("setBaseColorTexture", width, height, data, len)) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* mn = static_cast<scene::MeshNode*>(n);
-        if (data && width > 0 && height > 0) mn->setBaseColorTexture(width, height, data);
-        else mn->clearBaseColorTexture();
-    } else if (n->type() == scene::SceneNode::Type::Decal) {
-        auto* dn = static_cast<scene::DecalNode*>(n);
-        if (data && width > 0 && height > 0) dn->setAlbedoTexture(width, height, data);
-        else dn->clearAlbedoTexture();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        auto* pn = static_cast<scene::Particles3DNode*>(n);
-        if (data && width > 0 && height > 0) pn->setTexturePixels(width, height, data);
-        else pn->clearTexture();
-    }
+void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
+    sn.rawProp("hasShader", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Mesh)
+            return ev::fromBool(static_cast<scene::MeshNode*>(n)->hasCustomShader());
+        if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+            return ev::fromBool(static_cast<scene::InstancedMeshNode*>(n)->hasCustomShader());
+        return ev::fromBool(false);
+    });
+    sn.rawMethod("clearShader", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Mesh)
+            static_cast<scene::MeshNode*>(n)->clearCustomShader();
+        else if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+            static_cast<scene::InstancedMeshNode*>(n)->clearCustomShader();
+        return self;
+    });
+    sn.rawMethod("setShader", 4, nodeSetShaderModule);
+    sn.rawMethod("setShaderModule", 4, nodeSetShaderModule);
+    sn.rawMethod("setShaderAsync", 4, nodeSetShaderAsync);
+    sn.rawMethod("setShaderKnobs", 1, nodeSetShaderKnobs);
+    sn.rawMethod("shaderStats", 0, nodeShaderStats);
+    sn.rawMethod("setShaderUniform", 2, [](Value self, std::span<const Value> args) -> Value {
+        if (args.empty() || !ev::isString(args[0]))
+            return ev::throwTypeError("setShaderUniform expects a uniform name");
+        std::string name = ev::toUtf8(args[0]);
+        if (name.empty()) return ev::throwTypeError("setShaderUniform expects a uniform name");
+        std::vector<double> vals;
+        Value v = args.size() > 1 ? args[1] : ev::undefined();
+        if (!parseUniformNumericValue(v, vals))
+            return ev::throwTypeError("Uniform values must be numeric");
+        applyShaderUniform(unwrapSceneNode(self), name, vals);
+        return self;
+    });
+    sn.rawMethod("setShaderBuffer", 2, nodeSetShaderBuffer);
+    sn.rawMethod("setInstanceCountBuffer", 2, nodeSetInstanceCountBuffer);
+    sn.rawMethod("setInstanceCullSpheres", 2, nodeSetInstanceCullSpheres);
+    sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
+    sn.rawMethod("setCullBounds", 2, nodeSetCullBounds);
 }
 
-void bro_scene_SceneNode_clearBaseColorTexture(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->clearBaseColorTexture();
-    } else if (n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->clearAlbedoTexture();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->clearTexture();
-    }
-}
-
-void bro_scene_SceneNode_setEmissionTextureData(void* self, int32_t width, int32_t height,
-                                                const uint8_t* data, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (!rgbaUploadFits("setEmissionTexture", width, height, data, len)) return;
-    if (n->type() == scene::SceneNode::Type::Decal) {
-        auto* dn = static_cast<scene::DecalNode*>(n);
-        if (data && width > 0 && height > 0) dn->setEmissionTexture(width, height, data);
-        else dn->clearEmissionTexture();
-    } else if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* mn = static_cast<scene::MeshNode*>(n);
-        if (data && width > 0 && height > 0) mn->setEmissiveTexture(width, height, data);
-        else mn->clearEmissiveTexture();
-    }
-}
-
-void bro_scene_SceneNode_onAnimationEnd_set(void* self, uint64_t cbBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Sprite) return;
-    auto* sn = static_cast<scene::SpriteNode*>(n);
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        auto p = std::make_shared<ev::Persistent>(cb);
-        sn->setOnAnimationEnd([p](const std::string& clipName) {
-            ev::Persistent arg{ev::fromUtf8(clipName)};
-            Value args[1] = {arg.get()};
-            ev::call(p->get(), ev::undefined(), args);
-        });
-    } else {
-        sn->setOnAnimationEnd(nullptr);
-    }
-}
-
-int32_t bro_scene_SceneNode_renderPriority_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        return static_cast<scene::DecalNode*>(n)->renderPriority();
-    }
-    return 0;
-}
-void bro_scene_SceneNode_renderPriority_set(void* self, int32_t p) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->setRenderPriority(p);
-    }
-}
-
-double bro_scene_SceneNode_emissionStrength_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        return static_cast<scene::DecalNode*>(n)->emissionStrength();
-    }
-    return 1.0;
-}
-void bro_scene_SceneNode_emissionStrength_set(void* self, double s) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->setEmissionStrength(static_cast<float>(s));
-    }
-}
-
-double bro_scene_SceneNode_upperFade_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        return static_cast<scene::DecalNode*>(n)->upperFade();
-    }
-    return 0.0;
-}
-void bro_scene_SceneNode_upperFade_set(void* self, double f) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->setUpperFade(static_cast<float>(f));
-    }
-}
-
-double bro_scene_SceneNode_lowerFade_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        return static_cast<scene::DecalNode*>(n)->lowerFade();
-    }
-    return 0.0;
-}
-void bro_scene_SceneNode_lowerFade_set(void* self, double f) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->setLowerFade(static_cast<float>(f));
-    }
-}
-
-double bro_scene_SceneNode_normalFade_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        return static_cast<scene::DecalNode*>(n)->normalFade();
-    }
-    return 0.0;
-}
-void bro_scene_SceneNode_normalFade_set(void* self, double f) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        static_cast<scene::DecalNode*>(n)->setNormalFade(static_cast<float>(f));
-    }
-}
-
-void bro_scene_SceneNode_modulate_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    static thread_local double tl_mod[4];
-    tl_mod[0] = 1.0; tl_mod[1] = 1.0; tl_mod[2] = 1.0; tl_mod[3] = 1.0;
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        const float* m = static_cast<scene::DecalNode*>(n)->modulate();
-        tl_mod[0] = m[0]; tl_mod[1] = m[1]; tl_mod[2] = m[2]; tl_mod[3] = m[3];
-    }
-    out->data = tl_mod;
-    out->length = 4;
-    out->release = nullptr;
-}
-void bro_scene_SceneNode_modulate_set(void* self, const double* data, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal && data && len >= 4) {
-        static_cast<scene::DecalNode*>(n)->setModulate(
-            static_cast<float>(data[0]), static_cast<float>(data[1]),
-            static_cast<float>(data[2]), static_cast<float>(data[3]));
-    }
-}
-
-// The emitter getters answer both particle node kinds: the 2D ParticleNode
-// and the 3D Particles3DNode.
-int32_t bro_scene_SceneNode_particleCount_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        return static_cast<scene::Particles3DNode*>(n)->liveCount();
-    }
-    if (n && n->type() == scene::SceneNode::Type::Particles) {
-        return static_cast<scene::ParticleNode*>(n)->liveCount();
-    }
-    return 0;
-}
-bool bro_scene_SceneNode_particlePlaying_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        return static_cast<scene::Particles3DNode*>(n)->isPlaying();
-    }
-    if (n && n->type() == scene::SceneNode::Type::Particles) {
-        return static_cast<scene::ParticleNode*>(n)->isPlaying();
-    }
-    return false;
-}
-double bro_scene_SceneNode_particleRate_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        return static_cast<scene::Particles3DNode*>(n)->rate();
-    }
-    if (n && n->type() == scene::SceneNode::Type::Particles) {
-        return static_cast<scene::ParticleNode*>(n)->rate();
-    }
-    return 0.0;
-}
-void bro_scene_SceneNode_particleRate_set(void* self, double r) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->setRate(static_cast<float>(r));
-    } else if (n && n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->setRate(static_cast<float>(r));
-    }
-}
-// Particles3D emit(): a packed override so a pooled system can spawn one
-// effect per call without JSON. Layout: count, position xyz, direction xyz,
-// spreadDeg, speed, speedSpread, sizeScale, lifeScale, tint rgba.
-void bro_scene_SceneNode_particleEmit(void* self, const double* d, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Particles3D || !d || len < 16) return;
-    scene::Particles3DNode::EmitOverride o;
-    const int count = static_cast<int>(d[0]);
-    o.position = {static_cast<float>(d[1]), static_cast<float>(d[2]), static_cast<float>(d[3])};
-    o.direction = {static_cast<float>(d[4]), static_cast<float>(d[5]), static_cast<float>(d[6])};
-    o.spreadDeg = static_cast<float>(d[7]);
-    o.speed = static_cast<float>(d[8]);
-    o.speedSpread = static_cast<float>(d[9]);
-    o.sizeScale = static_cast<float>(d[10]);
-    o.lifeScale = static_cast<float>(d[11]) > 0.0f ? static_cast<float>(d[11]) : 1.0f;
-    float a = static_cast<float>(d[15]);
-    o.tint = {static_cast<float>(d[12]), static_cast<float>(d[13]), static_cast<float>(d[14]),
-              a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a)};
-    if (count > 0) static_cast<scene::Particles3DNode*>(n)->emit(count, o);
-}
-bool bro_scene_SceneNode_particlePaused_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        return static_cast<scene::Particles3DNode*>(n)->paused();
-    }
-    return false;
-}
-double bro_scene_SceneNode_softness_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        return static_cast<scene::Particles3DNode*>(n)->softness();
-    }
-    return 0.0;
-}
-void bro_scene_SceneNode_softness_set(void* self, double s) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->setSoftness(static_cast<float>(s));
-    }
-}
-void bro_scene_SceneNode_onFinished_set(void* self, uint64_t cbBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Particles3D) return;
-    auto* pn = static_cast<scene::Particles3DNode*>(n);
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        auto p = std::make_shared<ev::Persistent>(cb);
-        pn->setOnFinished([p]() {
-            ev::call(p->get(), ev::undefined(), {});
-        });
-    } else {
-        pn->setOnFinished(nullptr);
-    }
-}
-
-} // extern "C"
-
-namespace bro::bronze_host {
-
-} // namespace bro::bronze_host
+}  // namespace bro::bronze_host

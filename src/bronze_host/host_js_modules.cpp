@@ -51,9 +51,6 @@ extern "C" void bro_net_sync_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
-extern "C" void bro_scene_main();
-extern "C" void bro_scene_graph_main();
-extern "C" void bro_scene_extras_main();
 extern "C" void bro_scene_impostor_main();
 extern "C" void bro_models_main();
 
@@ -230,21 +227,12 @@ void installAnimationModule() {
 }
 
 void installSceneModule() {
-    bronze::embed::runEntry(bro_scene_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installSceneApi(broRoot.get());
     adoptGlobalProperty("SceneNode");
     adoptGlobalProperty("SceneGraph");
-    // js/scene_graph.js reads SceneGraph off globalThis, which scene.js has
-    // just put there, and installs its members: the node factories, the
-    // environment and post-processing setters, raycast, capture.
-    bronze::embed::runEntry(bro_scene_graph_main);
-    // js/scene_extras.js reads SceneNode / SceneGraph off globalThis the same
-    // way, adds the per-type accessors and the instanced-mesh operations over
-    // native_scene_extras.cpp, and wraps the create* factories scene_graph.js
-    // has just installed — so it runs last.
-    bronze::embed::runEntry(bro_scene_extras_main);
     // js/scene_impostor.js: SceneGraph.bakeImpostor, over the members above.
     bronze::embed::runEntry(bro_scene_impostor_main);
-    installSceneSdfExtensions();
 }
 
 // js/models.js mounts bro.models over __bro_native.models; main realm only

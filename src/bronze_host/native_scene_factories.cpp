@@ -1,163 +1,234 @@
 // native_scene_factories.cpp — SceneGraph node creation factories.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_access.h"
-#include "bronze_host/host_natives.h"
+#include "bronze_host/host_rooted.h"
 #include "bronze_host/host_values.h"
-#include "natives/scene/native_scene_decl.h"
-#include "scene/nodes/particles3d_node.h"
 #include "scene/animation_player.h"
+#include "scene/nodes/particles3d_node.h"
 #include "util/log.h"
 
-#include <bromesh/primitives/primitives.h>
-#include <bromesh/manipulation/normals.h>
 #include <bromesh/api.h>
-#include <json.hpp>
+#include <bromesh/io/splat_ply.h>
+#include <bromesh/manipulation/normals.h>
+#include <bromesh/primitives/primitives.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace bro::bronze_host {
-// The most segments, rings or subdivisions a named primitive may ask for on
-// one axis — the bound bromesh's Mesh.sphere/cylinder/... bindings enforce.
+namespace {
+
 inline constexpr int kMaxPrimitiveAxis = 4096;
 
-// A particle colour from JSON: [r,g,b(,a)] or "#rrggbb", white otherwise.
-// A free function rather than a lambda inside createParticles3D because MSVC
-// gives a captureless lambda in an extern "C" function a C-linkage invoker,
-// which may not return a C++ class (C2526).
-bromath::Color particleColorFromJson(const nlohmann::json& v) {
-    if (v.is_array() && v.size() >= 3) {
-        float a = v.size() >= 4 ? v[3].get<float>() : 1.0f;
-        return {v[0].get<float>(), v[1].get<float>(), v[2].get<float>(), a};
-    }
-    if (v.is_string()) {
-        std::string s = v.get<std::string>();
-        if (!s.empty() && s[0] == '#' && s.size() == 7) {
-            int r = std::stoi(s.substr(1, 2), nullptr, 16);
-            int g = std::stoi(s.substr(3, 2), nullptr, 16);
-            int b = std::stoi(s.substr(5, 2), nullptr, 16);
-            return {bromath::csrgbToLinear(r / 255.0f), bromath::csrgbToLinear(g / 255.0f),
-                    bromath::csrgbToLinear(b / 255.0f), 1.0f};
-        }
-    }
-    return {1.0f, 1.0f, 1.0f, 1.0f};
+float optFloat(Value obj, const char* key, float def) {
+    Value v = ev::getProperty(obj, key);
+    return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
 }
 
-// The material half of the createMesh / createSkinnedMesh option surface
-// (see MeshNodeOptions in docs/scene-nodes-api.js). Transform keys (x/y/z,
-// scale, rx/ry/rz, name, visible) are applied by the JS wrapper's
-// applyNodeOpts through the node attributes.
-void applyMeshMaterialOpts(scene::MeshNode* node, Value optsIn) {
-    const Rooted opts(optsIn);
-    Value colorVal = ev::getProperty(opts, "color");
-    float cr = 1, cg = 1, cb = 1, ca = 1;
-    if (parseColorValue(colorVal, cr, cg, cb, ca)) {
-        node->setColor(cr, cg, cb, ca);
-    }
-
-    // PBR params: nested {material:{metallic, roughness}} and the flat
-    // shortcuts, the flat ones winning.
-    auto applyMat = [&](Value objIn) {
-        const Rooted obj(objIn);
-        Value metVal = ev::getProperty(obj, "metallic");
-        if (ev::isNumber(metVal)) node->setMetallic(static_cast<float>(ev::toDouble(metVal)));
-        Value roughVal = ev::getProperty(obj, "roughness");
-        if (ev::isNumber(roughVal)) node->setRoughness(static_cast<float>(ev::toDouble(roughVal)));
-    };
-    Value matVal = ev::getProperty(opts, "material");
-    if (ev::isObject(matVal)) applyMat(matVal);
-    applyMat(opts);
-
-    // Emissive intensity, then its tint: an explicit emissiveColor, else
-    // the base colour so `{color:'#ff0', emissive:2}` glows yellow.
-    Value emissVal = ev::getProperty(opts, "emissive");
-    const float emissive = ev::isNumber(emissVal) ? static_cast<float>(ev::toDouble(emissVal)) : 0.0f;
-    if (ev::isNumber(emissVal)) node->setEmissive(emissive);
-    Value emColVal = ev::getProperty(opts, "emissiveColor");
-    float er = 1, eg = 1, eb = 1, ea = 1;
-    if (parseColorValue(emColVal, er, eg, eb, ea)) {
-        node->setEmissiveColor(er, eg, eb);
-    } else if (emissive > 0.0f) {
-        const float* c = node->color();
-        node->setEmissiveColor(c[0], c[1], c[2]);
-    }
-
-    Value unlitVal = ev::getProperty(opts, "unlit");
-    if (!ev::isUndefined(unlitVal)) node->setUnlit(ev::toBool(unlitVal));
-
-    // twoSided (doubleSided is the glTF spelling), subsurface wrap,
-    // alpha test, vertex-colour tint.
-    Value tsVal = ev::getProperty(opts, "twoSided");
-    if (ev::isUndefined(tsVal)) tsVal = ev::getProperty(opts, "doubleSided");
-    if (!ev::isUndefined(tsVal)) node->setTwoSided(ev::toBool(tsVal));
-    Value ssVal = ev::getProperty(opts, "subsurface");
-    if (ev::isNumber(ssVal)) node->setSubsurface(static_cast<float>(ev::toDouble(ssVal)));
-    Value acVal = ev::getProperty(opts, "alphaCutoff");
-    if (ev::isNumber(acVal)) node->setAlphaCutoff(static_cast<float>(ev::toDouble(acVal)));
-    Value vctVal = ev::getProperty(opts, "vertexColorTint");
-    if (!ev::isUndefined(vctVal)) node->setVertexColorTint(ev::toBool(vctVal));
-
-    // Draw mode before castsShadow/unlit so explicit overrides win:
-    // 'lines' flips the node to unlit + non-shadow-casting.
-    Value dmVal = ev::getProperty(opts, "drawMode");
-    if (ev::isString(dmVal)) {
-        const std::string s = ev::toUtf8(dmVal);
-        node->setDrawMode((s == "lines" || s == "line") ? scene::MeshNode::DrawMode::Lines
-                                                        : scene::MeshNode::DrawMode::Triangles);
-    }
-    Value lwVal = ev::getProperty(opts, "lineWidth");
-    if (ev::isNumber(lwVal)) node->setLineWidth(static_cast<float>(ev::toDouble(lwVal)));
-
-    // Wind sway opt-in: true → 1.0, or a [0,1] whole-mesh multiplier.
-    Value wmVal = ev::getProperty(opts, "wind");
-    if (ev::isBool(wmVal)) node->setWindMask(ev::toBool(wmVal) ? 1.0f : 0.0f);
-    else if (ev::isNumber(wmVal)) node->setWindMask(static_cast<float>(ev::toDouble(wmVal)));
-
-    Value csVal = ev::getProperty(opts, "castsShadow");
-    if (!ev::isUndefined(csVal)) node->setCastsShadow(ev::toBool(csVal));
-    Value soVal = ev::getProperty(opts, "shadowOnly");
-    if (!ev::isUndefined(soVal)) node->setShadowOnly(ev::toBool(soVal));
-    Value srVal = ev::getProperty(opts, "shadowRange");
-    if (ev::isString(srVal)) node->setShadowRange(shadowRangeOf(ev::toUtf8(srVal)));
-    Value a2cVal = ev::getProperty(opts, "alphaToCoverage");
-    if (!ev::isUndefined(a2cVal)) node->setAlphaToCoverage(ev::toBool(a2cVal));
-    Value rsVal = ev::getProperty(opts, "receivesShadow");
-    if (!ev::isUndefined(rsVal)) node->setReceivesShadow(ev::toBool(rsVal));
-
-    // Depth bias: [factor, units] or a bare units value.
-    Value dbVal = ev::getProperty(opts, "depthBias");
-    if (ev::isNumber(dbVal)) {
-        node->setDepthBias(0.0f, static_cast<float>(ev::toDouble(dbVal)));
-    } else if (ev::isObject(dbVal)) {
-        std::vector<float> db;
-        if (readFloatVector(dbVal, db) && db.size() >= 2) node->setDepthBias(db[0], db[1]);
-    }
-
-    // Texture maps, each { width, height, data: Uint8Array(rgba8) }.
-    auto applyTex = [&](const char* key, void (scene::MeshNode::*setter)(int, int, const uint8_t*)) {
-        const Rooted tex(ev::getProperty(opts, key));
-        if (!ev::isObject(tex)) return;
-        Value wV = ev::getProperty(tex, "width");
-        Value hV = ev::getProperty(tex, "height");
-        if (!ev::isNumber(wV) || !ev::isNumber(hV)) return;
-        const int w = satCast<int>(ev::toDouble(wV));
-        const int h = satCast<int>(ev::toDouble(hV));
-        auto info = ev::typedArrayInfo(ev::getProperty(tex, "data"));
-        if (info && w > 0 && h > 0 && info.byteLength >= static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
-            (node->*setter)(w, h, info.data);
-        }
-    };
-    applyTex("texture",                  &scene::MeshNode::setBaseColorTexture);
-    applyTex("normalTexture",            &scene::MeshNode::setNormalTexture);
-    applyTex("metallicRoughnessTexture", &scene::MeshNode::setMetallicRoughnessTexture);
-    applyTex("occlusionTexture",         &scene::MeshNode::setOcclusionTexture);
-    applyTex("emissiveTexture",          &scene::MeshNode::setEmissiveTexture);
+template <typename Fn>
+void optNum(Value obj, const char* key, Fn&& fn) {
+    if (Value v = ev::getProperty(obj, key); ev::isNumber(v)) fn(static_cast<float>(ev::toDouble(v)));
 }
 
-// The createInstancedMesh option surface read here: material,
-// texture maps, the atlas grid and static batching. Transform / name keys
-// are applied by the JS wrapper's applyNodeOpts, the instance buffers by
-// setInstances, and scatter / tube by js/scene_extras.js.
-void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
+template <typename Fn>
+void optFlag(Value obj, const char* key, Fn&& fn) {
+    if (Value v = ev::getProperty(obj, key); !ev::isUndefined(v)) fn(ev::toBool(v));
+}
+
+bool hasProp(Value obj, const char* key) {
+    return !ev::isUndefined(ev::getProperty(obj, key));
+}
+
+std::vector<std::string> objectKeys(Value objIn) {
+    const Rooted obj(objIn);
+    const Rooted objCtor(ev::globalValue("Object").value);
+    const Rooted keysFn(ev::getProperty(objCtor, "keys"));
+    Value arg = obj;
+    ev::CallResult r = ev::call(keysFn, objCtor, std::span<const Value>(&arg, 1));
+    std::vector<std::string> out;
+    if (r.thrown || !ev::isObject(r.value)) return out;
+    const Rooted arr(r.value);
+    Value lenV = ev::getProperty(arr, "length");
+    const int32_t n = ev::isNumber(lenV) ? std::max(0, satCast<int32_t>(ev::toDouble(lenV))) : 0;
+    out.reserve(static_cast<size_t>(n));
+    for (int32_t i = 0; i < n; ++i) {
+        out.push_back(ev::toUtf8(ev::getElement(arr, static_cast<uint32_t>(i))));
+    }
+    return out;
+}
+
+template <typename Fn>
+void withRgbaTexture(Value texIn, Fn&& fn) {
+    const Rooted tex(texIn);
+    if (!ev::isObject(tex)) return;
+    Value wV = ev::getProperty(tex, "width");
+    Value hV = ev::getProperty(tex, "height");
+    if (!ev::isNumber(wV) || !ev::isNumber(hV)) return;
+    const int w = satCast<int>(ev::toDouble(wV));
+    const int h = satCast<int>(ev::toDouble(hV));
+    auto info = ev::typedArrayInfo(ev::getProperty(tex, "data"));
+    if (info && w > 0 && h > 0 && info.byteLength >= static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
+        fn(w, h, info.data);
+    }
+}
+
+template <typename NodeT>
+void applyTexMaps(NodeT* node, Value opts) {
+    withRgbaTexture(ev::getProperty(opts, "texture"),
+                    [&](int w, int h, const uint8_t* p) { node->setBaseColorTexture(w, h, p); });
+    withRgbaTexture(ev::getProperty(opts, "normalTexture"),
+                    [&](int w, int h, const uint8_t* p) { node->setNormalTexture(w, h, p); });
+    withRgbaTexture(ev::getProperty(opts, "metallicRoughnessTexture"),
+                    [&](int w, int h, const uint8_t* p) { node->setMetallicRoughnessTexture(w, h, p); });
+    withRgbaTexture(ev::getProperty(opts, "occlusionTexture"),
+                    [&](int w, int h, const uint8_t* p) { node->setOcclusionTexture(w, h, p); });
+    withRgbaTexture(ev::getProperty(opts, "emissiveTexture"),
+                    [&](int w, int h, const uint8_t* p) { node->setEmissiveTexture(w, h, p); });
+}
+
+void applyPosOpt(scene::SceneNode* node, Value opts) {
+    std::vector<double> vec;
+    if (readSceneDoubles(ev::getProperty(opts, "position"), vec) && vec.size() >= 3 &&
+        std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
+        node->setPosition(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
+    }
+}
+
+void applyNodeColor(scene::SceneNode* n, Value v) {
+    float r = 1, g = 1, b = 1, a = 1;
+    std::vector<double> d;
+    bool ok = ev::isString(v) ? parseColorValue(v, r, g, b, a)
+                              : (readSceneDoubles(v, d) && d.size() >= 3 &&
+                                 (r = static_cast<float>(d[0]), g = static_cast<float>(d[1]),
+                                  b = static_cast<float>(d[2]),
+                                  a = d.size() >= 4 ? static_cast<float>(d[3]) : 1.0f, true));
+    if (!ok) return;
+    switch (n->type()) {
+        case scene::SceneNode::Type::Light:
+            static_cast<scene::LightNode*>(n)->setColor(r, g, b);
+            break;
+        case scene::SceneNode::Type::Mesh:
+            static_cast<scene::MeshNode*>(n)->setColor(r, g, b, a);
+            break;
+        case scene::SceneNode::Type::InstancedMesh:
+            static_cast<scene::InstancedMeshNode*>(n)->setColor(r, g, b, a);
+            break;
+        case scene::SceneNode::Type::Shape:
+            static_cast<scene::ShapeNode*>(n)->setFillColor(bromath::Color{r, g, b, a});
+            break;
+        default:
+            break;
+    }
+}
+
+void applyNodeOpts(scene::SceneNode* node, Value optsIn) {
+    if (!node || !ev::isObject(optsIn)) return;
     const Rooted opts(optsIn);
+    if (Value v = ev::getProperty(opts, "name"); !ev::isUndefined(v)) node->setName(hostDomString(v));
+
+    auto pos = node->position();
+    bool posDirty = false;
+    auto axisPos = [&](const char* k, float& dst) {
+        if (Value v = ev::getProperty(opts, k); ev::isNumber(v) && std::isfinite(ev::toDouble(v))) {
+            dst = static_cast<float>(ev::toDouble(v));
+            posDirty = true;
+        }
+    };
+    axisPos("x", pos.x);
+    axisPos("y", pos.y);
+    axisPos("z", pos.z);
+    if (posDirty) node->setPosition(pos);
+    applyPosOpt(node, opts);
+
+    std::vector<double> vec;
+    if (Value v = ev::getProperty(opts, "rotation"); ev::isNumber(v) && std::isfinite(ev::toDouble(v))) {
+        auto e = node->rotationEuler();
+        node->setRotationEuler(e.x, e.y, static_cast<float>(ev::toDouble(v)));
+    } else if (readSceneDoubles(v, vec)) {
+        if (vec.size() >= 4 && std::isfinite(vec[0]) && std::isfinite(vec[1]) &&
+            std::isfinite(vec[2]) && std::isfinite(vec[3])) {
+            node->setRotation({static_cast<float>(vec[0]), static_cast<float>(vec[1]),
+                               static_cast<float>(vec[2]), static_cast<float>(vec[3])});
+        } else if (vec.size() == 3 && std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
+            node->setRotationEuler(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
+        }
+    }
+    if (Value v = ev::getProperty(opts, "scale"); ev::isNumber(v) && std::isfinite(ev::toDouble(v))) {
+        float s = static_cast<float>(ev::toDouble(v));
+        node->setScale(s, s, s);
+    } else if (readSceneDoubles(v, vec) && !vec.empty()) {
+        float sx = static_cast<float>(vec[0]);
+        float sy = vec.size() > 1 ? static_cast<float>(vec[1]) : 1.0f;
+        float sz = vec.size() > 2 ? static_cast<float>(vec[2]) : 1.0f;
+        if (std::isfinite(sx) && std::isfinite(sy) && std::isfinite(sz)) node->setScale(sx, sy, sz);
+    }
+
+    auto eulerAxis = [&](const char* k1, const char* k2, int axis) {
+        Value v = ev::getProperty(opts, k1);
+        if (ev::isUndefined(v)) v = ev::getProperty(opts, k2);
+        if (ev::isNumber(v) && std::isfinite(ev::toDouble(v))) {
+            auto e = node->rotationEuler();
+            float f = static_cast<float>(ev::toDouble(v));
+            node->setRotationEuler(axis == 0 ? f : e.x, axis == 1 ? f : e.y, axis == 2 ? f : e.z);
+        }
+    };
+    eulerAxis("rx", "rotationX", 0);
+    eulerAxis("ry", "rotationY", 1);
+    eulerAxis("rz", "rotationZ", 2);
+
+    Value colV = ev::getProperty(opts, "color");
+    if (!ev::isUndefined(colV)) {
+        if (!(ev::isObject(colV) && !hostIsArray(colV) && !ev::isTypedArray(colV))) applyNodeColor(node, colV);
+    } else if (Value fillV = ev::getProperty(opts, "fill"); !ev::isUndefined(fillV)) {
+        applyNodeColor(node, fillV);
+    }
+
+    auto* mn = node->type() == scene::SceneNode::Type::Mesh ? static_cast<scene::MeshNode*>(node) : nullptr;
+    auto* im = node->type() == scene::SceneNode::Type::InstancedMesh ? static_cast<scene::InstancedMeshNode*>(node) : nullptr;
+    auto* lt = node->type() == scene::SceneNode::Type::Light ? static_cast<scene::LightNode*>(node) : nullptr;
+    auto* rp = node->type() == scene::SceneNode::Type::ReflectionProbe ? static_cast<scene::ReflectionProbeNode*>(node) : nullptr;
+    auto* iv = node->type() == scene::SceneNode::Type::InteriorVolume ? static_cast<scene::InteriorVolumeNode*>(node) : nullptr;
+
+    auto setMeshNum = [&](const char* k, auto fnM, auto fnI) {
+        if (Value v = ev::getProperty(opts, k); ev::isNumber(v)) {
+            float f = static_cast<float>(ev::toDouble(v));
+            if (mn) (mn->*fnM)(f);
+            else if (im) (im->*fnI)(f);
+        }
+    };
+    setMeshNum("metallic", &scene::MeshNode::setMetallic, &scene::InstancedMeshNode::setMetallic);
+    setMeshNum("roughness", &scene::MeshNode::setRoughness, &scene::InstancedMeshNode::setRoughness);
+    setMeshNum("emissive", &scene::MeshNode::setEmissive, &scene::InstancedMeshNode::setEmissive);
+    setMeshNum("cullMargin", &scene::MeshNode::setCullMargin, &scene::InstancedMeshNode::setCullMargin);
+
+    if (Value v = ev::getProperty(opts, "castsShadow"); !ev::isUndefined(v)) {
+        bool b = ev::toBool(v);
+        if (lt) lt->setCastsShadow(b); else if (mn) mn->setCastsShadow(b); else if (im) im->setCastsShadow(b);
+    }
+    optFlag(opts, "receivesShadow", [&](bool b) { if (mn) mn->setReceivesShadow(b); else if (im) im->setReceivesShadow(b); });
+    optFlag(opts, "visible", [&](bool b) { node->setVisible(b); });
+    if (Value v = ev::getProperty(opts, "updateMode"); ev::isString(v) && rp) {
+        rp->setUpdateMode(ev::toUtf8(v) == "manual" ? scene::ReflectionProbeNode::UpdateMode::Manual
+                                                    : scene::ReflectionProbeNode::UpdateMode::Once);
+    }
+    optNum(opts, "resolution", [&](float f) { if (rp) rp->setResolution(satCast<int32_t>(f)); });
+    optFlag(opts, "boxProjection", [&](bool b) { if (rp) rp->setBoxProjection(b); });
+    optNum(opts, "intensity", [&](float f) { if (lt) lt->setIntensity(f); else if (rp) rp->setIntensity(f); });
+    optNum(opts, "interior", [&](float f) { if (rp) rp->setInterior(f); });
+    optNum(opts, "priority", [&](float f) { int32_t p = satCast<int32_t>(f); if (rp) rp->setPriority(p); else if (iv) iv->setPriority(p); });
+    if (Value v = ev::getProperty(opts, "worldAnchor"); !ev::isUndefined(v)) {
+        if (!ev::toBool(v)) node->clearWorldAnchor();
+        else if (readSceneDoubles(v, vec) && vec.size() >= 3) {
+            node->setWorldAnchor({static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2])});
+        }
+    }
+}
+
+template <typename NodeT>
+void applyCommonMeshOpts(NodeT* node, Value opts) {
     float cr = 1, cg = 1, cb = 1, ca = 1;
     if (parseColorValue(ev::getProperty(opts, "color"), cr, cg, cb, ca)) node->setColor(cr, cg, cb, ca);
 
@@ -172,246 +243,76 @@ void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
         node->setEmissiveColor(c[0], c[1], c[2]);
     }
 
-    auto num = [&](const char* k, auto&& set) {
-        Value v = ev::getProperty(opts, k);
-        if (ev::isNumber(v)) set(static_cast<float>(ev::toDouble(v)));
-    };
-    auto flag = [&](const char* k, auto&& set) {
-        Value v = ev::getProperty(opts, k);
-        if (!ev::isUndefined(v)) set(ev::toBool(v));
-    };
-    num("metallic", [&](float v) { node->setMetallic(v); });
-    num("roughness", [&](float v) { node->setRoughness(v); });
-    num("alphaCutoff", [&](float v) { node->setAlphaCutoff(v); });
-    flag("unlit", [&](bool v) { node->setUnlit(v); });
-    flag("vertexColorTint", [&](bool v) { node->setVertexColorTint(v); });
-    flag("doubleSided", [&](bool v) { node->setDoubleSided(v); });
-    flag("castsShadow", [&](bool v) { node->setCastsShadow(v); });
-    flag("shadowOnly", [&](bool v) { node->setShadowOnly(v); });
-    if (Value sr = ev::getProperty(opts, "shadowRange"); ev::isString(sr)) node->setShadowRange(shadowRangeOf(ev::toUtf8(sr)));
-    flag("alphaToCoverage", [&](bool v) { node->setAlphaToCoverage(v); });
-    flag("receivesShadow", [&](bool v) { node->setReceivesShadow(v); });
+    optNum(opts, "metallic", [&](float v) { node->setMetallic(v); });
+    optNum(opts, "roughness", [&](float v) { node->setRoughness(v); });
+    optNum(opts, "alphaCutoff", [&](float v) { node->setAlphaCutoff(v); });
+    optFlag(opts, "unlit", [&](bool v) { node->setUnlit(v); });
+    optFlag(opts, "vertexColorTint", [&](bool v) { node->setVertexColorTint(v); });
+    optFlag(opts, "castsShadow", [&](bool v) { node->setCastsShadow(v); });
+    optFlag(opts, "shadowOnly", [&](bool v) { node->setShadowOnly(v); });
+    if (Value v = ev::getProperty(opts, "shadowRange"); ev::isString(v)) node->setShadowRange(shadowRangeOf(ev::toUtf8(v)));
+    optFlag(opts, "alphaToCoverage", [&](bool v) { node->setAlphaToCoverage(v); });
+    optFlag(opts, "receivesShadow", [&](bool v) { node->setReceivesShadow(v); });
+    applyTexMaps(node, opts);
+}
 
-    auto applyTex = [&](const char* key, void (scene::InstancedMeshNode::*setter)(int, int, const uint8_t*)) {
-        const Rooted tex(ev::getProperty(opts, key));
-        if (!ev::isObject(tex)) return;
-        Value wV = ev::getProperty(tex, "width");
-        Value hV = ev::getProperty(tex, "height");
-        if (!ev::isNumber(wV) || !ev::isNumber(hV)) return;
-        const int w = satCast<int>(ev::toDouble(wV));
-        const int h = satCast<int>(ev::toDouble(hV));
-        auto info = ev::typedArrayInfo(ev::getProperty(tex, "data"));
-        if (info && w > 0 && h > 0 && info.byteLength >= static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
-            (node->*setter)(w, h, info.data);
-        }
-    };
-    applyTex("texture",                  &scene::InstancedMeshNode::setBaseColorTexture);
-    applyTex("normalTexture",            &scene::InstancedMeshNode::setNormalTexture);
-    applyTex("metallicRoughnessTexture", &scene::InstancedMeshNode::setMetallicRoughnessTexture);
-    applyTex("occlusionTexture",         &scene::InstancedMeshNode::setOcclusionTexture);
-    applyTex("emissiveTexture",          &scene::InstancedMeshNode::setEmissiveTexture);
+void applyMeshMaterialOpts(scene::MeshNode* node, Value optsIn) {
+    const Rooted opts(optsIn);
+    if (Value m = ev::getProperty(opts, "material"); ev::isObject(m)) {
+        const Rooted mat(m);
+        optNum(mat, "metallic", [&](float v) { node->setMetallic(v); });
+        optNum(mat, "roughness", [&](float v) { node->setRoughness(v); });
+    }
+    applyCommonMeshOpts(node, opts);
 
-    // Atlas grid: either key alone defaults the other to 1.
+    Value tsVal = ev::getProperty(opts, "twoSided");
+    if (ev::isUndefined(tsVal)) tsVal = ev::getProperty(opts, "doubleSided");
+    if (!ev::isUndefined(tsVal)) node->setTwoSided(ev::toBool(tsVal));
+    optNum(opts, "subsurface", [&](float v) { node->setSubsurface(v); });
+    if (Value dm = ev::getProperty(opts, "drawMode"); ev::isString(dm)) {
+        const std::string s = ev::toUtf8(dm);
+        node->setDrawMode((s == "lines" || s == "line") ? scene::MeshNode::DrawMode::Lines
+                                                        : scene::MeshNode::DrawMode::Triangles);
+    }
+    optNum(opts, "lineWidth", [&](float v) { node->setLineWidth(v); });
+    Value wmVal = ev::getProperty(opts, "wind");
+    if (ev::isBool(wmVal)) node->setWindMask(ev::toBool(wmVal) ? 1.0f : 0.0f);
+    else if (ev::isNumber(wmVal)) node->setWindMask(static_cast<float>(ev::toDouble(wmVal)));
+
+    Value dbVal = ev::getProperty(opts, "depthBias");
+    if (ev::isNumber(dbVal)) node->setDepthBias(0.0f, static_cast<float>(ev::toDouble(dbVal)));
+    else if (ev::isObject(dbVal)) {
+        std::vector<float> db;
+        if (readFloatVector(dbVal, db) && db.size() >= 2) node->setDepthBias(db[0], db[1]);
+    }
+}
+
+void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
+    const Rooted opts(optsIn);
+    applyCommonMeshOpts(node, opts);
+    optFlag(opts, "doubleSided", [&](bool v) { node->setDoubleSided(v); });
     Value acVal = ev::getProperty(opts, "atlasCols");
     Value arVal = ev::getProperty(opts, "atlasRows");
     if (ev::isNumber(acVal) || ev::isNumber(arVal)) {
         node->setAtlasGrid(ev::isNumber(acVal) ? satCast<int>(ev::toDouble(acVal)) : 1,
                            ev::isNumber(arVal) ? satCast<int>(ev::toDouble(arVal)) : 1);
     }
-
-    // Collapse every instance into one merged draw (InstancedMeshNode::setStaticBatch).
-    flag("staticBatch", [&](bool v) { node->setStaticBatch(v); });
+    optFlag(opts, "staticBatch", [&](bool v) { node->setStaticBatch(v); });
 }
 
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-int32_t bro_scene_SceneGraph_createGeometry(void* self, uint64_t meshVal) {
-    auto* g = graphOf(self);
-    const auto* md = bromesh::api::meshDataOf(bronze::Value{meshVal});
-    if (!g || !md) return 0;
-    bromesh::MeshData mesh = *md;
-    if (mesh.normals.empty() && !mesh.positions.empty()) bromesh::computeNormals(mesh);
-    return static_cast<int32_t>(g->createGeometry(std::move(mesh)));
-}
-
-void bro_scene_SceneGraph_releaseGeometry(void* self, int32_t id) {
-    if (auto* g = graphOf(self)) g->releaseGeometry(static_cast<uint32_t>(id));
-}
-
-void* bro_scene_SceneGraph_createMesh(void* self, uint64_t optsBits, uint64_t meshVal) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-
-    auto* node = g->createMesh();
-    if (!node) return nullptr;
-    g->root()->addChild(node);
-
-    bromesh::MeshData meshData;
-    if (const auto* md = bromesh::api::meshDataOf(bronze::Value{meshVal})) {
-        meshData = *md;
-    }
-
-    const Rooted opts(ev::fromBits(optsBits));
-    // scene.createVolume: a medium over the view, not a surface (MeshNode::setVolume).
-    if (ev::isObject(opts) && ev::toBool(ev::getProperty(opts, "volume"))) node->setVolume(true);
-    if (ev::isObject(opts)) {
-        // 0. Shared geometry (scene.createGeometry): drawn as it is, no mesh
-        // of the node's own.
-        if (const Rooted geoVal(ev::getProperty(opts, "geometry")); ev::isObject(geoVal)) {
-            const Value idVal = ev::getProperty(geoVal, "id");
-            auto geometry = ev::isNumber(idVal) ? g->geometry(static_cast<uint32_t>(ev::toDouble(idVal))) : nullptr;
-            if (geometry) {
-                node->setGeometry(std::move(geometry));
-                applyMeshMaterialOpts(node, opts);
-                return wrapNode(node, g);
-            }
-            LOG_WARN("createMesh: its geometry was released (drawing a box)");
-        }
-        // 1. Raw positions/indices
-        const Rooted posVal(ev::getProperty(opts, "positions"));
-        const Rooted idxVal(ev::getProperty(opts, "indices"));
-        bool hasRaw = false;
-        if (!ev::isUndefined(posVal) && !ev::isUndefined(idxVal)) {
-            if (readFloatVector(posVal, meshData.positions) && readU32Vector(idxVal, meshData.indices)) {
-                readFloatVector(ev::getProperty(opts, "normals"), meshData.normals);
-                readFloatVector(ev::getProperty(opts, "colors"), meshData.colors);
-                readFloatVector(ev::getProperty(opts, "uvs"), meshData.uvs);
-                readFloatVector(ev::getProperty(opts, "tangents"), meshData.tangents);
-                readFloatVector(ev::getProperty(opts, "vegetation"), meshData.vegetation);
-                hasRaw = true;
-            }
-        }
-
-        // 2. Mesh object (`mesh` or its `data` alias) or primitive name
-        const Rooted meshProp(ev::getProperty(opts, "mesh"));
-        if (!hasRaw && meshData.positions.empty()) {
-            Value dataProp = ev::getProperty(opts, "data");
-            for (Value cand : {meshProp.get(), dataProp}) {
-                if (!ev::isObject(cand)) continue;
-                if (const auto* md = bromesh::api::meshDataOf(cand)) {
-                    meshData = *md;
-                    hasRaw = true;
-                    break;
-                }
-            }
-        }
-
-        if (!hasRaw && meshData.positions.empty()) {
-            std::string meshType = "box";
-            if (ev::isString(meshProp)) meshType = ev::toUtf8(meshProp);
-            auto getNum = [&](const char* k, float def) -> float {
-                Value v = ev::getProperty(opts, k);
-                return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
-            };
-            // A segment / ring / subdivision count: at most kMaxPrimitiveAxis
-            // per axis (bromesh's own Mesh.* bound), so an option cannot size
-            // a mesh of 10^12 vertices.
-            auto countOpt = [&](const char* k, float def) -> int {
-                return std::min(satCast<int>(getNum(k, def)), kMaxPrimitiveAxis);
-            };
-            // bromesh::cylinder/capsule take a HALF height; `halfHeight` is
-            // the documented key, `height` the full-extent convenience.
-            auto halfHeight = [&]() -> float {
-                Value hh = ev::getProperty(opts, "halfHeight");
-                if (ev::isNumber(hh)) return static_cast<float>(ev::toDouble(hh));
-                Value h = ev::getProperty(opts, "height");
-                if (ev::isNumber(h)) return static_cast<float>(ev::toDouble(h)) * 0.5f;
-                return 0.5f;
-            };
-            if (meshType == "sphere") {
-                float r = getNum("radius", 0.5f);
-                int seg = countOpt("segments", 16);
-                int rings = countOpt("rings", 12);
-                meshData = bromesh::sphere(r, seg, rings);
-            } else if (meshType == "cylinder") {
-                float r = getNum("radius", 0.5f);
-                int seg = countOpt("segments", 16);
-                meshData = bromesh::cylinder(r, halfHeight(), seg);
-            } else if (meshType == "capsule") {
-                float r = getNum("radius", 0.5f);
-                int seg = countOpt("segments", 16);
-                int rings = countOpt("rings", 8);
-                meshData = bromesh::capsule(r, halfHeight(), seg, rings);
-            } else if (meshType == "plane") {
-                float hw = getNum("halfW", 5.0f);
-                float hd = getNum("halfD", 5.0f);
-                int sx = countOpt("subdivX", 1);
-                int sz = countOpt("subdivZ", 1);
-                meshData = bromesh::plane(hw, hd, sx, sz);
-            } else if (meshType == "torus") {
-                float maj = getNum("majorRadius", 1.0f);
-                float min = getNum("minorRadius", 0.3f);
-                int majSeg = countOpt("majorSegments", 24);
-                int minSeg = countOpt("minorSegments", 12);
-                meshData = bromesh::torus(maj, min, majSeg, minSeg);
-            } else {
-                float hw = getNum("halfW", 0.5f);
-                float hh = getNum("halfH", 0.5f);
-                float hd = getNum("halfD", 0.5f);
-                meshData = bromesh::box(hw, hh, hd);
-            }
-        }
-
-        if (meshData.normals.empty() && !meshData.positions.empty()) {
-            bromesh::computeNormals(meshData);
-        }
-        node->setMesh(std::move(meshData));
-        applyMeshMaterialOpts(node, opts);
-    } else {
-        if (meshData.positions.empty()) {
-            meshData = bromesh::box(0.5f, 0.5f, 0.5f);
-        }
-        if (meshData.normals.empty()) {
-            bromesh::computeNormals(meshData);
-        }
-        node->setMesh(std::move(meshData));
-    }
-
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createSkinnedMesh(void* self, uint64_t optsBits, uint64_t meshHandle) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-
-    const Rooted opts(ev::fromBits(optsBits));
-    const Rooted meshArg(ev::fromBits(meshHandle));  // read after the option reads
-    if (!ev::isObject(opts)) {
-        ev::throwTypeError("createSkinnedMesh: options object with 'skin' is required");
-        return nullptr;
-    }
-    Value skinVal = ev::getProperty(opts, "skin");
-    const auto* sd = ev::isObject(skinVal) ? bromesh::api::skinDataOf(skinVal) : nullptr;
-    if (!sd) {
-        ev::throwTypeError("createSkinnedMesh: 'skin' option (SkinData) is required");
-        return nullptr;
-    }
-
-    bromesh::MeshData meshData;
-    if (const auto* md = bromesh::api::meshDataOf(meshArg)) {
-        meshData = *md;
-    }
-
-    // 1. Raw positions/indices
+void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
     const Rooted posVal(ev::getProperty(opts, "positions"));
     const Rooted idxVal(ev::getProperty(opts, "indices"));
     bool hasRaw = false;
-    if (!ev::isUndefined(posVal) && !ev::isUndefined(idxVal)) {
-        if (readFloatVector(posVal, meshData.positions) && readU32Vector(idxVal, meshData.indices)) {
-            readFloatVector(ev::getProperty(opts, "normals"), meshData.normals);
-            readFloatVector(ev::getProperty(opts, "colors"), meshData.colors);
-            readFloatVector(ev::getProperty(opts, "uvs"), meshData.uvs);
-            readFloatVector(ev::getProperty(opts, "tangents"), meshData.tangents);
-            readFloatVector(ev::getProperty(opts, "vegetation"), meshData.vegetation);
-            hasRaw = true;
-        }
+    if (!ev::isUndefined(posVal) && !ev::isUndefined(idxVal) &&
+        readFloatVector(posVal, meshData.positions) && readU32Vector(idxVal, meshData.indices)) {
+        readFloatVector(ev::getProperty(opts, "normals"), meshData.normals);
+        readFloatVector(ev::getProperty(opts, "colors"), meshData.colors);
+        readFloatVector(ev::getProperty(opts, "uvs"), meshData.uvs);
+        readFloatVector(ev::getProperty(opts, "tangents"), meshData.tangents);
+        readFloatVector(ev::getProperty(opts, "vegetation"), meshData.vegetation);
+        hasRaw = true;
     }
-
-    // 2. Mesh object (`mesh` or its `data` alias) or primitive name
     const Rooted meshProp(ev::getProperty(opts, "mesh"));
     if (!hasRaw && meshData.positions.empty()) {
         Value dataProp = ev::getProperty(opts, "data");
@@ -424,350 +325,456 @@ void* bro_scene_SceneGraph_createSkinnedMesh(void* self, uint64_t optsBits, uint
             }
         }
     }
-
     if (!hasRaw && meshData.positions.empty()) {
-        std::string meshType = "box";
-        if (ev::isString(meshProp)) meshType = ev::toUtf8(meshProp);
-        auto getNum = [&](const char* k, float def) -> float {
-            Value v = ev::getProperty(opts, k);
-            return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
-        };
+        std::string meshType = ev::isString(meshProp) ? ev::toUtf8(meshProp) : "box";
         auto countOpt = [&](const char* k, float def) -> int {
-            return std::min(satCast<int>(getNum(k, def)), kMaxPrimitiveAxis);
+            return std::min(satCast<int>(optFloat(opts, k, def)), kMaxPrimitiveAxis);
         };
-        // The same half-height reading createMesh gives a primitive: the
-        // documented `halfHeight`, or `height` as the full extent. This path
-        // used to hand `height` to bromesh as the HALF height, so the same
-        // options built a mesh twice as tall here as there.
         auto halfHeight = [&]() -> float {
             Value hh = ev::getProperty(opts, "halfHeight");
             if (ev::isNumber(hh)) return static_cast<float>(ev::toDouble(hh));
             Value h = ev::getProperty(opts, "height");
-            if (ev::isNumber(h)) return static_cast<float>(ev::toDouble(h)) * 0.5f;
-            return 0.5f;
+            return ev::isNumber(h) ? static_cast<float>(ev::toDouble(h)) * 0.5f : 0.5f;
         };
         if (meshType == "sphere") {
-            float r = getNum("radius", 0.5f);
-            int seg = countOpt("segments", 16);
-            int rings = countOpt("rings", 12);
-            meshData = bromesh::sphere(r, seg, rings);
+            meshData = bromesh::sphere(optFloat(opts, "radius", 0.5f), countOpt("segments", 16), countOpt("rings", 12));
         } else if (meshType == "cylinder") {
-            float r = getNum("radius", 0.5f);
-            int seg = countOpt("segments", 16);
-            meshData = bromesh::cylinder(r, halfHeight(), seg);
+            meshData = bromesh::cylinder(optFloat(opts, "radius", 0.5f), halfHeight(), countOpt("segments", 16));
         } else if (meshType == "capsule") {
-            float r = getNum("radius", 0.5f);
-            int seg = countOpt("segments", 16);
-            int rings = countOpt("rings", 8);
-            meshData = bromesh::capsule(r, halfHeight(), seg, rings);
+            meshData = bromesh::capsule(optFloat(opts, "radius", 0.5f), halfHeight(), countOpt("segments", 16), countOpt("rings", 8));
         } else if (meshType == "plane") {
-            float hw = getNum("halfW", 5.0f);
-            float hd = getNum("halfD", 5.0f);
-            int sx = countOpt("subdivX", 1);
-            int sz = countOpt("subdivZ", 1);
-            meshData = bromesh::plane(hw, hd, sx, sz);
+            meshData = bromesh::plane(optFloat(opts, "halfW", 5.0f), optFloat(opts, "halfD", 5.0f),
+                                      countOpt("subdivX", 1), countOpt("subdivZ", 1));
         } else if (meshType == "torus") {
-            float maj = getNum("majorRadius", 1.0f);
-            float min = getNum("minorRadius", 0.3f);
-            int majSeg = countOpt("majorSegments", 24);
-            int minSeg = countOpt("minorSegments", 12);
-            meshData = bromesh::torus(maj, min, majSeg, minSeg);
+            meshData = bromesh::torus(optFloat(opts, "majorRadius", 1.0f), optFloat(opts, "minorRadius", 0.3f),
+                                      countOpt("majorSegments", 24), countOpt("minorSegments", 12));
         } else {
-            float hw = getNum("halfW", 0.5f);
-            float hh = getNum("halfH", 0.5f);
-            float hd = getNum("halfD", 0.5f);
-            meshData = bromesh::box(hw, hh, hd);
+            meshData = bromesh::box(optFloat(opts, "halfW", 0.5f), optFloat(opts, "halfH", 0.5f), optFloat(opts, "halfD", 0.5f));
         }
     }
+}
 
-    size_t vertCount = meshData.positions.size() / 3;
-    size_t skinVertCount = sd->boneWeights.size() / 4;
-    if (skinVertCount != vertCount) {
-        ev::throwTypeError("createSkinnedMesh: skin vertex count does not match mesh vertex count");
-        return nullptr;
+bromath::Color particleColorFromValue(Value vIn) {
+    const Rooted v(vIn);
+    std::vector<float> arr;
+    if (readSceneFloats(v, arr) && arr.size() >= 3) {
+        return {arr[0], arr[1], arr[2], arr.size() >= 4 ? arr[3] : 1.0f};
     }
+    if (ev::isString(v)) {
+        const std::string s = ev::toUtf8(v);
+        if (s.size() == 7 && s[0] == '#') {
+            int r = std::stoi(s.substr(1, 2), nullptr, 16);
+            int g = std::stoi(s.substr(3, 2), nullptr, 16);
+            int b = std::stoi(s.substr(5, 2), nullptr, 16);
+            return {bromath::csrgbToLinear(r / 255.0f), bromath::csrgbToLinear(g / 255.0f),
+                    bromath::csrgbToLinear(b / 255.0f), 1.0f};
+        }
+    }
+    return {1.0f, 1.0f, 1.0f, 1.0f};
+}
 
-    auto* node = g->createSkinnedMesh();
+// ---- Factory implementations ----------------------------------------------
+
+Value createGeometry(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    const auto* md = (!args.empty()) ? bromesh::api::meshDataOf(args[0]) : nullptr;
+    if (!g || !md) return ev::throwTypeError("bro.scene.SceneGraph.prototype.createGeometry: takes a Mesh");
+    bromesh::MeshData mesh = *md;
+    if (mesh.normals.empty() && !mesh.positions.empty()) bromesh::computeNormals(mesh);
+    uint32_t id = g->createGeometry(std::move(mesh));
+    if (!id) return ev::throwTypeError("bro.scene.SceneGraph.prototype.createGeometry: takes a Mesh");
+
+    std::weak_ptr<scene::SceneGraph::LivenessToken> tok = g->livenessToken();
+    ev::ObjectBuilder ob;
+    ob.set("id", id);
+    ob.def("release", 0, [tok, id](Value, std::span<const Value>) -> Value {
+        if (auto t = tok.lock(); t && t->graph) t->graph->releaseGeometry(id);
+        return ev::undefined();
+    });
+    return ev::freeze(ob.get());
+}
+
+Value createMesh(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::undefined();
+    Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    if (ev::isString(opts)) {
+        ev::ObjectBuilder ob;
+        ob.set("mesh", opts.get());
+        opts.set(ob.get());
+    }
+    auto* node = g->createMesh();
+    if (!node) return ev::undefined();
     g->root()->addChild(node);
 
-    if (meshData.normals.empty() && !meshData.positions.empty()) {
-        bromesh::computeNormals(meshData);
+    bromesh::MeshData meshData;
+    if (ev::isObject(opts)) {
+        if (ev::toBool(ev::getProperty(opts, "volume"))) node->setVolume(true);
+        if (const Rooted geoVal(ev::getProperty(opts, "geometry")); ev::isObject(geoVal)) {
+            Value idVal = ev::getProperty(geoVal, "id");
+            auto geometry = ev::isNumber(idVal) ? g->geometry(static_cast<uint32_t>(ev::toDouble(idVal))) : nullptr;
+            if (geometry) {
+                node->setGeometry(std::move(geometry));
+                applyMeshMaterialOpts(node, opts);
+                applyNodeOpts(node, opts);
+                return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
+            }
+            LOG_WARN("createMesh: its geometry was released (drawing a box)");
+        }
+        readOrBuildMeshData(opts, meshData);
+        if (meshData.normals.empty() && !meshData.positions.empty()) bromesh::computeNormals(meshData);
+        node->setMesh(std::move(meshData));
+        applyMeshMaterialOpts(node, opts);
+        applyNodeOpts(node, opts);
+    } else {
+        meshData = bromesh::box(0.5f, 0.5f, 0.5f);
+        if (meshData.normals.empty()) bromesh::computeNormals(meshData);
+        node->setMesh(std::move(meshData));
     }
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
+}
+
+Value createVolume(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    if (!ev::isObject(opts) || !ev::isString(ev::getProperty(opts, "module")) ||
+        ev::toUtf8(ev::getProperty(opts, "module")).empty()) {
+        return ev::throwTypeError("createVolume: takes { module, file, modules, uniforms }, a brokernel module defining volume");
+    }
+    if (!g || !g->root()) return ev::undefined();
+    auto* node = g->createMesh();
+    if (!node) return ev::undefined();
+    g->root()->addChild(node);
+    node->setVolume(true);
+    bromesh::MeshData meshData = bromesh::box(0.5f, 0.5f, 0.5f);
+    if (meshData.normals.empty()) bromesh::computeNormals(meshData);
+    node->setMesh(std::move(meshData));
+    if (Value nv = ev::getProperty(opts, "name"); !ev::isUndefined(nv)) node->setName(hostDomString(nv));
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
+}
+
+Value createSkinnedMesh(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    if (!ev::isObject(opts)) return ev::throwTypeError("createSkinnedMesh: options object with 'skin' is required");
+    Value skinVal = ev::getProperty(opts, "skin");
+    const auto* sd = ev::isObject(skinVal) ? bromesh::api::skinDataOf(skinVal) : nullptr;
+    if (!sd) return ev::throwTypeError("createSkinnedMesh: 'skin' option (SkinData) is required");
+
+    bromesh::MeshData meshData;
+    readOrBuildMeshData(opts, meshData);
+    if (sd->boneWeights.size() / 4 != meshData.positions.size() / 3) {
+        return ev::throwTypeError("createSkinnedMesh: skin vertex count does not match mesh vertex count");
+    }
+    auto* node = g->createSkinnedMesh();
+    g->root()->addChild(node);
+    if (meshData.normals.empty() && !meshData.positions.empty()) bromesh::computeNormals(meshData);
     node->setMesh(std::move(meshData));
     node->setSkin(*sd);
 
-    Value skelProp = ev::getProperty(opts, "skeleton");
-    if (ev::isObject(skelProp)) {
+    if (Value skelProp = ev::getProperty(opts, "skeleton"); ev::isObject(skelProp)) {
         if (const auto* skel = bromesh::api::skeletonOf(skelProp)) {
             node->ensurePlayer().setSkeleton(std::make_shared<bromesh::Skeleton>(*skel));
         }
     }
-
     applyMeshMaterialOpts(node, opts);
-    Value nameVal = ev::getProperty(opts, "name");
-    if (ev::isString(nameVal)) node->setName(ev::toUtf8(nameVal));
-
-    return wrapNode(node, g);
+    applyNodeOpts(node, opts);
+    if (Value nameVal = ev::getProperty(opts, "name"); ev::isString(nameVal)) node->setName(ev::toUtf8(nameVal));
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
-void* bro_scene_SceneGraph_createInstancedMesh(void* self, uint64_t optsBits, uint64_t meshVal) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value createInstancedMesh(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createInstancedMesh();
     g->root()->addChild(node);
-    if (const auto* srcMesh = bromesh::api::meshDataOf(bronze::Value{meshVal})) {
-        node->setMesh(*srcMesh);
+    if (ev::isObject(opts)) {
+        if (Value meshProp = ev::getProperty(opts, "mesh"); ev::isObject(meshProp)) {
+            if (const auto* srcMesh = bromesh::api::meshDataOf(meshProp)) node->setMesh(*srcMesh);
+        }
+        applyInstancedOpts(node, opts);
+        applyNodeOpts(node, opts);
+        if (Value instV = ev::getProperty(opts, "instances"); ev::toBool(instV)) {
+            std::vector<float> f32;
+            readSceneFloats(instV, f32);
+            if (!f32.empty() && f32.size() % 16 != 0 && f32.size() % 9 == 0) {
+                node->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+            } else {
+                static float none = 0.0f;
+                node->setInstances(f32.empty() ? &none : f32.data(), f32.size() / 16);
+            }
+        }
+        if (Value itfV = ev::getProperty(opts, "instancesFromTransforms"); ev::toBool(itfV)) {
+            std::vector<float> f32;
+            if (readSceneFloats(itfV, f32) && f32.size() >= 9) {
+                node->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+            }
+        }
     }
-    const Rooted opts(ev::fromBits(optsBits));
-    if (ev::isObject(opts)) applyInstancedOpts(node, opts);
-    return wrapNode(node, g);
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
-void* bro_scene_SceneGraph_createShape(void* self, const char* jsonOpts) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value createShape(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createShape();
-    if (jsonOpts && jsonOpts[0]) {
-        try {
-            auto j = nlohmann::json::parse(jsonOpts);
-            if (j.contains("name") && j["name"].is_string()) node->setName(j["name"].get<std::string>());
-            if (j.contains("shape") && j["shape"].is_string()) {
-                const std::string s = j["shape"].get<std::string>();
-                using S = scene::ShapeNode::Shape;
-                if (s == "rect") node->setShape(S::Rect);
-                else if (s == "roundrect") node->setShape(S::RoundRect);
-                else if (s == "circle") node->setShape(S::Circle);
-                else if (s == "ellipse") node->setShape(S::Ellipse);
-                else if (s == "polygon") node->setShape(S::Polygon);
-                else if (s == "line") node->setShape(S::Line);
-            }
-            auto num = [&](const char* k, float def) -> float {
-                return (j.contains(k) && j[k].is_number()) ? j[k].get<float>() : def;
-            };
-            if (j.contains("width") || j.contains("height")) {
-                node->setSize(num("width", 0.0f), num("height", 0.0f));
-            }
-            if (j.contains("radius") && j["radius"].is_number()) node->setRadius(num("radius", 0.0f));
-            if (j.contains("cornerRadius") && j["cornerRadius"].is_number()) {
-                node->setCornerRadius(num("cornerRadius", 0.0f));
-            }
-            if (j.contains("radiusX") || j.contains("radiusY")) {
-                node->setRadii(num("radiusX", 0.0f), num("radiusY", 0.0f));
-            }
-            if (j.contains("fill") && j["fill"].is_string()) {
-                float r = 1, g = 1, b = 1, a = 1;
-                if (parseHexOrCssColor(j["fill"].get<std::string>(), r, g, b, a)) {
-                    node->setFillColor(bromath::Color{r, g, b, a});
-                }
-            }
-            if (j.contains("stroke") && j["stroke"].is_string()) {
-                float r = 1, g = 1, b = 1, a = 1;
-                if (parseHexOrCssColor(j["stroke"].get<std::string>(), r, g, b, a)) {
-                    node->setStrokeColor(bromath::Color{r, g, b, a});
-                }
-            }
-            if (j.contains("strokeWidth") && j["strokeWidth"].is_number()) {
-                node->setStrokeWidth(num("strokeWidth", 0.0f));
-                node->setHasStroke(true);
-            }
-            if (j.contains("anchorX") || j.contains("anchorY")) {
-                node->setAnchor(num("anchorX", 0.5f), num("anchorY", 0.5f));
-            }
-            if (j.contains("points") && j["points"].is_array()) {
-                std::vector<float> pts;
-                pts.reserve(j["points"].size());
-                for (const auto& p : j["points"]) pts.push_back(p.is_number() ? p.get<float>() : 0.0f);
-                node->setPoints(pts);
-            }
-            if (j.contains("worldAnchor")) {
-                const auto& wa = j["worldAnchor"];
-                if (wa.is_array() && wa.size() >= 3) {
-                    node->setWorldAnchor(bromath::Vec3{wa[0].get<float>(), wa[1].get<float>(), wa[2].get<float>()});
-                }
-            }
-            if (j.contains("billboard") && j["billboard"].is_string()) {
-                std::string m = j["billboard"].get<std::string>();
-                if (m == "ylock" || m == "yLock") node->setBillboardMode(scene::SceneNode::BillboardMode::YLock);
-                else node->setBillboardMode(scene::SceneNode::BillboardMode::Full);
-            }
-        } catch (const std::exception& e) {
-            LOG_WARN("SceneGraph.createShape: failed to parse jsonOpts: %s", e.what());
-        } catch (...) {
-            LOG_WARN("SceneGraph.createShape: unknown exception while parsing jsonOpts");
+    if (ev::isObject(opts)) {
+        if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) node->setName(ev::toUtf8(v));
+        if (Value v = ev::getProperty(opts, "shape"); ev::isString(v)) {
+            const std::string s = ev::toUtf8(v);
+            using S = scene::ShapeNode::Shape;
+            if (s == "rect") node->setShape(S::Rect);
+            else if (s == "roundrect" || s == "roundRect") node->setShape(S::RoundRect);
+            else if (s == "circle") node->setShape(S::Circle);
+            else if (s == "ellipse") node->setShape(S::Ellipse);
+            else if (s == "polygon") node->setShape(S::Polygon);
+            else if (s == "line") node->setShape(S::Line);
+        }
+        if (hasProp(opts, "width") || hasProp(opts, "height")) node->setSize(optFloat(opts, "width", 0.0f), optFloat(opts, "height", 0.0f));
+        if (Value v = ev::getProperty(opts, "radius"); ev::isNumber(v)) node->setRadius(static_cast<float>(ev::toDouble(v)));
+        if (Value v = ev::getProperty(opts, "cornerRadius"); ev::isNumber(v)) node->setCornerRadius(static_cast<float>(ev::toDouble(v)));
+        if (hasProp(opts, "radiusX") || hasProp(opts, "radiusY")) node->setRadii(optFloat(opts, "radiusX", 0.0f), optFloat(opts, "radiusY", 0.0f));
+        if (Value v = ev::getProperty(opts, "fill"); ev::isString(v)) {
+            float r = 1, gr = 1, b = 1, a = 1;
+            if (parseHexOrCssColor(ev::toUtf8(v), r, gr, b, a)) node->setFillColor({r, gr, b, a});
+        }
+        if (Value v = ev::getProperty(opts, "stroke"); ev::isString(v)) {
+            float r = 1, gr = 1, b = 1, a = 1;
+            if (parseHexOrCssColor(ev::toUtf8(v), r, gr, b, a)) node->setStrokeColor({r, gr, b, a});
+        }
+        if (Value v = ev::getProperty(opts, "strokeWidth"); ev::isNumber(v)) {
+            node->setStrokeWidth(static_cast<float>(ev::toDouble(v)));
+            node->setHasStroke(true);
+        }
+        if (hasProp(opts, "anchorX") || hasProp(opts, "anchorY")) node->setAnchor(optFloat(opts, "anchorX", 0.5f), optFloat(opts, "anchorY", 0.5f));
+        std::vector<float> pts;
+        if (readSceneFloats(ev::getProperty(opts, "points"), pts)) node->setPoints(pts);
+        std::vector<float> wa;
+        if (readSceneFloats(ev::getProperty(opts, "worldAnchor"), wa) && wa.size() >= 3) node->setWorldAnchor({wa[0], wa[1], wa[2]});
+        if (Value v = ev::getProperty(opts, "billboard"); ev::isString(v)) {
+            std::string m = ev::toUtf8(v);
+            node->setBillboardMode((m == "ylock" || m == "yLock") ? scene::SceneNode::BillboardMode::YLock
+                                                                : scene::SceneNode::BillboardMode::Full);
         }
     }
     g->root()->addChild(node);
-    return wrapNode(node, g);
+    applyNodeOpts(node, opts);
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
-void* bro_scene_SceneGraph_createSprite(void* self, const char* jsonOpts) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value createSprite(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createSprite();
-    if (jsonOpts && jsonOpts[0]) {
-        try {
-            auto j = nlohmann::json::parse(jsonOpts);
-            if (j.contains("sheet") && j["sheet"].is_object()) {
-                const auto& s = j["sheet"];
-                node->setSheetGrid(s.value("frameWidth", 0), s.value("frameHeight", 0), s.value("columns", 1), s.value("rows", 1));
-            }
-            if (j.contains("animations") && j["animations"].is_object()) {
-                for (auto it = j["animations"].begin(); it != j["animations"].end(); ++it) {
-                    const auto& specVal = it.value();
-                    if (specVal.is_object()) {
-                        scene::SpriteNode::AnimationSpec spec;
-                        spec.fps = specVal.value("fps", 12.0f);
-                        spec.loop = specVal.value("loop", true);
-                        spec.next = specVal.value("next", "");
-                        if (specVal.contains("frames") && specVal["frames"].is_array()) {
-                            for (const auto& f : specVal["frames"]) if (f.is_number()) spec.frames.push_back(f.template get<int>());
+    if (ev::isObject(opts)) {
+        if (Value shV = ev::getProperty(opts, "sheet"); ev::isObject(shV)) {
+            const Rooted s(shV);
+            auto intOr = [&](const char* k, int def) {
+                Value v = ev::getProperty(s, k);
+                return ev::isNumber(v) ? satCast<int>(ev::toDouble(v)) : def;
+            };
+            node->setSheetGrid(intOr("frameWidth", 0), intOr("frameHeight", 0), intOr("columns", 1), intOr("rows", 1));
+            if (Value frV = ev::getProperty(s, "frames"); ev::isObject(frV)) {
+                const Rooted frArr(frV);
+                Value lenV = ev::getProperty(frArr, "length");
+                if (ev::isNumber(lenV)) {
+                    int32_t n = std::max(0, satCast<int32_t>(ev::toDouble(lenV)));
+                    std::vector<scene::SpriteNode::Frame> frames;
+                    frames.reserve(static_cast<size_t>(n));
+                    for (int32_t i = 0; i < n; ++i) {
+                        const Rooted f(ev::getElement(frArr, static_cast<uint32_t>(i)));
+                        if (ev::isObject(f)) {
+                            frames.push_back({optFloat(f, "x", 0.0f), optFloat(f, "y", 0.0f),
+                                              optFloat(f, "w", 0.0f), optFloat(f, "h", 0.0f)});
                         }
-                        node->addAnimation(it.key(), std::move(spec));
                     }
+                    node->setSheetFrames(std::move(frames));
                 }
             }
-            // The explicit-frame form of `sheet`: { frames: [{x,y,w,h}, ...] }.
-            if (j.contains("sheet") && j["sheet"].is_object() && j["sheet"].contains("frames") &&
-                j["sheet"]["frames"].is_array()) {
-                std::vector<scene::SpriteNode::Frame> frames;
-                for (const auto& f : j["sheet"]["frames"]) {
-                    if (!f.is_object()) continue;
-                    scene::SpriteNode::Frame fr{};
-                    fr.x = f.value("x", 0.0f);
-                    fr.y = f.value("y", 0.0f);
-                    fr.w = f.value("w", 0.0f);
-                    fr.h = f.value("h", 0.0f);
-                    frames.push_back(fr);
-                }
-                node->setSheetFrames(std::move(frames));
-            }
-            if (j.contains("name") && j["name"].is_string()) node->setName(j["name"].get<std::string>());
-            if (j.contains("src") && j["src"].is_string()) {
-                node->setImagePath(bro::bronze_host::readableAssetPath(j["src"].get<std::string>()));
-            }
-            if (j.contains("width") || j.contains("height")) node->setSize(j.value("width", 0.0f), j.value("height", 0.0f));
-            if (j.contains("opacity")) node->setOpacity(j.value("opacity", 1.0f));
-            if (j.contains("anchorX") || j.contains("anchorY")) {
-                node->setAnchor(j.value("anchorX", 0.5f), j.value("anchorY", 0.5f));
-            }
-            if (j.contains("play") && j["play"].is_string()) node->play(j["play"].get<std::string>());
-        } catch (const std::exception& e) {
-            LOG_WARN("SceneGraph.createSprite: failed to parse jsonOpts: %s", e.what());
-        } catch (...) {
-            LOG_WARN("SceneGraph.createSprite: unknown exception while parsing jsonOpts");
         }
+        if (Value animsV = ev::getProperty(opts, "animations"); ev::isObject(animsV)) {
+            const Rooted anims(animsV);
+            for (const std::string& key : objectKeys(anims)) {
+                const Rooted specObj(ev::getProperty(anims, key));
+                if (!ev::isObject(specObj)) continue;
+                scene::SpriteNode::AnimationSpec spec;
+                spec.fps = optFloat(specObj, "fps", 12.0f);
+                Value loopV = ev::getProperty(specObj, "loop");
+                spec.loop = ev::isBool(loopV) ? ev::toBool(loopV) : true;
+                if (Value nextV = ev::getProperty(specObj, "next"); ev::isString(nextV)) spec.next = ev::toUtf8(nextV);
+                std::vector<double> fNums;
+                if (readSceneDoubles(ev::getProperty(specObj, "frames"), fNums)) {
+                    for (double d : fNums) spec.frames.push_back(satCast<int>(d));
+                }
+                node->addAnimation(key, std::move(spec));
+            }
+        }
+        if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) node->setName(ev::toUtf8(v));
+        if (Value v = ev::getProperty(opts, "src"); ev::isString(v)) node->setImagePath(readableAssetPath(ev::toUtf8(v)));
+        if (hasProp(opts, "width") || hasProp(opts, "height")) node->setSize(optFloat(opts, "width", 0.0f), optFloat(opts, "height", 0.0f));
+        if (Value v = ev::getProperty(opts, "opacity"); ev::isNumber(v)) node->setOpacity(static_cast<float>(ev::toDouble(v)));
+        if (hasProp(opts, "anchorX") || hasProp(opts, "anchorY")) node->setAnchor(optFloat(opts, "anchorX", 0.5f), optFloat(opts, "anchorY", 0.5f));
+        if (Value v = ev::getProperty(opts, "play"); ev::isString(v)) node->play(ev::toUtf8(v));
     }
     g->root()->addChild(node);
-    return wrapNode(node, g);
+    applyNodeOpts(node, opts);
+    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
-void* bro_scene_SceneGraph_createParticles3D(void* self, const char* jsonOpts) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value createParticles3D(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createParticles3D();
-    if (jsonOpts && jsonOpts[0]) {
-        try {
-            auto j = nlohmann::json::parse(jsonOpts);
-            if (j.contains("name") && j["name"].is_string()) node->setName(j["name"].get<std::string>());
-            if (j.contains("seed") && j["seed"].is_number()) node->setSeed(j["seed"].get<uint64_t>());
-            if (j.contains("rate") && j["rate"].is_number()) node->setRate(j["rate"].get<float>());
-            if (j.contains("lifetime")) {
-                if (j["lifetime"].is_number()) {
-                    float lt = j["lifetime"].get<float>();
-                    node->setLifetime(lt, lt);
-                } else if (j["lifetime"].is_object()) {
-                    float lo = j["lifetime"].value("min", 0.5f);
-                    float hi = j["lifetime"].value("max", 1.0f);
-                    node->setLifetime(lo, hi);
-                }
-            }
-            if (j.contains("size")) {
-                if (j["size"].is_number()) {
-                    float s = j["size"].get<float>();
-                    node->setSize(s, s);
-                } else if (j["size"].is_object()) {
-                    float st = j["size"].value("start", 0.2f);
-                    float en = j["size"].value("end", 0.2f);
-                    node->setSize(st, en);
-                }
-            }
-            if (j.contains("position")) {
-                const auto& p = j["position"];
-                if (p.is_array() && p.size() >= 3) {
-                    node->setPosition(p[0].get<float>(), p[1].get<float>(), p[2].get<float>());
-                }
-            }
-            if (j.contains("maxParticles") && j["maxParticles"].is_number()) node->setMaxParticles(j["maxParticles"].get<int>());
-            if (j.contains("texture") && j["texture"].is_string()) {
-                const std::string tex = j["texture"].get<std::string>();
-                requirePathAccess(tex, false);
-                node->setTexturePath(tex);
-            }
-            if (j.contains("softness") && j["softness"].is_number()) node->setSoftness(j["softness"].get<float>());
-            if (j.contains("duration") && j["duration"].is_number()) node->setDuration(j["duration"].get<float>(), j.value("loop", false));
-            if (j.contains("blend") && j["blend"].is_string()) {
-                node->setBlend(j["blend"] == "additive" ? scene::Particles3DNode::Blend::Additive : scene::Particles3DNode::Blend::Normal);
-            }
-            if (j.contains("space") && j["space"].is_string()) {
-                node->setSpace(j["space"] == "local" ? scene::Particles3DNode::SimSpace::Local : scene::Particles3DNode::SimSpace::World);
-            }
-            if (j.contains("gravity") && j["gravity"].is_array() && j["gravity"].size() >= 3) {
-                node->setGravity({j["gravity"][0].get<float>(), j["gravity"][1].get<float>(), j["gravity"][2].get<float>()});
-            }
-            if (j.contains("drag") && j["drag"].is_number()) node->setDrag(j["drag"].get<float>());
-            if (j.contains("velocity") && j["velocity"].is_object()) {
-                const auto& vel = j["velocity"];
-                float sp = vel.value("speed", 1.0f);
-                float spSpr = vel.value("speedSpread", 0.0f);
-                node->setSpeed(sp, spSpr);
-                float spr = vel.value("spread", 0.0f);
-                bromath::Vec3 dir{0, 1, 0};
-                if (vel.contains("direction") && vel["direction"].is_array() && vel["direction"].size() >= 3) {
-                    dir = {vel["direction"][0].get<float>(), vel["direction"][1].get<float>(), vel["direction"][2].get<float>()};
-                }
-                node->setDirection(dir, spr);
-            }
-            if (j.contains("rotation") && j["rotation"].is_object()) {
-                const auto& r = j["rotation"];
-                node->setRotation(r.value("start", 0.0f), r.value("spinSpeed", 0.0f), r.value("spinSpread", 0.0f));
-            }
-            if (j.contains("shape") && j["shape"].is_object()) {
-                const auto& sh = j["shape"];
-                std::string type = sh.value("type", "point");
-                if (type == "sphere") node->setShape(scene::Particles3DNode::EmitterShape::Sphere);
-                else if (type == "hemisphere") node->setShape(scene::Particles3DNode::EmitterShape::Hemisphere);
-                else if (type == "box") node->setShape(scene::Particles3DNode::EmitterShape::Box);
-                else if (type == "cone") node->setShape(scene::Particles3DNode::EmitterShape::Cone);
-                else node->setShape(scene::Particles3DNode::EmitterShape::Point);
-                if (sh.contains("radius") && sh["radius"].is_number()) node->setShapeRadius(sh["radius"].get<float>());
-            }
-            if (j.contains("color") && j["color"].is_object()) {
-                const auto& parseC = bro::bronze_host::particleColorFromJson;
-                const auto& c = j["color"];
-                bromath::Color st = c.contains("start") ? parseC(c["start"]) : bromath::Color{1,1,1,1};
-                bromath::Color en = c.contains("end") ? parseC(c["end"]) : st;
-                node->setColors(st, en);
-            }
-            if (j.contains("burst") && j["burst"].is_number()) {
-                node->burst(j["burst"].get<int>());
-            }
-            if (j.value("autoplay", true)) node->play();
-        } catch (const std::exception& e) {
-            LOG_WARN("SceneGraph.createParticles3D: failed to parse jsonOpts: %s", e.what());
-        } catch (...) {
-            LOG_WARN("SceneGraph.createParticles3D: unknown exception while parsing jsonOpts");
+    if (ev::isObject(opts)) {
+        if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) node->setName(ev::toUtf8(v));
+        if (Value v = ev::getProperty(opts, "seed"); ev::isNumber(v)) node->setSeed(static_cast<uint64_t>(ev::toDouble(v)));
+        if (Value v = ev::getProperty(opts, "rate"); ev::isNumber(v)) node->setRate(static_cast<float>(ev::toDouble(v)));
+        if (Value v = ev::getProperty(opts, "lifetime"); ev::isNumber(v)) {
+            float lt = static_cast<float>(ev::toDouble(v));
+            node->setLifetime(lt, lt);
+        } else if (ev::isObject(v)) {
+            const Rooted r(v);
+            node->setLifetime(optFloat(r, "min", 0.5f), optFloat(r, "max", 1.0f));
+        }
+        if (Value v = ev::getProperty(opts, "size"); ev::isNumber(v)) {
+            float s = static_cast<float>(ev::toDouble(v));
+            node->setSize(s, s);
+        } else if (ev::isObject(v)) {
+            const Rooted r(v);
+            node->setSize(optFloat(r, "start", 0.2f), optFloat(r, "end", 0.2f));
+        }
+        applyPosOpt(node, opts);
+        if (Value v = ev::getProperty(opts, "maxParticles"); ev::isNumber(v)) node->setMaxParticles(satCast<int>(ev::toDouble(v)));
+        Value texV = ev::getProperty(opts, "texture");
+        if (ev::isString(texV)) {
+            const std::string tex = ev::toUtf8(texV);
+            requirePathAccess(tex, false);
+            node->setTexturePath(tex);
+        }
+        if (Value v = ev::getProperty(opts, "softness"); ev::isNumber(v)) node->setSoftness(static_cast<float>(ev::toDouble(v)));
+        if (Value v = ev::getProperty(opts, "duration"); ev::isNumber(v)) {
+            Value lv = ev::getProperty(opts, "loop");
+            node->setDuration(static_cast<float>(ev::toDouble(v)), ev::isBool(lv) && ev::toBool(lv));
+        }
+        if (Value v = ev::getProperty(opts, "blend"); ev::isString(v)) {
+            node->setBlend(ev::toUtf8(v) == "additive" ? scene::Particles3DNode::Blend::Additive
+                                                      : scene::Particles3DNode::Blend::Normal);
+        }
+        if (Value v = ev::getProperty(opts, "space"); ev::isString(v)) {
+            node->setSpace(ev::toUtf8(v) == "local" ? scene::Particles3DNode::SimSpace::Local
+                                                    : scene::Particles3DNode::SimSpace::World);
+        }
+        std::vector<float> vec;
+        if (readSceneFloats(ev::getProperty(opts, "gravity"), vec) && vec.size() >= 3) node->setGravity({vec[0], vec[1], vec[2]});
+        if (Value v = ev::getProperty(opts, "drag"); ev::isNumber(v)) node->setDrag(static_cast<float>(ev::toDouble(v)));
+        if (Value v = ev::getProperty(opts, "velocity"); ev::isObject(v)) {
+            const Rooted vel(v);
+            node->setSpeed(optFloat(vel, "speed", 1.0f), optFloat(vel, "speedSpread", 0.0f));
+            bromath::Vec3 dir{0, 1, 0};
+            if (readSceneFloats(ev::getProperty(vel, "direction"), vec) && vec.size() >= 3) dir = {vec[0], vec[1], vec[2]};
+            node->setDirection(dir, optFloat(vel, "spread", 0.0f));
+        }
+        if (Value v = ev::getProperty(opts, "rotation"); ev::isObject(v)) {
+            const Rooted r(v);
+            node->setRotation(optFloat(r, "start", 0.0f), optFloat(r, "spinSpeed", 0.0f), optFloat(r, "spinSpread", 0.0f));
+        }
+        if (Value v = ev::getProperty(opts, "shape"); ev::isObject(v)) {
+            const Rooted sh(v);
+            Value tv = ev::getProperty(sh, "type");
+            std::string type = ev::isString(tv) ? ev::toUtf8(tv) : "point";
+            if (type == "sphere") node->setShape(scene::Particles3DNode::EmitterShape::Sphere);
+            else if (type == "hemisphere") node->setShape(scene::Particles3DNode::EmitterShape::Hemisphere);
+            else if (type == "box") node->setShape(scene::Particles3DNode::EmitterShape::Box);
+            else if (type == "cone") node->setShape(scene::Particles3DNode::EmitterShape::Cone);
+            else node->setShape(scene::Particles3DNode::EmitterShape::Point);
+            if (Value rv = ev::getProperty(sh, "radius"); ev::isNumber(rv)) node->setShapeRadius(static_cast<float>(ev::toDouble(rv)));
+        }
+        if (Value v = ev::getProperty(opts, "color"); ev::isObject(v)) {
+            const Rooted c(v);
+            Value sv = ev::getProperty(c, "start");
+            bromath::Color st = !ev::isUndefined(sv) ? particleColorFromValue(sv) : bromath::Color{1, 1, 1, 1};
+            Value evV = ev::getProperty(c, "end");
+            node->setColors(st, !ev::isUndefined(evV) ? particleColorFromValue(evV) : st);
+        }
+        if (Value v = ev::getProperty(opts, "burst"); ev::isNumber(v)) node->burst(satCast<int>(ev::toDouble(v)));
+        Value ap = ev::getProperty(opts, "autoplay");
+        if (!ev::isBool(ap) || ev::toBool(ap)) node->play();
+
+        applyNodeOpts(node, opts);
+        if (ev::isObject(texV)) withRgbaTexture(texV, [&](int w, int h, const uint8_t* p) { node->setTexturePixels(w, h, p); });
+        if (Value fin = ev::getProperty(opts, "onFinished"); ev::isFunction(fin)) {
+            auto fnRef = std::make_shared<ev::Persistent>(fin);
+            node->setOnFinished([fnRef]() {
+                if (fnRef && ev::isFunction(fnRef->get())) ev::call(fnRef->get(), ev::undefined(), {});
+            });
         }
     }
     g->root()->addChild(node);
-    return wrapNode(node, g);
+    return wrapSceneNodeValue(node, g);
 }
 
-void* bro_scene_SceneGraph_createGaussianSplat(void* self, const char* jsonOpts) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value createGaussianSplat(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::undefined();
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createGaussianSplat();
     g->root()->addChild(node);
-    return wrapNode(node, g);
+
+    auto loadPly = [&](const std::string& path) {
+        requirePathAccess(path, false);
+        auto cloud = bromesh::loadSplatPLY(path);
+        if (!cloud.empty()) node->setCloud(std::move(cloud));
+    };
+    if (ev::isString(opts)) {
+        loadPly(ev::toUtf8(opts));
+    } else if (ev::isObject(opts)) {
+        if (Value p = ev::getProperty(opts, "path"); ev::isString(p)) {
+            std::string path = ev::toUtf8(p);
+            if (!path.empty()) loadPly(path);
+        }
+        if (Value cV = ev::getProperty(opts, "cloud"); ev::isObject(cV)) {
+            const Rooted c(cV);
+            bromesh::GaussianSplatCloud cloud;
+            readSceneFloats(ev::getProperty(c, "positions"), cloud.positions);
+            readSceneFloats(ev::getProperty(c, "scales"), cloud.scales);
+            readSceneFloats(ev::getProperty(c, "rotations"), cloud.rotations);
+            readSceneFloats(ev::getProperty(c, "opacities"), cloud.opacities);
+            readSceneFloats(ev::getProperty(c, "sh"), cloud.sh);
+            Value degV = ev::getProperty(c, "shDegree");
+            cloud.shDegree = std::clamp(ev::isNumber(degV) ? satCast<int32_t>(ev::toDouble(degV)) : 0, 0, 3);
+            const size_t count = cloud.count();
+            if (!cloud.empty() &&
+                (cloud.positions.size() % 3 != 0 || cloud.scales.size() != count * 3 ||
+                 cloud.rotations.size() != count * 4 || cloud.opacities.size() != count ||
+                 cloud.sh.size() != count * static_cast<size_t>(cloud.shStride()))) {
+                return ev::throwTypeError(
+                    "setCloud: positions (N*3), scales (N*3), rotations (N*4), "
+                    "opacities (N) and sh (N*(shDegree+1)^2*3) must all describe the same N splats");
+            }
+            node->setCloud(std::move(cloud));
+        }
+        applyNodeOpts(node, opts);
+    }
+    return wrapSceneNodeValue(node, g);
 }
 
-}  // extern "C"
+}  // namespace
+
+void installSceneFactoryMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
+    sg.rawMethod("createGeometry", 1, createGeometry)
+      .rawMethod("createMesh", 1, createMesh)
+      .rawMethod("createVolume", 1, createVolume)
+      .rawMethod("createSkinnedMesh", 1, createSkinnedMesh)
+      .rawMethod("createInstancedMesh", 1, createInstancedMesh)
+      .rawMethod("createShape", 1, createShape)
+      .rawMethod("createSprite", 1, createSprite)
+      .rawMethod("createParticles3D", 1, createParticles3D)
+      .rawMethod("createGaussianSplat", 1, createGaussianSplat);
+}
+
+}  // namespace bro::bronze_host

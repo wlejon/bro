@@ -741,22 +741,7 @@ void decorateWorldClass(ev::ObjectBuilder& b) {
         scene::VoxelWorldNode* vw = nullptr;
         scene::SceneGraph* sg = nullptr;
         worldOf(self, "VoxelWorld.node", &vw, &sg);
-        void* raw = wrapNode(vw, sg);
-        if (!raw) return ev::null();
-        const Rooted wrapped(ev::wrapNative(raw, "__bro_native.scene.SceneNode"));
-        const auto nativeRoot = ev::globalValue("__bro_native");
-        if (nativeRoot.found && ev::isObject(nativeRoot.value)) {
-            const Rooted sc(ev::getProperty(nativeRoot.value, "scene"));
-            if (ev::isObject(sc)) {
-                const Rooted canonFn(ev::getProperty(sc, "canonNode"));
-                if (ev::isFunction(canonFn)) {
-                    const Value argv[1] = {wrapped};
-                    const ev::CallResult r = ev::call(canonFn, sc, argv);
-                    if (!r.thrown) return r.value;
-                }
-            }
-        }
-        return wrapped;
+        return wrapSceneNodeValue(vw, sg);
     });
 }
 

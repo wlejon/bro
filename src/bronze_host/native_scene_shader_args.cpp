@@ -3,7 +3,6 @@
 // own while the page runs, its callback called from a frame once all are in
 // (js/scene.js then sets the module, which takes them built).
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
 #include "bronze_host/host_runtime.h"
 #include "engine/engine.h"
 #include "util/page_pump.h"

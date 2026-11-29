@@ -67,6 +67,13 @@ struct HostSceneNodeCell {
     uint32_t id = 0;
     mutable scene::SceneNode* cachedNode = nullptr;
     mutable uint64_t cachedDestroyGen = 0;
+    uint64_t wrapperGen = 0;
+
+    HostSceneNodeCell() = default;
+    HostSceneNodeCell(uint32_t t, std::weak_ptr<scene::SceneGraph::LivenessToken> tok,
+                      uint32_t nodeId, scene::SceneNode* cached, uint64_t destroyGen)
+        : tag(t), token(std::move(tok)), id(nodeId), cachedNode(cached), cachedDestroyGen(destroyGen) {}
+    ~HostSceneNodeCell();
 
     scene::SceneGraph* graph() const {
         auto t = token.lock();
@@ -327,25 +334,6 @@ inline bool terrainSampleHeight(HostTerrainCell* cell, float x, float z,
 void installSceneGraphAgent(ObjectBuilder& b);
 void installSceneNodeAgent(ObjectBuilder& b);
 
-}  // namespace bro::bronze_host
-
-extern "C" {
-double bro_scene_SceneNode_fov_get(void* self);
-void bro_scene_SceneNode_fov_set(void* self, double v);
-double bro_scene_SceneNode_near_get(void* self);
-void bro_scene_SceneNode_near_set(void* self, double v);
-double bro_scene_SceneNode_far_get(void* self);
-void bro_scene_SceneNode_far_set(void* self, double v);
-const char* bro_scene_SceneNode_projection_get(void* self);
-void bro_scene_SceneNode_projection_set(void* self, const char* v);
-double bro_scene_SceneNode_aspect_get(void* self);
-void bro_scene_SceneNode_aspect_set(void* self, double v);
-double bro_scene_SceneNode_orthoHeight_get(void* self);
-bool bro_scene_SceneNode_savePly(void* self, const char* path);
-void bro_scene_SceneNode_play(void* self, const char* clipName, const char* jsonOpts);
-}
-
-namespace bro::bronze_host {
 // native_scene_shader_args.cpp: what setShaderModule / setShaderAsync are
 // given, read once for both. False with `err` set when it does not parse.
 struct ShaderModuleArgs {
@@ -358,20 +346,102 @@ struct ShaderModuleArgs {
 };
 bool readShaderModuleArgs(bro::scene::SceneNode* n, const char* module, const char* file, const char* modulesJson,
                           ShaderModuleArgs& out, std::string& err);
-bool registerSceneShaderNatives(std::string* error);
-bool registerSceneCameraNatives(std::string* error);
-// native_scene_extras.cpp: the per-type accessors and instanced-mesh
-// operations js/scene_extras.js wraps.
-bool registerSceneExtraNatives(std::string* error);
+
 // native_scene_sdf.cpp: GPU SDF sphere-tracing, cone-traced soft shadows,
 // ambient occlusion, and SPIR-V compilation + formal verification.
 void installSdfGraphGpuExtensions();
 void installSceneSdfExtensions();
 
+inline ev::HostClass g_sceneGraphClass;
+inline ev::HostClass g_sceneNodeClass;
 inline ev::HostClass g_tweenClass;
 inline ev::HostClass g_clipPlayerClass;
 inline ev::HostClass g_terrainClass;
 inline ev::HostClass g_tileWorldClass;
+
+inline HostSceneGraphCell* unwrapSceneGraphCell(Value self) {
+    auto* c = static_cast<HostSceneGraphCell*>(g_sceneGraphClass.unwrap(self));
+    return (c && c->tag == kHostSceneGraphTag) ? c : nullptr;
+}
+
+inline scene::SceneGraph* unwrapSceneGraph(Value self) {
+    auto* c = unwrapSceneGraphCell(self);
+    return c ? c->graph() : nullptr;
+}
+
+inline HostSceneNodeCell* unwrapSceneNodeCell(Value self) {
+    auto* c = static_cast<HostSceneNodeCell*>(g_sceneNodeClass.unwrap(self));
+    return (c && c->tag == kHostSceneNodeTag) ? c : nullptr;
+}
+
+inline scene::SceneNode* unwrapSceneNode(Value self) {
+    auto* c = unwrapSceneNodeCell(self);
+    return c ? c->node() : nullptr;
+}
+
+inline bool readSceneDoubles(Value v, std::vector<double>& out) {
+    out.clear();
+    if (auto ta = ev::typedArrayInfo(v); ta.data) {
+        out.resize(ta.elementCount);
+        for (size_t i = 0; i < ta.elementCount; ++i) {
+            if (ta.elementKind == ev::elements::Float64) out[i] = reinterpret_cast<const double*>(ta.data)[i];
+            else if (ta.elementKind == ev::elements::Float32) out[i] = reinterpret_cast<const float*>(ta.data)[i];
+            else if (ta.elementKind == ev::elements::Int32) out[i] = reinterpret_cast<const int32_t*>(ta.data)[i];
+            else if (ta.elementKind == ev::elements::Uint32) out[i] = reinterpret_cast<const uint32_t*>(ta.data)[i];
+            else if (ta.elementKind == ev::elements::Uint8 || ta.elementKind == ev::elements::Uint8Clamped)
+                out[i] = ta.data[i];
+        }
+        return true;
+    }
+    if (!ev::isObject(v)) return false;
+    const ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    const int32_t len = std::max(0, satCast<int32_t>(ev::toDouble(lenV)));
+    out.resize(static_cast<size_t>(len));
+    for (int32_t i = 0; i < len; ++i) {
+        Value el = ev::getElement(arr.get(), static_cast<uint32_t>(i));
+        out[static_cast<size_t>(i)] = ev::isNumber(el) ? ev::toDouble(el) : 0.0;
+    }
+    return true;
+}
+
+inline bool readSceneFloats(Value v, std::vector<float>& out) {
+    out.clear();
+    if (auto ta = ev::typedArrayInfo(v); ta.data) {
+        out.resize(ta.elementCount);
+        if (ta.elementKind == ev::elements::Float32) {
+            const auto* p = reinterpret_cast<const float*>(ta.data);
+            out.assign(p, p + ta.elementCount);
+            return true;
+        }
+        for (size_t i = 0; i < ta.elementCount; ++i) {
+            if (ta.elementKind == ev::elements::Float64) out[i] = static_cast<float>(reinterpret_cast<const double*>(ta.data)[i]);
+            else if (ta.elementKind == ev::elements::Int32) out[i] = static_cast<float>(reinterpret_cast<const int32_t*>(ta.data)[i]);
+            else if (ta.elementKind == ev::elements::Uint32) out[i] = static_cast<float>(reinterpret_cast<const uint32_t*>(ta.data)[i]);
+            else if (ta.elementKind == ev::elements::Uint8 || ta.elementKind == ev::elements::Uint8Clamped)
+                out[i] = static_cast<float>(ta.data[i]);
+        }
+        return true;
+    }
+    if (!ev::isObject(v)) return false;
+    const ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    const int32_t len = std::max(0, satCast<int32_t>(ev::toDouble(lenV)));
+    out.resize(static_cast<size_t>(len));
+    for (int32_t i = 0; i < len; ++i) {
+        Value el = ev::getElement(arr.get(), static_cast<uint32_t>(i));
+        out[static_cast<size_t>(i)] = ev::isNumber(el) ? static_cast<float>(ev::toDouble(el)) : 0.0f;
+    }
+    return true;
+}
+
+inline Value makeSceneNumArray(std::initializer_list<double> vals) {
+    ev::ArrayBuilder ab;
+    for (double x : vals) ab.push(ev::fromDouble(x));
+    return ab.get();
+}
 
 Value wrapSceneNodeValue(scene::SceneNode* node, scene::SceneGraph* graph);
 Value makeTweenValue(scene::SceneGraph* g);
@@ -381,6 +451,18 @@ Value createTileWorldValue(scene::SceneGraph* g, Value opts);
 void installClipPlayerClass(Value animNs);
 void installTileWorldObjectMethods(ev::ClassBinding<HostTileWorldCell>& cls);
 void installTileWorldOpsMethods(ev::ClassBinding<HostTileWorldCell>& cls);
+
+void installSceneAttachMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
+void installSceneCameraMethods(ev::ClassBinding<HostSceneGraphCell>& sg, ev::ClassBinding<HostSceneNodeCell>& sn);
+void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
+void installSceneFactoryMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
+void installSceneParticleMethods(ev::ClassBinding<HostSceneGraphCell>& sg, ev::ClassBinding<HostSceneNodeCell>& sn);
+void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
+void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
+void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
+void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
+Value applySceneNodeExtras(Value nodeVal, Value opts);
+void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 
 inline Value ensureBroSubNamespace(Value broRoot, const char* name) {
     ev::Persistent root(broRoot);
@@ -398,6 +480,8 @@ namespace scene = bro::scene;
 namespace engine = bro::engine;
 namespace tile = bro::tile;
 
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostSceneGraphCell, bro::bronze_host::g_sceneGraphClass, "SceneGraph");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostSceneNodeCell, bro::bronze_host::g_sceneNodeClass, "SceneNode");
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostTweenCell, bro::bronze_host::g_tweenClass, "Tween");
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostClipPlayerCell, bro::bronze_host::g_clipPlayerClass, "AnimationPlayer");
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostTerrainCell, bro::bronze_host::g_terrainClass, "Terrain");

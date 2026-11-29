@@ -18,53 +18,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
-# The native tables (src/bronze_host/native_table.h) against the registry.
-# bro-native-manifest prints the manifest bro's own JavaScript is compiled
-# against from the tables alone, built with no entry points in them; this
-# asks the stock bro-headless what it registers at run time and requires
-# the registry's entries in the tables' namespaces to be the file's, line for
-# line. A native registered outside a table, or a table that registers
-# differently in the runtime build, fails here. Namespaces a sibling's own
-# API registers (__bro_native.tensor in a tensor build) are not bro's tables
-# and not in the manifest, so they are left out of the comparison.
-check_natives() {
-    local bin built got
-    bin="$(bh_find_bro_headless "$PROJECT_DIR")" || return 77
-    for built in "$(dirname "$bin")/src/bronze_host/generated/natives.json" \
-                 "$(dirname "$bin")/../src/bronze_host/generated/natives.json"; do
-        [[ -f "$built" ]] && break
-    done
-    if [[ ! -f "$built" ]]; then
-        echo "  SKIP  bronze_host natives (no generated/natives.json beside $bin)"
-        return 77
-    fi
-    got="${TMPDIR:-/tmp}/bh_natives.$$.json"
-    if ! "$bin" "$(bh_to_win_path "$SCRIPT_DIR/appdir_bro_core")" \
-            --print-native-manifest "$(bh_to_win_path "$got")" > /dev/null 2>&1; then
-        echo "  FAIL  bronze_host natives ($bin --print-native-manifest)"
-        rm -f "$got"
-        return 1
-    fi
-    # The entries of a manifest in the namespaces the build's file has (one
-    # entry a line; the namespace is the second component of its path).
-    bh_bro_natives() {
-        awk '{ sub(/,$/, ""); ns = "" }
-             /"path": "__bro_native\./ {
-                 ns = $0; sub(/.*"path": "__bro_native\./, "", ns); sub(/[."].*/, "", ns) }
-             FNR == NR { if (ns != "") mine[ns] = 1; next }
-             ns in mine' "$built" "$1"
-    }
-    if diff <(bh_bro_natives "$built") <(bh_bro_natives "$got") > "$got.diff"; then
-        echo "  PASS  bronze_host natives"
-        rm -f "$got" "$got.diff"
-        return 0
-    fi
-    echo "  FAIL  bronze_host natives: the registry differs from $built (< file, > registry)"
-    head -20 "$got.diff"
-    rm -f "$got" "$got.diff"
-    return 1
-}
-
 # The scene graph, a fixed frame count: three.js's own arithmetic, timers
 # before rAF, the microtask checkpoint after it. The app needs 5 frames and
 # the spare ones must print nothing — an app still drawing after `done` has a
@@ -334,7 +287,7 @@ check_net() {
         --diff-head 30
 }
 
-CHECKS=(natives scenegraph events fetch dom node file abort observer resize
+CHECKS=(scenegraph events fetch dom node file abort observer resize
         parser proxy bro_core mesh interp import class codecs input video audio
         ai aigame net)
 

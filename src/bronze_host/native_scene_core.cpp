@@ -1,652 +1,993 @@
-// native_scene_core.cpp — SceneGraph lifecycle, rendering, settings, camera, and raycasting.
+// native_scene_core.cpp — SceneGraph/SceneNode host-class bindings,
+// canonical WeakRef node cache, node factories, and world/lighting settings.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
 #include "bronze_host/host_js_modules.h"
-#include "natives/scene/native_scene_decl.h"
 #include "util/asset_path.h"
-#include <bromesh/analysis/raycast.h>
-#include <bromesh/analysis/bvh.h>
-#include <bromesh/primitives/primitives.h>
-#include <bromesh/manipulation/normals.h>
 #include <broimage/decode.h>
-
 #include "engine/scene_audio_sync.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace bro::bronze_host {
+namespace {
+
+struct NodeWeakSlot {
+    ev::Realm* realm = nullptr;
+    ev::Persistent weakRef;
+    uint64_t gen = 0;
+};
+
+struct WeakRefRealmCache {
+    ev::Persistent weakRefCtor;
+    ev::Persistent deref;
+    bool ok = false;
+};
+
+std::unordered_map<uint32_t, NodeWeakSlot>* nodeWeakMap() {
+    thread_local auto* map = new std::unordered_map<uint32_t, NodeWeakSlot>();
+    return map;
+}
+
+std::unordered_map<ev::Realm*, WeakRefRealmCache>* weakRefRealmCaches() {
+    thread_local auto* map = new std::unordered_map<ev::Realm*, WeakRefRealmCache>();
+    return map;
+}
+
+uint64_t& nextWrapperGen() {
+    thread_local uint64_t gen = 0;
+    return gen;
+}
+
+void dropRealmWeakNodes(ev::Realm* realm) {
+    weakRefRealmCaches()->erase(realm);
+    std::erase_if(*nodeWeakMap(), [realm](const auto& kv) { return kv.second.realm == realm; });
+}
+
+const WeakRefRealmCache* ensureWeakRefCache(ev::Realm* realm) {
+    static std::once_flag s_hookOnce;
+    std::call_once(s_hookOnce, [] { ev::addRealmDestroyHook(&dropRealmWeakNodes); });
+
+    auto* caches = weakRefRealmCaches();
+    auto it = caches->find(realm);
+    if (it != caches->end()) return it->second.ok ? &it->second : nullptr;
+
+    WeakRefRealmCache c;
+    ev::GlobalValue wr = ev::globalValue("WeakRef");
+    if (!wr.found || !ev::isFunction(wr.value)) return nullptr;
+    c.weakRefCtor.set(wr.value);
+    ev::Persistent proto(ev::getProperty(c.weakRefCtor.get(), "prototype"));
+    c.deref.set(ev::getProperty(proto.get(), "deref"));
+    if (!ev::isFunction(c.deref.get())) return nullptr;
+    c.ok = true;
+    auto [inserted, _] = caches->emplace(realm, std::move(c));
+    return &inserted->second;
+}
+
+bool isNumericList(Value v) {
+    if (ev::typedArrayInfo(v).data) return true;
+    if (!ev::isObject(v)) return false;
+    return ev::isNumber(ev::getProperty(v, "length"));
+}
+
+void applyNodeRotation(scene::SceneNode* node, Value rotV) {
+    if (ev::isNumber(rotV)) {
+        auto e = node->rotationEuler();
+        node->setRotationEuler(e.x, e.y, static_cast<float>(ev::toDouble(rotV)));
+        return;
+    }
+    std::vector<double> r;
+    if (!readSceneDoubles(rotV, r)) return;
+    if (r.size() >= 4) {
+        node->setRotation(bromath::Quat(static_cast<float>(r[0]), static_cast<float>(r[1]),
+                                        static_cast<float>(r[2]), static_cast<float>(r[3])));
+    } else if (r.size() == 3) {
+        node->setRotationEuler(static_cast<float>(r[0]), static_cast<float>(r[1]), static_cast<float>(r[2]));
+    } else if (r.size() == 1) {
+        auto e = node->rotationEuler();
+        node->setRotationEuler(e.x, e.y, static_cast<float>(r[0]));
+    }
+}
+
+void applyNodeScale(scene::SceneNode* node, Value scaleV) {
+    if (ev::isNumber(scaleV)) {
+        float s = static_cast<float>(ev::toDouble(scaleV));
+        node->setScale(s, s, s);
+        return;
+    }
+    std::vector<double> s;
+    if (!readSceneDoubles(scaleV, s) || s.empty()) return;
+    if (s.size() == 1) {
+        float u = static_cast<float>(s[0]);
+        node->setScale(u, u, u);
+    } else {
+        float sx = static_cast<float>(s[0]);
+        float sy = s.size() >= 2 ? static_cast<float>(s[1]) : 1.0f;
+        float sz = s.size() >= 3 ? static_cast<float>(s[2]) : 1.0f;
+        node->setScale(sx, sy, sz);
+    }
+}
+
+bool readOptFloat(Value opts, const char* k, float& dst) {
+    Value v = ev::getProperty(opts, k);
+    if (ev::isUndefined(v) || ev::isNull(v)) return false;
+    double d = ev::toDouble(v);
+    if (std::isfinite(d)) dst = static_cast<float>(d);
+    return true;
+}
+
+void readOptClamped(Value opts, const char* k, float& dst, float lo, float hi) {
+    Value v = ev::getProperty(opts, k);
+    if (ev::isUndefined(v) || ev::isNull(v)) return;
+    double d = ev::toDouble(v);
+    if (std::isfinite(d)) dst = std::clamp(static_cast<float>(d), lo, hi);
+}
+
+void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn) {
+    if (!node || !ev::isObject(optsIn)) return;
+    const ev::Persistent opts(optsIn);
+
+    Value v = ev::getProperty(opts.get(), "name");
+    if (!ev::isUndefined(v)) node->setName(ev::toUtf8(v));
+
+    auto pos = node->position();
+    bool posDirty = readOptFloat(opts.get(), "x", pos.x);
+    posDirty |= readOptFloat(opts.get(), "y", pos.y);
+    posDirty |= readOptFloat(opts.get(), "z", pos.z);
+    if (posDirty) node->setPosition(pos);
+
+    std::vector<double> p;
+    if (readSceneDoubles(ev::getProperty(opts.get(), "position"), p) && p.size() >= 3) {
+        node->setPosition(static_cast<float>(p[0]), static_cast<float>(p[1]), static_cast<float>(p[2]));
+    }
+    v = ev::getProperty(opts.get(), "rotation");
+    if (!ev::isUndefined(v)) applyNodeRotation(node, v);
+    v = ev::getProperty(opts.get(), "scale");
+    if (!ev::isUndefined(v)) applyNodeScale(node, v);
+    v = ev::getProperty(opts.get(), "castsShadow");
+    if (!ev::isUndefined(v)) {
+        const bool b = ev::toBool(v);
+        if (node->type() == scene::SceneNode::Type::Light) static_cast<scene::LightNode*>(node)->setCastsShadow(b);
+        else if (node->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(node)->setCastsShadow(b);
+        else if (node->type() == scene::SceneNode::Type::InstancedMesh)
+            static_cast<scene::InstancedMeshNode*>(node)->setCastsShadow(b);
+    }
+    v = ev::getProperty(opts.get(), "receivesShadow");
+    if (!ev::isUndefined(v)) {
+        const bool b = ev::toBool(v);
+        if (node->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(node)->setReceivesShadow(b);
+        else if (node->type() == scene::SceneNode::Type::InstancedMesh)
+            static_cast<scene::InstancedMeshNode*>(node)->setReceivesShadow(b);
+    }
+    v = ev::getProperty(opts.get(), "visible");
+    if (!ev::isUndefined(v)) node->setVisible(ev::toBool(v));
+
+    std::vector<double> wa;
+    if (readSceneDoubles(ev::getProperty(opts.get(), "worldAnchor"), wa) && wa.size() >= 3) {
+        node->setWorldAnchor({static_cast<float>(wa[0]), static_cast<float>(wa[1]), static_cast<float>(wa[2])});
+    }
+
+    static constexpr const char* kEulerKeys[3][2] = {{"rx", "rotationX"}, {"ry", "rotationY"}, {"rz", "rotationZ"}};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const char* k : kEulerKeys[axis]) {
+            float ang = 0.0f;
+            if (readOptFloat(opts.get(), k, ang)) {
+                auto e = node->rotationEuler();
+                if (axis == 0) e.x = ang;
+                else if (axis == 1) e.y = ang;
+                else e.z = ang;
+                node->setRotationEuler(e.x, e.y, e.z);
+            }
+        }
+    }
+}
+
+void invokeNodeMethod(Value nodeVal, const char* method, Value arg) {
+    const ev::Persistent nodeP(nodeVal);
+    const ev::Persistent argP(arg);
+    Value fn = ev::getProperty(nodeP.get(), method);
+    if (ev::isFunction(fn)) {
+        const Value a = argP.get();
+        ev::call(fn, nodeP.get(), std::span<const Value>(&a, 1));
+    }
+}
+
+// ---- Node factory methods --------------------------------------------------
+
+Value sgCreateNode(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::undefined();
+
+    std::string name;
+    Value optsArg = a.empty() ? ev::undefined() : a[0];
+    if (ev::isString(optsArg)) name = ev::toUtf8(optsArg);
+
+    auto* node = g->createNode(name);
+    g->root()->addChild(node);
+    if (ev::isObject(optsArg)) {
+        const ev::Persistent opts(optsArg);
+        Value v = ev::getProperty(opts.get(), "name");
+        if (!ev::isUndefined(v)) node->setName(ev::toUtf8(v));
+        std::vector<double> vec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "position"), vec) && vec.size() >= 3) {
+            node->setPosition(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
+        }
+        if (readSceneDoubles(ev::getProperty(opts.get(), "rotation"), vec) && vec.size() >= 4) {
+            node->setRotation(bromath::Quat(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
+                                            static_cast<float>(vec[2]), static_cast<float>(vec[3])));
+        }
+        if (readSceneDoubles(ev::getProperty(opts.get(), "scale"), vec) && vec.size() >= 3) {
+            node->setScale(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
+        }
+        v = ev::getProperty(opts.get(), "visible");
+        if (!ev::isUndefined(v)) node->setVisible(ev::toBool(v));
+    }
+    return wrapSceneNodeValue(node, g);
+}
+
+Value sgCreateHtmlNode(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsP(a.empty() ? ev::undefined() : a[0]);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    auto* node = g->createHtml();
+    g->root()->addChild(node);
+    float w = 200.0f, h = 50.0f;
+    if (ev::isObject(optsP.get())) {
+        Value wV = ev::getProperty(optsP.get(), "width");
+        if (!ev::isUndefined(wV)) w = static_cast<float>(ev::toDouble(wV));
+        Value hV = ev::getProperty(optsP.get(), "height");
+        if (!ev::isUndefined(hV)) h = static_cast<float>(ev::toDouble(hV));
+        node->setLayoutSize(w, h);
+
+        Value htmlV = ev::getProperty(optsP.get(), "html");
+        if (!ev::isUndefined(htmlV)) node->setHtml(ev::toUtf8(htmlV));
+        applyCommonNodeOpts(node, optsP.get());
+    } else {
+        node->setLayoutSize(w, h);
+    }
+
+    const ev::Persistent nodeVal(wrapSceneNodeValue(node, g));
+    return applySceneNodeExtras(nodeVal.get(), optsP.get());
+}
+
+Value sgCreateLight(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsP(a.empty() ? ev::undefined() : a[0]);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    auto* node = g->createLight();
+    g->root()->addChild(node);
+    if (ev::isObject(optsP.get())) {
+        auto readOptF = [&](const char* k, auto fn) {
+            Value v = ev::getProperty(optsP.get(), k);
+            if (!ev::isUndefined(v)) fn(static_cast<float>(ev::toDouble(v)));
+        };
+        auto readOptF2 = [&](const char* k1, const char* k2, auto fn) {
+            Value v = ev::getProperty(optsP.get(), k1);
+            if (ev::isUndefined(v)) v = ev::getProperty(optsP.get(), k2);
+            if (!ev::isUndefined(v)) fn(static_cast<float>(ev::toDouble(v)));
+        };
+        Value tV = ev::getProperty(optsP.get(), "type");
+        if (!ev::isUndefined(tV)) {
+            std::string t = ev::toUtf8(tV);
+            node->setKind(t == "directional" ? scene::LightNode::Kind::Directional
+                        : t == "spot"        ? scene::LightNode::Kind::Spot
+                                             : scene::LightNode::Kind::Point);
+        }
+        Value colV = ev::getProperty(optsP.get(), "color");
+        if (ev::isUndefined(colV)) colV = ev::getProperty(optsP.get(), "fill");
+        float cr = 1.0f, cg = 1.0f, cb = 1.0f, ca = 1.0f;
+        if (parseColorValue(colV, cr, cg, cb, ca)) node->setColor(cr, cg, cb);
+
+        readOptF("intensity", [&](float x) { node->setIntensity(x); });
+        readOptF("range", [&](float x) { node->setRange(x); });
+        readOptF2("innerCone", "innerAngle", [&](float x) { node->setInnerAngle(x); });
+        readOptF2("outerCone", "outerAngle", [&](float x) { node->setOuterAngle(x); });
+        Value csV = ev::getProperty(optsP.get(), "castShadow");
+        if (ev::isUndefined(csV)) csV = ev::getProperty(optsP.get(), "castsShadow");
+        if (!ev::isUndefined(csV)) node->setCastsShadow(ev::toBool(csV));
+        std::vector<double> dir;
+        if (readSceneDoubles(ev::getProperty(optsP.get(), "direction"), dir) && dir.size() >= 3) {
+            node->setDirection({static_cast<float>(dir[0]), static_cast<float>(dir[1]), static_cast<float>(dir[2])});
+        }
+        readOptF("shadowBias", [&](float x) { node->setShadowBias(x); });
+        readOptF("shadowNormalBias", [&](float x) { node->setShadowNormalBias(x); });
+        readOptF("shadowDistance", [&](float x) { node->setShadowDistance(x); });
+        applyCommonNodeOpts(node, optsP.get());
+    }
+    return wrapSceneNodeValue(node, g);
+}
+
+Value sgCreateDecal(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsP(a.empty() ? ev::undefined() : a[0]);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    auto* node = g->createDecal();
+    g->root()->addChild(node);
+    const ev::Persistent nodeVal(wrapSceneNodeValue(node, g));
+
+    if (ev::isObject(optsP.get())) {
+        Value texV = ev::getProperty(optsP.get(), "texture");
+        if (ev::isString(texV)) {
+            std::string path = ev::toUtf8(texV);
+            if (!path.empty()) {
+                broimage::Image img;
+                if (broimage::decode_file(readableAssetPath(path), img) && img.width > 0 && img.height > 0) {
+                    node->setAlbedoTexture(img.width, img.height, img.pixels.data());
+                }
+            }
+        } else if (ev::isObject(texV)) {
+            invokeNodeMethod(nodeVal.get(), "setBaseColorTexture", texV);
+        }
+        Value emTexV = ev::getProperty(optsP.get(), "emissionTexture");
+        if (ev::isObject(emTexV)) invokeNodeMethod(nodeVal.get(), "setEmissionTexture", emTexV);
+
+        Value modV = ev::getProperty(optsP.get(), "modulate");
+        float r = 1.0f, gr = 1.0f, b = 1.0f, al = 1.0f;
+        if (!ev::isUndefined(modV) && parseColorValue(modV, r, gr, b, al)) node->setModulate(r, gr, b, al);
+
+        auto readOptF = [&](const char* k, auto fn) {
+            Value v = ev::getProperty(optsP.get(), k);
+            if (!ev::isUndefined(v)) fn(static_cast<float>(ev::toDouble(v)));
+        };
+        readOptF("upperFade", [&](float x) { node->setUpperFade(x); });
+        readOptF("lowerFade", [&](float x) { node->setLowerFade(x); });
+        readOptF("normalFade", [&](float x) { node->setNormalFade(x); });
+        readOptF("emissionStrength", [&](float x) { node->setEmissionStrength(x); });
+        Value rpV = ev::getProperty(optsP.get(), "renderPriority");
+        if (!ev::isUndefined(rpV)) node->setRenderPriority(satCast<int>(ev::toDouble(rpV)));
+
+        applyCommonNodeOpts(node, optsP.get());
+        Value szV = ev::getProperty(optsP.get(), "size");
+        if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
+    }
+    return nodeVal.get();
+}
+
+Value sgCreateReflectionProbe(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsP(a.empty() ? ev::undefined() : a[0]);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    auto* node = g->createReflectionProbe();
+    g->root()->addChild(node);
+    if (ev::isObject(optsP.get())) {
+        Value v = ev::getProperty(optsP.get(), "resolution");
+        if (!ev::isUndefined(v)) node->setResolution(satCast<int32_t>(ev::toDouble(v)));
+        v = ev::getProperty(optsP.get(), "boxProjection");
+        if (!ev::isUndefined(v)) node->setBoxProjection(ev::toBool(v));
+        v = ev::getProperty(optsP.get(), "updateMode");
+        if (!ev::isUndefined(v)) {
+            node->setUpdateMode(ev::toUtf8(v) == "manual" ? scene::ReflectionProbeNode::UpdateMode::Manual
+                                                          : scene::ReflectionProbeNode::UpdateMode::Once);
+        }
+        v = ev::getProperty(optsP.get(), "intensity");
+        if (!ev::isUndefined(v)) node->setIntensity(static_cast<float>(ev::toDouble(v)));
+        v = ev::getProperty(optsP.get(), "interior");
+        if (!ev::isUndefined(v)) node->setInterior(static_cast<float>(ev::toDouble(v)));
+        v = ev::getProperty(optsP.get(), "priority");
+        if (!ev::isUndefined(v)) node->setPriority(satCast<int>(ev::toDouble(v)));
+        applyCommonNodeOpts(node, optsP.get());
+        Value szV = ev::getProperty(optsP.get(), "size");
+        if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
+    }
+    const ev::Persistent nodeVal(wrapSceneNodeValue(node, g));
+    return applySceneNodeExtras(nodeVal.get(), optsP.get());
+}
+
+Value sgCreateInteriorVolume(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsP(a.empty() ? ev::undefined() : a[0]);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    auto* node = g->createInteriorVolume();
+    g->root()->addChild(node);
+    if (ev::isObject(optsP.get())) {
+        auto readOptF = [&](const char* k, auto fn) {
+            Value v = ev::getProperty(optsP.get(), k);
+            if (!ev::isUndefined(v)) fn(static_cast<float>(ev::toDouble(v)));
+        };
+        readOptF("skyVisibility", [&](float x) { node->setSkyVisibility(x); });
+        readOptF("sunVisibility", [&](float x) { node->setSunVisibility(x); });
+        Value acV = ev::getProperty(optsP.get(), "ambientColor");
+        float r = 1.0f, gr = 1.0f, b = 1.0f, al = 1.0f;
+        if (!ev::isUndefined(acV) && parseColorValue(acV, r, gr, b, al)) node->setAmbientColor(r, gr, b);
+        readOptF("ambientIntensity", [&](float x) { node->setAmbientIntensity(x); });
+        readOptF("blendDistance", [&](float x) { node->setBlendDistance(x); });
+        readOptF("windowDepth", [&](float x) { node->setWindowDepth(x); });
+        readOptF("windowShare", [&](float x) { node->setWindowShare(x); });
+        Value pV = ev::getProperty(optsP.get(), "priority");
+        if (!ev::isUndefined(pV)) node->setPriority(satCast<int>(ev::toDouble(pV)));
+        Value aeV = ev::getProperty(optsP.get(), "affectExposure");
+        if (!ev::isUndefined(aeV)) node->setAffectExposure(ev::toBool(aeV));
+        applyCommonNodeOpts(node, optsP.get());
+        Value szV = ev::getProperty(optsP.get(), "size");
+        if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
+    }
+    const ev::Persistent nodeVal(wrapSceneNodeValue(node, g));
+    return applySceneNodeExtras(nodeVal.get(), optsP.get());
+}
+
+// ---- Tone map, exposure, ambient, wind, fog, atmosphere, starfield ---------
+
+Value sgSetToneMap(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    scene::SceneRenderer::ToneMap mode = scene::SceneRenderer::ToneMap::ACES;
+    float gamma = 2.2f;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value modeV = ev::getProperty(opts.get(), "mode");
+        if (!ev::isUndefined(modeV)) {
+            std::string m = ev::toUtf8(modeV);
+            if (m == "linear") mode = scene::SceneRenderer::ToneMap::Linear;
+            else if (m == "reinhard") mode = scene::SceneRenderer::ToneMap::Reinhard;
+            else mode = scene::SceneRenderer::ToneMap::ACES;
+        }
+        Value wpV = ev::getProperty(opts.get(), "whitePoint");
+        if (ev::isUndefined(wpV)) wpV = ev::getProperty(opts.get(), "gamma");
+        if (!ev::isUndefined(wpV)) gamma = static_cast<float>(ev::toDouble(wpV));
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setToneMap(mode, gamma);
+    return ev::undefined();
+}
+
+Value sgSetExposure(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    scene::ExposureSettings e;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value modeV = ev::getProperty(opts.get(), "mode");
+        if (!ev::isUndefined(modeV) && !ev::isNull(modeV)) {
+            e.mode = ev::toUtf8(modeV) == "auto" ? scene::ExposureSettings::Mode::Auto
+                                                 : scene::ExposureSettings::Mode::Fixed;
+        }
+        readOptClamped(opts.get(), "ev", e.ev100, -30.0f, 40.0f);
+        readOptClamped(opts.get(), "compensation", e.compensation, -20.0f, 20.0f);
+        readOptClamped(opts.get(), "speedUp", e.speedUp, 0.0f, 1000.0f);
+        readOptClamped(opts.get(), "speedDown", e.speedDown, 0.0f, 1000.0f);
+        readOptClamped(opts.get(), "minEv", e.minEv, -30.0f, 40.0f);
+        readOptClamped(opts.get(), "maxEv", e.maxEv, -30.0f, 40.0f);
+        readOptClamped(opts.get(), "lowPercent", e.lowPercent, 0.0f, 1.0f);
+        readOptClamped(opts.get(), "highPercent", e.highPercent, 0.0f, 1.0f);
+        Value meterV = ev::getProperty(opts.get(), "meter");
+        if (!ev::isUndefined(meterV) && !ev::isNull(meterV)) {
+            e.meter = ev::toUtf8(meterV) == "incident" ? scene::ExposureSettings::Meter::Incident
+                                                       : scene::ExposureSettings::Meter::Reflected;
+        }
+    }
+    if (e.maxEv < e.minEv) std::swap(e.minEv, e.maxEv);
+    if (e.highPercent < e.lowPercent) std::swap(e.lowPercent, e.highPercent);
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setExposure(e);
+    return ev::undefined();
+}
+
+Value sgSetAmbient(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float r = 0.03f, gr = 0.03f, b = 0.03f;
+    if (a.size() >= 3 && ev::isNumber(a[0]) && ev::isNumber(a[1]) && ev::isNumber(a[2])) {
+        r = static_cast<float>(ev::toDouble(a[0]));
+        gr = static_cast<float>(ev::toDouble(a[1]));
+        b = static_cast<float>(ev::toDouble(a[2]));
+    } else if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        std::vector<double> col;
+        if (readSceneDoubles(opts.get(), col) && col.size() >= 3) {
+            r = static_cast<float>(col[0]);
+            gr = static_cast<float>(col[1]);
+            b = static_cast<float>(col[2]);
+        } else {
+            Value colV = ev::getProperty(opts.get(), "color");
+            if (readSceneDoubles(colV, col) && col.size() >= 3) {
+                r = static_cast<float>(col[0]);
+                gr = static_cast<float>(col[1]);
+                b = static_cast<float>(col[2]);
+            }
+        }
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setAmbient(r, gr, b);
+    return ev::undefined();
+}
+
+Value sgSetWind(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+
+    float dx = 1.0f, dy = 0.0f, dz = 0.0f, strength = 0.0f, frequency = 1.5f;
+    scene::WindFieldParams wf = g->windFieldParams();
+
+    if (!a.empty() && isNumericList(a[0])) {
+        std::vector<double> dir;
+        if (readSceneDoubles(a[0], dir) && dir.size() >= 3) {
+            dx = static_cast<float>(dir[0]); dy = static_cast<float>(dir[1]); dz = static_cast<float>(dir[2]);
+        }
+        if (a.size() >= 2 && !ev::isUndefined(a[1])) strength = static_cast<float>(ev::toDouble(a[1]));
+    } else if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        std::vector<double> dir;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "direction"), dir) && dir.size() >= 3) {
+            dx = static_cast<float>(dir[0]); dy = static_cast<float>(dir[1]); dz = static_cast<float>(dir[2]);
+        }
+        readOptFloat(opts.get(), "strength", strength);
+        readOptFloat(opts.get(), "frequency", frequency);
+        readOptClamped(opts.get(), "speed", wf.speed, 0.0f, 100.0f);
+        readOptClamped(opts.get(), "gust", wf.gust, 0.0f, 10.0f);
+        readOptClamped(opts.get(), "gustSpeed", wf.gustSpeed, 0.0f, 200.0f);
+        readOptClamped(opts.get(), "gustScale", wf.gustScale, 1.0f, 10000.0f);
+        readOptClamped(opts.get(), "drift", wf.drift, 0.0f, 3.14159265f);
+    }
+
+    g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+    g->setWind(dx, dy, dz, strength, frequency);
+    g->setWindField(wf);
+    return ev::undefined();
+}
+
+Value sgWindAt(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    bool hasX = false, hasZ = false;
+    double x = 0.0, z = 0.0;
+    if (!a.empty() && isNumericList(a[0])) {
+        std::vector<double> pts;
+        if (readSceneDoubles(a[0], pts)) {
+            if (!pts.empty()) { x = pts[0]; hasX = true; }
+            if (pts.size() > 2) { z = pts[2]; hasZ = true; }
+            else if (pts.size() > 1) { z = pts[1]; hasZ = true; }
+        }
+    } else if (!a.empty() && !ev::isUndefined(a[0])) {
+        Value zVal = (a.size() >= 3 && !ev::isUndefined(a[2])) ? a[2] : (a.size() >= 2 ? a[1] : ev::undefined());
+        if (!ev::isUndefined(zVal)) {
+            const ev::Persistent zP(zVal);
+            x = ev::toDouble(a[0]);
+            z = ev::toDouble(zP.get());
+            hasX = true;
+            hasZ = true;
+        }
+    }
+    if (!hasX || !hasZ) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.windAt: x and z are required");
+    }
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !std::isfinite(x) || !std::isfinite(z)) return ev::null();
+    const scene::WindSample w = scene::windAt(g->windField(), static_cast<float>(x), static_cast<float>(z));
+    ev::ObjectBuilder res;
+    res.set("velocity", makeSceneNumArray({w.velocity[0], w.velocity[1], w.velocity[2]}));
+    res.set("gust", static_cast<double>(w.gust));
+    res.set("speed", static_cast<double>(w.speed));
+    return res.get();
+}
+
+Value sgWindState(Value self, std::span<const Value>) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::null();
+    const float* d = g->windDirection();
+    const scene::WindFieldParams& p = g->windFieldParams();
+    const scene::WindFieldState s = g->windField();
+    ev::ObjectBuilder res;
+    res.set("direction", makeSceneNumArray({d[0], d[1], d[2]}));
+    res.set("strength", static_cast<double>(g->windStrength()));
+    res.set("frequency", static_cast<double>(g->windFrequency()));
+    res.set("speed", static_cast<double>(p.speed));
+    res.set("gust", static_cast<double>(p.gust));
+    res.set("gustSpeed", static_cast<double>(p.gustSpeed));
+    res.set("gustScale", static_cast<double>(p.gustScale));
+    res.set("drift", static_cast<double>(p.drift));
+    res.set("time", static_cast<double>(g->windTime()));
+    {
+        ev::ObjectBuilder now;
+        now.set("direction", makeSceneNumArray({s.dirX, 0.0, s.dirZ}));
+        now.set("speed", static_cast<double>(s.base));
+        res.set("now", now.get());
+    }
+    return res.get();
+}
+
+Value sgSetFog(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float start = 0.0f, end = 0.0f, r = 0.0f, gr = 0.0f, b = 0.0f, density = 0.0f, hFalloff = 0.0f;
+    bool heightGiven = false;
+    double height = 0.0;
+    std::string mode;
+
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value v = ev::getProperty(opts.get(), "mode");
+        if (!ev::isUndefined(v)) mode = ev::toUtf8(v);
+
+        std::vector<double> col;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "color"), col) && col.size() >= 3) {
+            r = static_cast<float>(col[0]); gr = static_cast<float>(col[1]); b = static_cast<float>(col[2]);
+        }
+        readOptFloat(opts.get(), "density", density);
+        if (!readOptFloat(opts.get(), "startDistance", start)) readOptFloat(opts.get(), "start", start);
+        readOptFloat(opts.get(), "end", end);
+        readOptFloat(opts.get(), "heightFalloff", hFalloff);
+        v = ev::getProperty(opts.get(), "height");
+        if (!ev::isUndefined(v)) { heightGiven = true; height = ev::toDouble(v); }
+    }
+
+    if (heightGiven && hFalloff > 0.0f && density > 0.0f && std::isfinite(height)) {
+        const double scaled = static_cast<double>(density) * std::exp(static_cast<double>(hFalloff) * height);
+        density = std::isfinite(scaled) ? static_cast<float>(std::min(scaled, 1e30)) : 1e30f;
+    }
+    if (mode == "linear") density = 0.0f;
+    if (mode == "none" || mode == "off") { density = 0.0f; end = 0.0f; }
+
+    if (auto* g = unwrapSceneGraph(selfP.get())) {
+        g->setFog(start, end, r, gr, b);
+        g->setFogExp(density, hFalloff, start);
+    }
+    return ev::undefined();
+}
+
+Value sgSetAtmosphere(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    scene::AtmosphereParams atmo;
+    atmo.enabled = true;
+    if (!a.empty() && ev::isNull(a[0])) {
+        atmo.enabled = false;
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setAtmosphere(atmo);
+        return ev::undefined();
+    }
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        auto readOpt = [&](const char* k, float& field, float lo, float hi) {
+            Value v = ev::getProperty(opts.get(), k);
+            if (ev::isUndefined(v) || ev::isNull(v)) return;
+            double d = ev::toDouble(v);
+            if (std::isfinite(d)) field = std::clamp(static_cast<float>(d), lo, hi);
+        };
+        auto readRgb = [&](const char* k, float* field, float lo, float hi) -> bool {
+            std::vector<double> vec;
+            if (!readSceneDoubles(ev::getProperty(opts.get(), k), vec) || vec.size() < 3) return false;
+            if (!std::isfinite(vec[0]) || !std::isfinite(vec[1]) || !std::isfinite(vec[2])) return false;
+            for (size_t i = 0; i < 3; ++i) field[i] = std::clamp(static_cast<float>(vec[i]), lo, hi);
+            return true;
+        };
+        auto readScalarOrRgb = [&](const char* k, float* field, float lo, float hi) {
+            Value v = ev::getProperty(opts.get(), k);
+            if (ev::isUndefined(v) || ev::isNull(v)) return;
+            if (isNumericList(v)) { readRgb(k, field, lo, hi); return; }
+            double d = ev::toDouble(v);
+            if (std::isfinite(d)) std::fill(field, field + 3, std::clamp(static_cast<float>(d), lo, hi));
+        };
+
+        Value enV = ev::getProperty(opts.get(), "enabled");
+        if (!ev::isUndefined(enV)) atmo.enabled = ev::toBool(enV);
+        readRgb("rayleigh", atmo.rayleigh, 0.0f, 1e-2f);
+        readOpt("rayleighScaleHeight", atmo.scaleHeightR, 1.0f, 1e6f);
+
+        Value mieV = ev::getProperty(opts.get(), "mie");
+        if (!ev::isUndefined(mieV) && !ev::isNull(mieV)) {
+            if (ev::isNumber(mieV)) {
+                double d = ev::toDouble(mieV);
+                if (std::isfinite(d)) std::fill(atmo.mieScattering, atmo.mieScattering + 3,
+                                                std::clamp(static_cast<float>(d), 0.0f, 1e-2f));
+            } else {
+                std::vector<double> mv;
+                if (readSceneDoubles(mieV, mv)) {
+                    if (!mv.empty() && std::isfinite(mv[0]))
+                        std::fill(atmo.mieScattering, atmo.mieScattering + 3, std::clamp(static_cast<float>(mv[0]), 0.0f, 1e-2f));
+                    if (mv.size() >= 2 && std::isfinite(mv[1]))
+                        std::fill(atmo.mieG, atmo.mieG + 3, std::clamp(static_cast<float>(mv[1]), -0.999f, 0.999f));
+                }
+            }
+        }
+
+        readScalarOrRgb("mieG", atmo.mieG, -0.999f, 0.999f);
+        readScalarOrRgb("mieScattering", atmo.mieScattering, 0.0f, 1e-2f);
+        readScalarOrRgb("mieAbsorption", atmo.mieAbsorption, 0.0f, 1e-2f);
+        readOpt("mieScaleHeight", atmo.scaleHeightM, 1.0f, 1e6f);
+
+        Value turbV = ev::getProperty(opts.get(), "turbidity");
+        if (!ev::isUndefined(turbV) && !ev::isNull(turbV)) {
+            double turb = ev::toDouble(turbV);
+            if (std::isfinite(turb) && turb > 0.0) {
+                for (int k = 0; k < 3; ++k) {
+                    atmo.mieScattering[k] *= static_cast<float>(turb);
+                    atmo.mieAbsorption[k] *= static_cast<float>(turb);
+                }
+            }
+        }
+
+        readRgb("ozone", atmo.ozone, 0.0f, 1e-2f);
+        readOpt("ozoneAltitude", atmo.ozoneCenter, 0.0f, 1e7f);
+        readOpt("ozoneWidth", atmo.ozoneWidth, 1.0f, 1e7f);
+        readRgb("groundAlbedo", atmo.groundAlbedo, 0.0f, 1.0f);
+        readOpt("planetRadius", atmo.planetRadius, 1.0f, 1e10f);
+        readOpt("thickness", atmo.thickness, 1.0f, 1e9f);
+        readOpt("seaLevel", atmo.seaLevel, -1e9f, 1e9f);
+
+        std::vector<double> centerVec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "planetCenter"), centerVec) && centerVec.size() >= 3 &&
+            std::isfinite(centerVec[0]) && std::isfinite(centerVec[1]) && std::isfinite(centerVec[2])) {
+            for (size_t k = 0; k < 3; ++k) atmo.center[k] = centerVec[k];
+            atmo.centered = true;
+        }
+
+        Value sunDirV = ev::getProperty(opts.get(), "sunDirection");
+        if (ev::isUndefined(sunDirV)) sunDirV = ev::getProperty(opts.get(), "sunPosition");
+        std::vector<double> sdVec;
+        if (readSceneDoubles(sunDirV, sdVec) && sdVec.size() >= 3 &&
+            std::isfinite(sdVec[0]) && std::isfinite(sdVec[1]) && std::isfinite(sdVec[2])) {
+            for (size_t k = 0; k < 3; ++k) atmo.sunDir[k] = std::clamp(static_cast<float>(sdVec[k]), -1.0f, 1.0f);
+            atmo.sunDirExplicit = true;
+        }
+
+        Value sunColV = ev::getProperty(opts.get(), "sunColor");
+        Value sunIntV = ev::getProperty(opts.get(), "sunIntensity");
+        if (!ev::isUndefined(sunColV) || !ev::isUndefined(sunIntV)) {
+            double c[3] = {1.0, 1.0, 1.0};
+            std::vector<double> scVec;
+            if (readSceneDoubles(sunColV, scVec) && scVec.size() >= 3) { c[0] = scVec[0]; c[1] = scVec[1]; c[2] = scVec[2]; }
+            double k = (!ev::isUndefined(sunIntV) && !ev::isNull(sunIntV)) ? ev::toDouble(sunIntV) : 1.0;
+            if (std::isfinite(c[0] * k) && std::isfinite(c[1] * k) && std::isfinite(c[2] * k)) {
+                for (int i = 0; i < 3; ++i) atmo.sunColor[i] = std::clamp(static_cast<float>(c[i] * k), 0.0f, 1e12f);
+                atmo.sunColorExplicit = true;
+            }
+        }
+        readOpt("sunAngularRadius", atmo.sunAngularRadius, 1e-4f, 0.5f);
+    }
+
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setAtmosphere(atmo);
+    return ev::undefined();
+}
+
+}  // namespace
+
+HostSceneNodeCell::~HostSceneNodeCell() {
+    if (wrapperGen != 0) {
+        auto* map = nodeWeakMap();
+        auto it = map->find(id);
+        if (it != map->end() && it->second.gen == wrapperGen) {
+            map->erase(it);
+        }
+    }
+}
 
 Value createSceneGraphValue(scene::SceneGraph* sg, dom::Element* canvas) {
     if (!sg) return ev::null();
-    // The prototype chain js/scene*.js give SceneGraph objects, which may
-    // not have run yet (installDeferredModules).
-    ensure3DModules();
-    auto* cell = new HostSceneGraphCell();
-    cell->token = sg->livenessToken();
+    if (!g_sceneGraphClass.installed()) ensure3DModules();
+    auto tok = sg->livenessToken();
+    if (!tok) return ev::null();
+    auto cell = std::make_unique<HostSceneGraphCell>();
+    cell->token = std::move(tok);
     cell->canvas = canvas;
-    Value val = ev::wrapNative(cell, "__bro_native.scene.SceneGraph");
-    if (ev::isNull(val)) {
-        delete cell;
-    }
-    return val;
+    Value val = g_sceneGraphClass.createInstance(std::move(cell));
+    return ev::isObject(val) ? val : ev::null();
 }
 
 Value wrapSceneNodeValue(scene::SceneNode* node, scene::SceneGraph* graph) {
-    void* cell = wrapNode(node, graph);
-    if (!cell) return ev::null();
-    const ev::Persistent wrapped(ev::wrapNative(cell, "__bro_native.scene.SceneNode"));
-    if (ev::isNull(wrapped.get())) {
-        delete static_cast<HostSceneNodeCell*>(cell);
-        return ev::null();
-    }
-    ev::GlobalValue n = ev::globalValue("__bro_native");
-    if (n.found && ev::isObject(n.value)) {
-        Value sc = ev::getProperty(n.value, "scene");
-        if (ev::isObject(sc)) {
-            Value canonFn = ev::getProperty(sc, "canonNode");
-            if (ev::isFunction(canonFn)) {
-                Value arg = wrapped.get();
-                auto res = ev::call(canonFn, ev::undefined(), std::span<const Value>(&arg, 1));
-                if (!res.thrown && !ev::isUndefined(res.value)) return res.value;
+    if (!node || !graph) return ev::null();
+    if (!g_sceneNodeClass.installed()) ensure3DModules();
+    auto tok = graph->livenessToken();
+    if (!tok) return ev::null();
+
+    const uint32_t id = node->id();
+    ev::Realm* realm = ev::currentRealm();
+    const WeakRefRealmCache* wrCache = ensureWeakRefCache(realm);
+
+    if (id != 0 && wrCache) {
+        auto* map = nodeWeakMap();
+        auto it = map->find(id);
+        if (it != map->end() && it->second.realm == realm) {
+            ev::CallResult derefRes = ev::call(wrCache->deref.get(), it->second.weakRef.get(), {});
+            if (!derefRes.thrown && ev::isObject(derefRes.value)) {
+                return derefRes.value;
             }
+        }
+    }
+
+    auto cell = std::make_unique<HostSceneNodeCell>(
+        kHostSceneNodeTag, std::move(tok), id, node, tok->destroyGeneration);
+    HostSceneNodeCell* rawCell = cell.get();
+    const ev::Persistent wrapped(g_sceneNodeClass.createInstance(std::move(cell)));
+    if (!ev::isObject(wrapped.get())) return ev::null();
+
+    if (id != 0 && wrCache) {
+        const Value arg = wrapped.get();
+        ev::CallResult wrRes = ev::construct(wrCache->weakRefCtor.get(), std::span<const Value>(&arg, 1));
+        if (!wrRes.thrown && ev::isObject(wrRes.value)) {
+            const uint64_t gen = ++nextWrapperGen();
+            rawCell->wrapperGen = gen;
+            (*nodeWeakMap())[id] = NodeWeakSlot{realm, ev::Persistent(wrRes.value), gen};
         }
     }
     return wrapped.get();
 }
 
-}  // namespace bro::bronze_host
+void installSceneApi(Value broRoot) {
+    ev::Persistent ns(ensureBroSubNamespace(broRoot, "scene"));
 
-extern "C" {
+    auto sn = ev::bindClass<HostSceneNodeCell>(true);
+    sn.rawCtor(0, [](Value, std::span<const Value>) -> Value {
+        return ev::throwTypeError(
+            "bro.scene.SceneNode is not constructible: instances come from the natives that return one");
+    });
 
-using namespace bro::bronze_host;
+    auto sg = ev::bindClass<HostSceneGraphCell>(true);
+    sg.rawCtor(0, [](Value, std::span<const Value>) -> Value {
+        return ev::throwTypeError(
+            "bro.scene.SceneGraph is not constructible: instances come from the natives that return one");
+    });
 
-// --- SceneNode lifecycle ----------------------------------------------------
+    sg.rawProp("root", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return (g && g->root()) ? wrapSceneNodeValue(g->root(), g) : ev::undefined();
+    });
 
-void bro_scene_SceneNode_dtor(void* self) {
-    auto* cell = static_cast<HostSceneNodeCell*>(self);
-    if (cell && cell->tag == kHostSceneNodeTag) {
-        delete cell;
-    }
-}
+    sg.rawProp("showLightIcons",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromBool(g && g->showLightIcons());
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (!a.empty()) if (auto* g = unwrapSceneGraph(self)) g->setShowLightIcons(ev::toBool(a[0]));
+            return ev::undefined();
+        });
 
-void* bro_scene_SceneNode_ctor(void) {
-    return nullptr;
-}
+    sg.rawProp("frustumCulling",
+        [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromBool(g ? g->frustumCulling() : true); },
+        [](Value self, std::span<const Value> a) -> Value { if (!a.empty()) if (auto* g = unwrapSceneGraph(self)) g->setFrustumCulling(ev::toBool(a[0])); return ev::undefined(); });
+    sg.rawProp("renderScale",
+        [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromDouble(g ? g->renderScale() : 1.0); },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            float v = static_cast<float>(ev::toDouble(a[0]));
+            if (auto* g = unwrapSceneGraph(selfP.get())) g->setRenderScale(v);
+            return ev::undefined();
+        });
+    sg.rawProp("msaa",
+        [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromDouble(g ? g->msaa() : 1); },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            int v = satCast<int>(ev::toDouble(a[0]));
+            if (auto* g = unwrapSceneGraph(selfP.get())) g->setMSAA(v);
+            return ev::undefined();
+        });
 
-// --- SceneGraph lifecycle ---------------------------------------------------
+    sg.rawMethod("createNode", 1, sgCreateNode);
+    sg.rawMethod("createHtmlNode", 1, sgCreateHtmlNode);
+    sg.rawMethod("createLight", 1, sgCreateLight);
+    sg.rawMethod("createDecal", 1, sgCreateDecal);
+    sg.rawMethod("createReflectionProbe", 1, sgCreateReflectionProbe);
+    sg.rawMethod("createInteriorVolume", 1, sgCreateInteriorVolume);
+    sg.rawMethod("createTween", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return (g && g->root()) ? makeTweenValue(g) : ev::undefined();
+    });
+    sg.rawMethod("createAnimationPlayer", 0, [](Value self, std::span<const Value>) -> Value {
+        return makeClipPlayerValue(unwrapSceneGraph(self));
+    });
+    sg.rawMethod("createTerrain", 1, [](Value self, std::span<const Value> a) -> Value {
+        return createTerrainValue(unwrapSceneGraph(self), a.empty() ? ev::undefined() : a[0]);
+    });
+    sg.rawMethod("createTileWorld", 1, [](Value self, std::span<const Value> a) -> Value {
+        Value res = createTileWorldValue(unwrapSceneGraph(self), a.empty() ? ev::undefined() : a[0]);
+        if (ev::isNull(res) || ev::isUndefined(res)) return ev::throwError("createTileWorld: invalid configuration");
+        return res;
+    });
+    sg.rawMethod("findById", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.findById: id is required");
+        const ev::Persistent selfP(self);
+        int32_t id = satCast<int32_t>(ev::toDouble(a[0]));
+        auto* g = unwrapSceneGraph(selfP.get());
+        auto* node = g ? g->findById(static_cast<uint32_t>(id)) : nullptr;
+        return node ? wrapSceneNodeValue(node, g) : ev::null();
+    });
+    sg.rawMethod("findByName", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.findByName: name is required");
+        const ev::Persistent selfP(self);
+        std::string name = ev::toUtf8(a[0]);
+        auto* g = unwrapSceneGraph(selfP.get());
+        auto* node = g ? g->findByName(name) : nullptr;
+        return node ? wrapSceneNodeValue(node, g) : ev::null();
+    });
+    sg.rawMethod("destroyNode", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.destroyNode: node is required");
+        auto* g = unwrapSceneGraph(self);
+        auto* n = unwrapSceneNode(a[0]);
+        if (g && n) g->destroyNode(n);
+        return ev::undefined();
+    });
 
-void bro_scene_SceneGraph_dtor(void* self) {
-    auto* cell = static_cast<HostSceneGraphCell*>(self);
-    if (cell && cell->tag == kHostSceneGraphTag) {
-        delete cell;
-    }
-}
+    sg.rawMethod("setToneMap", 1, sgSetToneMap);
+    sg.rawMethod("setExposure", 1, sgSetExposure);
+    sg.rawMethod("setAmbient", 3, sgSetAmbient);
+    sg.rawMethod("setWind", 2, sgSetWind);
+    sg.rawMethod("windAt", 3, sgWindAt);
+    sg.rawMethod("wind", 0, sgWindState);
 
-void* bro_scene_SceneGraph_ctor(void) {
-    return nullptr;
-}
-
-void* bro_scene_SceneGraph_root_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? wrapNode(g->root(), g) : nullptr;
-}
-
-bool bro_scene_SceneGraph_showLightIcons_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->showLightIcons() : false;
-}
-
-void bro_scene_SceneGraph_showLightIcons_set(void* self, bool v) {
-    auto* g = graphOf(self);
-    if (g) g->setShowLightIcons(v);
-}
-
-bool bro_scene_SceneGraph_frustumCulling_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->frustumCulling() : true;
-}
-
-void bro_scene_SceneGraph_frustumCulling_set(void* self, bool v) {
-    auto* g = graphOf(self);
-    if (g) g->setFrustumCulling(v);
-}
-
-double bro_scene_SceneGraph_renderScale_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->renderScale() : 1.0;
-}
-
-void bro_scene_SceneGraph_renderScale_set(void* self, double v) {
-    auto* g = graphOf(self);
-    if (g) g->setRenderScale(static_cast<float>(v));
-}
-
-double bro_scene_SceneGraph_msaa_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->msaa() : 1;
-}
-
-void bro_scene_SceneGraph_msaa_set(void* self, double v) {
-    auto* g = graphOf(self);
-    if (g) g->setMSAA(satCast<int>(v));
-}
-
-void* bro_scene_SceneGraph_createNode(void* self, bool opts_name_given, const char* opts_name,
-                                     const double* opts_position, uint32_t opts_position_len,
-                                     const double* opts_rotation, uint32_t opts_rotation_len,
-                                     const double* opts_scale, uint32_t opts_scale_len,
-                                     bool opts_visible_given, bool opts_visible) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    std::string name = (opts_name_given && opts_name) ? opts_name : "";
-    auto* node = g->createNode(name);
-    g->root()->addChild(node);
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    if (opts_rotation && opts_rotation_len >= 4) {
-        node->setRotation(bromath::Quat(static_cast<float>(opts_rotation[0]),
-                                        static_cast<float>(opts_rotation[1]),
-                                        static_cast<float>(opts_rotation[2]),
-                                        static_cast<float>(opts_rotation[3])));
-    }
-    if (opts_scale && opts_scale_len >= 3) {
-        node->setScale(static_cast<float>(opts_scale[0]),
-                       static_cast<float>(opts_scale[1]),
-                       static_cast<float>(opts_scale[2]));
-    }
-    if (opts_visible_given) node->setVisible(opts_visible);
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createHtmlNode(void* self, bool opts_html_given, const char* opts_html,
-                                         bool opts_width_given, double opts_width,
-                                         bool opts_height_given, double opts_height,
-                                         const double* opts_position, uint32_t opts_position_len,
-                                         const double* opts_rotation, uint32_t opts_rotation_len,
-                                         const double* opts_scale, uint32_t opts_scale_len,
-                                         bool opts_visible_given, bool opts_visible) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->createHtml();
-    g->root()->addChild(node);
-    float w = opts_width_given ? static_cast<float>(opts_width) : 200.0f;
-    float h = opts_height_given ? static_cast<float>(opts_height) : 50.0f;
-    node->setLayoutSize(w, h);
-    if (opts_html_given && opts_html) node->setHtml(opts_html);
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    // rotation: a quaternion [x,y,z,w], or a bare number = Z rotation (the
-    // SceneNode.rotation setter's two spellings). scale: [x,y,z] or uniform.
-    if (opts_rotation && opts_rotation_len >= 4) {
-        node->setRotation(bromath::Quat(static_cast<float>(opts_rotation[0]),
-                                        static_cast<float>(opts_rotation[1]),
-                                        static_cast<float>(opts_rotation[2]),
-                                        static_cast<float>(opts_rotation[3])));
-    } else if (opts_rotation && opts_rotation_len == 1) {
-        auto e = node->rotationEuler();
-        node->setRotationEuler(e.x, e.y, static_cast<float>(opts_rotation[0]));
-    }
-    if (opts_scale && opts_scale_len >= 3) {
-        node->setScale(static_cast<float>(opts_scale[0]),
-                       static_cast<float>(opts_scale[1]),
-                       static_cast<float>(opts_scale[2]));
-    } else if (opts_scale && opts_scale_len == 1) {
-        const float s = static_cast<float>(opts_scale[0]);
-        node->setScale(s, s, s);
-    }
-    if (opts_visible_given) node->setVisible(opts_visible);
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createLight(void* self, bool opts_type_given, const char* opts_type,
-                                      const double* opts_color, uint32_t opts_color_len,
-                                      bool opts_intensity_given, double opts_intensity,
-                                      bool opts_range_given, double opts_range,
-                                      bool opts_innerCone_given, double opts_innerCone,
-                                      bool opts_outerCone_given, double opts_outerCone,
-                                      bool opts_castShadow_given, bool opts_castShadow,
-                                      const double* opts_position, uint32_t opts_position_len,
-                                      const double* opts_rotation, uint32_t opts_rotation_len) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->createLight();
-    g->root()->addChild(node);
-    if (opts_type_given && opts_type) {
-        std::string t = opts_type;
-        if (t == "directional") node->setKind(scene::LightNode::Kind::Directional);
-        else if (t == "spot")   node->setKind(scene::LightNode::Kind::Spot);
-        else                    node->setKind(scene::LightNode::Kind::Point);
-    }
-    if (opts_color && opts_color_len >= 3) {
-        node->setColor({static_cast<float>(opts_color[0]),
-                        static_cast<float>(opts_color[1]),
-                        static_cast<float>(opts_color[2])});
-    }
-    if (opts_intensity_given) node->setIntensity(static_cast<float>(opts_intensity));
-    if (opts_range_given) node->setRange(static_cast<float>(opts_range));
-    if (opts_innerCone_given) node->setInnerAngle(static_cast<float>(opts_innerCone));
-    if (opts_outerCone_given) node->setOuterAngle(static_cast<float>(opts_outerCone));
-    if (opts_castShadow_given) node->setCastsShadow(opts_castShadow);
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createDecal(void* self, bool opts_texture_given, const char* opts_texture,
-                                       const double* opts_size, uint32_t opts_size_len,
-                                       const double* opts_position, uint32_t opts_position_len,
-                                       const double* opts_rotation, uint32_t opts_rotation_len) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->createDecal();
-    g->root()->addChild(node);
-    if (opts_texture_given && opts_texture && opts_texture[0] != '\0') {
-        broimage::Image img;
-        if (broimage::decode_file(bro::bronze_host::readableAssetPath(opts_texture), img) && img.width > 0 &&
-            img.height > 0) {
-            node->setAlbedoTexture(img.width, img.height, img.pixels.data());
-        }
-    }
-    if (opts_size && opts_size_len >= 3) {
-        node->setScale(static_cast<float>(opts_size[0]),
-                       static_cast<float>(opts_size[1]),
-                       static_cast<float>(opts_size[2]));
-    }
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    if (opts_rotation && opts_rotation_len >= 3) {
-        const float toRad = 3.14159265f / 180.0f;
-        node->setRotationEuler(static_cast<float>(opts_rotation[0]) * toRad,
-                               static_cast<float>(opts_rotation[1]) * toRad,
-                               static_cast<float>(opts_rotation[2]) * toRad);
-    }
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createReflectionProbe(void* self, const double* opts_size, uint32_t opts_size_len,
-                                                bool opts_resolution_given, int32_t opts_resolution,
-                                                const double* opts_position, uint32_t opts_position_len) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->createReflectionProbe();
-    g->root()->addChild(node);
-    if (opts_size && opts_size_len >= 3) {
-        node->setScale(static_cast<float>(opts_size[0]),
-                       static_cast<float>(opts_size[1]),
-                       static_cast<float>(opts_size[2]));
-    }
-    if (opts_resolution_given) node->setResolution(opts_resolution);
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    return wrapNode(node, g);
-}
-
-void* bro_scene_SceneGraph_createInteriorVolume(void* self, const double* opts_size, uint32_t opts_size_len,
-                                                const double* opts_position, uint32_t opts_position_len) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->createInteriorVolume();
-    g->root()->addChild(node);
-    if (opts_size && opts_size_len >= 3) {
-        node->setScale(static_cast<float>(opts_size[0]),
-                       static_cast<float>(opts_size[1]),
-                       static_cast<float>(opts_size[2]));
-    }
-    if (opts_position && opts_position_len >= 3) {
-        node->setPosition(static_cast<float>(opts_position[0]),
-                          static_cast<float>(opts_position[1]),
-                          static_cast<float>(opts_position[2]));
-    }
-    return wrapNode(node, g);
-}
-
-uint64_t bro_scene_SceneGraph_createTween(void* self) {
-    return ev::toBits(makeTweenValue(graphOf(self)));
-}
-
-uint64_t bro_scene_SceneGraph_createAnimationPlayer(void* self) {
-    return ev::toBits(makeClipPlayerValue(graphOf(self)));
-}
-
-uint64_t bro_scene_SceneGraph_createTerrain(void* self, uint64_t optsBits) {
-    return ev::toBits(createTerrainValue(graphOf(self), ev::fromBits(optsBits)));
-}
-
-uint64_t bro_scene_SceneGraph_createTileWorld(void* self, uint64_t optsBits) {
-    return ev::toBits(createTileWorldValue(graphOf(self), ev::fromBits(optsBits)));
-}
-
-void* bro_scene_SceneGraph_findById(void* self, int32_t id) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* node = g->findById(static_cast<uint32_t>(id));
-    return node ? wrapNode(node, g) : nullptr;
-}
-
-void* bro_scene_SceneGraph_findByName(void* self, const char* name) {
-    auto* g = graphOf(self);
-    if (!g || !name) return nullptr;
-    auto* node = g->findByName(name);
-    return node ? wrapNode(node, g) : nullptr;
-}
-
-void bro_scene_SceneGraph_destroyNode(void* self, void* node) {
-    auto* g = graphOf(self);
-    auto* n = nodeOf(node);
-    if (g && n) g->destroyNode(n);
-}
-
-void bro_scene_SceneGraph_setToneMap(void* self, bool opts_mode_given, const char* opts_mode,
-                                    bool opts_whitePoint_given, double opts_whitePoint) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    scene::SceneRenderer::ToneMap mode = scene::SceneRenderer::ToneMap::ACES;
-    if (opts_mode_given && opts_mode) {
-        std::string m = opts_mode;
-        if (m == "linear")        mode = scene::SceneRenderer::ToneMap::Linear;
-        else if (m == "reinhard") mode = scene::SceneRenderer::ToneMap::Reinhard;
-        else                      mode = scene::SceneRenderer::ToneMap::ACES;
-    }
-    float gamma = opts_whitePoint_given ? static_cast<float>(opts_whitePoint) : 2.2f;
-    g->setToneMap(mode, gamma);
-}
-
-void bro_scene_SceneGraph_setExposure(void* self, const double* params, uint32_t params_len) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    // Every call replaces the whole exposure; a field left out (NaN) is its default.
-    scene::ExposureSettings e;
-    auto at = [&](uint32_t i, float& field, float lo, float hi) {
-        if (params && i < params_len && std::isfinite(params[i])) field = std::clamp(static_cast<float>(params[i]), lo, hi);
-    };
-    if (params && params_len > 0 && std::isfinite(params[0]))
-        e.mode = params[0] > 0.5 ? scene::ExposureSettings::Mode::Auto : scene::ExposureSettings::Mode::Fixed;
-    at(1, e.ev100, -30.0f, 40.0f);
-    at(2, e.compensation, -20.0f, 20.0f);
-    at(3, e.speedUp, 0.0f, 1000.0f);
-    at(4, e.speedDown, 0.0f, 1000.0f);
-    at(5, e.minEv, -30.0f, 40.0f);
-    at(6, e.maxEv, -30.0f, 40.0f);
-    at(7, e.lowPercent, 0.0f, 1.0f);
-    at(8, e.highPercent, 0.0f, 1.0f);
-    if (params && params_len > 9 && std::isfinite(params[9]))
-        e.meter = params[9] > 0.5 ? scene::ExposureSettings::Meter::Incident : scene::ExposureSettings::Meter::Reflected;
-    if (e.maxEv < e.minEv) std::swap(e.minEv, e.maxEv);
-    if (e.highPercent < e.lowPercent) std::swap(e.lowPercent, e.highPercent);
-    g->setExposure(e);
-}
-
-void bro_scene_SceneGraph_setAmbient(void* self, const double* opts_color, uint32_t opts_color_len,
-                                    bool opts_intensity_given, double opts_intensity) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    float r = 0.03f, gr = 0.03f, b = 0.03f;
-    if (opts_color && opts_color_len >= 3) {
-        r = static_cast<float>(opts_color[0]);
-        gr = static_cast<float>(opts_color[1]);
-        b = static_cast<float>(opts_color[2]);
-    }
-    if (opts_intensity_given) {
-        float i = static_cast<float>(opts_intensity);
-        r *= i; gr *= i; b *= i;
-    }
-    g->setAmbient(r, gr, b);
-}
-
-// setWind({direction:[x,y,z], strength, frequency}) — global wind sway.
-void bro_scene_SceneGraph_setWind(void* self, const double* opts_direction, uint32_t opts_direction_len,
-                                 bool opts_strength_given, double opts_strength,
-                                 bool opts_frequency_given, double opts_frequency) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    float dx = 1.0f, dy = 0.0f, dz = 0.0f;
-    if (opts_direction && opts_direction_len >= 3) {
-        dx = static_cast<float>(opts_direction[0]);
-        dy = static_cast<float>(opts_direction[1]);
-        dz = static_cast<float>(opts_direction[2]);
-    }
-    const float strength = opts_strength_given ? static_cast<float>(opts_strength) : 0.0f;
-    const float frequency = opts_frequency_given ? static_cast<float>(opts_frequency) : 1.5f;
-    g->setWind(dx, dy, dz, strength, frequency);
-}
-
-// setWind's wind-field half: [speed, gust, gustSpeed, gustScale, drift]
-// (scene/world/wind_field.h), defaults filled in by the JS wrapper. Non-finite
-// entries keep the default.
-void bro_scene_SceneGraph_setWindField(void* self, const double* params, uint32_t params_len) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    // A field left out (NaN) keeps what it was, as setWind's legacy fields do.
-    scene::WindFieldParams p = g->windFieldParams();
-    auto at = [&](uint32_t i, float& field, float lo, float hi) {
-        if (params && i < params_len && std::isfinite(params[i])) {
-            field = std::clamp(static_cast<float>(params[i]), lo, hi);
-        }
-    };
-    at(0, p.speed, 0.0f, 100.0f);
-    at(1, p.gust, 0.0f, 10.0f);
-    at(2, p.gustSpeed, 0.0f, 200.0f);
-    at(3, p.gustScale, 1.0f, 10000.0f);
-    at(4, p.drift, 0.0f, 3.14159265f);
-    g->setWindField(p);
-}
-
-namespace {
-thread_local double tl_windBuf[16];
-}
-
-// windAt(x, z) -> [vx, vy, vz, gust, speed]: the wind field at absolute
-// world (x, z) now, as the vegetation shaders see it.
-void bro_scene_SceneGraph_windAt(void* self, double x, double z, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!out) return;
-    if (!g || !std::isfinite(x) || !std::isfinite(z)) { copyBuffer<double>(nullptr, 0, out); return; }
-    const scene::WindSample w = scene::windAt(g->windField(), static_cast<float>(x), static_cast<float>(z));
-    tl_windBuf[0] = w.velocity[0];
-    tl_windBuf[1] = w.velocity[1];
-    tl_windBuf[2] = w.velocity[2];
-    tl_windBuf[3] = w.gust;
-    tl_windBuf[4] = w.speed;
-    copyBuffer(tl_windBuf, 5, out);
-}
-
-// wind() -> [dirX, dirY, dirZ, strength, frequency, speed, gust, gustSpeed,
-// gustScale, drift, time, nowDirX, nowDirZ, nowSpeed]: what setWind set and
-// the field's drifting state now.
-void bro_scene_SceneGraph_windState(void* self, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!out) return;
-    if (!g) { copyBuffer<double>(nullptr, 0, out); return; }
-    const float* d = g->windDirection();
-    const scene::WindFieldParams& p = g->windFieldParams();
-    const scene::WindFieldState s = g->windField();
-    const double v[14] = { d[0], d[1], d[2], g->windStrength(), g->windFrequency(),
-                           p.speed, p.gust, p.gustSpeed, p.gustScale, p.drift,
-                           g->windTime(), s.dirX, s.dirZ, s.base };
-    std::copy(v, v + 14, tl_windBuf);
-    copyBuffer(tl_windBuf, 14, out);
-}
-
-// setShadowQuality({pcfTaps}) — the receivers' PCF grid side (1, 3 or 5).
-// Not given keeps the default (3); any other value is an error, not rounded
-// to one of them (a 2 rounded down to a single tap leaves shadows' edges in
-// texel steps where they are filtered coarse).
-void bro_scene_SceneGraph_setShadowQuality(void* self, bool opts_pcfTaps_given, int32_t opts_pcfTaps) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    if (opts_pcfTaps_given && opts_pcfTaps != 1 && opts_pcfTaps != 3 && opts_pcfTaps != 5) {
-        ev::throwRangeError("setShadowQuality: pcfTaps is 1, 3 or 5");
-        return;
-    }
-    g->setShadowQuality(opts_pcfTaps_given ? opts_pcfTaps : 3);
-}
-
-void bro_scene_SceneGraph_setFog(void* self, bool opts_mode_given, const char* opts_mode,
-                                const double* opts_color, uint32_t opts_color_len,
-                                bool opts_density_given, double opts_density,
-                                bool opts_start_given, double opts_start,
-                                bool opts_end_given, double opts_end,
-                                bool opts_heightFalloff_given, double opts_heightFalloff,
-                                bool opts_height_given, double opts_height) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    float start = opts_start_given ? static_cast<float>(opts_start) : 0.0f;
-    float end = opts_end_given ? static_cast<float>(opts_end) : 0.0f;
-    float r = 0.0f, gr = 0.0f, b = 0.0f;
-    if (opts_color && opts_color_len >= 3) {
-        r = static_cast<float>(opts_color[0]);
-        gr = static_cast<float>(opts_color[1]);
-        b = static_cast<float>(opts_color[2]);
-    }
-    float density = opts_density_given ? static_cast<float>(opts_density) : 0.0f;
-    float hFalloff = opts_heightFalloff_given ? static_cast<float>(opts_heightFalloff) : 0.0f;
-    // `height` is the fog layer's base: the shader thins density by
-    // exp(-falloff * worldY), and exp(-falloff * (worldY - height)) is that
-    // times exp(falloff * height), so the base folds into the density.
-    if (opts_height_given && hFalloff > 0.0f && density > 0.0f && std::isfinite(opts_height)) {
-        const double scaled = static_cast<double>(density) * std::exp(static_cast<double>(hFalloff) * opts_height);
-        density = std::isfinite(scaled) ? static_cast<float>(std::min(scaled, 1e30)) : 1e30f;
-    }
-    // mode: "linear" uses start/end only, "none" turns fog off; any other
-    // mode (or none given) picks exponential when density > 0, else linear.
-    const std::string mode = (opts_mode_given && opts_mode) ? opts_mode : "";
-    if (mode == "linear") density = 0.0f;
-    if (mode == "none" || mode == "off") { density = 0.0f; end = 0.0f; }
-    g->setFog(start, end, r, gr, b);
-    g->setFogExp(density, hFalloff, start);
-}
-
-void bro_scene_SceneGraph_setAtmosphere(void* self, const double* params, uint32_t params_len) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    // Every call replaces the whole atmosphere; a field left out (NaN) keeps
-    // Earth's default (scene/world/atmosphere.h). The layout is
-    // js/scene_graph.js's setAtmosphere.
-    scene::AtmosphereParams a;
-    auto given = [&](uint32_t i) { return params && i < params_len && std::isfinite(params[i]); };
-    auto at = [&](uint32_t i, float& field, float lo, float hi) {
-        if (given(i)) field = std::clamp(static_cast<float>(params[i]), lo, hi);
-    };
-    auto rgb = [&](uint32_t i, float* field, float lo, float hi) {
-        if (given(i) && given(i + 1) && given(i + 2))
-            for (uint32_t k = 0; k < 3; ++k) field[k] = std::clamp(static_cast<float>(params[i + k]), lo, hi);
-    };
-    a.enabled = !given(0) || params[0] > 0.5;
-    rgb(1, a.rayleigh, 0.0f, 1e-2f);
-    at(4, a.scaleHeightR, 1.0f, 1e6f);
-    // Mie scattering at 5 and absorption at 7 (one value for every channel),
-    // or per channel at 32-34 and 35-37.
-    if (given(5)) { float s = 0.0f; at(5, s, 0.0f, 1e-2f); std::fill(a.mieScattering, a.mieScattering + 3, s); }
-    if (given(7)) { float s = 0.0f; at(7, s, 0.0f, 1e-2f); std::fill(a.mieAbsorption, a.mieAbsorption + 3, s); }
-    rgb(32, a.mieScattering, 0.0f, 1e-2f);
-    rgb(35, a.mieAbsorption, 0.0f, 1e-2f);
-    // The phase's g at 6 (every channel's), or per channel at 38-40.
-    if (given(6)) { float s = 0.0f; at(6, s, -0.999f, 0.999f); std::fill(a.mieG, a.mieG + 3, s); }
-    rgb(38, a.mieG, -0.999f, 0.999f);
-    at(8, a.scaleHeightM, 1.0f, 1e6f);
-    // Turbidity: haze as a multiple of the clear-air Mie coefficients.
-    if (given(9) && params[9] > 0.0) {
-        for (int k = 0; k < 3; ++k) {
-            a.mieScattering[k] *= static_cast<float>(params[9]);
-            a.mieAbsorption[k] *= static_cast<float>(params[9]);
-        }
-    }
-    rgb(10, a.ozone, 0.0f, 1e-2f);
-    at(13, a.ozoneCenter, 0.0f, 1e7f);
-    at(14, a.ozoneWidth, 1.0f, 1e7f);
-    rgb(15, a.groundAlbedo, 0.0f, 1.0f);
-    at(18, a.planetRadius, 1.0f, 1e10f);
-    at(19, a.thickness, 1.0f, 1e9f);
-    at(20, a.seaLevel, -1e9f, 1e9f);
-    if (given(21) && given(22) && given(23)) {
-        for (uint32_t k = 0; k < 3; ++k) a.center[k] = params[21 + k];
-        a.centered = true;
-    }
-    if (given(25) && given(26) && given(27)) {
-        rgb(25, a.sunDir, -1.0f, 1.0f);
-        a.sunDirExplicit = true;
-    }
-    if (given(28) && given(29) && given(30)) {
-        rgb(28, a.sunColor, 0.0f, 1e12f);
-        a.sunColorExplicit = true;
-    }
-    at(31, a.sunAngularRadius, 1e-4f, 0.5f);
-    g->setAtmosphere(a);
-}
-
-void bro_scene_SceneGraph_setStarfield(void* self, bool opts_starCount_given, int32_t opts_starCount,
-                                      bool opts_starSize_given, double opts_starSize,
-                                      bool opts_twinkleSpeed_given, double opts_twinkleSpeed,
-                                      const double* opts_tint, uint32_t opts_tint_len) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    scene::StarfieldParams s;
-    s.enabled = true;
-    if (opts_starCount_given) s.density = static_cast<float>(opts_starCount) / 1000.0f;
-    if (opts_starSize_given) s.intensity = static_cast<float>(opts_starSize);
-    g->setStarfield(s);
-}
-
-}  // extern "C"
-
-namespace bro::bronze_host {
-
-// The agent members on the scene prototypes registerSceneNatives
-// published (registerBroNatives runs it after every table).
-void installSceneAgents() {
-    ev::GlobalValue root = ev::globalValue("__bro_native");
-    if (root.found && ev::isObject(root.value)) {
-        ev::Persistent rootSlot(root.value);
-        ev::Persistent sceneSlot(ev::getProperty(rootSlot.get(), "scene"));
-        if (ev::isObject(sceneSlot.get())) {
-            Value sgProto = ev::getProperty(sceneSlot.get(), "SceneGraphProto");
-            if (ev::isObject(sgProto)) {
-                ObjectBuilder b(sgProto);
-                installSceneGraphAgent(b);
-            }
-            Value snProto = ev::getProperty(sceneSlot.get(), "SceneNodeProto");
-            if (ev::isObject(snProto)) {
-                ObjectBuilder b(snProto);
-                installSceneNodeAgent(b);
-                b.def("attachAudioEmitter", 2, [](Value self_, std::span<const Value> a) {
-                    if (a.empty()) return ev::undefined();
-                    // Convert first: toDouble runs a script's valueOf, which
-                    // may destroy this node, and allocates (self_ is a copy).
-                    const Rooted self(self_);
-                    int handle = satCast<int>(ev::toDouble(a[0]));
-                    bool isVoice = a.size() >= 2 && ev::toBool(a[1]);
-                    auto* cell = sceneNodeCellOf(self);
-                    if (!cell) return ev::undefined();
-                    auto* n = cell->node();
-                    if (!n) return ev::undefined();
-                    bro::engine::SceneAudioSync::attachAudioEmitter(cell->token, n, handle, isVoice);
-                    return ev::undefined();
-                });
-                b.def("detachAudioEmitter", 0, [](Value self_, std::span<const Value>) {
-                    auto* cell = sceneNodeCellOf(self_);
-                    if (!cell) return ev::undefined();
-                    bro::engine::SceneAudioSync::detachAudioEmitter(cell->id);
-                    return ev::undefined();
-                });
+    sg.rawMethod("setShadowQuality", 1, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent selfP(self);
+        int32_t taps = 3;
+        if (!a.empty() && ev::isObject(a[0])) {
+            Value v = ev::getProperty(a[0], "pcfTaps");
+            if (!ev::isUndefined(v)) {
+                taps = satCast<int32_t>(ev::toDouble(v));
+                if (taps != 1 && taps != 3 && taps != 5) {
+                    return ev::throwRangeError("setShadowQuality: pcfTaps is 1, 3 or 5");
+                }
             }
         }
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setShadowQuality(taps);
+        return ev::undefined();
+    });
+
+    sg.rawMethod("setFog", 1, sgSetFog);
+    sg.rawMethod("setAtmosphere", 1, sgSetAtmosphere);
+
+    sg.rawMethod("setStarfield", 1, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent selfP(self);
+        scene::StarfieldParams s;
+        s.enabled = true;
+        if (!a.empty() && ev::isObject(a[0])) {
+            const ev::Persistent opts(a[0]);
+            Value v = ev::getProperty(opts.get(), "starCount");
+            if (!ev::isUndefined(v)) s.density = static_cast<float>(satCast<int32_t>(ev::toDouble(v))) / 1000.0f;
+            v = ev::getProperty(opts.get(), "starSize");
+            if (!ev::isUndefined(v)) s.intensity = static_cast<float>(ev::toDouble(v));
+        }
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setStarfield(s);
+        return ev::undefined();
+    });
+
+    installSceneAttachMethods(sg);
+    installSceneCameraMethods(sg, sn);
+    installSceneEnvMethods(sg);
+    installSceneFactoryMethods(sg);
+    installSceneParticleMethods(sg, sn);
+    installSceneNodeCoreMethods(sn);
+    installSceneNodeAnimMethods(sn);
+    installSceneNodeLightMethods(sn);
+    installSceneExtraMethods(sn);
+    installSceneShaderMethods(sn);
+    sn.install();
+    sg.install();
+    if (ObjectBuilder sgProto(g_sceneGraphClass.prototype()); ev::isObject(sgProto.get())) {
+        installSceneGraphAgent(sgProto);
     }
+    if (ObjectBuilder snProto(g_sceneNodeClass.prototype()); ev::isObject(snProto.get())) {
+        installSceneNodeAgent(snProto);
+        snProto.def("attachAudioEmitter", 2, [](Value self_, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent self(self_);
+            int handle = satCast<int>(ev::toDouble(a[0]));
+            bool isVoice = a.size() >= 2 && ev::toBool(a[1]);
+            auto* cell = unwrapSceneNodeCell(self.get());
+            if (!cell) return ev::undefined();
+            auto* n = cell->node();
+            if (!n) return ev::undefined();
+            bro::engine::SceneAudioSync::attachAudioEmitter(cell->token, n, handle, isVoice);
+            return ev::undefined();
+        });
+        snProto.def("detachAudioEmitter", 0, [](Value self_, std::span<const Value>) -> Value {
+            auto* cell = unwrapSceneNodeCell(self_);
+            if (!cell) return ev::undefined();
+            bro::engine::SceneAudioSync::detachAudioEmitter(cell->id);
+            return ev::undefined();
+        });
+    }
+    ns.set(ev::setProperty(ns.get(), "SceneNode", g_sceneNodeClass.constructor()));
+    ns.set(ev::setProperty(ns.get(), "SceneGraph", g_sceneGraphClass.constructor()));
+    installSceneSdfExtensions();
 }
-
-
 }  // namespace bro::bronze_host

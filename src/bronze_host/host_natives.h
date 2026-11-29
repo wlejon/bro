@@ -78,21 +78,6 @@ namespace bro::dynamics { class World; }
 
 namespace bro::bronze_host {
 
-// Register every native under `__bro_native` on the calling thread. False
-// with `*error` set at the first refusal. No engine is needed: registration
-// records C entry points and signatures, and the entry points reach the
-// engine through hostEngine() when called. The tables, then the members
-// installed on what they published (installSceneAgents).
-bool registerBroNatives(std::string* error);
-// Every native table (native_tables.cpp): the whole manifest, and nothing
-// that reaches the engine.
-bool registerBroNativeTables(std::string* error);
-// The agent members on the scene's prototypes (native_scene_core.cpp; 3D
-// builds only).
-void installSceneAgents();
-
-// The per-namespace tables registerBroNativeTables runs, each in its
-// natives/<ns>/native_<ns>_register.cpp.
 // bro.server (native_server.cpp): the engine's server loop on the main
 // thread (bro-server's tick rate, uptime and stop), and on a Worker's thread
 // the worker's own loop through the control the worker set with
@@ -112,17 +97,12 @@ bool onWorkerThread();
 // bro.models (native_models.cpp): where model weights live;
 // main realm only. js/models.js mounts it (installModelsModule).
 void installModelsModule();
-inline bool registerMeshNatives(std::string*) { return true; }
-inline bool registerRiggingNatives(std::string*) { return true; }
 // The world a script's bro.dynamics World names on this thread (its `_id`), null once
 // destroyed: for the host's own readers of a world (nav bakes, an agent's ground follow).
 dynamics::World* dynamicsWorld(int32_t id);
 // The world of an option holding a bro.dynamics World (`fromDynamics`, a ground follow's
 // `world`); -1 when it holds none.
 int32_t dynamicsWorldId(bronze::Value world);
-bool registerSceneNatives(std::string* error);
-inline bool registerLmNatives(std::string*) { return true; }
-inline bool registerRaveNatives(std::string*) { return true; }
 // bro.profiler (native_profiler.cpp): bronze's sampling
 // profiler over the threads registered with it — the main thread by
 // registerProfilerMainThread as its realm is built, each Worker's for the
@@ -134,19 +114,6 @@ struct ProfilerThreadScope {
     ProfilerThreadScope(const ProfilerThreadScope&) = delete;
     ProfilerThreadScope& operator=(const ProfilerThreadScope&) = delete;
 };
-inline bool registerMicNatives(std::string*) { return true; }
-inline bool registerSenseNatives(std::string*) { return true; }
-inline bool registerGestureNatives(std::string*) { return true; }
-inline bool registerWakeNatives(std::string*) { return true; }
-inline bool registerKwsNatives(std::string*) { return true; }
-inline bool registerListenNatives(std::string*) { return true; }
-inline bool registerTriposplatNatives(std::string*) { return true; }
-inline bool registerDiffusionNatives(std::string*) { return true; }
-inline bool registerDiarNatives(std::string*) { return true; }
-inline bool registerSttNatives(std::string*) { return true; }
-inline bool registerTtsNatives(std::string*) { return true; }
-inline bool registerFloraNatives(std::string*) { return true; }
-inline bool registerTensorNatives(std::string*) { return true; }
 // bro.net's state is per realm (one NetSubscriber and one dispatcher per
 // thread, native_net.cpp): pollNet drains the CALLING thread's subscriber
 // and fires its callbacks there; releaseNetState hands the calling thread's
@@ -201,29 +168,5 @@ void shutdownWorkerSiblingApis();
 
 // The engine hook bro.settings.onChange listens through (native_settings.cpp).
 void installSettingsObserver(engine::Engine& engine);
-
-// ---- registration helpers, shared by the tables (native_tables.cpp) --------
-
-namespace natives {
-
-// A function: `path(params) -> ret`.
-bool fn(const char* path, void* f, const char* ret,
-        std::initializer_list<const char*> params, std::string* error);
-// A namespace property's read half: `path -> ret`.
-bool getter(const char* path, void* f, const char* ret, std::string* error);
-// A namespace property's write half: `path = <type>`.
-bool setter(const char* path, void* f, const char* type, std::string* error);
-// A class: `new path(params)` calls `f`, which answers the void* the handle
-// owns; `dtor` (may be null) runs on that pointer when the handle dies.
-// Registers the class, so any native naming `path` as a type comes after.
-bool ctor(const char* path, void* f, void (*dtor)(void*),
-          std::initializer_list<const char*> params, std::string* error);
-
-// A `str` result must outlive the return: the runtime copies it during the
-// call. This hands back a per-thread scratch the next str-returning native
-// may reuse.
-const char* strResult(std::string s);
-
-}  // namespace natives
 
 }  // namespace bro::bronze_host

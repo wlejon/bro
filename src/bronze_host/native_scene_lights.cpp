@@ -1,841 +1,141 @@
-// native_scene_lights.cpp — Skinned mesh animation, instanced mesh, HTML, particle, and FX methods on SceneNode.
+// native_scene_lights.cpp — Light, Html, Particles/Particles3D, Decal,
+// ReflectionProbe, GaussianSplat, and worldAnchor members on SceneNode.
 
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_values.h"
-#include "natives/scene/native_scene_decl.h"
-#include "scene/animation_player.h"
-#include "scene/nodes/instanced_mesh_node.h"
-#include "scene/nodes/reflection_probe_node.h"
+#include "scene/nodes/decal_node.h"
+#include "scene/nodes/gaussian_splat_node.h"
+#include "scene/nodes/html_node.h"
+#include "scene/nodes/light_node.h"
 #include "scene/nodes/particle_node.h"
 #include "scene/nodes/particles3d_node.h"
-#include "scene/nodes/sprite_node.h"
-#include "scene/nodes/html_node.h"
-#include <bromesh/animation/pose.h>
-#include <bromesh/rigging/auto_rig.h>
+#include "scene/nodes/reflection_probe_node.h"
+#include "scene/nodes/shape_node.h"
+
 #include <bromesh/io/splat_ply.h>
-#include <bromesh/api.h>
-#include "util/log.h"
+
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <vector>
 
-#include "json.hpp"
-#include "embed/embed.h"
-
 namespace bro::bronze_host {
-using json = nlohmann::json;
-}  // namespace bro::bronze_host
+namespace {
 
-extern "C" {
-
-using namespace bro::bronze_host;
-namespace ev = bronze::embed;
-
-void bro_scene_SceneNode_setSkeleton(void* self, uint64_t skelBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) return;
-    if (const auto* sk = bromesh::api::skeletonOf(ev::fromBits(skelBits))) {
-        sm->ensurePlayer().setSkeleton(std::make_shared<bromesh::Skeleton>(*sk));
-    }
-}
-
-void bro_scene_SceneNode_addClip(void* self, const char* name, uint64_t animBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !name) return;
-    if (const auto* a = bromesh::api::animationOf(ev::fromBits(animBits))) {
-        sm->ensurePlayer().addClip(name, std::make_shared<bromesh::Animation>(*a));
-    }
-}
-
-void bro_scene_SceneNode_addBlendSpace1D(void* self, const char* name, const char* clipsJson) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !name) return;
-    std::vector<scene::AnimationPlayer::BlendSpacePoint> pts;
-    if (clipsJson && *clipsJson) {
-        auto j = json::parse(clipsJson, nullptr, false);
-        if (j.is_array()) {
-            for (const auto& item : j) {
-                scene::AnimationPlayer::BlendSpacePoint pt;
-                pt.clip = item.value("clip", "");
-                pt.pos[0] = item.value("pos", 0.0f);
-                pt.timescale = item.value("timescale", 1.0f);
-                pts.push_back(pt);
-            }
-        }
-    }
-    if (pts.empty()) {
-        ev::throwTypeError("addBlendSpace1D: no points provided");
-        return;
-    }
-    if (!sm->ensurePlayer().addBlendSpace1D(name, pts)) {
-        ev::throwTypeError("addBlendSpace1D: failed (unknown clip or invalid points)");
-        return;
-    }
-}
-
-void bro_scene_SceneNode_addBlendSpace2D(void* self, const char* name, const char* clipsJson) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !name) return;
-    std::vector<scene::AnimationPlayer::BlendSpacePoint> pts;
-    if (clipsJson && *clipsJson) {
-        auto j = json::parse(clipsJson, nullptr, false);
-        if (j.is_array()) {
-            for (const auto& item : j) {
-                scene::AnimationPlayer::BlendSpacePoint pt;
-                pt.clip = item.value("clip", "");
-                if (item.contains("pos") && item["pos"].is_array() && item["pos"].size() >= 2) {
-                    pt.pos[0] = item["pos"][0].get<float>();
-                    pt.pos[1] = item["pos"][1].get<float>();
-                }
-                pt.timescale = item.value("timescale", 1.0f);
-                pts.push_back(pt);
-            }
-        }
-    }
-    if (pts.empty()) {
-        ev::throwTypeError("addBlendSpace2D: no points provided");
-        return;
-    }
-    if (!sm->ensurePlayer().addBlendSpace2D(name, pts)) {
-        ev::throwTypeError("addBlendSpace2D: failed (unknown clip or invalid points)");
-        return;
-    }
-}
-
-void bro_scene_SceneNode_setBlendPos(void* self, const char* name, double x, bool y_given, double y) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (sm && sm->player() && name) {
-        float fy = y_given ? static_cast<float>(y) : 0.0f;
-        sm->player()->setBlendPos(name, static_cast<float>(x), fy);
-    }
-}
-
-void bro_scene_SceneNode_playLayer(void* self, int32_t layer, const char* clipName, const char* jsonOpts) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("playLayer: node is not a SkinnedMeshNode");
-        return;
-    }
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) {
-        ev::throwTypeError("playLayer: node is not a SkinnedMeshNode");
-        return;
-    }
-    if (layer < 0 || layer >= scene::AnimationPlayer::kMaxLayers) {
-        ev::throwTypeError("playLayer: layer slot out of range [0, 7]");
-        return;
-    }
-    auto* player = sm->player();
-    if (!player || !player->skeleton()) {
-        ev::throwTypeError("playLayer: mesh has no skeleton assigned");
-        return;
-    }
-    if (player->hasBlendSpace(clipName)) {
-        ev::throwTypeError("playLayer: blend spaces are base-track only");
-        return;
-    }
-    if (!player->hasClip(clipName)) {
-        ev::throwTypeError(std::string("playLayer: unknown clip '") + clipName + "'");
-        return;
-    }
-    scene::AnimationPlayer::PlayOptions opts;
-    if (jsonOpts && *jsonOpts) {
-        auto j = json::parse(jsonOpts, nullptr, false);
-        if (!j.is_discarded() && j.is_object()) {
-            opts.loop = j.value("loop", true);
-            opts.speed = j.value("speed", 1.0f);
-            opts.fadeTime = j.value("fadeTime", j.value("fade", 0.0f));
-            opts.weight = j.value("weight", 1.0f);
-            if (j.contains("mask")) {
-                if (j["mask"].is_array()) {
-                    for (auto v : j["mask"]) opts.mask.push_back(v.get<uint8_t>());
-                } else if (j["mask"].is_object()) {
-                    size_t count = j["mask"].size();
-                    opts.mask.resize(count);
-                    for (size_t i = 0; i < count; ++i) {
-                        std::string k = std::to_string(i);
-                        if (j["mask"].contains(k)) opts.mask[i] = j["mask"][k].get<uint8_t>();
-                    }
-                }
-            }
-        }
-    }
-    if (!player->playLayer(layer, clipName, opts)) {
-        ev::throwTypeError("playLayer: failed");
-    }
-}
-
-void bro_scene_SceneNode_stopLayer(void* self, int32_t layer, bool fadeTime_given, double fadeTime) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (sm && sm->player()) {
-        float f = fadeTime_given ? static_cast<float>(fadeTime) : 0.0f;
-        sm->player()->stopLayer(layer, f);
-    }
-}
-
-void bro_scene_SceneNode_setLayerWeight(void* self, int32_t layer, double weight) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (sm && sm->player()) {
-        if (!sm->player()->setLayerWeight(layer, static_cast<float>(weight))) {
-            ev::throwTypeError("setLayerWeight: failed (empty or invalid slot)");
-        }
-    }
-}
-
-void bro_scene_SceneNode_addStateMachine(void* self, const char* jsonDef) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("addStateMachine: node is not a SkinnedMeshNode");
-        return;
-    }
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) {
-        ev::throwTypeError("addStateMachine: node is not a SkinnedMeshNode");
-        return;
-    }
-    if (!jsonDef || !*jsonDef) {
-        ev::throwTypeError("addStateMachine: definition required");
-        return;
-    }
-    auto j = json::parse(jsonDef, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
-        ev::throwTypeError("addStateMachine: invalid JSON definition");
-        return;
-    }
-    scene::AnimationPlayer::StateMachineDef def;
-    def.initial = j.value("initial", "");
-    if (j.contains("states") && j["states"].is_array()) {
-        for (const auto& s : j["states"]) {
-            scene::AnimationPlayer::StateDef sd;
-            sd.name = s.value("name", "");
-            sd.source = s.value("source", "");
-            sd.speed = s.value("speed", 1.0f);
-            sd.loop = s.value("loop", true);
-            def.states.push_back(sd);
-        }
-    }
-    if (j.contains("transitions") && j["transitions"].is_array()) {
-        for (const auto& t : j["transitions"]) {
-            scene::AnimationPlayer::TransitionDef td;
-            td.from = t.value("from", "");
-            td.to = t.value("to", "");
-            td.fade = t.value("fade", 0.0f);
-            td.autoAdvance = t.value("autoAdvance", false);
-            td.syncPhase = t.value("syncPhase", false);
-            def.transitions.push_back(td);
-        }
-    }
-    std::string err;
-    if (!sm->ensurePlayer().setStateMachine(def, &err)) {
-        ev::throwTypeError("addStateMachine: " + err);
-        return;
-    }
-}
-
-void bro_scene_SceneNode_travel(void* self, const char* targetState) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("travel: node is not a SkinnedMeshNode");
-        return;
-    }
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !sm->player() || !sm->player()->hasStateMachine()) {
-        ev::throwTypeError("travel before addStateMachine throws");
-        return;
-    }
-    if (!targetState || !*targetState) {
-        ev::throwTypeError("travel: target state required");
-        return;
-    }
-    bool ok = sm->player()->travel(targetState);
-    if (!ok) {
-        ev::throwTypeError(std::string("travel: unknown state '") + targetState + "'");
-        return;
-    }
-}
-
-void bro_scene_SceneNode_setRootMotion(void* self, const char* jsonOpts) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("setRootMotion: node is not a SkinnedMeshNode");
-        return;
-    }
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) {
-        ev::throwTypeError("setRootMotion: node is not a SkinnedMeshNode");
-        return;
-    }
-    scene::AnimationPlayer::RootMotionOptions opts;
-    if (jsonOpts && *jsonOpts) {
-        auto j = json::parse(jsonOpts, nullptr, false);
-        if (j.is_boolean()) {
-            opts.enabled = j.get<bool>();
-        } else if (j.is_object()) {
-            opts.enabled = j.value("enabled", true);
-            if (j.contains("bone")) {
-                if (j["bone"].is_string()) {
-                    opts.boneName = j["bone"].get<std::string>();
-                } else if (j["bone"].is_number()) {
-                    opts.bone = j["bone"].get<int>();
-                }
-            }
-            opts.extractY = j.value("extractY", false);
-        }
-    }
-    auto* player = sm->player();
-    if (opts.enabled && (!player || !player->skeleton())) {
-        ev::throwTypeError("setRootMotion before setSkeleton throws");
-        return;
-    }
-    if (!sm->ensurePlayer().setRootMotion(opts)) {
-        ev::throwTypeError("setRootMotion: failed (unknown or out-of-range bone)");
-        return;
-    }
-}
-
-const char* bro_scene_SceneNode_consumeRootMotion(void* self) {
-    static thread_local std::string tl_rmJson;
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return "{\"translation\":[0,0,0],\"yaw\":0}";
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !sm->player()) return "{\"translation\":[0,0,0],\"yaw\":0}";
-    auto rm = sm->player()->consumeRootMotion();
-    json j;
-    j["translation"] = {rm.translation[0], rm.translation[1], rm.translation[2]};
-    j["yaw"] = rm.yaw;
-    tl_rmJson = j.dump();
-    return tl_rmJson.c_str();
-}
-
-void bro_scene_SceneNode_play(void* self, const char* clipName, const char* jsonOpts) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Sprite) {
-        if (clipName && clipName[0]) {
-            static_cast<scene::SpriteNode*>(n)->play(clipName);
-        }
-    } else if (n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->play();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->play();
-    } else if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-        if (sm) {
-            auto* player = sm->player();
-            if (!player || !player->skeleton()) {
-                ev::throwTypeError("play before setSkeleton/addClip throws");
-                return;
-            }
-            if (clipName && clipName[0]) {
-                if (!player->hasClip(clipName) && !player->hasBlendSpace(clipName)) {
-                    ev::throwTypeError(std::string("play: unknown clip '") + clipName + "'");
-                    return;
-                }
-                scene::AnimationPlayer::PlayOptions opts;
-                if (jsonOpts && *jsonOpts) {
-                    auto j = json::parse(jsonOpts, nullptr, false);
-                    if (!j.is_discarded() && j.is_object()) {
-                        opts.loop = j.value("loop", true);
-                        opts.speed = j.value("speed", 1.0f);
-                        opts.fadeTime = j.value("fadeTime", j.value("fade", 0.0f));
-                        opts.weight = j.value("weight", 1.0f);
-                        if (j.contains("mask")) {
-                            if (j["mask"].is_array()) {
-                                for (auto v : j["mask"]) opts.mask.push_back(v.get<uint8_t>());
-                            } else if (j["mask"].is_object()) {
-                                size_t count = j["mask"].size();
-                                opts.mask.resize(count);
-                                for (size_t i = 0; i < count; ++i) {
-                                    std::string k = std::to_string(i);
-                                    if (j["mask"].contains(k)) opts.mask[i] = j["mask"][k].get<uint8_t>();
-                                }
-                            }
-                        }
-                    }
-                }
-                player->play(clipName, opts);
-            }
-        }
-    }
-}
-
-void bro_scene_SceneNode_stop(void* self, const char* jsonOpts) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Sprite) {
-        static_cast<scene::SpriteNode*>(n)->stop();
-    } else if (n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->stop();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->stop();
-    } else if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-        if (sm && sm->player()) {
-            float fadeTime = 0.0f;
-            if (jsonOpts && *jsonOpts) {
-                auto j = json::parse(jsonOpts, nullptr, false);
-                if (!j.is_discarded() && j.is_object()) {
-                    fadeTime = j.value("fadeTime", j.value("fade", 0.0f));
-                }
-            }
-            sm->player()->stop(fadeTime);
-        }
-    }
-}
-
-void bro_scene_SceneNode_pause(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-        if (sm && sm->player()) sm->player()->pause();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->setPaused(true);
-    }
-}
-
-void bro_scene_SceneNode_resume(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-        if (sm && sm->player()) sm->player()->resume();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->setPaused(false);
-    }
-}
-
-int32_t bro_scene_SceneNode_setSkinningMatrices(void* self, uint64_t matsBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
-        ev::throwTypeError("setSkinningMatrices: node is not a SkinnedMeshNode");
-        return 0;
-    }
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) {
-        ev::throwTypeError("setSkinningMatrices on plain mesh throws");
-        return 0;
-    }
-    Value mv = ev::fromBits(matsBits);
-    std::vector<float> mats;
-    if (!readFloatVector(mv, mats) || mats.empty() || (mats.size() % 16 != 0)) {
-        ev::throwTypeError("setSkinningMatrices: expected Float32Array of 4x4 matrices");
-        return 0;
-    }
-    return sm->setSkinningMatrices(mats.data(), mats.size() / 16);
-}
-
-uint64_t bro_scene_SceneNode_getBoneWorldMatrix(void* self, uint64_t argBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return ev::toBits(ev::null());
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !sm->player()) return ev::toBits(ev::null());
-
-    float mat[16];
-    bool ok = false;
-    Value arg = ev::fromBits(argBits);
-    if (ev::isNumber(arg)) {
-        int32_t idx = satCast<int32_t>(ev::toDouble(arg));
-        ok = sm->player()->boneWorldMatrix(idx, mat);
-    } else if (ev::isString(arg)) {
-        std::string name = ev::toUtf8(arg);
-        ok = sm->player()->boneWorldMatrix(name, mat);
-    }
-    if (!ok) return ev::toBits(ev::null());
-
-    return ev::toBits(makeFloat32Array(mat, 16));
-}
-
-const char* bro_scene_SceneNode_blendState(void* self) {
-    static thread_local std::string tl_bsJson;
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return "{}";
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !sm->player()) return "{}";
-    auto bs = sm->player()->blendState();
-    json j;
-    j["phase"] = bs.phase;
-    if (bs.state.empty()) {
-        j["state"] = nullptr;
-    } else {
-        j["state"] = bs.state;
-    }
-    j["clips"] = json::array();
-    for (const auto& cw : bs.clips) {
-        j["clips"].push_back({{"name", cw.name}, {"weight", cw.weight}});
-    }
-    j["layers"] = json::array();
-    for (const auto& ls : bs.layers) {
-        j["layers"].push_back({{"slot", ls.slot}, {"name", ls.name}, {"weight", ls.weight}, {"phase", ls.phase}});
-    }
-    // pos is present only while a blend space is the base source.
-    if (bs.hasPos) {
-        if (bs.is2D) {
-            j["pos"] = {bs.pos[0], bs.pos[1]};
-        } else {
-            j["pos"] = json::array({bs.pos[0]});
-        }
-    }
-    tl_bsJson = j.dump();
-    return tl_bsJson.c_str();
-}
-
-void bro_scene_SceneNode_onAnimationFinished_set(void* self, uint64_t cbBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) return;
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        std::shared_ptr<ev::Persistent> fnRef = std::make_shared<ev::Persistent>(cb);
-        sm->ensurePlayer().setOnFinished([fnRef](const std::string& name) {
-            if (fnRef && ev::isFunction(fnRef->get())) {
-                ev::Persistent nameVal(ev::fromUtf8(name));
-                Value args[] = { nameVal.get() };
-                ev::call(fnRef->get(), ev::undefined(), args);
-            }
+template <typename NodeT, scene::SceneNode::Type ExpectedType, auto GetFn, auto SetFn>
+void bindNodeFloatProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name, double defaultVal) {
+    sn.rawProp(name,
+        [defaultVal](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == ExpectedType)
+                return ev::fromDouble(static_cast<double>((static_cast<NodeT*>(n)->*GetFn)()));
+            return ev::fromDouble(defaultVal);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == ExpectedType && !args.empty())
+                (static_cast<NodeT*>(n)->*SetFn)(static_cast<float>(ev::toDouble(args[0])));
+            return ev::undefined();
         });
-    } else {
-        if (sm->player()) sm->player()->setOnFinished(nullptr);
+}
+
+void emitPacked(scene::Particles3DNode* pn, const double* d) {
+    scene::Particles3DNode::EmitOverride o;
+    const int count = static_cast<int>(d[0]);
+    o.position = {static_cast<float>(d[1]), static_cast<float>(d[2]), static_cast<float>(d[3])};
+    o.direction = {static_cast<float>(d[4]), static_cast<float>(d[5]), static_cast<float>(d[6])};
+    o.spreadDeg = static_cast<float>(d[7]);
+    o.speed = static_cast<float>(d[8]);
+    o.speedSpread = static_cast<float>(d[9]);
+    o.sizeScale = static_cast<float>(d[10]);
+    o.lifeScale = static_cast<float>(d[11]) > 0.0f ? static_cast<float>(d[11]) : 1.0f;
+    float a = static_cast<float>(d[15]);
+    o.tint = {static_cast<float>(d[12]), static_cast<float>(d[13]), static_cast<float>(d[14]),
+              std::clamp(a, 0.0f, 1.0f)};
+    if (count > 0) pn->emit(count, o);
+}
+
+Value nodeParticleEmit(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::isObject(args[0])) {
+        return ev::throwTypeError("emit expects an options object or a packed Float64Array");
     }
-}
+    auto* n = unwrapSceneNode(self);
+    auto* pn = (n && n->type() == scene::SceneNode::Type::Particles3D)
+                   ? static_cast<scene::Particles3DNode*>(n) : nullptr;
 
-void bro_scene_SceneNode_onStateChanged_set(void* self, uint64_t cbBits) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm) return;
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        std::shared_ptr<ev::Persistent> fnRef = std::make_shared<ev::Persistent>(cb);
-        sm->ensurePlayer().setOnStateChanged([fnRef](const std::string& from, const std::string& to) {
-            if (fnRef && ev::isFunction(fnRef->get())) {
-                ev::Persistent fromVal(from.empty() ? ev::null() : ev::fromUtf8(from));
-                ev::Persistent toVal(ev::fromUtf8(to));
-                Value args[] = { fromVal.get(), toVal.get() };
-                ev::call(fnRef->get(), ev::undefined(), args);
-            }
-        });
-    } else {
-        if (sm->player()) sm->player()->setOnStateChanged(nullptr);
+    if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float64) {
+        if (pn && ta.elementCount >= 16) {
+            double packed[16];
+            std::memcpy(packed, reinterpret_cast<const double*>(ta.data), sizeof(packed));
+            emitPacked(pn, packed);
+        }
+        return self;
     }
-}
 
-int32_t bro_scene_SceneNode_boneCount_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return 0;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return sm ? sm->boneCount() : 0;
-}
+    if (!pn) return self;
 
-bool bro_scene_SceneNode_skinReady_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return false;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return sm ? sm->skinReady() : false;
-}
+    const ev::Persistent opts(args[0]);
+    double d[16] = {1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1};
 
-// A sprite's sheet animation answers the same two getters as a skinned
-// mesh's clip player.
-bool bro_scene_SceneNode_isPlaying_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite) return static_cast<scene::SpriteNode*>(n)->isPlaying();
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return false;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return (sm && sm->player()) ? sm->player()->isPlaying() : false;
-}
+    Value cntV = ev::getProperty(opts.get(), "count");
+    if (!ev::isUndefined(cntV)) d[0] = ev::toDouble(cntV);
 
-const char* bro_scene_SceneNode_currentAnimation_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite) return static_cast<scene::SpriteNode*>(n)->currentAnimation().c_str();
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return "";
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return (sm && sm->player()) ? sm->player()->currentClip().c_str() : "";
-}
+    std::vector<double> tmp;
+    Value posV = ev::getProperty(opts.get(), "position");
+    if (readSceneDoubles(posV, tmp) && tmp.size() >= 3) {
+        d[1] = tmp[0]; d[2] = tmp[1]; d[3] = tmp[2];
+    }
+    Value dirV = ev::getProperty(opts.get(), "direction");
+    if (readSceneDoubles(dirV, tmp) && tmp.size() >= 3) {
+        d[4] = tmp[0]; d[5] = tmp[1]; d[6] = tmp[2];
+    }
 
-double bro_scene_SceneNode_animationDuration_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return 0.0;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return (sm && sm->player()) ? static_cast<double>(sm->player()->duration()) : 0.0;
-}
+    auto readOpt = [&](const char* key, int idx, double def) {
+        Value v = ev::getProperty(opts.get(), key);
+        d[idx] = ev::isUndefined(v) ? def : ev::toDouble(v);
+    };
+    Value spV = ev::getProperty(opts.get(), "spread");
+    d[7] = ev::toBool(spV) ? ev::toDouble(spV) : 0.0;
+    readOpt("speed", 8, 1.0);
+    Value ssV = ev::getProperty(opts.get(), "speedSpread");
+    d[9] = ev::toBool(ssV) ? ev::toDouble(ssV) : 0.0;
+    readOpt("sizeScale", 10, 1.0);
+    readOpt("lifeScale", 11, 1.0);
 
-double bro_scene_SceneNode_animationTime_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return 0.0;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return (sm && sm->player()) ? static_cast<double>(sm->player()->time()) : 0.0;
-}
-
-void bro_scene_SceneNode_animationTime_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (sm && sm->player()) sm->player()->setTime(static_cast<float>(v));
-}
-
-double bro_scene_SceneNode_animationSpeed_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return 1.0;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    return (sm && sm->player()) ? static_cast<double>(sm->player()->speed()) : 1.0;
-}
-
-void bro_scene_SceneNode_animationSpeed_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (sm && sm->player()) sm->player()->setSpeed(static_cast<float>(v));
-}
-
-const char* bro_scene_SceneNode_state_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return "";
-    auto* sm = static_cast<scene::MeshNode*>(n)->asSkinnedMesh();
-    if (!sm || !sm->player() || !sm->player()->hasStateMachine()) return "";
-    const auto& s = sm->player()->currentState();
-    return s.c_str();
-}
-
-void bro_scene_SceneNode_setInstanceTransform(void* self, int32_t index, const double* matrix, uint32_t matrix_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && matrix && matrix_len >= 16 && index >= 0) {
-        auto* im = static_cast<scene::InstancedMeshNode*>(n);
-        size_t idx = static_cast<size_t>(index);
-        if (idx < im->instanceCount()) {
-            // Only the transform changes: the record's tint (setInstanceColor,
-            // or a variant index packed into alpha) is read back and kept.
-            float rec[16];
-            if (!im->instanceRecord(idx, rec)) {
-                std::memset(rec, 0, sizeof(rec));
-                rec[12] = 1.0f; rec[13] = 1.0f; rec[14] = 1.0f; rec[15] = 1.0f;
-            }
-            rec[0] = static_cast<float>(matrix[0]);  rec[1] = static_cast<float>(matrix[4]);  rec[2] = static_cast<float>(matrix[8]);   rec[3] = static_cast<float>(matrix[12]);
-            rec[4] = static_cast<float>(matrix[1]);  rec[5] = static_cast<float>(matrix[5]);  rec[6] = static_cast<float>(matrix[9]);   rec[7] = static_cast<float>(matrix[13]);
-            rec[8] = static_cast<float>(matrix[2]);  rec[9] = static_cast<float>(matrix[6]);  rec[10] = static_cast<float>(matrix[10]); rec[11] = static_cast<float>(matrix[14]);
-            im->updateInstance(idx, rec);
+    Value tintV = ev::getProperty(opts.get(), "tint");
+    if (ev::toBool(tintV)) {
+        float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+        if (parseColorValue(tintV, r, g, b, a)) {
+            d[12] = r; d[13] = g; d[14] = b; d[15] = a;
         }
     }
+    emitPacked(pn, d);
+    return self;
 }
 
-void bro_scene_SceneNode_setInstanceColor(void* self, int32_t index, const double* color, uint32_t color_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && color && color_len >= 3 && index >= 0) {
-        auto* im = static_cast<scene::InstancedMeshNode*>(n);
-        size_t idx = static_cast<size_t>(index);
-        if (idx < im->instanceCount()) {
-            float rec[16];
-            float rows[12];
-            if (im->instanceRows(idx, rows)) {
-                for (int k = 0; k < 12; ++k) rec[k] = rows[k];
-            } else {
-                std::memset(rec, 0, sizeof(rec));
-                rec[0] = rec[5] = rec[10] = 1.0f;
-            }
-            rec[12] = static_cast<float>(color[0]);
-            rec[13] = static_cast<float>(color[1]);
-            rec[14] = static_cast<float>(color[2]);
-            rec[15] = (color_len >= 4) ? static_cast<float>(color[3]) : 1.0f;
-            im->updateInstance(idx, rec);
-        }
-    }
-}
-
-void bro_scene_SceneNode_setInstanceCount(void* self, int32_t count) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && count >= 0) {
-        auto* im = static_cast<scene::InstancedMeshNode*>(n);
-        size_t newCount = static_cast<size_t>(count);
-        std::vector<float> data(newCount * 16, 0.0f);
-        for (size_t i = 0; i < newCount; ++i) {
-            float rows[12];
-            if (im->instanceRows(i, rows)) {
-                for (int k = 0; k < 12; ++k) data[i * 16 + k] = rows[k];
-                data[i * 16 + 12] = 1.0f; data[i * 16 + 13] = 1.0f; data[i * 16 + 14] = 1.0f; data[i * 16 + 15] = 1.0f;
-            } else {
-                data[i * 16 + 0] = data[i * 16 + 5] = data[i * 16 + 10] = 1.0f;
-                data[i * 16 + 12] = data[i * 16 + 13] = data[i * 16 + 14] = data[i * 16 + 15] = 1.0f;
-            }
-        }
-        im->setInstances(data.data(), newCount);
-    }
-}
-
-void bro_scene_SceneNode_setInstances(void* self, const float* data, uint32_t count) {
-    auto* n = nodeOf(self);
-    // An empty array clears the instances (a layer with none left to draw).
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && (data || count == 0)) {
-        static float none;
-        static_cast<scene::InstancedMeshNode*>(n)->setInstances(data ? data : &none, count / 16);
-    }
-}
-
-double bro_scene_SceneNode_instanceCount_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
-        return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->instanceCount());
-    }
-    return 0.0;
-}
-
-void* bro_scene_SceneNode_setHtml(void* self, const char* html) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Html && html) {
-        static_cast<scene::HtmlNode*>(n)->setHtml(html);
-    }
-    // Declared to return a SceneNode, so bronze mints a new OWNING handle
-    // over the pointer; answering `self` would have two handles delete one
-    // cell (see chained() in native_scene_anim.cpp). A fresh cell resolves
-    // to the same node.
-    auto* c = nodeCellOf(self);
-    return c ? new HostSceneNodeCell(*c) : nullptr;
-}
-
-void bro_scene_SceneNode_markHtmlDirty(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Html) {
-        static_cast<scene::HtmlNode*>(n)->markHtmlDirty();
-    }
-}
-
-void bro_scene_SceneNode_burst(void* self, int32_t count) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->burst(count);
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->burst(count);
-    }
-}
-
-void bro_scene_SceneNode_clear(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->clear();
-    } else if (n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->clear();
-    }
-}
-
-void bro_scene_SceneNode_probeCapture(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
-    }
-}
-
-void bro_scene_SceneNode_setInstancesFromTransforms(void* self, const float* data, uint32_t count) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && data && count >= 9) {
-        static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(data, count / 9);
-    }
-}
-
-const char* bro_scene_SceneNode_updateMode_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        return static_cast<scene::ReflectionProbeNode*>(n)->updateMode() ==
-               scene::ReflectionProbeNode::UpdateMode::Once ? "once" : "manual";
-    }
-    return "";
-}
-
-void bro_scene_SceneNode_updateMode_set(void* self, const char* mode) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe && mode) {
-        auto* rp = static_cast<scene::ReflectionProbeNode*>(n);
-        if (std::strcmp(mode, "manual") == 0) {
-            rp->setUpdateMode(scene::ReflectionProbeNode::UpdateMode::Manual);
-        } else {
-            rp->setUpdateMode(scene::ReflectionProbeNode::UpdateMode::Once);
-        }
-    }
-}
-
-int32_t bro_scene_SceneNode_resolution_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        return static_cast<scene::ReflectionProbeNode*>(n)->resolution();
-    }
-    return 0;
-}
-
-void bro_scene_SceneNode_resolution_set(void* self, int32_t res) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        static_cast<scene::ReflectionProbeNode*>(n)->setResolution(res);
-    }
-}
-
-bool bro_scene_SceneNode_boxProjection_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        return static_cast<scene::ReflectionProbeNode*>(n)->boxProjection();
-    }
-    return true;
-}
-
-void bro_scene_SceneNode_boxProjection_set(void* self, bool bp) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        static_cast<scene::ReflectionProbeNode*>(n)->setBoxProjection(bp);
-    }
-}
-
-bool bro_scene_SceneNode_savePly(void* self, const char* path) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::GaussianSplat && path) {
-        auto* sn = static_cast<scene::GaussianSplatNode*>(n);
-        if (sn->splatCount() == 0) return false;
-        bro::bronze_host::requirePathAccess(path, true);  // the host's gate (host_access.h)
-        return bromesh::saveSplatPLY(sn->cloud(), path);
-    }
-    return false;
-}
-
-int32_t bro_scene_SceneNode_splatCount_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::GaussianSplat) {
-        return static_cast<int32_t>(static_cast<scene::GaussianSplatNode*>(n)->splatCount());
-    }
-    return 0;
-}
-
-void bro_scene_SceneNode_setCloud(void* self,
-                                  const float* pos, uint32_t posCount,
-                                  const float* scales, uint32_t scaleCount,
-                                  const float* rots, uint32_t rotCount,
-                                  const float* opacities, uint32_t opCount,
-                                  const float* sh, uint32_t shCount,
-                                  int32_t shDegree) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return;
+Value nodeSetCloud(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::toBool(args[0]) || !ev::isObject(args[0])) return self;
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
     auto* sn = static_cast<scene::GaussianSplatNode*>(n);
+
+    const ev::Persistent c(args[0]);
     bromesh::GaussianSplatCloud cloud;
-    if (pos && posCount > 0) cloud.positions.assign(pos, pos + posCount);
-    if (scales && scaleCount > 0) cloud.scales.assign(scales, scales + scaleCount);
-    if (rots && rotCount > 0) cloud.rotations.assign(rots, rots + rotCount);
-    if (opacities && opCount > 0) cloud.opacities.assign(opacities, opacities + opCount);
-    if (sh && shCount > 0) cloud.sh.assign(sh, sh + shCount);
-    cloud.shDegree = std::clamp(shDegree, 0, 3);
-    // The splat pass reads every stream at each splat's index, so a cloud
-    // must be whole: N*3 positions, N*3 scales, N*4 rotations, N opacities
-    // and N*(deg+1)^2*3 sh. A missing or short stream was read past the end
-    // of its (possibly empty) vector.
+    auto readField = [&](const char* key, std::vector<float>& dst) {
+        Value v = ev::getProperty(c.get(), key);
+        if (ev::toBool(v)) readFloatVector(v, dst);
+    };
+    readField("positions", cloud.positions);
+    readField("scales", cloud.scales);
+    readField("rotations", cloud.rotations);
+    readField("opacities", cloud.opacities);
+    readField("sh", cloud.sh);
+    Value degV = ev::getProperty(c.get(), "shDegree");
+    int32_t deg = ev::isUndefined(degV) ? 0 : satCast<int32_t>(ev::toDouble(degV));
+    cloud.shDegree = std::clamp(deg, 0, 3);
+
     const size_t count = cloud.count();
     if (!cloud.empty() &&
         (cloud.positions.size() % 3 != 0 ||
@@ -843,23 +143,477 @@ void bro_scene_SceneNode_setCloud(void* self,
          cloud.rotations.size() != count * 4 ||
          cloud.opacities.size() != count ||
          cloud.sh.size() != count * static_cast<size_t>(cloud.shStride()))) {
-        ev::throwTypeError("setCloud: positions (N*3), scales (N*3), rotations (N*4), "
-                           "opacities (N) and sh (N*(shDegree+1)^2*3) must all describe the same N splats");
-        return;
+        return ev::throwTypeError("setCloud: positions (N*3), scales (N*3), rotations (N*4), "
+                                  "opacities (N) and sh (N*(shDegree+1)^2*3) must all describe the same N splats");
     }
     sn->setCloud(std::move(cloud));
+    return self;
 }
 
-bool bro_scene_SceneNode_loadSplatPly(void* self, const char* path) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat || !path) return false;
+Value nodeSavePly(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.savePly: path is required");
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat)
+        return ev::throwTypeError("savePly: node is not a GaussianSplat");
     auto* sn = static_cast<scene::GaussianSplatNode*>(n);
-    bro::bronze_host::requirePathAccess(path, false);  // the host's gate (host_access.h)
-    auto cloud = bromesh::loadSplatPLY(path);
-    if (cloud.empty()) return false;
-    sn->setCloud(std::move(cloud));
+    if (sn->splatCount() == 0)
+        return ev::throwTypeError("savePly: splat cloud is empty");
+    std::string path = ev::toUtf8(args[0]);
+    requirePathAccess(path, true);
+    if (!bromesh::saveSplatPLY(sn->cloud(), path))
+        return ev::throwError("savePly: failed to write file " + path);
+    return ev::fromBool(true);
+}
+
+Value nodeColorGet(Value self, std::span<const Value>) {
+    auto* n = unwrapSceneNode(self);
+    if (n && n->type() == scene::SceneNode::Type::Light) {
+        const auto& c = static_cast<scene::LightNode*>(n)->color();
+        return makeSceneNumArray({c.x, c.y, c.z});
+    }
+    if (n && n->type() == scene::SceneNode::Type::Mesh) {
+        const auto* c = static_cast<scene::MeshNode*>(n)->color();
+        return makeSceneNumArray({c[0], c[1], c[2]});
+    }
+    if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
+        const auto* c = static_cast<scene::InstancedMeshNode*>(n)->color();
+        return makeSceneNumArray({c[0], c[1], c[2]});
+    }
+    return makeSceneNumArray({1.0, 1.0, 1.0});
+}
+
+Value nodeColorSet(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || args.empty()) return ev::undefined();
+    float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+    if (!parseColorValue(args[0], r, g, b, a)) return ev::undefined();
+    if (n->type() == scene::SceneNode::Type::Light) {
+        static_cast<scene::LightNode*>(n)->setColor(r, g, b);
+    } else if (n->type() == scene::SceneNode::Type::Mesh) {
+        static_cast<scene::MeshNode*>(n)->setColor(r, g, b, a);
+    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
+        static_cast<scene::InstancedMeshNode*>(n)->setColor(r, g, b, a);
+    } else if (n->type() == scene::SceneNode::Type::Shape) {
+        static_cast<scene::ShapeNode*>(n)->setFillColor(bromath::Color{r, g, b, a});
+    }
+    return ev::undefined();
+}
+
+Value nodeParticleCountGet(Value self, std::span<const Value>) {
+    auto* n = unwrapSceneNode(self);
+    if (n && n->type() == scene::SceneNode::Type::Particles3D)
+        return ev::fromDouble(static_cast<scene::Particles3DNode*>(n)->liveCount());
+    if (n && n->type() == scene::SceneNode::Type::Particles)
+        return ev::fromDouble(static_cast<scene::ParticleNode*>(n)->liveCount());
+    return ev::fromDouble(0);
+}
+
+bool readRgbaBytes(Value dVal, std::vector<uint8_t>& out) {
+    out.clear();
+    if (auto ta = ev::typedArrayInfo(dVal); ta.data) {
+        out.assign(ta.data, ta.data + ta.byteLength);
+        return true;
+    }
+    if (auto ab = ev::arrayBufferInfo(dVal); ab.data) {
+        out.assign(ab.data, ab.data + ab.byteLength);
+        return true;
+    }
+    if (!ev::isObject(dVal)) return false;
+    const ev::Persistent root(dVal);
+    Value lenV = ev::getProperty(root.get(), "length");
+    uint32_t len = 0;
+    if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len)) return false;
+    out.resize(len);
+    for (uint32_t i = 0; i < len; ++i) {
+        Value e = ev::getElement(root.get(), i);
+        out[i] = ev::isNumber(e) ? satCast<uint8_t>(ev::toDouble(e)) : 0u;
+    }
     return true;
 }
 
-}  // extern "C"
+bool rgbaUploadFits(const char* who, int32_t width, int32_t height, const std::vector<uint8_t>& data) {
+    if (data.empty() || width <= 0 || height <= 0) return true;
+    if (!rgbaBufferFits(width, height) ||
+        static_cast<uint64_t>(data.size()) < static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4u) {
+        ev::throwRangeError(std::string(who) + ": data holds fewer than width * height * 4 bytes");
+        return false;
+    }
+    return true;
+}
 
+void clearBaseColorTex(scene::SceneNode* n) {
+    if (!n) return;
+    if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->clearBaseColorTexture();
+    else if (n->type() == scene::SceneNode::Type::Decal) static_cast<scene::DecalNode*>(n)->clearAlbedoTexture();
+    else if (n->type() == scene::SceneNode::Type::Particles3D) static_cast<scene::Particles3DNode*>(n)->clearTexture();
+}
+
+void clearEmissionTex(scene::SceneNode* n) {
+    if (!n) return;
+    if (n->type() == scene::SceneNode::Type::Decal) static_cast<scene::DecalNode*>(n)->clearEmissionTexture();
+    else if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->clearEmissiveTexture();
+}
+
+Value nodeSetBaseColorTexture(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (args.empty() || !ev::toBool(args[0])) {
+        clearBaseColorTex(n);
+        return self;
+    }
+    if (!ev::isObject(args[0])) return self;
+    const ev::Persistent src(args[0]);
+    scene::SceneGraph* srcGraph = unwrapSceneGraph(src.get());
+    if (!srcGraph) {
+        Value scnVal = ev::getProperty(src.get(), "_scene");
+        if (ev::isObject(scnVal)) srcGraph = unwrapSceneGraph(scnVal);
+    }
+    if (srcGraph) {
+        if (n && n->type() == scene::SceneNode::Type::Mesh) {
+            auto srcToken = srcGraph->outputTextureSource();
+            std::weak_ptr<scene::SceneGraph::OutputTextureSource> weak = srcToken;
+            static_cast<scene::MeshNode*>(n)->setExternalSceneProvider([weak]() -> scene::SceneGraph* {
+                auto locked = weak.lock();
+                return locked ? locked->graph : nullptr;
+            });
+        }
+        return self;
+    }
+    Value dataVal = ev::getProperty(src.get(), "data");
+    Value wVal = ev::getProperty(src.get(), "width");
+    Value hVal = ev::getProperty(src.get(), "height");
+    if (ev::toBool(dataVal) && ev::toBool(wVal) && ev::toBool(hVal)) {
+        int32_t w = satCast<int32_t>(ev::toDouble(wVal));
+        int32_t h = satCast<int32_t>(ev::toDouble(hVal));
+        std::vector<uint8_t> bytes;
+        if (readRgbaBytes(dataVal, bytes) && n) {
+            if (!rgbaUploadFits("setBaseColorTexture", w, h, bytes)) return self;
+            if (bytes.empty() || w <= 0 || h <= 0) clearBaseColorTex(n);
+            else if (n->type() == scene::SceneNode::Type::Mesh)
+                static_cast<scene::MeshNode*>(n)->setBaseColorTexture(w, h, bytes.data());
+            else if (n->type() == scene::SceneNode::Type::Decal)
+                static_cast<scene::DecalNode*>(n)->setAlbedoTexture(w, h, bytes.data());
+            else if (n->type() == scene::SceneNode::Type::Particles3D)
+                static_cast<scene::Particles3DNode*>(n)->setTexturePixels(w, h, bytes.data());
+        }
+    }
+    return self;
+}
+
+Value nodeSetEmissionTexture(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (args.empty() || !ev::toBool(args[0])) {
+        clearEmissionTex(n);
+        return self;
+    }
+    if (!ev::isObject(args[0])) return self;
+    const ev::Persistent src(args[0]);
+    Value dataVal = ev::getProperty(src.get(), "data");
+    Value wVal = ev::getProperty(src.get(), "width");
+    Value hVal = ev::getProperty(src.get(), "height");
+    if (ev::toBool(dataVal) && ev::toBool(wVal) && ev::toBool(hVal)) {
+        int32_t w = satCast<int32_t>(ev::toDouble(wVal));
+        int32_t h = satCast<int32_t>(ev::toDouble(hVal));
+        std::vector<uint8_t> bytes;
+        if (readRgbaBytes(dataVal, bytes) && n) {
+            if (!rgbaUploadFits("setEmissionTexture", w, h, bytes)) return self;
+            if (bytes.empty() || w <= 0 || h <= 0) clearEmissionTex(n);
+            else if (n->type() == scene::SceneNode::Type::Decal)
+                static_cast<scene::DecalNode*>(n)->setEmissionTexture(w, h, bytes.data());
+            else if (n->type() == scene::SceneNode::Type::Mesh)
+                static_cast<scene::MeshNode*>(n)->setEmissiveTexture(w, h, bytes.data());
+        }
+    }
+    return self;
+}
+
+}  // namespace
+
+void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
+    sn.rawProp("kind", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Light) {
+            switch (static_cast<scene::LightNode*>(n)->kind()) {
+                case scene::LightNode::Kind::Directional: return ev::fromUtf8("directional");
+                case scene::LightNode::Kind::Point: return ev::fromUtf8("point");
+                case scene::LightNode::Kind::Spot: return ev::fromUtf8("spot");
+            }
+        }
+        return ev::fromUtf8("");
+    });
+    sn.rawProp("direction",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Light) {
+                const auto& d = static_cast<scene::LightNode*>(n)->direction();
+                return makeSceneNumArray({d.x, d.y, d.z});
+            }
+            return makeSceneNumArray({0.0, -1.0, 0.0});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            std::vector<double> v;
+            if (n && n->type() == scene::SceneNode::Type::Light && !args.empty() &&
+                readSceneDoubles(args[0], v) && v.size() >= 3) {
+                static_cast<scene::LightNode*>(n)->setDirection(
+                    {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("color", nodeColorGet, nodeColorSet);
+    sn.rawProp("intensity",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Light)
+                return ev::fromDouble(static_cast<double>(static_cast<scene::LightNode*>(n)->intensity()));
+            if (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
+                return ev::fromDouble(static_cast<double>(static_cast<scene::ReflectionProbeNode*>(n)->intensity()));
+            return ev::fromDouble(1.0);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || args.empty()) return ev::undefined();
+            float v = static_cast<float>(ev::toDouble(args[0]));
+            if (n->type() == scene::SceneNode::Type::Light)
+                static_cast<scene::LightNode*>(n)->setIntensity(v);
+            else if (n->type() == scene::SceneNode::Type::ReflectionProbe)
+                static_cast<scene::ReflectionProbeNode*>(n)->setIntensity(v);
+            return ev::undefined();
+        });
+
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::range, &scene::LightNode::setRange>(sn, "range", 10.0);
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::innerAngle, &scene::LightNode::setInnerAngle>(sn, "innerAngle", 0.35);
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::outerAngle, &scene::LightNode::setOuterAngle>(sn, "outerAngle", 0.52);
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::shadowBias, &scene::LightNode::setShadowBias>(sn, "shadowBias", 0.0);
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::shadowNormalBias, &scene::LightNode::setShadowNormalBias>(sn, "shadowNormalBias", 0.03);
+    bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
+                      &scene::LightNode::shadowDistance, &scene::LightNode::setShadowDistance>(sn, "shadowDistance", 0.0);
+
+    // HtmlNode
+    sn.rawMethod("setHtml", 1, [](Value self, std::span<const Value> args) -> Value {
+        if (args.empty() || ev::isUndefined(args[0]))
+            return ev::throwTypeError("bro.scene.SceneNode.prototype.setHtml: html is required");
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Html) {
+            static_cast<scene::HtmlNode*>(n)->setHtml(ev::toUtf8(args[0]));
+        }
+        return self;
+    });
+    sn.rawMethod("markHtmlDirty", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Html) {
+            static_cast<scene::HtmlNode*>(n)->markHtmlDirty();
+        }
+        return ev::undefined();
+    });
+
+    // Particles / Particles3D
+    sn.rawProp("particleCount", nodeParticleCountGet);
+    sn.rawProp("liveCount", nodeParticleCountGet);
+    sn.rawProp("rate",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Particles3D)
+                return ev::fromDouble(static_cast<scene::Particles3DNode*>(n)->rate());
+            if (n && n->type() == scene::SceneNode::Type::Particles)
+                return ev::fromDouble(static_cast<scene::ParticleNode*>(n)->rate());
+            return ev::fromDouble(0.0);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || args.empty()) return ev::undefined();
+            float r = static_cast<float>(ev::toDouble(args[0]));
+            if (n->type() == scene::SceneNode::Type::Particles3D)
+                static_cast<scene::Particles3DNode*>(n)->setRate(r);
+            else if (n->type() == scene::SceneNode::Type::Particles)
+                static_cast<scene::ParticleNode*>(n)->setRate(r);
+            return ev::undefined();
+        });
+    bindNodeFloatProp<scene::Particles3DNode, scene::SceneNode::Type::Particles3D,
+                      &scene::Particles3DNode::softness, &scene::Particles3DNode::setSoftness>(sn, "softness", 0.0);
+    sn.rawMethod("burst", 1, [](Value self, std::span<const Value> args) -> Value {
+        auto* n = unwrapSceneNode(self);
+        int32_t cnt = args.empty() ? 0 : satCast<int32_t>(ev::toDouble(args[0]));
+        if (n && n->type() == scene::SceneNode::Type::Particles)
+            static_cast<scene::ParticleNode*>(n)->burst(cnt);
+        else if (n && n->type() == scene::SceneNode::Type::Particles3D)
+            static_cast<scene::Particles3DNode*>(n)->burst(cnt);
+        return self;
+    });
+    sn.rawMethod("emit", 1, nodeParticleEmit);
+    sn.rawMethod("clear", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::Particles)
+            static_cast<scene::ParticleNode*>(n)->clear();
+        else if (n && n->type() == scene::SceneNode::Type::Particles3D)
+            static_cast<scene::Particles3DNode*>(n)->clear();
+        return self;
+    });
+    sn.rawProp("onFinished",
+        [](Value self, std::span<const Value>) -> Value {
+            return ev::isObject(self) ? ev::getProperty(self, "_onFinished") : ev::undefined();
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            Value cb = args.empty() ? ev::undefined() : args[0];
+            if (ev::isObject(self)) {
+                const ev::Persistent selfP(self);
+                const ev::Persistent valP(cb);
+                ev::setProperty(selfP.get(), "_onFinished", valP.get());
+            }
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Particles3D) {
+                auto* pn = static_cast<scene::Particles3DNode*>(n);
+                if (ev::isFunction(cb)) {
+                    auto p = std::make_shared<ev::Persistent>(cb);
+                    pn->setOnFinished([p]() {
+                        if (p && ev::isFunction(p->get())) ev::call(p->get(), ev::undefined(), {});
+                    });
+                } else {
+                    pn->setOnFinished(nullptr);
+                }
+            }
+            return ev::undefined();
+        });
+
+    // DecalNode
+    sn.rawProp("renderPriority",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromDouble((n && n->type() == scene::SceneNode::Type::Decal)
+                                      ? static_cast<scene::DecalNode*>(n)->renderPriority() : 0);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Decal && !args.empty()) {
+                static_cast<scene::DecalNode*>(n)->setRenderPriority(satCast<int32_t>(ev::toDouble(args[0])));
+            }
+            return ev::undefined();
+        });
+    bindNodeFloatProp<scene::DecalNode, scene::SceneNode::Type::Decal,
+                      &scene::DecalNode::emissionStrength, &scene::DecalNode::setEmissionStrength>(sn, "emissionStrength", 1.0);
+    bindNodeFloatProp<scene::DecalNode, scene::SceneNode::Type::Decal,
+                      &scene::DecalNode::upperFade, &scene::DecalNode::setUpperFade>(sn, "upperFade", 0.0);
+    bindNodeFloatProp<scene::DecalNode, scene::SceneNode::Type::Decal,
+                      &scene::DecalNode::lowerFade, &scene::DecalNode::setLowerFade>(sn, "lowerFade", 0.0);
+    bindNodeFloatProp<scene::DecalNode, scene::SceneNode::Type::Decal,
+                      &scene::DecalNode::normalFade, &scene::DecalNode::setNormalFade>(sn, "normalFade", 0.0);
+    sn.rawProp("modulate",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Decal) {
+                const float* m = static_cast<scene::DecalNode*>(n)->modulate();
+                return makeSceneNumArray({m[0], m[1], m[2], m[3]});
+            }
+            return makeSceneNumArray({1.0, 1.0, 1.0, 1.0});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || n->type() != scene::SceneNode::Type::Decal) return ev::undefined();
+            float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+            if (!args.empty()) parseColorValue(args[0], r, g, b, a);
+            static_cast<scene::DecalNode*>(n)->setModulate(r, g, b, a);
+            return ev::undefined();
+        });
+
+    // ReflectionProbeNode
+    sn.rawMethod("probeCapture", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
+            static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
+        return ev::undefined();
+    });
+    sn.rawMethod("capture", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
+            static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
+        return self;
+    });
+    sn.rawProp("updateMode",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
+                return ev::fromUtf8(static_cast<scene::ReflectionProbeNode*>(n)->updateMode() ==
+                                            scene::ReflectionProbeNode::UpdateMode::Once ? "once" : "manual");
+            }
+            return ev::fromUtf8("");
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::ReflectionProbe && !args.empty()) {
+                auto* rp = static_cast<scene::ReflectionProbeNode*>(n);
+                rp->setUpdateMode(ev::toUtf8(args[0]) == "manual"
+                                      ? scene::ReflectionProbeNode::UpdateMode::Manual
+                                      : scene::ReflectionProbeNode::UpdateMode::Once);
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("resolution",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromDouble((n && n->type() == scene::SceneNode::Type::ReflectionProbe)
+                                      ? static_cast<scene::ReflectionProbeNode*>(n)->resolution() : 0);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::ReflectionProbe && !args.empty()) {
+                static_cast<scene::ReflectionProbeNode*>(n)->setResolution(satCast<int32_t>(ev::toDouble(args[0])));
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("boxProjection",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromBool((n && n->type() == scene::SceneNode::Type::ReflectionProbe)
+                                    ? static_cast<scene::ReflectionProbeNode*>(n)->boxProjection() : true);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::ReflectionProbe && !args.empty()) {
+                static_cast<scene::ReflectionProbeNode*>(n)->setBoxProjection(ev::toBool(args[0]));
+            }
+            return ev::undefined();
+        });
+
+    // GaussianSplatNode
+    sn.rawProp("splatCount", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::GaussianSplat)
+                                  ? static_cast<int32_t>(static_cast<scene::GaussianSplatNode*>(n)->splatCount()) : 0);
+    });
+    sn.rawMethod("savePly", 1, nodeSavePly);
+    sn.rawMethod("setCloud", 1, nodeSetCloud);
+
+    // worldAnchor
+    sn.rawProp("worldAnchor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::null();
+            if (n->hasWorldAnchor()) {
+                const auto& a = n->worldAnchor();
+                return makeSceneNumArray({a.x, a.y, a.z});
+            }
+            return makeSceneNumArray({0.0, 0.0, 0.0});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            std::vector<double> v;
+            if (args.empty() || !ev::toBool(args[0]) || !readSceneDoubles(args[0], v) || v.size() < 3) {
+                n->clearWorldAnchor();
+            } else {
+                n->setWorldAnchor(bromath::Vec3{
+                    static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
+            }
+            return ev::undefined();
+        });
+
+    sn.rawMethod("setBaseColorTexture", 1, nodeSetBaseColorTexture);
+    sn.rawMethod("setEmissionTexture", 1, nodeSetEmissionTexture);
+}
+
+}  // namespace bro::bronze_host

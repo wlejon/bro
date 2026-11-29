@@ -1,155 +1,98 @@
-// native_scene_camera.cpp — Camera setup, math, view/projection matrices, and raycast native bindings.
+// native_scene_camera.cpp — Camera setup, math, view/projection matrices,
+// and CameraNode property bindings onto SceneGraph and SceneNode.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
-#include "natives/scene/native_scene_decl.h"
+
+#include <cmath>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace bro::bronze_host {
-
 namespace {
 
-static thread_local double tl_mat4Buf[16];
-static thread_local double tl_vec3Buf[3];
+constexpr double kDegToRad = 3.141592653589793 / 180.0;
 
-bool isOrthoMode(bool given, const char* mode) {
-    if (!given || !mode) return false;
-    std::string_view m(mode);
+bool isOrthoMode(std::string_view m) {
     return m == "orthographic" || m == "ortho";
 }
 
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-double bro_scene_SceneGraph_cameraX_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->cameraX() : 0.0;
-}
-
-void bro_scene_SceneGraph_cameraX_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* g = graphOf(self);
-    if (g) g->setCameraPosition(static_cast<float>(v), g->cameraY());
-}
-
-double bro_scene_SceneGraph_cameraY_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->cameraY() : 0.0;
-}
-
-void bro_scene_SceneGraph_cameraY_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* g = graphOf(self);
-    if (g) g->setCameraPosition(g->cameraX(), static_cast<float>(v));
-}
-
-double bro_scene_SceneGraph_cameraZoom_get(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->cameraZoom() : 1.0;
-}
-
-void bro_scene_SceneGraph_cameraZoom_set(void* self, double v) {
-    if (!std::isfinite(v) || v <= 0.0) return;
-    auto* g = graphOf(self);
-    if (g) g->setCameraZoom(static_cast<float>(v));
-}
-
-void* bro_scene_SceneGraph_activeCamera_get(void* self) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* cam = g->activeCamera();
-    return cam ? wrapNode(cam, g) : nullptr;
-}
-
-void bro_scene_SceneGraph_activeCamera_set(void* self, void* v) {
-    auto* g = graphOf(self);
-    auto* cam = nodeOf(v);
-    if (g && cam && cam->type() == scene::SceneNode::Type::Camera) {
-        g->setActiveCamera(static_cast<scene::CameraNode*>(cam));
-    } else if (g && !v) {
-        g->setActiveCamera(nullptr);
-    }
-}
-
-void bro_scene_SceneGraph_viewMatrix_get(void* self, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!g) { copyBuffer<double>(nullptr, 0, out); return; }
-    const auto& m = g->viewMatrix();
+Value makeMat4Array(const bromath::Mat4& m) {
+    ev::ArrayBuilder ab;
     for (int col = 0; col < 4; ++col) {
         for (int row = 0; row < 4; ++row) {
-            tl_mat4Buf[col * 4 + row] = m.at(row, col);
+            ab.push(ev::fromDouble(m.at(row, col)));
         }
     }
-    copyBuffer(tl_mat4Buf, 16, out);
+    return ab.get();
 }
 
-void bro_scene_SceneGraph_projectionMatrix_get(void* self, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!g) { copyBuffer<double>(nullptr, 0, out); return; }
-    const auto& m = g->projectionMatrix();
-    for (int col = 0; col < 4; ++col) {
-        for (int row = 0; row < 4; ++row) {
-            tl_mat4Buf[col * 4 + row] = m.at(row, col);
-        }
-    }
-    copyBuffer(tl_mat4Buf, 16, out);
-}
+Value sgSetCamera(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
 
-void bro_scene_SceneGraph_cameraEye_get(void* self, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!g) { copyBuffer<double>(nullptr, 0, out); return; }
-    const auto& e = g->cameraEye();
-    tl_vec3Buf[0] = e.x;
-    tl_vec3Buf[1] = e.y;
-    tl_vec3Buf[2] = e.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-// setCamera({fov, near, far, aspect, eye|position, target|lookAt, up,
-//            quaternion, mode, size, origin}) — the imperative view. quaternion
-// wins over target/up/mode; mode "ortho[graphic]" uses size (view height)
-// in place of fov.
-void bro_scene_SceneGraph_setCamera(void* self, bool opts_fov_given, double opts_fov,
-                                   bool opts_near_given, double opts_near,
-                                   bool opts_far_given, double opts_far,
-                                   const double* opts_eye, uint32_t opts_eye_len,
-                                   const double* opts_target, uint32_t opts_target_len,
-                                   const double* opts_up, uint32_t opts_up_len,
-                                   bool opts_aspect_given, double opts_aspect,
-                                   const double* opts_quaternion, uint32_t opts_quaternion_len,
-                                   bool opts_mode_given, const char* opts_mode,
-                                   bool opts_size_given, double opts_size,
-                                   const double* opts_origin, uint32_t opts_origin_len) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    // Left as it was when not given: a world moved under the camera gives it
-    // with every view.
-    if (opts_origin && opts_origin_len >= 3) g->setCameraOrigin({opts_origin[0], opts_origin[1], opts_origin[2]});
-    float fov = opts_fov_given ? static_cast<float>(opts_fov * 3.141592653589793 / 180.0) : (60.0f * 3.141592653589793f / 180.0f);
-    float nearP = opts_near_given ? static_cast<float>(opts_near) : 0.1f;
-    float farP = opts_far_given ? static_cast<float>(opts_far) : 1000.0f;
+    float fov = static_cast<float>(60.0 * kDegToRad);
+    float nearP = 0.1f;
+    float farP = 1000.0f;
     bromath::Vec3 eye{0.0f, 5.0f, -10.0f};
     bromath::Vec3 target{0.0f, 0.0f, 0.0f};
     bromath::Vec3 up{0.0f, 1.0f, 0.0f};
-    if (opts_eye && opts_eye_len >= 3) {
-        eye = {static_cast<float>(opts_eye[0]), static_cast<float>(opts_eye[1]), static_cast<float>(opts_eye[2])};
-    }
-    if (opts_target && opts_target_len >= 3) {
-        target = {static_cast<float>(opts_target[0]), static_cast<float>(opts_target[1]), static_cast<float>(opts_target[2])};
-    }
-    if (opts_up && opts_up_len >= 3) {
-        up = {static_cast<float>(opts_up[0]), static_cast<float>(opts_up[1]), static_cast<float>(opts_up[2])};
+    float aspect = 0.0f;
+    bool hasQuat = false;
+    bromath::Quat quat{0.0f, 0.0f, 0.0f, 1.0f};
+    bool ortho = false;
+    float size = 10.0f;
+
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        auto readFlt = [&](const char* key, float& dst) -> bool {
+            Value v = ev::getProperty(opts.get(), key);
+            if (ev::isUndefined(v)) return false;
+            dst = static_cast<float>(ev::toDouble(v));
+            return true;
+        };
+        auto readVec3 = [&](const char* key, const char* altKey, bromath::Vec3& dst) -> bool {
+            Value v = ev::getProperty(opts.get(), key);
+            if (ev::isUndefined(v) && altKey) v = ev::getProperty(opts.get(), altKey);
+            std::vector<double> tmp;
+            if (!readSceneDoubles(v, tmp) || tmp.size() < 3) return false;
+            dst = {static_cast<float>(tmp[0]), static_cast<float>(tmp[1]), static_cast<float>(tmp[2])};
+            return true;
+        };
+
+        Value originV = ev::getProperty(opts.get(), "origin");
+        std::vector<double> originVec;
+        if (readSceneDoubles(originV, originVec) && originVec.size() >= 3) {
+            if (auto* gCur = unwrapSceneGraph(selfP.get())) {
+                gCur->setCameraOrigin({originVec[0], originVec[1], originVec[2]});
+            }
+        }
+
+        float fovDeg = 60.0f;
+        if (readFlt("fov", fovDeg)) fov = static_cast<float>(static_cast<double>(fovDeg) * kDegToRad);
+        readFlt("near", nearP);
+        readFlt("far", farP);
+        readVec3("eye", "position", eye);
+        readVec3("target", "lookAt", target);
+        readVec3("up", nullptr, up);
+        readFlt("aspect", aspect);
+
+        std::vector<double> qVec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "quaternion"), qVec) && qVec.size() >= 4) {
+            quat = bromath::Quat(static_cast<float>(qVec[0]), static_cast<float>(qVec[1]),
+                                 static_cast<float>(qVec[2]), static_cast<float>(qVec[3]));
+            hasQuat = true;
+        }
+
+        Value modeV = ev::getProperty(opts.get(), "mode");
+        if (!ev::isUndefined(modeV)) ortho = isOrthoMode(ev::toUtf8(modeV));
+        readFlt("size", size);
     }
 
-    // Aspect omitted (or <= 0) → derive from the current canvas and flag the
-    // projection to auto-follow future canvas resizes (setCanvasSize rebuilds
-    // it). An explicit aspect pins the projection and disables the follow.
-    float aspect = opts_aspect_given ? static_cast<float>(opts_aspect) : 0.0f;
+    g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+
     const bool aspectFollowsCanvas = aspect <= 0.0f;
     if (aspectFollowsCanvas) {
         int cw = g->canvasWidth(), ch = g->canvasHeight();
@@ -157,73 +100,282 @@ void bro_scene_SceneGraph_setCamera(void* self, bool opts_fov_given, double opts
     }
     g->setCameraAspectFollowsCanvas(aspectFollowsCanvas);
 
-    if (opts_quaternion && opts_quaternion_len >= 4) {
-        bromath::Quat q(static_cast<float>(opts_quaternion[0]), static_cast<float>(opts_quaternion[1]),
-                        static_cast<float>(opts_quaternion[2]), static_cast<float>(opts_quaternion[3]));
-        g->setCameraQuat(fov, aspect, nearP, farP, eye, bromath::qnorm(q));
-    } else if (isOrthoMode(opts_mode_given, opts_mode)) {
-        const float size = opts_size_given ? static_cast<float>(opts_size) : 10.0f;
+    if (hasQuat) {
+        g->setCameraQuat(fov, aspect, nearP, farP, eye, bromath::qnorm(quat));
+    } else if (ortho) {
         const float halfW = size * aspect * 0.5f;
         const float halfH = size * 0.5f;
         g->setCameraOrtho(-halfW, halfW, -halfH, halfH, nearP, farP, eye, target, up);
     } else {
         g->setCamera(fov, aspect, nearP, farP, eye, target, up);
     }
+    return ev::undefined();
 }
 
-// createCamera({name, fov, near, far, aspect, mode, size, position|eye,
-//               quaternion, lookAt|target, up, active}) → CameraNode. The
-// node's WORLD transform is the view; only projection params live on it.
-void* bro_scene_SceneGraph_createCamera(void* self, bool opts_fov_given, double opts_fov,
-                                        bool opts_near_given, double opts_near,
-                                        bool opts_far_given, double opts_far,
-                                        const double* opts_eye, uint32_t opts_eye_len,
-                                        const double* opts_target, uint32_t opts_target_len,
-                                        const double* opts_up, uint32_t opts_up_len,
-                                        bool opts_aspect_given, double opts_aspect,
-                                        const double* opts_quaternion, uint32_t opts_quaternion_len,
-                                        bool opts_mode_given, const char* opts_mode,
-                                        bool opts_size_given, double opts_size) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+Value sgCreateCamera(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
     auto* cam = g->createCamera();
     g->root()->addChild(cam);
-    if (opts_fov_given) cam->setFovY(static_cast<float>(opts_fov * 3.14159265 / 180.0));
-    if (opts_near_given) cam->setNearZ(static_cast<float>(opts_near));
-    if (opts_far_given) cam->setFarZ(static_cast<float>(opts_far));
-    if (opts_aspect_given) cam->setAspect(static_cast<float>(opts_aspect));
-    if (opts_size_given) cam->setOrthoHeight(static_cast<float>(opts_size));
-    if (opts_mode_given) cam->setPerspective(!isOrthoMode(opts_mode_given, opts_mode));
-    if (opts_eye && opts_eye_len >= 3) {
-        cam->setPosition(static_cast<float>(opts_eye[0]), static_cast<float>(opts_eye[1]), static_cast<float>(opts_eye[2]));
+
+    bool setActive = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value fovV = ev::getProperty(opts.get(), "fov");
+        if (!ev::isUndefined(fovV)) cam->setFovY(static_cast<float>(ev::toDouble(fovV) * kDegToRad));
+
+        Value nearV = ev::getProperty(opts.get(), "near");
+        if (!ev::isUndefined(nearV)) cam->setNearZ(static_cast<float>(ev::toDouble(nearV)));
+
+        Value farV = ev::getProperty(opts.get(), "far");
+        if (!ev::isUndefined(farV)) cam->setFarZ(static_cast<float>(ev::toDouble(farV)));
+
+        Value aspectV = ev::getProperty(opts.get(), "aspect");
+        if (!ev::isUndefined(aspectV)) cam->setAspect(static_cast<float>(ev::toDouble(aspectV)));
+
+        Value sizeV = ev::getProperty(opts.get(), "size");
+        if (ev::isUndefined(sizeV)) sizeV = ev::getProperty(opts.get(), "orthoHeight");
+        if (!ev::isUndefined(sizeV)) cam->setOrthoHeight(static_cast<float>(ev::toDouble(sizeV)));
+
+        Value modeV = ev::getProperty(opts.get(), "mode");
+        if (ev::isUndefined(modeV)) modeV = ev::getProperty(opts.get(), "projection");
+        if (!ev::isUndefined(modeV)) cam->setPerspective(!isOrthoMode(ev::toUtf8(modeV)));
+
+        Value eyeV = ev::getProperty(opts.get(), "eye");
+        if (ev::isUndefined(eyeV)) eyeV = ev::getProperty(opts.get(), "position");
+        std::vector<double> eyeVec;
+        if (readSceneDoubles(eyeV, eyeVec) && eyeVec.size() >= 3) {
+            cam->setPosition(static_cast<float>(eyeVec[0]), static_cast<float>(eyeVec[1]),
+                             static_cast<float>(eyeVec[2]));
+        }
+
+        std::vector<double> qVec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "quaternion"), qVec) && qVec.size() >= 4) {
+            bromath::Quat q(static_cast<float>(qVec[0]), static_cast<float>(qVec[1]),
+                            static_cast<float>(qVec[2]), static_cast<float>(qVec[3]));
+            cam->setRotation(bromath::qnorm(q));
+        } else {
+            Value tgtV = ev::getProperty(opts.get(), "target");
+            if (ev::isUndefined(tgtV)) tgtV = ev::getProperty(opts.get(), "lookAt");
+            std::vector<double> tgtVec;
+            if (readSceneDoubles(tgtV, tgtVec) && tgtVec.size() >= 3) {
+                bromath::Vec3 tgt{static_cast<float>(tgtVec[0]), static_cast<float>(tgtVec[1]),
+                                  static_cast<float>(tgtVec[2])};
+                bromath::Vec3 up{0.0f, 1.0f, 0.0f};
+                std::vector<double> upVec;
+                if (readSceneDoubles(ev::getProperty(opts.get(), "up"), upVec) && upVec.size() >= 3) {
+                    up = {static_cast<float>(upVec[0]), static_cast<float>(upVec[1]),
+                          static_cast<float>(upVec[2])};
+                }
+                cam->lookAt(tgt, up);
+            }
+        }
+
+        Value nameV = ev::getProperty(opts.get(), "name");
+        if (!ev::isUndefined(nameV)) cam->setName(ev::toUtf8(nameV));
+
+        Value activeV = ev::getProperty(opts.get(), "active");
+        setActive = !ev::isUndefined(activeV) && ev::toBool(activeV);
     }
-    if (opts_quaternion && opts_quaternion_len >= 4) {
-        bromath::Quat q(static_cast<float>(opts_quaternion[0]), static_cast<float>(opts_quaternion[1]),
-                        static_cast<float>(opts_quaternion[2]), static_cast<float>(opts_quaternion[3]));
-        cam->setRotation(bromath::qnorm(q));
-    } else if (opts_target && opts_target_len >= 3) {
-        bromath::Vec3 tgt{static_cast<float>(opts_target[0]), static_cast<float>(opts_target[1]), static_cast<float>(opts_target[2])};
-        bromath::Vec3 up{0, 1, 0};
-        if (opts_up && opts_up_len >= 3) up = {static_cast<float>(opts_up[0]), static_cast<float>(opts_up[1]), static_cast<float>(opts_up[2])};
-        cam->lookAt(tgt, up);
-    }
-    return wrapNode(cam, g);
+
+    g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::null();
+    if (setActive) g->setActiveCamera(cam);
+    return wrapSceneNodeValue(cam, g);
 }
 
-void bro_scene_SceneGraph_setActiveCamera(void* self, void* camera) {
-    auto* g = graphOf(self);
-    auto* n = nodeOf(camera);
-    auto* cam = (n && n->type() == scene::SceneNode::Type::Camera) ? static_cast<scene::CameraNode*>(n) : nullptr;
-    if (g) g->setActiveCamera(cam);
+scene::CameraNode* cameraNodeOf(Value self) {
+    auto* n = unwrapSceneNode(self);
+    return (n && n->type() == scene::SceneNode::Type::Camera) ? static_cast<scene::CameraNode*>(n) : nullptr;
 }
 
-void bro_scene_SceneGraph_clearActiveCamera(void* self) {
-    auto* g = graphOf(self);
-    if (g) g->setActiveCamera(nullptr);
+}  // namespace
+
+void installSceneCameraMethods(ev::ClassBinding<HostSceneGraphCell>& sg,
+                               ev::ClassBinding<HostSceneNodeCell>& sn) {
+    sg.rawProp("cameraX",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromDouble(g ? g->cameraX() : 0.0);
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (std::isfinite(v)) {
+                if (auto* g = unwrapSceneGraph(selfP.get())) {
+                    g->setCameraPosition(static_cast<float>(v), g->cameraY());
+                }
+            }
+            return ev::undefined();
+        });
+
+    sg.rawProp("cameraY",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromDouble(g ? g->cameraY() : 0.0);
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (std::isfinite(v)) {
+                if (auto* g = unwrapSceneGraph(selfP.get())) {
+                    g->setCameraPosition(g->cameraX(), static_cast<float>(v));
+                }
+            }
+            return ev::undefined();
+        });
+
+    sg.rawProp("cameraZoom",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromDouble(g ? g->cameraZoom() : 1.0);
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (std::isfinite(v) && v > 0.0) {
+                if (auto* g = unwrapSceneGraph(selfP.get())) {
+                    g->setCameraZoom(static_cast<float>(v));
+                }
+            }
+            return ev::undefined();
+        });
+
+    sg.rawProp("activeCamera",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            if (!g) return ev::null();
+            auto* cam = g->activeCamera();
+            return cam ? wrapSceneNodeValue(cam, g) : ev::null();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            if (!g) return ev::undefined();
+            if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0])) {
+                g->setActiveCamera(nullptr);
+                return ev::undefined();
+            }
+            auto* cam = cameraNodeOf(a[0]);
+            if (cam) g->setActiveCamera(cam);
+            return ev::undefined();
+        });
+
+    sg.rawProp("viewMatrix", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return (g && g->root()) ? makeMat4Array(g->viewMatrix()) : ev::null();
+    });
+
+    sg.rawProp("projectionMatrix", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return (g && g->root()) ? makeMat4Array(g->projectionMatrix()) : ev::null();
+    });
+
+    sg.rawProp("cameraEye", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        if (!g || !g->root()) return ev::null();
+        const auto& e = g->cameraEye();
+        return makeSceneNumArray({e.x, e.y, e.z});
+    });
+
+    sg.rawMethod("setCamera", 1, sgSetCamera);
+    sg.rawMethod("createCamera", 1, sgCreateCamera);
+    sg.rawMethod("setActiveCamera", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.setActiveCamera: camera is required");
+        }
+        auto* g = unwrapSceneGraph(self);
+        if (!g) return ev::undefined();
+        if (ev::isNull(a[0])) {
+            g->setActiveCamera(nullptr);
+            return ev::undefined();
+        }
+        g->setActiveCamera(cameraNodeOf(a[0]));
+        return ev::undefined();
+    });
+
+    // CameraNode properties on SceneNode.prototype (undefined / no-op off Camera nodes).
+    sn.rawProp("fov",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* c = cameraNodeOf(self);
+            return c ? ev::fromDouble(c->fovDegrees()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (auto* c = cameraNodeOf(selfP.get())) c->setFovDegrees(static_cast<float>(v));
+            return ev::undefined();
+        });
+
+    sn.rawProp("near",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* c = cameraNodeOf(self);
+            return c ? ev::fromDouble(c->nearZ()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (auto* c = cameraNodeOf(selfP.get())) c->setNearZ(static_cast<float>(v));
+            return ev::undefined();
+        });
+
+    sn.rawProp("far",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* c = cameraNodeOf(self);
+            return c ? ev::fromDouble(c->farZ()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (auto* c = cameraNodeOf(selfP.get())) c->setFarZ(static_cast<float>(v));
+            return ev::undefined();
+        });
+
+    sn.rawProp("projection",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* c = cameraNodeOf(self);
+            return c ? ev::fromUtf8(c->perspective() ? "perspective" : "orthographic") : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            const ev::Persistent selfP(self);
+            std::string mode = a.empty() ? "perspective" : ev::toUtf8(a[0]);
+            if (auto* c = cameraNodeOf(selfP.get())) c->setPerspective(mode == "perspective");
+            return ev::undefined();
+        });
+
+    sn.rawProp("aspect",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* c = cameraNodeOf(self);
+            return c ? ev::fromDouble(c->aspect()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            double v = ev::toDouble(a[0]);
+            if (auto* c = cameraNodeOf(selfP.get())) c->setAspect(static_cast<float>(v));
+            return ev::undefined();
+        });
+
+    auto orthoGet = [](Value self, std::span<const Value>) -> Value {
+        auto* c = cameraNodeOf(self);
+        return c ? ev::fromDouble(c->orthoHeight()) : ev::undefined();
+    };
+    auto orthoSet = [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty()) return ev::undefined();
+        const ev::Persistent selfP(self);
+        double v = ev::toDouble(a[0]);
+        if (auto* c = cameraNodeOf(selfP.get())) c->setOrthoHeight(static_cast<float>(v));
+        return ev::undefined();
+    };
+    sn.rawProp("orthoHeight", orthoGet, orthoSet);
+    sn.rawProp("size", orthoGet, orthoSet);
 }
-
-}  // extern "C"
-
-namespace bro::bronze_host {
 
 }  // namespace bro::bronze_host

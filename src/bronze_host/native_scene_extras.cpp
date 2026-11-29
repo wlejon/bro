@@ -1,78 +1,80 @@
-// The SceneNode members outside the generated scene natives: per-type accessors
-// (alphaCutoff, doubleSided, interior, priority, emissiveColor, radius,
-// fillColor / strokeColor / strokeWidth, billboard,
-// nearClipDist, frameIndex) and the instanced-mesh operations (updateInstance,
-// setInstancedMesh, setAtlasGrid, setScatterSegments, setTubeSegments).
-// Hand-registered beside the generated scene
-// natives (registerSceneExtraNatives, chained from registerSceneNatives);
-// js/scene_extras.js is the wrapper over them, entered after js/scene.js and js/scene_graph.js.
-//
-// Every accessor answers for the node types it applies to and is a no-op /
-// undefined elsewhere, which is what an app that reads `node.radius` off a mesh expects (undefined,
-// not a throw).
+// native_scene_extras.cpp — SceneNode per-type accessors (alphaCutoff,
+// doubleSided, interior, priority, emissiveColor, radius, fillColor /
+// strokeColor / strokeWidth, billboard, nearClipDist, fadeOutDist, fadeInDist,
+// frameIndex, anchorX/Y, cornerRadius, pxPerUnit, staticBatch, atlasCols/Rows,
+// isScatter, isTube), instanced-mesh methods, and applySceneNodeExtras.
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
-#include "bronze_host/host_natives.h"
+#include "bronze_host/host_rooted.h"
 #include "bronze_host/host_values.h"
-
-#include <bromesh/mesh_data.h>
-#include <bromesh/manipulation/normals.h>
-#include <bromesh/api.h>
-
 #include "util/string_utils.h"
 
-#include <algorithm>
-#include <cstdio>
-#include <cstring>
+#include <bromesh/api.h>
+#include <bromesh/manipulation/normals.h>
+#include <bromesh/mesh_data.h>
 
-using namespace bro::bronze_host;
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace bro::bronze_host {
 namespace canvas = bro::canvas;
 
 namespace {
 
-scene::MeshNode* meshOf(void* self) {
-    auto* n = nodeOf(self);
+scene::MeshNode* meshOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::Mesh) ? static_cast<scene::MeshNode*>(n) : nullptr;
 }
 
-scene::InstancedMeshNode* instancedOf(void* self) {
-    auto* n = nodeOf(self);
+scene::InstancedMeshNode* instancedOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::InstancedMesh)
-               ? static_cast<scene::InstancedMeshNode*>(n) : nullptr;
+               ? static_cast<scene::InstancedMeshNode*>(n)
+               : nullptr;
 }
 
-scene::ReflectionProbeNode* probeOf(void* self) {
-    auto* n = nodeOf(self);
+scene::ReflectionProbeNode* probeOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
-               ? static_cast<scene::ReflectionProbeNode*>(n) : nullptr;
+               ? static_cast<scene::ReflectionProbeNode*>(n)
+               : nullptr;
 }
 
-scene::InteriorVolumeNode* interiorVolumeOf(void* self) {
-    auto* n = nodeOf(self);
+scene::InteriorVolumeNode* interiorVolumeOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::InteriorVolume)
-               ? static_cast<scene::InteriorVolumeNode*>(n) : nullptr;
+               ? static_cast<scene::InteriorVolumeNode*>(n)
+               : nullptr;
 }
 
-scene::ShapeNode* shapeOf(void* self) {
-    auto* n = nodeOf(self);
+scene::ShapeNode* shapeOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::Shape) ? static_cast<scene::ShapeNode*>(n) : nullptr;
 }
 
-scene::SpriteNode* spriteOf(void* self) {
-    auto* n = nodeOf(self);
+scene::SpriteNode* spriteOf(scene::SceneNode* n) {
     return (n && n->type() == scene::SceneNode::Type::Sprite) ? static_cast<scene::SpriteNode*>(n) : nullptr;
 }
 
-// The same serialization canvas 2D's fillStyle getter answers (HTML's
-// serialization of a color): "#rrggbb" when opaque, "rgba(r, g, b, a)"
-// otherwise, the channels taken to 8 bits first.
-const char* cssOf(bromath::Color c) {
-    auto byte = [](float v) {
-        return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
-    };
-    const std::string s = bro::util::serializeCanvasColor(byte(c.r), byte(c.g), byte(c.b), byte(c.a));
-    return strResult(s.c_str());
+scene::HtmlNode* htmlOf(scene::SceneNode* n) {
+    return (n && n->type() == scene::SceneNode::Type::Html) ? static_cast<scene::HtmlNode*>(n) : nullptr;
+}
+
+double toNum(Value v) {
+    if (ev::isNumber(v)) return ev::toDouble(v);
+    if (!ev::isObject(v) && !ev::isSymbol(v)) return ev::toDouble(v);
+    return std::numeric_limits<double>::quiet_NaN();
+}
+
+std::string toStr(Value v) {
+    if (ev::isString(v)) return ev::toUtf8(v);
+    if (ev::isSymbol(v)) ev::throwTypeError("Cannot convert a Symbol value to a string");
+    if (ev::isObject(v)) return hostDomString(v);
+    return ev::toUtf8(v);
+}
+
+std::string cssStringOf(bromath::Color c) {
+    auto byte = [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    return bro::util::serializeCanvasColor(byte(c.r), byte(c.g), byte(c.b), byte(c.a));
 }
 
 bool colorOf(const char* css, bromath::Color& out) {
@@ -82,11 +84,55 @@ bool colorOf(const char* css, bromath::Color& out) {
     return true;
 }
 
-// A Mesh handle (bromesh's HostClass, ev::handleData) or a plain
-// { positions, indices, normals?, uvs?, colors?, tangents? } — the shape
-// updateMesh takes (native_scene_shaders.cpp).
-bool meshDataOf(uint64_t meshBits, bromesh::MeshData& out, const char* who) {
-    const Rooted meshVal(ev::fromBits(meshBits));
+void setEmissiveColorValue(scene::SceneNode* n, Value v) {
+    auto* m = meshOf(n);
+    auto* im = m ? nullptr : instancedOf(n);
+    if (!m && !im) return;
+    if (ev::isString(v)) {
+        uint8_t r, g, b, a;
+        const std::string css = ev::toUtf8(v);
+        if (!canvas::parseCSSColor(css, r, g, b, a)) return;
+        const float fr = r / 255.0f, fg = g / 255.0f, fb = b / 255.0f;
+        if (m) m->setEmissiveColor(fr, fg, fb);
+        else im->setEmissiveColor(fr, fg, fb);
+        return;
+    }
+    std::vector<double> vals;
+    if (!readSceneDoubles(v, vals)) return;
+    const float* cur = m ? m->emissiveColor() : im->emissiveColor();
+    float c[3] = {cur[0], cur[1], cur[2]};
+    for (size_t i = 0; i < 3 && i < vals.size(); ++i) c[i] = static_cast<float>(vals[i]);
+    if (m) m->setEmissiveColor(c[0], c[1], c[2]);
+    else im->setEmissiveColor(c[0], c[1], c[2]);
+}
+
+void setAmbientColorValue(scene::InteriorVolumeNode* iv, Value v) {
+    if (!iv) return;
+    if (ev::isString(v)) {
+        bromath::Color c;
+        if (colorOf(ev::toUtf8(v).c_str(), c)) iv->setAmbientColor(c.r, c.g, c.b);
+        return;
+    }
+    std::vector<double> vals;
+    if (!readSceneDoubles(v, vals)) return;
+    const auto& cur = iv->ambientColor();
+    float c[3] = {cur.x, cur.y, cur.z};
+    for (size_t i = 0; i < 3 && i < vals.size(); ++i) c[i] = static_cast<float>(vals[i]);
+    iv->setAmbientColor(c[0], c[1], c[2]);
+}
+
+void setBillboardValue(scene::SceneNode* n, Value v) {
+    if (!n) return;
+    std::string s = toStr(v);
+    if (s == "ylock" || s == "yLock" || s == "y-lock") {
+        n->setBillboardMode(scene::SceneNode::BillboardMode::YLock);
+    } else {
+        n->setBillboardMode(scene::SceneNode::BillboardMode::Full);
+    }
+}
+
+bool meshDataOfValue(Value meshValIn, bromesh::MeshData& out, const char* who) {
+    const Rooted meshVal(meshValIn);
     if (!ev::isObject(meshVal)) {
         ev::throwTypeError(std::string(who) + ": expected a Mesh or { positions, indices, ... }");
         return false;
@@ -109,426 +155,694 @@ bool meshDataOf(uint64_t meshBits, bromesh::MeshData& out, const char* who) {
     return true;
 }
 
-}  // namespace
-
-extern "C" {
-
-// ---- alphaCutoff (Mesh, InstancedMesh) ------------------------------------
-double bro_scene_SceneNode_alphaCutoff_get(void* self) {
-    if (auto* m = meshOf(self)) return m->alphaCutoff();
-    if (auto* im = instancedOf(self)) return im->alphaCutoff();
-    return 0.0;
-}
-void bro_scene_SceneNode_alphaCutoff_set(void* self, double v) {
-    if (auto* m = meshOf(self)) m->setAlphaCutoff(static_cast<float>(v));
-    else if (auto* im = instancedOf(self)) im->setAlphaCutoff(static_cast<float>(v));
-}
-
-// ---- doubleSided (InstancedMesh) ------------------------------------------
-bool bro_scene_SceneNode_doubleSided_get(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->doubleSided() : false;
-}
-void bro_scene_SceneNode_doubleSided_set(void* self, bool v) {
-    if (auto* im = instancedOf(self)) im->setDoubleSided(v);
-}
-
-// ---- interior / priority (ReflectionProbe) --------------------------------
-double bro_scene_SceneNode_interior_get(void* self) {
-    auto* p = probeOf(self);
-    return p ? p->interior() : 0.0;
-}
-void bro_scene_SceneNode_interior_set(void* self, double v) {
-    if (auto* p = probeOf(self)) p->setInterior(static_cast<float>(v));
-}
-int32_t bro_scene_SceneNode_priority_get(void* self) {
-    if (auto* p = probeOf(self)) return p->priority();
-    if (auto* iv = interiorVolumeOf(self)) return iv->priority();
-    return 0;
-}
-void bro_scene_SceneNode_priority_set(void* self, int32_t v) {
-    if (auto* p = probeOf(self)) p->setPriority(v);
-    else if (auto* iv = interiorVolumeOf(self)) iv->setPriority(v);
-}
-
-// ---- InteriorVolume properties --------------------------------------------
-double bro_scene_SceneNode_skyVisibility_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->skyVisibility() : 1.0;
-}
-void bro_scene_SceneNode_skyVisibility_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setSkyVisibility(static_cast<float>(v));
-}
-double bro_scene_SceneNode_sunVisibility_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->sunVisibility() : 1.0;
-}
-void bro_scene_SceneNode_sunVisibility_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setSunVisibility(static_cast<float>(v));
-}
-void bro_scene_SceneNode_ambientColor_get(void* self, bronze_native_buffer* out) {
-    auto* iv = interiorVolumeOf(self);
-    if (!iv) { transferBuffer(std::vector<double>{}, out); return; }
-    const auto& c = iv->ambientColor();
-    transferBuffer(std::vector<double>{c.x, c.y, c.z}, out);
-}
-void bro_scene_SceneNode_ambientColor_set(void* self, const double* v, uint32_t len) {
-    auto* iv = interiorVolumeOf(self);
-    if (!iv) return;
-    const auto& cur = iv->ambientColor();
-    float c[3] = {cur.x, cur.y, cur.z};
-    for (uint32_t i = 0; i < 3 && i < len; ++i) c[i] = static_cast<float>(v[i]);
-    iv->setAmbientColor(c[0], c[1], c[2]);
-}
-void bro_scene_SceneNode_ambientColorCss_set(void* self, const char* css) {
-    auto* iv = interiorVolumeOf(self);
-    bromath::Color c;
-    if (iv && colorOf(css, c)) iv->setAmbientColor(c.r, c.g, c.b);
-}
-double bro_scene_SceneNode_ambientIntensity_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->ambientIntensity() : 0.0;
-}
-void bro_scene_SceneNode_ambientIntensity_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setAmbientIntensity(static_cast<float>(v));
-}
-double bro_scene_SceneNode_blendDistance_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->blendDistance() : 1.0;
-}
-void bro_scene_SceneNode_blendDistance_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setBlendDistance(static_cast<float>(v));
-}
-double bro_scene_SceneNode_windowDepth_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->windowDepth() : 0.0;
-}
-void bro_scene_SceneNode_windowDepth_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setWindowDepth(static_cast<float>(v));
-}
-double bro_scene_SceneNode_windowShare_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->windowShare() : 0.0;
-}
-void bro_scene_SceneNode_windowShare_set(void* self, double v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setWindowShare(static_cast<float>(v));
-}
-bool bro_scene_SceneNode_affectExposure_get(void* self) {
-    auto* iv = interiorVolumeOf(self);
-    return iv ? iv->affectExposure() : true;
-}
-void bro_scene_SceneNode_affectExposure_set(void* self, bool v) {
-    if (auto* iv = interiorVolumeOf(self)) iv->setAffectExposure(v);
-}
-
-// ---- emissiveColor (Mesh, InstancedMesh): [r, g, b] in 0..1 ---------------
-void bro_scene_SceneNode_emissiveColor_get(void* self, bronze_native_buffer* out) {
-    const float* c = nullptr;
-    if (auto* m = meshOf(self)) c = m->emissiveColor();
-    else if (auto* im = instancedOf(self)) c = im->emissiveColor();
-    if (!c) { transferBuffer(std::vector<double>{}, out); return; }
-    transferBuffer(std::vector<double>{c[0], c[1], c[2]}, out);
-}
-void bro_scene_SceneNode_emissiveColor_set(void* self, const double* v, uint32_t len) {
-    const float* cur = nullptr;
-    scene::MeshNode* m = meshOf(self);
-    scene::InstancedMeshNode* im = m ? nullptr : instancedOf(self);
-    if (m) cur = m->emissiveColor();
-    else if (im) cur = im->emissiveColor();
-    if (!cur) return;
-    float c[3] = {cur[0], cur[1], cur[2]};
-    for (uint32_t i = 0; i < 3 && i < len; ++i) c[i] = static_cast<float>(v[i]);
-    if (m) m->setEmissiveColor(c[0], c[1], c[2]);
-    else im->setEmissiveColor(c[0], c[1], c[2]);
-}
-// Emissive is a plain 0..1 triple, not a linearized bromath::Color: a CSS
-// string maps channel/255 straight, as the array form does.
-void bro_scene_SceneNode_emissiveColorCss_set(void* self, const char* css) {
-    uint8_t r, g, b, a;
-    if (!css || !canvas::parseCSSColor(css, r, g, b, a)) return;
-    const float fr = r / 255.0f, fg = g / 255.0f, fb = b / 255.0f;
-    if (auto* m = meshOf(self)) m->setEmissiveColor(fr, fg, fb);
-    else if (auto* im = instancedOf(self)) im->setEmissiveColor(fr, fg, fb);
-}
-
-// ---- nearClipDist (Mesh, InstancedMesh) -----------------------------------
-double bro_scene_SceneNode_nearClipDist_get(void* self) {
-    if (auto* m = meshOf(self)) return m->nearClipDist();
-    if (auto* im = instancedOf(self)) return im->nearClipDist();
-    return 0.0;
-}
-void bro_scene_SceneNode_nearClipDist_set(void* self, double v) {
-    if (auto* m = meshOf(self)) m->setNearClipDist(static_cast<float>(v));
-    else if (auto* im = instancedOf(self)) im->setNearClipDist(static_cast<float>(v));
-}
-
-// ---- fadeOutDist (Mesh, InstancedMesh) ------------------------------------
-double bro_scene_SceneNode_fadeOutDist_get(void* self) {
-    if (auto* m = meshOf(self)) return m->fadeOutDist();
-    if (auto* im = instancedOf(self)) return im->fadeOutDist();
-    return 0.0;
-}
-void bro_scene_SceneNode_fadeOutDist_set(void* self, double v) {
-    if (auto* m = meshOf(self)) m->setFadeOutDist(static_cast<float>(v));
-    else if (auto* im = instancedOf(self)) im->setFadeOutDist(static_cast<float>(v));
-}
-
-// ---- fadeInDist (Mesh, InstancedMesh) -------------------------------------
-double bro_scene_SceneNode_fadeInDist_get(void* self) {
-    if (auto* m = meshOf(self)) return m->fadeInDist();
-    if (auto* im = instancedOf(self)) return im->fadeInDist();
-    return 0.0;
-}
-void bro_scene_SceneNode_fadeInDist_set(void* self, double v) {
-    if (auto* m = meshOf(self)) m->setFadeInDist(static_cast<float>(v));
-    else if (auto* im = instancedOf(self)) im->setFadeInDist(static_cast<float>(v));
-}
-
-// ---- Shape: radius, fillColor, strokeColor, strokeWidth -------------------
-double bro_scene_SceneNode_radius_get(void* self) {
-    auto* s = shapeOf(self);
-    return s ? s->radius() : 0.0;
-}
-void bro_scene_SceneNode_radius_set(void* self, double v) {
-    if (auto* s = shapeOf(self)) s->setRadius(static_cast<float>(v));
-}
-const char* bro_scene_SceneNode_fillColor_get(void* self) {
-    auto* s = shapeOf(self);
-    return s ? cssOf(s->fillColor()) : "";
-}
-void bro_scene_SceneNode_fillColor_set(void* self, const char* css) {
-    bromath::Color c;
-    if (auto* s = shapeOf(self); s && colorOf(css, c)) s->setFillColor(c);
-}
-const char* bro_scene_SceneNode_strokeColor_get(void* self) {
-    auto* s = shapeOf(self);
-    return s ? cssOf(s->strokeColor()) : "";
-}
-void bro_scene_SceneNode_strokeColor_set(void* self, const char* css) {
-    bromath::Color c;
-    if (auto* s = shapeOf(self); s && colorOf(css, c)) s->setStrokeColor(c);
-}
-double bro_scene_SceneNode_strokeWidth_get(void* self) {
-    auto* s = shapeOf(self);
-    return s ? s->strokeWidth() : 0.0;
-}
-void bro_scene_SceneNode_strokeWidth_set(void* self, double v) {
-    if (auto* s = shapeOf(self)) {
-        s->setStrokeWidth(static_cast<float>(v));
-        if (v <= 0.0) s->setHasStroke(false);
+bool readBoundsMinMax(Value o, float bmin[3], float bmax[3]) {
+    const Rooted mn(ev::getProperty(o, "boundsMin"));
+    const Rooted mx(ev::getProperty(o, "boundsMax"));
+    std::vector<float> mnV, mxV;
+    if (readSceneFloats(mn, mnV) && mnV.size() >= 3 && readSceneFloats(mx, mxV) && mxV.size() >= 3) {
+        for (int i = 0; i < 3; ++i) {
+            bmin[i] = mnV[i];
+            bmax[i] = mxV[i];
+        }
+        return true;
     }
+    return false;
 }
 
-// ---- billboard (any node; drawn by Shape/Sprite/Html) ---------------------
-const char* bro_scene_SceneNode_billboard_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return "";
-    return n->billboardMode() == scene::SceneNode::BillboardMode::YLock ? "ylock" : "full";
-}
-void bro_scene_SceneNode_billboard_set(void* self, const char* mode) {
-    auto* n = nodeOf(self);
-    if (!n || !mode) return;
-    std::string s(mode);
-    if (s == "ylock" || s == "yLock" || s == "y-lock") {
-        n->setBillboardMode(scene::SceneNode::BillboardMode::YLock);
-    } else {
-        n->setBillboardMode(scene::SceneNode::BillboardMode::Full);
+void applyScatterImpl(scene::InstancedMeshNode* im, Value oIn) {
+    const Rooted o(oIn);
+    std::vector<float> seg, instSeg, veg;
+    readSceneFloats(ev::getProperty(o, "segments"), seg);
+    readSceneFloats(ev::getProperty(o, "instSeg"), instSeg);
+    if (Value vegV = ev::getProperty(o, "vegetation"); ev::toBool(vegV)) {
+        readSceneFloats(vegV, veg);
     }
-}
 
-// ---- Sprite: frameIndex ---------------------------------------------------
-int32_t bro_scene_SceneNode_frameIndex_get(void* self) {
-    auto* s = spriteOf(self);
-    return s ? s->frameIndex() : 0;
-}
-void bro_scene_SceneNode_frameIndex_set(void* self, int32_t v) {
-    if (auto* s = spriteOf(self)) s->setFrameIndex(v);
-}
+    const size_t segCount = seg.size() / 8;
+    if (segCount > 0 && !instSeg.empty()) {
+        static constexpr const char* kKeys[] = {
+            "seed", "upBias", "tiltJitter", "rollJitter", "baseScale",
+            "scaleJitter", "scaleByRadius", "maxRadius", "densityFalloff",
+            "clumps", "shell",
+        };
+        static constexpr double kDefaults[] = {0, 0.5, 0.3, 0.2, 1.0, 0.2, 0.0, 0.05, 0.0, 0, 0.4};
+        double params[11];
+        for (size_t i = 0; i < 11; ++i) {
+            Value v = ev::getProperty(o, kKeys[i]);
+            if (ev::isNumber(v)) params[i] = ev::toDouble(v);
+            else if (ev::isBool(v)) params[i] = ev::toBool(v) ? 1.0 : 0.0;
+            else params[i] = kDefaults[i];
+        }
+        scene::InstancedMeshNode::ScatterParams p;
+        p.seed           = static_cast<uint32_t>(params[0]);
+        p.upBias         = static_cast<float>(params[1]);
+        p.tiltJitter     = static_cast<float>(params[2]);
+        p.rollJitter     = static_cast<float>(params[3]);
+        p.baseScale      = static_cast<float>(params[4]);
+        p.scaleJitter    = static_cast<float>(params[5]);
+        p.scaleByRadius  = static_cast<float>(params[6]);
+        p.refRadius      = static_cast<float>(params[7]);
+        p.densityFalloff = static_cast<float>(params[8]);
+        p.clumps         = params[9] != 0.0;
+        p.shell          = static_cast<float>(params[10]);
 
-// ---- anchorX / anchorY (Shape, Sprite) ------------------------------------
-double bro_scene_SceneNode_anchorX_get(void* self) {
-    if (auto* s = shapeOf(self)) return s->anchorX();
-    if (auto* s = spriteOf(self)) return s->anchorX();
-    return 0.5;
-}
-double bro_scene_SceneNode_anchorY_get(void* self) {
-    if (auto* s = shapeOf(self)) return s->anchorY();
-    if (auto* s = spriteOf(self)) return s->anchorY();
-    return 0.5;
-}
-void bro_scene_SceneNode_anchor_set(void* self, double ax, double ay) {
-    if (auto* s = shapeOf(self)) s->setAnchor(static_cast<float>(ax), static_cast<float>(ay));
-    else if (auto* s = spriteOf(self)) s->setAnchor(static_cast<float>(ax), static_cast<float>(ay));
-}
-
-// ---- cornerRadius (Shape) -------------------------------------------------
-double bro_scene_SceneNode_cornerRadius_get(void* self) {
-    auto* s = shapeOf(self);
-    return s ? s->cornerRadius() : 0.0;
-}
-void bro_scene_SceneNode_cornerRadius_set(void* self, double v) {
-    if (auto* s = shapeOf(self)) s->setCornerRadius(static_cast<float>(v));
-}
-
-// ---- pxPerUnit (Html) -----------------------------------------------------
-double bro_scene_SceneNode_pxPerUnit_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Html) ? static_cast<scene::HtmlNode*>(n)->pxPerUnit() : 0.0;
-}
-void bro_scene_SceneNode_pxPerUnit_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Html && v > 0.0) {
-        static_cast<scene::HtmlNode*>(n)->setPxPerUnit(static_cast<float>(v));
-    }
-}
-
-// ---- atlasCols / atlasRows / staticBatch (InstancedMesh) ------------------
-int32_t bro_scene_SceneNode_atlasCols_get(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->atlasCols() : 0;
-}
-int32_t bro_scene_SceneNode_atlasRows_get(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->atlasRows() : 0;
-}
-bool bro_scene_SceneNode_staticBatch_get(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->staticBatch() : false;
-}
-void bro_scene_SceneNode_staticBatch_set(void* self, bool v) {
-    if (auto* im = instancedOf(self)) im->setStaticBatch(v);
-}
-
-// ---- InstancedMesh operations ---------------------------------------------
-void bro_scene_SceneNode_updateInstance(void* self, int32_t index, const float* data, uint32_t len) {
-    auto* im = instancedOf(self);
-    if (!im) { ev::throwTypeError("updateInstance: node is not an InstancedMesh"); return; }
-    if (index < 0 || len < 16) {
-        ev::throwTypeError("updateInstance: expected (index >= 0, 16 floats)");
-        return;
-    }
-    im->updateInstance(static_cast<size_t>(index), data);
-}
-
-void bro_scene_SceneNode_setInstancedMesh(void* self, uint64_t meshBits) {
-    auto* im = instancedOf(self);
-    if (!im) { ev::throwTypeError("setInstancedMesh: node is not an InstancedMesh"); return; }
-    bromesh::MeshData md;
-    if (!meshDataOf(meshBits, md, "setInstancedMesh")) return;
-    im->setMesh(std::move(md));
-}
-
-void bro_scene_SceneNode_setAtlasGrid(void* self, int32_t cols, int32_t rows) {
-    if (auto* im = instancedOf(self)) im->setAtlasGrid(cols, rows);
-}
-
-// params: [seed, upBias, tiltJitter, rollJitter, baseScale, scaleJitter,
-// scaleByRadius, maxRadius, densityFalloff, clumps, shell]; bounds: [minX,minY,minZ,
-// maxX,maxY,maxZ] or empty to derive from the segment endpoints, padded for
-// leaf reach — the rule the old applyScatter used.
-void bro_scene_SceneNode_setScatterSegments(void* self, const float* seg, uint32_t segLen,
-                                            const float* instSeg, uint32_t instLen,
-                                            const double* params, uint32_t paramLen,
-                                            const float* bounds, uint32_t boundsLen) {
-    auto* im = instancedOf(self);
-    if (!im) { ev::throwTypeError("setScatterSegments: node is not an InstancedMesh"); return; }
-    const size_t segCount = segLen / 8;
-    if (segCount == 0 || instLen == 0) return;
-
-    scene::InstancedMeshNode::ScatterParams p;
-    auto at = [&](uint32_t i, double d) { return i < paramLen ? params[i] : d; };
-    p.seed           = static_cast<uint32_t>(at(0, 0));
-    p.upBias         = static_cast<float>(at(1, 0.5));
-    p.tiltJitter     = static_cast<float>(at(2, 0.3));
-    p.rollJitter     = static_cast<float>(at(3, 0.2));
-    p.baseScale      = static_cast<float>(at(4, 1.0));
-    p.scaleJitter    = static_cast<float>(at(5, 0.2));
-    p.scaleByRadius  = static_cast<float>(at(6, 0.0));
-    p.refRadius      = static_cast<float>(at(7, 0.05));
-    p.densityFalloff = static_cast<float>(at(8, 0.0));
-    p.clumps         = at(9, 0.0) != 0.0;
-    p.shell          = static_cast<float>(at(10, 0.4));
-
-    float bmin[3], bmax[3];
-    if (boundsLen >= 6) {
-        for (int i = 0; i < 3; ++i) { bmin[i] = bounds[i]; bmax[i] = bounds[3 + i]; }
-    } else {
-        bmin[0] = bmin[1] = bmin[2] = 1e30f;
-        bmax[0] = bmax[1] = bmax[2] = -1e30f;
-        for (size_t s = 0; s < segCount; ++s) {
-            const float* r = seg + s * 8;
-            const float from[3] = {r[0], r[1], r[2]};
-            const float to[3] = {r[0] + r[4], r[1] + r[5], r[2] + r[6]};  // from + dir
+        float bmin[3], bmax[3];
+        if (!readBoundsMinMax(o, bmin, bmax)) {
+            bmin[0] = bmin[1] = bmin[2] = 1e30f;
+            bmax[0] = bmax[1] = bmax[2] = -1e30f;
+            for (size_t s = 0; s < segCount; ++s) {
+                const float* r = seg.data() + s * 8;
+                const float from[3] = {r[0], r[1], r[2]};
+                const float to[3] = {r[0] + r[4], r[1] + r[5], r[2] + r[6]};
+                for (int i = 0; i < 3; ++i) {
+                    bmin[i] = std::min({bmin[i], from[i], to[i]});
+                    bmax[i] = std::max({bmax[i], from[i], to[i]});
+                }
+            }
+            const float pad = p.baseScale * (1.0f + p.scaleJitter) * 0.3f;
             for (int i = 0; i < 3; ++i) {
-                bmin[i] = std::min({bmin[i], from[i], to[i]});
-                bmax[i] = std::max({bmax[i], from[i], to[i]});
+                bmin[i] -= pad;
+                bmax[i] += pad;
             }
         }
-        const float pad = p.baseScale * (1.0f + p.scaleJitter) * 0.3f;  // leaf reach
-        for (int i = 0; i < 3; ++i) { bmin[i] -= pad; bmax[i] += pad; }
+        im->setScatterSegments(seg.data(), segCount, instSeg.data(), static_cast<uint32_t>(instSeg.size()),
+                               p, bmin, bmax);
     }
-    im->setScatterSegments(seg, segCount, instSeg, instLen, p, bmin, bmax);
+    im->setVegetation(veg.data(), static_cast<uint32_t>(veg.size()));
 }
 
-// seg: segCount*8 floats [from.xyz, rFrom, to.xyz, rTo]; bounds as above or
-// empty to derive from the endpoints padded by the widest ring; tangents:
-// segCount*6 floats (the bark's direction at from, at to) to mitre the
-// joints, or empty.
-void bro_scene_SceneNode_setTubeSegments(void* self, const float* seg, uint32_t segLen,
-                                         int32_t sides, double radiusScale,
-                                         const float* bounds, uint32_t boundsLen,
-                                         const float* tangents, uint32_t tanLen) {
-    auto* im = instancedOf(self);
-    if (!im) { ev::throwTypeError("setTubeSegments: node is not an InstancedMesh"); return; }
-    const size_t segCount = segLen / 8;
-    if (segCount == 0) return;
+void applyTubeImpl(scene::InstancedMeshNode* im, Value oIn) {
+    const Rooted o(oIn);
+    Value sidesV = ev::getProperty(o, "sides");
+    int32_t sides = ev::isNumber(sidesV) ? satCast<int32_t>(ev::toDouble(sidesV)) : 6;
     if (sides < 3) sides = 6;
+    Value rsV = ev::getProperty(o, "radiusScale");
+    double radiusScale = ev::isNumber(rsV) ? ev::toDouble(rsV) : 1.0;
     const float rs = static_cast<float>(radiusScale > 0.0 ? radiusScale : 1.0);
 
-    float bmin[3], bmax[3];
-    if (boundsLen >= 6) {
-        for (int i = 0; i < 3; ++i) { bmin[i] = bounds[i]; bmax[i] = bounds[3 + i]; }
-    } else {
-        bmin[0] = bmin[1] = bmin[2] = 1e30f;
-        bmax[0] = bmax[1] = bmax[2] = -1e30f;
-        float maxR = 0.0f;
-        for (size_t s = 0; s < segCount; ++s) {
-            const float* r = seg + s * 8;
-            const float from[3] = {r[0], r[1], r[2]};
-            const float to[3] = {r[4], r[5], r[6]};
-            maxR = std::max({maxR, r[3], r[7]});
+    std::vector<float> seg, tangents, veg;
+    readSceneFloats(ev::getProperty(o, "segments"), seg);
+    if (Value tanV = ev::getProperty(o, "tangents"); ev::toBool(tanV)) {
+        readSceneFloats(tanV, tangents);
+    }
+    if (Value vegV = ev::getProperty(o, "vegetation"); ev::toBool(vegV)) {
+        readSceneFloats(vegV, veg);
+    }
+
+    const size_t segCount = seg.size() / 8;
+    if (segCount > 0) {
+        float bmin[3], bmax[3];
+        if (!readBoundsMinMax(o, bmin, bmax)) {
+            bmin[0] = bmin[1] = bmin[2] = 1e30f;
+            bmax[0] = bmax[1] = bmax[2] = -1e30f;
+            float maxR = 0.0f;
+            for (size_t s = 0; s < segCount; ++s) {
+                const float* r = seg.data() + s * 8;
+                const float from[3] = {r[0], r[1], r[2]};
+                const float to[3] = {r[4], r[5], r[6]};
+                maxR = std::max({maxR, r[3], r[7]});
+                for (int i = 0; i < 3; ++i) {
+                    bmin[i] = std::min({bmin[i], from[i], to[i]});
+                    bmax[i] = std::max({bmax[i], from[i], to[i]});
+                }
+            }
+            const float pad = maxR * rs;
             for (int i = 0; i < 3; ++i) {
-                bmin[i] = std::min({bmin[i], from[i], to[i]});
-                bmax[i] = std::max({bmax[i], from[i], to[i]});
+                bmin[i] -= pad;
+                bmax[i] += pad;
             }
         }
-        const float pad = maxR * rs;
-        for (int i = 0; i < 3; ++i) { bmin[i] -= pad; bmax[i] += pad; }
+        im->setTubeSegments(seg.data(), segCount, sides, rs, bmin, bmax,
+                            tangents.size() >= segCount * 6 ? tangents.data() : nullptr);
     }
-    im->setTubeSegments(seg, segCount, sides, rs, bmin, bmax, tanLen >= segCount * 6 ? tangents : nullptr);
+    im->setVegetation(veg.data(), static_cast<uint32_t>(veg.size()));
 }
 
-// setVegetation(Float32Array): the wind-sway records of an instanced node —
-// 16 floats per instance, or 12 per segment of a scatter / tube node
-// (docs/vegetation-api.js "Vegetation records"). An empty array clears them.
-void bro_scene_SceneNode_setVegetation(void* self, const float* data, uint32_t len) {
-    auto* im = instancedOf(self);
-    if (!im) { ev::throwTypeError("setVegetation: node is not an InstancedMesh"); return; }
-    im->setVegetation(data, len);
+void destroyAndRethrow(Value nodeVal, Value thrown) {
+    if (auto* cell = unwrapSceneNodeCell(nodeVal)) {
+        if (auto* g = cell->graph(); auto* n = cell->node()) {
+            if (g && n) g->destroyNode(n);
+        }
+    }
+    ev::throwValue(thrown);
 }
 
-bool bro_scene_SceneNode_isScatter(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->isScatter() : false;
+Value callMethodChecked(Value nodeVal, const char* name, std::span<const Value> args) {
+    const Rooted nodeR(nodeVal);
+    Value fn = ev::getProperty(nodeR, name);
+    ev::CallResult res = ev::call(fn, nodeR, args);
+    if (res.thrown) destroyAndRethrow(nodeR, res.value);
+    return res.value;
 }
-bool bro_scene_SceneNode_isTube(void* self) {
-    auto* im = instancedOf(self);
-    return im ? im->isTube() : false;
+
+Value arg0(std::span<const Value> args) {
+    return args.empty() ? ev::undefined() : args[0];
 }
 
-}  // extern "C"
+}  // namespace
 
-namespace bro::bronze_host {
+void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
+    // ---- alphaCutoff (Mesh, InstancedMesh) --------------------------------
+    sn.rawProp("alphaCutoff",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromDouble(m->alphaCutoff());
+            if (auto* im = instancedOf(n)) return ev::fromDouble(im->alphaCutoff());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) m->setAlphaCutoff(static_cast<float>(toNum(arg0(a))));
+            else if (auto* im = instancedOf(n)) im->setAlphaCutoff(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
 
+    // ---- doubleSided (InstancedMesh) --------------------------------------
+    sn.rawProp("doubleSided",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* im = instancedOf(unwrapSceneNode(self));
+            return im ? ev::fromBool(im->doubleSided()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* im = instancedOf(unwrapSceneNode(self))) im->setDoubleSided(ev::toBool(arg0(a)));
+            return ev::undefined();
+        });
+
+    // ---- nearClipDist / fadeOutDist / fadeInDist (Mesh, InstancedMesh) ----
+    sn.rawProp("nearClipDist",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromDouble(m->nearClipDist());
+            if (auto* im = instancedOf(n)) return ev::fromDouble(im->nearClipDist());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) m->setNearClipDist(static_cast<float>(toNum(arg0(a))));
+            else if (auto* im = instancedOf(n)) im->setNearClipDist(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("fadeOutDist",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromDouble(m->fadeOutDist());
+            if (auto* im = instancedOf(n)) return ev::fromDouble(im->fadeOutDist());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) m->setFadeOutDist(static_cast<float>(toNum(arg0(a))));
+            else if (auto* im = instancedOf(n)) im->setFadeOutDist(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("fadeInDist",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromDouble(m->fadeInDist());
+            if (auto* im = instancedOf(n)) return ev::fromDouble(im->fadeInDist());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) m->setFadeInDist(static_cast<float>(toNum(arg0(a))));
+            else if (auto* im = instancedOf(n)) im->setFadeInDist(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+
+    // ---- emissiveColor (Mesh, InstancedMesh) ------------------------------
+    sn.rawProp("emissiveColor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            const float* c = nullptr;
+            if (auto* m = meshOf(n)) c = m->emissiveColor();
+            else if (auto* im = instancedOf(n)) c = im->emissiveColor();
+            return c ? makeSceneNumArray({c[0], c[1], c[2]}) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            setEmissiveColorValue(unwrapSceneNode(self), arg0(a));
+            return ev::undefined();
+        });
+
+    // ---- interior (ReflectionProbe) / priority (Probe, InteriorVolume) ----
+    sn.rawProp("interior",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* p = probeOf(unwrapSceneNode(self));
+            return p ? ev::fromDouble(p->interior()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* p = probeOf(unwrapSceneNode(self))) p->setInterior(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("priority",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* p = probeOf(n)) return ev::fromDouble(p->priority());
+            if (auto* iv = interiorVolumeOf(n)) return ev::fromDouble(iv->priority());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            int32_t v = satCast<int32_t>(toNum(arg0(a)));
+            if (auto* p = probeOf(n)) p->setPriority(v);
+            else if (auto* iv = interiorVolumeOf(n)) iv->setPriority(v);
+            return ev::undefined();
+        });
+
+    // ---- InteriorVolume properties ----------------------------------------
+    sn.rawProp("skyVisibility",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->skyVisibility()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setSkyVisibility(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("sunVisibility",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->sunVisibility()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setSunVisibility(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("ambientColor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            if (!iv) return ev::undefined();
+            const auto& c = iv->ambientColor();
+            return makeSceneNumArray({c.x, c.y, c.z});
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            setAmbientColorValue(interiorVolumeOf(unwrapSceneNode(self)), arg0(a));
+            return ev::undefined();
+        });
+    sn.rawProp("ambientIntensity",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->ambientIntensity()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setAmbientIntensity(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("blendDistance",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->blendDistance()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setBlendDistance(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("windowDepth",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->windowDepth()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setWindowDepth(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("windowShare",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromDouble(iv->windowShare()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setWindowShare(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("affectExposure",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            return iv ? ev::fromBool(iv->affectExposure()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setAffectExposure(ev::toBool(arg0(a)));
+            return ev::undefined();
+        });
+
+    // ---- Shape: radius, fillColor, strokeColor, strokeWidth, cornerRadius -
+    sn.rawProp("radius",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = shapeOf(unwrapSceneNode(self));
+            return s ? ev::fromDouble(s->radius()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = shapeOf(unwrapSceneNode(self))) s->setRadius(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("fillColor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = shapeOf(unwrapSceneNode(self));
+            return s ? ev::fromUtf8(cssStringOf(s->fillColor())) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = shapeOf(unwrapSceneNode(self))) {
+                bromath::Color c;
+                if (colorOf(toStr(arg0(a)).c_str(), c)) s->setFillColor(c);
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("strokeColor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = shapeOf(unwrapSceneNode(self));
+            return s ? ev::fromUtf8(cssStringOf(s->strokeColor())) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = shapeOf(unwrapSceneNode(self))) {
+                bromath::Color c;
+                if (colorOf(toStr(arg0(a)).c_str(), c)) s->setStrokeColor(c);
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("strokeWidth",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = shapeOf(unwrapSceneNode(self));
+            return s ? ev::fromDouble(s->strokeWidth()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = shapeOf(unwrapSceneNode(self))) {
+                double v = toNum(arg0(a));
+                s->setStrokeWidth(static_cast<float>(v));
+                if (v <= 0.0) s->setHasStroke(false);
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("cornerRadius",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = shapeOf(unwrapSceneNode(self));
+            return s ? ev::fromDouble(s->cornerRadius()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = shapeOf(unwrapSceneNode(self))) s->setCornerRadius(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+
+    // ---- Sprite / Shape: frameIndex, anchorX, anchorY ---------------------
+    sn.rawProp("frameIndex",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* s = spriteOf(unwrapSceneNode(self));
+            return s ? ev::fromDouble(s->frameIndex()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* s = spriteOf(unwrapSceneNode(self))) s->setFrameIndex(satCast<int32_t>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+    sn.rawProp("anchorX",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* s = shapeOf(n)) return ev::fromDouble(s->anchorX());
+            if (auto* s = spriteOf(n)) return ev::fromDouble(s->anchorX());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            float ax = static_cast<float>(toNum(arg0(a)));
+            if (auto* s = shapeOf(n)) s->setAnchor(ax, s->anchorY());
+            else if (auto* s = spriteOf(n)) s->setAnchor(ax, s->anchorY());
+            return ev::undefined();
+        });
+    sn.rawProp("anchorY",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* s = shapeOf(n)) return ev::fromDouble(s->anchorY());
+            if (auto* s = spriteOf(n)) return ev::fromDouble(s->anchorY());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            float ay = static_cast<float>(toNum(arg0(a)));
+            if (auto* s = shapeOf(n)) s->setAnchor(s->anchorX(), ay);
+            else if (auto* s = spriteOf(n)) s->setAnchor(s->anchorX(), ay);
+            return ev::undefined();
+        });
+
+    // ---- Html: pxPerUnit --------------------------------------------------
+    sn.rawProp("pxPerUnit",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* h = htmlOf(unwrapSceneNode(self));
+            return h ? ev::fromDouble(h->pxPerUnit()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* h = htmlOf(unwrapSceneNode(self))) {
+                double v = toNum(arg0(a));
+                if (v > 0.0) h->setPxPerUnit(static_cast<float>(v));
+            }
+            return ev::undefined();
+        });
+
+    // ---- InstancedMesh: staticBatch, atlasCols, atlasRows, isScatter, isTube
+    sn.rawProp("staticBatch",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* im = instancedOf(unwrapSceneNode(self));
+            return im ? ev::fromBool(im->staticBatch()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* im = instancedOf(unwrapSceneNode(self))) im->setStaticBatch(ev::toBool(arg0(a)));
+            return ev::undefined();
+        });
+    sn.rawProp("atlasCols", [](Value self, std::span<const Value>) -> Value {
+        auto* im = instancedOf(unwrapSceneNode(self));
+        return ev::fromDouble(im ? im->atlasCols() : 0);
+    });
+    sn.rawProp("atlasRows", [](Value self, std::span<const Value>) -> Value {
+        auto* im = instancedOf(unwrapSceneNode(self));
+        return ev::fromDouble(im ? im->atlasRows() : 0);
+    });
+    sn.rawProp("isScatter", [](Value self, std::span<const Value>) -> Value {
+        auto* im = instancedOf(unwrapSceneNode(self));
+        return ev::fromBool(im && im->isScatter());
+    });
+    sn.rawProp("isTube", [](Value self, std::span<const Value>) -> Value {
+        auto* im = instancedOf(unwrapSceneNode(self));
+        return ev::fromBool(im && im->isTube());
+    });
+
+    // ---- billboard (all nodes) --------------------------------------------
+    sn.rawProp("billboard",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::fromUtf8("");
+            return ev::fromUtf8(n->billboardMode() == scene::SceneNode::BillboardMode::YLock ? "ylock" : "full");
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            setBillboardValue(unwrapSceneNode(self), arg0(a));
+            return ev::undefined();
+        });
+
+    // ---- Methods ----------------------------------------------------------
+    sn.rawMethod("setAlphaCutoff", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* n = unwrapSceneNode(self);
+        float v = static_cast<float>(toNum(arg0(a)));
+        if (auto* m = meshOf(n)) m->setAlphaCutoff(v);
+        else if (auto* im = instancedOf(n)) im->setAlphaCutoff(v);
+        return self;
+    });
+    sn.rawMethod("setDoubleSided", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (auto* im = instancedOf(unwrapSceneNode(self))) im->setDoubleSided(ev::toBool(arg0(a)));
+        return self;
+    });
+    sn.rawMethod("updateInstance", 2, [](Value self, std::span<const Value> a) -> Value {
+        if (a.size() < 2 || ev::isUndefined(a[0]) || ev::isUndefined(a[1])) {
+            return ev::throwTypeError("updateInstance: (index, 16 floats) are required");
+        }
+        auto* im = instancedOf(unwrapSceneNode(self));
+        if (!im) return ev::throwTypeError("updateInstance: node is not an InstancedMesh");
+        int32_t index = satCast<int32_t>(toNum(a[0]));
+        std::vector<float> data;
+        readSceneFloats(a[1], data);
+        if (index < 0 || data.size() < 16) {
+            return ev::throwTypeError("updateInstance: expected (index >= 0, 16 floats)");
+        }
+        im->updateInstance(static_cast<size_t>(index), data.data());
+        return ev::undefined();
+    });
+    sn.rawMethod("updateInstances", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (auto* im = instancedOf(unwrapSceneNode(self))) {
+            std::vector<float> data;
+            if (!a.empty()) readSceneFloats(a[0], data);
+            if (!data.empty() && data.size() % 16 != 0 && data.size() % 9 == 0) {
+                im->setInstancesFromPosQuatScale(data.data(), data.size() / 9);
+            } else {
+                static float none = 0.0f;
+                im->setInstances(data.empty() ? &none : data.data(), data.size() / 16);
+            }
+        }
+        return self;
+    });
+    sn.rawMethod("setInstancedMesh", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0]) || ev::isNull(a[0])) {
+            return ev::throwTypeError("setInstancedMesh: mesh is required");
+        }
+        auto* im = instancedOf(unwrapSceneNode(self));
+        if (!im) return ev::throwTypeError("setInstancedMesh: node is not an InstancedMesh");
+        bromesh::MeshData md;
+        if (meshDataOfValue(a[0], md, "setInstancedMesh")) im->setMesh(std::move(md));
+        return ev::undefined();
+    });
+    sn.rawMethod("setAtlasGrid", 2, [](Value self, std::span<const Value> a) -> Value {
+        if (auto* im = instancedOf(unwrapSceneNode(self))) {
+            int32_t cols = !a.empty() ? satCast<int32_t>(toNum(a[0])) : 0;
+            int32_t rows = a.size() >= 2 ? satCast<int32_t>(toNum(a[1])) : 0;
+            im->setAtlasGrid(cols, rows);
+        }
+        return ev::undefined();
+    });
+    sn.rawMethod("setScatterSegments", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || !ev::isObject(a[0])) {
+            return ev::throwTypeError("setScatterSegments: expected { segments, instSeg, ... }");
+        }
+        const Rooted o(a[0]);
+        auto* im = instancedOf(unwrapSceneNode(self));
+        if (!im) return ev::throwTypeError("setScatterSegments: node is not an InstancedMesh");
+        applyScatterImpl(im, o);
+        return ev::undefined();
+    });
+    sn.rawMethod("setTubeSegments", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || !ev::isObject(a[0])) {
+            return ev::throwTypeError("setTubeSegments: expected { segments, ... }");
+        }
+        const Rooted o(a[0]);
+        auto* im = instancedOf(unwrapSceneNode(self));
+        if (!im) return ev::throwTypeError("setTubeSegments: node is not an InstancedMesh");
+        applyTubeImpl(im, o);
+        return ev::undefined();
+    });
+    sn.rawMethod("setVegetation", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* im = instancedOf(unwrapSceneNode(self));
+        if (!im) return ev::throwTypeError("setVegetation: node is not an InstancedMesh");
+        std::vector<float> veg;
+        if (!a.empty() && ev::toBool(a[0])) readSceneFloats(a[0], veg);
+        im->setVegetation(veg.data(), static_cast<uint32_t>(veg.size()));
+        return ev::undefined();
+    });
+}
+
+Value applySceneNodeExtras(Value nodeValIn, Value optsIn) {
+    if (!ev::isObject(nodeValIn) || !ev::isObject(optsIn)) return nodeValIn;
+    const Rooted nodeVal(nodeValIn);
+    const Rooted opts(optsIn);
+    auto* n = unwrapSceneNode(nodeVal);
+    if (!n) return nodeVal.get();
+
+    auto* m = meshOf(n);
+    auto* im = instancedOf(n);
+    auto* sh = shapeOf(n);
+    auto* sp = spriteOf(n);
+    auto* html = htmlOf(n);
+
+    if (Value v = ev::getProperty(opts, "emissiveColor"); !ev::isUndefined(v)) setEmissiveColorValue(n, v);
+    if (Value v = ev::getProperty(opts, "alphaCutoff"); !ev::isUndefined(v)) {
+        float f = static_cast<float>(toNum(v));
+        if (m) m->setAlphaCutoff(f);
+        else if (im) im->setAlphaCutoff(f);
+    }
+    if (Value v = ev::getProperty(opts, "doubleSided"); !ev::isUndefined(v) && im) {
+        im->setDoubleSided(ev::toBool(v));
+    }
+    if (Value v = ev::getProperty(opts, "nearClipDist"); !ev::isUndefined(v)) {
+        float f = static_cast<float>(toNum(v));
+        if (m) m->setNearClipDist(f);
+        else if (im) im->setNearClipDist(f);
+    }
+    if (Value v = ev::getProperty(opts, "fadeOutDist"); !ev::isUndefined(v)) {
+        float f = static_cast<float>(toNum(v));
+        if (m) m->setFadeOutDist(f);
+        else if (im) im->setFadeOutDist(f);
+    }
+    if (Value v = ev::getProperty(opts, "fadeInDist"); !ev::isUndefined(v)) {
+        float f = static_cast<float>(toNum(v));
+        if (m) m->setFadeInDist(f);
+        else if (im) im->setFadeInDist(f);
+    }
+    if (Value v = ev::getProperty(opts, "billboard"); !ev::isUndefined(v)) setBillboardValue(n, v);
+
+    if (sh) {
+        if (Value v = ev::getProperty(opts, "radius"); !ev::isUndefined(v)) sh->setRadius(static_cast<float>(toNum(v)));
+        if (Value v = ev::getProperty(opts, "fillColor"); !ev::isUndefined(v)) {
+            bromath::Color c;
+            if (colorOf(toStr(v).c_str(), c)) sh->setFillColor(c);
+        }
+        if (Value v = ev::getProperty(opts, "strokeColor"); !ev::isUndefined(v)) {
+            bromath::Color c;
+            if (colorOf(toStr(v).c_str(), c)) sh->setStrokeColor(c);
+        }
+        if (Value v = ev::getProperty(opts, "strokeWidth"); !ev::isUndefined(v)) {
+            double w = toNum(v);
+            sh->setStrokeWidth(static_cast<float>(w));
+            if (w <= 0.0) sh->setHasStroke(false);
+        }
+    }
+    if (sp) {
+        if (Value v = ev::getProperty(opts, "frameIndex"); !ev::isUndefined(v)) {
+            sp->setFrameIndex(satCast<int32_t>(toNum(v)));
+        }
+    }
+    if (html) {
+        if (Value v = ev::getProperty(opts, "pxPerUnit"); !ev::isUndefined(v)) {
+            double d = toNum(v);
+            if (d > 0.0) html->setPxPerUnit(static_cast<float>(d));
+        }
+        if (Value v = ev::getProperty(opts, "worldAnchor"); !ev::isUndefined(v)) {
+            std::vector<double> wa;
+            if (!ev::toBool(v)) html->clearWorldAnchor();
+            else if (readSceneDoubles(v, wa) && wa.size() >= 3) {
+                html->setWorldAnchor({static_cast<float>(wa[0]), static_cast<float>(wa[1]), static_cast<float>(wa[2])});
+            }
+        }
+        if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) html->setName(ev::toUtf8(v));
+    }
+    if (im) {
+        if (Value atlasV = ev::getProperty(opts, "atlas"); ev::isObject(atlasV)) {
+            const Rooted atlas(atlasV);
+            Value colsV = ev::getProperty(atlas, "cols");
+            if (ev::isUndefined(colsV)) colsV = ev::getProperty(atlas, "columns");
+            Value rowsV = ev::getProperty(atlas, "rows");
+            if (!ev::isUndefined(colsV) && !ev::isUndefined(rowsV)) {
+                im->setAtlasGrid(satCast<int32_t>(toNum(colsV)), satCast<int32_t>(toNum(rowsV)));
+            }
+        }
+        if (Value v = ev::getProperty(opts, "scatter"); ev::isObject(v)) applyScatterImpl(im, v);
+        if (Value v = ev::getProperty(opts, "tube"); ev::isObject(v)) applyTubeImpl(im, v);
+        if (Value v = ev::getProperty(opts, "vegetation"); ev::toBool(v)) {
+            std::vector<float> veg;
+            readSceneFloats(v, veg);
+            im->setVegetation(veg.data(), static_cast<uint32_t>(veg.size()));
+        }
+    }
+    if (m || im) {
+        if (Value modV = ev::getProperty(opts, "module"); ev::isString(modV)) {
+            const Rooted modR(modV);
+            const Rooted fileR(ev::getProperty(opts, "file"));
+            const Rooted modsR(ev::getProperty(opts, "modules"));
+            const Rooted knobsR(ev::getProperty(opts, "knobs"));
+            Value shaderArgs[4] = {modR, fileR, modsR, knobsR};
+            callMethodChecked(nodeVal, "setShaderModule", shaderArgs);
+
+            if (Value unifV = ev::getProperty(opts, "uniforms"); ev::toBool(unifV)) {
+                const Rooted uniformsR(unifV);
+                const Rooted objCtor(ev::globalValue("Object").value);
+                const Rooted keysFn(ev::getProperty(objCtor, "keys"));
+                Value arg = uniformsR;
+                ev::CallResult keysRes = ev::call(keysFn, objCtor, std::span<const Value>(&arg, 1));
+                if (keysRes.thrown) destroyAndRethrow(nodeVal, keysRes.value);
+                const Rooted keysArr(keysRes.value);
+                Value lenV = ev::getProperty(keysArr, "length");
+                const int32_t len = ev::isNumber(lenV) ? std::max(0, satCast<int32_t>(ev::toDouble(lenV))) : 0;
+                for (int32_t i = 0; i < len; ++i) {
+                    const Rooted kR(ev::getElement(keysArr, static_cast<uint32_t>(i)));
+                    const std::string key = ev::toUtf8(kR);
+                    const Rooted valR(ev::getProperty(uniformsR, key));
+                    Value uArgs[2] = {kR, valR};
+                    callMethodChecked(nodeVal, "setShaderUniform", uArgs);
+                }
+            }
+        }
+    }
+    return nodeVal.get();
+}
 
 }  // namespace bro::bronze_host

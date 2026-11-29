@@ -137,7 +137,6 @@ set(BRO_BRONZE_HOST_SOURCES
     host_bro_root.cpp
     host_permissions.cpp
     host_permission_prompts.cpp
-    native_tables.cpp
     host_sibling_apis.cpp
     host_sibling_apis_worker.cpp
     native_time.cpp
@@ -204,7 +203,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_clip.cpp
     native_scene_gizmo.cpp
     native_scene_sdf.cpp
-    natives/scene/native_scene_register.cpp
+    native_scene_node_anim.cpp
     host_vision_jobs.cpp
     host_vision_ops.cpp
     host_vision_sam.cpp
@@ -224,7 +223,6 @@ add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/scene
     # tinygltf's json.hpp, from the tinygltf tree bromesh resolved.
     $<$<TARGET_EXISTS:tinygltf>:$<TARGET_PROPERTY:tinygltf,INTERFACE_INCLUDE_DIRECTORIES>>
 )
@@ -418,63 +416,7 @@ else()
     set(BRO_JS_MODULE_GLOBALS "${CMAKE_CURRENT_SOURCE_DIR}/js/module.globals")
     set(BRO_COMPILED_JS_OBJECTS "")
 
-    # The manifest tool. It links the native tables alone — the bro_bronze_host
-    # sources that register natives (natives/*/native_*_register.cpp and
-    # native_tables.cpp), compiled again with BRO_NATIVE_TABLE_ONLY so they
-    # name no entry point (native_table.h) — and bronze's registry. So it
-    # relinks only when a table changes: an engine or native-body change does
-    # not put it on the way to libbro, whose modules wait on its output.
-    set(BRO_NATIVE_TABLE_SOURCES ${BRO_BRONZE_HOST_SOURCES})
-    list(FILTER BRO_NATIVE_TABLE_SOURCES INCLUDE REGEX "^(native_tables\\.cpp|natives/.*_register\\.cpp)$")
-    add_executable(bro-native-manifest native_manifest_tool.cpp ${BRO_NATIVE_TABLE_SOURCES})
-    target_compile_definitions(bro-native-manifest PRIVATE BRO_NATIVE_TABLE_ONLY=1)
-    target_link_libraries(bro-native-manifest PRIVATE bronze::embed)
-    target_include_directories(bro-native-manifest PRIVATE
-        $<TARGET_PROPERTY:bro_bronze_host,INCLUDE_DIRECTORIES>)
-    bro_bronze_stage_runtime(bro-native-manifest)
-    # A build tool needs no PDB and no reference/COMDAT pruning.
-    if(MSVC)
-        target_link_options(bro-native-manifest PRIVATE
-            $<$<NOT:$<CONFIG:Debug>>:/DEBUG:NONE /OPT:NOREF /OPT:NOICF>)
-    endif()
-
-    # generated/natives.json: written to a scratch name and copied over only
-    # when its content changed, so bro_core.o is recompiled when a native's
-    # path or signature moved and not every time the tool relinked.
-    #
-    # Under Visual Studio the rule lives in a target of its own and names a
-    # stamp as its output, the manifest not at all: MSBuild runs every custom
-    # build of a project that depends on one it just ran, whatever their
-    # timestamps, so a manifest rule in bro_bronze_js that re-ran because the
-    # tool relinked (and copied nothing) recompiled every module and relinked
-    # libbro on each build, a no-op one included. Ninja and Make restat the
-    # output and need it declared, so they keep the plain rule.
-    set(BRO_NATIVE_MANIFEST "${BRO_JS_GEN_DIR}/natives.json")
-    if(CMAKE_GENERATOR MATCHES "^Visual Studio")
-        add_custom_command(
-            OUTPUT  "${BRO_NATIVE_MANIFEST}.stamp"
-            COMMAND $<TARGET_FILE:bro-native-manifest> "${BRO_NATIVE_MANIFEST}.new"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${BRO_NATIVE_MANIFEST}.new" "${BRO_NATIVE_MANIFEST}"
-            COMMAND ${CMAKE_COMMAND} -E touch "${BRO_NATIVE_MANIFEST}.stamp"
-            DEPENDS bro-native-manifest "${_bro_bronze_stage_stamp}"
-            COMMENT "bro-native-manifest -> generated/natives.json"
-            VERBATIM
-        )
-        add_custom_target(bro_native_manifest_json DEPENDS "${BRO_NATIVE_MANIFEST}.stamp")
-    else()
-        add_custom_command(
-            OUTPUT  "${BRO_NATIVE_MANIFEST}"
-            COMMAND $<TARGET_FILE:bro-native-manifest> "${BRO_NATIVE_MANIFEST}.new"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${BRO_NATIVE_MANIFEST}.new" "${BRO_NATIVE_MANIFEST}"
-            DEPENDS bro-native-manifest "${_bro_bronze_stage_stamp}"
-            COMMENT "bro-native-manifest -> generated/natives.json"
-            VERBATIM
-        )
-    endif()
-
-    # bro_compile_js(<name> <entry_symbol> [NATIVE_MANIFEST <file>]):
+    # bro_compile_js(<name> <entry_symbol>):
     # js/<name>.js -> generated/<name>.o, entered through <entry_symbol>. The
     # object depends on the compiler, the source and the manifest(s), so a
     # change to any of them recompiles it.
@@ -528,19 +470,13 @@ else()
     bro_compile_js(image_gpu  bro_image_gpu_main)
     bro_compile_js(vision_wildlife bro_vision_wildlife_main)
     bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
-    bro_compile_js(scene      bro_scene_main    NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(scene_graph bro_scene_graph_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(scene_extras bro_scene_extras_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(scene_impostor bro_scene_impostor_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
+    bro_compile_js(scene_impostor bro_scene_impostor_main)
     bro_compile_js(models     bro_models_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.
     set_target_properties(bro_bronze_js PROPERTIES LINKER_LANGUAGE CXX)
     target_link_libraries(bro_bronze_js INTERFACE bronze::runtime_shared)
-    if(TARGET bro_native_manifest_json)
-        add_dependencies(bro_bronze_js bro_native_manifest_json)
-    endif()
 endif()
 
 # --- No app targets here, deliberately ---

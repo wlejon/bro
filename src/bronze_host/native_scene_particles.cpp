@@ -1,131 +1,149 @@
 // native_scene_particles.cpp — SceneGraph.createParticles: the 2D ParticleNode
-// and its emitter options (docs/scene-nodes-api.js ParticleNodeOptions). The wrapper
-// hands the options over as JSON, as createParticles3D does.
+// and its emitter options (docs/scene-nodes-api.js ParticleNodeOptions).
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
+#include "bronze_host/host_rooted.h"
 #include "scene/nodes/particle_node.h"
-#include "util/log.h"
-#include <json.hpp>
 
 #include <string>
+#include <vector>
 
 namespace bro::bronze_host {
 namespace {
 
-float num(const nlohmann::json& o, const char* key, float def) {
-    auto it = o.find(key);
-    return (it != o.end() && it->is_number()) ? it->get<float>() : def;
+float optFloat(Value obj, const char* key, float def) {
+    Value v = ev::getProperty(obj, key);
+    return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
 }
 
-// "#rgb" / "#rrggbbaa" / "rgba(...)" / any CSS colour, or [r, g, b(, a)] in 0..1.
-bool colorOf(const nlohmann::json& v, bromath::Color& out) {
-    if (v.is_string()) {
-        float r, g, b, a;
-        if (!parseHexOrCssColor(v.get<std::string>(), r, g, b, a)) return false;
-        out = {r, g, b, a};
-        return true;
-    }
-    if (v.is_array() && v.size() >= 3 && v[0].is_number() && v[1].is_number() && v[2].is_number()) {
-        out = {v[0].get<float>(), v[1].get<float>(), v[2].get<float>(),
-               v.size() >= 4 && v[3].is_number() ? v[3].get<float>() : 1.0f};
-        return true;
-    }
-    return false;
+bool optColor(Value v, bromath::Color& out) {
+    float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
+    if (!parseColorValue(v, r, g, b, a)) return false;
+    out = {r, g, b, a};
+    return true;
 }
 
 // The emitter half of the options. maxParticles runs first (it reallocates the pool) and burst last.
-void applyParticleOpts(scene::ParticleNode* node, const nlohmann::json& j) {
-    if (auto it = j.find("maxParticles"); it != j.end() && it->is_number())
-        node->setMaxParticles(it->get<int>());
-    if (auto it = j.find("texture"); it != j.end() && it->is_string()) {
-        const std::string tex = it->get<std::string>();
-        requirePathAccess(tex, false);  // read: the host's gate first (host_access.h)
+void applyParticleOpts(scene::ParticleNode* node, Value optsIn) {
+    const Rooted opts(optsIn);
+    if (Value v = ev::getProperty(opts, "maxParticles"); ev::isNumber(v)) {
+        node->setMaxParticles(satCast<int>(ev::toDouble(v)));
+    }
+    if (Value v = ev::getProperty(opts, "texture"); ev::isString(v)) {
+        const std::string tex = ev::toUtf8(v);
+        requirePathAccess(tex, false);
         node->setTexturePath(tex);
     }
-    if (auto it = j.find("blend"); it != j.end() && it->is_string())
-        node->setBlend(it->get<std::string>() == "additive" ? scene::ParticleNode::Blend::Additive
-                                                            : scene::ParticleNode::Blend::Normal);
-    if (auto it = j.find("rate"); it != j.end() && it->is_number())
-        node->setRate(it->get<float>());
-    if (auto it = j.find("lifetime"); it != j.end()) {
-        if (it->is_number()) node->setLifetime(it->get<float>(), it->get<float>());
-        else if (it->is_object()) node->setLifetime(num(*it, "min", 0.5f), num(*it, "max", 1.0f));
+    if (Value v = ev::getProperty(opts, "blend"); ev::isString(v)) {
+        node->setBlend(ev::toUtf8(v) == "additive" ? scene::ParticleNode::Blend::Additive
+                                                  : scene::ParticleNode::Blend::Normal);
     }
-    if (auto it = j.find("velocity"); it != j.end() && it->is_object())
-        node->setVelocity(num(*it, "angle", -90.0f), num(*it, "angleSpread", 360.0f),
-                          num(*it, "speed", 100.0f), num(*it, "speedSpread", 0.0f));
-    if (auto it = j.find("gravity"); it != j.end()) {
-        if (it->is_array() && it->size() >= 2 && (*it)[0].is_number() && (*it)[1].is_number())
-            node->setGravity((*it)[0].get<float>(), (*it)[1].get<float>());
-        else if (it->is_object())
-            node->setGravity(num(*it, "x", 0.0f), num(*it, "y", 0.0f));
+    if (Value v = ev::getProperty(opts, "rate"); ev::isNumber(v)) {
+        node->setRate(static_cast<float>(ev::toDouble(v)));
     }
-    if (auto it = j.find("size"); it != j.end()) {
-        if (it->is_number()) node->setSize(it->get<float>(), it->get<float>());
-        else if (it->is_object()) node->setSize(num(*it, "start", 6.0f), num(*it, "end", 0.0f));
+    if (Value v = ev::getProperty(opts, "lifetime"); ev::isNumber(v)) {
+        float lt = static_cast<float>(ev::toDouble(v));
+        node->setLifetime(lt, lt);
+    } else if (ev::isObject(v)) {
+        const Rooted r(v);
+        node->setLifetime(optFloat(r, "min", 0.5f), optFloat(r, "max", 1.0f));
     }
-    if (auto it = j.find("color"); it != j.end()) {
-        bromath::Color start{1, 1, 1, 1};
-        if (it->is_object()) {
-            auto s = it->find("start");
-            if (s != it->end()) colorOf(*s, start);
-            bromath::Color end{start.r, start.g, start.b, 0.0f};   // fades out unless told otherwise
-            auto e = it->find("end");
-            if (e != it->end()) colorOf(*e, end);
-            node->setColors(start, end);
-        } else if (colorOf(*it, start)) {
-            node->setColors(start, bromath::Color{start.r, start.g, start.b, 0.0f});
+    if (Value v = ev::getProperty(opts, "velocity"); ev::isObject(v)) {
+        const Rooted r(v);
+        node->setVelocity(optFloat(r, "angle", -90.0f), optFloat(r, "angleSpread", 360.0f),
+                          optFloat(r, "speed", 100.0f), optFloat(r, "speedSpread", 0.0f));
+    }
+    if (Value v = ev::getProperty(opts, "gravity"); ev::isObject(v)) {
+        const Rooted r(v);
+        std::vector<float> g2;
+        if (readSceneFloats(r, g2) && g2.size() >= 2) {
+            node->setGravity(g2[0], g2[1]);
+        } else {
+            node->setGravity(optFloat(r, "x", 0.0f), optFloat(r, "y", 0.0f));
         }
     }
-    if (auto it = j.find("rotation"); it != j.end() && it->is_object())
-        node->setRotation(num(*it, "start", 0.0f), num(*it, "spinSpeed", 0.0f), num(*it, "spinSpread", 0.0f));
-    if (auto it = j.find("drag"); it != j.end() && it->is_number())
-        node->setDrag(it->get<float>());
+    if (Value v = ev::getProperty(opts, "size"); ev::isNumber(v)) {
+        float sz = static_cast<float>(ev::toDouble(v));
+        node->setSize(sz, sz);
+    } else if (ev::isObject(v)) {
+        const Rooted r(v);
+        node->setSize(optFloat(r, "start", 6.0f), optFloat(r, "end", 0.0f));
+    }
+    if (Value v = ev::getProperty(opts, "color"); !ev::isUndefined(v)) {
+        const Rooted cVal(v);
+        bromath::Color start{1.0f, 1.0f, 1.0f, 1.0f};
+        bool isListLike = ev::isString(cVal) || ev::isTypedArray(cVal) ||
+                          (ev::isObject(cVal) && ev::isNumber(ev::getProperty(cVal, "length")));
+        if (isListLike) {
+            if (optColor(cVal, start)) {
+                node->setColors(start, bromath::Color{start.r, start.g, start.b, 0.0f});
+            }
+        } else if (ev::isObject(cVal)) {
+            optColor(ev::getProperty(cVal, "start"), start);
+            bromath::Color end{start.r, start.g, start.b, 0.0f};  // fades out unless told otherwise
+            optColor(ev::getProperty(cVal, "end"), end);
+            node->setColors(start, end);
+        }
+    }
+    if (Value v = ev::getProperty(opts, "rotation"); ev::isObject(v)) {
+        const Rooted r(v);
+        node->setRotation(optFloat(r, "start", 0.0f), optFloat(r, "spinSpeed", 0.0f),
+                          optFloat(r, "spinSpread", 0.0f));
+    }
+    if (Value v = ev::getProperty(opts, "drag"); ev::isNumber(v)) {
+        node->setDrag(static_cast<float>(ev::toDouble(v)));
+    }
 
-    auto ap = j.find("autoplay");
-    if (ap != j.end() && ap->is_boolean() && !ap->get<bool>()) node->stop();
+    Value ap = ev::getProperty(opts, "autoplay");
+    if (ev::isBool(ap) && !ev::toBool(ap)) node->stop();
     else node->play();
 
-    if (auto it = j.find("burst"); it != j.end() && it->is_number())
-        node->burst(it->get<int>());
+    if (Value v = ev::getProperty(opts, "burst"); ev::isNumber(v)) {
+        node->burst(satCast<int>(ev::toDouble(v)));
+    }
 }
 
-}  // namespace
-}  // namespace bro::bronze_host
+Value createParticles(Value self, std::span<const Value> args) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::undefined();
 
-extern "C" {
-
-using namespace bro::bronze_host;
-
-// Transform keys: `position` [x, y(, z)] or `x` / `y`; plus `name`, `visible`.
-void* bro_scene_SceneGraph_createParticles(void* self, const char* jsonOpts) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
+    const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     auto* node = g->createParticles();
+    if (!node) return ev::undefined();
     g->root()->addChild(node);
-    if (jsonOpts && jsonOpts[0]) {
-        try {
-            const auto j = nlohmann::json::parse(jsonOpts);
-            if (j.is_object()) {
-                if (auto it = j.find("name"); it != j.end() && it->is_string()) node->setName(it->get<std::string>());
-                auto pos = j.find("position");
-                if (pos != j.end() && pos->is_array() && pos->size() >= 2) {
-                    const float z = pos->size() >= 3 && (*pos)[2].is_number() ? (*pos)[2].get<float>() : 0.0f;
-                    node->setPosition((*pos)[0].get<float>(), (*pos)[1].get<float>(), z);
-                } else if (j.contains("x") || j.contains("y")) {
-                    node->setPosition(num(j, "x", 0.0f), num(j, "y", 0.0f), 0.0f);
-                }
-                if (auto it = j.find("visible"); it != j.end() && it->is_boolean()) node->setVisible(it->get<bool>());
-                applyParticleOpts(node, j);
-            }
-        } catch (const std::exception& e) {
-            LOG_WARN("SceneGraph.createParticles: failed to parse options: %s", e.what());
+
+    if (ev::isObject(opts)) {
+        if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) {
+            node->setName(ev::toUtf8(v));
         }
+        Value posV = ev::getProperty(opts, "position");
+        std::vector<float> pos;
+        if (readSceneFloats(posV, pos) && pos.size() >= 2) {
+            node->setPosition(pos[0], pos[1], pos.size() >= 3 ? pos[2] : 0.0f);
+        } else {
+            Value xv = ev::getProperty(opts, "x");
+            Value yv = ev::getProperty(opts, "y");
+            if (!ev::isUndefined(xv) || !ev::isUndefined(yv)) {
+                node->setPosition(ev::isNumber(xv) ? static_cast<float>(ev::toDouble(xv)) : 0.0f,
+                                  ev::isNumber(yv) ? static_cast<float>(ev::toDouble(yv)) : 0.0f, 0.0f);
+            }
+        }
+        if (Value v = ev::getProperty(opts, "visible"); ev::isBool(v)) {
+            node->setVisible(ev::toBool(v));
+        }
+        applyParticleOpts(node, opts);
     } else {
         node->play();
     }
-    return wrapNode(node, g);
+    return wrapSceneNodeValue(node, g);
 }
 
-}  // extern "C"
+}  // namespace
+
+void installSceneParticleMethods(ev::ClassBinding<HostSceneGraphCell>& sg,
+                                 ev::ClassBinding<HostSceneNodeCell>& sn) {
+    (void)sn;
+    sg.rawMethod("createParticles", 1, createParticles);
+}
+
+}  // namespace bro::bronze_host

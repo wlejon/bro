@@ -1,52 +1,29 @@
-// native_scene_env.cpp — SceneGraph post-processing, environment, effects, raycasting, and mesh factory helpers.
+// native_scene_env.cpp — SceneGraph post-processing, environment, effects,
+// raycasting, inspection, ready events, and capture helpers.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
+#include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_values.h"
 #include "engine/engine.h"
-#include "natives/scene/native_scene_decl.h"
-#include "scene/animation_player.h"
 #include "scene/debug_views.h"
 #include "scene/vulkan/frame/scene_inspect_record.h"
 #include "engine/scene_audio_sync.h"
 #include "util/asset_path.h"
 #include <bromesh/analysis/raycast.h>
 #include <bromesh/analysis/bvh.h>
-#include <bromesh/primitives/primitives.h>
-#include <bromesh/manipulation/normals.h>
 
-#include <json.hpp>
-
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace bro::bronze_host {
-
 namespace {
-
-struct RaycastSlot {
-    scene::SceneNode* node = nullptr;
-    scene::SceneGraph* graph = nullptr;
-    bromath::Vec3 point{0, 0, 0};
-    bromath::Vec3 normal{0, 1, 0};
-    double distance = 0.0;
-    int32_t instance = -1;
-};
-static thread_local RaycastSlot tl_raycastSlot;
-
-struct CullStatsSlot {
-    int32_t totalNodes = 0;
-    int32_t renderedNodes = 0;
-    int32_t culledNodes = 0;
-};
-static thread_local CullStatsSlot tl_cullStatsSlot;
-
-static thread_local double tl_vec3Buf[3];
-static thread_local double tl_unprojectBuf[6];
-static thread_local std::vector<uint8_t> tl_tonemapPixels;
-// The size of the last readTonemapPixels: the render target, which is the
-// canvas size × renderScale × the display's device scale.
-static thread_local int32_t tl_tonemapW = 0, tl_tonemapH = 0;
-static thread_local std::vector<uint8_t> tl_inspectPixels;
 
 struct PickFrame {
     bromath::Vec3 bx, by, bz, bt;
@@ -116,277 +93,502 @@ bool slabHit(const bromath::AABB3& b, const bromath::Vec3& ro,
     return true;
 }
 
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-void bro_scene_SceneGraph_setTiltShift(void* self, bool opts_blur_given, double opts_blur,
-                                      bool opts_focus_given, double opts_focus,
-                                      bool opts_range_given, double opts_range) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    bool enabled = opts_blur_given || opts_focus_given || opts_range_given;
-    float focus = opts_focus_given ? static_cast<float>(opts_focus) : 0.5f;
-    float range = opts_range_given ? static_cast<float>(opts_range) : 0.2f;
-    float blur = opts_blur_given ? static_cast<float>(opts_blur) : 1.0f;
-    g->setTiltShift(enabled, focus, range, 0.1f, blur, 1.0f, 1.0f);
-}
-
-void bro_scene_SceneGraph_setBloom(void* self, bool opts_threshold_given, double opts_threshold,
-                                  bool opts_intensity_given, double opts_intensity,
-                                  bool opts_radius_given, double opts_radius,
-                                  bool /*opts_iterations_given*/, int32_t /*opts_iterations*/) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    bool enabled = opts_threshold_given || opts_intensity_given || opts_radius_given;
-    float thresh = opts_threshold_given ? static_cast<float>(opts_threshold) : 1.0f;
-    float inten = opts_intensity_given ? static_cast<float>(opts_intensity) : 1.0f;
-    float radius = opts_radius_given ? static_cast<float>(opts_radius) : 1.0f;
-    g->setBloom(enabled, thresh, inten, radius);
-}
-
-void bro_scene_SceneGraph_setSSAO(void* self, bool opts_radius_given, double opts_radius,
-                                 bool opts_bias_given, double opts_bias,
-                                 bool opts_intensity_given, double opts_intensity,
-                                 bool /*opts_sampleCount_given*/, int32_t /*opts_sampleCount*/) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    bool enabled = opts_radius_given || opts_bias_given || opts_intensity_given;
-    float radius = opts_radius_given ? static_cast<float>(opts_radius) : 0.5f;
-    float inten = opts_intensity_given ? static_cast<float>(opts_intensity) : 1.0f;
-    float bias = opts_bias_given ? static_cast<float>(opts_bias) : 0.025f;
-    g->setSSAO(enabled, radius, inten, bias);
-}
-
-void bro_scene_SceneGraph_setSSR(void* self, bool enabled, double maxDistance, int32_t steps, double thickness,
-                                double intensity, double edgeFade) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    g->setSSR(enabled, static_cast<float>(maxDistance), steps, static_cast<float>(thickness),
-              static_cast<float>(intensity), static_cast<float>(edgeFade));
-}
-
-void bro_scene_SceneGraph_setDepthOfField(void* self, bool opts_focusDistance_given, double opts_focusDistance,
-                                        bool opts_focalLength_given, double opts_focalLength,
-                                        bool /*opts_fStop_given*/, double /*opts_fStop*/,
-                                        bool opts_maxBlur_given, double opts_maxBlur) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    bool enabled = opts_focusDistance_given || opts_focalLength_given || opts_maxBlur_given;
-    float focus = opts_focusDistance_given ? static_cast<float>(opts_focusDistance) : 10.0f;
-    float range = opts_focalLength_given ? static_cast<float>(opts_focalLength) : 5.0f;
-    float maxBlur = opts_maxBlur_given ? static_cast<float>(opts_maxBlur) : 1.0f;
-    g->setDepthOfField(enabled, focus, range, maxBlur);
-}
-
-bool bro_scene_SceneGraph_setColorLUT(void* self, const char* path, int32_t size, double amount) {
-    auto* g = graphOf(self);
-    if (!g) return false;
-    if (path && path[0] != '\0') {
-        std::string tex = bro::bronze_host::readableAssetPath(path);
-        return g->loadColorLUT(tex, size, static_cast<float>(amount));
-    } else {
-        g->clearColorLUT();
-        return true;
+std::vector<std::string> ownObjectKeys(Value objIn) {
+    std::vector<std::string> keys;
+    ev::Persistent obj(objIn);
+    ev::Persistent objCtor(ev::globalValue("Object").value);
+    if (!ev::isObject(objCtor.get())) return keys;
+    ev::Persistent keysFn(ev::getProperty(objCtor.get(), "keys"));
+    if (!ev::isFunction(keysFn.get())) return keys;
+    Value arg = obj.get();
+    ev::CallResult r = ev::call(keysFn.get(), objCtor.get(), std::span<const Value>(&arg, 1));
+    if (r.thrown) return keys;
+    ev::Persistent arr(r.value);
+    Value lenVal = ev::getProperty(arr.get(), "length");
+    uint32_t len = 0;
+    if (!ev::isNumber(lenVal) || !lengthWithin(ev::toDouble(lenVal), kMaxHostListLength, len)) return keys;
+    keys.reserve(len);
+    for (uint32_t k = 0; k < len; ++k) {
+        keys.push_back(ev::toUtf8(ev::getElement(arr.get(), k)));
     }
+    return keys;
 }
 
-void bro_scene_SceneGraph_setFXAA(void* self, bool enabled) {
-    auto* g = graphOf(self);
-    if (g) g->setFXAA(enabled);
+constexpr const char* kInspectStatNames[] = {
+    "width", "height", "compared", "same", "rose", "sank", "appeared", "vanished",
+    "newView", "sky", "normalDeg", "normalMoved", "luma", "lumaMoved", "skyLuma",
+    "turnDeg", "rollDeg", "travel", "medianDist", "nearDist", "lumaSpread"
+};
+constexpr size_t kInspectBaseCount = std::size(kInspectStatNames);
+constexpr size_t kInspectStatStride = kInspectBaseCount + 12;
+
+Value buildInspectStats(const std::vector<double>& s, size_t at) {
+    ev::ObjectBuilder out;
+    for (size_t i = 0; i < kInspectBaseCount; ++i) {
+        if (i == 2) out.set(kInspectStatNames[i], ev::fromBool(s[at + i] != 0.0));
+        else out.set(kInspectStatNames[i], ev::fromDouble(s[at + i]));
+    }
+    ev::ArrayBuilder bands;
+    for (size_t i = at + kInspectBaseCount; i + 2 < at + kInspectStatStride; i += 3) {
+        ev::ObjectBuilder band;
+        band.set("moved", ev::fromDouble(s[i]));
+        band.set("normalMoved", ev::fromDouble(s[i + 1]));
+        band.set("lumaMoved", ev::fromDouble(s[i + 2]));
+        bands.push(band.get());
+    }
+    out.set("bands", bands.get());
+    return out.get();
 }
 
-void bro_scene_SceneGraph_setGroundBounce(void* self, double r, double g, double b) {
-    auto* gr = graphOf(self);
-    if (gr) gr->setGroundBounce(static_cast<float>(r), static_cast<float>(g), static_cast<float>(b));
+int inspectImageKindOf(Value opts) {
+    if (!ev::isObject(opts)) return 0;
+    Value imgV = ev::getProperty(opts, "image");
+    if (!ev::isString(imgV)) return 0;
+    std::string img = ev::toUtf8(imgV);
+    if (img == "change") return 1;
+    if (img == "normals") return 2;
+    return 0;
 }
 
-void bro_scene_SceneGraph_setDither(void* self, bool enabled) {
-    auto* g = graphOf(self);
-    if (g) g->setDither(enabled);
+// ---- 'ready' event listener watch -------------------------------------------
+
+struct ReadyWatch {
+    ev::Realm* realm = nullptr;
+    scene::SceneGraph* graphKey = nullptr;
+    std::weak_ptr<scene::SceneGraph::LivenessToken> token;
+    std::vector<ev::Persistent> listeners;
+    int wasCount = -1;
+    bool watching = false;
+    ev::Persistent tickFn;
+};
+
+std::unordered_map<scene::SceneGraph*, std::shared_ptr<ReadyWatch>>* readyWatches() {
+    thread_local auto* map = new std::unordered_map<scene::SceneGraph*, std::shared_ptr<ReadyWatch>>();
+    return map;
 }
 
-void bro_scene_SceneGraph_setFrameTarget(void* self, double ms) {
-    auto* g = graphOf(self);
-    if (g) g->setFrameTarget(static_cast<float>(ms));
-}
-
-void bro_scene_SceneGraph_setRenderScale(void* self, double scale) {
-    auto* g = graphOf(self);
-    if (g) g->setRenderScale(static_cast<float>(scale));
-}
-
-void bro_scene_SceneGraph_setMSAA(void* self, int32_t samples) {
-    auto* g = graphOf(self);
-    if (g) g->setMSAA(samples);
-}
-
-bool bro_scene_SceneGraph_setEnvironment(void* self, bool opts_panorama_given, const char* opts_panorama,
-                                        bool /*opts_cubeMap_given*/, const char* /*opts_cubeMap*/,
-                                        const double* /*opts_color*/, uint32_t /*opts_color_len*/,
-                                        bool opts_intensity_given, double opts_intensity,
-                                        bool opts_rotation_given, double opts_rotation,
-                                        bool opts_background_given, bool opts_background) {
-    auto* g = graphOf(self);
-    if (!g) return false;
-    bool loaded = true;
-    if (opts_panorama_given) {
-        if (opts_panorama && opts_panorama[0] != '\0') {
-            loaded = g->loadEnvironment(bro::bronze_host::readableAssetPath(opts_panorama));
+void dropRealmReadyWatches(ev::Realm* realm) {
+    auto* map = readyWatches();
+    for (auto it = map->begin(); it != map->end();) {
+        if (it->second->realm == realm) {
+            it->second->listeners.clear();
+            it->second->watching = false;
+            it = map->erase(it);
         } else {
-            g->clearEnvironment();
+            ++it;
         }
     }
-    if (opts_intensity_given) g->setEnvironmentIntensity(static_cast<float>(opts_intensity));
-    if (opts_rotation_given) g->setEnvironmentRotation(static_cast<float>(opts_rotation));
-    if (opts_background_given) g->renderer().setEnvironmentBackground(opts_background);
-    return loaded;
 }
 
-void bro_scene_SceneGraph_setFrustumCulling(void* self, bool enabled) {
-    auto* g = graphOf(self);
-    if (g) g->setFrustumCulling(enabled);
-}
-
-void bro_scene_SceneGraph_cullStats(void* self) {
-    auto* g = graphOf(self);
-    if (g) {
-        const auto& s = g->cullStats();
-        int rendered = s.meshDrawn + s.instancedDrawn + s.splatDrawn + s.particlesDrawn + s.billboardsDrawn + s.decalsDrawn;
-        int culled = s.meshCulled + s.instancedCulled + s.splatCulled + s.particlesCulled + s.billboardsCulled + s.decalsCulled;
-        tl_cullStatsSlot.renderedNodes = rendered;
-        tl_cullStatsSlot.culledNodes = culled;
-        tl_cullStatsSlot.totalNodes = rendered + culled;
-    } else {
-        tl_cullStatsSlot.renderedNodes = 0;
-        tl_cullStatsSlot.culledNodes = 0;
-        tl_cullStatsSlot.totalNodes = 0;
+void scheduleReadyTick(const std::shared_ptr<ReadyWatch>& w) {
+    ev::GlobalValue raf = ev::globalValue("requestAnimationFrame");
+    if (!raf.found || !ev::isFunction(raf.value)) return;
+    ev::Persistent rafFn(raf.value);
+    if (!ev::isFunction(w->tickFn.get())) {
+        std::weak_ptr<ReadyWatch> weakW = w;
+        w->tickFn.set(ev::makeFunction([weakW](Value, std::span<const Value>) -> Value {
+            auto watch = weakW.lock();
+            if (!watch) return ev::undefined();
+            auto tok = watch->token.lock();
+            if (!tok || !tok->graph || watch->listeners.empty()) {
+                watch->watching = false;
+                readyWatches()->erase(watch->graphKey);
+                return ev::undefined();
+            }
+            std::vector<std::string> pending;
+            tok->graph->renderer().pendingWork(pending);
+            int nowCount = static_cast<int>(pending.size());
+            if (nowCount == 0 && watch->wasCount != 0) {
+                ev::ObjectBuilder evt;
+                evt.set("type", ev::fromUtf8("ready"));
+                evt.set("pending", makeEmptyArray());
+                const ev::Persistent evtP(evt.get());
+                std::vector<ev::Persistent> copy = watch->listeners;
+                for (const auto& l : copy) {
+                    if (ev::isFunction(l.get())) {
+                        const Value arg = evtP.get();
+                        ev::call(l.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+                    }
+                }
+            }
+            watch->wasCount = nowCount;
+            if (!watch->listeners.empty() && watch->token.lock()) {
+                scheduleReadyTick(watch);
+            } else {
+                watch->watching = false;
+                readyWatches()->erase(watch->graphKey);
+            }
+            return ev::undefined();
+        }, 0));
     }
+    const Value arg = w->tickFn.get();
+    ev::call(rafFn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
 }
 
-int32_t bro_scene_SceneGraph_cullStats_totalNodes(void) {
-    return tl_cullStatsSlot.totalNodes;
+Value sgAddEventListener(Value self, std::span<const Value> a) {
+    if (a.size() < 2 || !ev::isFunction(a[1])) return ev::undefined();
+    const ev::Persistent selfP(self);
+    const ev::Persistent listenerP(a[1]);
+    std::string type = ev::toUtf8(a[0]);
+    if (type != "ready") return ev::undefined();
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+    auto tok = g->livenessToken();
+    if (!tok) return ev::undefined();
+
+    static std::once_flag s_hookOnce;
+    std::call_once(s_hookOnce, [] { ev::addRealmDestroyHook(&dropRealmReadyWatches); });
+
+    auto* map = readyWatches();
+    auto& w = (*map)[g];
+    if (!w) {
+        w = std::make_shared<ReadyWatch>();
+        w->realm = ev::currentRealm();
+        w->graphKey = g;
+        w->token = std::move(tok);
+    }
+    const uint64_t bits = ev::toBits(listenerP.get());
+    for (const auto& existing : w->listeners) {
+        if (ev::toBits(existing.get()) == bits) return ev::undefined();
+    }
+    w->listeners.push_back(listenerP);
+    if (!w->watching) {
+        w->watching = true;
+        scheduleReadyTick(w);
+    }
+    return ev::undefined();
 }
 
-int32_t bro_scene_SceneGraph_cullStats_renderedNodes(void) {
-    return tl_cullStatsSlot.renderedNodes;
+Value sgRemoveEventListener(Value self, std::span<const Value> a) {
+    if (a.size() < 2) return ev::undefined();
+    const ev::Persistent selfP(self);
+    const ev::Persistent listenerP(a[1]);
+    if (ev::toUtf8(a[0]) != "ready") return ev::undefined();
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+    auto* map = readyWatches();
+    auto it = map->find(g);
+    if (it == map->end()) return ev::undefined();
+
+    const uint64_t bits = ev::toBits(listenerP.get());
+    auto& ls = it->second->listeners;
+    for (size_t i = 0; i < ls.size(); ++i) {
+        if (ev::toBits(ls[i].get()) == bits) {
+            ls.erase(ls.begin() + static_cast<ptrdiff_t>(i));
+            break;
+        }
+    }
+    return ev::undefined();
 }
 
-int32_t bro_scene_SceneGraph_cullStats_culledNodes(void) {
-    return tl_cullStatsSlot.culledNodes;
+// ---- Post-processing & rendering setters -----------------------------------
+
+bool readFloatOpt(Value opts, const char* key, float& dst) {
+    Value v = ev::getProperty(opts, key);
+    if (ev::isUndefined(v)) return false;
+    dst = static_cast<float>(ev::toDouble(v));
+    return true;
 }
 
-const char* bro_scene_SceneGraph_pendingWorkJson(void* self) {
-    static thread_local std::string tl_pendingJson;
-    auto* g = graphOf(self);
-    if (!g) return "[]";
-    std::vector<std::string> pending;
-    g->renderer().pendingWork(pending);
-    tl_pendingJson = nlohmann::json(pending).dump();
-    return tl_pendingJson.c_str();
+Value sgSetTiltShift(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float blur = 1.0f, focus = 0.5f, range = 0.2f;
+    bool enabled = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        enabled |= readFloatOpt(opts.get(), "blur", blur);
+        enabled |= readFloatOpt(opts.get(), "focus", focus);
+        enabled |= readFloatOpt(opts.get(), "range", range);
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setTiltShift(enabled, focus, range, 0.1f, blur, 1.0f, 1.0f);
+    return ev::undefined();
 }
 
-int32_t bro_scene_SceneGraph_setDebugView(void* self, const char* name) {
-    auto* g = graphOf(self);
-    const int id = name && *name ? scene::debug_views::idOf(name) : 0;
-    if (g) g->renderer().setDebugView(id);
-    return id;
+Value sgSetBloom(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float thresh = 1.0f, inten = 1.0f, radius = 1.0f;
+    bool enabled = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        enabled |= readFloatOpt(opts.get(), "threshold", thresh);
+        enabled |= readFloatOpt(opts.get(), "intensity", inten);
+        enabled |= readFloatOpt(opts.get(), "radius", radius);
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setBloom(enabled, thresh, inten, radius);
+    return ev::undefined();
 }
 
-int32_t bro_scene_SceneGraph_setPendingWork(void* self, const char* kind, int32_t count) {
-    auto* g = graphOf(self);
-    if (g && kind && *kind) g->renderer().setPageWork(kind, count);
-    return count;
+Value sgSetSSAO(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float radius = 0.5f, bias = 0.025f, inten = 1.0f;
+    bool enabled = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        enabled |= readFloatOpt(opts.get(), "radius", radius);
+        enabled |= readFloatOpt(opts.get(), "bias", bias);
+        enabled |= readFloatOpt(opts.get(), "intensity", inten);
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSAO(enabled, radius, inten, bias);
+    return ev::undefined();
 }
 
-const char* bro_scene_SceneGraph_debugViewsJson(void* self) {
-    static thread_local std::string tl_viewsJson;
-    auto* g = graphOf(self);
-    nlohmann::json j;
-    const int shown = g ? g->renderer().debugView() : 0;
-    j["shown"] = shown ? nlohmann::json(scene::debug_views::nameOf(shown)) : nlohmann::json(nullptr);
-    j["views"] = scene::debug_views::names();
-    tl_viewsJson = j.dump();
-    return tl_viewsJson.c_str();
+Value sgSetSSR(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    if (a.empty() || !ev::isObject(a[0])) {
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSR(false, 30.0f, 48, 0.3f, 1.0f, 0.1f);
+        return ev::undefined();
+    }
+    const ev::Persistent opts(a[0]);
+    Value enV = ev::getProperty(opts.get(), "enabled");
+    if (!ev::isUndefined(enV) && !ev::toBool(enV)) {
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSR(false, 30.0f, 48, 0.3f, 1.0f, 0.1f);
+        return ev::undefined();
+    }
+    float maxDist = 30.0f, thickness = 0.3f, intensity = 1.0f, edgeFade = 0.1f;
+    int32_t steps = 48;
+    Value stepsV = ev::getProperty(opts.get(), "steps");
+    if (ev::isUndefined(stepsV)) stepsV = ev::getProperty(opts.get(), "stepCount");
+    if (!ev::isUndefined(stepsV)) steps = satCast<int32_t>(ev::toDouble(stepsV));
+    readFloatOpt(opts.get(), "maxDistance", maxDist);
+    readFloatOpt(opts.get(), "thickness", thickness);
+    readFloatOpt(opts.get(), "intensity", intensity);
+    readFloatOpt(opts.get(), "edgeFade", edgeFade);
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSR(true, maxDist, steps, thickness, intensity, edgeFade);
+    return ev::undefined();
 }
 
-const char* bro_scene_SceneGraph_cullStatsJson(void* self) {
-    auto* g = graphOf(self);
-    static thread_local std::string tl_cullJson;
-    if (!g) return "{}";
+Value sgSetDepthOfField(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    float focus = 10.0f, range = 5.0f, maxBlur = 1.0f;
+    bool enabled = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        enabled |= readFloatOpt(opts.get(), "focusDistance", focus);
+        enabled |= readFloatOpt(opts.get(), "focalLength", range);
+        enabled |= readFloatOpt(opts.get(), "maxBlur", maxBlur);
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setDepthOfField(enabled, focus, range, maxBlur);
+    return ev::undefined();
+}
+
+Value sgSetColorLUT(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0]) || !ev::isObject(a[0])) {
+        auto* g = unwrapSceneGraph(selfP.get());
+        if (!g) return ev::fromBool(false);
+        g->clearColorLUT();
+        return ev::fromBool(true);
+    }
+    const ev::Persistent opts(a[0]);
+    std::string path;
+    Value pV = ev::getProperty(opts.get(), "path");
+    if (!ev::isUndefined(pV) && !ev::isNull(pV) && ev::toBool(pV)) path = ev::toUtf8(pV);
+    else {
+        Value tV = ev::getProperty(opts.get(), "texture");
+        if (!ev::isUndefined(tV) && !ev::isNull(tV) && ev::toBool(tV)) path = ev::toUtf8(tV);
+    }
+    Value sV = ev::getProperty(opts.get(), "size");
+    int32_t size = !ev::isUndefined(sV) ? satCast<int32_t>(ev::toDouble(sV)) : 0;
+    Value aV = ev::getProperty(opts.get(), "amount");
+    if (ev::isUndefined(aV)) aV = ev::getProperty(opts.get(), "intensity");
+    float amount = !ev::isUndefined(aV) ? static_cast<float>(ev::toDouble(aV)) : 1.0f;
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::fromBool(false);
+    if (!path.empty()) return ev::fromBool(g->loadColorLUT(readableAssetPath(path), size, amount));
+    g->clearColorLUT();
+    return ev::fromBool(true);
+}
+
+Value sgSetEnvironment(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0])) {
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->clearEnvironment();
+        return ev::fromBool(true);
+    }
+    if (!ev::isObject(a[0])) return ev::fromBool(false);
+    const ev::Persistent opts(a[0]);
+
+    bool panoGiven = false;
+    std::string pano;
+    Value panoV = ev::getProperty(opts.get(), "panorama");
+    if (ev::isUndefined(panoV)) panoV = ev::getProperty(opts.get(), "hdr");
+    if (!ev::isUndefined(panoV)) {
+        panoGiven = true;
+        pano = ev::toUtf8(panoV);
+    }
+    bool intenGiven = false;
+    float inten = 1.0f;
+    Value intenV = ev::getProperty(opts.get(), "intensity");
+    if (!ev::isUndefined(intenV)) { intenGiven = true; inten = static_cast<float>(ev::toDouble(intenV)); }
+
+    bool rotGiven = false;
+    float rot = 0.0f;
+    Value rotV = ev::getProperty(opts.get(), "rotation");
+    if (!ev::isUndefined(rotV)) { rotGiven = true; rot = static_cast<float>(ev::toDouble(rotV)); }
+
+    bool bgGiven = false;
+    bool bg = false;
+    Value bgV = ev::getProperty(opts.get(), "background");
+    if (!ev::isUndefined(bgV)) { bgGiven = true; bg = ev::toBool(bgV); }
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::fromBool(false);
+    bool loaded = true;
+    if (panoGiven) {
+        if (!pano.empty()) loaded = g->loadEnvironment(readableAssetPath(pano));
+        else g->clearEnvironment();
+    }
+    if (intenGiven) g->setEnvironmentIntensity(inten);
+    if (rotGiven) g->setEnvironmentRotation(rot);
+    if (bgGiven) g->renderer().setEnvironmentBackground(bg);
+    return ev::fromBool(loaded);
+}
+
+Value sgCullStats(Value self, std::span<const Value>) {
+    auto* g = unwrapSceneGraph(self);
+    if (!g || !g->root()) return ev::null();
     const auto& s = g->cullStats();
     int rendered = s.meshDrawn + s.instancedDrawn + s.splatDrawn + s.particlesDrawn + s.billboardsDrawn + s.decalsDrawn;
     int culled = s.meshCulled + s.instancedCulled + s.splatCulled + s.particlesCulled + s.billboardsCulled + s.decalsCulled;
-    nlohmann::json j;
-    j["totalNodes"] = rendered + culled;
-    j["renderedNodes"] = rendered;
-    j["culledNodes"] = culled;
-    j["meshDrawn"] = s.meshDrawn;
-    j["meshCulled"] = s.meshCulled;
-    j["instancedDrawn"] = s.instancedDrawn;
-    j["instancedCulled"] = s.instancedCulled;
-    j["splatDrawn"] = s.splatDrawn;
-    j["splatCulled"] = s.splatCulled;
-    j["particlesDrawn"] = s.particlesDrawn;
-    j["particlesCulled"] = s.particlesCulled;
-    j["billboardsDrawn"] = s.billboardsDrawn;
-    j["billboardsCulled"] = s.billboardsCulled;
-    j["decalsDrawn"] = s.decalsDrawn;
-    j["decalsCulled"] = s.decalsCulled;
-    j["pipelineSkips"] = s.pipelineSkips;
-    j["shadowDrawn"] = s.shadowDrawn;
-    j["shadowCulled"] = s.shadowCulled;
-    j["shadowPagesNeeded"] = s.shadowPagesNeeded;
-    j["shadowPagesResident"] = s.shadowPagesResident;
-    j["shadowPagesDrawn"] = s.shadowPagesDrawn;
-    j["shadowPagesDynamic"] = s.shadowPagesDynamic;
-    j["shadowPagesWanted"] = s.shadowPagesWanted;
-    j["shadowPagesEvicted"] = s.shadowPagesEvicted;
-    j["shadowPagesBuilding"] = s.shadowPagesBuilding;
-    j["shadowViews"] = s.shadowViews;
-    j["worldBudgetMs"] = s.worldBudgetMs;
-    j["worldSpentMs"] = s.worldSpentMs;
-    j["worldJobs"] = s.worldJobs;
-    j["worldQueued"] = s.worldQueued;
-    j["worldWorstError"] = s.worldWorstError;
-    j["worldKindMs"] = nlohmann::json::object();
-    for (const auto& [name, ms] : s.worldKindMs) j["worldKindMs"][name] = ms;
-    j["exposureEv"] = s.exposureEv;
-    j["meteredEv"] = s.meteredEv;
-    j["exposureScale"] = s.exposureScale;
-    tl_cullJson = j.dump();
-    return tl_cullJson.c_str();
-}
-
-void bro_scene_SceneGraph_clear(void* self) {
-    auto* g = graphOf(self);
-    if (!g) return;
-    auto* root = g->root();
-    if (!root) return;
-    while (!root->children().empty()) {
-        g->destroyNode(root->children().back());
+    ev::ObjectBuilder j;
+    j.set("totalNodes", rendered + culled);
+    j.set("renderedNodes", rendered);
+    j.set("culledNodes", culled);
+    j.set("meshDrawn", s.meshDrawn);
+    j.set("meshCulled", s.meshCulled);
+    j.set("instancedDrawn", s.instancedDrawn);
+    j.set("instancedCulled", s.instancedCulled);
+    j.set("splatDrawn", s.splatDrawn);
+    j.set("splatCulled", s.splatCulled);
+    j.set("particlesDrawn", s.particlesDrawn);
+    j.set("particlesCulled", s.particlesCulled);
+    j.set("billboardsDrawn", s.billboardsDrawn);
+    j.set("billboardsCulled", s.billboardsCulled);
+    j.set("decalsDrawn", s.decalsDrawn);
+    j.set("decalsCulled", s.decalsCulled);
+    j.set("pipelineSkips", s.pipelineSkips);
+    j.set("shadowDrawn", s.shadowDrawn);
+    j.set("shadowCulled", s.shadowCulled);
+    j.set("shadowPagesNeeded", s.shadowPagesNeeded);
+    j.set("shadowPagesResident", s.shadowPagesResident);
+    j.set("shadowPagesDrawn", s.shadowPagesDrawn);
+    j.set("shadowPagesDynamic", s.shadowPagesDynamic);
+    j.set("shadowPagesWanted", s.shadowPagesWanted);
+    j.set("shadowPagesEvicted", s.shadowPagesEvicted);
+    j.set("shadowPagesBuilding", s.shadowPagesBuilding);
+    j.set("shadowViews", s.shadowViews);
+    j.set("worldBudgetMs", s.worldBudgetMs);
+    j.set("worldSpentMs", s.worldSpentMs);
+    j.set("worldJobs", s.worldJobs);
+    j.set("worldQueued", s.worldQueued);
+    j.set("worldWorstError", s.worldWorstError);
+    {
+        ev::ObjectBuilder kindMs;
+        for (const auto& [name, ms] : s.worldKindMs) {
+            kindMs.set(name, ev::fromDouble(ms));
+        }
+        j.set("worldKindMs", kindMs.get());
     }
+    j.set("exposureEv", s.exposureEv);
+    j.set("meteredEv", s.meteredEv);
+    j.set("exposureScale", s.exposureScale);
+    return j.get();
 }
 
+Value sgReloadShaders(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    std::vector<std::pair<std::string, std::string>> sources;
+    if (!a.empty() && !ev::isUndefined(a[0])) {
+        if (ev::isNull(a[0]) || !ev::isObject(a[0])) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.reloadShaders: sources is an object of { name: source }");
+        }
+        const ev::Persistent srcObj(a[0]);
+        for (const std::string& k : ownObjectKeys(srcObj.get())) {
+            Value v = ev::getProperty(srcObj.get(), k);
+            if (ev::isString(v)) sources.emplace_back(k, ev::toUtf8(v));
+        }
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) {
+        g->reloadShaders(sources);
+    }
+    return selfP.get();
+}
 
-bool bro_scene_SceneGraph_raycast(void* self, const double* origin, uint32_t origin_len,
-                                  const double* direction, uint32_t direction_len) {
-    auto* g = graphOf(self);
-    if (!g || !origin || origin_len < 3 || !direction || direction_len < 3) return false;
+Value sgProbe(Value self, std::span<const Value> a) {
+    if (a.size() < 2 || !ev::isNumber(a[0]) || !ev::isNumber(a[1])) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.probe: (x, y) pixel coordinates are required");
+    }
+    int32_t x = satCast<int32_t>(ev::toDouble(a[0]));
+    int32_t y = satCast<int32_t>(ev::toDouble(a[1]));
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::createObject();
 
-    bromath::Vec3 o{static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])};
-    bromath::Vec3 d{static_cast<float>(direction[0]), static_cast<float>(direction[1]), static_cast<float>(direction[2])};
+    const auto results = g->probe(x, y);
+    ev::ObjectBuilder out;
+    ev::ObjectBuilder nodesObj;
+    std::unordered_set<std::string> topKeys;
+
+    auto makeProbeVal = [](const scene::SceneProbeValue& pv) -> Value {
+        if (pv.components <= 1) return ev::fromDouble(pv.values[0]);
+        ev::ArrayBuilder ab;
+        for (int c = 0; c < pv.components; ++c) ab.push(ev::fromDouble(pv.values[c]));
+        return ab.get();
+    };
+
+    for (const auto& r : results) {
+        ev::ObjectBuilder nodeObj;
+        for (const auto& pv : r.values) {
+            ev::Persistent valP(makeProbeVal(pv));
+            nodeObj.set(pv.name, valP.get());
+            out.set(pv.name, valP.get());
+            topKeys.insert(pv.name);
+        }
+        const ev::Persistent nodeObjP(nodeObj.get());
+        nodesObj.set(r.nodeName, nodeObjP.get());
+        if (!topKeys.contains(r.nodeName)) {
+            out.set(r.nodeName, nodeObjP.get());
+            topKeys.insert(r.nodeName);
+        }
+    }
+    out.set("nodes", nodesObj.get());
+    return out.get();
+}
+
+Value sgRaycast(Value self, std::span<const Value> a) {
+    if (a.empty() || ev::isUndefined(a[0])) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycast: origin is required");
+    }
+    if (a.size() < 2 || ev::isUndefined(a[1])) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycast: direction is required");
+    }
+    const ev::Persistent selfP(self);
+    const ev::Persistent origP(a[0]);
+    const ev::Persistent dirP(a[1]);
+    bool hasMax = a.size() >= 3 && !ev::isUndefined(a[2]);
+    double maxDist = hasMax ? ev::toDouble(a[2]) : 0.0;
+
+    std::vector<double> originV, dirV;
+    if (!readSceneDoubles(origP.get(), originV) || originV.size() < 3 ||
+        !readSceneDoubles(dirP.get(), dirV) || dirV.size() < 3) {
+        return ev::null();
+    }
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || !g->root()) return ev::null();
+
+    bromath::Vec3 o{static_cast<float>(originV[0]), static_cast<float>(originV[1]), static_cast<float>(originV[2])};
+    bromath::Vec3 d{static_cast<float>(dirV[0]), static_cast<float>(dirV[1]), static_cast<float>(dirV[2])};
     d = bromath::vnorm(d);
-    if (bromath::vlen2(d) < 1e-12f) return false;
+    if (bromath::vlen2(d) < 1e-12f) return ev::null();
 
     float closestDist = 1e30f;
     scene::SceneNode* closestNode = nullptr;
-    bromath::Vec3 closestWorldPoint;
-    bromath::Vec3 closestWorldNormal;
+    bromath::Vec3 closestWorldPoint{0, 0, 0};
+    bromath::Vec3 closestWorldNormal{0, 1, 0};
+    int32_t closestInstance = -1;
 
     auto tryMesh = [&](const PickFrame& f, const bromesh::MeshData& md,
                        const bromath::AABB3& lb, auto&& bvhOf) -> bool {
@@ -416,7 +618,6 @@ bool bro_scene_SceneGraph_raycast(void* self, const double* origin, uint32_t ori
         return true;
     };
 
-    int32_t closestInstance = -1;
     g->root()->traverse([&](scene::SceneNode* node) {
         if (!node || !node->visible()) return;
         if (node->type() == scene::SceneNode::Type::Mesh) {
@@ -449,199 +650,331 @@ bool bro_scene_SceneGraph_raycast(void* self, const double* origin, uint32_t ori
         }
     });
 
+    if (!closestNode || (hasMax && static_cast<double>(closestDist) > maxDist)) return ev::null();
 
-    if (closestNode) {
-        tl_raycastSlot.node = closestNode;
-        tl_raycastSlot.graph = g;
-        tl_raycastSlot.point = closestWorldPoint;
-        tl_raycastSlot.normal = closestWorldNormal;
-        tl_raycastSlot.distance = closestDist;
-        tl_raycastSlot.instance = closestInstance;
-        return true;
+    const ev::Persistent nodeVal(wrapSceneNodeValue(closestNode, g));
+    ev::ObjectBuilder res;
+    res.set("hit", true);
+    res.set("node", nodeVal.get());
+    res.set("point", makeSceneNumArray({closestWorldPoint.x, closestWorldPoint.y, closestWorldPoint.z}));
+    res.set("normal", makeSceneNumArray({closestWorldNormal.x, closestWorldNormal.y, closestWorldNormal.z}));
+    res.set("distance", static_cast<double>(closestDist));
+    if (closestInstance >= 0) res.set("instance", closestInstance);
+    return res.get();
+}
+
+Value sgUnprojectLocal(Value self, std::span<const Value> a) {
+    if (a.size() < 2 || ev::isUndefined(a[0]) || ev::isUndefined(a[1])) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.unprojectLocal: x and y are required");
     }
-    return false;
-}
-
-void* bro_scene_SceneGraph_raycast_node(void) {
-    return tl_raycastSlot.node ? wrapNode(tl_raycastSlot.node, tl_raycastSlot.graph) : nullptr;
-}
-
-void bro_scene_SceneGraph_raycast_point(bronze_native_buffer* out) {
-    tl_vec3Buf[0] = tl_raycastSlot.point.x;
-    tl_vec3Buf[1] = tl_raycastSlot.point.y;
-    tl_vec3Buf[2] = tl_raycastSlot.point.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneGraph_raycast_normal(bronze_native_buffer* out) {
-    tl_vec3Buf[0] = tl_raycastSlot.normal.x;
-    tl_vec3Buf[1] = tl_raycastSlot.normal.y;
-    tl_vec3Buf[2] = tl_raycastSlot.normal.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-double bro_scene_SceneGraph_raycast_distance(void) {
-    return tl_raycastSlot.distance;
-}
-
-int32_t bro_scene_SceneGraph_raycast_instance(void) {
-    return tl_raycastSlot.instance;
-}
-
-// The graph's own view/projection answer both directions, whichever way the
-// camera was set: scene.setCamera / setCameraQuat / setCameraOrtho write them
-// directly, and an active CameraNode writes them the same way.
-void bro_scene_SceneGraph_unprojectLocal(void* self, double x, double y, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!out) return;
+    const ev::Persistent selfP(self);
+    double x = ev::toDouble(a[0]);
+    double y = ev::toDouble(a[1]);
+    auto* g = unwrapSceneGraph(selfP.get());
     bromath::Vec3 origin, dir;
-    if (g && std::isfinite(x) && std::isfinite(y) &&
-        g->unprojectLocal(static_cast<float>(x), static_cast<float>(y), origin, dir)) {
-        tl_unprojectBuf[0] = origin.x;
-        tl_unprojectBuf[1] = origin.y;
-        tl_unprojectBuf[2] = origin.z;
-        tl_unprojectBuf[3] = dir.x;
-        tl_unprojectBuf[4] = dir.y;
-        tl_unprojectBuf[5] = dir.z;
-        copyBuffer(tl_unprojectBuf, 6, out);
-    } else {
-        copyBuffer<double>(nullptr, 0, out);
+    if (!g || !std::isfinite(x) || !std::isfinite(y) ||
+        !g->unprojectLocal(static_cast<float>(x), static_cast<float>(y), origin, dir)) {
+        return ev::null();
     }
+    ev::ObjectBuilder res;
+    res.set("origin", makeSceneNumArray({origin.x, origin.y, origin.z}));
+    res.set("dir", makeSceneNumArray({dir.x, dir.y, dir.z}));
+    return res.get();
 }
 
-void bro_scene_SceneGraph_projectLocal(void* self, double x, double y, double z, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!out) return;
+Value sgProjectLocal(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    double x = 0.0, y = 0.0, z = 0.0;
+    std::vector<double> pts;
+    if (!a.empty() && ev::isObject(a[0]) && readSceneDoubles(a[0], pts)) {
+        if (pts.size() < 3) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.projectLocal: x, y and z are required");
+        }
+        x = pts[0]; y = pts[1]; z = pts[2];
+    } else {
+        if (a.size() < 3 || ev::isUndefined(a[0]) || ev::isUndefined(a[1]) || ev::isUndefined(a[2])) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.projectLocal: x, y and z are required");
+        }
+        const ev::Persistent p1(a[1]), p2(a[2]);
+        x = ev::toDouble(a[0]);
+        y = ev::toDouble(p1.get());
+        z = ev::toDouble(p2.get());
+    }
+    auto* g = unwrapSceneGraph(selfP.get());
     float px = 0.0f, py = 0.0f, depth = 0.0f;
-    if (g && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) &&
-        g->projectLocal(bromath::Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)),
-                        px, py, depth)) {
-        tl_unprojectBuf[0] = px;
-        tl_unprojectBuf[1] = py;
-        tl_unprojectBuf[2] = depth;
-        copyBuffer(tl_unprojectBuf, 3, out);
-    } else {
-        copyBuffer<double>(nullptr, 0, out);
+    if (!g || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+        !g->projectLocal(bromath::Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)),
+                         px, py, depth)) {
+        return ev::null();
     }
+    ev::ObjectBuilder res;
+    res.set("x", static_cast<double>(px));
+    res.set("y", static_cast<double>(py));
+    res.set("depth", static_cast<double>(depth));
+    res.set("behind", !(depth > 1e-6f));
+    return res.get();
 }
 
-void bro_scene_SceneGraph_bindAudioListenerToCamera(void* self, bool bind) {
-    auto* g = graphOf(self);
-    if (g) engine::SceneAudioSync::bindAudioListenerToCamera(g->livenessToken(), g, bind);
-}
-
-void bro_scene_SceneGraph_detachAIWorld(void* self) {
-    auto* g = graphOf(self);
-    if (g) g->detachAIWorld();
-}
-
-// --- Manual helpers for captureFrame, toImageData, createMesh, etc. ----------
-
-void bro_scene_SceneGraph_render(void* self) {
-    auto* g = graphOf(self);
-    // (captureFrame's: the frame is read back at once. A scene it samples
-    // (asTexture) whose last frame skipped a draw is redrawn first.)
-    if (!g) return;
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
-    g->renderForRead();
-}
-
-double bro_scene_SceneGraph_canvasWidth(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->canvasWidth() : 0.0;
-}
-
-double bro_scene_SceneGraph_canvasHeight(void* self) {
-    auto* g = graphOf(self);
-    return g ? g->canvasHeight() : 0.0;
-}
-
-void bro_scene_SceneGraph_setCanvasSize(void* self, double w, double h) {
-    auto* g = graphOf(self);
-    if (g) g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
-}
-
-void bro_scene_SceneGraph_readTonemapPixels(void* self, bronze_native_buffer* out) {
-    auto* g = graphOf(self);
-    if (!g) { copyBuffer<uint8_t>(nullptr, 0, out); return; }
-    // The last render read back, once its skipped draws are in.
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
-    int w = 0, h = 0;
-    tl_tonemapPixels = g->readTonemapPixelsRGBA(w, h);
-    tl_tonemapW = w;
-    tl_tonemapH = h;
-    copyBuffer(tl_tonemapPixels.data(), static_cast<uint32_t>(tl_tonemapPixels.size()), out);
-}
-
-void bro_scene_SceneGraph_setInspect(void* self, bool on) {
-    if (auto* g = graphOf(self)) g->renderer().setInspect(on);
-}
-
-void bro_scene_SceneGraph_inspectFrame(void* self, int32_t image, bronze_native_buffer* out) {
-    // The frame a flush left pending is drawn first, as every read does.
+Value sgInspectFrame(Value self, std::span<const Value> a) {
+    int image = (!a.empty()) ? inspectImageKindOf(a[0]) : 0;
     if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
     std::vector<double> stats;
-    tl_inspectPixels.clear();
-    if (auto* g = graphOf(self)) g->renderer().inspectFrame(image, stats, tl_inspectPixels);
-    transferBuffer(std::move(stats), out);
+    std::vector<uint8_t> px;
+    if (auto* g = unwrapSceneGraph(self)) g->renderer().inspectFrame(image, stats, px);
+    if (stats.size() < kInspectStatStride) return ev::null();
+
+    ev::Persistent outP(buildInspectStats(stats, 0));
+    if (image != 0) {
+        Value imgVal = px.empty() ? ev::null() : makeUint8Array(px);
+        outP.set(ev::setProperty(outP.get(), "image", imgVal));
+    }
+    return outP.get();
 }
 
-void bro_scene_SceneGraph_inspectImage(bronze_native_buffer* out) {
-    copyBuffer(tl_inspectPixels.data(), static_cast<uint32_t>(tl_inspectPixels.size()), out);
-}
-
-const char* bro_scene_SceneGraph_recordInspect(void* self, const char* path, int32_t scale) {
-    static thread_local std::string tl_error;
-    tl_error.clear();
-    auto* g = graphOf(self);
-    if (!g) return tl_error.c_str();
-    // (Its first render, if none was drawn yet, so the renderer is there.)
-    if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
-    g->renderer().recordInspect(path ? path : "", scale, tl_error);
-    return tl_error.c_str();
-}
-
-bool bro_scene_SceneGraph_keepInspect(void* self) {
-    // The frame a flush left pending is drawn first, as every read does.
-    if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
-    auto* g = graphOf(self);
-    return g && g->renderer().keepInspect();
-}
-
-double bro_scene_SceneGraph_stopInspectRecording(void* self) {
-    auto* g = graphOf(self);
-    return g ? static_cast<double>(g->renderer().stopInspectRecording()) : 0.0;
-}
-
-static thread_local std::string tl_recordingError;
-static thread_local std::vector<std::vector<uint8_t>> tl_recordingImages;
-
-void bro_scene_SceneGraph_inspectRecording(const char* path, int32_t image, const double* frames, uint32_t frames_len,
-                                           bronze_native_buffer* out) {
-    tl_recordingError.clear();
+Value sgInspectRecording(Value, std::span<const Value> a) {
+    const ev::Persistent optsP(a.size() >= 2 ? a[1] : ev::undefined());
+    std::string path = a.empty() ? "undefined" : ev::toUtf8(a[0]);
+    int image = inspectImageKindOf(optsP.get());
     std::vector<uint32_t> wanted;
-    for (uint32_t i = 0; i < frames_len; ++i)
-        if (frames[i] >= 0.0) wanted.push_back(static_cast<uint32_t>(frames[i]));
+    if (image != 0 && ev::isObject(optsP.get())) {
+        std::vector<double> framesV;
+        if (readSceneDoubles(ev::getProperty(optsP.get(), "frames"), framesV)) {
+            for (double f : framesV) {
+                if (f >= 0.0) wanted.push_back(static_cast<uint32_t>(f));
+            }
+        }
+    }
     const auto kind = image == 2 ? scene::vk::ViewInspector::Image::Normals
                     : image == 1 ? scene::vk::ViewInspector::Image::Change
                                  : scene::vk::ViewInspector::Image::None;
     std::vector<double> stats;
+    std::vector<std::vector<uint8_t>> images;
     uint32_t w = 0, h = 0;
-    scene::vk::inspectRecording(path ? path : "", kind, wanted, stats, tl_recordingImages, w, h, tl_recordingError);
-    transferBuffer(std::move(stats), out);
+    std::string err;
+    scene::vk::inspectRecording(path, kind, wanted, stats, images, w, h, err);
+    if (!err.empty()) return ev::throwError("inspectRecording: " + err);
+
+    ev::ArrayBuilder framesArr;
+    for (size_t at = 0; at + kInspectStatStride <= stats.size(); at += kInspectStatStride) {
+        framesArr.push(buildInspectStats(stats, at));
+    }
+    ev::ObjectBuilder out;
+    out.set("frames", framesArr.get());
+    if (image != 0) {
+        ev::ArrayBuilder imgsArr;
+        for (size_t k = 0; k < wanted.size(); ++k) {
+            if (k < images.size() && !images[k].empty()) {
+                imgsArr.push(makeUint8Array(images[k]));
+            } else {
+                imgsArr.push(ev::null());
+            }
+        }
+        out.set("images", imgsArr.get());
+    }
+    return out.get();
 }
 
-const char* bro_scene_SceneGraph_inspectRecordingError(void) { return tl_recordingError.c_str(); }
-
-void bro_scene_SceneGraph_inspectRecordingImage(int32_t k, bronze_native_buffer* out) {
-    static const std::vector<uint8_t> none;
-    const std::vector<uint8_t>& px = k >= 0 && static_cast<size_t>(k) < tl_recordingImages.size()
-                                         ? tl_recordingImages[static_cast<size_t>(k)]
-                                         : none;
-    copyBuffer(px.data(), static_cast<uint32_t>(px.size()), out);
+Value sgCaptureFrame(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || g->parked()) {
+        return ev::throwError("captureFrame: the scene is detached; attachTo a canvas of the document first");
+    }
+    if (a.size() >= 2 && !ev::isUndefined(a[0]) && !ev::isUndefined(a[1])) {
+        const ev::Persistent hP(a[1]);
+        double w = ev::toDouble(a[0]);
+        double h = ev::toDouble(hP.get());
+        g = unwrapSceneGraph(selfP.get());
+        if (!g || g->parked()) {
+            return ev::throwError("captureFrame: the scene is detached; attachTo a canvas of the document first");
+        }
+        g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
+    }
+    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    g->renderForRead();
+    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    int w = 0, h = 0;
+    std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
+    if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
+    return makeImageDataValue(w, h, pixels.data());
 }
 
-int32_t bro_scene_SceneGraph_readTonemapWidth(void) { return tl_tonemapW; }
-int32_t bro_scene_SceneGraph_readTonemapHeight(void) { return tl_tonemapH; }
+}  // namespace
 
-}  // extern "C"
+void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
+    sg.rawMethod("setTiltShift", 1, sgSetTiltShift);
+    sg.rawMethod("setBloom", 1, sgSetBloom);
+    sg.rawMethod("setSSAO", 1, sgSetSSAO);
+    sg.rawMethod("setSSR", 1, sgSetSSR);
+    sg.rawMethod("setDepthOfField", 1, sgSetDepthOfField);
+    sg.rawMethod("setColorLUT", 1, sgSetColorLUT);
+
+    sg.rawMethod("setFXAA", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setFXAA: enabled is required");
+        if (auto* g = unwrapSceneGraph(self)) g->setFXAA(ev::toBool(a[0]));
+        return ev::undefined();
+    });
+    sg.rawMethod("setGroundBounce", 1, [](Value self, std::span<const Value> a) -> Value {
+        std::vector<double> c;
+        if (!a.empty() && readSceneDoubles(a[0], c) && c.size() >= 3) {
+            if (auto* g = unwrapSceneGraph(self)) g->setGroundBounce(static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2]));
+        } else if (auto* g = unwrapSceneGraph(self)) {
+            g->setGroundBounce(0.0f, 0.0f, 0.0f);
+        }
+        return ev::undefined();
+    });
+    sg.rawMethod("setDither", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setDither: enabled is required");
+        if (auto* g = unwrapSceneGraph(self)) g->setDither(ev::toBool(a[0]));
+        return ev::undefined();
+    });
+    sg.rawMethod("setFrameTarget", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setFrameTarget: ms is required");
+        const ev::Persistent selfP(self);
+        double ms = ev::toDouble(a[0]);
+        if (!std::isfinite(ms)) ms = 0.0;
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setFrameTarget(static_cast<float>(ms));
+        return ev::undefined();
+    });
+    sg.rawMethod("setRenderScale", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setRenderScale: scale is required");
+        const ev::Persistent selfP(self);
+        double scale = ev::toDouble(a[0]);
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setRenderScale(static_cast<float>(scale));
+        return ev::undefined();
+    });
+    sg.rawMethod("setMSAA", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setMSAA: samples is required");
+        const ev::Persistent selfP(self);
+        int32_t samples = satCast<int32_t>(ev::toDouble(a[0]));
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setMSAA(samples);
+        return ev::undefined();
+    });
+    sg.rawMethod("setEnvironment", 1, sgSetEnvironment);
+    sg.rawMethod("setFrustumCulling", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.setFrustumCulling: enabled is required");
+        if (auto* g = unwrapSceneGraph(self)) g->setFrustumCulling(ev::toBool(a[0]));
+        return ev::undefined();
+    });
+
+    sg.rawMethod("cullStats", 0, sgCullStats);
+
+    sg.rawMethod("clear", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        auto* root = g ? g->root() : nullptr;
+        if (root) {
+            while (!root->children().empty()) g->destroyNode(root->children().back());
+        }
+        return ev::undefined();
+    });
+
+    sg.rawMethod("pendingWork", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        if (!g) return makeEmptyArray();
+        std::vector<std::string> pending;
+        g->renderer().pendingWork(pending);
+        return ev::hostArrayOf(pending.size(), [&](size_t i) { return ev::fromUtf8(pending[i]); });
+    });
+
+    sg.rawMethod("setDebugView", 1, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent selfP(self);
+        std::string name;
+        if (!a.empty() && !ev::isNull(a[0]) && !ev::isUndefined(a[0])) {
+            if (!ev::isString(a[0])) {
+                return ev::throwTypeError("bro.scene.SceneGraph.prototype.setDebugView: name is a string or null");
+            }
+            name = ev::toUtf8(a[0]);
+        }
+        const int id = !name.empty() ? scene::debug_views::idOf(name.c_str()) : 0;
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->renderer().setDebugView(id);
+        return ev::undefined();
+    });
+
+    sg.rawMethod("setPendingWork", 2, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent selfP(self);
+        if (a.empty() || !ev::isString(a[0])) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.setPendingWork: kind is a non-empty string");
+        }
+        std::string kind = ev::toUtf8(a[0]);
+        if (kind.empty()) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.setPendingWork: kind is a non-empty string");
+        }
+        double c = (a.size() >= 2 && !ev::isUndefined(a[1])) ? ev::toDouble(a[1]) : 0.0;
+        int32_t count = std::isfinite(c) ? std::max<int32_t>(0, satCast<int32_t>(std::floor(c))) : 0;
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->renderer().setPageWork(kind.c_str(), count);
+        return ev::undefined();
+    });
+
+    sg.rawMethod("debugViews", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        const int shown = g ? g->renderer().debugView() : 0;
+        const auto& names = scene::debug_views::names();
+        ev::ObjectBuilder out;
+        out.set("shown", shown ? ev::fromUtf8(scene::debug_views::nameOf(shown)) : ev::null());
+        out.set("views", ev::hostArrayOf(names.size(), [&](size_t i) { return ev::fromUtf8(names[i]); }));
+        return out.get();
+    });
+
+    sg.rawMethod("reloadShaders", 1, sgReloadShaders);
+    sg.rawMethod("probe", 2, sgProbe);
+    sg.rawMethod("addEventListener", 2, sgAddEventListener);
+    sg.rawMethod("removeEventListener", 2, sgRemoveEventListener);
+    sg.rawMethod("raycast", 3, sgRaycast);
+    sg.rawMethod("unprojectLocal", 2, sgUnprojectLocal);
+    sg.rawMethod("projectLocal", 3, sgProjectLocal);
+
+    sg.rawMethod("bindAudioListenerToCamera", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.bindAudioListenerToCamera: bind is required");
+        if (auto* g = unwrapSceneGraph(self)) engine::SceneAudioSync::bindAudioListenerToCamera(g->livenessToken(), g, ev::toBool(a[0]));
+        return ev::undefined();
+    });
+    sg.rawMethod("asTexture", 0, [](Value self, std::span<const Value>) -> Value {
+        auto scn = std::make_shared<ev::Persistent>(self);
+        ev::ObjectBuilder b;
+        b.set("_scene", scn->get());
+        b.accessor("valid", [scn](Value, std::span<const Value>) -> Value { return ev::fromBool(unwrapSceneGraph(scn->get()) != nullptr); });
+        return b.get();
+    });
+    sg.rawMethod("toImageData", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        if (!g) return ev::null();
+        if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+        int w = 0, h = 0;
+        std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
+        return (pixels.empty() || w <= 0 || h <= 0) ? ev::null() : makeImageDataValue(w, h, pixels.data());
+    });
+    sg.rawMethod("setInspect", 1, [](Value self, std::span<const Value> a) -> Value {
+        if (auto* g = unwrapSceneGraph(self)) g->renderer().setInspect(!a.empty() && ev::toBool(a[0]));
+        return ev::undefined();
+    });
+    sg.rawMethod("inspectFrame", 1, sgInspectFrame);
+    sg.rawMethod("recordInspect", 2, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent selfP(self), optsP(a.size() >= 2 ? a[1] : ev::undefined());
+        std::string path = a.empty() ? "undefined" : ev::toUtf8(a[0]);
+        int32_t scale = 2;
+        if (ev::isObject(optsP.get())) {
+            Value sV = ev::getProperty(optsP.get(), "scale");
+            if (!ev::isUndefined(sV)) scale = satCast<int32_t>(ev::toDouble(sV));
+        }
+        auto* g = unwrapSceneGraph(selfP.get());
+        if (!g) return ev::undefined();
+        if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
+        std::string err;
+        g->renderer().recordInspect(path, scale, err);
+        if (!err.empty()) return ev::throwError("recordInspect: " + err);
+        return ev::undefined();
+    });
+    sg.rawMethod("keepInspect", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
+        auto* g = unwrapSceneGraph(self);
+        return ev::fromBool(g && g->renderer().keepInspect());
+    });
+    sg.rawMethod("stopInspectRecording", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return ev::fromDouble(g ? static_cast<double>(g->renderer().stopInspectRecording()) : 0.0);
+    });
+    sg.rawMethod("inspectRecording", 2, sgInspectRecording);
+    sg.rawMethod("captureFrame", 2, sgCaptureFrame);
+}
+
+}  // namespace bro::bronze_host

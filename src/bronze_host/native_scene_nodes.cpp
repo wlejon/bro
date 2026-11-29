@@ -1,397 +1,31 @@
-// native_scene_nodes.cpp — SceneNode properties, hierarchy, and transforms.
+// native_scene_nodes.cpp — Core SceneNode properties, hierarchy, transforms,
+// material flags, LOD, visibility range, and instancing.
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
+#include "bronze_host/host_values.h"
+
+#include <bromesh/api.h>
+#include <bromesh/manipulation/normals.h>
+#include <bromesh/mesh_data.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 namespace bro::bronze_host {
-
 namespace {
 
-static thread_local std::vector<scene::SceneNode*> tl_childrenList;
-static thread_local scene::SceneGraph* tl_childrenGraph = nullptr;
-static thread_local double tl_vec3Buf[3];
-static thread_local double tl_vec4Buf[4];
-static thread_local double tl_mat4Buf[16];
+constexpr float kDeg2Rad = 0.017453292519943295f;
 
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-int32_t bro_scene_SceneNode_id_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? static_cast<int32_t>(n->id()) : 0;
+bool isMeshLike(const scene::SceneNode* n) {
+    return n && (n->type() == scene::SceneNode::Type::Mesh ||
+                 n->type() == scene::SceneNode::Type::InstancedMesh);
 }
 
-const char* bro_scene_SceneNode_name_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->name().c_str() : "";
-}
-
-void bro_scene_SceneNode_name_set(void* self, const char* v) {
-    auto* n = nodeOf(self);
-    if (n && v) n->setName(v);
-}
-
-bool bro_scene_SceneNode_visible_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->visible() : false;
-}
-
-void bro_scene_SceneNode_visible_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (n) n->setVisible(v);
-}
-
-double bro_scene_SceneNode_x_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->position().x : 0.0;
-}
-
-void bro_scene_SceneNode_x_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto p = n->position();
-        p.x = static_cast<float>(v);
-        n->setPosition(p);
-    }
-}
-
-double bro_scene_SceneNode_y_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->position().y : 0.0;
-}
-
-void bro_scene_SceneNode_y_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto p = n->position();
-        p.y = static_cast<float>(v);
-        n->setPosition(p);
-    }
-}
-
-double bro_scene_SceneNode_z_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->position().z : 0.0;
-}
-
-void bro_scene_SceneNode_z_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto p = n->position();
-        p.z = static_cast<float>(v);
-        n->setPosition(p);
-    }
-}
-
-void bro_scene_SceneNode_position_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (!n) {
-        copyBuffer<double>(nullptr, 0, out);
-        return;
-    }
-    const auto& p = n->position();
-    tl_vec3Buf[0] = p.x;
-    tl_vec3Buf[1] = p.y;
-    tl_vec3Buf[2] = p.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneNode_position_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && v && v_len >= 3 && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
-        n->setPosition(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-    }
-}
-
-void bro_scene_SceneNode_rotation_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (!n) {
-        copyBuffer<double>(nullptr, 0, out);
-        return;
-    }
-    const auto& r = n->rotation();
-    tl_vec4Buf[0] = r.x;
-    tl_vec4Buf[1] = r.y;
-    tl_vec4Buf[2] = r.z;
-    tl_vec4Buf[3] = r.w;
-    copyBuffer(tl_vec4Buf, 4, out);
-}
-
-void bro_scene_SceneNode_rotation_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && v && v_len >= 4 &&
-        std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3])) {
-        n->setRotation(bromath::Quat(static_cast<float>(v[0]), static_cast<float>(v[1]),
-                                     static_cast<float>(v[2]), static_cast<float>(v[3])));
-    } else if (n && v && v_len == 3 && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
-        // [rx, ry, rz] Euler radians, as the setter documents.
-        n->setRotationEuler(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-    }
-}
-
-double bro_scene_SceneNode_rotationX_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->rotationEuler().x : 0.0;
-}
-
-void bro_scene_SceneNode_rotationX_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto e = n->rotationEuler();
-        n->setRotationEuler(static_cast<float>(v), e.y, e.z);
-    }
-}
-
-double bro_scene_SceneNode_rotationY_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->rotationEuler().y : 0.0;
-}
-
-void bro_scene_SceneNode_rotationY_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto e = n->rotationEuler();
-        n->setRotationEuler(e.x, static_cast<float>(v), e.z);
-    }
-}
-
-double bro_scene_SceneNode_rotationZ_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->rotationEuler().z : 0.0;
-}
-
-void bro_scene_SceneNode_rotationZ_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto e = n->rotationEuler();
-        n->setRotationEuler(e.x, e.y, static_cast<float>(v));
-    }
-}
-
-void bro_scene_SceneNode_scale_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (!n) {
-        copyBuffer<double>(nullptr, 0, out);
-        return;
-    }
-    const auto& s = n->scale();
-    tl_vec3Buf[0] = s.x;
-    tl_vec3Buf[1] = s.y;
-    tl_vec3Buf[2] = s.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneNode_scale_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && v && v_len >= 3 && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
-        n->setScale(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-    }
-}
-
-double bro_scene_SceneNode_scaleX_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->scale().x : 1.0;
-}
-
-void bro_scene_SceneNode_scaleX_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto s = n->scale();
-        s.x = static_cast<float>(v);
-        n->setScale(s);
-    }
-}
-
-double bro_scene_SceneNode_scaleY_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->scale().y : 1.0;
-}
-
-void bro_scene_SceneNode_scaleY_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto s = n->scale();
-        s.y = static_cast<float>(v);
-        n->setScale(s);
-    }
-}
-
-double bro_scene_SceneNode_scaleZ_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? n->scale().z : 1.0;
-}
-
-void bro_scene_SceneNode_scaleZ_set(void* self, double v) {
-    if (!std::isfinite(v)) return;
-    auto* n = nodeOf(self);
-    if (n) {
-        auto s = n->scale();
-        s.z = static_cast<float>(v);
-        n->setScale(s);
-    }
-}
-
-void bro_scene_SceneNode_quaternion_get(void* self, bronze_native_buffer* out) {
-    bro_scene_SceneNode_rotation_get(self, out);
-}
-
-void bro_scene_SceneNode_quaternion_set(void* self, const double* v, uint32_t v_len) {
-    bro_scene_SceneNode_rotation_set(self, v, v_len);
-}
-
-
-void bro_scene_SceneNode_worldPosition_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (!n) {
-        copyBuffer<double>(nullptr, 0, out);
-        return;
-    }
-    const auto p = n->localToWorld({0.0f, 0.0f, 0.0f});
-    tl_vec3Buf[0] = p.x;
-    tl_vec3Buf[1] = p.y;
-    tl_vec3Buf[2] = p.z;
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneNode_worldMatrix_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (!n) {
-        copyBuffer<double>(nullptr, 0, out);
-        return;
-    }
-    const auto& m = n->worldMatrix();
-    for (int col = 0; col < 4; ++col) {
-        for (int row = 0; row < 4; ++row) {
-            tl_mat4Buf[col * 4 + row] = m.at(row, col);
-        }
-    }
-    copyBuffer(tl_mat4Buf, 16, out);
-}
-
-void* bro_scene_SceneNode_parent_get(void* self) {
-    auto* c = static_cast<HostSceneNodeCell*>(self);
-    if (!c || c->tag != kHostSceneNodeTag) return nullptr;
-    auto* n = c->node();
-    return (n && n->parent()) ? wrapNode(n->parent(), c->graph()) : nullptr;
-}
-
-int32_t bro_scene_SceneNode_children_get(void* self) {
-    tl_childrenList.clear();
-    auto* c = nodeCellOf(self);
-    tl_childrenGraph = c ? c->graph() : nullptr;
-    auto* n = c ? c->node() : nullptr;
-    if (n) {
-        for (auto* ch : n->children()) {
-            if (ch) tl_childrenList.push_back(ch);
-        }
-    }
-    return static_cast<int32_t>(tl_childrenList.size());
-}
-
-void* bro_scene_SceneNode_children_get_at(int32_t index) {
-    if (index < 0 || static_cast<size_t>(index) >= tl_childrenList.size()) return nullptr;
-    auto* ch = tl_childrenList[index];
-    return ch ? wrapNode(ch, tl_childrenGraph) : nullptr;
-}
-
-void* bro_scene_SceneNode_add(void* self, void* child) {
-    auto* parent = nodeOf(self);
-    auto* ch = nodeOf(child);
-    if (parent && ch) parent->addChild(ch);
-    return nullptr;
-}
-
-void bro_scene_SceneNode_remove(void* self, void* child) {
-    auto* parent = nodeOf(self);
-    auto* ch = nodeOf(child);
-    if (parent && ch) parent->removeChild(ch);
-}
-
-void* bro_scene_SceneNode_addChild(void* self, void* child) {
-    return bro_scene_SceneNode_add(self, child);
-}
-
-void bro_scene_SceneNode_removeChild(void* self, void* child) {
-    bro_scene_SceneNode_remove(self, child);
-}
-
-void bro_scene_SceneNode_destroy(void* self) {
-    auto* c = static_cast<HostSceneNodeCell*>(self);
-    if (c && c->tag == kHostSceneNodeTag) {
-        auto* g = c->graph();
-        auto* n = c->node();
-        if (g && n) g->destroyNode(n);
-    }
-}
-
-void* bro_scene_SceneNode_setPosition(void* self, double x, double y, double z) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return nullptr;
-    auto* n = nodeOf(self);
-    if (n) n->setPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
-    return nullptr;
-}
-
-void* bro_scene_SceneNode_setRotation(void* self, double x, double y, double z, bool w_given, double w) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return nullptr;
-    auto* n = nodeOf(self);
-    if (n) {
-        if (w_given) {
-            if (!std::isfinite(w)) return nullptr;
-            n->setRotation(bromath::Quat(static_cast<float>(x), static_cast<float>(y),
-                                         static_cast<float>(z), static_cast<float>(w)));
-        } else {
-            // Euler angles in degrees
-            constexpr float kDeg2Rad = 0.017453292519943295f;
-            n->setRotationEuler(static_cast<float>(x) * kDeg2Rad,
-                                static_cast<float>(y) * kDeg2Rad,
-                                static_cast<float>(z) * kDeg2Rad);
-        }
-    }
-    return nullptr;
-}
-
-void* bro_scene_SceneNode_setScale(void* self, double x, bool y_given, double y, bool z_given, double z) {
-    if (!std::isfinite(x) || (y_given && !std::isfinite(y)) || (z_given && !std::isfinite(z))) return nullptr;
-    auto* n = nodeOf(self);
-    if (n) {
-        float fx = static_cast<float>(x);
-        float fy = y_given ? static_cast<float>(y) : fx;
-        float fz = z_given ? static_cast<float>(z) : fx;
-        n->setScale(fx, fy, fz);
-    }
-    return nullptr;
-}
-
-void* bro_scene_SceneNode_lookAt(void* self, const double* target, uint32_t target_len, const double* up, uint32_t up_len) {
-    auto* n = nodeOf(self);
-    if (n && target && target_len >= 3 &&
-        std::isfinite(target[0]) && std::isfinite(target[1]) && std::isfinite(target[2])) {
-        bromath::Vec3 tgt{static_cast<float>(target[0]), static_cast<float>(target[1]), static_cast<float>(target[2])};
-        bromath::Vec3 upVec{0.0f, 1.0f, 0.0f};
-        if (up && up_len >= 3 && std::isfinite(up[0]) && std::isfinite(up[1]) && std::isfinite(up[2])) {
-            upVec = {static_cast<float>(up[0]), static_cast<float>(up[1]), static_cast<float>(up[2])};
-        }
-        n->lookAt(tgt, upVec);
-    }
-    return nullptr;
-}
-
-const char* bro_scene_SceneNode_type_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return "none";
+const char* nodeTypeName(scene::SceneNode* n) {
+    if (!n) return nullptr;
     switch (n->type()) {
         case scene::SceneNode::Type::Mesh: {
             auto* mn = static_cast<scene::MeshNode*>(n);
@@ -414,519 +48,731 @@ const char* bro_scene_SceneNode_type_get(void* self) {
     }
 }
 
-const char* bro_scene_SceneNode_kind_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return "";
-    if (n->type() == scene::SceneNode::Type::Light) {
-        auto* l = static_cast<scene::LightNode*>(n);
-        switch (l->kind()) {
-            case scene::LightNode::Kind::Directional: return "directional";
-            case scene::LightNode::Kind::Point: return "point";
-            case scene::LightNode::Kind::Spot: return "spot";
-        }
-    }
-    return "";
-}
-
-int32_t bro_scene_SceneNode_childCount_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? static_cast<int32_t>(n->children().size()) : 0;
-}
-
-bool bro_scene_SceneNode_hookStill_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<scene::MeshNode*>(n)->hookStill();
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) return static_cast<scene::InstancedMeshNode*>(n)->hookStill();
-    return false;
-}
-
-void bro_scene_SceneNode_hookStill_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setHookStill(v);
-    else if (n->type() == scene::SceneNode::Type::InstancedMesh) static_cast<scene::InstancedMeshNode*>(n)->setHookStill(v);
-}
-
-bool bro_scene_SceneNode_castsShadow_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<scene::LightNode*>(n)->castsShadow();
-    }
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->castsShadow();
-    }
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        return static_cast<scene::InstancedMeshNode*>(n)->castsShadow();
-    }
-    return false;
-}
-
-void bro_scene_SceneNode_castsShadow_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setCastsShadow(v);
-    } else if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setCastsShadow(v);
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setCastsShadow(v);
-    }
-}
-
-bool bro_scene_SceneNode_shadowOnly_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<scene::MeshNode*>(n)->shadowOnly();
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) return static_cast<scene::InstancedMeshNode*>(n)->shadowOnly();
-    return false;
-}
-
-void bro_scene_SceneNode_shadowOnly_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setShadowOnly(v);
-    else if (n->type() == scene::SceneNode::Type::InstancedMesh) static_cast<scene::InstancedMeshNode*>(n)->setShadowOnly(v);
-}
-
-// The shadow range as its ShadowRange code (0 all, 1 near, 2 far).
-int32_t bro_scene_SceneNode_shadowRange_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return 0;
-    if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<int32_t>(static_cast<scene::MeshNode*>(n)->shadowRange());
-    if (n->type() == scene::SceneNode::Type::InstancedMesh)
-        return static_cast<int32_t>(static_cast<scene::InstancedMeshNode*>(n)->shadowRange());
-    return 0;
-}
-
-void bro_scene_SceneNode_shadowRange_set(void* self, int32_t v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    const auto r = v == 1 ? scene::ShadowRange::Near : v == 2 ? scene::ShadowRange::Far : scene::ShadowRange::All;
-    if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setShadowRange(r);
-    else if (n->type() == scene::SceneNode::Type::InstancedMesh) static_cast<scene::InstancedMeshNode*>(n)->setShadowRange(r);
-}
-
-bool bro_scene_SceneNode_alphaToCoverage_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<scene::MeshNode*>(n)->alphaToCoverage();
-    if (n->type() == scene::SceneNode::Type::InstancedMesh)
-        return static_cast<scene::InstancedMeshNode*>(n)->alphaToCoverage();
-    return false;
-}
-
-void bro_scene_SceneNode_alphaToCoverage_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setAlphaToCoverage(v);
-    else if (n->type() == scene::SceneNode::Type::InstancedMesh) static_cast<scene::InstancedMeshNode*>(n)->setAlphaToCoverage(v);
-}
-
-bool bro_scene_SceneNode_receivesShadow_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return false;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<scene::MeshNode*>(n)->receivesShadow();
-    }
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        return static_cast<scene::InstancedMeshNode*>(n)->receivesShadow();
-    }
-    return false;
-}
-
-void bro_scene_SceneNode_receivesShadow_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setReceivesShadow(v);
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setReceivesShadow(v);
-    }
-}
-
-double bro_scene_SceneNode_metallic_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n) {
-        if (n->type() == scene::SceneNode::Type::Mesh) {
-            return static_cast<double>(static_cast<scene::MeshNode*>(n)->metallic());
-        }
-        if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-            return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->metallic());
-        }
-    }
-    return 0.0;
-}
-
-void bro_scene_SceneNode_metallic_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setMetallic(static_cast<float>(v));
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setMetallic(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_roughness_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n) {
-        if (n->type() == scene::SceneNode::Type::Mesh) {
-            return static_cast<double>(static_cast<scene::MeshNode*>(n)->roughness());
-        }
-        if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-            return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->roughness());
-        }
-    }
-    return 0.7;
-}
-
-void bro_scene_SceneNode_roughness_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setRoughness(static_cast<float>(v));
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setRoughness(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_emissive_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n) {
-        if (n->type() == scene::SceneNode::Type::Mesh) {
-            return static_cast<double>(static_cast<scene::MeshNode*>(n)->emissive());
-        }
-        if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-            return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->emissive());
-        }
-    }
-    return 0.0;
-}
-
-void bro_scene_SceneNode_emissive_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setEmissive(static_cast<float>(v));
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setEmissive(static_cast<float>(v));
-    }
-}
-
-void bro_scene_SceneNode_direction_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        const auto& d = static_cast<scene::LightNode*>(n)->direction();
-        tl_vec3Buf[0] = d.x; tl_vec3Buf[1] = d.y; tl_vec3Buf[2] = d.z;
-    } else {
-        tl_vec3Buf[0] = 0; tl_vec3Buf[1] = -1; tl_vec3Buf[2] = 0;
-    }
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneNode_direction_set(void* self, const double* v, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light && v && len >= 3) {
-        static_cast<scene::LightNode*>(n)->setDirection({static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
-    }
-}
-
-void bro_scene_SceneNode_color_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        const auto& c = static_cast<scene::LightNode*>(n)->color();
-        tl_vec3Buf[0] = c.x; tl_vec3Buf[1] = c.y; tl_vec3Buf[2] = c.z;
-    } else if (n && n->type() == scene::SceneNode::Type::Mesh) {
-        const auto* c = static_cast<scene::MeshNode*>(n)->color();
-        tl_vec3Buf[0] = c[0]; tl_vec3Buf[1] = c[1]; tl_vec3Buf[2] = c[2];
-    } else if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
-        const auto* c = static_cast<scene::InstancedMeshNode*>(n)->color();
-        tl_vec3Buf[0] = c[0]; tl_vec3Buf[1] = c[1]; tl_vec3Buf[2] = c[2];
-    } else {
-        tl_vec3Buf[0] = 1; tl_vec3Buf[1] = 1; tl_vec3Buf[2] = 1;
-    }
-    copyBuffer(tl_vec3Buf, 3, out);
-}
-
-void bro_scene_SceneNode_color_set(void* self, const double* v, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (!n || !v || len < 3) return;
-    if (n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-    } else if (n->type() == scene::SceneNode::Type::Mesh) {
-        if (len >= 4) {
-            static_cast<scene::MeshNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), static_cast<float>(v[3]));
-        } else {
-            static_cast<scene::MeshNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), 1.0f);
-        }
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        if (len >= 4) {
-            static_cast<scene::InstancedMeshNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), static_cast<float>(v[3]));
-        } else {
-            static_cast<scene::InstancedMeshNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), 1.0f);
-        }
-    } else if (n->type() == scene::SceneNode::Type::Shape) {
-        float a = len >= 4 ? static_cast<float>(v[3]) : 1.0f;
-        static_cast<scene::ShapeNode*>(n)->setFillColor(bromath::Color{
-            static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), a
+template <auto GetMesh, auto SetMesh, auto GetInst, auto SetInst>
+void bindMeshBoolProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name) {
+    sn.rawProp(name,
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Mesh)
+                return ev::fromBool((static_cast<scene::MeshNode*>(n)->*GetMesh)());
+            if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+                return ev::fromBool((static_cast<scene::InstancedMeshNode*>(n)->*GetInst)());
+            return ev::fromBool(false);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            bool v = !args.empty() && ev::toBool(args[0]);
+            if (n->type() == scene::SceneNode::Type::Mesh)
+                (static_cast<scene::MeshNode*>(n)->*SetMesh)(v);
+            else if (n->type() == scene::SceneNode::Type::InstancedMesh)
+                (static_cast<scene::InstancedMeshNode*>(n)->*SetInst)(v);
+            return ev::undefined();
         });
-    }
 }
 
-double bro_scene_SceneNode_cullMargin_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n) return 0.0;
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        return static_cast<double>(static_cast<scene::MeshNode*>(n)->cullMargin());
-    }
-    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->cullMargin());
-    }
-    return 0.0;
+template <auto GetMesh, auto SetMesh, auto GetInst, auto SetInst>
+void bindMeshFloatProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name) {
+    sn.rawProp(name,
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!isMeshLike(n)) return ev::undefined();
+            if (n->type() == scene::SceneNode::Type::Mesh)
+                return ev::fromDouble(static_cast<double>((static_cast<scene::MeshNode*>(n)->*GetMesh)()));
+            return ev::fromDouble(static_cast<double>((static_cast<scene::InstancedMeshNode*>(n)->*GetInst)()));
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!isMeshLike(n)) return ev::undefined();
+            float v = static_cast<float>(args.empty() ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[0]));
+            if (n->type() == scene::SceneNode::Type::Mesh)
+                (static_cast<scene::MeshNode*>(n)->*SetMesh)(v);
+            else
+                (static_cast<scene::InstancedMeshNode*>(n)->*SetInst)(v);
+            return ev::undefined();
+        });
 }
 
-void bro_scene_SceneNode_cullMargin_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    float m = static_cast<float>(v);
-    if (n->type() == scene::SceneNode::Type::Mesh) {
-        static_cast<scene::MeshNode*>(n)->setCullMargin(m);
-    } else if (n->type() == scene::SceneNode::Type::InstancedMesh) {
-        static_cast<scene::InstancedMeshNode*>(n)->setCullMargin(m);
-    }
+enum class VecPropKind { Pos, Rot, Scale };
+
+double readAxis(scene::SceneNode* n, VecPropKind kind, int axis) {
+    if (!n) return kind == VecPropKind::Scale ? 1.0 : 0.0;
+    const auto& v = kind == VecPropKind::Pos ? n->position()
+                    : (kind == VecPropKind::Rot ? n->rotationEuler() : n->scale());
+    return axis == 0 ? v.x : (axis == 1 ? v.y : v.z);
 }
 
-int32_t bro_scene_SceneNode_drawOrder_get(void* self) {
-    auto* n = nodeOf(self);
-    return n ? static_cast<int32_t>(n->drawOrder()) : 0;
-}
-
-void bro_scene_SceneNode_drawOrder_set(void* self, int32_t v) {
-    auto* n = nodeOf(self);
-    if (n) n->setDrawOrder(static_cast<uint8_t>(v < 0 ? 0 : v > 255 ? 255 : v));
-}
-
-double bro_scene_SceneNode_intensity_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->intensity());
-    }
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        return static_cast<double>(static_cast<scene::ReflectionProbeNode*>(n)->intensity());
-    }
-    return 1.0;
-}
-
-void bro_scene_SceneNode_intensity_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setIntensity(static_cast<float>(v));
-    } else if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        static_cast<scene::ReflectionProbeNode*>(n)->setIntensity(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_range_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->range());
-    }
-    return 10.0;
-}
-
-void bro_scene_SceneNode_range_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setRange(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_innerAngle_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->innerAngle());
-    }
-    return 0.35;
-}
-
-void bro_scene_SceneNode_innerAngle_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setInnerAngle(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_outerAngle_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->outerAngle());
-    }
-    return 0.52;
-}
-
-void bro_scene_SceneNode_outerAngle_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setOuterAngle(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_shadowBias_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->shadowBias());
-    }
-    return 0.0;
-}
-
-void bro_scene_SceneNode_shadowBias_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setShadowBias(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_shadowNormalBias_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->shadowNormalBias());
-    }
-    return 0.03;
-}
-
-void bro_scene_SceneNode_shadowNormalBias_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setShadowNormalBias(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_shadowDistance_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        return static_cast<double>(static_cast<scene::LightNode*>(n)->shadowDistance());
-    }
-    return 0.0;
-}
-
-void bro_scene_SceneNode_shadowDistance_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setShadowDistance(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_fov_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->fovDegrees();
-    }
-    return 60.0;
-}
-
-void bro_scene_SceneNode_fov_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setFovDegrees(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_near_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->nearZ();
-    }
-    return 0.1;
-}
-
-void bro_scene_SceneNode_near_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setNearZ(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_far_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->farZ();
-    }
-    return 1000.0;
-}
-
-void bro_scene_SceneNode_far_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setFarZ(static_cast<float>(v));
-    }
-}
-
-const char* bro_scene_SceneNode_projection_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->perspective() ? "perspective" : "orthographic";
-    }
-    return "perspective";
-}
-
-void bro_scene_SceneNode_projection_set(void* self, const char* v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setPerspective(!v || std::string_view(v) == "perspective");
-    }
-}
-
-double bro_scene_SceneNode_aspect_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->aspect();
-    }
-    return 0.0;
-}
-
-void bro_scene_SceneNode_aspect_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setAspect(static_cast<float>(v));
-    }
-}
-
-double bro_scene_SceneNode_orthoHeight_get(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        return static_cast<scene::CameraNode*>(n)->orthoHeight();
-    }
-    return 10.0;
-}
-
-void bro_scene_SceneNode_orthoHeight_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Camera) {
-        static_cast<scene::CameraNode*>(n)->setOrthoHeight(static_cast<float>(v));
-    }
-}
-
-void bro_scene_SceneNode_worldAnchor_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->hasWorldAnchor()) {
-        const auto& a = n->worldAnchor();
-        tl_vec3Buf[0] = a.x; tl_vec3Buf[1] = a.y; tl_vec3Buf[2] = a.z;
+void writeAxis(scene::SceneNode* n, VecPropKind kind, int axis, double val) {
+    if (!n || !std::isfinite(val)) return;
+    float f = static_cast<float>(val);
+    if (kind == VecPropKind::Pos) {
+        auto p = n->position();
+        if (axis == 0) p.x = f; else if (axis == 1) p.y = f; else p.z = f;
+        n->setPosition(p);
+    } else if (kind == VecPropKind::Rot) {
+        auto e = n->rotationEuler();
+        n->setRotationEuler(axis == 0 ? f : e.x, axis == 1 ? f : e.y, axis == 2 ? f : e.z);
     } else {
-        tl_vec3Buf[0] = 0; tl_vec3Buf[1] = 0; tl_vec3Buf[2] = 0;
+        auto s = n->scale();
+        if (axis == 0) s.x = f; else if (axis == 1) s.y = f; else s.z = f;
+        n->setScale(s);
     }
-    copyBuffer(tl_vec3Buf, 3, out);
 }
 
-void bro_scene_SceneNode_worldAnchor_set(void* self, const double* v, uint32_t len) {
-    auto* n = nodeOf(self);
-    if (!n) return;
-    if (!v || len < 3) {
-        n->clearWorldAnchor();
+void bindAxisGroup(ev::ClassBinding<HostSceneNodeCell>& sn, const char* n0, const char* n1, const char* n2,
+                   VecPropKind kind) {
+    const char* names[3] = {n0, n1, n2};
+    for (int axis = 0; axis < 3; ++axis) {
+        sn.rawProp(names[axis],
+            [kind, axis](Value self, std::span<const Value>) -> Value {
+                return ev::fromDouble(readAxis(unwrapSceneNode(self), kind, axis));
+            },
+            [kind, axis](Value self, std::span<const Value> args) -> Value {
+                double v = args.empty() ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[0]);
+                writeAxis(unwrapSceneNode(self), kind, axis, v);
+                return ev::undefined();
+            });
+    }
+}
+
+Value setQuatOrEuler(scene::SceneNode* n, std::span<const Value> args) {
+    if (!n || args.empty()) return ev::undefined();
+    std::vector<double> v;
+    if (!readSceneDoubles(args[0], v)) return ev::undefined();
+    if (v.size() >= 4 && std::isfinite(v[0]) && std::isfinite(v[1]) &&
+        std::isfinite(v[2]) && std::isfinite(v[3])) {
+        n->setRotation(bromath::Quat(static_cast<float>(v[0]), static_cast<float>(v[1]),
+                                     static_cast<float>(v[2]), static_cast<float>(v[3])));
+    } else if (v.size() == 3 && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+        n->setRotationEuler(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
+    }
+    return ev::undefined();
+}
+
+Value makeVec3Obj(double x, double y, double z) {
+    ev::ObjectBuilder b;
+    b.set("x", ev::fromDouble(x));
+    b.set("y", ev::fromDouble(y));
+    b.set("z", ev::fromDouble(z));
+    return b.get();
+}
+
+Value nodeSetPosition(Value self, std::span<const Value> args) {
+    if (args.size() < 3 || ev::isUndefined(args[0]) || ev::isUndefined(args[1]) || ev::isUndefined(args[2]))
+        return ev::throwTypeError("x, y, z are required");
+    double x = ev::toDouble(args[0]), y = ev::toDouble(args[1]), z = ev::toDouble(args[2]);
+    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+        if (auto* n = unwrapSceneNode(self)) n->setPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    }
+    return self;
+}
+
+Value nodeSetRotation(Value self, std::span<const Value> args) {
+    if (args.size() < 3 || ev::isUndefined(args[0]) || ev::isUndefined(args[1]) || ev::isUndefined(args[2]))
+        return ev::throwTypeError("x, y, z are required");
+    double x = ev::toDouble(args[0]), y = ev::toDouble(args[1]), z = ev::toDouble(args[2]);
+    bool wGiven = args.size() >= 4 && !ev::isUndefined(args[3]);
+    double w = wGiven ? ev::toDouble(args[3]) : 0.0;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || (wGiven && !std::isfinite(w))) return self;
+    if (auto* n = unwrapSceneNode(self)) {
+        if (wGiven) n->setRotation(bromath::Quat(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), static_cast<float>(w)));
+        else n->setRotationEuler(static_cast<float>(x) * kDeg2Rad, static_cast<float>(y) * kDeg2Rad, static_cast<float>(z) * kDeg2Rad);
+    }
+    return self;
+}
+
+Value nodeSetScale(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("x is required");
+    double x = ev::toDouble(args[0]);
+    double y = (args.size() >= 2 && !ev::isUndefined(args[1])) ? ev::toDouble(args[1]) : x;
+    double z = (args.size() >= 3 && !ev::isUndefined(args[2])) ? ev::toDouble(args[2]) : x;
+    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+        if (auto* n = unwrapSceneNode(self)) n->setScale(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    }
+    return self;
+}
+
+Value nodeLookAt(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        return ev::throwTypeError("target is required");
+    }
+    std::vector<double> tgt;
+    Value upVal = ev::undefined();
+    if (ev::isNumber(args[0]) && args.size() >= 3) {
+        tgt = {ev::toDouble(args[0]), ev::toDouble(args[1]), ev::toDouble(args[2])};
+        if (args.size() >= 4) upVal = args[3];
     } else {
-        n->setWorldAnchor(bromath::Vec3{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
+        readSceneDoubles(args[0], tgt);
+        if (args.size() >= 2) upVal = args[1];
     }
+    auto* n = unwrapSceneNode(self);
+    if (n && tgt.size() >= 3 && std::isfinite(tgt[0]) && std::isfinite(tgt[1]) && std::isfinite(tgt[2])) {
+        bromath::Vec3 t{static_cast<float>(tgt[0]), static_cast<float>(tgt[1]), static_cast<float>(tgt[2])};
+        bromath::Vec3 upVec{0.0f, 1.0f, 0.0f};
+        std::vector<double> up;
+        if (!ev::isUndefined(upVal) && readSceneDoubles(upVal, up) && up.size() >= 3 &&
+            std::isfinite(up[0]) && std::isfinite(up[1]) && std::isfinite(up[2])) {
+            upVec = {static_cast<float>(up[0]), static_cast<float>(up[1]), static_cast<float>(up[2])};
+        }
+        n->lookAt(t, upVec);
+    }
+    return self;
 }
 
-}  // extern "C"
+Value nodeLocalToWorld(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n) return makeVec3Obj(0, 0, 0);
+    double px = args.empty() ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[0]);
+    double py = args.size() < 2 ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[1]);
+    double pz = (args.size() >= 3 && !ev::isUndefined(args[2])) ? ev::toDouble(args[2]) : 0.0;
+    const auto& m = n->worldMatrix();
+    return makeVec3Obj(m.at(0, 0) * px + m.at(0, 1) * py + m.at(0, 2) * pz + m.at(0, 3),
+                       m.at(1, 0) * px + m.at(1, 1) * py + m.at(1, 2) * pz + m.at(1, 3),
+                       m.at(2, 0) * px + m.at(2, 1) * py + m.at(2, 2) * pz + m.at(2, 3));
+}
+
+Value nodeWorldToLocal(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n) return makeVec3Obj(0, 0, 0);
+    double px = args.empty() ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[0]);
+    double py = args.size() < 2 ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[1]);
+    double pz = (args.size() >= 3 && !ev::isUndefined(args[2])) ? ev::toDouble(args[2]) : 0.0;
+    const auto& m = n->worldMatrix();
+    const double m00 = m.at(0, 0), m01 = m.at(0, 1), m02 = m.at(0, 2), m03 = m.at(0, 3);
+    const double m10 = m.at(1, 0), m11 = m.at(1, 1), m12 = m.at(1, 2), m13 = m.at(1, 3);
+    const double m20 = m.at(2, 0), m21 = m.at(2, 1), m22 = m.at(2, 2), m23 = m.at(2, 3);
+    const double dx = px - m03, dy = py - m13, dz = pz - m23;
+    const double c00 = m11 * m22 - m12 * m21;
+    const double c01 = m12 * m20 - m10 * m22;
+    const double c02 = m10 * m21 - m11 * m20;
+    const double det = m00 * c00 + m01 * c01 + m02 * c02;
+    if (std::abs(det) < 1e-12) return makeVec3Obj(0, 0, 0);
+    const double invDet = 1.0 / det;
+    const double c10 = m02 * m21 - m01 * m22;
+    const double c11 = m00 * m22 - m02 * m20;
+    const double c12 = m01 * m20 - m00 * m21;
+    const double c20 = m01 * m12 - m02 * m11;
+    const double c21 = m02 * m10 - m00 * m12;
+    const double c22 = m00 * m11 - m01 * m10;
+    return makeVec3Obj((c00 * dx + c10 * dy + c20 * dz) * invDet,
+                       (c01 * dx + c11 * dy + c21 * dz) * invDet,
+                       (c02 * dx + c12 * dy + c22 * dz) * invDet);
+}
+
+Value nodeSetMaterial(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::isObject(args[0])) return self;
+    auto* n = unwrapSceneNode(self);
+    if (!isMeshLike(n)) return self;
+    const ev::Persistent opts(args[0]);
+    auto apply = [&](const char* key, auto setMesh, auto setInst) {
+        Value v = ev::getProperty(opts.get(), key);
+        if (!ev::isUndefined(v)) {
+            float f = static_cast<float>(ev::toDouble(v));
+            if (n->type() == scene::SceneNode::Type::Mesh) (static_cast<scene::MeshNode*>(n)->*setMesh)(f);
+            else (static_cast<scene::InstancedMeshNode*>(n)->*setInst)(f);
+        }
+    };
+    apply("metallic", &scene::MeshNode::setMetallic, &scene::InstancedMeshNode::setMetallic);
+    apply("roughness", &scene::MeshNode::setRoughness, &scene::InstancedMeshNode::setRoughness);
+    apply("emissive", &scene::MeshNode::setEmissive, &scene::InstancedMeshNode::setEmissive);
+    return self;
+}
+
+Value nodeSetLodMeshes(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::Mesh) return self;
+    std::vector<scene::MeshNode::LodLevel> levels;
+    if (!args.empty() && ev::isObject(args[0])) {
+        const ev::Persistent arr(args[0]);
+        Value lenV = ev::getProperty(arr.get(), "length");
+        uint32_t len = 0;
+        if (ev::isNumber(lenV) && lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len)) {
+            for (uint32_t i = 0; i < len; ++i) {
+                Value item = ev::getElement(arr.get(), i);
+                if (!ev::isObject(item)) continue;
+                const ev::Persistent itemP(item);
+                scene::MeshNode::LodLevel lvl;
+                Value mdV = ev::getProperty(itemP.get(), "maxDist");
+                if (ev::isUndefined(mdV) || !ev::toBool(mdV)) mdV = ev::getProperty(itemP.get(), "distance");
+                lvl.maxDist = ev::isNumber(mdV) ? static_cast<float>(ev::toDouble(mdV)) : 0.0f;
+                const ev::Persistent meshP(ev::getProperty(itemP.get(), "mesh"));
+                if (ev::isObject(meshP.get())) {
+                    readFloatVector(ev::getProperty(meshP.get(), "positions"), lvl.mesh.positions);
+                    readFloatVector(ev::getProperty(meshP.get(), "normals"), lvl.mesh.normals);
+                    readU32Vector(ev::getProperty(meshP.get(), "indices"), lvl.mesh.indices);
+                }
+                levels.push_back(std::move(lvl));
+            }
+        }
+    }
+    static_cast<scene::MeshNode*>(n)->setLodMeshes(std::move(levels));
+    return self;
+}
+
+Value nodeUpdateMesh(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.updateMesh: mesh is required");
+    }
+    bool recomputeNormals = false;
+    if (args.size() >= 2 && ev::isObject(args[1])) {
+        const ev::Persistent opts(args[1]);
+        recomputeNormals = ev::toBool(ev::getProperty(opts.get(), "recomputeNormals"));
+    }
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
+        return ev::throwTypeError("updateMesh: node is not a MeshNode");
+    }
+    const ev::Persistent meshVal(args[0]);
+    if (!ev::isObject(meshVal.get())) {
+        return ev::throwTypeError("updateMesh: expected a Mesh or { positions, indices, ... }");
+    }
+    bromesh::MeshData meshData;
+    if (const auto* md = bromesh::api::meshDataOf(meshVal.get())) {
+        meshData = *md;
+    } else {
+        if (!readFloatVector(ev::getProperty(meshVal.get(), "positions"), meshData.positions) ||
+            !readU32Vector(ev::getProperty(meshVal.get(), "indices"), meshData.indices)) {
+            return ev::throwTypeError("updateMesh: positions (Float32Array) and indices (Uint32Array) are required");
+        }
+        readFloatVector(ev::getProperty(meshVal.get(), "normals"), meshData.normals);
+        readFloatVector(ev::getProperty(meshVal.get(), "uvs"), meshData.uvs);
+        readFloatVector(ev::getProperty(meshVal.get(), "colors"), meshData.colors);
+        readFloatVector(ev::getProperty(meshVal.get(), "tangents"), meshData.tangents);
+    }
+    if ((recomputeNormals || meshData.normals.empty()) && !meshData.positions.empty()) {
+        bromesh::computeNormals(meshData);
+    }
+    static_cast<scene::MeshNode*>(n)->setMesh(std::move(meshData));
+    return self;
+}
+
+Value nodeSetInstanceTransform(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceTransform: index is required");
+    if (args.size() < 2 || ev::isUndefined(args[1]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceTransform: matrix is required");
+    auto* n = unwrapSceneNode(self);
+    int32_t index = satCast<int32_t>(ev::toDouble(args[0]));
+    std::vector<double> mat;
+    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && index >= 0 &&
+        readSceneDoubles(args[1], mat) && mat.size() >= 16) {
+        auto* im = static_cast<scene::InstancedMeshNode*>(n);
+        size_t idx = static_cast<size_t>(index);
+        if (idx < im->instanceCount()) {
+            float rec[16];
+            if (!im->instanceRecord(idx, rec)) {
+                std::memset(rec, 0, sizeof(rec));
+                rec[12] = rec[13] = rec[14] = rec[15] = 1.0f;
+            }
+            rec[0] = static_cast<float>(mat[0]);  rec[1] = static_cast<float>(mat[4]);
+            rec[2] = static_cast<float>(mat[8]);  rec[3] = static_cast<float>(mat[12]);
+            rec[4] = static_cast<float>(mat[1]);  rec[5] = static_cast<float>(mat[5]);
+            rec[6] = static_cast<float>(mat[9]);  rec[7] = static_cast<float>(mat[13]);
+            rec[8] = static_cast<float>(mat[2]);  rec[9] = static_cast<float>(mat[6]);
+            rec[10] = static_cast<float>(mat[10]); rec[11] = static_cast<float>(mat[14]);
+            im->updateInstance(idx, rec);
+        }
+    }
+    return ev::undefined();
+}
+
+Value nodeSetInstanceColor(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceColor: index is required");
+    if (args.size() < 2 || ev::isUndefined(args[1]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceColor: color is required");
+    auto* n = unwrapSceneNode(self);
+    int32_t index = satCast<int32_t>(ev::toDouble(args[0]));
+    std::vector<double> color;
+    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && index >= 0 &&
+        readSceneDoubles(args[1], color) && color.size() >= 3) {
+        auto* im = static_cast<scene::InstancedMeshNode*>(n);
+        size_t idx = static_cast<size_t>(index);
+        if (idx < im->instanceCount()) {
+            float rec[16];
+            float rows[12];
+            if (im->instanceRows(idx, rows)) {
+                for (int k = 0; k < 12; ++k) rec[k] = rows[k];
+            } else {
+                std::memset(rec, 0, sizeof(rec));
+                rec[0] = rec[5] = rec[10] = 1.0f;
+            }
+            rec[12] = static_cast<float>(color[0]);
+            rec[13] = static_cast<float>(color[1]);
+            rec[14] = static_cast<float>(color[2]);
+            rec[15] = (color.size() >= 4) ? static_cast<float>(color[3]) : 1.0f;
+            im->updateInstance(idx, rec);
+        }
+    }
+    return ev::undefined();
+}
+
+Value nodeSetInstanceCount(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceCount: count is required");
+    auto* n = unwrapSceneNode(self);
+    int32_t count = satCast<int32_t>(ev::toDouble(args[0]));
+    if (n && n->type() == scene::SceneNode::Type::InstancedMesh && count >= 0) {
+        auto* im = static_cast<scene::InstancedMeshNode*>(n);
+        size_t newCount = static_cast<size_t>(count);
+        std::vector<float> data(newCount * 16, 0.0f);
+        for (size_t i = 0; i < newCount; ++i) {
+            float rows[12];
+            if (im->instanceRows(i, rows)) {
+                for (int k = 0; k < 12; ++k) data[i * 16 + k] = rows[k];
+            } else {
+                data[i * 16 + 0] = data[i * 16 + 5] = data[i * 16 + 10] = 1.0f;
+            }
+            data[i * 16 + 12] = data[i * 16 + 13] = data[i * 16 + 14] = data[i * 16 + 15] = 1.0f;
+        }
+        im->setInstances(data.data(), newCount);
+    }
+    return ev::undefined();
+}
+
+}  // namespace
+
+void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
+    sn.rawProp("id", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble(n ? static_cast<int32_t>(n->id()) : 0);
+    });
+    sn.rawProp("name",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromUtf8(n ? n->name() : std::string{});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            if (args.empty() || ev::isUndefined(args[0]) || ev::isNull(args[0])) return ev::undefined();
+            if (ev::isSymbol(args[0])) return ev::throwTypeError("Cannot convert a Symbol value to a string");
+            if (auto* n = unwrapSceneNode(self)) n->setName(ev::toUtf8(args[0]));
+            return ev::undefined();
+        });
+    sn.rawProp("visible",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromBool(n ? n->visible() : false);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            if (auto* n = unwrapSceneNode(self)) n->setVisible(!args.empty() && ev::toBool(args[0]));
+            return ev::undefined();
+        });
+
+    bindAxisGroup(sn, "x", "y", "z", VecPropKind::Pos);
+    bindAxisGroup(sn, "rotationX", "rotationY", "rotationZ", VecPropKind::Rot);
+    bindAxisGroup(sn, "rx", "ry", "rz", VecPropKind::Rot);
+    bindAxisGroup(sn, "scaleX", "scaleY", "scaleZ", VecPropKind::Scale);
+
+    sn.rawProp("position",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            const auto& p = n->position();
+            return makeSceneNumArray({p.x, p.y, p.z});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            std::vector<double> v;
+            if (n && !args.empty() && readSceneDoubles(args[0], v) && v.size() >= 3 &&
+                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+                n->setPosition(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
+            }
+            return ev::undefined();
+        });
+    sn.rawProp("rotation",
+        [](Value self, std::span<const Value>) -> Value {
+            return ev::fromDouble(readAxis(unwrapSceneNode(self), VecPropKind::Rot, 2));
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            if (args.empty()) return ev::undefined();
+            if (ev::isNumber(args[0])) {
+                writeAxis(unwrapSceneNode(self), VecPropKind::Rot, 2, ev::toDouble(args[0]));
+                return ev::undefined();
+            }
+            return setQuatOrEuler(unwrapSceneNode(self), args);
+        });
+    sn.rawProp("quaternion",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            const auto& r = n->rotation();
+            return makeSceneNumArray({r.x, r.y, r.z, r.w});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            return setQuatOrEuler(unwrapSceneNode(self), args);
+        });
+    sn.rawProp("scale",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            const auto& s = n->scale();
+            return makeSceneNumArray({s.x, s.y, s.z});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || args.empty()) return ev::undefined();
+            if (ev::isNumber(args[0])) {
+                double s = ev::toDouble(args[0]);
+                if (std::isfinite(s)) n->setScale(static_cast<float>(s), static_cast<float>(s), static_cast<float>(s));
+                return ev::undefined();
+            }
+            std::vector<double> v;
+            if (readSceneDoubles(args[0], v)) {
+                double sx = v.size() > 0 ? v[0] : 1.0;
+                double sy = v.size() > 1 ? v[1] : 1.0;
+                double sz = v.size() > 2 ? v[2] : 1.0;
+                if (std::isfinite(sx) && std::isfinite(sy) && std::isfinite(sz)) {
+                    n->setScale(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sz));
+                }
+            }
+            return ev::undefined();
+        });
+
+    sn.rawProp("worldPosition", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (!n) return makeEmptyArray();
+        const auto p = n->localToWorld({0.0f, 0.0f, 0.0f});
+        return makeSceneNumArray({p.x, p.y, p.z});
+    });
+    sn.rawProp("worldMatrix", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (!n) return makeEmptyArray();
+        const auto& m = n->worldMatrix();
+        return hostArrayOf(16, [&m](size_t i) {
+            return ev::fromDouble(m.at(static_cast<int>(i % 4), static_cast<int>(i / 4)));
+        });
+    });
+    sn.rawProp("parent", [](Value self, std::span<const Value>) -> Value {
+        auto* c = unwrapSceneNodeCell(self);
+        auto* n = c ? c->node() : nullptr;
+        if (!n || !n->parent()) return ev::null();
+        return wrapSceneNodeValue(n->parent(), c->graph());
+    });
+    sn.rawProp("children", [](Value self, std::span<const Value>) -> Value {
+        auto* c = unwrapSceneNodeCell(self);
+        auto* n = c ? c->node() : nullptr;
+        if (!n) return makeEmptyArray();
+        std::vector<scene::SceneNode*> list;
+        list.reserve(n->children().size());
+        for (auto* ch : n->children()) {
+            if (ch) list.push_back(ch);
+        }
+        scene::SceneGraph* g = c->graph();
+        return hostArrayOf(list.size(), [&list, g](size_t i) {
+            return wrapSceneNodeValue(list[i], g);
+        });
+    });
+    sn.rawProp("childCount", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble(n ? static_cast<int32_t>(n->children().size()) : 0);
+    });
+    sn.rawProp("type", [](Value self, std::span<const Value>) -> Value {
+        const char* t = nodeTypeName(unwrapSceneNode(self));
+        return t ? ev::fromUtf8(t) : ev::undefined();
+    });
+
+    auto addFn = [](Value self, std::span<const Value> args) -> Value {
+        if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("child is required");
+        auto* p = unwrapSceneNode(self);
+        auto* ch = unwrapSceneNode(args[0]);
+        if (p && ch) p->addChild(ch);
+        return self;
+    };
+    auto removeFn = [](Value self, std::span<const Value> args) -> Value {
+        if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("child is required");
+        auto* p = unwrapSceneNode(self);
+        auto* ch = unwrapSceneNode(args[0]);
+        if (p && ch) p->removeChild(ch);
+        return ev::undefined();
+    };
+    sn.rawMethod("add", 1, addFn);
+    sn.rawMethod("addChild", 1, addFn);
+    sn.rawMethod("remove", 1, removeFn);
+    sn.rawMethod("removeChild", 1, removeFn);
+    sn.rawMethod("destroy", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* c = unwrapSceneNodeCell(self)) {
+            auto* g = c->graph();
+            auto* n = c->node();
+            if (g && n) g->destroyNode(n);
+        }
+        return ev::undefined();
+    });
+
+    sn.rawMethod("setPosition", 3, nodeSetPosition);
+    sn.rawMethod("setRotation", 4, nodeSetRotation);
+    sn.rawMethod("setScale", 3, nodeSetScale);
+    sn.rawMethod("lookAt", 2, nodeLookAt);
+    sn.rawMethod("localToWorld", 3, nodeLocalToWorld);
+    sn.rawMethod("worldToLocal", 3, nodeWorldToLocal);
+
+    bindMeshBoolProp<&scene::MeshNode::hookStill, &scene::MeshNode::setHookStill,
+                     &scene::InstancedMeshNode::hookStill, &scene::InstancedMeshNode::setHookStill>(sn, "hookStill");
+    bindMeshBoolProp<&scene::MeshNode::shadowOnly, &scene::MeshNode::setShadowOnly,
+                     &scene::InstancedMeshNode::shadowOnly, &scene::InstancedMeshNode::setShadowOnly>(sn, "shadowOnly");
+    bindMeshBoolProp<&scene::MeshNode::alphaToCoverage, &scene::MeshNode::setAlphaToCoverage,
+                     &scene::InstancedMeshNode::alphaToCoverage, &scene::InstancedMeshNode::setAlphaToCoverage>(sn, "alphaToCoverage");
+    bindMeshBoolProp<&scene::MeshNode::receivesShadow, &scene::MeshNode::setReceivesShadow,
+                     &scene::InstancedMeshNode::receivesShadow, &scene::InstancedMeshNode::setReceivesShadow>(sn, "receivesShadow");
+
+    sn.rawProp("castsShadow",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::fromBool(false);
+            if (n->type() == scene::SceneNode::Type::Light)
+                return ev::fromBool(static_cast<scene::LightNode*>(n)->castsShadow());
+            if (n->type() == scene::SceneNode::Type::Mesh)
+                return ev::fromBool(static_cast<scene::MeshNode*>(n)->castsShadow());
+            if (n->type() == scene::SceneNode::Type::InstancedMesh)
+                return ev::fromBool(static_cast<scene::InstancedMeshNode*>(n)->castsShadow());
+            return ev::fromBool(false);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            bool v = !args.empty() && ev::toBool(args[0]);
+            if (n->type() == scene::SceneNode::Type::Light)
+                static_cast<scene::LightNode*>(n)->setCastsShadow(v);
+            else if (n->type() == scene::SceneNode::Type::Mesh)
+                static_cast<scene::MeshNode*>(n)->setCastsShadow(v);
+            else if (n->type() == scene::SceneNode::Type::InstancedMesh)
+                static_cast<scene::InstancedMeshNode*>(n)->setCastsShadow(v);
+            return ev::undefined();
+        });
+    sn.rawProp("shadowRange",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            auto r = scene::ShadowRange::All;
+            if (n && n->type() == scene::SceneNode::Type::Mesh) r = static_cast<scene::MeshNode*>(n)->shadowRange();
+            else if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+                r = static_cast<scene::InstancedMeshNode*>(n)->shadowRange();
+            return ev::fromUtf8(r == scene::ShadowRange::Near ? "near"
+                                : r == scene::ShadowRange::Far ? "far" : "all");
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || args.empty()) return ev::undefined();
+            auto r = shadowRangeOf(ev::toUtf8(args[0]));
+            if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setShadowRange(r);
+            else if (n->type() == scene::SceneNode::Type::InstancedMesh)
+                static_cast<scene::InstancedMeshNode*>(n)->setShadowRange(r);
+            return ev::undefined();
+        });
+
+    bindMeshFloatProp<&scene::MeshNode::metallic, &scene::MeshNode::setMetallic,
+                      &scene::InstancedMeshNode::metallic, &scene::InstancedMeshNode::setMetallic>(sn, "metallic");
+    bindMeshFloatProp<&scene::MeshNode::roughness, &scene::MeshNode::setRoughness,
+                      &scene::InstancedMeshNode::roughness, &scene::InstancedMeshNode::setRoughness>(sn, "roughness");
+    bindMeshFloatProp<&scene::MeshNode::emissive, &scene::MeshNode::setEmissive,
+                      &scene::InstancedMeshNode::emissive, &scene::InstancedMeshNode::setEmissive>(sn, "emissive");
+    bindMeshFloatProp<&scene::MeshNode::cullMargin, &scene::MeshNode::setCullMargin,
+                      &scene::InstancedMeshNode::cullMargin, &scene::InstancedMeshNode::setCullMargin>(sn, "cullMargin");
+
+    sn.rawProp("drawOrder",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromDouble(n ? static_cast<int32_t>(n->drawOrder()) : 0);
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || args.empty()) return ev::undefined();
+            int32_t v = satCast<int32_t>(ev::toDouble(args[0]));
+            n->setDrawOrder(static_cast<uint8_t>(std::clamp(v, 0, 255)));
+            return ev::undefined();
+        });
+
+    sn.rawMethod("setMaterial", 1, nodeSetMaterial);
+    sn.rawMethod("setLodMeshes", 1, nodeSetLodMeshes);
+    sn.rawMethod("updateMesh", 2, nodeUpdateMesh);
+    sn.rawProp("lodCount", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::Mesh)
+                                  ? static_cast<scene::MeshNode*>(n)->lodCount() : 0);
+    });
+    sn.rawProp("lodLevel", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::Mesh)
+                                  ? static_cast<scene::MeshNode*>(n)->selectedLod() : 0);
+    });
+
+    sn.rawMethod("setVisibilityRange", 3, [](Value self, std::span<const Value> args) -> Value {
+        if (auto* n = unwrapSceneNode(self)) {
+            float begin = args.empty() ? 0.0f : static_cast<float>(ev::toDouble(args[0]));
+            float end = args.size() < 2 ? 0.0f : static_cast<float>(ev::toDouble(args[1]));
+            float margin = (args.size() >= 3 && ev::toBool(args[2])) ? static_cast<float>(ev::toDouble(args[2])) : 0.0f;
+            n->setVisibilityRange(begin, end, margin);
+        }
+        return self;
+    });
+    sn.rawMethod("clearVisibilityRange", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* n = unwrapSceneNode(self)) n->clearVisibilityRange();
+        return self;
+    });
+    sn.rawProp("visibilityRange",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || !n->hasVisibilityRange()) return ev::null();
+            ev::ObjectBuilder b;
+            b.set("begin", ev::fromDouble(n->visibilityRangeBegin()));
+            b.set("end", ev::fromDouble(n->visibilityRangeEnd()));
+            b.set("margin", ev::fromDouble(n->visibilityRangeMargin()));
+            return b.get();
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n) return ev::undefined();
+            if (args.empty() || !ev::toBool(args[0]) || !ev::isObject(args[0])) {
+                n->clearVisibilityRange();
+                return ev::undefined();
+            }
+            const ev::Persistent opts(args[0]);
+            auto readOr = [&](const char* k) -> float {
+                Value v = ev::getProperty(opts.get(), k);
+                return ev::toBool(v) ? static_cast<float>(ev::toDouble(v)) : 0.0f;
+            };
+            n->setVisibilityRange(readOr("begin"), readOr("end"), readOr("margin"));
+            return ev::undefined();
+        });
+
+    sn.rawMethod("setInstanceTransform", 2, nodeSetInstanceTransform);
+    sn.rawMethod("setInstanceColor", 2, nodeSetInstanceColor);
+    sn.rawMethod("setInstanceCount", 1, nodeSetInstanceCount);
+    sn.rawMethod("setInstances", 1, [](Value self, std::span<const Value> args) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
+            std::vector<float> f32;
+            if (!args.empty()) {
+                if (ev::isNumber(args[0])) f32.push_back(static_cast<float>(ev::toDouble(args[0])));
+                else readFloatVector(args[0], f32);
+            }
+            auto* im = static_cast<scene::InstancedMeshNode*>(n);
+            if (f32.empty()) {
+                float none = 0.0f;
+                im->setInstances(&none, 0);
+            } else if (f32.size() % 16 == 0) {
+                im->setInstances(f32.data(), f32.size() / 16);
+            } else if (f32.size() % 9 == 0) {
+                im->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+            } else {
+                im->setInstances(f32.data(), f32.size() / 16);
+            }
+        }
+        return self;
+    });
+    sn.rawMethod("setInstancesFromTransforms", 1, [](Value self, std::span<const Value> args) -> Value {
+        auto* n = unwrapSceneNode(self);
+        std::vector<float> f32;
+        if (n && n->type() == scene::SceneNode::Type::InstancedMesh && !args.empty() &&
+            readFloatVector(args[0], f32) && f32.size() >= 9) {
+            static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+        }
+        return self;
+    });
+    sn.rawProp("instanceCount", [](Value self, std::span<const Value>) -> Value {
+        auto* n = unwrapSceneNode(self);
+        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::InstancedMesh)
+                                  ? static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->instanceCount())
+                                  : 0.0);
+    });
+}
+
+}  // namespace bro::bronze_host

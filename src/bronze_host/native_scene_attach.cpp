@@ -6,10 +6,7 @@
 // canvas side (getContext('scene') answering the moved scene) in step.
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/scene/native_scene_decl.h"
-#include "bronze_host/host_natives.h"
 #include "bronze_host/host_compartment.h"
-#include "bronze_host/host_rooted.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_runtime.h"
 #include "engine/engine.h"
@@ -25,77 +22,71 @@ std::string adoptSceneContext(dom::Element* el, Value canvasValue, Value scene);
 
 namespace {
 
-HostSceneGraphCell* sceneCellOfValue(Value v) {
-    if (!ev::isObject(v)) return nullptr;
-    return graphCellOf(ev::handleData(v));
-}
-
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-using namespace bro;
-
 // scene.attachTo(canvas): the graph moves to `canvas` with every node and GPU
 // resource it has; the previous canvas (if any) stops showing it.
-void bro_scene_SceneGraph_attachTo(uint64_t sceneBits, uint64_t canvasBits) {
-    const Rooted sceneVal(ev::fromBits(sceneBits));
-    const Rooted canvasVal(ev::fromBits(canvasBits));
-    HostSceneGraphCell* cell = sceneCellOfValue(sceneVal);
+Value sgAttachTo(Value self, std::span<const Value> a) {
+    const ev::Persistent sceneVal(self);
+    const ev::Persistent canvasVal(a.empty() ? ev::undefined() : a[0]);
+    HostSceneGraphCell* cell = unwrapSceneGraphCell(sceneVal.get());
     scene::SceneGraph* g = cell ? cell->graph() : nullptr;
-    if (!g) { ev::throwTypeError("attachTo: the scene has been destroyed"); return; }
-    dom::Element* el = ev::isObject(canvasVal) ? hostElementOf(canvasVal) : nullptr;
+    if (!g) return ev::throwTypeError("attachTo: the scene has been destroyed");
+
+    dom::Element* el = ev::isObject(canvasVal.get()) ? hostElementOf(canvasVal.get()) : nullptr;
     if (!el || util::toLower(el->tagName()) != "canvas") {
-        ev::throwTypeError("attachTo: expected a <canvas> element");
-        return;
+        return ev::throwTypeError("attachTo: expected a <canvas> element");
     }
+
     auto* eng = hostEngine();
     dom::Document* doc = el->document();
     if (!eng || inChildCompartment() || !doc ||
         eng->isWindowHostDocument(doc) || eng->isIframeDocument(doc)) {
-        ev::throwTypeError("attachTo: a scene can only be shown by a canvas of the main document");
-        return;
+        return ev::throwTypeError("attachTo: a scene can only be shown by a canvas of the main document");
     }
-    if (el->sceneGraph() == g && !g->parked()) return;  // already there
+
+    if (el->sceneGraph() == g && !g->parked()) return sceneVal.get();  // already there
     if (el->sceneGraph() != nullptr) {
-        ev::throwTypeError("attachTo: the canvas already shows another scene");
-        return;
+        return ev::throwTypeError("attachTo: the canvas already shows another scene");
     }
-    const std::string refusal = adoptSceneContext(el, canvasVal, sceneVal);
-    if (!refusal.empty()) { ev::throwTypeError("attachTo: " + refusal); return; }
-    if (!g->rebindCanvas(el)) { ev::throwTypeError("attachTo: the canvas could not take the scene"); return; }
+
+    const std::string refusal = adoptSceneContext(el, canvasVal.get(), sceneVal.get());
+    if (!refusal.empty()) return ev::throwTypeError("attachTo: " + refusal);
+    if (!g->rebindCanvas(el)) return ev::throwTypeError("attachTo: the canvas could not take the scene");
     cell->canvas = el;
+    return sceneVal.get();
 }
 
 // scene.detach(): parks the graph on no canvas. Not rendered, not reclaimed
 // with its old canvas; attachTo brings it back.
-void bro_scene_SceneGraph_detach(void* self) {
-    auto* cell = graphCellOf(self);
+Value sgDetach(Value self, std::span<const Value>) {
+    auto* cell = unwrapSceneGraphCell(self);
     scene::SceneGraph* g = cell ? cell->graph() : nullptr;
-    if (!g) return;
-    g->rebindCanvas(nullptr);
-    cell->canvas = nullptr;
+    if (g) {
+        g->rebindCanvas(nullptr);
+        cell->canvas = nullptr;
+    }
+    return self;
 }
 
-bool bro_scene_SceneGraph_attached_get(void* self) {
-    auto* g = graphOf(self);
-    return g && !g->parked();
+}  // namespace
+
+void installSceneAttachMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
+    sg.rawMethod("attachTo", 1, sgAttachTo);
+    sg.rawMethod("detach", 0, sgDetach);
+    sg.rawProp("attached", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        return ev::fromBool(g && !g->parked());
+    });
+    sg.rawProp("keepAlive",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromBool(g && g->keepAlive());
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* g = unwrapSceneGraph(self)) {
+                g->setKeepAlive(!a.empty() && ev::toBool(a[0]));
+            }
+            return ev::undefined();
+        });
 }
-
-bool bro_scene_SceneGraph_keepAlive_get(void* self) {
-    auto* g = graphOf(self);
-    return g && g->keepAlive();
-}
-
-void bro_scene_SceneGraph_keepAlive_set(void* self, bool v) {
-    if (auto* g = graphOf(self)) g->setKeepAlive(v);
-}
-
-}  // extern "C"
-
-namespace bro::bronze_host {
 
 }  // namespace bro::bronze_host

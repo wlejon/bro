@@ -68,5 +68,6 @@ void installLightingApi(Value broRoot);
 void installAnimationApi(Value broRoot);
 void installTerrainApi(Value broRoot);
 void installTileWorldApi(Value broRoot);
+void installSceneApi(Value broRoot);
 
 }  // namespace bro::bronze_host

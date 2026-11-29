@@ -39,22 +39,6 @@
 
 namespace bro::bronze_host {
 
-namespace natives {
-
-const char* strResult(std::string s) {
-    thread_local std::string scratch;
-    scratch = std::move(s);
-    return scratch.c_str();
-}
-
-}  // namespace natives
-
-bool registerBroNatives(std::string* error) {
-    if (!registerBroNativeTables(error)) return false;
-    installSceneAgents();
-    return true;
-}
-
 // bronze_host.h: the calling thread's registry as the manifest file an
 // ahead-of-time compile takes.
 bool writeNativeManifest(const std::string& path, std::string* error) {
@@ -119,7 +103,7 @@ void installBroRoots(engine::Engine& engine) {
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
         makeRoot({"window", "mesh", "rigging",
-                   "scene", "lm",
+                   "lm",
                    "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                    "flora", "tensor", "models"}));
@@ -227,10 +211,6 @@ void installBroRoots(engine::Engine& engine) {
         }
     }
 
-    std::string err;
-    if (!registerBroNatives(&err)) {
-        LOG_ERROR("bronze_host: native registration failed: %s", err.c_str());
-    }
     installTimeApi(bro->get());
     installGizmoApi(bro->get());
     installPathsApi(bro->get());
