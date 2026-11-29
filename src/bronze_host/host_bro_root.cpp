@@ -106,7 +106,7 @@ void installBroRoots(engine::Engine& engine) {
                    "lm",
                    "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                   "flora", "tensor", "models"}));
+                   "flora", "models"}));
     publish("bro", *bro);
     publish("__bro", *dunder);
     publish("__bro_native", *native);
