@@ -108,7 +108,7 @@ A new panel loads `panel-runtime.js` and calls `PanelLayout.onResize(...)` rathe
 
 ## `__bro` reference
 
-`__bro` is the engine-to-panel bridge: a host global holding plain objects, registered by `src/bronze_host/host_bro_root.cpp` and filled by `src/bronze_host/js/bro_core.js` over the natives in `native_dunder_bro.cpp` (`__bro_native.*`, see `src/bronze_host/host_natives.h`). Panel scripts run in the same realm as the app's own host globals, so they read the same `__bro` the app could. It's grouped by concern:
+`__bro` is the engine-to-panel bridge: a host global holding plain objects, registered by `src/bronze_host/host_bro_root.cpp` and bound by `src/bronze_host/native_dunder_bro.cpp` (`embed_bind`, see `src/bronze_host/README.md`). Panel scripts run in the same realm as the app's own host globals, so they read the same `__bro` the app could. It's grouped by concern:
 
 ### `__bro.perf` / `__bro.viewport` / `__bro.bronze`
 

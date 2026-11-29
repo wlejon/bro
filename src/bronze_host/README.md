@@ -84,22 +84,30 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
 
 ## Adding a native or a namespace
 
-- bro's own namespaces: `natives/<sub>/` (`native_<sub>_decl.h`,
-  `native_<sub>_register.cpp`), the body in `native_<sub>.cpp`, the JS wrapper
-  in `js/<sub>.js` (or `js/bro_core.js`), and `js/module.globals` when the
-  wrapper reads a new root. Edit them together.
-- Natives live under `__bro_native.<sub>` and the wrapper names each by its
-  full dotted path (an alias defeats the direct-call lowering). Scalars cross
-  as scalars, a fixed compound shape as its pieces, a dynamic value as JSON
-  text, a list of strings as one newline-joined string, and a callback as a
-  `dynamic` the C side keeps in a `Persistent` and calls from the frame seam.
+- bro's own namespaces are one `native_<ns>.cpp` each (a big one splits into
+  `native_<ns>_*.cpp` helpers, e.g. the scene's `installScene*Methods`),
+  binding straight onto the namespace object with bronze's `embed_bind.h`:
+  `bindNamespace(obj, "bro.<ns>").fn<&f>("name").prop<&get, &set>("name")`,
+  and `bindClass<T>()` / `ClassBinding` (`ctor`, `method`, `prop`, `field`,
+  `inherit`) for classes. Parameter and return codecs are deduced from the
+  C++ signature (`std::optional` for optional arguments, `Borrowed<T>` /
+  `std::unique_ptr<T>` for class results); `rawFn` / `rawProp` /
+  `rawMethod` take a hand-marshalled `(Value self, std::span<const Value>)`
+  where the shape is dynamic. Declare the `install<Ns>Api` in
+  `host_bro_namespaces.h` and call it from `installBroRoots` (or a
+  `host_js_modules.cpp` installer when the namespace defers until first use).
+  `bro_bind_test` (`tests/test_embed_bind.cpp`) covers the binder.
+- A public shape built in JavaScript (`js/models.js`, `js/vision_wildlife.js`)
+  reads its entry points off `__bro_native.<ns>`, bound the same way; a new
+  bare root such a module reads goes in `js/module.globals`.
 - Sibling libraries: `installSiblingApis` (`host_sibling_apis.cpp`) is the only
   caller of any sibling `install*()`, once per realm. A second install
   `fatal()`s (brotensor) or makes classes that fail `instanceof` against the
   first. Workers use `installWorkerSiblingApis`.
 - Install order (`installBroRoots`, `host_bro_root.cpp`): roots → sibling
-  APIs → bro's hand-built namespaces and compiled-out stubs → natives →
-  `js/bro_core.js`.
+  APIs → bro's hand-built values (math, text, gpu, table, ...) →
+  compiled-out stubs and permission gates → the `embed_bind` namespaces and
+  the JS modules over them.
 - A class an app can `instanceof` goes through canonical `bronze::embed::HostClass`
   (`host_class.h` / `host_builder.h`).
 - **Register a host global in every build.** Reading an unregistered manifest

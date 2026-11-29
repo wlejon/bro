@@ -252,8 +252,7 @@ reports it as the `engine image` line ([docs/agent-control.md](docs/agent-contro
   ([docs/embedding.md](docs/embedding.md)). On Windows that is only helm, and
   helm is Linux-first.
 
-The static libraries remain the build's unit: bro's C++ tests,
-`bro-native-manifest` and any embedder that wants a single binary link them
+The static libraries remain the build's unit: bro's C++ tests and any embedder that wants a single binary link them
 directly. libbro is built from them, not instead of them.
 
 **bronze's runtime** is already its own shared library
