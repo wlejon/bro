@@ -3,6 +3,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_values.h"
+#include "embed/embed_gc.h"
 #include "embed/embed_host_class.h"
 #include <brotable/query_window.h>
 #include <brotable/table_graph.h>
@@ -10,6 +11,8 @@
 #include "util/asset_path.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -663,6 +666,92 @@ void populateTableAdvancedNamespace(ev::ObjectBuilder& ns) {
         auto g = GraphIndex::build(*snap, opts, &err);
         if (!g) return ev::throwError("bro.table.createGraph: " + err);
         return wrapGraph(std::move(g));
+    });
+
+    ns.def("captureHeapSnapshot", 1, [](Value, std::span<const Value> args) -> Value {
+        bool collect = true;
+        if (hasArg(args, 0) && ev::isObject(args[0])) {
+            Value cv = ev::getProperty(args[0], "collect");
+            if (!cv.isUndefined()) collect = ev::toBool(cv);
+        }
+
+        const auto t0 = std::chrono::steady_clock::now();
+        ev::HeapSnapshot hs;
+        if (!ev::captureHeapSnapshot(hs, collect)) {
+            return ev::throwError("bro.table.captureHeapSnapshot: snapshot capture failed");
+        }
+        const double captureMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+        auto nodesTbl = std::make_shared<Table>(std::vector<ColumnDef>{
+            {"id", ColType::I32},
+            {"addr", ColType::U64},
+            {"kind", ColType::I32},
+            {"kind_name", ColType::String},
+            {"label", ColType::String},
+            {"gen", ColType::I32},
+            {"self_bytes", ColType::F32},
+            {"external_bytes", ColType::F32},
+            {"total_bytes", ColType::F32},
+        });
+
+        double totalSelfBytes = 0.0;
+        std::array<ScalarValue, 9> nrow;
+        for (const auto& n : hs.nodes) {
+            const double sb = static_cast<double>(n.selfBytes);
+            const double eb = static_cast<double>(n.externalBytes);
+            totalSelfBytes += sb;
+            nrow[0] = ScalarValue::makeI32(static_cast<int32_t>(n.id));
+            nrow[1] = ScalarValue::makeU64(n.addr);
+            nrow[2] = ScalarValue::makeI32(static_cast<int32_t>(n.kind));
+            nrow[3] = ScalarValue::makeString(n.kindName);
+            nrow[4] = ScalarValue::makeString(n.label);
+            nrow[5] = ScalarValue::makeI32(static_cast<int32_t>(n.gen));
+            nrow[6] = ScalarValue::makeF32(static_cast<float>(sb));
+            nrow[7] = ScalarValue::makeF32(static_cast<float>(eb));
+            nrow[8] = ScalarValue::makeF32(static_cast<float>(sb + eb));
+            nodesTbl->appendRow(nrow);
+        }
+
+        auto edgesTbl = std::make_shared<Table>(std::vector<ColumnDef>{
+            {"src", ColType::I32},
+            {"dst", ColType::I32},
+            {"kind", ColType::I32},
+            {"weight", ColType::F32},
+        });
+        const size_t nEdges = hs.edges.size();
+        if (nEdges > 0) {
+            std::vector<int32_t> eSrc(nEdges), eDst(nEdges), eKind(nEdges);
+            std::vector<float> eWeight(nEdges, 1.0f);
+            for (size_t i = 0; i < nEdges; ++i) {
+                eSrc[i] = static_cast<int32_t>(hs.edges[i].src);
+                eDst[i] = static_cast<int32_t>(hs.edges[i].dst);
+                eKind[i] = static_cast<int32_t>(hs.edges[i].kind);
+            }
+            const void* ptrs[4] = {eSrc.data(), eDst.data(), eKind.data(), eWeight.data()};
+            edgesTbl->appendTypedBatch(static_cast<uint32_t>(nEdges), ptrs);
+        }
+
+        ev::Persistent nodesVal(wrapHostTable(std::move(nodesTbl)));
+        ev::Persistent edgesVal(wrapHostTable(std::move(edgesTbl)));
+
+        ObjectBuilder stObj;
+        stObj.set("nodeCount", ev::fromDouble(static_cast<double>(hs.nodes.size())));
+        stObj.set("edgeCount", ev::fromDouble(static_cast<double>(hs.edges.size())));
+        stObj.set("totalSelfBytes", ev::fromDouble(totalSelfBytes));
+        stObj.set("externalBytes", ev::fromDouble(static_cast<double>(hs.externalBytes)));
+        stObj.set("youngUsedBytes", ev::fromDouble(static_cast<double>(hs.youngUsedBytes)));
+        stObj.set("oldUsedBytes", ev::fromDouble(static_cast<double>(hs.oldUsedBytes)));
+        stObj.set("committedBytes", ev::fromDouble(static_cast<double>(hs.committedBytes)));
+        stObj.set("collectionCount", ev::fromDouble(static_cast<double>(hs.collectionCount)));
+        stObj.set("captureMs", ev::fromDouble(captureMs));
+        ev::Persistent statsVal(stObj.get());
+
+        ObjectBuilder ob;
+        ob.set("nodes", nodesVal.get());
+        ob.set("edges", edgesVal.get());
+        ob.set("stats", statsVal.get());
+        return ob.get();
     });
 }
 
