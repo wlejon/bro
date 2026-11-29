@@ -181,21 +181,10 @@
         return __bro_native.scene.SceneGraph_createAnimationPlayer(this);
     });
     fn(SceneGraph.prototype, "createTerrain", function createTerrain(opts) {
-        const d_opts = opts === undefined ? {} : opts;
-        const d_opts_noise = d_opts.noise === undefined ? {} : d_opts.noise;
-        return __bro_native.scene.SceneGraph_createTerrain(this, d_opts.chunkSize === undefined ? EMPTY_I32 : toI32(d_opts.chunkSize), d_opts.cellSize !== undefined, d_opts.cellSize === undefined ? 0 : d_opts.cellSize, d_opts.loadRadius !== undefined, d_opts.loadRadius === undefined ? 0 : d_opts.loadRadius, d_opts.unloadRadius !== undefined, d_opts.unloadRadius === undefined ? 0 : d_opts.unloadRadius, d_opts.maxLoadsPerUpdate !== undefined, d_opts.maxLoadsPerUpdate === undefined ? 0 : d_opts.maxLoadsPerUpdate, d_opts.seed !== undefined, d_opts.seed === undefined ? 0 : d_opts.seed, d_opts_noise.frequency !== undefined, d_opts_noise.frequency === undefined ? 0 : d_opts_noise.frequency, d_opts_noise.octaves !== undefined, d_opts_noise.octaves === undefined ? 0 : d_opts_noise.octaves, d_opts_noise.gain !== undefined, d_opts_noise.gain === undefined ? 0 : d_opts_noise.gain, d_opts_noise.lacunarity !== undefined, d_opts_noise.lacunarity === undefined ? 0 : d_opts_noise.lacunarity, d_opts.baseHeight !== undefined, d_opts.baseHeight === undefined ? 0 : d_opts.baseHeight, d_opts.heightAmplitude !== undefined, d_opts.heightAmplitude === undefined ? 0 : d_opts.heightAmplitude, d_opts.seaLevel !== undefined, d_opts.seaLevel === undefined ? 0 : d_opts.seaLevel, d_opts.meshMode !== undefined, d_opts.meshMode === undefined ? 0 : d_opts.meshMode, d_opts.terraceStep !== undefined, d_opts.terraceStep === undefined ? 0 : d_opts.terraceStep, d_opts.continentFrequency !== undefined, d_opts.continentFrequency === undefined ? 0 : d_opts.continentFrequency, d_opts.continentMin !== undefined, d_opts.continentMin === undefined ? 0 : d_opts.continentMin, d_opts.continentMax !== undefined, d_opts.continentMax === undefined ? 0 : d_opts.continentMax, d_opts.mountainFrequency !== undefined, d_opts.mountainFrequency === undefined ? 0 : d_opts.mountainFrequency, d_opts.mountainAmplitude !== undefined, d_opts.mountainAmplitude === undefined ? 0 : d_opts.mountainAmplitude, d_opts.mountainOctaves !== undefined, d_opts.mountainOctaves === undefined ? 0 : d_opts.mountainOctaves, d_opts.lodLevels !== undefined, d_opts.lodLevels === undefined ? 0 : d_opts.lodLevels, d_opts.lodScaleFactor !== undefined, d_opts.lodScaleFactor === undefined ? 0 : d_opts.lodScaleFactor, d_opts.planetRadius !== undefined, d_opts.planetRadius === undefined ? 0 : d_opts.planetRadius, d_opts.origin === undefined ? EMPTY_F64 : toF64(d_opts.origin), d_opts.palette === undefined ? EMPTY_F32 : toF32(d_opts.palette));
+        return __bro_native.scene.SceneGraph_createTerrain(this, opts);
     });
     fn(SceneGraph.prototype, "createTileWorld", function createTileWorld(opts) {
-        opts = opts || {};
-        // Any typed-array view (a canvas's Uint8ClampedArray included) or a
-        // bare ArrayBuffer travels as a plain array; JSON would otherwise
-        // turn it into an index-keyed object the native cannot read.
-        const json = JSON.stringify(opts, (k, v) => {
-            if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return Array.from(v);
-            if (v instanceof ArrayBuffer) return Array.from(new Uint8Array(v));
-            return v;
-        });
-        const res = __bro_native.tile_world.createTileWorldJson(this, json);
+        const res = __bro_native.scene.SceneGraph_createTileWorld(this, opts);
         if (!res) throw new Error("createTileWorld: invalid configuration");
         return res;
     });

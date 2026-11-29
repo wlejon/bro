@@ -481,16 +481,19 @@ void* bro_scene_SceneGraph_createInteriorVolume(void* self, const double* opts_s
 
 // bro.scene.SceneGraph.prototype.createTween
 //   registered at __bro_native.scene.SceneGraph_createTween
-void* bro_scene_SceneGraph_createTween(void* self);
+uint64_t bro_scene_SceneGraph_createTween(void* self);
 
 // bro.scene.SceneGraph.prototype.createAnimationPlayer
 //   registered at __bro_native.scene.SceneGraph_createAnimationPlayer
-void* bro_scene_SceneGraph_createAnimationPlayer(void* self);
+uint64_t bro_scene_SceneGraph_createAnimationPlayer(void* self);
 
 // bro.scene.SceneGraph.prototype.createTerrain
 //   registered at __bro_native.scene.SceneGraph_createTerrain
-//   opts_cellSize_given, opts_loadRadius_given, opts_unloadRadius_given, opts_maxLoadsPerUpdate_given, opts_seed_given, opts_noise_frequency_given, opts_noise_octaves_given, opts_noise_gain_given, opts_noise_lacunarity_given, opts_baseHeight_given, opts_heightAmplitude_given, opts_seaLevel_given, opts_meshMode_given, opts_terraceStep_given, opts_continentFrequency_given, opts_continentMin_given, opts_continentMax_given, opts_mountainFrequency_given, opts_mountainAmplitude_given, opts_mountainOctaves_given, opts_lodLevels_given, opts_lodScaleFactor_given, opts_planetRadius_given: false when the value was not passed (no declared default)
-void* bro_scene_SceneGraph_createTerrain(void* self, const int32_t* opts_chunkSize, uint32_t opts_chunkSize_len, bool opts_cellSize_given, double opts_cellSize, bool opts_loadRadius_given, int32_t opts_loadRadius, bool opts_unloadRadius_given, int32_t opts_unloadRadius, bool opts_maxLoadsPerUpdate_given, int32_t opts_maxLoadsPerUpdate, bool opts_seed_given, int32_t opts_seed, bool opts_noise_frequency_given, double opts_noise_frequency, bool opts_noise_octaves_given, int32_t opts_noise_octaves, bool opts_noise_gain_given, double opts_noise_gain, bool opts_noise_lacunarity_given, double opts_noise_lacunarity, bool opts_baseHeight_given, int32_t opts_baseHeight, bool opts_heightAmplitude_given, int32_t opts_heightAmplitude, bool opts_seaLevel_given, int32_t opts_seaLevel, bool opts_meshMode_given, int32_t opts_meshMode, bool opts_terraceStep_given, double opts_terraceStep, bool opts_continentFrequency_given, double opts_continentFrequency, bool opts_continentMin_given, double opts_continentMin, bool opts_continentMax_given, double opts_continentMax, bool opts_mountainFrequency_given, double opts_mountainFrequency, bool opts_mountainAmplitude_given, double opts_mountainAmplitude, bool opts_mountainOctaves_given, int32_t opts_mountainOctaves, bool opts_lodLevels_given, int32_t opts_lodLevels, bool opts_lodScaleFactor_given, int32_t opts_lodScaleFactor, bool opts_planetRadius_given, double opts_planetRadius, const double* opts_origin, uint32_t opts_origin_len, const float* opts_palette, uint32_t opts_palette_len);
+uint64_t bro_scene_SceneGraph_createTerrain(void* self, uint64_t optsBits);
+
+// bro.scene.SceneGraph.prototype.createTileWorld
+//   registered at __bro_native.scene.SceneGraph_createTileWorld
+uint64_t bro_scene_SceneGraph_createTileWorld(void* self, uint64_t optsBits);
 
 // bro.scene.SceneGraph.prototype.findById
 //   registered at __bro_native.scene.SceneGraph_findById

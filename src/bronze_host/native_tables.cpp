@@ -71,11 +71,7 @@ bool registerBroNativeTables(std::string* error) {
               registerTtsNatives(error) &&
               registerFloraNatives(error) &&
               registerTensorNatives(error) &&
-              registerAnimationNatives(error) &&
-              registerTerrainNatives(error) &&
-              registerSceneNatives(error) &&
-              registerTileWorldNatives(error) &&
-              registerLightingNatives(error);
+              registerSceneNatives(error);
     return ok;
 }
 

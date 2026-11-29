@@ -1,8 +1,9 @@
-// native_scene_lighting.cpp — LightNode, ShapeNode, SpriteNode, etc. native implementations.
+// native_scene_lighting.cpp — LightNode, ShapeNode, SpriteNode, HtmlNode,
+// ParticleNode, Particles3DNode, GaussianSplatNode, DecalNode, and
+// ReflectionProbeNode directly bound onto `bro.lighting`.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
-#include "natives/lighting/native_lighting_decl.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "scene/nodes/light_node.h"
 #include "scene/nodes/shape_node.h"
 #include "scene/nodes/sprite_node.h"
@@ -18,423 +19,359 @@
 #include <unordered_map>
 
 namespace bro::bronze_host {
-
 namespace {
 
-static thread_local double tl_buf4[4];
-static thread_local double tl_buf3[3];
-static thread_local double tl_buf2[2];
-static thread_local std::string tl_str;
-static std::unordered_map<scene::DecalNode*, std::string> s_decalTextures;
+std::unordered_map<scene::DecalNode*, std::string> s_decalTextures;
+
+template <typename T>
+T* typedNode(Value self, scene::SceneNode::Type expected) {
+    if (!ev::isObject(self)) return nullptr;
+    auto* n = nodeOf(ev::handleData(self));
+    return (n && n->type() == expected) ? static_cast<T*>(n) : nullptr;
+}
+
+template <typename T>
+bool readNumbers(Value v, size_t minCount, size_t maxCount, T* out) {
+    auto ta = ev::typedArrayInfo(v);
+    if (ta.data) {
+        if (ta.elementCount < minCount) return false;
+        const size_t n = std::min<size_t>(ta.elementCount, maxCount);
+        if (ta.elementKind == ev::elements::Float64) {
+            const auto* p = reinterpret_cast<const double*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<T>(p[i]);
+            return true;
+        }
+        if (ta.elementKind == ev::elements::Float32) {
+            const auto* p = reinterpret_cast<const float*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<T>(p[i]);
+            return true;
+        }
+        if (ta.elementKind == ev::elements::Int32) {
+            const auto* p = reinterpret_cast<const int32_t*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<T>(p[i]);
+            return true;
+        }
+    }
+    if (!ev::isObject(v)) return false;
+    const ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    const size_t len = static_cast<size_t>(std::max(0, satCast<int32_t>(ev::toDouble(lenV))));
+    if (len < minCount) return false;
+    const size_t n = std::min(len, maxCount);
+    for (size_t i = 0; i < n; ++i) out[i] = static_cast<T>(ev::toDouble(ev::getElement(arr.get(), static_cast<uint32_t>(i))));
+    return true;
+}
+
+Value makeNumArray(std::initializer_list<double> vals) {
+    ev::ArrayBuilder ab;
+    for (double x : vals) ab.push(ev::fromDouble(x));
+    return ab.get();
+}
+
+template <typename Decorate>
+void mountNodeClass(ev::Persistent& ns, const char* className, Decorate&& decorate) {
+    std::string msg = std::string("bro.lighting.") + className +
+                      " is not constructible: instances come from the natives that return one";
+    const ev::Persistent ctor(ev::makeFunction(
+        [msg](Value, std::span<const Value>) -> Value { return ev::throwTypeError(msg); }, 0, className));
+    {
+        ev::ObjectBuilder proto(ev::getProperty(ctor.get(), "prototype"));
+        if (ev::isObject(proto.get())) {
+            proto.set("constructor", ctor.get());
+            decorate(proto);
+        }
+    }
+    ns.set(ev::setProperty(ns.get(), className, ctor.get()));
+}
+
+Value lightColorGet(Value self, std::span<const Value>) {
+    if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light)) {
+        auto c = l->color();
+        return makeNumArray({c.x, c.y, c.z});
+    }
+    return makeNumArray({1.0, 1.0, 1.0});
+}
+
+Value lightColorSet(Value self, std::span<const Value> args) {
+    float c[3]{};
+    if (!args.empty() && readNumbers(args[0], 3, 3, c)) {
+        if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light)) {
+            l->setColor(c[0], c[1], c[2]);
+        }
+    }
+    return ev::undefined();
+}
+
+Value shapeColorGet(Value self, std::span<const Value>) {
+    if (auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape)) {
+        auto c = s->fillColor();
+        return makeNumArray({c.r, c.g, c.b, c.a});
+    }
+    return makeNumArray({1.0, 1.0, 1.0, 1.0});
+}
+
+Value shapeColorSet(Value self, std::span<const Value> args) {
+    if (args.empty()) return ev::undefined();
+    float c[4] = {0.f, 0.f, 0.f, 1.f};
+    if (!readNumbers(args[0], 3, 4, c)) return ev::undefined();
+    if (auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape)) {
+        s->setFillColor(bromath::Color{c[0], c[1], c[2], c[3]});
+    }
+    return ev::undefined();
+}
+
+Value shapeTypeGet(Value self, std::span<const Value>) {
+    auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape);
+    if (!s) return ev::fromUtf8("rect");
+    switch (s->shape()) {
+        case scene::ShapeNode::Shape::Rect: return ev::fromUtf8("rect");
+        case scene::ShapeNode::Shape::RoundRect: return ev::fromUtf8("roundRect");
+        case scene::ShapeNode::Shape::Circle: return ev::fromUtf8("circle");
+        case scene::ShapeNode::Shape::Ellipse: return ev::fromUtf8("ellipse");
+        case scene::ShapeNode::Shape::Polygon: return ev::fromUtf8("polygon");
+        case scene::ShapeNode::Shape::Line: return ev::fromUtf8("line");
+    }
+    return ev::fromUtf8("rect");
+}
+
+Value shapeTypeSet(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::isString(args[0])) return ev::undefined();
+    auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape);
+    if (!s) return ev::undefined();
+    const std::string v = ev::toUtf8(args[0]);
+    if (v == "rect") s->setShape(scene::ShapeNode::Shape::Rect);
+    else if (v == "roundRect") s->setShape(scene::ShapeNode::Shape::RoundRect);
+    else if (v == "circle") s->setShape(scene::ShapeNode::Shape::Circle);
+    else if (v == "ellipse") s->setShape(scene::ShapeNode::Shape::Ellipse);
+    else if (v == "polygon") s->setShape(scene::ShapeNode::Shape::Polygon);
+    else if (v == "line") s->setShape(scene::ShapeNode::Shape::Line);
+    return ev::undefined();
+}
+
+Value decalTextureGet(Value self, std::span<const Value>) {
+    auto* dn = typedNode<scene::DecalNode>(self, scene::SceneNode::Type::Decal);
+    if (!dn) return ev::fromUtf8("");
+    auto it = s_decalTextures.find(dn);
+    return ev::fromUtf8(it != s_decalTextures.end() ? it->second : std::string{});
+}
+
+Value decalTextureSet(Value self, std::span<const Value> args) {
+    if (args.empty() || !ev::isString(args[0])) return ev::undefined();
+    auto* dn = typedNode<scene::DecalNode>(self, scene::SceneNode::Type::Decal);
+    if (!dn) return ev::undefined();
+    std::string v = ev::toUtf8(args[0]);
+    s_decalTextures[dn] = v;
+    broimage::Image img;
+    if (broimage::decode_file(readableAssetPath(v), img) && img.width > 0 && img.height > 0) {
+        dn->setAlbedoTexture(img.width, img.height, img.pixels.data());
+    }
+    return ev::undefined();
+}
 
 }  // namespace
 
+void installLightingApi(Value broRoot) {
+    ev::Persistent ns(ensureBroSubNamespace(broRoot, "lighting"));
+
+    mountNodeClass(ns, "LightNode", [](ev::ObjectBuilder& proto) {
+        proto.accessor("color", lightColorGet, lightColorSet);
+        proto.accessor("intensity",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light);
+                return ev::fromDouble(l ? l->intensity() : 1.0);
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty()) if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light))
+                    l->setIntensity(static_cast<float>(ev::toDouble(a[0])));
+                return ev::undefined();
+            });
+        proto.accessor("range",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light);
+                return ev::fromDouble(l ? l->range() : 10.0);
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty()) if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light))
+                    l->setRange(static_cast<float>(ev::toDouble(a[0])));
+                return ev::undefined();
+            });
+        proto.accessor("innerCone",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light);
+                return ev::fromDouble(l ? l->innerAngle() : 0.0);
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty()) if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light))
+                    l->setInnerAngle(static_cast<float>(ev::toDouble(a[0])));
+                return ev::undefined();
+            });
+        proto.accessor("outerCone",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light);
+                return ev::fromDouble(l ? l->outerAngle() : 0.0);
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty()) if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light))
+                    l->setOuterAngle(static_cast<float>(ev::toDouble(a[0])));
+                return ev::undefined();
+            });
+        proto.accessor("castShadow",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light);
+                return ev::fromBool(l ? l->castsShadow() : false);
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty()) if (auto* l = typedNode<scene::LightNode>(self, scene::SceneNode::Type::Light))
+                    l->setCastsShadow(ev::toBool(a[0]));
+                return ev::undefined();
+            });
+    });
+
+    mountNodeClass(ns, "ShapeNode", [](ev::ObjectBuilder& proto) {
+        proto.accessor("shapeType", shapeTypeGet, shapeTypeSet);
+        proto.accessor("color", shapeColorGet, shapeColorSet);
+        proto.accessor("size",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape);
+                return s ? makeNumArray({s->width(), s->height()}) : makeNumArray({0.0, 0.0});
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                float sz[2]{};
+                if (!a.empty() && readNumbers(a[0], 2, 2, sz)) {
+                    if (auto* s = typedNode<scene::ShapeNode>(self, scene::SceneNode::Type::Shape))
+                        s->setSize(sz[0], sz[1]);
+                }
+                return ev::undefined();
+            });
+    });
+
+    mountNodeClass(ns, "SpriteNode", [](ev::ObjectBuilder& proto) {
+        proto.accessor("texture",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite);
+                return ev::fromUtf8(s ? s->imagePath() : std::string{});
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                if (!a.empty() && ev::isString(a[0])) {
+                    if (auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite))
+                        s->setImagePath(readableAssetPath(ev::toUtf8(a[0])));
+                }
+                return ev::undefined();
+            });
+        proto.accessor("size",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite);
+                return s ? makeNumArray({s->width(), s->height()}) : makeNumArray({0.0, 0.0});
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                float sz[2]{};
+                if (!a.empty() && readNumbers(a[0], 2, 2, sz)) {
+                    if (auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite))
+                        s->setSize(sz[0], sz[1]);
+                }
+                return ev::undefined();
+            });
+        proto.def("addAnimation", 2, [](Value self, std::span<const Value>) -> Value { return self; });
+        proto.def("play", 1, [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty() || ev::isUndefined(a[0]))
+                return ev::throwTypeError("bro.lighting.SpriteNode.prototype.play: name is required");
+            if (auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite)) {
+                std::string name = ev::toUtf8(a[0]);
+                if (!name.empty()) s->play(name);
+                else s->resume();
+            }
+            return ev::undefined();
+        });
+        proto.def("stop", 0, [](Value self, std::span<const Value>) -> Value {
+            if (auto* s = typedNode<scene::SpriteNode>(self, scene::SceneNode::Type::Sprite)) s->stop();
+            return ev::undefined();
+        });
+    });
+
+    mountNodeClass(ns, "HtmlNode", [](ev::ObjectBuilder& proto) {
+        proto.def("setHtml", 1, [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty() || ev::isUndefined(a[0]))
+                return ev::throwTypeError("bro.lighting.HtmlNode.prototype.setHtml: html is required");
+            if (auto* h = typedNode<scene::HtmlNode>(self, scene::SceneNode::Type::Html))
+                h->setHtml(ev::toUtf8(a[0]));
+            return ev::undefined();
+        });
+        proto.def("markHtmlDirty", 0, [](Value self, std::span<const Value>) -> Value {
+            if (auto* h = typedNode<scene::HtmlNode>(self, scene::SceneNode::Type::Html)) h->markDirty();
+            return ev::undefined();
+        });
+    });
+
+    mountNodeClass(ns, "ParticleNode", [](ev::ObjectBuilder& proto) {
+        proto.def("burst", 1, [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty() || ev::isUndefined(a[0]))
+                return ev::throwTypeError("bro.lighting.ParticleNode.prototype.burst: count is required");
+            if (auto* p = typedNode<scene::ParticleNode>(self, scene::SceneNode::Type::Particles))
+                p->burst(satCast<int32_t>(ev::toDouble(a[0])));
+            return ev::undefined();
+        });
+        proto.def("clear", 0, [](Value self, std::span<const Value>) -> Value {
+            if (auto* p = typedNode<scene::ParticleNode>(self, scene::SceneNode::Type::Particles)) p->clear();
+            return ev::undefined();
+        });
+    });
+
+    mountNodeClass(ns, "Particles3DNode", [](ev::ObjectBuilder& proto) {
+        proto.def("burst", 1, [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty() || ev::isUndefined(a[0]))
+                return ev::throwTypeError("bro.lighting.Particles3DNode.prototype.burst: count is required");
+            if (auto* p = typedNode<scene::Particles3DNode>(self, scene::SceneNode::Type::Particles3D))
+                p->burst(satCast<int32_t>(ev::toDouble(a[0])));
+            return ev::undefined();
+        });
+        proto.def("clear", 0, [](Value self, std::span<const Value>) -> Value {
+            if (auto* p = typedNode<scene::Particles3DNode>(self, scene::SceneNode::Type::Particles3D)) p->clear();
+            return ev::undefined();
+        });
+    });
+
+    mountNodeClass(ns, "GaussianSplatNode", [](ev::ObjectBuilder& proto) {
+        proto.def("savePly", 1, [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty() || ev::isUndefined(a[0]))
+                return ev::throwTypeError("bro.lighting.GaussianSplatNode.prototype.savePly: path is required");
+            if (auto* sn = typedNode<scene::GaussianSplatNode>(self, scene::SceneNode::Type::GaussianSplat)) {
+                const std::string out = bro::util::resolveAssetPath(ev::toUtf8(a[0]));
+                requirePathAccess(out, true);  // the host's gate (host_access.h)
+                bromesh::saveSplatPLY(sn->cloud(), out);
+            }
+            return ev::undefined();
+        });
+    });
+
+    mountNodeClass(ns, "DecalNode", [](ev::ObjectBuilder& proto) {
+        proto.accessor("texture", decalTextureGet, decalTextureSet);
+        proto.accessor("size",
+            [](Value self, std::span<const Value>) -> Value {
+                auto* dn = typedNode<scene::DecalNode>(self, scene::SceneNode::Type::Decal);
+                if (!dn) return makeNumArray({1.0, 1.0, 1.0});
+                auto sc = dn->scale();
+                return makeNumArray({sc.x, sc.y, sc.z});
+            },
+            [](Value self, std::span<const Value> a) -> Value {
+                float sz[3]{};
+                if (!a.empty() && readNumbers(a[0], 3, 3, sz)) {
+                    if (auto* dn = typedNode<scene::DecalNode>(self, scene::SceneNode::Type::Decal))
+                        dn->setScale(sz[0], sz[1], sz[2]);
+                }
+                return ev::undefined();
+            });
+    });
+
+    mountNodeClass(ns, "ReflectionProbeNode", [](ev::ObjectBuilder& proto) {
+        auto cap = [](Value self, std::span<const Value>) -> Value {
+            if (auto* rp = typedNode<scene::ReflectionProbeNode>(self, scene::SceneNode::Type::ReflectionProbe))
+                rp->requestCapture();
+            return ev::undefined();
+        };
+        proto.def("probeCapture", 0, cap);
+        proto.def("capture", 0, cap);
+    });
+}
 
 }  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-// =============================================================================
-// LightNode
-// =============================================================================
-
-void bro_lighting_LightNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_LightNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_LightNode_color_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        auto* l = static_cast<scene::LightNode*>(n);
-        tl_buf3[0] = l->color().x;
-        tl_buf3[1] = l->color().y;
-        tl_buf3[2] = l->color().z;
-    } else {
-        tl_buf3[0] = 1; tl_buf3[1] = 1; tl_buf3[2] = 1;
-    }
-    copyBuffer(tl_buf3, 3, out);
-}
-
-void bro_lighting_LightNode_color_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light && v && v_len >= 3) {
-        static_cast<scene::LightNode*>(n)->setColor(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-    }
-}
-
-double bro_lighting_LightNode_intensity_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Light) ? static_cast<double>(static_cast<scene::LightNode*>(n)->intensity()) : 1.0;
-}
-
-void bro_lighting_LightNode_intensity_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setIntensity(static_cast<float>(v));
-    }
-}
-
-double bro_lighting_LightNode_range_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Light) ? static_cast<double>(static_cast<scene::LightNode*>(n)->range()) : 10.0;
-}
-
-void bro_lighting_LightNode_range_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setRange(static_cast<float>(v));
-    }
-}
-
-double bro_lighting_LightNode_innerCone_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Light) ? static_cast<double>(static_cast<scene::LightNode*>(n)->innerAngle()) : 0.0;
-}
-
-void bro_lighting_LightNode_innerCone_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setInnerAngle(static_cast<float>(v));
-    }
-}
-
-double bro_lighting_LightNode_outerCone_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Light) ? static_cast<double>(static_cast<scene::LightNode*>(n)->outerAngle()) : 0.0;
-}
-
-void bro_lighting_LightNode_outerCone_set(void* self, double v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setOuterAngle(static_cast<float>(v));
-    }
-}
-
-bool bro_lighting_LightNode_castShadow_get(void* self) {
-    auto* n = nodeOf(self);
-    return (n && n->type() == scene::SceneNode::Type::Light) ? static_cast<scene::LightNode*>(n)->castsShadow() : false;
-}
-
-void bro_lighting_LightNode_castShadow_set(void* self, bool v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Light) {
-        static_cast<scene::LightNode*>(n)->setCastsShadow(v);
-    }
-}
-
-// =============================================================================
-// ShapeNode
-// =============================================================================
-
-void bro_lighting_ShapeNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_ShapeNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-const char* bro_lighting_ShapeNode_shapeType_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Shape) return "rect";
-    switch (static_cast<scene::ShapeNode*>(n)->shape()) {
-        case scene::ShapeNode::Shape::Rect: return "rect";
-        case scene::ShapeNode::Shape::RoundRect: return "roundRect";
-        case scene::ShapeNode::Shape::Circle: return "circle";
-        case scene::ShapeNode::Shape::Ellipse: return "ellipse";
-        case scene::ShapeNode::Shape::Polygon: return "polygon";
-        case scene::ShapeNode::Shape::Line: return "line";
-    }
-    return "rect";
-}
-
-void bro_lighting_ShapeNode_shapeType_set(void* self, const char* v) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Shape || !v) return;
-    std::string s = v;
-    auto* sn = static_cast<scene::ShapeNode*>(n);
-    if (s == "rect") sn->setShape(scene::ShapeNode::Shape::Rect);
-    else if (s == "roundRect") sn->setShape(scene::ShapeNode::Shape::RoundRect);
-    else if (s == "circle") sn->setShape(scene::ShapeNode::Shape::Circle);
-    else if (s == "ellipse") sn->setShape(scene::ShapeNode::Shape::Ellipse);
-    else if (s == "polygon") sn->setShape(scene::ShapeNode::Shape::Polygon);
-    else if (s == "line") sn->setShape(scene::ShapeNode::Shape::Line);
-}
-
-void bro_lighting_ShapeNode_color_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Shape) {
-        auto c = static_cast<scene::ShapeNode*>(n)->fillColor();
-        tl_buf4[0] = c.r; tl_buf4[1] = c.g; tl_buf4[2] = c.b; tl_buf4[3] = c.a;
-    } else {
-        tl_buf4[0] = 1; tl_buf4[1] = 1; tl_buf4[2] = 1; tl_buf4[3] = 1;
-    }
-    copyBuffer(tl_buf4, 4, out);
-}
-
-void bro_lighting_ShapeNode_color_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Shape && v && v_len >= 3) {
-        float a = (v_len >= 4) ? static_cast<float>(v[3]) : 1.0f;
-        static_cast<scene::ShapeNode*>(n)->setFillColor(bromath::Color{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]), a});
-    }
-}
-
-void bro_lighting_ShapeNode_size_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Shape) {
-        auto* sn = static_cast<scene::ShapeNode*>(n);
-        tl_buf2[0] = sn->width();
-        tl_buf2[1] = sn->height();
-    } else {
-        tl_buf2[0] = 0; tl_buf2[1] = 0;
-    }
-    copyBuffer(tl_buf2, 2, out);
-}
-
-void bro_lighting_ShapeNode_size_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Shape && v && v_len >= 2) {
-        static_cast<scene::ShapeNode*>(n)->setSize(static_cast<float>(v[0]), static_cast<float>(v[1]));
-    }
-}
-
-// =============================================================================
-// SpriteNode
-// =============================================================================
-
-void bro_lighting_SpriteNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_SpriteNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-const char* bro_lighting_SpriteNode_texture_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Sprite) return "";
-    tl_str = static_cast<scene::SpriteNode*>(n)->imagePath();
-    return tl_str.c_str();
-}
-
-void bro_lighting_SpriteNode_texture_set(void* self, const char* v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite && v) {
-        static_cast<scene::SpriteNode*>(n)->setImagePath(bro::bronze_host::readableAssetPath(v));
-    }
-}
-
-void bro_lighting_SpriteNode_size_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite) {
-        auto* sn = static_cast<scene::SpriteNode*>(n);
-        tl_buf2[0] = sn->width();
-        tl_buf2[1] = sn->height();
-    } else {
-        tl_buf2[0] = 0; tl_buf2[1] = 0;
-    }
-    copyBuffer(tl_buf2, 2, out);
-}
-
-void bro_lighting_SpriteNode_size_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite && v && v_len >= 2) {
-        static_cast<scene::SpriteNode*>(n)->setSize(static_cast<float>(v[0]), static_cast<float>(v[1]));
-    }
-}
-
-void bro_lighting_SpriteNode_play(void* self, const char* name) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite) {
-        if (name && name[0] != '\0') static_cast<scene::SpriteNode*>(n)->play(name);
-        else static_cast<scene::SpriteNode*>(n)->resume();
-    }
-}
-
-void bro_lighting_SpriteNode_stop(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Sprite) {
-        static_cast<scene::SpriteNode*>(n)->stop();
-    }
-}
-
-// =============================================================================
-// HtmlNode
-// =============================================================================
-
-void bro_lighting_HtmlNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_HtmlNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_HtmlNode_setHtml(void* self, const char* html) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Html && html) {
-        static_cast<scene::HtmlNode*>(n)->setHtml(html);
-    }
-}
-
-void bro_lighting_HtmlNode_markHtmlDirty(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Html) {
-        static_cast<scene::HtmlNode*>(n)->markDirty();
-    }
-}
-
-// =============================================================================
-// ParticleNode & Particles3DNode
-// =============================================================================
-
-void bro_lighting_ParticleNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_ParticleNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_ParticleNode_burst(void* self, int32_t count) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->burst(count);
-    }
-}
-
-void bro_lighting_ParticleNode_clear(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles) {
-        static_cast<scene::ParticleNode*>(n)->clear();
-    }
-}
-
-void bro_lighting_Particles3DNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_Particles3DNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_Particles3DNode_burst(void* self, int32_t count) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->burst(count);
-    }
-}
-
-void bro_lighting_Particles3DNode_clear(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Particles3D) {
-        static_cast<scene::Particles3DNode*>(n)->clear();
-    }
-}
-
-// =============================================================================
-// GaussianSplatNode
-// =============================================================================
-
-void bro_lighting_GaussianSplatNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_GaussianSplatNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_GaussianSplatNode_savePly(void* self, const char* path) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::GaussianSplat && path) {
-        auto* sn = static_cast<scene::GaussianSplatNode*>(n);
-        const std::string out = bro::util::resolveAssetPath(path);
-        bro::bronze_host::requirePathAccess(out, true);  // the host's gate (host_access.h)
-        bromesh::saveSplatPLY(sn->cloud(), out);
-    }
-}
-
-// =============================================================================
-// DecalNode
-// =============================================================================
-
-void bro_lighting_DecalNode_dtor(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        s_decalTextures.erase(static_cast<scene::DecalNode*>(n));
-    }
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_DecalNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-const char* bro_lighting_DecalNode_texture_get(void* self) {
-    auto* n = nodeOf(self);
-    if (!n || n->type() != scene::SceneNode::Type::Decal) return "";
-    auto it = s_decalTextures.find(static_cast<scene::DecalNode*>(n));
-    return (it != s_decalTextures.end()) ? it->second.c_str() : "";
-}
-
-void bro_lighting_DecalNode_texture_set(void* self, const char* v) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal && v) {
-        auto* dn = static_cast<scene::DecalNode*>(n);
-        s_decalTextures[dn] = v;
-        broimage::Image img;
-        if (broimage::decode_file(bro::bronze_host::readableAssetPath(v), img) && img.width > 0 && img.height > 0) {
-            dn->setAlbedoTexture(img.width, img.height, img.pixels.data());
-        }
-    }
-}
-
-void bro_lighting_DecalNode_size_get(void* self, bronze_native_buffer* out) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal) {
-        auto* dn = static_cast<scene::DecalNode*>(n);
-        tl_buf3[0] = dn->scale().x;
-        tl_buf3[1] = dn->scale().y;
-        tl_buf3[2] = dn->scale().z;
-    } else {
-        tl_buf3[0] = 1; tl_buf3[1] = 1; tl_buf3[2] = 1;
-    }
-    copyBuffer(tl_buf3, 3, out);
-}
-
-void bro_lighting_DecalNode_size_set(void* self, const double* v, uint32_t v_len) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::Decal && v && v_len >= 3) {
-        static_cast<scene::DecalNode*>(n)->setScale(static_cast<float>(v[0]),
-                                                   static_cast<float>(v[1]),
-                                                   static_cast<float>(v[2]));
-    }
-}
-
-// =============================================================================
-// ReflectionProbeNode
-// =============================================================================
-
-void bro_lighting_ReflectionProbeNode_dtor(void* self) {
-    delete nodeCellOf(self);
-}
-
-void* bro_lighting_ReflectionProbeNode_ctor(void) {
-    return new HostSceneNodeCell();
-}
-
-void bro_lighting_ReflectionProbeNode_probeCapture(void* self) {
-    auto* n = nodeOf(self);
-    if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
-        static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
-    }
-}
-
-}  // extern "C"

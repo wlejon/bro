@@ -1,8 +1,7 @@
-// native_scene_anim.cpp — Tween native implementations and animation namespace registration.
+// native_scene_anim.cpp — Tween binding onto `bro.animation.Tween` + `globalThis.Tween`.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
-#include "natives/animation/native_animation_decl.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "scene/tween.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_node.h"
@@ -13,50 +12,47 @@
 #include <vector>
 
 namespace bro::bronze_host {
-
 namespace {
 
-
-static bool readTweenVec3(Value v, bromath::Vec3& out) {
+bool readTweenVec3(Value v, bromath::Vec3& out) {
     if (ev::isNumber(v)) {
         float f = static_cast<float>(ev::toDouble(v));
         out = {f, f, f};
         return true;
     }
     if (!ev::isObject(v)) return false;
-    const Rooted arr(v);
-    // Each element converts before the next read can move it.
+    const ev::Persistent arr(v);
     double xyz[3] = {0, 0, 0};
     for (uint32_t i = 0; i < 3; ++i) {
-        Value e = ev::getElement(arr, i);
+        Value e = ev::getElement(arr.get(), i);
         if (!ev::isUndefined(e)) xyz[i] = ev::toDouble(e);
     }
     out = {static_cast<float>(xyz[0]), static_cast<float>(xyz[1]), static_cast<float>(xyz[2])};
     return true;
 }
 
-static bool readTweenQuat(Value vIn, bromath::Quat& out) {
+bool readTweenQuat(Value vIn, bromath::Quat& out) {
     if (ev::isNumber(vIn)) {
         out = bromath::qfromEuler(0.0f, 0.0f, static_cast<float>(ev::toDouble(vIn)));
         return true;
     }
     if (ev::isObject(vIn)) {
-        const Rooted v(vIn);
-        Value lenV = ev::getProperty(v, "length");
+        const ev::Persistent v(vIn);
+        Value lenV = ev::getProperty(v.get(), "length");
         if (ev::isNumber(lenV)) {
             double q[4] = {0, 0, 0, 1};
             for (uint32_t i = 0; i < 4; ++i) {
-                Value elem = ev::getElement(v, i);
+                Value elem = ev::getElement(v.get(), i);
                 if (!ev::isUndefined(elem)) q[i] = ev::toDouble(elem);
             }
             out = bromath::qnorm({static_cast<float>(q[0]), static_cast<float>(q[1]),
                                   static_cast<float>(q[2]), static_cast<float>(q[3])});
             return true;
         }
-        Value axisVal = ev::getProperty(v, "axis");
+        Value axisVal = ev::getProperty(v.get(), "axis");
         bromath::Vec3 axis;
         if (readTweenVec3(axisVal, axis)) {
-            Value angVal = ev::getProperty(v, "angle");
+            Value angVal = ev::getProperty(v.get(), "angle");
             double angle = ev::isNumber(angVal) ? ev::toDouble(angVal) : 0.0;
             out = bromath::qaxisAngle(axis, static_cast<float>(angle));
             return true;
@@ -65,19 +61,19 @@ static bool readTweenQuat(Value vIn, bromath::Quat& out) {
     return false;
 }
 
-static bool readTweenColor(Value vIn, bromath::Vec3& out) {
-    const Rooted v(vIn);
+bool readTweenColor(Value vIn, bromath::Vec3& out) {
+    const ev::Persistent v(vIn);
     float r = 1, g = 1, b = 1, a = 1;
-    if (parseColorValue(v, r, g, b, a)) {
+    if (parseColorValue(v.get(), r, g, b, a)) {
         out = {r, g, b};
         return true;
     }
-    return readTweenVec3(v, out);
+    return readTweenVec3(v.get(), out);
 }
 
-static void parseTweenProps(Value propsIn, uint32_t nodeId,
-                            float duration, float delay, scene::Tween::Ease ease,
-                            std::vector<scene::Tween::Anim>& out) {
+void parseTweenProps(Value propsIn, uint32_t nodeId,
+                     float duration, float delay, scene::Tween::Ease ease,
+                     std::vector<scene::Tween::Anim>& out) {
     using Anim = scene::Tween::Anim;
     using Prop = scene::Tween::Prop;
     auto base = [&](Prop p) {
@@ -90,171 +86,94 @@ static void parseTweenProps(Value propsIn, uint32_t nodeId,
         return a;
     };
 
-    const Rooted props(propsIn);
-    Value v = ev::getProperty(props, "position");
+    const ev::Persistent props(propsIn);
+    Value v = ev::getProperty(props.get(), "position");
     if (!ev::isUndefined(v)) {
         Anim a = base(Prop::Position);
         if (readTweenVec3(v, a.v3To)) out.push_back(std::move(a));
     }
 
     for (const char* key : {"rotation", "quaternion"}) {
-        v = ev::getProperty(props, key);
+        v = ev::getProperty(props.get(), key);
         if (!ev::isUndefined(v)) {
             Anim a = base(Prop::Quaternion);
             if (readTweenQuat(v, a.qTo)) out.push_back(std::move(a));
         }
     }
 
-    v = ev::getProperty(props, "scale");
+    v = ev::getProperty(props.get(), "scale");
     if (!ev::isUndefined(v)) {
         Anim a = base(Prop::Scale);
         if (readTweenVec3(v, a.v3To)) out.push_back(std::move(a));
     }
 
-    v = ev::getProperty(props, "opacity");
+    v = ev::getProperty(props.get(), "opacity");
     if (ev::isNumber(v)) {
         Anim a = base(Prop::Opacity);
         a.fTo = static_cast<float>(ev::toDouble(v));
         out.push_back(std::move(a));
     }
 
-    v = ev::getProperty(props, "color");
+    v = ev::getProperty(props.get(), "color");
     if (!ev::isUndefined(v)) {
         Anim a = base(Prop::Color);
         if (readTweenColor(v, a.v3To)) out.push_back(std::move(a));
     }
 }
 
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-// =============================================================================
-// Tween lifecycle & base methods
-// =============================================================================
-
-// A native declared to return `__bro_native.animation.Tween` hands its
-// pointer to bronze_native_wrap, which mints a NEW handle that OWNS it and
-// runs Tween_dtor on it when that handle dies (runtime/native_handle.h). So
-// a chainable method must not answer `self`: two handles over one cell is a
-// double delete at the sweep, which is exactly the heap corruption every
-// test that called start() died of at exit. Each chained call gets its own
-// cell instead; a cell is a liveness token plus the tween id, so the copy
-// resolves to the same scene::Tween and costs nothing.
-static void* chained(HostTweenCell* c) {
-    return c ? new HostTweenCell(*c) : nullptr;
+HostTweenCell* unwrapTween(Value self) {
+    return static_cast<HostTweenCell*>(g_tweenClass.unwrap(self));
 }
 
-void bro_animation_Tween_dtor(void* self) {
-    delete tweenCellOf(self);
-}
-
-void* bro_animation_Tween_ctor(void) {
-    return new HostTweenCell();
-}
-
-void* bro_animation_Tween_call(void* self, uint64_t callback) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) {
-        auto fnRef = std::make_shared<ev::Persistent>(ev::fromBits(callback));
-        c->tween()->addCall([fnRef]() {
-            if (fnRef && ev::isFunction(fnRef->get())) {
-                ev::call(fnRef->get(), ev::undefined(), {});
-            }
-        });
+Value tweenTo(Value self, std::span<const Value> args) {
+    if (args.size() < 3 || ev::isUndefined(args[2])) {
+        return ev::throwTypeError("bro.animation.Tween.prototype.to: duration is required");
     }
-    return chained(c);
-}
-
-void* bro_animation_Tween_loop(void* self, bool count_given, int32_t count) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) {
-        c->tween()->setLoops(count_given ? count : -1);
-    }
-    return chained(c);
-}
-
-void* bro_animation_Tween_start(void* self) {
-    auto* c = tweenCellOf(self);
+    auto* c = unwrapTween(self);
     if (!c || !c->tween()) {
-        ev::throwError("start() on a destroyed tween");
-        return nullptr;
+        return ev::throwError("to() on a destroyed tween");
     }
-    c->tween()->start();
-    return chained(c);
-}
 
-void* bro_animation_Tween_stop(void* self) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) c->tween()->stop();
-    return chained(c);
-}
+    const ev::Persistent selfP(self);
+    const ev::Persistent targetP(args[0]);
+    const ev::Persistent propsP(args[1]);
+    const ev::Persistent optsP(args.size() > 3 ? args[3] : ev::undefined());
 
-void* bro_animation_Tween_pause(void* self) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) c->tween()->pause();
-    return chained(c);
-}
-
-void* bro_animation_Tween_resume(void* self) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) c->tween()->resume();
-    return chained(c);
-}
-
-void bro_animation_Tween_destroy(void* self) {
-    auto* c = tweenCellOf(self);
-    if (c && c->graph()) {
-        c->graph()->destroyTween(c->id);
+    uint32_t nodeId = 0;
+    if (ev::isObject(targetP.get())) {
+        Value idV = ev::getProperty(targetP.get(), "id");
+        if (ev::isNumber(idV)) {
+            int32_t rawId = satCast<int32_t>(ev::toDouble(idV));
+            if (rawId > 0) nodeId = static_cast<uint32_t>(rawId);
+        }
     }
-}
 
-// =============================================================================
-// Tween extended methods
-// =============================================================================
-
-void* bro_animation_Tween_to(void* self, int32_t targetId, uint64_t propsBits, double duration, uint64_t optsBits, uint64_t onUpdateBits) {
-    auto* c = tweenCellOf(self);
-    if (!c || !c->tween()) {
-        ev::throwError("to() on a destroyed tween");
-        return nullptr;
-    }
-    auto* t = c->tween();
-
-    uint32_t nodeId = targetId > 0 ? static_cast<uint32_t>(targetId) : 0;
-
-    // All three are read after the option reads below allocate.
-    const Rooted props(ev::fromBits(propsBits));
-    const Rooted opts(ev::fromBits(optsBits));
-    const Rooted onUpdate(ev::fromBits(onUpdateBits));
-    float dur = static_cast<float>(duration);
+    float dur = static_cast<float>(ev::toDouble(args[2]));
     if (!(dur >= 0.0f)) dur = 0.0f;
 
     float delay = 0.0f;
     auto ease = scene::Tween::Ease::Linear;
-    if (ev::isObject(opts)) {
-        Value easingVal = ev::getProperty(opts, "easing");
+    ev::Persistent onUpdate(ev::undefined());
+    if (ev::isObject(optsP.get())) {
+        Value easingVal = ev::getProperty(optsP.get(), "easing");
         if (ev::isString(easingVal)) {
             std::string easingStr = ev::toUtf8(easingVal);
             if (!scene::Tween::easeFromString(easingStr, ease)) {
-                ev::throwTypeError("to: unknown easing '" + easingStr + "'");
-                return nullptr;
+                return ev::throwTypeError("to: unknown easing '" + easingStr + "'");
             }
         }
-        Value delayVal = ev::getProperty(opts, "delay");
+        Value delayVal = ev::getProperty(optsP.get(), "delay");
         if (ev::isNumber(delayVal)) delay = static_cast<float>(ev::toDouble(delayVal));
+        Value ouVal = ev::getProperty(optsP.get(), "onUpdate");
+        if (ev::isFunction(ouVal)) onUpdate.set(ouVal);
     }
 
     std::vector<scene::Tween::Anim> anims;
-    if (ev::isObject(props)) {
-        parseTweenProps(props, nodeId, dur, delay, ease, anims);
+    if (ev::isObject(propsP.get())) {
+        parseTweenProps(propsP.get(), nodeId, dur, delay, ease, anims);
     }
 
-    if (ev::isFunction(onUpdate)) {
+    if (ev::isFunction(onUpdate.get())) {
         scene::Tween::Anim anim;
         anim.prop = scene::Tween::Prop::Custom;
         anim.duration = dur;
@@ -277,49 +196,126 @@ void* bro_animation_Tween_to(void* self, int32_t targetId, uint64_t propsBits, d
         anims.push_back(std::move(anim));
     }
 
-    t->addAnims(std::move(anims));
-    return self;
+    c->tween()->addAnims(std::move(anims));
+    return selfP.get();
 }
 
-void* bro_animation_Tween_parallel(void* self) {
-    auto* c = tweenCellOf(self);
-    if (c && c->tween()) c->tween()->parallel();
-    return self;
-}
-
-bool bro_animation_Tween_isRunning(void* self) {
-    auto* c = tweenCellOf(self);
-    return c && c->tween() && c->tween()->isRunning();
-}
-
-bool bro_animation_Tween_isPaused(void* self) {
-    auto* c = tweenCellOf(self);
-    return c && c->tween() && c->tween()->isPaused();
-}
-
-bool bro_animation_Tween_isFinished(void* self) {
-    auto* c = tweenCellOf(self);
-    return c && c->tween() && c->tween()->isFinished();
-}
-
-void bro_animation_Tween_setOnFinished(void* self, uint64_t cbBits) {
-    auto* c = tweenCellOf(self);
-    if (!c || !c->tween()) return;
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        auto fnRef = std::make_shared<ev::Persistent>(cb);
-        c->tween()->setOnFinished([fnRef]() {
+Value tweenCall(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0])) {
+        return ev::throwTypeError("bro.animation.Tween.prototype.call: callback is required");
+    }
+    auto* c = unwrapTween(self);
+    if (c && c->tween()) {
+        auto fnRef = std::make_shared<ev::Persistent>(args[0]);
+        c->tween()->addCall([fnRef]() {
             if (fnRef && ev::isFunction(fnRef->get())) {
                 ev::call(fnRef->get(), ev::undefined(), {});
             }
         });
-    } else {
-        c->tween()->setOnFinished(nullptr);
     }
+    return self;
 }
 
-}  // extern "C"
+Value tweenLoop(Value self, std::span<const Value> args) {
+    auto* c = unwrapTween(self);
+    if (c && c->tween()) {
+        int32_t count = (!args.empty() && !ev::isUndefined(args[0]))
+                            ? satCast<int32_t>(ev::toDouble(args[0]))
+                            : -1;
+        c->tween()->setLoops(count);
+    }
+    return self;
+}
 
-namespace bro::bronze_host {
+Value tweenStart(Value self, std::span<const Value>) {
+    auto* c = unwrapTween(self);
+    if (!c || !c->tween()) {
+        return ev::throwError("start() on a destroyed tween");
+    }
+    c->tween()->start();
+    return self;
+}
+
+}  // namespace
+
+Value makeTweenValue(scene::SceneGraph* g) {
+    if (!g) return ev::undefined();
+    auto* tw = g->createTween();
+    if (!tw) return ev::undefined();
+    auto cell = std::make_unique<HostTweenCell>();
+    cell->token = g->livenessToken();
+    cell->id = tw->id();
+    return g_tweenClass.createInstance(std::move(cell));
+}
+
+void installAnimationApi(Value broRoot) {
+    ev::Persistent ns(ensureBroSubNamespace(broRoot, "animation"));
+
+    ev::Persistent tweenCtor(
+        ev::bindClass<HostTweenCell>(true)
+            .rawCtor(0, [](Value, std::span<const Value>) -> Value {
+                return ev::throwTypeError(
+                    "bro.animation.Tween is not constructible: instances come from the natives that return one");
+            })
+            .rawMethod("to", 4, tweenTo)
+            .rawMethod("parallel", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTween(self); c && c->tween()) c->tween()->parallel();
+                return self;
+            })
+            .rawMethod("call", 1, tweenCall)
+            .rawMethod("loop", 1, tweenLoop)
+            .rawMethod("start", 0, tweenStart)
+            .rawMethod("stop", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTween(self); c && c->tween()) c->tween()->stop();
+                return self;
+            })
+            .rawMethod("pause", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTween(self); c && c->tween()) c->tween()->pause();
+                return self;
+            })
+            .rawMethod("resume", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTween(self); c && c->tween()) c->tween()->resume();
+                return self;
+            })
+            .rawMethod("destroy", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTween(self); c && c->graph()) c->graph()->destroyTween(c->id);
+                return ev::undefined();
+            })
+            .rawProp("isRunning", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTween(self);
+                return ev::fromBool(c && c->tween() && c->tween()->isRunning());
+            })
+            .rawProp("isPaused", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTween(self);
+                return ev::fromBool(c && c->tween() && c->tween()->isPaused());
+            })
+            .rawProp("isFinished", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTween(self);
+                return ev::fromBool(c && c->tween() && c->tween()->isFinished());
+            })
+            .rawProp("onFinished",
+                [](Value, std::span<const Value>) -> Value { return ev::undefined(); },
+                [](Value self, std::span<const Value> a) -> Value {
+                    auto* c = unwrapTween(self);
+                    if (!c || !c->tween()) return ev::undefined();
+                    Value cb = a.empty() ? ev::undefined() : a[0];
+                    if (ev::isFunction(cb)) {
+                        auto fnRef = std::make_shared<ev::Persistent>(cb);
+                        c->tween()->setOnFinished([fnRef]() {
+                            if (fnRef && ev::isFunction(fnRef->get())) {
+                                ev::call(fnRef->get(), ev::undefined(), {});
+                            }
+                        });
+                    } else {
+                        c->tween()->setOnFinished(nullptr);
+                    }
+                    return ev::undefined();
+                })
+            .install()
+            .constructor());
+
+    ns.set(ev::setProperty(ns.get(), "Tween", tweenCtor.get()));
+    installClipPlayerClass(ns.get());
+}
 
 }  // namespace bro::bronze_host

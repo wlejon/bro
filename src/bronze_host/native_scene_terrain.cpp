@@ -1,286 +1,251 @@
-// native_scene_terrain.cpp — TerrainManager binding and C entry points.
+// native_scene_terrain.cpp — Terrain binding onto `bro.terrain.Terrain` + `globalThis.Terrain`.
 
 #include "bronze_host/native_scene_internal.h"
-#include "bronze_host/host_natives.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_values.h"
-#include "natives/terrain/native_terrain_decl.h"
 #include "scene/nodes/terrain_manager.h"
+
 #include <cmath>
+#include <cstring>
 
 namespace bro::bronze_host {
-
 namespace {
 
-struct TerrainRaycastSlot {
-    bool hit = false;
-    double distance = 0.0;
-    double position[3] = {0, 0, 0};
-    double normal[3] = {0, 1, 0};
-    int32_t chunk[2] = {0, 0};
-    int32_t voxel[3] = {0, 0, 0};
-    int32_t material = 0;
-};
-static thread_local TerrainRaycastSlot tl_terrainRaycast;
-
-static thread_local double tl_buf3[3];
-static thread_local int32_t tl_ibuf[3];
-
-}  // namespace
-
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-void bro_terrain_Terrain_dtor(void* self) {
-    delete terrainCellOf(self);
+HostTerrainCell* unwrapTerrain(Value self) {
+    return static_cast<HostTerrainCell*>(g_terrainClass.unwrap(self));
 }
 
-void* bro_terrain_Terrain_ctor(void) {
-    return new HostTerrainCell();
-}
-
-int32_t bro_terrain_Terrain_chunkCount_get(void* self) {
-    auto* c = terrainCellOf(self);
-    return (c && c->mgr()) ? c->mgr()->chunkCount() : 0;
-}
-
-int32_t bro_terrain_Terrain_triangleCount_get(void* self) {
-    auto* c = terrainCellOf(self);
-    return (c && c->mgr()) ? c->mgr()->totalTriangles() : 0;
-}
-
-int32_t bro_terrain_Terrain_vertexCount_get(void* self) {
-    auto* c = terrainCellOf(self);
-    return (c && c->mgr()) ? c->mgr()->totalVertices() : 0;
-}
-
-double bro_terrain_Terrain_farDistance_get(void* self) {
-    auto* c = terrainCellOf(self);
-    return (c && c->mgr()) ? c->mgr()->farDistance() : 1000.0;
-}
-
-double bro_terrain_Terrain_planetRadius_get(void* self) {
-    auto* c = terrainCellOf(self);
-    return (c && c->mgr()) ? c->mgr()->config().planetRadius : 0.0;
-}
-
-void bro_terrain_Terrain_origin_get(void* self, bronze_native_buffer* out) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) {
-        tl_buf3[0] = 0; tl_buf3[1] = 0; tl_buf3[2] = 0;
-    } else {
-        const auto& o = c->mgr()->config().origin;
-        tl_buf3[0] = o.x; tl_buf3[1] = o.y; tl_buf3[2] = o.z;
+template <typename T>
+bool readNumberList(Value v, std::vector<T>& out) {
+    out.clear();
+    auto ta = ev::typedArrayInfo(v);
+    if (ta.data) {
+        out.reserve(ta.elementCount);
+        if (ta.elementKind == ev::elements::Float64) {
+            const auto* p = reinterpret_cast<const double*>(ta.data);
+            for (size_t i = 0; i < ta.elementCount; ++i) out.push_back(static_cast<T>(p[i]));
+            return true;
+        }
+        if (ta.elementKind == ev::elements::Float32) {
+            const auto* p = reinterpret_cast<const float*>(ta.data);
+            for (size_t i = 0; i < ta.elementCount; ++i) out.push_back(static_cast<T>(p[i]));
+            return true;
+        }
+        if (ta.elementKind == ev::elements::Int32) {
+            const auto* p = reinterpret_cast<const int32_t*>(ta.data);
+            for (size_t i = 0; i < ta.elementCount; ++i) out.push_back(static_cast<T>(p[i]));
+            return true;
+        }
     }
-    copyBuffer(tl_buf3, 3, out);
-}
-
-int32_t bro_terrain_Terrain_update(void* self, double x, double y, double z) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return 0;
-    return c->mgr()->update(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
-}
-
-bool bro_terrain_Terrain_raycast(void* self, const double* origin, uint32_t origin_len,
-                                const double* direction, uint32_t direction_len,
-                                bool maxDist_given, double maxDist) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr() || !origin || origin_len < 3 || !direction || direction_len < 3) {
-        tl_terrainRaycast.hit = false;
-        return false;
+    if (!ev::isObject(v)) return false;
+    const ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    const int32_t len = std::max(0, satCast<int32_t>(ev::toDouble(lenV)));
+    out.reserve(static_cast<size_t>(len));
+    for (int32_t i = 0; i < len; ++i) {
+        out.push_back(static_cast<T>(ev::toDouble(ev::getElement(arr.get(), static_cast<uint32_t>(i)))));
     }
-    bromath::Vec3 o{static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])};
-    bromath::Vec3 d{static_cast<float>(direction[0]), static_cast<float>(direction[1]), static_cast<float>(direction[2])};
-    float dist = maxDist_given ? static_cast<float>(maxDist) : 1000.0f;
-    auto hit = c->mgr()->raycast(o, d, dist);
-    if (!hit.hit) {
-        tl_terrainRaycast.hit = false;
-        return false;
-    }
-    tl_terrainRaycast.hit = true;
-    tl_terrainRaycast.distance = hit.distance;
-    tl_terrainRaycast.position[0] = hit.worldPos[0];
-    tl_terrainRaycast.position[1] = hit.worldPos[1];
-    tl_terrainRaycast.position[2] = hit.worldPos[2];
-    tl_terrainRaycast.normal[0] = hit.normal[0];
-    tl_terrainRaycast.normal[1] = hit.normal[1];
-    tl_terrainRaycast.normal[2] = hit.normal[2];
-    tl_terrainRaycast.chunk[0] = hit.chunk.x;
-    tl_terrainRaycast.chunk[1] = hit.chunk.z;
-    tl_terrainRaycast.voxel[0] = hit.localX;
-    tl_terrainRaycast.voxel[1] = hit.localY;
-    tl_terrainRaycast.voxel[2] = hit.localZ;
-    tl_terrainRaycast.material = hit.material;
     return true;
 }
 
-bool bro_terrain_Terrain_raycast_hit(void) {
-    return tl_terrainRaycast.hit;
+template <typename T>
+Value makeNumArray(std::initializer_list<T> vals) {
+    ev::ArrayBuilder ab;
+    for (T x : vals) ab.push(ev::fromDouble(static_cast<double>(x)));
+    return ab.get();
 }
 
-double bro_terrain_Terrain_raycast_distance(void) {
-    return tl_terrainRaycast.distance;
+void readFloatOpt(Value obj, const char* key, float& dst) {
+    Value v = ev::getProperty(obj, key);
+    if (ev::isNumber(v)) dst = static_cast<float>(ev::toDouble(v));
 }
 
-void bro_terrain_Terrain_raycast_position(bronze_native_buffer* out) {
-    copyBuffer(tl_terrainRaycast.position, 3, out);
+void readIntOpt(Value obj, const char* key, int32_t& dst) {
+    Value v = ev::getProperty(obj, key);
+    if (ev::isNumber(v)) dst = satCast<int32_t>(ev::toDouble(v));
 }
 
-void bro_terrain_Terrain_raycast_normal(bronze_native_buffer* out) {
-    copyBuffer(tl_terrainRaycast.normal, 3, out);
+void applyTerrainConfig(Value cfgIn, scene::TerrainConfig& cfg) {
+    if (!ev::isObject(cfgIn)) return;
+    const ev::Persistent obj(cfgIn);
+
+    std::vector<int32_t> chunkSz;
+    if (readNumberList(ev::getProperty(obj.get(), "chunkSize"), chunkSz) && chunkSz.size() >= 3) {
+        cfg.chunkSizeX = chunkSz[0];
+        cfg.chunkSizeY = chunkSz[1];
+        cfg.chunkSizeZ = chunkSz[2];
+    }
+
+    readFloatOpt(obj.get(), "cellSize", cfg.cellSize);
+    readIntOpt(obj.get(), "loadRadius", cfg.loadRadius);
+    readIntOpt(obj.get(), "unloadRadius", cfg.unloadRadius);
+    readIntOpt(obj.get(), "maxLoadsPerUpdate", cfg.maxLoadsPerUpdate);
+    readIntOpt(obj.get(), "seed", cfg.seed);
+
+    Value noiseV = ev::getProperty(obj.get(), "noise");
+    if (ev::isObject(noiseV)) {
+        const ev::Persistent noise(noiseV);
+        readFloatOpt(noise.get(), "frequency", cfg.noiseFrequency);
+        readIntOpt(noise.get(), "octaves", cfg.noiseOctaves);
+        readFloatOpt(noise.get(), "gain", cfg.noiseGain);
+        readFloatOpt(noise.get(), "lacunarity", cfg.noiseLacunarity);
+    }
+
+    readIntOpt(obj.get(), "baseHeight", cfg.baseHeight);
+    readIntOpt(obj.get(), "heightAmplitude", cfg.heightAmplitude);
+    readIntOpt(obj.get(), "seaLevel", cfg.seaLevel);
+    readIntOpt(obj.get(), "meshMode", cfg.meshMode);
+    readFloatOpt(obj.get(), "terraceStep", cfg.terraceStep);
+    readFloatOpt(obj.get(), "continentFrequency", cfg.continentFrequency);
+    readFloatOpt(obj.get(), "continentMin", cfg.continentMin);
+    readFloatOpt(obj.get(), "continentMax", cfg.continentMax);
+    readFloatOpt(obj.get(), "mountainFrequency", cfg.mountainFrequency);
+    readFloatOpt(obj.get(), "mountainAmplitude", cfg.mountainAmplitude);
+    readIntOpt(obj.get(), "mountainOctaves", cfg.mountainOctaves);
+    readIntOpt(obj.get(), "lodLevels", cfg.lodLevelCount);
+    readIntOpt(obj.get(), "lodScaleFactor", cfg.lodScaleFactor);
+    readFloatOpt(obj.get(), "planetRadius", cfg.planetRadius);
+
+    std::vector<double> originV;
+    if (readNumberList(ev::getProperty(obj.get(), "origin"), originV) && originV.size() >= 3) {
+        cfg.origin = {static_cast<float>(originV[0]), static_cast<float>(originV[1]),
+                      static_cast<float>(originV[2])};
+    }
+
+    std::vector<float> paletteV;
+    if (readNumberList(ev::getProperty(obj.get(), "palette"), paletteV) && !paletteV.empty()) {
+        cfg.palette = std::move(paletteV);
+    }
 }
 
-void bro_terrain_Terrain_raycast_chunk(bronze_native_buffer* out) {
-    tl_ibuf[0] = tl_terrainRaycast.chunk[0];
-    tl_ibuf[1] = tl_terrainRaycast.chunk[1];
-    copyBuffer(tl_ibuf, 2, out);
+bool requireArgs(std::span<const Value> args, std::initializer_list<const char*> names, const char* method) {
+    size_t i = 0;
+    for (const char* name : names) {
+        if (i >= args.size() || ev::isUndefined(args[i])) {
+            ev::throwTypeError(std::string("bro.terrain.Terrain.prototype.") + method + ": " + name + " is required");
+            return false;
+        }
+        ++i;
+    }
+    return true;
 }
 
-void bro_terrain_Terrain_raycast_voxel(bronze_native_buffer* out) {
-    tl_ibuf[0] = tl_terrainRaycast.voxel[0];
-    tl_ibuf[1] = tl_terrainRaycast.voxel[1];
-    tl_ibuf[2] = tl_terrainRaycast.voxel[2];
-    copyBuffer(tl_ibuf, 3, out);
+Value terrainUpdate(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"x", "y", "z"}, "update")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::fromDouble(0);
+    return ev::fromDouble(c->mgr()->update(
+        static_cast<float>(ev::toDouble(args[0])),
+        static_cast<float>(ev::toDouble(args[1])),
+        static_cast<float>(ev::toDouble(args[2]))));
 }
 
-int32_t bro_terrain_Terrain_raycast_material(void) {
-    return tl_terrainRaycast.material;
+Value terrainRaycast(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"origin", "direction"}, "raycast")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::null();
+
+    std::vector<double> origin, direction;
+    if (!readNumberList(args[0], origin) || origin.size() < 3 ||
+        !readNumberList(args[1], direction) || direction.size() < 3) {
+        return ev::null();
+    }
+    bromath::Vec3 o{static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])};
+    bromath::Vec3 d{static_cast<float>(direction[0]), static_cast<float>(direction[1]), static_cast<float>(direction[2])};
+    float dist = (args.size() > 2 && !ev::isUndefined(args[2]))
+                     ? static_cast<float>(ev::toDouble(args[2]))
+                     : 1000.0f;
+    auto hit = c->mgr()->raycast(o, d, dist);
+    if (!hit.hit) return ev::null();
+
+    ev::ObjectBuilder res;
+    res.set("hit", true);
+    res.set("distance", hit.distance);
+    res.set("position", makeNumArray({hit.worldPos[0], hit.worldPos[1], hit.worldPos[2]}));
+    res.set("normal", makeNumArray({hit.normal[0], hit.normal[1], hit.normal[2]}));
+    res.set("chunk", makeNumArray({hit.chunk.x, hit.chunk.z}));
+    res.set("voxel", makeNumArray({hit.localX, hit.localY, hit.localZ}));
+    res.set("material", static_cast<int32_t>(hit.material));
+    return res.get();
 }
 
-bool bro_terrain_Terrain_setVoxel(void* self, double wx, double wy, double wz, int32_t material) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return false;
-    return c->mgr()->setVoxel(static_cast<float>(wx), static_cast<float>(wy), static_cast<float>(wz), static_cast<uint8_t>(material));
+Value terrainSetVoxel(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"wx", "wy", "wz", "material"}, "setVoxel")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::fromBool(false);
+    return ev::fromBool(c->mgr()->setVoxel(
+        static_cast<float>(ev::toDouble(args[0])),
+        static_cast<float>(ev::toDouble(args[1])),
+        static_cast<float>(ev::toDouble(args[2])),
+        static_cast<uint8_t>(satCast<int32_t>(ev::toDouble(args[3])))));
 }
 
-int32_t bro_terrain_Terrain_getVoxel(void* self, double wx, double wy, double wz) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return 0;
-    return c->mgr()->getVoxel(static_cast<float>(wx), static_cast<float>(wy), static_cast<float>(wz));
+Value terrainGetVoxel(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"wx", "wy", "wz"}, "getVoxel")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::fromDouble(0);
+    return ev::fromDouble(c->mgr()->getVoxel(
+        static_cast<float>(ev::toDouble(args[0])),
+        static_cast<float>(ev::toDouble(args[1])),
+        static_cast<float>(ev::toDouble(args[2]))));
 }
 
-void bro_terrain_Terrain_rebuild(void* self) {
-    auto* c = terrainCellOf(self);
-    if (c && c->mgr()) c->mgr()->rebuildDirty();
-}
-
-void bro_terrain_Terrain_configure(void* self, const int32_t* config_chunkSize, uint32_t config_chunkSize_len,
-                                  bool config_cellSize_given, double config_cellSize,
-                                  bool config_loadRadius_given, int32_t config_loadRadius,
-                                  bool config_unloadRadius_given, int32_t config_unloadRadius,
-                                  bool config_maxLoadsPerUpdate_given, int32_t config_maxLoadsPerUpdate,
-                                  bool config_seed_given, int32_t config_seed,
-                                  bool config_noise_frequency_given, double config_noise_frequency,
-                                  bool config_noise_octaves_given, int32_t config_noise_octaves,
-                                  bool config_noise_gain_given, double config_noise_gain,
-                                  bool config_noise_lacunarity_given, double config_noise_lacunarity,
-                                  bool config_baseHeight_given, int32_t config_baseHeight,
-                                  bool config_heightAmplitude_given, int32_t config_heightAmplitude,
-                                  bool config_seaLevel_given, int32_t config_seaLevel,
-                                  bool config_meshMode_given, int32_t config_meshMode,
-                                  bool config_terraceStep_given, double config_terraceStep,
-                                  bool config_continentFrequency_given, double config_continentFrequency,
-                                  bool config_continentMin_given, double config_continentMin,
-                                  bool config_continentMax_given, double config_continentMax,
-                                  bool config_mountainFrequency_given, double config_mountainFrequency,
-                                  bool config_mountainAmplitude_given, double config_mountainAmplitude,
-                                  bool config_mountainOctaves_given, int32_t config_mountainOctaves,
-                                  bool config_lodLevels_given, int32_t config_lodLevels,
-                                  bool config_lodScaleFactor_given, int32_t config_lodScaleFactor,
-                                  bool config_planetRadius_given, double config_planetRadius,
-                                  const double* config_origin, uint32_t config_origin_len,
-                                  const float* config_palette, uint32_t config_palette_len) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return;
+Value terrainConfigure(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"config"}, "configure")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::undefined();
     scene::TerrainConfig cfg;
-    if (config_chunkSize && config_chunkSize_len >= 3) {
-        cfg.chunkSizeX = config_chunkSize[0];
-        cfg.chunkSizeY = config_chunkSize[1];
-        cfg.chunkSizeZ = config_chunkSize[2];
-    }
-    if (config_cellSize_given) cfg.cellSize = static_cast<float>(config_cellSize);
-    if (config_loadRadius_given) cfg.loadRadius = config_loadRadius;
-    if (config_unloadRadius_given) cfg.unloadRadius = config_unloadRadius;
-    if (config_maxLoadsPerUpdate_given) cfg.maxLoadsPerUpdate = config_maxLoadsPerUpdate;
-    if (config_seed_given) cfg.seed = config_seed;
-    if (config_noise_frequency_given) cfg.noiseFrequency = static_cast<float>(config_noise_frequency);
-    if (config_noise_octaves_given) cfg.noiseOctaves = config_noise_octaves;
-    if (config_noise_gain_given) cfg.noiseGain = static_cast<float>(config_noise_gain);
-    if (config_noise_lacunarity_given) cfg.noiseLacunarity = static_cast<float>(config_noise_lacunarity);
-    if (config_baseHeight_given) cfg.baseHeight = config_baseHeight;
-    if (config_heightAmplitude_given) cfg.heightAmplitude = config_heightAmplitude;
-    if (config_seaLevel_given) cfg.seaLevel = config_seaLevel;
-    if (config_meshMode_given) cfg.meshMode = config_meshMode;
-    if (config_terraceStep_given) cfg.terraceStep = static_cast<float>(config_terraceStep);
-    if (config_continentFrequency_given) cfg.continentFrequency = static_cast<float>(config_continentFrequency);
-    if (config_continentMin_given) cfg.continentMin = static_cast<float>(config_continentMin);
-    if (config_continentMax_given) cfg.continentMax = static_cast<float>(config_continentMax);
-    if (config_mountainFrequency_given) cfg.mountainFrequency = static_cast<float>(config_mountainFrequency);
-    if (config_mountainAmplitude_given) cfg.mountainAmplitude = static_cast<float>(config_mountainAmplitude);
-    if (config_mountainOctaves_given) cfg.mountainOctaves = config_mountainOctaves;
-    if (config_lodLevels_given) cfg.lodLevelCount = config_lodLevels;
-    if (config_lodScaleFactor_given) cfg.lodScaleFactor = config_lodScaleFactor;
-    if (config_planetRadius_given) cfg.planetRadius = static_cast<float>(config_planetRadius);
-    if (config_origin && config_origin_len >= 3) {
-        cfg.origin = {static_cast<float>(config_origin[0]), static_cast<float>(config_origin[1]), static_cast<float>(config_origin[2])};
-    }
-    if (config_palette && config_palette_len > 0) {
-        cfg.palette.assign(config_palette, config_palette + config_palette_len);
-    }
+    applyTerrainConfig(args[0], cfg);
     c->mgr()->configure(cfg);
+    return ev::undefined();
 }
 
-void bro_terrain_Terrain_invalidateRegion(void* self, double x0, double z0, double x1, double z1) {
-    auto* c = terrainCellOf(self);
+Value terrainInvalidateRegion(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"x0", "z0", "x1", "z1"}, "invalidateRegion")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
     if (c && c->mgr()) {
-        c->mgr()->invalidateRegion(static_cast<float>(x0), static_cast<float>(z0), static_cast<float>(x1), static_cast<float>(z1));
+        c->mgr()->invalidateRegion(
+            static_cast<float>(ev::toDouble(args[0])),
+            static_cast<float>(ev::toDouble(args[1])),
+            static_cast<float>(ev::toDouble(args[2])),
+            static_cast<float>(ev::toDouble(args[3])));
     }
+    return ev::undefined();
 }
 
-void bro_terrain_Terrain_setHeightSource(void* self, uint64_t fn) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return;
+Value terrainSetHeightSource(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"fn"}, "setHeightSource")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::undefined();
 
-    Value jsFn = ev::fromBits(fn);
+    Value jsFn = args[0];
     if (!ev::isFunction(jsFn)) {
         c->heightSource.set(ev::undefined());
         c->hasHeightSource = false;
         c->mgr()->setHeightSource(nullptr);
-        return;
+        return ev::undefined();
     }
 
     c->heightSource.set(jsFn);
     c->hasHeightSource = true;
-
     c->mgr()->setHeightSource([c](int cx, int cz, int lod, float* padded,
                                   int paddedW, int paddedH, float cellSize,
                                   float worldX0, float worldZ0) -> bool {
-        if (!c->hasHeightSource) return false;
-        if (!ev::isFunction(c->heightSource.get())) return false;
+        if (!c->hasHeightSource || !ev::isFunction(c->heightSource.get())) return false;
 
         const size_t totalFloats = static_cast<size_t>(paddedW) * static_cast<size_t>(paddedH);
-        // Rooted: it is read again after the callback, which allocates.
         ev::Persistent paddedViewP(makeFloat32Array(padded, totalFloats));
         Value paddedView = paddedViewP.get();
-        // Read after the view's allocation, not before it.
         Value callback = c->heightSource.get();
 
-        Value args[9] = {
-            ev::fromDouble(cx),
-            ev::fromDouble(cz),
-            ev::fromDouble(lod),
-            paddedView,
-            ev::fromDouble(paddedW),
-            ev::fromDouble(paddedH),
-            ev::fromDouble(cellSize),
-            ev::fromDouble(worldX0),
-            ev::fromDouble(worldZ0)
+        Value callArgs[9] = {
+            ev::fromDouble(cx), ev::fromDouble(cz), ev::fromDouble(lod),
+            paddedView, ev::fromDouble(paddedW), ev::fromDouble(paddedH),
+            ev::fromDouble(cellSize), ev::fromDouble(worldX0), ev::fromDouble(worldZ0),
         };
 
-        auto r = ev::call(callback, ev::undefined(), args);
+        auto r = ev::call(callback, ev::undefined(), callArgs);
         if (r.thrown) return false;
         if (ev::isBool(r.value) && !ev::toBool(r.value)) return false;
 
@@ -298,74 +263,137 @@ void bro_terrain_Terrain_setHeightSource(void* self, uint64_t fn) {
             std::memcpy(padded, info.data, totalFloats * sizeof(float));
             return true;
         }
-
         return false;
     });
+    return ev::undefined();
 }
 
-double bro_terrain_Terrain_heightAt(void* self, double x, double z) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return 0.0;
-    const bromath::Vec3 origin{static_cast<float>(x), 1000.0f, static_cast<float>(z)};
+Value terrainHeightAt(Value self, std::span<const Value> args, const char* methodName) {
+    if (!requireArgs(args, {"x", "z"}, methodName)) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return ev::fromDouble(0.0);
+    const bromath::Vec3 origin{static_cast<float>(ev::toDouble(args[0])), 1000.0f,
+                               static_cast<float>(ev::toDouble(args[1]))};
     const bromath::Vec3 dir{0.0f, -1.0f, 0.0f};
     auto hit = c->mgr()->raycast(origin, dir, 2000.0f);
-    return hit.hit ? hit.worldPos[1] : 0.0;
+    return ev::fromDouble(hit.hit ? hit.worldPos[1] : 0.0);
 }
 
-void bro_terrain_Terrain_normalAt(void* self, double x, double z, bronze_native_buffer* out) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) {
-        tl_buf3[0] = 0.0; tl_buf3[1] = 1.0; tl_buf3[2] = 0.0;
-    } else {
-        const bromath::Vec3 origin{static_cast<float>(x), 1000.0f, static_cast<float>(z)};
-        const bromath::Vec3 dir{0.0f, -1.0f, 0.0f};
-        auto hit = c->mgr()->raycast(origin, dir, 2000.0f);
-        if (hit.hit) {
-            tl_buf3[0] = hit.normal[0];
-            tl_buf3[1] = hit.normal[1];
-            tl_buf3[2] = hit.normal[2];
-        } else {
-            tl_buf3[0] = 0.0; tl_buf3[1] = 1.0; tl_buf3[2] = 0.0;
-        }
-    }
-    copyBuffer(tl_buf3, 3, out);
+Value terrainNormalAt(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"x", "z"}, "normalAt")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
+    if (!c || !c->mgr()) return makeNumArray({0.0, 1.0, 0.0});
+    const bromath::Vec3 origin{static_cast<float>(ev::toDouble(args[0])), 1000.0f,
+                               static_cast<float>(ev::toDouble(args[1]))};
+    const bromath::Vec3 dir{0.0f, -1.0f, 0.0f};
+    auto hit = c->mgr()->raycast(origin, dir, 2000.0f);
+    if (hit.hit) return makeNumArray({hit.normal[0], hit.normal[1], hit.normal[2]});
+    return makeNumArray({0.0, 1.0, 0.0});
 }
 
-double bro_terrain_Terrain_elevation(void* self, double x, double z) {
-    return bro_terrain_Terrain_heightAt(self, x, z);
-}
-
-void bro_terrain_Terrain_splat(void* self, double x, double z, double radius, int32_t layer) {
-    auto* c = terrainCellOf(self);
+Value terrainSplat(Value self, std::span<const Value> args) {
+    if (!requireArgs(args, {"x", "z", "radius", "layer"}, "splat")) return ev::undefined();
+    auto* c = unwrapTerrain(self);
     if (c && c->mgr()) {
-        float r = static_cast<float>(radius);
+        const float x = static_cast<float>(ev::toDouble(args[0]));
+        const float z = static_cast<float>(ev::toDouble(args[1]));
+        const float r = static_cast<float>(ev::toDouble(args[2]));
+        const uint8_t layer = static_cast<uint8_t>(satCast<int32_t>(ev::toDouble(args[3])));
         for (float dx = -r; dx <= r; dx += 1.0f) {
             for (float dz = -r; dz <= r; dz += 1.0f) {
-                if (dx*dx + dz*dz <= r*r) {
-                    c->mgr()->setVoxel(static_cast<float>(x + dx), 0.0f, static_cast<float>(z + dz), static_cast<uint8_t>(layer));
+                if (dx * dx + dz * dz <= r * r) {
+                    c->mgr()->setVoxel(x + dx, 0.0f, z + dz, layer);
                 }
             }
         }
     }
+    return ev::undefined();
 }
 
-// The material layers the configured palette defines (4 floats per material
-// id, id 0 = air) — the ids paint() / setVoxel take. 0 before configure() or
-// with no palette.
-int32_t bro_terrain_Terrain_layers_get(void* self) {
-    auto* c = terrainCellOf(self);
-    if (!c || !c->mgr()) return 0;
-    return static_cast<int32_t>(c->mgr()->config().palette.size() / 4);
+}  // namespace
+
+Value createTerrainValue(scene::SceneGraph* g, Value opts) {
+    if (!g) return ev::null();
+    scene::TerrainConfig cfg;
+    applyTerrainConfig(opts, cfg);
+    auto cell = std::make_unique<HostTerrainCell>();
+    cell->token = g->livenessToken();
+    cell->manager = std::make_unique<scene::TerrainManager>(*g);
+    cell->manager->configure(cfg);
+    return g_terrainClass.createInstance(std::move(cell));
 }
 
-void bro_terrain_Terrain_destroy(void* self) {
-    auto* c = terrainCellOf(self);
-    if (c && c->manager) {
-        c->heightSource.set(ev::undefined());
-        c->hasHeightSource = false;
-        c->manager->clear();
-        c->manager.reset();
-    }
+void installTerrainApi(Value broRoot) {
+    ev::Persistent ns(ensureBroSubNamespace(broRoot, "terrain"));
+
+    ev::Persistent ctor(
+        ev::bindClass<HostTerrainCell>(true)
+            .rawCtor(0, [](Value, std::span<const Value>) -> Value {
+                return ev::throwTypeError(
+                    "bro.terrain.Terrain is not constructible: instances come from the natives that return one");
+            })
+            .rawProp("chunkCount", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? c->mgr()->chunkCount() : 0);
+            })
+            .rawProp("triangleCount", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? c->mgr()->totalTriangles() : 0);
+            })
+            .rawProp("vertexCount", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? c->mgr()->totalVertices() : 0);
+            })
+            .rawProp("farDistance", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? c->mgr()->farDistance() : 1000.0);
+            })
+            .rawProp("planetRadius", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? c->mgr()->config().planetRadius : 0.0);
+            })
+            .rawProp("origin", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                if (!c || !c->mgr()) return makeNumArray({0.0, 0.0, 0.0});
+                const auto& o = c->mgr()->config().origin;
+                return makeNumArray({o.x, o.y, o.z});
+            })
+            .rawProp("layers", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapTerrain(self);
+                return ev::fromDouble((c && c->mgr()) ? static_cast<int32_t>(c->mgr()->config().palette.size() / 4) : 0);
+            })
+            .rawMethod("update", 3, terrainUpdate)
+            .rawMethod("raycast", 3, terrainRaycast)
+            .rawMethod("setVoxel", 4, terrainSetVoxel)
+            .rawMethod("getVoxel", 3, terrainGetVoxel)
+            .rawMethod("rebuild", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTerrain(self); c && c->mgr()) c->mgr()->rebuildDirty();
+                return ev::undefined();
+            })
+            .rawMethod("configure", 1, terrainConfigure)
+            .rawMethod("invalidateRegion", 4, terrainInvalidateRegion)
+            .rawMethod("setHeightSource", 1, terrainSetHeightSource)
+            .rawMethod("heightAt", 2, [](Value self, std::span<const Value> a) -> Value {
+                return terrainHeightAt(self, a, "heightAt");
+            })
+            .rawMethod("normalAt", 2, terrainNormalAt)
+            .rawMethod("elevation", 2, [](Value self, std::span<const Value> a) -> Value {
+                return terrainHeightAt(self, a, "elevation");
+            })
+            .rawMethod("splat", 4, terrainSplat)
+            .rawMethod("destroy", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapTerrain(self); c && c->manager) {
+                    c->heightSource.set(ev::undefined());
+                    c->hasHeightSource = false;
+                    c->manager->clear();
+                    c->manager.reset();
+                }
+                return ev::undefined();
+            })
+            .install()
+            .constructor());
+
+    ns.set(ev::setProperty(ns.get(), "Terrain", ctor.get()));
 }
 
-}  // extern "C"
+}  // namespace bro::bronze_host

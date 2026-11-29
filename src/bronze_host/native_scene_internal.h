@@ -3,6 +3,7 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_access.h"  // paths the app names ask the host's gate
 #include "bronze_host/host_builder.h"
+#include "embed/embed_bind.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_node.h"
 #include "scene/nodes/mesh_node.h"
@@ -366,8 +367,38 @@ bool registerSceneExtraNatives(std::string* error);
 // ambient occlusion, and SPIR-V compilation + formal verification.
 void installSdfGraphGpuExtensions();
 void installSceneSdfExtensions();
+
+inline ev::HostClass g_tweenClass;
+inline ev::HostClass g_clipPlayerClass;
+inline ev::HostClass g_terrainClass;
+inline ev::HostClass g_tileWorldClass;
+
+Value wrapSceneNodeValue(scene::SceneNode* node, scene::SceneGraph* graph);
+Value makeTweenValue(scene::SceneGraph* g);
+Value makeClipPlayerValue(scene::SceneGraph* g);
+Value createTerrainValue(scene::SceneGraph* g, Value opts);
+Value createTileWorldValue(scene::SceneGraph* g, Value opts);
+void installClipPlayerClass(Value animNs);
+void installTileWorldObjectMethods(ev::ClassBinding<HostTileWorldCell>& cls);
+void installTileWorldOpsMethods(ev::ClassBinding<HostTileWorldCell>& cls);
+
+inline Value ensureBroSubNamespace(Value broRoot, const char* name) {
+    ev::Persistent root(broRoot);
+    Value ns = ev::getProperty(root.get(), name);
+    if (!ev::isObject(ns)) {
+        ev::Persistent fresh(ev::createObject());
+        root.set(ev::setProperty(root.get(), name, fresh.get()));
+        return fresh.get();
+    }
+    return ns;
+}
 }
 
 namespace scene = bro::scene;
 namespace engine = bro::engine;
 namespace tile = bro::tile;
+
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostTweenCell, bro::bronze_host::g_tweenClass, "Tween");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostClipPlayerCell, bro::bronze_host::g_clipPlayerClass, "AnimationPlayer");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostTerrainCell, bro::bronze_host::g_terrainClass, "Terrain");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostTileWorldCell, bro::bronze_host::g_tileWorldClass, "TileWorld");

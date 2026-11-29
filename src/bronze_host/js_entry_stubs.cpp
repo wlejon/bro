@@ -29,10 +29,6 @@ void bro_notification_main() {}
 void bro_net_sync_main() {}
 void bro_image_gpu_main() {}
 void bro_vision_wildlife_main() {}
-void bro_terrain_main() {}
-void bro_tile_world_main() {}
-void bro_lighting_main() {}
-void bro_animation_main() {}
 void bro_scene_main() {}
 void bro_scene_graph_main() {}
 void bro_scene_extras_main() {}

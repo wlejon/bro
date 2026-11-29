@@ -1,7 +1,6 @@
 // native_scene_core.cpp — SceneGraph lifecycle, rendering, settings, camera, and raycasting.
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/tile_world/native_tile_world_decl.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_js_modules.h"
 #include "natives/scene/native_scene_decl.h"
@@ -30,6 +29,29 @@ Value createSceneGraphValue(scene::SceneGraph* sg, dom::Element* canvas) {
         delete cell;
     }
     return val;
+}
+
+Value wrapSceneNodeValue(scene::SceneNode* node, scene::SceneGraph* graph) {
+    void* cell = wrapNode(node, graph);
+    if (!cell) return ev::null();
+    const ev::Persistent wrapped(ev::wrapNative(cell, "__bro_native.scene.SceneNode"));
+    if (ev::isNull(wrapped.get())) {
+        delete static_cast<HostSceneNodeCell*>(cell);
+        return ev::null();
+    }
+    ev::GlobalValue n = ev::globalValue("__bro_native");
+    if (n.found && ev::isObject(n.value)) {
+        Value sc = ev::getProperty(n.value, "scene");
+        if (ev::isObject(sc)) {
+            Value canonFn = ev::getProperty(sc, "canonNode");
+            if (ev::isFunction(canonFn)) {
+                Value arg = wrapped.get();
+                auto res = ev::call(canonFn, ev::undefined(), std::span<const Value>(&arg, 1));
+                if (!res.thrown && !ev::isUndefined(res.value)) return res.value;
+            }
+        }
+    }
+    return wrapped.get();
 }
 
 }  // namespace bro::bronze_host
@@ -293,114 +315,20 @@ void* bro_scene_SceneGraph_createInteriorVolume(void* self, const double* opts_s
     return wrapNode(node, g);
 }
 
-void* bro_scene_SceneGraph_createTween(void* self) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* tw = g->createTween();
-    auto* cell = new HostTweenCell();
-    cell->token = g->livenessToken();
-    cell->id = tw->id();
-    return cell;
+uint64_t bro_scene_SceneGraph_createTween(void* self) {
+    return ev::toBits(makeTweenValue(graphOf(self)));
 }
 
-void* bro_scene_SceneGraph_createAnimationPlayer(void* self) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    auto* player = g->createClipPlayer();
-    auto* cell = new HostClipPlayerCell();
-    cell->token = g->livenessToken();
-    cell->id = player->id();
-    return cell;
+uint64_t bro_scene_SceneGraph_createAnimationPlayer(void* self) {
+    return ev::toBits(makeClipPlayerValue(graphOf(self)));
 }
 
-void* bro_scene_SceneGraph_createTerrain(void* self, const int32_t* opts_chunkSize, uint32_t opts_chunkSize_len,
-                                        bool opts_cellSize_given, double opts_cellSize,
-                                        bool opts_loadRadius_given, int32_t opts_loadRadius,
-                                        bool opts_unloadRadius_given, int32_t opts_unloadRadius,
-                                        bool opts_maxLoadsPerUpdate_given, int32_t opts_maxLoadsPerUpdate,
-                                        bool opts_seed_given, int32_t opts_seed,
-                                        bool opts_noise_frequency_given, double opts_noise_frequency,
-                                        bool opts_noise_octaves_given, int32_t opts_noise_octaves,
-                                        bool opts_noise_gain_given, double opts_noise_gain,
-                                        bool opts_noise_lacunarity_given, double opts_noise_lacunarity,
-                                        bool opts_baseHeight_given, int32_t opts_baseHeight,
-                                        bool opts_heightAmplitude_given, int32_t opts_heightAmplitude,
-                                        bool opts_seaLevel_given, int32_t opts_seaLevel,
-                                        bool opts_meshMode_given, int32_t opts_meshMode,
-                                        bool opts_terraceStep_given, double opts_terraceStep,
-                                        bool opts_continentFrequency_given, double opts_continentFrequency,
-                                        bool opts_continentMin_given, double opts_continentMin,
-                                        bool opts_continentMax_given, double opts_continentMax,
-                                        bool opts_mountainFrequency_given, double opts_mountainFrequency,
-                                        bool opts_mountainAmplitude_given, double opts_mountainAmplitude,
-                                        bool opts_mountainOctaves_given, int32_t opts_mountainOctaves,
-                                        bool opts_lodLevels_given, int32_t opts_lodLevels,
-                                        bool opts_lodScaleFactor_given, int32_t opts_lodScaleFactor,
-                                        bool opts_planetRadius_given, double opts_planetRadius,
-                                        const double* opts_origin, uint32_t opts_origin_len,
-                                        const float* opts_palette, uint32_t opts_palette_len) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    scene::TerrainConfig cfg;
-    if (opts_chunkSize && opts_chunkSize_len >= 3) {
-        cfg.chunkSizeX = opts_chunkSize[0];
-        cfg.chunkSizeY = opts_chunkSize[1];
-        cfg.chunkSizeZ = opts_chunkSize[2];
-    }
-    if (opts_cellSize_given) cfg.cellSize = static_cast<float>(opts_cellSize);
-    if (opts_loadRadius_given) cfg.loadRadius = opts_loadRadius;
-    if (opts_unloadRadius_given) cfg.unloadRadius = opts_unloadRadius;
-    if (opts_maxLoadsPerUpdate_given) cfg.maxLoadsPerUpdate = opts_maxLoadsPerUpdate;
-    if (opts_seed_given) cfg.seed = opts_seed;
-    if (opts_noise_frequency_given) cfg.noiseFrequency = static_cast<float>(opts_noise_frequency);
-    if (opts_noise_octaves_given) cfg.noiseOctaves = opts_noise_octaves;
-    if (opts_noise_gain_given) cfg.noiseGain = static_cast<float>(opts_noise_gain);
-    if (opts_noise_lacunarity_given) cfg.noiseLacunarity = static_cast<float>(opts_noise_lacunarity);
-    if (opts_baseHeight_given) cfg.baseHeight = opts_baseHeight;
-    if (opts_heightAmplitude_given) cfg.heightAmplitude = opts_heightAmplitude;
-    if (opts_seaLevel_given) cfg.seaLevel = opts_seaLevel;
-    if (opts_meshMode_given) cfg.meshMode = opts_meshMode;
-    if (opts_terraceStep_given) cfg.terraceStep = static_cast<float>(opts_terraceStep);
-    if (opts_continentFrequency_given) cfg.continentFrequency = static_cast<float>(opts_continentFrequency);
-    if (opts_continentMin_given) cfg.continentMin = static_cast<float>(opts_continentMin);
-    if (opts_continentMax_given) cfg.continentMax = static_cast<float>(opts_continentMax);
-    if (opts_mountainFrequency_given) cfg.mountainFrequency = static_cast<float>(opts_mountainFrequency);
-    if (opts_mountainAmplitude_given) cfg.mountainAmplitude = static_cast<float>(opts_mountainAmplitude);
-    if (opts_mountainOctaves_given) cfg.mountainOctaves = opts_mountainOctaves;
-    if (opts_lodLevels_given) cfg.lodLevelCount = opts_lodLevels;
-    if (opts_lodScaleFactor_given) cfg.lodScaleFactor = opts_lodScaleFactor;
-    if (opts_planetRadius_given) cfg.planetRadius = static_cast<float>(opts_planetRadius);
-    if (opts_origin && opts_origin_len >= 3) {
-        cfg.origin = {static_cast<float>(opts_origin[0]), static_cast<float>(opts_origin[1]),
-                      static_cast<float>(opts_origin[2])};
-    }
-    if (opts_palette && opts_palette_len > 0) {
-        cfg.palette.assign(opts_palette, opts_palette + opts_palette_len);
-    }
-
-    auto* cell = new HostTerrainCell();
-    cell->token = g->livenessToken();
-    cell->manager = std::make_unique<scene::TerrainManager>(*g);
-    cell->manager->configure(cfg);
-    return cell;
+uint64_t bro_scene_SceneGraph_createTerrain(void* self, uint64_t optsBits) {
+    return ev::toBits(createTerrainValue(graphOf(self), ev::fromBits(optsBits)));
 }
 
-void* bro_scene_SceneGraph_createTileWorld(void* self, bool opts_chunkSize_given, int32_t opts_chunkSize,
-                                          bool opts_tileSize_given, double opts_tileSize,
-                                          const char* opts_layers, bool opts_tileAtlas_given, const char* opts_tileAtlas,
-                                          bool opts_atlasTileWidth_given, int32_t opts_atlasTileWidth,
-                                          bool opts_atlasTileHeight_given, int32_t opts_atlasTileHeight) {
-    auto* g = graphOf(self);
-    if (!g) return nullptr;
-    scene::TileWorldConfig cfg;
-    if (opts_chunkSize_given) cfg.chunkSize = opts_chunkSize;
-    if (opts_tileSize_given) cfg.cellSize = static_cast<float>(opts_tileSize);
-
-    auto* cell = new HostTileWorldCell();
-    cell->token = g->livenessToken();
-    cell->world = std::make_unique<scene::TileWorld>(*g);
-    cell->world->configure(cfg);
-    return cell;
+uint64_t bro_scene_SceneGraph_createTileWorld(void* self, uint64_t optsBits) {
+    return ev::toBits(createTileWorldValue(graphOf(self), ev::fromBits(optsBits)));
 }
 
 void* bro_scene_SceneGraph_findById(void* self, int32_t id) {

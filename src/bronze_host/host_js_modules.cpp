@@ -51,10 +51,6 @@ extern "C" void bro_net_sync_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
-extern "C" void bro_terrain_main();
-extern "C" void bro_tile_world_main();
-extern "C" void bro_lighting_main();
-extern "C" void bro_animation_main();
 extern "C" void bro_scene_main();
 extern "C" void bro_scene_graph_main();
 extern "C" void bro_scene_extras_main();
@@ -210,21 +206,25 @@ void installNetModule() {
 }
 
 void installTerrainModule() {
-    bronze::embed::runEntry(bro_terrain_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installTerrainApi(broRoot.get());
     adoptGlobalProperty("Terrain");
 }
 
 void installTileWorldModule() {
-    bronze::embed::runEntry(bro_tile_world_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installTileWorldApi(broRoot.get());
     adoptGlobalProperty("TileWorld");
 }
 
 void installLightingModule() {
-    bronze::embed::runEntry(bro_lighting_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installLightingApi(broRoot.get());
 }
 
 void installAnimationModule() {
-    bronze::embed::runEntry(bro_animation_main);
+    ev::Persistent broRoot(ev::globalValue("bro").value);
+    installAnimationApi(broRoot.get());
     adoptGlobalProperty("Tween");
     adoptGlobalProperty("AnimationPlayer");
 }

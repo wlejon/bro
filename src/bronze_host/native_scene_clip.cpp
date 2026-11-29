@@ -1,8 +1,6 @@
-// native_scene_clip.cpp — AnimationPlayer and Clip native implementations.
+// native_scene_clip.cpp — AnimationPlayer & clip parsing bound onto `bro.animation.AnimationPlayer`.
 
 #include "bronze_host/native_scene_internal.h"
-#include "natives/animation/native_animation_decl.h"
-#include "bronze_host/host_natives.h"
 #include "scene/clip_player.h"
 #include "scene/scene_graph.h"
 
@@ -13,17 +11,12 @@
 #include <vector>
 
 namespace bro::bronze_host {
-
 namespace {
 
-thread_local std::string tl_errorStr;
-thread_local std::string tl_clipDefStr;
-
-
-static ev::CallResult stringifyJson(Value vIn) {
-    const Rooted v(vIn);
-    const Rooted jsonVal(ev::globalValue("JSON").value);
-    Value stringifyFn = ev::getProperty(jsonVal, "stringify");
+ev::CallResult stringifyJson(Value vIn) {
+    const ev::Persistent v(vIn);
+    const ev::Persistent jsonVal(ev::globalValue("JSON").value);
+    Value stringifyFn = ev::getProperty(jsonVal.get(), "stringify");
     const Value arg = v.get();
     return ev::call(stringifyFn, jsonVal.get(), std::span<const Value>(&arg, 1));
 }
@@ -34,7 +27,7 @@ struct PropInfo {
     int stride;
 };
 
-const PropInfo kClipProps[] = {
+constexpr PropInfo kClipProps[] = {
     {"position",   scene::ClipProp::Position,  3},
     {"rotation",   scene::ClipProp::Rotation,  4},
     {"quaternion", scene::ClipProp::Rotation,  4},
@@ -49,7 +42,7 @@ const PropInfo kClipProps[] = {
     {"roughness",  scene::ClipProp::Roughness, 1},
 };
 
-const char* kClipPropList =
+constexpr const char* kClipPropList =
     "position, rotation, quaternion, scale, opacity, color, fov, intensity, "
     "range, emissive, metallic, roughness";
 
@@ -60,46 +53,45 @@ const PropInfo* findClipProp(const std::string& name) {
     return nullptr;
 }
 
-static bool readKeyVec3(Value v, bromath::Vec3& out) {
+bool readKeyVec3(Value v, bromath::Vec3& out) {
     if (ev::isNumber(v)) {
         float f = static_cast<float>(ev::toDouble(v));
         out = {f, f, f};
         return true;
     }
     if (!ev::isObject(v)) return false;
-    const Rooted arr(v);
-    // Each element converts before the next read can move it.
+    const ev::Persistent arr(v);
     double xyz[3] = {0, 0, 0};
     for (uint32_t i = 0; i < 3; ++i) {
-        Value e = ev::getElement(arr, i);
+        Value e = ev::getElement(arr.get(), i);
         if (!ev::isUndefined(e)) xyz[i] = ev::toDouble(e);
     }
     out = {static_cast<float>(xyz[0]), static_cast<float>(xyz[1]), static_cast<float>(xyz[2])};
     return true;
 }
 
-static bool readKeyQuat(Value vIn, bromath::Quat& out) {
+bool readKeyQuat(Value vIn, bromath::Quat& out) {
     if (ev::isNumber(vIn)) {
         out = bromath::qfromEuler(0.0f, 0.0f, static_cast<float>(ev::toDouble(vIn)));
         return true;
     }
     if (ev::isObject(vIn)) {
-        const Rooted v(vIn);
-        Value lenV = ev::getProperty(v, "length");
+        const ev::Persistent v(vIn);
+        Value lenV = ev::getProperty(v.get(), "length");
         if (ev::isNumber(lenV)) {
             double q[4] = {0, 0, 0, 1};
             for (uint32_t i = 0; i < 4; ++i) {
-                Value elem = ev::getElement(v, i);
+                Value elem = ev::getElement(v.get(), i);
                 if (!ev::isUndefined(elem)) q[i] = ev::toDouble(elem);
             }
             out = bromath::qnorm({static_cast<float>(q[0]), static_cast<float>(q[1]),
                                   static_cast<float>(q[2]), static_cast<float>(q[3])});
             return true;
         }
-        Value axisVal = ev::getProperty(v, "axis");
+        Value axisVal = ev::getProperty(v.get(), "axis");
         bromath::Vec3 axis;
         if (readKeyVec3(axisVal, axis)) {
-            Value angVal = ev::getProperty(v, "angle");
+            Value angVal = ev::getProperty(v.get(), "angle");
             double angle = ev::isNumber(angVal) ? ev::toDouble(angVal) : 0.0;
             out = bromath::qaxisAngle(axis, static_cast<float>(angle));
             return true;
@@ -108,32 +100,31 @@ static bool readKeyQuat(Value vIn, bromath::Quat& out) {
     return false;
 }
 
-static bool readKeyRotation(Value vIn, bromath::Quat& out) {
-    const Rooted v(vIn);
-    if (ev::isObject(v)) {
-        Value e = ev::getProperty(v, "euler");
+bool readKeyRotation(Value vIn, bromath::Quat& out) {
+    const ev::Persistent v(vIn);
+    if (ev::isObject(v.get())) {
+        Value e = ev::getProperty(v.get(), "euler");
         if (!ev::isUndefined(e)) {
             bromath::Vec3 r;
-            bool ok = readKeyVec3(e, r);
-            if (!ok) return false;
+            if (!readKeyVec3(e, r)) return false;
             out = bromath::qfromEuler(r);
             return true;
         }
     }
-    return readKeyQuat(v, out);
+    return readKeyQuat(v.get(), out);
 }
 
-static bool readKeyColor(Value vIn, bromath::Vec3& out) {
-    const Rooted v(vIn);
+bool readKeyColor(Value vIn, bromath::Vec3& out) {
+    const ev::Persistent v(vIn);
     float r = 1, g = 1, b = 1, a = 1;
-    if (parseColorValue(v, r, g, b, a)) {
+    if (parseColorValue(v.get(), r, g, b, a)) {
         out = {r, g, b};
         return true;
     }
-    return readKeyVec3(v, out);
+    return readKeyVec3(v.get(), out);
 }
 
-static bool readKeyValue(Value v, const PropInfo& info, float* dst, std::string& err) {
+bool readKeyValue(Value v, const PropInfo& info, float* dst, std::string& err) {
     switch (info.prop) {
         case scene::ClipProp::Rotation: {
             bromath::Quat q;
@@ -169,27 +160,26 @@ static bool readKeyValue(Value v, const PropInfo& info, float* dst, std::string&
                 return false;
             }
             dst[0] = static_cast<float>(ev::toDouble(v));
-            if (info.prop == scene::ClipProp::Fov)
-                dst[0] *= 3.14159265f / 180.0f;
+            if (info.prop == scene::ClipProp::Fov) dst[0] *= 3.14159265f / 180.0f;
             return true;
         }
     }
 }
 
-static int32_t arrayLength(Value v) {
+int32_t arrayLength(Value v) {
     Value lenVal = ev::getProperty(v, "length");
     return ev::isNumber(lenVal) ? satCast<int32_t>(ev::toDouble(lenVal)) : 0;
 }
 
-static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, std::string& err) {
-    const Rooted trackVal(trackIn);
-    Value targetVal = ev::getProperty(trackVal, "target");
+bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, std::string& err) {
+    const ev::Persistent trackVal(trackIn);
+    Value targetVal = ev::getProperty(trackVal.get(), "target");
     out.target = ev::isString(targetVal) ? ev::toUtf8(targetVal) : "";
     if (out.target.empty()) {
         err = "property track needs a non-empty 'target' node name";
         return false;
     }
-    Value propVal = ev::getProperty(trackVal, "property");
+    Value propVal = ev::getProperty(trackVal.get(), "property");
     std::string propName = ev::isString(propVal) ? ev::toUtf8(propVal) : "";
     const PropInfo* info = findClipProp(propName);
     if (!info) {
@@ -199,8 +189,8 @@ static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, 
     out.prop = info->prop;
     out.stride = info->stride;
 
-    const Rooted keysVal(ev::getProperty(trackVal, "keys"));
-    int32_t nKeys = ev::isObject(keysVal) ? arrayLength(keysVal) : 0;
+    const ev::Persistent keysVal(ev::getProperty(trackVal.get(), "keys"));
+    int32_t nKeys = ev::isObject(keysVal.get()) ? arrayLength(keysVal.get()) : 0;
     if (nKeys < 1) {
         err = "track '" + out.target + "." + propName + "' needs a non-empty 'keys' array";
         return false;
@@ -215,10 +205,10 @@ static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, 
     std::vector<Parsed> keys(static_cast<size_t>(nKeys));
 
     for (int32_t i = 0; i < nKeys; ++i) {
-        const Rooted keyVal(ev::getElement(keysVal, static_cast<uint32_t>(i)));
+        const ev::Persistent keyVal(ev::getElement(keysVal.get(), static_cast<uint32_t>(i)));
         Parsed& k = keys[static_cast<size_t>(i)];
 
-        Value timeVal = ev::getProperty(keyVal, "time");
+        Value timeVal = ev::getProperty(keyVal.get(), "time");
         double time = ev::isNumber(timeVal) ? ev::toDouble(timeVal) : NAN;
         if (!std::isfinite(time) || time < 0.0) {
             err = "key " + std::to_string(i) + " of '" + out.target + "." + propName + "' needs a finite time >= 0";
@@ -226,14 +216,13 @@ static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, 
         }
         k.time = static_cast<float>(time);
 
-        Value v = ev::getProperty(keyVal, "value");
-        bool ok = readKeyValue(v, *info, k.value, err);
-        if (!ok) {
+        Value v = ev::getProperty(keyVal.get(), "value");
+        if (!readKeyValue(v, *info, k.value, err)) {
             err = "key " + std::to_string(i) + " of '" + out.target + "." + propName + "': " + err;
             return false;
         }
 
-        Value interpVal = ev::getProperty(keyVal, "interp");
+        Value interpVal = ev::getProperty(keyVal.get(), "interp");
         std::string interp = ev::isString(interpVal) ? ev::toUtf8(interpVal) : "linear";
         if (interp == "linear")      k.interp = scene::ClipInterp::Linear;
         else if (interp == "step")   k.interp = scene::ClipInterp::Step;
@@ -243,7 +232,7 @@ static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, 
             return false;
         }
 
-        Value easeVal = ev::getProperty(keyVal, "ease");
+        Value easeVal = ev::getProperty(keyVal.get(), "ease");
         std::string ease = ev::isString(easeVal) ? ev::toUtf8(easeVal) : "linear";
         k.ease = scene::Tween::Ease::Linear;
         if (!scene::Tween::easeFromString(ease, k.ease)) {
@@ -269,21 +258,22 @@ static bool parsePropTrack(Value trackIn, scene::AnimationClip::PropTrack& out, 
     return true;
 }
 
-static bool parseEventTrack(Value trackVal, scene::AnimationClip::EventTrack& out, std::string& err) {
-    const Rooted keysVal(ev::getProperty(trackVal, "keys"));
-    int32_t nKeys = ev::isObject(keysVal) ? arrayLength(keysVal) : 0;
+bool parseEventTrack(Value trackIn, scene::AnimationClip::EventTrack& out, std::string& err) {
+    const ev::Persistent trackVal(trackIn);
+    const ev::Persistent keysVal(ev::getProperty(trackVal.get(), "keys"));
+    int32_t nKeys = ev::isObject(keysVal.get()) ? arrayLength(keysVal.get()) : 0;
     if (nKeys < 1) {
         err = "event track needs a non-empty 'keys' array";
         return false;
     }
     out.keys.resize(static_cast<size_t>(nKeys));
     for (int32_t i = 0; i < nKeys; ++i) {
-        const Rooted keyVal(ev::getElement(keysVal, static_cast<uint32_t>(i)));
+        const ev::Persistent keyVal(ev::getElement(keysVal.get(), static_cast<uint32_t>(i)));
         auto& k = out.keys[static_cast<size_t>(i)];
 
-        Value timeVal = ev::getProperty(keyVal, "time");
+        Value timeVal = ev::getProperty(keyVal.get(), "time");
         double time = ev::isNumber(timeVal) ? ev::toDouble(timeVal) : NAN;
-        Value nameVal = ev::getProperty(keyVal, "name");
+        Value nameVal = ev::getProperty(keyVal.get(), "name");
         k.name = ev::isString(nameVal) ? ev::toUtf8(nameVal) : "";
         if (!std::isfinite(time) || time < 0.0 || k.name.empty()) {
             err = "event key " + std::to_string(i) + " needs a finite time >= 0 and a non-empty 'name'";
@@ -291,7 +281,7 @@ static bool parseEventTrack(Value trackVal, scene::AnimationClip::EventTrack& ou
         }
         k.time = static_cast<float>(time);
 
-        Value args = ev::getProperty(keyVal, "args");
+        Value args = ev::getProperty(keyVal.get(), "args");
         if (!ev::isUndefined(args) && !ev::isNull(args)) {
             ev::CallResult jsonRes = stringifyJson(args);
             if (jsonRes.thrown || !ev::isString(jsonRes.value)) {
@@ -309,14 +299,14 @@ static bool parseEventTrack(Value trackVal, scene::AnimationClip::EventTrack& ou
     return true;
 }
 
-static bool parseClipDef(Value defIn, scene::AnimationClip& out, std::string& err) {
+bool parseClipDef(Value defIn, scene::AnimationClip& out, std::string& err) {
     if (!ev::isObject(defIn)) {
         err = "clipDef must be an object";
         return false;
     }
-    const Rooted def(defIn);
+    const ev::Persistent def(defIn);
 
-    Value loopVal = ev::getProperty(def, "loop");
+    Value loopVal = ev::getProperty(def.get(), "loop");
     std::string loop = ev::isString(loopVal) ? ev::toUtf8(loopVal) : "none";
     if (loop == "none")          out.loop = scene::AnimationClip::Loop::None;
     else if (loop == "loop")     out.loop = scene::AnimationClip::Loop::Loop;
@@ -326,28 +316,28 @@ static bool parseClipDef(Value defIn, scene::AnimationClip& out, std::string& er
         return false;
     }
 
-    const Rooted tracksVal(ev::getProperty(def, "tracks"));
-    int32_t nTracks = ev::isObject(tracksVal) ? arrayLength(tracksVal) : 0;
+    const ev::Persistent tracksVal(ev::getProperty(def.get(), "tracks"));
+    int32_t nTracks = ev::isObject(tracksVal.get()) ? arrayLength(tracksVal.get()) : 0;
     if (nTracks < 1) {
         err = "clipDef needs a non-empty 'tracks' array";
         return false;
     }
     float maxKeyTime = 0.0f;
     for (int32_t i = 0; i < nTracks; ++i) {
-        const Rooted trackVal(ev::getElement(tracksVal, static_cast<uint32_t>(i)));
-        Value typeVal = ev::getProperty(trackVal, "type");
+        const ev::Persistent trackVal(ev::getElement(tracksVal.get(), static_cast<uint32_t>(i)));
+        Value typeVal = ev::getProperty(trackVal.get(), "type");
         std::string type = ev::isString(typeVal) ? ev::toUtf8(typeVal) : "property";
         bool ok = false;
         if (type == "event") {
             scene::AnimationClip::EventTrack et;
-            ok = parseEventTrack(trackVal, et, err);
+            ok = parseEventTrack(trackVal.get(), et, err);
             if (ok) {
                 if (!et.keys.empty()) maxKeyTime = std::max(maxKeyTime, et.keys.back().time);
                 out.events.push_back(std::move(et));
             }
         } else if (type == "property") {
             scene::AnimationClip::PropTrack pt;
-            ok = parsePropTrack(trackVal, pt, err);
+            ok = parsePropTrack(trackVal.get(), pt, err);
             if (ok) {
                 if (!pt.times.empty()) maxKeyTime = std::max(maxKeyTime, pt.times.back());
                 out.props.push_back(std::move(pt));
@@ -361,7 +351,7 @@ static bool parseClipDef(Value defIn, scene::AnimationClip& out, std::string& er
         }
     }
 
-    Value durVal = ev::getProperty(def, "duration");
+    Value durVal = ev::getProperty(def.get(), "duration");
     if (ev::isNumber(durVal)) {
         double d = ev::toDouble(durVal);
         if (!std::isfinite(d) || d < 0.0) {
@@ -375,176 +365,189 @@ static bool parseClipDef(Value defIn, scene::AnimationClip& out, std::string& er
     return true;
 }
 
-}  // namespace
-
-}  // namespace bro::bronze_host
-
-extern "C" {
-
-using namespace bro::bronze_host;
-
-// =============================================================================
-// AnimationPlayer lifecycle & standard methods
-// =============================================================================
-
-void bro_animation_AnimationPlayer_dtor(void* self) {
-    delete clipPlayerCellOf(self);
+HostClipPlayerCell* unwrapPlayer(Value self) {
+    return static_cast<HostClipPlayerCell*>(g_clipPlayerClass.unwrap(self));
 }
 
-void* bro_animation_AnimationPlayer_ctor(void) {
-    return new HostClipPlayerCell();
-}
+Value clipAddClip(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.animation.AnimationPlayer.prototype.addClip: name is required");
+    if (args.size() < 2 || ev::isUndefined(args[1]))
+        return ev::throwTypeError("bro.animation.AnimationPlayer.prototype.addClip: clip is required");
+    const ev::Persistent selfP(self);
+    const ev::Persistent clipVal(args[1]);
+    std::string name = ev::toUtf8(args[0]);
+    auto* c = unwrapPlayer(selfP.get());
+    if (!c || !c->player()) return ev::throwTypeError("addClip: player destroyed");
+    if (name.empty()) return ev::throwTypeError("addClip: name required");
 
-void bro_animation_AnimationPlayer_pause(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->player()) c->player()->pause();
-}
-
-void bro_animation_AnimationPlayer_resume(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->player()) c->player()->resume();
-}
-
-void bro_animation_AnimationPlayer_stop(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->player()) c->player()->stop();
-}
-
-void bro_animation_AnimationPlayer_seek(void* self, double time) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->player() && c->graph()) c->player()->seek(static_cast<float>(time), *c->graph());
-}
-
-void bro_animation_AnimationPlayer_destroy(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->graph()) {
-        c->graph()->destroyClipPlayer(c->id);
-    }
-}
-
-// =============================================================================
-// AnimationPlayer extended methods
-// =============================================================================
-
-const char* bro_animation_AnimationPlayer_addClip(void* self, const char* name, uint64_t clipBits) {
-    auto* c = clipPlayerCellOf(self);
-    if (!c || !c->player()) return "player destroyed";
-    if (!name || name[0] == '\0') return "name required";
-    const Rooted clipVal(ev::fromBits(clipBits));
     scene::AnimationClip clip;
     std::string err;
-    if (!parseClipDef(clipVal, clip, err)) {
-        tl_errorStr = err;
-        return tl_errorStr.c_str();
+    if (!parseClipDef(clipVal.get(), clip, err)) {
+        return ev::throwTypeError("addClip: " + err);
     }
-    auto jsonRes = stringifyJson(clipVal);
+    auto jsonRes = stringifyJson(clipVal.get());
     if (!jsonRes.thrown && ev::isString(jsonRes.value)) {
         clip.sourceJson = ev::toUtf8(jsonRes.value);
     }
     c->player()->addClip(name, std::make_shared<scene::AnimationClip>(std::move(clip)));
-    return nullptr;
+    return selfP.get();
 }
 
-const char* bro_animation_AnimationPlayer_clipDef(void* self, const char* name) {
-    auto* c = clipPlayerCellOf(self);
-    if (!c || !c->player() || !name) return nullptr;
-    const auto* cl = c->player()->clip(name);
-    return cl ? cl->sourceJson.c_str() : nullptr;
+Value clipClipDef(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.animation.AnimationPlayer.prototype.clipDef: name is required");
+    auto* c = unwrapPlayer(self);
+    if (!c || !c->player()) return ev::null();
+    const auto* cl = c->player()->clip(ev::toUtf8(args[0]));
+    if (!cl || cl->sourceJson.empty()) return ev::null();
+    auto res = ev::parseJson(cl->sourceJson);
+    return res.thrown ? ev::null() : res.value;
 }
 
-const char* bro_animation_AnimationPlayer_play(void* self, const char* clipName, uint64_t optsBits) {
-    auto* c = clipPlayerCellOf(self);
-    if (!c || !c->player() || !c->graph()) return "player destroyed";
-    if (!clipName || clipName[0] == '\0') return "clipName required";
+Value clipPlay(Value self, std::span<const Value> args) {
+    if (args.empty() || ev::isUndefined(args[0]))
+        return ev::throwTypeError("bro.animation.AnimationPlayer.prototype.play: clipName is required");
+    const ev::Persistent selfP(self);
+    const ev::Persistent optsVal(args.size() > 1 ? args[1] : ev::undefined());
+    std::string clipName = ev::toUtf8(args[0]);
+    auto* c = unwrapPlayer(selfP.get());
+    if (!c || !c->player() || !c->graph()) return ev::throwTypeError("play: player destroyed");
+    if (clipName.empty()) return ev::throwTypeError("play: clipName required");
+
     scene::ClipPlayer::PlayOptions opts;
-    const Rooted optsVal(ev::fromBits(optsBits));
-    if (ev::isObject(optsVal)) {
-        Value spd = ev::getProperty(optsVal, "speed");
+    if (ev::isObject(optsVal.get())) {
+        Value spd = ev::getProperty(optsVal.get(), "speed");
         if (ev::isNumber(spd)) opts.speed = static_cast<float>(ev::toDouble(spd));
-        Value from = ev::getProperty(optsVal, "from");
+        Value from = ev::getProperty(optsVal.get(), "from");
         if (ev::isNumber(from)) opts.from = static_cast<float>(ev::toDouble(from));
-        Value fade = ev::getProperty(optsVal, "fade");
+        Value fade = ev::getProperty(optsVal.get(), "fade");
         if (ev::isNumber(fade)) opts.fade = static_cast<float>(ev::toDouble(fade));
     }
     std::string err;
     if (!c->player()->play(clipName, opts, *c->graph(), err)) {
-        tl_errorStr = err;
-        return tl_errorStr.c_str();
+        return ev::throwTypeError("play: " + err);
     }
-    return nullptr;
+    return selfP.get();
 }
 
-bool bro_animation_AnimationPlayer_playing(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    return c && c->player() && c->player()->playing();
+}  // namespace
+
+Value makeClipPlayerValue(scene::SceneGraph* g) {
+    if (!g) return ev::null();
+    auto* player = g->createClipPlayer();
+    if (!player) return ev::null();
+    auto cell = std::make_unique<HostClipPlayerCell>();
+    cell->token = g->livenessToken();
+    cell->id = player->id();
+    return g_clipPlayerClass.createInstance(std::move(cell));
 }
 
-const char* bro_animation_AnimationPlayer_currentClip(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    return (c && c->player()) ? c->player()->currentClip().c_str() : "";
-}
-
-double bro_animation_AnimationPlayer_currentTime(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    return (c && c->player()) ? static_cast<double>(c->player()->currentTime()) : 0.0;
-}
-
-double bro_animation_AnimationPlayer_speed_get(void* self) {
-    auto* c = clipPlayerCellOf(self);
-    return (c && c->player()) ? static_cast<double>(c->player()->speed()) : 1.0;
-}
-
-void bro_animation_AnimationPlayer_speed_set(void* self, double v) {
-    auto* c = clipPlayerCellOf(self);
-    if (c && c->player()) c->player()->setSpeed(static_cast<float>(v));
-}
-
-void bro_animation_AnimationPlayer_setOnFinished(void* self, uint64_t cbBits) {
-    auto* c = clipPlayerCellOf(self);
-    if (!c || !c->player()) return;
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        auto fnRef = std::make_shared<ev::Persistent>(cb);
-        c->player()->setOnFinished([fnRef]() {
-            if (fnRef && ev::isFunction(fnRef->get())) {
-                ev::call(fnRef->get(), ev::undefined(), {});
-            }
-        });
-    } else {
-        c->player()->setOnFinished(nullptr);
-    }
-}
-
-void bro_animation_AnimationPlayer_setOnEvent(void* self, uint64_t cbBits) {
-    auto* c = clipPlayerCellOf(self);
-    if (!c || !c->player()) return;
-    Value cb = ev::fromBits(cbBits);
-    if (ev::isFunction(cb)) {
-        auto fnRef = std::make_shared<ev::Persistent>(cb);
-        c->player()->setOnEvent([fnRef](const std::string& name, const std::string& argsJson) {
-            if (fnRef && ev::isFunction(fnRef->get())) {
-                // Rooted: the JSON parse below allocates several times.
-                ev::Persistent nameVal(ev::fromUtf8(name));
-                ev::Persistent argsVal(ev::undefined());
-                if (!argsJson.empty()) {
-                    ev::Persistent jsonVal(ev::globalValue("JSON").value);
-                    ev::Persistent parseFn(ev::getProperty(jsonVal.get(), "parse"));
-                    ev::Persistent sVal(ev::fromUtf8(argsJson));
-                    Value s = sVal.get();
-                    auto r = ev::call(parseFn.get(), jsonVal.get(), std::span<const Value>(&s, 1));
-                    if (!r.thrown) argsVal.set(r.value);
+void installClipPlayerClass(Value animNs) {
+    ev::Persistent ns(animNs);
+    ev::Persistent ctor(
+        ev::bindClass<HostClipPlayerCell>(true)
+            .rawCtor(0, [](Value, std::span<const Value>) -> Value {
+                return ev::throwTypeError(
+                    "bro.animation.AnimationPlayer is not constructible: instances come from the natives that return one");
+            })
+            .rawMethod("addClip", 2, clipAddClip)
+            .rawMethod("clipDef", 1, clipClipDef)
+            .rawMethod("play", 2, clipPlay)
+            .rawMethod("pause", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapPlayer(self); c && c->player()) c->player()->pause();
+                return ev::undefined();
+            })
+            .rawMethod("resume", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapPlayer(self); c && c->player()) c->player()->resume();
+                return ev::undefined();
+            })
+            .rawMethod("stop", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapPlayer(self); c && c->player()) c->player()->stop();
+                return ev::undefined();
+            })
+            .rawMethod("seek", 1, [](Value self, std::span<const Value> a) -> Value {
+                if (a.empty() || ev::isUndefined(a[0]))
+                    return ev::throwTypeError("bro.animation.AnimationPlayer.prototype.seek: time is required");
+                if (auto* c = unwrapPlayer(self); c && c->player() && c->graph()) {
+                    c->player()->seek(static_cast<float>(ev::toDouble(a[0])), *c->graph());
                 }
-                const Value argv[2] = {nameVal.get(), argsVal.get()};
-                ev::call(fnRef->get(), ev::undefined(), std::span<const Value>(argv, 2));
-            }
-        });
-    } else {
-        c->player()->setOnEvent(nullptr);
-    }
+                return ev::undefined();
+            })
+            .rawMethod("destroy", 0, [](Value self, std::span<const Value>) -> Value {
+                if (auto* c = unwrapPlayer(self); c && c->graph()) c->graph()->destroyClipPlayer(c->id);
+                return ev::undefined();
+            })
+            .rawProp("playing", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapPlayer(self);
+                return ev::fromBool(c && c->player() && c->player()->playing());
+            })
+            .rawProp("currentClip", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapPlayer(self);
+                return ev::fromUtf8((c && c->player()) ? c->player()->currentClip() : std::string{});
+            })
+            .rawProp("currentTime", [](Value self, std::span<const Value>) -> Value {
+                auto* c = unwrapPlayer(self);
+                return ev::fromDouble((c && c->player()) ? c->player()->currentTime() : 0.0);
+            })
+            .rawProp("speed",
+                [](Value self, std::span<const Value>) -> Value {
+                    auto* c = unwrapPlayer(self);
+                    return ev::fromDouble((c && c->player()) ? c->player()->speed() : 1.0);
+                },
+                [](Value self, std::span<const Value> a) -> Value {
+                    if (auto* c = unwrapPlayer(self); c && c->player()) {
+                        c->player()->setSpeed(static_cast<float>(a.empty() ? 0.0 : ev::toDouble(a[0])));
+                    }
+                    return ev::undefined();
+                })
+            .rawProp("onFinished",
+                [](Value, std::span<const Value>) -> Value { return ev::undefined(); },
+                [](Value self, std::span<const Value> a) -> Value {
+                    auto* c = unwrapPlayer(self);
+                    if (!c || !c->player()) return ev::undefined();
+                    Value cb = a.empty() ? ev::undefined() : a[0];
+                    if (ev::isFunction(cb)) {
+                        auto fnRef = std::make_shared<ev::Persistent>(cb);
+                        c->player()->setOnFinished([fnRef]() {
+                            if (fnRef && ev::isFunction(fnRef->get())) {
+                                ev::call(fnRef->get(), ev::undefined(), {});
+                            }
+                        });
+                    } else {
+                        c->player()->setOnFinished(nullptr);
+                    }
+                    return ev::undefined();
+                })
+            .rawProp("onEvent",
+                [](Value, std::span<const Value>) -> Value { return ev::undefined(); },
+                [](Value self, std::span<const Value> a) -> Value {
+                    auto* c = unwrapPlayer(self);
+                    if (!c || !c->player()) return ev::undefined();
+                    Value cb = a.empty() ? ev::undefined() : a[0];
+                    if (ev::isFunction(cb)) {
+                        auto fnRef = std::make_shared<ev::Persistent>(cb);
+                        c->player()->setOnEvent([fnRef](const std::string& name, const std::string& argsJson) {
+                            if (fnRef && ev::isFunction(fnRef->get())) {
+                                ev::Persistent nameVal(ev::fromUtf8(name));
+                                ev::Persistent argsVal(ev::undefined());
+                                if (!argsJson.empty()) {
+                                    auto r = ev::parseJson(argsJson);
+                                    if (!r.thrown) argsVal.set(r.value);
+                                }
+                                const Value argv[2] = {nameVal.get(), argsVal.get()};
+                                ev::call(fnRef->get(), ev::undefined(), std::span<const Value>(argv, 2));
+                            }
+                        });
+                    } else {
+                        c->player()->setOnEvent(nullptr);
+                    }
+                    return ev::undefined();
+                })
+            .install()
+            .constructor());
+
+    ns.set(ev::setProperty(ns.get(), "AnimationPlayer", ctor.get()));
 }
-
-}  // extern "C"
-
-namespace bro::bronze_host {
 
 }  // namespace bro::bronze_host

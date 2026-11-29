@@ -119,7 +119,7 @@ void installBroRoots(engine::Engine& engine) {
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     auto* native = new ev::Persistent(
         makeRoot({"window", "mesh", "rigging",
-                   "animation", "terrain", "tile_world", "lighting", "scene", "lm",
+                   "scene", "lm",
                    "rave", "music", "mic", "sense", "gesture", "wake", "kws", "listen",
                    "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                    "flora", "tensor", "models"}));

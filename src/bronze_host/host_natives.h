@@ -120,10 +120,6 @@ dynamics::World* dynamicsWorld(int32_t id);
 // The world of an option holding a bro.dynamics World (`fromDynamics`, a ground follow's
 // `world`); -1 when it holds none.
 int32_t dynamicsWorldId(bronze::Value world);
-bool registerAnimationNatives(std::string* error);
-bool registerTerrainNatives(std::string* error);
-bool registerTileWorldNatives(std::string* error);
-bool registerLightingNatives(std::string* error);
 bool registerSceneNatives(std::string* error);
 inline bool registerLmNatives(std::string*) { return true; }
 inline bool registerRaveNatives(std::string*) { return true; }

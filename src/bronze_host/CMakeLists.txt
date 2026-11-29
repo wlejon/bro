@@ -205,10 +205,6 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_gizmo.cpp
     native_scene_sdf.cpp
     natives/scene/native_scene_register.cpp
-    natives/terrain/native_terrain_register.cpp
-    natives/tile_world/native_tile_world_register.cpp
-    natives/lighting/native_lighting_register.cpp
-    natives/animation/native_animation_register.cpp
     host_vision_jobs.cpp
     host_vision_ops.cpp
     host_vision_sam.cpp
@@ -229,10 +225,6 @@ target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/natives/scene
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/terrain
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/tile_world
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/lighting
-    ${CMAKE_CURRENT_SOURCE_DIR}/natives/animation
     # tinygltf's json.hpp, from the tinygltf tree bromesh resolved.
     $<$<TARGET_EXISTS:tinygltf>:$<TARGET_PROPERTY:tinygltf,INTERFACE_INCLUDE_DIRECTORIES>>
 )
@@ -536,10 +528,6 @@ else()
     bro_compile_js(image_gpu  bro_image_gpu_main)
     bro_compile_js(vision_wildlife bro_vision_wildlife_main)
     bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
-    bro_compile_js(terrain    bro_terrain_main  NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(tile_world bro_tile_world_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(lighting   bro_lighting_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
-    bro_compile_js(animation  bro_animation_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene      bro_scene_main    NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene_graph bro_scene_graph_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
     bro_compile_js(scene_extras bro_scene_extras_main NATIVE_MANIFEST "${BRO_NATIVE_MANIFEST}")
