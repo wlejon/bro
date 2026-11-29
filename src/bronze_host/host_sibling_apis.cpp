@@ -203,6 +203,7 @@ void installGameAiJsApi() {
 }
 
 void installFloraJsApi() {
+    ensureMeshApi();
     broflora::api::installFlora();
     adoptGlobalProperty("FloraWorld");
 }
@@ -243,6 +244,20 @@ void installSoundMlJsApi() {
     brosoundml::api::installSoundML();
 }
 
+void installMeshJsApi() {
+    bromesh::api::installMesh();
+    bromesh::api::installRigging();
+    installSdfGraphGpuExtensions();
+}
+
+void installThemesJsApi() {
+    bro::themes::api::installThemes();
+}
+
+void installA11yJsApi() {
+    broa11y::api::installA11y();
+}
+
 void installSiblingApis(engine::Engine& engine) {
     const bool installHooks = (g_activeSiblingEngine != &engine);
     if (!g_activeSiblingEngine) g_activeSiblingEngine = &engine;
@@ -262,9 +277,6 @@ void installSiblingApis(engine::Engine& engine) {
     broaudio::api::installEar();
     installGameAiHooks();
     bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
-    bromesh::api::installMesh();
-    bromesh::api::installRigging();
-    installSdfGraphGpuExtensions();
     brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
     brolm::api::setPathResolver(&brokit::api::resolveAssetPath);
     if (installHooks) {
@@ -320,7 +332,6 @@ void installSiblingApis(engine::Engine& engine) {
         broimage::api::installImage();
     }
     bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
-    bro::themes::api::installThemes();
     if (installHooks) {
         engine.addFramePump([] {
             brosearch::api::tickSearchAsync();
@@ -463,7 +474,6 @@ void installSiblingApis(engine::Engine& engine) {
         engine.addShutdownHook([] { browl::api::shutdownWlAsync(); });
     }
 #endif
-    broa11y::api::installA11y();
     if (installHooks) {
         engine.addFramePump([] {
             broa11y::api::tickA11yAsync();

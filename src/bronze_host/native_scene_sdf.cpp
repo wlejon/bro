@@ -1,4 +1,5 @@
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_values.h"
 #include "scene/sdf_gpu_tracer.h"
 
@@ -403,6 +404,7 @@ Value implToMesh(Value selfObj, std::span<const Value> args) {
                 *g, dimX, dimY, dimZ, bounds, useSurfaceNets, isoLevel, closeBoundary,
                 computeGradients, rootNode, &usedGpu);
             if (usedGpu || !mesh.empty()) {
+                ensureMeshApi();
                 return bromesh::api::makeMeshValue(std::move(mesh));
             }
         }

@@ -28,6 +28,7 @@
 #include "bronze_host/host_natives.h"
 #include "net/bronze_api/net_rollback_api.h"
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/webgl_internal.h"
 #include "embed/embed.h"
 
 #include <memory>
@@ -203,6 +204,7 @@ void installNetModule() {
 }
 
 void installTerrainModule() {
+    ensureMeshApi();
     ev::Persistent broRoot(ev::globalValue("bro").value);
     installTerrainApi(broRoot.get());
     adoptGlobalProperty("Terrain");
@@ -227,6 +229,7 @@ void installAnimationModule() {
 }
 
 void installSceneModule() {
+    ensureMeshApi();
     ev::Persistent broRoot(ev::globalValue("bro").value);
     installSceneApi(broRoot.get());
     adoptGlobalProperty("SceneNode");
@@ -400,6 +403,14 @@ void ensureTensorApi() {
     if (ModuleGroup* g = findGroup("tensor")) runGroup(*g);
 }
 
+void ensureWebGLGlobals() {
+    if (ModuleGroup* g = findGroup("webgl")) runGroup(*g);
+}
+
+void ensureMeshApi() {
+    if (ModuleGroup* g = findGroup("mesh")) runGroup(*g);
+}
+
 void deferVisionWildlifeMember() {
     ModuleGroup* wg = findGroup("vision.wildlife");
     if (wg && !wg->started && wg->members.empty()) {
@@ -542,6 +553,46 @@ void installDeferredModules() {
         });
         deferGlobal(g, "__bro_net_sync");
         deferMember(g, bro.get(), "net");
+    }
+    {
+        ModuleGroup& g = newGroup("webgl", &installWebGLGlobals);
+        for (const char* name : {"WebGL2RenderingContext", "WebGLRenderingContext",
+                                 "WebGLBuffer", "WebGLTexture", "WebGLProgram",
+                                 "WebGLShader", "WebGLFramebuffer", "WebGLRenderbuffer",
+                                 "WebGLVertexArrayObject", "WebGLUniformLocation",
+                                 "WebGLSampler", "WebGLSync", "WebGLTransformFeedback",
+                                 "WebGLQuery"}) {
+            deferGlobal(g, name);
+        }
+    }
+    {
+        ModuleGroup& g = newGroup("mesh", &installMeshJsApi);
+        for (const char* name : {"Mesh", "PolyMesh", "MeshBVH", "ProgressiveMesh", "SDFGraph",
+                                 "CapsuleField", "LSystem", "VoxelChunk", "SkinData",
+                                 "Joint", "Skeleton", "SkeletonRig", "RigSpec", "Rig",
+                                 "Pose", "AnimationClip", "IK"}) {
+            deferGlobal(g, name);
+        }
+        deferMember(g, bro.get(), "mesh");
+        deferMember(g, bro.get(), "rigging");
+    }
+    {
+        ModuleGroup& g = newGroup("themes", &installThemesJsApi);
+        deferMember(g, bro.get(), "themes");
+    }
+    {
+        ModuleGroup& g = newGroup("a11y", &installA11yJsApi);
+        deferMember(g, bro.get(), "a11y");
+    }
+    {
+        ModuleGroup& g = newGroup("steam", [] {
+            ev::GlobalValue broG = ev::globalValue("bro");
+            if (!broG.found || !ev::isObject(broG.value)) return;
+            ev::Persistent b(broG.value);
+            ev::Persistent steam(makeBroSteamValue());
+            ev::setProperty(b.get(), "steam", steam.get());
+        });
+        deferMember(g, bro.get(), "steam");
     }
 }
 

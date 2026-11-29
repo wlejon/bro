@@ -8,6 +8,7 @@
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/host_list_iteration.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_js_modules.h"
 
 #include <string>
 #include <unordered_map>
@@ -144,6 +145,7 @@ const HostClass& webglObjectClass(uint32_t kind) {
 Value createWebGLContextValue(webgl::WebGL2RenderingContext* c, Value canvasValue) {
     // The canvas object must survive the instance's allocation.
     ev::Persistent canvas(canvasValue);
+    ensureWebGLGlobals();
     c->addTeardownCallback([](webgl::WebGL2RenderingContext* ctx) { detachWebGLMappings(ctx); });
     auto* cell = new WebGLContextCell;
     cell->context = c;

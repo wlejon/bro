@@ -11,6 +11,7 @@
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_worker_msg_format.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_table.h"
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
@@ -238,6 +239,7 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         if (idx >= msg_.transferredMeshes.size() || !msg_.transferredMeshes[idx]) {
             return ev::throwTypeError("postMessage: invalid mesh transfer index");
         }
+        ensureMeshApi();
         std::unique_ptr<bromesh::MeshData> data = std::move(msg_.transferredMeshes[idx]);
         return bromesh::api::makeMeshValue(std::move(*data));
     }

@@ -543,7 +543,6 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     registerHostGlobal("requestAnimationFrame", makeRequestAnimationFrame());
     registerHostGlobal("cancelAnimationFrame", makeCancelAnimationFrame());
     registerHostGlobal("performance", makePerformanceValue());  // [Replaceable]
-    installWebGLGlobals();
 
     // The families that own their own files, each registering the names
     // the manifest lists for it, in the manifest's order.

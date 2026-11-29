@@ -141,10 +141,6 @@ void installBroRoots(engine::Engine& engine) {
         }
     }
     {
-        ev::Persistent steam(makeBroSteamValue());
-        ev::setProperty(bro->get(), "steam", steam.get());
-    }
-    {
         ev::Persistent menu(makeBroMenuValue());
         ev::setProperty(bro->get(), "menu", menu.get());
     }
