@@ -69,11 +69,7 @@ if(BRO_BUILD_TESTS)
         eye_structure_walk.cpp
     )
     target_include_directories(bro_eye_structure_test PRIVATE ${bro_SOURCE_DIR}/src)
-    # Compile the eye_structure sources directly (like bro_eye_test above) and use
-    # the exact link order of bro_sdf_gpu_tracer_test (src/scene/CMakeLists.txt):
-    # avoiding bro_eye keeps broimage -> brotensor -> brass ahead of
-    # brocompositor_api -> bronze_runtime_shared so MSVC does not hit LNK2005 on
-    # brass_parallel_for.
+    # Compiles the eye_structure sources directly, like bro_eye_test above.
     target_link_libraries(bro_eye_structure_test PRIVATE
         bro_scene bro_engine bro_dom bro_engine
         bro_render bro_platform bro_util bromesh bromath brass skia Vulkan::Vulkan)
