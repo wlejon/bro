@@ -9,6 +9,16 @@ namespace bro::render {
 
 namespace {
 
+// Apple's LastResort font has a glyph for every code point: a box naming the
+// code point's block, drawn exactly because no real face has it. CoreText
+// falls back to it when nothing else covers a code point, so a glyph from it
+// is tofu, and the code point stays a missing glyph of the primary face.
+bool isLastResortFace(const SkTypeface& face) {
+    SkString family;
+    face.getFamilyName(&family);
+    return family.equals("LastResort") || family.equals(".LastResort");
+}
+
 // Decode one UTF-8 codepoint starting at `s[i]`. Advances `i` past the
 // consumed bytes. Returns the codepoint, or 0xFFFD (replacement char) for
 // malformed input (advancing by one byte to make progress).
@@ -192,7 +202,7 @@ std::vector<TextRun> splitTextForFallback(std::string_view utf8,
                 noteFontLookup("fallback", hintFamily.c_str(), cp,
                                std::chrono::duration<double, std::milli>(
                                    std::chrono::steady_clock::now() - t0).count());
-                if (face && face->unicharToGlyph(cp) != 0) {
+                if (face && face->unicharToGlyph(cp) != 0 && !isLastResortFace(*face)) {
                     cache.rememberFallback(primaryId, face);
                 } else {
                     face = primaryTypeface;  // no system coverage → tofu
