@@ -13,6 +13,20 @@ namespace bro::bronze_host {
 
 namespace {
 
+// The last point a script moved the pointer to. While the pointer is locked
+// the engine holds its position at the lock point, so a scripted move's
+// motion is measured from the script's previous point, as a real mouse's
+// relative motion would be, not from where the lock was taken.
+struct { float x = 0, y = 0; bool set = false; } g_scriptPointer;
+
+void scriptedMouseMove(engine::Engine& engine, float x, float y) {
+    const bool fromScript = engine.hasPointerLock() && g_scriptPointer.set;
+    const float px = fromScript ? g_scriptPointer.x : engine.getLastMouseX();
+    const float py = fromScript ? g_scriptPointer.y : engine.getLastMouseY();
+    engine.handleMouseMove(x, y, x - px, y - py);
+    g_scriptPointer = {x, y, true};
+}
+
 int scancodeForKeycode(int keycode) {
     if (keycode == 0) return 0;
     return static_cast<int>(platform::keyboard().scancodeFromKey(
@@ -102,8 +116,7 @@ void installHeadlessInput(engine::Engine& engine) {
                 float lx = h ? h->lastMouseX : fx, ly = h ? h->lastMouseY : fy;
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
             } else {
-                engine.handleMouseMove(fx, fy, fx - engine.getLastMouseX(),
-                                       fy - engine.getLastMouseY());
+                scriptedMouseMove(engine, fx, fy);
             }
             engine.flush();
             return ev::undefined();
@@ -444,8 +457,7 @@ void installHeadlessInput(engine::Engine& engine) {
                 float lx = h ? h->lastMouseX : fx, ly = h ? h->lastMouseY : fy;
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
             } else {
-                engine.handleMouseMove(fx, fy, fx - engine.getLastMouseX(),
-                                       fy - engine.getLastMouseY());
+                scriptedMouseMove(engine, fx, fy);
             }
 
             std::vector<std::string> paths;
@@ -484,8 +496,7 @@ void installHeadlessInput(engine::Engine& engine) {
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
                 engine.hostDropText(wid, text, fx, fy);
             } else {
-                engine.handleMouseMove(fx, fy, fx - engine.getLastMouseX(),
-                                       fy - engine.getLastMouseY());
+                scriptedMouseMove(engine, fx, fy);
                 engine.handleDropText(text, fx, fy);
             }
             engine.flush();
