@@ -594,13 +594,23 @@ bool checkKernelSandboxCached(const brokernel::CompiledKernel& k, std::string& d
             diag = it->second.diagnostic;
             return it->second.passed;
         }
-        const auto rep = k.verify_sandbox();
-        sandboxCacheMap().emplace(k.code_hash, SandboxCacheEntry{rep.passed, rep.diagnostic});
-        diag = rep.diagnostic;
-        return rep.passed;
+    }
+    std::string r_err;
+    if (k.precomputed_sandbox_.has_value() && k.precomputed_sandbox_->passed &&
+        k.verify_proof_receipt(&r_err)) {
+        diag = k.precomputed_sandbox_->diagnostic;
+        if (k.code_hash != 0) {
+            std::lock_guard<std::mutex> lk(sandboxCacheMutex());
+            sandboxCacheMap().emplace(k.code_hash, SandboxCacheEntry{true, diag});
+        }
+        return true;
     }
     const auto rep = k.verify_sandbox();
     diag = rep.diagnostic;
+    if (k.code_hash != 0) {
+        std::lock_guard<std::mutex> lk(sandboxCacheMutex());
+        sandboxCacheMap().emplace(k.code_hash, SandboxCacheEntry{rep.passed, diag});
+    }
     return rep.passed;
 }
 
