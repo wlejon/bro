@@ -585,12 +585,22 @@ bool SceneRenderer::shaderStats(uint32_t nodeId, NodeShaderStats& out) {
 }
 
 std::vector<SceneNodeProbeResult> SceneRenderer::probe(int x, int y) {
-    if (!defaultVulkanContext_) return {};
+    if (!prepareInspectFrame()) return {};
+    return vkBridge_->probe(graph_, *this, x, y);
+}
+
+std::vector<SceneNodeProfileResult> SceneRenderer::profileShaders(int frames) {
+    if (!prepareInspectFrame()) return {};
+    return vkBridge_->profileShaders(graph_, *this, frames);
+}
+
+bool SceneRenderer::prepareInspectFrame() {
+    if (!defaultVulkanContext_) return false;
     if (!vkBridge_) {
         vkBridge_ = std::make_unique<vk::SceneVkBridge>(*defaultVulkanContext_);
         if (!vkBridge_->init()) {
             vkBridge_.reset();
-            return {};
+            return false;
         }
     }
     cullStats_ = CullStats{};
@@ -605,7 +615,7 @@ std::vector<SceneNodeProbeResult> SceneRenderer::probe(int x, int y) {
     }
     collectInteriorVolumes(frameInteriorVolumes_);
     prepareShadows(frameLights_);
-    return vkBridge_->probe(graph_, *this, x, y);
+    return true;
 }
 
 // --- Colour grading ---------------------------------------------------------

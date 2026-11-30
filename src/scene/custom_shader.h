@@ -230,4 +230,21 @@ struct SceneNodeProbeResult {
     std::vector<SceneProbeValue> values;
 };
 
+/// One source function of a profiled fragment stage (scene.profileShaders):
+/// lane-cycles of the subgroup clock spent in it (`cycles`), the part of
+/// those in the functions it called (`childCycles`), and its visits by a lane.
+struct SceneProfileFunction {
+    std::string name;
+    double cycles = 0.0;
+    double childCycles = 0.0;
+    double visits = 0.0;
+};
+
+struct SceneNodeProfileResult {
+    uint32_t nodeId = 0;
+    std::string nodeName;
+    uint32_t draws = 0;                          // its profiled draws, over every frame
+    std::vector<SceneProfileFunction> functions; // the stage itself first
+};
+
 } // namespace bro::scene

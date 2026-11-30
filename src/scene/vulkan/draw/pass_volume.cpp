@@ -523,7 +523,8 @@ SceneMeshDrawer::CustomProgram* SceneMeshDrawer::volumeProgram(const CustomShade
     prog->isVolume = true;
     std::string err;
     KernelVolumeHook hook;
-    bool ok = compileKernelVolumeHook(cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs, probeActive_);
+    bool ok = compileKernelVolumeHook(cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs,
+                                      probeActive_ ? HookInstrument::Probes : HookInstrument::None);
     if (ok) {
         prog->iface = std::move(hook.iface);
         prog->medium = hook.medium;

@@ -557,6 +557,53 @@ Value sgProbe(Value self, std::span<const Value> a) {
     return out.get();
 }
 
+// scene.profileShaders({frames}): each custom mesh's fragment stage timed by
+// source function over `frames` frames, dearest node first.
+Value sgProfileShaders(Value self, std::span<const Value> a) {
+    int frames = 1;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const Value f = ev::getProperty(a[0], "frames");
+        if (ev::isNumber(f)) frames = std::clamp(satCast<int32_t>(ev::toDouble(f)), 1, 1000);
+    }
+    auto* g = unwrapSceneGraph(self);
+    if (!g) return ev::makeArray(0);
+    auto results = g->profileShaders(frames);
+    ev::ArrayBuilder nodes;
+    for (auto& r : results) {
+        if (r.functions.empty()) continue;
+        const double stage = r.functions.front().cycles;
+        std::vector<scene::SceneProfileFunction> fns = r.functions;
+        std::sort(fns.begin(), fns.end(), [](const auto& x, const auto& y) {
+            return x.cycles - x.childCycles > y.cycles - y.childCycles;
+        });
+        ev::ArrayBuilder fa;
+        for (const auto& f : fns) {
+            const double selfCycles = std::max(0.0, f.cycles - f.childCycles);
+            ev::ObjectBuilder fo;
+            fo.set("name", f.name);
+            fo.set("self", selfCycles);
+            fo.set("total", f.cycles);
+            fo.set("visits", f.visits);
+            fo.set("selfShare", stage > 0.0 ? selfCycles / stage : 0.0);
+            fo.set("totalShare", stage > 0.0 ? f.cycles / stage : 0.0);
+            const ev::Persistent fp(fo.get());
+            fa.push(fp.get());
+        }
+        ev::ObjectBuilder no;
+        no.set("name", r.nodeName);
+        no.set("id", static_cast<double>(r.nodeId));
+        no.set("draws", static_cast<double>(r.draws));
+        no.set("stage", r.functions.front().name);
+        no.set("cycles", stage);
+        no.set("invocations", r.functions.front().visits);
+        const ev::Persistent fap(fa.get());
+        no.set("functions", fap.get());
+        const ev::Persistent np(no.get());
+        nodes.push(np.get());
+    }
+    return nodes.get();
+}
+
 Value sgRaycast(Value self, std::span<const Value> a) {
     if (a.empty() || ev::isUndefined(a[0])) {
         return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycast: origin is required");
@@ -917,6 +964,7 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
 
     sg.rawMethod("reloadShaders", 1, sgReloadShaders);
     sg.rawMethod("probe", 2, sgProbe);
+    sg.rawMethod("profileShaders", 1, sgProfileShaders);
     sg.rawMethod("addEventListener", 2, sgAddEventListener);
     sg.rawMethod("removeEventListener", 2, sgRemoveEventListener);
     sg.rawMethod("raycast", 3, sgRaycast);

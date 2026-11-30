@@ -924,6 +924,19 @@ bool VulkanContext::createLogicalDevice() {
             chain = atomicFloatFeatures.pNext;
         }
     }
+    // The subgroup clock, read by a profiled shader stage (scene.profileShaders).
+    VkPhysicalDeviceShaderClockFeaturesKHR clockFeatures{};
+    clockFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR;
+    if (hasExtension(availExts, VK_KHR_SHADER_CLOCK_EXTENSION_NAME)) {
+        probe(clockFeatures);
+        compute.shaderSubgroupClock = clockFeatures.shaderSubgroupClock == VK_TRUE;
+        clockFeatures.shaderDeviceClock = VK_FALSE;
+        if (compute.shaderSubgroupClock) {
+            enabledExtensions.push_back(VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
+        } else {
+            chain = clockFeatures.pNext;
+        }
+    }
     computeFeatures_ = compute;
     // Buffer memory carries device addresses, so any buffer made with
     // VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT has one.

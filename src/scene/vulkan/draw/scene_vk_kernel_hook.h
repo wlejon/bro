@@ -35,7 +35,15 @@ struct KernelHookStage {
     std::vector<uint32_t> spirv;
     std::string entry;   // its OpEntryPoint
     std::vector<StageFunctionCost> costs;   // largest total first
+    // Compiled with HookInstrument::Profile: the function timed in each slot
+    // of its profile buffer (brokernel CompiledKernel::profile_functions).
+    std::vector<std::string> profileFunctions;
 };
+
+/// What a hook's stages are compiled with beside their code: probe("name",
+/// expr) writes (scene.probe), or source functions timed by the subgroup
+/// clock (scene.profileShaders). Both use set 4 binding 23, so one at a time.
+enum class HookInstrument : uint8_t { None, Probes, Profile };
 
 struct KernelProbeSlot {
     std::string name;
@@ -115,19 +123,19 @@ bool compileKernelVoxelDagStage(const char* entry, KernelHookStage& out, std::st
 /// Compile a volume's hook module (`file` names it in diagnostics).
 bool compileKernelVolumeHook(const std::string& module, const std::string& file, const KernelHookModules& modules,
                              KernelVolumeHook& out, std::string& err,
-                             const KernelHookKnobs& knobs = {}, bool enableProbes = false);
+                             const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None);
 
 /// Compile a mesh's hook module for `target` (`file` names it in diagnostics).
 bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module,
                            const std::string& file, const KernelHookModules& modules,
                            KernelMeshHook& out, std::string& err,
-                           const KernelHookKnobs& knobs = {}, bool enableProbes = false);
+                           const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None);
 
 /// Compile a mesh hook's fragment variant (cuts / indirect output).
 bool compileKernelMeshHookFragment(const std::string& module, const std::string& file,
                                    const KernelHookModules& modules, bool hasLight, bool indirect, bool cuts,
                                    KernelHookStage& out, std::string& err,
-                                   const KernelHookKnobs& knobs = {}, bool enableProbes = false);
+                                   const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None);
 
 /// True once every stage a prepare started is built (or failed: the compile
 /// that takes it reports why). Callable from the page thread at any time.

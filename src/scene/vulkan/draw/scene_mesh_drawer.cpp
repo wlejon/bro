@@ -20,6 +20,8 @@
 #include "render/vulkan_pipeline_cache.h"
 #include "util/log.h"
 
+#include <brokernel/lowering.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -298,6 +300,20 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
             std::memcpy(static_cast<uint8_t*>(slice.mapped) + 4, &ty, 4);
             writer.writeBuffer(23, slice.buffer, probeBytes, slice.offset, kStorage);
             probeRecords_.push_back({nodeId, static_cast<const float*>(slice.mapped), prog.probes});
+        }
+    }
+    if (profileActive_ && !prog.isVolume && !prog.fsProfile[0].empty()) {
+        // The stage's slots (kMaxProfileSlots of kProfileSlotWords u32 words),
+        // zeroed; its subgroups add to them.
+        const VkDeviceSize bytes = brokernel::kMaxProfileSlots * brokernel::kProfileSlotWords * sizeof(uint32_t);
+        const VkDeviceSize align =
+            frame.gpu.device.context().deviceProperties().limits.minStorageBufferOffsetAlignment;
+        render::UploadSlice slice = frame.gpu.device.frameUpload(bytes, std::max<VkDeviceSize>(align, 16));
+        if (slice) {
+            std::memset(slice.mapped, 0, bytes);
+            writer.writeBuffer(23, slice.buffer, bytes, slice.offset, kStorage);
+            profileBySet_[set] = profileRecords_.size();
+            profileRecords_.push_back({nodeId, static_cast<const uint32_t*>(slice.mapped), nullptr});
         }
     }
     writer.updateSet(device_, set);
@@ -706,6 +722,16 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
         if (CustomProgram* prog = program(*draw.custom, draw.kind)) {
             pipeline = customPipeline(*prog, draw, target);
             custom = pipeline != VK_NULL_HANDLE;
+            if (custom && profileActive_) {
+                // The fragment variant it draws with names its buffer's slots.
+                auto it = profileBySet_.find(draw.customSet);
+                if (it != profileBySet_.end()) {
+                    const bool indirect = SceneTargets::carriesIndirect(target);
+                    const bool cuts = (rasterVariant(draw) & raster::kCuts) != 0;
+                    const auto& names = prog->fsProfile[(indirect ? 2 : 0) | (cuts ? 1 : 0)];
+                    if (!names.empty()) profileRecords_[it->second].names = &names;
+                }
+            }
         }
     }
     if (!pipeline) pipeline = builtinPipeline(draw, target);

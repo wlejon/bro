@@ -85,7 +85,7 @@ VkPipeline SceneMeshDrawer::builtinPipeline(const MeshDraw& draw, const TargetFo
 }
 
 SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState& cs, MeshKind kind) {
-    std::string key = cs.key + '\x1e' + static_cast<char>('0' + static_cast<int>(kind)) + (probeActive_ ? "\x1eprobe" : "");
+    std::string key = cs.key + '\x1e' + static_cast<char>('0' + static_cast<int>(kind)) + instrumentKey();
     if (const uint64_t rg = kernelHookReloadGeneration()) key += '\x1b' + std::to_string(rg);
     auto it = custom_.find(key);
     if (it != custom_.end()) return it->second->failed ? nullptr : it->second.get();
@@ -94,7 +94,7 @@ SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState
     std::string err;
     const auto target = shaderTarget(kind);
     KernelMeshHook hook;
-    bool ok = compileKernelMeshHook(target, cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs, probeActive_);
+    bool ok = compileKernelMeshHook(target, cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs, instrument());
     if (ok) {
         prog->iface = std::move(hook.iface);
         prog->hasLight = hook.hasLight;
@@ -118,6 +118,7 @@ SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState
             prog->fsEntry = hook.fs.entry;
             prog->fsSpirv = std::move(hook.fs.spirv);
             prog->fsCosts = std::move(hook.fs.costs);
+            prog->fsProfile[0] = std::move(hook.fs.profileFunctions);
         } else {
             KernelHookStage bin;
             std::string stageErr;
@@ -159,13 +160,14 @@ VkPipeline SceneMeshDrawer::customPipeline(CustomProgram& prog, const MeshDraw& 
                     std::string err;
                     if (!compileKernelMeshHookFragment(draw.custom->module, draw.custom->moduleFile,
                                                        draw.custom->modules, prog.hasLight, indirect, cuts, bin,
-                                                       err, draw.custom->knobs, probeActive_)) {
+                                                       err, draw.custom->knobs, instrument())) {
                         LOG_ERROR("SceneMeshDrawer: Failed compiling module variant: %s", err.c_str());
                         prog.indirectFailed = true;
                         return VK_NULL_HANDLE;
                     }
                     dst = SceneVkShaderModule::create(device_, bin.spirv);
                     dstEntry = bin.entry;
+                    prog.fsProfile[(indirect ? 2 : 0) | (cuts ? 1 : 0)] = std::move(bin.profileFunctions);
                 }
                 fs = dst;
                 fsEntry = dstEntry.c_str();
@@ -175,7 +177,7 @@ VkPipeline SceneMeshDrawer::customPipeline(CustomProgram& prog, const MeshDraw& 
             }
         }
         return buildPipeline(vs, fs, kind, rasterBits, target, "custom mesh", true, prog.vsEntry.c_str(), fsEntry);
-    }, !probeActive_, rasterBits ^ raster::kCuts);
+    }, instrument() == HookInstrument::None, rasterBits ^ raster::kCuts);
     // (While it builds, its sibling across the cut bit draws the same
     // surface, all of it or what the cut leaves: a node gaining or losing a
     // cut (a near clip, an alpha cutoff, a fade) keeps drawing, rather than

@@ -7,6 +7,8 @@
 #include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
 
+#include <brokernel/lowering.h>
+
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -118,6 +120,57 @@ std::vector<SceneNodeProbeResult> SceneMeshDrawer::endProbe(const SceneGraph& gr
         }
     }
     probeRecords_.clear();
+    return results;
+}
+
+void SceneMeshDrawer::beginProfile() {
+    profileActive_ = true;
+    profileRecords_.clear();
+    profileBySet_.clear();
+    profileTotals_.clear();
+}
+
+void SceneMeshDrawer::collectProfile() {
+    auto u64 = [](const uint32_t* w) { return static_cast<double>(w[0]) + static_cast<double>(w[1]) * 4294967296.0; };
+    for (const ProfileRecord& rec : profileRecords_) {
+        if (!rec.mapped || !rec.names) continue;
+        SceneNodeProfileResult& node = profileTotals_[rec.nodeId];
+        node.nodeId = rec.nodeId;
+        node.draws += 1;
+        const std::vector<std::string>& names = *rec.names;
+        for (size_t s = 0; s < names.size() && s < brokernel::kMaxProfileSlots; ++s) {
+            const uint32_t* w = rec.mapped + s * brokernel::kProfileSlotWords;
+            auto it = std::find_if(node.functions.begin(), node.functions.end(),
+                                   [&](const SceneProfileFunction& f) { return f.name == names[s]; });
+            if (it == node.functions.end()) {
+                node.functions.push_back({names[s]});
+                it = node.functions.end() - 1;
+            }
+            it->cycles += u64(w + 0);
+            it->childCycles += u64(w + 2);
+            it->visits += u64(w + 4);
+        }
+    }
+    profileRecords_.clear();
+    profileBySet_.clear();
+}
+
+std::vector<SceneNodeProfileResult> SceneMeshDrawer::endProfile(const SceneGraph& graph) {
+    collectProfile();
+    profileActive_ = false;
+    std::vector<SceneNodeProfileResult> results;
+    for (auto& [id, node] : profileTotals_) {
+        if (const SceneNode* n = graph.findById(id)) node.nodeName = n->name();
+        if (node.nodeName.empty()) node.nodeName = "node_" + std::to_string(id);
+        results.push_back(std::move(node));
+    }
+    profileTotals_.clear();
+    // The dearest stage first.
+    std::sort(results.begin(), results.end(), [](const SceneNodeProfileResult& a, const SceneNodeProfileResult& b) {
+        const double ca = a.functions.empty() ? 0.0 : a.functions.front().cycles;
+        const double cb = b.functions.empty() ? 0.0 : b.functions.front().cycles;
+        return ca > cb;
+    });
     return results;
 }
 

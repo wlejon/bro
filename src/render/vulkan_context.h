@@ -49,6 +49,7 @@ struct VulkanComputeFeatures {
     bool subgroupBasic = false;           // in the compute stage
     bool subgroupShuffle = false;
     uint32_t subgroupSize = 0;
+    bool shaderSubgroupClock = false;     // VK_KHR_shader_clock: a profiled stage (scene.profileShaders) reads it
 };
 
 /// Configuration parameters for VulkanContext initialization.

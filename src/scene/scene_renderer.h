@@ -538,6 +538,9 @@ public:
     void reloadShaders(const std::vector<std::pair<std::string, std::string>>& sources = {});
     bool shaderStats(uint32_t nodeId, NodeShaderStats& out);
     std::vector<SceneNodeProbeResult> probe(int x, int y);
+    /// Renders `frames` frames with every custom mesh fragment stage timed by
+    /// source function (the subgroup clock); empty without VK_KHR_shader_clock.
+    std::vector<SceneNodeProfileResult> profileShaders(int frames);
 
     // --- What the GPU passes read each frame ---
 
@@ -582,6 +585,9 @@ public:
     void invalidateShadowPages() { shadowPages_.invalidateAll(); }
 
 private:
+    // The bridge made and the frame's lights, culling and shadows prepared,
+    // for a frame probe / profileShaders render outside the engine's loop.
+    bool prepareInspectFrame();
     // compileShaderModule's answers by all a check compiles from: a module
     // set on node after node is checked once (until reloadShaders).
     struct ShaderCheck {

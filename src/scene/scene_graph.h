@@ -594,6 +594,7 @@ public:
     }
     bool shaderStats(uint32_t nodeId, NodeShaderStats& out) { return renderer_.shaderStats(nodeId, out); }
     std::vector<SceneNodeProbeResult> probe(int x, int y) { return renderer_.probe(x, y); }
+    std::vector<SceneNodeProfileResult> profileShaders(int frames) { return renderer_.profileShaders(frames); }
 
     // --- Legacy 2D camera (sets ortho projection + top-down view) ---
     void setCameraPosition(float x, float y);

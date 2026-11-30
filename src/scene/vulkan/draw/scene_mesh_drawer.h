@@ -304,7 +304,20 @@ public:
     /// Collect captured probe values after the probe frame completes.
     std::vector<SceneNodeProbeResult> endProbe(const SceneGraph& graph);
 
+    /// Custom mesh fragment stages are built timed by source function
+    /// (HookInstrument::Profile) until endProfile; collectProfile adds a
+    /// finished frame's buffers to the totals.
+    void beginProfile();
+    void collectProfile();
+    std::vector<SceneNodeProfileResult> endProfile(const SceneGraph& graph);
+
 private:
+    HookInstrument instrument() const {
+        return probeActive_ ? HookInstrument::Probes : profileActive_ ? HookInstrument::Profile : HookInstrument::None;
+    }
+    const char* instrumentKey() const {
+        return probeActive_ ? "\x1eprobe" : profileActive_ ? "\x1eprofile" : "";
+    }
     struct CustomProgram {
         bool failed = false;
         bool indirectFailed = false;
@@ -333,6 +346,9 @@ private:
         std::vector<uint32_t> nearSpirv;
         std::vector<StageFunctionCost> vsCosts, fsCosts, nearCosts;
         std::vector<KernelProbeSlot> probes;
+        // Profiled (HookInstrument::Profile): each fragment variant's slot
+        // names, by (indirect ? 2 : 0) | (cuts ? 1 : 0).
+        std::vector<std::string> fsProfile[4];
     };
 
     template <typename Node>
@@ -389,6 +405,18 @@ private:
     int probeX_ = 0;
     int probeY_ = 0;
     std::vector<ProbeRecord> probeRecords_;
+
+    // A profiled draw's buffer, and the slot names of the fragment variant
+    // that drew with it (set as it records).
+    struct ProfileRecord {
+        uint32_t nodeId = 0;
+        const uint32_t* mapped = nullptr;
+        const std::vector<std::string>* names = nullptr;
+    };
+    bool profileActive_ = false;
+    std::vector<ProfileRecord> profileRecords_;
+    std::unordered_map<VkDescriptorSet, size_t> profileBySet_;   // a draw's set 4: its record
+    std::unordered_map<uint32_t, SceneNodeProfileResult> profileTotals_;   // by node id
 };
 
 }  // namespace bro::scene::vk

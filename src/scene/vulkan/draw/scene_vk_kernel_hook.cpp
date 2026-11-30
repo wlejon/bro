@@ -114,13 +114,15 @@ bool checkModuleNames(const std::string& file, const KernelHookModules& modules,
 
 std::atomic<uint64_t> s_reloadGeneration{0};
 
-void applyCompileOptions(brokernel::CompileOptions& opts, const KernelHookKnobs& knobs, bool enableProbes) {
+void applyCompileOptions(brokernel::CompileOptions& opts, const KernelHookKnobs& knobs, HookInstrument instrument) {
     for (const auto& [name, val] : knobs) {
         opts.knob_overrides[name] = brokernel::ConstValue::from_f64(val);
     }
-    if (enableProbes) {
+    if (instrument == HookInstrument::Probes) {
         opts.enable_probes = true;
         opts.enable_fragment_probes = true;
+    } else if (instrument == HookInstrument::Profile) {
+        opts.profile = true;
     }
 }
 
@@ -182,7 +184,7 @@ using StageFuture = std::shared_future<StageResult>;
 constexpr size_t kMaxStages = 256;
 
 std::string stageKey(const char* stageFile, const char* entry, const std::string& near, const std::string& hook,
-                     const KernelHookModules& modules, const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
+                     const KernelHookModules& modules, const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     std::string key = stageFile;
     for (const char* s : {entry, near.c_str(), hook.c_str()}) {
         key += '\x1f';
@@ -200,7 +202,8 @@ std::string stageKey(const char* stageFile, const char* entry, const std::string
         key += '=';
         key += std::to_string(kval);
     }
-    if (enableProbes) key += "\x1cprobe";
+    if (instrument == HookInstrument::Probes) key += "\x1cprobe";
+    if (instrument == HookInstrument::Profile) key += "\x1cprofile";
     const uint64_t rgen = s_reloadGeneration.load(std::memory_order_relaxed);
     if (rgen != 0) {
         key += "\x1b" + std::to_string(rgen);
@@ -236,7 +239,7 @@ StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult(
 brokernel::CompileResult buildVolumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                                           const std::string& near, const std::string& hook,
                                           const KernelHookModules& modules,
-                                          const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
+                                          const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     brokernel::Compiler compiler;
     registerCommonModules(compiler, modules);
     compiler.register_module("volume", engineSource("draw/volume.bk", kBkVolumeSrc));
@@ -245,29 +248,29 @@ brokernel::CompileResult buildVolumeStage(const char* stageFile, const char* sta
     brokernel::CompileOptions opts;
     opts.entry_name = entry;
     opts.compile_cpu = false;
-    applyCompileOptions(opts, knobs, enableProbes);
+    applyCompileOptions(opts, knobs, instrument);
     return compiler.compile_source(engineSource(stageFile, stageEmbedded), stageFile, opts);
 }
 
 StageFuture volumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                         const std::string& near, const std::string& hook, const KernelHookModules& modules,
-                        const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
+                        const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     const KernelHookModules resolved = resolveHookModules(hook, modules);
-    return stageFuture(stageKey(stageFile, entry, near, hook, resolved, knobs, enableProbes),
-                       [=] { return buildVolumeStage(stageFile, stageEmbedded, entry, near, hook, resolved, knobs, enableProbes); });
+    return stageFuture(stageKey(stageFile, entry, near, hook, resolved, knobs, instrument),
+                       [=] { return buildVolumeStage(stageFile, stageEmbedded, entry, near, hook, resolved, knobs, instrument); });
 }
 
 brokernel::CompileResult compileVolumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                                             const std::string& near, const std::string& hook,
                                             const KernelHookModules& modules,
-                                            const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
-    const StageFuture f = volumeStage(stageFile, stageEmbedded, entry, near, hook, modules, knobs, enableProbes);
+                                            const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+    const StageFuture f = volumeStage(stageFile, stageEmbedded, entry, near, hook, modules, knobs, instrument);
     return *util::waitPumping(f);
 }
 
 brokernel::CompileResult buildMeshOrShadowEntry(const char* stageFile, const char* stageEmbedded, const char* entry,
                                                 const std::string& hook, const KernelHookModules& modules,
-                                                const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
+                                                const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     brokernel::Compiler compiler;
     registerCommonModules(compiler, modules);
     compiler.register_module("vegetation", engineSource("common/vegetation.bk", kBkVegetationSrc));
@@ -278,32 +281,32 @@ brokernel::CompileResult buildMeshOrShadowEntry(const char* stageFile, const cha
     brokernel::CompileOptions opts;
     opts.entry_name = entry;
     opts.compile_cpu = false;
-    applyCompileOptions(opts, knobs, enableProbes);
+    applyCompileOptions(opts, knobs, instrument);
     return compiler.compile_source(engineSource(stageFile, stageEmbedded), stageFile, opts);
 }
 
 StageFuture meshOrShadowStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                               const std::string& hook, const KernelHookModules& modules,
-                              const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
+                              const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     const KernelHookModules resolved = resolveHookModules(hook, modules);
-    return stageFuture(stageKey(stageFile, entry, std::string(), hook, resolved, knobs, enableProbes),
-                       [=] { return buildMeshOrShadowEntry(stageFile, stageEmbedded, entry, hook, resolved, knobs, enableProbes); });
+    return stageFuture(stageKey(stageFile, entry, std::string(), hook, resolved, knobs, instrument),
+                       [=] { return buildMeshOrShadowEntry(stageFile, stageEmbedded, entry, hook, resolved, knobs, instrument); });
 }
 
 StageFuture meshStage(const char* entry, const std::string& hook, const KernelHookModules& modules,
-                      const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
-    return meshOrShadowStage("draw/mesh_main.bk", kBkMeshMainSrc, entry, hook, modules, knobs, enableProbes);
+                      const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+    return meshOrShadowStage("draw/mesh_main.bk", kBkMeshMainSrc, entry, hook, modules, knobs, instrument);
 }
 
 StageFuture shadowStage(const char* entry, const std::string& hook, const KernelHookModules& modules,
                         const KernelHookKnobs& knobs = {}) {
-    return meshOrShadowStage("shadow/shadow.bk", kBkShadowSrc, entry, hook, modules, knobs, false);
+    return meshOrShadowStage("shadow/shadow.bk", kBkShadowSrc, entry, hook, modules, knobs, HookInstrument::None);
 }
 
 brokernel::CompileResult compileMeshEntry(const char* entry, const std::string& hook,
                                           const KernelHookModules& modules,
-                                          const KernelHookKnobs& knobs = {}, bool enableProbes = false) {
-    const StageFuture f = meshStage(entry, hook, modules, knobs, enableProbes);
+                                          const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+    const StageFuture f = meshStage(entry, hook, modules, knobs, instrument);
     return *util::waitPumping(f);
 }
 
@@ -346,6 +349,7 @@ bool takeStage(const brokernel::CompileResult& result, const char* entry, Kernel
     out.entry = k->spirv.entry;
     out.costs.clear();
     for (const auto& c : k->function_costs) out.costs.push_back({c.name, c.self, c.total});
+    out.profileFunctions = k->profile_functions;
     dumpStage(out);
     return true;
 }
@@ -571,13 +575,13 @@ void bumpKernelHookReloadGeneration() {
 
 bool compileKernelVolumeHook(const std::string& module0, const std::string& file, const KernelHookModules& modules0,
                              KernelVolumeHook& out, std::string& err,
-                             const KernelHookKnobs& knobs, bool enableProbes) {
+                             const KernelHookKnobs& knobs, HookInstrument instrument) {
     const HookInputs in = hookInputs(file, module0, modules0);
     const std::string& module = in.module;
     const KernelHookModules& modules = in.modules;
     if (!checkModuleNames(file, modules, err)) return false;
     const auto noteRecipes = [&] {
-        if (shader_sets::compilingSetB() || enableProbes) return;
+        if (shader_sets::compilingSetB() || instrument != HookInstrument::None) return;
         for (const bool nearPass : {false, true}) {
             if (nearPass && !out.medium) continue;
             const std::vector<uint32_t>& words = nearPass ? out.nearPass.spirv : out.main.spirv;
@@ -585,7 +589,7 @@ bool compileKernelVolumeHook(const std::string& module0, const std::string& file
             noteHookRecipe(file, nearPass ? "volume_near" : "volume_main", words,
                            [module0, file, modules0, knobs, nearPass](std::vector<uint32_t>& w, std::string& e) {
                                KernelVolumeHook h;
-                               if (!compileKernelVolumeHook(module0, file, modules0, h, e, knobs, false)) return false;
+                               if (!compileKernelVolumeHook(module0, file, modules0, h, e, knobs, HookInstrument::None)) return false;
                                w = nearPass ? h.nearPass.spirv : h.main.spirv;
                                return true;
                            });
@@ -600,7 +604,7 @@ bool compileKernelVolumeHook(const std::string& module0, const std::string& file
         return false;
     };
     const brokernel::CompileResult main =
-        compileVolumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, modules, knobs, enableProbes);
+        compileVolumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, modules, knobs, instrument);
     if (!takeStage(main, "volume_main", out.main, err)) return fail();
     out.probes.clear();
     for (const auto& p : main.probes) {
@@ -608,7 +612,7 @@ bool compileKernelVolumeHook(const std::string& module0, const std::string& file
     }
     if (out.medium) {
         const brokernel::CompileResult nearPass =
-            compileVolumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, modules, knobs, false);
+            compileVolumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, modules, knobs, HookInstrument::None);
         if (!takeStage(nearPass, "volume_near", out.nearPass, err)) return fail();
         if (!out.iface.fromKernel({&main, &nearPass}, err)) return fail();
         noteRecipes();
@@ -622,7 +626,7 @@ bool compileKernelVolumeHook(const std::string& module0, const std::string& file
 bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module0,
                            const std::string& file, const KernelHookModules& modules0,
                            KernelMeshHook& out, std::string& err,
-                           const KernelHookKnobs& knobs, bool enableProbes) {
+                           const KernelHookKnobs& knobs, HookInstrument instrument) {
     const HookInputs in = hookInputs(file, module0, modules0);
     const std::string& module = in.module;
     const KernelHookModules& modules = in.modules;
@@ -650,13 +654,13 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
     brokernel::CompileResult fsRes;
     if (out.hasVertex) {
         const char* vsEntry = vertexEntryForTarget(target);
-        vsRes = compileMeshEntry(vsEntry, hook, modules, knobs, false);
+        vsRes = compileMeshEntry(vsEntry, hook, modules, knobs, HookInstrument::None);
         if (!takeStage(vsRes, vsEntry, out.vs, err)) return fail();
     }
     out.probes.clear();
     if (out.hasFragment) {
         const char* fsEntry = fragmentEntry(out.hasLight, false, false);
-        fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, enableProbes);
+        fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
         if (!takeStage(fsRes, fsEntry, out.fs, err)) return fail();
         for (const auto& p : fsRes.probes) {
             out.probes.push_back({p.name, p.index, p.type.is_vector() ? p.type.dimension : 1u});
@@ -669,13 +673,13 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
     } else {
         if (!out.iface.fromKernel({&fsRes}, err)) return fail();
     }
-    if (!shader_sets::compilingSetB() && !enableProbes) {
+    if (!shader_sets::compilingSetB() && instrument == HookInstrument::None) {
         for (const bool vertex : {true, false}) {
             if (vertex ? !out.hasVertex : !out.hasFragment) continue;
             noteHookRecipe(file, vertex ? "vertex" : "fragment", vertex ? out.vs.spirv : out.fs.spirv,
                            [target, module0, file, modules0, knobs, vertex](std::vector<uint32_t>& w, std::string& e) {
                                KernelMeshHook h;
-                               if (!compileKernelMeshHook(target, module0, file, modules0, h, e, knobs, false))
+                               if (!compileKernelMeshHook(target, module0, file, modules0, h, e, knobs, HookInstrument::None))
                                    return false;
                                w = vertex ? h.vs.spirv : h.fs.spirv;
                                return true;
@@ -688,7 +692,7 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
 bool compileKernelMeshHookFragment(const std::string& module0, const std::string& file,
                                    const KernelHookModules& modules0, bool hasLight, bool indirect, bool cuts,
                                    KernelHookStage& out, std::string& err,
-                                   const KernelHookKnobs& knobs, bool enableProbes) {
+                                   const KernelHookKnobs& knobs, HookInstrument instrument) {
     const HookInputs in = hookInputs(file, module0, modules0);
     const std::string& module = in.module;
     const KernelHookModules& modules = in.modules;
@@ -699,18 +703,18 @@ bool compileKernelMeshHookFragment(const std::string& module0, const std::string
         return false;
     }
     const char* fsEntry = fragmentEntry(hasLight, indirect, cuts);
-    const brokernel::CompileResult fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, enableProbes);
+    const brokernel::CompileResult fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
     if (!takeStage(fsRes, fsEntry, out, err)) {
         err = file + ": " + err;
         return false;
     }
-    if (!shader_sets::compilingSetB() && !enableProbes) {
+    if (!shader_sets::compilingSetB() && instrument == HookInstrument::None) {
         noteHookRecipe(file, fsEntry, out.spirv,
                        [module0, file, modules0, hasLight, indirect, cuts, knobs](std::vector<uint32_t>& w,
                                                                                  std::string& e) {
                            KernelHookStage st;
                            if (!compileKernelMeshHookFragment(module0, file, modules0, hasLight, indirect, cuts, st, e,
-                                                              knobs, false))
+                                                              knobs, HookInstrument::None))
                                return false;
                            w = st.spirv;
                            return true;
@@ -781,7 +785,7 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
     const bool hasLight = kernelSourceDefinesFn(hook, "light");
     std::vector<StageFuture> stages;
     if (hasVertex) {
-        stages.push_back(meshStage(vertexEntryForTarget(target), hook, modules, knobs, false));
+        stages.push_back(meshStage(vertexEntryForTarget(target), hook, modules, knobs, HookInstrument::None));
         const ShadowCaster caster = target == SceneRenderer::CustomShaderTarget::Skinned     ? ShadowCaster::Skinned
                                   : target == SceneRenderer::CustomShaderTarget::Instanced ? ShadowCaster::Instanced
                                                                                            : ShadowCaster::Static;
@@ -791,7 +795,7 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
     if (kernelSourceDefinesFn(hook, "fragment")) {
         for (const bool indirect : {false, true})
             for (const bool cuts : {false, true})
-                stages.push_back(meshStage(fragmentEntry(hasLight, indirect, cuts), hook, modules, knobs, false));
+                stages.push_back(meshStage(fragmentEntry(hasLight, indirect, cuts), hook, modules, knobs, HookInstrument::None));
     }
     return readyWhenAll(std::move(stages));
 }
@@ -805,9 +809,9 @@ KernelHookReady prepareKernelVolumeHook(const std::string& module0, const std::s
     const std::string near = medium ? engineSource("draw/near_grid.bk", kBkNearGridSrc)
                                     : engineSource("draw/near_none.bk", kBkNearNoneSrc);
     std::vector<StageFuture> stages;
-    stages.push_back(volumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, in.modules, knobs, false));
+    stages.push_back(volumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, in.modules, knobs, HookInstrument::None));
     if (medium) {
-        stages.push_back(volumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, in.modules, knobs, false));
+        stages.push_back(volumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, in.modules, knobs, HookInstrument::None));
     }
     return readyWhenAll(std::move(stages));
 }

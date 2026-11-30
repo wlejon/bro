@@ -117,6 +117,7 @@ public:
         return meshes_.shaderStats(cs, kind, isVolume, out);
     }
     std::vector<SceneNodeProbeResult> probe(SceneGraph& graph, SceneRenderer& renderer, int x, int y);
+    std::vector<SceneNodeProfileResult> profileShaders(SceneGraph& graph, SceneRenderer& renderer, int frames);
 
 private:
     bool ensureReadbackBuffer();

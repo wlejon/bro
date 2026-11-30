@@ -497,4 +497,19 @@ std::vector<SceneNodeProbeResult> SceneVkBridge::probe(SceneGraph& graph, SceneR
     return meshes_.endProbe(graph);
 }
 
+std::vector<SceneNodeProfileResult> SceneVkBridge::profileShaders(SceneGraph& graph, SceneRenderer& renderer,
+                                                                 int frames) {
+    if (!ready_ || !device_.context().computeFeatures().shaderSubgroupClock) return {};
+    meshes_.beginProfile();
+    for (int f = 0; f < std::max(frames, 1); ++f) {
+        CullStats stats{};
+        render3D(graph, renderer, stats);
+        if (device_.lastFrameTicket() != 0) {
+            device_.context().queue().wait(device_.lastFrameTicket());
+        }
+        meshes_.collectProfile();
+    }
+    return meshes_.endProfile(graph);
+}
+
 }  // namespace bro::scene::vk

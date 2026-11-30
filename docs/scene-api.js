@@ -935,6 +935,39 @@ class SceneGraph {
   probe(x, y) {}
 
   /**
+   * Where the GPU's time goes in custom mesh shaders: renders `frames` frames
+   * with every custom mesh's fragment stage built timed by source function
+   * (brokernel's CompileOptions::profile: the subgroup clock read around each
+   * inlined call, VK_KHR_shader_clock), and returns each node's breakdown,
+   * dearest node first. Empty when the device has no subgroup clock.
+   *
+   * The unit is lane-cycles: a subgroup's clock while it runs a function,
+   * summed over the lanes that ran it. The clock runs while the subgroup is
+   * resident, waiting on memory or on other subgroups too, so the cycles are
+   * shares, not instruction counts; compare nodes and functions by them.
+   * The timing itself costs a few instructions a call, which a small function
+   * called often (a hash in noise) shows in its caller's self. Shaders compile
+   * again for the profiling frames (cached as their own variant).
+   *
+   * @example
+   *   const nodes = scene.profileShaders({ frames: 4 });
+   *   const ground = nodes.find((n) => n.name === 'ground');
+   *   for (const f of ground.functions.slice(0, 8))
+   *     console.log(f.name, (100 * f.selfShare).toFixed(1) + '%', f.visits / ground.invocations);
+   *
+   * @param {{frames?: number}} [options] frames to render and add (default 1)
+   * @returns {Array<{name: string, id: number, draws: number, stage: string,
+   *   cycles: number, invocations: number,
+   *   functions: Array<{name: string, self: number, total: number, visits: number,
+   *     selfShare: number, totalShare: number}>}>}
+   *   `stage` the entry point profiled and `cycles` its whole (`invocations`
+   *   its fragments); each function's `self` its own body's lane-cycles,
+   *   `total` with the functions it called, `visits` its calls by a lane,
+   *   shares of `cycles`; sorted by `self`.
+   */
+  profileShaders(options) {}
+
+  /**
    * `'ready'`: pendingWork() emptied (read each animation frame while a
    * listener waits), `{type: 'ready', pending: []}`; fired again each time
    * new work (a new view's) comes and goes.
