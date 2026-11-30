@@ -176,4 +176,13 @@ function assertTiles(text, opts) {
          `repeat shaping should miss once: +${after.misses - before.misses} misses`);
 }
 
+// --- missingGlyphs counts what no face had (tofu), and nothing else ---------
+{
+  const latin = shape('abc', ARIAL);
+  assert(latin.missingGlyphs === 0, `Latin in Arial has every glyph, got ${latin.missingGlyphs} missing`);
+  // The last code point of plane 16's private use area: no face carries it.
+  const none = shape('a\u{10FFFD}b', ARIAL);
+  assert(none.missingGlyphs === 1, `one unassignable code point is one missing glyph, got ${none.missingGlyphs}`);
+}
+
 console.log('text shaping: cluster map OK');

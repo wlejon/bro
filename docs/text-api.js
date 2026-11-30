@@ -66,6 +66,8 @@
  * @typedef {Object} ShapedText
  * @property {string} [text] -  Original text string.
  * @property {number} [glyphCount] -  Total number of glyphs in the shaped run.
+ * @property {number} [missingGlyphs] -  Glyphs no face had after font fallback
+ *   (.notdef, drawn as a tofu box); 0 when every character found a font.
  * @property {number} [width] -  Total advance width in pixels.
  * @property {Array<TextCluster>} [clusters] -  Array of shaped glyph clusters.
  */

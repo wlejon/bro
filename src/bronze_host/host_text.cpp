@@ -72,6 +72,7 @@ Value makeBroTextValue() {
         ObjectBuilder out;
         out.set("text", ev::fromUtf8(text));
         out.set("glyphCount", ev::fromDouble(static_cast<double>(run->glyphCount())));
+        out.set("missingGlyphs", ev::fromDouble(static_cast<double>(run->missingGlyphCount())));
         out.set("width", ev::fromDouble(run->width(opts.spacing)));
 
         auto list = run->clusterList(opts.spacing);

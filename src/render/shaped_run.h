@@ -98,6 +98,13 @@ public:
 
     bool        empty()      const { return clusters_.empty(); }
     std::size_t glyphCount() const { return glyphs_.size(); }
+    // Glyphs no face had after fallback: glyph 0 is .notdef in every font,
+    // what draws as a tofu box.
+    std::size_t missingGlyphCount() const {
+        std::size_t n = 0;
+        for (SkGlyphID g : glyphs_) n += (g == 0);
+        return n;
+    }
     std::string_view text()  const { return text_; }
 
     // The base direction this run was shaped against, and whether anything in
