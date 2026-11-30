@@ -282,10 +282,18 @@ public:
         InitFailed      = 3, // SteamAPI init failed (client not running / not logged in)
     };
 
-    bool available() const {
-        return status_.load(std::memory_order_acquire) == Status::Available;
+    // Every read waits out Initializing (loading the redistributable and
+    // SteamAPI init, once, on the service thread), so a page that checks
+    // bro.steam.available at boot sees the answer, never "not yet".
+    bool available() const { return status() == Status::Available; }
+    Status status() const {
+        Status s = status_.load(std::memory_order_acquire);
+        while (s == Status::Initializing) {
+            status_.wait(s, std::memory_order_acquire);
+            s = status_.load(std::memory_order_acquire);
+        }
+        return s;
     }
-    Status status() const { return status_.load(std::memory_order_acquire); }
     const char* reason() const;
 
     // Identity — valid only when available(). Written once on the service

@@ -8,6 +8,10 @@
  * Steamworks integration providing user identity, overlay activation, friends
  * list, rich presence, matchmaking lobbies, and voice chat.
  *
+ * Steam is loaded and initialised once, off the JS thread, at startup. The
+ * first read of `available`, `reason` or the identity waits for that to
+ * finish, so a check at boot gets the real answer.
+ *
  * Achievements and stats are NOT implemented yet: the ISteamUserStats flat
  * entry points are not bound, so getAchievement/setAchievement/clearAchievement/
  * setStat/storeStats always return false and getStat returns 0. They exist so

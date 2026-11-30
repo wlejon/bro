@@ -204,7 +204,7 @@ SteamService::~SteamService() {
 }
 
 const char* SteamService::reason() const {
-    switch (status_.load(std::memory_order_acquire)) {
+    switch (status()) {
         case Status::Initializing:    return "initializing";
         case Status::Available:       return "ok";
         case Status::LibraryNotFound: return "Steam library not found — place the redistributable "
@@ -628,6 +628,7 @@ void SteamService::threadMain() {
 
     if (!loadSteamFlat(api_)) {
         status_.store(Status::LibraryNotFound, std::memory_order_release);
+        status_.notify_all();
         LOG_INFO("[steam] Steam redistributable not found — bro.steam.available = false");
     } else {
         // steam_appid.txt (containing 480 for dev against Spacewar) must sit
@@ -643,6 +644,7 @@ void SteamService::threadMain() {
 
         if (!ok) {
             status_.store(Status::InitFailed, std::memory_order_release);
+            status_.notify_all();
             LOG_ERROR("[steam] SteamAPI init failed — is the Steam client running and logged in?");
             unloadSteamFlat(api_);
         } else {
@@ -687,6 +689,7 @@ void SteamService::threadMain() {
             }
 
             status_.store(Status::Available, std::memory_order_release);
+            status_.notify_all();
             steamUp = true;
             LOG_INFO("[steam] SteamService started (steamId=%llu persona='%s' appId=%u dispatch=%s)",
                      static_cast<unsigned long long>(localSteamId_.load(std::memory_order_relaxed)),
