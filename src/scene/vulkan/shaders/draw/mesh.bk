@@ -71,6 +71,10 @@ pub struct Vertex {
     pixel: vec2<f32>,
     vertex_index: i32,
     instance_index: i32,
+    // An InstancedMesh instance's colour record (its tint rgb, and w), the
+    // same bits at every vertex and pixel of the instance; (1, 1, 1, 1) on a
+    // plain mesh.
+    instance_color: vec4<f32>,
     model: mat4f,
     wind_mask: f32,
     v0: vec4<f32>,
@@ -193,6 +197,7 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
         pixel: vec2<f32>(0.0),
         vertex_index: vertex_index(),
         instance_index: instance_index(),
+        instance_color: vec4<f32>(1.0),
         model: model,
         wind_mask: wind_mask,
         v0: vec4<f32>(0.0),
@@ -206,18 +211,22 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
 }
 
 // An instanced vertex hook's input: its instance's own index `id` (location
-// 7: a culled view draws its survivors in a compacted order).
+// 7: a culled view draws its survivors in a compacted order) and colour record.
 pub fn make_instance_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3<f32>,
-                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, id: u32) -> Vertex {
+                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, id: u32,
+                               inst_color: vec4<f32>) -> Vertex {
     var v = make_vertex_in(model, wind_mask, pos, normal, uv, color, tangent);
     v.instance_index = id as i32;
+    v.instance_color = inst_color;
     return v;
 }
 
+// A fragment hook's input. `inst_color` comes in flat (the fragment stages'
+// location 6), so it is the instance's bits exactly: a hook may key on it.
 pub fn make_frag_vertex(push: Push, world_pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>,
                         color: vec4<f32>, tangent: vec3<f32>, bitangent: vec3<f32>,
                         v0: vec4<f32>, v1: vec4<f32>, v2: vec4<f32>, v3: vec4<f32>,
-                        v4: vec4<f32>, v5: vec4<f32>, vi: vec4<i32>) -> Vertex {
+                        v4: vec4<f32>, v5: vec4<f32>, vi: vec4<i32>, inst_color: vec4<f32>) -> Vertex {
     let fc = frag_coord();
     return Vertex {
         pos: world_pos,
@@ -231,6 +240,7 @@ pub fn make_frag_vertex(push: Push, world_pos: vec3<f32>, normal: vec3<f32>, uv:
         pixel: vec2<f32>(fc.x, fc.y),
         vertex_index: 0,
         instance_index: 0,
+        instance_color: inst_color,
         model: push.model,
         wind_mask: push.extra.z,
         v0: v0,

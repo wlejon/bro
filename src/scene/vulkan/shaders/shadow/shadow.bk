@@ -238,7 +238,8 @@ fn caster_clip(push: mesh::ShadowPush, world_pos: vec4<f32>) -> vec4<f32> {
     push: mesh::ShadowPush
 ) {
     let model = mesh::caster_model(push);
-    let v = hook::vertex(mesh::make_instance_vertex_in(model, push.params.x, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id));
+    // (No colour stream on this pipeline: a depth-only caster reads none.)
+    let v = hook::vertex(mesh::make_instance_vertex_in(model, push.params.x, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, vec4<f32>(1.0)));
     let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
     let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
     let world_pos = scene::mul4(model, vec4<f32>(scene::mul3(r, v.pos) + trans, 1.0));
@@ -259,7 +260,7 @@ fn caster_clip(push: mesh::ShadowPush, world_pos: vec4<f32>) -> vec4<f32> {
     push: mesh::ShadowPush
 ) {
     let model = mesh::caster_model(push);
-    let v = hook::vertex(mesh::make_instance_vertex_in(model, push.params.x, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id));
+    let v = hook::vertex(mesh::make_instance_vertex_in(model, push.params.x, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color));
     let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
     let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
     let world_pos = scene::mul4(model, vec4<f32>(scene::mul3(r, v.pos) + trans, 1.0));

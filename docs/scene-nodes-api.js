@@ -600,7 +600,10 @@ class SceneNode {
    *
    * `vertex` runs on the object-space vertex (`v.pos`, `v.normal`, `v.uv`,
    * `v.tangent`, `v.color`, `v.world_pos` camera-relative, `v.vertex_index`,
-   * `v.instance_index`) after skinning and wind (for an InstancedMesh, in
+   * `v.instance_index`, and `v.instance_color`: an InstancedMesh instance's
+   * colour record, its tint and w, the same bits at every vertex and pixel of
+   * the instance, so a hook may key on it — `fragment` sees it too; (1,1,1,1)
+   * on a plain mesh) after skinning and wind (for an InstancedMesh, in
    * mesh-local space before the per-instance transform) so lighting, fog and
    * shadows follow the displacement; the shadow pass runs `vertex` too. A hook
    * may pass its own varyings to `fragment`: six interpolated `vec4<f32>` in
