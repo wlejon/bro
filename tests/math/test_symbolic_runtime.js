@@ -77,6 +77,19 @@ assert(typeof bro.layout === 'object' && typeof bro.layout.solve === 'function',
     assert(Array.isArray(report.bugs) && report.bugs.length >= 1, 'bro.fuzz discovers division-by-zero hazard');
 }
 
+// A path's output reads an array literal's elements, not 0.
+{
+    const report = bro.fuzz(function pick(x) {
+        const t = [5, 6, 7, 8];
+        return t[x & 3];
+    });
+    assert(report.testVectors.length >= 1, 'bro.fuzz covers the literal read');
+    for (const v of report.testVectors) {
+        const want = [5, 6, 7, 8][v.args[0] & 3];
+        assert(v.output === want, 'array literal read: pick(' + v.args[0] + ') = ' + want + ', fuzz said ' + v.output);
+    }
+}
+
 // ---- #135: bro.prove (Runtime proof certificate & reflection API) -----------
 
 {
