@@ -43,6 +43,19 @@ if (!scene) {
     terrain.update(8, 0, 0);
     terrain.update(-8, 0, -8);
 
+    // The frequency is the noise's frequency: at 0.05 a 32-cell line crosses
+    // more than a wavelength, so its heights span a good part of the +/-4
+    // amplitude. (A noise source left at FastNoise2's default feature scale
+    // of 100 made this line all but flat.)
+    {
+        let lo = Infinity, hi = -Infinity;
+        for (let x = -16; x < 16; x++) {
+            const h = terrain.heightAt(x, 0);
+            lo = Math.min(lo, h); hi = Math.max(hi, h);
+        }
+        assert(hi - lo > 1.5, `heights across 32 cells at frequency 0.05 span ${(hi - lo).toFixed(3)}, want > 1.5`);
+    }
+
     // Read-only counters
     assert(typeof terrain.chunkCount === 'number', 'chunkCount is number');
     assert(typeof terrain.triangleCount === 'number', 'triangleCount is number');

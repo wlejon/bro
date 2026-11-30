@@ -23,8 +23,17 @@ struct TerrainManager::NoiseState {
     float maxAmplitude = 1.0f;
     float mountainMaxAmplitude = 1.0f;
 
+    // Every source runs at feature scale 1: the sampling step generateHeightmap
+    // passes already carries the frequency (cell size × frequency), and
+    // FastNoise2's default scale of 100 would divide it a hundredfold more.
+    static FastNoise::SmartNode<FastNoise::Simplex> unitSimplex() {
+        auto s = FastNoise::New<FastNoise::Simplex>();
+        s->SetScale(1.0f);
+        return s;
+    }
+
     void build(const TerrainConfig& cfg) {
-        auto simplex = FastNoise::New<FastNoise::Simplex>();
+        auto simplex = unitSimplex();
         auto fbm = FastNoise::New<FastNoise::FractalFBm>();
         fbm->SetSource(simplex);
         fbm->SetOctaveCount(cfg.noiseOctaves);
@@ -42,7 +51,7 @@ struct TerrainManager::NoiseState {
 
         // Continental noise: low-frequency simplex for regional variation
         if (cfg.continentFrequency > 0.0f) {
-            auto csimplex = FastNoise::New<FastNoise::Simplex>();
+            auto csimplex = unitSimplex();
             auto cfbm = FastNoise::New<FastNoise::FractalFBm>();
             cfbm->SetSource(csimplex);
             cfbm->SetOctaveCount(3);
@@ -55,7 +64,7 @@ struct TerrainManager::NoiseState {
 
         // Mountain pass: enormous low-frequency features
         if (cfg.mountainFrequency > 0.0f) {
-            auto msimplex = FastNoise::New<FastNoise::Simplex>();
+            auto msimplex = unitSimplex();
             auto mfbm = FastNoise::New<FastNoise::FractalFBm>();
             mfbm->SetSource(msimplex);
             mfbm->SetOctaveCount(cfg.mountainOctaves);
