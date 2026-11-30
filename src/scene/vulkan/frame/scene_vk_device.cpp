@@ -37,9 +37,9 @@ bool SceneVkDevice::init() {
     samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     samplerInfo.minLod = 0.0f;
     samplerInfo.maxLod = 1.0f;
-    if (vkCreateSampler(context_.device(), &samplerInfo, nullptr, &shadowCompareSampler_) != VK_SUCCESS) {
+    shadowCompareSampler_ = context_.sampler(samplerInfo);
+    if (shadowCompareSampler_ == VK_NULL_HANDLE) {
         LOG_ERROR("SceneVkDevice: Failed to create the shadow comparison sampler");
-        shadowCompareSampler_ = VK_NULL_HANDLE;
         return false;
     }
     frameEndHook_ = context_.frames().addFrameEndHook([this] { flushUploads(); });
@@ -54,66 +54,13 @@ void SceneVkDevice::shutdown() {
     context_.frames().removeFrameEndHook(frameEndHook_);
     frameEndHook_ = 0;
     shader_sets::noteDeviceQueue(context_.device(), nullptr);
-    // Layouts that bake the sampler in are destroyed by now; sets still in
-    // flight may reference it, so it goes once the GPU is done.
-    if (shadowCompareSampler_ != VK_NULL_HANDLE) {
-        context_.frames().defer([dev = context_.device(), s = shadowCompareSampler_] {
-            vkDestroySampler(dev, s, nullptr);
-        });
-        shadowCompareSampler_ = VK_NULL_HANDLE;
-    }
-    if (!samplers_.empty()) {
-        std::vector<VkSampler> dead;
-        dead.reserve(samplers_.size());
-        for (const SamplerEntry& e : samplers_) {
-            if (e.sampler != VK_NULL_HANDLE) dead.push_back(e.sampler);
-        }
-        samplers_.clear();
-        context_.frames().defer([dev = context_.device(), dead = std::move(dead)] {
-            for (VkSampler s : dead) vkDestroySampler(dev, s, nullptr);
-        });
-    }
+    // The samplers are the device's (VulkanContext::sampler) and outlive this.
+    shadowCompareSampler_ = VK_NULL_HANDLE;
     initialized_ = false;
 }
 
-VkSampler SceneVkDevice::sampler(const VkSamplerCreateInfo& rawInfo) {
-    VkSamplerCreateInfo key{};
-    key.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    key.flags = rawInfo.flags;
-    key.magFilter = rawInfo.magFilter;
-    key.minFilter = rawInfo.minFilter;
-    key.mipmapMode = rawInfo.mipmapMode;
-    key.addressModeU = rawInfo.addressModeU;
-    key.addressModeV = rawInfo.addressModeV;
-    key.addressModeW = rawInfo.addressModeW;
-    key.mipLodBias = rawInfo.mipLodBias;
-    key.anisotropyEnable = rawInfo.anisotropyEnable;
-    key.maxAnisotropy = rawInfo.anisotropyEnable
-        ? std::min(rawInfo.maxAnisotropy, context_.deviceProperties().limits.maxSamplerAnisotropy)
-        : 1.0f;
-    key.compareEnable = rawInfo.compareEnable;
-    key.compareOp = rawInfo.compareOp;
-    key.minLod = rawInfo.minLod;
-    key.maxLod = rawInfo.maxLod;
-    key.borderColor = rawInfo.borderColor;
-    key.unnormalizedCoordinates = rawInfo.unnormalizedCoordinates;
-
-    auto eq = [](const VkSamplerCreateInfo& a, const VkSamplerCreateInfo& b) {
-        return a.flags == b.flags && a.magFilter == b.magFilter && a.minFilter == b.minFilter &&
-               a.mipmapMode == b.mipmapMode && a.addressModeU == b.addressModeU &&
-               a.addressModeV == b.addressModeV && a.addressModeW == b.addressModeW &&
-               a.mipLodBias == b.mipLodBias && a.anisotropyEnable == b.anisotropyEnable &&
-               a.maxAnisotropy == b.maxAnisotropy && a.compareEnable == b.compareEnable &&
-               a.compareOp == b.compareOp && a.minLod == b.minLod && a.maxLod == b.maxLod &&
-               a.borderColor == b.borderColor && a.unnormalizedCoordinates == b.unnormalizedCoordinates;
-    };
-    for (const SamplerEntry& e : samplers_) {
-        if (eq(e.info, key)) return e.sampler;
-    }
-    VkSampler s = VK_NULL_HANDLE;
-    if (vkCreateSampler(context_.device(), &key, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
-    samplers_.push_back({key, s});
-    return s;
+VkSampler SceneVkDevice::sampler(const VkSamplerCreateInfo& info) {
+    return context_.sampler(info);
 }
 
 void SceneVkDevice::waitIdle() const {

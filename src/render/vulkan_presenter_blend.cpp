@@ -25,13 +25,15 @@ bool VulkanPresenter::initBlendResources() {
     samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(device, &samplerInfo, nullptr, &blendSampler_) != VK_SUCCESS) {
+    blendSampler_ = context_.sampler(samplerInfo);
+    if (blendSampler_ == VK_NULL_HANDLE) {
         LOG_ERROR("VulkanPresenter: Failed to create blend sampler");
         return false;
     }
     samplerInfo.magFilter = VK_FILTER_LINEAR;  // an image drawn at another size
     samplerInfo.minFilter = VK_FILTER_LINEAR;
-    if (vkCreateSampler(device, &samplerInfo, nullptr, &blendSamplerLinear_) != VK_SUCCESS) {
+    blendSamplerLinear_ = context_.sampler(samplerInfo);
+    if (blendSamplerLinear_ == VK_NULL_HANDLE) {
         LOG_ERROR("VulkanPresenter: Failed to create blend sampler");
         return false;
     }
@@ -71,8 +73,6 @@ void VulkanPresenter::destroyBlendResources() {
         for (auto& tex : slot) destroyImageNow(tex);
     if (blendPipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, blendPipelineLayout_, nullptr);
     if (blendSetLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, blendSetLayout_, nullptr);
-    if (blendSampler_ != VK_NULL_HANDLE) vkDestroySampler(device, blendSampler_, nullptr);
-    if (blendSamplerLinear_ != VK_NULL_HANDLE) vkDestroySampler(device, blendSamplerLinear_, nullptr);
     blendPipelineLayout_ = VK_NULL_HANDLE;
     blendSetLayout_ = VK_NULL_HANDLE;
     blendSampler_ = VK_NULL_HANDLE;

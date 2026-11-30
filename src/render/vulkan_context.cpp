@@ -247,6 +247,7 @@ void VulkanContext::cleanup() {
         hasAsyncCompute_ = false;
         queue_.shutdown();
         memoryPool_.cleanup(device_);
+        samplers_.shutdown(device_);
     }
 
     if (commandPool_ != VK_NULL_HANDLE) {

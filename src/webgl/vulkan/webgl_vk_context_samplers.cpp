@@ -84,19 +84,10 @@ VkSampler WebGLVkContext::samplerFor(const SamplerState& state, const TexFormat&
     key.maxLod = info.maxLod;
     key.anisotropy = info.anisotropyEnable ? info.maxAnisotropy : 0.0f;
     if (auto it = samplerCache_.find(key); it != samplerCache_.end()) return it->second;
-    constexpr size_t kMaxCachedSamplers = 2048;
-    if (samplerCache_.size() >= kMaxCachedSamplers) {
-        std::vector<VkSampler> stale;
-        stale.reserve(samplerCache_.size());
-        for (const auto& [k, s] : samplerCache_) stale.push_back(s);
-        samplerCache_.clear();
-        render::VulkanContext* ctx = &context_;
-        stream_.defer([ctx, stale = std::move(stale)] {
-            for (VkSampler s : stale) vkDestroySampler(ctx->device(), s, nullptr);
-        });
-    }
-    VkSampler sampler = VK_NULL_HANDLE;
-    if (vkCreateSampler(context_.device(), &info, nullptr, &sampler) != VK_SUCCESS) {
+    // The device's sampler (VulkanContext::sampler), shared with every other
+    // context and the scene; this map only saves the lookup.
+    VkSampler sampler = context_.sampler(info);
+    if (sampler == VK_NULL_HANDLE) {
         LOG_ERROR("WebGLVkContext: failed to create a sampler");
         return VK_NULL_HANDLE;
     }
@@ -107,7 +98,6 @@ VkSampler WebGLVkContext::samplerFor(const SamplerState& state, const TexFormat&
 bool WebGLVkContext::anisotropicFiltering() const { return caps_->anisotropicFiltering; }
 
 void WebGLVkContext::destroySamplerCache() {
-    for (const auto& [key, sampler] : samplerCache_) vkDestroySampler(context_.device(), sampler, nullptr);
     samplerCache_.clear();
 }
 

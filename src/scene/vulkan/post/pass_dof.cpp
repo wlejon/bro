@@ -23,7 +23,8 @@ bool PassDoF::setup(SceneGpu& gpu) {
     sampler.magFilter = VK_FILTER_LINEAR;
     sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(dev, &sampler, nullptr, &sampler_) != VK_SUCCESS) return false;
+    sampler_ = gpu.device.sampler(sampler);
+    if (!sampler_) return false;
 
     blurSetLayout_ = fullscreen::samplerSetLayout(dev, 1);
     compositeSetLayout_ = fullscreen::samplerSetLayout(dev, 3);
@@ -59,8 +60,7 @@ void PassDoF::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
 void PassDoF::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage& img : blur_) gpu.allocator.destroyImage(img);
-    gpu.device.defer([dev, s = sampler_, p0 = blurPipeline_, p1 = compositePipeline_] {
-        if (s) vkDestroySampler(dev, s, nullptr);
+    gpu.device.defer([dev, p0 = blurPipeline_, p1 = compositePipeline_] {
         if (p0) destroyScenePipeline(dev, p0, nullptr);
         if (p1) destroyScenePipeline(dev, p1, nullptr);
     });

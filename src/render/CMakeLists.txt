@@ -54,6 +54,7 @@ add_library(bro_render STATIC
     vulkan_memory_pool.cpp
     vulkan_pipeline_cache.cpp
     vulkan_queue.cpp
+    vulkan_sampler_cache.cpp
     vulkan_swapchain.cpp
     vulkan_presenter.cpp
     vulkan_presenter_blend.cpp

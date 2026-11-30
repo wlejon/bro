@@ -129,7 +129,8 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxAnisotropy = 1.0f;
-    if (vkCreateSampler(dev, &si, nullptr, &depthSampler_) != VK_SUCCESS) return false;
+    depthSampler_ = gpu.device.sampler(si);
+    if (!depthSampler_) return false;
     SceneVkDescriptorLayoutBuilder p;
     p.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     p.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
@@ -157,7 +158,6 @@ void PassDrawCounts::cleanup(SceneGpu& gpu) {
         if (l) vkDestroyPipelineLayout(dev, l, nullptr);
     for (VkDescriptorSetLayout l : {setLayout_, cullSetLayout_, pyramidSetLayout_})
         if (l) vkDestroyDescriptorSetLayout(dev, l, nullptr);
-    if (depthSampler_) gpu.device.defer([dev, s = depthSampler_] { vkDestroySampler(dev, s, nullptr); });
     gpu.allocator.destroyBuffer(commands_);
     gpu.allocator.destroyBuffer(cullCommands_);
     gpu.allocator.destroyBuffer(cullOut_);

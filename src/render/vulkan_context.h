@@ -5,6 +5,7 @@
 #include "render/vulkan_memory_pool.h"
 #include "render/vulkan_pipeline_cache.h"
 #include "render/vulkan_queue.h"
+#include "render/vulkan_sampler_cache.h"
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <memory>
@@ -133,6 +134,13 @@ public:
     /// Depth-compare samplers (false only on portability-subset devices
     /// without mutableComparisonSamplers).
     bool comparisonSamplers() const { return mutableComparisonSamplers_; }
+    /// The device's sampler for `info` (VulkanSamplerCache): shared by every
+    /// caller asking for the same state, alive until the device goes. Never
+    /// destroy it; there is no other way bro makes a VkSampler.
+    VkSampler sampler(const VkSamplerCreateInfo& info) const {
+        return samplers_.get(device_, info, deviceProperties_.limits.maxSamplerAnisotropy);
+    }
+    size_t samplerCount() const { return samplers_.size(); }
     /// The compute features that were enabled (VulkanComputeFeatures).
     const VulkanComputeFeatures& computeFeatures() const { return computeFeatures_; }
     /// The device address of `buffer` (made with
@@ -291,6 +299,7 @@ private:
     bool mutableComparisonSamplers_ = true;
     VulkanComputeFeatures computeFeatures_;
 
+    mutable VulkanSamplerCache samplers_;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;  // single-time commands, guarded below
     mutable std::mutex commandPoolMutex_;
     mutable std::mutex resourceMutex_;

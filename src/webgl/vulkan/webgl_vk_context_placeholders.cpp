@@ -109,14 +109,16 @@ void WebGLVkContext::createPlaceholders() {
     sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(dev, &sampler, nullptr, &placeholderSampler_) != VK_SUCCESS)
-        LOG_ERROR("WebGLVkContext: failed to create the placeholder sampler");
+    placeholderSampler_ = context_.sampler(sampler);
+    if (placeholderSampler_ == VK_NULL_HANDLE) LOG_ERROR("WebGLVkContext: failed to create the placeholder sampler");
     // Only where shadow samplers can link (see linkProgram).
     sampler.compareEnable = VK_TRUE;
     sampler.compareOp = VK_COMPARE_OP_NEVER;
-    if (context_.comparisonSamplers() &&
-        vkCreateSampler(dev, &sampler, nullptr, &placeholderShadowSampler_) != VK_SUCCESS)
-        LOG_ERROR("WebGLVkContext: failed to create the placeholder shadow sampler");
+    if (context_.comparisonSamplers()) {
+        placeholderShadowSampler_ = context_.sampler(sampler);
+        if (placeholderShadowSampler_ == VK_NULL_HANDLE)
+            LOG_ERROR("WebGLVkContext: failed to create the placeholder shadow sampler");
+    }
 }
 
 void WebGLVkContext::destroyPlaceholders() {
@@ -130,8 +132,7 @@ void WebGLVkContext::destroyPlaceholders() {
         if (p.volumeMemory != VK_NULL_HANDLE) vkFreeMemory(dev, p.volumeMemory, nullptr);
         p = Placeholder{};
     }
-    if (placeholderSampler_ != VK_NULL_HANDLE) vkDestroySampler(dev, placeholderSampler_, nullptr);
-    if (placeholderShadowSampler_ != VK_NULL_HANDLE) vkDestroySampler(dev, placeholderShadowSampler_, nullptr);
+    // The samplers are the device's (VulkanContext::sampler).
     placeholderSampler_ = VK_NULL_HANDLE;
     placeholderShadowSampler_ = VK_NULL_HANDLE;
 }

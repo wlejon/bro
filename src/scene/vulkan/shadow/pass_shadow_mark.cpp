@@ -27,7 +27,8 @@ bool PassShadowMark::setup(SceneGpu& gpu) {
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxAnisotropy = 1.0f;
-    if (vkCreateSampler(dev, &si, nullptr, &sampler_) != VK_SUCCESS) return false;
+    sampler_ = gpu.device.sampler(si);
+    if (!sampler_) return false;
     SceneVkDescriptorLayoutBuilder b;
     b.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
@@ -56,7 +57,6 @@ void PassShadowMark::cleanup(SceneGpu& gpu) {
     if (pipeline_) gpu.device.defer([dev, p = pipeline_] { destroyScenePipeline(dev, p, nullptr); });
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
-    if (sampler_) gpu.device.defer([dev, s = sampler_] { vkDestroySampler(dev, s, nullptr); });
     pipeline_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;

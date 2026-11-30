@@ -50,9 +50,11 @@ bool SceneExposure::setup(SceneGpu& gpu) {
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxAnisotropy = 1.0f;
-    if (vkCreateSampler(dev, &si, nullptr, &sampler_) != VK_SUCCESS) return false;
+    sampler_ = gpu.device.sampler(si);
+    if (!sampler_) return false;
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
-    if (vkCreateSampler(dev, &si, nullptr, &tableSampler_) != VK_SUCCESS) return false;
+    tableSampler_ = gpu.device.sampler(si);
+    if (!tableSampler_) return false;
 
     SceneVkDescriptorLayoutBuilder b;
     b.addBinding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
@@ -95,9 +97,7 @@ void SceneExposure::cleanup(SceneGpu& gpu) {
     layout_ = VK_NULL_HANDLE;
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     setLayout_ = VK_NULL_HANDLE;
-    if (sampler_) gpu.device.defer([dev, s = sampler_] { vkDestroySampler(dev, s, nullptr); });
     sampler_ = VK_NULL_HANDLE;
-    if (tableSampler_) gpu.device.defer([dev, s = tableSampler_] { vkDestroySampler(dev, s, nullptr); });
     tableSampler_ = VK_NULL_HANDLE;
 }
 

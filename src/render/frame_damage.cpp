@@ -120,10 +120,8 @@ GpuFrameDiff::GpuFrameDiff(VulkanContext& ctx) : ctx_(ctx) {
     si.minFilter = VK_FILTER_NEAREST;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (vkCreateSampler(dev, &si, nullptr, &sampler_) != VK_SUCCESS) {
-        sampler_ = VK_NULL_HANDLE;
-        return;
-    }
+    sampler_ = ctx_.sampler(si);
+    if (sampler_ == VK_NULL_HANDLE) return;
 
     VkDescriptorSetLayoutBinding bindings[3]{};
     for (uint32_t i = 0; i < 3; ++i) {
@@ -179,7 +177,6 @@ GpuFrameDiff::~GpuFrameDiff() {
     if (pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(dev, pipeline_, nullptr);
     if (pipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, pipelineLayout_, nullptr);
     if (setLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
-    if (sampler_ != VK_NULL_HANDLE) vkDestroySampler(dev, sampler_, nullptr);
 }
 
 bool GpuFrameDiff::record(VkCommandBuffer cmd, VkImage newer, VkImageView newerView, VkImage older,

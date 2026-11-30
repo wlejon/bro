@@ -114,18 +114,14 @@ public:
     /// mutableComparisonSamplers is false (MoltenVK's portability subset), so
     /// it lives in the set layout instead, which every device accepts.
     VkSampler shadowCompareSampler() const { return shadowCompareSampler_; }
-    /// Cached immutable sampler owned by this SceneVkDevice and destroyed on shutdown.
+    /// The device's sampler for `info` (VulkanContext::sampler): shared, never
+    /// destroyed by the scene.
     VkSampler sampler(const VkSamplerCreateInfo& info);
 
 private:
-    struct SamplerEntry {
-        VkSamplerCreateInfo info{};
-        VkSampler sampler = VK_NULL_HANDLE;
-    };
     render::VulkanContext& context_;
     bool initialized_ = false;
     VkSampler shadowCompareSampler_ = VK_NULL_HANDLE;
-    std::vector<SamplerEntry> samplers_;
     VkCommandBuffer uploadCmd_ = VK_NULL_HANDLE;
     uint64_t lastFrameTicket_ = 0;
     VkCommandBuffer computeCmd_ = VK_NULL_HANDLE;   // this frame's compute stream (async)

@@ -20,7 +20,7 @@ bool makePixel(SceneVkAllocator& allocator, const uint8_t (&rgba)[4], SceneVkIma
     return allocator.createTexture2D(rgba, desc, out);
 }
 
-VkSampler makeSampler(VkDevice dev, float maxLod, VkFilter filter = VK_FILTER_LINEAR,
+VkSampler makeSampler(SceneVkDevice& device, float maxLod, VkFilter filter = VK_FILTER_LINEAR,
                       VkSamplerAddressMode address = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                       VkSamplerAddressMode addressT = VK_SAMPLER_ADDRESS_MODE_MAX_ENUM) {
     VkSamplerCreateInfo info{};
@@ -33,9 +33,7 @@ VkSampler makeSampler(VkDevice dev, float maxLod, VkFilter filter = VK_FILTER_LI
     info.addressModeW = address;
     info.maxAnisotropy = 1.0f;
     info.maxLod = maxLod;
-    VkSampler s = VK_NULL_HANDLE;
-    if (vkCreateSampler(dev, &info, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
-    return s;
+    return device.sampler(info);
 }
 
 }  // namespace
@@ -44,12 +42,12 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     VkDevice dev = device.device();
     constexpr VkShaderStageFlags kVsFs = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-    sampler = makeSampler(dev, 0.0f);
-    cubeSampler = makeSampler(dev, 16.0f);
-    nearestSampler = makeSampler(dev, 0.0f, VK_FILTER_NEAREST);
-    repeatSampler = makeSampler(dev, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
-    mipSampler = makeSampler(dev, VK_LOD_CLAMP_NONE);
-    repeatSSampler = makeSampler(dev, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
+    sampler = makeSampler(device, 0.0f);
+    cubeSampler = makeSampler(device, 16.0f);
+    nearestSampler = makeSampler(device, 0.0f, VK_FILTER_NEAREST);
+    repeatSampler = makeSampler(device, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    mipSampler = makeSampler(device, VK_LOD_CLAMP_NONE);
+    repeatSSampler = makeSampler(device, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                  VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     if (!sampler || !cubeSampler || !nearestSampler || !repeatSampler || !mipSampler || !repeatSSampler) {
         LOG_ERROR("SceneDefaults: Failed creating the default samplers");
@@ -159,8 +157,8 @@ void SceneDefaults::cleanup(SceneVkDevice& device, SceneVkAllocator& allocator) 
     allocator.destroyImage(zeroVolume);
     allocator.destroyImage(zeroUintArray);
     allocator.destroyBuffer(dummyStorage);
+    // The samplers are the device's (VulkanContext::sampler).
     for (VkSampler* s : {&sampler, &cubeSampler, &nearestSampler, &repeatSampler, &mipSampler, &repeatSSampler}) {
-        if (*s != VK_NULL_HANDLE) vkDestroySampler(dev, *s, nullptr);
         *s = VK_NULL_HANDLE;
     }
     for (VkDescriptorSetLayout* l : {&cameraLayout, &lightingLayout, &materialLayout, &boneLayout,
