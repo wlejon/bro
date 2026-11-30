@@ -515,6 +515,45 @@ if (bro.kernel.gpu) {
 //
 //   const mod = bro.kernel.compile(src, { emitMsl: true, emitPtx: true, emitSpirvDisassembly: true });
 //   kernel.msl / kernel.mslEntry / kernel.ptx / kernel.spirvDisassembly
+//
+// Value proofs: kernel.prove(options) (and a KernelFn's, mod.fn(name).prove)
+// runs the kernel symbolically (loops
+// unrolled to `unroll`) over every input inside its domain. Each place it can
+// make a NaN or an infinity from finite operands, divide by zero, or convert a
+// float that does not fit an integer is then a site: proven (no input reaches
+// it), a counterexample (an input that does, checked by evaluating the kernel
+// there), or unknown (neither within the budget). A site is checked where the
+// bad value is made: its operands are assumed finite. The ranges of the floats
+// it returns and stores come back too. Point, grid and GPU kernels and vertex /
+// fragment stages all prove; a fragment's dpdx / dpdy are bounded by
+// `derivative`, frag_coord is a screen position.
+//
+//   const r = kernel.prove({
+//     floats: [-4000, 4000],       // every float parameter (default [-1e6, 1e6])
+//     ints: [0, 1000],             // every integer parameter
+//     loaded: [-4000, 4000],       // floats read from stores, buffers, textures
+//     derivative: [-1, 1],         // dpdx / dpdy
+//     gridExtent: [1, 4096],       // a grid kernel's width / height / depth
+//     bounds: {                    // by name, [lo, hi]
+//       'cell': [0, 255],          // a parameter's leaf, or a whole parameter ('v')
+//       'params.city.w': [8, 8],   // a uniform's field
+//       'segs.z': [0, 1],          // a buffer's field, every element ('segs[3].z' one)
+//       'dpdx': [-0.1, 0.1],
+//     },
+//     unroll: 4, budgetMs: 10000, queryMs: 200, maxBoxes: 256,
+//   });
+//   // { supported, diagnostic, loopsTruncated, sites, proven, counterexamples,
+//   //   unknown, ms, unmodelledCalls,
+//   //   findings: [{ kind,          // 'nan' | 'div-zero' | 'overflow' | 'int-div-zero' | 'float-to-int'
+//   //                status,        // 'counterexample' | 'unknown' (proven sites are only counted)
+//   //                op, file, line, column,
+//   //                inlined,       // ['sstep (terrain_produce.bk:66)', ...], innermost first
+//   //                counterexample: [{ name, value }], operands, result, detail }],
+//   //   outputs: [{ name, file, line, lo, hi, mayBeNaN }] }
+//
+// A counterexample in a helper proved on its own is a precondition its callers
+// must keep (divide by a width that is never 0); `brokernel-check --prove`
+// runs the same proof over .bk files and prints helpers that way.
 
 // ============================================================================
 // 12. Runtime Telemetry (`telemetry(slot, val)`) & Domain Stdlibs
