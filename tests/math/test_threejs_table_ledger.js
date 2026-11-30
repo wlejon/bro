@@ -8,7 +8,13 @@ assert(typeof q === 'object' && typeof q.create === 'function', 'bro.table avail
 assert(typeof q.createGraph === 'function', 'bro.table.createGraph available');
 assert(typeof q.createTimeline === 'function', 'bro.table.createTimeline available');
 
-const THREE_PATH = '/Users/j/projects/bro/bench/realworld/vendor/three.module.js';
+// bronze's oracle copy (bench/realworld/vendor/three.module.js links to it),
+// read from the sibling checkout: a build that fetched bronze has none.
+const THREE_PATH = require('path').resolve(bro.appDir, '../../../bronze/tests/oracle/threejs/three.module.js');
+if (!fs.existsSync(THREE_PATH)) skipTest('no ../bronze checkout with tests/oracle/threejs/three.module.js');
+else runLedger();
+
+function runLedger() {
 const srcText = fs.readFileSync(THREE_PATH, 'utf-8');
 const lines = srcText.split('\n');
 assert(lines.length > 50000, 'loaded full Three.js r160 bundle: ' + lines.length + ' lines');
@@ -415,3 +421,4 @@ const escalated = bro.solveWithCert(
 );
 console.log(`[FRONTIER-SMT] escalatedBox=[${topBox.lo}, ${topBox.hi}] | status=${escalated.status} | witness=${JSON.stringify(escalated.model)}`);
 assert(escalated.sat === true, 'SMT escalation nailed IEEE-754 overshoot inside surviving box');
+}
