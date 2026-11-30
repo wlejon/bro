@@ -23,6 +23,7 @@ enum class AsyncJobKind : uint8_t {
     SolveAll,
     LayoutSolve,
     LayoutSolveWithCert,
+    Custom,
 };
 
 struct CompletedSolverJob {
@@ -32,6 +33,7 @@ struct CompletedSolverJob {
     bronze::check::SolveResult solveRes;
     bronze::check::SolveAllResult solveAllRes;
     bronze::check::LayoutSolution layoutRes;
+    AsyncResultBuilder customBuilder;
     std::string prefix;
 };
 
@@ -303,6 +305,16 @@ void drainSolveAsyncCompletions() {
                 ev::Persistent val(buildSolveAllJs(job.solveAllRes, job.fmt));
                 ev::resolvePromise(job.promise->get(), val.get());
             }
+        } else if (job.kind == AsyncJobKind::Custom) {
+            std::string customErr;
+            Value customVal = job.customBuilder ? job.customBuilder(customErr) : ev::undefined();
+            if (!customErr.empty()) {
+                ev::Persistent errV(ev::fromUtf8(customErr));
+                ev::rejectPromise(job.promise->get(), errV.get());
+            } else {
+                ev::Persistent val(customVal);
+                ev::resolvePromise(job.promise->get(), val.get());
+            }
         } else {
             if (job.layoutRes.status == bronze::check::SolveStatus::Error) {
                 ev::Persistent errV(ev::fromUtf8(job.prefix + job.layoutRes.error));
@@ -344,6 +356,15 @@ void attachBroLayoutAsyncApis(Value layoutObj) {
     ObjectBuilder layout(layoutObj);
     layout.def("solveAsync", 3, jsBroLayoutSolveAsync);
     layout.def("solveWithCertAsync", 3, jsBroLayoutSolveWithCertAsync);
+}
+
+Value launchCustomSolveAsync(std::function<AsyncResultBuilder()> workFn) {
+    return launchAsyncJob([workFn = std::move(workFn)]() mutable {
+        CompletedSolverJob job;
+        job.kind = AsyncJobKind::Custom;
+        if (workFn) job.customBuilder = workFn();
+        return job;
+    });
 }
 
 }  // namespace bro::bronze_host

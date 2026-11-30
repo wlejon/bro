@@ -157,6 +157,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_gpu.cpp
     host_solve.cpp
     host_solve_opts.cpp
+    host_solve_session.cpp
     host_solve_layout.cpp
     host_solve_rewrite.cpp
     host_solve_async.cpp

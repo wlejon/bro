@@ -531,6 +531,7 @@ void attachBroSolveApis(Value broObj) {
     bro.def("prove", 2, jsBroProve);
 
     attachBroSolveAsyncApis(bro.get());
+    attachBroSolverSessionApi(bro.get());
     attachBroLayoutApis(bro.get());
     attachBroRewriteApis(bro.get());
 }

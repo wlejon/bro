@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -57,6 +58,10 @@ void attachBroLayoutApis(bronze::Value broObj);
 void attachBroRewriteApis(bronze::Value broObj);
 void attachBroSolveAsyncApis(bronze::Value broObj);
 void attachBroLayoutAsyncApis(bronze::Value layoutObj);
+void attachBroSolverSessionApi(bronze::Value broObj);
+
+using AsyncResultBuilder = std::function<bronze::Value(std::string& outErr)>;
+bronze::Value launchCustomSolveAsync(std::function<AsyncResultBuilder()> workFn);
 
 void drainSolveAsyncCompletions();
 bool hasSolveAsyncInFlight();

@@ -778,3 +778,46 @@ bro.layout.solve = function (specOrVars, predicateOrOpts, opts) {};
  *   bro.solve((a) => a[0] + a[1] === 5 && a[0] < a[1], { arrays: { a: 2 }, min: 0, max: 10 });
  *   const sol = await bro.solveAsync((x) => x >= 1 && x <= 5, { min: 0, max: 10 });
  */
+
+/**
+ * Stateful Incremental Solver, E-Graph / AOT Round-Trip Rewriting, & Live JIT Self-Optimization
+ *
+ * @function bro.solver
+ * @param   {Object} [options]  Optional `{ maxConflicts?, timeoutMs? }`.
+ * @returns {Object} Stateful incremental `BVIncrementalSolver` session:
+ *   .var(name, [lo], [hi])          Declare an integer variable (optional inclusive bounds).
+ *   .assert(fnOrExpr, [label])      Assert a constraint (labeled constraints track `unsatCore`).
+ *   .push() / .pop()                Push/pop backtrackable assertion scopes (learned clauses retained).
+ *   .solve()                        Returns `{ ...model }` or `null`.
+ *   .solveWithCert()                Returns `{ status, sat, unsat, solveTimeMs, conflicts, model, unsatCore? }`.
+ *   .solveAsync()                   Promise resolving to a `solveWithCert()` certificate off-thread.
+ *   .blockModel()                   Exclude the last returned model for interactive enumeration.
+ *   .minimize(fnOrExpr)             Optimal minimization subject to current assertions.
+ *   .maximize(fnOrExpr)             Optimal maximization subject to current assertions.
+ *   .toSmt2()                       Export current asserted formula as SMT-LIB2.
+ *   .dispose()                      Release solver state.
+ *
+ * @function bro.selfOptimize
+ * @function bro.selfOptimizeAsync
+ * @param   {Function | string} fnOrSource
+ * @param   {Object} [options]
+ *   Options: `domainMin`/`min`, `domainMax`/`max`, `enableAotIlPass` (default `true`),
+ *   `enableEGraph` (default `true`), `enableCegis` (default `true`),
+ *   `enableGuardAbduction` (default `true`), `requireFormalProof` (default `true`).
+ * @returns {Function | Promise<Function>}
+ *   Compiles the formally verified (and optionally guard-abducted) AOT/E-Graph-optimized
+ *   JS implementation into a native JIT callable with transparent fallback to the original
+ *   function outside proven integer bounds. Properties on the callable include `.verified`,
+ *   `.optimized`, `.guarded`, `.guardExpression`, `.fastSource`, `.optimizedSource`,
+ *   `.certificateHash`, `.opsBefore`, `.opsAfter`, `.ruleName`, and `.summary`.
+ *
+ * Additional `bro.rewriteSource` options:
+ *   enableEGraph        {boolean}  Run E-Graph equality saturation pass (default `true`).
+ *   enableAotRoundtrip  {boolean}  Run Bronze AOT IL->JS round-trip pass (default `false`).
+ *   enableGuardAbduction{boolean}  Allow guarded fast-path synthesis (default `false`).
+ *
+ * Theory Proving:
+ *   `bro.prove` / `bro.rewriteSource` also leverage EUF congruence across pure `Math.*`
+ *   transcendentals (`sin`, `cos`, `exp`, `log`, etc.), E-Graph algebraic proofs, and
+ *   exact Dual-Simplex LIA on linear affine constraints.
+ */
