@@ -172,7 +172,7 @@ bool parseSolveOptions(Value optsVal,
             opts.floatMax = maxV.asNumber();
         }
     } else {
-        if (ev::isBigInt(minV) || (opts.bitWidth > 32 && minV.isNumber())) {
+        if (ev::isBigInt(minV) || ((opts.bitWidth > 32 || opts.isUnsigned) && minV.isNumber())) {
             if (readInt64Bound(minV, opts.isUnsigned, opts.domainMin64)) {
                 opts.hasDomainMin64 = true;
                 hasExplicitMin = true;
@@ -181,7 +181,7 @@ bool parseSolveOptions(Value optsVal,
             opts.domainMin = jsToInt32(minV.asNumber());
             hasExplicitMin = true;
         }
-        if (ev::isBigInt(maxV) || (opts.bitWidth > 32 && maxV.isNumber())) {
+        if (ev::isBigInt(maxV) || ((opts.bitWidth > 32 || opts.isUnsigned) && maxV.isNumber())) {
             if (readInt64Bound(maxV, opts.isUnsigned, opts.domainMax64)) {
                 opts.hasDomainMax64 = true;
                 hasExplicitMax = true;
@@ -261,6 +261,108 @@ bool parseSolveOptions(Value optsVal,
         }
     }
 
+    Value stringsV = ev::getProperty(root.get(), "strings");
+    if (ev::isObject(stringsV)) {
+        ev::Persistent strObj(stringsV);
+        for (const auto& k : getSolveObjectKeys(strObj.get())) {
+            Value lv = ev::getProperty(strObj.get(), k);
+            if (lv.isNumber()) {
+                int32_t len = jsToInt32(lv.asNumber());
+                if (len > 0 && len <= 16) {
+                    opts.stringParamLengths[k] = static_cast<uint32_t>(len);
+                }
+            }
+        }
+    }
+
+    Value objectsV = ev::getProperty(root.get(), "objects");
+    if (ev::isObject(objectsV)) {
+        ev::Persistent objMap(objectsV);
+        for (const auto& k : getSolveObjectKeys(objMap.get())) {
+            Value fieldsV = ev::getProperty(objMap.get(), k);
+            if (!ev::isObject(fieldsV)) continue;
+            ev::Persistent fArr(fieldsV);
+            Value fLenV = ev::getProperty(fArr.get(), "length");
+            uint32_t nf = fLenV.isNumber() ? satCast<uint32_t>(fLenV.asNumber()) : 0;
+            std::vector<std::string> fields;
+            for (uint32_t fi = 0; fi < nf && fi < 32; ++fi) {
+                Value fnV = ev::getElement(fArr.get(), fi);
+                if (fnV.isString()) fields.push_back(ev::toUtf8(fnV));
+            }
+            if (!fields.empty()) opts.objectParamFields[k] = std::move(fields);
+        }
+    }
+
+    Value cbsV = ev::getProperty(root.get(), "callbacks");
+    if (ev::isObject(cbsV)) {
+        ev::Persistent cbArr(cbsV);
+        Value cLenV = ev::getProperty(cbArr.get(), "length");
+        uint32_t nc = cLenV.isNumber() ? satCast<uint32_t>(cLenV.asNumber()) : 0;
+        for (uint32_t ci = 0; ci < nc && ci < 32; ++ci) {
+            Value cbName = ev::getElement(cbArr.get(), ci);
+            if (cbName.isString()) opts.callbackParams.insert(ev::toUtf8(cbName));
+        }
+    }
+
+    Value selfhostV = ev::getProperty(root.get(), "selfhost");
+    if (selfhostV.isBool() && selfhostV.asBool()) {
+        opts.preambleSource +=
+            "function $ToObject(v) { return v; }\n"
+            "function $LengthOfArrayLike(o) { return o.length; }\n"
+            "function $Call(fn, thisArg, a, b, c) { return fn(a, b, c); }\n"
+            "function $ThrowNotCallable() { return false; }\n"
+            "function $ThrowTypeError() { return false; }\n"
+            "function $ArraySpeciesCreate(a, n) { return new Array(n); }\n"
+            "function $CreateDataPropertyOrThrow(a, k, v) { a[k] = v; return true; }\n";
+    }
+
+    Value constsV = ev::getProperty(root.get(), "constants");
+    if (ev::isObject(constsV)) {
+        ev::Persistent cObj(constsV);
+        for (const auto& k : getSolveObjectKeys(cObj.get())) {
+            Value cv = ev::getProperty(cObj.get(), k);
+            if (cv.isBool()) {
+                opts.preambleSource += "const " + k + " = " + (cv.asBool() ? "true" : "false") + ";\n";
+            } else if (cv.isNumber() && std::isfinite(cv.asNumber())) {
+                double d = cv.asNumber();
+                opts.preambleSource += "const " + k + " = " +
+                    (std::trunc(d) == d && std::fabs(d) <= 9007199254740992.0
+                         ? std::to_string(static_cast<int64_t>(d))
+                         : std::to_string(d)) + ";\n";
+            } else if (ev::isObject(cv)) {
+                ev::Persistent cArr(cv);
+                Value clV = ev::getProperty(cArr.get(), "length");
+                if (clV.isNumber()) {
+                    uint32_t n = std::min<uint32_t>(satCast<uint32_t>(clV.asNumber()), 256u);
+                    opts.preambleSource += "const " + k + " = [";
+                    for (uint32_t ci = 0; ci < n; ++ci) {
+                        if (ci > 0) opts.preambleSource += ", ";
+                        Value el = ev::getElement(cArr.get(), ci);
+                        double dv = el.isNumber() && std::isfinite(el.asNumber()) ? el.asNumber() : 0.0;
+                        opts.preambleSource += (std::trunc(dv) == dv && std::fabs(dv) <= 9007199254740992.0)
+                                                   ? std::to_string(static_cast<int64_t>(dv))
+                                                   : std::to_string(dv);
+                    }
+                    opts.preambleSource += "];\n";
+                }
+            }
+        }
+    }
+
+    Value helpersV = ev::getProperty(root.get(), "helpers");
+    if (ev::isObject(helpersV)) {
+        ev::Persistent hArr(helpersV);
+        Value hLenV = ev::getProperty(hArr.get(), "length");
+        uint32_t nh = hLenV.isNumber() ? satCast<uint32_t>(hLenV.asNumber()) : 0;
+        for (uint32_t hi = 0; hi < nh && hi < 32; ++hi) {
+            Value hv = ev::getElement(hArr.get(), hi);
+            std::string hSrc, hErr;
+            if (extractJsFunctionSource(hv, hSrc, hErr)) {
+                opts.preambleSource += hSrc + "\n";
+            }
+        }
+    }
+
     Value boundsV = ev::getProperty(root.get(), "bounds");
     if (ev::isObject(boundsV)) {
         ev::Persistent boundsObj(boundsV);
@@ -280,7 +382,7 @@ bool parseSolveOptions(Value optsVal,
                 double lo = loV.isNumber() ? loV.asNumber() : opts.floatMin;
                 double hi = hiV.isNumber() ? hiV.asNumber() : opts.floatMax;
                 opts.floatVarBounds[k] = {lo, hi};
-            } else if (opts.bitWidth > 32 || ev::isBigInt(loV) || ev::isBigInt(hiV)) {
+            } else if (opts.bitWidth > 32 || opts.isUnsigned || ev::isBigInt(loV) || ev::isBigInt(hiV)) {
                 int64_t lo = opts.isUnsigned ? 0 : INT64_MIN;
                 int64_t hi = opts.isUnsigned ? -1 : INT64_MAX;
                 readInt64Bound(loV, opts.isUnsigned, lo);
@@ -360,7 +462,7 @@ bool parseSolveOptions(Value optsVal,
         }
     }
 
-    fmtOpts.use64Bit = (opts.bitWidth > 32) || opts.hasDomainMin64 ||
+    fmtOpts.use64Bit = (opts.bitWidth > 32) || opts.isUnsigned || opts.hasDomainMin64 ||
                        opts.hasDomainMax64 || !opts.varBounds64.empty();
     return true;
 }
@@ -398,12 +500,26 @@ Value buildArgValue(const bronze::check::SolveResult& res,
         return ev::fromDouble(idx < res.floatArgs.size() ? res.floatArgs[idx] : 0.0);
     }
     if (idx < res.paramNames.size()) {
-        auto ait = res.arrayModels.find(res.paramNames[idx]);
+        const std::string& pname = res.paramNames[idx];
+        auto ait = res.arrayModels.find(pname);
         if (ait != res.arrayModels.end()) {
             const auto& vec = ait->second;
             return hostArrayOf(vec.size(), [&](size_t j) -> Value {
                 return makeSolveIntValue(vec[j], fmt);
             });
+        }
+        auto sit = res.stringModels.find(pname);
+        if (sit != res.stringModels.end()) {
+            return ev::fromUtf8(sit->second);
+        }
+        auto oit = res.objectModels.find(pname);
+        if (oit != res.objectModels.end()) {
+            ObjectBuilder ob;
+            for (const auto& [fk, fv] : oit->second) {
+                ev::Persistent valP(makeSolveIntValue(fv, fmt));
+                ob.set(fk.c_str(), valP.get());
+            }
+            return ob.get();
         }
     }
     return makeSolveIntValue(idx < res.args.size() ? res.args[idx] : 0, fmt);
@@ -488,6 +604,10 @@ Value buildSolveWithCertJs(const bronze::check::SolveResult& res, const SolveJsF
         out.set("args", ev::null());
         out.set("model", ev::null());
         out.set("returnValue", ev::undefined());
+        if (!res.error.empty()) {
+            ev::Persistent errV(ev::fromUtf8(res.error));
+            out.set("reason", errV.get());
+        }
         if (!res.unsatCore.empty()) {
             ev::Persistent coreArr(makeStringArray(res.unsatCore));
             out.set("unsatCore", coreArr.get());
