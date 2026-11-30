@@ -21,7 +21,9 @@ if (!bro.kernel.available || !bro.tensor || bro.tensor.available === false) {
     assert(kbuf.byteLength === initial.byteLength, 'fromTensor matches byteLength');
 
     // Execute kernel on KernelBuffer (GPU if available, else CPU), then push back to tensor.
-    if (bro.kernel.gpu) {
+    // A CPU tensor (no CUDA / Vulkan tensor backend, e.g. on Lavapipe) wraps
+    // as a host-only buffer even where bro.kernel has a GPU.
+    if (bro.kernel.gpu && kbuf.residency !== 'host') {
         kSaxpy.dispatch(8, kbuf, 2.0, 1.0);
     } else {
         kSaxpy.run(8, kbuf, 2.0, 1.0);
@@ -80,7 +82,7 @@ if (!bro.kernel.available || !bro.tensor || bro.tensor.available === false) {
     // Mixing CPU and GPU tensors in a single dispatch must throw TypeError.
     const cpuKb = bro.kernel.createBuffer(8 * 4, { residency: 'host' });
     const cpuOnly = bro.kernel.toTensor(cpuKb, [4, 2], { dtype: 'f32', device: 'cpu' });
-    if (zt.device !== 'cpu') {
+    if (bro.tensor.backend !== 'cpu') {
         let threwMix = false;
         try {
             const modCopy = bro.kernel.compile(`

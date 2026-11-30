@@ -69,7 +69,6 @@ public:
           bytes_(v.bytes),
           isVulkan_(v.is_vulkan() && v.device_address != 0),
           address_(isVulkan_ ? v.device_address : 0),
-          hostPtr_(!v.is_gpu() ? v.host_ptr : nullptr),
           device_(v.device) {
         (void)t;
         if (isVulkan_) {
@@ -89,9 +88,9 @@ public:
     brokernel::api::BufferResidency residency() const override {
         return isVulkan_ ? brokernel::api::BufferResidency::Gpu : brokernel::api::BufferResidency::Host;
     }
-    void* hostDataForCpu() override { return hostPtr_; }
+    void* hostDataForCpu() override { return hostPtr(); }
     bool prepareForCpu(std::string* err) override {
-        if (hostPtr_ != nullptr || bytes_ == 0) return true;
+        if (hostPtr() != nullptr || bytes_ == 0) return true;
         if (err) *err = "TensorKernelBuffer is GPU-resident";
         return false;
     }
@@ -106,8 +105,8 @@ public:
             return false;
         }
         if (n == 0) return true;
-        if (!isVulkan_ && hostPtr_) {
-            std::memcpy(static_cast<uint8_t*>(hostPtr_) + offset, data, n);
+        if (void* host = hostPtr()) {
+            std::memcpy(static_cast<uint8_t*>(host) + offset, data, n);
             return true;
         }
         brotensor::Tensor* t = tensorPtr();
@@ -130,8 +129,8 @@ public:
             return false;
         }
         if (n == 0) return true;
-        if (!isVulkan_ && hostPtr_) {
-            std::memcpy(out, static_cast<const uint8_t*>(hostPtr_) + offset, n);
+        if (const void* host = hostPtr()) {
+            std::memcpy(out, static_cast<const uint8_t*>(host) + offset, n);
             return true;
         }
         brotensor::Tensor* t = tensorPtr();
@@ -149,11 +148,21 @@ public:
     }
 
 private:
+    // A CPU tensor's storage as it is now, read from the tensor on each use:
+    // upload() gives the tensor new storage, and a pointer kept from when
+    // the buffer was made would read and write the old allocation.
+    void* hostPtr() const {
+        if (isVulkan_) return nullptr;
+        brotensor::Tensor* t = tensorPtr();
+        if (!t) return nullptr;
+        const auto v = brotensor::interop::view(*t);
+        return v.is_gpu() ? nullptr : v.host_ptr;
+    }
+
     ev::Persistent jsTensor_;
     size_t bytes_ = 0;
     bool isVulkan_ = false;
     uint64_t address_ = 0;
-    void* hostPtr_ = nullptr;
     brotensor::Device device_ = brotensor::Device::CPU;
 };
 
