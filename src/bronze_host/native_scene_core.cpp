@@ -610,10 +610,9 @@ Value sgSetFog(Value self, std::span<const Value> a) {
         Value v = ev::getProperty(opts.get(), "mode");
         if (!ev::isUndefined(v)) mode = ev::toUtf8(v);
 
-        std::vector<double> col;
-        if (readSceneDoubles(ev::getProperty(opts.get(), "color"), col) && col.size() >= 3) {
-            r = static_cast<float>(col[0]); gr = static_cast<float>(col[1]); b = static_cast<float>(col[2]);
-        }
+        // createMesh's colour forms: a CSS string or [r, g, b].
+        float ca = 1.0f;
+        parseColorValue(ev::getProperty(opts.get(), "color"), r, gr, b, ca);
         readOptFloat(opts.get(), "density", density);
         if (!readOptFloat(opts.get(), "startDistance", start)) readOptFloat(opts.get(), "start", start);
         readOptFloat(opts.get(), "end", end);

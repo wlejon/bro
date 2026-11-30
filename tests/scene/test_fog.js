@@ -68,6 +68,11 @@ if (!scene) {
     assert(f2.r > 200,
         `startDistance beyond the far box removes its fog (r=${f2.r})`);
 
+    // --- A CSS colour string is the same fog colour as its array ----------
+    scene.setFog({ density: 0.05, color: '#00ff00' });
+    const fCss = px(...farPx);
+    assert(fCss.r < 40 && fCss.g > 150, `'#00ff00' fogs the far box green (r=${fCss.r} g=${fCss.g})`);
+
     // --- Height fog: low box foggier than high box at the same distance -----
     near.destroy();
     far.destroy();
