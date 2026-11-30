@@ -701,3 +701,80 @@ bro.layout.solve = function (specOrVars, predicateOrOpts, opts) {};
  *   const v = bro.layout.solve((w, h) => w * 9 === h * 16 && w > 100, { min: 0, max: 2000 });
  *   // v.w → 1024; v.h → 576; v.vars → {h: 576, w: 1024}; v.boxes → {}
  */
+
+/**
+ * Extended Solver Capabilities (Bit-Widths, Floats, Arrays, Optimization, MaxSMT, Cores, Async)
+ *
+ * Additional `options` accepted by `bro.solve`, `bro.solveWithCert`, `bro.solveAll`:
+ *   timeoutMs   {number}                  Wall-clock timeout in milliseconds (0 = unlimited).
+ *   bitWidth    {number}                  Integer parameter bit-width (1..64; default 32).
+ *   unsigned    {boolean}                 Interpret integer parameters as unsigned (default false).
+ *   bigint      {boolean}                 Return `bigint` values (and accept `bigint` bounds/target).
+ *   floats      {boolean}                 Enable IEEE-754 continuous float ICP + branch-and-bound.
+ *   arrays      {Record<string, number>}  Fixed-length symbolic array parameters `{ paramName: len }`.
+ *   minimize    {boolean | Function | string}
+ *                                         `true` minimizes summed args; a function/source minimizes that objective.
+ *   maximize    {Function | string}       Objective function/source to maximize.
+ *   soft        {Array<{fn, weight?, label?} | Function | string>}
+ *                                         Weighted soft constraints for core-guided MaxSMT optimization.
+ *   constraints {Array<{fn, label?} | Function | string> | Record<string, Function | string>}
+ *                                         Named hard constraints for minimal `unsatCore` reporting.
+ *
+ * Additional certificate fields returned by `bro.solveWithCert`:
+ *   objectiveValue  {number | bigint}     Optimal objective value when `minimize`/`maximize` is used.
+ *   optimal         {boolean}             `true` when optimality of objective or `softCost` is proven.
+ *   softCost        {number}              Total weight of violated `soft` constraints.
+ *   satisfiedSoft   {string[]}            Labels of satisfied `soft` constraints.
+ *   violatedSoft    {string[]}            Labels of violated `soft` constraints.
+ *   unsatCore       {string[]}            Subset of named hard constraint labels causing UNSAT.
+ *
+ * @function bro.solve.toSmt2
+ * @param   {Function | string} fn
+ * @param   {Object} [options]
+ * @returns {string} SMT-LIB2 (`QF_BV`) script for debugging or external checking.
+ *
+ * @function bro.layout.solveWithCert
+ * @param   {Object | string[] | Function} specOrVars
+ * @param   {Function | Object} [predicateOrOptions]
+ * @returns {Object} Always returns `{ status: 'sat'|'unsat'|'unknown', sat, unsat, solveTimeMs, ... }`:
+ *   On SAT: includes `boxes`, `vars`, each box id property, plus optional `objectiveValue`,
+ *   `optimal`, `softCost`, `satisfiedSoft`, `violatedSoft`.
+ *   On UNSAT: sets `boxes: null`, `vars: null`, and populates `unsatCore: string[]`.
+ *
+ * Extended layout `spec` fields:
+ *   soft         {Array<{expr, weight?, label?} | string>}  Weighted soft layout expressions.
+ *   minimize     {string}                                  Arithmetic layout expression to minimize.
+ *   maximize     {string}                                  Arithmetic layout expression to maximize.
+ *   timeoutMs    {number}                                  Wall-clock timeout in milliseconds.
+ *   maxConflicts {number}                                  Conflict budget override.
+ *
+ * Non-blocking Promise APIs (execute off the UI thread on the host solver pool):
+ *   bro.solveAsync(fn, [options])
+ *   bro.solveWithCertAsync(fn, [options])
+ *   bro.solveAllAsync(fn, [maxOrOptions], [options])
+ *   bro.layout.solveAsync(specOrVars, [predicateOrOptions])
+ *   bro.layout.solveWithCertAsync(specOrVars, [predicateOrOptions])
+ *
+ * @example
+ *   // Custom objective + named UNSAT core + MaxSMT
+ *   const opt = bro.solveWithCert((x, y) => x >= 2 && y >= 3 && x + y >= 10, {
+ *     bounds: { x: [0, 20], y: [0, 20] },
+ *     minimize: (x, y) => 3 * x + y,
+ *   });
+ *   // opt.objectiveValue → 14, opt.optimal → true, opt.model → { x: 2, y: 8 }
+ *
+ *   const core = bro.solveWithCert((x) => x >= 0 && x <= 100, {
+ *     constraints: [
+ *       { label: 'at_least_10', fn: (x) => x >= 10 },
+ *       { label: 'at_most_5',   fn: (x) => x <= 5 },
+ *     ],
+ *   });
+ *   // core.unsat → true, core.unsatCore → ['at_least_10', 'at_most_5']
+ *
+ *   // Float ICP, symbolic array, 64-bit BigInt, and Async
+ *   bro.solve((x, y) => x * x + y * y === 2.25 && x > 0.5 && y === 0, {
+ *     floats: true, bounds: { x: [0, 4], y: [-1, 1] },
+ *   });
+ *   bro.solve((a) => a[0] + a[1] === 5 && a[0] < a[1], { arrays: { a: 2 }, min: 0, max: 10 });
+ *   const sol = await bro.solveAsync((x) => x >= 1 && x <= 5, { min: 0, max: 10 });
+ */

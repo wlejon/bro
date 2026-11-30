@@ -5,6 +5,7 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_solve.h"
 #include "engine/engine.h"
 #include "util/log.h"
 #include "util/main_loop_wake.h"
@@ -497,6 +498,7 @@ void installSiblingApis(engine::Engine& engine) {
 }
 
 void shutdownSiblingApisForReload() {
+    cancelSolveAsyncForReload();
     releaseDynamicsWorlds();
     brolm::api::shutdownLM();
     brosoundml::api::shutdownSoundML();

@@ -18,162 +18,8 @@
 namespace bro::bronze_host {
 namespace {
 
-bool extractJsFunctionSource(Value fnOrStr, std::string& outSource, std::string& outErr) {
-    if (fnOrStr.isString()) {
-        outSource = ev::toUtf8(fnOrStr);
-        return !outSource.empty();
-    }
-    if (ev::isFunction(fnOrStr) || ev::isObject(fnOrStr)) {
-        ev::Persistent fnObj(fnOrStr);
-        Value toStrFn = ev::getProperty(fnObj.get(), "toString");
-        if (ev::isFunction(toStrFn)) {
-            ev::CallResult res = ev::call(toStrFn, fnObj.get(), {});
-            if (!res.thrown && res.value.isString()) {
-                outSource = ev::toUtf8(res.value);
-                return !outSource.empty();
-            }
-        }
-    }
-    outErr = "expected a JavaScript function or source string";
-    return false;
-}
-
-std::vector<std::string> getObjectKeys(Value obj) {
-    std::vector<std::string> out;
-    if (!ev::isObject(obj)) return out;
-    ev::Persistent objRoot(obj);
-    auto gv = ev::globalValue("Object");
-    if (!gv.found || !ev::isObject(gv.value)) return out;
-    ev::Persistent ctorRoot(gv.value);
-    Value keysFn = ev::getProperty(ctorRoot.get(), "keys");
-    if (!ev::isFunction(keysFn)) return out;
-    ev::Persistent keysFnRoot(keysFn);
-    Value callArgs[1] = {objRoot.get()};
-    auto res = ev::call(keysFnRoot.get(), ctorRoot.get(), callArgs);
-    if (res.thrown || !ev::isObject(res.value)) return out;
-    ev::Persistent arrRoot(res.value);
-    Value lenV = ev::getProperty(arrRoot.get(), "length");
-    uint32_t n = lenV.isNumber() ? satCast<uint32_t>(lenV.asNumber()) : 0;
-    out.reserve(n);
-    for (uint32_t i = 0; i < n && i < 128; ++i) {
-        Value elem = ev::getElement(arrRoot.get(), i);
-        if (elem.isString()) out.push_back(ev::toUtf8(elem));
-    }
-    return out;
-}
-
-// The solver compares the return against the target as a 64-bit integer,
-// the width the int32 domain's results have (`x >>> 0` reaches 2^32 - 1,
-// `x * y` far past it). A target that is no integer, or one beyond 2^53
-// where a double no longer names a single integer, has no such value, and
-// converting it would answer a question nobody asked.
-bool parseSolveOptions(Value optsVal, bronze::check::SolveOptions& opts, std::string& errOut) {
-    if (!ev::isObject(optsVal)) return true;
-    ev::Persistent root(optsVal);
-
-    Value targetV = ev::getProperty(root.get(), "target");
-    if (!targetV.isUndefined() && !targetV.isNull()) {
-        opts.matchReturnValue = true;
-        if (targetV.isBool()) {
-            opts.targetReturn = targetV.asBool() ? 1 : 0;
-        } else {
-            double t = ev::toDouble(targetV);
-            constexpr double kMaxExact = 9007199254740992.0;  // 2^53
-            if (!targetV.isNumber() || !std::isfinite(t) || std::trunc(t) != t || std::fabs(t) > kMaxExact) {
-                errOut = "target must be a boolean or an integer of magnitude at most 2^53";
-                return false;
-            }
-            opts.targetReturn = static_cast<int64_t>(t);
-        }
-    }
-
-    bool hasExplicitMin = false;
-    bool hasExplicitMax = false;
-    Value minV = ev::getProperty(root.get(), "min");
-    if (minV.isUndefined()) minV = ev::getProperty(root.get(), "domainMin");
-    if (minV.isNumber()) {
-        opts.domainMin = jsToInt32(minV.asNumber());
-        hasExplicitMin = true;
-    }
-
-    Value maxV = ev::getProperty(root.get(), "max");
-    if (maxV.isUndefined()) maxV = ev::getProperty(root.get(), "domainMax");
-    if (maxV.isNumber()) {
-        opts.domainMax = jsToInt32(maxV.asNumber());
-        hasExplicitMax = true;
-    }
-
-    Value bwV = ev::getProperty(root.get(), "bitWidth");
-    if (bwV.isNumber()) {
-        int bw = jsToInt32(bwV.asNumber());
-        if (bw > 0 && bw < 32) {
-            Value unsignedV = ev::getProperty(root.get(), "unsigned");
-            bool isUnsigned = unsignedV.isBool() && unsignedV.asBool();
-            if (!hasExplicitMin) {
-                opts.domainMin = isUnsigned ? 0 : -(1 << (bw - 1));
-            }
-            if (!hasExplicitMax) {
-                opts.domainMax = isUnsigned ? ((1 << bw) - 1) : ((1 << (bw - 1)) - 1);
-            }
-        }
-    }
-
-    Value minResV = ev::getProperty(root.get(), "minimize");
-    if (minResV.isBool()) {
-        opts.minimizeResult = minResV.asBool();
-    }
-
-    Value fnNameV = ev::getProperty(root.get(), "fnName");
-    if (fnNameV.isString()) {
-        opts.fnName = ev::toUtf8(fnNameV);
-    }
-
-    Value conflictsV = ev::getProperty(root.get(), "maxConflicts");
-    if (!conflictsV.isUndefined()) {
-        double c = conflictsV.isNumber() ? conflictsV.asNumber() : -1.0;
-        if (!(c >= 1.0 && c <= 4294967295.0) || c != static_cast<double>(static_cast<uint64_t>(c))) {
-            errOut = "maxConflicts must be an integer from 1 to 2^32 - 1";
-            return false;
-        }
-        opts.maxConflicts = static_cast<uint32_t>(c);
-    }
-
-    Value boundsV = ev::getProperty(root.get(), "bounds");
-    if (ev::isObject(boundsV)) {
-        ev::Persistent boundsObj(boundsV);
-        std::vector<std::string> keys = getObjectKeys(boundsObj.get());
-        for (const auto& k : keys) {
-            Value entry = ev::getProperty(boundsObj.get(), k);
-            if (!ev::isObject(entry)) continue;
-            ev::Persistent entryObj(entry);
-            Value lenV = ev::getProperty(entryObj.get(), "length");
-            if (lenV.isNumber() && lenV.asNumber() >= 2.0) {
-                Value loV = ev::getElement(entryObj.get(), 0);
-                int32_t lo = loV.isNumber() ? jsToInt32(loV.asNumber()) : INT32_MIN;
-                Value hiV = ev::getElement(entryObj.get(), 1);
-                int32_t hi = hiV.isNumber() ? jsToInt32(hiV.asNumber()) : INT32_MAX;
-                opts.varBounds[k] = {lo, hi};
-            } else {
-                Value loV = ev::getProperty(entryObj.get(), "min");
-                int32_t lo = loV.isNumber() ? jsToInt32(loV.asNumber()) : INT32_MIN;
-                Value hiV = ev::getProperty(entryObj.get(), "max");
-                int32_t hi = hiV.isNumber() ? jsToInt32(hiV.asNumber()) : INT32_MAX;
-                opts.varBounds[k] = {lo, hi};
-            }
-        }
-    }
-
-    return true;
-}
-
-Value makeInt64JsArray(const std::vector<int64_t>& vals) {
-    return hostArrayOf(vals.size(), [&](size_t i) -> Value {
-        return ev::fromDouble(static_cast<double>(vals[i]));
-    });
-}
-
 // ---------------------------------------------------------------------------
-// #128: bro.solve / bro.solveWithCert / bro.solveAll
+// #128: bro.solve / bro.solveWithCert / bro.solveAll / bro.solve.toSmt2
 // ---------------------------------------------------------------------------
 
 Value jsBroSolve(Value, std::span<const Value> args) {
@@ -186,33 +32,15 @@ Value jsBroSolve(Value, std::span<const Value> args) {
         return ev::throwError(("bro.solve: " + err).c_str());
     }
     bronze::check::SolveOptions opts;
-    if (hasArg(args, 1) && !parseSolveOptions(args[1], opts, err)) {
+    SolveJsFormatOpts fmt;
+    if (hasArg(args, 1) && !parseSolveOptions(args[1], opts, fmt, err)) {
         return ev::throwError(("bro.solve: " + err).c_str());
     }
     bronze::check::SolveResult res = bronze::check::solveJsFunction(fnSrc, opts);
     if (res.status == bronze::check::SolveStatus::Error) {
         return ev::throwError(("bro.solve: " + res.error).c_str());
     }
-    if (!res.sat()) {
-        return ev::null();
-    }
-
-    ev::Persistent arr(makeInt64JsArray(res.args));
-    ObjectBuilder modelBuilder;
-    for (size_t i = 0; i < res.paramNames.size() && i < res.args.size(); ++i) {
-        const std::string& pname = res.paramNames[i];
-        Value numVal = ev::fromDouble(static_cast<double>(res.args[i]));
-        modelBuilder.set(pname.c_str(), numVal);
-        if (pname != "length") {
-            arr.set(ev::setProperty(arr.get(), pname, numVal));
-        }
-    }
-    arr.set(ev::setProperty(arr.get(), "model", modelBuilder.get()));
-    arr.set(ev::setProperty(arr.get(), "returnValue", ev::fromDouble(static_cast<double>(res.returnValue))));
-    arr.set(ev::setProperty(arr.get(), "solveTimeMs", ev::fromDouble(res.solveTimeMs)));
-    ev::Persistent statusStr(ev::fromUtf8("sat"));
-    arr.set(ev::setProperty(arr.get(), "status", statusStr.get()));
-    return arr.get();
+    return buildSolveResultJs(res, fmt);
 }
 
 Value jsBroSolveWithCert(Value, std::span<const Value> args) {
@@ -225,37 +53,15 @@ Value jsBroSolveWithCert(Value, std::span<const Value> args) {
         return ev::throwError(("bro.solveWithCert: " + err).c_str());
     }
     bronze::check::SolveOptions opts;
-    if (hasArg(args, 1) && !parseSolveOptions(args[1], opts, err)) {
+    SolveJsFormatOpts fmt;
+    if (hasArg(args, 1) && !parseSolveOptions(args[1], opts, fmt, err)) {
         return ev::throwError(("bro.solveWithCert: " + err).c_str());
     }
     bronze::check::SolveResult res = bronze::check::solveJsFunction(fnSrc, opts);
     if (res.status == bronze::check::SolveStatus::Error) {
         return ev::throwError(("bro.solveWithCert: " + res.error).c_str());
     }
-
-    ObjectBuilder out;
-    const char* statusStr = res.sat() ? "sat" : (res.unsat() ? "unsat" : "unknown");
-    ev::Persistent stVal(ev::fromUtf8(statusStr));
-    out.set("status", stVal.get());
-    out.set("sat", ev::fromBool(res.sat()));
-    out.set("unsat", ev::fromBool(res.unsat()));
-    out.set("solveTimeMs", ev::fromDouble(res.solveTimeMs));
-
-    if (res.sat()) {
-        ev::Persistent argsArr(makeInt64JsArray(res.args));
-        out.set("args", argsArr.get());
-        ObjectBuilder modelBuilder;
-        for (size_t i = 0; i < res.paramNames.size() && i < res.args.size(); ++i) {
-            modelBuilder.set(res.paramNames[i].c_str(), ev::fromDouble(static_cast<double>(res.args[i])));
-        }
-        out.set("model", modelBuilder.get());
-        out.set("returnValue", ev::fromDouble(static_cast<double>(res.returnValue)));
-    } else {
-        out.set("args", ev::null());
-        out.set("model", ev::null());
-        out.set("returnValue", ev::undefined());
-    }
-    return out.get();
+    return buildSolveWithCertJs(res, fmt);
 }
 
 Value jsBroSolveAll(Value, std::span<const Value> args) {
@@ -270,15 +76,16 @@ Value jsBroSolveAll(Value, std::span<const Value> args) {
 
     size_t maxSolutions = 10;
     bronze::check::SolveOptions opts;
+    SolveJsFormatOpts fmt;
     if (hasArg(args, 1)) {
         if (args[1].isNumber()) {
             int32_t m = jsToInt32(args[1].asNumber());
             maxSolutions = (m > 0) ? static_cast<size_t>(m) : 0;
-            if (hasArg(args, 2) && !parseSolveOptions(args[2], opts, err)) {
+            if (hasArg(args, 2) && !parseSolveOptions(args[2], opts, fmt, err)) {
                 return ev::throwError(("bro.solveAll: " + err).c_str());
             }
         } else if (ev::isObject(args[1])) {
-            if (!parseSolveOptions(args[1], opts, err)) {
+            if (!parseSolveOptions(args[1], opts, fmt, err)) {
                 return ev::throwError(("bro.solveAll: " + err).c_str());
             }
             ev::Persistent optRoot(args[1]);
@@ -294,28 +101,28 @@ Value jsBroSolveAll(Value, std::span<const Value> args) {
     if (all.stop == bronze::check::SolveStatus::Error) {
         return ev::throwError(("bro.solveAll: " + all.error).c_str());
     }
-    const auto& tuples = all.solutions;
-    ev::Persistent out(hostArrayOf(tuples.size(), [&](size_t i) -> Value {
-        ev::Persistent row(makeInt64JsArray(tuples[i]));
-        for (size_t j = 0; j < all.paramNames.size() && j < tuples[i].size(); ++j) {
-            const std::string& pname = all.paramNames[j];
-            if (pname != "length") {
-                row.set(ev::setProperty(row.get(), pname,
-                                        ev::fromDouble(static_cast<double>(tuples[i][j]))));
-            }
-        }
-        return row.get();
-    }));
-    // Why it stopped: 'complete' (these are every solution), 'limit' (it found
-    // maxSolutions), 'unknown' (a query ran out of budget). Only 'complete'
-    // says there are no more.
-    const bool complete = all.stop == bronze::check::SolveStatus::Unsat;
-    const char* stop = complete ? "complete"
-                     : (all.stop == bronze::check::SolveStatus::Sat ? "limit" : "unknown");
-    ev::Persistent stopStr(ev::fromUtf8(stop));
-    out.set(ev::setProperty(out.get(), "status", stopStr.get()));
-    out.set(ev::setProperty(out.get(), "complete", ev::fromBool(complete)));
-    return out.get();
+    return buildSolveAllJs(all, fmt);
+}
+
+Value jsBroSolveToSmt2(Value, std::span<const Value> args) {
+    if (!hasArg(args, 0)) {
+        return ev::throwError("bro.solve.toSmt2(fn, opts): missing function argument");
+    }
+    std::string fnSrc;
+    std::string err;
+    if (!extractJsFunctionSource(args[0], fnSrc, err)) {
+        return ev::throwError(("bro.solve.toSmt2: " + err).c_str());
+    }
+    bronze::check::SolveOptions opts;
+    SolveJsFormatOpts fmt;
+    if (hasArg(args, 1) && !parseSolveOptions(args[1], opts, fmt, err)) {
+        return ev::throwError(("bro.solve.toSmt2: " + err).c_str());
+    }
+    std::string smt2 = bronze::check::exportJsFunctionSmt2(fnSrc, opts, &err);
+    if (smt2.empty() && !err.empty()) {
+        return ev::throwError(("bro.solve.toSmt2: " + err).c_str());
+    }
+    return ev::fromUtf8(smt2);
 }
 
 // ---------------------------------------------------------------------------
@@ -713,13 +520,17 @@ Value jsBroProve(Value, std::span<const Value> args) {
 void attachBroSolveApis(Value broObj) {
     if (!ev::isObject(broObj)) return;
     ObjectBuilder bro(broObj);
-    bro.def("solve", 2, jsBroSolve);
+    ev::Persistent solveFn(ev::makeFunction(jsBroSolve, 2, "solve"));
+    ev::Persistent toSmt2Fn(ev::makeFunction(jsBroSolveToSmt2, 2, "toSmt2"));
+    solveFn.set(ev::setProperty(solveFn.get(), "toSmt2", toSmt2Fn.get()));
+    bro.set("solve", solveFn.get());
     bro.def("solveWithCert", 2, jsBroSolveWithCert);
     bro.def("solveAll", 3, jsBroSolveAll);
     bro.def("optimize", 2, jsBroOptimize);
     bro.def("fuzz", 2, jsBroFuzz);
     bro.def("prove", 2, jsBroProve);
 
+    attachBroSolveAsyncApis(bro.get());
     attachBroLayoutApis(bro.get());
     attachBroRewriteApis(bro.get());
 }

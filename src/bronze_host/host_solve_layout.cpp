@@ -1,11 +1,11 @@
 #include "bronze_host/host_solve.h"
-
 #include "bronze_host/host_builder.h"
 
 #include "check/layout_solver.h"
 #include "check/solve_fn.h"
 
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -14,90 +14,12 @@
 namespace bro::bronze_host {
 namespace {
 
-bool extractLayoutFnSource(Value fnOrStr, std::string& outSource, std::string& outErr) {
-    if (fnOrStr.isString()) {
-        outSource = ev::toUtf8(fnOrStr);
-        return !outSource.empty();
-    }
-    if (ev::isFunction(fnOrStr) || ev::isObject(fnOrStr)) {
-        ev::Persistent fnObj(fnOrStr);
-        Value toStrFn = ev::getProperty(fnObj.get(), "toString");
-        if (ev::isFunction(toStrFn)) {
-            ev::CallResult res = ev::call(toStrFn, fnObj.get(), {});
-            if (!res.thrown && res.value.isString()) {
-                outSource = ev::toUtf8(res.value);
-                return !outSource.empty();
-            }
-        }
-    }
-    outErr = "expected a JavaScript function or source string";
-    return false;
-}
-
-std::vector<std::string> getLayoutObjectKeys(Value obj) {
-    std::vector<std::string> out;
-    if (!ev::isObject(obj)) return out;
-    ev::Persistent objRoot(obj);
-    auto gv = ev::globalValue("Object");
-    if (!gv.found || !ev::isObject(gv.value)) return out;
-    ev::Persistent ctorRoot(gv.value);
-    Value keysFn = ev::getProperty(ctorRoot.get(), "keys");
-    if (!ev::isFunction(keysFn)) return out;
-    ev::Persistent keysFnRoot(keysFn);
-    Value callArgs[1] = {objRoot.get()};
-    auto res = ev::call(keysFnRoot.get(), ctorRoot.get(), callArgs);
-    if (res.thrown || !ev::isObject(res.value)) return out;
-    ev::Persistent arrRoot(res.value);
-    Value lenV = ev::getProperty(arrRoot.get(), "length");
-    uint32_t n = lenV.isNumber() ? satCast<uint32_t>(lenV.asNumber()) : 0;
-    out.reserve(n);
-    for (uint32_t i = 0; i < n && i < 128; ++i) {
-        Value elem = ev::getElement(arrRoot.get(), i);
-        if (elem.isString()) out.push_back(ev::toUtf8(elem));
-    }
-    return out;
-}
-
 bronze::check::SolveOptions parseLayoutSolveOptions(Value optsVal) {
     bronze::check::SolveOptions opts;
     if (!ev::isObject(optsVal)) return opts;
-    ev::Persistent root(optsVal);
-
-    Value minV = ev::getProperty(root.get(), "min");
-    if (minV.isUndefined()) minV = ev::getProperty(root.get(), "domainMin");
-    if (minV.isNumber()) opts.domainMin = jsToInt32(minV.asNumber());
-
-    Value maxV = ev::getProperty(root.get(), "max");
-    if (maxV.isUndefined()) maxV = ev::getProperty(root.get(), "domainMax");
-    if (maxV.isNumber()) opts.domainMax = jsToInt32(maxV.asNumber());
-
-    Value minResV = ev::getProperty(root.get(), "minimize");
-    if (minResV.isBool()) opts.minimizeResult = minResV.asBool();
-
-    Value boundsV = ev::getProperty(root.get(), "bounds");
-    if (ev::isObject(boundsV)) {
-        ev::Persistent boundsObj(boundsV);
-        std::vector<std::string> keys = getLayoutObjectKeys(boundsObj.get());
-        for (const auto& k : keys) {
-            Value entry = ev::getProperty(boundsObj.get(), k);
-            if (!ev::isObject(entry)) continue;
-            ev::Persistent entryObj(entry);
-            Value lenV = ev::getProperty(entryObj.get(), "length");
-            if (lenV.isNumber() && lenV.asNumber() >= 2.0) {
-                Value loV = ev::getElement(entryObj.get(), 0);
-                int32_t lo = loV.isNumber() ? jsToInt32(loV.asNumber()) : INT32_MIN;
-                Value hiV = ev::getElement(entryObj.get(), 1);
-                int32_t hi = hiV.isNumber() ? jsToInt32(hiV.asNumber()) : INT32_MAX;
-                opts.varBounds[k] = {lo, hi};
-            } else {
-                Value loV = ev::getProperty(entryObj.get(), "min");
-                int32_t lo = loV.isNumber() ? jsToInt32(loV.asNumber()) : INT32_MIN;
-                Value hiV = ev::getProperty(entryObj.get(), "max");
-                int32_t hi = hiV.isNumber() ? jsToInt32(hiV.asNumber()) : INT32_MAX;
-                opts.varBounds[k] = {lo, hi};
-            }
-        }
-    }
+    SolveJsFormatOpts dummyFmt;
+    std::string dummyErr;
+    parseSolveOptions(optsVal, opts, dummyFmt, dummyErr);
     return opts;
 }
 
@@ -171,15 +93,13 @@ bronze::check::LayoutBoxSpec parseBoxSpecObject(const std::string& fallbackId, V
     return bs;
 }
 
-Value buildLayoutSolutionJsObject(const bronze::check::LayoutSolution& sol) {
-    if (!sol.sat()) return ev::null();
+Value makeLayoutStringArray(const std::vector<std::string>& items) {
+    return hostArrayOf(items.size(), [&](size_t i) -> Value {
+        return ev::fromUtf8(items[i]);
+    });
+}
 
-    ObjectBuilder out;
-    ev::Persistent stStr(ev::fromUtf8("sat"));
-    out.set("status", stStr.get());
-    out.set("sat", ev::fromBool(true));
-    out.set("solveTimeMs", ev::fromDouble(sol.solveTimeMs));
-
+void populateSatLayoutFields(ObjectBuilder& out, const bronze::check::LayoutSolution& sol) {
     ObjectBuilder varsObj;
     for (const auto& [k, v] : sol.vars) {
         Value numV = ev::fromDouble(static_cast<double>(v));
@@ -213,59 +133,111 @@ Value buildLayoutSolutionJsObject(const bronze::check::LayoutSolution& sol) {
         out.set(sb.id.c_str(), boxVal.get());
     }
     out.set("boxes", boxesObj.get());
-    return out.get();
+
+    if (sol.hasObjectiveValue) {
+        out.set("objectiveValue", ev::fromDouble(static_cast<double>(sol.objectiveValue)));
+        out.set("optimal", ev::fromBool(sol.optimal));
+    }
+    if (!sol.satisfiedSoft.empty() || !sol.violatedSoft.empty()) {
+        out.set("softCost", ev::fromDouble(static_cast<double>(sol.softCost)));
+        out.set("optimal", ev::fromBool(sol.optimal));
+        ev::Persistent satArr(makeLayoutStringArray(sol.satisfiedSoft));
+        out.set("satisfiedSoft", satArr.get());
+        ev::Persistent vioArr(makeLayoutStringArray(sol.violatedSoft));
+        out.set("violatedSoft", vioArr.get());
+    }
+}
+
+bronze::check::LayoutSolution runParsedLayoutCall(const ParsedLayoutCall& call) {
+    switch (call.mode) {
+        case ParsedLayoutCall::Mode::PredicateOnly:
+            return bronze::check::solveLayoutPredicate({}, call.predicateSrc, call.predOpts);
+        case ParsedLayoutCall::Mode::VarListPredicate:
+            return bronze::check::solveLayoutPredicate(call.varNames, call.predicateSrc, call.predOpts);
+        case ParsedLayoutCall::Mode::Spec:
+            return bronze::check::solveLayoutSpec(call.spec);
+    }
+    return {};
 }
 
 Value jsBroLayoutSolve(Value, std::span<const Value> args) {
+    ParsedLayoutCall call;
+    std::string err;
+    if (!parseLayoutCallArgs(args, call, err)) {
+        return ev::throwError(("bro.layout.solve: " + err).c_str());
+    }
+    auto sol = runParsedLayoutCall(call);
+    if (sol.status == bronze::check::SolveStatus::Error) {
+        return ev::throwError(("bro.layout.solve: " + sol.error).c_str());
+    }
+    return buildLayoutSolutionJsObject(sol);
+}
+
+Value jsBroLayoutSolveWithCert(Value, std::span<const Value> args) {
+    ParsedLayoutCall call;
+    std::string err;
+    if (!parseLayoutCallArgs(args, call, err)) {
+        return ev::throwError(("bro.layout.solveWithCert: " + err).c_str());
+    }
+    auto sol = runParsedLayoutCall(call);
+    if (sol.status == bronze::check::SolveStatus::Error) {
+        return ev::throwError(("bro.layout.solveWithCert: " + sol.error).c_str());
+    }
+    return buildLayoutCertJsObject(sol);
+}
+
+}  // namespace
+
+bool parseLayoutCallArgs(std::span<const Value> args,
+                         ParsedLayoutCall& outCall,
+                         std::string& outErr) {
     if (!hasArg(args, 0)) {
-        return ev::throwError("bro.layout.solve: missing layout specification or variable list");
+        outErr = "missing layout specification or variable list";
+        return false;
     }
 
     if (ev::isFunction(args[0]) || args[0].isString()) {
-        std::string fnSrc, err;
-        if (!extractLayoutFnSource(args[0], fnSrc, err)) {
-            return ev::throwError(("bro.layout.solve: " + err).c_str());
+        outCall.mode = ParsedLayoutCall::Mode::PredicateOnly;
+        if (!extractJsFunctionSource(args[0], outCall.predicateSrc, outErr)) {
+            return false;
         }
-        bronze::check::SolveOptions opts = hasArg(args, 1) ? parseLayoutSolveOptions(args[1])
-                                                           : bronze::check::SolveOptions{};
-        auto sol = bronze::check::solveLayoutPredicate({}, fnSrc, opts);
-        if (sol.status == bronze::check::SolveStatus::Error) {
-            return ev::throwError(("bro.layout.solve: " + sol.error).c_str());
+        if (hasArg(args, 1)) {
+            outCall.predOpts = parseLayoutSolveOptions(args[1]);
         }
-        return buildLayoutSolutionJsObject(sol);
+        return true;
     }
 
     if (!ev::isObject(args[0])) {
-        return ev::throwError("bro.layout.solve: first argument must be an array, object, or function");
+        outErr = "first argument must be an array, object, or function";
+        return false;
     }
 
     ev::Persistent firstArg(args[0]);
     Value lenV = ev::getProperty(firstArg.get(), "length");
     if (lenV.isNumber()) {
+        outCall.mode = ParsedLayoutCall::Mode::VarListPredicate;
         uint32_t n = satCast<uint32_t>(lenV.asNumber());
-        std::vector<std::string> varNames;
-        varNames.reserve(n);
+        outCall.varNames.reserve(n);
         for (uint32_t i = 0; i < n && i < 64; ++i) {
             Value elem = ev::getElement(firstArg.get(), i);
-            varNames.push_back(ev::toUtf8(elem));
+            outCall.varNames.push_back(ev::toUtf8(elem));
         }
         if (!hasArg(args, 1)) {
-            return ev::throwError("bro.layout.solve(vars, constraintFn, opts): missing constraintFn");
+            outErr = "bro.layout.solve(vars, constraintFn, opts): missing constraintFn";
+            return false;
         }
-        std::string fnSrc, err;
-        if (!extractLayoutFnSource(args[1], fnSrc, err)) {
-            return ev::throwError(("bro.layout.solve: " + err).c_str());
+        if (!extractJsFunctionSource(args[1], outCall.predicateSrc, outErr)) {
+            return false;
         }
-        bronze::check::SolveOptions opts = hasArg(args, 2) ? parseLayoutSolveOptions(args[2])
-                                                           : bronze::check::SolveOptions{};
-        auto sol = bronze::check::solveLayoutPredicate(varNames, fnSrc, opts);
-        if (sol.status == bronze::check::SolveStatus::Error) {
-            return ev::throwError(("bro.layout.solve: " + sol.error).c_str());
+        if (hasArg(args, 2)) {
+            outCall.predOpts = parseLayoutSolveOptions(args[2]);
         }
-        return buildLayoutSolutionJsObject(sol);
+        return true;
     }
 
-    bronze::check::LayoutSpec spec;
+    outCall.mode = ParsedLayoutCall::Mode::Spec;
+    auto& spec = outCall.spec;
+
     Value contV = ev::getProperty(firstArg.get(), "container");
     if (contV.isBool() && !contV.asBool()) {
         spec.hasContainer = false;
@@ -294,6 +266,22 @@ Value jsBroLayoutSolve(Value, std::span<const Value> args) {
     if (snapV.isUndefined()) snapV = ev::getProperty(firstArg.get(), "grid");
     if (snapV.isNumber()) spec.globalSnapGrid = jsToInt32(snapV.asNumber());
 
+    Value minV = ev::getProperty(firstArg.get(), "minimize");
+    if (minV.isString()) spec.minimizeExpr = ev::toUtf8(minV);
+
+    Value maxV = ev::getProperty(firstArg.get(), "maximize");
+    if (maxV.isString()) spec.maximizeExpr = ev::toUtf8(maxV);
+
+    Value timeoutV = ev::getProperty(firstArg.get(), "timeoutMs");
+    if (timeoutV.isNumber() && std::isfinite(timeoutV.asNumber()) && timeoutV.asNumber() >= 0.0) {
+        spec.timeoutMs = static_cast<uint64_t>(timeoutV.asNumber());
+    }
+
+    Value maxConfV = ev::getProperty(firstArg.get(), "maxConflicts");
+    if (maxConfV.isNumber() && maxConfV.asNumber() >= 1.0 && maxConfV.asNumber() <= 4294967295.0) {
+        spec.maxConflicts = static_cast<uint32_t>(maxConfV.asNumber());
+    }
+
     Value boxesV = ev::getProperty(firstArg.get(), "boxes");
     if (ev::isObject(boxesV)) {
         ev::Persistent boxesObj(boxesV);
@@ -305,17 +293,17 @@ Value jsBroLayoutSolve(Value, std::span<const Value> args) {
                 spec.boxes.push_back(parseBoxSpecObject("box_" + std::to_string(i), item));
             }
         } else {
-            std::vector<std::string> keys = getLayoutObjectKeys(boxesObj.get());
-            for (const auto& k : keys) {
+            for (const auto& k : getSolveObjectKeys(boxesObj.get())) {
                 Value item = ev::getProperty(boxesObj.get(), k);
                 spec.boxes.push_back(parseBoxSpecObject(k, item));
             }
         }
     } else {
-        std::vector<std::string> keys = getLayoutObjectKeys(firstArg.get());
-        for (const auto& k : keys) {
+        for (const auto& k : getSolveObjectKeys(firstArg.get())) {
             if (k == "container" || k == "nonOverlap" || k == "gap" ||
-                k == "snapGrid" || k == "grid" || k == "constraints" || k == "predicate") {
+                k == "snapGrid" || k == "grid" || k == "constraints" ||
+                k == "predicate" || k == "soft" || k == "minimize" ||
+                k == "maximize" || k == "timeoutMs" || k == "maxConflicts") {
                 continue;
             }
             Value item = ev::getProperty(firstArg.get(), k);
@@ -328,7 +316,7 @@ Value jsBroLayoutSolve(Value, std::span<const Value> args) {
     Value cstrsV = ev::getProperty(firstArg.get(), "constraints");
     if (ev::isFunction(cstrsV)) {
         std::string psrc, perr;
-        if (extractLayoutFnSource(cstrsV, psrc, perr)) spec.predicateFnSource = std::move(psrc);
+        if (extractJsFunctionSource(cstrsV, psrc, perr)) spec.predicateFnSource = std::move(psrc);
     } else if (ev::isObject(cstrsV)) {
         ev::Persistent cArr(cstrsV);
         Value cLenV = ev::getProperty(cArr.get(), "length");
@@ -339,21 +327,73 @@ Value jsBroLayoutSolve(Value, std::span<const Value> args) {
         }
     }
 
-    if (hasArg(args, 1)) {
-        std::string psrc, perr;
-        if (extractLayoutFnSource(args[1], psrc, perr)) {
-            spec.predicateFnSource = std::move(psrc);
+    Value softV = ev::getProperty(firstArg.get(), "soft");
+    if (ev::isObject(softV)) {
+        ev::Persistent softArr(softV);
+        Value sLenV = ev::getProperty(softArr.get(), "length");
+        uint32_t ns = sLenV.isNumber() ? satCast<uint32_t>(sLenV.asNumber()) : 0;
+        for (uint32_t i = 0; i < ns && i < 128; ++i) {
+            Value sItem = ev::getElement(softArr.get(), i);
+            bronze::check::LayoutSoftConstraint sc;
+            if (sItem.isString()) {
+                sc.expr = ev::toUtf8(sItem);
+                sc.label = sc.expr;
+                spec.softConstraints.push_back(std::move(sc));
+            } else if (ev::isObject(sItem)) {
+                ev::Persistent sObj(sItem);
+                Value eV = ev::getProperty(sObj.get(), "expr");
+                if (eV.isString()) {
+                    sc.expr = ev::toUtf8(eV);
+                    Value wV = ev::getProperty(sObj.get(), "weight");
+                    if (wV.isNumber() && wV.asNumber() >= 1.0) {
+                        sc.weight = static_cast<uint64_t>(wV.asNumber());
+                    }
+                    Value lV = ev::getProperty(sObj.get(), "label");
+                    sc.label = lV.isString() ? ev::toUtf8(lV) : sc.expr;
+                    spec.softConstraints.push_back(std::move(sc));
+                }
+            }
         }
     }
 
-    auto sol = bronze::check::solveLayoutSpec(spec);
-    if (sol.status == bronze::check::SolveStatus::Error) {
-        return ev::throwError(("bro.layout.solve: " + sol.error).c_str());
+    if (hasArg(args, 1)) {
+        std::string psrc, perr;
+        if (extractJsFunctionSource(args[1], psrc, perr)) {
+            spec.predicateFnSource = std::move(psrc);
+        }
     }
-    return buildLayoutSolutionJsObject(sol);
+    return true;
 }
 
-}  // namespace
+Value buildLayoutSolutionJsObject(const bronze::check::LayoutSolution& sol) {
+    if (!sol.sat()) return ev::null();
+    ObjectBuilder out;
+    ev::Persistent stStr(ev::fromUtf8("sat"));
+    out.set("status", stStr.get());
+    out.set("sat", ev::fromBool(true));
+    out.set("solveTimeMs", ev::fromDouble(sol.solveTimeMs));
+    populateSatLayoutFields(out, sol);
+    return out.get();
+}
+
+Value buildLayoutCertJsObject(const bronze::check::LayoutSolution& sol) {
+    ObjectBuilder out;
+    const char* st = sol.sat() ? "sat" : (sol.unsat() ? "unsat" : "unknown");
+    ev::Persistent stStr(ev::fromUtf8(st));
+    out.set("status", stStr.get());
+    out.set("sat", ev::fromBool(sol.sat()));
+    out.set("unsat", ev::fromBool(sol.unsat()));
+    out.set("solveTimeMs", ev::fromDouble(sol.solveTimeMs));
+    if (sol.sat()) {
+        populateSatLayoutFields(out, sol);
+    } else {
+        out.set("boxes", ev::null());
+        out.set("vars", ev::null());
+        ev::Persistent coreArr(makeLayoutStringArray(sol.unsatCore));
+        out.set("unsatCore", coreArr.get());
+    }
+    return out.get();
+}
 
 void attachBroLayoutApis(Value broObj) {
     if (!ev::isObject(broObj)) return;
@@ -361,6 +401,8 @@ void attachBroLayoutApis(Value broObj) {
     ObjectBuilder layoutNs;
     layoutNs.set("available", ev::fromBool(true));
     layoutNs.def("solve", 3, jsBroLayoutSolve);
+    layoutNs.def("solveWithCert", 3, jsBroLayoutSolveWithCert);
+    attachBroLayoutAsyncApis(layoutNs.get());
     bro.set("layout", layoutNs.get());
 }
 

@@ -1,19 +1,65 @@
 #pragma once
 
 #include "embed/embed.h"
+#include "check/layout_solver.h"
+#include "check/solve_fn.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace bro::bronze_host {
 
-// Attaches the symbolic runtime & formal verification APIs onto `broObj`:
-//   - `bro.solve(fn, opts)` / `bro.solveAll(fn, maxSolutions, opts)` / `bro.solveWithCert(fn, opts)` (#128)
-//   - `bro.optimize(fn, opts)` (#129)
-//   - `bro.fuzz(fn, opts)` (#133)
-//   - `bro.prove(fn, opts)` (#135)
-//   - `bro.layout.solve(specOrVars, constraintFnOrOpts, opts)` (#137)
-//   - `bro.superoptimize(fnOrSource, opts)` (#142)
-//   - `bro.rewriteSource(fnOrSource, opts)` (#143)
+struct SolveJsFormatOpts {
+    bool preferBigInt = false;
+    bool isUnsigned = false;
+    bool use64Bit = false;
+};
+
+struct ParsedLayoutCall {
+    enum class Mode : uint8_t { Spec, PredicateOnly, VarListPredicate };
+    Mode mode = Mode::Spec;
+    bronze::check::LayoutSpec spec;
+    std::vector<std::string> varNames;
+    std::string predicateSrc;
+    bronze::check::SolveOptions predOpts;
+};
+
+// Shared helpers implemented in host_solve_opts.cpp
+bool extractJsFunctionSource(bronze::Value fnOrStr, std::string& outSource, std::string& outErr);
+std::vector<std::string> getSolveObjectKeys(bronze::Value obj);
+bool parseSolveOptions(bronze::Value optsVal,
+                       bronze::check::SolveOptions& opts,
+                       SolveJsFormatOpts& fmtOpts,
+                       std::string& errOut);
+
+bronze::Value makeInt64JsArray(const std::vector<int64_t>& vals);
+bronze::Value makeSolveIntValue(int64_t val, const SolveJsFormatOpts& fmt);
+bronze::Value buildSolveResultJs(const bronze::check::SolveResult& res,
+                                 const SolveJsFormatOpts& fmt);
+bronze::Value buildSolveWithCertJs(const bronze::check::SolveResult& res,
+                                   const SolveJsFormatOpts& fmt);
+bronze::Value buildSolveAllJs(const bronze::check::SolveAllResult& all,
+                              const SolveJsFormatOpts& fmt);
+
+// Shared helpers implemented in host_solve_layout.cpp
+bool parseLayoutCallArgs(std::span<const bronze::Value> args,
+                         ParsedLayoutCall& outCall,
+                         std::string& outErr);
+bronze::Value buildLayoutSolutionJsObject(const bronze::check::LayoutSolution& sol);
+bronze::Value buildLayoutCertJsObject(const bronze::check::LayoutSolution& sol);
+
+// Attachment & async lifecycle hooks
 void attachBroSolveApis(bronze::Value broObj);
 void attachBroLayoutApis(bronze::Value broObj);
 void attachBroRewriteApis(bronze::Value broObj);
+void attachBroSolveAsyncApis(bronze::Value broObj);
+void attachBroLayoutAsyncApis(bronze::Value layoutObj);
+
+void drainSolveAsyncCompletions();
+bool hasSolveAsyncInFlight();
+void cancelSolveAsyncForReload();
 
 }  // namespace bro::bronze_host

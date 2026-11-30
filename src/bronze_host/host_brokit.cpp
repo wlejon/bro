@@ -46,6 +46,7 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
+#include "bronze_host/host_solve.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_html_interfaces.h"
@@ -284,6 +285,7 @@ void installBrokitGlobals(engine::Engine& engine) {
 }
 
 void pumpBrokitTicks() {
+    drainSolveAsyncCompletions();
     if (!g_pumps) return;
     callTick(g_pumps->fetchTick, "__brokit_fetch_tick");
     callTick(g_pumps->wsTick, "__brokit_ws_tick");
@@ -322,6 +324,7 @@ void drainMicrotasksAndLocalFetches(bool always) {
 }
 
 bool brokitHasWorkInFlight() {
+    if (hasSolveAsyncInFlight()) return true;
     if (!g_pumps) return false;
     // Only requests that complete: brokit's websocket, net and fs.watch
     // predicates are true for as long as a socket or a watcher is merely
