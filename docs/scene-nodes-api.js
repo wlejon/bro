@@ -1002,7 +1002,16 @@ class SceneNode {
   detachAudioEmitter() {}
 
   /**
-   * @param {Object} mat
+   * Change a mesh's (or instanced mesh's) material after creation. Only the
+   * keys given change: `metallic`, `roughness`, `emissive` (numbers), `color`
+   * and `emissiveColor` (a CSS colour or [r, g, b(, a)] in 0..1, as createMesh
+   * takes them). Other node types ignore it.
+   *
+   * @example
+   * sphere.setMaterial({ color: '#a0c8ff', roughness: 0.3 });
+   *
+   * @param {{metallic?: number, roughness?: number, emissive?: number,
+   *          color?: (string|number[]), emissiveColor?: (string|number[])}} mat
    * @returns {SceneNode}
    */
   setMaterial(mat) {}

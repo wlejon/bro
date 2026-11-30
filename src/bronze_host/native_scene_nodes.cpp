@@ -275,6 +275,20 @@ Value nodeSetMaterial(Value self, std::span<const Value> args) {
     apply("metallic", &scene::MeshNode::setMetallic, &scene::InstancedMeshNode::setMetallic);
     apply("roughness", &scene::MeshNode::setRoughness, &scene::InstancedMeshNode::setRoughness);
     apply("emissive", &scene::MeshNode::setEmissive, &scene::InstancedMeshNode::setEmissive);
+    // Colours, in createMesh's forms (CSS string or [r, g, b(, a)]).
+    auto applyColor = [&](const char* key, auto&& set) {
+        float r = 1, g = 1, b = 1, a = 1;
+        if (parseColorValue(ev::getProperty(opts.get(), key), r, g, b, a)) set(r, g, b, a);
+    };
+    const bool mesh = n->type() == scene::SceneNode::Type::Mesh;
+    applyColor("color", [&](float r, float g, float b, float a) {
+        if (mesh) static_cast<scene::MeshNode*>(n)->setColor(r, g, b, a);
+        else static_cast<scene::InstancedMeshNode*>(n)->setColor(r, g, b, a);
+    });
+    applyColor("emissiveColor", [&](float r, float g, float b, float) {
+        if (mesh) static_cast<scene::MeshNode*>(n)->setEmissiveColor(r, g, b);
+        else static_cast<scene::InstancedMeshNode*>(n)->setEmissiveColor(r, g, b);
+    });
     return self;
 }
 
