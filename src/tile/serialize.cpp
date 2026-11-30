@@ -1,6 +1,9 @@
 #include "tile/serialize.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace bro::tile {

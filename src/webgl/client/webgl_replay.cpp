@@ -7,7 +7,9 @@
 #include "webgl/vulkan/webgl_vk_context.h"
 
 #include <cstdlib>
+#include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace bro::webgl {
@@ -36,19 +38,24 @@ std::string payloadString(const PayloadView& p) {
     return std::string(static_cast<const char*>(p.data), static_cast<size_t>(p.bytes));
 }
 
+// Takes a source upload's counted bytes off the ring's total once replayed. At
+// namespace scope: Apple clang never emits the destructor of a class local to
+// a generic lambda inside a function template, and libbro fails to link.
+struct CountGuard {
+    WebGLReplayState& state;
+    size_t counted;
+    ~CountGuard() {
+        if (counted) state.blobBytes.fetch_sub(counted, std::memory_order_release);
+    }
+};
+
 // A DOM-source upload: the pixels it holds go once replayed.
 template <class... Ts, class F>
 void replaySource(vk::WebGLVkContext* gl, const uint8_t* rec, WebGLReplayState& state, TypeList<Ts...>, F&& f) {
     cmd::decodeArgs<Ts...>(rec, [&](auto... a) {
         void* held = std::get<sizeof...(Ts) - 1>(std::make_tuple(a...));
         std::unique_ptr<rec::PixelRef> ref(static_cast<rec::PixelRef*>(held));
-        struct CountGuard {
-            WebGLReplayState& state;
-            size_t counted;
-            ~CountGuard() {
-                if (counted) state.blobBytes.fetch_sub(counted, std::memory_order_release);
-            }
-        } guard{state, ref->counted};
+        CountGuard guard{state, ref->counted};
         if (gl) f(*ref, a...);
     });
 }
