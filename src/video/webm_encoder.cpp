@@ -247,12 +247,35 @@ public:
             return false;
         }
         if (srcStride <= 0) srcStride = cfg_.width * 4;
+        return queueFrame(rgba, srcStride, static_cast<size_t>(cfg_.width) * 4, cfg_.height);
+    }
 
-        // The frame is copied and encoded on the encoder's thread, so the
-        // caller goes on to its next frame (a renderer keeps its GPU busy
-        // rather than idling through the encode). An encode that failed says
-        // so at the next frame or at finish().
-        const size_t row = static_cast<size_t>(cfg_.width) * 4;
+    bool takesNV12() const override { return hwInited_; }
+
+    bool addFrameNV12(const uint8_t* nv12) override {
+        if (!hwInited_ || !writerOpen_) {
+            setErr("NV12 frames are the hardware encoder's (codec 'av1')");
+            return false;
+        }
+        if (!nv12) {
+            setErr("null nv12 pointer");
+            return false;
+        }
+        if (finished_) {
+            setErr("addFrameNV12 after finish");
+            return false;
+        }
+        // Y rows then CbCr rows, all `width` bytes: one run of rows.
+        return queueFrame(nv12, cfg_.width, static_cast<size_t>(cfg_.width), cfg_.height + cfg_.height / 2);
+    }
+
+private:
+    // The frame is copied and encoded on the encoder's thread, so the caller
+    // goes on to its next frame (a renderer keeps its GPU busy rather than
+    // idling through the encode). An encode that failed says so at the next
+    // frame or at finish(). Its size says its format: width x height x 4 is
+    // RGBA, x 1.5 NV12.
+    bool queueFrame(const uint8_t* src, int srcStride, size_t row, int rows) {
         std::vector<uint8_t> frame;
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
@@ -266,10 +289,14 @@ public:
                 spare_.pop_back();
             }
         }
-        frame.resize(row * static_cast<size_t>(cfg_.height));
-        for (int y = 0; y < cfg_.height; ++y)
-            std::memcpy(frame.data() + row * static_cast<size_t>(y),
-                        rgba + static_cast<size_t>(srcStride) * static_cast<size_t>(y), row);
+        frame.resize(row * static_cast<size_t>(rows));
+        if (static_cast<size_t>(srcStride) == row) {
+            std::memcpy(frame.data(), src, frame.size());
+        } else {
+            for (int y = 0; y < rows; ++y)
+                std::memcpy(frame.data() + row * static_cast<size_t>(y),
+                            src + static_cast<size_t>(srcStride) * static_cast<size_t>(y), row);
+        }
         {
             std::lock_guard<std::mutex> lock(queueMutex_);
             queue_.push_back(std::move(frame));
@@ -279,6 +306,7 @@ public:
         return true;
     }
 
+public:
     bool addAudioFramesPCM(const float* interleaved, int frameCount) override {
         if (!opusEnc_) return true;  // no audio track configured — silent no-op
         if (finished_) {
@@ -515,9 +543,11 @@ private:
         brovideo::Frame f;
         f.width = static_cast<uint32_t>(cfg_.width);
         f.height = static_cast<uint32_t>(cfg_.height);
+        // (Its size says which: addFrameNV12's frames are 1.5 bytes a pixel.)
+        const bool nv12 = rgba.size() == static_cast<size_t>(cfg_.width) * cfg_.height * 3 / 2;
         f.cpu = rgba.data();
-        f.cpu_stride = static_cast<uint32_t>(cfg_.width) * 4;
-        f.cpu_format = brovideo::PixelFormat::RGBA8;
+        f.cpu_stride = static_cast<uint32_t>(cfg_.width) * (nv12 ? 1 : 4);
+        f.cpu_format = nv12 ? brovideo::PixelFormat::NV12 : brovideo::PixelFormat::RGBA8;
         f.pts_ns = static_cast<int64_t>(ptsNs);
         const uint64_t kfEvery = std::max<uint64_t>(1, static_cast<uint64_t>(cfg_.keyframeIntervalSec) *
                                                            static_cast<uint64_t>(cfg_.fpsNum) /

@@ -551,6 +551,20 @@ public:
     static std::string screenCaptureRequestPath();
     bool screenshot(const std::string& path, int x, int y, int w, int h);
     std::vector<uint8_t> capturePixels();
+    /// capturePixels without waiting for the GPU: the frame is rendered and
+    /// submitted, and its readback held under `held` for takeHeldCapture,
+    /// which a recording calls a frame later, so the copy waits on a frame
+    /// the GPU has finished while the next one renders. A frame with no GPU
+    /// layers has its pixels now: they are returned and `held` is 0. `nv12`:
+    /// read the held frame back as NV12 (a hardware video encoder's input),
+    /// converted on the GPU, where its size allows (VulkanPresenter::
+    /// requestNv12Readback).
+    std::vector<uint8_t> captureHeld(uint64_t& held, bool nv12 = false);
+    /// A held capture's pixels (waiting for its frame if it is not done) into
+    /// `out`, RGBA8 or, where `nv12` comes back set, NV12; false for an
+    /// unknown id.
+    bool takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, bool& nv12);
+    void dropHeldCapture(uint64_t held);
     double gpuFrameMs(bool wait = true);
     /// The GPU milliseconds a frame's refinement (the background work held
     /// for the gap after it: render::VulkanCompute::beginBackground) may

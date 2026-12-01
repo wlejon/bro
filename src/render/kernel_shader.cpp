@@ -15,6 +15,7 @@
 #include "present.bk.src.h"
 #include "frame_diff.bk.src.h"
 #include "kernel_canvas.bk.src.h"
+#include "rgba_to_nv12.bk.src.h"
 
 namespace bro::render {
 
@@ -33,6 +34,9 @@ KernelShader renderKernelShader(RenderKernelSource source, const char* entry, st
     } else if (source == RenderKernelSource::KernelCanvas) {
         file = "kernel_canvas.bk";
         text = kBkKernelCanvasSrc;
+    } else if (source == RenderKernelSource::RgbaToNv12) {
+        file = "rgba_to_nv12.bk";
+        text = kBkRgbaToNv12Src;
     }
     brokernel::Compiler compiler;
     brokernel::CompileOptions opts;

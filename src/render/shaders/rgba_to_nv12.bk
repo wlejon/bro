@@ -1,0 +1,57 @@
+// VulkanPresenter's NV12 readback (a hardware video encoder's input): the
+// composited RGBA frame as BT.709 limited range NV12, Y then interleaved
+// CbCr at half size, the 2 x 2 averaged chroma centre-sited. The integer
+// math is brovideo's CPU conversion's, so the two give the same bytes.
+// One invocation per 4 x 2 block: one word of Y on each row, one of CbCr.
+
+struct Nv12Push {
+    width: i32,
+    height: i32,
+    words_per_row: i32,   // width / 4
+    pad: i32,
+}
+
+@binding(0, 0) var frame: sampler2d<vec4<f32>>;
+@binding(0, 1) var out: buffer<u32>;
+
+fn rgb8(p: vec2<i32>) -> vec3<i32> {
+    let c = frame.fetch(p, 0).xyz;
+    return vec3<i32>((c.x * 255.0 + 0.5) as i32, (c.y * 255.0 + 0.5) as i32, (c.z * 255.0 + 0.5) as i32);
+}
+
+fn luma(c: vec3<i32>) -> u32 {
+    return (16 + ((11966 * c.x + 40254 * c.y + 4063 * c.z + 32768) >> 16)) as u32;
+}
+
+// The Cb and Cr bytes of a 2 x 2 block's summed RGB, packed Cb | Cr << 8.
+fn chroma(s: vec3<i32>) -> u32 {
+    let cb = clamp(128 + ((-1650 * s.x - 5549 * s.y + 7199 * s.z + 32768) >> 16), 16, 240);
+    let cr = clamp(128 + ((7199 * s.x - 6539 * s.y - 660 * s.z + 32768) >> 16), 16, 240);
+    return (cb as u32) | ((cr as u32) << 8u);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn rgba_to_nv12_comp(u: Nv12Push) {
+    let b = global_id().xy;
+    if (b.x >= u.words_per_row || b.y * 2 >= u.height) {
+        return;
+    }
+    let x0 = b.x * 4;
+    let y0 = b.y * 2;
+    var top = 0u;
+    var bottom = 0u;
+    var uv = 0u;
+    for (var i = 0; i < 2; i = i + 1) {
+        let a0 = rgb8(vec2<i32>(x0 + i * 2, y0));
+        let a1 = rgb8(vec2<i32>(x0 + i * 2 + 1, y0));
+        let c0 = rgb8(vec2<i32>(x0 + i * 2, y0 + 1));
+        let c1 = rgb8(vec2<i32>(x0 + i * 2 + 1, y0 + 1));
+        let shift = (i * 16) as u32;
+        top = top | (luma(a0) << shift) | (luma(a1) << (shift + 8u));
+        bottom = bottom | (luma(c0) << shift) | (luma(c1) << (shift + 8u));
+        uv = uv | (chroma(a0 + a1 + c0 + c1) << shift);
+    }
+    out[y0 * u.words_per_row + b.x] = top;
+    out[(y0 + 1) * u.words_per_row + b.x] = bottom;
+    out[u.height * u.words_per_row + b.y * u.words_per_row + b.x] = uv;
+}

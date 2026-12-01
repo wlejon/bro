@@ -583,7 +583,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
 // Headless capture of the composited frame as RGBA8. A frame that is only the
 // CPU composite is read straight from it; one with GPU layers is composited by
 // the presenter and read back, in one submission and one wait.
-std::vector<uint8_t> Engine::readCompositedFrame() {
+std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
     pipelinePresentedLast_ = false;  // the presenter's readback (or the CPU frame) is this capture now
     const bool cpuOnly = frameImages_.empty();
     if (cpuOnly) frameSegmentCanvas();  // a frame nothing was drawn into is black
@@ -591,6 +591,15 @@ std::vector<uint8_t> Engine::readCompositedFrame() {
     if (!cpuOnly && vulkanPresenter_ && vulkanPresenter_->isHeadless()) {
         std::vector<uint8_t> pixels;
         uint32_t w = 0, h = 0;
+        if (held) {
+            // Submitted, read later (takeHeldCapture): nothing waits here.
+            const bool presented = vulkanPresenter_->present(frame);
+            frameSkiaImages_.clear();
+            if (presented) *held = vulkanPresenter_->holdReadback();
+            if (*held) return {};
+            LOG_ERROR("Engine: GPU frame composite failed");
+            return {};
+        }
         const bool ok = vulkanPresenter_->present(frame) && vulkanPresenter_->readbackPixels(pixels, w, h);
         frameSkiaImages_.clear();
         if (ok) {

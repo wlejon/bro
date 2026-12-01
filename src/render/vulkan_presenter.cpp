@@ -1,4 +1,5 @@
 #include "render/vulkan_presenter.h"
+#include "render/kernel_shader.h"
 #include "render/pixel_convert.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
@@ -15,6 +16,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <utility>
 
 namespace bro::render {
 
@@ -133,6 +136,7 @@ void VulkanPresenter::cleanup() {
     if (context_.device() == VK_NULL_HANDLE) return;
     context_.queue().waitIdle();
     destroyBlendResources();
+    destroyNv12Pipeline();
     destroyImageNow(offscreen_);
     if (readbackBuffer_ != VK_NULL_HANDLE) context_.destroyBuffer(readbackBuffer_, readbackAllocId_);
     readbackBuffer_ = VK_NULL_HANDLE;
@@ -140,6 +144,10 @@ void VulkanPresenter::cleanup() {
     readbackMapped_ = nullptr;
     readbackSize_ = 0;
     readbackTicket_ = 0;
+    for (auto& [id, held] : heldReadbacks_) context_.destroyBuffer(held.buf.buffer, held.buf.allocId);
+    heldReadbacks_.clear();
+    for (auto& spare : spareReadbacks_) context_.destroyBuffer(spare.buffer, spare.allocId);
+    spareReadbacks_.clear();
 }
 
 bool VulkanPresenter::ensureImage(Image& img, uint32_t width, uint32_t height, VkFormat format,
@@ -193,6 +201,21 @@ void VulkanPresenter::destroyImageNow(Image& img) {
 
 bool VulkanPresenter::ensureReadbackBuffer(VkDeviceSize size) {
     if (readbackBuffer_ != VK_NULL_HANDLE && readbackSize_ >= size) return true;
+    // A buffer a held readback gave back, big enough: no allocation.
+    if (readbackBuffer_ == VK_NULL_HANDLE) {
+        for (size_t i = 0; i < spareReadbacks_.size(); ++i) {
+            if (spareReadbacks_[i].size < size) continue;
+            const ReadbackBuffer b = spareReadbacks_[i];
+            spareReadbacks_.erase(spareReadbacks_.begin() + static_cast<std::ptrdiff_t>(i));
+            readbackBuffer_ = b.buffer;
+            readbackMemory_ = b.memory;
+            readbackOffset_ = b.offset;
+            readbackAllocId_ = b.allocId;
+            readbackMapped_ = b.mapped;
+            readbackSize_ = b.size;
+            return true;
+        }
+    }
     if (readbackBuffer_ != VK_NULL_HANDLE) {
         VulkanContext* ctx = &context_;
         VkBuffer buf = readbackBuffer_;
@@ -208,12 +231,12 @@ bool VulkanPresenter::ensureReadbackBuffer(VkDeviceSize size) {
     // a 1080p capture (frame and readback) took ~41 ms on an RTX 4090, ~4 ms
     // from cached memory.
     const bool made =
-        context_.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        context_.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
                                   VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                               readbackBuffer_, readbackMemory_, readbackOffset_, readbackAllocId_,
                               readbackMapped_) ||
-        context_.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        context_.createBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                               readbackBuffer_, readbackMemory_, readbackOffset_, readbackAllocId_,
                               readbackMapped_);
@@ -468,10 +491,14 @@ bool VulkanPresenter::presentOffscreen(const PresentFrame& frame) {
 
     VkCommandBuffer cmd = frames.beginCommands();
     if (cmd == VK_NULL_HANDLE) return false;
-    // The previous present's readback copy read this image (TRANSFER).
+    // The previous present's readback read this image: the copy (TRANSFER),
+    // or the NV12 conversion (COMPUTE).
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    const bool recorded = recordFrame(cmd, frame, target, VK_PIPELINE_STAGE_TRANSFER_BIT, layout) &&
-                          recordReadback(cmd, target, layout);
+    const bool nv12 = std::exchange(nv12Next_, false) && !nv12Failed_ && w % 4 == 0 && h % 2 == 0;
+    const bool recorded =
+        recordFrame(cmd, frame, target, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    layout) &&
+        (nv12 && ensureNv12Pipeline() ? recordNv12Readback(cmd, target, layout) : recordReadback(cmd, target, layout));
 
     const uint64_t ticket = frames.submit(cmd);
     if (ticket == 0 || !recorded) return false;
@@ -488,17 +515,17 @@ bool VulkanPresenter::recordReadback(VkCommandBuffer cmd, const Target& target, 
     layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
     // One readback buffer serves every present, and the previous frame's copy
-    // into it may still be in flight (frames in flight): order this copy after
-    // every transfer write submitted before it.
+    // (or NV12 conversion) into it may still be in flight (frames in flight):
+    // order this copy after every write of either submitted before it.
     VkBufferMemoryBarrier afterPrevious{};
     afterPrevious.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-    afterPrevious.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    afterPrevious.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     afterPrevious.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     afterPrevious.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     afterPrevious.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     afterPrevious.buffer = readbackBuffer_;
     afterPrevious.size = bytes;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                          0, nullptr, 1, &afterPrevious, 0, nullptr);
 
     VkBufferImageCopy region{};
@@ -519,11 +546,143 @@ bool VulkanPresenter::recordReadback(VkCommandBuffer cmd, const Target& target, 
     readbackW_ = target.width;
     readbackH_ = target.height;
     readbackBgra_ = isBgraFormat(target.format);
+    readbackNv12_ = false;
+    return true;
+}
+
+namespace {
+struct Nv12Push {
+    int32_t width, height, wordsPerRow, pad;
+};
+}  // namespace
+
+bool VulkanPresenter::ensureNv12Pipeline() {
+    if (nv12Pipeline_ != VK_NULL_HANDLE) return true;
+    if (nv12Failed_) return false;
+    nv12Failed_ = true;  // until it is made
+    VkDevice dev = context_.device();
+    std::string log;
+    const KernelShader shader = renderKernelShader(RenderKernelSource::RgbaToNv12, "rgba_to_nv12_comp", &log);
+    if (!shader) {
+        LOG_WARN("VulkanPresenter: the NV12 readback shader does not compile: %s", log.c_str());
+        return false;
+    }
+    VkSamplerCreateInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    si.magFilter = VK_FILTER_NEAREST;
+    si.minFilter = VK_FILTER_NEAREST;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    nv12Sampler_ = context_.sampler(si);
+    if (nv12Sampler_ == VK_NULL_HANDLE) return false;
+
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for (uint32_t i = 0; i < 2; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        bindings[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    }
+    VkDescriptorSetLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    li.bindingCount = 2;
+    li.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(dev, &li, nullptr, &nv12SetLayout_) != VK_SUCCESS) {
+        nv12SetLayout_ = VK_NULL_HANDLE;
+        return false;
+    }
+    VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Nv12Push)};
+    VkPipelineLayoutCreateInfo pli{};
+    pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &nv12SetLayout_;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &pcr;
+    if (vkCreatePipelineLayout(dev, &pli, nullptr, &nv12PipelineLayout_) != VK_SUCCESS) {
+        nv12PipelineLayout_ = VK_NULL_HANDLE;
+        return false;
+    }
+    VkShaderModuleCreateInfo mi{};
+    mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    mi.codeSize = shader.spirv.size() * sizeof(uint32_t);
+    mi.pCode = shader.spirv.data();
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(dev, &mi, nullptr, &module) != VK_SUCCESS) return false;
+    VkComputePipelineCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = module;
+    ci.stage.pName = shader.entry.c_str();
+    ci.layout = nv12PipelineLayout_;
+    const VkResult made = vkCreateComputePipelines(dev, context_.pipelineCache(), 1, &ci, nullptr, &nv12Pipeline_);
+    vkDestroyShaderModule(dev, module, nullptr);
+    if (made != VK_SUCCESS) {
+        LOG_WARN("VulkanPresenter: creating the NV12 readback pipeline failed");
+        nv12Pipeline_ = VK_NULL_HANDLE;
+        return false;
+    }
+    nv12Failed_ = false;
+    return true;
+}
+
+void VulkanPresenter::destroyNv12Pipeline() {
+    VkDevice dev = context_.device();
+    if (nv12Pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(dev, nv12Pipeline_, nullptr);
+    if (nv12PipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, nv12PipelineLayout_, nullptr);
+    if (nv12SetLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(dev, nv12SetLayout_, nullptr);
+    nv12Pipeline_ = VK_NULL_HANDLE;
+    nv12PipelineLayout_ = VK_NULL_HANDLE;
+    nv12SetLayout_ = VK_NULL_HANDLE;
+    nv12Sampler_ = VK_NULL_HANDLE;
+}
+
+// The frame converted to NV12 by a compute pass writing the readback buffer
+// itself; `layout` becomes SHADER_READ_ONLY.
+bool VulkanPresenter::recordNv12Readback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout) {
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(target.width) * target.height * 3 / 2;
+    if (!ensureReadbackBuffer(bytes)) return false;
+    VkDescriptorSet set = context_.frames().allocDescriptorSet(nv12SetLayout_);
+    if (set == VK_NULL_HANDLE) return false;
+    cmdTransitionImage(cmd, target.image, colorRange(), layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    VkDescriptorImageInfo image{nv12Sampler_, target.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorBufferInfo buf{readbackBuffer_, 0, bytes};
+    VkWriteDescriptorSet writes[2]{};
+    for (uint32_t i = 0; i < 2; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = set;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+    }
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[0].pImageInfo = &image;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[1].pBufferInfo = &buf;
+    vkUpdateDescriptorSets(context_.device(), 2, writes, 0, nullptr);
+
+    // Any earlier write into this buffer (a copy or conversion still in flight).
+    cmdBufferBarrier(cmd, readbackBuffer_, 0, bytes, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                     VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, nv12Pipeline_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, nv12PipelineLayout_, 0, 1, &set, 0, nullptr);
+    const Nv12Push pc{static_cast<int32_t>(target.width), static_cast<int32_t>(target.height),
+                      static_cast<int32_t>(target.width / 4), 0};
+    vkCmdPushConstants(cmd, nv12PipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(cmd, (target.width / 4 + 15) / 16, (target.height / 2 + 15) / 16, 1);
+    cmdBufferBarrier(cmd, readbackBuffer_, 0, bytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    readbackW_ = target.width;
+    readbackH_ = target.height;
+    readbackBgra_ = false;
+    readbackNv12_ = true;
     return true;
 }
 
 bool VulkanPresenter::readbackPixels(std::vector<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight) {
-    if (readbackTicket_ == 0 || !readbackMapped_) return false;
+    if (readbackTicket_ == 0 || !readbackMapped_ || readbackNv12_) return false;
     if (!context_.queue().wait(readbackTicket_)) return false;
     const size_t rowBytes = static_cast<size_t>(readbackW_) * 4;
     outPixels.resize(rowBytes * readbackH_);
@@ -531,6 +690,71 @@ bool VulkanPresenter::readbackPixels(std::vector<uint8_t>& outPixels, uint32_t& 
     outWidth = readbackW_;
     outHeight = readbackH_;
     return true;
+}
+
+uint64_t VulkanPresenter::holdReadback() {
+    if (readbackTicket_ == 0 || !readbackMapped_) return 0;
+    HeldReadback held;
+    held.buf = {readbackBuffer_, readbackMemory_, readbackOffset_, readbackAllocId_, readbackMapped_, readbackSize_};
+    held.ticket = readbackTicket_;
+    held.w = readbackW_;
+    held.h = readbackH_;
+    held.bgra = readbackBgra_;
+    held.nv12 = readbackNv12_;
+    const uint64_t id = nextHeldReadback_++;
+    heldReadbacks_.emplace_back(id, held);
+    // The next present copies into another buffer (a spare, else a new one).
+    readbackBuffer_ = VK_NULL_HANDLE;
+    readbackMemory_ = VK_NULL_HANDLE;
+    readbackOffset_ = 0;
+    readbackAllocId_ = 0;
+    readbackMapped_ = nullptr;
+    readbackSize_ = 0;
+    readbackTicket_ = 0;
+    return id;
+}
+
+bool VulkanPresenter::takeHeldReadback(uint64_t id, std::vector<uint8_t>& outPixels, uint32_t& outWidth,
+                                       uint32_t& outHeight, bool* nv12) {
+    auto it = std::find_if(heldReadbacks_.begin(), heldReadbacks_.end(), [&](const auto& e) { return e.first == id; });
+    if (it == heldReadbacks_.end()) return false;
+    const HeldReadback held = it->second;
+    heldReadbacks_.erase(it);
+    const bool done = context_.queue().wait(held.ticket);
+    if (nv12) *nv12 = held.nv12;
+    if (done && held.nv12) {
+        // (The caller's vector keeps its capacity: no page faults a frame.)
+        const size_t bytes = static_cast<size_t>(held.w) * held.h * 3 / 2;
+        outPixels.resize(bytes);
+        std::memcpy(outPixels.data(), held.buf.mapped, bytes);
+        outWidth = held.w;
+        outHeight = held.h;
+        spareReadbacks_.push_back(held.buf);
+    } else if (done) {
+        const size_t rowBytes = static_cast<size_t>(held.w) * 4;
+        outPixels.resize(rowBytes * held.h);
+        copyPixels32(outPixels.data(), rowBytes, held.buf.mapped, rowBytes, held.w, held.h, held.bgra);
+        outWidth = held.w;
+        outHeight = held.h;
+        spareReadbacks_.push_back(held.buf);
+    } else {
+        // (Not known to be finished with: retired once the frame ring is.)
+        VulkanContext* ctx = &context_;
+        const VkBuffer buf = held.buf.buffer;
+        const uint64_t alloc = held.buf.allocId;
+        context_.frames().defer([ctx, buf, alloc]() { ctx->destroyBuffer(buf, alloc); });
+    }
+    return done;
+}
+
+void VulkanPresenter::dropHeldReadback(uint64_t id) {
+    auto it = std::find_if(heldReadbacks_.begin(), heldReadbacks_.end(), [&](const auto& e) { return e.first == id; });
+    if (it == heldReadbacks_.end()) return;
+    VulkanContext* ctx = &context_;
+    const VkBuffer buf = it->second.buf.buffer;
+    const uint64_t alloc = it->second.buf.allocId;
+    heldReadbacks_.erase(it);
+    context_.frames().defer([ctx, buf, alloc]() { ctx->destroyBuffer(buf, alloc); });
 }
 
 bool VulkanPresenter::presentSurface(SkSurface* surface) {

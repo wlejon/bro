@@ -155,6 +155,15 @@ for (let i = 0; i < 60; i++) {
 // overlay) — same pixel source as screenshot() — and encode it. Use this
 // when the app draws part of its UI as DOM elements that addCanvasFrame
 // would miss. Viewport size must match encoder size.
+//
+// It does not wait for the GPU: the frame is rendered and submitted, and
+// read back when the next frame is added (or at finish), by which time the
+// GPU is done with it, so a recording loop keeps the GPU busy rather than
+// idling on each readback. With codec 'av1' the frame is converted to the
+// hardware encoder's NV12 on the GPU, before the copy (a third of the bytes,
+// and no conversion on the CPU): 2560x1440 at render scale 2 records at
+// ~96 fps on an RTX 4090. In a recording loop move the clock with
+// advanceTime alone: a flush() after it renders the 3D scene a second time.
 
 enc.addViewportFrame();
 

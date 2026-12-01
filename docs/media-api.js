@@ -106,7 +106,9 @@ class VideoEncoder {
   addCanvasFrame(canvas) {}
 
   /**
-   *  Snapshot and encode full composited viewport frame.
+   *  Snapshot and encode full composited viewport frame. The readback is
+   *  taken when the next frame is added (or at finish), not waited for now;
+   *  with codec 'av1' the frame becomes NV12 on the GPU. See video-api.js.
    */
   addViewportFrame() {}
 

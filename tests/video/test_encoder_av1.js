@@ -72,5 +72,25 @@ const has = (bytes, s) => {
         assert(bytes[cp + 7] === 0x0A, 'av1C carries the sequence header OBU, got 0x' + bytes[cp + 7].toString(16));
         console.log(`test_encoder_av1: ${N} frames, ${bytes.length} bytes by ${enc.backend}`);
         fs.unlinkSync(p);
+
+        // The viewport: each frame's readback held until the next is added
+        // and read back as NV12, converted on the GPU. Every frame reaches
+        // the file, the last one at finish(), and an addFrameRGBA between
+        // two keeps its place after the held one.
+        document.body.style.margin = '0';
+        document.body.innerHTML = '<div style="width:50%;height:100%;background:#3c8ad2"></div>';
+        const vw = innerWidth * devicePixelRatio, vh = innerHeight * devicePixelRatio;
+        const pv = tmp('av1_viewport');
+        const ev = new VideoEncoder({ path: pv, width: vw, height: vh, fps: FPS, codec: 'av1', bitrateKbps: 4000 });
+        const solid = new Uint8Array(vw * vh * 4).fill(200);
+        for (let f = 0; f < 20; ++f) {
+            advanceTime(33);
+            if (f === 10) ev.addFrameRGBA(solid);
+            ev.addViewportFrame();
+        }
+        assert(ev.finish() !== false, 'av1 viewport finish ok: ' + ev.lastError);
+        assert(ev.framesWritten === 21, `av1 viewport wrote ${ev.framesWritten} of 21 frames`);
+        assert(has(fs.readFileSync(pv), 'V_AV1') >= 0, 'av1 viewport file has a V_AV1 track');
+        fs.unlinkSync(pv);
     }
 }

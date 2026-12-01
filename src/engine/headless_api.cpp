@@ -362,7 +362,33 @@ std::string Engine::eval(const std::string& code) {
 // The composited frame in device px (RGBA8): the same layer pipeline a
 // windowed frame takes — record, replay into layer surfaces (Skia on the GPU,
 // or on the CPU without one), composite — rendered on demand.
-std::vector<uint8_t> Engine::capturePixels() {
+std::vector<uint8_t> Engine::capturePixels() { return capturePixelsImpl(nullptr); }
+
+std::vector<uint8_t> Engine::captureHeld(uint64_t& held, bool nv12) {
+    held = 0;
+    // (A transparent frame's alpha has to be undone first: RGBA it is.)
+    if (nv12 && vulkanPresenter_ && !transparentFrames()) vulkanPresenter_->requestNv12Readback();
+    auto pixels = capturePixelsImpl(&held);
+    // A frame of CPU layers alone presents nothing: the request is not left
+    // for a later capture.
+    if (vulkanPresenter_) vulkanPresenter_->requestNv12Readback(false);
+    return pixels;
+}
+
+bool Engine::takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, bool& nv12) {
+    nv12 = false;
+    if (!held || !vulkanPresenter_) return false;
+    uint32_t w = 0, h = 0;
+    if (!vulkanPresenter_->takeHeldReadback(held, out, w, h, &nv12)) return false;
+    if (!nv12 && transparentFrames()) unpremultiplyRgba(out);
+    return true;
+}
+
+void Engine::dropHeldCapture(uint64_t held) {
+    if (held && vulkanPresenter_) vulkanPresenter_->dropHeldReadback(held);
+}
+
+std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     if (!document_) return {};
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia) return {};
@@ -481,7 +507,7 @@ std::vector<uint8_t> Engine::capturePixels() {
     // The shell host's pointer pictures: a drag's icon, a client's cursor.
     compositeDragIcon();
     drawClientCursorIntoFrame();
-    auto pixels = readCompositedFrame();
+    auto pixels = readCompositedFrame(held);
     releaseClientWindowFrames();
     return pixels;
 }

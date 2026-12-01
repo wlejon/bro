@@ -17,7 +17,7 @@ struct KernelShader {
 };
 
 /// The built-in sources, by file name.
-enum class RenderKernelSource { Present, FrameDiff, KernelCanvas };
+enum class RenderKernelSource { Present, FrameDiff, KernelCanvas, RgbaToNv12 };
 
 /// `entry` of the built-in source compiled to SPIR-V. Empty, with the
 /// diagnostics in `*err` when given, if it does not compile. Thread-safe;

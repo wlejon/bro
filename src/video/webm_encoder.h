@@ -74,6 +74,12 @@ public:
     // thread); call lastError() for details.
     virtual bool addFrameRGBA(const uint8_t* rgba, int srcStride) = 0;
 
+    // The hardware encoder (Codec::AV1) also takes NV12 (BT.709 limited
+    // range: Y rows then interleaved CbCr rows, `width` bytes each), what it
+    // encodes, so a frame converted on the GPU skips the CPU conversion.
+    virtual bool takesNV12() const = 0;
+    virtual bool addFrameNV12(const uint8_t* nv12) = 0;
+
     // Push interleaved float PCM. `frameCount` is samples per channel.
     // Channel count must match Config::audioChannels. Samples are buffered
     // and encoded in 20 ms Opus packets; trailing partial chunks are

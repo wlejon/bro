@@ -79,7 +79,33 @@ struct HostVideoEncoder {
     std::string codec;      // "vp9" / "av1"; "" for a sound-only file
     std::string backend;    // what encodes the video (WebmEncoder::backend)
     std::string lastErr;
+    // The last viewport frame, rendered and submitted but not yet read back
+    // (Engine::captureHeld): encoded when the next frame is submitted, so
+    // its readback never waits on the GPU's frame of its own.
+    uint64_t heldFrame = 0;
+    std::vector<uint8_t> heldPixels;  // its readback, the buffer kept frame to frame
 };
+
+// Encode the held viewport frame, if any, before whatever comes next.
+bool encodeHeldFrame(HostVideoEncoder* d) {
+    if (!d->heldFrame) return true;
+    const uint64_t id = d->heldFrame;
+    d->heldFrame = 0;
+    engine::Engine* engine = hostEngine();
+    if (!engine) return true;
+    bool nv12 = false;
+    if (!engine->takeHeldCapture(id, d->heldPixels, nv12) || d->heldPixels.empty()) {
+        d->lastErr = "addViewportFrame: pixel read failed";
+        return false;
+    }
+    const bool ok = nv12 ? d->enc->addFrameNV12(d->heldPixels.data())
+                         : d->enc->addFrameRGBA(d->heldPixels.data(), d->width * 4);
+    if (!ok) {
+        d->lastErr = d->enc->lastError();
+        return false;
+    }
+    return true;
+}
 
 struct HostGifEncoder {
     std::unique_ptr<video::GifEncoder> enc;
@@ -226,8 +252,10 @@ std::vector<uint8_t> canvasPixels(Value elValue, int wantW, int wantH,
 
 // The composited viewport — canvas layers, WebGL, and the HTML/CSS overlay —
 // which is the same pixel source headless screenshot() uses.
+// With `held`, the GPU readback is held (Engine::captureHeld) and its id set,
+// and the pixels come back only for a frame with no GPU layers.
 std::vector<uint8_t> viewportPixels(int wantW, int wantH, std::string& err,
-                                    Refusal& kind) {
+                                    Refusal& kind, uint64_t* held = nullptr, bool nv12 = false) {
     kind = Refusal::Internal;
     if (onWorkerThread()) {
         // The composited frame is the engine thread's; a worker reading it would race the renderer.
@@ -250,8 +278,8 @@ std::vector<uint8_t> viewportPixels(int wantW, int wantH, std::string& err,
               std::to_string(wantH);
         return {};
     }
-    auto pixels = engine->capturePixels();
-    if (pixels.empty()) err = "addViewportFrame: pixel read failed";
+    auto pixels = held ? engine->captureHeld(*held, nv12) : engine->capturePixels();
+    if (pixels.empty() && !(held && *held)) err = "addViewportFrame: pixel read failed";
     return pixels;
 }
 
@@ -355,6 +383,7 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
             return ev::throwError(
                 "addFrameRGBA: this encoder was configured without a video track");
         }
+        if (!encodeHeldFrame(d)) return ev::throwError("addFrameRGBA: encode failed: " + d->lastErr);
         return addFrameFromTypedArray(
             a, d->width, d->height, "addFrameRGBA",
             [d](const uint8_t* px, int stride) {
@@ -369,6 +398,7 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         Value elValue = argAt(a, 0);
         HostVideoEncoder* d = videoEncoderOf(self.get());
         if (!d || !d->enc) return ev::throwError("VideoEncoder: the encoder is closed");
+        if (!encodeHeldFrame(d)) return ev::throwError("addCanvasFrame: encode failed: " + d->lastErr);
         std::string err;
         Refusal kind = Refusal::Internal;
         // Host memory, so nothing below is racing the collector.
@@ -387,8 +417,19 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         if (!d || !d->enc) return ev::throwError("VideoEncoder: the encoder is closed");
         std::string err;
         Refusal kind = Refusal::Internal;
-        std::vector<uint8_t> px = viewportPixels(d->width, d->height, err, kind);
-        if (px.empty()) return throwRefusal(kind, err);
+        // This frame is submitted and held; the one before it, finished on
+        // the GPU by now or soon, is read back and encoded while it renders.
+        uint64_t held = 0;
+        std::vector<uint8_t> px = viewportPixels(d->width, d->height, err, kind, &held, d->enc->takesNV12());
+        if (px.empty() && !held) return throwRefusal(kind, err);
+        if (!encodeHeldFrame(d)) {
+            if (held) hostEngine()->dropHeldCapture(held);
+            return ev::throwError("addViewportFrame: encode failed: " + d->lastErr);
+        }
+        if (held) {
+            d->heldFrame = held;
+            return ev::fromBool(true);
+        }
         if (!d->enc->addFrameRGBA(px.data(), d->width * 4)) {
             d->lastErr = d->enc->lastError();
             return ev::throwError("addViewportFrame: encode failed: " + d->lastErr);
@@ -432,6 +473,7 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         if (!d) return ev::throwError("VideoEncoder: not an encoder");
         // Idempotent, so a cleanup path that runs twice is not an error.
         if (!d->enc) return ev::fromBool(true);
+        if (!encodeHeldFrame(d)) return ev::fromBool(false);
         const bool ok = d->enc->finish();
         if (!ok) d->lastErr = d->enc->lastError();
         return ev::fromBool(ok);

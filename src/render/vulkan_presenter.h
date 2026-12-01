@@ -130,6 +130,27 @@ public:
     /// tightly packed). Offscreen every present is read back; windowed only
     /// those captured (setCapturePresents). False if there is none.
     bool readbackPixels(std::vector<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight);
+
+    /// The last present's readback, not waited for: its buffer is set aside
+    /// with its ticket (the next present copies into another), and the id it
+    /// returns reads it later, once the GPU is done, while later frames run.
+    /// 0 when there is no readback to hold. A capture the caller keeps one
+    /// frame behind (a recording) costs no wait on its own frame.
+    uint64_t holdReadback();
+    /// Wait for a held readback and return its pixels (RGBA8, tightly packed,
+    /// or NV12 where `*nv12` is set: see requestNv12Readback); its buffer goes
+    /// back to be reused. False for an unknown id.
+    bool takeHeldReadback(uint64_t id, std::vector<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight,
+                          bool* nv12 = nullptr);
+    /// Offscreen: read the next present back as NV12 (BT.709 limited range,
+    /// Y then interleaved CbCr: a hardware video encoder's input), converted
+    /// on the GPU before the copy, a width a multiple of 4 and a height of 2
+    /// (otherwise RGBA, as always). For that one present: readbackPixels
+    /// refuses it, a held readback of it says so. False withdraws a request
+    /// no present took.
+    void requestNv12Readback(bool on = true) { nv12Next_ = on; }
+    /// Give a held readback back unread.
+    void dropHeldReadback(uint64_t id);
     /// The last read-back present's queue ticket (0: none). It grows with
     /// every captured present, so a change means readbackPixels() has a new
     /// frame (the control socket's windowed `record` polls it).
@@ -206,6 +227,11 @@ private:
     void destroyImageNow(Image& img);
     bool ensureReadbackBuffer(VkDeviceSize size);
     bool recordReadback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
+    // The NV12 readback (shaders/rgba_to_nv12.bk), recorded in place of the
+    // RGBA copy; its pipeline made on first use.
+    bool recordNv12Readback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
+    bool ensureNv12Pipeline();
+    void destroyNv12Pipeline();
     void cleanup();
 
     // vulkan_presenter_blend.cpp
@@ -240,6 +266,34 @@ private:
     uint32_t readbackW_ = 0;
     uint32_t readbackH_ = 0;
     bool readbackBgra_ = false;     // the read-back target's byte order
+    bool readbackNv12_ = false;     // the last readback is NV12, not RGBA
+    bool nv12Next_ = false;         // requestNv12Readback, for the next present
+    bool nv12Failed_ = false;       // its pipeline did not build: RGBA from then on
+    VkDescriptorSetLayout nv12SetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout nv12PipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline nv12Pipeline_ = VK_NULL_HANDLE;
+    VkSampler nv12Sampler_ = VK_NULL_HANDLE;  // the context's, not ours to destroy
+
+    // Readbacks set aside by holdReadback (each its own buffer, ticket and
+    // picture), and buffers given back by take/drop for the next present.
+    struct ReadbackBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize offset = 0;
+        uint64_t allocId = 0;
+        void* mapped = nullptr;
+        VkDeviceSize size = 0;
+    };
+    struct HeldReadback {
+        ReadbackBuffer buf;
+        uint64_t ticket = 0;
+        uint32_t w = 0, h = 0;
+        bool bgra = false;
+        bool nv12 = false;
+    };
+    std::vector<std::pair<uint64_t, HeldReadback>> heldReadbacks_;
+    std::vector<ReadbackBuffer> spareReadbacks_;
+    uint64_t nextHeldReadback_ = 1;
     bool capturePresents_ = false;
 
     // Blended layers: per frame slot, the CPU layers' textures and the GPU

@@ -113,7 +113,11 @@
     /// `mayHold`: an unchanged frame is not presented (holdUnchangedFrame).
     /// False when nothing was presented.
     bool presentCurrentFrame(bool mayHold = false);
-    std::vector<uint8_t> readCompositedFrame();
+    /// `held`: hold the GPU readback (VulkanPresenter::holdReadback) and set
+    /// its id instead of waiting for it; it stays 0 when the pixels are
+    /// returned.
+    std::vector<uint8_t> readCompositedFrame(uint64_t* held = nullptr);
+    std::vector<uint8_t> capturePixelsImpl(uint64_t* held);
     /// Frames composite over nothing (a transparent window, or headless
     /// declared so), not over opaque black.
     bool transparentFrames() const {
