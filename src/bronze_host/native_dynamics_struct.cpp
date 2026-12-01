@@ -236,6 +236,26 @@ ev::Value HostDynamicsStructure::raycast(ev::Value origin, ev::Value direction,
     return o.build();
 }
 
+double HostDynamicsStructure::press(ev::Value point, ev::Value force, std::optional<double> dt) {
+    ev::Persistent pP(point), fP(force);
+    float p[3] = {0, 0, 0}, f[3] = {0, 0, 0};
+    readVec3(pP.get(), p);
+    readVec3(fP.get(), f);
+    bro::dynamics::Structure* s = structureOf(worldId, structureId);
+    if (!s) return -1;
+    return static_cast<double>(s->press(p, f, static_cast<float>(dt.value_or(1.0 / 60.0))));
+}
+
+double HostDynamicsStructure::strike(ev::Value point, ev::Value velocity, double mass, std::optional<double> size) {
+    ev::Persistent pP(point), vP(velocity);
+    float p[3] = {0, 0, 0}, v[3] = {0, 0, 0};
+    readVec3(pP.get(), p);
+    readVec3(vP.get(), v);
+    bro::dynamics::Structure* s = structureOf(worldId, structureId);
+    if (!s) return 0;
+    return static_cast<double>(s->strike(p, v, static_cast<float>(mass), static_cast<float>(size.value_or(1.0))));
+}
+
 ev::Value HostDynamicsStructure::pieces() {
     std::vector<float> v;
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
@@ -309,6 +329,8 @@ void installDynamicsStructureClass() {
         .method<&S::crushed>("crushed")
         .method<&S::bared>("bared")
         .method<&S::raycast>("raycast")
+        .method<&S::press>("press")
+        .method<&S::strike>("strike")
         .method<&S::pieces>("pieces")
         .method<&S::pieceCells>("pieceCells")
         .method<&S::dents>("dents")

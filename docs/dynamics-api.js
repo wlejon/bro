@@ -268,6 +268,16 @@ class World {
     /** Wakes a body at rest. */
     wake(body) {}
 
+    /**
+     * The layers a body is on and the layers it touches (as `layers` and `mask`
+     * at its making), from now, for every shape of it.
+     *
+     * @example
+     * // A walker up a wall it holds itself off: through the wall's layer while it climbs.
+     * w.setFilter(hull, MECH, MECH_MASK & ~WALLS);
+     */
+    setFilter(body, layers, mask) {}
+
     /** The joints the last step broke. @returns {Int32Array} */
     broken() {}
 
@@ -454,6 +464,35 @@ class Structure {
      * @returns {{cell: number, point: number[], normal: number[], distance: number}|null}
      */
     raycast(origin, direction, maxDistance) {}
+
+    /**
+     * Something with no body of its own (a walker's foot, a wheel on a spring)
+     * rests on it at `point` with `force` (N) for `dt` s (1/60), called between
+     * steps, each step it rests there. The part of the force down is weight on
+     * the standing cell there, sent to the ground with the structure's own (and
+     * a resting body's): a little too much sags it and stops, far too much
+     * crushes or parts it, and what it stood on sinks or falls.
+     * @returns {number} the cell pressed, or -1 where none stands
+     *
+     * @example
+     * // A 20 t walker's two planted feet on a roof, each carrying half.
+     * for (const f of planted) roof.press(f, [0, -20000 * 9.81 / 2, 0]);
+     */
+    press(point, force, dt) {}
+
+    /**
+     * Something with no body of its own meets it at `point` going at `velocity`
+     * (into it), `mass` kg and `size` m across (1): a blow as a body's is (the
+     * dent as wide as it needs to spend it, torn only past the widest; slower
+     * than 1 m/s or too little to dent half a centimetre, met as a wall).
+     * Between steps; the dent is in the next step's moved() and dents().
+     * @returns {number} the dent's depth (m; 0: met as a wall)
+     *
+     * @example
+     * // A foot landing from a jump, carrying the walker's 20 t at 7 m/s.
+     * const depth = roof.strike(foot, [0, -7, 0], 20000, 1.2);
+     */
+    strike(point, velocity, mass, size) {}
 
     /**
      * The loose bodies, four numbers each: body, cells, mass, and how far (m)

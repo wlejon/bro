@@ -658,6 +658,12 @@ void HostDynamicsWorld::wake(int32_t body) {
     if (World* w = worldOf(worldId)) w->wake(rawId(body));
 }
 
+void HostDynamicsWorld::setFilter(int32_t body, double layers, double mask) {
+    if (World* w = worldOf(worldId)) {
+        w->setFilter(rawId(body), static_cast<std::uint32_t>(layers), static_cast<std::uint32_t>(mask));
+    }
+}
+
 ev::Value HostDynamicsWorld::moved() {
     std::vector<float> v;
     if (World* w = worldOf(worldId)) {
@@ -822,6 +828,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::mass>("mass")
         .method<&W::moveTo>("moveTo")
         .method<&W::wake>("wake")
+        .method<&W::setFilter>("setFilter")
         .method<&W::moved>("moved")
         .method<&W::broken>("broken")
         .method<&W::touched>("touched")

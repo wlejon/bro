@@ -390,6 +390,8 @@ struct Structure::Impl {
     }
 
     void release();
+    // The standing cell nearest `at`, its centre within `r` plus a cell; -1 if none.
+    std::int32_t cellNear(structure_detail::V3 at, float r);
 
     float bears(const structure_detail::Joint& e) const { return std::max(e.crush * e.area, safety * e.p0); }
     // How far a joint goes before it parts: its give, or bearing, its upper cell's shortening.

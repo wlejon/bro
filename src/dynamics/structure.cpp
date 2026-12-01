@@ -56,6 +56,68 @@ void Structure::drop(std::uint32_t body) {
     if (pi >= 0) impl_->retire(static_cast<std::uint32_t>(pi), true);
 }
 
+std::int32_t Structure::Impl::cellNear(V3 p, float r) {
+    std::uint32_t nearest = kWorld;
+    float best = kInf;
+    const V3 e{r, r, r};
+    eachGrid(p - e, p + e, [&](std::vector<std::uint32_t>& slot) {
+        for (std::uint32_t mi : slot) {
+            const Member& m = members[mi];
+            for (int i = 0; i < m.cells; i++) {
+                const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
+                if (cells[c].piece != kStanding) continue;
+                const V3 d = at(c) - p;
+                const float d2 = dot(d, d);
+                if (d2 < best) {
+                    best = d2;
+                    nearest = c;
+                }
+            }
+        }
+    }, false);
+    const float reach = r + chunk;
+    return nearest != kWorld && best <= reach * reach ? static_cast<std::int32_t>(nearest) : -1;
+}
+
+std::int32_t Structure::press(const float point[3], const float force[3], float dt) {
+    Impl& s = *impl_;
+    const float down = -dot(from(force), s.up);
+    if (!(down > 0) || !(dt > 0)) return -1;
+    const std::int32_t c = s.cellNear(from(point), s.chunk);
+    if (c < 0) return -1;
+    s.cells[static_cast<std::size_t>(c)].pressed += down * dt;
+    s.unsettled = true;
+    return c;
+}
+
+float Structure::strike(const float point[3], const float velocity[3], float mass, float size) {
+    Impl& s = *impl_;
+    const V3 p = from(point), v = from(velocity);
+    const float speed = length(v);
+    if (!(speed >= kMeetSpeed) || !(mass > 0)) return 0.0f;
+    const std::int32_t ci = s.cellNear(p, s.chunk);
+    if (ci < 0) return 0.0f;
+    const Cell& cell = s.cells[static_cast<std::size_t>(ci)];
+    if (cell.anchored) return 0.0f;  // the ground's own
+    // Too little to dent it: met as a wall, as a body's blow is (meet).
+    float holds = 0;
+    for (std::uint32_t k = 0; k < cell.adjN; k++) {
+        const Joint& e = s.joints[s.adj[cell.adj0 + k]];
+        if (e.held) holds += e.sigma * e.area;
+    }
+    const float energy = 0.5f * mass * speed * speed;
+    if (energy < holds * kDentLeast) return 0.0f;
+    const float reach = std::clamp(0.75f * std::max(0.0f, size) + s.chunk, 2.0f * s.chunk, kDentWide);
+    const int before = s.jointsHeld;
+    float depth = 0;
+    const float used = s.dent(p, v * (1.0f / speed), reach, energy, depth);
+    if (s.jointsHeld != before || used > 0) {
+        s.release();
+        s.unsettled = true;
+    }
+    return depth;
+}
+
 RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDistance) const {
     const Impl& s = *impl_;
     RayHit out;

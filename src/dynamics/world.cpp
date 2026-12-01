@@ -388,6 +388,21 @@ void World::wake(std::uint32_t body) {
     if (hasBody(body)) b3Body_SetAwake(impl_->bodies[body].id, true);
 }
 
+void World::setFilter(std::uint32_t body, std::uint32_t layers, std::uint32_t mask) {
+    if (!hasBody(body)) return;
+    world_detail::BodyRec& r = impl_->bodies[body];
+    const int n = b3Body_GetShapeCount(r.id);
+    std::vector<b3ShapeId> shapes(static_cast<std::size_t>(std::max(0, n)));
+    b3Body_GetShapes(r.id, shapes.data(), n);
+    for (const b3ShapeId s : shapes) {
+        b3Filter f = b3Shape_GetFilter(s);
+        f.categoryBits = layers;
+        f.maskBits = mask;
+        b3Shape_SetFilter(s, f, true);
+    }
+    r.layers = layers;
+}
+
 const std::vector<Moved>& World::moved() const { return impl_->moved; }
 const std::vector<std::uint32_t>& World::broken() const { return impl_->broken; }
 const std::vector<Touch>& World::touched() const { return impl_->touched; }

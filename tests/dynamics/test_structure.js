@@ -114,6 +114,37 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     w.destroy();
 }
 
+// --- struck and pressed by what has no body ------------------------------------------
+{
+    // A walker's foot is not a body: strike() is its blow, dented as a body's would be,
+    // and press() its weight, sent to the ground with the rest.
+    const w = bro.dynamics.createWorld();
+    w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+    const wall = w.addStructure({
+        members: [
+            { center: [0, -0.4, 0], half: [7, 0.4, 0.6], anchored: true },
+            { center: [0, 4.8, 0], half: [6, 4.8, 0.15], mass: 30000, sigma: 3e7, give: 0.3 },
+        ],
+        ties: [[0, 1]],
+    });
+    idle(w, 10);
+    assert(wall.strike([0, 5, 0.15], [0, 0, -0.2], 2000, 0.8) === 0, 'a touch does nothing');
+    assert(wall.strike([0, 5, 0.15], [0, 0, -1.5], 50, 0.8) === 0, 'nor a blow too light for it');
+    assert(wall.strike([0, 5, 40], [0, 0, -20], 2000, 0.8) === 0, 'nor one where it is not');
+    const depth = wall.strike([0, 5, 0.15], [0, 0, -20], 2000, 0.8);
+    assert(depth > 0.02 && depth <= 0.3 + 1e-4, 'a hard blow dents it: ' + depth.toFixed(3) + ' m');
+    const d = wall.dents();
+    assert(d.length === 8 && d[6] < -0.99, 'the dent is kept, along the blow: ' + Array.from(d).map((x) => x.toFixed(2)));
+    assert(wall.counts.standing === 92 && wall.counts.pieces === 0, 'and every cell stands');
+
+    const cell = wall.press([0, 9.6, 0], [0, -2e5, 0], 1 / 60);
+    assert(cell >= 0 && wall.cells[cell * 12] === 1, 'a press on its top is on a cell of the wall: ' + cell);
+    assert(wall.press([0, 30, 0], [0, -2e5, 0], 1 / 60) === -1, 'one over it is on none');
+    for (let i = 0; i < 30; i++) { wall.press([0, 9.6, 0], [0, -2e5, 0], 1 / 60); w.step(1 / 60); }
+    assert(wall.counts.standing === 92, 'twenty tonnes on it, it stands: ' + wall.counts.standing);
+    w.destroy();
+}
+
 // --- a slab on four columns ----------------------------------------------------------
 {
     const w = bro.dynamics.createWorld();

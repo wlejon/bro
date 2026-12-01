@@ -203,6 +203,8 @@ public:
     // A kinematic body, given the velocity that has it at the pose a step of dt from now.
     void moveTo(std::uint32_t body, const Pose& pose, float dt);
     void wake(std::uint32_t body);
+    // The layers a body is on and the layers it touches, from now (every shape of it).
+    void setFilter(std::uint32_t body, std::uint32_t layers, std::uint32_t mask);
     // A body's centre of mass, and the velocity of the point of it at `at` (world).
     void center(std::uint32_t body, float out[3]) const;
     void velocityAt(std::uint32_t body, const float at[3], float out[3]) const;

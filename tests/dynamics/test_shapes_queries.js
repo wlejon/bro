@@ -112,6 +112,14 @@ function settle(w, steps) {
     assert(w.raycast([0.5, 10, 0.5], [0, -1, 0], 2) === null, 'nothing within reach');
     settle(w, 240);
     near(w.pose(ball)[1], 0.25, 0.02, 'a body falls through what its mask leaves out');
+    // Its mask changed, it falls through the ground too; on layer 2, the ray for 2 finds it.
+    w.setFilter(ball, 2, 2);
+    w.wake(ball);
+    settle(w, 60);
+    const y = w.pose(ball)[1];
+    assert(y < -2.5, 'masked off the ground, it falls through: y ' + y.toFixed(2));
+    h = w.raycast([-10, y, w.pose(ball)[2]], [1, 0, 0], 20, 2);
+    assert(h && h.body === ball, 'and a ray for its new layer finds it');
     w.destroy();
     console.log('PASS rays and layers');
 }

@@ -162,6 +162,15 @@ public:
     // The nearest standing cell along a ray (dir need not be unit): `body` is the cell.
     // Loose cells are bodies, which the world's raycast finds.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance) const;
+    // For what has no body of its own (a walker's foot, a wheel on a spring), between steps.
+    // press: it rests on the structure at `point` with `force` (N) for `dt`: the part down is
+    // weight on the standing cell there, sent to the ground with the structure's own, so too
+    // much sags it and crushes or parts it. Returns the cell, or -1 when none stands there.
+    // strike: it meets the structure at `point` going at `velocity` (into it), `mass` kg and
+    // `size` m across: a blow like a body's, the dent as wide as it needs and torn only past
+    // the widest. Returns the dent's depth (m; 0: met as a wall).
+    std::int32_t press(const float point[3], const float force[3], float dt);
+    float strike(const float point[3], const float velocity[3], float mass, float size);
 
     // The world's side of it. before: the bodies that are moving, ahead of a step. meet:
     // a body of this structure about to be touched at a point; false lets the other
