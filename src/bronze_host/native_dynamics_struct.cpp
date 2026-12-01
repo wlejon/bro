@@ -242,11 +242,12 @@ ev::Value HostDynamicsStructure::pieces() {
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
         std::vector<bro::dynamics::PieceInfo> ps;
         s->pieces(ps);
-        v.reserve(ps.size() * 3);
+        v.reserve(ps.size() * 4);
         for (const auto& p : ps) {
             v.push_back(static_cast<float>(p.body));
             v.push_back(static_cast<float>(p.cells));
             v.push_back(p.mass);
+            v.push_back(p.away);
         }
     }
     return makeF32Array(v);

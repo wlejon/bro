@@ -29,6 +29,7 @@ void Structure::pieces(std::vector<PieceInfo>& out) const {
         i.body = p.body;
         i.cells = static_cast<int>(p.cells.size());
         i.mass = p.mass;
+        i.away = impl_->away(p);
         out.push_back(i);
     }
 }
@@ -214,6 +215,10 @@ void Structure::after(float dt) {
             for (std::uint32_t pi = 0; pi < s.pieces.size(); pi++) {
                 const Piece& p = s.pieces[pi];
                 if (!p.alive || p.cells.size() > 8) continue;
+                // Only what has come away from where it stood: a piece cracked
+                // loose and still in its place is the structure's face, and
+                // taking it would open a hole there.
+                if (s.away(p) < 1.0f) continue;
                 float s2 = -1.0f;
                 if (s.world.isAwake(p.body)) {
                     float lin[3], ang[3];

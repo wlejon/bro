@@ -304,6 +304,51 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
             i = j;
         }
     }
+    // Still more than 48 boxes (a block of a building come away whole, past the
+    // budget): it collides as boxes over its space, in its first member's frame,
+    // twice as wide each time until there are no more than 48. What is drawn is
+    // its cells, as ever.
+    if (maxPieces > 0 && parts.size() > 48) {
+        const Member& m0 = members[cells[list[0]].member];
+        const Q toF = conj(m0.q);
+        struct Box { V3 mn{kInf, kInf, kInf}, mx{-kInf, -kInf, -kInf}; float mass = 0; };
+        std::unordered_map<std::uint64_t, Box> boxes;
+        for (float across = 8.0f; parts.size() > 48 && across <= 1024.0f; across *= 2.0f) {
+            boxes.clear();
+            for (std::uint32_t ci : list) {
+                const Cell& c = cells[ci];
+                const Member& m = members[c.member];
+                // The cell's half extents along the frame's axes.
+                V3 e{0, 0, 0};
+                for (int k = 0; k < 3; k++) {
+                    const V3 a = rot(toF, axis(m, k)) * c.h[k];
+                    e = e + V3{std::fabs(a.x), std::fabs(a.y), std::fabs(a.z)};
+                }
+                const V3 lp = rot(toF, c.p - origin);
+                const V3 r = lp * (1.0f / across);
+                Box& b = boxes[gridKey(static_cast<int>(std::floor(r.x)), static_cast<int>(std::floor(r.y)), static_cast<int>(std::floor(r.z)))];
+                b.mn = {std::min(b.mn.x, lp.x - e.x), std::min(b.mn.y, lp.y - e.y), std::min(b.mn.z, lp.z - e.z)};
+                b.mx = {std::max(b.mx.x, lp.x + e.x), std::max(b.mx.y, lp.y + e.y), std::max(b.mx.z, lp.z + e.z)};
+                b.mass += c.mass;
+            }
+            parts.clear();
+            for (const auto& [key, b] : boxes) {
+                Part p;
+                p.q[0] = m0.q.x; p.q[1] = m0.q.y; p.q[2] = m0.q.z; p.q[3] = m0.q.w;
+                to(p.c, rot(m0.q, (b.mn + b.mx) * 0.5f));
+                const V3 h = (b.mx - b.mn) * 0.5f;
+                p.h[0] = h.x; p.h[1] = h.y; p.h[2] = h.z;
+                p.mass = b.mass;
+                parts.push_back(p);
+            }
+        }
+        // (In the order of their keys, so a body is made alike every run.)
+        std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) {
+            if (a.c[0] != b.c[0]) return a.c[0] < b.c[0];
+            if (a.c[1] != b.c[1]) return a.c[1] < b.c[1];
+            return a.c[2] < b.c[2];
+        });
+    }
     BodyDesc d = bodyDesc();
     if (maxPieces > 0) {
         if (list.size() == 1) {
@@ -392,7 +437,9 @@ void Structure::Impl::release() {
         list.push_back(i);
     }
     for (std::uint32_t c : list) leave(c);
-    groups(list, adrift, [&](std::vector<std::uint32_t>&& group) { loose(std::move(group), nullptr, V3{}, kWorld); });
+    std::vector<std::vector<std::uint32_t>> made;
+    bodiesOf(list, adrift, made);
+    for (auto& group : made) loose(std::move(group), nullptr, V3{}, kWorld);
 }
 
 }  // namespace bro::dynamics

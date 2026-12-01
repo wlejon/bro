@@ -91,6 +91,7 @@ struct PieceInfo {
     std::uint32_t body = 0;
     int cells = 0;
     float mass = 0;
+    float away = 0;  // metres its cells' centre has come from where they stood
 };
 
 struct StructureCounts {

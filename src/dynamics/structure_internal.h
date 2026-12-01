@@ -241,6 +241,10 @@ struct Structure::Impl {
     }
     std::int32_t pieceOf(std::uint32_t body) const { return body < bodyPiece.size() ? bodyPiece[body] : -1; }
     std::int32_t memberOf(std::uint32_t body) const { return body < bodyMember.size() ? bodyMember[body] : -1; }
+    // How far a loose piece's cells' centre has come from where they stood.
+    float away(const structure_detail::Piece& p) const {
+        return structure_detail::length(structure_detail::from(world.pose(p.body).p) - p.origin);
+    }
 
     BodyDesc bodyDesc() const {
         BodyDesc d;
@@ -282,6 +286,43 @@ struct Structure::Impl {
             }
             std::sort(group.begin(), group.end());
             f(std::vector<std::uint32_t>(group));
+        }
+    }
+
+    // The bodies `list` cells (ascending, marked with `tag`) come away as, onto
+    // `made`: each group still joined; or, where that is more than the budget on
+    // loose bodies has room for, each member's share as one (a panel as a panel,
+    // its cracks held), so a budget costs no cell its place in sight.
+    void bodiesOf(const std::vector<std::uint32_t>& list, std::uint32_t tag,
+                  std::vector<std::vector<std::uint32_t>>& made) {
+        const std::size_t before = made.size();
+        std::vector<std::uint32_t> kept;
+        for (std::uint32_t c : list) if (mark[c] == tag) kept.push_back(c);
+        groups(kept, tag, [&](std::vector<std::uint32_t>&& group) { made.push_back(std::move(group)); });
+        const auto fits = [&] { return maxPieces <= 0 || pieceCount + static_cast<int>(made.size()) <= maxPieces; };
+        if (fits()) return;
+        made.resize(before);
+        for (std::size_t i = 0; i < kept.size();) {
+            std::size_t j = i + 1;
+            while (j < kept.size() && cells[kept[j]].member == cells[kept[i]].member) j++;
+            made.emplace_back(kept.begin() + static_cast<std::ptrdiff_t>(i), kept.begin() + static_cast<std::ptrdiff_t>(j));
+            i = j;
+        }
+        // Still more: blocks of the space they stood in, twice as wide each time,
+        // to 64 m.
+        std::unordered_map<std::uint64_t, std::size_t> at;
+        for (float across = 4.0f * chunk; !fits() && across <= 64.0f; across *= 2.0f) {
+            made.resize(before);
+            at.clear();
+            for (std::uint32_t c : kept) {
+                const structure_detail::V3 r = cells[c].p * (1.0f / across);
+                const std::uint64_t key = structure_detail::gridKey(static_cast<int>(std::floor(r.x)),
+                                                                    static_cast<int>(std::floor(r.y)),
+                                                                    static_cast<int>(std::floor(r.z)));
+                const auto [it, added] = at.try_emplace(key, made.size());
+                if (added) made.emplace_back();
+                made[it->second].push_back(c);
+            }
         }
     }
 

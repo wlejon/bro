@@ -42,9 +42,11 @@ float Structure::Impl::strike(V3 point, float budget, V3 mn, V3 mx, std::vector<
                             p.z + e.z >= mn.z && p.z - e.z <= mx.z;
         if (!inside && !first) continue;
         first = false;
-        // What it cannot free is left standing in its way, to stop it.
+        // What it cannot free is left standing in its way, to stop it; and at
+        // the budget on loose bodies it can free nothing more.
         const float need = cost(c);
         if (budget < need) break;
+        if (maxPieces > 0 && pieceCount + static_cast<int>(freed.size()) >= maxPieces) break;
         budget -= need;
         spent += need;
         part(c);
@@ -95,13 +97,8 @@ void Structure::Impl::strikes(float dt) {
             world.setVelocity(b.other, lin, ang);
         }
         std::sort(freed.begin(), freed.end());
-        for (std::uint32_t c : freed) {
-            if (maxPieces > 0 && pieceCount >= maxPieces) {
-                gone.push_back(c);
-            } else {
-                loose(std::vector<std::uint32_t>{c}, nullptr, V3{}, kWorld, v);
-            }
-        }
+        // Each a body (strike() frees no more than the budget has room for).
+        for (std::uint32_t c : freed) loose(std::vector<std::uint32_t>{c}, nullptr, V3{}, kWorld, v);
         any = any || !freed.empty();
     }
     blows.clear();
@@ -115,6 +112,9 @@ void Structure::Impl::strikes(float dt) {
 // into blocks twice as far across for each doubling of how far they are from the point.
 // What is left goes on as the bodies it is now.
 void Structure::Impl::shatter(std::uint32_t pi, V3 point, float budget, float reach) {
+    // At the budget a loose body takes the blow whole: nothing comes away to be
+    // a body of its own, and nothing is lost from sight.
+    if (maxPieces > 0 && pieceCount >= maxPieces) return;
     Piece& p = pieces[pi];
     const Pose pose = world.pose(p.body);
     const V3 at = p.origin + rot(conj(fromQ(pose.q)), point - from(pose.p));
@@ -189,14 +189,14 @@ void Structure::Impl::split(std::uint32_t pi, std::vector<std::uint32_t>& out, b
     std::vector<std::vector<std::uint32_t>> made;
     std::sort(out.begin(), out.end());
     for (std::uint32_t c : out) {
-        if (crushed || (maxPieces > 0 && pieceCount + static_cast<int>(made.size()) >= maxPieces)) {
+        if (crushed) {
             cells[c].piece = kGone;
             gone.push_back(c);
         } else {
             made.push_back({c});
         }
     }
-    groups(rest, tag, [&](std::vector<std::uint32_t>&& group) { made.push_back(std::move(group)); });
+    bodiesOf(rest, tag, made);
     if (out.empty() && made.size() == 1) {  // still one body
         p.cells = rest;
         return;

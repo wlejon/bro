@@ -344,7 +344,15 @@ class World {
      *          layers?: number, mask?: number, maxPieces?: number}} o
      *   `safety` (2): a joint holds this many times what it carried as built,
      *   if that is more than its material does. `maxPieces`: optional budget
-     *   capping the number of live pieces a fractured structure retains.
+     *   on a fractured structure's loose bodies, kept without taking a cell
+     *   out of its place in sight. At it, a blow frees no more cells (they
+     *   stand and stop it) and a loose body takes a blow whole; what comes
+     *   adrift goes as a member's share, or past that as blocks of the space
+     *   it stood in (4 chunks wide, doubling to 64 m), as one body each, which
+     *   collide as no more than 48 boxes. Over it, the smallest (to 8 cells)
+     *   and slowest pieces that have come a metre or more from where they
+     *   stood are taken out each time the structure settles (`crushed()`
+     *   reports their cells). It may be passed for a while.
      * @returns {Structure}
      *
      * @example
@@ -404,7 +412,12 @@ class Structure {
      */
     raycast(origin, direction, maxDistance) {}
 
-    /** The loose bodies, three numbers each: body, cells, mass. @returns {Float32Array} */
+    /**
+     * The loose bodies, four numbers each: body, cells, mass, and how far (m)
+     * its cells' centre has come from where they stood (under a metre: still
+     * in its place, part of the structure's face).
+     * @returns {Float32Array}
+     */
     pieces() {}
 
     /** The cells of a loose body. @returns {Int32Array} */

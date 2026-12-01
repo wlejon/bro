@@ -64,7 +64,8 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     for (let i = 0; i < state.length; i++) if (state[i] >= 0) loose++;
     assert(loose === 92 - c.standing, 'state names the loose cells: ' + loose);
     const p = wall.pieces();
-    assert(p.length === c.pieces * 3 && wall.pieceCells(p[0]).length === p[1], 'pieces and their cells agree');
+    assert(p.length === c.pieces * 4 && wall.pieceCells(p[0]).length === p[1], 'pieces and their cells agree');
+    assert(p[3] >= 0 && Number.isFinite(p[3]), 'and how far each has come: ' + p[3]);
 
     // A loose body dropped is gone, and its cells with it.
     wall.drop(p[0]);
@@ -103,6 +104,43 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
         if (state[i] === -1) up++;
     }
     assert(up < cells, 'slab cells came down: ' + (cells - up) + ' of ' + cells);
+    w.destroy();
+}
+
+// --- a budget on loose bodies takes nothing out of its place ------------------------
+{
+    // The same wall, three loose bodies its budget, struck through hard: what the
+    // blow cannot make a body of stands, and the budget takes out only pieces come
+    // a metre or more from where they stood, never one in its place. (Strong
+    // enough to hang over its hole and not be crushed, so a cell gone could only
+    // be the budget's doing.)
+    const w = bro.dynamics.createWorld();
+    w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+    const wall = w.addStructure({
+        members: [
+            { center: [0, -0.4, 0], half: [7, 0.4, 0.6], anchored: true },
+            { center: [0, 4.8, 0], half: [6, 4.8, 0.15], crush: 1e12, sigma: 3e8 },
+        ],
+        ties: [[0, 1]],
+        maxPieces: 3,
+    });
+    idle(w, 10);
+    w.addSphere({ radius: 0.5, position: [0, 5, 10], mass: 5000, velocity: [0, 0, -60] });
+    let lost = 0, inPlace = 0, most = 0;
+    for (let i = 0; i < 30; i++) {
+        // How far the body each cell is in has come, as the step starts.
+        const st = wall.state(), ps = wall.pieces(), away = new Map();
+        for (let k = 0; k < ps.length; k += 4) away.set(ps[k], ps[k + 3]);
+        w.step(1 / 60);
+        for (const cell of wall.crushed()) {
+            lost++;
+            if (!(st[cell] >= 0 && away.get(st[cell]) >= 1)) inPlace++;
+        }
+        most = Math.max(most, wall.counts.pieces);
+    }
+    assert(wall.counts.standing < 92, 'it broke: ' + wall.counts.standing + ' standing');
+    assert(most <= 3, 'within its budget: at most ' + most + ' loose bodies');
+    assert(inPlace === 0, 'and took out nothing in its place: ' + inPlace + ' of ' + lost + ' cells taken');
     w.destroy();
 }
 
