@@ -46,16 +46,47 @@
  *   the fewest objects that are one. Undecided instead: more than 8 such
  *   objects or 128 groupings that matter, and an object read at a computed
  *   index (`a[i].x`, which may be `a[j]` or any other) where anything is
- *   written. A method is analysed alone: `this.other()` is undecided
- *   ("unsupported method call: other"), its class is not in its source. A
- *   source
+ *   written. A method passed alone is analysed alone: `this.other()` is
+ *   undecided ("unsupported method call: other"), its class is not in its
+ *   source. prove takes the class instead with `method`:
+ *   `bro.prove(C, {method: 'm', equivTo: D})` proves C's m against D's m
+ *   (equivTo may also be a function), each with its class's other methods
+ *   in view, so `this.other()` runs that class's other. A source
  *   string may hold several functions; bro.solve picks one by `fnName`,
  *   otherwise the first one is used.
+ *
+ *   prove's equivalence takes a method call on another object (a parameter,
+ *   a field such as `this.el`) to a method not in the source, or a call of a
+ *   function value from the input, as a call outside: the same call, with
+ *   the same arguments, after the same such calls and on the same fields it
+ *   can reach, returns the same value and leaves the same fields in both
+ *   versions, and calls nothing back. Its result may only be passed on,
+ *   stored, returned or tested for truth (`v.get() + 1` is undecided: its
+ *   type is not known), and after it every field it can reach is unknown
+ *   (objects the function made and kept to itself excepted). Calling them in
+ *   another order, with other arguments, after other writes, or a different
+ *   number of times is not proven equivalent; a proof that rests on them
+ *   names them in equivalenceDetail ("calls outside the module, taken to
+ *   act the same in both and not to call back into it: .update"). Passing
+ *   one a function is undecided.
+ *
+ *   The same comparison runs over whole files: `scripts/prove-changed.sh
+ *   [<rev> | <a>..<b>]` proves each function a change makes under src/
+ *   (the working tree against HEAD by default) against its version before,
+ *   with `bronze prove-equiv --changed`, prints those not proven equivalent
+ *   and exits 1 on a counterexample.
  *
  * THE DOMAIN: 32-BIT SIGNED INTEGERS
  *   Each parameter is a symbolic 32-bit signed integer (int32). Results are
  *   compared as 64-bit integers, so `x >>> 0` (up to 2^32 - 1) and `x * y`
- *   keep their full value; for solve a boolean return is 1 or 0. prove and
+ *   keep their full value; for solve a boolean return is 1 or 0. Where a
+ *   result could pass 2^53, prove's equivalence compares the two over
+ *   doubles as JS computes them (the parameters still int32 in the domain,
+ *   a field any double): `x * x + y * y` is proven equal to
+ *   `y * y + x * x`, while `(a * a + b * b) + c * c` against
+ *   `a * a + (b * b + c * c)` has a counterexample where the sums round
+ *   differently (equivalenceDetail ends "computed as doubles, as JS does:
+ *   past 2^53 an integer is rounded"). prove and
  *   optimize also compare the result's kind: a boolean, a number and
  *   undefined (or null) are different results even where their bits agree
  *   (`x > 3` is not `x > 3 ? 1 : 0`, a missing return is not 0). JS semantics are
@@ -251,6 +282,11 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   every x in the domain (alias inverseFn).
  * @property {boolean} [synthesizeTests=true]  Also generate path-covering test
  *   inputs (`synthesizedTests`); a hazard they reproduce is added to `hazards`.
+ * @property {string} [method]  fn is a class and this names the method
+ *   proven, with the class's other methods in view (`this.other()` runs
+ *   them); equivTo is then a class too (its method of this name) or a
+ *   function. fn not being a class throws "method 'm': the first argument is
+ *   not a class"; with roundTripWith it throws.
  */
 
 /**

@@ -412,6 +412,8 @@ Value jsBroProve(Value, std::span<const Value> args) {
     bronze::check::ProveOptions opts;
     if (hasArg(args, 1) && ev::isObject(args[1])) {
         ev::Persistent optsObj(args[1]);
+        Value methodV = ev::getProperty(optsObj.get(), "method");
+        if (methodV.isString()) opts.method = ev::toUtf8(methodV);
         Value minV = ev::getProperty(optsObj.get(), "domainMin");
         if (minV.isUndefined()) minV = ev::getProperty(optsObj.get(), "min");
         if (minV.isNumber()) opts.domainMin = jsToInt32(minV.asNumber());
@@ -425,7 +427,10 @@ Value jsBroProve(Value, std::span<const Value> args) {
         if (!eqV.isUndefined() && !eqV.isNull()) {
             std::string eqSrc, eqErr;
             if (extractJsFunctionSource(eqV, eqSrc, eqErr)) {
-                size_t fnPos = eqSrc.find("function");
+                // A class (with `method`) is taken whole.
+                const size_t first = eqSrc.find_first_not_of(" \t\r\n(");
+                const bool isClass = first != std::string::npos && eqSrc.compare(first, 5, "class") == 0;
+                size_t fnPos = isClass ? std::string::npos : eqSrc.find("function");
                 if (fnPos != std::string::npos) {
                     size_t parenPos = eqSrc.find('(', fnPos + 8);
                     if (parenPos != std::string::npos) {

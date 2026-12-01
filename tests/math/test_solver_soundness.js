@@ -195,6 +195,41 @@ function throwsWith(fn, part, label) {
            'return this is an object; got ' + (self.counterexample && self.counterexample.expectedOutput));
 }
 
+// ---- a class's method, with its other methods in view -----------------------
+{
+    class A { w() { return this.b - this.a; } area() { return this.w() * this.w(); } }
+    class B { w() { return this.b - this.a; } area() { const k = this.w(); return k * k; } }
+    class C { w() { return this.a - this.b; } area() { const k = this.w(); return k + k; } }
+    const same = bro.prove(A, { method: 'area', equivTo: B, synthesizeTests: false });
+    assert(same.equivalent === true, 'A.area is B.area; got ' + same.equivalenceDetail);
+    const diff = bro.prove(A, { method: 'area', equivTo: C, synthesizeTests: false });
+    assert(diff.equivalent === false && diff.counterexample, 'A.area is not C.area');
+    throwsWith(() => bro.prove((x) => x, { method: 'area' }), 'not a class', 'method on a function');
+}
+
+// ---- calls outside the module: the same calls are the same, nothing else ---
+{
+    const same = bro.prove(function (v) { v.update(1); return v.ready ? 1 : 0; },
+                           { equivTo: function (v) { v.update(1); return v.ready ? 1 : 0; }, synthesizeTests: false });
+    assert(same.equivalent === true && same.equivalenceDetail.indexOf('calls outside the module') >= 0,
+           'the same call: proven, the assumption named; got ' + same.equivalenceDetail);
+    const order = bro.prove(function (v) { v.a(); v.b(); return 1; },
+                            { equivTo: function (v) { v.b(); v.a(); return 1; }, synthesizeTests: false });
+    assert(order.equivalent === false, 'calls in another order: not proven');
+    const used = bro.prove(function (v) { return v.get() + 1; },
+                           { equivTo: function (v) { return 1 + v.get(); }, synthesizeTests: false });
+    assert(used.equivalent === false, 'a call result used as a number: undecided; got ' + used.equivalenceDetail);
+}
+
+// ---- products past 2^53 are compared as the doubles JS computes -------------
+{
+    const p = bro.prove((x, y) => x * x + y * y, { equivTo: (x, y) => y * y + x * x, synthesizeTests: false });
+    assert(p.equivalent === true, 'x*x+y*y commutes; got ' + p.equivalenceDetail);
+    const q = bro.prove((a, b, c) => (a * a + b * b) + c * c,
+                        { equivTo: (a, b, c) => a * a + (b * b + c * c), synthesizeTests: false });
+    assert(q.equivalent === false && q.counterexample, 'sums past 2^53 round by order; got ' + q.equivalenceDetail);
+}
+
 // ---- a round trip encode never completes is not proven ----------------------
 {
     const r = bro.prove((x) => { throw new Error('host-only'); }, { roundTripWith: (y) => undefined });
