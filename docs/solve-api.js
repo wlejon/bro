@@ -68,7 +68,11 @@
  *   number of times is not proven equivalent; a proof that rests on them
  *   names them in equivalenceDetail ("calls outside the module, taken to
  *   act the same in both and not to call back into it: .update"). Passing
- *   one a function is undecided.
+ *   one a function is undecided. `new` of a constructor outside the source
+ *   is such a call too (Array, ArrayBuffer and the typed arrays excepted);
+ *   an Error constructor's result is its arguments alone. Where both
+ *   versions throw, what each wrote and called before the throw is
+ *   compared; what is thrown is not.
  *
  *   The same comparison runs over whole files: `scripts/prove-changed.sh
  *   [<rev> | <a>..<b>]` proves each function a change makes under src/
@@ -286,7 +290,8 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   proven, with the class's other methods in view (`this.other()` runs
  *   them); equivTo is then a class too (its method of this name) or a
  *   function. fn not being a class throws "method 'm': the first argument is
- *   not a class"; with roundTripWith it throws.
+ *   not a class", a class without the method "method 'm': the class has no
+ *   method of that name"; with roundTripWith it throws.
  */
 
 /**

@@ -70,7 +70,11 @@ while IFS= read -r f; do
     out="$("$bronze" prove-equiv "$tmp/old/$base" "$tmp/new/$base" --changed 2>&1 || true)"
     verdicts="$(printf '%s\n' "$out" | grep -E '^[^ ]+: (EQUIVALENT|BOUNDED|COUNTEREXAMPLE|UNKNOWN)' || true)"
     if [ -z "$verdicts" ]; then
-        if grep -q 'unchanged' <<< "$out"; then
+        if grep -q 'unchanged\|not paired' <<< "$out"; then
+            if grep -q 'not paired' <<< "$out"; then
+                echo "$f"
+                grep 'not paired' <<< "$out" | sed 's/^/    /'
+            fi
             continue
         fi
         echo "$f: not compared"
@@ -78,7 +82,9 @@ while IFS= read -r f; do
         continue
     fi
     shown="$verdicts"
-    [ "$all" = 1 ] || shown="$(printf '%s\n' "$verdicts" | grep -v ': EQUIVALENT' || true)"
+    [ "$all" = 1 ] || shown="$(grep -v ': EQUIVALENT' <<< "$verdicts" || true)"
+    unpaired="$(grep 'not paired' <<< "$out" || true)"
+    [ -z "$unpaired" ] || shown="${shown:+$shown$'\n'}$unpaired"
     if [ -n "$shown" ]; then
         echo "$f"
         printf '%s\n' "$shown" | sed 's/^/    /'

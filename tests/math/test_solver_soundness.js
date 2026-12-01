@@ -205,6 +205,7 @@ function throwsWith(fn, part, label) {
     const diff = bro.prove(A, { method: 'area', equivTo: C, synthesizeTests: false });
     assert(diff.equivalent === false && diff.counterexample, 'A.area is not C.area');
     throwsWith(() => bro.prove((x) => x, { method: 'area' }), 'not a class', 'method on a function');
+    throwsWith(() => bro.prove(A, { method: 'nope' }), 'no method of that name', 'a method the class lacks');
 }
 
 // ---- calls outside the module: the same calls are the same, nothing else ---
