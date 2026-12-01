@@ -139,7 +139,9 @@
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
  *   versions); one its maker set once to a function before making it is
- *   that function. The pair is proven only if it is proven with such
+ *   that function; the maker, where such a closure leaves it, is compared
+ *   in what its variables (and the objects they hold) are left holding
+ *   (`const k = 1; return () => k` is not `const k = 2; ...`). The pair is proven only if it is proven with such
  *   a parameter undefined or null too; where calls outside the function
  *   stand between, or the parameter may be used for its value while
  *   undefined (`x + 1` is NaN), it is undecided and equivalenceDetail
