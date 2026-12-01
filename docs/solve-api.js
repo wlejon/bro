@@ -129,7 +129,13 @@
  *   `=== undefined`, `??`, `typeof`) is also tried as each, and a difference
  *   there is a counterexample whose args hold undefined or null
  *   (`if (dt === undefined) throw ...` against `(dt === undefined ? 0 : dt)`
- *   → args [undefined]). The pair is proven only if it is proven with such
+ *   → args [undefined]). A field whose key either version compares with
+ *   undefined or null (`opts.depth !== undefined`) may be missing or null,
+ *   and reading through it then throws. A closure compared on its own reads
+ *   the variables of the function that made it as inputs, like parameters
+ *   (the binding of that name that many scopes out, the same in both
+ *   versions); one its maker set once to a function before making it is
+ *   that function. The pair is proven only if it is proven with such
  *   a parameter undefined or null too; where calls outside the function
  *   stand between, or the parameter may be used for its value while
  *   undefined (`x + 1` is NaN), it is undecided and equivalenceDetail
