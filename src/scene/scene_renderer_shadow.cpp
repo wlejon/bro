@@ -89,6 +89,7 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     const bool moving = shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb,
                                                                    skinned || chunk, pages, sways);
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
+                    else if (shadowCasterStates_.settling(m->id())) shadowMotion_[m->id()] = ShadowMotion::Settling;
                     else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;
                     casterBounds = bromath::amerge(casterBounds, *wb);
                     depthBounds = bromath::amerge(depthBounds, *nodeWorldBounds(m, false));
@@ -115,7 +116,9 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     const bool moving =
                         shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb, chunk, pages, sways);
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
-                    else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;                    casterBounds = bromath::amerge(casterBounds, *wb);
+                    else if (shadowCasterStates_.settling(m->id())) shadowMotion_[m->id()] = ShadowMotion::Settling;
+                    else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;
+                    casterBounds = bromath::amerge(casterBounds, *wb);
                     depthBounds = bromath::amerge(depthBounds, *nodeWorldBounds(m, false));
                 }
             }

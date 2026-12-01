@@ -134,6 +134,12 @@ public:
         const auto it = states_.find(id);
         return it != states_.end() && it->second.moving;
     }
+    /// At rest and back in the cached depth, and drawn into the overlays
+    /// too until its pages are redrawn with it (ShadowMotion::Settling).
+    bool settling(uint32_t id) const {
+        const auto it = states_.find(id);
+        return it != states_.end() && !it->second.moving && it->second.settling;
+    }
     void clear() { states_.clear(); }
 
 private:

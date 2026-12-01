@@ -79,8 +79,10 @@ struct ShadowViewPlan {
 /// How a caster casts: still (in the pages' cached depth), moving (drawn
 /// each frame into the overlays over it), swaying (in the sway level's
 /// overlays, which it and the finer levels read, and the cached depth of
-/// the coarser levels, where its sway hides under the filter).
-enum class ShadowMotion : uint8_t { Still, Moving, Swaying };
+/// the coarser levels, where its sway hides under the filter), settling (come
+/// to rest and back in the cached depth, and in the overlays too until the
+/// pages it is back in are redrawn with it).
+enum class ShadowMotion : uint8_t { Still, Moving, Swaying, Settling };
 
 /// Which part of a caster's sun shadow it casts (MeshNode::shadowRange): All;
 /// Near, the sway level's overlays alone (as swaying vegetation does, in any
@@ -98,6 +100,7 @@ inline bool shadowCastsInto(const ShadowViewPlan& v, ShadowMotion motion) {
     case ShadowMotion::Still: return !v.dynamic;
     case ShadowMotion::Moving: return v.dynamic;
     case ShadowMotion::Swaying: return v.plants == ShadowPlants::Swaying || v.plants == ShadowPlants::All;
+    case ShadowMotion::Settling: return true;
     }
     return false;
 }

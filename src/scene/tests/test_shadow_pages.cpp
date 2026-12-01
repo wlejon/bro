@@ -729,6 +729,13 @@ void testCasters() {
     }
     check(frames == ShadowCasters::kSettleFrames && p.entry(e).dirty, "still for a while, it rests: back in the depth");
     check(p.stats().dynamic > 0, "and in the overlays still while its page is stale (its shadow in neither would wink out)");
+    {
+        ShadowViewPlan cached, overlay;
+        overlay.dynamic = true;
+        check(casters.settling(5) && shadowCastsInto(cached, ShadowMotion::Settling) &&
+                  shadowCastsInto(overlay, ShadowMotion::Settling),
+              "settling, it is drawn into the cached pages and the overlays both");
+    }
     step(2, false);
     check(!p.entry(e).dirty, "and its pages are redrawn with it");
     step(2, false);
