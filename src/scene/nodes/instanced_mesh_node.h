@@ -438,13 +438,24 @@ public:
     /// an instance whose sphere lies wholly nearer than it, in every view: a
     /// coarse level of detail drawn from its fadeInDist out skips the
     /// instances its fade would cut whole.
+    ///
+    /// The same buffer bound again with the same distances (its spheres
+    /// rewritten) is an edit, as a shader buffer bound again is: a still
+    /// caster's cached shadow is redrawn in place, not dropped for the
+    /// overlays.
     void setInstanceCullSpheres(std::shared_ptr<render::ComputeBuffer> buffer, float maxDistance = 0.0f,
                                 float fade = 0.0f, float minDistance = 0.0f) {
+        maxDistance = maxDistance > 0.0f ? maxDistance : 0.0f;
+        fade = fade < 0.0f ? 0.0f : fade > 1.0f ? 1.0f : fade;
+        minDistance = minDistance > 0.0f ? minDistance : 0.0f;
+        const bool same = buffer && buffer == cullSpheres_ && maxDistance == cullMaxDistance_ && fade == cullFade_ &&
+                          minDistance == cullMinDistance_;
         cullSpheres_ = std::move(buffer);
-        cullMaxDistance_ = maxDistance > 0.0f ? maxDistance : 0.0f;
-        cullFade_ = fade < 0.0f ? 0.0f : fade > 1.0f ? 1.0f : fade;
-        cullMinDistance_ = minDistance > 0.0f ? minDistance : 0.0f;
-        bumpChangeGeneration();
+        cullMaxDistance_ = maxDistance;
+        cullFade_ = fade;
+        cullMinDistance_ = minDistance;
+        if (same) bumpEditGeneration();
+        else bumpChangeGeneration();
     }
     const std::shared_ptr<render::ComputeBuffer>& instanceCullSpheres() const { return cullSpheres_; }
     float instanceCullMaxDistance() const { return cullMaxDistance_; }

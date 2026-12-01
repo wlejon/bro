@@ -480,6 +480,14 @@ Value sgCullStats(Value self, std::span<const Value>) {
     j.set("shadowPagesEvicted", s.shadowPagesEvicted);
     j.set("shadowPagesBuilding", s.shadowPagesBuilding);
     j.set("shadowViews", s.shadowViews);
+    {
+        ev::ArrayBuilder moving;
+        for (uint32_t id : s.shadowMoving) {
+            const auto* n = g->findById(id);
+            moving.push(ev::fromUtf8(n ? n->name() : std::string{}));
+        }
+        j.set("shadowMoving", moving.get());
+    }
     j.set("worldBudgetMs", s.worldBudgetMs);
     j.set("worldSpentMs", s.worldSpentMs);
     j.set("worldJobs", s.worldJobs);

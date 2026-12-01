@@ -8,9 +8,11 @@
 // vegetation: alwaysMoving) or when its change generation moved last frame;
 // it holds still again after kSettleFrames frames without a change. Going
 // from still to moving takes it out of the cached depth (its old bounds'
-// pages are redrawn without it), coming to rest puts it back (its bounds'
-// pages are redrawn with it), and a still caster that appears or goes
-// redraws the pages it touches.
+// pages are redrawn without it; it is in the overlays from that frame),
+// coming to rest puts it back (its bounds' pages are redrawn with it, and
+// it stays in the overlays until none of them needed is stale: a page
+// waits frames for its turn, and a shadow in neither would wink out), and
+// a still caster that appears or goes redraws the pages it touches.
 //
 // An edit is not a move: a change of a still caster's edit generation (a
 // still vertex hook's buffer or uniform bound again: a city's buildings
@@ -59,9 +61,12 @@ public:
             if (!s.moving) pages.invalidate(s.bounds);
             s.moving = true;
             s.still = 0;
+            s.settling = false;
         } else if (s.moving && !edited && ++s.still >= kSettleFrames) {
             s.moving = false;
             pages.invalidate(bounds);
+            s.settling = true;
+            s.settlingSeen = false;
         } else if (s.moving && edited) {
             s.still = 0;
         } else if (edited) {
@@ -77,6 +82,16 @@ public:
         s.frame = frame_;
         if (s.moving) pages.addDynamic(bounds);
         else if (sways) pages.addDynamic(bounds, true);
+        // Come to rest: in the overlays still until the pages it is back in
+        // are redrawn with it (the last plan's word, once it has had one).
+        if (!s.moving && s.settling) {
+            if (s.settlingSeen && pages.settled(id)) {
+                s.settling = false;
+            } else {
+                pages.addSettling(id, bounds);
+                s.settlingSeen = true;
+            }
+        }
         return s.moving;
     }
     /// Caster `id` this frame, one that never moves out of the cached depth
@@ -127,6 +142,8 @@ private:
         bromath::AABB3 bounds;
         bool moving = false;
         bool sways = false;
+        bool settling = false;       // come to rest, its pages not all redrawn with it yet
+        bool settlingSeen = false;   // and a plan has looked since
         int still = 0;
         uint64_t frame = 0;
         uint64_t edits = 0;

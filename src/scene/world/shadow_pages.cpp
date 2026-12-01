@@ -135,6 +135,7 @@ void ShadowPages::beginFrame(const bromath::Vec3& eye) {
     eye_ = eye;
     maps_.clear();
     dynamic_.clear();
+    settling_.clear();
     lightsSet_ = false;
     invalid_.clear();
     sun_.on = false;
@@ -612,6 +613,26 @@ int ShadowPages::searchLevel() const {
 }
 
 void ShadowPages::addDynamic(const bromath::AABB3& box, bool sways) { dynamic_.push_back({box, sways}); }
+
+void ShadowPages::addSettling(uint32_t id, const bromath::AABB3& box) { settling_.emplace_back(id, box); }
+
+bool ShadowPages::settled(uint32_t id) const {
+    return std::find(unsettled_.begin(), unsettled_.end(), id) == unsettled_.end();
+}
+
+void ShadowPages::markSettling() {
+    unsettled_.clear();
+    for (const auto& [id, box] : settling_) {
+        bool stale = false;
+        forPages(box, 0, SP_MAX_LEVELS, false, [&](int i) {
+            const Entry& e = entries_[static_cast<size_t>(i)];
+            if (e.occupied && e.drawn && e.dirty && neededNow(e)) stale = true;
+        });
+        if (!stale) continue;
+        dynamic_.push_back({box, false});
+        unsettled_.push_back(id);
+    }
+}
 
 void ShadowPages::markDynamic(std::vector<int>& pages) {
     // A sun level's page is wanted for its overlay where a pixel's lookup

@@ -124,6 +124,8 @@ along the motion.
  *   about 0.1 degree), its needed pages not drawn yet; it is shown, every shadow moving at once,
  *   when this reaches 0
  * @property {number} [shadowViews]          the views (page rects) the shadow pass drew
+ * @property {Array<string>} [shadowMoving]  the names of the casters drawn this frame as moving: into
+ *   the overlays, out of the cached depth
  * @property {number} [worldBudgetMs]   the world service's budget this frame: GPU ms the last frames left
  *   under the target (their heaviest of the last four, less the service's own share), never under a
  *   floor of 0.1 ms, and the floor after a frame over the target

@@ -177,6 +177,14 @@ public:
     /// the needed pages it touches, in every local map and the sun's levels
     /// from swayLevel() up (`sways`: that level alone).
     void addDynamic(const bromath::AABB3& box, bool sways = false);
+    /// Caster `id` has come to rest inside `box` and is back in the cached
+    /// depth, which the pages it touches show only once they are redrawn:
+    /// while any of them needed is still stale, it is drawn into the
+    /// overlays as though it moved, so its shadow is never in neither.
+    void addSettling(uint32_t id, const bromath::AABB3& box);
+    /// Whether the last plan found every needed page caster `id`'s settling
+    /// box touches redrawn (it was not added, or nothing it touches waits).
+    bool settled(uint32_t id) const;
     /// What the camera sees this frame (its frustum's bounds). Its base
     /// pages, which cover where a caster's shadow can fall in it (across the
     /// light, it and the casters overlap) at the sun's finest level spanning
@@ -355,6 +363,8 @@ private:
     /// Flag the pages the frame's moving bounds touch that want an overlay:
     /// needed ones, and the sway level's over a needed finer page.
     void markDynamic(std::vector<int>& pages /* the flagged ones, appended */);
+    /// The settling casters whose pages are still stale: into dynamic_.
+    void markSettling();
     /// Flag the frame's base pages (setSeen).
     void markBase();
     bool neededNow(const Entry& e) const {
@@ -377,6 +387,8 @@ private:
     LocalSlot locals_[kLocalSlots];
     std::vector<Map> maps_;           // this frame's: the sun's levels, then local faces
     std::vector<Dynamic> dynamic_;
+    std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
+    std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
     std::vector<int32_t> touched_;    // entries flagged fresh/dynamic/overlay since beginFrame
     std::vector<bromath::AABB3> invalid_;   // invalidate()s met before endLights(), applied there
     /// A plants page's units: its texels.

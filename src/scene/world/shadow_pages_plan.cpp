@@ -163,6 +163,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     // The overlays: the pages what moves touches that want one, the finest
     // first while overlayPages allows.
     markBase();
+    markSettling();
     std::vector<int> dynamicPages;
     markDynamic(dynamicPages);
     if (static_cast<int>(dynamicPages.size()) > config_.overlayPages) {

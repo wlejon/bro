@@ -115,8 +115,7 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     const bool moving =
                         shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb, chunk, pages, sways);
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
-                    else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;
-                    casterBounds = bromath::amerge(casterBounds, *wb);
+                    else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;                    casterBounds = bromath::amerge(casterBounds, *wb);
                     depthBounds = bromath::amerge(depthBounds, *nodeWorldBounds(m, false));
                 }
             }
@@ -251,6 +250,10 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     cullStats_.shadowPagesEvicted = static_cast<int>(s.evicted);
     cullStats_.shadowPagesBuilding = static_cast<int>(s.building);
     cullStats_.shadowViews = static_cast<int>(s.views);
+    cullStats_.shadowMoving.clear();
+    for (const auto& [id, motion] : shadowMotion_) {
+        if (motion == ShadowMotion::Moving) cullStats_.shadowMoving.push_back(id);
+    }
 }
 
 }  // namespace bro::scene

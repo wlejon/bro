@@ -1217,6 +1217,11 @@ class SceneNode {
    * drawn from its `fadeInDist` out (with minDistance the same) spends
    * nothing on the near instances its fade would cut whole.
    *
+   * The same buffer set again with the same options, its spheres rewritten,
+   * is an edit, as a shader buffer bound again is: a still caster (a
+   * `hookStill` node) has its cached shadow pages redrawn in place, not
+   * taken to the overlays as though it moved.
+   *
    * @param {KernelBuffer|null} buffer
    * @param {{maxDistance?: number, fade?: number, minDistance?: number}} [opts]
    * @returns {SceneNode}

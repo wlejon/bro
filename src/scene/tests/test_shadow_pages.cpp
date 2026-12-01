@@ -728,8 +728,12 @@ void testCasters() {
         ++frames;
     }
     check(frames == ShadowCasters::kSettleFrames && p.entry(e).dirty, "still for a while, it rests: back in the depth");
+    check(p.stats().dynamic > 0, "and in the overlays still while its page is stale (its shadow in neither would wink out)");
     step(2, false);
     check(!p.entry(e).dirty, "and its pages are redrawn with it");
+    step(2, false);
+    step(2, false);
+    check(p.stats().dynamic == 0, "out of the overlays once they are");
     // An edit (a still hook's buffer bound again) redraws in place.
     ++edits;
     check(!step(2, false) && p.entry(e).dirty, "an edit is not a move: its pages are redrawn with it in them");
