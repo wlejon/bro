@@ -20,19 +20,15 @@
 // surface callable, but nothing decodes, the element paints a black box,
 // load() fails, duration stays NaN.
 //
-// VideoEncoder writes a WebM file with a VP9 video track and an optional
-// Opus audio track. Frames are RGBA in (libvpx software encode); audio is
+// VideoEncoder writes a WebM file with a video track, VP9 encoded on the CPU
+// (libvpx) or AV1 encoded by the GPU's hardware encoder (`codec: 'av1'`,
+// brovideo), and an optional Opus audio track. Frames are RGBA in; audio is
 // caller-provided interleaved float PCM (libopus). The audio track is only
 // created when audioSampleRate is set in the constructor config.
 //
 // GifEncoder writes an animated GIF89a with a per-frame 256-color palette
 // (median-cut quantization). Suitable for sprite/animation export and for
 // quick sharing of pixel art; for natural-image content prefer WebM.
-//
-// Hardware encode is intentionally not exposed: VP9 hardware support is
-// sparse (no NVENC, no D3D12 Video Encode), so a HW path would require
-// a different codec. When that becomes a bottleneck, expect a sibling
-// class (H264Encoder / AV1Encoder) sharing the same shape.
 //
 // Available in both windowed and headless, and in a Worker: a worker that
 // renders frames encodes them itself with addFrameRGBA, so the frames never
@@ -45,7 +41,7 @@
 
 
 // -----------------------------------------------------------------------------
-// new VideoEncoder({ path, width, height, fps?, fpsDen?, bitrateKbps?,
+// new VideoEncoder({ path, width, height, codec?, fps?, fpsDen?, bitrateKbps?,
 //                    keyframeIntervalSec?, quality?, threads?, rotation? })
 // -----------------------------------------------------------------------------
 //
@@ -60,6 +56,16 @@
 //                   dropping frames there is no track for.
 //
 // Optional:
+//   codec, 'vp9' (default) | 'av1'. 'vp9' is libvpx on the CPU. 'av1' is
+//                   the GPU's hardware encoder through brovideo (Media
+//                   Foundation on Windows, VA-API on Linux), at a constant
+//                   `bitrateKbps`; quality and threads do not apply. There
+//                   is no software AV1: without a hardware encoder (or on
+//                   macOS) the constructor throws, saying so. An RTX 4090
+//                   encodes 4K60 AV1 faster than real time where 'good' VP9
+//                   manages about 9 fps. The file is still WebM (V_AV1, which
+//                   browsers, ffmpeg and players read), but bro's own <video>
+//                   plays VP9 only.
 //   fps, integer frames per second (default 30).
 //   fpsDen, fps denominator if you need a non-integer rate
 //                   (e.g. fps=24000, fpsDen=1001 for 23.976). Default 1.
@@ -192,7 +198,10 @@ enc.finish();
 //
 // enc.width, enc.height, configured frame size
 // enc.framesWritten, number of compressed packets muxed so far
-// enc.lastError, last libvpx / muxer error string (empty if ok)
+// enc.lastError, last encoder / muxer error string (empty if ok)
+// enc.codec, 'vp9' or 'av1' ('' for a sound-only file)
+// enc.backend, what encodes the video: 'libvpx vp9 (software)', or the
+//                 hardware encoder's own account (its API, codec and GPU)
 
 
 // -----------------------------------------------------------------------------

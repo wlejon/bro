@@ -6,7 +6,10 @@
 
 namespace bro::video {
 
-// Software VP9 encoder + WebM muxer. Single video track, RGBA in, file out.
+// Video encoder + WebM muxer. Single video track, RGBA in, file out. The
+// video is VP9 encoded in software (libvpx), or AV1 encoded in hardware
+// through brovideo (Media Foundation on Windows, VA-API on Linux; there is
+// no software AV1 encoder, so AV1 is refused where neither has one).
 //
 // Frames are encoded in submission order with a monotonically increasing
 // timestamp derived from (frameIndex / fps), on the encoder's own thread:
@@ -15,11 +18,6 @@ namespace bro::video {
 // one's encode. Forced keyframes happen at the configured interval; the
 // encoder may insert additional keyframes if its rate-control logic decides
 // one is needed.
-//
-// Hardware encode is intentionally absent — VP9 hardware support is sparse
-// (no NVENC, no D3D12 Video Encode). When that becomes a bottleneck, add a
-// sibling D3D12VideoEncoder/H264Encoder behind the same shape; the muxer
-// stays the same.
 class WebmEncoder {
 public:
     enum class Quality {
@@ -28,7 +26,13 @@ public:
         Best,      // VPX_DL_BEST_QUALITY — slowest, smallest file at target bitrate
     };
 
+    enum class Codec {
+        VP9,  // libvpx, on the CPU
+        AV1,  // a hardware encoder (brovideo), constant bitrate; quality and threads do not apply
+    };
+
     struct Config {
+        Codec codec = Codec::VP9;
         int width  = 0;
         int height = 0;
         int fpsNum = 30;
@@ -83,6 +87,11 @@ public:
 
     virtual const std::string& lastError() const = 0;
     virtual int framesWritten() const = 0;
+
+    // What encodes the video, e.g. "libvpx vp9 (software)" or the hardware
+    // encoder's own account ("mediafoundation av1, NVIDIA ..."); empty for a
+    // sound-only file.
+    virtual std::string backend() const = 0;
 };
 
 } // namespace bro::video

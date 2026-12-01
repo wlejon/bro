@@ -77,7 +77,7 @@ Every repo in the ecosystem (these, the desktop substrate libraries, the apps) i
 | brothemes | `brothemes` | colour schemes + Oklab/Oklch + WCAG/APCA contrast (`bro.themes`, plus the terminal's minimum contrast) |
 | bromux | `bromux` | terminal multiplexer: the server behind persistent `<terminal>` sessions |
 | brolink | `brolink` | local IPC and ssh transport backing `bro-ctl` (`src/platform/control_socket.cpp`, `src/ctl/`), `bromux` and `broremote` |
-| brovideo | `brovideo` | hardware video encode/decode (Linux VA-API, Windows Media Foundation, Raw) behind `broremote` (Linux/Windows) |
+| brovideo | `brovideo` | hardware video encode/decode (Linux VA-API, Windows Media Foundation, Raw) behind `broremote` and `VideoEncoder`'s `codec: 'av1'` (Linux/Windows) |
 | broremote | `broremote` | remote sessions behind `bro.remote` and `<remoteview>`: frames to a viewer (VA-API / Media Foundation / Raw), its input back (Linux/Windows) |
 | broseat · brodisplays · brocompositor · browl · broa11y · brodmabuf · brodbus | `<name>` / `<name>_api` | desktop substrate libraries built with bro (`bro.seat`, `bro.displays`, `bro.compositor`, `bro.wl`, `bro.a11y`; `broseat`/`browl`/`brodmabuf`/`brodbus` are Linux-only; additional desktop extensions such as `conf`/`apps`/`vfs`/`sys`/`clip` live in `helm`) |
 | brotable | `brotable::brotable` / `brotable_api` | reactive SIMD-JIT columnar tables (COW snapshots, hash/range/spatial indexes, timeline, graph, CSV/Parquet/Arrow IPC); `brotable_api` is `bro.table`, packing chunks into brokernel `KernelBuffer`s; bro adds its tensor members (`bronze_host/host_table_tensor.cpp`) |

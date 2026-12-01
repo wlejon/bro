@@ -4,7 +4,7 @@
  * =============================================================================
  *
  * Media encoding and timeline analysis pipeline:
- *   - VideoEncoder: WebM/VP9 video + Opus audio encoding
+ *   - VideoEncoder: WebM video (VP9 in software, or AV1 in hardware) + Opus audio encoding
  *   - GifEncoder: Animated GIF89a export with median-cut quantization
  *   - bro.media: Audio waveform peak and thumbnail strip extraction
  *
@@ -35,7 +35,8 @@
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
 
 /**
- * WebM/VP9 video and Opus audio encoder.
+ * WebM video and Opus audio encoder: VP9 on the CPU (libvpx, the default) or
+ * AV1 on the GPU's hardware encoder (`codec: 'av1'`; docs/video-api.js).
  */
 class VideoEncoder {
 
@@ -73,6 +74,21 @@ class VideoEncoder {
    * @type {string}
    */
   lastError;
+
+  /**
+   *  The video codec: 'vp9' or 'av1' ('' for a sound-only file).
+   * @readonly
+   * @type {string}
+   */
+  codec;
+
+  /**
+   *  What encodes the video: 'libvpx vp9 (software)', or the hardware
+   *  encoder's own account of itself.
+   * @readonly
+   * @type {string}
+   */
+  backend;
 
   /**
    *  Push an RGBA frame buffer to encode.

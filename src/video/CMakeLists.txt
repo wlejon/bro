@@ -11,6 +11,7 @@ add_library(bro_video STATIC
     yuv_to_rgb.cpp
     rgba_to_yuv.cpp
     webm_encoder.cpp
+    av1_obu.cpp
     gif_encoder.cpp
     video_pipeline.cpp
     media_analysis.cpp
@@ -22,6 +23,14 @@ target_link_libraries(bro_video
             unofficial::libvpx::libvpx
             Opus::opus
 )
+
+# VideoEncoder's AV1 track is encoded in hardware by brovideo (Media
+# Foundation, VA-API), which bro builds on Windows and Linux; elsewhere AV1
+# is refused and VP9 is the encoder.
+if(TARGET brovideo)
+    target_link_libraries(bro_video PRIVATE brovideo)
+    target_compile_definitions(bro_video PRIVATE BRO_VIDEO_HAS_BROVIDEO=1)
+endif()
 
 # Audio-only files (WAV, FLAC, MP3, Ogg Vorbis/Opus) have no WebM track for
 # the backend registry to find; analyzeAudioPeaks falls back to broaudio's

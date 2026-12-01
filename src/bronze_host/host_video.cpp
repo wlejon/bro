@@ -76,6 +76,8 @@ struct HostVideoEncoder {
     int width = 0;
     int height = 0;
     int audioChannels = 0;  // 0 = the file has no audio track
+    std::string codec;      // "vp9" / "av1"; "" for a sound-only file
+    std::string backend;    // what encodes the video (WebmEncoder::backend)
     std::string lastErr;
 };
 
@@ -333,6 +335,14 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         if (!d) return ev::fromUtf8(std::string());
         return ev::fromUtf8(d->enc ? d->enc->lastError() : d->lastErr);
     }, nullptr);
+    b.accessor("codec", [](Value t, std::span<const Value>) {
+        auto* d = videoEncoderOf(t);
+        return ev::fromUtf8(d ? d->codec : std::string());
+    }, nullptr);
+    b.accessor("backend", [](Value t, std::span<const Value>) {
+        auto* d = videoEncoderOf(t);
+        return ev::fromUtf8(d ? d->backend : std::string());
+    }, nullptr);
 
     b.def("addFrameRGBA", 2, [](Value thisValue, std::span<const Value> a) {
         ev::Persistent self(thisValue);
@@ -456,12 +466,18 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     cfg.audioSampleRate = r.getInt("audioSampleRate", 0);
     cfg.audioChannels = r.getInt("audioChannels", 2);
     cfg.audioBitrateKbps = r.getInt("audioBitrateKbps", 96);
+    const std::string codec = r.getStr("codec");
+    if (codec.empty() || codec == "vp9") cfg.codec = video::WebmEncoder::Codec::VP9;
+    else if (codec == "av1") cfg.codec = video::WebmEncoder::Codec::AV1;
+    else return ev::throwTypeError("VideoEncoder: `codec` must be 'vp9' or 'av1', not '" + codec + "'");
 
     std::string err;
     auto enc = video::WebmEncoder::create(path, cfg, &err);
     if (!enc) return ev::throwError("VideoEncoder: could not open " + path + ": " + err);
 
     auto* d = new HostVideoEncoder();
+    d->backend = enc->backend();
+    d->codec = d->backend.empty() ? "" : (cfg.codec == video::WebmEncoder::Codec::AV1 ? "av1" : "vp9");
     d->enc = std::move(enc);
     d->width = cfg.width;
     d->height = cfg.height;

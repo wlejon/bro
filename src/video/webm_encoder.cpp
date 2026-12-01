@@ -1,6 +1,11 @@
 #include "video/webm_encoder.h"
 
+#include "video/av1_obu.h"
 #include "video/rgba_to_yuv.h"
+
+#if BRO_VIDEO_HAS_BROVIDEO
+#include <brovideo/encoder.h>
+#endif
 
 #include <vpx/vp8cx.h>
 #include <vpx/vpx_encoder.h>
@@ -126,7 +131,7 @@ public:
         }
         deadline_ = qualityToDeadline(cfg_.quality);
 
-        if (hasVideo_ && !initVideoCodec(err)) return false;
+        if (hasVideo_ && !(cfg_.codec == Codec::AV1 ? initHardwareCodec(err) : initVideoCodec(err))) return false;
 
         // ---- WebM muxer ----
         if (!writer_.Open(path.c_str())) {
@@ -229,7 +234,7 @@ public:
             setErr("this encoder has no video track: it was opened with no size");
             return false;
         }
-        if (!codecInited_ || !writerOpen_) {
+        if (!(codecInited_ || hwInited_) || !writerOpen_) {
             setErr("encoder not open");
             return false;
         }
@@ -361,7 +366,18 @@ public:
         }
 
         if (writerOpen_) {
-            if (!flushPending()) ok = false;
+            // An AV1 track's CodecPrivate (av1C) is read from the first
+            // keyframe's sequence header: set before the first block is muxed,
+            // which writes the track header.
+            if (hwInited_ && ok && framesQueuedHw_ > 0) {
+                auto* track = static_cast<mkvmuxer::VideoTrack*>(segment_.GetTrackByNumber(videoTrackId_));
+                if (av1Private_.empty() || !track ||
+                    !track->SetCodecPrivate(av1Private_.data(), av1Private_.size())) {
+                    setErr("AV1: no sequence header in the first keyframe for the track's CodecPrivate");
+                    ok = false;
+                }
+            }
+            if (ok && !flushPending()) ok = false;
             // Declare the real duration. Left to itself, libwebm computes the
             // segment Duration from the last block's TIMESTAMP, which is where
             // the final frame starts, not where it ends — a 5-frame 5 fps clip
@@ -393,11 +409,16 @@ public:
             opus_encoder_destroy(opusEnc_);
             opusEnc_ = nullptr;
         }
+#if BRO_VIDEO_HAS_BROVIDEO
+        hw_.reset();
+#endif
+        hwInited_ = false;
         return ok;
     }
 
     const std::string& lastError() const override { return lastErr_; }
     int framesWritten() const override { return framesWritten_; }
+    std::string backend() const override { return backend_; }
 
 private:
     // The encoder's thread: each queued frame converted and encoded in turn,
@@ -411,6 +432,20 @@ private:
                 if (queue_.empty()) return;
                 frame = std::move(queue_.front());
                 queue_.pop_front();
+            }
+            if (hwInited_) {
+                std::string e;
+                const bool encoded = encodeHardware(frame, e);
+                std::lock_guard<std::mutex> lock(queueMutex_);
+                if (!encoded) {
+                    encodeFailed_ = true;
+                    encodeErr_ = e;
+                    queue_.clear();
+                }
+                spare_.push_back(std::move(frame));
+                queueSpace_.notify_one();
+                if (!encoded) return;
+                continue;
             }
             rgbaToI420(frame.data(), cfg_.width * 4, cfg_.width, cfg_.height,
                        image_.planes[VPX_PLANE_Y], image_.stride[VPX_PLANE_Y],
@@ -440,9 +475,81 @@ private:
         }
     }
 
+    // AV1 in hardware: brovideo's encoder for this machine (no software
+    // fallback: there is no software AV1 encoder here, and VP9 is the
+    // software path). Its packets are temporal units of OBUs, one a frame.
+    bool initHardwareCodec(std::string* err) {
+#if BRO_VIDEO_HAS_BROVIDEO
+        brovideo::EncoderConfig ec;
+        ec.codec = brovideo::Codec::AV1;
+        ec.width = static_cast<uint32_t>(cfg_.width);
+        ec.height = static_cast<uint32_t>(cfg_.height);
+        ec.fps = static_cast<uint32_t>(std::max(1, (cfg_.fpsNum + cfg_.fpsDen / 2) / cfg_.fpsDen));
+        ec.bitrate_kbps = static_cast<uint32_t>(cfg_.targetBitrateKbps);
+        ec.allow_software = false;
+        std::string e;
+        hw_ = brovideo::create_encoder(ec, &e);
+        if (!hw_) {
+            setErr("no hardware AV1 encoder: " + e);
+            if (err) *err = lastErr_;
+            return false;
+        }
+        backend_ = hw_->info().description;
+        if (backend_.empty()) backend_ = "hardware av1";
+        hwInited_ = true;
+        return true;
+#else
+        setErr("AV1 is encoded in hardware (brovideo), which this build does not have");
+        if (err) *err = lastErr_;
+        return false;
+#endif
+    }
+
+    // One frame through the hardware encoder into a Block: its temporal
+    // delimiter dropped, the first keyframe's sequence header kept for the
+    // track's CodecPrivate.
+    bool encodeHardware(const std::vector<uint8_t>& rgba, std::string& e) {
+#if BRO_VIDEO_HAS_BROVIDEO
+        const uint64_t ptsNs = frameIndex_ * static_cast<uint64_t>(cfg_.fpsDen) * 1'000'000'000ULL /
+                               static_cast<uint64_t>(cfg_.fpsNum);
+        brovideo::Frame f;
+        f.width = static_cast<uint32_t>(cfg_.width);
+        f.height = static_cast<uint32_t>(cfg_.height);
+        f.cpu = rgba.data();
+        f.cpu_stride = static_cast<uint32_t>(cfg_.width) * 4;
+        f.cpu_format = brovideo::PixelFormat::RGBA8;
+        f.pts_ns = static_cast<int64_t>(ptsNs);
+        const uint64_t kfEvery = std::max<uint64_t>(1, static_cast<uint64_t>(cfg_.keyframeIntervalSec) *
+                                                           static_cast<uint64_t>(cfg_.fpsNum) /
+                                                           static_cast<uint64_t>(cfg_.fpsDen));
+        brovideo::Packet pkt;
+        std::string why;
+        // (The frame stays ours until encode returns, so its release is nothing.)
+        if (!hw_->encode(f, frameIndex_ % kfEvery == 0, [] {}, pkt, &why)) {
+            e = "hardware AV1 encode failed: " + why;
+            return false;
+        }
+        if (pkt.keyframe && av1Private_.empty()) av1Private_ = av1CodecPrivate(pkt.data);
+        const std::vector<uint8_t> block = av1BlockFromTemporalUnit(pkt.data);
+        if (block.empty()) {
+            e = "hardware AV1 encode: a packet that is not OBUs";
+            return false;
+        }
+        enqueuePacket(ptsNs, videoTrackId_, pkt.keyframe, block.data(), block.size());
+        ++frameIndex_;
+        ++framesQueuedHw_;
+        return true;
+#else
+        (void)rgba;
+        e = "no hardware encoder";
+        return false;
+#endif
+    }
+
     // The video half of open(), lifted out so a sound-only file simply does
     // not run it. Everything below the muxer is shared.
     bool initVideoCodec(std::string* err) {
+        backend_ = "libvpx vp9 (software)";
         // ---- libvpx encoder ----
         const auto* iface = vpx_codec_vp9_cx();
         vpx_codec_enc_cfg_t vc{};
@@ -515,7 +622,7 @@ private:
         // Hardcode the codec id literal — the static const char arrays in
         // mkvmuxer::Tracks aren't exported by the vcpkg unofficial-libwebm
         // build, so referencing kVp9CodecId fails to link.
-        track->set_codec_id("V_VP9");
+        track->set_codec_id(cfg_.codec == Codec::AV1 ? "V_AV1" : "V_VP9");
         const double frameRate = double(cfg_.fpsNum) / double(cfg_.fpsDen);
         track->set_frame_rate(frameRate);
         // Rotation goes in the Video Projection element's pose roll — a
@@ -661,6 +768,15 @@ private:
     vpx_image_t image_{};
     bool codecInited_ = false;
     bool imgInited_ = false;
+
+    // AV1: the hardware encoder, and the track's CodecPrivate from its first keyframe.
+#if BRO_VIDEO_HAS_BROVIDEO
+    std::unique_ptr<brovideo::Encoder> hw_;
+#endif
+    bool hwInited_ = false;
+    std::vector<uint8_t> av1Private_;
+    uint64_t framesQueuedHw_ = 0;
+    std::string backend_;
 
     mkvmuxer::MkvWriter writer_;
     mkvmuxer::Segment segment_;
