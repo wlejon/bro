@@ -84,8 +84,9 @@
  *   names them in equivalenceDetail ("calls outside the module, taken to
  *   act the same in both and not to call back into it: .update"), except
  *   into a function it is given (`r.map((v) => v * 2)`): that function is
- *   compared as itself (below), and a variable it may set is unknown after
- *   the call. A function a function returns, leaves in a
+ *   compared as itself (below), with what the caller's variables hold then
+ *   (one left in an object given to the call is given too), and a variable
+ *   it may set is unknown after the call. A function a function returns, leaves in a
  *   field or hands to such a call is compared as that function: the pair is
  *   proven only where that function is the same in both versions or proven
  *   too, else equivalenceDetail says "it hands on the function f" (a module
@@ -132,8 +133,9 @@
  *   there is a counterexample whose args hold undefined or null
  *   (`if (dt === undefined) throw ...` against `(dt === undefined ? 0 : dt)`
  *   → args [undefined]). A field whose key either version compares with
- *   undefined or null (`opts.depth !== undefined`) may be missing or null,
- *   and reading through it then throws. A closure compared on its own reads
+ *   undefined or null (`opts.depth !== undefined`) may be missing or null
+ *   (anew after a call outside), and reading through it then throws;
+ *   `x == '5'` is an unknown test (true where x is 5), not `x === '5'`. A closure compared on its own reads
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
  *   versions); one its maker set once to a function before making it is
