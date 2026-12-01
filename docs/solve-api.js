@@ -118,6 +118,10 @@
  *   not `undefined`), and `===` tells them apart (`true === 1` is false,
  *   `null == undefined` is true). `typeof a` of a parameter, or a field of
  *   one, is 'number' or 'object' (whichever, the same in both versions),
+ *   and one compared with a string (`o.type === 'mesh'`) may be that string,
+ *   one string at most, the same at every read: `t === 'a' || t === 'b'`
+ *   against `t === 'a'` is undecided ("where a value given to the function
+ *   is a string it is compared with, the versions may differ"),
  *   never assumed 'number'; `Array.isArray` of one is likewise unknown
  *   unless it is used as an array. An argument keeps its kind into a call
  *   (`g(x > 2)` is not `g(x > 2 ? 1 : 0)` where g tests `a === 1`). A
