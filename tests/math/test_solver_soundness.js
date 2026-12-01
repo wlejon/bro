@@ -248,6 +248,23 @@ function throwsWith(fn, part, label) {
                            { equivTo: function (a) { return typeof a === 'number' ? 1 : (typeof a === 'object' ? 2 : 3); },
                              synthesizeTests: false });
     assert(same.equivalent === true, 'switch on typeof is the same tests; got ' + same.equivalenceDetail);
+    // An argument keeps its type into a call; a parameter tested for
+    // undefined or null may be one, and the counterexample says which.
+    differ(function (x) { function g(a) { return a === 1; } return g(x > 2); },
+           function (x) { function g(a) { return a === 1; } return g(x > 2 ? 1 : 0); }, 'a boolean argument');
+    const step = bro.prove(function (dt) { if (dt === undefined) throw new TypeError('dt'); return dt * 2; },
+                           { equivTo: function (dt) { return (dt === undefined ? 0 : dt) * 2; }, synthesizeTests: false });
+    assert(step.equivalent === false && step.counterexample, 'dt may be undefined; got ' + step.equivalenceDetail);
+    assert(step.counterexample.args.length === 1 && step.counterexample.args[0] === undefined,
+           'the counterexample passes undefined; got ' + JSON.stringify(step.counterexample.args));
+    const nul = bro.prove(function (x) { return x === undefined ? 0 : x; },
+                          { equivTo: function (x) { return x == null ? 0 : x; }, synthesizeTests: false });
+    assert(nul.equivalent === false && nul.counterexample && nul.counterexample.args[0] === null,
+           'x may be null; got ' + nul.equivalenceDetail);
+    const dflt = bro.prove(function (x, y) { return (x ?? 3) + y; },
+                           { equivTo: function (x, y) { return (x === null || x === undefined ? 3 : x) + y; },
+                             synthesizeTests: false });
+    assert(dflt.equivalent === true, '?? is the two tests; got ' + dflt.equivalenceDetail);
 }
 
 // ---- products past 2^53 are compared as the doubles JS computes -------------

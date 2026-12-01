@@ -481,8 +481,13 @@ Value jsBroProve(Value, std::span<const Value> args) {
     if (rep.hasCounterexample || !rep.counterexampleArgs.empty()) {
         auto num = [&](int64_t v) { return cexNumber(v, rep.counterexampleFloats); };
         ObjectBuilder cex;
-        ev::Persistent cArgs(hostArrayOf(rep.counterexampleArgs.size(),
-                                         [&](size_t i) -> Value { return num(rep.counterexampleArgs[i]); }));
+        // An argument the counterexample takes to be undefined or null is one.
+        ev::Persistent cArgs(hostArrayOf(rep.counterexampleArgs.size(), [&](size_t i) -> Value {
+            const uint8_t k = i < rep.counterexampleArgKinds.size() ? rep.counterexampleArgKinds[i] : 0;
+            if (k == 2) return ev::undefined();
+            if (k == 3) return ev::null();
+            return num(rep.counterexampleArgs[i]);
+        }));
         cex.set("args", cArgs.get());
         cex.set("witnessArgs", cArgs.get());
         cex.set("expectedOutput", num(rep.expectedOutput));

@@ -103,7 +103,20 @@
  *   `null == undefined` is true). `typeof a` of a parameter, or a field of
  *   one, is 'number' or 'object' (whichever, the same in both versions),
  *   never assumed 'number'; `Array.isArray` of one is likewise unknown
- *   unless it is used as an array. JS semantics are
+ *   unless it is used as an array. An argument keeps its kind into a call
+ *   (`g(x > 2)` is not `g(x > 2 ? 1 : 0)` where g tests `a === 1`). A
+ *   parameter either version tests for undefined or null (`== null`,
+ *   `=== undefined`, `??`, `typeof`) is also tried as each, and a difference
+ *   there is a counterexample whose args hold undefined or null
+ *   (`if (dt === undefined) throw ...` against `(dt === undefined ? 0 : dt)`
+ *   → args [undefined]). The pair is proven only if it is proven with such
+ *   a parameter undefined or null too; where calls outside the function
+ *   stand between, or the parameter may be used for its value while
+ *   undefined (`x + 1` is NaN), it is undecided and equivalenceDetail
+ *   starts "proven for numbers". What a function leaves in an object its
+ *   module made (`const cache = {}`) is compared, also where both throw,
+ *   and a host method (`__bro_native.x.f()`) is not taken for the module's
+ *   own `f`. JS semantics are
  *   kept where they differ from machine integers: `x + 1 < x` has no int32
  *   solution (numbers do not wrap), `((x + 1) | 0) < x` does (x = 2147483647).
  *   prove and optimize also accept array and object parameters whose elements
