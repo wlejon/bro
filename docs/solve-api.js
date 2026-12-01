@@ -82,8 +82,10 @@
  *   another order, with other arguments, after other writes, or a different
  *   number of times is not proven equivalent; a proof that rests on them
  *   names them in equivalenceDetail ("calls outside the module, taken to
- *   act the same in both and not to call back into it: .update"). Passing
- *   one a function is undecided. A function a function returns, leaves in a
+ *   act the same in both and not to call back into it: .update"), except
+ *   into a function it is given (`r.map((v) => v * 2)`): that function is
+ *   compared as itself (below), and a variable it may set is unknown after
+ *   the call. A function a function returns, leaves in a
  *   field or hands to such a call is compared as that function: the pair is
  *   proven only where that function is the same in both versions or proven
  *   too, else equivalenceDetail says "it hands on the function f" (a module
