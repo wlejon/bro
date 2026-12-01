@@ -96,9 +96,14 @@
  *   `a * a + (b * b + c * c)` has a counterexample where the sums round
  *   differently (equivalenceDetail ends "computed as doubles, as JS does:
  *   past 2^53 an integer is rounded"). prove and
- *   optimize also compare the result's kind: a boolean, a number and
- *   undefined (or null) are different results even where their bits agree
- *   (`x > 3` is not `x > 3 ? 1 : 0`, a missing return is not 0). JS semantics are
+ *   optimize also compare the result's kind: a boolean, a number,
+ *   undefined and null are different results even where their bits agree
+ *   (`x > 3` is not `x > 3 ? 1 : 0`, a missing return is not 0, `null` is
+ *   not `undefined`), and `===` tells them apart (`true === 1` is false,
+ *   `null == undefined` is true). `typeof a` of a parameter, or a field of
+ *   one, is 'number' or 'object' (whichever, the same in both versions),
+ *   never assumed 'number'; `Array.isArray` of one is likewise unknown
+ *   unless it is used as an array. JS semantics are
  *   kept where they differ from machine integers: `x + 1 < x` has no int32
  *   solution (numbers do not wrap), `((x + 1) | 0) < x` does (x = 2147483647).
  *   prove and optimize also accept array and object parameters whose elements
@@ -136,8 +141,10 @@
  *   Not modelled for prove and optimize, which accept string, array and
  *   object parameters: a parameter's kind is decided by how it is used, so
  *   `String(s).length` is proved as if s were a string. A value stored in an
- *   object or a closure slot and read back loses its boolean kind, and null
- *   is not told from undefined.
+ *   object, an array or a variable keeps its kind (`o.x = a > 0` then
+ *   `o.x === true`). A module variable, or one a closure shares, is compared
+ *   in what each version leaves in it; one only one version writes is left
+ *   undecided rather than given a counterexample.
  *
  *   The solver can give up: a hard query (`x * x < 0` over all of int32)
  *   ran 640 ms and came back status 'unknown'. Narrowing the domain with

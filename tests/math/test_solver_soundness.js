@@ -228,6 +228,28 @@ function throwsWith(fn, part, label) {
     assert(loose.equivalent === false, 'r == 0 is not r === 0');
 }
 
+// typeof, null, booleans under === and kinds kept in a field or a variable.
+{
+    const differ = (f, g, why) => {
+        const r = bro.prove(f, { equivTo: g, synthesizeTests: false });
+        assert(r.equivalent === false, why + '; got ' + r.equivalenceDetail);
+    };
+    differ(function (a, b) { return typeof (a < b) === 'boolean' ? 1 : 2; }, function (a, b) { return 2; },
+           'typeof a comparison is boolean');
+    differ(function (a) { return null === undefined ? 1 : 2; }, function (a) { return 1; }, 'null is not undefined');
+    differ(function (a) { return true === 1 ? 1 : 2; }, function (a) { return 1; }, 'true is not 1');
+    differ(function (a) { const o = { x: a > 0 }; return o.x === true ? 1 : 2; }, function (a) { return 2; },
+           'a boolean kept in a field');
+    differ(function (a) { let f = 0; const g = () => { f = a; }; g(); return f; },
+           function (a) { let f = 0; const g = () => { f = a; }; g(); return 0; }, 'what a closure wrote');
+    differ(function (a) { return typeof a === 'number' ? 1 : 0; }, function (a) { return 1; },
+           'a parameter may be an object');
+    const same = bro.prove(function (a) { switch (typeof a) { case 'number': return 1; case 'object': return 2; default: return 3; } },
+                           { equivTo: function (a) { return typeof a === 'number' ? 1 : (typeof a === 'object' ? 2 : 3); },
+                             synthesizeTests: false });
+    assert(same.equivalent === true, 'switch on typeof is the same tests; got ' + same.equivalenceDetail);
+}
+
 // ---- products past 2^53 are compared as the doubles JS computes -------------
 {
     const p = bro.prove((x, y) => x * x + y * y, { equivTo: (x, y) => y * y + x * x, synthesizeTests: false });
