@@ -64,7 +64,8 @@ class SceneGraph {
    *        pointy-top regular hexagons (flat left/right sides, points top/bottom).
    * @param {string[]} [opts.layers=["ground"]] - named tile layers; layer 0 is
    *                                               the ground/solidity layer
-   * @param {number} [opts.cellSize=1.0]   - world units per cell along X/Z.
+   * @param {number} [opts.cellSize=1.0]   - world units per cell along X/Z
+   *                                         (zero, negative or NaN is 1.0).
    *        In hex mode this is the hexagon's edge length (== its circumradius).
    * @param {number} [opts.heightStep=0.5] - world units per elevation level (Y)
    * @param {number} [opts.chunkSize=16]   - cells per chunk edge (remesh granularity)

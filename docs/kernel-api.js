@@ -528,7 +528,11 @@ if (bro.kernel.gpu) {
 // fragment stages all prove; a fragment's dpdx / dpdy are bounded by
 // `derivative`, frag_coord is a screen position. A stage's @location inputs
 // are named `in<location>.<lane>` ('in0.x'; bound 'in0' for every lane) and
-// take `floats` / `ints`; vertex_index / instance_index are [0, 2^24]. Stage
+// take `floats` / `ints`; vertex_index / instance_index are [0, 2^24]. A
+// compute stage with a declared @workgroup_size has local_id.<axis> in
+// [0, size), workgroup_id.<axis> in [0, 65535] and global_id.x below 65536
+// workgroups; a value only one arm of a select takes (`x > 0.0 ? log2(x) :
+// -1.0`) is checked where that arm is. Stage
 // outputs, frag depth and buffer / image / shared stores are where values
 // leave: a later read of what was stored takes `loaded`, not the value
 // stored (listed in unmodelledCalls).

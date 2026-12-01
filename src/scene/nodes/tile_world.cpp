@@ -168,6 +168,9 @@ void TileWorld::configure(const TileWorldConfig& cfg) {
     config_.width     = std::max(1, config_.width);
     config_.height    = std::max(1, config_.height);
     config_.chunkSize = std::max(1, config_.chunkSize);
+    // A cell's size divides every world position (cellAt, the cell shading
+    // map); zero, negative or NaN is the default, as a terrain's is.
+    if (!(config_.cellSize > 0.0f) || !std::isfinite(config_.cellSize)) config_.cellSize = 1.0f;
     if (config_.layers.empty()) config_.layers = {"ground"};
 
     grid_ = std::make_unique<tile::TileGrid>(config_.width, config_.height,

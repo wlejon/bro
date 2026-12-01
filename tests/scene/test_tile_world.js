@@ -92,6 +92,13 @@ if (!scene) {
     const pick = world.pickTile(3.5, 3.5);
     assert(pick !== null && pick.tileX === 3 && pick.tileY === 3 && pick.layer === 0, "pickTile names the cell under the point");
     assert(world.pickTile(-5, -5) === null, "pickTile is null outside the grid");
+
+    // A cellSize of zero, negative or NaN divides every position: it is 1.0.
+    for (const bad of [0, -2, NaN]) {
+        const w = scene.createTileWorld({ width: 4, height: 4, cellSize: bad });
+        const c = w.worldToCell(2.5, 1.5);
+        assert(c !== null && c.x === 2 && c.y === 1, "cellSize " + bad + " is 1.0; got " + JSON.stringify(c));
+    }
 }
 
 document.body.removeChild(canvas);
