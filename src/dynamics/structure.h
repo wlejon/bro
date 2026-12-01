@@ -12,12 +12,14 @@
 // It bends before it breaks. A joint stretched holds what its section does (sigma x the
 // face's area) the whole way, and parts once it has gone its member's `give`. What meets a
 // standing cell dents it the step it meets it: the standing cells about the point are
-// pushed the way it goes, most at the point and none at the blow's reach, and every joint
-// across which the push differs is stretched by the difference. The blow spends its energy
-// stretching them and is slowed by what it spent; so a light blow leaves a shallow dent,
-// and a heavy one dents as deep as the joints give, tears them, and goes on through the
-// cells it tore loose. Each dent is kept (dents()), so a picture can bend the faces of the
-// cells by it smoothly where the cells themselves only move. What comes loose in one piece is
+// pushed the way it goes, most at the point and none at the dent's reach, and every joint
+// across which the push differs is bent by the difference. The blow spends its energy
+// bending them, and the dent is as wide as it has to be for that to tear nothing (to
+// 20 m): a heavier blow crumples a face deeper and broader, and the thing that struck
+// rests in the dent. Only one more than the widest dent takes punches through, as wide as
+// it is, and goes on with the cells it tore loose. Each dent is kept (dents()), so a
+// picture can bend the faces of the cells by it smoothly where the cells themselves only
+// move. What comes loose in one piece is
 // one body of many boxes, which breaks where it is struck. Where it lands it comes apart by
 // what the landing has to spend: cell by cell at the place, and further out in blocks that
 // are larger the further they are. While it is pushed where it touches, the push has to
@@ -95,8 +97,9 @@ struct CellFaces {
 };
 
 // A blow's dent: the cells as built about `point` pushed along `dir` by `depth` times
-// (1 - (r / reach)²)², r their distance from it (a member met edge on, times (1 - r /
-// chunk)² too). Each cell is moved by it at its centre; a picture bends its faces by it.
+// (1 - (r / reach)²)², r their distance from it. Each cell is moved by it at its centre;
+// a picture bends its faces by it. A thing pushing on through the same place deepens the
+// dent it made there.
 struct DentInfo {
     float point[3] = {0, 0, 0};
     float dir[3] = {0, 0, 0};
@@ -123,6 +126,8 @@ struct StructureCounts {
     float dented = 0;   // m: the deepest dent one blow made
     float sunk = 0;     // m: the furthest a cell has sunk as what held it up yielded
     int yielding = 0;   // joints stretching now, overloaded
+    int dents = 0;      // dents kept (dents())
+    int dentEdits = 0;  // times one was taken or deepened: a change in it is a change in dents()
     double solveMs = 0; // the last sending of the weight
 };
 

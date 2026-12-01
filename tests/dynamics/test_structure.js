@@ -92,17 +92,20 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     });
     idle(w, 10);
     const ball = w.addSphere({ radius: 0.4, position: [0, 5, 3], mass: 2000, velocity: [0, 0, -20] });
-    let bentRows = 0, dentStep = -1;
+    let bentRows = 0, dentStep = -1, sawHit = false;
     for (let i = 0; i < 60; i++) {
         w.step(1 / 60);
         const st = wall.state(), mv = wall.moved();
         for (let k = 0; k < mv.length; k += 8) if (st[mv[k]] === -1) bentRows++;
         if (dentStep < 0 && wall.counts.dented > 0) dentStep = i;
+        const h = w.hits();
+        for (let k = 0; k < h.length; k += 9) if (h[k] === ball || h[k + 1] === ball) sawHit = true;
     }
     const c = wall.counts;
     assert(c.standing === 92 && c.pieces === 0, 'it bent and kept every cell: ' + c.standing + ' standing, ' + c.pieces + ' loose');
     assert(c.dented > 0.02 && c.bent > 0, 'dented ' + c.dented.toFixed(3) + ' m, ' + c.bent + ' cells bent');
     assert(bentRows > 0, 'the bent cells were told of as they moved');
+    assert(sawHit, 'and the blow the dent spent was a hit');
     assert(w.pose(ball)[2] > 0, 'the ball stayed on its side: z ' + w.pose(ball)[2].toFixed(2));
     const d = wall.dents();
     assert(d.length >= 8 && d.length % 8 === 0, 'the dent is kept: ' + d.length / 8);
@@ -160,7 +163,8 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
         maxPieces: 3,
     });
     idle(w, 10);
-    w.addSphere({ radius: 0.5, position: [0, 5, 10], mass: 5000, velocity: [0, 0, -60] });
+    // (More than the whole wall bent takes, so it is punched through.)
+    w.addSphere({ radius: 0.5, position: [0, 5, 10], mass: 60000, velocity: [0, 0, -80] });
     let lost = 0, inPlace = 0, most = 0;
     for (let i = 0; i < 30; i++) {
         // How far the body each cell is in has come, as the step starts.

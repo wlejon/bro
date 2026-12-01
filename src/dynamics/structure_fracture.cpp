@@ -13,22 +13,26 @@ float Structure::Impl::reachOf(std::uint32_t other) const {
     return std::min(std::max(half, 0.5f * chunk), kReach) + 0.5f * chunk;
 }
 
-// A blow at `point` going along `dir` (unit) dents the standing cells within `reach` of it,
-// as built: each is pushed along dir by the dent's depth times w = (1 - (r / reach)²)² (a
-// member met edge on, times (1 - r / chunk)², so a floor gives only where it is met). A
-// joint across which w differs is stretched by the depth times the difference, at what it
+// A blow at `point` going along `dir` (unit) dents the standing cells within a reach of it,
+// as built: each is pushed along dir by the dent's depth times w = (1 - (r / reach)²)². A
+// joint across which w differs is bent by the depth times the difference, at what it
 // resists that way with (resists(): a wall pushed through its face bends, one pushed along
-// it shears), and parts at its give; so the dent goes as deep as `budget` J pays for, and
-// where a joint gives out first it tears there and goes deeper on what is left. No one blow
-// dents deeper than kDentDeep of its reach: past that, what holds the dent's middle tears.
-// The dent is kept (dents): a picture of the structure bends its faces by the same profile,
-// smoothly, where the cells only move. Returns the energy spent.
+// it, a floor met edge on, is pushed along its own plane and holds hard), and tears at
+// kDentTear times its give. The dent is as wide as it has to be to take `budget` J: from
+// `reach`, it widens until no joint in it tears and it is no deeper than kDentDeep of its
+// reach (a wider dent bends each joint less for its depth, and bends more of them), so a
+// blow crumples a building's face over a breadth that grows with what it had, and tears
+// nothing. Only at kDentWide, where more than that is left, does it tear: a joint that has
+// gone its give lets go and the dent goes deeper on what is left, and at the deepest the
+// ring about the middle tears and the middle goes on as one plug. The dent is kept
+// (dents): a picture of the structure bends its faces by the same profile, smoothly, where
+// the cells only move. Returns the energy spent.
 float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& deepAt) {
     deepAt = 0;
     near.clear();
-    const V3 r{reach, reach, reach};
-    // The point as built: where it was before the dents it is already in.
     {
+        const V3 r{reach, reach, reach};
+        // The point as built: where it was before the dents it is already in.
         float best = kInf;
         V3 u{};
         eachMember(point - r, point + r, [&](std::uint32_t mi) {
@@ -46,100 +50,153 @@ float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& 
         });
         point = point - dir * std::max(0.0f, dot(u, dir));
     }
-    eachMember(point - r, point + r, [&](std::uint32_t mi) {
-        const Member& m = members[mi];
-        for (int i = 0; i < m.cells; i++) {
-            const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
-            if (cells[c].piece != kStanding || cells[c].anchored) continue;
-            const float d = length(cells[c].p - point);
-            if (d < reach) near.push_back({d, c});
-        }
-    });
-    if (near.empty()) return 0;
-    std::sort(near.begin(), near.end());
-    // w of each cell in reach (mark: tag; load: w), and the joints about them.
-    const std::uint32_t tag = ++stamp;
-    if (load.size() < cells.size()) load.resize(cells.size());
-    const float r2 = 1.0f / (reach * reach);
-    for (const auto& [d, c] : near) {
-        mark[c] = tag;
-        const float s = d * d * r2;
-        load[c] = (1.0f - s) * (1.0f - s);
-        // A member that meets the blow edge on (a floor, a wall end on) is not pushed back
-        // whole: it gives only where it is met, within a cell of the point.
-        const Member& m = members[cells[c].member];
-        int thin = 0;
-        for (int k = 1; k < 3; k++) if (m.h[k] < m.h[thin]) thin = k;
-        if (std::fabs(dot(axis(m, thin), dir)) < 0.7f) {
-            const float e = std::max(0.0f, 1.0f - d / chunk);
-            load[c] *= e * e;
-        }
-    }
-    const auto w = [&](std::uint32_t c) { return mark[c] == tag ? load[c] : 0.0f; };
-    if (jointSeen.size() < joints.size()) jointSeen.resize(joints.size(), 0);
+    // w of each cell within `reach` (mark: tag; load: w), and the joints about them (js).
+    std::uint32_t tag = 0;
     std::vector<std::uint32_t> js;
-    for (const auto& [d, c] : near) {
-        const Cell& cell = cells[c];
-        for (std::uint32_t k = 0; k < cell.adjN; k++) {
-            const std::uint32_t ji = adj[cell.adj0 + k];
-            if (jointSeen[ji] == tag || !joints[ji].held) continue;
-            jointSeen[ji] = tag;
-            js.push_back(ji);
+    if (load.size() < cells.size()) load.resize(cells.size());
+    if (jointSeen.size() < joints.size()) jointSeen.resize(joints.size(), 0);
+    const auto gather = [&] {
+        near.clear();
+        js.clear();
+        const V3 r{reach, reach, reach};
+        eachMember(point - r, point + r, [&](std::uint32_t mi) {
+            const Member& m = members[mi];
+            for (int i = 0; i < m.cells; i++) {
+                const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
+                if (cells[c].piece != kStanding || cells[c].anchored) continue;
+                const float d = length(cells[c].p - point);
+                if (d < reach) near.push_back({d, c});
+            }
+        });
+        std::sort(near.begin(), near.end());
+        tag = ++stamp;
+        const float r2 = 1.0f / (reach * reach);
+        for (const auto& [d, c] : near) {
+            mark[c] = tag;
+            const float s = d * d * r2;
+            load[c] = (1.0f - s) * (1.0f - s);
         }
-    }
-    float spent = 0, depth = 0;
-    const float deep = kDentDeep * reach;
-    for (int pass = 0; pass < 24 && budget > 0 && depth < deep; pass++) {
-        float k = 0, limit = deep - depth;
+        for (const auto& [d, c] : near) {
+            const Cell& cell = cells[c];
+            for (std::uint32_t k = 0; k < cell.adjN; k++) {
+                const std::uint32_t ji = adj[cell.adj0 + k];
+                if (jointSeen[ji] == tag || !joints[ji].held) continue;
+                jointSeen[ji] = tag;
+                js.push_back(ji);
+            }
+        }
+    };
+    const auto w = [&](std::uint32_t c) { return mark[c] == tag ? load[c] : 0.0f; };
+    // What the dent resists with for each metre of its depth, and the deepest it goes
+    // before a joint in it tears or it is deeper than kDentDeep of its reach.
+    const auto measure = [&](float done, float& k, float& limit) {
+        k = 0;
+        limit = kDentDeep * reach - done;
         for (const std::uint32_t ji : js) {
             const Joint& e = joints[ji];
             if (!e.held) continue;
             const float dw = std::fabs(w(e.a) - w(e.b));
             if (!(dw > 1e-4f)) continue;
             k += resists(e, dir) * dw;
-            limit = std::min(limit, std::max(0.0f, e.give - e.strain) / dw);
+            limit = std::min(limit, std::max(0.0f, kDentTear * e.give - e.bend) / dw);
         }
-        if (!(k > 0)) break;
-        const float d = std::min(budget / k, limit);
-        for (const std::uint32_t ji : js) {
-            Joint& e = joints[ji];
-            if (!e.held) continue;
-            const float dw = std::fabs(w(e.a) - w(e.b));
-            if (!(dw > 1e-4f)) continue;
-            e.strain += d * dw;
-            if (e.strain >= e.give * 0.999f) let(e);
+    };
+    // Presses the dent in at the reach gathered, as deep as the budget pays for: bending
+    // only, to just short of the first tear; or tearing, a joint that has gone its give
+    // letting go and the dent going deeper on what is left, and at the deepest the ring
+    // holding the middle tearing, so the middle goes on with what is left of the blow as
+    // one plug. The dent is kept and its cells moved. Returns the energy spent.
+    const auto press = [&](bool tear) {
+        float spent = 0, depth = 0, k = 0, limit = 0;
+        const float deep = kDentDeep * reach;
+        for (int pass = 0; pass < 24 && budget > 0 && depth < deep; pass++) {
+            measure(depth, k, limit);
+            if (!(k > 0)) break;
+            if (!tear) limit *= 0.98f;
+            const float d = std::min(budget / k, limit);
+            for (const std::uint32_t ji : js) {
+                Joint& e = joints[ji];
+                if (!e.held) continue;
+                const float dw = std::fabs(w(e.a) - w(e.b));
+                if (!(dw > 1e-4f)) continue;
+                e.bend += d * dw;
+                if (tear && e.bend >= kDentTear * e.give * 0.999f) let(e);
+            }
+            depth += d;
+            spent += k * d;
+            budget -= k * d;
+            if (!tear || budget / k <= limit) break;  // all of it spent before anything tore
         }
-        depth += d;
-        spent += k * d;
-        budget -= k * d;
-        if (budget / k <= limit) break;  // all of it spent before anything tore
-    }
-    // At the deepest, the ring holding the middle tears, and the middle goes through as one
-    // plug: what is left of the blow goes on with it.
-    if (budget > 0 && depth >= deep * 0.999f) {
-        for (const std::uint32_t ji : js) {
-            Joint& e = joints[ji];
-            if (e.held && (w(e.a) > 0.5f) != (w(e.b) > 0.5f)) let(e);
+        if (tear && budget > 0 && depth >= deep * 0.999f) {
+            for (const std::uint32_t ji : js) {
+                Joint& e = joints[ji];
+                if (e.held && (w(e.a) > 0.5f) != (w(e.b) > 0.5f)) let(e);
+            }
         }
+        deepAt += depth;
+        dented = std::max(dented, depth);
+        if (!(depth > 0)) return spent;
+        // The same dent again (a thing pushing on through the same place, a step at a
+        // time): it is that one deeper, so a picture has one dent to bend by, not one a step.
+        Dent* same = nullptr;
+        for (std::size_t i = dents.size(); i-- > 0 && i + 8 >= dents.size();) {
+            Dent& o = dents[i];
+            if (o.reach == reach && dot(o.dir, dir) > 0.999f && length(o.point - point) < 0.02f * reach) {
+                same = &o;
+                break;
+            }
+        }
+        if (same) {
+            same->depth += depth;
+        } else {
+            dents.push_back({point, dir, reach, depth});
+        }
+        dentEdits++;
+        for (const auto& [d, c] : near) {
+            const float wc = w(c);
+            if (!(wc > 0)) continue;
+            cells[c].u = cells[c].u + dir * (depth * wc);
+            bent(c);
+        }
+        return spent;
+    };
+    const float reach0 = reach;
+    float k = 0, limit = 0;
+    for (;;) {
+        gather();
+        measure(0.0f, k, limit);
+        if ((k > 0 && budget <= k * limit) || reach >= kDentWide) break;
+        reach = std::min(reach * 1.1f, kDentWide);
     }
-    deepAt = depth;
-    dented = std::max(dented, depth);
-    if (!(depth > 0)) return spent;
-    dents.push_back({point, dir, reach, depth});
-    for (const auto& [d, c] : near) {
-        const float wc = w(c);
-        if (!(wc > 0)) continue;
-        cells[c].u = cells[c].u + dir * (depth * wc);
-        bent(c);
+    if (near.empty() || !(k > 0)) return 0;
+    // More than even its widest takes: it is bent as far as that goes, and what is left
+    // punches through it as wide as the thing that struck.
+    const bool over = !(budget <= k * limit);
+    float spent = 0;
+    if (over && reach > reach0) {
+        spent = press(false);
+        reach = reach0;
+        gather();
     }
-    return spent;
+    return spent + press(over);
 }
 
 // The blows of the step: each body's hardest (it was met as a wall, and stopped there), as
 // a dent. What the dent did not spend goes on: the thing comes on through what it tore at
-// the speed that is left; else it follows the dent in, a quarter of its depth a step, and
-// is stopped at its bottom.
+// the speed that is left; else it has spent itself on the dent. It follows the dent in to
+// its bottom over the next step, and there it stops (halts): it is met as a wall that
+// step, and what it still has going in or out along the blow is taken from it after, so a
+// thing that strikes a building rests in its dent, neither through it nor thrown back.
 void Structure::Impl::strikes(float dt) {
+    for (const auto& [body, dir] : halting) {
+        if (!world.hasBody(body)) continue;
+        float lin[3], ang[3];
+        world.velocity(body, lin, ang);
+        V3 v = from(lin);
+        to(lin, v - dir * dot(v, dir));
+        world.setVelocity(body, lin, ang);
+    }
+    halting.clear();
     if (blows.empty()) return;
     std::sort(blows.begin(), blows.end(), [](const Blow& a, const Blow& b) {
         if (a.other != b.other) return a.other < b.other;
@@ -161,19 +218,30 @@ void Structure::Impl::strikes(float dt) {
         const float mass = world.mass(b.other);
         if (!(b.energy > 0) || !(speed > 0) || !(mass > 0)) continue;
         const V3 dir = b.velocity * (1.0f / speed);
-        // As far about the point as the thing is across, and a cell more.
+        // As far about the point as the thing is across, and a cell more; no less than two
+        // cells, so a dent is never one cell pushed out of its neighbours.
         const float half = 0.5f * std::min(mx[0] - mn[0], std::min(mx[1] - mn[1], mx[2] - mn[2]));
-        const float reach = std::clamp(1.5f * half + chunk, 1.2f * chunk, 12.0f);
+        const float reach = std::clamp(1.5f * half + chunk, 2.0f * chunk, kDentWide);
         const int before = jointsHeld;
         float depth = 0;
         const float used = dent(b.point, dir, reach, b.energy, depth);
+        // A hit like any other, though the dent took it and the contact may never have
+        // pushed.
+        Hit hit;
+        hit.a = b.body;
+        hit.b = b.other;
+        to(hit.point, b.point);
+        to(hit.normal, dir * -1.0f);
+        hit.speed = speed;
+        world.reportHit(hit);
         V3 v = from(lin);
         v = v - dir * dot(v, dir);  // what it kept along the wall
         const float left = b.energy - used;
         if (left > 0.01f * b.energy && jointsHeld != before) {
             v = v + dir * std::sqrt(2.0f * left / mass);
         } else {
-            v = v + dir * std::min(speed, 0.25f * depth / dt);
+            v = v + dir * std::min(speed, depth / dt);
+            halting.push_back({b.other, dir});
         }
         to(lin, v);
         world.setVelocity(b.other, lin, ang);

@@ -67,10 +67,15 @@ inline constexpr float kFlow = 3.0f;
 inline constexpr float kFlowMax = 6.0f;
 inline constexpr float kHarden = 0.6f;
 inline constexpr float kCrushGive = 0.06f;
-// Dents: no deeper than this share of their reach in one blow (deeper tears), and a blow
+// Dents: no deeper than kDentDeep of their reach in one blow; a joint bent in one tears at
+// kDentTear times its give (bent, it is a hinge, which goes far further than a section
+// pulled apart does); a dent widens to kDentWide m before anything in it tears; and a blow
 // that would dent less than kDentLeast is met as a wall.
 inline constexpr float kDentDeep = 0.8f;
+inline constexpr float kDentTear = 4.0f;
+inline constexpr float kDentWide = 20.0f;
 inline constexpr float kDentLeast = 0.005f;
+inline constexpr float kFold = 0.05f;
 inline constexpr float kSettle = 0.12f;    // s between one sending of the weight and the next
 inline constexpr int kPasses = 8;          // times a loose body's push is sent again after something in it gave
 inline constexpr std::size_t kBeam = 48;   // cells: a loose body of fewer is too small to bend as a beam
@@ -104,6 +109,7 @@ struct Joint {
     float sigma = 0, crush = 0;
     float give = 0;       // m it stretches before it parts
     float strain = 0;     // m it has stretched
+    float bend = 0;       // m it has been bent across, in dents (it tears at kDentTear x give)
     float rate = 0;       // m/s it is stretching, overloaded
     float energy = 0;     // J to part it whole: sigma x area x give
     float weight = 0;     // what a path through it costs
@@ -148,6 +154,7 @@ struct Dent {
 
 struct Blow {
     std::uint32_t member = 0, other = 0;
+    std::uint32_t body = 0;   // the member's body it met
     V3 point;
     V3 velocity;          // of the other at the point, as it met
     float energy = 0;
@@ -184,6 +191,8 @@ struct Structure::Impl {
     structure_detail::V3 hi{-structure_detail::kInf, -structure_detail::kInf, -structure_detail::kInf};
     std::vector<structure_detail::Blow> blows;
     std::vector<structure_detail::Dent> dents;
+    // Bodies that spent themselves on a dent in the last step, and the way they struck.
+    std::vector<std::pair<std::uint32_t, structure_detail::V3>> halting;
     std::vector<std::uint32_t> yielding;  // joints stretching, overloaded
     std::vector<std::uint32_t> sinking;   // standing cells sinking as they do
     std::vector<std::uint32_t> bentNow;   // standing cells bent in the last step
@@ -192,6 +201,7 @@ struct Structure::Impl {
     float deepest = 0;                    // m: the furthest any cell is bent
     float dented = 0;                     // m: the deepest dent one blow made
     float sunk = 0;                       // m: the furthest any cell has sunk
+    int dentEdits = 0;                    // dents taken or deepened
     std::vector<CellMove> moved;
     std::vector<std::uint32_t> gone;  // the cells the last step crushed
     std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
@@ -221,12 +231,13 @@ struct Structure::Impl {
     }
 
     void join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da, const MemberDesc& db);
-    // N a joint resists being bent along `dir` (unit) with: pulled or pressed across its
-    // face, its section (sigma x area); pushed across along its face, the plastic hinge's
+    // N a joint resists being bent along `dir` (unit) with: pressed across its face, its
+    // section folding (kFold of sigma x area: a floor pushed along its own plane buckles and
+    // crumples, it is not crushed whole); pushed across along its face, the plastic hinge's
     // moment the face's depth that way makes, over the lever between the two centres.
     float resists(const structure_detail::Joint& e, structure_detail::V3 dir) const {
         const float l = std::max(e.apart, 0.25f);
-        return e.sigma * (e.e1 * e.e2 * std::fabs(structure_detail::dot(dir, e.n)) +
+        return e.sigma * (structure_detail::kFold * e.e1 * e.e2 * std::fabs(structure_detail::dot(dir, e.n)) +
                           e.e2 * e.e1 * e.e1 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a1)) +
                           e.e1 * e.e2 * e.e2 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a2)));
     }

@@ -282,7 +282,9 @@ class World {
     /**
      * The pairs that met faster than hitSpeed in the last step, nine numbers
      * each: the two bodies, the point (3), the normal from the first to the
-     * second (3), and the closing speed.
+     * second (3), and the closing speed. A blow a structure took is one too,
+     * the member's body first, though the dent spent it and the thing that
+     * struck never pushed on the member.
      * @returns {Float32Array}
      */
     hits() {}
@@ -315,17 +317,22 @@ class World {
      *
      * It bends before it breaks. What strikes a standing cell dents it in the
      * step it meets it: the standing cells about the point are pushed the way
-     * it goes, most at the point and none at the blow's reach (a member met
-     * edge on, such as a floor, only within a cell of the point), and every
-     * joint across which the push differs is stretched by the difference,
-     * holding what its section does all the way (bent through its face, a
-     * wall holds less than pulled along it). The blow spends its energy so: a
-     * light one leaves a shallow dent and is stopped in it; a heavy one dents
-     * as deep as the joints give, tears the ring about its middle, and goes on
-     * with the middle as one plug at the speed it has left. A blow that would
-     * dent less than half a centimetre is met as a wall. Bent cells move (they
-     * do not turn); the dents are kept (`dents()`), so a picture bends the
-     * cells' faces by them smoothly.
+     * it goes, most at the point and none at the dent's reach, and every joint
+     * across which the push differs is bent by the difference, at what its
+     * section resists that way (a wall pushed through its face bends as a
+     * hinge; a floor pushed along its own plane buckles, at a twentieth of its
+     * section) until it has gone four times its `give`. The dent is as wide as
+     * the blow needs to spend itself without tearing anything: from about the
+     * striker's size (two cells at the least) it widens, to 20 m, since a
+     * wider dent bends each joint less for its depth and bends more of them.
+     * So a heavier blow crumples a building's face deeper and broader, and
+     * tears nothing; the thing that struck follows the dent in and rests in
+     * it, neither thrown back nor through. Only a blow more than even the
+     * widest dent takes tears: the dent is bent as far as it goes, and what is
+     * left punches through as wide as the striker, the middle going on with
+     * it as one plug. A blow that would dent less than half a centimetre is
+     * met as a wall. Bent cells move (they do not turn); the dents are kept
+     * (`dents()`), so a picture bends the cells' faces by them smoothly.
      *
      * After damage the weight of what stands (and of whatever rests on it) is
      * sent to the ground again, shared between every way down by what each
@@ -413,11 +420,12 @@ class Structure {
      * The dents it has taken, in the order it took them, from the `from`th
      * (default 0), eight numbers each: the point as built (3), the reach R,
      * the way in (3, unit), the depth D. A dent moves a point x as built by
-     * the way in times D (1 - r²/R²)², r = |x - point| (a member met edge on,
-     * times (1 - r / chunk)² too): the cells' centres move by the sum, and a
-     * picture that moves each point of a cell's faces by it, less what it
-     * moved the centre, bends them smoothly (broworkshop lib/city
-     * destruction.bk).
+     * the way in times D (1 - r²/R²)², r = |x - point|: the cells' centres
+     * move by the sum, and a picture that moves each point of a cell's faces
+     * by it, less what it moved the centre, bends them smoothly (broworkshop
+     * lib/city destruction.bk). A thing pushing on through the same place
+     * deepens the dent it made there rather than taking another, so a dent
+     * already given may grow: `counts.dentEdits` changes whenever any does.
      * @param {number} [from]
      * @returns {Float32Array}
      */
@@ -462,10 +470,12 @@ class Structure {
      * still hold, `bent` the standing cells moved from where they were built,
      * `deepest` (m) the furthest one has been, `dented` (m) the deepest dent
      * one blow made, `sunk` (m) the furthest a cell has sunk as what held it
-     * yielded, `yielding` the joints stretching now, `solveMs` the last
-     * sending of the weight.
+     * yielded, `yielding` the joints stretching now, `dents` the dents kept,
+     * `dentEdits` how many times one was taken or deepened, `solveMs` the
+     * last sending of the weight.
      * @type {{cells: number, standing: number, pieces: number, held: number, joints: number,
-     *         bent: number, deepest: number, dented: number, sunk: number, yielding: number, solveMs: number}}
+     *         bent: number, deepest: number, dented: number, sunk: number, yielding: number,
+     *         dents: number, dentEdits: number, solveMs: number}}
      */
     get counts() {}
 }

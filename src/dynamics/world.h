@@ -230,6 +230,9 @@ public:
     const std::vector<std::uint32_t>& broken() const;
     const std::vector<Touch>& touched() const;
     const std::vector<Hit>& hits() const;
+    // A structure's side of it: a blow one of its members took (and spent as a dent), a hit
+    // of this step like any other.
+    void reportHit(const Hit& hit);
 
     // The nearest body on the layers of mask along a ray; dir need not be unit.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const;

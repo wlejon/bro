@@ -393,6 +393,8 @@ const std::vector<std::uint32_t>& World::broken() const { return impl_->broken; 
 const std::vector<Touch>& World::touched() const { return impl_->touched; }
 const std::vector<Hit>& World::hits() const { return impl_->hits; }
 
+void World::reportHit(const Hit& hit) { impl_->hits.push_back(hit); }
+
 RayHit World::raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const {
     RayHit out;
     const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);

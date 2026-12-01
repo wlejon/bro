@@ -292,6 +292,8 @@ ev::Value HostDynamicsStructure::countsGet() {
     o.set("dented", static_cast<double>(c.dented));
     o.set("sunk", static_cast<double>(c.sunk));
     o.set("yielding", static_cast<double>(c.yielding));
+    o.set("dents", static_cast<double>(c.dents));
+    o.set("dentEdits", static_cast<double>(c.dentEdits));
     o.set("solveMs", static_cast<double>(c.solveMs));
     return o.build();
 }

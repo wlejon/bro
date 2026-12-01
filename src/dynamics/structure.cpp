@@ -134,6 +134,8 @@ StructureCounts Structure::counts() const {
     for (const std::uint32_t ji : impl_->yielding) {
         if (impl_->joints[ji].held && impl_->joints[ji].rate > 0) c.yielding++;
     }
+    c.dents = static_cast<int>(impl_->dents.size());
+    c.dentEdits = impl_->dentEdits;
     c.solveMs = impl_->solveMs;
     return c;
 }
@@ -177,6 +179,10 @@ bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[
     Impl& s = *impl_;
     const std::int32_t mi = s.memberOf(mine);
     if (mi < 0 || s.memberOf(other) >= 0) return true;
+    // Following its dent in to its bottom: met as a wall, and stopped there.
+    for (const auto& h : s.halting) {
+        if (h.first == other) return true;
+    }
     float v[3];
     s.world.velocityAt(other, point, v);
     const float closing = std::fabs(dot(from(v), from(normal)));
@@ -211,6 +217,7 @@ bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[
     std::lock_guard<std::mutex> lock(s.meetMutex);
     Blow b;
     b.member = static_cast<std::uint32_t>(mi);
+    b.body = mine;
     b.other = other;
     b.point = at;
     // Into the wall: along the normal, the way it closes (the normal may face either way).
