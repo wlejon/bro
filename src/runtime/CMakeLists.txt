@@ -148,6 +148,16 @@ if(TARGET bronze)
 endif()
 ")
 endif()
+# bromux, the persistent-session server a terminal starts from beside its own
+# executable (bromux's client.cpp): an embedder built outside this tree copies
+# it beside its executables, as this build's are.
+if(TARGET bromux_cli)
+    string(APPEND _bro_export_bronze_cli "if(NOT TARGET bro::bromux)
+    add_executable(bro::bromux IMPORTED)
+    set_target_properties(bro::bromux PROPERTIES IMPORTED_LOCATION \"$<TARGET_FILE:bromux_cli>\")
+endif()
+")
+endif()
 set(_bro_brass_backend "OFF")
 if(BRASS_HOST_BACKEND)
     set(_bro_brass_backend "ON")
