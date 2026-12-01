@@ -202,7 +202,11 @@ class World {
     /** A joint's motor: toward `speed` with at most `maxEffort` (N m or N; 1e6), on unless `enabled` is false. */
     setJointMotor(joint, speed, maxEffort, enabled) {}
 
-    /** A joint's spring: toward `target` at `hertz` (8), `damping` (1), with at most `maxEffort` (0: any). */
+    /**
+     * A joint's spring: toward `target` at `hertz` (8), `damping` (1), with at
+     * most `maxEffort` (0: any). On a wheel it steers: `target` is the steering
+     * angle about its suspension axis (its suspension spring is set at addJoint).
+     */
     setJointTarget(joint, target, hertz, damping, maxEffort, enabled) {}
 
     /** A joint's travel, `lower` to `upper` (rad or m), on unless `enabled` is false. */
