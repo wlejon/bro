@@ -86,7 +86,7 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     const bool chunk = m->hasCustomShader() && m->customShader()->hasVertexPos && !m->hookStill();
                     const bool sways = (m->vegetationHeight() > 0.0f && swaying) ||
                                        (m->vegetationHeight() <= 0.0f && windy && m->windMask() > 0.0f);
-                    const bool moving = shadowCasterStates_.caster(m->id(), m->changeGeneration(), *wb,
+                    const bool moving = shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb,
                                                                    skinned || chunk, pages, sways);
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
                     else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;
@@ -113,7 +113,7 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     const bool chunk = (cs && cs->hasVertexPos && !m->hookStill()) || m->instanceCountBuffer();
                     const bool sways = swaying && m->hasVegetation();
                     const bool moving =
-                        shadowCasterStates_.caster(m->id(), m->changeGeneration(), *wb, chunk, pages, sways);
+                        shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb, chunk, pages, sways);
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
                     else if (sways) shadowMotion_[m->id()] = ShadowMotion::Swaying;
                     casterBounds = bromath::amerge(casterBounds, *wb);

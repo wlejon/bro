@@ -11,6 +11,16 @@
 // pages are redrawn without it), coming to rest puts it back (its bounds'
 // pages are redrawn with it), and a still caster that appears or goes
 // redraws the pages it touches.
+//
+// An edit is not a move: a change of a still caster's edit generation (a
+// still vertex hook's buffer or uniform bound again: a city's buildings
+// placed from one buffer of records, a few of them taken down) redraws the
+// pages its bounds touch with it still in them, the old depth shown until
+// each is redrawn. Taking a caster the size of a city out of the cached
+// depth for an edit would leave its shadow to the overlays, which do not
+// cover such a view: its shadows would drop out until it settled. Edits on
+// kEditRun frames running are a move after all (a hook placed from a
+// uniform set every frame).
 
 #include "scene/world/shadow_pages.h"
 
@@ -26,30 +36,42 @@ namespace bro::scene {
 class ShadowCasters {
 public:
     static constexpr int kSettleFrames = 8;
+    static constexpr int kEditRun = 4;
 
     void begin() { ++frame_; }
-    /// Caster `id` this frame: its change generation and world bounds.
-    /// True when it moves (drawn into the frame's overlays). One that holds
-    /// still but `sways` (vegetation in a wind) is out of the cached depth of
-    /// the sway level and finer and in the sway level's overlays, so a turn
-    /// of the wind to or from a calm redraws the pages it touches.
-    bool caster(uint32_t id, uint64_t generation, const bromath::AABB3& bounds, bool alwaysMoving, ShadowPages& pages,
-                bool sways = false) {
+    /// Caster `id` this frame: its change generation, edit generation and
+    /// world bounds. True when it moves (drawn into the frame's overlays).
+    /// One that holds still but `sways` (vegetation in a wind) is out of the
+    /// cached depth of the sway level and finer and in the sway level's
+    /// overlays, so a turn of the wind to or from a calm redraws the pages it
+    /// touches.
+    bool caster(uint32_t id, uint64_t generation, uint64_t edits, const bromath::AABB3& bounds, bool alwaysMoving,
+                ShadowPages& pages, bool sways = false) {
         auto [it, added] = states_.try_emplace(id);
         State& s = it->second;
+        const bool edited = !added && edits != s.edits;
+        s.editRun = edited ? (s.editFrame + 1 == frame_ ? s.editRun + 1 : 1) : 0;
+        if (edited) s.editFrame = frame_;
         if (added) {
             s.moving = alwaysMoving;
             if (!alwaysMoving) pages.invalidate(bounds);
-        } else if (alwaysMoving || generation != s.generation) {
+        } else if (alwaysMoving || generation != s.generation || s.editRun >= kEditRun) {
             if (!s.moving) pages.invalidate(s.bounds);
             s.moving = true;
             s.still = 0;
-        } else if (s.moving && ++s.still >= kSettleFrames) {
+        } else if (s.moving && !edited && ++s.still >= kSettleFrames) {
             s.moving = false;
+            pages.invalidate(bounds);
+        } else if (s.moving && edited) {
+            s.still = 0;
+        } else if (edited) {
+            // In place: the pages it touched and touches, with it in them.
+            pages.invalidate(s.bounds);
             pages.invalidate(bounds);
         }
         if (!added && !s.moving && sways != s.sways) pages.invalidate(bounds);
         s.generation = generation;
+        s.edits = edits;
         s.bounds = bounds;
         s.sways = sways;
         s.frame = frame_;
@@ -107,6 +129,9 @@ private:
         bool sways = false;
         int still = 0;
         uint64_t frame = 0;
+        uint64_t edits = 0;
+        uint64_t editFrame = 0;   // the frame of its last edit
+        int editRun = 0;          // frames running with an edit, to this one
     };
     std::unordered_map<uint32_t, State> states_;
     uint64_t frame_ = 0;

@@ -412,19 +412,21 @@ public:
     /// Set (or update) a numeric user-uniform value on this node. No-op
     /// without a custom shader installed. Its shadow pages are redrawn only
     /// when the value changed and fn vertex, which places the shadow, reads
-    /// it: a fragment-only uniform changes no silhouette.
+    /// it: a fragment-only uniform changes no silhouette. (An edit in place,
+    /// editGeneration(): the node stays in the cached depth.)
     void setCustomShaderUniform(const std::string& name, int comps,
                                 const float* vals) {
         if (customShader_ && customShader_->setUniform(name, comps, vals) && customShader_->hasVertexPos &&
             customShader_->vertexReads(name)) {
-            bumpChangeGeneration();
+            bumpEditGeneration();
         }
     }
 
     /// Bind a GPU buffer to a `buffer` declaration of the custom shader (null
-    /// unbinds). Bumps the change generation: a vertex chunk reading it moves
-    /// the shadow silhouette, so binding again after rewriting the buffer
-    /// refreshes cached shadows.
+    /// unbinds). Bumps the edit generation: a vertex chunk reading it may
+    /// change the shadow silhouette, so binding again after rewriting the
+    /// buffer redraws the cached shadow pages its bounds touch, the node
+    /// still in them.
     /// A vertex hook that places its vertices from its bound state alone
     /// (uniforms, buffers, textures, the vertex and instance index: no clock,
     /// camera or wind, and no buffer a kernel rewrites without binding it
@@ -436,7 +438,7 @@ public:
     bool hookStill() const { return hookStill_; }
     void setCustomShaderBuffer(const std::string& name, std::shared_ptr<render::ComputeBuffer> buffer) {
         bindCustomShaderBuffer(userBuffers_, name, std::move(buffer));
-        bumpChangeGeneration();
+        bumpEditGeneration();
     }
     const std::vector<CustomShaderBuffer>& customShaderBuffers() const { return userBuffers_; }
 

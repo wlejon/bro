@@ -385,12 +385,13 @@ public:
         }
     }
     /// Its shadow pages are redrawn only when the value changed and fn
-    /// vertex, which places the shadow, reads it.
+    /// vertex, which places the shadow, reads it. (An edit in place,
+    /// editGeneration(): the node stays in the cached depth.)
     void setCustomShaderUniform(const std::string& name, int comps,
                                 const float* vals) {
         if (customShader_ && customShader_->setUniform(name, comps, vals) && customShader_->hasVertexPos &&
             customShader_->vertexReads(name)) {
-            bumpChangeGeneration();
+            bumpEditGeneration();
         }
     }
     /// A vertex hook that places its vertices from its bound state alone
@@ -404,7 +405,7 @@ public:
     bool hookStill() const { return hookStill_; }
     void setCustomShaderBuffer(const std::string& name, std::shared_ptr<render::ComputeBuffer> buffer) {
         bindCustomShaderBuffer(userBuffers_, name, std::move(buffer));
-        bumpChangeGeneration();
+        bumpEditGeneration();
     }
     const std::vector<CustomShaderBuffer>& customShaderBuffers() const { return userBuffers_; }
 

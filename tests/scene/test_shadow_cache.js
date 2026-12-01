@@ -263,6 +263,40 @@ if (!probe.scene) {
         const stDisp = scn.cullStats();
         assert(stDisp.shadowPagesDynamic > 0,
             `displacing fn vertex draws dynamic shadow overlays (dynamic=${stDisp.shadowPagesDynamic})`);
+
+        // A still hook (placed from a buffer) bound again is an edit, not a
+        // move: its pages are redrawn with it in them, the frame it is bound,
+        // and it never goes to the overlays (a city of buildings placed from
+        // one buffer would leave its shadow to overlays that cannot cover it).
+        inst.setShader({
+            module: `
+                module hook;
+                import mesh;
+                @binding(4, 14) var lift: read_buffer<f32>;
+                pub fn vertex(v: mesh::Vertex) -> mesh::Vertex {
+                    var out = v;
+                    out.pos.y += lift[0];
+                    return out;
+                }
+                pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface { return s; }`,
+        });
+        const lift = bro.kernel.createBuffer(new Float32Array([0.25]));
+        inst.setShaderBuffer('lift', lift);
+        inst.hookStill = true;
+        // (Rests: the shader swap before it moved it; it holds still for the
+        // casters' settle frames, then its pages are redrawn with it.)
+        for (let i = 0; i < 16; ++i) scn.captureFrame();
+        assert(settle(scn) >= 0 && scn.cullStats().shadowPagesDynamic === 0, 'a still hook at rest draws no overlay');
+        inst.setShaderBuffer('lift', lift);
+        let redrawn = 0, overlays = 0;
+        for (let i = 0; i < 12; ++i) {
+            scn.captureFrame();
+            const st = scn.cullStats();
+            redrawn += st.shadowPagesDrawn;
+            overlays += st.shadowPagesDynamic;
+        }
+        assert(redrawn > 0 && overlays === 0,
+            `a still hook bound again redraws its pages in place (drawn ${redrawn}, overlays ${overlays})`);
         dropScene(s);
     }
 

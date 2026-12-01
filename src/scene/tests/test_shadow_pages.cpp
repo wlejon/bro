@@ -702,12 +702,13 @@ void testCasters() {
     frame(p, plan, eye, {e});
     frame(p, plan, eye, {e});
     const bromath::AABB3 box{{-0.3f, 0.0f, -0.3f}, {0.3f, 1.0f, 0.3f}};
+    uint64_t edits = 0;
     const auto step = [&](uint64_t gen, bool always) {
         p.beginFrame(eye);
         p.setSun(downSun());
         p.endLights();
         casters.begin();
-        const bool moving = casters.caster(5, gen, box, always, p);
+        const bool moving = casters.caster(5, gen, edits, box, always, p);
         casters.end(p);
         p.request(p.serial(), bitsOf(p, {e}));
         p.plan(plan);
@@ -727,6 +728,21 @@ void testCasters() {
         ++frames;
     }
     check(frames == ShadowCasters::kSettleFrames && p.entry(e).dirty, "still for a while, it rests: back in the depth");
+    step(2, false);
+    check(!p.entry(e).dirty, "and its pages are redrawn with it");
+    // An edit (a still hook's buffer bound again) redraws in place.
+    ++edits;
+    check(!step(2, false) && p.entry(e).dirty, "an edit is not a move: its pages are redrawn with it in them");
+    step(2, false);
+    check(!p.entry(e).dirty, "and they are redrawn");
+    bool moved = false;
+    for (int i = 0; i < ShadowCasters::kEditRun; ++i) {
+        ++edits;
+        moved = step(2, false);
+    }
+    check(moved, "edits every frame are a move");
+    for (int i = 0; i < ShadowCasters::kSettleFrames + 1; ++i) step(2, false);
+    check(!casters.moving(5), "and it rests again when they stop");
     check(step(2, true), "a caster told to move moves");
     // Gone: a still caster's pages are redrawn without it.
     step(2, false);

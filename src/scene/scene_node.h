@@ -133,6 +133,13 @@ public:
     /// For subclasses/owners mutating renderable content outside the
     /// transform setters (e.g. setMesh, setInstances).
     void bumpChangeGeneration() { ++changeGeneration_; }
+    /// What the node casts changed in place, the node not moving: a still
+    /// vertex hook's binding (a buffer or a uniform it places from) bound
+    /// again. Its cached shadow pages are redrawn with it in them; a change
+    /// of changeGeneration() instead takes it out of the cached depth and
+    /// into the overlays until it holds still (shadow_casters.h).
+    uint64_t editGeneration() const { return editGeneration_; }
+    void bumpEditGeneration() { ++editGeneration_; }
 
     // --- Hierarchy ---
     SceneNode* parent() const { return parent_; }
@@ -208,6 +215,7 @@ private:
     bool visible_ = true;
     uint8_t drawOrder_ = 10;
     uint64_t changeGeneration_ = 1;
+    uint64_t editGeneration_ = 0;
 
     // Visibility-range gate (see setVisibilityRange). rangeGateOpen_ is the
     // hysteresis state updated once per frame; true whenever no range is set.
