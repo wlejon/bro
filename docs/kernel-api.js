@@ -526,7 +526,12 @@ if (bro.kernel.gpu) {
 // bad value is made: its operands are assumed finite. The ranges of the floats
 // it returns and stores come back too. Point, grid and GPU kernels and vertex /
 // fragment stages all prove; a fragment's dpdx / dpdy are bounded by
-// `derivative`, frag_coord is a screen position.
+// `derivative`, frag_coord is a screen position. A stage's @location inputs
+// are named `in<location>.<lane>` ('in0.x'; bound 'in0' for every lane) and
+// take `floats` / `ints`; vertex_index / instance_index are [0, 2^24]. Stage
+// outputs, frag depth and buffer / image / shared stores are where values
+// leave: a later read of what was stored takes `loaded`, not the value
+// stored (listed in unmodelledCalls).
 //
 //   const r = kernel.prove({
 //     floats: [-4000, 4000],       // every float parameter (default [-1e6, 1e6])
@@ -539,6 +544,7 @@ if (bro.kernel.gpu) {
 //       'params.city.w': [8, 8],   // a uniform's field
 //       'segs.z': [0, 1],          // a buffer's field, every element ('segs[3].z' one)
 //       'dpdx': [-0.1, 0.1],
+//       'in0': [0, 1],             // a stage input (@location(0)), every lane
 //     },
 //     unroll: 4, budgetMs: 10000, queryMs: 200, maxBoxes: 256,
 //   });
