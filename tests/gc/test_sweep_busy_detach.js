@@ -32,6 +32,7 @@ function panel() {
     return p;
 }
 const timer = setInterval(() => root.replaceChildren(panel()), 16);
+const started = performance.now();
 
 // Warm-up, then a sample every ~0.25 s for ~5 s. The counts are a sawtooth
 // (trees pile up, a collection takes them back every ~2 s), so a sample taken
@@ -52,7 +53,13 @@ console.log(`  entries ${show('entries')}`);
 console.log(`  trees freed ${show('freed')}  sweep collections ${show('sweepCollections')}  private MB ${show('mb')}`);
 console.log(`  ${built} panels built (${built * 61} nodes detached)`);
 
-assert(built > 200, 'the timer rebuilt the panel every frame: ' + built);
+// The timer is real time and the frame loop is too, so the rebuilds count
+// 16 ms intervals, not frames: a machine whose frames take under 16 ms runs
+// fewer rebuilds than frames. Most intervals rebuilding is a page that never
+// went quiet.
+const intervals = (performance.now() - started) / 16;
+assert(built > 100 && built > intervals / 2,
+    `the timer rebuilt the panel through the run: ${built} of ~${intervals.toFixed(0)} intervals`);
 const firstHalf = samples.slice(0, 10), secondHalf = samples.slice(10);
 const min = (a, k) => Math.min(...a.map((s) => s[k]));
 const max = (a, k) => Math.max(...a.map((s) => s[k]));
