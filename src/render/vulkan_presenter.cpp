@@ -668,8 +668,9 @@ void VulkanPresenter::destroyVideoPipelines() {
 // SHADER_READ_ONLY.
 bool VulkanPresenter::recordVideoReadback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout) {
     const bool p010 = target.pq;
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(target.width) * target.height * (p010 ? 3 : 1) /
-                               (p010 ? 1 : 2);
+    // NV12 is 1.5 bytes a pixel, P010 3.
+    const VkDeviceSize pixels = static_cast<VkDeviceSize>(target.width) * target.height;
+    const VkDeviceSize bytes = p010 ? pixels * 3 : pixels * 3 / 2;
     if (!ensureReadbackBuffer(bytes)) return false;
     VkDescriptorSet set = context_.frames().allocDescriptorSet(videoSetLayout_);
     if (set == VK_NULL_HANDLE) return false;

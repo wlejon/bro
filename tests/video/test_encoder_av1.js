@@ -91,6 +91,26 @@ const has = (bytes, s) => {
         assert(ev.finish() !== false, 'av1 viewport finish ok: ' + ev.lastError);
         assert(ev.framesWritten === 21, `av1 viewport wrote ${ev.framesWritten} of 21 frames`);
         assert(has(fs.readFileSync(pv), 'V_AV1') >= 0, 'av1 viewport file has a V_AV1 track');
+        // What the frames hold, where ffmpeg is on PATH to decode them: the
+        // last frame is the page (the blue half, then the rest), not a
+        // misread of the NV12 readback.
+        const rgb = pv + '.rgb';
+        const r = require('child_process').spawnSync('ffmpeg',
+            ['-v', 'error', '-y', '-i', pv, '-vf', 'reverse', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb],
+            { encoding: 'utf-8', timeout: 60000 });
+        if (r.status === 0 && fs.existsSync(rgb)) {
+            const px = fs.readFileSync(rgb);
+            assert(px.length === vw * vh * 3, `a decoded frame is ${vw}x${vh} (${px.length} bytes)`);
+            const at = (x, y) => Array.from(px.subarray((y * vw + x) * 3, (y * vw + x) * 3 + 3));
+            const blue = at(vw >> 2, vh >> 1), rest = at((vw * 3) >> 2, vh >> 1);
+            const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 12);
+            assert(near(blue, [0x3c, 0x8a, 0xd2]), 'the blue half decodes blue: ' + blue);
+            assert(!near(rest, [0x3c, 0x8a, 0xd2]) && near(at((vw * 3) >> 2, vh >> 2), rest),
+                   'the other half is one other colour: ' + rest);
+            fs.unlinkSync(rgb);
+        } else {
+            console.log('test_encoder_av1: no ffmpeg on PATH, the viewport frames are not decoded');
+        }
         fs.unlinkSync(pv);
     }
 }
