@@ -49,12 +49,28 @@ inline V3 rot(Q q, V3 v) {
 
 inline constexpr float kInf = std::numeric_limits<float>::infinity();
 inline constexpr float kTouch = 0.05f;   // m: members this near are joined, and the least a joint is across
-// A way to the ground is as long as it goes sideways: up and down are all but free, so what
-// hangs is shared by every floor it is tied to, and ways within kEven of the shortest share.
+// A way to the ground is as long as it goes sideways: up and down are all but free. A cell's
+// weight goes down every joint to a cell nearer the ground, the more of it the wider the
+// joint and the less the way round (by e^(-extra / chunk)), so what hangs is shared by every
+// floor it is tied to.
 inline constexpr float kUpright = 0.001f;
-inline constexpr float kEven = 0.05f;
+inline constexpr float kEven = 0.05f;      // m: a loose body's pushes share ways within this of the shortest
 inline constexpr float kMeetSpeed = 1.0f;  // m/s: slower than this is leaning, not a blow
-inline constexpr float kReach = 3.0f;      // m: the furthest one blow breaks from where it lands
+inline constexpr float kReach = 3.0f;      // m: the furthest one landing breaks from where it lands
+// Yielding. A joint asked for more than it holds stretches, at kFlow m/s for each time over
+// (to kFlowMax), and holds more the further it has gone (kHarden times over at its give), so
+// what is a little too heavy sags and stops, and what is far too heavy comes down. A joint
+// that bears (one cell on another) shortens as far as kCrushGive of its upper cell's height
+// before the lower is crushed: a column a storey on another storeys over it sags a little
+// on each and holds, or is crushed (the sags of a stack add up).
+inline constexpr float kFlow = 3.0f;
+inline constexpr float kFlowMax = 6.0f;
+inline constexpr float kHarden = 0.6f;
+inline constexpr float kCrushGive = 0.06f;
+// Dents: no deeper than this share of their reach in one blow (deeper tears), and a blow
+// that would dent less than kDentLeast is met as a wall.
+inline constexpr float kDentDeep = 0.8f;
+inline constexpr float kDentLeast = 0.005f;
 inline constexpr float kSettle = 0.12f;    // s between one sending of the weight and the next
 inline constexpr int kPasses = 8;          // times a loose body's push is sent again after something in it gave
 inline constexpr std::size_t kBeam = 48;   // cells: a loose body of fewer is too small to bend as a beam
@@ -64,32 +80,38 @@ inline constexpr float kGridCell = 8.0f;
 
 struct Cell {
     V3 p;                 // centre as built, world
+    V3 u;                 // how far it has been bent from there (dents, sag), world
     float h[3] = {0, 0, 0};
     std::uint32_t member = 0;
     float mass = 0;
-    float damage = 0;     // J its joints have taken from blows that did not free it
+    float damage = 0;     // J its joints have taken from loose blows that did not free it
     float crush = 0;      // Pa it bears
-    float span = 5;       // m it may be from the ground sideways
-    float far0 = 0;       // m it was, as built
+    float sag = 0;        // m/s it is sinking, as its way to the ground yields
     float pressed = 0;    // N s of what rests on it, since the weight was last sent
     std::int32_t piece = kStanding;  // kStanding, kGone, or its piece
     std::uint8_t faces = 0;  // bare: bit 2 * axis + 1 for the + face, in its member's frame
-    int struck = -1000;   // the step of the last blow counted
     std::uint32_t adj0 = 0, adjN = 0;
+    std::uint32_t told = 0;  // the stamp it was last reported moved under
     bool anchored = false;
 };
 
 struct Joint {
     std::uint32_t a = 0, b = 0;
     float area = 0;       // of the face they share
+    V3 n, a1, a2;         // the face: across it (a to b's member axis), and along it
+    float e1 = 0, e2 = 0; // m: the face's extent along a1 and a2
+    float apart = 0;      // m between the two centres, as built
     float sigma = 0, crush = 0;
-    float energy = 0;     // J to part it
+    float give = 0;       // m it stretches before it parts
+    float strain = 0;     // m it has stretched
+    float rate = 0;       // m/s it is stretching, overloaded
+    float energy = 0;     // J to part it whole: sigma x area x give
     float weight = 0;     // what a path through it costs
     float aside = 0;      // m between the two centres, level
     float p0 = 0;         // N through it as built
-    std::int8_t to0 = -1; // the end that bore it as built: 0 a, 1 b
     bool upright = false; // one cell over the other
     bool aUnder = false;
+    bool bearing = false; // it is yielding as a cell crushed under another
     bool held = true;
 };
 
@@ -105,7 +127,8 @@ struct Member {
     std::uint32_t body = kWorld;  // its fixed body while something is near
     int until = 0;
     std::uint32_t seen = 0;
-    bool stale = false;   // its body shows cells that have left
+    bool stale = false;   // its body shows cells that have left, or not as bent as they are
+    bool bent = false;    // a cell of it is bent from where it was built
 };
 
 struct Piece {
@@ -117,9 +140,16 @@ struct Piece {
     bool alive = false;
 };
 
+// A blow's dent: about `point`, along `dir`, `depth` deep at the point and none `reach` off.
+struct Dent {
+    V3 point, dir;
+    float reach = 0, depth = 0;
+};
+
 struct Blow {
     std::uint32_t member = 0, other = 0;
     V3 point;
+    V3 velocity;          // of the other at the point, as it met
     float energy = 0;
 };
 
@@ -153,6 +183,15 @@ struct Structure::Impl {
     structure_detail::V3 lo{structure_detail::kInf, structure_detail::kInf, structure_detail::kInf};
     structure_detail::V3 hi{-structure_detail::kInf, -structure_detail::kInf, -structure_detail::kInf};
     std::vector<structure_detail::Blow> blows;
+    std::vector<structure_detail::Dent> dents;
+    std::vector<std::uint32_t> yielding;  // joints stretching, overloaded
+    std::vector<std::uint32_t> sinking;   // standing cells sinking as they do
+    std::vector<std::uint32_t> bentNow;   // standing cells bent in the last step
+    std::vector<std::uint32_t> jointSeen; // scratch stamps, by joint
+    int bentCells = 0;
+    float deepest = 0;                    // m: the furthest any cell is bent
+    float dented = 0;                     // m: the deepest dent one blow made
+    float sunk = 0;                       // m: the furthest any cell has sunk
     std::vector<CellMove> moved;
     std::vector<std::uint32_t> gone;  // the cells the last step crushed
     std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
@@ -181,7 +220,16 @@ struct Structure::Impl {
                                                                  k == 2 ? 1.0f : 0.0f});
     }
 
-    void join(std::uint32_t i, std::uint32_t j, float ou, float ov, const MemberDesc& da, const MemberDesc& db);
+    void join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da, const MemberDesc& db);
+    // N a joint resists being bent along `dir` (unit) with: pulled or pressed across its
+    // face, its section (sigma x area); pushed across along its face, the plastic hinge's
+    // moment the face's depth that way makes, over the lever between the two centres.
+    float resists(const structure_detail::Joint& e, structure_detail::V3 dir) const {
+        const float l = std::max(e.apart, 0.25f);
+        return e.sigma * (e.e1 * e.e2 * std::fabs(structure_detail::dot(dir, e.n)) +
+                          e.e2 * e.e1 * e.e1 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a1)) +
+                          e.e1 * e.e2 * e.e2 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a2)));
+    }
     void build(const StructureDesc& d);
     void tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& da, const MemberDesc& db);
 
@@ -230,6 +278,10 @@ struct Structure::Impl {
     }
 
     std::uint32_t across(const structure_detail::Joint& e, std::uint32_t c) const { return e.a == c ? e.b : e.a; }
+    // Where a cell's centre is now, bent.
+    structure_detail::V3 at(std::uint32_t c) const { return cells[c].p + cells[c].u; }
+    // A cell moved from where it was: told of, and its member's body redrawn.
+    void bent(std::uint32_t c);
     float cost(std::uint32_t c) const;
     void let(structure_detail::Joint& e);
     void part(std::uint32_t c);
@@ -328,15 +380,16 @@ struct Structure::Impl {
 
     void release();
 
-    float bears(const structure_detail::Joint& e) const { return std::max(e.sigma * e.area, safety * e.p0); }
-    float limit(const structure_detail::Cell& c) const { return std::max(c.span, 1.25f * c.far0 + 0.5f); }
+    float bears(const structure_detail::Joint& e) const { return std::max(e.crush * e.area, safety * e.p0); }
+    // How far a joint goes before it parts: its give, or bearing, its upper cell's shortening.
+    float giveOf(const structure_detail::Joint& e) const;
 
     bool weigh(bool record);
+    void flow(float dt);
     void pressing(float dt);
 
     float reachOf(std::uint32_t other) const;
-    float strike(structure_detail::V3 point, float budget, structure_detail::V3 mn, structure_detail::V3 mx,
-                 std::vector<std::uint32_t>& freed);
+    float dent(structure_detail::V3 point, structure_detail::V3 dir, float reach, float budget, float& depth);
     void strikes(float dt);
     void shatter(std::uint32_t pi, structure_detail::V3 point, float budget, float reach);
     void split(std::uint32_t pi, std::vector<std::uint32_t>& out, bool crushed);

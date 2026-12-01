@@ -34,6 +34,18 @@ void Structure::pieces(std::vector<PieceInfo>& out) const {
     }
 }
 
+void Structure::dents(std::vector<DentInfo>& out) const {
+    out.clear();
+    for (const Dent& d : impl_->dents) {
+        DentInfo i;
+        to(i.point, d.point);
+        to(i.dir, d.dir);
+        i.reach = d.reach;
+        i.depth = d.depth;
+        out.push_back(i);
+    }
+}
+
 const std::vector<std::uint32_t>& Structure::pieceCells(std::uint32_t body) const {
     const std::int32_t pi = impl_->pieceOf(body);
     return pi < 0 ? impl_->none : impl_->pieces[static_cast<std::size_t>(pi)].cells;
@@ -100,7 +112,7 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
             if (s.cells[c].piece != kStanding) continue;
             float tc;
             int fc;
-            if (box(lo, ld, rot(in, s.cells[c].p - m.c), s.cells[c].h, tc, fc) && tc < best) take(c, tc, fc);
+            if (box(lo, ld, rot(in, s.at(c) - m.c), s.cells[c].h, tc, fc) && tc < best) take(c, tc, fc);
         }
     }
     return out;
@@ -113,6 +125,15 @@ StructureCounts Structure::counts() const {
     c.pieces = impl_->pieceCount;
     c.held = static_cast<int>(impl_->held.size());
     c.joints = impl_->jointsHeld;
+    for (const Cell& cell : impl_->cells) {
+        if (cell.piece == kStanding && dot(cell.u, cell.u) > 1e-6f) c.bent++;
+    }
+    c.deepest = impl_->deepest;
+    c.dented = impl_->dented;
+    c.sunk = impl_->sunk;
+    for (const std::uint32_t ji : impl_->yielding) {
+        if (impl_->joints[ji].held && impl_->joints[ji].rate > 0) c.yielding++;
+    }
     c.solveMs = impl_->solveMs;
     return c;
 }
@@ -169,7 +190,7 @@ bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[
     for (int i = 0; i < m.cells; i++) {
         const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
         if (s.cells[c].piece != kStanding) continue;
-        const V3 diff = s.cells[c].p - at;
+        const V3 diff = s.at(c) - at;
         const float d2 = dot(diff, diff);
         if (d2 < best) {
             best = d2;
@@ -178,19 +199,26 @@ bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[
     }
     if (nearest == kWorld) return false;
     if (s.cells[nearest].anchored) return true;  // the ground's own
-    std::lock_guard<std::mutex> lock(s.meetMutex);
-    if (energy >= s.cost(nearest)) {
-        Blow b;
-        b.member = static_cast<std::uint32_t>(mi);
-        b.other = other;
-        b.point = at;
-        b.energy = energy;
-        s.blows.push_back(b);
-        return false;
+    // Too little to dent it (less than kDentLeast against the joints of the cell it meets):
+    // it is met as a wall.
+    float holds = 0;
+    const Cell& cell = s.cells[nearest];
+    for (std::uint32_t k = 0; k < cell.adjN; k++) {
+        const Joint& e = s.joints[s.adj[cell.adj0 + k]];
+        if (e.held) holds += e.sigma * e.area;
     }
-    Cell& cell = s.cells[nearest];
-    if (s.tick - cell.struck > 3) cell.damage += energy;
-    cell.struck = s.tick;
+    if (energy < holds * kDentLeast) return true;
+    std::lock_guard<std::mutex> lock(s.meetMutex);
+    Blow b;
+    b.member = static_cast<std::uint32_t>(mi);
+    b.other = other;
+    b.point = at;
+    // Into the wall: along the normal, the way it closes (the normal may face either way).
+    V3 n = from(normal);
+    if (dot(n, from(v)) < 0) n = n * -1.0f;
+    b.velocity = n * closing;
+    b.energy = energy;
+    s.blows.push_back(b);
     return true;
 }
 
@@ -200,12 +228,12 @@ void Structure::after(float dt) {
     s.strikes(dt);
     s.landings();
     s.pressing(dt);
+    s.flow(dt);
     s.pressedOver += dt;
     if (s.pressedOver >= kSettle) {
         s.squeeze(s.pressedOver);
         if (s.unsettled) {
             s.unsettled = s.weigh(false);
-            if (s.unsettled) s.release();
         } else {
             for (Cell& c : s.cells) c.pressed = 0;
         }

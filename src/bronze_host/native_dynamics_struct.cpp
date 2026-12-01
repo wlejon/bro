@@ -97,12 +97,11 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
         m.crush = numMember(mP.get(), "crush", 3e7);
         m.give = numMember(mP.get(), "give", 0.02);
         m.anchored = ev::toBool(ev::getProperty(mP.get(), "anchored"));
-        m.span = numMember(mP.get(), "span", 5.0);
 
-        const float vals[13] = {
+        const float vals[12] = {
             static_cast<float>(m.frame), m.c[0], m.c[1], m.c[2],
             m.h[0], m.h[1], m.h[2], m.mass, m.sigma, m.crush, m.give,
-            m.anchored ? 1.0f : 0.0f, m.span
+            m.anchored ? 1.0f : 0.0f
         };
         for (float v : vals) {
             if (!std::isfinite(v)) {
@@ -261,6 +260,20 @@ ev::Value HostDynamicsStructure::pieceCells(int32_t body) {
     return makeI32Array(v);
 }
 
+ev::Value HostDynamicsStructure::dents(std::optional<double> from) {
+    std::vector<float> v;
+    if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
+        std::vector<bro::dynamics::DentInfo> ds;
+        s->dents(ds);
+        const std::size_t first = static_cast<std::size_t>(std::max(0.0, from.value_or(0.0)));
+        for (std::size_t i = first; i < ds.size(); ++i) {
+            const auto& d = ds[i];
+            v.insert(v.end(), {d.point[0], d.point[1], d.point[2], d.reach, d.dir[0], d.dir[1], d.dir[2], d.depth});
+        }
+    }
+    return makeF32Array(v);
+}
+
 void HostDynamicsStructure::drop(int32_t body) {
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) s->drop(rawId(body));
 }
@@ -274,6 +287,11 @@ ev::Value HostDynamicsStructure::countsGet() {
     o.set("pieces", static_cast<double>(c.pieces));
     o.set("held", static_cast<double>(c.held));
     o.set("joints", static_cast<double>(c.joints));
+    o.set("bent", static_cast<double>(c.bent));
+    o.set("deepest", static_cast<double>(c.deepest));
+    o.set("dented", static_cast<double>(c.dented));
+    o.set("sunk", static_cast<double>(c.sunk));
+    o.set("yielding", static_cast<double>(c.yielding));
     o.set("solveMs", static_cast<double>(c.solveMs));
     return o.build();
 }
@@ -291,6 +309,7 @@ void installDynamicsStructureClass() {
         .method<&S::raycast>("raycast")
         .method<&S::pieces>("pieces")
         .method<&S::pieceCells>("pieceCells")
+        .method<&S::dents>("dents")
         .method<&S::drop>("drop")
         .prop<&S::countsGet>("counts")
         .install();

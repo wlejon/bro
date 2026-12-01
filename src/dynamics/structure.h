@@ -2,30 +2,39 @@
 // anything with enough behind it breaks.
 //
 // It is given as members, boxes with a mass and what their material holds, and the ties
-// between members that touch. Each member is cut into cells about `chunk` across, joined
-// to their neighbours across the faces they share: the structure is that graph. While it
-// stands it has no bodies. A member that something moving comes near is given a fixed body
-// for as long as the thing is there, so it is met as a wall is.
+// between members that touch (or nearly: two tied apart, a column stopped under a floor and
+// on again above it, are joined across the gap by the faces they turn to each other). Each
+// member is cut into cells about `chunk` across, joined to their neighbours across the
+// faces they share: the structure is that graph. While it stands it has no bodies. A member
+// that something moving comes near is given a fixed body for as long as the thing is
+// there, so it is met as a wall is.
 //
-// A joint lets go once the work done on it passes what it holds over the distance it gives.
-// What meets a standing cell with more than its joints take goes through: the cell comes
-// loose (a body of its own from then on), its neighbours after it while the blow has more
-// to give, and the thing is slowed by what that cost it. With less, the cell keeps the
-// damage and the thing stops against it. What comes loose in one piece is one body of many
-// boxes, which breaks the same way where it is struck. Where it lands it comes apart by
+// It bends before it breaks. A joint stretched holds what its section does (sigma x the
+// face's area) the whole way, and parts once it has gone its member's `give`. What meets a
+// standing cell dents it the step it meets it: the standing cells about the point are
+// pushed the way it goes, most at the point and none at the blow's reach, and every joint
+// across which the push differs is stretched by the difference. The blow spends its energy
+// stretching them and is slowed by what it spent; so a light blow leaves a shallow dent,
+// and a heavy one dents as deep as the joints give, tears them, and goes on through the
+// cells it tore loose. Each dent is kept (dents()), so a picture can bend the faces of the
+// cells by it smoothly where the cells themselves only move. What comes loose in one piece is
+// one body of many boxes, which breaks where it is struck. Where it lands it comes apart by
 // what the landing has to spend: cell by cell at the place, and further out in blocks that
 // are larger the further they are. While it is pushed where it touches, the push has to
 // reach every cell of it: a section asked to pull, shear or bend more than its joints hold
-// parts, so a tower does not tip over whole. A cell pressed harder than it bears, standing
-// or loose, is crushed: it is gone, and named in crushed().
+// parts, so a tower does not tip over whole. A loose cell pressed harder than it bears is
+// crushed: it is gone, and named in crushed().
 //
 // After damage, and while anything rests on it, the weight of what still stands and of what
-// rests there is sent down the joints again to the ground. A joint holds what its section
-// does (pressed, pulled or sheared), or `safety` times what it carried as built if that is
-// more: a cell asked to bear more is crushed out, a joint asked to hang or shear more lets
-// go. Cells further sideways from what holds them up than their member spans let go too.
-// The weight is sent again a moment later, so a collapse runs on in time. Cells left with
-// no way to the ground fall.
+// rests there is sent down the joints again to the ground, shared between every way down by
+// what each holds that way and how little further round it goes. A joint holds what its
+// section does (pressed: crush; pulled or sheared: sigma), or `safety` times what it
+// carried as built if that is more, whichever way the load now comes. One asked for more
+// yields: it stretches, faster the more it is over, and holds more the further it has
+// gone, and everything it held up sinks with it. So what is a little too heavy sags and
+// stops; what is far too heavy sags until the joint has gone its give and parts, or,
+// bearing, until the cell under it is crushed out (a few per cent of its height). Cells left
+// with no way to the ground fall.
 #pragma once
 
 #include "dynamics/world.h"
@@ -44,7 +53,6 @@ struct MemberDesc {
     float sigma = 3.0e6f;      // Pa: what its material holds pulled or sheared
     float crush = 3.0e7f;      // Pa: pressed
     float give = 0.02f;        // m: how far a joint of it stretches before it lets go
-    float span = 5.0f;        // m: how far sideways from what holds it up it reaches
     bool anchored = false;     // held by the ground
 };
 
@@ -86,6 +94,16 @@ struct CellFaces {
     std::uint32_t faces = 0;
 };
 
+// A blow's dent: the cells as built about `point` pushed along `dir` by `depth` times
+// (1 - (r / reach)²)², r their distance from it (a member met edge on, times (1 - r /
+// chunk)² too). Each cell is moved by it at its centre; a picture bends its faces by it.
+struct DentInfo {
+    float point[3] = {0, 0, 0};
+    float dir[3] = {0, 0, 0};
+    float reach = 0;
+    float depth = 0;
+};
+
 // Cells that came loose together: one body.
 struct PieceInfo {
     std::uint32_t body = 0;
@@ -100,6 +118,11 @@ struct StructureCounts {
     int pieces = 0;     // loose bodies
     int held = 0;       // members with a fixed body now
     int joints = 0;     // joints that hold
+    int bent = 0;       // standing cells bent from where they were built
+    float deepest = 0;  // m: the furthest a cell has been bent
+    float dented = 0;   // m: the deepest dent one blow made
+    float sunk = 0;     // m: the furthest a cell has sunk as what held it up yielded
+    int yielding = 0;   // joints stretching now, overloaded
     double solveMs = 0; // the last sending of the weight
 };
 
@@ -116,7 +139,7 @@ public:
     const std::vector<CellInfo>& cells() const;
     // Per cell: kStanding, kGone, or the body it is part of.
     void state(std::vector<std::int32_t>& out) const;
-    // The loose cells the last step moved or made.
+    // The cells the last step moved: loose ones, and standing ones it bent.
     const std::vector<CellMove>& moved() const;
     // The cells the last step crushed: they are gone.
     const std::vector<std::uint32_t>& crushed() const;
@@ -124,6 +147,8 @@ public:
     // is bare of each now: what a picture of them draws broken.
     const std::vector<CellFaces>& bared() const;
     void pieces(std::vector<PieceInfo>& out) const;
+    // Every dent it has taken, in the order it took them.
+    void dents(std::vector<DentInfo>& out) const;
     // The cells of a loose body; empty when it is not one of this structure's.
     const std::vector<std::uint32_t>& pieceCells(std::uint32_t body) const;
     // Takes a loose body out of the world; its cells are gone.

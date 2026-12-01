@@ -53,6 +53,7 @@ struct HostDynamicsStructure {
                                  std::optional<double> maxDistance);
     bronze::embed::Value pieces();
     bronze::embed::Value pieceCells(int32_t body);
+    bronze::embed::Value dents(std::optional<double> from);
     void drop(int32_t body);
     bronze::embed::Value countsGet();
 };

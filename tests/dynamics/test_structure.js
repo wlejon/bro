@@ -58,7 +58,8 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     assert(c.pieces >= 1 && movedRows >= 1, 'what came out is loose: ' + c.pieces + ' bodies');
     assert(w.pose(shot)[2] < -1, 'the shot went through: z ' + w.pose(shot)[2].toFixed(2));
     const v = w.velocity(shot);
-    assert(Math.hypot(v[0], v[1], v[2]) < 30, 'and it cost it: ' + Math.hypot(v[0], v[1], v[2]).toFixed(1) + ' m/s');
+    // (What tearing the plug took: a light wall that gives 2 cm takes a fifth of it.)
+    assert(Math.hypot(v[0], v[1], v[2]) < 38, 'and it cost it: ' + Math.hypot(v[0], v[1], v[2]).toFixed(1) + ' m/s');
     const state = wall.state();
     let loose = 0;
     for (let i = 0; i < state.length; i++) if (state[i] >= 0) loose++;
@@ -73,6 +74,40 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     assert(wall.counts.pieces === c.pieces - 1, 'one piece fewer');
     wall.destroy();
     idle(w, 2);
+    w.destroy();
+}
+
+// --- a blow it bends under -----------------------------------------------------------
+{
+    // A wall that gives 30 cm, struck with less than tears it: it dents, the step it is
+    // met, keeps every cell, and stops the ball; the dent is kept for a picture to bend by.
+    const w = bro.dynamics.createWorld();
+    w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+    const wall = w.addStructure({
+        members: [
+            { center: [0, -0.4, 0], half: [7, 0.4, 0.6], anchored: true },
+            { center: [0, 4.8, 0], half: [6, 4.8, 0.15], mass: 30000, sigma: 3e7, give: 0.3 },
+        ],
+        ties: [[0, 1]],
+    });
+    idle(w, 10);
+    const ball = w.addSphere({ radius: 0.4, position: [0, 5, 3], mass: 2000, velocity: [0, 0, -20] });
+    let bentRows = 0, dentStep = -1;
+    for (let i = 0; i < 60; i++) {
+        w.step(1 / 60);
+        const st = wall.state(), mv = wall.moved();
+        for (let k = 0; k < mv.length; k += 8) if (st[mv[k]] === -1) bentRows++;
+        if (dentStep < 0 && wall.counts.dented > 0) dentStep = i;
+    }
+    const c = wall.counts;
+    assert(c.standing === 92 && c.pieces === 0, 'it bent and kept every cell: ' + c.standing + ' standing, ' + c.pieces + ' loose');
+    assert(c.dented > 0.02 && c.bent > 0, 'dented ' + c.dented.toFixed(3) + ' m, ' + c.bent + ' cells bent');
+    assert(bentRows > 0, 'the bent cells were told of as they moved');
+    assert(w.pose(ball)[2] > 0, 'the ball stayed on its side: z ' + w.pose(ball)[2].toFixed(2));
+    const d = wall.dents();
+    assert(d.length >= 8 && d.length % 8 === 0, 'the dent is kept: ' + d.length / 8);
+    assert(d[6] < -0.99 && d[7] > 0 && d[7] <= c.dented + 1e-4, 'along the way the ball went: ' + Array.from(d.slice(0, 8)).map((x) => x.toFixed(2)));
+    assert(wall.dents(d.length / 8).length === 0, 'and dents(n) gives only those after the first n');
     w.destroy();
 }
 

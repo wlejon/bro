@@ -305,35 +305,50 @@ class World {
      * Something built (a tower, a wall, a bridge) that stands in the world and
      * that anything with enough behind it breaks (src/dynamics/structure.h).
      *
-     * It is given as `members`, boxes, and `ties`, pairs of members that touch.
-     * Each member is cut into cells about `chunk` metres across, joined to
-     * their neighbours across the faces they share. While it stands it has no
-     * bodies and costs a step nothing: a member is given a fixed body only
-     * while something moving is near it.
+     * It is given as `members`, boxes, and `ties`, pairs of members that touch
+     * (two tied but apart, such as a column stopped under a floor and on again
+     * above it, are joined across the gap by the faces they turn to each
+     * other). Each member is cut into cells about `chunk` metres across,
+     * joined to their neighbours across the faces they share. While it stands
+     * it has no bodies and costs a step nothing: a member is given a fixed
+     * body only while something moving is near it.
      *
-     * What strikes a standing cell with more energy than its joints take goes
-     * through: the cell comes loose as a body of its own, then the others in
-     * the striker's way while the blow has more to give, and the striker is
-     * slowed by what that cost and by the weight it now pushes. With less, it
-     * is stopped, and the cell keeps the damage. After damage the weight of
-     * what stands (and of whatever rests on it) is sent to the ground again: a
-     * cell asked to bear more than it holds is crushed (gone), a joint asked
-     * to hang more lets go, cells further sideways from what holds them up
-     * than their member's `span` let go, and cells left with no way to the
-     * ground fall, each group as one body. A loose body breaks the same way
-     * where it is struck; where it lands it comes apart cell by cell at the
-     * place and in larger blocks further out, as far as the landing has energy
-     * for; and while it is pushed where it touches, a section of it asked to
-     * pull, shear or bend more than its joints hold parts, so a tower that
-     * loses its footing comes down in pieces, not over in one.
+     * It bends before it breaks. What strikes a standing cell dents it in the
+     * step it meets it: the standing cells about the point are pushed the way
+     * it goes, most at the point and none at the blow's reach (a member met
+     * edge on, such as a floor, only within a cell of the point), and every
+     * joint across which the push differs is stretched by the difference,
+     * holding what its section does all the way (bent through its face, a
+     * wall holds less than pulled along it). The blow spends its energy so: a
+     * light one leaves a shallow dent and is stopped in it; a heavy one dents
+     * as deep as the joints give, tears the ring about its middle, and goes on
+     * with the middle as one plug at the speed it has left. A blow that would
+     * dent less than half a centimetre is met as a wall. Bent cells move (they
+     * do not turn); the dents are kept (`dents()`), so a picture bends the
+     * cells' faces by them smoothly.
+     *
+     * After damage the weight of what stands (and of whatever rests on it) is
+     * sent to the ground again, shared between every way down by what each
+     * holds that way and how little further round it goes. A joint asked for
+     * more than it holds yields: it stretches, faster the more it is over,
+     * holds more the further it has gone, and what it held up sinks with it,
+     * so a little too much sags and stops, and far too much sags until the
+     * joint has gone its give and parts, or, bearing, until the cell under it
+     * is crushed (gone; a few per cent of its height). Cells left with no way
+     * to the ground fall, each group as one body. A loose body breaks where it
+     * is struck; where it lands it comes apart cell by cell at the place and
+     * in larger blocks further out, as far as the landing has energy for; and
+     * while it is pushed where it touches, a section of it asked to pull,
+     * shear or bend more than its joints hold parts, so a tower that loses its
+     * footing comes down in pieces, not over in one.
      *
      * A member: { center, half, frame = 0, anchored = false,
      *   mass     kg (default: concrete, 2400 kg/m3)
      *   sigma    Pa its material holds pulled or sheared (3e6)
      *   crush    Pa it bears pressed (3e7)
-     *   give     m a joint of it stretches before it lets go (0.02): the
-     *            energy to part a joint is sigma x shared area x give
-     *   span     m it reaches sideways from what holds it up (5) }
+     *   give     m a joint of it stretches, bent or pulled, before it lets go
+     *            (0.02): brittle brick a little, reinforced concrete and steel
+     *            far; the energy to part a joint is sigma x shared area x give }
      * `center` and `half` are in the member's frame; `frames` are poses
      * ({position, rotation} or [x, y, z, qx, qy, qz, qw]), one at the origin
      * when left out. An `anchored` member is held by the ground and never
@@ -343,7 +358,8 @@ class World {
      *          safety?: number, friction?: number, restitution?: number,
      *          layers?: number, mask?: number, maxPieces?: number}} o
      *   `safety` (2): a joint holds this many times what it carried as built,
-     *   if that is more than its material does. `maxPieces`: optional budget
+     *   if that is more than its material does, whichever way the load comes
+     *   through it now. `maxPieces`: optional budget
      *   on a fractured structure's loose bodies, kept without taking a cell
      *   out of its place in sight. At it, a blow frees no more cells (they
      *   stand and stop it) and a loose body takes a blow whole; what comes
@@ -384,13 +400,28 @@ class Structure {
     state() {}
 
     /**
-     * The loose cells the last step moved or made, eight numbers each: cell,
-     * position (3), rotation (4). A renderer that keeps one box per cell and
-     * applies these rows after every step is always current
+     * The cells the last step moved or made, eight numbers each: cell,
+     * position (3), rotation (4): loose ones, and standing ones it bent (a
+     * dent, or a sag as what holds them yields). A renderer that keeps one box
+     * per cell and applies these rows after every step is always current
      * (broworkshop lib/kit/dynamics3d.js structureView).
      * @returns {Float32Array}
      */
     moved() {}
+
+    /**
+     * The dents it has taken, in the order it took them, from the `from`th
+     * (default 0), eight numbers each: the point as built (3), the reach R,
+     * the way in (3, unit), the depth D. A dent moves a point x as built by
+     * the way in times D (1 - r²/R²)², r = |x - point| (a member met edge on,
+     * times (1 - r / chunk)² too): the cells' centres move by the sum, and a
+     * picture that moves each point of a cell's faces by it, less what it
+     * moved the centre, bends them smoothly (broworkshop lib/city
+     * destruction.bk).
+     * @param {number} [from]
+     * @returns {Float32Array}
+     */
+    dents(from) {}
 
     /** The cells the last step crushed. @returns {Int32Array} */
     crushed() {}
@@ -428,8 +459,13 @@ class Structure {
 
     /**
      * `held` is the members with a fixed body now, `joints` the joints that
-     * still hold, `solveMs` the last sending of the weight.
-     * @type {{cells: number, standing: number, pieces: number, held: number, joints: number, solveMs: number}}
+     * still hold, `bent` the standing cells moved from where they were built,
+     * `deepest` (m) the furthest one has been, `dented` (m) the deepest dent
+     * one blow made, `sunk` (m) the furthest a cell has sunk as what held it
+     * yielded, `yielding` the joints stretching now, `solveMs` the last
+     * sending of the weight.
+     * @type {{cells: number, standing: number, pieces: number, held: number, joints: number,
+     *         bent: number, deepest: number, dented: number, sunk: number, yielding: number, solveMs: number}}
      */
     get counts() {}
 }

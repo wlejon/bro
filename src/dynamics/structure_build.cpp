@@ -15,8 +15,9 @@ Structure::Impl::Impl(World& w, std::uint32_t i, const StructureDesc& d)
     build(d);
 }
 
-// A joint between cells i and j, whose faces overlap by ou and ov.
-void Structure::Impl::join(std::uint32_t i, std::uint32_t j, float ou, float ov, const MemberDesc& da,
+// A joint between cells i and j across axis k of i's member, whose faces overlap by ou along
+// axis k + 1 and ov along k + 2.
+void Structure::Impl::join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da,
                            const MemberDesc& db) {
     ou = std::max(ou, kTouch);
     ov = std::max(ov, kTouch);
@@ -24,9 +25,17 @@ void Structure::Impl::join(std::uint32_t i, std::uint32_t j, float ou, float ov,
     e.a = i;
     e.b = j;
     e.area = ou * ov;
+    const Member& mi = members[cells[i].member];
+    e.n = axis(mi, k);
+    e.a1 = axis(mi, (k + 1) % 3);
+    e.a2 = axis(mi, (k + 2) % 3);
+    e.e1 = ou;
+    e.e2 = ov;
+    e.apart = length(cells[j].p - cells[i].p);
     e.sigma = std::min(da.sigma, db.sigma);
     e.crush = std::min(da.crush, db.crush);
-    e.energy = e.sigma * e.area * std::min(da.give, db.give);
+    e.give = std::max(std::min(da.give, db.give), 1e-4f);
+    e.energy = e.sigma * e.area * e.give;
     const V3 d = cells[j].p - cells[i].p;
     const float rise = dot(d, up);
     e.aside = length(d - up * rise);
@@ -69,7 +78,6 @@ void Structure::Impl::build(const StructureDesc& d) {
                     c.member = static_cast<std::uint32_t>(mi);
                     c.mass = md.mass / static_cast<float>(m.cells);
                     c.anchored = md.anchored;
-                    c.span = md.span;
                     c.crush = md.crush;
                     cells.push_back(c);
                 }
@@ -78,9 +86,9 @@ void Structure::Impl::build(const StructureDesc& d) {
         for (int x = 0; x < n[0]; x++) {
             for (int y = 0; y < n[1]; y++) {
                 for (int z = 0; z < n[2]; z++) {
-                    if (x + 1 < n[0]) join(at(x, y, z), at(x + 1, y, z), 2 * ch[1], 2 * ch[2], md, md);
-                    if (y + 1 < n[1]) join(at(x, y, z), at(x, y + 1, z), 2 * ch[2], 2 * ch[0], md, md);
-                    if (z + 1 < n[2]) join(at(x, y, z), at(x, y, z + 1), 2 * ch[0], 2 * ch[1], md, md);
+                    if (x + 1 < n[0]) join(at(x, y, z), at(x + 1, y, z), 0, 2 * ch[1], 2 * ch[2], md, md);
+                    if (y + 1 < n[1]) join(at(x, y, z), at(x, y + 1, z), 1, 2 * ch[2], 2 * ch[0], md, md);
+                    if (z + 1 < n[2]) join(at(x, y, z), at(x, y, z + 1), 2, 2 * ch[0], 2 * ch[1], md, md);
                 }
             }
         }
@@ -152,6 +160,7 @@ void Structure::Impl::tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& 
     bool any = false;
     float best = kInf;
     std::uint32_t bi = 0, bj = 0;
+    float bo[3] = {0, 0, 0};
     for (int i = 0; i < A.cells; i++) {
         const Cell& ca = cells[A.cell0 + static_cast<std::uint32_t>(i)];
         for (int j = 0; j < B.cells; j++) {
@@ -169,18 +178,26 @@ void Structure::Impl::tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& 
                 best = gap;
                 bi = A.cell0 + static_cast<std::uint32_t>(i);
                 bj = B.cell0 + static_cast<std::uint32_t>(j);
+                for (int k = 0; k < 3; k++) bo[k] = o[k];
             }
             if (!touch) continue;
             int k = 0;
             if (o[1] < o[k]) k = 1;
             if (o[2] < o[k]) k = 2;
-            join(A.cell0 + static_cast<std::uint32_t>(i), B.cell0 + static_cast<std::uint32_t>(j), o[(k + 1) % 3],
+            join(A.cell0 + static_cast<std::uint32_t>(i), B.cell0 + static_cast<std::uint32_t>(j), k, o[(k + 1) % 3],
                  o[(k + 2) % 3], da, db);
             any = true;
         }
     }
-    // Tied but apart: the nearest two cells hold them together.
-    if (!any && A.cells > 0 && B.cells > 0) join(bi, bj, kTouch, kTouch, da, db);
+    // Tied but apart (a column stopped under a floor and on again above it): the nearest
+    // two cells hold them together, across the gap, by as much of their faces as face each
+    // other (as the column does, going on through the floor).
+    if (!any && A.cells > 0 && B.cells > 0) {
+        int k = 0;
+        if (bo[1] < bo[k]) k = 1;
+        if (bo[2] < bo[k]) k = 2;
+        join(bi, bj, k, bo[(k + 1) % 3], bo[(k + 2) % 3], da, db);
+    }
 }
 
 void Structure::Impl::unhold(Member& m) {
@@ -190,21 +207,23 @@ void Structure::Impl::unhold(Member& m) {
     m.body = kWorld;
 }
 
-// A member's fixed body: its box while it is whole, else the cells of it that stand.
+// A member's fixed body: its box while it is whole and straight, else the cells of it that
+// stand, where they are bent to.
 void Structure::Impl::hold(std::uint32_t mi) {
     Member& m = members[mi];
     std::vector<Part> parts;
-    if (m.standing == m.cells) {
+    if (m.standing == m.cells && !m.bent) {
         Part p;
         for (int k = 0; k < 3; k++) p.h[k] = m.h[k];
         parts.push_back(p);
     } else {
         const Q in = conj(m.q);
         for (int i = 0; i < m.cells; i++) {
-            const Cell& c = cells[m.cell0 + static_cast<std::uint32_t>(i)];
+            const std::uint32_t ci = m.cell0 + static_cast<std::uint32_t>(i);
+            const Cell& c = cells[ci];
             if (c.piece != kStanding) continue;
             Part p;
-            to(p.c, rot(in, c.p - m.c));
+            to(p.c, rot(in, at(ci) - m.c));
             for (int k = 0; k < 3; k++) p.h[k] = c.h[k];
             parts.push_back(p);
         }
@@ -237,10 +256,10 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
     V3 sum{0, 0, 0};
     float mass = 0;
     for (std::uint32_t c : list) {
-        sum = sum + cells[c].p * cells[c].mass;
+        sum = sum + at(c) * cells[c].mass;
         mass += cells[c].mass;
     }
-    const V3 origin = mass > 0 ? sum * (1.0f / mass) : cells[list[0]].p;
+    const V3 origin = mass > 0 ? sum * (1.0f / mass) : at(list[0]);
     std::vector<Part> parts;
     parts.reserve(list.size());
     for (std::size_t i = 0; i < list.size();) {
@@ -251,15 +270,15 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
         p.q[1] = m.q.y;
         p.q[2] = m.q.z;
         p.q[3] = m.q.w;
-        // A whole member is one box.
+        // A whole member, straight, is one box.
         const std::size_t n = static_cast<std::size_t>(m.cells);
-        if (n > 1 && list[i] == m.cell0 && i + n <= list.size() && list[i + n - 1] == m.cell0 + n - 1) {
+        if (!m.bent && n > 1 && list[i] == m.cell0 && i + n <= list.size() && list[i + n - 1] == m.cell0 + n - 1) {
             to(p.c, m.c - origin);
             for (int k = 0; k < 3; k++) p.h[k] = m.h[k];
             p.mass = m.mass;
             i += n;
         } else {
-            to(p.c, c.p - origin);
+            to(p.c, at(list[i]) - origin);
             for (int k = 0; k < 3; k++) p.h[k] = c.h[k];
             p.mass = c.mass;
             i++;
@@ -277,10 +296,10 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
             p.q[0] = m.q.x; p.q[1] = m.q.y; p.q[2] = m.q.z; p.q[3] = m.q.w;
             if (j - i == 1) {
                 const Cell& c = cells[list[i]];
-                to(p.c, c.p - origin);
+                to(p.c, at(list[i]) - origin);
                 for (int k = 0; k < 3; k++) p.h[k] = c.h[k];
                 p.mass = c.mass;
-            } else if (static_cast<int>(j - i) == m.cells) {
+            } else if (static_cast<int>(j - i) == m.cells && !m.bent) {
                 to(p.c, m.c - origin);
                 for (int k = 0; k < 3; k++) p.h[k] = m.h[k];
                 p.mass = m.mass;
@@ -290,7 +309,7 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
                 float subMass = 0;
                 for (std::size_t k = i; k < j; k++) {
                     const Cell& c = cells[list[k]];
-                    const V3 lp = rot(toM, c.p - m.c);
+                    const V3 lp = rot(toM, at(list[k]) - m.c);
                     mn = {std::min(mn.x, lp.x - c.h[0]), std::min(mn.y, lp.y - c.h[1]), std::min(mn.z, lp.z - c.h[2])};
                     mx = {std::max(mx.x, lp.x + c.h[0]), std::max(mx.y, lp.y + c.h[1]), std::max(mx.z, lp.z + c.h[2])};
                     subMass += c.mass;
@@ -324,7 +343,7 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
                     const V3 a = rot(toF, axis(m, k)) * c.h[k];
                     e = e + V3{std::fabs(a.x), std::fabs(a.y), std::fabs(a.z)};
                 }
-                const V3 lp = rot(toF, c.p - origin);
+                const V3 lp = rot(toF, at(ci) - origin);
                 const V3 r = lp * (1.0f / across);
                 Box& b = boxes[gridKey(static_cast<int>(std::floor(r.x)), static_cast<int>(std::floor(r.y)), static_cast<int>(std::floor(r.z)))];
                 b.mn = {std::min(b.mn.x, lp.x - e.x), std::min(b.mn.y, lp.y - e.y), std::min(b.mn.z, lp.z - e.z)};
