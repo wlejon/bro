@@ -55,6 +55,7 @@
 namespace bro::render {
 struct PresentFrame; struct PresentImage;
 class VulkanContext; class VulkanSwapchain; class VulkanPresenter;
+enum class ReadbackFormat : uint8_t;
 }
 namespace bro::a11y { class AccessibilityBridge; }
 namespace bro::layout { class ElRemoteView; }
@@ -555,16 +556,23 @@ public:
     /// submitted, and its readback held under `held` for takeHeldCapture,
     /// which a recording calls a frame later, so the copy waits on a frame
     /// the GPU has finished while the next one renders. A frame with no GPU
-    /// layers has its pixels now: they are returned and `held` is 0. `nv12`:
-    /// read the held frame back as NV12 (a hardware video encoder's input),
-    /// converted on the GPU, where its size allows (VulkanPresenter::
-    /// requestNv12Readback).
-    std::vector<uint8_t> captureHeld(uint64_t& held, bool nv12 = false);
+    /// layers has its pixels now: they are returned and `held` is 0. `video`:
+    /// read the held frame back as a hardware video encoder's input, NV12,
+    /// or P010 with HDR output, converted on the GPU, where its size allows
+    /// (VulkanPresenter::requestVideoReadback).
+    std::vector<uint8_t> captureHeld(uint64_t& held, bool video = false);
     /// A held capture's pixels (waiting for its frame if it is not done) into
-    /// `out`, RGBA8 or, where `nv12` comes back set, NV12; false for an
-    /// unknown id.
-    bool takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, bool& nv12);
+    /// `out`, in the `format` it comes back with (RGBA8, NV12 or P010); false
+    /// for an unknown id.
+    bool takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, render::ReadbackFormat& format);
     void dropHeldCapture(uint64_t held);
+    /// HDR output: every 3D scene tonemaps for an HDR display (SceneRenderer::
+    /// setHdrOutput) and the offscreen compositor keeps it (VulkanPresenter::
+    /// setHdr), so a video recording of the viewport (VideoEncoder's
+    /// `hdr`) gets HDR10 frames. Readbacks other than the video one, and a
+    /// window's swapchain, stay SDR. Off by default.
+    void setHdrOutput(bool on);
+    bool hdrOutput() const { return hdrOutput_; }
     double gpuFrameMs(bool wait = true);
     /// The GPU milliseconds a frame's refinement (the background work held
     /// for the gap after it: render::VulkanCompute::beginBackground) may

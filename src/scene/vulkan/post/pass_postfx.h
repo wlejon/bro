@@ -16,7 +16,9 @@
 //   PassFxaa       FXAA, always last.
 //
 // Each writes SceneFrame::ldrResult for the next; whichever runs last writes
-// targets.ldr, the frame's output.
+// targets.ldr, the frame's output. The pipelines that write it are made in
+// resize() for the targets' output format (SceneTargets::ldrFormat: 8-bit,
+// or RGBA16F PQ with HDR output), which changes only with the targets.
 
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/post/scene_exposure.h"
@@ -51,6 +53,7 @@ private:
         float lutScale;
         float lutOffset;
         float dither;          // 1: dither the 8-bit result (SceneRenderer::setDither)
+        float hdr;             // 1: HDR output, BT.2100 PQ (SceneRenderer::setHdrOutput)
     };
 
     static SceneVkImage& source(const SceneFrame& frame);
@@ -69,6 +72,7 @@ private:
     VkPipeline brightPipeline_ = VK_NULL_HANDLE;
     VkPipeline blurPipeline_ = VK_NULL_HANDLE;
     VkPipeline tonemapPipeline_ = VK_NULL_HANDLE;
+    VkFormat tonemapFormat_ = VK_FORMAT_UNDEFINED;   // what tonemapPipeline_ writes
 
     SceneVkImage bloom_[2];       // half-res HDR ping-pong
     SceneVkImage lut_;            // the grading LUT, or a 1³ stand-in
@@ -96,6 +100,7 @@ private:
     VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
     VkPipeline blurPipeline_ = VK_NULL_HANDLE;
     VkPipeline compositePipeline_ = VK_NULL_HANDLE;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;   // what the pipelines and images are
 
     SceneVkImage blur_[2];   // half-res LDR ping-pong
     SceneVkImage out_;       // the composite when FXAA follows
@@ -105,6 +110,7 @@ class PassFxaa final : public ScenePass {
 public:
     const char* name() const override { return "fxaa"; }
     bool setup(SceneGpu& gpu) override;
+    void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
@@ -116,6 +122,7 @@ private:
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;
 };
 
 }  // namespace bro::scene::vk

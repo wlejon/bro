@@ -41,7 +41,7 @@
 
 
 // -----------------------------------------------------------------------------
-// new VideoEncoder({ path, width, height, codec?, fps?, fpsDen?, bitrateKbps?,
+// new VideoEncoder({ path, width, height, codec?, hdr?, fps?, fpsDen?, bitrateKbps?,
 //                    keyframeIntervalSec?, quality?, threads?, rotation? })
 // -----------------------------------------------------------------------------
 //
@@ -66,6 +66,25 @@
 //                   manages about 9 fps. The file is still WebM (V_AV1, which
 //                   browsers, ffmpeg and players read), but bro's own <video>
 //                   plays VP9 only.
+//   hdr, true: HDR10 (codec 'av1', Windows / Media Foundation; default
+//                   false). A 10-bit stream in BT.2020 with the PQ transfer,
+//                   said in the track's Colour element with a 1000-nit
+//                   mastering display, so a player on an HDR display shows
+//                   it as HDR. For a recording of the viewport
+//                   (addViewportFrame): while the encoder is open (until
+//                   finish) the engine renders HDR. Every 3D scene
+//                   tonemaps for HDR: below SDR white the picture is the
+//                   SDR one, and the highlights the SDR curve squeezes into
+//                   its last few levels (the sun on glass, lit windows at
+//                   night) go on up to about 1000 nits. The compositor
+//                   keeps that at 16 bits, the UI carried to it at SDR white
+//                   (203 nits), and each frame is read back as P010,
+//                   converted on the GPU. The viewport must be even in both
+//                   dimensions and opaque. addFrameRGBA and addCanvasFrame
+//                   are refused (8-bit sRGB is not what it encodes).
+//                   Everything else the page reads meanwhile (screenshot(),
+//                   a scene's toImageData / captureFrame) is still SDR: the
+//                   HDR picture clipped at SDR white.
 //   fps, integer frames per second (default 30).
 //   fpsDen, fps denominator if you need a non-integer rate
 //                   (e.g. fps=24000, fpsDen=1001 for 23.976). Default 1.
@@ -161,8 +180,8 @@ for (let i = 0; i < 60; i++) {
 // GPU is done with it, so a recording loop keeps the GPU busy rather than
 // idling on each readback. With codec 'av1' the frame is converted to the
 // hardware encoder's NV12 on the GPU, before the copy (a third of the bytes,
-// and no conversion on the CPU): 2560x1440 at render scale 2 records at
-// ~96 fps on an RTX 4090. In a recording loop move the clock with
+// and no conversion on the CPU), or with `hdr` to P010: 2560x1440 at render
+// scale 2 records at ~96 fps on an RTX 4090. In a recording loop move the clock with
 // advanceTime alone: a flush() after it renders the 3D scene a second time.
 
 enc.addViewportFrame();
@@ -209,6 +228,7 @@ enc.finish();
 // enc.framesWritten, number of compressed packets muxed so far
 // enc.lastError, last encoder / muxer error string (empty if ok)
 // enc.codec, 'vp9' or 'av1' ('' for a sound-only file)
+// enc.hdr, true for an HDR10 encoder (`hdr`)
 // enc.backend, what encodes the video: 'libvpx vp9 (software)', or the
 //                 hardware encoder's own account (its API, codec and GPU)
 

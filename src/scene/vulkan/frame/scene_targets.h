@@ -35,7 +35,10 @@ class SceneTargets {
 public:
     static constexpr VkFormat kHdrFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
-    static constexpr VkFormat kLdrFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    /// The post chain's output (postLdr, ldr): 8-bit sRGB, or with HDR output
+    /// (SceneRenderer::setHdrOutput) RGBA16F holding BT.2100 PQ.
+    static constexpr VkFormat kSdrOutputFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    static constexpr VkFormat kHdrOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     // The opaque scope's indirect-light attachment, at this output location
     // of the shaders that draw in it (draw/mesh_main.bk, lighting/sky.bk).
     static constexpr uint32_t kIndirectSlot = 1;
@@ -48,9 +51,15 @@ public:
     VkSampleCountFlagBits supportedSamples(int requested) const;
 
     /// (Re)allocate the frame-sized images for `width` x `height` at
-    /// `samples`. Returns true when anything was recreated (the passes then
-    /// get resize()); false with valid() false on failure.
-    bool ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height, VkSampleCountFlagBits samples);
+    /// `samples`, the output HDR (PQ) or not. Returns true when anything was
+    /// recreated (the passes then get resize()); false with valid() false on
+    /// failure.
+    bool ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height, VkSampleCountFlagBits samples,
+                bool hdrOutput);
+    bool hdrOutput() const { return hdrOutput_; }
+    VkFormat ldrFormat() const { return hdrOutput_ ? kHdrOutputFormat : kSdrOutputFormat; }
+    /// Bytes a pixel of ldr.
+    uint32_t ldrBytes() const { return hdrOutput_ ? 8u : 4u; }
     /// Allocate the indirect-light attachments if they are not yet.
     bool ensureIndirect(SceneVkAllocator& allocator);
 
@@ -98,6 +107,7 @@ private:
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
+    bool hdrOutput_ = false;
 };
 
 }  // namespace bro::scene::vk

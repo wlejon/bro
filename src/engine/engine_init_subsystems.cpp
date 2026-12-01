@@ -260,6 +260,7 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         graphPtr->setParked(false);
         return true;
     });
+    graph->renderer().setHdrOutput(hdrOutput_);
     sceneGraphs_.push_back({std::move(graph), nullptr, nullptr, 0});
     graphPtr->setParked(true);
     graphPtr->rebindCanvas(canvas);

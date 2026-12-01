@@ -385,6 +385,15 @@ public:
     void setDither(bool enabled) { ditherEnabled_ = enabled; }
     bool ditherEnabled() const { return ditherEnabled_; }
 
+    /// Tonemap for an HDR display instead (set by the engine: Engine::
+    /// setHdrOutput): the output is BT.2100 PQ in RGBA16F, SDR white at 203
+    /// nits; below SDR white the picture is the SDR one, and above it the
+    /// highlights the SDR curve compresses into its last few levels go on up
+    /// to about 1000 nits. The compositor carries it back to sRGB for an SDR
+    /// target, and reads of it (capture, inspection) are sRGB too.
+    void setHdrOutput(bool on) { hdrOutput_ = on; }
+    bool hdrOutput() const { return hdrOutput_; }
+
     /// The frame's GPU target in milliseconds (2.78 by default: 360 fps on
     /// the 4090): the world service (world/world_service.h) spends what the
     /// frame leaves under it on world tiles, and only its floor when the
@@ -713,6 +722,7 @@ private:
     // --- FXAA ---
     bool  fxaaEnabled_ = false;
     bool  ditherEnabled_ = true;
+    bool  hdrOutput_ = false;
     float frameTargetMs_ = 2.78f;
 
     // --- Tilt-shift ---

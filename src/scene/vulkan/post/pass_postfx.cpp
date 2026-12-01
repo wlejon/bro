@@ -106,23 +106,31 @@ bool PassPostFx::setup(SceneGpu& gpu) {
     VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
     VkShaderModule brightFs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "bloom_bright_frag");
     VkShaderModule blurFs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "blur_frag");
-    VkShaderModule tonemapFs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "tonemap_frag");
     brightPipeline_ = fullscreen::pipeline(dev, brightLayout_, vs, brightFs, SceneTargets::kHdrFormat, "bloom bright",
                                            "postfx_vert", "bloom_bright_frag");
     blurPipeline_ = fullscreen::pipeline(dev, blurLayout_, vs, blurFs, SceneTargets::kHdrFormat, "bloom blur",
                                          "postfx_vert", "blur_frag");
-    tonemapPipeline_ = fullscreen::pipeline(dev, tonemapLayout_, vs, tonemapFs, SceneTargets::kLdrFormat, "tonemap",
-                                            "postfx_vert", "tonemap_frag");
-    for (VkShaderModule m : {vs, brightFs, blurFs, tonemapFs}) SceneVkShaderModule::destroy(dev, m);
+    for (VkShaderModule m : {vs, brightFs, blurFs}) SceneVkShaderModule::destroy(dev, m);
 
     // The tonemap's LUT binding samples this until a LUT is loaded.
     const uint8_t white[4] = {255, 255, 255, 255};
     if (!gpu.allocator.createTexture3D(white, 1, VK_FORMAT_R8G8B8A8_UNORM, lut_)) return false;
-    return brightPipeline_ && blurPipeline_ && tonemapPipeline_;
+    return brightPipeline_ && blurPipeline_;
 }
 
 void PassPostFx::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
     SceneVkAllocator& a = gpu.allocator;
+    const VkFormat format = gpu.targets.ldrFormat();
+    if (format != tonemapFormat_) {
+        destroyPipelines(gpu.device, {&tonemapPipeline_});
+        VkDevice dev = gpu.device.device();
+        VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
+        VkShaderModule fs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "tonemap_frag");
+        tonemapPipeline_ =
+            fullscreen::pipeline(dev, tonemapLayout_, vs, fs, format, "tonemap", "postfx_vert", "tonemap_frag");
+        for (VkShaderModule m : {vs, fs}) SceneVkShaderModule::destroy(dev, m);
+        tonemapFormat_ = tonemapPipeline_ ? format : VK_FORMAT_UNDEFINED;
+    }
     for (SceneVkImage& img : bloom_) a.destroyImage(img);
     const uint32_t hw = std::max(1u, width / 2);
     const uint32_t hh = std::max(1u, height / 2);
@@ -207,6 +215,7 @@ void PassPostFx::record(SceneFrame& frame) {
     push.bloomIntensity = bloomOn ? r.bloomIntensity() : 0.0f;
     push.tonemapMode = rawId ? 3 : static_cast<int32_t>(debug ? SceneRenderer::ToneMap::Linear : r.toneMap());
     push.dither = (!rawId && r.ditherEnabled()) ? 1.0f : 0.0f;
+    push.hdr = frame.gpu.targets.hdrOutput() ? 1.0f : 0.0f;
     if (lut) {
         const auto size = static_cast<float>(lutSize_);
         push.lutAmount = r.colorLUTAmount();
@@ -239,28 +248,34 @@ bool PassTiltShift::setup(SceneGpu& gpu) {
     if (!sampler_ || !singleSetLayout_ || !compositeSetLayout_) return false;
     blurLayout_ = fullscreen::layout(dev, singleSetLayout_, 4 * sizeof(float));
     compositeLayout_ = fullscreen::layout(dev, compositeSetLayout_, 5 * sizeof(float));
-    VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
-    VkShaderModule blurFs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "blur_frag");
-    VkShaderModule compositeFs =
-        createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "tilt_composite_frag");
-    blurPipeline_ = fullscreen::pipeline(dev, blurLayout_, vs, blurFs, SceneTargets::kLdrFormat, "tilt blur",
-                                         "postfx_vert", "blur_frag");
-    compositePipeline_ = fullscreen::pipeline(dev, compositeLayout_, vs, compositeFs, SceneTargets::kLdrFormat,
-                                              "tilt composite", "postfx_vert", "tilt_composite_frag");
-    for (VkShaderModule m : {vs, blurFs, compositeFs}) SceneVkShaderModule::destroy(dev, m);
-    return blurPipeline_ && compositePipeline_;
+    return blurLayout_ && compositeLayout_;
 }
 
 void PassTiltShift::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
     SceneVkAllocator& a = gpu.allocator;
+    const VkFormat format = gpu.targets.ldrFormat();
+    if (format != format_) {
+        destroyPipelines(gpu.device, {&blurPipeline_, &compositePipeline_});
+        VkDevice dev = gpu.device.device();
+        VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
+        VkShaderModule blurFs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "blur_frag");
+        VkShaderModule compositeFs =
+            createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "tilt_composite_frag");
+        blurPipeline_ =
+            fullscreen::pipeline(dev, blurLayout_, vs, blurFs, format, "tilt blur", "postfx_vert", "blur_frag");
+        compositePipeline_ = fullscreen::pipeline(dev, compositeLayout_, vs, compositeFs, format, "tilt composite",
+                                                  "postfx_vert", "tilt_composite_frag");
+        for (VkShaderModule m : {vs, blurFs, compositeFs}) SceneVkShaderModule::destroy(dev, m);
+        format_ = blurPipeline_ && compositePipeline_ ? format : VK_FORMAT_UNDEFINED;
+    }
     for (SceneVkImage& img : blur_) a.destroyImage(img);
     a.destroyImage(out_);
     const uint32_t hw = std::max(1u, width / 2);
     const uint32_t hh = std::max(1u, height / 2);
     constexpr VkMemoryPropertyFlags kLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    if (!a.createImage(hw, hh, SceneTargets::kLdrFormat, kTargetUsage, kLocal, blur_[0]) ||
-        !a.createImage(hw, hh, SceneTargets::kLdrFormat, kTargetUsage, kLocal, blur_[1]) ||
-        !a.createImage(width, height, SceneTargets::kLdrFormat, kTargetUsage, kLocal, out_)) {
+    if (!a.createImage(hw, hh, format, kTargetUsage, kLocal, blur_[0]) ||
+        !a.createImage(hw, hh, format, kTargetUsage, kLocal, blur_[1]) ||
+        !a.createImage(width, height, format, kTargetUsage, kLocal, out_)) {
         LOG_ERROR("PassTiltShift: Failed creating the %ux%u targets", width, height);
     }
 }
@@ -274,7 +289,8 @@ void PassTiltShift::cleanup(SceneGpu& gpu) {
 }
 
 bool PassTiltShift::active(const SceneFrame& frame) const {
-    return frame.tilt && frame.ldrResult && out_.isValid() && blur_[0].isValid() && blur_[1].isValid();
+    return frame.tilt && frame.ldrResult && out_.isValid() && blur_[0].isValid() && blur_[1].isValid() &&
+           compositePipeline_;
 }
 
 void PassTiltShift::declare(const SceneFrame& frame, PassIO& io) const {
@@ -316,12 +332,20 @@ bool PassFxaa::setup(SceneGpu& gpu) {
     setLayout_ = fullscreen::samplerSetLayout(dev, 1);
     if (!sampler_ || !setLayout_) return false;
     layout_ = fullscreen::layout(dev, setLayout_, 4 * sizeof(float));
+    return layout_ != VK_NULL_HANDLE;
+}
+
+void PassFxaa::resize(SceneGpu& gpu, uint32_t, uint32_t) {
+    const VkFormat format = gpu.targets.ldrFormat();
+    if (format == format_) return;
+    destroyPipelines(gpu.device, {&pipeline_});
+    VkDevice dev = gpu.device.device();
     VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
     VkShaderModule fs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "fxaa_frag");
-    pipeline_ = fullscreen::pipeline(dev, layout_, vs, fs, SceneTargets::kLdrFormat, "fxaa", "postfx_vert", "fxaa_frag");
+    pipeline_ = fullscreen::pipeline(dev, layout_, vs, fs, format, "fxaa", "postfx_vert", "fxaa_frag");
     SceneVkShaderModule::destroy(dev, vs);
     SceneVkShaderModule::destroy(dev, fs);
-    return pipeline_ != VK_NULL_HANDLE;
+    format_ = pipeline_ ? format : VK_FORMAT_UNDEFINED;
 }
 
 void PassFxaa::cleanup(SceneGpu& gpu) {
@@ -331,7 +355,7 @@ void PassFxaa::cleanup(SceneGpu& gpu) {
 }
 
 bool PassFxaa::active(const SceneFrame& frame) const {
-    return frame.fxaa && frame.ldrResult && frame.ldrResult != &frame.gpu.targets.ldr;
+    return frame.fxaa && frame.ldrResult && frame.ldrResult != &frame.gpu.targets.ldr && pipeline_;
 }
 
 void PassFxaa::declare(const SceneFrame& frame, PassIO& io) const {

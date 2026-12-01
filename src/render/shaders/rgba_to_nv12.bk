@@ -1,4 +1,5 @@
-// VulkanPresenter's NV12 readback (a hardware video encoder's input): the
+// VulkanPresenter's video readbacks (a hardware video encoder's input). NV12:
+// the
 // composited RGBA frame as BT.709 limited range NV12, Y then interleaved
 // CbCr at half size, the 2 x 2 averaged chroma centre-sited. The integer
 // math is brovideo's CPU conversion's, so the two give the same bytes.
@@ -28,6 +29,37 @@ fn chroma(s: vec3<i32>) -> u32 {
     let cb = clamp(128 + ((-1650 * s.x - 5549 * s.y + 7199 * s.z + 32768) >> 16), 16, 240);
     let cr = clamp(128 + ((7199 * s.x - 6539 * s.y - 660 * s.z + 32768) >> 16), 16, 240);
     return (cb as u32) | ((cr as u32) << 8u);
+}
+
+// The HDR readback: the frame's PQ signal (BT.2020 R'G'B', the presenter's
+// HDR target) as P010, BT.2020 non-constant-luminance limited range at 10
+// bits in the high bits of 16, Y then interleaved CbCr at half size, the
+// 2 x 2 averaged chroma. One invocation per 2 x 2 block: one word of Y on
+// each row (words_per_row = width / 2), one of CbCr.
+fn y10(c: vec3<f32>) -> u32 {
+    let y = 0.2627 * c.x + 0.6780 * c.y + 0.0593 * c.z;
+    return (clamp((64.0 + 876.0 * y + 0.5) as i32, 64, 940) << 6) as u32;
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn pq_to_p010_comp(u: Nv12Push) {
+    let b = global_id().xy;
+    if (b.x >= u.words_per_row || b.y * 2 >= u.height) {
+        return;
+    }
+    let x0 = b.x * 2;
+    let y0 = b.y * 2;
+    let a0 = clamp(frame.fetch(vec2<i32>(x0, y0), 0).xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+    let a1 = clamp(frame.fetch(vec2<i32>(x0 + 1, y0), 0).xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+    let c0 = clamp(frame.fetch(vec2<i32>(x0, y0 + 1), 0).xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+    let c1 = clamp(frame.fetch(vec2<i32>(x0 + 1, y0 + 1), 0).xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+    let m = (a0 + a1 + c0 + c1) * 0.25;
+    let ym = 0.2627 * m.x + 0.6780 * m.y + 0.0593 * m.z;
+    let cb = clamp((512.0 + 896.0 * (m.z - ym) / 1.8814 + 0.5) as i32, 64, 960);
+    let cr = clamp((512.0 + 896.0 * (m.x - ym) / 1.4746 + 0.5) as i32, 64, 960);
+    out[y0 * u.words_per_row + b.x] = y10(a0) | (y10(a1) << 16u);
+    out[(y0 + 1) * u.words_per_row + b.x] = y10(c0) | (y10(c1) << 16u);
+    out[u.height * u.words_per_row + b.y * u.words_per_row + b.x] = ((cb << 6) as u32) | (((cr << 6) as u32) << 16u);
 }
 
 @compute @workgroup_size(16, 16, 1)

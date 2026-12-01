@@ -23,6 +23,7 @@ struct LayerImage {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0;
     uint32_t height = 0;
+    bool pq = false;   // BT.2100 PQ (a scene's HDR output), not sRGB: PresentImage::pq
 
     explicit operator bool() const {
         return image != VK_NULL_HANDLE && view != VK_NULL_HANDLE && width > 0 && height > 0;

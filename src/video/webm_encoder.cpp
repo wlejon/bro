@@ -22,7 +22,17 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <cfloat>
+#include <cstdint>
 #include <vector>
+
+#if defined(_WIN32)
+// The Colour and MasteringMetadata constructors (inline) read these, and
+// vcpkg's webm.dll exports no data; defined here with libwebm's own values
+// (mkvmuxer.cc). Elsewhere libwebm is static and defines them.
+const float mkvmuxer::MasteringMetadata::kValueNotPresent = FLT_MAX;
+const uint64_t mkvmuxer::Colour::kValueNotPresent = UINT64_MAX;
+#endif
 
 namespace bro::video {
 
@@ -130,6 +140,11 @@ public:
                 autoBitrateKbps(cfg_.width, cfg_.height, cfg_.fpsNum, cfg_.fpsDen));
         }
         deadline_ = qualityToDeadline(cfg_.quality);
+        if (cfg_.hdr && (!hasVideo_ || cfg_.codec != Codec::AV1)) {
+            setErr("HDR is encoded as AV1 (codec 'av1')");
+            if (err) *err = lastErr_;
+            return false;
+        }
 
         if (hasVideo_ && !(cfg_.codec == Codec::AV1 ? initHardwareCodec(err) : initVideoCodec(err))) return false;
 
@@ -242,6 +257,10 @@ public:
             setErr("null rgba pointer");
             return false;
         }
+        if (cfg_.hdr) {
+            setErr("an HDR encoder takes P010 frames (addFrameYuv), not 8-bit RGBA");
+            return false;
+        }
         if (finished_) {
             setErr("addFrameRGBA after finish");
             return false;
@@ -250,23 +269,24 @@ public:
         return queueFrame(rgba, srcStride, static_cast<size_t>(cfg_.width) * 4, cfg_.height);
     }
 
-    bool takesNV12() const override { return hwInited_; }
+    bool takesYuv() const override { return hwInited_; }
 
-    bool addFrameNV12(const uint8_t* nv12) override {
+    bool addFrameYuv(const uint8_t* yuv) override {
         if (!hwInited_ || !writerOpen_) {
-            setErr("NV12 frames are the hardware encoder's (codec 'av1')");
+            setErr("NV12 / P010 frames are the hardware encoder's (codec 'av1')");
             return false;
         }
-        if (!nv12) {
-            setErr("null nv12 pointer");
+        if (!yuv) {
+            setErr("null frame pointer");
             return false;
         }
         if (finished_) {
-            setErr("addFrameNV12 after finish");
+            setErr("addFrameYuv after finish");
             return false;
         }
-        // Y rows then CbCr rows, all `width` bytes: one run of rows.
-        return queueFrame(nv12, cfg_.width, static_cast<size_t>(cfg_.width), cfg_.height + cfg_.height / 2);
+        // Y rows then CbCr rows, all `width` samples: one run of rows.
+        const size_t row = static_cast<size_t>(cfg_.width) * (cfg_.hdr ? 2 : 1);
+        return queueFrame(yuv, static_cast<int>(row), row, cfg_.height + cfg_.height / 2);
     }
 
 private:
@@ -274,7 +294,7 @@ private:
     // goes on to its next frame (a renderer keeps its GPU busy rather than
     // idling through the encode). An encode that failed says so at the next
     // frame or at finish(). Its size says its format: width x height x 4 is
-    // RGBA, x 1.5 NV12.
+    // RGBA, x 1.5 NV12, x 3 P010.
     bool queueFrame(const uint8_t* src, int srcStride, size_t row, int rows) {
         std::vector<uint8_t> frame;
         {
@@ -510,6 +530,7 @@ private:
 #if BRO_VIDEO_HAS_BROVIDEO
         brovideo::EncoderConfig ec;
         ec.codec = brovideo::Codec::AV1;
+        ec.color = cfg_.hdr ? brovideo::ColorSpace::Bt2100Pq : brovideo::ColorSpace::Bt709;
         ec.width = static_cast<uint32_t>(cfg_.width);
         ec.height = static_cast<uint32_t>(cfg_.height);
         ec.fps = static_cast<uint32_t>(std::max(1, (cfg_.fpsNum + cfg_.fpsDen / 2) / cfg_.fpsDen));
@@ -543,11 +564,16 @@ private:
         brovideo::Frame f;
         f.width = static_cast<uint32_t>(cfg_.width);
         f.height = static_cast<uint32_t>(cfg_.height);
-        // (Its size says which: addFrameNV12's frames are 1.5 bytes a pixel.)
-        const bool nv12 = rgba.size() == static_cast<size_t>(cfg_.width) * cfg_.height * 3 / 2;
+        // (Its size says which: addFrameYuv's frames are 1.5 bytes a pixel
+        // (NV12) or 3 (P010), RGBA's 4.)
+        const size_t px = static_cast<size_t>(cfg_.width) * cfg_.height;
+        const bool nv12 = rgba.size() == px * 3 / 2;
+        const bool p010 = rgba.size() == px * 3;
         f.cpu = rgba.data();
-        f.cpu_stride = static_cast<uint32_t>(cfg_.width) * (nv12 ? 1 : 4);
-        f.cpu_format = nv12 ? brovideo::PixelFormat::NV12 : brovideo::PixelFormat::RGBA8;
+        f.cpu_stride = static_cast<uint32_t>(cfg_.width) * (nv12 ? 1 : p010 ? 2 : 4);
+        f.cpu_format = nv12   ? brovideo::PixelFormat::NV12
+                       : p010 ? brovideo::PixelFormat::P010
+                              : brovideo::PixelFormat::RGBA8;
         f.pts_ns = static_cast<int64_t>(ptsNs);
         const uint64_t kfEvery = std::max<uint64_t>(1, static_cast<uint64_t>(cfg_.keyframeIntervalSec) *
                                                            static_cast<uint64_t>(cfg_.fpsNum) /
@@ -668,6 +694,29 @@ private:
             projection.set_pose_roll(static_cast<float>(rot));
             if (!track->SetProjection(projection)) {
                 setErr("SetProjection failed");
+                if (err) *err = lastErr_;
+                return false;
+            }
+        }
+        // HDR10: what a player needs to show the PQ signal as HDR (without
+        // it, BT.709 is assumed and the picture plays washed out).
+        if (cfg_.hdr) {
+            mkvmuxer::Colour colour;
+            colour.set_matrix_coefficients(9);         // BT.2020 non-constant luminance
+            colour.set_bits_per_channel(10);
+            colour.set_chroma_subsampling_horz(1);     // 4:2:0
+            colour.set_chroma_subsampling_vert(1);
+            colour.set_range(mkvmuxer::Colour::kBroadcastRange);
+            colour.set_transfer_characteristics(16);   // SMPTE ST 2084 (PQ)
+            colour.set_primaries(9);                   // BT.2020
+            mkvmuxer::MasteringMetadata mastering;
+            const mkvmuxer::PrimaryChromaticity r(0.708f, 0.292f), g(0.170f, 0.797f), b(0.131f, 0.046f),
+                white(0.3127f, 0.3290f);
+            mastering.SetChromaticity(&r, &g, &b, &white);
+            mastering.set_luminance_max(1000.0f);
+            mastering.set_luminance_min(0.0001f);
+            if (!colour.SetMasteringMetadata(mastering) || !track->SetColour(colour)) {
+                setErr("SetColour failed");
                 if (err) *err = lastErr_;
                 return false;
             }

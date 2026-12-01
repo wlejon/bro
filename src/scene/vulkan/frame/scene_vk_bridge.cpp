@@ -1,5 +1,6 @@
 #include "scene/vulkan/frame/scene_vk_bridge.h"
 
+#include "render/pixel_convert.h"
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
@@ -134,7 +135,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     if (width == 0 || height == 0) return false;
 
     const VkSampleCountFlagBits samples = targets_.supportedSamples(renderer.msaaSamples());
-    const bool resized = targets_.ensure(allocator_, width, height, samples);
+    const bool resized = targets_.ensure(allocator_, width, height, samples, renderer.hdrOutput());
     if (!targets_.valid()) return false;
     if (resized) graph_.resize(gpu_, width, height);
 
@@ -245,6 +246,7 @@ render::LayerImage SceneVkBridge::outputImage() const {
     out.format = ldr.format;
     out.width = ldr.width;
     out.height = ldr.height;
+    out.pq = targets_.hdrOutput();
     return out;
 }
 
@@ -255,7 +257,7 @@ void SceneVkBridge::releaseNodes(std::span<const uint32_t> ids) {
 }
 
 bool SceneVkBridge::ensureReadbackBuffer() {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * 4;
+    const VkDeviceSize size = static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * targets_.ldrBytes();
     if (readbackBuffer_.isValid() && readbackBuffer_.size >= size) return true;
     allocator_.destroyBuffer(readbackBuffer_);
     const auto& memProps = device_.context().memoryProperties();
@@ -336,7 +338,9 @@ void SceneVkBridge::releaseInspectBuffer() {
 }
 
 bool SceneVkBridge::ensureInspectBuffer() {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * 8;
+    // The output, then the depth (4 bytes).
+    const VkDeviceSize size =
+        static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * (targets_.ldrBytes() + 4);
     if (inspectBuffer_.isValid() && inspectBuffer_.size >= size) return true;
     releaseInspectBuffer();
     const auto& memProps = device_.context().memoryProperties();
@@ -374,7 +378,7 @@ void SceneVkBridge::recordInspectCopy(VkCommandBuffer cmd) {
     regions[0].imageExtent = {ldr.width, ldr.height, 1};
     vkCmdCopyImageToBuffer(cmd, ldr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, inspectBuffer_.buffer, 1,
                            &regions[0]);
-    regions[1].bufferOffset = static_cast<VkDeviceSize>(ldr.width) * ldr.height * 4;
+    regions[1].bufferOffset = static_cast<VkDeviceSize>(ldr.width) * ldr.height * targets_.ldrBytes();
     regions[1].bufferRowLength = depth.width;
     regions[1].bufferImageHeight = depth.height;
     regions[1].imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
@@ -387,6 +391,17 @@ void SceneVkBridge::recordInspectCopy(VkCommandBuffer cmd) {
     if (depthWas != VK_IMAGE_LAYOUT_UNDEFINED) SceneFrameGraph::transition(cmd, depth, depthWas);
 }
 
+// The inspection copy's output as RGBA8: in place, or (an HDR output)
+// carried to sRGB into `sdr`.
+const uint8_t* SceneVkBridge::inspectRgba(std::vector<uint8_t>& sdr) const {
+    const auto* base = static_cast<const uint8_t*>(inspectBuffer_.mappedData);
+    if (!targets_.hdrOutput()) return base;
+    const size_t n = static_cast<size_t>(inspectW_) * inspectH_;
+    sdr.resize(n * 4);
+    render::pqHalfToRgba8(sdr.data(), base, n);
+    return sdr.data();
+}
+
 bool SceneVkBridge::inspect(ViewInspector::Image image, std::vector<double>& stats, std::vector<uint8_t>& pixels) {
     stats.clear();
     pixels.clear();
@@ -397,9 +412,11 @@ bool SceneVkBridge::inspect(ViewInspector::Image image, std::vector<double>& sta
         return false;
     }
     inspectedSerial_ = inspectSerial_;
-    const auto* base = static_cast<const uint8_t*>(inspectBuffer_.mappedData);
-    const auto* depth = reinterpret_cast<const float*>(base + static_cast<size_t>(inspectW_) * inspectH_ * 4);
     const size_t n = static_cast<size_t>(inspectW_) * inspectH_;
+    std::vector<uint8_t> sdr;
+    const uint8_t* base = inspectRgba(sdr);
+    const auto* depth = reinterpret_cast<const float*>(static_cast<const uint8_t*>(inspectBuffer_.mappedData) +
+                                                       n * targets_.ldrBytes());
     inspectLuma_.resize(n);
     for (size_t i = 0; i < n; ++i) inspectLuma_[i] = ViewInspector::lumaOf(base + i * 4);
     inspector_.inspect(inspectCamera_, inspectW_, inspectH_, depth, inspectLuma_.data(), image, stats, pixels);
@@ -440,8 +457,10 @@ bool SceneVkBridge::readInspectSnapshot(std::vector<uint8_t>& outRgba,
     }
 
     const size_t pixelCount = static_cast<size_t>(inspectW_) * inspectH_;
-    const auto* base = static_cast<const uint8_t*>(inspectBuffer_.mappedData);
-    const auto* depthPtr = reinterpret_cast<const float*>(base + pixelCount * 4);
+    std::vector<uint8_t> sdr;
+    const uint8_t* base = inspectRgba(sdr);
+    const auto* depthPtr = reinterpret_cast<const float*>(static_cast<const uint8_t*>(inspectBuffer_.mappedData) +
+                                                          pixelCount * targets_.ldrBytes());
     outRgba.assign(base, base + pixelCount * 4);
     outDepth.assign(depthPtr, depthPtr + pixelCount);
     outW = static_cast<int>(inspectW_);
@@ -470,9 +489,14 @@ std::vector<uint8_t> SceneVkBridge::readTonemapPixelsRGBA(int& outW, int& outH) 
             LOG_ERROR("SceneVkBridge: waiting for the tonemap readback failed");
             return {};
         }
-        const size_t size = static_cast<size_t>(ldr.width) * ldr.height * 4;
+        const size_t n = static_cast<size_t>(ldr.width) * ldr.height;
         const auto* src = static_cast<const uint8_t*>(readbackBuffer_.mappedData);
-        pixels_.assign(src, src + size);
+        if (targets_.hdrOutput()) {
+            pixels_.resize(n * 4);
+            render::pqHalfToRgba8(pixels_.data(), src, n);
+        } else {
+            pixels_.assign(src, src + n * 4);
+        }
         pixelsSerial_ = renderSerial_;
     }
     outW = static_cast<int>(ldr.width);

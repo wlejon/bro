@@ -47,6 +47,7 @@
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
+#include "render/vulkan_presenter.h"  // ReadbackFormat
 #include "video/gif_encoder.h"
 #include "video/webm_encoder.h"
 
@@ -84,7 +85,31 @@ struct HostVideoEncoder {
     // its readback never waits on the GPU's frame of its own.
     uint64_t heldFrame = 0;
     std::vector<uint8_t> heldPixels;  // its readback, the buffer kept frame to frame
+    // HDR10: the engine's HDR output is held on (Engine::setHdrOutput) from
+    // the constructor until finish(), or the encoder's end.
+    bool hdr = false;
+    bool holdsHdrOutput = false;
+
+    ~HostVideoEncoder() { releaseHdrOutput(); }
+    void releaseHdrOutput();
 };
+
+// How many encoders hold the engine's HDR output on.
+int g_hdrOutputHolds = 0;
+
+void holdHdrOutput(HostVideoEncoder* d) {
+    engine::Engine* engine = hostEngine();
+    if (!engine || d->holdsHdrOutput) return;
+    d->holdsHdrOutput = true;
+    if (g_hdrOutputHolds++ == 0) engine->setHdrOutput(true);
+}
+
+void HostVideoEncoder::releaseHdrOutput() {
+    if (!holdsHdrOutput) return;
+    holdsHdrOutput = false;
+    engine::Engine* engine = hostEngine();
+    if (--g_hdrOutputHolds == 0 && engine) engine->setHdrOutput(false);
+}
 
 // Encode the held viewport frame, if any, before whatever comes next.
 bool encodeHeldFrame(HostVideoEncoder* d) {
@@ -93,13 +118,19 @@ bool encodeHeldFrame(HostVideoEncoder* d) {
     d->heldFrame = 0;
     engine::Engine* engine = hostEngine();
     if (!engine) return true;
-    bool nv12 = false;
-    if (!engine->takeHeldCapture(id, d->heldPixels, nv12) || d->heldPixels.empty()) {
+    render::ReadbackFormat format = render::ReadbackFormat::Rgba;
+    if (!engine->takeHeldCapture(id, d->heldPixels, format) || d->heldPixels.empty()) {
         d->lastErr = "addViewportFrame: pixel read failed";
         return false;
     }
-    const bool ok = nv12 ? d->enc->addFrameNV12(d->heldPixels.data())
-                         : d->enc->addFrameRGBA(d->heldPixels.data(), d->width * 4);
+    if (d->hdr && format != render::ReadbackFormat::P010) {
+        d->lastErr = "addViewportFrame: an HDR frame is read back as P010, which takes an even width and height "
+                     "and an opaque frame";
+        return false;
+    }
+    const bool ok = format != render::ReadbackFormat::Rgba
+                        ? d->enc->addFrameYuv(d->heldPixels.data())
+                        : d->enc->addFrameRGBA(d->heldPixels.data(), d->width * 4);
     if (!ok) {
         d->lastErr = d->enc->lastError();
         return false;
@@ -255,7 +286,7 @@ std::vector<uint8_t> canvasPixels(Value elValue, int wantW, int wantH,
 // With `held`, the GPU readback is held (Engine::captureHeld) and its id set,
 // and the pixels come back only for a frame with no GPU layers.
 std::vector<uint8_t> viewportPixels(int wantW, int wantH, std::string& err,
-                                    Refusal& kind, uint64_t* held = nullptr, bool nv12 = false) {
+                                    Refusal& kind, uint64_t* held = nullptr, bool video = false) {
     kind = Refusal::Internal;
     if (onWorkerThread()) {
         // The composited frame is the engine thread's; a worker reading it would race the renderer.
@@ -278,7 +309,7 @@ std::vector<uint8_t> viewportPixels(int wantW, int wantH, std::string& err,
               std::to_string(wantH);
         return {};
     }
-    auto pixels = held ? engine->captureHeld(*held, nv12) : engine->capturePixels();
+    auto pixels = held ? engine->captureHeld(*held, video) : engine->capturePixels();
     if (pixels.empty() && !(held && *held)) err = "addViewportFrame: pixel read failed";
     return pixels;
 }
@@ -367,6 +398,10 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         auto* d = videoEncoderOf(t);
         return ev::fromUtf8(d ? d->codec : std::string());
     }, nullptr);
+    b.accessor("hdr", [](Value t, std::span<const Value>) {
+        auto* d = videoEncoderOf(t);
+        return ev::fromBool(d && d->hdr);
+    }, nullptr);
     b.accessor("backend", [](Value t, std::span<const Value>) {
         auto* d = videoEncoderOf(t);
         return ev::fromUtf8(d ? d->backend : std::string());
@@ -420,7 +455,7 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         // This frame is submitted and held; the one before it, finished on
         // the GPU by now or soon, is read back and encoded while it renders.
         uint64_t held = 0;
-        std::vector<uint8_t> px = viewportPixels(d->width, d->height, err, kind, &held, d->enc->takesNV12());
+        std::vector<uint8_t> px = viewportPixels(d->width, d->height, err, kind, &held, d->enc->takesYuv());
         if (px.empty() && !held) return throwRefusal(kind, err);
         if (!encodeHeldFrame(d)) {
             if (held) hostEngine()->dropHeldCapture(held);
@@ -473,7 +508,9 @@ void decorateVideoEncoderProto(ObjectBuilder& b) {
         if (!d) return ev::throwError("VideoEncoder: not an encoder");
         // Idempotent, so a cleanup path that runs twice is not an error.
         if (!d->enc) return ev::fromBool(true);
-        if (!encodeHeldFrame(d)) return ev::fromBool(false);
+        const bool held = encodeHeldFrame(d);
+        d->releaseHdrOutput();
+        if (!held) return ev::fromBool(false);
         const bool ok = d->enc->finish();
         if (!ok) d->lastErr = d->enc->lastError();
         return ev::fromBool(ok);
@@ -512,6 +549,12 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     if (codec.empty() || codec == "vp9") cfg.codec = video::WebmEncoder::Codec::VP9;
     else if (codec == "av1") cfg.codec = video::WebmEncoder::Codec::AV1;
     else return ev::throwTypeError("VideoEncoder: `codec` must be 'vp9' or 'av1', not '" + codec + "'");
+    {
+        Value hdrV = ev::getProperty(r.cfg.get(), "hdr");
+        cfg.hdr = !ev::isUndefined(hdrV) && !ev::isNull(hdrV) && ev::toBool(hdrV);
+    }
+    if (cfg.hdr && onWorkerThread())
+        return ev::throwTypeError("VideoEncoder: `hdr` records the viewport, which a Worker has not");
 
     std::string err;
     auto enc = video::WebmEncoder::create(path, cfg, &err);
@@ -524,6 +567,8 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     d->width = cfg.width;
     d->height = cfg.height;
     d->audioChannels = cfg.audioSampleRate > 0 ? cfg.audioChannels : 0;
+    d->hdr = cfg.hdr;
+    if (d->hdr) holdHdrOutput(d);
     return makeVideoEncoderValue(d);
 }
 

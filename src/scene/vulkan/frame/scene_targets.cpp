@@ -88,8 +88,9 @@ void SceneTargets::destroyFrameImages(SceneVkAllocator& allocator) {
 }
 
 bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height,
-                          VkSampleCountFlagBits samples) {
-    if (valid() && width == width_ && height == height_ && samples == samples_) return false;
+                          VkSampleCountFlagBits samples, bool hdrOutput) {
+    if (valid() && width == width_ && height == height_ && samples == samples_ && hdrOutput == hdrOutput_)
+        return false;
 
     const bool hadIndirect = indirect.isValid();
     destroyFrameImages(allocator);
@@ -98,6 +99,7 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
     width_ = width;
     height_ = height;
     samples_ = samples;
+    hdrOutput_ = hdrOutput;
 
     constexpr VkImageUsageFlags kColor = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     constexpr VkImageUsageFlags kDepthUse = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
@@ -108,8 +110,8 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
               createSampled(allocator, depthSnapshot, kDepthFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, true) &&
               createSampled(allocator, colorSnapshot, kHdrFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, false) &&
               createSampled(allocator, dofHdr, kHdrFormat, kColor, false) &&
-              createSampled(allocator, postLdr, kLdrFormat, kColor, false) &&
-              createSampled(allocator, ldr, kLdrFormat, kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false);
+              createSampled(allocator, postLdr, ldrFormat(), kColor, false) &&
+              createSampled(allocator, ldr, ldrFormat(), kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false);
     if (ok && msaa()) {
         ok = createAttachment(allocator, hdrMsaa, kHdrFormat, kColor, samples) &&
              createAttachment(allocator, depthMsaa, kDepthFormat, kDepthUse, samples);

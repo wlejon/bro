@@ -52,10 +52,14 @@ bool VulkanPresenter::initBlendResources() {
         return false;
     }
 
+    // present.bk's PresentPush: the draw's transfer.
+    const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4 * sizeof(int32_t)};
     VkPipelineLayoutCreateInfo pipeLayoutInfo{};
     pipeLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeLayoutInfo.setLayoutCount = 1;
     pipeLayoutInfo.pSetLayouts = &blendSetLayout_;
+    pipeLayoutInfo.pushConstantRangeCount = 1;
+    pipeLayoutInfo.pPushConstantRanges = &push;
     if (vkCreatePipelineLayout(device, &pipeLayoutInfo, nullptr, &blendPipelineLayout_) != VK_SUCCESS) {
         LOG_ERROR("VulkanPresenter: Failed to create blend pipeline layout");
         return false;
@@ -239,6 +243,7 @@ bool VulkanPresenter::uploadLayerTexture(VkCommandBuffer cmd, const PresentPixel
     if (!tex || !staging || !describeTexture(tex->view, blendSampler_, out)) return false;
     out.dst = {0.0f, 0.0f, static_cast<float>(layer.width), static_cast<float>(layer.height), 0.0f, 1.0f};
     out.scissor = clampToTarget(0, 0, layer.width, layer.height, target.width, target.height);
+    out.transfer = transferOnto(false, target);  // CPU layers are sRGB
 
     copyPixels32(staging.mapped, static_cast<size_t>(layer.width) * 4, layer.pixels,
                  layer.stride ? layer.stride : static_cast<size_t>(layer.width) * 4,
@@ -285,6 +290,7 @@ bool isScaled(const PresentImage& image) {
 bool VulkanPresenter::describeInPlace(const PresentImage& image, const Target& target, BlendDraw& out) {
     if (!describeTexture(image.view, isScaled(image) ? blendSamplerLinear_ : blendSampler_, out)) return false;
     placeImage(image, target.width, target.height, out.dst, out.scissor);
+    out.transfer = transferOnto(image.pq, target);
     return true;
 }
 
@@ -292,10 +298,13 @@ bool VulkanPresenter::describeInPlace(const PresentImage& image, const Target& t
 // its own usage flags and format, and drawn into its destination rectangle.
 bool VulkanPresenter::copyImageTexture(VkCommandBuffer cmd, const PresentImage& image, size_t index,
                                        const Target& target, BlendDraw& out) {
-    Image* tex = slotTexture(imageTex_, index, image.width, image.height, VK_FORMAT_R8G8B8A8_UNORM);
+    // (A PQ image keeps its precision.)
+    Image* tex = slotTexture(imageTex_, index, image.width, image.height,
+                             image.pq ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM);
     if (!tex || !describeTexture(tex->view, isScaled(image) ? blendSamplerLinear_ : blendSampler_, out))
         return false;
     placeImage(image, target.width, target.height, out.dst, out.scissor);
+    out.transfer = transferOnto(image.pq, target);
 
     const bool toSrc = image.layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     if (toSrc)
@@ -316,9 +325,10 @@ bool VulkanPresenter::copyImageTexture(VkCommandBuffer cmd, const PresentImage& 
     return true;
 }
 
-// Blend each draw onto the target (in COLOR_ATTACHMENT_OPTIMAL), in order.
+// Blend each draw onto the target (in COLOR_ATTACHMENT_OPTIMAL), in order;
+// with `clear`, onto transparent black instead of what the target held.
 void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target,
-                                       const std::vector<BlendDraw>& draws) {
+                                       const std::vector<BlendDraw>& draws, bool clear) {
     VkPipeline pipeline = blendPipeline(target.format);
     if (pipeline == VK_NULL_HANDLE) return;
 
@@ -326,7 +336,7 @@ void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target
     color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     color.imageView = target.view;
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -343,6 +353,8 @@ void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target
                                 0, nullptr);
         vkCmdSetViewport(cmd, 0, 1, &d.dst);
         vkCmdSetScissor(cmd, 0, 1, &d.scissor);
+        const int32_t push[4] = {d.transfer, 0, 0, 0};
+        vkCmdPushConstants(cmd, blendPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
     vkCmdEndRendering(cmd);

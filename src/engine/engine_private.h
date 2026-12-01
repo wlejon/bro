@@ -460,6 +460,7 @@ private:
     // the one its script just ended while the WebGL thread finishes
     // replaying it (WebGL2RenderingContext::frameEnd's mayLag).
     bool webglFramesMayLag_ = false;
+    bool hdrOutput_ = false;   // setHdrOutput
     // The thread every WebGL context's backend lives on: made with the first
     // context, kept until shutdown (after the contexts, before the device).
     std::shared_ptr<webgl::WebGLThread> webglThread_;

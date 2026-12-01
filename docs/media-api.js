@@ -83,6 +83,14 @@ class VideoEncoder {
   codec;
 
   /**
+   *  True for an HDR10 encoder (config `hdr`, codec 'av1'): 10-bit BT.2020
+   *  PQ, the viewport rendered HDR while it is open. See video-api.js.
+   * @readonly
+   * @type {boolean}
+   */
+  hdr;
+
+  /**
    *  What encodes the video: 'libvpx vp9 (software)', or the hardware
    *  encoder's own account of itself.
    * @readonly
@@ -108,7 +116,8 @@ class VideoEncoder {
   /**
    *  Snapshot and encode full composited viewport frame. The readback is
    *  taken when the next frame is added (or at finish), not waited for now;
-   *  with codec 'av1' the frame becomes NV12 on the GPU. See video-api.js.
+   *  with codec 'av1' the frame becomes NV12 on the GPU, or P010 with
+   *  `hdr`. See video-api.js.
    */
   addViewportFrame() {}
 

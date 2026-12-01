@@ -14,6 +14,10 @@ namespace bro::render {
 class VulkanDmabufImporter;
 class KmsDirectPresenter;
 
+/// What a readback holds: RGBA8, or a video encoder's NV12 or P010
+/// (VulkanPresenter::requestVideoReadback).
+enum class ReadbackFormat : uint8_t { Rgba, Nv12, P010 };
+
 /// A CPU layer of a PresentFrame: 32-bit premultiplied pixels.
 struct PresentPixels {
     const void* pixels = nullptr;
@@ -42,6 +46,9 @@ struct PresentImage {
     float dstX = 0.0f, dstY = 0.0f, dstW = 0.0f, dstH = 0.0f;
     bool clipped = false;
     VkRect2D clip{};  // when clipped
+    /// The image holds BT.2100 PQ (a scene's HDR output), not sRGB: see
+    /// VulkanPresenter::setHdr.
+    bool pq = false;
 
     PresentPixels above;
 
@@ -138,17 +145,28 @@ public:
     /// frame behind (a recording) costs no wait on its own frame.
     uint64_t holdReadback();
     /// Wait for a held readback and return its pixels (RGBA8, tightly packed,
-    /// or NV12 where `*nv12` is set: see requestNv12Readback); its buffer goes
-    /// back to be reused. False for an unknown id.
+    /// or the video format `*format` says: see requestVideoReadback); its
+    /// buffer goes back to be reused. False for an unknown id.
     bool takeHeldReadback(uint64_t id, std::vector<uint8_t>& outPixels, uint32_t& outWidth, uint32_t& outHeight,
-                          bool* nv12 = nullptr);
-    /// Offscreen: read the next present back as NV12 (BT.709 limited range,
-    /// Y then interleaved CbCr: a hardware video encoder's input), converted
-    /// on the GPU before the copy, a width a multiple of 4 and a height of 2
-    /// (otherwise RGBA, as always). For that one present: readbackPixels
-    /// refuses it, a held readback of it says so. False withdraws a request
-    /// no present took.
-    void requestNv12Readback(bool on = true) { nv12Next_ = on; }
+                          ReadbackFormat* format = nullptr);
+    /// Offscreen: read the next present back as a hardware video encoder's
+    /// input, converted on the GPU before the copy: NV12 (BT.709 limited
+    /// range, Y then interleaved CbCr) from an SDR target, a width a multiple
+    /// of 4 and a height of 2; P010 (BT.2020 PQ, 10 bits in 16) from an HDR
+    /// one (setHdr), even sizes. Otherwise RGBA, as always. For that one
+    /// present: readbackPixels refuses it, a held readback of it says which.
+    /// False withdraws a request no present took.
+    void requestVideoReadback(bool on = true) { videoNext_ = on; }
+
+    /// Offscreen: composite into an HDR target (RGBA16F holding BT.2100 PQ:
+    /// BT.2020 primaries, the ST 2084 curve, SDR white at 203 nits), where an
+    /// HDR layer (PresentImage::pq, a scene's HDR output) keeps its range
+    /// and the SDR layers (the UI) are carried to PQ. Readbacks stay RGBA8
+    /// sRGB, HDR clipped at SDR white, but for the P010 video readback.
+    /// Windowed the swapchain is SDR whatever this says: an HDR layer is
+    /// carried back to sRGB as it is drawn.
+    void setHdr(bool on) { hdr_ = on; }
+    bool hdr() const { return hdr_; }
     /// Give a held readback back unread.
     void dropHeldReadback(uint64_t id);
     /// The last read-back present's queue ticket (0: none). It grows with
@@ -205,14 +223,20 @@ private:
         VkFormat format;
         uint32_t width;
         uint32_t height;
+        bool pq = false;  // holds BT.2100 PQ (the HDR offscreen target)
     };
     // A texture blended onto the target: drawn into `dst` (target pixels),
-    // cut to `scissor`.
+    // cut to `scissor`, carried between transfers (present.bk's PresentPush).
     struct BlendDraw {
         VkDescriptorSet set = VK_NULL_HANDLE;
         VkViewport dst{};
         VkRect2D scissor{};
+        int32_t transfer = 0;
     };
+    // present.bk's transfer for a layer that `pq` or not onto `target`.
+    static int32_t transferOnto(bool pq, const Target& target) {
+        return pq == target.pq ? 0 : target.pq ? 1 : 2;
+    }
 
     // vulkan_presenter.cpp
     bool presentToSwapchain(const PresentFrame& frame);
@@ -227,11 +251,15 @@ private:
     void destroyImageNow(Image& img);
     bool ensureReadbackBuffer(VkDeviceSize size);
     bool recordReadback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
-    // The NV12 readback (shaders/rgba_to_nv12.bk), recorded in place of the
-    // RGBA copy; its pipeline made on first use.
-    bool recordNv12Readback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
-    bool ensureNv12Pipeline();
-    void destroyNv12Pipeline();
+    // The video readbacks (shaders/rgba_to_nv12.bk: NV12 from an SDR target,
+    // P010 from an HDR one), recorded in place of the RGBA copy; the
+    // pipelines made on first use.
+    bool recordVideoReadback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
+    bool ensureVideoPipelines();
+    void destroyVideoPipelines();
+    // The HDR target's RGBA readback: carried to sRGB into sdrOffscreen_,
+    // which is read back.
+    bool recordSdrReadback(VkCommandBuffer cmd, const Target& target, VkImageLayout& layout);
     void cleanup();
 
     // vulkan_presenter_blend.cpp
@@ -246,7 +274,8 @@ private:
                           BlendDraw& out);
     bool describeTexture(VkImageView view, VkSampler sampler, BlendDraw& out);
     bool describeInPlace(const PresentImage& image, const Target& target, BlendDraw& out);
-    void recordBlendDraws(VkCommandBuffer cmd, const Target& target, const std::vector<BlendDraw>& draws);
+    void recordBlendDraws(VkCommandBuffer cmd, const Target& target, const std::vector<BlendDraw>& draws,
+                          bool clear = false);
 
     VulkanContext& context_;
     VulkanSwapchain* swapchain_ = nullptr;  // null offscreen
@@ -266,13 +295,16 @@ private:
     uint32_t readbackW_ = 0;
     uint32_t readbackH_ = 0;
     bool readbackBgra_ = false;     // the read-back target's byte order
-    bool readbackNv12_ = false;     // the last readback is NV12, not RGBA
-    bool nv12Next_ = false;         // requestNv12Readback, for the next present
-    bool nv12Failed_ = false;       // its pipeline did not build: RGBA from then on
-    VkDescriptorSetLayout nv12SetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout nv12PipelineLayout_ = VK_NULL_HANDLE;
+    ReadbackFormat readbackFormat_ = ReadbackFormat::Rgba;  // the last readback's
+    bool videoNext_ = false;        // requestVideoReadback, for the next present
+    bool videoFailed_ = false;      // its pipelines did not build: RGBA from then on
+    bool hdr_ = false;              // setHdr
+    Image sdrOffscreen_;            // the HDR target carried to sRGB, for an RGBA readback
+    VkDescriptorSetLayout videoSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout videoPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline nv12Pipeline_ = VK_NULL_HANDLE;
-    VkSampler nv12Sampler_ = VK_NULL_HANDLE;  // the context's, not ours to destroy
+    VkPipeline p010Pipeline_ = VK_NULL_HANDLE;
+    VkSampler videoSampler_ = VK_NULL_HANDLE;  // the context's, not ours to destroy
 
     // Readbacks set aside by holdReadback (each its own buffer, ticket and
     // picture), and buffers given back by take/drop for the next present.
@@ -289,7 +321,7 @@ private:
         uint64_t ticket = 0;
         uint32_t w = 0, h = 0;
         bool bgra = false;
-        bool nv12 = false;
+        ReadbackFormat format = ReadbackFormat::Rgba;
     };
     std::vector<std::pair<uint64_t, HeldReadback>> heldReadbacks_;
     std::vector<ReadbackBuffer> spareReadbacks_;

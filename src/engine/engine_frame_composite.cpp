@@ -211,7 +211,10 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
     // drawn into (UNDEFINED) has nothing to show.
     auto placeLayerImage = [&](const render::LayerImage& img, const render::LayerQuad& q) {
         if (!img || img.layout == VK_IMAGE_LAYOUT_UNDEFINED) return;
-        place(img.image, img.layout, img.width, img.height, at.dst(q), &q).view = img.view;
+        render::PresentImage& out = place(img.image, img.layout, img.width, img.height, at.dst(q), &q);
+        out.view = img.view;
+        out.pq = img.pq;
+        frameKeyAdd(img.pq);
     };
     // A Skia GPU image, sampled where it is; kept alive until the frame has
     // been submitted.

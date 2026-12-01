@@ -364,24 +364,32 @@ std::string Engine::eval(const std::string& code) {
 // or on the CPU without one), composite — rendered on demand.
 std::vector<uint8_t> Engine::capturePixels() { return capturePixelsImpl(nullptr); }
 
-std::vector<uint8_t> Engine::captureHeld(uint64_t& held, bool nv12) {
+std::vector<uint8_t> Engine::captureHeld(uint64_t& held, bool video) {
     held = 0;
     // (A transparent frame's alpha has to be undone first: RGBA it is.)
-    if (nv12 && vulkanPresenter_ && !transparentFrames()) vulkanPresenter_->requestNv12Readback();
+    if (video && vulkanPresenter_ && !transparentFrames()) vulkanPresenter_->requestVideoReadback();
     auto pixels = capturePixelsImpl(&held);
     // A frame of CPU layers alone presents nothing: the request is not left
     // for a later capture.
-    if (vulkanPresenter_) vulkanPresenter_->requestNv12Readback(false);
+    if (vulkanPresenter_) vulkanPresenter_->requestVideoReadback(false);
     return pixels;
 }
 
-bool Engine::takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, bool& nv12) {
-    nv12 = false;
+bool Engine::takeHeldCapture(uint64_t held, std::vector<uint8_t>& out, render::ReadbackFormat& format) {
+    format = render::ReadbackFormat::Rgba;
     if (!held || !vulkanPresenter_) return false;
     uint32_t w = 0, h = 0;
-    if (!vulkanPresenter_->takeHeldReadback(held, out, w, h, &nv12)) return false;
-    if (!nv12 && transparentFrames()) unpremultiplyRgba(out);
+    if (!vulkanPresenter_->takeHeldReadback(held, out, w, h, &format)) return false;
+    if (format == render::ReadbackFormat::Rgba && transparentFrames()) unpremultiplyRgba(out);
     return true;
+}
+
+void Engine::setHdrOutput(bool on) {
+    hdrOutput_ = on;
+    if (vulkanPresenter_) vulkanPresenter_->setHdr(on);
+    for (auto& sg : sceneGraphs_)
+        if (sg.graph) sg.graph->renderer().setHdrOutput(on);
+    if (document_) document_->markDirty();
 }
 
 void Engine::dropHeldCapture(uint64_t held) {

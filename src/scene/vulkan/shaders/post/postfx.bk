@@ -2,7 +2,7 @@
 //  - postfx_vert:           full-screen triangle vertex stage
 //  - bloom_bright_frag:     soft-knee HDR luminance threshold for bloom
 //  - blur_frag:             9-tap separable Gaussian blur
-//  - tonemap_frag:          exposure + Reinhard/ACES + gamma + 3D LUT + TPDF dither
+//  - tonemap_frag:          exposure + Reinhard/ACES + gamma + 3D LUT + TPDF dither, or HDR (BT.2100 PQ)
 //  - tilt_composite_frag:   tilt-shift miniature focus band + saturation/contrast
 //  - fxaa_frag:             FXAA 3.11 quality-12 edge search + sub-pixel filter
 //  - dof_frag:              circle-of-confusion depth-of-field composite
@@ -20,6 +20,7 @@ struct TonemapPush {
     lut_scale: f32,
     lut_offset: f32,
     dither: f32,
+    hdr: f32,   // 1: HDR output (SceneRenderer::setHdrOutput), BT.2100 PQ
 }
 
 struct TiltPush {
@@ -157,6 +158,47 @@ fn dither_tpdf(p: vec2<f32>) -> vec3<f32> {
     ) - vec3<f32>(1.0);
 }
 
+// HDR output: the SDR picture's display light carried to BT.2100 PQ, SDR
+// white at 203 nits (ITU-R BT.2408), lifted where the scene is brighter
+// than the SDR curve can show. The lift is the luminance's HDR curve over
+// its SDR one, never below 1: the HDR curve is the SDR one stretched to
+// about 1000 nits (4.9 x SDR white) and matched at mid grey (0.18), so the
+// shadows and mid tones are the SDR picture's and the highlights the SDR
+// curve squeezes into its last levels open up.
+fn pq_encode(nits: vec3<f32>) -> vec3<f32> {
+    let y = pow(clamp(nits / 10000.0, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.1593017578125));
+    return pow((vec3<f32>(0.8359375) + 18.8515625 * y) / (vec3<f32>(1.0) + 18.6875 * y), vec3<f32>(78.84375));
+}
+
+fn aces1(x: f32) -> f32 {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+fn hdr_lift(y: f32, mode: i32) -> f32 {
+    var sdr: f32 = min(y, 1.0);
+    var hdr: f32 = min(y, 4.9);
+    if (mode == 2) {
+        sdr = aces1(y);
+        hdr = 4.75 * aces1(0.324 * y);
+    } else if (mode == 1) {
+        sdr = y / (y + 1.0);
+        let a = 0.178 * y;
+        hdr = 4.9 * a / (a + 1.0);
+    }
+    return max(1.0, hdr / max(sdr, 0.0001));
+}
+
+fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> {
+    let g = select(gamma > 0.0, gamma, 1.0);
+    let light = pow(c, vec3<f32>(g));   // the SDR picture's display light, SDR white 1
+    let y = max(0.2126 * exposed.x + 0.7152 * exposed.y + 0.0722 * exposed.z, 0.0);
+    let l = light * hdr_lift(y, mode);
+    let bt2020 = vec3<f32>(0.6274040 * l.x + 0.3292820 * l.y + 0.0433136 * l.z,
+                           0.0690970 * l.x + 0.9195400 * l.y + 0.0113612 * l.z,
+                           0.0163916 * l.x + 0.0880132 * l.y + 0.8955950 * l.z);
+    return pq_encode(bt2020 * 203.0);
+}
+
 @fragment fn tonemap_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
@@ -175,6 +217,7 @@ fn dither_tpdf(p: vec2<f32>) -> vec3<f32> {
         c += tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
     }
     c *= exposure_state[0].z;
+    let exposed = c;
     if (u.tonemap_mode == 2) {
         c = aces(c);
     } else if (u.tonemap_mode == 1) {
@@ -190,6 +233,10 @@ fn dither_tpdf(p: vec2<f32>) -> vec3<f32> {
         c = mix(c, graded, u.lut_amount);
     }
     c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (u.hdr > 0.0) {
+        set_frag_output(0, vec4<f32>(to_hdr(c, exposed, u.gamma, u.tonemap_mode), src.w));
+        return;
+    }
     if (u.dither > 0.0) {
         let fc = frag_coord().xy;
         c += dither_tpdf(fc) * min(vec3<f32>(1.0), min(c, vec3<f32>(1.0) - c) * 255.0) / 255.0;

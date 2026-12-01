@@ -52,6 +52,13 @@ public:
         // encoder wrote before is byte-for-byte what it was.
         int rotationDegrees = 0;
 
+        // HDR10 (Codec::AV1 only): a 10-bit stream with BT.2020 primaries
+        // and matrix and the PQ transfer, said in the track's Colour
+        // element (with the mastering display a PQ grade assumes: BT.2020
+        // primaries, D65, 1000 nits). Its frames are P010 (addFrameYuv);
+        // addFrameRGBA refuses them, as 8-bit sRGB is not what it encodes.
+        bool hdr = false;
+
         // Audio. 0 = no audio track. Opus only accepts 8/12/16/24/48 kHz.
         int audioSampleRate = 0;
         int audioChannels   = 2;
@@ -74,11 +81,13 @@ public:
     // thread); call lastError() for details.
     virtual bool addFrameRGBA(const uint8_t* rgba, int srcStride) = 0;
 
-    // The hardware encoder (Codec::AV1) also takes NV12 (BT.709 limited
-    // range: Y rows then interleaved CbCr rows, `width` bytes each), what it
-    // encodes, so a frame converted on the GPU skips the CPU conversion.
-    virtual bool takesNV12() const = 0;
-    virtual bool addFrameNV12(const uint8_t* nv12) = 0;
+    // The hardware encoder (Codec::AV1) also takes what it encodes, so a
+    // frame converted on the GPU skips the CPU conversion: NV12 (BT.709
+    // limited range: Y rows then interleaved CbCr rows, `width` bytes each),
+    // or with `hdr` P010 (BT.2020 PQ limited range, the same layout in
+    // 16-bit samples holding 10 bits high, `width` * 2 bytes a row).
+    virtual bool takesYuv() const = 0;
+    virtual bool addFrameYuv(const uint8_t* yuv) = 0;
 
     // Push interleaved float PCM. `frameCount` is samples per channel.
     // Channel count must match Config::audioChannels. Samples are buffered

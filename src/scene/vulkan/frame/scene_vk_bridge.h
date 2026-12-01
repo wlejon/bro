@@ -125,6 +125,7 @@ private:
     bool ensureInspectBuffer();
     void releaseInspectBuffer();
     void recordInspectCopy(VkCommandBuffer cmd);
+    const uint8_t* inspectRgba(std::vector<uint8_t>& sdr) const;
 
     SceneVkDevice device_;
     SceneVkAllocator allocator_;
