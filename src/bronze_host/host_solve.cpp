@@ -19,6 +19,28 @@
 namespace bro::bronze_host {
 namespace {
 
+// A counterexample's value: compared over floats, it is a double's bits.
+Value cexNumber(int64_t v, bool isFloat) {
+    if (!isFloat) return ev::fromDouble(static_cast<double>(v));
+    double d;
+    std::memcpy(&d, &v, sizeof d);
+    return ev::fromDouble(d);
+}
+
+// bro.optimize's counterexample (proposeCandidate's argument, the result's
+// counterexampleHistory entries).
+Value buildOptimizeCounterexampleJs(const bronze::check::CounterexampleInfo& c) {
+    ObjectBuilder b;
+    b.set("round", ev::fromDouble(c.round));
+    ev::Persistent wa(hostArrayOf(c.args.size(), [&](size_t i) -> Value { return cexNumber(c.args[i], c.floatValues); }));
+    b.set("args", wa.get());
+    b.set("witnessArgs", wa.get());
+    b.set("expectedOutput", cexNumber(c.expectedOutput, c.floatValues));
+    b.set("actualOutput", cexNumber(c.actualOutput, c.floatValues));
+    b.set("candidateOutput", cexNumber(c.actualOutput, c.floatValues));
+    return b.get();
+}
+
 // ---------------------------------------------------------------------------
 // #128: bro.solve / bro.solveWithCert / bro.solveAll / bro.solve.toSmt2
 // ---------------------------------------------------------------------------
@@ -184,15 +206,8 @@ Value jsBroOptimize(Value, std::span<const Value> args) {
                                            const std::string& failedCand,
                                            const bronze::check::CounterexampleInfo& cex) -> std::string {
                 ev::Persistent prevStr(ev::fromUtf8(failedCand));
-                ObjectBuilder cexBuilder;
-                cexBuilder.set("round", ev::fromDouble(cex.round));
-                ev::Persistent wArgs(makeInt64JsArray(cex.args));
-                cexBuilder.set("args", wArgs.get());
-                cexBuilder.set("witnessArgs", wArgs.get());
-                cexBuilder.set("expectedOutput", ev::fromDouble(static_cast<double>(cex.expectedOutput)));
-                cexBuilder.set("actualOutput", ev::fromDouble(static_cast<double>(cex.actualOutput)));
-                cexBuilder.set("candidateOutput", ev::fromDouble(static_cast<double>(cex.actualOutput)));
-                Value callArgs[2] = {prevStr.get(), cexBuilder.get()};
+                ev::Persistent cexObj(buildOptimizeCounterexampleJs(cex));
+                Value callArgs[2] = {prevStr.get(), cexObj.get()};
                 ev::CallResult cr = ev::call(proposeCbRoot->get(), ev::undefined(),
                                              std::span<const Value>(callArgs, 2));
                 if (cr.thrown || cr.value.isUndefined() || cr.value.isNull()) return {};
@@ -273,16 +288,7 @@ Value jsBroOptimize(Value, std::span<const Value> args) {
     }
     {
         ev::Persistent cexArr(hostArrayOf(optRes.counterexampleHistory.size(), [&](size_t i) -> Value {
-            const auto& c = optRes.counterexampleHistory[i];
-            ObjectBuilder b;
-            b.set("round", ev::fromDouble(c.round));
-            ev::Persistent wa(makeInt64JsArray(c.args));
-            b.set("args", wa.get());
-            b.set("witnessArgs", wa.get());
-            b.set("expectedOutput", ev::fromDouble(static_cast<double>(c.expectedOutput)));
-            b.set("actualOutput", ev::fromDouble(static_cast<double>(c.actualOutput)));
-            b.set("candidateOutput", ev::fromDouble(static_cast<double>(c.actualOutput)));
-            return b.get();
+            return buildOptimizeCounterexampleJs(optRes.counterexampleHistory[i]);
         }));
         callableFn.set(ev::setProperty(callableFn.get(), "counterexamples", cexArr.get()));
     }
@@ -466,13 +472,7 @@ Value jsBroProve(Value, std::span<const Value> args) {
     }
 
     if (!rep.counterexampleArgs.empty()) {
-        // Compared over floats, the values are a double's bits.
-        auto num = [&](int64_t v) {
-            if (!rep.counterexampleFloats) return ev::fromDouble(static_cast<double>(v));
-            double d;
-            std::memcpy(&d, &v, sizeof d);
-            return ev::fromDouble(d);
-        };
+        auto num = [&](int64_t v) { return cexNumber(v, rep.counterexampleFloats); };
         ObjectBuilder cex;
         ev::Persistent cArgs(hostArrayOf(rep.counterexampleArgs.size(),
                                          [&](size_t i) -> Value { return num(rep.counterexampleArgs[i]); }));
@@ -480,6 +480,19 @@ Value jsBroProve(Value, std::span<const Value> args) {
         cex.set("witnessArgs", cArgs.get());
         cex.set("expectedOutput", num(rep.expectedOutput));
         cex.set("actualOutput", num(rep.actualOutput));
+        if (!rep.counterexampleParams.empty()) {
+            ev::Persistent names(hostArrayOf(rep.counterexampleParams.size(), [&](size_t i) -> Value {
+                return ev::fromUtf8(rep.counterexampleParams[i]);
+            }));
+            cex.set("params", names.get());
+        }
+        if (!rep.counterexampleSameObjectAs.empty()) {
+            ev::Persistent same(hostArrayOf(rep.counterexampleSameObjectAs.size(), [&](size_t i) -> Value {
+                const std::string& s = rep.counterexampleSameObjectAs[i];
+                return s.empty() ? ev::null() : ev::fromUtf8(s);
+            }));
+            cex.set("sameObjectAs", same.get());
+        }
         out.set("counterexample", cex.get());
     } else {
         out.set("counterexample", ev::null());

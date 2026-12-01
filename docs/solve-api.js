@@ -33,8 +33,17 @@
  *   with or without `export`, optionally wrapped in parentheses, and methods
  *   (`C.prototype.m`, an object literal's `m(a) { ... }`, a getter or setter
  *   from getOwnPropertyDescriptor, `async m()`), whose toString() is their
- *   definition and is read as `function m(a) { ... }`; `this` in one is not
- *   an object the prover is given. A source
+ *   definition and is read as `function m(a) { ... }`. A method's `this` is
+ *   an object whose fields are inputs like its parameters: `this.n` is a
+ *   symbolic int32 (a double where the functions are compared over floats),
+ *   a division by it is a hazard, and prove's equivalence compares what
+ *   each version returns and what it leaves in `this` and in each object
+ *   parameter. Every way the receiver and the parameters used as objects can
+ *   be one object is checked (`v` is `this`, `a` is `b`, ...; up to 5 such
+ *   objects, past that the equivalence is undecided), so a method correct
+ *   only for distinct objects gets a counterexample naming the aliasing. A
+ *   method is analysed alone: `this.other()` is undecided ("unsupported
+ *   method call: other"), its class is not in its source. A source
  *   string may hold several functions; bro.solve picks one by `fnName`,
  *   otherwise the first one is used.
  *
@@ -258,20 +267,28 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   proofsValid       IL and proof verification passed
  *   equivalent        true when equivTo was not given; false both for a
  *                     counterexample and for a proof that could not be
- *                     decided (then counterexample is null; seen for `x / 3`
- *                     against `x * (1/3)` and for string parameters)
+ *                     decided (then counterexample is null; seen for string
+ *                     parameters and a method calling another on `this`)
  *   equivalenceDetail the prover's sentence on the equivalence ('' without
  *                     equivTo), e.g. why it could not decide, or "counterexample
  *                     found where the old function returns a boolean and the
  *                     new one a number"
- *   roundTripProven   true when roundTripWith was not given
- *   roundTripDetail   the same for the round trip
- *   counterexample    {args, witnessArgs, expectedOutput, actualOutput} or
- *                     null. expectedOutput is fn's result, actualOutput the
- *                     other function's (round trip: the input and what came
- *                     back). For a float-valued function the args and
- *                     outputs are the raw IEEE-754 bit patterns as numbers
- *                     (1.0 shows as 4607182418800017400), rounded to a double.
+ *   roundTripProven   true when roundTripWith was not given; false when fn
+ *                     throws on every x of the domain (nothing is run, so
+ *                     nothing is proven)
+ *   roundTripDetail   the same for the round trip ("encode throws on every x
+ *                     in the domain: the round trip is never run")
+ *   counterexample    {args, witnessArgs, expectedOutput, actualOutput,
+ *                     params?, sameObjectAs?} or null. expectedOutput is fn's
+ *                     result, actualOutput the other function's (round trip:
+ *                     the input and what came back), as numbers (a float-
+ *                     valued function's are doubles). For an equivalence,
+ *                     params names what each args value is: a parameter, or
+ *                     a field it starts with, such as 'this.n' or 'v.x' (a
+ *                     field not listed starts as 0). sameObjectAs, when the
+ *                     functions differ only for objects that are one, gives
+ *                     per parameter 'this' or the parameter it is, else null:
+ *                     ['this'] for `setGet(v)` differing when v is this.
  *   hazards           strings 'kind: message'
  *   lockstepHazards   strings 'kind: message'
  *   synthesizedTests  [{args, expectedReturn, kind: 'branch-coverage' |

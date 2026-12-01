@@ -147,4 +147,42 @@ function throwsWith(fn, part, label) {
     assert(Number.isFinite(x) && Math.abs(x) < 1e300, 'the argument is a double; got ' + x);
     assert(r.counterexample.expectedOutput === x / 3, 'expected is x / 3; got ' + r.counterexample.expectedOutput);
     assert(r.counterexample.actualOutput === x * (1 / 3), 'actual is x * (1 / 3); got ' + r.counterexample.actualOutput);
+
+    // optimize works over int32 only: a float reference is refused, not
+    // compared (so it never returns a float counterexample).
+    const o = bro.optimize((x) => x / 3, { candidates: [(x) => x * (1 / 3)] });
+    assert(o.verified === false && o.summary.indexOf('non-integer floating-point division') >= 0,
+           'optimize refuses a float reference; got ' + o.summary);
+}
+
+// ---- `this`: the receiver's fields are inputs, and aliasing is checked ---------
+{
+    const a = { half() { return this.n / 2; } };
+    const same = bro.prove(a.half, { equivTo: function () { return this.n * 0.5; } });
+    assert(same.equivalent === true, 'this.n / 2 is this.n * 0.5; got ' + same.equivalenceDetail);
+
+    const diff = bro.prove(a.half, { equivTo: function () { return this.n * 3; } });
+    assert(diff.equivalent === false && diff.counterexample, 'this.n / 2 is not this.n * 3');
+    const at = diff.counterexample.params.indexOf('this.n');
+    assert(at >= 0, 'the counterexample names this.n; got ' + JSON.stringify(diff.counterexample.params));
+    const n = diff.counterexample.args[at];
+    assert(diff.counterexample.expectedOutput === n / 2 && diff.counterexample.actualOutput === n * 3,
+           'the outputs are those of this.n = ' + n);
+
+    // Differs only when v is this.
+    const b = { setGet(v) { this.x = 1; v.x = 2; return this.x; } };
+    const alias = bro.prove(b.setGet, { equivTo: function (v) { this.x = 1; v.x = 2; return 1; } });
+    assert(alias.equivalent === false && alias.counterexample, 'setGet differs when v is this');
+    assert(JSON.stringify(alias.counterexample.sameObjectAs) === '["this"]',
+           'the counterexample says v is this; got ' + JSON.stringify(alias.counterexample.sameObjectAs));
+    assert(alias.counterexample.expectedOutput === 2 && alias.counterexample.actualOutput === 1, 'old 2, new 1');
+
+    const c = { inv() { return (100 / this.n) | 0; } };
+    assert(bro.prove(c.inv).safe === false, 'a division by this.n is a hazard');
+}
+
+// ---- a round trip encode never completes is not proven ----------------------
+{
+    const r = bro.prove((x) => { throw new Error('host-only'); }, { roundTripWith: (y) => undefined });
+    assert(r.roundTripProven === false, 'encode throws on every x: not proven; got ' + r.roundTripDetail);
 }
