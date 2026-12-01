@@ -44,7 +44,7 @@ for (let s = 0; s < 20; s++) {
     runFrames(15);
     const d = dom();
     samples.push({ nodes: d.nodes, entries: d.entries, freed: d.treesFreed, died: d.groupsDied,
-                   sweepCollections: d.collections, mb: bytes() / 1048576 });
+                   sweepCollections: d.collections, mb: bytes() / 1048576, built });
 }
 clearInterval(timer);
 const show = (k) => samples.map((s) => (k === 'mb' ? s[k].toFixed(0) : s[k])).join(' ');
@@ -53,13 +53,13 @@ console.log(`  entries ${show('entries')}`);
 console.log(`  trees freed ${show('freed')}  sweep collections ${show('sweepCollections')}  private MB ${show('mb')}`);
 console.log(`  ${built} panels built (${built * 61} nodes detached)`);
 
-// The timer is real time and the frame loop is too, so the rebuilds count
-// 16 ms intervals, not frames: a machine whose frames take under 16 ms runs
-// fewer rebuilds than frames. Most intervals rebuilding is a page that never
-// went quiet.
-const intervals = (performance.now() - started) / 16;
-assert(built > 100 && built > intervals / 2,
-    `the timer rebuilt the panel through the run: ${built} of ~${intervals.toFixed(0)} intervals`);
+// The page never went quiet: the timer rebuilt the panel between every two
+// samples. (How many times depends on the machine: the timer is real time and
+// a late interval fires once, not once per 16 ms missed, so a slow runner's
+// long frames run fewer rebuilds.)
+const quiet = samples.findIndex((s, i) => i > 0 && s.built <= samples[i - 1].built);
+assert(built > 100 && quiet < 0,
+    `the timer rebuilt the panel through the run: ${built} panels in ${((performance.now() - started) / 1000).toFixed(1)} s, per sample ${show('built')}`);
 const firstHalf = samples.slice(0, 10), secondHalf = samples.slice(10);
 const min = (a, k) => Math.min(...a.map((s) => s[k]));
 const max = (a, k) => Math.max(...a.map((s) => s[k]));
