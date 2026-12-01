@@ -220,6 +220,12 @@ function throwsWith(fn, part, label) {
     const used = bro.prove(function (v) { return v.get() + 1; },
                            { equivTo: function (v) { return 1 + v.get(); }, synthesizeTests: false });
     assert(used.equivalent === false, 'a call result used as a number: undecided; got ' + used.equivalenceDetail);
+    const sym = bro.prove(function (v) { return v.get() === 5 ? 1 : 0; },
+                          { equivTo: function (v) { return 5 === v.get() ? 1 : 0; }, synthesizeTests: false });
+    assert(sym.equivalent === true, 'r === 5 is 5 === r; got ' + sym.equivalenceDetail);
+    const loose = bro.prove(function (v) { return v.get() == 0 ? 1 : 0; },
+                            { equivTo: function (v) { return v.get() === 0 ? 1 : 0; }, synthesizeTests: false });
+    assert(loose.equivalent === false, 'r == 0 is not r === 0');
 }
 
 // ---- products past 2^53 are compared as the doubles JS computes -------------

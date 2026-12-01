@@ -61,8 +61,13 @@
  *   the same arguments, after the same such calls and on the same fields it
  *   can reach, returns the same value and leaves the same fields in both
  *   versions, and calls nothing back. Its result may only be passed on,
- *   stored, returned or tested for truth (`v.get() + 1` is undecided: its
- *   type is not known), and after it every field it can reach is unknown
+ *   stored, returned, thrown, tested for truth or for null/undefined,
+ *   compared (`r === 5` is `5 === r`, but `r == 0` is not `r === 0`), or
+ *   read for a field (`r.x`: what the calls before the read left there,
+ *   reading taken to change nothing); `v.get() + 1` is undecided, its type
+ *   not known. `v instanceof C` on an object not made in the source is
+ *   decided alike for both versions given the same v, C and the calls
+ *   before it. After such a call every field it can reach is unknown
  *   (objects the function made and kept to itself excepted). Calling them in
  *   another order, with other arguments, after other writes, or a different
  *   number of times is not proven equivalent; a proof that rests on them
