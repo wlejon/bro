@@ -60,12 +60,19 @@
  *   function value from the input, as a call outside: the same call, with
  *   the same arguments, after the same such calls and on the same fields it
  *   can reach, returns the same value and leaves the same fields in both
- *   versions, and calls nothing back. Its result may only be passed on,
- *   stored, returned, thrown, tested for truth or for null/undefined,
- *   compared (`r === 5` is `5 === r`, but `r == 0` is not `r === 0`), or
- *   read for a field (`r.x`: what the calls before the read left there,
- *   reading taken to change nothing); `v.get() + 1` is undecided, its type
- *   not known. `v instanceof C` on an object not made in the source is
+ *   versions, and calls nothing back. Its result may be passed on (to
+ *   another such call too), stored, returned, thrown, tested for truth or
+ *   for null/undefined, compared (`r === 5` is `5 === r`, but `r == 0` is
+ *   not `r === 0`), read for a field (`r.x`), made a number, an int32 or a
+ *   string (`r + 1`, `r | 0`, `'id:' + r`), or given to a builtin that reads
+ *   it (Math but random, Number, parseInt, isNaN, JSON.stringify, ...). Each
+ *   read is a value of what the calls before it left (a getter or valueOf
+ *   may see them), is taken to change nothing, and may throw (`r.x` where r
+ *   is null, `r < 1` or `Math.floor(r)` for a Symbol), so a read one version
+ *   drops is a difference; `r + 1` is not `1 + r`, its type not known, but
+ *   `Math.floor(r)` is a number (any double, where the pair is compared over
+ *   doubles). Array.from, JSON.parse and Object.keys of
+ *   it are such calls, each result a new object. `v instanceof C` on an object not made in the source is
  *   decided alike for both versions given the same v, C and the calls
  *   before it. After such a call every field it can reach is unknown
  *   (objects the function made and kept to itself excepted). Calling them in
@@ -73,7 +80,13 @@
  *   number of times is not proven equivalent; a proof that rests on them
  *   names them in equivalenceDetail ("calls outside the module, taken to
  *   act the same in both and not to call back into it: .update"). Passing
- *   one a function is undecided. `new` of a constructor outside the source
+ *   one a function is undecided. A function a function returns, leaves in a
+ *   field or hands to such a call is compared as that function: the pair is
+ *   proven only where that function is the same in both versions or proven
+ *   too, else equivalenceDetail says "it hands on the function f" (a module
+ *   wrapper installing a changed method is not proven). A parameter is
+ *   never taken for an instance of the module's class (`src instanceof
+ *   SceneGraph` is unknown). `new` of a constructor outside the source
  *   is such a call too (Array, ArrayBuffer and the typed arrays excepted);
  *   an Error constructor's result is its arguments alone. Where both
  *   versions throw, what each wrote and called before the throw is
