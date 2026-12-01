@@ -47,7 +47,7 @@ bool extractFnOrString(Value val, std::string& outSrc, std::string& outErr) {
         outErr = "failed to extract function source via toString()";
         return false;
     }
-    outSrc = ev::toUtf8(cr.value);
+    outSrc = methodSourceAsFunction(ev::toUtf8(cr.value));
     if (outSrc.find("[native code]") != std::string::npos) {
         outErr = "cannot rewrite native C++ function without JS source";
         return false;

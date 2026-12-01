@@ -30,7 +30,11 @@
  *       source", the others fail to parse the "[native code]" text.
  *   Accepted shapes: arrow functions (`x => e`, `(a, b) => e`,
  *   `(a, b) => { ... }`), `function (a) { ... }`, `function name(a) { ... }`,
- *   with or without `export`, optionally wrapped in parentheses. A source
+ *   with or without `export`, optionally wrapped in parentheses, and methods
+ *   (`C.prototype.m`, an object literal's `m(a) { ... }`, a getter or setter
+ *   from getOwnPropertyDescriptor, `async m()`), whose toString() is their
+ *   definition and is read as `function m(a) { ... }`; `this` in one is not
+ *   an object the prover is given. A source
  *   string may hold several functions; bro.solve picks one by `fnName`,
  *   otherwise the first one is used.
  *
@@ -44,19 +48,27 @@
  *   kept where they differ from machine integers: `x + 1 < x` has no int32
  *   solution (numbers do not wrap), `((x + 1) | 0) < x` does (x = 2147483647).
  *   prove and optimize also accept array and object parameters whose elements
- *   or fields are used as numbers, and prove handles float arithmetic on
- *   integer inputs (`x * 0.5` against `x / 2`).
+ *   or fields are used as numbers. prove's equivalence compares float
+ *   functions over doubles: `x * 0.5` against `x / 2` is proven,
+ *   `x / 3` against `x * (1 / 3)` has the counterexample x = 2.5
+ *   (0.8333333333333334 against 0.8333333333333333; the counterexample's
+ *   args and outputs are those doubles), and a Math function is compared as
+ *   an uninterpreted function of its argument (`Math.sqrt(x) + 1` is
+ *   `1 + Math.sqrt(x)`; the result's status stays 'UNVERIFIED' for the
+ *   hazard "Math.sqrt domain error (arg < 0 -> NaN)").
  *
  *   In scope: + - * / % on integers, `| 0` truncation, bitwise and shift
  *   operators, comparisons, && || !, ?: and if/else, early returns,
- *   Math.abs / Math.imul / Math.trunc / Math.pow with a constant exponent,
+ *   Math.abs / Math.imul / Math.trunc / Math.max / Math.min / Math.sign /
+ *   Math.pow with a constant exponent,
  *   indexing a literal array, and loops whose trip count is bounded by the
  *   domain (`for (i = 0; i < n; i++)` with n in [0, 20]).
  *
  *   Rejected (solve, solveWithCert, layout.solve throw
  *   "function not symbolically decidable: <reason>"):
- *     fractional constants ("fractional floating-point constant", including
- *     Math.PI), non-integer division ("non-integer floating-point division"),
+ *     fractional constants ("fractional floating-point constant"; Math.PI
+ *     "floating-point constant requires float mode"), non-integer division
+ *     ("non-integer floating-point division"),
  *     BigInt and dynamic calls ("unsupported IL operation: call.dynamic"),
  *     free variables ("free variable k: ..."), and string operations on
  *     the int32 parameters: String(x) and template literals ("string

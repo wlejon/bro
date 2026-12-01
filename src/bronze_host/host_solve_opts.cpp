@@ -1,6 +1,7 @@
 #include "bronze_host/host_solve.h"
 #include "bronze_host/host_builder.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -53,6 +54,42 @@ Value makeStringArray(const std::vector<std::string>& items) {
 
 }  // namespace
 
+std::string methodSourceAsFunction(std::string src) {
+    size_t i = src.find_first_not_of(" \t\r\n");
+    if (i == std::string::npos) return src;
+    auto isIdStart = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_' || c == '$'; };
+    auto isId = [&](char c) { return isIdStart(c) || std::isdigit(static_cast<unsigned char>(c)); };
+    auto word = [&](size_t at, size_t& end) {
+        end = at;
+        while (end < src.size() && isId(src[end])) ++end;
+        return src.substr(at, end - at);
+    };
+    size_t end = i;
+    std::string first = word(i, end);
+    if (first.empty() || !isIdStart(src[i])) return src;
+    if (first == "function" || first == "class") return src;
+    std::string prefix;   // what stays before `function`: `async `
+    const size_t j = src.find_first_not_of(" \t\r\n", end);
+    const bool modifier = first == "async" || first == "get" || first == "set" || first == "static";
+    // `get(x) { ... }` is a method named get; `async (x) => ...` an arrow.
+    if (modifier && j != std::string::npos && src[j] != '(') {
+        if (!isIdStart(src[j])) return src;
+        size_t nameEnd = j;
+        const std::string name = word(j, nameEnd);
+        if (name == "function") return src;
+        if (first == "async") prefix = "async ";
+        i = j;
+        end = nameEnd;
+    }
+    // `name(` with no `=>` before the body: a method.
+    size_t paren = src.find_first_not_of(" \t\r\n", end);
+    if (paren == std::string::npos || src[paren] != '(') return src;
+    const size_t brace = src.find('{', paren);
+    const size_t arrow = src.find("=>", paren);
+    if (brace == std::string::npos || (arrow != std::string::npos && arrow < brace)) return src;
+    return prefix + "function " + src.substr(i);
+}
+
 bool extractJsFunctionSource(Value fnOrStr, std::string& outSource, std::string& outErr) {
     if (fnOrStr.isString()) {
         outSource = ev::toUtf8(fnOrStr);
@@ -64,7 +101,7 @@ bool extractJsFunctionSource(Value fnOrStr, std::string& outSource, std::string&
         if (ev::isFunction(toStrFn)) {
             ev::CallResult res = ev::call(toStrFn, fnObj.get(), {});
             if (!res.thrown && res.value.isString()) {
-                outSource = ev::toUtf8(res.value);
+                outSource = methodSourceAsFunction(ev::toUtf8(res.value));
                 return !outSource.empty();
             }
         }

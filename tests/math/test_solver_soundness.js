@@ -125,3 +125,26 @@ function throwsWith(fn, part, label) {
     const n = bro.solve((x) => x < -500, { minimize: true });
     assert(n && n[0] === -501, 'least magnitude below -500 is -501; got ' + (n && n[0]));
 }
+
+// ---- methods: a method's toString() is its definition, not a function --------
+{
+    class V { dbl(x) { return x * 2; } }
+    const c = bro.prove(V.prototype.dbl, { equivTo: (x) => x + x });
+    assert(c.equivalent === true, 'a class method is proved; got ' + c.equivalenceDetail);
+    const o = { get(a) { return 100 / a; } };   // a method named get, not a getter
+    assert(bro.prove(o.get).safe === false, 'a method named get keeps its division by a');
+    const g = { get half() { return 6 / 2; } };
+    assert(bro.prove(Object.getOwnPropertyDescriptor(g, 'half').get).status === 'VERIFIED', 'a getter is proved');
+    const s = { async f(x) { return x + 1; } };
+    assert(typeof bro.prove(s.f).status === 'string', 'an async method parses');
+}
+
+// ---- a float counterexample is numbers, not a double's bits -------------------
+{
+    const r = bro.prove((x) => x / 3, { equivTo: (x) => x * (1 / 3) });
+    assert(r.equivalent === false && r.counterexample, 'x / 3 and x * (1 / 3) differ');
+    const x = r.counterexample.args[0];
+    assert(Number.isFinite(x) && Math.abs(x) < 1e300, 'the argument is a double; got ' + x);
+    assert(r.counterexample.expectedOutput === x / 3, 'expected is x / 3; got ' + r.counterexample.expectedOutput);
+    assert(r.counterexample.actualOutput === x * (1 / 3), 'actual is x * (1 / 3); got ' + r.counterexample.actualOutput);
+}

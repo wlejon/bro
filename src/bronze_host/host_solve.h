@@ -30,6 +30,9 @@ struct ParsedLayoutCall {
 
 // Shared helpers implemented in host_solve_opts.cpp
 bool extractJsFunctionSource(bronze::Value fnOrStr, std::string& outSource, std::string& outErr);
+// A method's toString() is its definition (`dbl() { ... }`, `get x() { ... }`,
+// `async f() { ... }`), not a function: made a function expression of it.
+std::string methodSourceAsFunction(std::string src);
 std::vector<std::string> getSolveObjectKeys(bronze::Value obj);
 bool parseSolveOptions(bronze::Value optsVal,
                        bronze::check::SolveOptions& opts,

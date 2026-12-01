@@ -10,6 +10,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <string>
@@ -465,12 +466,20 @@ Value jsBroProve(Value, std::span<const Value> args) {
     }
 
     if (!rep.counterexampleArgs.empty()) {
+        // Compared over floats, the values are a double's bits.
+        auto num = [&](int64_t v) {
+            if (!rep.counterexampleFloats) return ev::fromDouble(static_cast<double>(v));
+            double d;
+            std::memcpy(&d, &v, sizeof d);
+            return ev::fromDouble(d);
+        };
         ObjectBuilder cex;
-        ev::Persistent cArgs(makeInt64JsArray(rep.counterexampleArgs));
+        ev::Persistent cArgs(hostArrayOf(rep.counterexampleArgs.size(),
+                                         [&](size_t i) -> Value { return num(rep.counterexampleArgs[i]); }));
         cex.set("args", cArgs.get());
         cex.set("witnessArgs", cArgs.get());
-        cex.set("expectedOutput", ev::fromDouble(static_cast<double>(rep.expectedOutput)));
-        cex.set("actualOutput", ev::fromDouble(static_cast<double>(rep.actualOutput)));
+        cex.set("expectedOutput", num(rep.expectedOutput));
+        cex.set("actualOutput", num(rep.actualOutput));
         out.set("counterexample", cex.get());
     } else {
         out.set("counterexample", ev::null());
