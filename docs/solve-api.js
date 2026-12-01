@@ -138,7 +138,9 @@
  *   `x == '5'` is an unknown test (true where x is 5), not `x === '5'`. A closure compared on its own reads
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
- *   versions); one its maker set once to a function before making it is
+ *   versions), and a field of an object one holds as a parameter's field
+ *   (undecided where the closure sets one, or reads one after setting a
+ *   field of another object); one its maker set once to a function before making it is
  *   that function; the maker, where such a closure leaves it, is compared
  *   in what its variables (and the objects they hold) are left holding
  *   (`const k = 1; return () => k` is not `const k = 2; ...`). The pair is proven only if it is proven with such
