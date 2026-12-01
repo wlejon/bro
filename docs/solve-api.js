@@ -71,7 +71,10 @@
  *   is null, `r < 1` or `Math.floor(r)` for a Symbol), so a read one version
  *   drops is a difference; `r + 1` is not `1 + r`, its type not known, but
  *   `Math.floor(r)` is a number (any double, where the pair is compared over
- *   doubles). Array.from, JSON.parse and Object.keys of
+ *   doubles). Its own method (`r.slice(1)`) is such a call whatever its
+ *   name, and setting or deleting its field (`r.w = 2`) is a change outside
+ *   in the order of those calls, throwing where it is null or undefined; an
+ *   object or function of the module stored there is undecided. Array.from, JSON.parse and Object.keys of
  *   it are such calls, each result a new object. `v instanceof C` on an object not made in the source is
  *   decided alike for both versions given the same v, C and the calls
  *   before it. After such a call every field it can reach is unknown
