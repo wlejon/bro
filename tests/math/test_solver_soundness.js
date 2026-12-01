@@ -179,6 +179,20 @@ function throwsWith(fn, part, label) {
 
     const c = { inv() { return (100 / this.n) | 0; } };
     assert(bro.prove(c.inv).safe === false, 'a division by this.n is a hazard');
+
+    // v may be the object in this.p; the counterexample names that aliasing.
+    const d = { nested(v) { this.p.x = 1; v.x = 2; return this.p.x; } };
+    const nested = bro.prove(d.nested, { equivTo: function (v) { this.p.x = 1; v.x = 2; return 1; } });
+    assert(nested.equivalent === false && nested.counterexample, 'nested differs when v is this.p');
+    assert(JSON.stringify(nested.counterexample.sameObjects) === '[["v","this.p"]]',
+           'v and this.p are one object; got ' + JSON.stringify(nested.counterexample.sameObjects));
+    assert(nested.counterexample.sameObjectAs[0] === 'this.p', 'v is this.p');
+
+    // A returned object is 'object', not a number.
+    const e = { self() { return this; } };
+    const self = bro.prove(e.self, { equivTo: function () { return 0; } });
+    assert(self.equivalent === false && self.counterexample.expectedOutput === 'object',
+           'return this is an object; got ' + (self.counterexample && self.counterexample.expectedOutput));
 }
 
 // ---- a round trip encode never completes is not proven ----------------------

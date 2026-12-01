@@ -38,12 +38,17 @@
  *   symbolic int32 (a double where the functions are compared over floats),
  *   a division by it is a hazard, and prove's equivalence compares what
  *   each version returns and what it leaves in `this` and in each object
- *   parameter. Every way the receiver and the parameters used as objects can
- *   be one object is checked (`v` is `this`, `a` is `b`, ...; up to 5 such
- *   objects, past that the equivalence is undecided), so a method correct
- *   only for distinct objects gets a counterexample naming the aliasing. A
- *   method is analysed alone: `this.other()` is undecided ("unsupported
- *   method call: other"), its class is not in its source. A source
+ *   parameter. Its objects are the receiver, the parameters used as objects
+ *   or compared with one by `===`, and the fields read or written through
+ *   (`this.p` in `this.p.x`); every way they can be one object is checked
+ *   (`v` is `this`, `a` is `b`, `v` is `this.p`, `this.p` is `this.q`), so a
+ *   method correct only for distinct objects gets a counterexample naming
+ *   the fewest objects that are one. Undecided instead: more than 8 such
+ *   objects or 128 groupings that matter, and an object read at a computed
+ *   index (`a[i].x`, which may be `a[j]` or any other) where anything is
+ *   written. A method is analysed alone: `this.other()` is undecided
+ *   ("unsupported method call: other"), its class is not in its source. A
+ *   source
  *   string may hold several functions; bro.solve picks one by `fnName`,
  *   otherwise the first one is used.
  *
@@ -279,16 +284,22 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   roundTripDetail   the same for the round trip ("encode throws on every x
  *                     in the domain: the round trip is never run")
  *   counterexample    {args, witnessArgs, expectedOutput, actualOutput,
- *                     params?, sameObjectAs?} or null. expectedOutput is fn's
- *                     result, actualOutput the other function's (round trip:
- *                     the input and what came back), as numbers (a float-
- *                     valued function's are doubles). For an equivalence,
- *                     params names what each args value is: a parameter, or
- *                     a field it starts with, such as 'this.n' or 'v.x' (a
- *                     field not listed starts as 0). sameObjectAs, when the
- *                     functions differ only for objects that are one, gives
- *                     per parameter 'this' or the parameter it is, else null:
- *                     ['this'] for `setGet(v)` differing when v is this.
+ *                     params?, sameObjectAs?, sameObjects?} or null (a
+ *                     function of no parameters has one with args []).
+ *                     expectedOutput is fn's result, actualOutput the other
+ *                     function's (round trip: the input and what came back),
+ *                     as numbers (a float-valued function's are doubles), or
+ *                     'object' for an object (`return this`). For an
+ *                     equivalence, params names what each args value is: a
+ *                     parameter, or a field it starts with, such as 'this.n'
+ *                     or 'v.x' (a field not listed starts as 0). When the
+ *                     functions differ only for objects that are one,
+ *                     sameObjects lists each group by name ([['v', 'this.p']])
+ *                     and sameObjectAs gives per parameter the object it is
+ *                     ('this', another parameter, a field such as 'this.p'),
+ *                     else null: ['this'] for `setGet(v)` differing when v is
+ *                     this. A parameter that is an object's args value is
+ *                     meaningless (it is that object).
  *   hazards           strings 'kind: message'
  *   lockstepHazards   strings 'kind: message'
  *   synthesizedTests  [{args, expectedReturn, kind: 'branch-coverage' |

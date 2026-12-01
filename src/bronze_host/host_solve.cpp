@@ -19,8 +19,10 @@
 namespace bro::bronze_host {
 namespace {
 
-// A counterexample's value: compared over floats, it is a double's bits.
+// A counterexample's value: compared over floats, it is a double's bits. An
+// object (the prover's token for one, as `return this` gives) is 'object'.
 Value cexNumber(int64_t v, bool isFloat) {
+    if ((static_cast<uint64_t>(v) >> 48) == 0x00B1u) return ev::fromUtf8("object");
     if (!isFloat) return ev::fromDouble(static_cast<double>(v));
     double d;
     std::memcpy(&d, &v, sizeof d);
@@ -471,7 +473,7 @@ Value jsBroProve(Value, std::span<const Value> args) {
         out.set("roundTripDetail", rtDetail.get());
     }
 
-    if (!rep.counterexampleArgs.empty()) {
+    if (rep.hasCounterexample || !rep.counterexampleArgs.empty()) {
         auto num = [&](int64_t v) { return cexNumber(v, rep.counterexampleFloats); };
         ObjectBuilder cex;
         ev::Persistent cArgs(hostArrayOf(rep.counterexampleArgs.size(),
@@ -492,6 +494,13 @@ Value jsBroProve(Value, std::span<const Value> args) {
                 return s.empty() ? ev::null() : ev::fromUtf8(s);
             }));
             cex.set("sameObjectAs", same.get());
+        }
+        if (!rep.counterexampleSameObjects.empty()) {
+            const auto& groups = rep.counterexampleSameObjects;
+            ev::Persistent all(hostArrayOf(groups.size(), [&](size_t g) -> Value {
+                return hostArrayOf(groups[g].size(), [&](size_t m) -> Value { return ev::fromUtf8(groups[g][m]); });
+            }));
+            cex.set("sameObjects", all.get());
         }
         out.set("counterexample", cex.get());
     } else {
