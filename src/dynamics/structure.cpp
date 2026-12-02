@@ -107,14 +107,24 @@ float Structure::strike(const float point[3], const float velocity[3], float mas
     }
     const float energy = 0.5f * mass * speed * speed;
     if (energy < holds * kDentLeast) return 0.0f;
-    const float reach = std::clamp(0.75f * std::max(0.0f, size) + s.chunk, 2.0f * s.chunk, kDentWide);
+    // (A blow held to a breadth may be as narrow as a cell: what tears is the cell it meets.)
+    const float reach = std::clamp(0.75f * std::max(0.0f, size) + s.chunk, widest > 0 ? s.chunk : 2.0f * s.chunk, kDentWide);
     const int before = s.jointsHeld;
     float depth = 0;
     // (widest is a breadth across, the dent's reach a radius.)
     const float wide = widest > 0 ? std::clamp(0.5f * widest, reach, kDentWide) : kDentWide;
-    const float used = s.dent(p, v * (1.0f / speed), reach, energy, depth, wide);
+    const V3 dir = v * (1.0f / speed);
+    const float used = s.dent(p, dir, reach, energy, depth, wide);
     if (s.jointsHeld != before || used > 0) {
-        s.release();
+        // What tore goes on with what the dent did not spend, as a body's blow would carry
+        // it: what came loose of the dent's cells (s.near, its last gathering) at the speed
+        // that is left, no faster than the blow.
+        Impl::Sent sent;
+        for (const auto& [d, c] : s.near) sent.cells.push_back(c);
+        sent.dir = dir;
+        sent.energy = std::max(0.0f, energy - used);
+        sent.speed = speed;
+        s.release(&sent);
         s.unsettled = true;
     }
     return depth;

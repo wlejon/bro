@@ -427,7 +427,7 @@ void Structure::Impl::retire(std::uint32_t pi, bool gone) {
 
 // The standing cells with no joints left to the ground come loose, each group as one
 // body.
-void Structure::Impl::release() {
+void Structure::Impl::release(const Sent* sent) {
     const std::uint32_t tag = ++stamp;
     found.clear();
     for (std::uint32_t i = 0; i < cells.size(); i++) {
@@ -458,7 +458,21 @@ void Structure::Impl::release() {
     for (std::uint32_t c : list) leave(c);
     std::vector<std::vector<std::uint32_t>> made;
     bodiesOf(list, adrift, made);
-    for (auto& group : made) loose(std::move(group), nullptr, V3{}, kWorld);
+    // The groups holding a cell the strike moved share what it has left, by their mass.
+    std::vector<char> goes(made.size(), 0);
+    V3 push{};
+    if (sent && sent->energy > 0) {
+        float mass = 0;
+        for (std::size_t g = 0; g < made.size(); g++) {
+            goes[g] = std::any_of(made[g].begin(), made[g].end(), [&](std::uint32_t c) {
+                return std::find(sent->cells.begin(), sent->cells.end(), c) != sent->cells.end();
+            });
+            if (!goes[g]) continue;
+            for (const std::uint32_t c : made[g]) mass += cells[c].mass;
+        }
+        if (mass > 0) push = sent->dir * std::min(sent->speed, std::sqrt(2.0f * sent->energy / mass));
+    }
+    for (std::size_t g = 0; g < made.size(); g++) loose(std::move(made[g]), nullptr, V3{}, kWorld, goes[g] ? push : V3{});
 }
 
 }  // namespace bro::dynamics

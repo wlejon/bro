@@ -174,6 +174,27 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     assert(held.wall.counts.pieces > 0, 'the same blow held to 2 m tears through it: ' + held.wall.counts.pieces + ' pieces');
     free.w.destroy();
     held.w.destroy();
+
+    // A small blow held to a metre breaks out the cell it meets, and what it tore goes on
+    // with what the dent left of the blow: out of the hole, not standing in it.
+    const w = bro.dynamics.createWorld();
+    w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+    const wall = w.addStructure({
+        chunk: 2,
+        members: [
+            { center: [0, -0.4, 0], half: [13, 0.4, 0.6], anchored: true },
+            { center: [0, 6, 0], half: [12, 6, 0.15], mass: 60000 },
+        ],
+        ties: [[0, 1]],
+    });
+    idle(w, 10);
+    const all = wall.counts.standing;
+    wall.strike([0, 1, 0.15], [0, 0, -60], 1000, 0.4, 1);
+    idle(w, 20);
+    const p = wall.pieces();
+    assert(all - wall.counts.standing <= 2 && p.length === 4, 'one window broken out: ' + (all - wall.counts.standing) + ' cells, ' + p.length / 4 + ' pieces');
+    assert(p[3] > 5, 'and it goes on through: ' + p[3].toFixed(2) + ' m');
+    w.destroy();
 }
 
 // --- a slab on four columns ----------------------------------------------------------

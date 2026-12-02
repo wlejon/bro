@@ -389,7 +389,15 @@ struct Structure::Impl {
         }
     }
 
-    void release();
+    // What a strike tore goes on with: the bodies that come loose holding any of `cells` share
+    // `energy` J along `dir`, no faster than `speed`.
+    struct Sent {
+        std::vector<std::uint32_t> cells;
+        structure_detail::V3 dir{};
+        float energy = 0, speed = 0;
+    };
+    // Cells with no way to the ground left come loose (`sent`: a strike's, going on).
+    void release(const Sent* sent = nullptr);
     // The standing cell nearest `at`, its centre within `r` plus a cell; -1 if none.
     std::int32_t cellNear(structure_detail::V3 at, float r);
 

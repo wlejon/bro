@@ -545,7 +545,9 @@ class Structure {
      * than 1 m/s or too little to dent half a centimetre, met as a wall).
      * `widest` (m across) holds the dent to a breadth, as a ram's or a fist's
      * is: what it cannot spend denting that much tears through, as wide as the
-     * striker (no narrower than four cells), the middle going on as one plug.
+     * striker (a small one breaks out just the cell it meets), and what tore
+     * goes on with what the dent left of the blow, no faster than it came: a
+     * window broken out flies into the room rather than standing in its hole.
      * Left out, it widens as far as a body's blow does (40 m across).
      * Between steps; the dent is in the next step's moved() and dents().
      * @param {number} [widest]
