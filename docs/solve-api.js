@@ -138,7 +138,12 @@
  *   `x == '5'` is an unknown test (true where x is 5), not `x === '5'`.
  *   A module object a function returns is compared in its fields (and
  *   those of the module objects it reaches); a module variable that module
- *   init, stopped short, did not reach is undecided rather than 0. A closure compared on its own reads
+ *   init, stopped short, did not reach is undecided rather than 0. Module
+ *   init's calls outside are followed (a function's are after them); a
+ *   value init cannot work out is each version's own, never equal in
+ *   both, and past a call or set it skips, only a variable it sets once
+ *   stays known; an accessor `Object.defineProperty` makes leaves that name
+ *   (and the object's keys) undecided. A closure compared on its own reads
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
  *   versions), and a field of an object one holds as a parameter's field
