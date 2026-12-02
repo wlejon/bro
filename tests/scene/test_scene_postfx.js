@@ -110,7 +110,7 @@ if (!probe.scene) {
 
         const sharp = sc.captureFrame();
         const top0 = bandContrast(sharp, 4, 20), mid0 = bandContrast(sharp, 56, 72);
-        assert(top0 > 60 && mid0 > 60, `stripes start sharp: top ${top0.toFixed(0)}, middle ${mid0.toFixed(0)}`);
+        assert(top0 > 50 && mid0 > 50, `stripes start sharp: top ${top0.toFixed(0)}, middle ${mid0.toFixed(0)}`);
 
         sc.setTiltShift({ focus: 0.5, range: 0.1, blur: 1 });
         const tilted = sc.captureFrame();

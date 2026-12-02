@@ -48,11 +48,11 @@ struct GizmoConfig {
     // recomputed per-frame from camera distance / fovY.
     float targetPixelSize = 80.0f;
 
-    // Colors (RGBA 0-1). Hover / active swap colors on the hovered handle.
-    float colorX[4]     = {0.906f, 0.298f, 0.235f, 1.0f};  // #e74c3c
-    float colorY[4]     = {0.153f, 0.682f, 0.376f, 1.0f};  // #27ae60
-    float colorZ[4]     = {0.204f, 0.596f, 0.859f, 1.0f};  // #3498db
-    float colorHover[4] = {1.000f, 0.820f, 0.400f, 1.0f};  // #ffd166
+    // Colors (linear RGBA 0-1). Hover / active swap colors on the hovered handle.
+    float colorX[4]     = {0.7993f, 0.0723f, 0.0451f, 1.0f};  // #e74c3c
+    float colorY[4]     = {0.0203f, 0.4228f, 0.1167f, 1.0f};  // #27ae60
+    float colorZ[4]     = {0.0344f, 0.3139f, 0.7087f, 1.0f};  // #3498db
+    float colorHover[4] = {1.0000f, 0.6383f, 0.1329f, 1.0f};  // #ffd166
     float colorActive[4]= {1.000f, 1.000f, 1.000f, 1.0f};
 
     float emissive       = 0.55f;

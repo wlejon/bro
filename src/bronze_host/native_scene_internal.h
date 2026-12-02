@@ -4,6 +4,7 @@
 #include "bronze_host/host_access.h"  // paths the app names ask the host's gate
 #include "bronze_host/host_builder.h"
 #include "embed/embed_bind.h"
+#include "bromath/color.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_node.h"
 #include "scene/nodes/mesh_node.h"
@@ -265,12 +266,14 @@ inline const char* strResult(std::string s) {
     return scratch.c_str();
 }
 
+// A CSS colour ('#rrggbb', 'rgb(...)', a name) is sRGB, as it is on a page; the scene shades in
+// linear light, so its channels are decoded (alpha is not). An array is taken as linear.
 inline bool parseHexOrCssColor(const std::string& s, float& r, float& g, float& b, float& a) {
     uint8_t u8r, u8g, u8b, u8a;
     if (canvas::parseCSSColor(s, u8r, u8g, u8b, u8a)) {
-        r = u8r / 255.0f;
-        g = u8g / 255.0f;
-        b = u8b / 255.0f;
+        r = bromath::csrgbToLinear(u8r / 255.0f);
+        g = bromath::csrgbToLinear(u8g / 255.0f);
+        b = bromath::csrgbToLinear(u8b / 255.0f);
         a = u8a / 255.0f;
         return true;
     }

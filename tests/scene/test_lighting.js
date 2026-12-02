@@ -87,8 +87,8 @@ if (!scene) {
     assert(Math.abs(lamp.intensity - 20) < 0.001, 'point intensity round-trips');
     assert(Math.abs(lamp.range - 8) < 0.001, 'point range round-trips');
     c = lamp.color;
-    // '#ff8800' -> (1.0, 0.533, 0.0)
-    assert(Math.abs(c[0] - 1.0) < 0.02 && c[1] > 0.4 && c[1] < 0.65 && Math.abs(c[2]) < 0.02,
+    // '#ff8800' is sRGB: linear (1.0, 0.246, 0.0)
+    assert(Math.abs(c[0] - 1.0) < 0.02 && Math.abs(c[1] - 0.246) < 0.01 && Math.abs(c[2]) < 0.02,
         'point color parses CSS hex string');
 
     // All mutable via returned node (per lighting-api.js doc example).

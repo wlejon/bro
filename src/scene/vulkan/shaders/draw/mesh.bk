@@ -46,6 +46,9 @@ pub const COVERAGE: u32           = 8192u;
 // Drawn blended: the colour written is premultiplied, the body (what alpha
 // covers) times alpha and the reflection over it whole, as glass is.
 pub const TRANSLUCENT: u32        = 16384u;
+// Drawn into the display frame after tonemapping (the unlit overlay): the
+// colour, linear like every scene colour, is encoded to sRGB as it is written.
+pub const DISPLAY: u32            = 32768u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -479,6 +482,10 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
             }
         } else if ((fl & REFLECTANCE) != 0u) {
             out_a = 0.0;
+        }
+        if ((fl & DISPLAY) != 0u && dv == 0) {
+            let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+            color = select(c <= vec3<f32>(0.0031308), c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055);
         }
         if ((fl & TRANSLUCENT) != 0u) {
             color *= out_a;

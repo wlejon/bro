@@ -360,7 +360,8 @@ if (!probe.scene) {
         return metered;
     };
     const lux = (ev) => Math.pow(2, ev) * 1.2 * Math.PI;
-    const day = meterScene(100000, '#121212');
+    // (A ground of 7 % albedo: '#4a4a4a' is linear 0.07.)
+    const day = meterScene(100000, '#4a4a4a');
     const clear = day(1, 1, 0);
     const both = day(0.5, 0.5, 0);
     assert(Math.abs(clear - both - 1) < 0.1,
@@ -377,7 +378,7 @@ if (!probe.scene) {
         sc.setAtmosphere({});
         sc.setExposure({ mode: 'auto', meter: 'incident' });
         sc.createLight({ type: 'directional', direction: [-0.3, -0.8, -0.5], color: [1, 1, 1], intensity: 100000 });
-        sc.createMesh({ mesh: 'plane', color: '#121212', scale: [80, 1, 80] });
+        sc.createMesh({ mesh: 'plane', color: '#4a4a4a', scale: [80, 1, 80] });
         const vol = sc.createVolume({
             module: `
                 module hook;

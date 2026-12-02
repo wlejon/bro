@@ -44,7 +44,12 @@
  * @property {Mesh} [data] - Alias of `mesh` for a Mesh object.
  * @property {SceneGeometry} [geometry] - Shared geometry (`scene.createGeometry`): drawn with no copy of
  *   its own and uploaded once for every node drawing it; wins over `mesh` / `data`.
- * @property {string|Array<number>} [color] - CSS colour or [r, g, b(, a)] in 0..1. An alpha
+ * @property {string|Array<number>} [color] - CSS colour or [r, g, b(, a)] in 0..1. The scene
+ *   shades in linear light: an array is linear, a CSS colour ('#rrggbb', 'rgb()', a name) is
+ *   sRGB as on a page and is decoded, so '#808080' is a middle grey to the eye (linear 0.216)
+ *   and [0.5, 0.5, 0.5] a lighter one. This holds for every scene colour that takes a string
+ *   (emissive, shapes' fill and stroke, lights, fog, ambient, gizmo); a shape's fill read back
+ *   as a string is sRGB again. An alpha
  *   below 1 draws the mesh blended after the opaque pass (sorted far to near, depth
  *   tested, no depth write): its lit body covers `a` of what is behind, and its specular
  *   reflection (a dielectric's Fresnel of the sky, probes and lights) is added whole, as a

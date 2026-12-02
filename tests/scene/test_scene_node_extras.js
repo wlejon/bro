@@ -40,7 +40,8 @@ if (!scene) {
            'emissiveColor array round-trips, got ' + JSON.stringify(ec));
     mesh.emissiveColor = '#ff8000';
     ec = mesh.emissiveColor;
-    assert(near(ec[0], 1.0, 0.01) && near(ec[1], 128 / 255, 0.01) && near(ec[2], 0, 0.01),
+    // (sRGB, decoded: 0x80 is linear 0.216.)
+    assert(near(ec[0], 1.0, 0.01) && near(ec[1], 0.2159, 0.01) && near(ec[2], 0, 0.01),
            'emissiveColor CSS string parses, got ' + JSON.stringify(ec));
     const viaOpts = scene.createMesh({ mesh: 'box', emissiveColor: [0, 1, 0], alphaCutoff: 0.3 });
     assert(near(viaOpts.emissiveColor[1], 1) && near(viaOpts.alphaCutoff, 0.3), 'createMesh options feed the accessors');

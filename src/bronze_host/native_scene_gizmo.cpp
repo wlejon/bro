@@ -82,20 +82,14 @@ static bromath::Quat callOrientationHandler() {
     return {0, 0, 0, 1};
 }
 
+// A CSS colour string, decoded to the scene's linear light (as every scene colour string is).
 static void parseHexColor(const std::string& s, float (&out)[4]) {
-    if (s.empty() || s[0] != '#') return;
-    unsigned long val = std::strtoul(s.c_str() + 1, nullptr, 16);
-    if (s.size() == 7) {
-        out[0] = ((val >> 16) & 0xFF) / 255.0f;
-        out[1] = ((val >> 8) & 0xFF) / 255.0f;
-        out[2] = (val & 0xFF) / 255.0f;
-        out[3] = 1.0f;
-    } else if (s.size() == 9) {
-        out[0] = ((val >> 24) & 0xFF) / 255.0f;
-        out[1] = ((val >> 16) & 0xFF) / 255.0f;
-        out[2] = ((val >> 8) & 0xFF) / 255.0f;
-        out[3] = (val & 0xFF) / 255.0f;
-    }
+    float r, g, b, a;
+    if (!parseHexOrCssColor(s, r, g, b, a)) return;
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    out[3] = a;
 }
 
 std::optional<const char*> gizmoHoveredGet() {
