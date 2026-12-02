@@ -135,7 +135,10 @@
  *   → args [undefined]). A field whose key either version compares with
  *   undefined or null (`opts.depth !== undefined`) may be missing or null
  *   (anew after a call outside), and reading through it then throws;
- *   `x == '5'` is an unknown test (true where x is 5), not `x === '5'`. A closure compared on its own reads
+ *   `x == '5'` is an unknown test (true where x is 5), not `x === '5'`.
+ *   A module object a function returns is compared in its fields (and
+ *   those of the module objects it reaches); a module variable that module
+ *   init, stopped short, did not reach is undecided rather than 0. A closure compared on its own reads
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
  *   versions), and a field of an object one holds as a parameter's field
