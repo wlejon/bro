@@ -143,7 +143,12 @@
  *   value init cannot work out is each version's own, never equal in
  *   both, and past a call or set it skips, only a variable it sets once
  *   stays known; an accessor `Object.defineProperty` makes leaves that name
- *   (and the object's keys) undecided. A closure compared on its own reads
+ *   (and the object's keys) undecided. A set on a global's field
+ *   (`bro.x = v`, `globalThis.X = x`) is a call outside, and that global
+ *   reads as the world has it after; an operation on a value from outside
+ *   of no known type (`r[k]`, `r + 1`) is a call outside given its
+ *   operands; a parameter's fields are the caller's until the function's
+ *   first call outside. A closure compared on its own reads
  *   the variables of the function that made it as inputs, like parameters
  *   (the binding of that name that many scopes out, the same in both
  *   versions), and a field of an object one holds as a parameter's field
