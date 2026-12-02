@@ -25,6 +25,9 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     const seen = wall.raycast([2, 5, 10], [0, 0, -1], 50);
     assert(seen && Math.abs(seen.distance - 9.85) < 0.01 && seen.normal[2] > 0.99, 'the wall is 9.85 m off, facing the ray: ' + JSON.stringify(seen));
     assert(wall.cells[seen.cell * 12] === 1, 'and the cell is one of the wall');
+    assert(Math.abs(seen.center[2]) < 1e-4 && Math.abs(seen.point[2] - 0.15) < 0.01, 'the cell built about the wall\'s middle: ' + JSON.stringify(seen.center));
+    assert(Math.hypot(...seen.bent) < 1e-6, 'and not bent: ' + JSON.stringify(seen.bent));
+    assert(Math.abs(seen.point[0] - seen.center[0]) <= 0.61 && Math.abs(seen.point[1] - seen.center[1]) <= 0.61, 'the hit is on that cell');
     assert(wall.raycast([2, 30, 10], [0, 0, -1], 50) === null, 'a ray over it misses');
 
     // Something slow is stopped by it, and it is none the worse.

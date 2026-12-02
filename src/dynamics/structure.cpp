@@ -180,6 +180,14 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
     return out;
 }
 
+bool Structure::cell(std::uint32_t c, float built[3], float bent[3]) const {
+    const Impl& s = *impl_;
+    if (c >= s.cells.size()) return false;
+    to(built, s.cells[c].p);
+    to(bent, s.cells[c].u);
+    return true;
+}
+
 StructureCounts Structure::counts() const {
     StructureCounts c;
     c.cells = static_cast<int>(impl_->cells.size());

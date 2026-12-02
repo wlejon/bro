@@ -514,8 +514,12 @@ class Structure {
     /**
      * The nearest standing cell along a ray, or null. A standing structure has
      * no bodies, so World.raycast passes through it; loose cells are bodies,
-     * which World.raycast finds.
-     * @returns {{cell: number, point: number[], normal: number[], distance: number}|null}
+     * which World.raycast finds. The hit is on the cell's box where it stands
+     * now; `center` is the cell's centre as built and `bent` how far it has
+     * moved from there (dents, sag), so a picture that bends faces by the dents
+     * (`dents()`) can say where the hit point is drawn: built at
+     * `point - bent`, moved by the dents there less what they moved `center`.
+     * @returns {{cell: number, point: number[], normal: number[], distance: number, center: number[], bent: number[]}|null}
      */
     raycast(origin, direction, maxDistance) {}
 

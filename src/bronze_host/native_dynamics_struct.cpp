@@ -233,6 +233,16 @@ ev::Value HostDynamicsStructure::raycast(ev::Value origin, ev::Value direction,
     o.set("point", pt.build());
     o.set("normal", norm.build());
     o.set("distance", static_cast<double>(h.distance));
+    float built[3], bent[3];
+    if (s->cell(h.body, built, bent)) {
+        ev::ArrayBuilder b, u;
+        for (int i = 0; i < 3; ++i) {
+            b.push(static_cast<double>(built[i]));
+            u.push(static_cast<double>(bent[i]));
+        }
+        o.set("center", b.build());
+        o.set("bent", u.build());
+    }
     return o.build();
 }
 

@@ -162,6 +162,10 @@ public:
     // The nearest standing cell along a ray (dir need not be unit): `body` is the cell.
     // Loose cells are bodies, which the world's raycast finds.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance) const;
+    // A cell's centre as built and how far it has been bent from there (dents, sag), so a
+    // picture that bends its faces by the dents can say where a point on it is drawn.
+    // False for no such cell.
+    bool cell(std::uint32_t cell, float built[3], float bent[3]) const;
     // For what has no body of its own (a walker's foot, a wheel on a spring), between steps.
     // press: it rests on the structure at `point` with `force` (N) for `dt`: the part down is
     // weight on the standing cell there, sent to the ground with the structure's own, so too
