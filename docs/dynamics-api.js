@@ -209,6 +209,19 @@ class World {
      */
     setJointTarget(joint, target, hertz, damping, maxEffort, enabled) {}
 
+    /**
+     * A ball joint's spring: toward b turned by `rotation` ([x, y, z, w], in a's
+     * frame) from how the two were when the joint was made, at `hertz` (8),
+     * `damping` (1), with at most `maxTorque` (N m; 0: any): a servo for a
+     * shoulder or a hip, as strong as its actuator.
+     *
+     * @example
+     * // A hip swung 30° forward about a's x, with no more than 400 kN m.
+     * const s = Math.sin(0.26), c = Math.cos(0.26);
+     * w.setJointRotation(hip, [s, 0, 0, c], 12, 1, 4e5);
+     */
+    setJointRotation(joint, rotation, hertz, damping, maxTorque, enabled) {}
+
     /** A joint's travel, `lower` to `upper` (rad or m), on unless `enabled` is false. */
     setJointLimits(joint, lower, upper, enabled) {}
 

@@ -558,6 +558,18 @@ void HostDynamicsWorld::setJointTarget(int32_t joint, double target, std::option
     }
 }
 
+void HostDynamicsWorld::setJointRotation(int32_t joint, ev::Value rotation, std::optional<double> hertz,
+                                         std::optional<double> damping, std::optional<double> maxTorque,
+                                         std::optional<bool> enabled) {
+    float q[4];
+    if (!readQuat(rotation, q)) return;
+    if (World* w = worldOf(worldId)) {
+        w->setJointRotation(rawId(joint), q, static_cast<float>(hertz.value_or(8.0)),
+                            static_cast<float>(damping.value_or(1.0)),
+                            static_cast<float>(maxTorque.value_or(0.0)), enabled.value_or(true));
+    }
+}
+
 void HostDynamicsWorld::setJointLimits(int32_t joint, double lower, double upper,
                                        std::optional<bool> enabled) {
     if (World* w = worldOf(worldId)) {
@@ -815,6 +827,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::jointLoad>("jointLoad")
         .method<&W::setJointMotor>("setJointMotor")
         .method<&W::setJointTarget>("setJointTarget")
+        .method<&W::setJointRotation>("setJointRotation")
         .method<&W::setJointLimits>("setJointLimits")
         .method<&W::jointState>("jointState")
         .method<&W::step>("step")

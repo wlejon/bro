@@ -91,6 +91,9 @@ struct HostDynamicsWorld {
     void setJointTarget(int32_t joint, double target, std::optional<double> hertz,
                         std::optional<double> damping, std::optional<double> maxEffort,
                         std::optional<bool> enabled);
+    void setJointRotation(int32_t joint, bronze::embed::Value rotation, std::optional<double> hertz,
+                          std::optional<double> damping, std::optional<double> maxTorque,
+                          std::optional<bool> enabled);
     void setJointLimits(int32_t joint, double lower, double upper, std::optional<bool> enabled);
     bronze::embed::Value jointState(int32_t joint);
     void step(std::optional<double> dt, std::optional<int32_t> substeps);

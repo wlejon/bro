@@ -55,6 +55,38 @@ function near(a, b, eps, msg) {
     console.log('PASS hinge clamped servo + limits');
 }
 
+// --- ball joint servo: a turn in a's frame, capped ------------------------------
+{
+    const w = bro.dynamics.createWorld();
+    // a turned a quarter about y, so its z is the world's x.
+    const s45 = Math.SQRT1_2;
+    const base = w.addBox({ position: [0, 5, 0], rotation: [0, s45, 0, s45], half: [0.3, 0.3, 0.3], mass: 0 });
+    const arm = w.addBox({ position: [0, 4, 0], half: [0.1, 1, 0.1], mass: 20 });
+    const ball = w.addJoint({ kind: 'ball', a: base, b: arm, anchor: [0, 5, 0] });
+    // 0.5 rad about a's z (the world's x): the arm's middle swings to z = -sin 0.5. Holding it
+    // there takes 20 kg * g * sin 0.5 ~ 94 N m.
+    const turn = [0, 0, Math.sin(0.25), Math.cos(0.25)];
+    w.setJointRotation(ball, turn, 12, 1, 600);
+    for (let i = 0; i < 90; i++) w.step(1 / 60, 4);
+    const p = w.pose(arm);
+    near(p[2], -Math.sin(0.5), 0.06, 'ball servo turns its arm about the parent\'s own axis');
+    near(p[1], 5 - Math.cos(0.5), 0.06, 'and holds it there');
+    near(p[0], 0, 0.03, 'and nowhere else');
+    // Capped below what holding it takes, it sags back toward hanging.
+    w.setJointRotation(ball, turn, 12, 1, 20);
+    for (let i = 0; i < 90; i++) w.step(1 / 60, 4);
+    assert(w.pose(arm)[2] > -0.25, 'an overloaded ball servo yields (z=' + w.pose(arm)[2].toFixed(3) + ')');
+    // Held strongly again, then let go: it swings free, past hanging.
+    w.setJointRotation(ball, turn, 12, 1, 600);
+    for (let i = 0; i < 90; i++) w.step(1 / 60, 4);
+    w.setJointRotation(ball, turn, 12, 1, 0, false);
+    let past = -1;
+    for (let i = 0; i < 120; i++) { w.step(1 / 60, 4); past = Math.max(past, w.pose(arm)[2]); }
+    assert(past > 0.3, 'a ball joint let go of swings free (z reached ' + past.toFixed(3) + ')');
+    w.destroy();
+    console.log('PASS ball joint servo');
+}
+
 // --- slider (prismatic) clamped servo -------------------------------------------
 {
     const w = bro.dynamics.createWorld();

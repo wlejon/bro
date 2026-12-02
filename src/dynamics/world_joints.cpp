@@ -307,6 +307,27 @@ void World::setJointTarget(std::uint32_t joint, float target, float hertz, float
     if (changed) { wake(r.a); wake(r.b); }
 }
 
+void World::setJointRotation(std::uint32_t joint, const float rotation[4], float hertz, float damping, float maxTorque, bool enabled) {
+    if (!hasJoint(joint)) return;
+    const JointRec& r = impl_->joints[joint];
+    if (r.kind != JointKind::Ball) return;
+    b3Quat d{{rotation[0], rotation[1], rotation[2]}, rotation[3]};
+    const float len = std::sqrt(d.v.x * d.v.x + d.v.y * d.v.y + d.v.z * d.v.z + d.s * d.s);
+    if (!(len > 1e-6f)) return;
+    d.v.x /= len; d.v.y /= len; d.v.z /= len; d.s /= len;
+    // b turned by d in a's frame is the joint frame turned by fa^-1 d fa (the frames matched
+    // at the making).
+    const b3Quat fa = b3Joint_GetLocalFrameA(r.id).q;
+    const b3Quat target = b3MulQuat(b3InvMulQuat(fa, d), fa);
+    b3SphericalJoint_EnableSpring(r.id, enabled);
+    b3SphericalJoint_SetTargetRotation(r.id, target);
+    b3SphericalJoint_SetSpringHertz(r.id, std::max(0.0f, hertz));
+    b3SphericalJoint_SetSpringDampingRatio(r.id, std::max(0.0f, damping));
+    b3SphericalJoint_SetMaxSpringTorque(r.id, std::max(0.0f, maxTorque));
+    wake(r.a);
+    wake(r.b);
+}
+
 void World::setJointLimits(std::uint32_t joint, float lower, float upper, bool enabled) {
     if (!hasJoint(joint)) return;
     const JointRec& r = impl_->joints[joint];

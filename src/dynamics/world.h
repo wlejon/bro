@@ -186,6 +186,9 @@ public:
     void jointLoad(std::uint32_t joint, float force[3], float torque[3]) const;
     void setJointMotor(std::uint32_t joint, float speed, float maxEffort, bool enabled);
     void setJointTarget(std::uint32_t joint, float target, float hertz, float damping, float maxEffort, bool enabled);
+    // A ball joint's spring: toward b turned by `rotation` (x, y, z, w; in a's frame) from how
+    // the two were at the joint's making, with at most `maxTorque` (0: any).
+    void setJointRotation(std::uint32_t joint, const float rotation[4], float hertz, float damping, float maxTorque, bool enabled);
     void setJointLimits(std::uint32_t joint, float lower, float upper, bool enabled);
     // Out[4]: position/angle (rad or m), speed (rad/s or m/s), motor effort (N*m or N), extra (steeringTorque/0).
     void jointState(std::uint32_t joint, float out[4]) const;
