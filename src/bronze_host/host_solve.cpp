@@ -490,8 +490,14 @@ Value jsBroProve(Value, std::span<const Value> args) {
         }));
         cex.set("args", cArgs.get());
         cex.set("witnessArgs", cArgs.get());
-        cex.set("expectedOutput", num(rep.expectedOutput));
-        cex.set("actualOutput", num(rep.actualOutput));
+        if (!rep.counterexampleCallsDiffer.empty()) {
+            // Told apart by their calls outside, not by what they return.
+            ev::Persistent cd(ev::fromUtf8(rep.counterexampleCallsDiffer));
+            cex.set("callsDiffer", cd.get());
+        } else {
+            cex.set("expectedOutput", num(rep.expectedOutput));
+            cex.set("actualOutput", num(rep.actualOutput));
+        }
         if (!rep.counterexampleParams.empty()) {
             ev::Persistent names(hostArrayOf(rep.counterexampleParams.size(), [&](size_t i) -> Value {
                 return ev::fromUtf8(rep.counterexampleParams[i]);

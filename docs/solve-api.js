@@ -399,6 +399,11 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   counterexample    {args, witnessArgs, expectedOutput, actualOutput,
  *                     params?, sameObjectAs?, sameObjects?} or null (a
  *                     function of no parameters has one with args []).
+ *                     Where the functions differ in the calls outside they
+ *                     make on those args (whatever the calls return), it has
+ *                     callsDiffer ("old calls .h where new makes no more
+ *                     calls outside the module") in place of expectedOutput
+ *                     and actualOutput.
  *                     expectedOutput is fn's result, actualOutput the other
  *                     function's (round trip: the input and what came back),
  *                     as numbers (a float-valued function's are doubles), or
