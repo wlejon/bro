@@ -327,6 +327,47 @@ class World {
      */
     raycast(origin, direction, maxDistance, mask) {}
 
+    /**
+     * A kinematic capsule (a character, a probe) moved by `translation` from
+     * `position` among the bodies on `mask`'s layers, which it slides along
+     * rather than enters, and out of which it is pushed if it starts inside
+     * them (Box3D's mover: collide, solve the planes, cast, a few times over).
+     * It is not a body: nothing is changed in the world, and nothing pushes
+     * back. The capsule is the segment `a`..`b` relative to `position`, of
+     * `radius`, at any tilt, so a character standing on a wall is the same
+     * call with its segment turned. `velocity` comes back with what goes into
+     * each surface it ends touching taken out, so speed does not build up
+     * against a wall. `planes` is what it touches where it ends (within 2 cm):
+     * each one's outward normal, the nearest point of it, and the body (-1
+     * for none). A structure's standing cells are met only where a member has
+     * a body, which a structure gives the members near anything moving: keep
+     * a kinematic body with the character (moveTo) so the walls it walks are
+     * solid to it.
+     *
+     *   const cap = { a: [0, 0.4, 0], b: [0, 1.4, 0], radius: 0.4 };
+     *   const r = world.moveCapsule(pos, cap, [v[0] * dt, v[1] * dt, v[2] * dt], v);
+     *   pos = r.position; v = r.velocity;
+     *   const ground = r.planes.find((p) => p.normal[1] > 0.7);
+     *
+     * @param {number[]} position
+     * @param {{a: number[], b: number[], radius: number}} capsule
+     * @param {number[]} translation
+     * @param {number[]} [velocity]
+     * @param {number} [mask]
+     * @returns {{position: number[], velocity: number[], planes: {normal: number[], point: number[], body: number}[]}}
+     */
+    moveCapsule(position, capsule, translation, velocity, mask) {}
+
+    /**
+     * What a capsule at `position` touches (within 2 cm), without moving it:
+     * moveCapsule's planes.
+     * @param {number[]} position
+     * @param {{a: number[], b: number[], radius: number}} capsule
+     * @param {number} [mask]
+     * @returns {{normal: number[], point: number[], body: number}[]}
+     */
+    collideCapsule(position, capsule, mask) {}
+
     /** @type {{bodies: number, joints: number, awake: number, contacts: number, stepMs: number}} */
     get counts() {}
 

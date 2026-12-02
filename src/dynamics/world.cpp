@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 
@@ -424,6 +425,91 @@ RayHit World::raycast(const float origin[3], const float dir[3], float maxDistan
     putPos(out.point, r.point);
     put(out.normal, r.normal);
     out.distance = r.fraction * maxDistance;
+    return out;
+}
+
+namespace {
+
+struct MoverPlanes {
+    b3Pos origin;
+    std::vector<b3CollisionPlane> planes;
+    std::vector<MoverPlane> out;
+};
+
+bool gatherMoverPlanes(b3ShapeId shape, const b3PlaneResult* res, int count, void* context) {
+    auto* g = static_cast<MoverPlanes*>(context);
+    void* u = b3Body_GetUserData(b3Shape_GetBody(shape));
+    const std::uint32_t body = u ? world_detail::slotOf(u) : 0xFFFFFFFFu;
+    for (int i = 0; i < count && g->planes.size() < 64; i++) {
+        g->planes.push_back(b3CollisionPlane{res[i].plane, FLT_MAX, 0.0f, true});
+        MoverPlane p;
+        put(p.normal, res[i].plane.normal);
+        p.point[0] = static_cast<float>(g->origin.x + res[i].point.x);
+        p.point[1] = static_cast<float>(g->origin.y + res[i].point.y);
+        p.point[2] = static_cast<float>(g->origin.z + res[i].point.z);
+        p.body = body;
+        g->out.push_back(p);
+    }
+    return true;
+}
+
+// How far beyond its radius a mover counts what it touches.
+constexpr float kMoverSkin = 0.02f;
+
+b3Capsule toB3(const Capsule& c) {
+    return b3Capsule{b3Vec3{c.a[0], c.a[1], c.a[2]}, b3Vec3{c.b[0], c.b[1], c.b[2]}, c.radius};
+}
+
+}  // namespace
+
+std::vector<MoverPlane> World::collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const {
+    b3QueryFilter f = b3DefaultQueryFilter();
+    f.maskBits = mask;
+    b3Capsule cap = toB3(c);
+    cap.radius += kMoverSkin;
+    MoverPlanes g{b3Pos{position[0], position[1], position[2]}, {}, {}};
+    b3World_CollideMover(impl_->world, g.origin, &cap, f, gatherMoverPlanes, &g);
+    return std::move(g.out);
+}
+
+MoveResult World::moveCapsule(const float position[3], const Capsule& c, const float translation[3],
+                              const float velocity[3], std::uint32_t mask, int iterations) const {
+    MoveResult out;
+    b3QueryFilter f = b3DefaultQueryFilter();
+    f.maskBits = mask;
+    const b3Capsule cap = toB3(c);
+    b3Pos pos{position[0], position[1], position[2]};
+    const b3Pos target{pos.x + translation[0], pos.y + translation[1], pos.z + translation[2]};
+    MoverPlanes g{pos, {}, {}};
+    for (int it = 0; it < std::max(1, iterations); it++) {
+        g.origin = pos;
+        g.planes.clear();
+        g.out.clear();
+        b3World_CollideMover(impl_->world, pos, &cap, f, gatherMoverPlanes, &g);
+        const b3Vec3 want{static_cast<float>(target.x - pos.x), static_cast<float>(target.y - pos.y),
+                          static_cast<float>(target.z - pos.z)};
+        const b3PlaneSolverResult solved = b3SolvePlanes(want, g.planes.data(), static_cast<int>(g.planes.size()));
+        const float fraction = b3World_CastMover(impl_->world, pos, &cap, solved.delta, f, nullptr, nullptr);
+        const b3Vec3 d{solved.delta.x * fraction, solved.delta.y * fraction, solved.delta.z * fraction};
+        pos = b3Pos{pos.x + d.x, pos.y + d.y, pos.z + d.z};
+        if (d.x * d.x + d.y * d.y + d.z * d.z < 1e-4f) break;
+    }
+    // What it touches where it ended (the cast stops just short of a face, so within a skin),
+    // and its velocity with what goes into each of those taken out.
+    b3Capsule skin = cap;
+    skin.radius += kMoverSkin;
+    g.origin = pos;
+    g.planes.clear();
+    g.out.clear();
+    b3World_CollideMover(impl_->world, pos, &skin, f, gatherMoverPlanes, &g);
+    b3Vec3 v{velocity[0], velocity[1], velocity[2]};
+    for (const b3CollisionPlane& p : g.planes) {
+        const float into = std::min(0.0f, b3Dot(v, p.plane.normal));
+        v = b3Vec3{v.x - into * p.plane.normal.x, v.y - into * p.plane.normal.y, v.z - into * p.plane.normal.z};
+    }
+    putPos(out.position, pos);
+    put(out.velocity, v);
+    out.planes = std::move(g.out);
     return out;
 }
 

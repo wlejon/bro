@@ -72,6 +72,26 @@ struct RayHit {
     float distance = 0;
 };
 
+// A surface a capsule mover touches: its outward normal, the nearest point of it, and whose.
+struct MoverPlane {
+    float normal[3] = {0, 0, 0};
+    float point[3] = {0, 0, 0};
+    std::uint32_t body = 0;
+};
+
+// A capsule mover: segment a..b (relative to its position) of radius r, at any tilt.
+struct Capsule {
+    float a[3] = {0, 0, 0};
+    float b[3] = {0, 1, 0};
+    float radius = 0.5f;
+};
+
+struct MoveResult {
+    float position[3] = {0, 0, 0};
+    float velocity[3] = {0, 0, 0};       // the velocity given, less what goes into what it touches
+    std::vector<MoverPlane> planes;      // what it touches where it ends (within 2 cm)
+};
+
 struct Bounds {
     std::uint32_t body = 0;
     float min[3] = {0, 0, 0};
@@ -241,6 +261,16 @@ public:
 
     // The nearest body on the layers of mask along a ray; dir need not be unit.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const;
+
+    // A kinematic capsule moved by `translation` from `position` among the bodies on the layers
+    // of mask: it slides along what it meets rather than entering it, and is pushed out of
+    // what it starts in (Box3D's mover: collide, solve the planes, cast, up to `iterations`).
+    // `velocity` comes back clipped against what it touches, so speed does not build up into
+    // a wall. No up is assumed: the capsule may lie at any tilt.
+    MoveResult moveCapsule(const float position[3], const Capsule& c, const float translation[3],
+                           const float velocity[3], std::uint32_t mask, int iterations = 5) const;
+    // What a capsule at `position` touches (the surfaces within 2 cm of it), without moving it.
+    std::vector<MoverPlane> collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const;
 
     // The fixed bodies on the layers of mask: their boxes, hulls and meshes as triangles
     // in the world (appended; indices into xyz / 3), and each one's bounds.

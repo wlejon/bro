@@ -115,6 +115,11 @@ struct HostDynamicsWorld {
     bronze::embed::Value hits();
     bronze::embed::Value raycast(bronze::embed::Value origin, bronze::embed::Value direction,
                                  std::optional<double> maxDistance, std::optional<int32_t> mask);
+    bronze::embed::Value moveCapsule(bronze::embed::Value position, bronze::embed::Value capsule,
+                                     bronze::embed::Value translation,
+                                     std::optional<bronze::embed::Value> velocity, std::optional<int32_t> mask);
+    bronze::embed::Value collideCapsule(bronze::embed::Value position, bronze::embed::Value capsule,
+                                        std::optional<int32_t> mask);
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
 };

@@ -750,6 +750,64 @@ ev::Value HostDynamicsWorld::raycast(ev::Value origin, ev::Value direction,
     return o.build();
 }
 
+namespace {
+
+bro::dynamics::Capsule readCapsule(ev::Value c) {
+    bro::dynamics::Capsule cap;
+    dynamics_detail::readVec3(ev::getProperty(c, "a"), cap.a);
+    dynamics_detail::readVec3(ev::getProperty(c, "b"), cap.b);
+    cap.radius = static_cast<float>(readNumProp(c, "radius", 0.5));
+    return cap;
+}
+
+ev::Value vec3Value(const float v[3]) {
+    ev::ArrayBuilder a;
+    for (int i = 0; i < 3; ++i) a.push(static_cast<double>(v[i]));
+    return a.build();
+}
+
+ev::Value planesValue(const std::vector<bro::dynamics::MoverPlane>& planes) {
+    ev::ArrayBuilder arr;
+    for (const auto& p : planes) {
+        ev::ObjectBuilder o;
+        o.set("normal", vec3Value(p.normal));
+        o.set("point", vec3Value(p.point));
+        o.set("body", p.body == 0xFFFFFFFFu ? -1.0 : static_cast<double>(p.body));
+        arr.push(o.build());
+    }
+    return arr.build();
+}
+
+}  // namespace
+
+ev::Value HostDynamicsWorld::moveCapsule(ev::Value position, ev::Value capsule, ev::Value translation,
+                                         std::optional<ev::Value> velocity, std::optional<int32_t> mask) {
+    ev::Persistent posP(position), capP(capsule), trP(translation);
+    float p[3] = {0, 0, 0}, t[3] = {0, 0, 0}, v[3] = {0, 0, 0};
+    dynamics_detail::readVec3(posP.get(), p);
+    dynamics_detail::readVec3(trP.get(), t);
+    if (velocity) dynamics_detail::readVec3(*velocity, v);
+    const bro::dynamics::Capsule cap = readCapsule(capP.get());
+    World* w = worldOf(worldId);
+    if (!w) return ev::null();
+    const bro::dynamics::MoveResult r = w->moveCapsule(p, cap, t, v, static_cast<std::uint32_t>(mask.value_or(-1)));
+    ev::ObjectBuilder o;
+    o.set("position", vec3Value(r.position));
+    o.set("velocity", vec3Value(r.velocity));
+    o.set("planes", planesValue(r.planes));
+    return o.build();
+}
+
+ev::Value HostDynamicsWorld::collideCapsule(ev::Value position, ev::Value capsule, std::optional<int32_t> mask) {
+    ev::Persistent posP(position), capP(capsule);
+    float p[3] = {0, 0, 0};
+    dynamics_detail::readVec3(posP.get(), p);
+    const bro::dynamics::Capsule cap = readCapsule(capP.get());
+    World* w = worldOf(worldId);
+    if (!w) return ev::null();
+    return planesValue(w->collideCapsule(p, cap, static_cast<std::uint32_t>(mask.value_or(-1))));
+}
+
 ev::Value HostDynamicsWorld::countsGet() {
     bro::dynamics::Counts c{};
     if (World* w = worldOf(worldId)) c = w->counts();
@@ -847,6 +905,8 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::touched>("touched")
         .method<&W::hits>("hits")
         .method<&W::raycast>("raycast")
+        .method<&W::moveCapsule>("moveCapsule")
+        .method<&W::collideCapsule>("collideCapsule")
         .prop<&W::countsGet>("counts")
         .method<&W::addStructure>("addStructure")
         .install()

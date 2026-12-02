@@ -6,8 +6,10 @@
 // - touched() names a pair in the step they meet, hits() the place and the closing speed;
 // - raycast() finds the nearest body on the layers asked for;
 // - bodies on layers that do not touch pass through each other;
-// - a planar body stays in its plane.
-// Exercises src/dynamics/world.cpp + src/bronze_host/native_dynamics.cpp + js/dynamics.js.
+// - a planar body stays in its plane;
+// - a capsule mover slides along a wall instead of entering it, comes out of what it starts
+//   in, names what it touches, and moves the same lying on its side.
+// Exercises src/dynamics/world.cpp + src/bronze_host/native_dynamics.cpp.
 
 function near(a, b, eps, msg) {
     assert(Math.abs(a - b) <= eps, msg + ' (got ' + a + ', want ' + b + ')');
@@ -135,4 +137,34 @@ function settle(w, steps) {
     near(w.pose(flat)[2], 0, 0.02, 'a planar one stays in its plane');
     w.destroy();
     console.log('PASS planar');
+}
+
+// --- a capsule mover --------------------------------------------------------------------
+{
+    const w = bro.dynamics.createWorld();
+    const ground = w.addBox({ position: [0, -1, 0], half: [20, 1, 20], mass: 0 });
+    const wall = w.addBox({ position: [3, 2, 0], half: [0.5, 2, 5], mass: 0 });
+    const cap = { a: [0, 0.4, 0], b: [0, 1.4, 0], radius: 0.4 };
+    // Sent diagonally into the wall: it slides along it, stopping at its face.
+    let r = w.moveCapsule([0, 0, 0], cap, [5, 0, 5], [10, 0, 10]);
+    near(r.position[0], 2.5 - 0.4, 0.05, 'stops at the wall face');
+    near(r.position[2], 5, 0.05, 'slides along the wall the whole way');
+    near(r.position[1], 0, 0.02, 'stays on the ground');
+    near(r.velocity[0], 0, 0.05, 'velocity into the wall is clipped');
+    near(r.velocity[2], 10, 0.05, 'velocity along it is kept');
+    const touchesWall = r.planes.some((p) => p.body === wall && p.normal[0] < -0.9);
+    const touchesGround = r.planes.some((p) => p.body === ground && p.normal[1] > 0.9);
+    assert(touchesWall && touchesGround, 'names the wall and the ground it touches: ' + JSON.stringify(r.planes));
+    // Started sunk into the ground: pushed out.
+    r = w.moveCapsule([-3, -0.2, 0], cap, [0, 0, 0]);
+    near(r.position[1], 0, 0.02, 'comes out of the ground it starts in');
+    // On its side, segment along x: it stands on the wall as on a floor.
+    const side = { a: [0.4, 0, -0.5], b: [0.4, 0, 0.5], radius: 0.4 };
+    r = w.moveCapsule([2.5, 2, 0], side, [-0.5, 0, 0]);
+    near(r.position[0], 2.5 - 0.4 - 0.4, 0.05, 'a tilted capsule is met by its own shape');
+    const planes = w.collideCapsule([2.5 - 0.8, 2, 0], side);
+    assert(planes.some((p) => p.body === wall), 'collideCapsule names what it touches');
+    assert(w.collideCapsule([0, 5, 0], cap).length === 0, 'nothing touched in the open');
+    w.destroy();
+    console.log('PASS capsule mover');
 }
