@@ -140,8 +140,12 @@ if (!probe.scene) {
         };
         const unlit = unlitShot({ color: [0.5, 0.2, 0.2], unlit: true });
         const unlitGlow = unlitShot({ color: [0.5, 0.2, 0.2], unlit: true, emissive: 2, emissiveColor: [0, 1, 0] });
-        assert(unlit[0] > 100 && unlit[1] < 70,
-            `an unlit mesh draws its base colour (rgb ${unlit.map((v) => v.toFixed(0))})`);
+        // The colour is linear; the display frame holds it sRGB-encoded.
+        const srgb8 = (c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+        assert(Math.abs(unlit[0] - srgb8(0.5)) < 4 && Math.abs(unlit[1] - srgb8(0.2)) < 4 &&
+               Math.abs(unlit[2] - srgb8(0.2)) < 4,
+            `an unlit mesh draws its base colour, sRGB-encoded (rgb ${unlit.map((v) => v.toFixed(0))}, ` +
+            `want ${srgb8(0.5).toFixed(0)},${srgb8(0.2).toFixed(0)},${srgb8(0.2).toFixed(0)})`);
         assert(Math.abs(unlitGlow[0] - unlit[0]) < 3 && Math.abs(unlitGlow[1] - unlit[1]) < 3,
             `emissive does not add to an unlit mesh (rgb ${unlitGlow.map((v) => v.toFixed(0))} vs ` +
             `${unlit.map((v) => v.toFixed(0))})`);
