@@ -205,7 +205,8 @@ struct Structure::Impl {
     std::vector<std::uint32_t> sinking;   // standing cells sinking as they do
     std::vector<std::uint32_t> bentNow;   // standing cells bent in the last step
     std::vector<std::uint32_t> jointSeen; // scratch stamps, by joint
-    int bentCells = 0;
+    int bentCells = 0;                    // standing cells bent (counts()), as of bentKey
+    std::int64_t bentKey = -1;
     float deepest = 0;                    // m: the furthest any cell is bent
     float dented = 0;                     // m: the deepest dent one blow made
     float sunk = 0;                       // m: the furthest any cell has sunk

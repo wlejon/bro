@@ -23,8 +23,21 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
         ev::throwTypeError("bro.dynamics: addStructure takes { members, ties }");
     }
     ev::Persistent membersP(membersV);
-    ev::Value memLenV = ev::getProperty(membersP.get(), "length");
-    const uint32_t n = ev::isNumber(memLenV) ? static_cast<uint32_t>(std::max(0.0, ev::toDouble(memLenV))) : 0;
+    // Members as rows: a Float32Array of 12 floats each (frame, center xyz, half xyz, mass,
+    // sigma, crush, give, anchored), read straight from its memory; else an array of objects.
+    const float* rows = nullptr;
+    uint32_t n = 0;
+    if (ev::isTypedArray(membersV)) {
+        auto info = ev::typedArrayInfo(membersV);
+        if (!info.data || info.elementKind != ev::elements::Float32 || info.elementCount % 12 != 0) {
+            ev::throwTypeError("bro.dynamics: addStructure: members as rows are a Float32Array of 12 floats each");
+        }
+        rows = reinterpret_cast<const float*>(info.data);
+        n = static_cast<uint32_t>(info.elementCount / 12);
+    } else {
+        ev::Value memLenV = ev::getProperty(membersP.get(), "length");
+        n = ev::isNumber(memLenV) ? static_cast<uint32_t>(std::max(0.0, ev::toDouble(memLenV))) : 0;
+    }
 
     bro::dynamics::StructureDesc d;
 
@@ -69,7 +82,31 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     };
 
     d.members.resize(n);
-    for (uint32_t i = 0; i < n; ++i) {
+    for (uint32_t i = 0; i < n && rows; ++i) {
+        const float* r = rows + i * 12;
+        bro::dynamics::MemberDesc& m = d.members[i];
+        const int32_t frame = static_cast<int32_t>(r[0]);
+        if (!(r[4] > 0.0f && r[5] > 0.0f && r[6] > 0.0f)) {
+            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": half must be three lengths over 0");
+        }
+        if (frame < 0 || static_cast<uint32_t>(frame) >= d.frames.size()) {
+            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": no frame " + std::to_string(frame));
+        }
+        for (int k = 0; k < 12; ++k) {
+            if (!std::isfinite(r[k])) {
+                ev::throwTypeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": every number must be finite");
+            }
+        }
+        if (!(r[7] > 0.0f)) {
+            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": mass must be over 0");
+        }
+        m.frame = static_cast<std::uint32_t>(frame);
+        m.c[0] = r[1]; m.c[1] = r[2]; m.c[2] = r[3];
+        m.h[0] = r[4]; m.h[1] = r[5]; m.h[2] = r[6];
+        m.mass = r[7]; m.sigma = r[8]; m.crush = r[9]; m.give = r[10];
+        m.anchored = r[11] != 0.0f;
+    }
+    for (uint32_t i = 0; i < n && !rows; ++i) {
         ev::Value mV = ev::getElement(membersP.get(), i);
         if (ev::isNull(mV) || !ev::isObject(mV)) {
             ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": half must be three lengths over 0");
@@ -114,7 +151,20 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     }
 
     ev::Value tiesV = ev::getProperty(op.get(), "ties");
-    if (!ev::isNull(tiesV) && ev::isObject(tiesV)) {
+    if (ev::isTypedArray(tiesV)) {
+        // Ties as pairs: an Int32Array of member indices, two to a tie.
+        const std::vector<int32_t> flat = readI32List(tiesV, "ties");
+        if (flat.size() % 2 != 0) ev::throwTypeError("bro.dynamics: addStructure: ties as pairs are an Int32Array, two to a tie");
+        d.ties.resize(flat.size() / 2);
+        for (std::size_t i = 0; i < d.ties.size(); ++i) {
+            const int32_t a = flat[2 * i], b = flat[2 * i + 1];
+            if (a < 0 || static_cast<uint32_t>(a) >= n || b < 0 || static_cast<uint32_t>(b) >= n) {
+                ev::throwRangeError("bro.dynamics: addStructure: tie " + std::to_string(i) + " names a member that is not there");
+            }
+            d.ties[i].a = rawId(a);
+            d.ties[i].b = rawId(b);
+        }
+    } else if (!ev::isNull(tiesV) && ev::isObject(tiesV)) {
         ev::Persistent tiesP(tiesV);
         ev::Value tlV = ev::getProperty(tiesP.get(), "length");
         const uint32_t tl = ev::isNumber(tlV) ? static_cast<uint32_t>(std::max(0.0, ev::toDouble(tlV))) : 0;

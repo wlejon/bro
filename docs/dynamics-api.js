@@ -429,7 +429,14 @@ class World {
      * when left out. An `anchored` member is held by the ground and never
      * breaks.
      *
-     * @param {{members: Object[], ties?: number[][], frames?: Object[], chunk?: number,
+     * Packed, for many members (a building's thousands, built in a Worker and
+     * transferred): `members` a Float32Array of 12 floats each, [frame, center
+     * x, y, z, half x, y, z, mass, sigma, crush, give, anchored (0 or 1)], every
+     * one given; `ties` an Int32Array of member indices, two to a tie. Read
+     * straight from their memory, so a structure of 10 000 members is not
+     * 100 000 property reads.
+     *
+     * @param {{members: Object[]|Float32Array, ties?: number[][]|Int32Array, frames?: Object[], chunk?: number,
      *          safety?: number, friction?: number, restitution?: number,
      *          layers?: number, mask?: number, maxPieces?: number}} o
      *   `safety` (2): a joint holds this many times what it carried as built,

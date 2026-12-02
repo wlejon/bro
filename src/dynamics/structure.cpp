@@ -159,13 +159,28 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
         t = t0;
         return true;
     };
-    for (const Member& m : s.members) {
-        if (m.standing < 1) continue;
+    std::vector<LocalBox> boxes;
+    const auto member = [&](const Member& m) {
+        if (m.standing < 1) return;
+        // (Its box in the world first: most a ray passes near it misses.)
+        float a0 = 0.0f, a1 = best;
+        for (int k = 0; k < 3; k++) {
+            const float p = axisOf(o, k), v = axisOf(d, k), mn = axisOf(m.min, k), mx = axisOf(m.max, k);
+            if (std::fabs(v) < 1e-9f) {
+                if (p < mn || p > mx) return;
+                continue;
+            }
+            float ta = (mn - p) / v, tb = (mx - p) / v;
+            if (ta > tb) std::swap(ta, tb);
+            a0 = std::max(a0, ta);
+            a1 = std::min(a1, tb);
+            if (a0 > a1) return;
+        }
         const Q in = conj(m.q);
         const V3 lo = rot(in, o - m.c), ld = rot(in, d);
         float t;
         int face;
-        if (!box(lo, ld, V3{}, m.h, t, face) || t >= best) continue;
+        if (!box(lo, ld, V3{}, m.h, t, face) || t >= best) return;
         const auto take = [&](std::uint32_t cell, float at, int f) {
             best = at;
             out.hit = true;
@@ -181,7 +196,6 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
             }
             to(out.normal, n);
         };
-        std::vector<LocalBox> boxes;
         for (int i = 0; i < m.cells; i++) {
             const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
             if (s.cells[c].piece != kStanding) continue;
@@ -196,6 +210,46 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
                 if (box(lo, ld, b.c, b.h, tc, fc) && tc < best) take(c, tc, fc);
             }
         }
+    };
+
+    // The members along it, through the grid they are listed in: the ray's span in the
+    // structure's box walked cell by cell, nearest first, until a cell begins past the nearest
+    // hit (a hit's point lies in a cell the walk has passed, and its member is listed there).
+    // A member in several cells is tested in each: the same hit, found again.
+    float tin = 0.0f, tout = best;
+    for (int k = 0; k < 3; k++) {
+        const float p = axisOf(o, k), v = axisOf(d, k), mn = axisOf(s.lo, k), mx = axisOf(s.hi, k);
+        if (std::fabs(v) < 1e-9f) {
+            if (p < mn || p > mx) return out;
+            continue;
+        }
+        float ta = (mn - p) / v, tb = (mx - p) / v;
+        if (ta > tb) std::swap(ta, tb);
+        tin = std::max(tin, ta);
+        tout = std::min(tout, tb);
+        if (tin > tout) return out;
+    }
+    const float G = kGridCell;
+    const V3 start = o + d * tin;
+    int at[3], step[3];
+    float next[3], delta[3];
+    for (int k = 0; k < 3; k++) {
+        const float p = axisOf(start, k), v = axisOf(d, k);
+        at[k] = static_cast<int>(std::floor(p / G));
+        if (v > 1e-9f) { step[k] = 1; next[k] = tin + ((at[k] + 1) * G - p) / v; delta[k] = G / v; }
+        else if (v < -1e-9f) { step[k] = -1; next[k] = tin + (at[k] * G - p) / v; delta[k] = -G / v; }
+        else { step[k] = 0; next[k] = kInf; delta[k] = kInf; }
+    }
+    float enter = tin;
+    for (int n = 0; n < 4096 && enter <= std::min(best, tout); n++) {
+        const auto it = s.grid.find(gridKey(at[0], at[1], at[2]));
+        if (it != s.grid.end()) {
+            for (std::uint32_t mi : it->second) member(s.members[mi]);
+        }
+        const int k = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
+        enter = next[k];
+        next[k] += delta[k];
+        at[k] += step[k];
     }
     return out;
 }
@@ -244,9 +298,19 @@ StructureCounts Structure::counts() const {
     c.pieces = impl_->pieceCount;
     c.held = static_cast<int>(impl_->held.size());
     c.joints = impl_->jointsHeld;
-    for (const Cell& cell : impl_->cells) {
-        if (cell.piece == kStanding && dot(cell.u, cell.u) > 1e-6f) c.bent++;
+    // (Counted again only when what bends them may have: a cell gone from standing, a dent
+    // taken, or cells sinking; asked every step, the count is otherwise the last one.)
+    Impl& s = *impl_;
+    const std::int64_t key = (static_cast<std::int64_t>(s.standing) << 32) ^ (static_cast<std::int64_t>(s.dentEdits) << 1) ^
+                             (s.sinking.empty() ? 0 : (static_cast<std::int64_t>(s.tick) << 40));
+    if (key != s.bentKey) {
+        s.bentCells = 0;
+        for (const Cell& cell : s.cells) {
+            if (cell.piece == kStanding && dot(cell.u, cell.u) > 1e-6f) s.bentCells++;
+        }
+        s.bentKey = key;
     }
+    c.bent = s.bentCells;
     c.deepest = impl_->deepest;
     c.dented = impl_->dented;
     c.sunk = impl_->sunk;
