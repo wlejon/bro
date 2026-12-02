@@ -543,14 +543,21 @@ class Structure {
      * (into it), `mass` kg and `size` m across (1): a blow as a body's is (the
      * dent as wide as it needs to spend it, torn only past the widest; slower
      * than 1 m/s or too little to dent half a centimetre, met as a wall).
+     * `widest` (m across) holds the dent to a breadth, as a ram's or a fist's
+     * is: what it cannot spend denting that much tears through, as wide as the
+     * striker (no narrower than four cells), the middle going on as one plug.
+     * Left out, it widens as far as a body's blow does (40 m across).
      * Between steps; the dent is in the next step's moved() and dents().
+     * @param {number} [widest]
      * @returns {number} the dent's depth (m; 0: met as a wall)
      *
      * @example
      * // A foot landing from a jump, carrying the walker's 20 t at 7 m/s.
      * const depth = roof.strike(foot, [0, -7, 0], 20000, 1.2);
+     * // A walker ramming a wall open: its 12 t at 30 m/s, held to 9 m.
+     * wall.strike(hit, [-30, 0, 0], 12000, 2.5, 9);
      */
-    strike(point, velocity, mass, size) {}
+    strike(point, velocity, mass, size, widest) {}
 
     /**
      * The loose bodies, four numbers each: body, cells, mass, and how far (m)

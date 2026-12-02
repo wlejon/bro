@@ -402,7 +402,8 @@ struct Structure::Impl {
     void pressing(float dt);
 
     float reachOf(std::uint32_t other) const;
-    float dent(structure_detail::V3 point, structure_detail::V3 dir, float reach, float budget, float& depth);
+    float dent(structure_detail::V3 point, structure_detail::V3 dir, float reach, float budget, float& depth,
+               float widest = structure_detail::kDentWide);
     void strikes(float dt);
     void shatter(std::uint32_t pi, structure_detail::V3 point, float budget, float reach);
     void split(std::uint32_t pi, std::vector<std::uint32_t>& out, bool crushed);

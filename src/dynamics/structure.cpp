@@ -90,7 +90,7 @@ std::int32_t Structure::press(const float point[3], const float force[3], float 
     return c;
 }
 
-float Structure::strike(const float point[3], const float velocity[3], float mass, float size) {
+float Structure::strike(const float point[3], const float velocity[3], float mass, float size, float widest) {
     Impl& s = *impl_;
     const V3 p = from(point), v = from(velocity);
     const float speed = length(v);
@@ -110,7 +110,9 @@ float Structure::strike(const float point[3], const float velocity[3], float mas
     const float reach = std::clamp(0.75f * std::max(0.0f, size) + s.chunk, 2.0f * s.chunk, kDentWide);
     const int before = s.jointsHeld;
     float depth = 0;
-    const float used = s.dent(p, v * (1.0f / speed), reach, energy, depth);
+    // (widest is a breadth across, the dent's reach a radius.)
+    const float wide = widest > 0 ? std::clamp(0.5f * widest, reach, kDentWide) : kDentWide;
+    const float used = s.dent(p, v * (1.0f / speed), reach, energy, depth, wide);
     if (s.jointsHeld != before || used > 0) {
         s.release();
         s.unsettled = true;

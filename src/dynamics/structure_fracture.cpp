@@ -22,12 +22,14 @@ float Structure::Impl::reachOf(std::uint32_t other) const {
 // `reach`, it widens until no joint in it tears and it is no deeper than kDentDeep of its
 // reach (a wider dent bends each joint less for its depth, and bends more of them), so a
 // blow crumples a building's face over a breadth that grows with what it had, and tears
-// nothing. Only at kDentWide, where more than that is left, does it tear: a joint that has
+// nothing. Only at `widest` (kDentWide, or less for a blow held to a breadth: a ram), where
+// more than that is left, does it tear: a joint that has
 // gone its give lets go and the dent goes deeper on what is left, and at the deepest the
 // ring about the middle tears and the middle goes on as one plug. The dent is kept
 // (dents): a picture of the structure bends its faces by the same profile, smoothly, where
 // the cells only move. Returns the energy spent.
-float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& deepAt) {
+float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& deepAt, float widest) {
+    widest = std::max(widest, reach);
     deepAt = 0;
     near.clear();
     {
@@ -109,7 +111,9 @@ float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& 
     const auto press = [&](bool tear) {
         float spent = 0, depth = 0, k = 0, limit = 0;
         const float deep = kDentDeep * reach;
-        for (int pass = 0; pass < 24 && budget > 0 && depth < deep; pass++) {
+        // (Each pass tearing lets one joint go at least, so it is done in as many as there are.)
+        const std::size_t passes = tear ? js.size() + 1 : 24;
+        for (std::size_t pass = 0; pass < passes && budget > 0 && depth < deep; pass++) {
             measure(depth, k, limit);
             if (!(k > 0)) break;
             if (!tear) limit *= 0.98f;
@@ -165,8 +169,8 @@ float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& 
     for (;;) {
         gather();
         measure(0.0f, k, limit);
-        if ((k > 0 && budget <= k * limit) || reach >= kDentWide) break;
-        reach = std::min(reach * 1.1f, kDentWide);
+        if ((k > 0 && budget <= k * limit) || reach >= widest) break;
+        reach = std::min(reach * 1.1f, widest);
     }
     if (near.empty() || !(k > 0)) return 0;
     // More than even its widest takes: it is bent as far as that goes, and what is left

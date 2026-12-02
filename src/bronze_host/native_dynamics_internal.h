@@ -52,7 +52,8 @@ struct HostDynamicsStructure {
     bronze::embed::Value raycast(bronze::embed::Value origin, bronze::embed::Value direction,
                                  std::optional<double> maxDistance);
     double press(bronze::embed::Value point, bronze::embed::Value force, std::optional<double> dt);
-    double strike(bronze::embed::Value point, bronze::embed::Value velocity, double mass, std::optional<double> size);
+    double strike(bronze::embed::Value point, bronze::embed::Value velocity, double mass, std::optional<double> size,
+                  std::optional<double> widest);
     bronze::embed::Value pieces();
     bronze::embed::Value pieceCells(int32_t body);
     bronze::embed::Value dents(std::optional<double> from);

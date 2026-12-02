@@ -256,14 +256,16 @@ double HostDynamicsStructure::press(ev::Value point, ev::Value force, std::optio
     return static_cast<double>(s->press(p, f, static_cast<float>(dt.value_or(1.0 / 60.0))));
 }
 
-double HostDynamicsStructure::strike(ev::Value point, ev::Value velocity, double mass, std::optional<double> size) {
+double HostDynamicsStructure::strike(ev::Value point, ev::Value velocity, double mass, std::optional<double> size,
+                                     std::optional<double> widest) {
     ev::Persistent pP(point), vP(velocity);
     float p[3] = {0, 0, 0}, v[3] = {0, 0, 0};
     readVec3(pP.get(), p);
     readVec3(vP.get(), v);
     bro::dynamics::Structure* s = structureOf(worldId, structureId);
     if (!s) return 0;
-    return static_cast<double>(s->strike(p, v, static_cast<float>(mass), static_cast<float>(size.value_or(1.0))));
+    return static_cast<double>(s->strike(p, v, static_cast<float>(mass), static_cast<float>(size.value_or(1.0)),
+                                         static_cast<float>(widest.value_or(0.0))));
 }
 
 ev::Value HostDynamicsStructure::pieces() {

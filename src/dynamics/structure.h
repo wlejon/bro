@@ -172,9 +172,11 @@ public:
     // much sags it and crushes or parts it. Returns the cell, or -1 when none stands there.
     // strike: it meets the structure at `point` going at `velocity` (into it), `mass` kg and
     // `size` m across: a blow like a body's, the dent as wide as it needs and torn only past
-    // the widest. Returns the dent's depth (m; 0: met as a wall).
+    // the widest, `widest` m across at most (<= 0: as wide as a body's goes): a blow held to
+    // a breadth (a ram, a fist) tears through what it cannot dent there, as wide as itself.
+    // Returns the dent's depth (m; 0: met as a wall).
     std::int32_t press(const float point[3], const float force[3], float dt);
-    float strike(const float point[3], const float velocity[3], float mass, float size);
+    float strike(const float point[3], const float velocity[3], float mass, float size, float widest = 0);
 
     // The world's side of it. before: the bodies that are moving, ahead of a step. meet:
     // a body of this structure about to be touched at a point; false lets the other

@@ -148,6 +148,34 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     w.destroy();
 }
 
+// --- a blow held to a breadth tears what a free one only dents ------------------------
+{
+    const make = () => {
+        const w = bro.dynamics.createWorld();
+        w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+        const wall = w.addStructure({
+            members: [
+                { center: [0, -0.4, 0], half: [13, 0.4, 0.6], anchored: true },
+                { center: [0, 6, 0], half: [12, 6, 0.15], mass: 60000, sigma: 3e7, give: 0.3 },
+            ],
+            ties: [[0, 1]],
+        });
+        idle(w, 10);
+        return { w, wall };
+    };
+    const blow = [0, 0, -60], mass = 10000;
+    const free = make();
+    const dFree = free.wall.strike([0, 6, 0.15], blow, mass, 1);
+    for (let i = 0; i < 10; i++) free.w.step(1 / 60);
+    const held = make();
+    const dHeld = held.wall.strike([0, 6, 0.15], blow, mass, 1, 2);
+    for (let i = 0; i < 10; i++) held.w.step(1 / 60);
+    assert(dFree > 0 && free.wall.counts.pieces === 0, 'a free blow dents the wall broad and tears nothing: ' + dFree.toFixed(3));
+    assert(held.wall.counts.pieces > 0, 'the same blow held to 2 m tears through it: ' + held.wall.counts.pieces + ' pieces');
+    free.w.destroy();
+    held.w.destroy();
+}
+
 // --- a slab on four columns ----------------------------------------------------------
 {
     const w = bro.dynamics.createWorld();
