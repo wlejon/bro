@@ -441,8 +441,17 @@ jobs:
           merge-multiple: true
 
       # Re-point the single "nightly" tag/release at this run's commit and
-      # replace its assets. Deleting first (with --cleanup-tag) is the reliable
-      # way to move the tag.
+      # replace its assets, keeping the release itself so /releases/latest and
+      # its download links never go missing mid-publish:
+      #   1. move the tag through the refs API (gh release edit --target only
+      #      names the commit a tag is created at; it never moves one that
+      #      exists);
+      #   2. upload this run's zips (--clobber covers a re-run of the same
+      #      commit on the same day, whose names are identical);
+      #   3. delete every other asset: each zip's name carries its date and
+      #      sha, so --clobber never replaces an earlier night's zip;
+      #   4. update title, notes and Latest.
+      # Uploading before pruning means the release always holds a full set.
       #
       # --latest is explicit and load-bearing: nightly is the only release bro
       # publishes right now, so it must be the one GitHub serves at
@@ -461,7 +470,17 @@ jobs:
 
           JavaScript is compiled by the engine itself: \`bro myapp\` compiles the app's scripts in process, and \`bro --install myapp\` gives it an executable of its own whose scripts are compiled ahead of time on what its first run did. No compiler, linker or toolchain is needed on the machine."
           if gh release view nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release upload nightly artifacts/*.zip --clobber
+            KEEP="$(cd artifacts && ls -1 *.zip)"
+            gh release view nightly --json assets --jq '.assets[].name' |
+              while IFS= read -r asset; do
+                if ! grep -qxF "$asset" <<<"$KEEP"; then
+                  echo "removing stale asset $asset"
+                  gh release delete-asset nightly "$asset" --yes </dev/null
+                fi
+              done
             gh release edit nightly \
               --target "$GITHUB_SHA" \
               --title "Nightly ($(date -u +%Y-%m-%d))" \
