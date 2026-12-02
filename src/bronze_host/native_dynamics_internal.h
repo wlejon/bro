@@ -57,6 +57,8 @@ struct HostDynamicsStructure {
     bronze::embed::Value pieces();
     bronze::embed::Value pieceCells(int32_t body);
     bronze::embed::Value dents(std::optional<double> from);
+    bool open(int32_t member, bronze::embed::Value center, bronze::embed::Value half);
+    bronze::embed::Value openings(std::optional<double> from);
     void drop(int32_t body);
     bronze::embed::Value countsGet();
 };

@@ -121,9 +121,16 @@ struct Joint {
     bool held = true;
 };
 
+// A box in a member's own frame (about its centre as built, along its axes).
+struct LocalBox {
+    V3 c;
+    float h[3] = {0, 0, 0};
+};
+
 struct Member {
     V3 c;                 // centre, world
     float h[3] = {0, 0, 0};
+    std::vector<LocalBox> openings;  // cut through it (Structure::open): no collision there
     Q q;
     V3 min, max;
     float mass = 0;
@@ -191,6 +198,7 @@ struct Structure::Impl {
     structure_detail::V3 hi{-structure_detail::kInf, -structure_detail::kInf, -structure_detail::kInf};
     std::vector<structure_detail::Blow> blows;
     std::vector<structure_detail::Dent> dents;
+    std::vector<std::pair<std::uint32_t, structure_detail::LocalBox>> openings;  // member, box: in the order cut
     // Bodies that spent themselves on a dent in the last step, and the way they struck.
     std::vector<std::pair<std::uint32_t, structure_detail::V3>> halting;
     std::vector<std::uint32_t> yielding;  // joints stretching, overloaded
@@ -291,6 +299,9 @@ struct Structure::Impl {
     std::uint32_t across(const structure_detail::Joint& e, std::uint32_t c) const { return e.a == c ? e.b : e.a; }
     // Where a cell's centre is now, bent.
     structure_detail::V3 at(std::uint32_t c) const { return cells[c].p + cells[c].u; }
+    // What of a cell is solid, in its member's frame as it is now (bent): its box, less its
+    // member's openings (one box when none cuts it).
+    void solid(std::uint32_t c, std::vector<structure_detail::LocalBox>& out) const;
     // A cell moved from where it was: told of, and its member's body redrawn.
     void bent(std::uint32_t c);
     float cost(std::uint32_t c) const;

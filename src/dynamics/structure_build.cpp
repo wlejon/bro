@@ -209,23 +209,79 @@ void Structure::Impl::unhold(Member& m) {
 
 // A member's fixed body: its box while it is whole and straight, else the cells of it that
 // stand, where they are bent to.
+void Structure::Impl::solid(std::uint32_t ci, std::vector<LocalBox>& out) const {
+    const Cell& cell = cells[ci];
+    const Member& m = members[cell.member];
+    const Q in = conj(m.q);
+    out.clear();
+    LocalBox whole;
+    whole.c = rot(in, cell.p - m.c);  // as built: the openings are cut in the member as built
+    for (int k = 0; k < 3; k++) whole.h[k] = cell.h[k];
+    out.push_back(whole);
+    // Each opening it meets takes it apart into the slabs about the opening, on each axis in
+    // turn, and what is left inside the opening goes.
+    std::vector<LocalBox> next;
+    for (const LocalBox& cut : m.openings) {
+        next.clear();
+        for (const LocalBox& b : out) {
+            float lo[3], hi[3], clo[3], chi[3];
+            bool meets = true;
+            for (int k = 0; k < 3; k++) {
+                lo[k] = axisOf(b.c, k) - b.h[k];
+                hi[k] = axisOf(b.c, k) + b.h[k];
+                clo[k] = axisOf(cut.c, k) - cut.h[k];
+                chi[k] = axisOf(cut.c, k) + cut.h[k];
+                meets = meets && clo[k] < hi[k] - 1e-4f && chi[k] > lo[k] + 1e-4f;
+            }
+            if (!meets) {
+                next.push_back(b);
+                continue;
+            }
+            const auto slab = [&](int k, float a, float z) {
+                if (!(z - a > 1e-3f)) return;
+                LocalBox s;
+                float c[3];
+                for (int j = 0; j < 3; j++) {
+                    c[j] = 0.5f * (lo[j] + hi[j]);
+                    s.h[j] = 0.5f * (hi[j] - lo[j]);
+                }
+                c[k] = 0.5f * (a + z);
+                s.h[k] = 0.5f * (z - a);
+                s.c = V3{c[0], c[1], c[2]};
+                next.push_back(s);
+            };
+            for (int k = 0; k < 3; k++) {
+                slab(k, lo[k], std::max(lo[k], clo[k]));
+                slab(k, std::min(hi[k], chi[k]), hi[k]);
+                lo[k] = std::max(lo[k], clo[k]);
+                hi[k] = std::min(hi[k], chi[k]);
+            }
+        }
+        out.swap(next);
+    }
+    const V3 bend = rot(in, cell.u);
+    for (LocalBox& b : out) b.c = b.c + bend;
+}
+
 void Structure::Impl::hold(std::uint32_t mi) {
     Member& m = members[mi];
     std::vector<Part> parts;
-    if (m.standing == m.cells && !m.bent) {
+    if (m.standing == m.cells && !m.bent && m.openings.empty()) {
         Part p;
         for (int k = 0; k < 3; k++) p.h[k] = m.h[k];
         parts.push_back(p);
     } else {
-        const Q in = conj(m.q);
+        std::vector<LocalBox> boxes;
         for (int i = 0; i < m.cells; i++) {
             const std::uint32_t ci = m.cell0 + static_cast<std::uint32_t>(i);
-            const Cell& c = cells[ci];
-            if (c.piece != kStanding) continue;
-            Part p;
-            to(p.c, rot(in, at(ci) - m.c));
-            for (int k = 0; k < 3; k++) p.h[k] = c.h[k];
-            parts.push_back(p);
+            if (cells[ci].piece != kStanding) continue;
+            solid(ci, boxes);
+            for (const LocalBox& b : boxes) {
+                Part p;
+                to(p.c, b.c);
+                for (int k = 0; k < 3; k++) p.h[k] = b.h[k];
+                parts.push_back(p);
+            }
         }
     }
     m.stale = false;
@@ -272,11 +328,27 @@ void Structure::Impl::loose(std::vector<std::uint32_t>&& list, const Pose* old, 
         p.q[3] = m.q.w;
         // A whole member, straight, is one box.
         const std::size_t n = static_cast<std::size_t>(m.cells);
-        if (!m.bent && n > 1 && list[i] == m.cell0 && i + n <= list.size() && list[i + n - 1] == m.cell0 + n - 1) {
+        if (!m.bent && m.openings.empty() && n > 1 && list[i] == m.cell0 && i + n <= list.size() &&
+            list[i + n - 1] == m.cell0 + n - 1) {
             to(p.c, m.c - origin);
             for (int k = 0; k < 3; k++) p.h[k] = m.h[k];
             p.mass = m.mass;
             i += n;
+        } else if (!m.openings.empty()) {
+            // Cut: the solid about its openings, its mass shared by volume.
+            std::vector<LocalBox> boxes;
+            solid(list[i], boxes);
+            float vol = 0;
+            for (const LocalBox& b : boxes) vol += b.h[0] * b.h[1] * b.h[2];
+            for (const LocalBox& b : boxes) {
+                Part q = p;
+                to(q.c, m.c + rot(m.q, b.c) - origin);
+                for (int k = 0; k < 3; k++) q.h[k] = b.h[k];
+                q.mass = vol > 0 ? c.mass * (b.h[0] * b.h[1] * b.h[2]) / vol : 0.0f;
+                parts.push_back(q);
+            }
+            i++;
+            continue;
         } else {
             to(p.c, at(list[i]) - origin);
             for (int k = 0; k < 3; k++) p.h[k] = c.h[k];

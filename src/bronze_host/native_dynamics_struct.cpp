@@ -306,6 +306,30 @@ ev::Value HostDynamicsStructure::dents(std::optional<double> from) {
     return makeF32Array(v);
 }
 
+bool HostDynamicsStructure::open(int32_t member, ev::Value center, ev::Value half) {
+    ev::Persistent cP(center), hP(half);
+    float c[3] = {0, 0, 0}, h[3] = {0, 0, 0};
+    readVec3(cP.get(), c);
+    readVec3(hP.get(), h);
+    bro::dynamics::Structure* s = structureOf(worldId, structureId);
+    return s && member >= 0 && s->open(static_cast<std::uint32_t>(member), c, h);
+}
+
+ev::Value HostDynamicsStructure::openings(std::optional<double> from) {
+    std::vector<float> v;
+    if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
+        std::vector<bro::dynamics::OpeningInfo> os;
+        s->openings(os);
+        const std::size_t first = static_cast<std::size_t>(std::max(0.0, from.value_or(0.0)));
+        for (std::size_t i = first; i < os.size(); ++i) {
+            const auto& o = os[i];
+            v.insert(v.end(), {static_cast<float>(o.member), o.center[0], o.center[1], o.center[2], o.half[0],
+                               o.half[1], o.half[2]});
+        }
+    }
+    return makeF32Array(v);
+}
+
 void HostDynamicsStructure::drop(int32_t body) {
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) s->drop(rawId(body));
 }
@@ -346,6 +370,8 @@ void installDynamicsStructureClass() {
         .method<&S::pieces>("pieces")
         .method<&S::pieceCells>("pieceCells")
         .method<&S::dents>("dents")
+        .method<&S::open>("open")
+        .method<&S::openings>("openings")
         .method<&S::drop>("drop")
         .prop<&S::countsGet>("counts")
         .install();

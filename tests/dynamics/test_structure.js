@@ -197,6 +197,38 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     w.destroy();
 }
 
+// --- a window opened: its pane gone, the wall about it whole -------------------------
+{
+    const w = bro.dynamics.createWorld();
+    w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+    const wall = w.addStructure({
+        chunk: 2,
+        members: [
+            { center: [0, -0.4, 0], half: [13, 0.4, 0.6], anchored: true },
+            { center: [0, 6, 0], half: [12, 6, 0.15], mass: 60000 },
+        ],
+        ties: [[0, 1]],
+    });
+    idle(w, 10);
+    const all = wall.counts.standing;
+    // A 1.4 x 1.6 m window at (1, 4.5), through the wall's thickness and a little past.
+    assert(wall.open(1, [-6, 3, 0], [0.5, 0.5, 0.5]) === true, 'an opening in the member');
+    assert(wall.open(9, [0, 0, 0], [1, 1, 1]) === false, 'none in a member that is not');
+    assert(wall.open(1, [40, 0, 0], [1, 1, 1]) === false, 'none off it');
+    assert(wall.openings().length === 7, 'one kept: ' + wall.openings().length / 7);
+    wall.open(1, [1, -1.5, 0], [0.7, 0.8, 0.3]);
+    assert(wall.raycast([1, 4.5, 5], [0, 0, -1], 20) === null, 'a ray through the window meets nothing');
+    assert(wall.raycast([-1, 4.5, 5], [0, 0, -1], 20) !== null, 'one beside it meets the wall');
+    assert(wall.raycast([1, 0.5, 5], [0, 0, -1], 20) !== null, 'and one under it');
+    const through = w.addSphere({ radius: 0.3, position: [1, 4.6, 1], mass: 20, velocity: [0, 0, -8] });
+    const beside = w.addSphere({ radius: 0.3, position: [-2.5, 4.6, 1], mass: 20, velocity: [0, 0, -8] });
+    idle(w, 90);
+    assert(w.pose(through)[2] < -1, 'a ball through the window goes in: z ' + w.pose(through)[2].toFixed(2));
+    assert(w.pose(beside)[2] > 0, 'one at the wall beside it is stopped: z ' + w.pose(beside)[2].toFixed(2));
+    assert(wall.counts.standing === all, 'and the wall is whole: ' + wall.counts.standing + ' of ' + all);
+    w.destroy();
+}
+
 // --- a slab on four columns ----------------------------------------------------------
 {
     const w = bro.dynamics.createWorld();

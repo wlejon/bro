@@ -499,6 +499,33 @@ class Structure {
      */
     dents(from) {}
 
+    /**
+     * Cuts a box out of member `member` (a window's pane broken, a doorway):
+     * `center` from the member's centre as built and `half` along its axes,
+     * both in the frame the member was given in. What is in it is gone: what
+     * meets the member passes through there, raycast() sees through it, and a
+     * piece of the member torn loose keeps the hole. The member holds what it
+     * held. Past the member's faces it cuts nothing more, so a box a little
+     * thicker than a wall goes clean through it.
+     * @example
+     * // A 1.4 x 1.6 m window through a 0.3 m wall, member 1, 1 m right of and
+     * // 1.5 m below its middle.
+     * wall.open(1, [1, -1.5, 0], [0.7, 0.8, 0.3]);
+     * @param {number} member
+     * @param {number[]} center
+     * @param {number[]} half
+     * @returns {boolean} false for no such member, or a box that misses it
+     */
+    open(member, center, half) {}
+
+    /**
+     * The openings cut (open()), in the order cut, from the `from`th (default
+     * 0), seven numbers each: the member, the centre (3) and half (3) as given.
+     * @param {number} [from]
+     * @returns {Float32Array}
+     */
+    openings(from) {}
+
     /** The cells the last step crushed. @returns {Int32Array} */
     crushed() {}
 

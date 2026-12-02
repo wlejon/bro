@@ -107,6 +107,14 @@ struct DentInfo {
     float depth = 0;
 };
 
+// A box cut through a member (Structure::open): about `center` from the member's centre as
+// built, `half` along its axes.
+struct OpeningInfo {
+    std::uint32_t member = 0;
+    float center[3] = {0, 0, 0};
+    float half[3] = {0, 0, 0};
+};
+
 // Cells that came loose together: one body.
 struct PieceInfo {
     std::uint32_t body = 0;
@@ -177,6 +185,13 @@ public:
     // (one cell at the least: a small one breaks out the cell it meets), and what tore goes on
     // with what the dent left of the blow, as a body's would.
     // Returns the dent's depth (m; 0: met as a wall).
+    // open: cuts a box out of a member (a window's pane broken, a door): about `center` from
+    // its centre as built and `half` along its axes. What is in it is gone, to what meets the
+    // member, to raycast, and from a piece of it torn loose; the member holds what it held.
+    // False for no such member, or a box that misses it.
+    bool open(std::uint32_t member, const float center[3], const float half[3]);
+    // Every opening cut, in the order cut.
+    void openings(std::vector<OpeningInfo>& out) const;
     std::int32_t press(const float point[3], const float force[3], float dt);
     float strike(const float point[3], const float velocity[3], float mass, float size, float widest = 0);
 

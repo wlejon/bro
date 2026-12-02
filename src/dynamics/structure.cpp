@@ -181,15 +181,52 @@ RayHit Structure::raycast(const float origin[3], const float dir[3], float maxDi
             }
             to(out.normal, n);
         };
+        std::vector<LocalBox> boxes;
         for (int i = 0; i < m.cells; i++) {
             const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
             if (s.cells[c].piece != kStanding) continue;
             float tc;
             int fc;
-            if (box(lo, ld, rot(in, s.at(c) - m.c), s.cells[c].h, tc, fc) && tc < best) take(c, tc, fc);
+            if (m.openings.empty()) {
+                if (box(lo, ld, rot(in, s.at(c) - m.c), s.cells[c].h, tc, fc) && tc < best) take(c, tc, fc);
+                continue;
+            }
+            s.solid(c, boxes);
+            for (const LocalBox& b : boxes) {
+                if (box(lo, ld, b.c, b.h, tc, fc) && tc < best) take(c, tc, fc);
+            }
         }
     }
     return out;
+}
+
+bool Structure::open(std::uint32_t member, const float center[3], const float half[3]) {
+    Impl& s = *impl_;
+    if (member >= s.members.size()) return false;
+    Member& m = s.members[member];
+    LocalBox b;
+    b.c = from(center);
+    for (int k = 0; k < 3; k++) {
+        b.h[k] = std::max(0.0f, half[k]);
+        // (Only what it cuts of the member: past its faces it cuts nothing more.)
+        const float lo = std::max(axisOf(b.c, k) - b.h[k], -m.h[k]), hi = std::min(axisOf(b.c, k) + b.h[k], m.h[k]);
+        if (!(hi - lo > 1e-3f)) return false;
+    }
+    m.openings.push_back(b);
+    s.openings.push_back({member, b});
+    if (m.body != kWorld) m.stale = true;
+    return true;
+}
+
+void Structure::openings(std::vector<OpeningInfo>& out) const {
+    out.clear();
+    for (const auto& [mi, b] : impl_->openings) {
+        OpeningInfo o;
+        o.member = mi;
+        to(o.center, b.c);
+        for (int k = 0; k < 3; k++) o.half[k] = b.h[k];
+        out.push_back(o);
+    }
 }
 
 bool Structure::cell(std::uint32_t c, float built[3], float bent[3]) const {
