@@ -107,10 +107,14 @@ std::string canonicalPath(const std::string& path) {
 // canonicalPath for the check every fs call makes, cheaply: the folder is
 // resolved once and cached (weakly_canonical opens the path, ~50 us a call on
 // Windows), and only the leaf is looked at each time, with one lstat; a leaf
-// that is a link (or a reparse point) is resolved in full. A folder replaced
-// by a link after it was cached is resolved as it was: the cache is dropped
-// whenever the grants change, and is no defence against an app racing its
-// own checks (the open after a check can race it anyway).
+// that is a link (or a reparse point) is resolved in full. Replacing a folder
+// (removing or renaming it, making a link or junction in its place) is a
+// write the app is checked for, and that check drops every cached folder at
+// or under the written path (forgetDirsUnder), so a folder the app turned
+// into a link is resolved again, through the link, at its next use. The
+// cache is also dropped whenever the grants change. It is no defence against
+// an app racing its own checks from two threads (the open after a check can
+// race it anyway).
 std::mutex g_dirCacheMu;
 std::unordered_map<std::string, std::string>& dirCache() {
     static auto* m = new std::unordered_map<std::string, std::string>();
@@ -156,6 +160,18 @@ bool pathWithin(const std::string& path, const std::string& root) {
     if (root.empty()) return false;
     if (path.size() < root.size() || path.compare(0, root.size(), root) != 0) return false;
     return path.size() == root.size() || root.back() == '/' || path[root.size()] == '/';
+}
+
+// A write at `checked` (checkedPath's form) may replace that path, and with
+// it every folder below it: drop each cached folder that resolved to one of
+// them. Compared on the resolved side, so a write through another spelling
+// of the same folder (a link to it, different case) drops it as well.
+void forgetDirsUnder(const std::string& checked) {
+    std::lock_guard<std::mutex> lock(g_dirCacheMu);
+    for (auto it = dirCache().begin(); it != dirCache().end();) {
+        if (pathWithin(it->second, checked)) it = dirCache().erase(it);
+        else ++it;
+    }
 }
 
 bool envAlwaysVisible(std::string_view n) {
@@ -537,6 +553,8 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
     }
     // Resolved outside the lock: no filesystem call is made holding it.
     const std::string p = checkedPath(path);
+    // What this write replaces is resolved afresh from now on.
+    if (write) forgetDirsUnder(p);
     {
         std::lock_guard<std::mutex> lock(mu_);
         // Linux's view of processes as files: this process's own memory and

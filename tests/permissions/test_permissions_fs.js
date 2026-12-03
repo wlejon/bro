@@ -111,6 +111,25 @@ const refusedFiles = (msg) => typeof msg === 'string' && msg !== 'ok' && /files/
     }
 }
 
+// ---- a folder the app used, replaced by the app with a link -----------------------
+{
+    // The app writes into a folder of its own (the check resolves that folder
+    // once and caches it), then removes the folder and puts a junction to the
+    // outside folder in its place. A write through it is a write outside.
+    const r = run(
+        'const swap = path.join(bro.app.dataDir, "swap");\n' +
+        'attempt("before", () => { fs.mkdirSync(swap, { recursive: true }); fs.writeFileSync(path.join(swap, "a.txt"), "x"); });\n' +
+        'attempt("swapped", () => { fs.rmSync(swap, { recursive: true, force: true }); fs.symlinkSync(P.outside, swap, "junction"); });\n' +
+        'attempt("through", () => fs.writeFileSync(path.join(swap, "b.txt"), "x"));\n');
+    assert(r.before === 'ok', 'the app writes in its own folder: ' + r.before);
+    if (r.swapped === 'ok') {
+        assert(refusedFiles(r.through), 'writing through a folder the app replaced with a link is refused: ' + r.through);
+        assert(!fs.existsSync(path.join(outside, 'b.txt')), 'nothing was written through the swapped folder');
+    } else {
+        console.log('test_permissions_fs: the app could not make the link (' + r.swapped + '); the swap is not tested');
+    }
+}
+
 // ---- picked by the user -------------------------------------------------------------
 {
     const pickedFile = path.join(home, 'picked.txt');
