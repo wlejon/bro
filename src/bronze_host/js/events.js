@@ -329,6 +329,15 @@
         }
     }
 
+    // CSSOM View 4.2: a MediaQueryList's change (host_matchmedia.cpp).
+    class MediaQueryListEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.media = str(opts, 'media', '');
+            this.matches = flag(opts, 'matches');
+        }
+    }
+
     g.UIEvent = UIEvent;
     g.MouseEvent = MouseEvent;
     g.KeyboardEvent = KeyboardEvent;
@@ -349,6 +358,7 @@
     g.ProgressEvent = ProgressEvent;
     g.PromiseRejectionEvent = PromiseRejectionEvent;
     g.StorageEvent = StorageEvent;
+    g.MediaQueryListEvent = MediaQueryListEvent;
 
     if (typeof g.TouchEvent === 'function' && g.TouchEvent.prototype) {
         Object.setPrototypeOf(g.TouchEvent.prototype, UIEvent.prototype);

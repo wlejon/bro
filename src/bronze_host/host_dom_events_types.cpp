@@ -56,45 +56,8 @@ void installDomEventTypes() {
     g_keyboardEventClass.bind("KeyboardEvent");
     g_wheelEventClass.bind("WheelEvent");
     g_focusEventClass.bind("FocusEvent");
+    // bronze's builtin CustomEvent, always installed.
     g_customEventClass.bind("CustomEvent");
-
-    // If CustomEvent is not yet branded, install it with proper prototype chaining
-    if (!g_customEventClass.prototype().isObject()) {
-        g_customEventClass.install(
-            "CustomEvent", 1,
-            [](Value, std::span<const Value> a) -> Value {
-                if (a.empty()) return ev::throwTypeError("Failed to construct 'CustomEvent': 1 argument required");
-                std::string type = ev::toUtf8(a[0]);
-                Value inst = g_customEventClass.make(nullptr, [](void*) {});
-                ObjectBuilder b(inst);
-                b.set("type", ev::fromUtf8(type));
-                b.set("bubbles", ev::fromBool(false));
-                b.set("cancelable", ev::fromBool(false));
-                b.set("composed", ev::fromBool(false));
-                b.set("detail", ev::null());
-                if (a.size() > 1 && ev::isObject(a[1])) {
-                    // Read through the argument slot each time: b.set
-                    // allocates, and a raw copy of a[1] would go stale.
-                    Value bub = ev::getProperty(a[1], "bubbles");
-                    if (!ev::isUndefined(bub)) b.set("bubbles", ev::fromBool(ev::toBool(bub)));
-                    Value canc = ev::getProperty(a[1], "cancelable");
-                    if (!ev::isUndefined(canc)) b.set("cancelable", ev::fromBool(ev::toBool(canc)));
-                    Value comp = ev::getProperty(a[1], "composed");
-                    if (!ev::isUndefined(comp)) b.set("composed", ev::fromBool(ev::toBool(comp)));
-                    Value det = ev::getProperty(a[1], "detail");
-                    if (!ev::isUndefined(det)) b.set("detail", det);
-                }
-                return b.get();
-            },
-            nullptr);
-        ev::GlobalValue evt = ev::globalValue("Event");
-        if (evt.found && ev::isFunction(evt.value)) {
-            Value evtProto = ev::getProperty(evt.value, "prototype");
-            if (ev::isObject(evtProto)) {
-                ev::setPrototype(g_customEventClass.prototype(), evtProto);
-            }
-        }
-    }
 }
 
 int legacyKeyCodeFor(const std::string& code, const std::string& key) {

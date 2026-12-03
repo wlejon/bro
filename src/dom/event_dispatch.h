@@ -29,6 +29,15 @@ void setAttributeHandlerHook(AttributeHandlerHook hook);
 /// Dispatches an event directly at window listeners on the given document.
 void dispatchWindowEvent(Document* doc, Event& event);
 
+class Node;
+
+/// DOM 2.9 composedPath() of an event being dispatched: the nodes of its path
+/// from the target out, then the document and the window when the path
+/// reaches them (`reachesDocument` / `reachesWindow`), less the nodes inside
+/// a closed shadow tree the current target is not in. Empty, both flags
+/// false, for an event that is not being dispatched.
+std::vector<Node*> composedPath(const Event& event, Document*& reachesDocument, bool& reachesWindow);
+
 /// Sets `doc`'s readiness (Document::readyState) to `state` and fires
 /// `readystatechange` at the document, as HTML's "update the current document
 /// readiness" does. Nothing happens when the document is already in `state`.

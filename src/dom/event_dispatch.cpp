@@ -6,6 +6,7 @@
 #include "dom/node_handle.h"
 #include "dom/shadow_root.h"
 
+#include <algorithm>
 namespace bro::dom {
 
 namespace {
@@ -155,6 +156,41 @@ void setAttributeHandlerHook(AttributeHandlerHook hook) {
 
 namespace {
 
+// The path of each event being dispatched, innermost dispatch last (a
+// listener may dispatch another event), for composedPath(). Handles, so a
+// listener that removes a node on the path leaves it unresolvable rather than
+// dangling.
+struct DispatchRecord {
+    const Event* event = nullptr;
+    std::vector<NodeHandle<Node>> nodes;
+    Document* document = nullptr;  // the path reaches it (and the window)
+    bool window = false;
+};
+
+std::vector<DispatchRecord>& dispatchRecords() {
+    static auto* records = new std::vector<DispatchRecord>();
+    return *records;
+}
+
+// Pushes for the dispatch's duration, pops on the way out, a throw included.
+struct DispatchRecordScope {
+    explicit DispatchRecordScope(DispatchRecord record) { dispatchRecords().push_back(std::move(record)); }
+    ~DispatchRecordScope() { dispatchRecords().pop_back(); }
+    DispatchRecordScope(const DispatchRecordScope&) = delete;
+    DispatchRecordScope& operator=(const DispatchRecordScope&) = delete;
+};
+
+// The closed shadow roots `n` sits inside, out to its document.
+void closedRootsOf(Node* n, std::vector<const ShadowRoot*>& out) {
+    while (n) {
+        while (n->parentNode()) n = n->parentNode();
+        auto* sr = dynamic_cast<ShadowRoot*>(n);
+        if (!sr) return;
+        if (sr->mode() == ShadowRoot::Mode::Closed) out.push_back(sr);
+        n = sr->host();
+    }
+}
+
 static bool isRootedInDocument(const Node* rootNode, const Document* doc) {
     if (!rootNode || !doc) return false;
     return rootNode == doc->documentElement();
@@ -170,6 +206,14 @@ void dispatchAlongPath(Node* target, Document* targetDoc, Event& event) {
     const bool connectedToWindow = !stoppedAtShadowBoundary && isRootedInDocument(rawOutermost, targetDoc);
     Document* doc = connectedToWindow ? targetDoc : nullptr;
     NodeHandle<Node> outermostHandle = path.back().retargetedTarget;
+
+    DispatchRecord record;
+    record.event = &event;
+    record.nodes.reserve(path.size());
+    for (const EventPathEntry& e : path) record.nodes.push_back(e.node);
+    record.document = doc;
+    record.window = doc != nullptr;
+    DispatchRecordScope recordScope(std::move(record));
 
     auto dispatchStep = [&](const EventPathEntry& e, int phase) {
         Node* n = e.node.get();
@@ -239,6 +283,10 @@ void dispatchWindowEvent(Document* doc, Event& event) {
     event.setTargetToWindow();
     event.setCurrentTargetToWindow();
     event.setEventPhase(AT_TARGET);
+    DispatchRecord record;
+    record.event = &event;
+    record.window = true;
+    DispatchRecordScope recordScope(std::move(record));
     auto& list = doc->windowListeners();
     auto snapshot = list.snapshot(event.type());
     for (auto& entry : snapshot) {
@@ -249,6 +297,39 @@ void dispatchWindowEvent(Document* doc, Event& event) {
     }
     event.setCurrentTarget(nullptr);
     event.setEventPhase(0);
+}
+
+std::vector<Node*> composedPath(const Event& event, Document*& reachesDocument, bool& reachesWindow) {
+    reachesDocument = nullptr;
+    reachesWindow = false;
+    std::vector<Node*> out;
+    const auto& records = dispatchRecords();
+    for (auto it = records.rbegin(); it != records.rend(); ++it) {
+        if (it->event != &event) continue;
+        // The current target's closed shadow trees are the ones it may see
+        // into; a node in any other closed tree is hidden.
+        std::vector<const ShadowRoot*> visible;
+        Node* current = event.currentTargetRoot();
+        if (!current) current = event.currentTarget();
+        if (current) closedRootsOf(current, visible);
+        std::vector<const ShadowRoot*> roots;
+        for (const NodeHandle<Node>& h : it->nodes) {
+            Node* n = h.get();
+            if (!n) continue;
+            roots.clear();
+            closedRootsOf(n, roots);
+            // A closed root counts as inside its own tree (closedRootsOf).
+            bool hidden = false;
+            for (const ShadowRoot* r : roots) {
+                if (std::find(visible.begin(), visible.end(), r) == visible.end()) hidden = true;
+            }
+            if (!hidden) out.push_back(n);
+        }
+        reachesDocument = Document::isLiveDocument(it->document) ? it->document : nullptr;
+        reachesWindow = it->window;
+        break;
+    }
+    return out;
 }
 
 void advanceDocumentReadiness(Document* doc, const char* state) {

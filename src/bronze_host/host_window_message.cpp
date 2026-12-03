@@ -116,7 +116,8 @@ void dispatchMessageEvent(dom::Document* target, const ev::Persistent& data, con
 
     // The listeners registered on THIS document's window, handed this same
     // MessageEvent object (host_dom_events.cpp's provided-event path).
-    hostDispatchToWindowOf(target ? target : (hostEngine() ? hostEngine()->document() : nullptr), evtP.get());
+    hostDispatchToWindowOf(target ? target : (hostEngine() ? hostEngine()->document() : nullptr), evtP.get(),
+                           /*trusted=*/true);
 }
 
 Value windowPostMessage(Value, std::span<const Value> a) {

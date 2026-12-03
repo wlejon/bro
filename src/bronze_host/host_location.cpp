@@ -107,25 +107,24 @@ SessionHistory& historyOf(dom::Document* doc) {
     return *std::static_pointer_cast<SessionHistory>(slot);
 }
 
-// Fires `type` at the document's window with the caller's fields on the event
-// object (PopStateEvent's state, HashChangeEvent's URLs).
-void fireWindowEvent(dom::Document* doc, const char* type,
+// Fires a trusted `type` event of class `className` at the document's window,
+// the caller's fields its init (PopStateEvent's state, HashChangeEvent's URLs).
+void fireWindowEvent(dom::Document* doc, const char* className, const char* type,
                      const std::vector<std::pair<const char*, Value>>& fields) {
     std::vector<ev::Persistent> values;
     for (const auto& f : fields) values.emplace_back(f.second);
-    ev::Persistent typeV(ev::fromUtf8(type));
-    ev::Persistent desc(ev::createObject());
-    desc.set(ev::setProperty(desc.get(), "type", typeV.get()));
+    ev::Persistent init(ev::createObject());
     for (size_t i = 0; i < fields.size(); ++i) {
-        desc.set(ev::setProperty(desc.get(), fields[i].first, values[i].get()));
+        init.set(ev::setProperty(init.get(), fields[i].first, values[i].get()));
     }
-    hostDispatchToWindowOf(doc, desc.get());
+    ev::Persistent evt(hostMakeEvent(className, type, init.get()));
+    if (ev::isObject(evt.get())) hostDispatchToWindowOf(doc, evt.get(), /*trusted=*/true);
 }
 
 void fireHashChange(dom::Document* doc, const std::string& oldUrl, const std::string& newUrl) {
     ev::Persistent oldV(ev::fromUtf8(oldUrl));
     ev::Persistent newV(ev::fromUtf8(newUrl));
-    fireWindowEvent(doc, "hashchange", {{"oldURL", oldV.get()}, {"newURL", newV.get()}});
+    fireWindowEvent(doc, "HashChangeEvent", "hashchange", {{"oldURL", oldV.get()}, {"newURL", newV.get()}});
 }
 
 // Adds (or, `replace`, replaces) the current entry with one for `url` and
@@ -261,7 +260,7 @@ Value traverse(dom::Document* doc, int delta) {
     h.index = static_cast<size_t>(target);
     auto entry = h.entries[h.index];  // kept: a listener may push entries
     doc->setUrl(entry->url);
-    fireWindowEvent(doc, "popstate", {{"state", entry->state.get()}});
+    fireWindowEvent(doc, "PopStateEvent", "popstate", {{"state", entry->state.get()}});
     if (entry->url != oldUrl && withoutFragment(entry->url) == withoutFragment(oldUrl)) {
         fireHashChange(doc, oldUrl, entry->url);
     }

@@ -128,6 +128,18 @@ void installDomListInterfaces() {
     g_domTokenListClass.install("DOMTokenList", 0, illegalListConstructor, decorateDomTokenListProto);
     g_domStringMapClass.install("DOMStringMap", 0, illegalListConstructor, nullptr);
     g_mediaQueryListClass.install("MediaQueryList", 0, illegalListConstructor, nullptr);
+    // A MediaQueryList is an EventTarget (host_matchmedia.cpp).
+    ev::GlobalValue et = ev::globalValue("EventTarget");
+    if (et.found && ev::isFunction(et.value)) {
+        ev::Persistent etCtor(et.value);
+        ev::Persistent etProto(ev::getProperty(etCtor.get(), "prototype"));
+        if (ev::isObject(etProto.get())) {
+            ev::Persistent mqlProto(g_mediaQueryListClass.prototype());
+            ev::setPrototype(mqlProto.get(), etProto.get());
+            ev::Persistent mqlCtor(g_mediaQueryListClass.constructor());
+            ev::setPrototype(mqlCtor.get(), etCtor.get());
+        }
+    }
 }
 
 Value domTokenListProto() { return g_domTokenListClass.prototype(); }

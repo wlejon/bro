@@ -31,24 +31,27 @@
  *   });
  */
 
-// ── Dictionaries ─────────────────────────────────────────────────────────────
-
-/**
- * Event object dispatched to MediaQueryList change event listeners.
- * @typedef {Object} MediaQueryListEvent
- * @property {string} [type] -  Event type string ("change").
- * @property {boolean} [matches] -  Whether the media query matches current document media context.
- * @property {string} [media] -  The serialized media query string.
- * @property {MediaQueryList} [target] -  Target MediaQueryList object.
- * @property {MediaQueryList} [currentTarget] -  Current target MediaQueryList object.
- */
-
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
 
 /**
- * Stores information on a media query applied to a document, with support for real-time listener updates.
+ * The event a MediaQueryList dispatches when its query starts or stops
+ * matching: a real Event (every Event member works, `target` and
+ * `currentTarget` are the list), constructible as
+ * `new MediaQueryListEvent('change', {matches, media})`.
  */
-class MediaQueryList {
+class MediaQueryListEvent extends Event {
+  /** Whether the query matches now. @readonly @type {boolean} */
+  matches;
+  /** The serialized media query string. @readonly @type {string} */
+  media;
+}
+
+/**
+ * Stores information on a media query applied to a document, with support for
+ * real-time listener updates. An EventTarget: addEventListener's options
+ * (once, signal, capture) and dispatchEvent are EventTarget's own.
+ */
+class MediaQueryList extends EventTarget {
 
   /**
    * Evaluates if the current document media context matches the media query.
@@ -65,7 +68,9 @@ class MediaQueryList {
   media;
 
   /**
-   * Event handler called when the matching status changes.
+   * Event handler called when the matching status changes. Registered as a
+   * listener the first time it is set, so it runs in that place among the
+   * addEventListener listeners.
    * @type {EventHandler}
    */
   onchange;

@@ -125,7 +125,7 @@ dom::Document* listenerRealm(const ListenerRef& ref);
 Value hostDispatchToElement(ElementSource source, const char* what, Value desc);
 // shadowRoot.dispatchEvent(event): the root is the target (host_dom_events.cpp).
 Value hostDispatchToShadowRoot(dom::ShadowRoot* root, Value desc);
-Value hostDispatchToWindow(Value desc);
+Value hostDispatchToWindow(Value desc, bool trusted = false);
 // element.focus()'s steps (host_element_interaction.cpp): focus, blur,
 // focusin, focusout. A no-op for an inert element (outside a modal dialog).
 void hostFocusElement(dom::Element* el);
@@ -134,6 +134,14 @@ void hostFocusElement(dom::Element* el);
 // would; a target other than _self/_parent/_top opens as window.open.
 void hostFollowHyperlink(dom::Element* anchor);
 // The same at one document's window — a secondary window's, an iframe's.
-Value hostDispatchToWindowOf(dom::Document* doc, Value desc);
+// `trusted`: the event comes from the user agent, not the page (a storage
+// change, a navigation, a cross-window message), so `isTrusted` is true.
+Value hostDispatchToWindowOf(dom::Document* doc, Value desc, bool trusted = false);
+// A real event of the page's class `className` (StorageEvent,
+// MediaQueryListEvent, ...): `new className(type, init)`, so it answers the
+// whole Event surface, which a host-made object only resembling one cannot
+// (Event's members refuse any other receiver). Undefined, the error
+// reported, when the class is missing or its constructor throws.
+Value hostMakeEvent(const char* className, const char* type, Value init);
 
 }  // namespace bro::bronze_host

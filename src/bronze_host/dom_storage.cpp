@@ -167,11 +167,8 @@ static void dispatchStorageEvent(bool isSession,
                                  const std::string* key,
                                  const std::string* oldVal,
                                  const std::string* newVal) {
+    // The StorageEventInit; the event is a real StorageEvent made from it.
     ObjectBuilder evObj;
-    evObj.set("type", ev::fromUtf8("storage"));
-    evObj.set("bubbles", ev::fromBool(false));
-    evObj.set("cancelable", ev::fromBool(false));
-    evObj.set("isTrusted", ev::fromBool(true));
     if (key) {
         evObj.set("key", ev::fromUtf8(*key));
     } else {
@@ -203,16 +200,8 @@ static void dispatchStorageEvent(bool isSession,
         evObj.set("storageArea", ev::null());
     }
 
-    // The event object is re-read from its builder after the constructor
-    // lookup, which may allocate.
-    ev::GlobalValue seCtor = ev::globalValue("StorageEvent");
-    if (seCtor.found && ev::isObject(seCtor.value)) {
-        Value proto = ev::getProperty(seCtor.value, "prototype");
-        if (ev::isObject(proto)) {
-            evObj.obj.set(ev::setPrototype(evObj.get(), proto));
-        }
-    }
-    hostDispatchToWindow(evObj.get());
+    ev::Persistent evt(hostMakeEvent("StorageEvent", "storage", evObj.get()));
+    if (ev::isObject(evt.get())) hostDispatchToWindow(evt.get(), /*trusted=*/true);
 }
 
 namespace {

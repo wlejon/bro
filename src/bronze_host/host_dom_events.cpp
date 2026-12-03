@@ -51,6 +51,7 @@
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
 #include "dom/shadow_root.h"
+#include "util/log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -145,6 +146,23 @@ void installEventPropagationMethods(ObjectBuilder& b, const LiveEventPtr& live) 
         if (!live->ev) return staleEventThrow("stopImmediatePropagation");
         live->ev->stopImmediatePropagation();
         return ev::undefined();
+    });
+    // The path the dispatch walks (dom::composedPath), read when called: the
+    // current target decides which closed shadow trees it may see into.
+    // Empty once the listener has returned, as for an event not dispatched.
+    b.def("composedPath", 0, [live](Value, std::span<const Value>) {
+        ArrayBuilder arr;
+        if (!live->ev) return arr.get();
+        dom::Document* doc = nullptr;
+        bool window = false;
+        const std::vector<dom::Node*> nodes = dom::composedPath(*live->ev, doc, window);
+        for (dom::Node* n : nodes) {
+            if (n->nodeType() == dom::NodeType::Element) arr.push(describeTarget(static_cast<dom::Element*>(n)));
+            else arr.push(hostNodeValue(n));
+        }
+        if (doc) arr.push(hostDocumentValue(doc));
+        if (window) arr.push(windowObjectValue());
+        return arr.get();
     });
 }
 
@@ -480,7 +498,8 @@ Value decorateProvidedEventValue(Value provided, dom::Event& e, const LiveEventP
 void finishProvidedEventValue(Value providedIn, const dom::Event& e) {
     ev::Persistent provided(providedIn);
     for (const char* key : {"currentTarget", "eventPhase", "defaultPrevented", "isTrusted",
-                            "preventDefault", "stopPropagation", "stopImmediatePropagation"}) {
+                            "preventDefault", "stopPropagation", "stopImmediatePropagation",
+                            "composedPath"}) {
         ev::deleteProperty(provided.get(), key);
     }
     {
@@ -942,18 +961,37 @@ Value hostDispatchToShadowRoot(dom::ShadowRoot* root, Value desc) {
 // Every realm shares one `window` object, so dispatching at "the" window has
 // to mean this one — the main document's listeners are not a secondary
 // window's.
-Value hostDispatchToWindow(Value desc) {
+Value hostDispatchToWindow(Value desc, bool trusted) {
     engine::Engine* engine = hostEngine();
     if (!engine) return ev::throwError("window.dispatchEvent: no engine");
     dom::Document* doc = currentHostDocument();
-    return hostDispatchToWindowOf(doc ? doc : engine->document(), desc);
+    return hostDispatchToWindowOf(doc ? doc : engine->document(), desc, trusted);
 }
 
-Value hostDispatchToWindowOf(dom::Document* doc, Value desc) {
+Value hostMakeEvent(const char* className, const char* type, Value init) {
+    ev::Persistent initP(init);
+    ev::GlobalValue cls = ev::globalValue(className);
+    if (!cls.found || !ev::isFunction(cls.value)) {
+        LOG_ERROR("[bronze:event] %s is not installed", className);
+        return ev::undefined();
+    }
+    ev::Persistent ctor(cls.value);
+    ev::Persistent typeV(ev::fromUtf8(type));
+    Value args[2] = {typeV.get(), initP.get()};
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 2));
+    if (made.thrown) {
+        reportBronzeError(className, made.value);
+        return ev::undefined();
+    }
+    return made.value;
+}
+
+Value hostDispatchToWindowOf(dom::Document* doc, Value desc, bool trusted) {
     // Rooted first: readEventSpec reads properties, which allocates.
     ev::Persistent descRoot(desc);
     EventSpec spec;
     if (!readEventSpec(descRoot.get(), "window", spec)) return ev::undefined();
+    if (trusted) spec.isTrusted = true;
     if (!doc) return ev::throwError("window.dispatchEvent: no document");
     return ev::fromBool(dispatchEventSpec(spec, [doc, &descRoot](dom::Event& evt) {
         {

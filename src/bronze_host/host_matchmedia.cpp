@@ -18,64 +18,53 @@
 
 namespace bro::bronze_host {
 
-namespace {
+// A MediaQueryList is a real EventTarget (bronze's builtin, whose
+// addEventListener / removeEventListener / dispatchEvent work only on one),
+// given MediaQueryList's prototype, which inherits EventTarget's. A change is
+// a MediaQueryListEvent dispatched at it; `onchange` is an event handler, so
+// it is a listener registered the first time it is set, in its place among
+// the others (HTML 8.1.8.1); addListener / removeListener are the legacy
+// spellings of add/removeEventListener('change', fn).
 
-struct MqlListener {
-    // Identity for the abort callback, which outlives any address the
-    // listener function had when it was registered (the collector moves it).
-    uint64_t key = 0;
-    ev::Persistent fn;
-    bool once = false;
-    bool capture = false;
-    bool hasSignal = false;
-    ev::Persistent signal;
-    ev::Persistent abortCb;
-};
+namespace {
 
 struct MqlState {
     uint64_t id = 0;
     dom::Document* doc = nullptr;
     std::string media;
     bool lastMatches = false;
-    std::vector<MqlListener> listeners;
     ev::Persistent onchange;
+    bool onchangeRegistered = false;
     ev::Persistent mqlObj;
 };
 
 static uint64_t s_nextMqlId = 1;
-static uint64_t s_nextListenerKey = 1;
 static std::unordered_map<uint64_t, std::shared_ptr<MqlState>> s_mqlStates;
+
+// self.<method>('change', fn), a throw passed on to the caller.
+Value forwardChangeListener(Value self, const char* method, Value fn) {
+    ev::Persistent selfP(self);
+    ev::Persistent fnP(fn);
+    ev::Persistent m(ev::getProperty(selfP.get(), method));
+    if (!ev::isFunction(m.get())) return ev::undefined();
+    ev::Persistent typeV(ev::fromUtf8("change"));
+    Value args[2] = {typeV.get(), fnP.get()};
+    ev::CallResult r = ev::call(m.get(), selfP.get(), std::span<const Value>(args, 2));
+    if (r.thrown) return ev::throwValue(r.value);
+    return ev::undefined();
+}
 
 } // namespace
 
 void removeHostMediaQueriesForDocument(dom::Document* doc) {
     if (!doc) return;
     for (auto it = s_mqlStates.begin(); it != s_mqlStates.end();) {
-        if (it->second->doc == doc) {
-            for (auto& lit : it->second->listeners) {
-                if (lit.hasSignal && !ev::isUndefined(lit.signal.get())) {
-                    removeHostListener(lit.signal, "abort", lit.abortCb.get());
-                }
-            }
-            it = s_mqlStates.erase(it);
-        } else {
-            ++it;
-        }
+        if (it->second->doc == doc) it = s_mqlStates.erase(it);
+        else ++it;
     }
 }
 
-void clearHostMediaQueries() {
-    for (auto& [id, st] : s_mqlStates) {
-        if (st) {
-            for (auto& lit : st->listeners) {
-                if (lit.hasSignal && !ev::isUndefined(lit.signal.get())) {
-                    removeHostListener(lit.signal, "abort", lit.abortCb.get());
-                }
-            }
-        }
-    }
-    s_mqlStates.clear();
-}
+void clearHostMediaQueries() { s_mqlStates.clear(); }
 
 Value makeHostMatchMediaObject(const std::string& rawQuery) {
     std::string query = rawQuery;
@@ -105,6 +94,13 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
         matches = htmlayout::css::evaluateMediaQuery(mediaStr, mctx);
     }
 
+    ev::GlobalValue etG = ev::globalValue("EventTarget");
+    ev::CallResult made = etG.found ? ev::construct(etG.value, {}) : ev::CallResult{};
+    if (!etG.found || made.thrown || !ev::isObject(made.value)) {
+        return ev::throwTypeError("matchMedia: EventTarget is not installed");
+    }
+    ObjectBuilder m(made.value);
+
     uint64_t id = s_nextMqlId++;
     auto state = std::make_shared<MqlState>();
     state->id = id;
@@ -113,7 +109,6 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
     state->lastMatches = matches;
     s_mqlStates[id] = state;
 
-    ObjectBuilder m;
     m.accessor("matches", [id](Value, std::span<const Value>) -> Value {
         auto it = s_mqlStates.find(id);
         if (it != s_mqlStates.end() && it->second->doc) {
@@ -129,169 +124,42 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
     m.accessor("onchange",
         [id](Value, std::span<const Value>) -> Value {
             auto it = s_mqlStates.find(id);
-            if (it != s_mqlStates.end() && !ev::isUndefined(it->second->onchange.get())) {
+            if (it != s_mqlStates.end() && ev::isFunction(it->second->onchange.get())) {
                 return it->second->onchange.get();
             }
             return ev::null();
         },
-        [id](Value, std::span<const Value> a) -> Value {
+        [id](Value self, std::span<const Value> a) -> Value {
             auto it = s_mqlStates.find(id);
-            if (it != s_mqlStates.end()) {
-                if (!a.empty() && ev::isFunction(a[0])) {
-                    it->second->onchange.set(a[0]);
-                } else {
-                    it->second->onchange.set(ev::null());
+            if (it == s_mqlStates.end()) return ev::undefined();
+            std::shared_ptr<MqlState> st = it->second;
+            st->onchange.set(!a.empty() && ev::isFunction(a[0]) ? a[0] : ev::null());
+            if (st->onchangeRegistered || !ev::isFunction(st->onchange.get())) return ev::undefined();
+            // The handler's listener: calls whatever onchange is when the
+            // event arrives, with the list as `this`.
+            st->onchangeRegistered = true;
+            ev::Persistent selfP(self);
+            ev::Persistent listener(ev::makeFunction([id](Value, std::span<const Value> args) -> Value {
+                auto sit = s_mqlStates.find(id);
+                if (sit == s_mqlStates.end() || !ev::isFunction(sit->second->onchange.get())) {
+                    return ev::undefined();
                 }
-            }
-            return ev::undefined();
+                ev::Persistent handler(sit->second->onchange.get());
+                ev::Persistent evt(argAt(args, 0));
+                Value arg = evt.get();
+                ev::CallResult r = ev::call(handler.get(), sit->second->mqlObj.get(),
+                                            std::span<const Value>(&arg, 1));
+                if (r.thrown) reportBronzeError("matchMedia onchange", r.value);
+                return ev::undefined();
+            }, 1));
+            return forwardChangeListener(selfP.get(), "addEventListener", listener.get());
         });
 
-    m.def("addEventListener", 3, [id](Value, std::span<const Value> a) -> Value {
-        if (a.size() < 2 || !ev::isFunction(a[1])) return ev::undefined();
-        std::string type = ev::toUtf8(a[0]);
-        if (type != "change") return ev::undefined();
-
-        auto it = s_mqlStates.find(id);
-        if (it == s_mqlStates.end()) return ev::undefined();
-
-        // The option reads may run getters (and allocate), so the listener
-        // and signal are rooted rather than held as raw copies.
-        ev::Persistent fn(a[1]);
-        bool capture = false;
-        bool once = false;
-        bool hasSignal = false;
-        ev::Persistent signalV(ev::undefined());
-
-        if (ev::isObject(argAt(a, 2))) {
-            ev::Persistent optV(argAt(a, 2));
-            capture = ev::toBool(ev::getProperty(optV.get(), "capture"));
-            once = ev::toBool(ev::getProperty(optV.get(), "once"));
-            Value sigV = ev::getProperty(optV.get(), "signal");
-            if (ev::isObject(sigV)) {
-                hasSignal = true;
-                signalV.set(sigV);
-            }
-        } else if (!ev::isUndefined(argAt(a, 2))) {
-            capture = ev::toBool(argAt(a, 2));
-        }
-
-        if (hasSignal) {
-            Value ab = ev::getProperty(signalV.get(), "aborted");
-            if (ev::toBool(ab)) return ev::undefined();
-        }
-
-        for (const auto& existing : it->second->listeners) {
-            if (ev::toBits(existing.fn.get()) == ev::toBits(fn.get()) && existing.capture == capture) {
-                return ev::undefined();
-            }
-        }
-
-        MqlListener lit;
-        lit.key = s_nextListenerKey++;
-        lit.fn.set(fn.get());
-        lit.once = once;
-        lit.capture = capture;
-        lit.hasSignal = hasSignal;
-
-        if (hasSignal) {
-            lit.signal.set(signalV.get());
-            ev::Persistent sigP(signalV.get());
-            const uint64_t key = lit.key;
-            ev::Persistent abortCb(ev::makeFunction([id, key](Value, std::span<const Value>) {
-                auto sit = s_mqlStates.find(id);
-                if (sit != s_mqlStates.end()) {
-                    auto& list = sit->second->listeners;
-                    for (auto litIt = list.begin(); litIt != list.end(); ++litIt) {
-                        if (litIt->key == key) {
-                            if (litIt->hasSignal && !ev::isUndefined(litIt->signal.get())) {
-                                removeHostListener(litIt->signal, "abort", litIt->abortCb.get());
-                            }
-                            list.erase(litIt);
-                            break;
-                        }
-                    }
-                }
-                return ev::undefined();
-            }, 0));
-            lit.abortCb.set(abortCb.get());
-            addHostListener(sigP, "abort", abortCb.get());
-        }
-
-        it->second->listeners.push_back(std::move(lit));
-        return ev::undefined();
+    m.def("addListener", 1, [](Value self, std::span<const Value> a) -> Value {
+        return forwardChangeListener(self, "addEventListener", argAt(a, 0));
     });
-
-    m.def("removeEventListener", 3, [id](Value, std::span<const Value> a) -> Value {
-        if (a.size() < 2) return ev::undefined();
-        std::string type = ev::toUtf8(a[0]);
-        if (type != "change") return ev::undefined();
-
-        auto it = s_mqlStates.find(id);
-        if (it == s_mqlStates.end()) return ev::undefined();
-
-        bool capture = false;
-        if (ev::isObject(argAt(a, 2))) {
-            capture = ev::toBool(ev::getProperty(argAt(a, 2), "capture"));
-        } else if (!ev::isUndefined(argAt(a, 2))) {
-            capture = ev::toBool(argAt(a, 2));
-        }
-
-        // Read after the option getter: a[1] is the slot the collector
-        // updates, and nothing allocates between this read and the compare.
-        uint64_t fnBits = ev::toBits(a[1]);
-        auto& list = it->second->listeners;
-        for (auto litIt = list.begin(); litIt != list.end(); ++litIt) {
-            if (ev::toBits(litIt->fn.get()) == fnBits && litIt->capture == capture) {
-                if (litIt->hasSignal && !ev::isUndefined(litIt->signal.get())) {
-                    removeHostListener(litIt->signal, "abort", litIt->abortCb.get());
-                }
-                list.erase(litIt);
-                break;
-            }
-        }
-        return ev::undefined();
-    });
-
-    m.def("addListener", 1, [id](Value, std::span<const Value> a) -> Value {
-        if (a.empty() || !ev::isFunction(a[0])) return ev::undefined();
-        auto it = s_mqlStates.find(id);
-        if (it == s_mqlStates.end()) return ev::undefined();
-
-        Value fn = a[0];
-        uint64_t fnBits = ev::toBits(fn);
-        for (const auto& existing : it->second->listeners) {
-            if (ev::toBits(existing.fn.get()) == fnBits && !existing.capture) {
-                return ev::undefined();
-            }
-        }
-
-        MqlListener lit;
-        lit.fn.set(fn);
-        lit.once = false;
-        lit.capture = false;
-        lit.hasSignal = false;
-        it->second->listeners.push_back(std::move(lit));
-        return ev::undefined();
-    });
-
-    m.def("removeListener", 1, [id](Value, std::span<const Value> a) -> Value {
-        if (a.empty()) return ev::undefined();
-        auto it = s_mqlStates.find(id);
-        if (it == s_mqlStates.end()) return ev::undefined();
-
-        Value fn = a[0];
-        uint64_t fnBits = ev::toBits(fn);
-        auto& list = it->second->listeners;
-        for (auto litIt = list.begin(); litIt != list.end(); ++litIt) {
-            if (ev::toBits(litIt->fn.get()) == fnBits && !litIt->capture) {
-                if (litIt->hasSignal && !ev::isUndefined(litIt->signal.get())) {
-                    removeHostListener(litIt->signal, "abort", litIt->abortCb.get());
-                }
-                list.erase(litIt);
-                break;
-            }
-        }
-        return ev::undefined();
+    m.def("removeListener", 1, [](Value self, std::span<const Value> a) -> Value {
+        return forwardChangeListener(self, "removeEventListener", argAt(a, 0));
     });
 
     if (Value proto = mediaQueryListProto(); ev::isObject(proto)) m.obj.set(ev::setPrototype(m.get(), proto));
@@ -305,13 +173,6 @@ void deliverHostMediaQueryChanges() {
 
     for (auto it = s_mqlStates.begin(); it != s_mqlStates.end();) {
         if (!it->second || !it->second->doc || !dom::Document::isLiveDocument(it->second->doc)) {
-            if (it->second) {
-                for (auto& lit : it->second->listeners) {
-                    if (lit.hasSignal && !ev::isUndefined(lit.signal.get())) {
-                        removeHostListener(lit.signal, "abort", lit.abortCb.get());
-                    }
-                }
-            }
             it = s_mqlStates.erase(it);
         } else {
             ++it;
@@ -332,71 +193,28 @@ void deliverHostMediaQueryChanges() {
 
         auto mctx = st->doc->mediaContext();
         bool freshMatches = htmlayout::css::evaluateMediaQuery(st->media, mctx);
-        if (freshMatches != st->lastMatches) {
-            st->lastMatches = freshMatches;
-            // The event and its listeners are the list's document's
-            // compartment's.
-            CompartmentScope scope(st->doc);
-            if (!scope.entered()) continue;
+        if (freshMatches == st->lastMatches) continue;
+        st->lastMatches = freshMatches;
+        // The event and its listeners are the list's document's compartment's.
+        CompartmentScope scope(st->doc);
+        if (!scope.entered()) continue;
 
-            ObjectBuilder evt;
-            evt.set("type", ev::fromUtf8("change"));
-            evt.set("matches", ev::fromBool(freshMatches));
-            evt.set("media", ev::fromUtf8(st->media));
-            evt.set("target", st->mqlObj.get());
-            // Dispatched at the list itself: it is also the current target,
-            // at-target phase, and the event neither bubbles nor cancels.
-            evt.set("currentTarget", st->mqlObj.get());
-            evt.set("srcElement", st->mqlObj.get());
-            evt.set("eventPhase", ev::fromDouble(2));
-            evt.set("bubbles", ev::fromBool(false));
-            evt.set("cancelable", ev::fromBool(false));
-            evt.set("defaultPrevented", ev::fromBool(false));
-            evt.set("isTrusted", ev::fromBool(true));
-            // Everything held across the listener calls is rooted: the calls,
-            // the document wrapper and the property writes all allocate.
-            ev::Persistent evRoot(evt.get());
-
-            std::vector<MqlListener> toInvoke;
-            toInvoke.reserve(st->listeners.size());
-            for (auto it = st->listeners.begin(); it != st->listeners.end();) {
-                if (it->hasSignal && !ev::isUndefined(it->signal.get())) {
-                    Value ab = ev::getProperty(it->signal.get(), "aborted");
-                    if (ev::toBool(ab)) {
-                        removeHostListener(it->signal, "abort", it->abortCb.get());
-                        it = st->listeners.erase(it);
-                        continue;
-                    }
-                }
-                toInvoke.push_back(*it);
-                if (it->once) {
-                    if (it->hasSignal && !ev::isUndefined(it->signal.get())) {
-                        removeHostListener(it->signal, "abort", it->abortCb.get());
-                    }
-                    it = st->listeners.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-
-            for (auto& lit : toInvoke) {
-                if (ev::isFunction(lit.fn.get())) {
-                    Value evVal = evRoot.get();
-                    ev::CallResult r = ev::call(lit.fn.get(), st->mqlObj.get(),
-                                                std::span<const Value>(&evVal, 1));
-                    if (r.thrown) reportBronzeError("matchMedia listener", r.value);
-                }
-            }
-            if (!ev::isUndefined(st->onchange.get()) && !ev::isNull(st->onchange.get()) &&
-                ev::isFunction(st->onchange.get())) {
-                Value evVal = evRoot.get();
-                ev::CallResult r = ev::call(st->onchange.get(), st->mqlObj.get(),
-                                            std::span<const Value>(&evVal, 1));
-                if (r.thrown) reportBronzeError("matchMedia onchange", r.value);
-            }
-
-            if (st->doc && dom::Document::isLiveDocument(st->doc)) st->doc->markDirty();
+        // Everything held across the calls is rooted: they all allocate.
+        ev::Persistent mql(st->mqlObj.get());
+        ev::Persistent init(ev::createObject());
+        init.set(ev::setProperty(init.get(), "matches", ev::fromBool(freshMatches)));
+        ev::Persistent mediaV(ev::fromUtf8(st->media));
+        init.set(ev::setProperty(init.get(), "media", mediaV.get()));
+        ev::Persistent evt(hostMakeEvent("MediaQueryListEvent", "change", init.get()));
+        if (!ev::isObject(evt.get())) continue;
+        ev::Persistent dispatch(ev::getProperty(mql.get(), "dispatchEvent"));
+        if (ev::isFunction(dispatch.get())) {
+            Value arg = evt.get();
+            ev::CallResult r = ev::call(dispatch.get(), mql.get(), std::span<const Value>(&arg, 1));
+            if (r.thrown) reportBronzeError("matchMedia change", r.value);
         }
+
+        if (st->doc && dom::Document::isLiveDocument(st->doc)) st->doc->markDirty();
     }
 }
 
