@@ -28,11 +28,10 @@ bro             runtime   self       public   win,linux,mac    bronze,brass,bras
 bronze          compiler  dep        public   win,linux,mac    brass
 brass           compiler  dep        public   win,linux,mac    -
 brasslua        compiler  dep        public   win,linux,mac    brass,bronze
-brokernel       compiler  dep        public   win,linux,mac    brass,bronze,FastNoise2
+brokernel       compiler  dep        public   win,linux,mac    brass,bronze
 brotable        engine    dep        public   win,linux,mac    bronze,brass,brokernel
 bromath         engine    dep        public   win,linux,mac    -
 brokit          engine    dep        public   win,linux,mac    bromath,broimage,bronze,brass
-FastNoise2      tool      -          public   win,linux,mac    -
 box3d           engine    dep        public   win,linux,mac    -
 htmlayout       engine    dep        public   win,linux,mac    -
 broaudio        engine    dep        public   win,linux,mac    bromath,bronze,brass

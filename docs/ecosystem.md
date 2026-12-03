@@ -9,7 +9,7 @@ All repositories are at `github.com/wlejon/<name>` under the MIT license unless 
 ## The layers
 
 ```
-apps          broworkshop · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity, FastNoise2)
+apps          broworkshop · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity)
                  │ run on / link (helm adds desktop libs)
 runtime       bro ──────────────────────────────┐
                  │ links                        │ runs all JavaScript through
@@ -27,7 +27,7 @@ desktop libs  (bro)  brodisplays brocompositor broa11y broseat brodmabuf brodbus
 | [bronze](https://github.com/wlejon/bronze) | JavaScript compiler and shared runtime: AOT to native modules, plus in-process JIT. bro runs every app's script through it | brass | Windows x64, Linux x64, macOS arm64 |
 | [brass](https://github.com/wlejon/brass) | Code-generation backend, GPU compiler, formal verification & runtime: MIR, JIT/AOT for x86-64 and AArch64, SPIR-V / PTX / MSL GPU targets, bitvector SMT solver, moving GC | none | Windows, Linux, macOS |
 | [brasslua](https://github.com/wlejon/brasslua) | Lua 5.4 JIT/AOT compiler and runtime on `brass` with shared `brass::gc::Heap` and `bronze::embed` bridge (`brasslua_bronze`) | brass, bronze (optional) | Windows, Linux, macOS |
-| [brokernel](https://github.com/wlejon/brokernel) | The kernel language for world code: one WGSL-like source (modules, generics, f64, grids and stencils) compiled through brass to SPIR-V for the GPU and native code for the CPU, with FastNoise2's nodes as `std::noise`; bro mounts its binding as `bro.kernel` | brass, bronze for its JS binding (FastNoise2 for its tests and bench) | Windows, Linux, macOS |
+| [brokernel](https://github.com/wlejon/brokernel) | The kernel language for world code: one WGSL-like source (modules, generics, f64, grids and stencils) compiled through brass to SPIR-V for the GPU and native code for the CPU, with FastNoise2's nodes as `std::noise`; bro mounts its binding as `bro.kernel` | brass, bronze for its JS binding | Windows, Linux, macOS |
 
 ## Engine libraries (linked by bro)
 
@@ -91,6 +91,5 @@ Standalone C++20 libraries retained in `bro` for the compositor, Wayland client/
 | [helm](https://github.com/wlejon/helm) | The desktop environment shell and desktop app runtime (`helm <app>`), owning the embedded desktop libs in `libs/` and Bronze JS desktop modules in `src/desktop/`. Links `libbro` | bro, brodbus | Windows, Linux, macOS |
 | [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) | A GUI for ffmpeg: in-process playback, a timeline, a filtergraph editor, exports. GPLv3: it links bro, and bro never links GPL code | bro | Windows, Linux, macOS |
 | [broparity](https://github.com/wlejon/broparity) | Rendering parity between bro and Chromium: pixel and layout-tree diffs over small HTML cases ([live report](https://wlejon.github.io/broparity/)) | bro (`bro-headless`) | Windows, Linux, macOS |
-| [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT): positions relative to a double origin, so a field's fine octaves hold far from zero. bro does not build it; brokernel's tests and bench check `std::noise` against it. Its default branch is `master` | none | Windows, Linux, macOS |
 
 How dependencies resolve, how to push, and the release lock: [multi-repo-workflow.md](multi-repo-workflow.md).
