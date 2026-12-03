@@ -18,6 +18,7 @@
 #include "bronze_host/host_gc.h"
 #include "embed/embed.h"
 #include "engine/source_watcher.h"
+#include "engine/splash_status.h"
 
 #include "canvas/canvas_scene.h"
 #include "a11y/a11y_bridge.h"

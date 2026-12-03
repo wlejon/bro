@@ -12,6 +12,7 @@
 #include "engine/navmesh_subsystem.h"
 #include "engine/replaced_elements.h"
 #include "engine/scene_audio_sync.h"
+#include "engine/splash_status.h"
 #include "platform/desktop_hotkeys.h"
 #include "render/vulkan_presenter.h"
 #ifdef __linux__
@@ -45,7 +46,7 @@ void Engine::runDrm() {
 #ifdef __linux__
     running_ = true;
     windowFocused_ = true;
-    if (splashVisible_) splashStartMs_ = util::currentTimeMs();
+    splash_->restartSplashClock(util::currentTimeMs());
     platform::desktop::resetHotkeyKeyState();
 
     rasterReady_.store(false, std::memory_order_relaxed);

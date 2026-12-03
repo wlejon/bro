@@ -11,6 +11,7 @@
 
 #include "engine/engine.h"
 #include "engine/layout_pipeline.h"
+#include "engine/splash_status.h"
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -40,7 +41,7 @@ void enginePagePump(util::PumpReason reason) {
 }  // namespace
 
 void Engine::setCompileProgress(bool compiling, double progress) {
-    compileProgress_ = compiling ? std::clamp(progress, 0.0, 1.0) : -1.0;  // the splash's line (shader_status.cpp)
+    splash_->setCompileProgress(compiling ? std::clamp(progress, 0.0, 1.0) : -1.0);  // the splash's work line
     dom::Element* root = document_ ? document_->documentElement() : nullptr;
     if (!root) return;
     if (!compiling) {
@@ -136,7 +137,7 @@ void Engine::pumpCompileFrame(double progress) {
         util::notePagePump();
         return;
     }
-    if (splashVisible_) {
+    if (splash_->splashVisible()) {
         // The splash panel covers the window; it animates as it always has.
         pumpSplashFrame(16.67);
         util::notePagePump();
@@ -169,7 +170,7 @@ void Engine::pumpCompileFrame(double progress) {
 void Engine::pumpWhileBusy(util::PumpReason reason) {
     if (displayMode_ != DisplayMode::Windowed || !window_) return;
     platform::pumpEvents();
-    if (reason != util::PumpReason::Wait || running_ || splashVisible_ || !renderer_) return;
+    if (reason != util::PumpReason::Wait || running_ || splash_->splashVisible() || !renderer_) return;
     static double s_lastDrawMs = 0.0;
     const double now = util::currentTimeMs();
     if (now - s_lastDrawMs < 16.0) return;

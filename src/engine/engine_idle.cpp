@@ -11,6 +11,7 @@
 #include "engine/control.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
+#include "engine/splash_status.h"
 
 #include "bronze_host/bronze_host.h"
 #include "dom/document.h"
@@ -61,7 +62,7 @@ bool Engine::windowIdle() const {
     // Headless frames of the windowed pipeline wait on the event loop when
     // there is one, else they sleep (idleWait).
     if (!headlessPipeline_ && (!eventLoop_ || !eventLoop_->canWaitEvents())) return false;
-    if (!hasRenderedOnce_ || uiDirty_ || systemDirty_ || appBaseDirty_ || splashVisible_ || statusVisible_ ||
+    if (!hasRenderedOnce_ || uiDirty_ || systemDirty_ || appBaseDirty_ || splash_->splashVisible() || splash_->statusVisible() ||
         pendingAppReload_)
         return false;
     if (document_ && document_->isDirty()) return false;

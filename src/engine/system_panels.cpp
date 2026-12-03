@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "engine/inspector.h"
+#include "engine/splash_status.h"
 #include "bronze_host/bronze_host.h"
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
@@ -350,8 +351,8 @@ bool Engine::isSystemDocVisible(const SystemDocument& doc) const {
     if (doc.group == "settings") return systemSettingsVisible_ && doc.active;
     if (doc.group == "menu") return menuBar_.visible;
     if (doc.group == "inspector") return inspector_->visible();
-    if (doc.group == "splash") return splashVisible_;
-    if (doc.group == "status") return statusVisible_;
+    if (doc.group == "splash") return splash_->splashVisible();
+    if (doc.group == "status") return splash_->statusVisible();
     return false;
 }
 
@@ -365,7 +366,7 @@ bool Engine::isSystemDocumentHidden(const dom::Document* doc) const {
 
 bool Engine::isSystemVisible() const {
     return systemPerfVisible_ || systemSettingsVisible_ || menuBar_.visible
-        || inspector_->visible() || splashVisible_ || statusVisible_;
+        || inspector_->visible() || splash_->splashVisible() || splash_->statusVisible();
 }
 
 void Engine::toggleSystemPerf() {
@@ -467,50 +468,7 @@ void Engine::tickSystemPanels(double nowMs) {
     // A panel shown since the last frame is built here, at the top of a frame,
     // never from inside the script or input handler that asked for it.
     loadVisibleSystemPanels();
-    tickWorkStatus(nowMs);
-
-    if (splashVisible_) {
-        constexpr double kMinDisplayMs = 1800.0;
-        // Past its minimum and the page's compile, the splash waits for the
-        // scene's pipelines asked for so far (what the first frames asked
-        // for), at most this long; what is left then shows in the status panel.
-        constexpr double kShaderWaitCapMs = 4000.0;
-        double elapsed = nowMs - splashStartMs_;
-        bool ready = false;
-        if (!appCompiling_ && elapsed >= kMinDisplayMs && !splashDismissTriggered_) {
-            if (splashReadyMs_ < 0.0) splashReadyMs_ = nowMs;
-            ready = !backgroundWorkPending() || nowMs - splashReadyMs_ >= kShaderWaitCapMs;
-        }
-        if (ready) {
-            splashDismissTriggered_ = true;
-            splashDismissStartMs_ = nowMs;
-            for (auto& doc : systemDocs_) {
-                if (doc.group == "splash" && doc.document) {
-                    bronze_host::triggerSplashDismiss(doc.document.get());
-                    break;
-                }
-            }
-        }
-        if (!appCompiling_ && splashDismissTriggered_) {
-            constexpr double kDismissFadeTimeoutMs = 1500.0;
-            if (nowMs - splashDismissStartMs_ >= kDismissFadeTimeoutMs) {
-                splashVisible_ = false;
-                systemDirty_ = true;
-            }
-        }
-    } else {
-        // A hidden splash animates nothing. Its rAF loop ends itself once its
-        // own dismiss fade finishes, but an app with "splash": false never
-        // shows it, and a fade cut short by the timeout above never finishes:
-        // either way the loop would run every frame forever, and a pending
-        // frame callback keeps the window from ever idling.
-        for (auto& doc : systemDocs_) {
-            if (doc.group == "splash" && doc.document) {
-                bronze_host::clearHostAnimationFramesForDocument(doc.document.get());
-                break;
-            }
-        }
-    }
+    splash_->tick(nowMs);
 
     // Each panel's transitions and animations, as a sub-document's
     // (tickSubDoc): a dirty shown one resolved and ticked with the frame even

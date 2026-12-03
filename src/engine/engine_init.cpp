@@ -55,6 +55,7 @@
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/script_pump.h"
 #include "engine/source_watcher.h"
+#include "engine/splash_status.h"
 #include "audio_inference/audio_inference.h"
 #include "net/net_service.h"
 #include "steam/steam_service.h"
@@ -160,6 +161,7 @@ void Engine::construct(const EngineConfig& config) {
     gameInput_ = std::make_unique<GameInput>(*this);
     inspector_ = std::make_unique<Inspector>(*this);
     sourceWatcher_ = std::make_unique<SourceWatcher>();
+    splash_ = std::make_unique<SplashStatus>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it
@@ -197,11 +199,11 @@ void Engine::construct(const EngineConfig& config) {
     // rather than stalling the first layout (render/system_font_mgr.h).
     if (displayMode_ != DisplayMode::Server) render::prewarmSystemFontMgr();
 
-    splashEnabled_ = config.showSplash;
-    // The corner status panel (shader_status.cpp) in every window; in headless
-    // only with the splash (--splash), so screenshots stay clean by default.
-    statusEnabled_ = displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm ||
-                     (displayMode_ == DisplayMode::Headless && splashEnabled_);
+    // The corner status panel in every window; in headless only with the
+    // splash (--splash), so screenshots stay clean by default.
+    splash_->configure(config.showSplash,
+                       displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm ||
+                           (displayMode_ == DisplayMode::Headless && config.showSplash));
     aotDir_ = config.aotDir;
     aotRequired_ = config.aotRequired;
     aotBuildDir_ = config.aotBuildDir;
@@ -634,21 +636,18 @@ void Engine::construct(const EngineConfig& config) {
         initSystemPanels();
     }
 
-    if (displayMode_ != DisplayMode::Server && splashEnabled_) {
+    if (displayMode_ != DisplayMode::Server && splash_->splashEnabled()) {
         for (auto& d : systemDocs_) {
             if (d.group == "splash") {
-                splashVisible_ = true;
-                splashStartMs_ = (displayMode_ == DisplayMode::Headless)
-                    ? virtualTime_
-                    : util::currentTimeMs();
+                splash_->showSplash(displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs());
                 break;
             }
         }
     }
 
-    if (displayMode_ == DisplayMode::Windowed && splashVisible_ && window_ && renderer_) {
+    if (displayMode_ == DisplayMode::Windowed && splash_->splashVisible() && window_ && renderer_) {
         fireFrameCallbacks(0.0);
-        tickSystemPanels(splashStartMs_);
+        tickSystemPanels(splash_->splashStartMs());
         stageSystemPanelCanvases();
         renderSplashImmediate();
     }

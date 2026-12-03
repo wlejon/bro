@@ -1,15 +1,13 @@
-// The scene's background work shown in the system panels: the splash's line of
-// what is still being made (the page's script compile, the pipelines
-// building), and after the splash the corner status panel
-// (system/status.html) that shows the same while it lasts and fades out when
-// it is done (docs/system-panels.md, docs/compile-progress.md).
+// The splash and the corner status panel (splash_status.h).
 //
 // The pipeline count is the scene's pipeline_async::inFlight() (graphics
 // pipelines built off the frame thread), the same that scene.pendingWork()
 // reports.
 
+#include "engine/splash_status.h"
 #include "engine/engine.h"
 
+#include "bronze_host/bronze_host.h"
 #include "dom/document.h"
 #include "dom/element.h"
 
@@ -61,14 +59,77 @@ void writeWork(SystemDocument* doc, std::string& last, const std::string& text) 
 
 }  // namespace
 
-bool Engine::backgroundWorkPending() const {
+SplashStatus::SplashStatus(Engine& engine) : engine_(engine) {}
+
+void SplashStatus::configure(bool splashEnabled, bool statusEnabled) {
+    splashEnabled_ = splashEnabled;
+    statusEnabled_ = statusEnabled;
+}
+
+void SplashStatus::showSplash(double nowMs) {
+    splashVisible_ = true;
+    dismissTriggered_ = false;
+    readyMs_ = -1.0;
+    startMs_ = nowMs;
+}
+
+void SplashStatus::dismissSplash() {
+    if (!splashVisible_) return;
+    splashVisible_ = false;
+    engine_.markSystemDirty();
+}
+
+bool SplashStatus::backgroundWorkPending() {
     return pipelinesBuilding() > 0;
 }
 
-void Engine::tickWorkStatus(double nowMs) {
+void SplashStatus::tick(double nowMs) {
+    tickWorkStatus(nowMs);
+    tickSplash(nowMs);
+}
+
+void SplashStatus::tickSplash(double nowMs) {
+    std::vector<SystemDocument>& docs = engine_.systemDocs();
+    SystemDocument* splash = findGroup(docs, "splash");
+    if (!splashVisible_) {
+        // A hidden splash animates nothing. Its rAF loop ends itself once its
+        // own dismiss fade finishes, but an app with "splash": false never
+        // shows it, and a fade cut short by the timeout below never finishes:
+        // either way the loop would run every frame forever, and a pending
+        // frame callback keeps the window from ever idling.
+        if (splash && splash->document)
+            bronze_host::clearHostAnimationFramesForDocument(splash->document.get());
+        return;
+    }
+    constexpr double kMinDisplayMs = 1800.0;
+    // Past its minimum and the page's compile, the splash waits for the
+    // scene's pipelines asked for so far (what the first frames asked for),
+    // at most this long; what is left then shows in the status panel.
+    constexpr double kShaderWaitCapMs = 4000.0;
+    const double elapsed = nowMs - startMs_;
+    bool ready = false;
+    if (!appCompiling_ && elapsed >= kMinDisplayMs && !dismissTriggered_) {
+        if (readyMs_ < 0.0) readyMs_ = nowMs;
+        ready = !backgroundWorkPending() || nowMs - readyMs_ >= kShaderWaitCapMs;
+    }
+    if (ready) {
+        dismissTriggered_ = true;
+        dismissStartMs_ = nowMs;
+        if (splash && splash->document) bronze_host::triggerSplashDismiss(splash->document.get());
+    }
+    if (!appCompiling_ && dismissTriggered_) {
+        constexpr double kDismissFadeTimeoutMs = 1500.0;
+        if (nowMs - dismissStartMs_ >= kDismissFadeTimeoutMs) {
+            splashVisible_ = false;
+            engine_.markSystemDirty();
+        }
+    }
+}
+
+void SplashStatus::tickWorkStatus(double nowMs) {
+    std::vector<SystemDocument>& docs = engine_.systemDocs();
     if (splashVisible_) {
-        SystemDocument* splash = findGroup(systemDocs_, "splash");
-        writeWork(splash, splashWorkText_, workText(appCompiling_, compileProgress_));
+        writeWork(findGroup(docs, "splash"), splashWorkText_, workText(appCompiling_, compileProgress_));
         return;
     }
     if (!statusEnabled_) return;
@@ -80,20 +141,20 @@ void Engine::tickWorkStatus(double nowMs) {
     const bool busy = backgroundWorkPending();
     if (busy) {
         statusIdleSinceMs_ = -1.0;
-        if (statusBusySinceMs_ < 0.0) statusBusySinceMs_ = splashReadyMs_ >= 0.0 ? nowMs - kShowAfterMs : nowMs;
-        splashReadyMs_ = -1.0;
+        if (statusBusySinceMs_ < 0.0) statusBusySinceMs_ = readyMs_ >= 0.0 ? nowMs - kShowAfterMs : nowMs;
+        readyMs_ = -1.0;
         if (!statusVisible_ && nowMs - statusBusySinceMs_ >= kShowAfterMs) {
             statusVisible_ = true;
-            systemDirty_ = true;
+            engine_.markSystemDirty();
             return;  // built at the top of the next frame (loadVisibleSystemPanels)
         }
     } else {
         statusBusySinceMs_ = -1.0;
-        splashReadyMs_ = -1.0;
+        readyMs_ = -1.0;
     }
     if (!statusVisible_) return;
 
-    SystemDocument* status = findGroup(systemDocs_, "status");
+    SystemDocument* status = findGroup(docs, "status");
     dom::Element* root = status && status->document ? status->document->documentElement() : nullptr;
     if (!root) return;
     if (busy) {
@@ -115,7 +176,7 @@ void Engine::tickWorkStatus(double nowMs) {
     if (nowMs - statusIdleSinceMs_ >= kHideAfterMs) {
         statusVisible_ = false;
         statusIdleSinceMs_ = -1.0;
-        systemDirty_ = true;
+        engine_.markSystemDirty();
     }
 }
 

@@ -24,15 +24,15 @@ Both scans match panels by relative path (`menu.html`, `settings/graphics.html`,
 | Menu bar | `system/menu.html` | `MenuBar::visible` | `bro.menu.show()` (app-facing, opt-in; hidden by default) |
 | Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
 | Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `Engine::isSystemVisible()` | `system_toggle_settings` action, or the `__system.preferences` menu item |
-| Splash screen | `system/splash.html` | `Engine::splashVisible_` | shown automatically at startup if `splashEnabled_`; dismisses itself (see "Background work" below) |
-| Work status | `system/status.html` | `Engine::statusVisible_` | shown by the engine after the splash while the scene's pipelines build; fades out when they are done |
-| DOM inspector | `system/inspector.html` | `Engine::inspector().visible` | the `__system.inspector` menu item |
+| Splash screen | `system/splash.html` | `Engine::splash().splashVisible()` | shown automatically at startup if `splash().splashEnabled()`; dismisses itself (see "Background work" below) |
+| Work status | `system/status.html` | `Engine::splash().statusVisible()` | shown by the engine after the splash while the scene's pipelines build; fades out when they are done |
+| DOM inspector | `system/inspector.html` | `Engine::inspector().visible()` | the `__system.inspector` menu item |
 
 ### Background work: the splash's line and the status panel
 
 A cold start compiles the page's script and builds the scene's pipelines
 (docs/code-cache.md "Pipelines built off the frame thread"). That work is
-shown, for every app, with no code of its own (`src/engine/shader_status.cpp`):
+shown, for every app, with no code of its own (`SplashStatus`, `src/engine/splash_status.h`):
 
 - **The splash** shows a line under its dots of what is still being made:
   `compiling scripts 42%` while the page's script compiles (the same estimate

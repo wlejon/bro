@@ -9,6 +9,7 @@
 #include "engine/replaced_elements.h"
 #include "engine/navmesh_subsystem.h"
 #include "engine/scene_audio_sync.h"
+#include "engine/splash_status.h"
 #include "render/vulkan_presenter.h"
 
 #include "canvas/canvas_scene.h"
@@ -134,7 +135,7 @@ void Engine::run() {
     if (displayMode_ == DisplayMode::Headless) {
         virtualTime_ = util::currentTimeMs();
         engineNowMs_ = virtualTime_;
-        if (splashVisible_) splashStartMs_ = virtualTime_;
+        splash_->restartSplashClock(virtualTime_);
         startControl();
         return;
     }
@@ -208,7 +209,7 @@ void Engine::run() {
     }
 
     running_ = true;
-    if (splashVisible_) splashStartMs_ = util::currentTimeMs();
+    splash_->restartSplashClock(util::currentTimeMs());
 
     installWindowEventHandlers();
     windowFocused_ = window_->isFocused();

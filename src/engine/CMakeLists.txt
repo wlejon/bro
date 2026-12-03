@@ -78,7 +78,7 @@ add_library(bro_engine STATIC
     replaced_elements_input.cpp
     system_panels.cpp
     system_panels_input.cpp
-    shader_status.cpp
+    splash_status.cpp
     iframe.cpp
     page_navigation.cpp
     sub_document.cpp

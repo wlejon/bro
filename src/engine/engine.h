@@ -67,6 +67,7 @@ class OverlayManager;  // engine/overlay.h
 class GameInput;  // engine/game_input.h
 class Inspector;  // engine/inspector.h
 class SourceWatcher;  // engine/source_watcher.h
+class SplashStatus;  // engine/splash_status.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -439,16 +440,8 @@ public:
     /// up to eight per core as threads contend, each holding its own free
     /// memory. Four arenas.
     static void configureHeap();
-    void dismissSplash() {
-        if (splashVisible_) {
-            splashVisible_ = false;
-            systemDirty_ = true;
-        }
-    }
-    bool splashVisible() const { return splashVisible_; }
-    void setSplashVisible(bool val) { splashVisible_ = val; }
-    bool appCompiling() const { return appCompiling_; }
-    void setAppCompiling(bool val) { appCompiling_ = val; }
+    SplashStatus& splash() { return *splash_; }
+    const SplashStatus& splash() const { return *splash_; }
     void pumpSplashFrame(double dtMs = 16.67);
     void pumpEventsOnly();
     /// Off-thread page compile (engine_compile_frame.cpp, docs/compile-progress.md):

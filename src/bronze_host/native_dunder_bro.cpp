@@ -11,6 +11,7 @@
 #include "embed/embed_object_builder.h"
 #include "engine/engine.h"
 #include "engine/inspector.h"
+#include "engine/splash_status.h"
 #include "scene/scene_renderer.h"
 
 #include <cstdint>
@@ -26,7 +27,7 @@ namespace {
 // ---- splash / viewport -----------------------------------------------------
 
 void splashDismiss() {
-    if (auto* eng = hostEngine()) eng->dismissSplash();
+    if (auto* eng = hostEngine()) eng->splash().dismissSplash();
 }
 
 double viewportWidth() {

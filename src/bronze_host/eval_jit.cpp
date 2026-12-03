@@ -14,6 +14,7 @@
 #include "bronze_host/host_rejection_events.h"
 #include "engine/engine.h"
 #include "engine/app_runtime.h"
+#include "engine/splash_status.h"
 #include "util/asset_mounts.h"
 #include "util/log.h"
 #include "util/page_pump.h"
@@ -196,11 +197,11 @@ std::unique_ptr<bronze::eval::CompiledScript> awaitCompile(
     engine::Engine& engine, std::future<std::unique_ptr<bronze::eval::CompiledScript>>& future,
     const std::shared_ptr<std::atomic<double>>& progress) {
     if (engine.displayMode() == engine::DisplayMode::Windowed && engine.window()) {
-        engine.setAppCompiling(true);
+        engine.splash().setAppCompiling(true);
         while (future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
             engine.pumpCompileFrame(progress->load(std::memory_order_relaxed));
         }
-        engine.setAppCompiling(false);
+        engine.splash().setAppCompiling(false);
         engine.setCompileProgress(false, 1.0);
         return future.get();
     }

@@ -3,6 +3,7 @@
 #include "engine/replaced_elements.h"
 #include "engine/source_preflight.h"
 #include "engine/source_watcher.h"
+#include "engine/splash_status.h"
 
 #include "canvas/canvas_scene.h"
 #include "dom/document.h"
@@ -341,11 +342,8 @@ void Engine::performAppReload() {
         bro::bronze_host::hostCollectGarbage();
     }
 
-    if (displayMode_ == DisplayMode::Windowed && splashEnabled_) {
-        splashVisible_ = true;
-        splashDismissTriggered_ = false;
-        splashReadyMs_ = -1.0;
-        splashStartMs_ = util::currentTimeMs();
+    if (displayMode_ == DisplayMode::Windowed && splash_->splashEnabled()) {
+        splash_->showSplash(util::currentTimeMs());
         pumpSplashFrame(0.0);
     }
 
