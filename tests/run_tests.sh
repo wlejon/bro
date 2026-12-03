@@ -561,8 +561,19 @@ run_one_test() {
 
     local EXTRA_TEST_ARGS=( "--grant" "$GRANTS" )
 
+    # The model groups load weights and, the first run after a brotensor
+    # change, compile their GPU kernels cold (minutes, not a hang): their own
+    # cap, BRO_ML_TEST_TIMEOUT (default 900 s), never below TEST_TIMEOUT.
+    local RUN_TIMEOUT="$TEST_TIMEOUT"
+    case "$REL" in
+        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*)
+            RUN_TIMEOUT="${BRO_ML_TEST_TIMEOUT:-900}"
+            [[ $RUN_TIMEOUT -lt $TEST_TIMEOUT ]] && RUN_TIMEOUT="$TEST_TIMEOUT"
+            ;;
+    esac
+
     if [[ -n "$TIMEOUT_BIN" ]]; then
-        OUTPUT=$(env "${EXTRA_ENV[@]}" "$TIMEOUT_BIN" -k 10 "$TEST_TIMEOUT" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
+        OUTPUT=$(env "${EXTRA_ENV[@]}" "$TIMEOUT_BIN" -k 10 "$RUN_TIMEOUT" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
         STATUS=$?
     else
         OUTPUT=$(env "${EXTRA_ENV[@]}" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
@@ -613,7 +624,7 @@ run_one_test() {
         return 3
     elif [[ -n "$TIMEOUT_BIN" && ($STATUS -eq 124 || $STATUS -eq 137) ]]; then
         # 124 = timeout sent TERM, 137 = timeout escalated to KILL
-        echo "  FAIL  $REL  (TIMEOUT after ${TEST_TIMEOUT}s)"
+        echo "  FAIL  $REL  (TIMEOUT after ${RUN_TIMEOUT}s)"
         echo "$OUTPUT" | tail -20 | sed 's/^/        /'
         return 2
     else
