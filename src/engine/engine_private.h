@@ -524,9 +524,7 @@ private:
     int screenshotSystemPoolW_ = 0, screenshotSystemPoolH_ = 0;
 
     MenuBar menuBar_;
-    InspectorState inspector_;
-    std::unordered_map<int, dom::Element*> inspectorNodeMap_;
-    int inspectorNextId_ = 0;
+    std::unique_ptr<Inspector> inspector_;
     SettingsObserver settingsObserver_;
     std::unique_ptr<GizmoManager> gizmo_;
     std::unique_ptr<OverlayManager> overlayMgr_;

@@ -10,6 +10,7 @@
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "scene/scene_renderer.h"
 
 #include <cstdint>
@@ -179,11 +180,11 @@ ev::Value settingsGetViewport() {
 ev::Value inspGetLayout() {
     auto* eng = hostEngine();
     ev::ObjectBuilder o;
-    o.set("visible", eng && eng->inspector().visible);
-    o.set("dock", (eng && eng->inspector().dock == engine::InspectorDock::Bottom) ? "bottom" : "right");
-    o.set("width", eng ? static_cast<double>(eng->inspector().width) : 320.0);
-    o.set("height", eng ? static_cast<double>(eng->inspector().height) : 280.0);
-    o.set("pickerMode", eng && eng->inspector().pickerMode);
+    o.set("visible", eng && eng->inspector().visible());
+    o.set("dock", (eng && eng->inspector().dock() == engine::InspectorDock::Bottom) ? "bottom" : "right");
+    o.set("width", eng ? static_cast<double>(eng->inspector().width()) : 320.0);
+    o.set("height", eng ? static_cast<double>(eng->inspector().height()) : 280.0);
+    o.set("pickerMode", eng && eng->inspector().pickerMode());
     o.set("viewportWidth", viewportWidth());
     o.set("viewportHeight", viewportHeight());
     o.set("menuTop", menuHeight());
@@ -195,45 +196,45 @@ ev::Value inspGetAppTreeFn(ev::Value /*self*/, std::span<const ev::Value> args) 
         ? static_cast<int32_t>(ev::toDouble(args[0]))
         : 2;
     auto* eng = hostEngine();
-    ev::CallResult r = ev::parseJson(eng ? eng->inspectorAppTreeJson(maxDepth) : std::string("null"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspector().appTreeJson(maxDepth) : std::string("null"));
     return !r.thrown ? r.value : ev::null();
 }
 
 ev::Value inspGetAppChildren(int32_t id) {
     auto* eng = hostEngine();
-    ev::CallResult r = ev::parseJson(eng ? eng->inspectorChildrenJson(id) : std::string("[]"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspector().childrenJson(id) : std::string("[]"));
     return !r.thrown ? r.value : ev::makeArray();
 }
 
 ev::Value inspGetSelected() {
     auto* eng = hostEngine();
-    ev::CallResult r = ev::parseJson(eng ? eng->inspectorSelectedJson() : std::string("null"));
+    ev::CallResult r = ev::parseJson(eng ? eng->inspector().selectedJson() : std::string("null"));
     return !r.thrown ? r.value : ev::null();
 }
 
 void inspSelect(int32_t id) {
-    if (auto* eng = hostEngine()) eng->inspectorSelectById(id);
+    if (auto* eng = hostEngine()) eng->inspector().selectById(id);
 }
 
 ev::Value inspSetDockFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     const std::string dock = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     if (auto* eng = hostEngine()) {
-        eng->inspectorSetDock(dock == "bottom" ? engine::InspectorDock::Bottom
-                                             : engine::InspectorDock::Right);
+        eng->inspector().setDock(dock == "bottom" ? engine::InspectorDock::Bottom
+                                                  : engine::InspectorDock::Right);
     }
     return ev::undefined();
 }
 
 void inspSetSize(double px) {
-    if (auto* eng = hostEngine()) eng->inspectorSetSize(static_cast<int>(px));
+    if (auto* eng = hostEngine()) eng->inspector().setSize(static_cast<int>(px));
 }
 
 void inspSetPickerMode(bool on) {
-    if (auto* eng = hostEngine()) eng->inspectorSetPickerMode(on);
+    if (auto* eng = hostEngine()) eng->inspector().setPickerMode(on);
 }
 
 void inspToggle() {
-    if (auto* eng = hostEngine()) eng->toggleInspector();
+    if (auto* eng = hostEngine()) eng->inspector().toggle();
 }
 
 }  // namespace

@@ -12,7 +12,6 @@
 #include "engine/frame_presenter.h"
 #include "engine/frame_stats.h"
 #include "engine/iframe.h"
-#include "engine/inspector_state.h"
 #include "engine/menu_bar.h"
 #include "engine/mouse_dispatch_state.h"
 #include "engine/scrollbar.h"
@@ -66,6 +65,7 @@ class GizmoManager;  // engine/gizmo.h
 class DomUndoHistories;  // engine/dom_undo.h
 class OverlayManager;  // engine/overlay.h
 class GameInput;  // engine/game_input.h
+class Inspector;  // engine/inspector.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -702,28 +702,11 @@ public:
     int contentWidth() const { auto i = contentInsets(); return viewportWidth_ - i.left - i.right; }
     int contentHeight() const { auto i = contentInsets(); return viewportHeight_ - i.top - i.bottom; }
 
-    InspectorState& inspector() { return inspector_; }
-    const InspectorState& inspector() const { return inspector_; }
-    void toggleInspector();
-    void inspectorSetDock(InspectorDock dock);
-    void inspectorSetSize(int sizePx);
-    void inspectorSetPickerMode(bool on);
-    void inspectorPickElement(dom::Element* el);
-    void inspectorSelectById(int id);
-    /// The app document's element tree for the inspector panel, as JSON:
-    /// `{id, tag, idAttr, classes, hasChildren, children?}` per node, the
-    /// whole tree (maxDepth < 0) or that many levels deep. Resets the
-    /// per-fetch id map inspectorSelectById resolves against. "null" with no
-    /// document. The text form is the seam to the panel's JavaScript: a
-    /// tree is not a scalar, and this is the engine's own serializer rather
-    /// than one written per binding.
-    std::string inspectorAppTreeJson(int maxDepth);
-    /// One level of children of a node the last fetch numbered, as a JSON
-    /// array; "[]" for an id it does not know or a node no longer in the tree.
-    std::string inspectorChildrenJson(int parentId);
-    /// The selected node as one JSON node object (its id is -1 when the last
-    /// fetch did not number it), or "null" with nothing selected.
-    std::string inspectorSelectedJson();
+    // The DOM inspector panel (inspector.h).
+    Inspector& inspector() { return *inspector_; }
+    const Inspector& inspector() const { return *inspector_; }
+    // The system panels (menu, perf, settings, inspector) draw again.
+    void markSystemDirty() { systemDirty_ = true; }
 
     /// The 500 ms rolling frame statistics the perf HUD shows: frames per
     /// second, mean wall time per frame, and the mean per-phase times. Read

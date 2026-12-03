@@ -2,6 +2,7 @@
 // These are Engine member function implementations, not a separate class.
 
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "bronze_host/bronze_host.h"
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
@@ -316,7 +317,7 @@ void Engine::loadSystemPanel(SystemDocument& liveDoc) {
 void Engine::triggerMenuAction(const std::string& id) {
     if (id == "__system.preferences") { toggleSystemSettings(); return; }
     if (id == "__system.quit") { running_ = false; return; }
-    if (id == "__system.inspector") { toggleInspector(); return; }
+    if (id == "__system.inspector") { inspector_->toggle(); return; }
     if (id == "__system.togglePerf") {
         toggleSystemPerf();
         // Debug → Perf HUD item shows a checkmark when the overlay is open.
@@ -328,55 +329,6 @@ void Engine::triggerMenuAction(const std::string& id) {
         return;
     }
     menuBar_.triggerHandler(id);
-}
-
-// ---------------------------------------------------------------------------
-// Inspector
-// ---------------------------------------------------------------------------
-
-void Engine::toggleInspector() {
-    inspector_.visible = !inspector_.visible;
-    if (!inspector_.visible) {
-        inspector_.pickerMode = false;
-        inspector_.pickerHover = nullptr;
-    }
-
-    // View → Inspector item shows a checkmark when the panel is open.
-    if (auto* item = menuBar_.find("__system.inspector")) {
-        item->checked = inspector_.visible;
-        menuBar_.dirty = true;
-        onMenuChanged();
-    }
-
-    // Re-layout the app document into the new content area.
-    handleResize(viewportWidth_, viewportHeight_);
-    systemDirty_ = true;
-}
-
-void Engine::inspectorSetDock(InspectorDock dock) {
-    if (inspector_.dock == dock) return;
-    inspector_.dock = dock;
-    if (inspector_.visible) handleResize(viewportWidth_, viewportHeight_);
-    systemDirty_ = true;
-}
-
-void Engine::inspectorSetSize(int sizePx) {
-    if (sizePx < 120) sizePx = 120;
-    if (inspector_.dock == InspectorDock::Right) inspector_.width = sizePx;
-    else inspector_.height = sizePx;
-    if (inspector_.visible) handleResize(viewportWidth_, viewportHeight_);
-    systemDirty_ = true;
-}
-
-void Engine::inspectorSetPickerMode(bool on) {
-    inspector_.pickerMode = on;
-    if (!on) inspector_.pickerHover = nullptr;
-    systemDirty_ = true;
-}
-
-void Engine::inspectorPickElement(dom::Element* el) {
-    inspector_.selected = el;
-    systemDirty_ = true;
 }
 
 void Engine::onMenuChanged() {
@@ -397,7 +349,7 @@ bool Engine::isSystemDocVisible(const SystemDocument& doc) const {
     if (doc.group == "nav") return systemSettingsVisible_;
     if (doc.group == "settings") return systemSettingsVisible_ && doc.active;
     if (doc.group == "menu") return menuBar_.visible;
-    if (doc.group == "inspector") return inspector_.visible;
+    if (doc.group == "inspector") return inspector_->visible();
     if (doc.group == "splash") return splashVisible_;
     if (doc.group == "status") return statusVisible_;
     return false;
@@ -413,7 +365,7 @@ bool Engine::isSystemDocumentHidden(const dom::Document* doc) const {
 
 bool Engine::isSystemVisible() const {
     return systemPerfVisible_ || systemSettingsVisible_ || menuBar_.visible
-        || inspector_.visible || splashVisible_ || statusVisible_;
+        || inspector_->visible() || splashVisible_ || statusVisible_;
 }
 
 void Engine::toggleSystemPerf() {

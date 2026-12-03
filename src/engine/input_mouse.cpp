@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
+#include "engine/inspector.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
 #include "engine/overlay.h"
@@ -138,10 +139,10 @@ void Engine::handleMouseDown(float x, float y, int button) {
         return;
     }
 
-    if (inspector_.pickerMode && inspector_.visible && button == 0) {
-        dom::Element* hit = inspector_.pickerHover ? inspector_.pickerHover : hitTest(docX, docY);
-        if (hit) inspectorPickElement(hit);
-        inspectorSetPickerMode(false);
+    if (inspector_->pickerMode() && inspector_->visible() && button == 0) {
+        dom::Element* hit = inspector_->pickerHover() ? inspector_->pickerHover() : hitTest(docX, docY);
+        if (hit) inspector_->pick(hit);
+        inspector_->setPickerMode(false);
         systemDirty_ = true;
         pressedButtons_ |= domButtonMask(button);
         return;

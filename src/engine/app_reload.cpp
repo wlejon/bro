@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "engine/replaced_elements.h"
 #include "engine/source_preflight.h"
 
@@ -348,9 +349,7 @@ void Engine::performAppReload() {
     if (gizmo_) gizmo_->clearCallbacks();
     clearSceneGraphs();
 
-    inspector_.selected = nullptr;
-    inspector_.pickerHover = nullptr;
-    inspectorNodeMap_.clear();
+    inspector_->forgetElements();
 
     if (document_) {
         document_->forEachLiveElement(

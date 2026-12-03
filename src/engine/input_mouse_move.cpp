@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
 #include "engine/overlay.h"
@@ -177,7 +178,7 @@ void Engine::recheckHover() {
     if (controlDragElement_.get() || selectionDragging_ || viewportScrollbar_.isDragging() ||
         elementScrollbar_.isDragging())
         return;
-    if (inspector_.pickerMode && inspector_.visible) return;
+    if (inspector_->pickerMode() && inspector_->visible()) return;
     const float x = lastMouseX_, y = lastMouseY_;
     if (isSystemVisible()) {
         SystemDocument* doc = nullptr;
@@ -269,10 +270,10 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         return;
     }
 
-    if (inspector_.pickerMode && inspector_.visible) {
+    if (inspector_->pickerMode() && inspector_->visible()) {
         dom::Element* hit = hitTest(docX, docY);
-        if (hit != inspector_.pickerHover) {
-            inspector_.pickerHover = hit;
+        if (hit != inspector_->pickerHover()) {
+            inspector_->setPickerHover(hit);
             markAppBaseDirty();
         }
         lastMouseX_ = x;

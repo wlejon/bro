@@ -5,6 +5,7 @@
 #include "engine/dom_undo.h"  // ~Engine destroys editUndo_
 #include "engine/game_input.h"  // ~Engine destroys gameInput_
 #include "engine/gizmo.h"  // ~Engine destroys gizmo_
+#include "engine/inspector.h"  // and inspector_
 #include "engine/overlay.h"  // and overlayMgr_
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"

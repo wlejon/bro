@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "engine/replaced_elements.h"
 #include "engine/frame_presenter.h"
 #include "engine/sub_document.h"
@@ -122,10 +123,8 @@ void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
         if (!promotedOnly) {
             drawSelectionHighlight(recordingRenderer_.get(), -scrollY);
 
-            if (inspector_.visible) {
-                dom::Element* highlight = inspector_.pickerMode && inspector_.pickerHover
-                    ? inspector_.pickerHover
-                    : inspector_.selected;
+            if (inspector_->visible()) {
+                dom::Element* highlight = inspector_->highlighted();
                 if (highlight) {
                     drawInspectorHighlight(recordingRenderer_.get(), highlight, scrollY,
                                            /*insetLeft=*/0, /*insetTop=*/0,
@@ -177,7 +176,7 @@ bool Engine::absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTo
     // highlight or caret, the inspector's highlight, an overlay.
     const auto& sel = selectionSnapshot_;
     if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
-    if (inspector_.visible || overlayMgr_->hasActive()) return false;
+    if (inspector_->visible() || overlayMgr_->hasActive()) return false;
     bool rasterDue = false;
     if (!baseScrollLayers_.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render, &rasterDue)) return false;
     if (rasterDue) uiDirty_ = true;  // a raster pass, no record: the layer at its new phase

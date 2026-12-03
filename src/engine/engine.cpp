@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/inspector.h"
 #include "engine/inspector_highlight.h"
 #include "engine/key_mapping.h"
 #include "layout/box.h"
@@ -382,11 +383,11 @@ Engine::ContentInsets Engine::contentInsets() const {
     // rendering diverge from windowed and hid inset-dependent compositing
     // bugs from the entire headless test surface.
     c.top = menuBar_.visible ? menuBar_.height : 0;
-    if (inspector_.visible) {
-        if (inspector_.dock == InspectorDock::Right) {
-            c.right = inspector_.width;
+    if (inspector_->visible()) {
+        if (inspector_->dock() == InspectorDock::Right) {
+            c.right = inspector_->width();
         } else {
-            c.bottom = inspector_.height;
+            c.bottom = inspector_->height();
         }
     }
     return c;

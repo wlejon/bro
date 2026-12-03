@@ -93,7 +93,7 @@ add_library(bro_engine STATIC
     color_picker_overlay.cpp
     menu_bar.cpp
     inspector_highlight.cpp
-    inspector_tree.cpp
+    inspector.cpp
     navmesh_subsystem.cpp
     gizmo.cpp
     gizmo_mesh.cpp

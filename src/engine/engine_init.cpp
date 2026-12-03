@@ -6,6 +6,7 @@
 #include "engine/frame_presenter.h"
 #include "engine/game_input.h"
 #include "engine/gizmo.h"
+#include "engine/inspector.h"
 #include "engine/layout_pipeline.h"
 #include "engine/inspector_highlight.h"
 #include "engine/key_mapping.h"
@@ -157,6 +158,7 @@ void Engine::construct(const EngineConfig& config) {
     overlayMgr_ = std::make_unique<OverlayManager>();
     editUndo_ = std::make_unique<DomUndoHistories>();
     gameInput_ = std::make_unique<GameInput>(*this);
+    inspector_ = std::make_unique<Inspector>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it

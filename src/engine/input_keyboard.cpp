@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
+#include "engine/inspector.h"
 #include "engine/replaced_elements.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
@@ -197,8 +198,8 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         return;
     }
 
-    if (inspector_.pickerMode && keycode == platform::kc::Escape && !repeat) {
-        inspectorSetPickerMode(false);
+    if (inspector_->pickerMode() && keycode == platform::kc::Escape && !repeat) {
+        inspector_->setPickerMode(false);
         uiDirty_ = true;
         return;
     }
