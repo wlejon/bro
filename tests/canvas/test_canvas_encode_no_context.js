@@ -18,7 +18,10 @@ let size = null;
 const img = new Image();
 img.onload = () => { size = img.naturalWidth + 'x' + img.naturalHeight; };
 img.src = URL.createObjectURL(blob);
-for (let i = 0; i < 100 && size === null; i++) { sleep(10); advanceTime(16); }
+// The decode runs on a decoder thread in wall time, which sleep() (virtual)
+// never gives it: wait for it, then a step delivers the load task.
+waitForImages();
+advanceTime(16);
 assert(size === '40x30', 'the PNG decodes at the canvas size, got ' + size);
 
 const g = document.createElement('canvas');
