@@ -118,7 +118,7 @@ void Engine::drmFrame() {
     pumpVideoEvents();
     pumpTerminals();
     pumpRemoteViews();
-    pumpWebGLContextEvents();
+    gpuCanvases_->pumpContextEvents();
 
     if (framePresenter_->consumeIfReady()) traceRasterConsumed();
     if (!canvasScenesDetached_.empty() && framePresenter_->isRasterIdle()) canvasScenesDetached_.clear();
@@ -318,7 +318,7 @@ void Engine::drmPollPlatform() {
 // with the clock before layout is signalled.
 double Engine::drmTickWorld(double scaledFrameDtMs) {
     pruneDetachedSceneGraphs();
-    pruneDeadWebGLContexts();
+    gpuCanvases_->prune();
 
     {
         double nowMs = clock_.now();
@@ -341,7 +341,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
     if (systemDirty_) uiDirty_ = true;
 
-    syncWebGLCanvasSizes();
+    gpuCanvases_->syncSizes();
     const double tJs = util::currentTimeMs();
     if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
     {

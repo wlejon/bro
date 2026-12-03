@@ -12,6 +12,7 @@
 #include "engine/engine_types.h"
 #include "engine/frame_presenter.h"
 #include "engine/frame_stats.h"
+#include "engine/gpu_canvases.h"
 #include "engine/iframe.h"
 #include "engine/menu_bar.h"
 #include "engine/mouse_dispatch_state.h"
@@ -95,7 +96,7 @@ private:
     void removeModalEventWatch();
 public:
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
-    using SelectionSnapshot = bro::engine::SelectionSnapshot; using WebGLEntry = bro::engine::WebGLEntry;
+    using SelectionSnapshot = bro::engine::SelectionSnapshot;
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
     using EditableComposition = bro::engine::EditableComposition; using IframeDoc = bro::engine::IframeDoc;
     using SystemDocument = bro::engine::SystemDocument; using WindowHost = bro::engine::WindowHost; using WindowHostOptions = bro::engine::WindowHostOptions;
@@ -336,13 +337,8 @@ public:
     /// iframes, its window hosts and the system documents (each drains at
     /// the frame after it lays out).
     size_t pendingDocumentFrees() const;
-    /// `version` 1 is a getContext('webgl') context (WebGLRenderingContext).
-    webgl::WebGL2RenderingContext* createWebGL2Context(dom::Element* canvas,
-                                                       const webgl::ContextAttributes& attributes = {},
-                                                       int version = 2);
-    /// The display of a 'kernel' canvas (docs/kernel-api.js): null without a
-    /// GPU device.
-    render::KernelCanvas* createKernelCanvas(dom::Element* canvas);
+    /// The WebGL contexts and 'kernel' canvas displays (gpu_canvases.h).
+    GpuCanvases& gpuCanvases() { return *gpuCanvases_; }
     canvas::CanvasScene* createCanvasContext(dom::Element* canvas);
     void flushLayoutForRead(dom::Document* doc);
     /// The <iframe> and <appview> sub-documents (iframe.h).

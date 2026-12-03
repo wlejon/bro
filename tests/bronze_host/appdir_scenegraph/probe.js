@@ -68,11 +68,11 @@ say('gl.cached', gl === gl2);
 
 // SIZE AFTER getContext, deliberately, and this is the order three.js's
 // WebGLRenderer.setSize uses too. The engine sizes a brand-new context from
-// the element's LAYOUT BOX (Engine::createWebGL2Context), and a canvas appended
+// the element's LAYOUT BOX (GpuCanvases::createWebGL), and a canvas appended
 // in the same turn has no box yet — so it starts at the viewport size. The
 // width/height setters are what resize the drawing buffer to what the app
 // asked for, and writing the HTML attributes is also what tells the engine's
-// per-frame syncWebGLCanvasSizes to stop auto-fitting this canvas.
+// per-frame GpuCanvases::syncSizes to stop auto-fitting this canvas.
 canvas.width = WIDTH;
 canvas.height = HEIGHT;
 

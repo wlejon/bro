@@ -468,7 +468,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
             if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_ctxkernel__");
             if (ev::isObject(existing)) return existing;
-            if (!eng->createKernelCanvas(cs->el)) return ev::null();
+            if (!eng->gpuCanvases().createKernel(cs->el)) return ev::null();
             ev::Persistent ctxRoot(makeKernelCanvasContextValue(canvasRoot, cs->el));
             ev::setProperty(canvasRoot.get(), "__bro_ctxkernel__", ctxRoot.get());
             cs->contextType = type;
@@ -500,7 +500,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
         webgl::ContextAttributes attributes;
         if (!contextAttributesOf(argAt(a, 1), attributes))
             return ev::throwTypeError("getContext: powerPreference is not a WebGLPowerPreference");
-        webgl::WebGL2RenderingContext* ctx = eng->createWebGL2Context(cs->el, attributes, type == "webgl" ? 1 : 2);
+        webgl::WebGL2RenderingContext* ctx = eng->gpuCanvases().createWebGL(cs->el, attributes, type == "webgl" ? 1 : 2);
         if (!ctx) return ev::null();
         cs->glCtx = ctx;
         ev::Persistent glRoot(createWebGLContextValue(ctx, canvasRoot.get()));

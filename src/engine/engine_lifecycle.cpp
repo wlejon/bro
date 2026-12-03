@@ -178,9 +178,7 @@ void Engine::teardown() {
     canvasScenes_.clear();
     canvasSceneRegistry_.clear();
 
-    webglEntries_.clear();
-    webglThread_.reset();  // joined: every context's backend is gone
-    kernelCanvases_.clear();
+    if (gpuCanvases_) gpuCanvases_->shutdown();  // the WebGL thread joined with the contexts
     if (iframes_) iframes_->destroyAll();
     destroySystemPanels();
 

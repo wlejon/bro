@@ -45,89 +45,6 @@
 
 namespace bro::engine {
 
-dom::Element* Engine::liveElementOf(const WebGLEntry& entry) const {
-    if (!entry.element || !entry.document) return nullptr;
-    if (!dom::Document::isLiveDocument(entry.document)) return nullptr;
-    auto* node = entry.document->resolveNode(entry.element, entry.elementId);
-    return node ? static_cast<dom::Element*>(node) : nullptr;
-}
-
-dom::Element* Engine::liveElementOf(const KernelCanvasEntry& entry) const {
-    if (!entry.element || !entry.document) return nullptr;
-    if (!dom::Document::isLiveDocument(entry.document)) return nullptr;
-    auto* node = entry.document->resolveNode(entry.element, entry.elementId);
-    return node ? static_cast<dom::Element*>(node) : nullptr;
-}
-
-void Engine::pruneDeadWebGLContexts() {
-    webglEntries_.erase(
-        std::remove_if(webglEntries_.begin(), webglEntries_.end(),
-            [this](const WebGLEntry& e) { return e.element && !liveElementOf(e); }),
-        webglEntries_.end());
-    // A kernel canvas's display goes with its canvas the same way.
-    kernelCanvases_.erase(
-        std::remove_if(kernelCanvases_.begin(), kernelCanvases_.end(),
-            [this](const KernelCanvasEntry& e) { return !liveElementOf(e); }),
-        kernelCanvases_.end());
-}
-
-void Engine::syncWebGLCanvasSizes() {
-    for (auto& entry : webglEntries_) {
-        if (!entry.context) continue;
-        dom::Element* el = liveElementOf(entry);
-        // Out of the document a canvas has no box: its drawing buffer stays
-        // as it is (a resize would clear it) until it is laid out again.
-        if (!el) continue;
-        const dom::Node* root = el;
-        while (root->parentNode()) root = root->parentNode();
-        const auto* rootEl = static_cast<const dom::Element*>(root);
-        if (rootEl->tagName() != "html" && rootEl->tagName() != "HTML") continue;
-        auto& box = el->layoutBox();
-        int elemW = static_cast<int>(box.contentRect.width);
-        int elemH = static_cast<int>(box.contentRect.height);
-
-        int cw = elemW > 0 ? elemW : 300;
-        int ch = elemH > 0 ? elemH : 150;
-        if (el->hasAttribute("width")) {
-            try { cw = std::stoi(el->getAttribute("width")); } catch (...) {}
-        }
-        if (el->hasAttribute("height")) {
-            try { ch = std::stoi(el->getAttribute("height")); } catch (...) {}
-        }
-        if (cw > 0 && ch > 0 &&
-            (cw != entry.context->canvasWidth() || ch != entry.context->canvasHeight())) {
-            entry.context->resize(cw, ch);
-        }
-    }
-}
-
-void Engine::pumpWebGLContextEvents() {
-    // A turn of the event loop: query availability WebGL latched for the
-    // tasks before may change from here (WebGLClient::queryStatus).
-    webgl::webglEventLoopTurn();
-    // Indexed: a listener may create another context, growing the vector.
-    for (size_t i = 0; i < webglEntries_.size(); ++i) {
-        webgl::WebGL2RenderingContext* ctx = webglEntries_[i].context.get();
-        dom::Element* canvas = liveElementOf(webglEntries_[i]);
-        if (!ctx || !canvas) continue;
-        switch (ctx->takeContextEvent()) {
-            case webgl::WebGL2RenderingContext::ContextEvent::Lost: {
-                // Only a cancelled lost event lets the page restore the context.
-                dom::Event lost("webglcontextlost", /*bubbles=*/false, /*cancelable=*/true);
-                dispatchEvent(canvas, lost);
-                if (!lost.defaultPrevented()) ctx->forbidRestore();
-                break;
-            }
-            case webgl::WebGL2RenderingContext::ContextEvent::Restored: {
-                dom::Event restored("webglcontextrestored", /*bubbles=*/false, /*cancelable=*/false);
-                dispatchEvent(canvas, restored);
-                break;
-            }
-            default: break;
-        }
-    }
-}
-
 double Engine::serverUptime() const {
     if (serverStartTime_ <= 0.0) return 0.0;
     return (util::currentTimeMs() - serverStartTime_) / 1000.0;
@@ -467,7 +384,7 @@ void Engine::windowedFrame(bool modal) {
         pumpVideoEvents();
         pumpTerminals();
         pumpRemoteViews();
-        pumpWebGLContextEvents();
+        gpuCanvases_->pumpContextEvents();
 
         if (framePresenter_->consumeIfReady()) traceRasterConsumed();
 
@@ -507,7 +424,7 @@ void Engine::windowedFrame(bool modal) {
         }
 
         pruneDetachedSceneGraphs();
-        pruneDeadWebGLContexts();
+        gpuCanvases_->prune();
 
         {
             double nowMs = clock_.now();
@@ -536,7 +453,7 @@ void Engine::windowedFrame(bool modal) {
         if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
         if (systemDirty_) uiDirty_ = true;
 
-        syncWebGLCanvasSizes();
+        gpuCanvases_->syncSizes();
 
         {
             const double tJs = util::currentTimeMs();

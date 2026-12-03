@@ -168,6 +168,7 @@ void Engine::construct(const EngineConfig& config) {
     composite_ = std::make_unique<FrameComposite>();
     iframes_ = std::make_unique<Iframes>(*this);
     windowHosts_ = std::make_unique<WindowHosts>(*this);
+    gpuCanvases_ = std::make_unique<GpuCanvases>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it

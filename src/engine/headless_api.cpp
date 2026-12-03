@@ -56,7 +56,7 @@ void Engine::flush() {
     pumpVideoEvents();
     pumpTerminals();
     pumpRemoteViews();
-    pumpWebGLContextEvents();
+    gpuCanvases_->pumpContextEvents();
     // The image loads whose decodes finished settle here, as a window's
     // frame settles them (natural size, `complete`, the load / error event
     // queued as a task); one still decoding settles at a later flush, and a
@@ -188,7 +188,7 @@ void Engine::flush() {
 
     pruneDetachedSceneGraphs();
 
-    pruneDeadWebGLContexts();
+    gpuCanvases_->prune();
 
     // As in a windowed frame, a canvas drawing a texture whose upload is not
     // in yet keeps what it showed rather than wait for the copy
@@ -279,9 +279,9 @@ void Engine::advanceTime(double ms) {
         mediaHeldForStep_ = false;
         pumpVideoEvents();
         mediaHeldForStep_ = true;
-        pumpWebGLContextEvents();
+        gpuCanvases_->pumpContextEvents();
 
-        syncWebGLCanvasSizes();
+        gpuCanvases_->syncSizes();
 
         // Agent-control commands and the input they play out (control.h):
         // a headless frame is this step.
@@ -392,7 +392,7 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     int w = viewportWidth_, h = viewportHeight_;
     const int fw = deviceScale_.drawableW, fh = deviceScale_.drawableH;
 
-    syncWebGLCanvasSizes();
+    gpuCanvases_->syncSizes();
 
     for (auto& sg : sceneGraphs_) {
         if (sg.graph) sg.graph->materializeHtmlNodes(skia);

@@ -248,8 +248,7 @@ void Engine::performAppReload() {
     canvasScenes_.clear();
     canvasSceneRegistry_.clear();
 
-    webglEntries_.clear();
-    kernelCanvases_.clear();
+    gpuCanvases_->clear();
 
     for (auto& d : iframes_->docs())
         if (d) {

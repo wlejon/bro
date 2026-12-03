@@ -290,24 +290,19 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
             },
             [&](const render::WebGLLayerSource& src) {
                 fc.markVolatile();  // its drawing buffer is redrawn in place
-                for (auto& entry : webglEntries_) {
-                    if (!entry.context || !entry.element || entry.elementId != src.elementId) continue;
-                    // The canvas's front holds a finished frame before the
-                    // presenter's submission samples it (queue order does the
-                    // rest): this one, or in the live loop the one before.
-                    placeLayerImage(entry.context->frameEnd(webglFramesMayLag_), quad);
-                    return;
-                }
+                // The canvas's front holds a finished frame before the
+                // presenter's submission samples it (queue order does the
+                // rest): this one, or in the live loop the one before.
+                if (webgl::WebGL2RenderingContext* ctx = gpuCanvases_->webglFor(src.elementId))
+                    placeLayerImage(ctx->frameEnd(gpuCanvases_->framesMayLag()), quad);
             },
             [&](const render::KernelCanvasLayerSource& src) {
-                for (auto& entry : kernelCanvases_) {
-                    if (!entry.canvas || entry.elementId != src.elementId || !liveElementOf(entry)) continue;
+                if (render::KernelCanvas* canvas = gpuCanvases_->kernelFor(src.elementId)) {
                     // The copies its presents recorded go before the
                     // presenter's submission samples the image.
                     if (vulkanContext_) vulkanContext_->compute().flush();
-                    fc.addKey(entry.canvas->generation());
-                    placeLayerImage(entry.canvas->image(), quad);
-                    return;
+                    fc.addKey(canvas->generation());
+                    placeLayerImage(canvas->image(), quad);
                 }
             },
             [&](const render::DmabufLayerSource& src) {

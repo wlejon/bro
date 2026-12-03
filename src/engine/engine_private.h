@@ -441,29 +441,8 @@ private:
     std::unordered_map<uint64_t, canvas::CanvasScene*> canvasSceneRegistry_;
     canvas::CanvasScene* canvasSceneById(uint64_t id) const;
 
-    std::vector<WebGLEntry> webglEntries_;
-    // The composite under way is the live loop's frame (not a capture, a
-    // compile or a headless step): a WebGL canvas may show the frame before
-    // the one its script just ended while the WebGL thread finishes
-    // replaying it (WebGL2RenderingContext::frameEnd's mayLag).
-    bool webglFramesMayLag_ = false;
+    std::unique_ptr<GpuCanvases> gpuCanvases_;
     bool hdrOutput_ = false;   // setHdrOutput
-    // The thread every WebGL context's backend lives on: made with the first
-    // context, kept until shutdown (after the contexts, before the device).
-    std::shared_ptr<webgl::WebGLThread> webglThread_;
-    std::vector<KernelCanvasEntry> kernelCanvases_;
-    // The kernel canvases' shared store pipelines: alive while one is.
-    std::weak_ptr<render::KernelCanvasBlit> kernelCanvasBlit_;
-    // The entry's canvas while it is alive (in the document or not), else null.
-    dom::Element* liveElementOf(const WebGLEntry& entry) const;
-    dom::Element* liveElementOf(const KernelCanvasEntry& entry) const;
-    // Drops the contexts whose canvas is gone. A canvas out of the document
-    // keeps its context, as in a browser: put back, it shows what it drew.
-    void pruneDeadWebGLContexts();
-    void syncWebGLCanvasSizes();
-    // Fires the webglcontextlost / webglcontextrestored events a context owes
-    // its canvas (WEBGL_lose_context), a task after the call that caused them.
-    void pumpWebGLContextEvents();
 
     std::unique_ptr<FramePresenter> framePresenter_;
     std::unique_ptr<LayoutPipeline>  layoutPipeline_;
