@@ -39,7 +39,7 @@ Value elementInterfaceProto(const dom::Element* el);
 void decorateDocumentProto(ObjectBuilder& b);
 
 void installHtmlInterfaces();
-// After brokit's EventTarget exists: Node.prototype inherits EventTarget.prototype.
+// Node.prototype inherits EventTarget.prototype (bronze's builtin).
 void chainNodeOntoEventTarget();
 
 }  // namespace bro::bronze_host

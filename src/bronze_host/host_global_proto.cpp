@@ -7,7 +7,7 @@
 // chain is window -> Window.prototype -> WindowProperties -> EventTarget
 // .prototype -> Object.prototype. This builds the part a program can observe:
 // an interface object whose prototype carries Symbol.toStringTag, chained onto
-// brokit's EventTarget.prototype, and makes it the global's prototype through
+// bronze's builtin EventTarget.prototype, and makes it the global's prototype through
 // Object.setPrototypeOf, which bronze allows on the global object.
 //
 // Every heap value is held in a Persistent across the next call: each lookup,
@@ -36,8 +36,8 @@ void installGlobalPrototype(const char* ctorName) {
     if (!objG.found || !ev::isObject(objG.value)) return;
     ev::Persistent objectCtor(objG.value);
 
-    // The base: EventTarget.prototype when brokit installed it (the page and
-    // workers both have it), else Object.prototype.
+    // The base: EventTarget.prototype (bronze's builtin; the page and workers
+    // both have it), else Object.prototype.
     ev::Persistent base(ev::getProperty(objectCtor.get(), "prototype"));
     ev::GlobalValue etG = ev::globalValue("EventTarget");
     if (etG.found && ev::isFunction(etG.value)) {

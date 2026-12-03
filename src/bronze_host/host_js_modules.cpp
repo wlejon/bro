@@ -169,7 +169,7 @@ void installClipboardModule() {
 }
 
 // js/notification.js reads bro.window.notify at the point of use, so it
-// loads anywhere after brokit's Event.
+// loads anywhere (Event is bronze's builtin, there from the start).
 void installNotificationModule() {
     bronze::embed::runEntry(bro_notification_main);
     adoptGlobalProperty("Notification");

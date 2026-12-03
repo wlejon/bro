@@ -572,7 +572,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // a notification is made.
     installNotificationModule();
     // window -> Window.prototype -> EventTarget.prototype -> Object.prototype
-    // (brokit's EventTarget is installed by now), so String(window) and
+    // (bronze's builtin EventTarget), so String(window) and
     // window instanceof Window work.
     installGlobalPrototype("Window");
     installDomEventTypes();

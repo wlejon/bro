@@ -51,7 +51,7 @@ void markProcessBrowser();
 // Enter each compiled module and lift what it defined on globalThis into the
 // host-global registry: MutationObserver/ResizeObserver/IntersectionObserver
 // and their entry classes; the UI event classes (MouseEvent, KeyboardEvent,
-// ...) over brokit's Event; `__bro_net_sync` (a factory over the bro.net
+// ...) over bronze's builtin Event; `__bro_net_sync` (a factory over the bro.net
 // primitives); `__bro_image_gpu` (colormap, fbm2D).
 void installObserversModule();
 void installEventsModule();

@@ -308,7 +308,7 @@ static void copyOwnProperty(Value fromIn, Value toIn, const char* name) {
 }
 
 // Node is an EventTarget (`node instanceof EventTarget`): its prototype and
-// constructor sit on brokit's EventTarget's. Once brokit has installed it.
+// constructor sit on EventTarget's (bronze's builtin).
 void chainNodeOntoEventTarget() {
     ev::GlobalValue et = ev::globalValue("EventTarget");
     if (!et.found || !ev::isFunction(et.value)) return;
