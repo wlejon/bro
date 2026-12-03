@@ -92,9 +92,10 @@ Value globalProperty(const char* name) {
 // Blob-ness the way brokit's own fetch does (blobBytes answers false for
 // anything that is not a Blob or File).
 void guardCreateObjectURL() {
-    ev::GlobalValue url = ev::globalValue("URL");
-    if (!url.found || !ev::isFunction(url.value)) return;
-    ev::Persistent urlRoot(url.value);
+    // Off globalThis: `URL` is bronze's builtin, which globalValue (the host
+    // globals) does not name.
+    ev::Persistent urlRoot(globalProperty("URL"));
+    if (!ev::isFunction(urlRoot.get())) return;
     Value original = ev::getProperty(urlRoot.get(), "createObjectURL");
     if (!ev::isFunction(original)) return;
     auto held = std::make_shared<ev::Persistent>(original);

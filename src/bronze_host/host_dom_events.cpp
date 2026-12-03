@@ -470,12 +470,35 @@ Value decorateProvidedEventValue(Value provided, dom::Event& e, const LiveEventP
 // The caller's own object once dispatch returns: it keeps its target (even
 // when no listener ran to see it), and its currentTarget and phase are
 // cleared, which is what the program reads off it after dispatchEvent().
-void finishProvidedEventValue(Value provided, const dom::Event& e) {
-    ObjectBuilder b(provided);
+//
+// The per-dispatch members decorateProvidedEventValue wrote come off again.
+// On a builtin Event (bronze's, whose members are getters over its slots)
+// they would shadow those getters for good — `initEvent` resetting the slot
+// would change nothing a program reads — so the cancellation is recorded
+// through the builtin preventDefault instead. Any other object (a plain
+// descriptor) keeps them as data.
+void finishProvidedEventValue(Value providedIn, const dom::Event& e) {
+    ev::Persistent provided(providedIn);
+    for (const char* key : {"currentTarget", "eventPhase", "defaultPrevented", "isTrusted",
+                            "preventDefault", "stopPropagation", "stopImmediatePropagation"}) {
+        ev::deleteProperty(provided.get(), key);
+    }
     {
+        ObjectBuilder b(provided.get());
         Value target = eventTargetValue(e);
         b.set("target", target);
     }
+    ev::Persistent own(ev::getProperty(provided.get(), "preventDefault"));
+    ev::Persistent builtin(ev::undefined());
+    if (ev::GlobalValue eventG = ev::globalValue("Event"); eventG.found && ev::isFunction(eventG.value)) {
+        Value proto = ev::getProperty(eventG.value, "prototype");
+        if (ev::isObject(proto)) builtin.set(ev::getProperty(proto, "preventDefault"));
+    }
+    if (ev::isFunction(builtin.get()) && ev::toBits(own.get()) == ev::toBits(builtin.get())) {
+        if (e.defaultPrevented()) ev::call(builtin.get(), provided.get(), {});
+        return;
+    }
+    ObjectBuilder b(provided.get());
     b.set("currentTarget", ev::null());
     b.set("eventPhase", ev::fromDouble(0));
     b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));

@@ -83,8 +83,7 @@ void rejectFinishedPromise(AnimationState* st) {
     ev::rejectPromise(st->finishedPromise.get(), err);
 }
 
-// An Animation is an EventTarget (its prototype chains onto brokit's): the
-// event (an Event carrying currentTime, as AnimationPlaybackEvent does) goes
+// An Animation is an EventTarget (bronze's; see stateOf): the event (an Event carrying currentTime, as AnimationPlaybackEvent does) goes
 // to the on<type> handler, then to the addEventListener listeners.
 void fireHandler(Value handler, Value animObj, const char* type, Value currentTime) {
     // Rooted before the event object is built: its allocations would leave
@@ -103,8 +102,9 @@ void fireHandler(Value handler, Value animObj, const char* type, Value currentTi
     ev::Persistent evt(made.value);
     ev::setProperty(evt.get(), "currentTime", timeP.get());
     ev::setProperty(evt.get(), "timelineTime", ev::null());
-    ev::setProperty(evt.get(), "target", animP.get());
-    ev::setProperty(evt.get(), "currentTarget", animP.get());
+    // The handler runs before the dispatch, so target is not yet set (it is
+    // the Event's own, which only dispatchEvent writes); `this` is the
+    // Animation.
     if (ev::isFunction(handlerP.get())) {
         Value args[1] = {evt.get()};
         ev::CallResult r = ev::call(handlerP.get(), animP.get(), std::span<const Value>(args, 1));
@@ -362,8 +362,16 @@ struct Call {
 // The receiver's state, or null when `self` is not an Animation (or a
 // CSSAnimation / CSSTransition): a method borrowed onto another object, as
 // `Animation.prototype.play.call(other)`, must not read that object's handle.
+// An Animation is a real EventTarget (bronze's, whose addEventListener and
+// dispatchEvent work only on one), given Animation's prototype; its native
+// state is the host handle it holds under this key, which owns the state and
+// frees it (animationFinalizer) when the Animation is collected.
+constexpr const char* kAnimationHandleKey = "__broAnimationState";
+
 AnimationState* stateOf(Value self) {
-    return static_cast<AnimationState*>(g_animationClass.unwrap(self));
+    if (!ev::isObject(self)) return nullptr;
+    Value handle = ev::getProperty(self, kAnimationHandleKey);
+    return static_cast<AnimationState*>(g_animationClass.unwrap(handle));
 }
 
 Call callOf(Value self) {
@@ -404,8 +412,18 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
     HostClass& cls = rec && rec->isCssAnimation    ? g_cssAnimationClass
                      : rec && rec->isCssTransition ? g_cssTransitionClass
                                                    : g_animationClass;
-    ObjectBuilder b(cls.make(st, animationFinalizer, ev::Finalize::Deferred));
-    Value obj = b.get();
+    ev::Persistent handle(cls.make(st, animationFinalizer, ev::Finalize::Deferred));
+    ev::GlobalValue etG = ev::globalValue("EventTarget");
+    ev::CallResult made = etG.found ? ev::construct(etG.value, {}) : ev::CallResult{};
+    if (!etG.found || made.thrown || !ev::isObject(made.value)) {
+        LOG_ERROR("[bronze:Animation] EventTarget could not be constructed");
+        return ev::undefined();
+    }
+    ev::Persistent target(made.value);
+    ev::setPrototype(target.get(), cls.prototype());
+    ev::defineProperty(target.get(), kAnimationHandleKey, handle.get(),
+                       ev::PropertyAttributes{false, false, false});
+    Value obj = target.get();
     st->self = ev::Persistent(obj);
     liveStates()[id] = st;
     if (mgr) {
@@ -706,7 +724,8 @@ void installWebAnimationGlobals() {
     ev::registerGlobal("WebAnimation", g_animationClass.constructor());
 
     // Animation is an EventTarget: addEventListener('finish' | 'cancel' |
-    // 'remove') (Shoelace's animateTo waits on them).
+    // 'remove') (Shoelace's animateTo waits on them). Each instance is one
+    // (wrapAnimation), so EventTarget's methods, inherited here, accept it.
     ev::GlobalValue et = ev::globalValue("EventTarget");
     if (et.found && ev::isFunction(et.value)) {
         ev::Persistent etCtor(et.value);

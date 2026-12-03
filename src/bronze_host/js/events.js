@@ -2,8 +2,8 @@
 // InputEvent, FocusEvent, WheelEvent, PointerEvent, DragEvent,
 // CompositionEvent, AnimationEvent, TransitionEvent, ClipboardEvent,
 // SubmitEvent, ErrorEvent, HashChangeEvent, PopStateEvent, FormDataEvent,
-// ProgressEvent, PromiseRejectionEvent — over the
-// `Event` brokit installs (event_target.js), so `new MouseEvent('click')
+// ProgressEvent, PromiseRejectionEvent — over bronze's builtin `Event`
+// (its runtime/builtin_web_events.cpp), so `new MouseEvent('click')
 // instanceof Event` holds and the base's preventDefault / stopPropagation /
 // composedPath are inherited rather than copied.
 //
@@ -20,8 +20,8 @@
 //
 // HOW IT IS SHIPPED. Compiled by bronze at build time (bro_compile_js in
 // ../CMakeLists.txt, against js/module.globals) and entered from
-// installEventsModule() (host_js_modules.cpp) AFTER brokit's installers, so
-// `globalThis.Event` is there to extend; the installer then lifts each class
+// installEventsModule() (host_js_modules.cpp), with `globalThis.Event` there
+// to extend; the installer then lifts each class
 // into the host-global registry so a compiled bare `MouseEvent` resolves.
 (function () {
     'use strict';
@@ -29,27 +29,7 @@
     const g = globalThis;
     const Event = g.Event;
     if (typeof Event !== 'function') {
-        throw new TypeError('events.js: globalThis.Event is not installed; ' +
-                            'brokit\'s installEventTarget must run first');
-    }
-
-    // The legacy initializer document.createEvent('Event') pairs with: it
-    // (re)types an event that has not been dispatched yet, and resets the
-    // flags a previous dispatch may have set. Same data slots the brokit
-    // constructor fills, so a listener sees no difference between an event
-    // built either way.
-    if (typeof Event.prototype.initEvent !== 'function') {
-        Object.defineProperty(Event.prototype, 'initEvent', {
-            value: function initEvent(type, bubbles, cancelable) {
-                this.type = String(type);
-                this.bubbles = !!bubbles;
-                this.cancelable = !!cancelable;
-                this.defaultPrevented = false;
-                this._stopPropagation = false;
-                this._stopImmediate = false;
-            },
-            writable: true, enumerable: false, configurable: true,
-        });
+        throw new TypeError('events.js: globalThis.Event is not installed');
     }
 
     const num = (opts, k, d) => (opts && typeof opts[k] === 'number') ? opts[k] : d;

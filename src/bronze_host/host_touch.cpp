@@ -68,29 +68,23 @@ Value touchListFrom(Value opts, const char* key) {
     return root.get();
 }
 
-// The members every constructed event carries, whatever its class: the three
-// the dispatchEvent reader looks for plus the ones a listener reads without
-// asking whether the event was synthesised.
-void initEventMembers(ev::Persistent& self, const std::string& type,
-                      ev::Persistent& opts) {
-    Value typeV = ev::fromUtf8(type);
-    ev::setProperty(self.get(), "type", typeV);
-    Value bub = ev::fromBool(optFlag(opts.get(), "bubbles"));
-    ev::setProperty(self.get(), "bubbles", bub);
-    Value can = ev::fromBool(optFlag(opts.get(), "cancelable"));
-    ev::setProperty(self.get(), "cancelable", can);
-    Value comp = ev::fromBool(optFlag(opts.get(), "composed"));
-    ev::setProperty(self.get(), "composed", comp);
-    Value dp = ev::fromBool(false);
-    ev::setProperty(self.get(), "defaultPrevented", dp);
-    Value trusted = ev::fromBool(false);
-    ev::setProperty(self.get(), "isTrusted", trusted);
-    Value tgt = ev::null();
-    ev::setProperty(self.get(), "target", tgt);
-    Value cur = ev::null();
-    ev::setProperty(self.get(), "currentTarget", cur);
-    Value phase = ev::fromDouble(0);
-    ev::setProperty(self.get(), "eventPhase", phase);
+// A constructed TouchEvent or GestureEvent: a real event made by UIEvent (its
+// type, flags, view and detail in the builtin Event's slots, which Event's
+// getters and preventDefault / stopPropagation read), given `cls`'s
+// prototype. A host object carrying copies of those fields answers every one
+// of Event's methods with "Illegal invocation". `type` and `opts` are rooted:
+// the construction allocates.
+Value makeUIEventBase(HostClass& cls, ev::Persistent& type, ev::Persistent& opts, size_t argc) {
+    ev::GlobalValue base = ev::globalValue("UIEvent");
+    if (!base.found || !ev::isFunction(base.value)) base = ev::globalValue("Event");
+    if (!base.found || !ev::isFunction(base.value)) return ev::throwTypeError("Event is not installed");
+    ev::Persistent ctor(base.value);
+    Value args[2] = {type.get(), opts.get()};
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, argc < 2 ? argc : 2));
+    if (made.thrown) return ev::throwValue(made.value);
+    ev::Persistent evt(made.value);
+    ev::setPrototype(evt.get(), cls.prototype());
+    return evt.get();
 }
 
 Value touchConstructor(Value self, std::span<const Value> a) {
@@ -128,19 +122,12 @@ Value touchListConstructor(Value self, std::span<const Value> a) {
     return me.get();
 }
 
-// The event type argument, read BEFORE anything allocates: `a` is a span of
-// plain Values and a moving collection leaves every one of them stale.
-std::string typeArg(std::span<const Value> a) {
-    Value t = argAt(a, 0);
-    if (ev::isUndefined(t)) return std::string();
-    return ev::toUtf8(t);
-}
-
-Value touchEventConstructor(Value self, std::span<const Value> a) {
-    ev::Persistent me(self);
+// Both arguments are rooted BEFORE anything allocates: `a` is a span of plain
+// Values and a moving collection leaves every one of them stale.
+Value touchEventConstructor(Value, std::span<const Value> a) {
+    ev::Persistent type(argAt(a, 0));
     ev::Persistent opts(argAt(a, 1));
-    const std::string type = typeArg(a);
-    initEventMembers(me, type, opts);
+    ev::Persistent me(makeUIEventBase(g_touchEventClass, type, opts, a.size()));
     static const char* kLists[] = {"touches", "targetTouches", "changedTouches"};
     for (const char* key : kLists) {
         Value list = touchListFrom(opts.get(), key);
@@ -151,16 +138,13 @@ Value touchEventConstructor(Value self, std::span<const Value> a) {
         Value v = ev::fromBool(optFlag(opts.get(), key));
         ev::setProperty(me.get(), key, v);
     }
-    Value detail = ev::fromDouble(optNum(opts.get(), "detail", 0.0));
-    ev::setProperty(me.get(), "detail", detail);
     return me.get();
 }
 
-Value gestureEventConstructor(Value self, std::span<const Value> a) {
-    ev::Persistent me(self);
+Value gestureEventConstructor(Value, std::span<const Value> a) {
+    ev::Persistent type(argAt(a, 0));
     ev::Persistent opts(argAt(a, 1));
-    const std::string type = typeArg(a);
-    initEventMembers(me, type, opts);
+    ev::Persistent me(makeUIEventBase(g_gestureEventClass, type, opts, a.size()));
     Value scale = ev::fromDouble(optNum(opts.get(), "scale", 1.0));
     ev::setProperty(me.get(), "scale", scale);
     Value rot = ev::fromDouble(optNum(opts.get(), "rotation", 0.0));
