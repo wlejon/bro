@@ -1,7 +1,7 @@
 // Removing an element that is running (or has run) a CSS transition or a CSS
 // animation must not crash the engine.
 //
-// The transition and animation managers (src/engine/css_transitions.cpp) index
+// The transition and animation managers (src/dom/css_transitions.cpp) index
 // their per-element records by raw dom::Element*, and tick() dereferences that
 // key — markDirty() the moment a transition/animation completes — while the
 // transitionend/animationend it queues carries the same pointer to

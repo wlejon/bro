@@ -395,9 +395,9 @@ private:
     render::SkiaGpu* createSkiaGpu();
     std::unique_ptr<dom::Document> document_;
     std::unique_ptr<a11y::AccessibilityBridge> a11yBridge_;
-    TransitionManager transitionManager_;
-    AnimationManager animationManager_;
-    WebAnimationManager webAnimationManager_;
+    dom::TransitionManager transitionManager_;
+    dom::AnimationManager animationManager_;
+    dom::WebAnimationManager webAnimationManager_;
 
     std::unordered_set<dom::Element*> promotedElements_;
     render::CommandBuffer baseCommands_;

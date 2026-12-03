@@ -1,4 +1,4 @@
-// Test element.animate() — Web Animations API (src/engine/web_animations.cpp
+// Test element.animate() — Web Animations API (src/dom/web_animations.cpp
 // + web animations API). Exercises keyframe parsing (array and
 // object forms), interpolation over virtual time (opacity/length/color/
 // transform), fill modes, iterations + alternate direction, pause/resume (both

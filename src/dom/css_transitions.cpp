@@ -4,10 +4,10 @@
 // their phases into the transitionrun / transitionstart / transitionend /
 // transitioncancel events.
 
-#include "engine/css_transitions.h"
+#include "dom/css_transitions.h"
 #include "dom/element.h"
-#include "engine/css_interpolation.h"
-#include "engine/web_animations.h"
+#include "dom/css_interpolation.h"
+#include "dom/web_animations.h"
 
 #include <css/properties.h>
 
@@ -15,7 +15,7 @@
 #include <cmath>
 #include <cstdlib>
 
-namespace bro::engine {
+namespace bro::dom {
 
 namespace {
 
@@ -438,4 +438,4 @@ void TransitionManager::forgetDocument(const dom::Document* doc) {
     eraseIf(pendingEvents_, [&](const PendingCSSEvent& ev) { return belongs(ev.element); });
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

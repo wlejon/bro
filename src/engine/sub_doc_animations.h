@@ -10,8 +10,8 @@
 // or just finished is marked for the next pass once the pass has cleared the
 // document's dirty flag.
 
-#include "engine/css_transitions.h"
-#include "engine/web_animations.h"
+#include "dom/css_transitions.h"
+#include "dom/web_animations.h"
 
 #include <functional>
 #include <vector>
@@ -21,9 +21,9 @@ namespace bro::dom { class Document; }
 namespace bro::engine {
 
 struct SubDocAnimations {
-    TransitionManager transitions;
-    AnimationManager animations;
-    WebAnimationManager web;
+    dom::TransitionManager transitions;
+    dom::AnimationManager animations;
+    dom::WebAnimationManager web;
 
     SubDocAnimations() {
         transitions.setWebAnimations(&web);

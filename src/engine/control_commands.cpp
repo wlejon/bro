@@ -10,7 +10,7 @@
 #include "engine/engine.h"
 #include "engine/frame_trace.h"
 #include "engine/view_document.h"
-#include "engine/web_animations.h"
+#include "dom/web_animations.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
@@ -389,13 +389,13 @@ void cmdScreenshot(ControlServer& s, const ControlCallPtr& call) {
 
 void cmdAnimations(ControlServer& s, const ControlCallPtr& call) {
     Engine& e = s.engine();
-    WebAnimationManager& wam = e.webAnimationManager();
+    dom::WebAnimationManager& wam = e.webAnimationManager();
     const double now = e.timeNowMs();
     const bool all = call->flag("all");
     util::JsonOut j;
     j.beginArray();
     for (uint64_t id : wam.allAnimations(now)) {
-        const WebAnimation* a = wam.find(id);
+        const dom::WebAnimation* a = wam.find(id);
         if (!a) continue;
         const char* state = wam.playState(*a, now);
         if (!all && std::string(state) != "running") continue;

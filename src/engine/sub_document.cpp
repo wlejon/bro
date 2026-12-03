@@ -54,7 +54,7 @@ SubDocRef Engine::windowHostSubDoc(WindowHost& h) {
                      h.surface, h.spare, h.surfW, h.surfH, h.published, h.recorded, h.animations};
 }
 
-WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
+dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
     if (doc && doc != document_.get()) {
         for (auto& d : iframeDocs_)
             if (d && d->document.get() == doc) return d->animations.web;
@@ -66,7 +66,7 @@ WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
     return webAnimationManager_;
 }
 
-WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
+dom::WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
     if (webAnimationManager_.find(id)) return &webAnimationManager_;
     for (auto& d : iframeDocs_)
         if (d && d->animations.web.find(id)) return &d->animations.web;
@@ -77,7 +77,7 @@ WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
     return nullptr;
 }
 
-void Engine::forEachWebAnimationManager(const std::function<void(WebAnimationManager&)>& fn) {
+void Engine::forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn) {
     fn(webAnimationManager_);
     for (auto& d : iframeDocs_)
         if (d) fn(d->animations.web);

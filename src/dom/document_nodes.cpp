@@ -10,7 +10,7 @@
 
 #include "dom/document.h"
 #include "dom/range.h"
-#include "engine/css_transitions.h"
+#include "dom/css_transitions.h"
 #include <algorithm>
 #include <functional>
 #include <memory>

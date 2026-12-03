@@ -27,7 +27,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
-#include "engine/css_easing.h"
+#include "dom/css_easing.h"
 
 #include <css/cascade.h>
 
@@ -41,7 +41,7 @@
 
 namespace bro::dom { class Element; class Document; }
 
-namespace bro::engine {
+namespace bro::dom {
 
 class AnimationManager;
 
@@ -371,4 +371,4 @@ bool compositeOrderLess(const WebAnimation& a, const WebAnimation& b);
 // to transform/opacity.
 bool isTransformOpacityOnly(dom::Element* elem, const WebAnimationManager& web);
 
-} // namespace bro::engine
+} // namespace bro::dom

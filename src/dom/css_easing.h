@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace bro::engine {
+namespace bro::dom {
 
 struct TimingFunction {
     enum class Kind { Cubic, Steps, Linear };
@@ -69,4 +69,4 @@ bool tryParseEasing(const std::string& text, TimingFunction& out);
 // input. For CSS longhands, whose values the cascade has already validated.
 TimingFunction parseTimingFunction(const std::string& text);
 
-} // namespace bro::engine
+} // namespace bro::dom

@@ -1,7 +1,8 @@
 #pragma once
 
+#include "dom/css_transitions.h"
+#include "dom/web_animations.h"
 #include "engine/app_loader.h"
-#include "engine/css_transitions.h"
 #include "engine/app_permissions.h"
 #include "engine/device_scale.h"
 #include "engine/scroll_layers.h"
@@ -19,7 +20,6 @@
 #include "engine/settings.h"
 #include "engine/system_document.h"
 #include "engine/ui_layer.h"
-#include "engine/web_animations.h"
 #include "engine/window_host.h"
 #include "engine/engine_drm.h"
 #include "platform/window.h"
@@ -805,14 +805,14 @@ public:
     bool timePaused() const { return timePaused_; }
     void setTimePaused(bool paused);
     double timeNowMs() const { return engineNowMs_; }
-    WebAnimationManager& webAnimationManager() { return webAnimationManager_; }
+    dom::WebAnimationManager& webAnimationManager() { return webAnimationManager_; }
     // The one that animates `doc`: an <iframe>'s or a secondary window's
     // own (engine/sub_doc_animations.h), else the app document's.
-    WebAnimationManager& webAnimationManagerFor(const dom::Document* doc);
+    dom::WebAnimationManager& webAnimationManagerFor(const dom::Document* doc);
     // The one holding animation `id` (ids are unique across them), or null.
-    WebAnimationManager* webAnimationManagerOf(uint64_t id);
+    dom::WebAnimationManager* webAnimationManagerOf(uint64_t id);
     // Each of them: the app document's, then every sub-document's.
-    void forEachWebAnimationManager(const std::function<void(WebAnimationManager&)>& fn);
+    void forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn);
     double effectiveTimeScale() const { return timePaused_ ? 0.0 : timeScale_; }
 
     void requestServerStop() { serverStopRequested_ = true; }

@@ -14,7 +14,7 @@
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
-#include "engine/css_transitions.h"
+#include "dom/css_transitions.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/layout_node_adapter.h"
 #include "css/parser.h"

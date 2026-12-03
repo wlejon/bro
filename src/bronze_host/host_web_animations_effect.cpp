@@ -13,9 +13,9 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "dom/element.h"
-#include "engine/css_easing.h"
+#include "dom/css_easing.h"
+#include "dom/web_animations.h"
 #include "engine/engine.h"
-#include "engine/web_animations.h"
 
 #include <algorithm>
 #include <cctype>
@@ -45,35 +45,35 @@ struct EffectState {
 HostClass g_animationEffectClass;
 HostClass g_keyframeEffectClass;
 
-engine::WebAnimation* effectRecord(Value self) {
+dom::WebAnimation* effectRecord(Value self) {
     auto* es = static_cast<EffectState*>(g_animationEffectClass.unwrap(self));
     engine::Engine* eng = hostEngine();
     if (!es || !eng) return nullptr;
-    engine::WebAnimationManager* mgr = eng->webAnimationManagerOf(es->id);
+    dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(es->id);
     return mgr ? mgr->find(es->id) : nullptr;
 }
 
 // The manager holding animation `id` (the app document's, an iframe's, a
 // window's), or null.
-engine::WebAnimationManager* managerOf(uint64_t id) {
+dom::WebAnimationManager* managerOf(uint64_t id) {
     engine::Engine* eng = hostEngine();
     return eng ? eng->webAnimationManagerOf(id) : nullptr;
 }
 
-const char* fillName(engine::WebAnimFill f) {
+const char* fillName(dom::WebAnimFill f) {
     switch (f) {
-        case engine::WebAnimFill::Forwards: return "forwards";
-        case engine::WebAnimFill::Backwards: return "backwards";
-        case engine::WebAnimFill::Both: return "both";
+        case dom::WebAnimFill::Forwards: return "forwards";
+        case dom::WebAnimFill::Backwards: return "backwards";
+        case dom::WebAnimFill::Both: return "both";
         default: return "none";
     }
 }
 
-const char* directionName(engine::WebAnimDirection d) {
+const char* directionName(dom::WebAnimDirection d) {
     switch (d) {
-        case engine::WebAnimDirection::Reverse: return "reverse";
-        case engine::WebAnimDirection::Alternate: return "alternate";
-        case engine::WebAnimDirection::AlternateReverse: return "alternate-reverse";
+        case dom::WebAnimDirection::Reverse: return "reverse";
+        case dom::WebAnimDirection::Alternate: return "alternate";
+        case dom::WebAnimDirection::AlternateReverse: return "alternate-reverse";
         default: return "normal";
     }
 }
@@ -90,7 +90,7 @@ std::string kebabToCamel(const std::string& s) {
 }
 
 // EffectTiming members, shared by getTiming and getComputedTiming.
-void setTimingMembers(ObjectBuilder& o, const engine::WebAnimation& rec) {
+void setTimingMembers(ObjectBuilder& o, const dom::WebAnimation& rec) {
     o.set("delay", ev::fromDouble(rec.delay));
     o.set("endDelay", ev::fromDouble(rec.endDelay));
     o.set("fill", ev::fromUtf8(fillName(rec.fill)));
@@ -104,7 +104,7 @@ void setTimingMembers(ObjectBuilder& o, const engine::WebAnimation& rec) {
 // Web Animations §4.8-4.10: phase, overall / simple iteration progress, the
 // current iteration, direction, then the effect easing. False when the
 // effect is not in effect (outside its active interval with no fill there).
-bool computedProgress(const engine::WebAnimation& rec, double localTime,
+bool computedProgress(const dom::WebAnimation& rec, double localTime,
                       double& progress, double& iteration) {
     const double active = rec.activeDuration();
     const double beforeEnd = std::max(std::min(rec.delay, rec.endTimeMs()), 0.0);
@@ -142,18 +142,18 @@ bool computedProgress(const engine::WebAnimation& rec, double localTime,
 
     bool reversed = false;
     switch (rec.direction) {
-        case engine::WebAnimDirection::Reverse: reversed = true; break;
-        case engine::WebAnimDirection::Alternate:
+        case dom::WebAnimDirection::Reverse: reversed = true; break;
+        case dom::WebAnimDirection::Alternate:
             reversed = std::isfinite(iteration) && std::fmod(iteration, 2.0) == 1.0;
             break;
-        case engine::WebAnimDirection::AlternateReverse:
+        case dom::WebAnimDirection::AlternateReverse:
             reversed = !(std::isfinite(iteration) && std::fmod(iteration, 2.0) == 1.0);
             break;
         default: break;
     }
     const double directed = reversed ? 1.0 - simple : simple;
     progress = rec.easing.apply(static_cast<float>(directed), before);
-    if (rec.easing.kind == engine::TimingFunction::Kind::Cubic) {
+    if (rec.easing.kind == dom::TimingFunction::Kind::Cubic) {
         // A cubic curve starts at 0 and ends at 1 exactly; steps() and
         // linear() report what they compute at the ends.
         if (directed <= 0.0) progress = 0.0;
@@ -174,8 +174,8 @@ void decorateTimelineProto(ObjectBuilder& b) {
 void decorateKeyframeEffectProto(ObjectBuilder& b) {
     b.accessor("target",
                [](Value self, std::span<const Value>) -> Value {
-                   engine::WebAnimation* rec = effectRecord(self);
-                   engine::WebAnimationManager* mgr = rec ? managerOf(rec->id) : nullptr;
+                   dom::WebAnimation* rec = effectRecord(self);
+                   dom::WebAnimationManager* mgr = rec ? managerOf(rec->id) : nullptr;
                    if (!rec || !mgr) return ev::null();
                    dom::Element* el = mgr->resolveElement(*rec);
                    return el ? hostElementValue(el) : ev::null();
@@ -187,21 +187,21 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
                nullptr);
 
     b.def("getTiming", 0, [](Value self, std::span<const Value>) -> Value {
-        engine::WebAnimation* rec = effectRecord(self);
+        dom::WebAnimation* rec = effectRecord(self);
         ObjectBuilder o;
         if (rec) setTimingMembers(o, *rec);
         return o.get();
     });
 
     b.def("getComputedTiming", 0, [](Value self, std::span<const Value>) -> Value {
-        engine::WebAnimation* rec = effectRecord(self);
+        dom::WebAnimation* rec = effectRecord(self);
         engine::Engine* eng = hostEngine();
         ObjectBuilder o;
         if (!rec || !eng) return o.get();
         setTimingMembers(o, *rec);
         o.set("activeDuration", ev::fromDouble(rec->activeDuration()));
         o.set("endTime", ev::fromDouble(rec->endTimeMs()));
-        std::optional<double> local = rec->state == engine::WebAnimState::Idle
+        std::optional<double> local = rec->state == dom::WebAnimState::Idle
                                           ? std::nullopt
                                           : rec->currentTimeMs(eng->timeNowMs());
         double progress = 0, iteration = 0;
@@ -218,13 +218,13 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
     });
 
     b.def("getKeyframes", 0, [](Value self, std::span<const Value>) -> Value {
-        engine::WebAnimation* rec = effectRecord(self);
+        dom::WebAnimation* rec = effectRecord(self);
         if (!rec) return makeEmptyArray();
         // A copy: building the objects allocates, and nothing may hold a
         // pointer into the record across that.
-        const std::vector<engine::WebAnimKeyframe> frames = rec->keyframes;
+        const std::vector<dom::WebAnimKeyframe> frames = rec->keyframes;
         return hostArrayOf(frames.size(), [&frames](size_t i) {
-            const engine::WebAnimKeyframe& kf = frames[i];
+            const dom::WebAnimKeyframe& kf = frames[i];
             ObjectBuilder o;
             o.set("offset", ev::fromDouble(kf.offset));
             o.set("computedOffset", ev::fromDouble(kf.offset));
@@ -241,14 +241,14 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
     // CSS animation the members set here stop following its animation-*
     // longhands (CSS Animations 2 §4.3).
     b.def("updateTiming", 1, [](Value self, std::span<const Value> a) -> Value {
-        engine::WebAnimation* rec = effectRecord(self);
+        dom::WebAnimation* rec = effectRecord(self);
         engine::Engine* eng = hostEngine();
         if (!rec || !eng) return ev::undefined();
         Value arg = a.empty() ? ev::undefined() : a[0];
         if (ev::isUndefined(arg) || ev::isNull(arg)) return ev::undefined();
         if (!ev::isObject(arg)) return ev::throwTypeError("updateTiming: timing must be an object");
         const uint64_t id = rec->id;
-        engine::WebAnimation scratch;
+        dom::WebAnimation scratch;
         scratch.duration = rec->duration;
         scratch.delay = rec->delay;
         scratch.endDelay = rec->endDelay;
@@ -261,7 +261,7 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
         if (!parseEffectTiming(arg, scratch, mask, error, nullptr))
             return ev::throwTypeError(("updateTiming: " + error).c_str());
         // Reading the members ran script getters: find the record again.
-        engine::WebAnimationManager* mgr = eng->webAnimationManagerOf(id);
+        dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(id);
         rec = mgr ? mgr->find(id) : nullptr;
         if (!rec) return ev::undefined();
         rec->duration = scratch.duration;
@@ -280,7 +280,7 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
 
 }  // namespace
 
-bool parseEffectTiming(Value objIn, engine::WebAnimation& a, uint32_t& setMask,
+bool parseEffectTiming(Value objIn, dom::WebAnimation& a, uint32_t& setMask,
                        std::string& error, std::string* id) {
     const Rooted opt(objIn);  // each property read allocates
 
@@ -289,11 +289,11 @@ bool parseEffectTiming(Value objIn, engine::WebAnimation& a, uint32_t& setMask,
         double d = ev::toDouble(durVal);
         if (!(d >= 0)) { error = "duration must be a non-negative number"; return false; }
         a.duration = d;
-        setMask |= engine::kTimingDuration;
+        setMask |= dom::kTimingDuration;
     } else if (ev::isString(durVal)) {
         if (ev::toUtf8(durVal) != "auto") { error = "duration must be a number or 'auto'"; return false; }
         a.duration = 0;
-        setMask |= engine::kTimingDuration;
+        setMask |= dom::kTimingDuration;
     }
 
     Value delVal = ev::getProperty(opt, "delay");
@@ -301,7 +301,7 @@ bool parseEffectTiming(Value objIn, engine::WebAnimation& a, uint32_t& setMask,
         double d = ev::toDouble(delVal);
         if (!std::isfinite(d)) { error = "delay must be finite"; return false; }
         a.delay = d;
-        setMask |= engine::kTimingDelay;
+        setMask |= dom::kTimingDelay;
     }
 
     Value endDelVal = ev::getProperty(opt, "endDelay");
@@ -309,7 +309,7 @@ bool parseEffectTiming(Value objIn, engine::WebAnimation& a, uint32_t& setMask,
         double d = ev::toDouble(endDelVal);
         if (!std::isfinite(d)) { error = "endDelay must be finite"; return false; }
         a.endDelay = d;
-        setMask |= engine::kTimingEndDelay;
+        setMask |= dom::kTimingEndDelay;
     }
 
     Value iterVal = ev::getProperty(opt, "iterations");
@@ -317,39 +317,39 @@ bool parseEffectTiming(Value objIn, engine::WebAnimation& a, uint32_t& setMask,
         double d = ev::toDouble(iterVal);
         if (std::isnan(d) || d < 0) { error = "iterations must be a non-negative number"; return false; }
         a.iterations = d;
-        setMask |= engine::kTimingIterations;
+        setMask |= dom::kTimingIterations;
     }
 
     Value dirVal = ev::getProperty(opt, "direction");
     if (ev::isString(dirVal)) {
         std::string dir = ev::toUtf8(dirVal);
-        if (dir == "normal") a.direction = engine::WebAnimDirection::Normal;
-        else if (dir == "reverse") a.direction = engine::WebAnimDirection::Reverse;
-        else if (dir == "alternate") a.direction = engine::WebAnimDirection::Alternate;
-        else if (dir == "alternate-reverse") a.direction = engine::WebAnimDirection::AlternateReverse;
+        if (dir == "normal") a.direction = dom::WebAnimDirection::Normal;
+        else if (dir == "reverse") a.direction = dom::WebAnimDirection::Reverse;
+        else if (dir == "alternate") a.direction = dom::WebAnimDirection::Alternate;
+        else if (dir == "alternate-reverse") a.direction = dom::WebAnimDirection::AlternateReverse;
         else { error = "invalid direction '" + dir + "'"; return false; }
-        setMask |= engine::kTimingDirection;
+        setMask |= dom::kTimingDirection;
     }
 
     Value fillVal = ev::getProperty(opt, "fill");
     if (ev::isString(fillVal)) {
         std::string fill = ev::toUtf8(fillVal);
-        if (fill == "none" || fill == "auto") a.fill = engine::WebAnimFill::None;
-        else if (fill == "forwards") a.fill = engine::WebAnimFill::Forwards;
-        else if (fill == "backwards") a.fill = engine::WebAnimFill::Backwards;
-        else if (fill == "both") a.fill = engine::WebAnimFill::Both;
+        if (fill == "none" || fill == "auto") a.fill = dom::WebAnimFill::None;
+        else if (fill == "forwards") a.fill = dom::WebAnimFill::Forwards;
+        else if (fill == "backwards") a.fill = dom::WebAnimFill::Backwards;
+        else if (fill == "both") a.fill = dom::WebAnimFill::Both;
         else { error = "invalid fill '" + fill + "'"; return false; }
-        setMask |= engine::kTimingFill;
+        setMask |= dom::kTimingFill;
     }
 
     Value easeVal = ev::getProperty(opt, "easing");
     if (ev::isString(easeVal)) {
         std::string easing = ev::toUtf8(easeVal);
-        if (!engine::tryParseEasing(easing, a.easing)) {
+        if (!dom::tryParseEasing(easing, a.easing)) {
             error = "invalid easing '" + easing + "'";
             return false;
         }
-        setMask |= engine::kTimingEasing;
+        setMask |= dom::kTimingEasing;
     }
 
     if (id) {

@@ -22,7 +22,7 @@
 
 namespace bro::layout { class LayoutNodeAdapter; }
 namespace bro::render { class Renderer; }
-namespace bro::engine { class TransitionManager; class AnimationManager; class WebAnimationManager; }
+namespace bro::dom { class TransitionManager; class AnimationManager; class WebAnimationManager; }
 
 namespace bro::dom {
 
@@ -485,14 +485,14 @@ public:
     void resolveStyles();
 
     // Set transition/animation managers (optional, set by Engine).
-    void setTransitionManager(engine::TransitionManager* tm, double time) {
+    void setTransitionManager(TransitionManager* tm, double time) {
         transitionManager_ = tm;
         transitionTime_ = time;
     }
-    void setAnimationManager(engine::AnimationManager* am) {
+    void setAnimationManager(AnimationManager* am) {
         animationManager_ = am;
     }
-    void setWebAnimationManager(engine::WebAnimationManager* wam) {
+    void setWebAnimationManager(WebAnimationManager* wam) {
         webAnimationManager_ = wam;
     }
     // The time a style resolve starts transitions and animations at and
@@ -913,9 +913,9 @@ private:
     bool inContainerSettle_ = false;
 
     // CSS transitions and animations (optional, set by Engine)
-    engine::TransitionManager* transitionManager_ = nullptr;
-    engine::AnimationManager* animationManager_ = nullptr;
-    engine::WebAnimationManager* webAnimationManager_ = nullptr;
+    TransitionManager* transitionManager_ = nullptr;
+    AnimationManager* animationManager_ = nullptr;
+    WebAnimationManager* webAnimationManager_ = nullptr;
     double transitionTime_ = 0;
     std::function<double()> animationClock_;
 

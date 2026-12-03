@@ -3,9 +3,9 @@
 // animation-* longhands onto them and turns their phases into the
 // animationstart / animationiteration / animationend / animationcancel events.
 
-#include "engine/css_transitions.h"
-#include "engine/css_interpolation.h"
-#include "engine/web_animations.h"
+#include "dom/css_transitions.h"
+#include "dom/css_interpolation.h"
+#include "dom/web_animations.h"
 #include "dom/element.h"
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include <functional>
 #include <string_view>
 
-namespace bro::engine {
+namespace bro::dom {
 
 // Per CSS Animations §3: setting display:none on an element (or any ancestor)
 // takes it out of the rendering and cancels its animations (animationcancel);
@@ -443,4 +443,4 @@ void AnimationManager::forgetDocument(const dom::Document* doc) {
         pendingEvents_.end());
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

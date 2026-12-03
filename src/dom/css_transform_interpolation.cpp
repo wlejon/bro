@@ -4,7 +4,7 @@
 // argument, and everything from the first pair that does not is converted to
 // a matrix on each side, decomposed, interpolated and recomposed.
 
-#include "engine/css_interpolation.h"
+#include "dom/css_interpolation.h"
 
 #include <css/transform.h>
 
@@ -15,7 +15,7 @@
 #include <cstdlib>
 #include <sstream>
 
-namespace bro::engine {
+namespace bro::dom {
 
 namespace {
 
@@ -605,4 +605,4 @@ bool interpolateTransformLists(const std::string& from, const std::string& to, f
     return true;
 }
 
-}  // namespace bro::engine
+}  // namespace bro::dom

@@ -1,4 +1,4 @@
-#include "engine/css_easing.h"
+#include "dom/css_easing.h"
 
 #include <algorithm>
 #include <cctype>
@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace bro::engine {
+namespace bro::dom {
 
 namespace {
 
@@ -271,4 +271,4 @@ TimingFunction parseTimingFunction(const std::string& text) {
     return f;
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

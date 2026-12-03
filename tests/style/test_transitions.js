@@ -1,4 +1,4 @@
-// Test CSS transitions — exercises src/engine/css_transitions.cpp
+// Test CSS transitions — exercises src/dom/css_transitions.cpp
 // (CubicBezier evaluation, color/length interpolation, transition lifecycle,
 // transitionstart/transitionend event dispatch).
 

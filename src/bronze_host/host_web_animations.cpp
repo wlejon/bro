@@ -10,9 +10,9 @@
 #include "bronze_host/host_globals_internal.h"
 #include "dom/document.h"
 #include "dom/element.h"
-#include "engine/css_easing.h"
+#include "dom/css_easing.h"
+#include "dom/web_animations.h"
 #include "engine/engine.h"
-#include "engine/web_animations.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -63,8 +63,8 @@ void animationFinalizer(void* ptr) {
     liveStates().erase(st->id);
     strongPins().erase(st->id);
     engine::Engine* eng = hostEngine();
-    if (eng && engine::WebAnimationManager::isLive(&eng->webAnimationManager())) {
-        if (engine::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id))
+    if (eng && dom::WebAnimationManager::isLive(&eng->webAnimationManager())) {
+        if (dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id))
             mgr->releaseFromWrapper(st->id);
     }
     delete st;
@@ -129,8 +129,8 @@ void settleFinish(AnimationState* st, Value animObjIn) {
     engine::Engine* eng = hostEngine();
     Value ct = ev::null();
     if (eng) {
-        engine::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id);
-        engine::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr;
+        dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id);
+        dom::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr;
         if (rec) {
             double now = eng->timeNowMs();
             auto cur = rec->currentTimeMs(now);
@@ -182,7 +182,7 @@ std::string keyToCssProp(const std::string& key) {
     return camelToKebab(key);
 }
 
-bool computeOffsets(std::vector<double>& spec, std::vector<engine::WebAnimKeyframe>& frames) {
+bool computeOffsets(std::vector<double>& spec, std::vector<dom::WebAnimKeyframe>& frames) {
     size_t n = frames.size();
     if (n == 0) return true;
     for (double o : spec) {
@@ -239,9 +239,9 @@ std::string keyframeValueString(Value v) {
 
 // A keyframe's `easing`: a TypeError on anything that is not an
 // <easing-function>, as the spec has it (it used to fall back to `ease`).
-bool parseKeyframeEasing(const std::string& es, engine::WebAnimKeyframe& kf, std::string& error) {
+bool parseKeyframeEasing(const std::string& es, dom::WebAnimKeyframe& kf, std::string& error) {
     if (es.empty()) return true;
-    if (!engine::tryParseEasing(es, kf.easing)) {
+    if (!dom::tryParseEasing(es, kf.easing)) {
         error = "invalid easing '" + es + "'";
         return false;
     }
@@ -249,7 +249,7 @@ bool parseKeyframeEasing(const std::string& es, engine::WebAnimKeyframe& kf, std
     return true;
 }
 
-bool parseKeyframeArray(Value arrIn, std::vector<engine::WebAnimKeyframe>& frames,
+bool parseKeyframeArray(Value arrIn, std::vector<dom::WebAnimKeyframe>& frames,
                         std::string& error) {
     ev::Persistent arr(arrIn);
     Value lenVal = ev::getProperty(arr.get(), "length");
@@ -260,7 +260,7 @@ bool parseKeyframeArray(Value arrIn, std::vector<engine::WebAnimKeyframe>& frame
     for (int64_t i = 0; i < len; ++i) {
         ev::Persistent item(ev::getElement(arr.get(), static_cast<uint32_t>(i)));
         if (!ev::isObject(item.get())) return false;
-        engine::WebAnimKeyframe kf;
+        dom::WebAnimKeyframe kf;
         double off = -1.0;
 
         for (const std::string& pname : ownKeys(item.get())) {
@@ -279,7 +279,7 @@ bool parseKeyframeArray(Value arrIn, std::vector<engine::WebAnimKeyframe>& frame
     return computeOffsets(offsets, frames);
 }
 
-bool parseKeyframeObject(Value obj, std::vector<engine::WebAnimKeyframe>& frames,
+bool parseKeyframeObject(Value obj, std::vector<dom::WebAnimKeyframe>& frames,
                          std::string& error) {
     struct PropList {
         std::string prop;
@@ -331,7 +331,7 @@ bool parseKeyframeObject(Value obj, std::vector<engine::WebAnimKeyframe>& frames
     std::sort(offsets.begin(), offsets.end());
 
     for (size_t f = 0; f < offsets.size(); ++f) {
-        engine::WebAnimKeyframe kf;
+        dom::WebAnimKeyframe kf;
         kf.offset = offsets[f];
         for (const auto& pl : lists) {
             for (size_t k = 0; k < pl.values.size(); ++k) {
@@ -355,8 +355,8 @@ struct Call {
     engine::Engine* eng = nullptr;
     // The manager holding it: the app document's, or an iframe's or a
     // secondary window's (Engine::webAnimationManagerOf). Set with rec.
-    engine::WebAnimationManager* mgr = nullptr;
-    engine::WebAnimation* rec = nullptr;
+    dom::WebAnimationManager* mgr = nullptr;
+    dom::WebAnimation* rec = nullptr;
 };
 
 // The receiver's state, or null when `self` is not an Animation (or a
@@ -380,10 +380,10 @@ void markTargetDirty(const Call& c) {
     if (auto* el = c.mgr->resolveElement(*c.rec)) el->markDirty();
 }
 
-const char* replaceStateName(engine::WebAnimReplaceState s) {
+const char* replaceStateName(dom::WebAnimReplaceState s) {
     switch (s) {
-        case engine::WebAnimReplaceState::Removed: return "removed";
-        case engine::WebAnimReplaceState::Persisted: return "persisted";
+        case dom::WebAnimReplaceState::Removed: return "removed";
+        case dom::WebAnimReplaceState::Persisted: return "persisted";
         default: return "active";
     }
 }
@@ -396,8 +396,8 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
         return it->second->self.get();
     }
     engine::Engine* eng = hostEngine();
-    engine::WebAnimationManager* mgr = eng ? eng->webAnimationManagerOf(id) : nullptr;
-    engine::WebAnimation* rec = mgr ? mgr->find(id) : nullptr;
+    dom::WebAnimationManager* mgr = eng ? eng->webAnimationManagerOf(id) : nullptr;
+    dom::WebAnimation* rec = mgr ? mgr->find(id) : nullptr;
     auto* st = new AnimationState();
     st->id = id;
     st->name = name;
@@ -411,8 +411,8 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
     if (mgr) {
         mgr->noteWrapped(id);
         rec = mgr->find(id);
-        if (rec && (rec->state == engine::WebAnimState::Running ||
-                    rec->state == engine::WebAnimState::Paused)) {
+        if (rec && (rec->state == dom::WebAnimState::Running ||
+                    rec->state == dom::WebAnimState::Paused)) {
             strongPins()[id] = ev::Persistent(obj);
         }
     }
@@ -428,7 +428,7 @@ Value animationConstructor(Value self, std::span<const Value> a) {
     uint64_t id = 0;
     if (eng) {
         // Of the document whose script made it (an iframe's, a window's, the app's).
-        engine::WebAnimation& rec =
+        dom::WebAnimation& rec =
             eng->webAnimationManagerFor(currentHostDocument()).create(nullptr, eng->timeNowMs());
         id = rec.id;
     }
@@ -475,7 +475,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
 
     b.def("cancel", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
-        if (!c.rec || c.rec->state == engine::WebAnimState::Idle) return ev::undefined();
+        if (!c.rec || c.rec->state == dom::WebAnimState::Idle) return ev::undefined();
         c.mgr->cancelOp(*c.rec);
         markTargetDirty(c);
         settleCancel(c.st, self_);
@@ -510,7 +510,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("commitStyles", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        engine::WebAnimationManager& mgr = *c.mgr;
+        dom::WebAnimationManager& mgr = *c.mgr;
         dom::Element* el = mgr.resolveElement(*c.rec);
         if (!el) {
             return ev::throwValue(hostMakeDomError(
@@ -518,7 +518,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         }
         const uint64_t id = c.st->id;
         c.eng->flushLayoutForRead(el->document());
-        engine::WebAnimation* rec = mgr.find(id);
+        dom::WebAnimation* rec = mgr.find(id);
         el = rec ? mgr.resolveElement(*rec) : nullptr;
         if (!rec || !el) return ev::undefined();
         std::vector<std::pair<std::string, std::string>> values;
@@ -533,7 +533,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("persist", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.rec->replaceState = engine::WebAnimReplaceState::Persisted;
+        c.rec->replaceState = dom::WebAnimReplaceState::Persisted;
         markTargetDirty(c);
         return ev::undefined();
     });
@@ -587,7 +587,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         [](Value self_, std::span<const Value>) {
             Call c = callOf(self_);
             if (!c.rec || c.rec->hasHoldTime || !c.rec->hasStartTime ||
-                c.rec->state == engine::WebAnimState::Idle) {
+                c.rec->state == dom::WebAnimState::Idle) {
                 return ev::null();
             }
             return ev::fromDouble(c.rec->startTime);
@@ -730,7 +730,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
             return ev::throwTypeError("Element.animate: keyframes must be an object or array");
         }
 
-        std::vector<engine::WebAnimKeyframe> frames;
+        std::vector<dom::WebAnimKeyframe> frames;
         std::string error;
         bool ok = isJsArray(a[0]) ? parseKeyframeArray(a[0], frames, error)
                                   : parseKeyframeObject(a[0], frames, error);
@@ -739,7 +739,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
                 ("Element.animate: " + (error.empty() ? std::string("invalid keyframes") : error)).c_str());
         }
 
-        engine::WebAnimation scratch;
+        dom::WebAnimation scratch;
         std::string name;
         if (a.size() >= 2 && !ev::isUndefined(a[1]) && !ev::isNull(a[1])) {
             if (ev::isNumber(a[1])) {
@@ -756,7 +756,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         }
 
         double now = eng->timeNowMs();
-        engine::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now);
+        dom::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now);
         rec.keyframes = std::move(frames);
         rec.duration = scratch.duration;
         rec.delay = scratch.delay;
@@ -814,13 +814,13 @@ void deliverWebAnimationFinishEvents() {
     struct Removed { uint64_t id; std::optional<double> currentTime; };
     std::vector<Removed> removed;
     const double now = eng->timeNowMs();
-    eng->forEachWebAnimationManager([&](engine::WebAnimationManager& mgr) {
+    eng->forEachWebAnimationManager([&](dom::WebAnimationManager& mgr) {
         for (uint64_t id : mgr.takeReadyEvents()) ready.push_back(id);
         for (uint64_t id : mgr.takeFinishedEvents()) finished.push_back(id);
         for (uint64_t id : mgr.takeCanceledEvents()) canceled.push_back(id);
         for (uint64_t id : mgr.takeRemovedEvents()) {
             Removed r{id, std::nullopt};
-            if (engine::WebAnimation* rec = mgr.find(id)) r.currentTime = rec->currentTimeMs(now);
+            if (dom::WebAnimation* rec = mgr.find(id)) r.currentTime = rec->currentTimeMs(now);
             removed.push_back(r);
         }
     });

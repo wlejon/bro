@@ -113,7 +113,7 @@ void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
             bool baseAnimated = false;
             auto routePromotion = [&](dom::Element* e) {
                 if (!topLayerActive &&
-                    isTransformOpacityOnly(e, webAnimationManager_) &&
+                    dom::isTransformOpacityOnly(e, webAnimationManager_) &&
                     !subtreeHasBackdropFilter(e))
                     promotedElements_.insert(e);
                 else {

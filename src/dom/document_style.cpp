@@ -9,8 +9,8 @@
 
 #include "dom/document.h"
 #include "dom/document_internal.h"
-#include "engine/css_transitions.h"
-#include "engine/web_animations.h"
+#include "dom/css_transitions.h"
+#include "dom/web_animations.h"
 #include "layout/element_ref_adapter.h"
 #include "css/parser.h"
 #include "css/color.h"

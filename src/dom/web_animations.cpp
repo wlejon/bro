@@ -1,5 +1,5 @@
-#include "engine/web_animations.h"
-#include "engine/css_transitions.h"
+#include "dom/web_animations.h"
+#include "dom/css_transitions.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/shadow_root.h"
@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace bro::engine {
+namespace bro::dom {
 
 // ---------------------------------------------------------------------------
 // WebAnimation timing model
@@ -646,4 +646,4 @@ std::vector<uint64_t> WebAnimationManager::allAnimations(double now) const {
     return out;
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

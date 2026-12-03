@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <string>
 
-namespace bro::engine { struct WebAnimation; }
+namespace bro::dom { struct WebAnimation; }
 
 namespace bro::bronze_host {
 
@@ -36,10 +36,10 @@ struct AnimationState {
 
 // Read the EffectTiming members of `obj` (element.animate() options,
 // effect.updateTiming()) into `a`, recording which members were present in
-// `setMask` (engine::WebAnimTimingField bits). False, with `error` set, on a
+// `setMask` (dom::WebAnimTimingField bits). False, with `error` set, on a
 // value the spec answers with a TypeError (a negative or NaN duration, an
 // unparseable easing, ...). `id` receives options.id when present.
-bool parseEffectTiming(Value obj, engine::WebAnimation& a, uint32_t& setMask,
+bool parseEffectTiming(Value obj, dom::WebAnimation& a, uint32_t& setMask,
                        std::string& error, std::string* id);
 
 void installTimelineAndEffectClasses();

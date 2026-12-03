@@ -6,25 +6,9 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
-#include "engine/css_transitions.h"
-#include "engine/web_animations.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_queue.h"
-
-namespace bro::engine {
-void TransitionManager::forgetDocument(const dom::Document*) {}
-void TransitionManager::forgetElement(dom::Element*) {}
-void TransitionManager::displayToggled(dom::Element*) {}
-void TransitionManager::onStyleChange(dom::Element*, const htmlayout::css::ComputedStyle&,
-                                      htmlayout::css::ComputedStyle&, double) {}
-void AnimationManager::forgetDocument(const dom::Document*) {}
-void AnimationManager::forgetElement(dom::Element*) {}
-void AnimationManager::displayToggled(dom::Element*) {}
-void AnimationManager::onStyleChange(dom::Element*, const htmlayout::css::ComputedStyle&, double) {}
-bool WebAnimationManager::hasActive(dom::Element*) const { return false; }
-void WebAnimationManager::applyOverrides(dom::Element*, htmlayout::css::ComputedStyle&, double) const {}
-}  // namespace bro::engine
 
 #include <algorithm>
 #include <cmath>

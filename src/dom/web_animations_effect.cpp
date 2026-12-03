@@ -3,8 +3,8 @@
 // script animations and CSS @keyframes animations, which is what keeps the two
 // from drifting apart (they used to be two interpolators).
 
-#include "engine/web_animations.h"
-#include "engine/css_transitions.h"
+#include "dom/web_animations.h"
+#include "dom/css_transitions.h"
 #include "dom/element.h"
 
 #include <algorithm>
@@ -12,7 +12,7 @@
 #include <string_view>
 #include <unordered_set>
 
-namespace bro::engine {
+namespace bro::dom {
 
 namespace {
 // Animation class (Web Animations §5.4.2): owned CSS transitions, then owned
@@ -265,4 +265,4 @@ bool isTransformOpacityOnly(dom::Element* elem, const WebAnimationManager& web) 
     return web.activeAnimatesOnly(elem, allowed);
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

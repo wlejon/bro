@@ -36,7 +36,7 @@ The engine is one shared library, `libbro` (`src/runtime/`; C entry points in `r
 
 Module layering (each names only layers left of it):
 ```
-util → platform (SDL3, event loop) → render (Renderer iface) → layout (htmlayout adapters, DrawTraversal) → dom → canvas | webgl | scene | tile | tilecache | table | dynamics | audio_inference | terminal | a11y | compositor | net | steam | video → engine (main loop) → bronze_host | ctl → runtime (libbro + the bro / bro-headless / bro-server / bro-app-stub mains)
+util → platform (SDL3, event loop) → render (Renderer iface) → dom (tree, cascade hookup, CSS transitions/animations, Web Animations) → terminal | video → layout (htmlayout adapters, DrawTraversal) → canvas | webgl | scene | tile | tilecache | dynamics | audio_inference | a11y | compositor | net | steam → engine (main loop) → eye → bronze_host | ctl → runtime (libbro + the bro / bro-headless / bro-server / bro-app-stub mains)
 ```
 SVG has one renderer: `src/layout/svg_*`, a traversal emitting `Renderer` primitives with cascaded SVG paint (text through the HarfBuzz path, textPath, masks, clipPath, patterns, markers, `<use>`/`<symbol>`, `<image>`, and filter graphs as Skia image filters via `Renderer::saveLayerWithSvgFilter`), so SVG children have real `getBoundingClientRect` geometry. `<img src="*.svg">` and CSS SVG images parse into a detached `bro::dom` document and paint through the same traversal (`layout/svg_image.h`); render's rasterizer for SVG pixels (`render/svg_image.h`, createImageBitmap / `bro.image`) calls it through a painter hook layout installs at engine startup. Skia's SVG module is not built.
 

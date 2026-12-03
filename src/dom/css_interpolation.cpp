@@ -1,4 +1,4 @@
-#include "engine/css_interpolation.h"
+#include "dom/css_interpolation.h"
 #include "dom/element.h"
 #include "css/color.h"
 
@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <sstream>
 
-namespace bro::engine {
+namespace bro::dom {
 
 // ---------------------------------------------------------------------------
 // Value interpolation
@@ -550,4 +550,4 @@ std::string cssInitialValueForProperty(const std::string& prop,
     return initialValueForProperty(prop, refValue);
 }
 
-} // namespace bro::engine
+} // namespace bro::dom

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/css_easing.h"
+#include "dom/css_easing.h"
 
 #include <css/cascade.h>
 
@@ -13,7 +13,7 @@
 
 namespace bro::dom { class Element; class Document; }
 
-namespace bro::engine {
+namespace bro::dom {
 
 class WebAnimationManager;
 
@@ -263,4 +263,4 @@ private:
     void dropLayer(dom::Element* elem, CssAnimationLayer& layer, double now, bool fireCancel);
 };
 
-} // namespace bro::engine
+} // namespace bro::dom

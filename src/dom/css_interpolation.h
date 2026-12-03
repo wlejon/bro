@@ -1,11 +1,11 @@
 #pragma once
 
-#include "engine/css_transitions.h"
+#include "dom/css_transitions.h"
 #include <css/cascade.h>
 #include <string>
 #include <vector>
 
-namespace bro::engine {
+namespace bro::dom {
 
 // Parse a duration string (e.g., "0.3s", "300ms") to milliseconds.
 double parseDurationMs(const std::string& val);
@@ -27,4 +27,4 @@ bool interpolateTransformLists(const std::string& from, const std::string& to, f
 std::string initialValueForProperty(const std::string& prop,
                                     const std::string& newVal);
 
-} // namespace bro::engine
+} // namespace bro::dom
