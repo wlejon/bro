@@ -200,7 +200,11 @@ function unpaced(yue, vae) {
         }
         off += c.frames;
     }
-    assert(md === 0, 'the program is vae.decode() of the latents exactly (max |d| ' + md + ')');
+    // Not bit-exact: a compute-bound FP32 conv runs on the tensor cores with
+    // its operands staged in FP16 (brotensor), so the whole decode and the
+    // program's chunks, whose convs differ in size, can take different
+    // precisions. That differs by ~1e-3 at most; a seam would not.
+    assert(md < 2e-3, 'the program is vae.decode() of the latents (max |d| ' + md + ')');
     const fit = bro.music.beat(whole, { bpm: 90 });
     console.log('unpaced: ' + (at / SR).toFixed(2) + ' s; the stream\'s beat at 90 bpm: contrast ' + fit.contrast.toFixed(2));
 }

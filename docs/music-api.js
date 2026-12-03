@@ -23,7 +23,9 @@
  * onAudio receives each chunk, so playback can start before the song is
  * done. The tiles are exact (each carries vae.requiredHalo() frames of
  * context on either side and is cropped to its core), so the chunks put end
- * to end equal a one-pass decode.
+ * to end equal a one-pass decode, to within ~1e-3: on CUDA a compute-bound
+ * conv stages its operands in FP16, and a tile's convs and the whole
+ * decode's are different sizes, so they can take different precisions.
  *
  * In the default protocol mode (narChunkFrames 0) the NAR synthesizes the
  * whole song in one bidirectional chunk after the last semantic token, so
@@ -269,7 +271,7 @@
  * @property {number} [decodeFirstFrames=8] - With vae: the first tile. Tiles grow from it: the first is decoded as soon
  *   as this many frames have their right context (halo frames past them), each later one waits until it can take twice
  *   the previous tile, up to decodeCoreFrames. Streamed in 50-frame NAR windows, the first window gives a 38-frame
- *   tile at once (~60 ms on a 4090), so audio starts right after the first latents. Output is exact for any tiling.
+ *   tile at once (~60 ms on a 4090), so audio starts right after the first latents. Output is exact for any tiling (to ~1e-3, as above).
  * @property {number} [decodeHaloFrames] - With vae: context frames per side (at least vae.requiredHalo())
  * @property {function(string, Int32Array)} [onAbc] - ABC text as it is sampled, batched per tick, with its token ids (never split inside a UTF-8 character)
  * @property {function(Int32Array)} [onSemantic] - Codec ids (0..32767) as they are sampled, batched per tick
