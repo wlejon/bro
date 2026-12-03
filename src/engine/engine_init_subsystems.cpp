@@ -66,11 +66,12 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     // is parked in THAT document's list, unbound: those documents composite
     // by blitting the scene inline from their own draw path, which hands the
     // scene the Skia context it should raster on at blit time (sub_document.cpp
-    // replayBufferWithInlineCanvas, system_panels.cpp drawSystemPanelDoc).
+    // replayBufferWithInlineCanvas, system_panels.cpp drawSystemPanelDoc). No
+    // composited layer names it, so it is not in the compositor's registry:
+    // its document's list owns it, and it goes with that list.
     dom::Document* doc = canvas->document();
     if (doc) {
         auto parkInSubDoc = [&](std::vector<std::unique_ptr<canvas::CanvasScene>>& list) {
-            canvasScenes_.track(csPtr);
             list.push_back(std::move(canvasScene));
         };
         for (auto& h : windowHosts_->all()) {

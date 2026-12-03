@@ -17,10 +17,6 @@ void CanvasScenes::add(std::unique_ptr<canvas::CanvasScene> scene) {
     scenes_.push_back(std::move(scene));
 }
 
-void CanvasScenes::track(canvas::CanvasScene* scene) {
-    if (scene) registry_[scene->sceneId()] = scene;
-}
-
 canvas::CanvasScene* CanvasScenes::byId(uint64_t id) const {
     if (!id) return nullptr;
     auto it = registry_.find(id);

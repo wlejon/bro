@@ -1,8 +1,8 @@
 #pragma once
 
 // The app document's 2D canvas scenes, and the registry the compositor finds
-// every scene by (its layers name a scene by id). A sub-document's scenes
-// are its own document's, parked in its list; they are registered here too.
+// them by (its layers name a scene by id). A sub-document's scenes are its
+// own document's list's, drawn inline with it, and are not here.
 
 #include <cstdint>
 #include <memory>
@@ -27,8 +27,6 @@ public:
     const List& all() const { return scenes_; }
     // An app-document scene: kept here and registered.
     void add(std::unique_ptr<canvas::CanvasScene> scene);
-    // A sub-document's scene, which its document's list keeps: registered only.
-    void track(canvas::CanvasScene* scene);
     canvas::CanvasScene* byId(uint64_t id) const;
 
     // Windowed: the scenes whose canvas has gone (CanvasScene::elementGone)
