@@ -212,13 +212,8 @@ void Document::notifyChildInserted(Node* parent, int index) {
 
 Document::TaskPoster Document::s_taskPoster = nullptr;
 
-// selectionchange is queued as a task, not dispatched inline: the selection
-// changes in the middle of whatever script or input handling moved it, and a
-// listener that reads the selection wants the settled result. At most one is
-// outstanding per document, so a drag that moves the focus every mousemove —
-// or a script that collapses and then extends — reports once per task, the
-// coalescing Chromium applies. Fired at the document (whose listeners live on
-// the document element here), neither bubbling nor cancelable.
+// An element's event fired as a task (an <img>'s load / error), neither
+// bubbling nor cancelable. The element counts its queued tasks while they wait.
 void Document::queueElementEvent(Element* target, const char* type) {
     if (!target || !s_taskPoster) return;
     NodeHandle<Element> handle(this, target);
@@ -234,6 +229,13 @@ void Document::queueElementEvent(Element* target, const char* type) {
     });
 }
 
+// selectionchange is queued as a task, not dispatched inline: the selection
+// changes in the middle of whatever script or input handling moved it, and a
+// listener that reads the selection wants the settled result. At most one is
+// outstanding per document, so a drag that moves the focus every mousemove —
+// or a script that collapses and then extends — reports once per task, the
+// coalescing Chromium applies. Fired at the document (whose listeners live on
+// the document element here), neither bubbling nor cancelable.
 void Document::fireSelectionChange() {
     // Whatever moved the selection, its highlight has to be repainted.
     markPaintDirty();
