@@ -26,6 +26,7 @@
 //             bro.compositor.beginMove) takes the moves until the release.
 #include "engine/engine.h"
 #include "engine/engine_drm.h"
+#include "engine/touch_input.h"
 #include "engine/key_mapping.h"
 #include "platform/desktop_hotkeys.h"
 #include "platform/keys.h"
@@ -449,13 +450,13 @@ void Engine::deliverDrmInputToShell(const platform::DrmInputEvent& ev) {
             handleWheel(ev.x, ev.y, ev.wheelDx, ev.wheelDy);
             break;
         case EvType::TouchDown:
-            handleTouchDown(ev.touchId, ev.x, ev.y, ev.touchPressure);
+            touch_->down(ev.touchId, ev.x, ev.y, ev.touchPressure);
             break;
         case EvType::TouchMove:
-            handleTouchMove(ev.touchId, ev.x, ev.y, ev.touchPressure);
+            touch_->move(ev.touchId, ev.x, ev.y, ev.touchPressure);
             break;
         case EvType::TouchUp:
-            handleTouchUp(ev.touchId, ev.x, ev.y);
+            touch_->up(ev.touchId, ev.x, ev.y);
             break;
         default:
             break;

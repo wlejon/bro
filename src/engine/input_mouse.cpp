@@ -586,4 +586,59 @@ void Engine::exitPointerLock() {
     }
 }
 
+void Engine::dispatchTapAsMouse(float x, float y) {
+    if (!document_) return;
+
+    const float clientY = y - static_cast<float>(contentTop());
+    dom::Element* target = hitTest(x, clientY + scrollY_);
+    const int mod = currentModState();
+    const double nowMs = clickClockMs();
+
+    ControlContext cctx{document_.get(),
+                        renderer_.get(), window_.get(), &uiDirty_,
+                        overlayMgr_.get(), OverlayContext::App,
+                        contentWidth(), contentHeight()};
+
+    auto populate = [&](dom::MouseEvent& evt, int buttons) {
+        evt.setIsTrusted(true);
+        evt.setClientX(static_cast<double>(x));
+        evt.setClientY(static_cast<double>(clientY));
+        evt.setScreenX(static_cast<double>(x));
+        evt.setScreenY(static_cast<double>(y));
+        evt.setPageX(static_cast<double>(x));
+        evt.setPageY(static_cast<double>(clientY + scrollY_));
+        evt.setButton(0);
+        evt.setButtons(buttons);
+        evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
+        evt.setShiftKey((mod & platform::kmod::Shift) != 0);
+        evt.setAltKey((mod & platform::kmod::Alt) != 0);
+        evt.setMetaKey((mod & platform::kmod::Gui) != 0);
+        if (target) applyMouseOffset(evt, target);
+    };
+
+    // mousedown with full focus-transition semantics: a tap focuses inputs
+    // exactly like a click. pressOrdinal keeps the rolling double-click
+    // streak, so a quick double-tap produces dblclick like a double-click.
+    dom::MouseEvent downEvt("mousedown");
+    populate(downEvt, /*buttons=*/1);
+    PressIntent intent;
+    intent.ordinal = pressOrdinal(appMouseState_, target, x, clientY, nowMs,
+                                  inputConfig_.doubleClickThresholdMs,
+                                  inputConfig_.doubleClickDistancePx);
+    dispatchDocMousePress(cctx, appMouseState_, target, downEvt, x, clientY, intent);
+
+    // mouseup + click / dblclick via the shared release helper.
+    dom::MouseEvent upEvt("mouseup");
+    populate(upEvt, /*buttons=*/0);
+    dispatchDocMouseRelease(cctx, appMouseState_, target, upEvt,
+                            x, clientY, /*button=*/0, /*buttons=*/0, mod,
+                            /*movementX=*/0.0f, /*movementY=*/0.0f,
+                            x, clientY + scrollY_,
+                            nowMs,
+                            inputConfig_.doubleClickThresholdMs,
+                            inputConfig_.doubleClickDistancePx);
+    // Focus/caret chrome lives in the cached base layer.
+    markAppBaseDirty();
+}
+
 } // namespace bro::engine

@@ -4,6 +4,7 @@
 #include "engine/source_preflight.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
+#include "engine/touch_input.h"
 
 #include "canvas/canvas_scene.h"
 #include "dom/document.h"
@@ -292,7 +293,7 @@ void Engine::performAppReload() {
     htmlNodeMouseDownElement_.reset();
     dragDrop_.cancel();
     pointerCaptures_.clear();
-    touchContacts_.clear();
+    touch_->reset();
     {
         std::lock_guard<std::mutex> flk(loadedFontsMu_);
         loadedFonts_.clear();

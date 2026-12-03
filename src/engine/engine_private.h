@@ -729,22 +729,8 @@ private:
     float lockedMouseY_ = 0.0f;
 
     std::unordered_map<int, dom::ElementHandle> pointerCaptures_;
-    dom::Element* pointerCaptureFor(int pointerId) const;
 
-    std::vector<TouchContact> touchContacts_;
-    int nextTouchPointerId_ = 2;
-    TouchContact* touchByFinger(uint64_t fingerId);
-    bool dispatchTouchPointerEvent(const char* type, const TouchContact& c,
-                                   bool cancelable);
-    bool dispatchTouchEvent(const char* type, const TouchContact& changed,
-                            bool cancelable);
-    void dispatchCompatMouseForTap(const TouchContact& c);
-
-    GestureState gesture_;
-    void gestureMaybeStart();
-    void gestureUpdate(uint64_t movedFinger);
-    void gestureEndIfFounder(uint64_t endedFinger);
-    void dispatchGestureEvent(const char* type);
+    std::unique_ptr<TouchInput> touch_;
 
     MouseDispatchState appMouseState_;
     int pressedButtons_ = 0;
@@ -752,7 +738,6 @@ private:
     std::unique_ptr<GameInput> gameInput_;
 
     int heldModifierMask_ = 0;
-    int currentModState() const;
 
     bool selectionDragging_ = false;
     dom::TextNodeHandle selectionAnchorNode_;

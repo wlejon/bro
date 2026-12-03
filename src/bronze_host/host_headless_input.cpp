@@ -3,6 +3,7 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
 #include "engine/key_mapping.h"
+#include "engine/touch_input.h"
 #include "engine/window_host.h"
 #include "platform/keyboard.h"
 #include <algorithm>
@@ -270,8 +271,8 @@ void installHeadlessInput(engine::Engine& engine) {
             double x = ev::toDouble(a[1]);
             double y = ev::toDouble(a[2]);
             double pressure = a.size() > 3 && !ev::isUndefined(a[3]) ? ev::toDouble(a[3]) : 1.0;
-            engine.handleTouchDown(static_cast<uint64_t>(id), static_cast<float>(x),
-                                   toScreenY(&engine, y), static_cast<float>(pressure));
+            engine.touch().down(static_cast<uint64_t>(id), static_cast<float>(x),
+                                toScreenY(&engine, y), static_cast<float>(pressure));
             engine.flush();
             return ev::undefined();
         }, 3, "touchDown"));
@@ -284,8 +285,8 @@ void installHeadlessInput(engine::Engine& engine) {
             double x = ev::toDouble(a[1]);
             double y = ev::toDouble(a[2]);
             double pressure = a.size() > 3 && !ev::isUndefined(a[3]) ? ev::toDouble(a[3]) : 1.0;
-            engine.handleTouchMove(static_cast<uint64_t>(id), static_cast<float>(x),
-                                   toScreenY(&engine, y), static_cast<float>(pressure));
+            engine.touch().move(static_cast<uint64_t>(id), static_cast<float>(x),
+                                toScreenY(&engine, y), static_cast<float>(pressure));
             engine.flush();
             return ev::undefined();
         }, 3, "touchMove"));
@@ -297,8 +298,7 @@ void installHeadlessInput(engine::Engine& engine) {
             int64_t id = satCast<int64_t>(ev::toDouble(a[0]));
             double x = ev::toDouble(a[1]);
             double y = ev::toDouble(a[2]);
-            engine.handleTouchUp(static_cast<uint64_t>(id), static_cast<float>(x),
-                                 toScreenY(&engine, y));
+            engine.touch().up(static_cast<uint64_t>(id), static_cast<float>(x), toScreenY(&engine, y));
             engine.flush();
             return ev::undefined();
         }, 3, "touchUp"));
@@ -310,8 +310,7 @@ void installHeadlessInput(engine::Engine& engine) {
             int64_t id = satCast<int64_t>(ev::toDouble(a[0]));
             double x = ev::toDouble(a[1]);
             double y = ev::toDouble(a[2]);
-            engine.handleTouchCancel(static_cast<uint64_t>(id), static_cast<float>(x),
-                                     toScreenY(&engine, y));
+            engine.touch().cancel(static_cast<uint64_t>(id), static_cast<float>(x), toScreenY(&engine, y));
             engine.flush();
             return ev::undefined();
         }, 3, "touchCancel"));

@@ -70,31 +70,6 @@ struct SceneGraphEntry {
     uint32_t elementId = 0;
 };
 
-/// Touch contact table entry
-struct TouchContact {
-    uint64_t fingerId = 0;      // SDL finger id / injector-chosen id
-    int pointerId = 0;          // W3C PointerEvent.pointerId (≥ 2)
-    bool primary = false;       // first contact of the current set
-    float x = 0.0f, y = 0.0f;   // latest position (window space)
-    float downX = 0.0f, downY = 0.0f;  // position at touch-down
-    float pressure = 1.0f;
-    bool moved = false;         // travelled past the tap slop
-    bool compatSuppressed = false; // preventDefault on pointerdown/touchstart
-    dom::ElementHandle startTarget;
-};
-
-/// Two-finger gesture recognition state
-struct GestureState {
-    bool active = false;
-    uint64_t fingerA = 0, fingerB = 0;  // founding contacts
-    float startDist = 1.0f;             // finger distance at start (px, >= 1)
-    float startAngle = 0.0f;            // atan2 angle at start (radians)
-    float scale = 1.0f;                 // last reported scale
-    float rotation = 0.0f;              // last reported rotation (degrees, continuous past 180)
-    float cx = 0.0f, cy = 0.0f;         // last centroid (window space)
-    dom::ElementHandle target;          // hit target of the start centroid
-};
-
 /// In-progress IME composition inside a contenteditable host of the app document.
 struct EditableComposition {
     bool active = false;

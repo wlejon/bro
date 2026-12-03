@@ -8,6 +8,7 @@
 #include "layout/top_layer_hit.h"
 #include "engine/overflow.h"
 #include "engine/replaced_elements.h"
+#include "engine/touch_input.h"
 #include "dom/element_geometry.h"
 
 #include <filesystem>
@@ -181,7 +182,7 @@ void Engine::dispatchPointerAlias(const char* type, dom::Element* target,
     // and cross-document targets (3D HtmlNode inner docs) are left alone —
     // their events carry panel-local coordinates, not app-document ones.
     // This is the MOUSE pointer's alias path (pointerId 1); touch contacts
-    // route through handleTouch* in touch_input.cpp with their own ids.
+    // route through TouchInput (touch_input.h) with their own ids.
     const bool isDown = std::strcmp(type, "pointerdown") == 0;
     dom::Element* captured = isDown ? nullptr : pointerCaptureFor(kMousePointerId);
     if (captured && target && captured->document() != target->document()) {
@@ -234,13 +235,7 @@ bool Engine::setPointerCapture(dom::Element* target, int pointerId) {
     // A touch pointerId must name a live contact; the mouse pointer (id 1)
     // is always live. Unknown ids are a silent no-op (the web throws
     // NotFoundError; bro's binding layer stays exception-free here).
-    if (pointerId != kMousePointerId) {
-        bool live = false;
-        for (const auto& c : touchContacts_) {
-            if (c.pointerId == pointerId) { live = true; break; }
-        }
-        if (!live) return false;
-    }
+    if (pointerId != kMousePointerId && !touch_->hasPointer(pointerId)) return false;
     auto& handle = pointerCaptures_[pointerId];
     if (handle.get() == target) return true;
     handle.assign(document_.get(), target);

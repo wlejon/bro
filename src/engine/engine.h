@@ -68,6 +68,7 @@ class GameInput;  // engine/game_input.h
 class Inspector;  // engine/inspector.h
 class SourceWatcher;  // engine/source_watcher.h
 class SplashStatus;  // engine/splash_status.h
+class TouchInput;  // engine/touch_input.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -92,7 +93,6 @@ public:
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
     using SelectionSnapshot = bro::engine::SelectionSnapshot; using WebGLEntry = bro::engine::WebGLEntry;
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
-    using TouchContact = bro::engine::TouchContact; using GestureState = bro::engine::GestureState;
     using EditableComposition = bro::engine::EditableComposition; using IframeDoc = bro::engine::IframeDoc;
     using SystemDocument = bro::engine::SystemDocument; using WindowHost = bro::engine::WindowHost; using WindowHostOptions = bro::engine::WindowHostOptions;
 
@@ -193,11 +193,13 @@ public:
     // The DOM mouse buttons held now (bit 0 left, 1 right, 2 middle, ...).
     int pressedMouseButtons() const { return pressedButtons_; }
 
-    // Touch input (touch_input.cpp)
-    void handleTouchDown(uint64_t fingerId, float x, float y, float pressure = 1.0f);
-    void handleTouchMove(uint64_t fingerId, float x, float y, float pressure = 1.0f);
-    void handleTouchUp(uint64_t fingerId, float x, float y);
-    void handleTouchCancel(uint64_t fingerId, float x, float y);
+    // Touch contacts and gestures on the app document (touch_input.h).
+    TouchInput& touch() { return *touch_; }
+    // A touch tap as the mouse sees it: mousedown, mouseup and click at a
+    // window-space point (input_mouse.cpp).
+    void dispatchTapAsMouse(float x, float y);
+    // The keyboard modifiers held now (platform::kmod bits).
+    int currentModState() const;
 
     // Secondary window hosts (window_host.cpp)
     uint64_t openWindowHost(const WindowHostOptions& opts);
@@ -297,6 +299,8 @@ public:
     bool setPointerCapture(dom::Element* target, int pointerId = kMousePointerId);
     void releasePointerCapture(dom::Element* target, int pointerId = kMousePointerId);
     bool hasPointerCapture(const dom::Element* target, int pointerId = kMousePointerId) const;
+    // The element holding this pointer's capture, if any (null when freed).
+    dom::Element* pointerCaptureFor(int pointerId) const;
     void releaseAllPointerCaptures();
 
     // Document lifecycle

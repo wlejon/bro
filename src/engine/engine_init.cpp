@@ -56,6 +56,7 @@
 #include "bronze_host/script_pump.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
+#include "engine/touch_input.h"
 #include "audio_inference/audio_inference.h"
 #include "net/net_service.h"
 #include "steam/steam_service.h"
@@ -162,6 +163,7 @@ void Engine::construct(const EngineConfig& config) {
     inspector_ = std::make_unique<Inspector>(*this);
     sourceWatcher_ = std::make_unique<SourceWatcher>();
     splash_ = std::make_unique<SplashStatus>(*this);
+    touch_ = std::make_unique<TouchInput>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it

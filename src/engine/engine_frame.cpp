@@ -10,6 +10,7 @@
 #include "engine/navmesh_subsystem.h"
 #include "engine/scene_audio_sync.h"
 #include "engine/splash_status.h"
+#include "engine/touch_input.h"
 #include "render/vulkan_presenter.h"
 
 #include "canvas/canvas_scene.h"
@@ -315,16 +316,16 @@ void Engine::installWindowEventHandlers() {
     };
     eventLoop_->onOwnDragEnd = [this](const std::string& action) { if (!appReloading_) handleOwnDragEnd(action); };
     eventLoop_->onFingerDown = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (!appReloading_ && mainWin(wid)) handleTouchDown(id, x, y, p);
+        if (!appReloading_ && mainWin(wid)) touch_->down(id, x, y, p);
     };
     eventLoop_->onFingerMove = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (!appReloading_ && mainWin(wid)) handleTouchMove(id, x, y, p);
+        if (!appReloading_ && mainWin(wid)) touch_->move(id, x, y, p);
     };
     eventLoop_->onFingerUp = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (!appReloading_ && mainWin(wid)) handleTouchUp(id, x, y);
+        if (!appReloading_ && mainWin(wid)) touch_->up(id, x, y);
     };
     eventLoop_->onFingerCancel = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (!appReloading_ && mainWin(wid)) handleTouchCancel(id, x, y);
+        if (!appReloading_ && mainWin(wid)) touch_->cancel(id, x, y);
     };
     eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadAdded(id); };
     eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadRemoved(id); };
