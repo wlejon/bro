@@ -113,7 +113,7 @@ void installHeadlessInput(engine::Engine& engine) {
             const uint64_t wid = argWindowId(a, 2);
             float fx = static_cast<float>(x), fy = toWindowY(&engine, y, wid);
             if (wid) {
-                auto* h = engine.windowHostById(wid);
+                auto* h = engine.windowHosts().byId(wid);
                 float lx = h ? h->lastMouseX : fx, ly = h ? h->lastMouseY : fy;
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
             } else {
@@ -131,7 +131,7 @@ void installHeadlessInput(engine::Engine& engine) {
             float dy = static_cast<float>(ev::toDouble(a[1]));
             const uint64_t wid = argWindowId(a, 2);
             if (wid) {
-                auto* h = engine.windowHostById(wid);
+                auto* h = engine.windowHosts().byId(wid);
                 float lx = h ? h->lastMouseX : 0.0f, ly = h ? h->lastMouseY : 0.0f;
                 engine.hostMouseMove(wid, lx + dx, ly + dy, dx, dy);
             } else if (engine.hasPointerLock()) {
@@ -452,7 +452,7 @@ void installHeadlessInput(engine::Engine& engine) {
             const uint64_t wid = argWindowId(a, 3);
             float fx = static_cast<float>(x), fy = toWindowY(&engine, y, wid);
             if (wid) {
-                auto* h = engine.windowHostById(wid);
+                auto* h = engine.windowHosts().byId(wid);
                 float lx = h ? h->lastMouseX : fx, ly = h ? h->lastMouseY : fy;
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
             } else {
@@ -490,7 +490,7 @@ void installHeadlessInput(engine::Engine& engine) {
             const uint64_t wid = argWindowId(a, 3);
             float fx = static_cast<float>(x), fy = toWindowY(&engine, y, wid);
             if (wid) {
-                auto* h = engine.windowHostById(wid);
+                auto* h = engine.windowHosts().byId(wid);
                 float lx = h ? h->lastMouseX : fx, ly = h ? h->lastMouseY : fy;
                 engine.hostMouseMove(wid, fx, fy, fx - lx, fy - ly);
                 engine.hostDropText(wid, text, fx, fy);

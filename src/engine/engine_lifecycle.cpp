@@ -101,7 +101,7 @@ void Engine::shutdown() {
     if (rasterThread_.joinable()) rasterThread_.join();
 
     if (gameInput_) gameInput_->closeAllGamepads();
-    destroyAllWindowHosts();
+    if (windowHosts_) windowHosts_->destroyAll();
     removeModalEventWatch();
     if (a11yBridge_) a11yBridge_->shutdown();
 }
@@ -330,7 +330,7 @@ void Engine::applyMediaResolution() {
     for (auto& doc : systemDocs_) {
         if (doc.document) doc.document->setMediaResolution(dppx);
     }
-    for (auto& host : windowHosts_) {
+    for (auto& host : windowHosts_->all()) {
         if (host && host->document)
             host->document->setMediaResolution(static_cast<float>(host->displayScale));
     }
@@ -353,7 +353,7 @@ void Engine::applyColorScheme() {
     for (auto& doc : systemDocs_) {
         if (doc.document) doc.document->setMediaColorScheme(scheme);
     }
-    for (auto& host : windowHosts_) {
+    for (auto& host : windowHosts_->all()) {
         if (host && host->document) host->document->setMediaColorScheme(scheme);
     }
 }
@@ -363,7 +363,7 @@ void Engine::deliverMediaQueryChangesAllRealms() {
     for (auto& d : iframes_->docs()) {
         if (d && d->document && d->document->mediaRestylePending()) d->document->resolveStyles();
     }
-    for (auto& h : windowHosts_) {
+    for (auto& h : windowHosts_->all()) {
         if (h && h->document && h->document->mediaRestylePending()) h->document->resolveStyles();
     }
     bro::bronze_host::deliverHostMediaQueryChanges();

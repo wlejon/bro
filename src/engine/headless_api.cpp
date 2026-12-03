@@ -138,7 +138,7 @@ void Engine::flush() {
     }
 
     iframes_->processPendingReloads();
-    processPendingWindowHosts();
+    windowHosts_->processPending();
     bro::bronze_host::drainHostWindowMessages();
 
     iframes_->syncIfNeeded();
@@ -302,7 +302,7 @@ void Engine::advanceTime(double ms) {
         stageSystemPanelCanvases();
 
         if (!clock_.paused()) iframes_->tick(clock_.now());
-        if (!clock_.paused()) tickWindowHosts(clock_.now());
+        if (!clock_.paused()) windowHosts_->tick(clock_.now());
 
         bro::engine::pumpNavMeshObstacles(static_cast<float>(scaledStep * 0.001));
 

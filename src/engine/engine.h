@@ -72,6 +72,7 @@ class SplashStatus;  // engine/splash_status.h
 class TouchInput;  // engine/touch_input.h
 class FrameComposite;  // engine/frame_composite.h
 class Iframes;  // engine/iframe.h
+class WindowHosts;  // engine/window_host.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -204,25 +205,16 @@ public:
     // The keyboard modifiers held now (platform::kmod bits).
     int currentModState() const;
 
-    // Secondary window hosts (window_host.cpp)
-    uint64_t openWindowHost(const WindowHostOptions& opts);
-    void closeWindowHost(uint64_t id);
-    WindowHost* windowHostById(uint64_t id);
-    WindowHost* windowHostBySdlId(uint32_t sdlId);
-    WindowHost* windowHostForDocument(const dom::Document* doc);
-    bool isWindowHostDocument(const dom::Document* doc) const;
-    bool anyLiveWindowHosts() const;
-    bool anyPresentableWindowHosts() const;
-    bool anyWindowHostFocused() const;
-
+    // Secondary window hosts (window_host.h)
+    WindowHosts& windowHosts() { return *windowHosts_; }
+    const WindowHosts& windowHosts() const { return *windowHosts_; }
+    // A close request on the main window or a host's.
     void handleWindowCloseRequested(uint32_t sdlWindowId);
-    void handleHostResized(uint32_t sdlWindowId, int w, int h);
-    void handleHostFocusChanged(uint32_t sdlWindowId, bool focused);
-    void handleHostMinimized(uint32_t sdlWindowId, bool minimized);
-    void handleHostOccluded(uint32_t sdlWindowId, bool occluded);
-    void handleHostDisplayScaleChanged(uint32_t sdlWindowId);
     bool documentPageVisible(const dom::Document* doc) const;
-    void processPendingWindowHosts();
+    // BRO_CAPTURE_PRESENTS=1: windowed presenters read back each frame they
+    // present from the start (agent control turns that on only while it
+    // needs it: a screenshot's one present, a recording's length).
+    static bool capturePresentsRequested();
 
     // Per-window input routing (window_host_input.cpp)
     void hostMouseDown(uint64_t hostId, float x, float y, int sdlButton);
@@ -238,7 +230,6 @@ public:
         hostDropFile(hostId, std::vector<std::string>{ path }, x, y);
     }
     void hostDropText(uint64_t hostId, const std::string& text, float x, float y);
-    uint64_t focusedWindowHostId() const { return focusedHostId_; }
     const std::string& resolvedCursor(uint64_t hostId) const;
     std::vector<uint8_t> captureWindowHost(uint64_t id, int& outW, int& outH);
     /// What was last put on screen (RGBA8, device px): the main window's
@@ -751,9 +742,6 @@ public:
     /// Monotonic count of trips round the frame loop.
     uint64_t frameNumber() const { return frameNumber_; }
 
-    /// Every secondary window (bro.window.open), live or pending, in
-    /// creation order. The perf HUD lists them.
-    const std::vector<std::unique_ptr<WindowHost>>& windowHosts() const { return windowHosts_; }
 
     /// Observe settings changes AFTER the engine has applied them: called
     /// with the category and field of every setUser / reset, "*" standing for

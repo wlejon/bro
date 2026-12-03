@@ -258,7 +258,7 @@ void Engine::performAppReload() {
         }
     iframes_->reset();
 
-    destroyAllWindowHosts();
+    windowHosts_->destroyAll();
     if (displayMode_ == DisplayMode::Headless) {
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get()))
             drainLayerSurfaceFrees(skia);

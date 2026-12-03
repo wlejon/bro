@@ -159,7 +159,7 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
                     setup.aotDir = (std::filesystem::path(engine.aotDir()) / "frames" / h.hex().substr(0, 16)).string();
                 }
             }
-        } else if (engine::WindowHost* wh = engine.windowHostForDocument(subDoc)) {
+        } else if (engine::WindowHost* wh = engine.windowHosts().forDocument(subDoc)) {
             setup.kind = CompartmentKind::Window;
             setup.windowHostId = wh->id;
         } else {

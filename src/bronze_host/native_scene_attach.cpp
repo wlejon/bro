@@ -39,7 +39,7 @@ Value sgAttachTo(Value self, std::span<const Value> a) {
     auto* eng = hostEngine();
     dom::Document* doc = el->document();
     if (!eng || inChildCompartment() || !doc ||
-        eng->isWindowHostDocument(doc) || eng->iframes().isDocument(doc)) {
+        eng->windowHosts().isDocument(doc) || eng->iframes().isDocument(doc)) {
         return ev::throwTypeError("attachTo: a scene can only be shown by a canvas of the main document");
     }
 

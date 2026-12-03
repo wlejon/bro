@@ -9,17 +9,18 @@
 // a snapshot of it (WindowHost::published).
 //
 // Presentation: every host has its own VulkanSwapchain + VulkanPresenter on
-// the one shared VulkanContext. compositeWindowHosts() draws the published
+// the one shared VulkanContext. WindowHosts::present() draws the published
 // frame over the host's clear color and presents it, without vsync — the main
 // window keeps the frame's one paced present. All of them submit through the
 // context's queue owner within the same frame of its frame ring.
 //
 // Lifecycle discipline: creation and destruction are QUEUED and drained at
-// the raster-idle point (processPendingWindowHosts — beside
-// processPendingIframeReloads in the frame loop, and in headless flush()).
-// That is the one point where future chunks can tear down a host's document
-// and GPU surfaces without racing the raster thread.
+// the raster-idle point (WindowHosts::processPending — beside
+// Iframes::processPendingReloads in the frame loop, and in headless flush()).
+// That is the one point where a host's document and GPU surfaces can be torn
+// down without racing the raster thread.
 
+#include "engine/window_host.h"
 #include "engine/engine.h"
 #include "engine/config_loader.h"
 #include "engine/sub_document.h"
@@ -53,117 +54,128 @@ namespace bro::engine {
 WindowHost::WindowHost() = default;
 WindowHost::~WindowHost() = default;
 
-Engine::WindowHost* Engine::windowHostById(uint64_t id) {
-    for (auto& h : windowHosts_)
+SubDocRef WindowHost::subDoc() {
+    return SubDocRef{canvasScenes, document, hoveredElement, boxW, boxH, cmdBuffer,
+                     surface, spare, surfW, surfH, published, recorded, animations};
+}
+
+WindowHosts::WindowHosts(Engine& engine) : engine_(engine) {}
+WindowHosts::~WindowHosts() = default;
+
+WindowHost* WindowHosts::byId(uint64_t id) const {
+    for (auto& h : hosts_)
         if (h->id == id) return h.get();
     return nullptr;
 }
 
-Engine::WindowHost* Engine::windowHostBySdlId(uint32_t sdlId) {
+WindowHost* WindowHosts::bySdlId(uint32_t sdlId) const {
     if (sdlId == 0) return nullptr;
-    for (auto& h : windowHosts_)
+    for (auto& h : hosts_)
         if (h->sdlId == sdlId) return h.get();
     return nullptr;
 }
 
-bool Engine::anyLiveWindowHosts() const {
-    // Counts every host whose SDL window exists — pendingClose included,
-    // because SDL still counts that window when deciding whether a main-
-    // window close request is "the last window" (and thus whether it will
-    // follow up with SDL_EVENT_QUIT). See handleWindowCloseRequested.
-    for (auto& h : windowHosts_)
+WindowHost* WindowHosts::forDocument(const dom::Document* doc) const {
+    if (!doc) return nullptr;
+    for (auto& h : hosts_)
+        if (h && h->document.get() == doc) return h.get();
+    return nullptr;
+}
+
+bool WindowHosts::anyLive() const {
+    for (auto& h : hosts_)
         if (h->window) return true;
     return false;
 }
 
-bool Engine::anyPresentableWindowHosts() const {
-    for (auto& h : windowHosts_)
+bool WindowHosts::anyPresentable() const {
+    for (auto& h : hosts_)
         if (h->window && !h->pendingClose && !h->minimized) return true;
     return false;
 }
 
-bool Engine::anyWindowHostFocused() const {
-    for (auto& h : windowHosts_)
+bool WindowHosts::anyFocused() const {
+    for (auto& h : hosts_)
         if (h->window && h->focused) return true;
     return false;
 }
 
-WindowHost* Engine::windowHostForDocument(const dom::Document* doc) {
-    if (!doc) return nullptr;
-    for (auto& h : windowHosts_) {
-        if (h && h->document.get() == doc) return h.get();
-    }
-    return nullptr;
-}
-
-bool Engine::isWindowHostDocument(const dom::Document* doc) const {
-    if (!doc) return false;
-    for (auto& h : windowHosts_) {
-        if (h && h->document.get() == doc) return true;
-    }
-    return false;
-}
-
-uint64_t Engine::openWindowHost(const WindowHostOptions& opts) {
+uint64_t WindowHosts::open(const WindowHostOptions& opts) {
     // No primary window (Server mode, or a headless run whose hidden window
     // could not be made) — there is nothing to share a swap chain with.
-    if (!window_) return 0;
+    if (!engine_.window()) return 0;
 
     auto host = std::make_unique<WindowHost>();
-    host->id = nextWindowHostId_++;
+    host->id = nextId_++;
     host->opts = opts;
     // Headless policy: secondary windows are always hidden so a test can
     // never pop OS windows over the desk the suite runs on (and their scale
     // stays pinned with the rest of the headless pipeline).
-    if (displayMode_ == DisplayMode::Headless) host->opts.hidden = true;
+    if (engine_.displayMode() == DisplayMode::Headless) host->opts.hidden = true;
     host->width = host->opts.width;
     host->height = host->opts.height;
     uint64_t id = host->id;
-    windowHosts_.push_back(std::move(host));
+    hosts_.push_back(std::move(host));
     // Reach the raster-idle drain even if the app is otherwise idle.
-    uiDirty_ = true;
+    engine_.requestPresent();
     return id;
 }
 
-void Engine::processPendingWindowHosts() {
+void WindowHosts::close(uint64_t id) {
+    WindowHost* host = byId(id);
+    if (!host || host->pendingClose) return;  // unknown or double-close: no-op
+    host->pendingClose = true;
+    // Make sure a frame actually reaches the drain point even if the app is
+    // otherwise idle.
+    engine_.requestPresent();
+}
+
+// Document first (frees DOM state the raster thread replays), then the
+// surfaces into the owning context's free list. The window goes with the host.
+void WindowHosts::release(WindowHost& h) {
+    teardownDoc(h);
+    engine_.queueLayerSurfaceFree(std::move(h.surface));
+    engine_.queueLayerSurfaceFree(std::move(h.spare));
+    h.surfW = h.surfH = 0;
+    h.published.clear();
+}
+
+void WindowHosts::processPending() {
     // Closes first: an open() + close() issued before any drain never
     // materializes an OS window — the handle just closes cleanly.
-    for (size_t i = 0; i < windowHosts_.size();) {
-        WindowHost* h = windowHosts_[i].get();
+    for (size_t i = 0; i < hosts_.size();) {
+        WindowHost* h = hosts_[i].get();
         if (!h->pendingClose) { ++i; continue; }
         uint64_t id = h->id;
         // The keyboard cannot stay pointed at a window that is going away.
-        if (focusedHostId_ == id) focusedHostId_ = 0;
-        // Document first (frees DOM state the raster thread replays), then
-        // the surface into the owning context's free list, then the window.
-        teardownWindowHostDoc(*h);
-        queueLayerSurfaceFree(std::move(h->surface));
-        queueLayerSurfaceFree(std::move(h->spare));
-        h->surfW = h->surfH = 0;
-        h->published.clear();
+        if (focusedId_ == id) focusedId_ = 0;
+        release(*h);
         h->presenter.reset();  // the swapchain's surface must go before its window
         h->swapchain.reset();
         h->window.reset();
-        windowHosts_.erase(windowHosts_.begin() + static_cast<ptrdiff_t>(i));
+        hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
         bro::bronze_host::windowHostNotifyClosed(id);
     }
+
+    platform::Window* mainWindow = engine_.window();
+    const bool headless = engine_.displayMode() == DisplayMode::Headless;
 
     // Creates. A create that fails closes the handle the same way an OS
     // close would (registry entry removed), so no forever-pending window.
     std::vector<uint64_t> failed;
-    // By index: createWindowHostDoc runs the child's scripts, and one that
-    // calls window.open appends to windowHosts_ (its host is created in this
-    // same pass). Each host is its own allocation, so `h` stays valid.
-    for (size_t i = 0; i < windowHosts_.size(); ++i) {
-        WindowHost* h = windowHosts_[i].get();
+    // By index: createDoc runs the child's scripts, and one that calls
+    // window.open appends to hosts_ (its host is created in this same pass).
+    // Each host is its own allocation, so `h` stays valid.
+    for (size_t i = 0; i < hosts_.size(); ++i) {
+        WindowHost* h = hosts_[i].get();
         if (!h->pendingCreate) continue;
         h->pendingCreate = false;
 
         // Load the child app BEFORE opening its OS window: a src that doesn't
         // resolve should never flash an empty window, and the app's own
         // bro.json is what fills in the window options open() left unset.
-        SubDocSource source = loadSubDocSource(manifest_.basePath, h->opts.src,
-                                               &assetMounts_, "bro.window.open");
+        SubDocSource source = loadSubDocSource(engine_.manifest().basePath, h->opts.src,
+                                               &engine_.assetMounts(), "bro.window.open");
         if (!source.ok) {
             failed.push_back(h->id);
             continue;
@@ -181,9 +193,9 @@ void Engine::processPendingWindowHosts() {
         cfg.alwaysOnTop = h->opts.alwaysOnTop;
         cfg.x = h->opts.x;  // kWindowPosUnset == WindowConfig::kPosUnset (INT_MIN)
         cfg.y = h->opts.y;
-        cfg.backend = window_->backend();
-        if (h->opts.display >= 0 && window_) {
-            auto displays = window_->getDisplays();
+        if (mainWindow) cfg.backend = mainWindow->backend();
+        if (h->opts.display >= 0 && mainWindow) {
+            auto displays = mainWindow->getDisplays();
             if (h->opts.display < static_cast<int>(displays.size())) {
                 cfg.displayId = displays[static_cast<size_t>(h->opts.display)].id;
             } else {
@@ -220,25 +232,21 @@ void Engine::processPendingWindowHosts() {
         h->height = ht;
         // Headless pins the scale like the rest of the pipeline; windowed
         // hosts get the scale of the display they actually opened on.
-        h->displayScale = (displayMode_ == DisplayMode::Headless)
-                              ? 1.0
-                              : static_cast<double>(h->window->getDevicePixelRatio());
+        h->displayScale = headless ? 1.0 : static_cast<double>(h->window->getDevicePixelRatio());
         h->boxW = w;
         h->boxH = ht;
-        createWindowHostPresenter(*h);
+        createPresenter(*h);
         LOG_INFO("bro.window: opened secondary window id=%llu sdl=%u (%dx%d%s)",
                  static_cast<unsigned long long>(h->id), h->sdlId, w, ht,
                  h->opts.hidden ? ", hidden" : "");
-        createWindowHostDoc(*h, source);
+        createDoc(*h, source);
         if (!h->document) failed.push_back(h->id);
     }
     for (uint64_t id : failed) {
-        for (size_t i = 0; i < windowHosts_.size(); ++i) {
-            if (windowHosts_[i]->id == id) {
-                teardownWindowHostDoc(*windowHosts_[i]);
-                queueLayerSurfaceFree(std::move(windowHosts_[i]->surface));
-                queueLayerSurfaceFree(std::move(windowHosts_[i]->spare));
-                windowHosts_.erase(windowHosts_.begin() + static_cast<ptrdiff_t>(i));
+        for (size_t i = 0; i < hosts_.size(); ++i) {
+            if (hosts_[i]->id == id) {
+                release(*hosts_[i]);
+                hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
                 bro::bronze_host::windowHostNotifyClosed(id);
                 break;
             }
@@ -246,29 +254,36 @@ void Engine::processPendingWindowHosts() {
     }
     // The raster thread is idle here: drop the hosts just destroyed from what
     // it replays.
-    rebuildRasterWindowHosts();
+    rebuildRasterHosts();
+}
+
+void WindowHosts::rebuildRasterHosts() {
+    rasterHosts_.clear();
+    for (auto& h : hosts_)
+        if (!h->pendingClose) rasterHosts_.push_back(h.get());
 }
 
 // A windowed host on the Vulkan context gets its own swapchain and presenter.
 // Headless hosts are never presented (capture() renders them on demand).
-void Engine::createWindowHostPresenter(WindowHost& h) {
-    if (displayMode_ != DisplayMode::Windowed || !vulkanContext_ || !h.window ||
+void WindowHosts::createPresenter(WindowHost& h) {
+    render::VulkanContext* vk = engine_.vulkanContext();
+    if (engine_.displayMode() != DisplayMode::Windowed || !vk || !h.window ||
         h.window->backend() != platform::GraphicsBackend::Vulkan)
         return;
-    auto swapchain = std::make_unique<render::VulkanSwapchain>(*vulkanContext_, h.window.get(),
+    auto swapchain = std::make_unique<render::VulkanSwapchain>(*vk, h.window.get(),
                                                                /*vsync=*/false);
     if (!swapchain->init()) {
         LOG_ERROR("bro.window: no swapchain for secondary window id=%llu; it will stay blank",
                   static_cast<unsigned long long>(h.id));
         return;
     }
-    auto presenter = std::make_unique<render::VulkanPresenter>(*vulkanContext_, *swapchain);
+    auto presenter = std::make_unique<render::VulkanPresenter>(*vk, *swapchain);
     if (!presenter->init()) {
         LOG_ERROR("bro.window: no presenter for secondary window id=%llu; it will stay blank",
                   static_cast<unsigned long long>(h.id));
         return;
     }
-    presenter->setCapturePresents(capturePresentsRequested());
+    presenter->setCapturePresents(Engine::capturePresentsRequested());
     h.swapchain = std::move(swapchain);
     h.presenter = std::move(presenter);
 }
@@ -276,11 +291,11 @@ void Engine::createWindowHostPresenter(WindowHost& h) {
 // Present each host's last published frame over its clear color. Runs on the
 // main thread after the frame's raster handshake; the published frame is the
 // only thing it reads of the raster thread's work.
-void Engine::compositeWindowHosts() {
-    if (!window_ || displayMode_ != DisplayMode::Windowed) return;
-    if (!anyPresentableWindowHosts()) return;
+void WindowHosts::present() {
+    if (!engine_.window() || engine_.displayMode() != DisplayMode::Windowed) return;
+    if (!anyPresentable()) return;
 
-    for (auto& h : windowHosts_) {
+    for (auto& h : hosts_) {
         if (!h->window || h->pendingClose || h->minimized) continue;
         if (!h->presenter) continue;
         int pw = 0, ph = 0;
@@ -300,29 +315,16 @@ void Engine::compositeWindowHosts() {
     }
 }
 
-void Engine::destroyAllWindowHosts() {
-    if (windowHosts_.empty()) return;
-    for (auto& h : windowHosts_) {
+void WindowHosts::destroyAll() {
+    if (hosts_.empty()) return;
+    for (auto& h : hosts_) {
         uint64_t id = h->id;
-        teardownWindowHostDoc(*h);
-        queueLayerSurfaceFree(std::move(h->surface));
-        queueLayerSurfaceFree(std::move(h->spare));
-        h->surfW = h->surfH = 0;
-        h->published.clear();
+        release(*h);
         bro::bronze_host::windowHostNotifyClosed(id);
     }
-    rasterWindowHosts_.clear();
-    windowHosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
-    focusedHostId_ = 0;
-}
-
-void Engine::closeWindowHost(uint64_t id) {
-    WindowHost* host = windowHostById(id);
-    if (!host || host->pendingClose) return;  // unknown or double-close: no-op
-    host->pendingClose = true;
-    // Make sure a frame actually reaches the drain point even if the app is
-    // otherwise idle (same trick as reloadIframe).
-    uiDirty_ = true;
+    rasterHosts_.clear();
+    hosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
+    focusedId_ = 0;
 }
 
 void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
@@ -334,77 +336,75 @@ void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
         // call hard-exits the process. With secondary windows open SDL sends
         // no QUIT (the main window isn't the last one), so the close request
         // itself must run the quit path.
-        if (anyLiveWindowHosts()) {
+        if (windowHosts_->anyLive()) {
             ::bro::util::requestInterrupt();
             if (eventLoop_) eventLoop_->requestQuit();
             running_ = false;
         }
         return;
     }
-    if (WindowHost* host = windowHostBySdlId(sdlWindowId)) {
+    if (WindowHost* host = windowHosts_->bySdlId(sdlWindowId)) {
         // OS close button on a secondary window: same path as handle.close()
         // — the window destroys and the handle's 'close' event fires at the
         // next drain.
-        closeWindowHost(host->id);
+        windowHosts_->close(host->id);
     }
 }
 
-void Engine::handleHostResized(uint32_t sdlWindowId, int w, int h) {
-    if (WindowHost* host = windowHostBySdlId(sdlWindowId)) {
+void WindowHosts::resized(uint32_t sdlId, int w, int h) {
+    if (WindowHost* host = bySdlId(sdlId)) {
         host->width = w;
         host->height = h;
         // The document's media viewport and 'resize' event follow at the
-        // next record (syncWindowHostBox).
-        uiDirty_ = true;  // repaint the host at its new size
+        // next record (syncBox).
+        engine_.requestPresent();  // repaint the host at its new size
     }
 }
 
-void Engine::handleHostFocusChanged(uint32_t sdlWindowId, bool focused) {
-    WindowHost* host = windowHostBySdlId(sdlWindowId);
+void WindowHosts::focusChanged(uint32_t sdlId, bool focused) {
+    WindowHost* host = bySdlId(sdlId);
     if (!host) return;
     host->focused = focused;
-    // focusedHostId_ is what keyboard / text input / IME follow. Only clear it
+    // focusedId_ is what keyboard / text input / IME follow. Only clear it
     // for the window that actually held it: focus moving A → B delivers B's
     // gain and A's loss in an unspecified order, and clearing on A's loss
     // after B's gain would strand the keyboard on no window at all.
-    if (focused) focusedHostId_ = host->id;
-    else if (focusedHostId_ == host->id) focusedHostId_ = 0;
+    if (focused) focusedId_ = host->id;
+    else if (focusedId_ == host->id) focusedId_ = 0;
     // Web semantics per realm: an unfocused window is not a hidden document,
     // but bro treats focus loss as backgrounding for the app realm already
     // (engine_frame.cpp), so hosts follow the same rule for consistency —
     // document.hidden flips and visibilitychange fires in THAT realm only.
-    windowHostSetVisibility(*host, focused);
+    setVisibility(*host, focused);
     if (!focused) {
         // Dropping the pointer state avoids a stuck :hover / half-finished
         // click streak when the pointer leaves with the focus.
         if (host->hoveredElement.held()) {
             if (dom::Element* prev = host->hoveredElement.get()) prev->markDirty();
             host->hoveredElement.reset();
-            uiDirty_ = true;
+            engine_.requestPresent();
         }
         host->pressedButtons = 0;
         host->controlDragElement.reset();
     }
 }
 
-void Engine::handleHostMinimized(uint32_t sdlWindowId, bool minimized) {
-    if (WindowHost* host = windowHostBySdlId(sdlWindowId)) {
+void WindowHosts::minimizedChanged(uint32_t sdlId, bool minimized) {
+    if (WindowHost* host = bySdlId(sdlId)) {
         host->minimized = minimized;
         // A minimized window is a hidden document in that realm; restoring
         // makes it visible again. Timers keep ticking either way.
-        windowHostSetVisibility(*host, !minimized);
-        if (!minimized) uiDirty_ = true;  // present a fresh frame on restore
+        setVisibility(*host, !minimized);
+        if (!minimized) engine_.requestPresent();  // present a fresh frame on restore
     }
 }
 
-void Engine::handleHostOccluded(uint32_t sdlWindowId, bool occluded) {
-    if (WindowHost* host = windowHostBySdlId(sdlWindowId)) {
-        host->occluded = occluded;
-    }
+void WindowHosts::occludedChanged(uint32_t sdlId, bool occluded) {
+    if (WindowHost* host = bySdlId(sdlId)) host->occluded = occluded;
 }
 
-void Engine::handleHostDisplayScaleChanged(uint32_t sdlWindowId) {
-    WindowHost* host = windowHostBySdlId(sdlWindowId);
+void WindowHosts::displayScaleChanged(uint32_t sdlId) {
+    WindowHost* host = bySdlId(sdlId);
     if (!host || !host->window) return;
     int w = 0, ht = 0;
     host->window->getSize(w, ht);
@@ -412,7 +412,7 @@ void Engine::handleHostDisplayScaleChanged(uint32_t sdlWindowId) {
         host->width = w;
         host->height = ht;
     }
-    const double newScale = (displayMode_ == DisplayMode::Headless)
+    const double newScale = (engine_.displayMode() == DisplayMode::Headless)
                                 ? 1.0
                                 : static_cast<double>(host->window->getDevicePixelRatio());
     if (newScale != host->displayScale) {
@@ -420,18 +420,23 @@ void Engine::handleHostDisplayScaleChanged(uint32_t sdlWindowId) {
         if (host->document) {
             host->document->setMediaResolution(static_cast<float>(newScale));
             host->document->markDirty();
-            deliverMediaQueryChangesAllRealms();
+            engine_.deliverMediaQueryChangesAllRealms();
         }
     }
-    uiDirty_ = true;
+    engine_.requestPresent();
+}
+
+void WindowHosts::setVisibility(WindowHost& h, bool visible) {
+    if (h.pageVisible == visible) return;
+    h.pageVisible = visible;
+    if (!h.document || !h.document->documentElement()) return;
+    dom::Event evt("visibilitychange", /*bubbles=*/true, /*cancelable=*/false);
+    evt.setIsTrusted(true);
+    dom::dispatchDomEvent(h.document->documentElement(), evt);
 }
 
 bool Engine::documentPageVisible(const dom::Document* doc) const {
-    if (doc) {
-        for (const auto& h : windowHosts_) {
-            if (h && h->document.get() == doc) return h->pageVisible;
-        }
-    }
+    if (const WindowHost* h = windowHosts_->forDocument(doc)) return h->pageVisible;
     return pageVisible_;
 }
 
@@ -447,7 +452,7 @@ bool Engine::documentPageVisible(const dom::Document* doc) const {
 // Absence is detected by seeding an EngineConfig with the SAME defaults
 // WindowHostOptions carries and letting parseConfig overwrite only the keys
 // the file actually contains.
-void Engine::applyChildManifestDefaults(WindowHost& h, const std::string& appDir) {
+void WindowHosts::applyChildManifestDefaults(WindowHost& h, const std::string& appDir) {
     if (appDir.empty()) return;
     EngineConfig cfg;
     cfg.title = "bro";
@@ -478,15 +483,17 @@ void Engine::applyChildManifestDefaults(WindowHost& h, const std::string& appDir
 }
 
 // Build one host's document from the already-loaded `source`. Runs at the
-// raster-idle drain only (processPendingWindowHosts).
-void Engine::createWindowHostDoc(WindowHost& h, SubDocSource& source) {
-    SubDocRef ref = windowHostSubDoc(h);
-    buildSubDocDocument(ref, source, effectiveColorScheme(),
-                        static_cast<float>(h.displayScale), [this] { return clock_.now(); });
+// raster-idle drain only (processPending).
+void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
+    Engine& engine = engine_;
+    SubDocRef ref = h.subDoc();
+    buildSubDocDocument(ref, source, engine.effectiveColorScheme(),
+                        static_cast<float>(h.displayScale), [&engine] { return engine.clock().now(); });
 
-    runSubDocScripts(ref, source, this, /*isChild=*/true);
+    runSubDocScripts(ref, source, &engine, /*isChild=*/true);
 
-    finishSubDocLoad(ref, source, renderer_.get(), audioEngineSource(), *textMetrics_);
+    finishSubDocLoad(ref, source, engine.renderer(), engine.audioEngineSource(),
+                     *engine.textMetrics());
     warnNestedIframes(ref, "bro.window");
 
     LOG_INFO("bro.window: loaded document '%s' (%dx%d, id=%llu)",
@@ -497,13 +504,13 @@ void Engine::createWindowHostDoc(WindowHost& h, SubDocSource& source) {
     bro::bronze_host::windowHostNotifyLoaded(h.id);
 }
 
-void Engine::teardownWindowHostDoc(WindowHost& h) {
+void WindowHosts::teardownDoc(WindowHost& h) {
     if (!h.document) return;
     h.hoveredElement.reset();
-    teardownSubDoc(windowHostSubDoc(h));
+    teardownSubDoc(h.subDoc());
 }
 
-void Engine::syncWindowHostBox(WindowHost& h) {
+void WindowHosts::syncBox(WindowHost& h) {
     int w = std::max(1, h.width);
     int ht = std::max(1, h.height);
     if (w == h.boxW && ht == h.boxH) return;
@@ -519,12 +526,12 @@ void Engine::syncWindowHostBox(WindowHost& h) {
     dom::dispatchWindowEvent(h.document.get(), resizeEvt);
 }
 
-bool Engine::tickWindowHosts(double nowMs) {
-    if (windowHosts_.empty()) return false;
+bool WindowHosts::tick(double nowMs) {
+    if (hosts_.empty()) return false;
     bool active = false;
-    for (auto& h : windowHosts_) {
+    for (auto& h : hosts_) {
         if (!h->document || h->pendingClose) continue;
-        if (tickSubDoc(windowHostSubDoc(*h), nowMs)) active = true;
+        if (tickSubDoc(h->subDoc(), nowMs)) active = true;
     }
     return active;
 }

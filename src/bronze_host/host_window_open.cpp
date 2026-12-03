@@ -73,7 +73,7 @@ static uint64_t currentWindowHostId() {
     engine::Engine* eng = hostEngine();
     dom::Document* doc = currentHostDocument();
     if (!eng || !doc) return 0;
-    engine::WindowHost* wh = eng->windowHostForDocument(doc);
+    engine::WindowHost* wh = eng->windowHosts().forDocument(doc);
     return wh ? wh->id : 0;
 }
 
@@ -119,7 +119,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (it == s_handleStates.end() || it->second->closed) return ev::fromBool(true);
         auto* eng = it->second->engine;
         if (!eng) return ev::fromBool(true);
-        auto* host = eng->windowHostById(id);
+        auto* host = eng->windowHosts().byId(id);
         if (!host) return ev::fromBool(true);
         return ev::fromBool(false);
     }, nullptr);
@@ -127,7 +127,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.accessor("focused", [id](Value, std::span<const Value>) -> Value {
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) return ev::fromBool(host->window->isFocused());
                 return ev::fromBool(host->focused);
             }
@@ -142,7 +142,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
             w = it->second->width;
             h = it->second->height;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     w = host->width;
                     h = host->height;
                 }
@@ -163,7 +163,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
             it->second->width = w;
             it->second->height = h;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     host->opts.width = w;
                     host->opts.height = h;
                     host->width = w;
@@ -182,7 +182,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
             x = it->second->x;
             y = it->second->y;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     if (host->window) host->window->getPosition(x, y);
                 }
             }
@@ -202,7 +202,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
             it->second->x = x;
             it->second->y = y;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     if (host->window && !host->opts.hidden) {
                         host->window->setPosition(x, y);
                     }
@@ -219,7 +219,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (it != s_handleStates.end()) {
             it->second->title = t;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     host->opts.title = t;
                     if (host->window) host->window->setTitle(t);
                 }
@@ -234,7 +234,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (it != s_handleStates.end()) {
             t = it->second->title;
             if (it->second->engine) {
-                if (auto* host = it->second->engine->windowHostById(id)) {
+                if (auto* host = it->second->engine->windowHosts().byId(id)) {
                     if (host->window) t = host->window->getTitle();
                     else t = host->opts.title;
                 }
@@ -247,7 +247,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         float op = 1.0f;
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) op = host->window->getOpacity();
             }
         }
@@ -259,7 +259,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         float op = static_cast<float>(ev::toDouble(a[0]));
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) host->window->setOpacity(op);
             }
         }
@@ -270,7 +270,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         bool on = a.empty() || ev::toBool(a[0]);
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) return ev::fromBool(host->window->flash(on));
             }
         }
@@ -281,7 +281,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         bool on = a.empty() || ev::toBool(a[0]);
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) return ev::fromBool(host->window->flash(on));
             }
         }
@@ -291,7 +291,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("focus", 0, [id](Value, std::span<const Value>) -> Value {
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHostById(id)) {
+            if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) host->window->raise();
             }
         }
@@ -303,7 +303,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (it != s_handleStates.end()) {
             if (it->second->closed) return ev::undefined();
             if (it->second->engine) {
-                it->second->engine->closeWindowHost(id);
+                it->second->engine->windowHosts().close(id);
             }
         }
         return ev::undefined();
@@ -372,7 +372,7 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (!target.deliver) return ev::undefined();
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && !it->second->closed && it->second->engine) {
-            auto* host = it->second->engine->windowHostById(id);
+            auto* host = it->second->engine->windowHosts().byId(id);
             if (host && !host->pendingClose) {
                 s_childInboxes[id].push_back(std::move(m));
             }
@@ -422,7 +422,7 @@ namespace {
 // this layer's) and answers the handle both bro.window.open and window.open
 // return; null when the engine has no primary window to share with.
 Value openWindowHandle(engine::Engine* eng, const engine::WindowHostOptions& opts) {
-    uint64_t id = eng->openWindowHost(opts);
+    uint64_t id = eng->windowHosts().open(opts);
     if (id == 0) return ev::null();
 
     auto state = std::make_shared<WindowHandleState>();
@@ -613,7 +613,7 @@ void drainHostWindowMessages() {
 
         for (auto& [hostId, batch] : inboxes) {
             for (auto& m : batch) {
-                auto* host = eng->windowHostById(hostId);
+                auto* host = eng->windowHosts().byId(hostId);
                 if (!host || host->pendingClose || !host->document) break;
                 // `source` is the window's own `window.opener`, made in its realm.
                 const uint64_t id = hostId;

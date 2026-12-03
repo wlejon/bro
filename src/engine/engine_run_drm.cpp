@@ -338,7 +338,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     const double now = util::currentTimeMs();
     tickSystemPanels(now);
     if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
-    if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
+    if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
     if (systemDirty_) uiDirty_ = true;
 
     syncWebGLCanvasSizes();

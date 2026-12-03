@@ -101,7 +101,7 @@ canvas::FilterLengthContext filterLengthContext(dom::Element* el) {
     if (!eng || !doc) return cx;
     cx.viewportW = static_cast<float>(eng->contentWidth());
     cx.viewportH = static_cast<float>(eng->contentHeight());
-    if (auto* wh = eng->windowHostForDocument(doc)) {
+    if (auto* wh = eng->windowHosts().forDocument(doc)) {
         cx.viewportW = static_cast<float>(wh->boxW);
         cx.viewportH = static_cast<float>(wh->boxH);
     } else if (auto* ifr = eng->iframes().forDocument(doc)) {

@@ -53,7 +53,7 @@ double perfDraw() { auto* eng = hostEngine(); return eng ? eng->perfDrawMs() : 0
 ev::Value perfWindowsGet() {
     ev::ArrayBuilder arr;
     if (auto* eng = hostEngine()) {
-        for (const auto& w : eng->windowHosts()) {
+        for (const auto& w : eng->windowHosts().all()) {
             ev::ObjectBuilder o;
             o.set("id", static_cast<double>(w->id));
             o.set("title", w->opts.title);

@@ -182,8 +182,7 @@ void Engine::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
 
 const std::string& Engine::resolvedCursor(uint64_t hostId) const {
     if (hostId == 0) return resolvedCursor_;
-    for (auto& h : windowHosts_)
-        if (h->id == hostId) return h->resolvedCursor;
+    if (const WindowHost* h = windowHosts_->byId(hostId)) return h->resolvedCursor;
     return kDefaultCursor;
 }
 
@@ -209,7 +208,7 @@ void Engine::windowHostUpdateCursor(WindowHost& h, dom::Element* target) {
 // ---------------------------------------------------------------------------
 
 void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -252,7 +251,7 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
 }
 
 void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -325,7 +324,7 @@ void Engine::hostSetHover(WindowHost& h, dom::Element* target, float x, float y,
 
 void Engine::hostMouseMove(uint64_t hostId, float x, float y,
                            float xrel, float yrel) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -444,7 +443,7 @@ void Engine::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
 
 void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
                          bool repeat) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
     dropTextAfterKeyDown_ = false;
@@ -516,7 +515,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
 
 void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
                        bool repeat) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
     dropTextAfterKeyDown_ = false;
@@ -535,7 +534,7 @@ void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
 }
 
 void Engine::hostTextInput(uint64_t hostId, const std::string& text) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
     if (dropTextAfterKeyDown_) {
@@ -607,7 +606,7 @@ void Engine::windowHostCommitComposition(WindowHost& h) {
 
 void Engine::hostTextEditing(uint64_t hostId, const std::string& text,
                              int start, int /*length*/) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -677,7 +676,7 @@ void Engine::windowHostUpdateTextInputArea(WindowHost& h) {
 // ---------------------------------------------------------------------------
 
 void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -749,7 +748,7 @@ void Engine::windowHostDispatchDrop(WindowHost& h, float x, float y,
 
 void Engine::hostDropFile(uint64_t hostId, const std::vector<std::string>& paths,
                           float x, float y) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     if (paths.empty()) return;
     // Dropped on one of the app's windows: the app's (app_permissions.h).
@@ -760,23 +759,10 @@ void Engine::hostDropFile(uint64_t hostId, const std::vector<std::string>& paths
 
 void Engine::hostDropText(uint64_t hostId, const std::string& text,
                           float x, float y) {
-    WindowHost* hp = windowHostById(hostId);
+    WindowHost* hp = windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     windowHostDispatchDrop(*hp, (x >= 0) ? x : hp->lastMouseX,
                            (y >= 0) ? y : hp->lastMouseY, nullptr, &text);
-}
-
-// ---------------------------------------------------------------------------
-// Focus + page visibility
-// ---------------------------------------------------------------------------
-
-void Engine::windowHostSetVisibility(WindowHost& h, bool visible) {
-    if (h.pageVisible == visible) return;
-    h.pageVisible = visible;
-    if (!h.document || !h.document->documentElement()) return;
-    dom::Event evt("visibilitychange", /*bubbles=*/true, /*cancelable=*/false);
-    evt.setIsTrusted(true);
-    windowHostDispatch(h, h.document->documentElement(), evt);
 }
 
 } // namespace bro::engine

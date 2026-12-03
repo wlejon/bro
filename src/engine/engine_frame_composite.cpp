@@ -564,7 +564,7 @@ std::vector<uint8_t> Engine::presentedPixels(uint64_t hostId, int& outW, int& ou
     render::VulkanPresenter* presenter = nullptr;
     if (hostId == 0) {
         presenter = vulkanPresenter_.get();
-    } else if (WindowHost* h = windowHostById(hostId)) {
+    } else if (WindowHost* h = windowHosts_->byId(hostId)) {
         presenter = h->presenter.get();
     }
     if (!presenter || presenter->isHeadless()) return {};

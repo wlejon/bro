@@ -161,7 +161,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                    // A secondary window reports the display it sits on.
                    dom::Document* curDoc = currentHostDocument();
                    if (curDoc && enginePtr) {
-                       if (auto* wh = enginePtr->windowHostForDocument(curDoc))
+                       if (auto* wh = enginePtr->windowHosts().forDocument(curDoc))
                            return ev::fromDouble(wh->displayScale);
                    }
                    return ev::fromDouble(enginePtr->displayScale());
@@ -170,7 +170,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                [enginePtr](Value, std::span<const Value>) {
                    dom::Document* curDoc = currentHostDocument();
                    if (curDoc && enginePtr) {
-                       if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
+                       if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->boxW);
                        }
                        if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
@@ -183,7 +183,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                [enginePtr](Value, std::span<const Value>) {
                    dom::Document* curDoc = currentHostDocument();
                    if (curDoc && enginePtr) {
-                       if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
+                       if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->boxH);
                        }
                        if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
@@ -196,7 +196,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                [enginePtr](Value, std::span<const Value>) {
                    dom::Document* curDoc = currentHostDocument();
                    if (curDoc && enginePtr) {
-                       if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
+                       if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->width);
                        }
                        if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
@@ -209,7 +209,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                [enginePtr](Value, std::span<const Value>) {
                    dom::Document* curDoc = currentHostDocument();
                    if (curDoc && enginePtr) {
-                       if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
+                       if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->height);
                        }
                        if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
@@ -227,8 +227,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     b.def("close", 0, [enginePtr](Value, std::span<const Value>) -> Value {
         dom::Document* curDoc = currentHostDocument();
         if (curDoc && enginePtr) {
-            if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
-                enginePtr->closeWindowHost(wh->id);
+            if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
+                enginePtr->windowHosts().close(wh->id);
                 return ev::undefined();
             }
         }

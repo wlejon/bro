@@ -179,7 +179,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
                                     rsnap.vpWidth, rsnap.vpHeight);
 
             iframes_->processPendingReloads();
-            processPendingWindowHosts();
+            windowHosts_->processPending();
             bro::bronze_host::drainHostWindowMessages();
 
             iframes_->syncIfNeeded();
@@ -284,7 +284,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         compositeLayers(layers.systemLayers);
         webglFramesMayLag_ = false;
 
-        compositeWindowHosts();
+        windowHosts_->present();
         compositeDragIcon();
 
         // Under DRM the pointer goes on the cursor plane where it can, else
@@ -343,7 +343,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         // Unfocused, a window slows down; one showing a remote screen does
         // not (it is watched while the user works elsewhere, and every
         // picture it holds back is latency).
-        if (!windowFocused_ && !anyWindowHostFocused() && frameRemoteViews_.empty())
+        if (!windowFocused_ && !windowHosts_->anyFocused() && frameRemoteViews_.empty())
             capMs = std::max(capMs, 1000.0 / kUnfocusedFps);
         if (capMs > 0.0 && !(headlessPipeline_ && pipelineStepMs_ > 0.0)) {
             double elapsed = util::currentTimeMs() - frameStart;

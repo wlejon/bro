@@ -551,9 +551,9 @@ void Engine::replayIframeLayers(render::SkiaRenderer* renderer) {
 // iframe sub-document but sized to the OS window's client area rather than an
 // element box. Runs in the same raster-idle record block.
 void Engine::recordWindowHostLayers() {
-    rebuildRasterWindowHosts();
-    if (windowHosts_.empty() || !recordingRenderer_ || !drawTraversal_) return;
-    for (auto& h : windowHosts_) {
+    windowHosts_->rebuildRasterHosts();
+    if (windowHosts_->empty() || !recordingRenderer_ || !drawTraversal_) return;
+    for (auto& h : windowHosts_->all()) {
         if (!h->document || h->pendingClose) continue;
         // A minimized host is not presented, so there is nothing to record —
         // but keep the last recording (and its texture) so a restore shows the
@@ -561,31 +561,23 @@ void Engine::recordWindowHostLayers() {
         if (h->minimized) continue;
         if (h->window && displayMode_ == DisplayMode::Windowed)
             h->renderScale = h->window->getPixelDensity();
-        syncWindowHostBox(*h);
+        windowHosts_->syncBox(*h);
         if (h->document->isDirty()) noteHoverRecheck();  // laid out again
-        recordSubDoc(windowHostSubDoc(*h), recordingRenderer_.get(),
+        recordSubDoc(h->subDoc(), recordingRenderer_.get(),
                      drawTraversal_.get(), *textMetrics_);
     }
 }
 
-// Main thread, raster idle (the record block, and processPendingWindowHosts
-// before a host it closes is destroyed): the hosts the next replay draws.
-void Engine::rebuildRasterWindowHosts() {
-    rasterWindowHosts_.clear();
-    for (auto& h : windowHosts_)
-        if (!h->pendingClose) rasterWindowHosts_.push_back(h.get());
-}
-
 // Raster thread: replay each host document into its window-sized surface ->
-// WindowHost::published, which compositeWindowHosts() presents on that host's
-// window. It walks rasterWindowHosts_, never windowHosts_, which script may be
+// WindowHost::published, which WindowHosts::present() presents on that host's
+// window. It walks the raster hosts, never all(), which script may be
 // appending to meanwhile.
 void Engine::replayWindowHostLayers(render::SkiaRenderer* renderer) {
     if (!renderer) return;
     const float appScale = renderer->deviceScale();
-    for (WindowHost* h : rasterWindowHosts_) {
+    for (WindowHost* h : windowHosts_->rasterHosts()) {
         renderer->setDeviceScale(h->renderScale);
-        replaySubDoc(windowHostSubDoc(*h), renderer);
+        replaySubDoc(h->subDoc(), renderer);
     }
     renderer->setDeviceScale(appScale);
 }
@@ -623,17 +615,17 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
 std::vector<uint8_t> Engine::captureWindowHost(uint64_t id, int& outW, int& outH) {
     outW = 0;
     outH = 0;
-    WindowHost* h = windowHostById(id);
+    WindowHost* h = windowHosts_->byId(id);
     if (!h || !h->document) return {};
 
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia || !recordingRenderer_ || !drawTraversal_) return {};
 
     quiesceRasterForCapture();
-    syncWindowHostBox(*h);
-    recordSubDoc(windowHostSubDoc(*h), recordingRenderer_.get(),
+    windowHosts_->syncBox(*h);
+    recordSubDoc(h->subDoc(), recordingRenderer_.get(),
                  drawTraversal_.get(), *textMetrics_);
-    return captureSubDoc(windowHostSubDoc(*h), skia, outW, outH);
+    return captureSubDoc(h->subDoc(), skia, outW, outH);
 }
 
 // Wait until the raster worker is neither Requested nor Busy, so it is not

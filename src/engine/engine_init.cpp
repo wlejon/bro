@@ -167,6 +167,7 @@ void Engine::construct(const EngineConfig& config) {
     touch_ = std::make_unique<TouchInput>(*this);
     composite_ = std::make_unique<FrameComposite>();
     iframes_ = std::make_unique<Iframes>(*this);
+    windowHosts_ = std::make_unique<WindowHosts>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it

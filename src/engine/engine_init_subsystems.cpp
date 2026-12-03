@@ -141,7 +141,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
             canvasSceneRegistry_[canvasScene->sceneId()] = csPtr;
             list.push_back(std::move(canvasScene));
         };
-        for (auto& h : windowHosts_) {
+        for (auto& h : windowHosts_->all()) {
             if (h && h->document.get() == doc) {
                 parkInSubDoc(h->canvasScenes);
                 return csPtr;

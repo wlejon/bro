@@ -238,7 +238,7 @@ void Engine::installWindowEventHandlers() {
     const uint32_t mainWinId = window_ ? window_->windowId() : 0;
     auto mainWin = [mainWinId](uint32_t id) { return id == mainWinId || id == 0; };
     auto host = [this](uint32_t id) -> uint64_t {
-        WindowHost* h = windowHostBySdlId(id);
+        WindowHost* h = windowHosts_->bySdlId(id);
         return h ? h->id : 0;
     };
     eventLoop_->onQuit = [this]() { running_ = false; };
@@ -246,7 +246,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onResize = [this, mainWin](uint32_t id, uint32_t w, uint32_t h) {
         if (appReloading_) return;
         if (mainWin(id)) handleResize((int)w, (int)h);
-        else handleHostResized(id, (int)w, (int)h);
+        else windowHosts_->resized(id, (int)w, (int)h);
     };
     eventLoop_->onMouseDown = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
         if (appReloading_) return;
@@ -330,7 +330,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { gameInput_->handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
         if (mainWin(id)) pointerInWindow_ = false;
-        else if (WindowHost* h = windowHostBySdlId(id)) h->pointerIn = false;
+        else if (WindowHost* h = windowHosts_->bySdlId(id)) h->pointerIn = false;
     };
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
         if (mainWin(id)) {
@@ -339,7 +339,7 @@ void Engine::installWindowEventHandlers() {
             setPageVisibility(false);
             dispatchWindowFocusChange(false);
         } else {
-            handleHostFocusChanged(id, false);
+            windowHosts_->focusChanged(id, false);
         }
     };
     eventLoop_->onFocusGained = [this, mainWin](uint32_t id) {
@@ -348,32 +348,32 @@ void Engine::installWindowEventHandlers() {
             setPageVisibility(true);
             dispatchWindowFocusChange(true);
         } else {
-            handleHostFocusChanged(id, true);
+            windowHosts_->focusChanged(id, true);
         }
     };
     eventLoop_->onMinimized = [this, mainWin](uint32_t id) {
         if (mainWin(id)) setPageVisibility(false);
-        else handleHostMinimized(id, true);
+        else windowHosts_->minimizedChanged(id, true);
     };
     eventLoop_->onMaximized = [this, mainWin](uint32_t id) {
         if (mainWin(id)) setPageVisibility(true);
-        else handleHostMinimized(id, false);
+        else windowHosts_->minimizedChanged(id, false);
     };
     eventLoop_->onRestored = [this, mainWin](uint32_t id) {
         if (mainWin(id)) setPageVisibility(true);
-        else handleHostMinimized(id, false);
+        else windowHosts_->minimizedChanged(id, false);
     };
-    eventLoop_->onOccluded = [this, mainWin](uint32_t id) { if (!mainWin(id)) handleHostOccluded(id, true); };
+    eventLoop_->onOccluded = [this, mainWin](uint32_t id) { if (!mainWin(id)) windowHosts_->occludedChanged(id, true); };
     eventLoop_->onExposed = [this, mainWin](uint32_t id) {
         // The window system asked for the picture again: present the next
         // frame even if it is unchanged.
         if (mainWin(id)) composite_->invalidatePresented();
-        else handleHostOccluded(id, false);
+        else windowHosts_->occludedChanged(id, false);
     };
     eventLoop_->onSystemThemeChanged = [this]() { applyColorScheme(); };
     eventLoop_->onDisplayScaleChanged = [this, mainWin](uint32_t id) {
         if (mainWin(id)) handleDisplayScaleChanged();
-        else handleHostDisplayScaleChanged(id);
+        else windowHosts_->displayScaleChanged(id);
     };
 }
 
@@ -533,7 +533,7 @@ void Engine::windowedFrame(bool modal) {
         const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();
         tickSystemPanels(now);
         if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
-        if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
+        if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
         if (systemDirty_) uiDirty_ = true;
 
         syncWebGLCanvasSizes();
@@ -657,7 +657,7 @@ void Engine::drainDocumentFrees() {
     drain(document_.get());
     for (auto& d : iframes_->docs())
         if (d) drain(d->document.get());
-    for (auto& h : windowHosts_)
+    for (auto& h : windowHosts_->all())
         if (h) drain(h->document.get());
     for (auto& sys : systemDocs_) drain(sys.document.get());
 }
@@ -666,7 +666,7 @@ size_t Engine::pendingDocumentFrees() const {
     size_t n = document_ ? document_->pendingFreeCount() : 0;
     for (auto& d : iframes_->docs())
         if (d && d->document) n += d->document->pendingFreeCount();
-    for (auto& h : windowHosts_)
+    for (auto& h : windowHosts_->all())
         if (h && h->document) n += h->document->pendingFreeCount();
     for (auto& sys : systemDocs_)
         if (sys.document) n += sys.document->pendingFreeCount();
@@ -702,7 +702,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             found = true;
             break;
         }
-        for (auto& host : windowHosts_) {
+        for (auto& host : windowHosts_->all()) {
             if (!host || host->pendingClose || host->document.get() != doc) continue;
             width  = static_cast<float>(host->boxW);
             height = static_cast<float>(host->boxH);

@@ -133,10 +133,6 @@
     bool inputRegionStale_ = false;    // a change not yet in the region (its budget)
     double inputRegionAtMs_ = 0.0;     // when, and how long, the last one took
     double inputRegionCostMs_ = 0.0;
-    // BRO_CAPTURE_PRESENTS=1: windowed presenters read back each frame they
-    // present from the start (agent control turns that on only while it
-    // needs it: a screenshot's one present, a recording's length).
-    static bool capturePresentsRequested();
     FramePresenter::Snapshot buildRasterSnapshot() const;
     void renderAndPresentFrame(double frameStart, double now, double wallFrameDtMs,
                                bool layoutSignaled, bool baseWasDirty);
@@ -268,7 +264,6 @@
     // The iframes' layers (engine_compositor.cpp).
     void recordIframeLayers();
     void replayIframeLayers(render::SkiaRenderer* renderer);
-    SubDocRef windowHostSubDoc(WindowHost& h);
     void quiesceRasterForCapture();
     // Raster thread: release the queued layer surfaces (queueLayerSurfaceFree).
     void drainLayerSurfaceFrees(render::SkiaRenderer* renderer);
@@ -539,27 +534,10 @@ private:
     EngineClock clock_;
     std::vector<SystemDocument> systemDocs_;
     std::unique_ptr<Iframes> iframes_;
-    std::vector<std::unique_ptr<WindowHost>> windowHosts_;
-    uint64_t nextWindowHostId_ = 1;
-    uint64_t focusedHostId_ = 0;
-    void applyChildManifestDefaults(WindowHost& h, const std::string& appDir);
-    void compositeWindowHosts();
-    void createWindowHostPresenter(WindowHost& h);
-    void createWindowHostDoc(WindowHost& h, struct SubDocSource& source);
-    void teardownWindowHostDoc(WindowHost& h);
-    void syncWindowHostBox(WindowHost& h);
-    bool tickWindowHosts(double nowMs);
+    std::unique_ptr<WindowHosts> windowHosts_;
+    // The window hosts' layers (engine_compositor.cpp).
     void recordWindowHostLayers();
     void replayWindowHostLayers(render::SkiaRenderer* renderer);
-    // The hosts the raster thread replays. windowHosts_ itself changes from
-    // script at any time (window.open appends, close marks pendingClose), while
-    // the raster thread may still be replaying the last frame; this list is
-    // rebuilt only while the raster thread is idle, and a host leaves it before
-    // it is destroyed, so the raster thread reads nothing the main thread is
-    // changing.
-    void rebuildRasterWindowHosts();
-    std::vector<WindowHost*> rasterWindowHosts_;
-    void destroyAllWindowHosts();
 
     // Window host input internals (window_host_input.cpp)
     dom::Element* windowHostHitTest(WindowHost& h, float x, float y);
@@ -582,7 +560,6 @@ private:
     void windowHostDispatchDrop(WindowHost& h, float x, float y,
                                 const std::vector<std::string>* paths, const std::string* text);
     void windowHostRepaint(WindowHost& h);
-    void windowHostSetVisibility(WindowHost& h, bool visible);
     bool handleGlobalHotkey(int keycode, int mod, bool repeat);
 
     bool pendingAppReload_ = false;

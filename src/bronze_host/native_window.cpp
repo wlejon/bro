@@ -33,7 +33,7 @@ bool windowIsHeadless() {
 engine::WindowHost* windowChildHost() {
     auto* eng = hostEngine();
     dom::Document* doc = currentHostDocument();
-    return eng && doc ? eng->windowHostForDocument(doc) : nullptr;
+    return eng && doc ? eng->windowHosts().forDocument(doc) : nullptr;
 }
 
 platform::Window* windowCurrentPlatform() {

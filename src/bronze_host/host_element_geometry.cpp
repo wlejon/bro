@@ -299,7 +299,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    // jQuery's $(window).height() is this.
                    if (dom::Document* doc = st->el->document(); doc && st->el == doc->documentElement()) {
                        if (auto* eng = hostEngine()) {
-                           if (auto* wh = eng->windowHostForDocument(doc)) return fromCssPixels(wh->boxH);
+                           if (auto* wh = eng->windowHosts().forDocument(doc)) return fromCssPixels(wh->boxH);
                            if (auto* ifr = eng->iframes().forDocument(doc)) return fromCssPixels(ifr->boxH);
                            return fromCssPixels(eng->contentHeight());
                        }

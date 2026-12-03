@@ -165,7 +165,7 @@ void Engine::recheckHover() {
     hoverRecheckPending_ = false;
     if (document_) hoverScrollGen_ = document_->scrollGeneration();
 
-    for (auto& hp : windowHosts_) {
+    for (auto& hp : windowHosts_->all()) {
         if (!hp || hp->pendingClose || !hp->document || !hp->pointerIn || hp->pressedButtons != 0 ||
             hp->controlDragElement.get())
             continue;

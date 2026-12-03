@@ -131,7 +131,7 @@ void Iframes::sync() {
 
 // The media viewport follows the box too, so resizing a frame re-evaluates
 // the sub-document's @media rules and its realm's matchMedia lists. The
-// counterpart of Engine::syncWindowHostBox.
+// counterpart of WindowHosts::syncBox.
 void Iframes::syncBox(IframeDoc& d) {
     dom::Element* frameEl = d.element.get();
     if (!frameEl || !d.document) return;
@@ -164,7 +164,7 @@ void Iframes::syncBox(IframeDoc& d) {
 
     // Per-realm innerWidth/innerHeight + a 'resize' event: the same bridge the
     // app realm gets in handleResize() and a secondary window gets in
-    // syncWindowHostBox().
+    // WindowHosts::syncBox().
     dom::Event resizeEvt("resize", /*bubbles=*/false, /*cancelable=*/false);
     resizeEvt.setIsTrusted(true);
     dom::dispatchWindowEvent(d.document.get(), resizeEvt);

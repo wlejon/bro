@@ -59,17 +59,11 @@ void Engine::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
     layerSurfaceFrees_.clear();
 }
 
-SubDocRef Engine::windowHostSubDoc(WindowHost& h) {
-    return SubDocRef{h.canvasScenes, h.document,
-                     h.hoveredElement, h.boxW, h.boxH, h.cmdBuffer,
-                     h.surface, h.spare, h.surfW, h.surfH, h.published, h.recorded, h.animations};
-}
-
 dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
     if (doc && doc != document_.get()) {
         for (auto& d : iframes_->docs())
             if (d && d->document.get() == doc) return d->animations.web;
-        for (auto& h : windowHosts_)
+        for (auto& h : windowHosts_->all())
             if (h && h->document.get() == doc) return h->animations.web;
         for (auto& s : systemDocs_)
             if (s.animations && s.document.get() == doc) return s.animations->web;
@@ -81,7 +75,7 @@ dom::WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
     if (webAnimationManager_.find(id)) return &webAnimationManager_;
     for (auto& d : iframes_->docs())
         if (d && d->animations.web.find(id)) return &d->animations.web;
-    for (auto& h : windowHosts_)
+    for (auto& h : windowHosts_->all())
         if (h && h->animations.web.find(id)) return &h->animations.web;
     for (auto& s : systemDocs_)
         if (s.animations && s.animations->web.find(id)) return &s.animations->web;
@@ -92,7 +86,7 @@ void Engine::forEachWebAnimationManager(const std::function<void(dom::WebAnimati
     fn(webAnimationManager_);
     for (auto& d : iframes_->docs())
         if (d) fn(d->animations.web);
-    for (auto& h : windowHosts_)
+    for (auto& h : windowHosts_->all())
         if (h) fn(h->animations.web);
     for (auto& s : systemDocs_)
         if (s.animations) fn(s.animations->web);

@@ -20,6 +20,9 @@ namespace bro::canvas { class CanvasScene; }
 
 namespace bro::engine {
 
+struct SubDocRef;     // engine/sub_document.h
+struct SubDocSource;  // engine/sub_document.h
+
 /// Options for bro.window.open (geometry/flags feed the secondary
 /// window; `display` is a display INDEX like bro.json's, -1 = OS default).
 struct WindowHostOptions {
@@ -93,7 +96,7 @@ struct WindowHost {
     render::LayerSurface surface;
     render::LayerSurface spare;
     int surfW = 0, surfH = 0;
-    PublishedFrame published;                  // what compositeWindowHosts presents
+    PublishedFrame published;                  // what WindowHosts::present presents
     SubDocRecord recorded;                     // recordSubDoc / replaySubDoc
 
     // Presentation (windowed): the window's own swapchain and presenter,
@@ -102,8 +105,79 @@ struct WindowHost {
     std::unique_ptr<render::VulkanSwapchain> swapchain;
     std::unique_ptr<render::VulkanPresenter> presenter;
 
+    SubDocRef subDoc();
+
     WindowHost();
     ~WindowHost();
+};
+
+class Engine;
+
+/// Every secondary window host: opened and closed at the raster-idle drain
+/// (processPending), looked up by id, SDL window, or document, told of what
+/// the OS does to their windows, and presented. Their input is Engine's
+/// (window_host_input.cpp), which reaches them through here.
+class WindowHosts {
+public:
+    using Hosts = std::vector<std::unique_ptr<WindowHost>>;
+
+    explicit WindowHosts(Engine& engine);
+    ~WindowHosts();
+    WindowHosts(const WindowHosts&) = delete;
+    WindowHosts& operator=(const WindowHosts&) = delete;
+
+    const Hosts& all() const { return hosts_; }
+    bool empty() const { return hosts_.empty(); }
+    WindowHost* byId(uint64_t id) const;
+    WindowHost* bySdlId(uint32_t sdlId) const;
+    WindowHost* forDocument(const dom::Document* doc) const;
+    bool isDocument(const dom::Document* doc) const { return forDocument(doc) != nullptr; }
+    // Every host whose OS window exists, closing ones included: SDL counts
+    // them when it decides a main-window close is the last window's.
+    bool anyLive() const;
+    bool anyPresentable() const;
+    bool anyFocused() const;
+    // The host the keyboard, text input and IME follow; 0 for none.
+    uint64_t focusedId() const { return focusedId_; }
+
+    // Queued: the window and its document are made (or torn down) at the
+    // next processPending, the raster-idle point.
+    uint64_t open(const WindowHostOptions& opts);
+    void close(uint64_t id);
+    void processPending();
+    void destroyAll();
+
+    // Present each host's last published frame on its own window.
+    void present();
+    // Advance each document's timers and animations; true while any is active.
+    bool tick(double nowMs);
+    // The window's size becomes the document's viewport, firing its 'resize'.
+    void syncBox(WindowHost& h);
+    // The hosts the raster thread replays: rebuilt only while it is idle, as
+    // script may open a host at any time.
+    void rebuildRasterHosts();
+    const std::vector<WindowHost*>& rasterHosts() const { return rasterHosts_; }
+
+    // What the OS did to a host's window (by SDL window id).
+    void resized(uint32_t sdlId, int w, int h);
+    void focusChanged(uint32_t sdlId, bool focused);
+    void minimizedChanged(uint32_t sdlId, bool minimized);
+    void occludedChanged(uint32_t sdlId, bool occluded);
+    void displayScaleChanged(uint32_t sdlId);
+
+private:
+    void setVisibility(WindowHost& h, bool visible);
+    void applyChildManifestDefaults(WindowHost& h, const std::string& appDir);
+    void createPresenter(WindowHost& h);
+    void createDoc(WindowHost& h, SubDocSource& source);
+    void teardownDoc(WindowHost& h);
+    void release(WindowHost& h);
+
+    Engine& engine_;
+    Hosts hosts_;
+    uint64_t nextId_ = 1;
+    uint64_t focusedId_ = 0;
+    std::vector<WindowHost*> rasterHosts_;
 };
 
 } // namespace bro::engine
