@@ -180,7 +180,7 @@ void Engine::recheckHover() {
         return;
     if (inspector_->pickerMode() && inspector_->visible()) return;
     const float x = lastMouseX_, y = lastMouseY_;
-    if (isSystemVisible()) {
+    if (systemPanels_->anyVisible()) {
         SystemDocument* doc = nullptr;
         dom::Element* t = systemHoverHit(x, y, doc);
         systemSetHover(t, doc, x, y);
@@ -243,7 +243,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         } else if (auto* ta = getElTextarea(dragEl)) {
             ta->caretToPoint(cx, cy, /*extend=*/true);
         }
-        if (controlDragIsPanel_) systemDirty_ = true;
+        if (controlDragIsPanel_) systemPanels_->markDirty();
         else markAppBaseDirty();
 
         if (!controlDragIsPanel_ && document_) {
@@ -263,7 +263,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         return;
     }
 
-    if (isSystemVisible() && !elementScrollbar_.isDragging() &&
+    if (systemPanels_->anyVisible() && !elementScrollbar_.isDragging() &&
         systemHandleMouseMove(x, y)) {
         lastMouseX_ = x;
         lastMouseY_ = y;
@@ -348,7 +348,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
             if (scrollbarDragSystemDoc_) {
                 if (scrollbarDragSystemDoc_->document)
                     scrollbarDragSystemDoc_->document->markDirty();
-                systemDirty_ = true;
+                systemPanels_->markDirty();
             } else {
                 dispatchScrollEvent(elem);
                 markAppBaseDirty();

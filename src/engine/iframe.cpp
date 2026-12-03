@@ -332,7 +332,7 @@ bool Iframes::tick(double nowMs) {
     return active;
 }
 
-// Destroy order mirrors destroySystemPanels: timers, then the document.
+// Destroy order mirrors SystemPanels::destroy: timers, then the document.
 // canvasScenes (a member declared before `document`) destruct when the owning
 // IframeDoc is erased.
 //

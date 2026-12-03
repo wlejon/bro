@@ -169,6 +169,7 @@ void Engine::construct(const EngineConfig& config) {
     iframes_ = std::make_unique<Iframes>(*this);
     windowHosts_ = std::make_unique<WindowHosts>(*this);
     gpuCanvases_ = std::make_unique<GpuCanvases>(*this);
+    systemPanels_ = std::make_unique<SystemPanels>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it
@@ -639,11 +640,11 @@ void Engine::construct(const EngineConfig& config) {
     drawTraversal_->setViewport(viewportWidth_, viewportHeight_, 0);
 
     if (displayMode_ != DisplayMode::Server) {
-        initSystemPanels();
+        systemPanels_->init();
     }
 
     if (displayMode_ != DisplayMode::Server && splash_->splashEnabled()) {
-        for (auto& d : systemDocs_) {
+        for (auto& d : systemPanels_->docs()) {
             if (d.group == "splash") {
                 splash_->showSplash(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
                 break;
@@ -653,8 +654,8 @@ void Engine::construct(const EngineConfig& config) {
 
     if (displayMode_ == DisplayMode::Windowed && splash_->splashVisible() && window_ && renderer_) {
         fireFrameCallbacks(0.0);
-        tickSystemPanels(splash_->splashStartMs());
-        stageSystemPanelCanvases();
+        systemPanels_->tick(splash_->splashStartMs());
+        systemPanels_->stageCanvases();
         renderSplashImmediate();
     }
 

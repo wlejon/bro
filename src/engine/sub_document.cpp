@@ -65,7 +65,7 @@ dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* do
             if (d && d->document.get() == doc) return d->animations.web;
         for (auto& h : windowHosts_->all())
             if (h && h->document.get() == doc) return h->animations.web;
-        for (auto& s : systemDocs_)
+        for (auto& s : systemPanels_->docs())
             if (s.animations && s.document.get() == doc) return s.animations->web;
     }
     return webAnimationManager_;
@@ -77,7 +77,7 @@ dom::WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
         if (d && d->animations.web.find(id)) return &d->animations.web;
     for (auto& h : windowHosts_->all())
         if (h && h->animations.web.find(id)) return &h->animations.web;
-    for (auto& s : systemDocs_)
+    for (auto& s : systemPanels_->docs())
         if (s.animations && s.animations->web.find(id)) return &s.animations->web;
     return nullptr;
 }
@@ -88,7 +88,7 @@ void Engine::forEachWebAnimationManager(const std::function<void(dom::WebAnimati
         if (d) fn(d->animations.web);
     for (auto& h : windowHosts_->all())
         if (h) fn(h->animations.web);
-    for (auto& s : systemDocs_)
+    for (auto& s : systemPanels_->docs())
         if (s.animations) fn(s.animations->web);
 }
 

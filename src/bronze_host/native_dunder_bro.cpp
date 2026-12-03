@@ -127,14 +127,14 @@ ev::Value menuClickFn(ev::Value /*self*/, std::span<const ev::Value> args) {
 
 ev::Value settingsShowFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     const std::string name = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
-    if (auto* eng = hostEngine()) eng->showSystemPanel(name.c_str());
+    if (auto* eng = hostEngine()) eng->systemPanels().show(name);
     return ev::undefined();
 }
 
 ev::Value settingsGetAllPanels() {
     ev::ArrayBuilder arr;
     if (auto* eng = hostEngine()) {
-        for (const auto& d : eng->systemDocs()) {
+        for (const auto& d : eng->systemPanels().docs()) {
             if (d.tabLabel.empty()) continue;
             ev::ObjectBuilder o;
             o.set("name", d.name);
@@ -148,7 +148,7 @@ ev::Value settingsGetAllPanels() {
 ev::Value settingsGetSettingsPanels() {
     ev::ArrayBuilder arr;
     if (auto* eng = hostEngine()) {
-        for (const auto& d : eng->systemDocs()) {
+        for (const auto& d : eng->systemPanels().docs()) {
             if (d.group != "settings") continue;
             ev::ObjectBuilder o;
             o.set("name", d.name);
@@ -161,11 +161,11 @@ ev::Value settingsGetSettingsPanels() {
 
 std::string activePanel() {
     auto* eng = hostEngine();
-    return eng ? eng->systemActivePanel() : std::string();
+    return eng ? eng->systemPanels().activePanel() : std::string();
 }
 
-void settingsToggle() { if (auto* eng = hostEngine()) eng->toggleSystemSettings(); }
-bool settingsIsVisible() { auto* eng = hostEngine(); return eng && eng->isSystemVisible(); }
+void settingsToggle() { if (auto* eng = hostEngine()) eng->systemPanels().toggleSettings(); }
+bool settingsIsVisible() { auto* eng = hostEngine(); return eng && eng->systemPanels().anyVisible(); }
 
 ev::Value settingsGetViewport() {
     auto* eng = hostEngine();

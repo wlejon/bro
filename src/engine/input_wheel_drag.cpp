@@ -85,7 +85,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         return;
     }
 
-    if (isSystemVisible() && systemHandleWheel(x, y, dx, dy)) {
+    if (systemPanels_->anyVisible() && systemHandleWheel(x, y, dx, dy)) {
         uiDirty_ = true;
         return;
     }

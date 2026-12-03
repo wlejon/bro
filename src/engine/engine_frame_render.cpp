@@ -119,7 +119,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         bool uiThrottled = (now - lastUIRenderMs_ < uiFrameIntervalMs_);
         bool promotedActive = layoutPipeline_->promotedActive();
         if ((uiDirty_ || !hasRenderedOnce_ || promotedActive) && !uiThrottled) {
-            stageSystemPanelCanvases();
+            systemPanels_->stageCanvases();
             syncDatalist();
             updateSelectionSnapshot();
 
@@ -344,7 +344,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
     }
 
     if (frameStats_.addFrame(util::currentTimeMs() - frameStart)) {
-        if (systemPerfVisible_) uiDirty_ = true;
+        if (systemPanels_->perfVisible()) uiDirty_ = true;
     }
 }
 

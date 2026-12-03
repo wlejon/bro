@@ -1,6 +1,7 @@
-// Engine system panel methods — split from engine.cpp for readability.
-// These are Engine member function implementations, not a separate class.
+// System panels: SystemPanels (system_panels.h), and the Engine side of them —
+// drawing them, the menu actions, and the splash's frame pump.
 
+#include "engine/system_panels.h"
 #include "engine/engine.h"
 #include "engine/inspector.h"
 #include "engine/splash_status.h"
@@ -16,15 +17,9 @@
 #include "platform/keys.h"
 #include "platform/wheel.h"
 #include "platform/window_system.h"
-#include <algorithm>
-#include <chrono>
-#include <thread>
 #include "render/renderer.h"
 #include "render/recording_renderer.h"
 #include "render/skia_backend.h"
-#include <cmath>
-#include <cstdio>
-#include <functional>
 #include "layout/draw_traversal.h"
 #include "layout/skia_text_metrics.h"
 #include "dom/document.h"
@@ -47,9 +42,13 @@
 #include "util/time.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <regex>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -60,81 +59,84 @@ SystemDocument::~SystemDocument() = default;
 SystemDocument::SystemDocument(SystemDocument&&) noexcept = default;
 SystemDocument& SystemDocument::operator=(SystemDocument&&) noexcept = default;
 
+SystemPanels::SystemPanels(Engine& engine) : engine_(engine) {}
+SystemPanels::~SystemPanels() = default;
+
 // ---------------------------------------------------------------------------
-// System panel lifecycle
+// Lifecycle
 // ---------------------------------------------------------------------------
 
-void Engine::initSystemPanels() {
+void SystemPanels::init() {
     // Load app-specific system panels first (app dir takes priority)
-    std::string appSystemDir = manifest_.basePath + "/system";
-    loadSystemPanels(appSystemDir);
+    std::string appSystemDir = engine_.manifest().basePath + "/system";
+    loadDir(appSystemDir);
 
     // Load global system panels, skipping any already provided by the app:
     // the project's /system mount, else ./system (a source checkout), else the
     // one shipped with bro (beside the executable, or in a macOS bundle's
     // Contents/Resources).
-    std::string globalSystemDir = assetMounts_.resolve("/system");
+    std::string globalSystemDir = engine_.assetMounts().resolve("/system");
     std::error_code ec;
     if (globalSystemDir.empty())
         globalSystemDir = fs::is_directory("system", ec) ? "system" : util::resourceDir() + "/system";
-    loadSystemPanels(globalSystemDir);
+    loadDir(globalSystemDir);
 
     // Move the splash panel to the end so it renders on top of everything
     // (menu bar included) and receives hit-tests first during startup.
-    std::stable_partition(systemDocs_.begin(), systemDocs_.end(),
+    std::stable_partition(docs_.begin(), docs_.end(),
         [](const SystemDocument& d) { return d.group != "splash"; });
 }
 
-void Engine::destroySystemPanels() {
-    for (auto& doc : systemDocs_) {
+void SystemPanels::destroy() {
+    for (auto& doc : docs_) {
         if (doc.animations) doc.animations->clear();  // their records name its elements
         // Its compartment (realm, grants' view, membrane entries) goes first.
         if (doc.document) bro::bronze_host::destroyCompartmentForDocument(doc.document.get());
         doc.document.reset();
         doc.animations.reset();
     }
-    systemDocs_.clear();
+    docs_.clear();
 }
 
 // ---------------------------------------------------------------------------
 // Panel loading
 // ---------------------------------------------------------------------------
 
-void Engine::loadSystemPanels(const std::string& systemDir) {
+void SystemPanels::loadDir(const std::string& systemDir) {
     std::error_code ec;
     if (!fs::is_directory(systemDir, ec)) {
         LOG_INFO("System panels: no system directory at '%s'", systemDir.c_str());
         return;
     }
 
-    scanSystemPanelDir(systemDir, "");
+    scanDir(systemDir, "");
 
     // Default: prefer "settings/graphics" as initial active, else first found
-    for (auto& d : systemDocs_) {
+    for (auto& d : docs_) {
         if (!d.group.empty()) {
             d.active = false;
-            if (systemActivePanel_.empty() || d.name == "settings/graphics") {
-                if (!systemActivePanel_.empty()) {
-                    for (auto& q : systemDocs_) {
-                        if (q.name == systemActivePanel_) q.active = false;
+            if (activePanel_.empty() || d.name == "settings/graphics") {
+                if (!activePanel_.empty()) {
+                    for (auto& q : docs_) {
+                        if (q.name == activePanel_) q.active = false;
                     }
                 }
-                systemActivePanel_ = d.name;
+                activePanel_ = d.name;
                 d.active = true;
             }
         }
     }
 
-    LOG_INFO("System panels: found %zu panel(s)", systemDocs_.size());
+    LOG_INFO("System panels: found %zu panel(s)", docs_.size());
 }
 
-void Engine::loadVisibleSystemPanels() {
-    for (auto& doc : systemDocs_) {
-        if (!doc.loaded && isSystemDocVisible(doc)) loadSystemPanel(doc);
+void SystemPanels::loadVisible() {
+    for (auto& doc : docs_) {
+        if (!doc.loaded && visible(doc)) load(doc);
     }
 }
 
-void Engine::scanSystemPanelDir(const std::string& baseDir, const std::string& relPath) {
+void SystemPanels::scanDir(const std::string& baseDir, const std::string& relPath) {
     std::error_code ec;
     std::string dirPath = relPath.empty() ? baseDir : baseDir + "/" + relPath;
 
@@ -155,7 +157,7 @@ void Engine::scanSystemPanelDir(const std::string& baseDir, const std::string& r
             if (fs::exists(entry.path() / "bro.json", ec)) continue;
             std::string subName = entry.path().filename().string();
             std::string subRel = relPath.empty() ? subName : relPath + "/" + subName;
-            scanSystemPanelDir(baseDir, subRel);
+            scanDir(baseDir, subRel);
             continue;
         }
 
@@ -166,7 +168,7 @@ void Engine::scanSystemPanelDir(const std::string& baseDir, const std::string& r
 
         // Skip if a panel with this name was already loaded (app override)
         bool duplicate = false;
-        for (const auto& d : systemDocs_) {
+        for (const auto& d : docs_) {
             if (d.name == fullRel) { duplicate = true; break; }
         }
         if (duplicate) continue;
@@ -206,124 +208,256 @@ void Engine::scanSystemPanelDir(const std::string& baseDir, const std::string& r
             doc.group = "";
         }
 
-        systemDocs_.push_back(std::move(doc));
+        docs_.push_back(std::move(doc));
     }
 }
 
-void Engine::loadSystemPanel(SystemDocument& liveDoc) {
+void SystemPanels::load(SystemDocument& liveDoc) {
     liveDoc.loaded = true;
     const std::string& dirPath = liveDoc.dirPath;
     std::string html = AppLoader::loadFile(liveDoc.htmlPath);
     if (html.empty()) return;
+
+    Engine& engine = engine_;
+    const float vpW = static_cast<float>(engine.viewportWidth());
+    const float vpH = static_cast<float>(engine.viewportHeight());
+
+    // Extract inline CSS from <style> elements
+    std::string authorStyles;
     {
-        const std::string& savedBasePath = dirPath;
+        std::regex styleRe(R"(<style[^>]*>([\s\S]*?)</style>)",
+                           std::regex_constants::icase);
+        auto begin = std::sregex_iterator(html.begin(), html.end(), styleRe);
+        auto end = std::sregex_iterator();
+        for (auto it = begin; it != end; ++it) {
+            authorStyles += (*it)[1].str() + "\n";
+        }
+    }
 
-        // Extract inline CSS from <style> elements
-        std::string authorStyles;
-        {
-            std::regex styleRe(R"(<style[^>]*>([\s\S]*?)</style>)",
-                               std::regex_constants::icase);
-            auto begin = std::sregex_iterator(html.begin(), html.end(), styleRe);
-            auto end = std::sregex_iterator();
-            for (auto it = begin; it != end; ++it) {
-                authorStyles += (*it)[1].str() + "\n";
+    // Parse HTML — UA defaults at UserAgent origin, inline styles at Author
+    liveDoc.document = std::make_unique<dom::Document>();
+    // Its transitions and animations, on the engine's clock, as a
+    // sub-document's (engine/sub_doc_animations.h).
+    liveDoc.animations = std::make_unique<SubDocAnimations>();
+    liveDoc.animations->attach(liveDoc.document.get(), [&engine] { return engine.clock().now(); });
+    liveDoc.document->setMediaViewport(vpW, vpH);
+    liveDoc.document->setMediaColorScheme(engine.effectiveColorScheme());
+    liveDoc.document->setMediaResolution(engine.displayScale());
+    liveDoc.document->parse(html, authorStyles, kDefaultStyles);
+
+    // Initial layout — shared engine text metrics (same renderer/fontManager
+    // as the app document; system panels are just additional documents).
+    liveDoc.document->resolveStyles();
+    liveDoc.document->performLayout(vpW, vpH, *engine.textMetrics());
+
+    LOG_INFO("System panels: loaded panel '%s'", liveDoc.name.c_str());
+
+    // Initialize replaced elements
+    ensureReplacedElements(liveDoc.document->documentElement(), engine.renderer(),
+                           engine.audioEngineSource());
+
+    // Stash base path on the document so drawing and script resolution can
+    // use it.
+    liveDoc.document->setBasePath(dirPath);
+
+    // Extract and execute scripts, external (src=) and inline, in document order.
+    std::vector<engine::ScriptEntry> scripts;
+    {
+        std::regex scriptRe(R"(<script([^>]*)>([\s\S]*?)</script>)",
+                            std::regex_constants::icase);
+        std::regex srcRe(R"(src\s*=\s*["']([^"']+)["'])",
+                         std::regex_constants::icase);
+        std::regex moduleRe(R"(type\s*=\s*["']module["'])",
+                            std::regex_constants::icase);
+        auto begin = std::sregex_iterator(html.begin(), html.end(), scriptRe);
+        auto end = std::sregex_iterator();
+        for (auto it = begin; it != end; ++it) {
+            std::string attrs = (*it)[1].str();
+            std::string body = (*it)[2].str();
+            if (std::regex_search(attrs, moduleRe)) {
+                LOG_WARN("System panel '%s': <script type=module> not supported, skipping",
+                         liveDoc.name.c_str());
+                continue;
+            }
+
+            std::smatch srcMatch;
+            if (std::regex_search(attrs, srcMatch, srcRe)) {
+                std::string resolved = AppLoader::resolvePath(dirPath, srcMatch[1].str(),
+                                                               &engine.assetMounts());
+                scripts.push_back({resolved, {}, false});
+            } else if (!body.empty()) {
+                scripts.push_back({{}, body, false});
             }
         }
+    }
 
-        // Parse HTML — UA defaults at UserAgent origin, inline styles at Author
-        liveDoc.document = std::make_unique<dom::Document>();
-        // Its transitions and animations, on the engine's clock, as a
-        // sub-document's (engine/sub_doc_animations.h).
-        liveDoc.animations = std::make_unique<SubDocAnimations>();
-        liveDoc.animations->attach(liveDoc.document.get(), [this] { return clock_.now(); });
-        liveDoc.document->setMediaViewport(static_cast<float>(viewportWidth_),
-                                           static_cast<float>(viewportHeight_));
-        liveDoc.document->setMediaColorScheme(effectiveColorScheme());
-        liveDoc.document->setMediaResolution(deviceScale_.ratio);
-        liveDoc.document->parse(html, authorStyles, kDefaultStyles);
+    if (!scripts.empty()) {
+        bro::bronze_host::runHostSubDocScripts(engine, liveDoc.document.get(),
+                                               scripts, dirPath, dirPath, false);
+        ensureReplacedElements(liveDoc.document->documentElement(), engine.renderer(),
+                               engine.audioEngineSource());
+    }
 
-        // Initial layout — shared engine text metrics (same renderer/fontManager
-        // as the app document; system panels are just additional documents).
-        liveDoc.document->resolveStyles();
-        liveDoc.document->performLayout(static_cast<float>(viewportWidth_),
-                                        static_cast<float>(viewportHeight_),
-                                        *textMetrics_);
+    // Re-layout after replaced elements attach and scripts run
+    liveDoc.document->resolveStyles();
+    liveDoc.document->performLayout(vpW, vpH, *engine.textMetrics());
 
-        LOG_INFO("System panels: loaded panel '%s'", liveDoc.name.c_str());
+    // Every panel is listed from startup, so a script that queries the
+    // panel list (the preferences nav building its tabs) sees the full set.
+    bronze_host::triggerPanelsReady(liveDoc.document.get());
+}
 
-        // Initialize replaced elements
-        bro::engine::ensureReplacedElements(liveDoc.document->documentElement(),
-                                            renderer_.get(),
-                                            audioEngineSource());
+// ---------------------------------------------------------------------------
+// Visibility
+// ---------------------------------------------------------------------------
 
-        // Stash base path on the document so drawSystemPanels and script resolution
-        // can use it.
-        liveDoc.document->setBasePath(savedBasePath);
+bool SystemPanels::visible(const SystemDocument& doc) const {
+    if (doc.group == "perf") return perfVisible_;
+    if (doc.group == "nav") return settingsVisible_;
+    if (doc.group == "settings") return settingsVisible_ && doc.active;
+    if (doc.group == "menu") return engine_.menuBar().visible;
+    if (doc.group == "inspector") return engine_.inspector().visible();
+    if (doc.group == "splash") return engine_.splash().splashVisible();
+    if (doc.group == "status") return engine_.splash().statusVisible();
+    return false;
+}
 
-        // Extract and execute scripts, external (src=) and inline, in document order.
-        std::vector<engine::ScriptEntry> scripts;
-        {
-            std::regex scriptRe(R"(<script([^>]*)>([\s\S]*?)</script>)",
-                                std::regex_constants::icase);
-            std::regex srcRe(R"(src\s*=\s*["']([^"']+)["'])",
-                             std::regex_constants::icase);
-            std::regex moduleRe(R"(type\s*=\s*["']module["'])",
-                                std::regex_constants::icase);
-            auto begin = std::sregex_iterator(html.begin(), html.end(), scriptRe);
-            auto end = std::sregex_iterator();
-            for (auto it = begin; it != end; ++it) {
-                std::string attrs = (*it)[1].str();
-                std::string body = (*it)[2].str();
-                if (std::regex_search(attrs, moduleRe)) {
-                    LOG_WARN("System panel '%s': <script type=module> not supported, skipping",
-                             liveDoc.name.c_str());
-                    continue;
-                }
+bool SystemPanels::isHidden(const dom::Document* doc) const {
+    if (!doc) return false;
+    for (const auto& d : docs_) {
+        if (d.document.get() == doc) return !visible(d);
+    }
+    return false;
+}
 
-                std::smatch srcMatch;
-                if (std::regex_search(attrs, srcMatch, srcRe)) {
-                    std::string resolved = AppLoader::resolvePath(dirPath, srcMatch[1].str(),
-                                                                   &assetMounts_);
-                    scripts.push_back({resolved, {}, false});
-                } else if (!body.empty()) {
-                    scripts.push_back({{}, body, false});
-                }
+bool SystemPanels::anyVisible() const {
+    const SplashStatus& splash = engine_.splash();
+    return perfVisible_ || settingsVisible_ || engine_.menuBar().visible
+        || engine_.inspector().visible() || splash.splashVisible() || splash.statusVisible();
+}
+
+void SystemPanels::togglePerf() {
+    perfVisible_ = !perfVisible_;
+    dirty_ = true;
+    LOG_INFO("System perf %s", perfVisible_ ? "visible" : "hidden");
+}
+
+void SystemPanels::toggleSettings() {
+    settingsVisible_ = !settingsVisible_;
+    dirty_ = true;
+    LOG_INFO("System settings %s", settingsVisible_ ? "visible" : "hidden");
+}
+
+void SystemPanels::show(const std::string& name) {
+    std::string targetGroup;
+    for (auto& d : docs_) {
+        if (d.name == name) {
+            targetGroup = d.group;
+            break;
+        }
+    }
+    if (targetGroup.empty()) return;
+
+    for (auto& d : docs_) {
+        if (d.group == targetGroup) {
+            d.active = (d.name == name);
+            if (d.active && d.document) {
+                d.document->markDirty();
             }
         }
+    }
+    activePanel_ = name;
+    dirty_ = true;
+}
 
-        if (!scripts.empty()) {
-            bro::bronze_host::runHostSubDocScripts(*this, liveDoc.document.get(),
-                                                   scripts, dirPath, savedBasePath, false);
-            bro::engine::ensureReplacedElements(liveDoc.document->documentElement(),
-                                                renderer_.get(),
-                                                audioEngineSource());
+// ---------------------------------------------------------------------------
+// Tick, layout, resize
+// ---------------------------------------------------------------------------
+
+void SystemPanels::tick(double nowMs) {
+    // A panel shown since the last frame is built here, at the top of a frame,
+    // never from inside the script or input handler that asked for it.
+    loadVisible();
+    engine_.splash().tick(nowMs);
+
+    // Each panel's transitions and animations, as a sub-document's
+    // (tickSubDoc): a dirty shown one resolved and ticked with the frame even
+    // when nothing lays it out (a headless advanceTime), and their events
+    // delivered here, at the start of the frame.
+    for (auto& doc : docs_) {
+        if (!doc.document || !doc.animations) continue;
+        if (anyVisible() && visible(doc) && doc.document->documentElement() && doc.document->isDirty()) {
+            doc.document->resolveStyles();
+            doc.animations->tick(doc.document.get(), doc.document->animationTime());
+            doc.animations->markForNextPass();
         }
+        doc.animations->deliverEvents();
+    }
 
-        // Re-layout after replaced elements attach and scripts run
-        liveDoc.document->resolveStyles();
-        liveDoc.document->performLayout(static_cast<float>(viewportWidth_),
-                                        static_cast<float>(viewportHeight_),
-                                        *textMetrics_);
+    if (!anyVisible()) return;
 
-        // Every panel is listed from startup, so a script that queries the
-        // panel list (the preferences nav building its tabs) sees the full set.
-        bronze_host::triggerPanelsReady(liveDoc.document.get());
+    for (auto& doc : docs_) {
+        if (visible(doc) && doc.document && doc.document->isDirty()) {
+            dirty_ = true;
+            break;
+        }
+    }
+}
+
+void SystemPanels::stageCanvases() {
+    if (!anyVisible()) return;
+    for (auto& doc : docs_) {
+        if (!visible(doc)) continue;
+        for (auto& scene : doc.canvasScenes) {
+            if (scene) scene->stageCommandsForRaster();
+        }
+    }
+}
+
+void SystemPanels::layout(layout::SkiaTextMetrics& metrics) {
+    const float vpW = static_cast<float>(engine_.viewportWidth());
+    const float vpH = static_cast<float>(engine_.viewportHeight());
+    for (auto& doc : docs_) {
+        if (!visible(doc) || !doc.document) continue;
+        if (!doc.document->isDirty()) continue;
+        engine_.noteHoverRecheck();  // laid out again: what is under a still pointer
+        doc.document->resolveStyles();
+        // Its transitions and animations, after the resolve that starts
+        // them, at the time it resolved at (as a sub-document's record).
+        if (doc.animations) doc.animations->tick(doc.document.get(), doc.document->animationTime());
+        doc.document->performLayout(vpW, vpH, metrics);
+        doc.document->clearDirty();
+        // What is animating lays out again next frame, and what just
+        // finished settles.
+        if (doc.animations) doc.animations->markForNextPass();
+    }
+}
+
+void SystemPanels::resize(int w, int h) {
+    dirty_ = true;
+    for (auto& doc : docs_) {
+        if (doc.document) {
+            doc.document->setMediaViewport(static_cast<float>(w), static_cast<float>(h));
+            doc.document->resolveStyles();
+            doc.document->performLayout(static_cast<float>(w), static_cast<float>(h),
+                                        *engine_.textMetrics());
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Menu actions + re-render notification
+// Engine: menu actions + re-render notification
 // ---------------------------------------------------------------------------
 
 void Engine::triggerMenuAction(const std::string& id) {
-    if (id == "__system.preferences") { toggleSystemSettings(); return; }
+    if (id == "__system.preferences") { systemPanels_->toggleSettings(); return; }
     if (id == "__system.quit") { running_ = false; return; }
     if (id == "__system.inspector") { inspector_->toggle(); return; }
     if (id == "__system.togglePerf") {
-        toggleSystemPerf();
+        systemPanels_->togglePerf();
         // Debug → Perf HUD item shows a checkmark when the overlay is open.
         if (auto* item = menuBar_.find("__system.togglePerf")) {
-            item->checked = systemPerfVisible_;
+            item->checked = systemPanels_->perfVisible();
             menuBar_.dirty = true;
             onMenuChanged();
         }
@@ -333,7 +467,7 @@ void Engine::triggerMenuAction(const std::string& id) {
 }
 
 void Engine::onMenuChanged() {
-    systemDirty_ = true;
+    systemPanels_->markDirty();
     // Visibility may have flipped — the app doc's usable height depends on
     // contentTop(). Re-run the resize path so innerHeight, layout, scroll
     // clamp, and the resize event all update in lockstep.
@@ -342,69 +476,7 @@ void Engine::onMenuChanged() {
 }
 
 // ---------------------------------------------------------------------------
-// Visibility
-// ---------------------------------------------------------------------------
-
-bool Engine::isSystemDocVisible(const SystemDocument& doc) const {
-    if (doc.group == "perf") return systemPerfVisible_;
-    if (doc.group == "nav") return systemSettingsVisible_;
-    if (doc.group == "settings") return systemSettingsVisible_ && doc.active;
-    if (doc.group == "menu") return menuBar_.visible;
-    if (doc.group == "inspector") return inspector_->visible();
-    if (doc.group == "splash") return splash_->splashVisible();
-    if (doc.group == "status") return splash_->statusVisible();
-    return false;
-}
-
-bool Engine::isSystemDocumentHidden(const dom::Document* doc) const {
-    if (!doc) return false;
-    for (const auto& d : systemDocs_) {
-        if (d.document.get() == doc) return !isSystemDocVisible(d);
-    }
-    return false;
-}
-
-bool Engine::isSystemVisible() const {
-    return systemPerfVisible_ || systemSettingsVisible_ || menuBar_.visible
-        || inspector_->visible() || splash_->splashVisible() || splash_->statusVisible();
-}
-
-void Engine::toggleSystemPerf() {
-    systemPerfVisible_ = !systemPerfVisible_;
-    systemDirty_ = true;
-    LOG_INFO("System perf %s", systemPerfVisible_ ? "visible" : "hidden");
-}
-
-void Engine::toggleSystemSettings() {
-    systemSettingsVisible_ = !systemSettingsVisible_;
-    systemDirty_ = true;
-    LOG_INFO("System settings %s", systemSettingsVisible_ ? "visible" : "hidden");
-}
-
-void Engine::showSystemPanel(const std::string& name) {
-    std::string targetGroup;
-    for (auto& d : systemDocs_) {
-        if (d.name == name) {
-            targetGroup = d.group;
-            break;
-        }
-    }
-    if (targetGroup.empty()) return;
-
-    for (auto& d : systemDocs_) {
-        if (d.group == targetGroup) {
-            d.active = (d.name == name);
-            if (d.active && d.document) {
-                d.document->markDirty();
-            }
-        }
-    }
-    systemActivePanel_ = name;
-    systemDirty_ = true;
-}
-
-// ---------------------------------------------------------------------------
-// Tick
+// Engine: the splash's frame pump
 // ---------------------------------------------------------------------------
 
 void Engine::renderSplashImmediate() {
@@ -446,8 +518,8 @@ void Engine::pumpSplashFrame(double dtMs) {
         platform::pumpEvents();
     }
     fireFrameCallbacks(dtMs > 0.0 ? dtMs : 16.67);
-    tickSystemPanels(now);
-    stageSystemPanelCanvases();
+    systemPanels_->tick(now);
+    systemPanels_->stageCanvases();
     renderSplashImmediate();
 }
 
@@ -464,69 +536,9 @@ void Engine::pumpEventsOnly() {
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
 }
 
-void Engine::tickSystemPanels(double nowMs) {
-    // A panel shown since the last frame is built here, at the top of a frame,
-    // never from inside the script or input handler that asked for it.
-    loadVisibleSystemPanels();
-    splash_->tick(nowMs);
-
-    // Each panel's transitions and animations, as a sub-document's
-    // (tickSubDoc): a dirty shown one resolved and ticked with the frame even
-    // when nothing lays it out (a headless advanceTime), and their events
-    // delivered here, at the start of the frame.
-    for (auto& doc : systemDocs_) {
-        if (!doc.document || !doc.animations) continue;
-        if (isSystemVisible() && isSystemDocVisible(doc) && doc.document->documentElement() &&
-            doc.document->isDirty()) {
-            doc.document->resolveStyles();
-            doc.animations->tick(doc.document.get(), doc.document->animationTime());
-            doc.animations->markForNextPass();
-        }
-        doc.animations->deliverEvents();
-    }
-
-    if (!isSystemVisible()) return;
-
-    for (auto& doc : systemDocs_) {
-        if (isSystemDocVisible(doc) && doc.document && doc.document->isDirty()) {
-            systemDirty_ = true;
-            break;
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Layout + draw helpers
+// Engine: drawing the panels
 // ---------------------------------------------------------------------------
-
-void Engine::stageSystemPanelCanvases() {
-    if (!isSystemVisible()) return;
-    for (auto& doc : systemDocs_) {
-        if (!isSystemDocVisible(doc)) continue;
-        for (auto& scene : doc.canvasScenes) {
-            if (scene) scene->stageCommandsForRaster();
-        }
-    }
-}
-
-void Engine::layoutSystemPanels(layout::SkiaTextMetrics& metrics) {
-    for (auto& doc : systemDocs_) {
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
-        if (!doc.document->isDirty()) continue;
-        noteHoverRecheck();  // laid out again: what is under a still pointer
-        doc.document->resolveStyles();
-        // Its transitions and animations, after the resolve that starts
-        // them, at the time it resolved at (as a sub-document's record).
-        if (doc.animations) doc.animations->tick(doc.document.get(), doc.document->animationTime());
-        doc.document->performLayout(static_cast<float>(viewportWidth_),
-                                    static_cast<float>(viewportHeight_),
-                                    metrics);
-        doc.document->clearDirty();
-        // What is animating lays out again next frame, and what just
-        // finished settles.
-        if (doc.animations) doc.animations->markForNextPass();
-    }
-}
 
 void Engine::drawSystemPanelDoc(render::Renderer* renderer,
                                 layout::DrawTraversal& traversal,
@@ -567,11 +579,11 @@ void Engine::drawSystemPanelDoc(render::Renderer* renderer,
 
 void Engine::drawSystemPanels(render::Renderer* renderer,
                               layout::DrawTraversal& traversal) {
-    systemDirty_ = false;
-    if (!renderer || !isSystemVisible()) return;
+    systemPanels_->clearDirty();
+    if (!renderer || !systemPanels_->anyVisible()) return;
 
-    for (auto& doc : systemDocs_) {
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+    for (auto& doc : systemPanels_->docs()) {
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         drawSystemPanelDoc(renderer, traversal, doc,
                            viewportWidth_, viewportHeight_);
     }
@@ -579,21 +591,4 @@ void Engine::drawSystemPanels(render::Renderer* renderer,
     overlayMgr_->drawIfContext(OverlayContext::System, renderer);
 }
 
-// ---------------------------------------------------------------------------
-// Resize
-// ---------------------------------------------------------------------------
-
-void Engine::resizeSystemPanels(int w, int h) {
-    systemDirty_ = true;
-    for (auto& doc : systemDocs_) {
-        if (doc.document) {
-            doc.document->setMediaViewport(static_cast<float>(w),
-                                           static_cast<float>(h));
-            doc.document->resolveStyles();
-            doc.document->performLayout(static_cast<float>(w),
-                                        static_cast<float>(h),
-                                        *textMetrics_);
-        }
-    }
-}
 } // namespace bro::engine

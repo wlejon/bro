@@ -85,7 +85,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
                 return csPtr;
             }
         }
-        for (auto& s : systemDocs_) {
+        for (auto& s : systemPanels_->docs()) {
             if (s.document.get() == doc) {
                 parkInSubDoc(s.canvasScenes);
                 return csPtr;

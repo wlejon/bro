@@ -6,14 +6,14 @@ bro ships a handful of engine-level UI overlays, the menu bar, the perf HUD, the
 
 ## How panels are discovered
 
-At startup, `Engine::initSystemPanels()` scans two directories, in order:
+The panels are `SystemPanels` (`src/engine/system_panels.h`), reached through `Engine::systemPanels()`. At startup, `SystemPanels::init()` scans two directories, in order:
 
-1. `system/`: the engine-shipped panels (this repo's `system/` directory).
-2. `<appDir>/system/`: the app's own override directory, if it has one.
+1. `<appDir>/system/`: the app's own override directory, if it has one.
+2. The shared `system/`: the project's `/system` mount, else `./system`, else the one shipped beside the executable (this repo's `system/` directory).
 
-The scan only lists the panels. A panel is built (parsed, laid out, its scripts run) the first time it is shown, at the top of the next frame (`Engine::loadVisibleSystemPanels`), or when a headless script inspects it (`inspectOverlay`). Most windows never open the inspector or the preferences, and building every panel at startup cost each app ~250 ms before its first frame.
+The scan only lists the panels. A panel is built (parsed, laid out, its scripts run) the first time it is shown, at the top of the next frame (`SystemPanels::loadVisible`), or when a headless script inspects it (`inspectOverlay`). Most windows never open the inspector or the preferences, and building every panel at startup cost each app ~250 ms before its first frame.
 
-Both scans match panels by relative path (`menu.html`, `settings/graphics.html`, etc.). If the app directory provides a file at the same relative path as an engine one, the app's version wins, same mechanism apps use to add new settings tabs (drop a file at `<appDir>/system/settings/gameplay.html`) or replace a built-in panel outright (drop a file at `<appDir>/system/menu.html`).
+Both scans match panels by relative path (`menu.html`, `settings/graphics.html`, etc.). If the app directory provides a file at the same relative path as an engine one, the app's version wins (the shared scan skips a name already found), same mechanism apps use to add new settings tabs (drop a file at `<appDir>/system/settings/gameplay.html`) or replace a built-in panel outright (drop a file at `<appDir>/system/menu.html`).
 
 **Exception:** a subdirectory containing its own `bro.json` (e.g. `system/projects/`, the built-in project manager. See [projects.md](projects.md)) is treated as a self-contained app, not a panel, and is skipped entirely by this scan.
 
@@ -23,7 +23,7 @@ Both scans match panels by relative path (`menu.html`, `settings/graphics.html`,
 |---|---|---|---|
 | Menu bar | `system/menu.html` | `MenuBar::visible` | `bro.menu.show()` (app-facing, opt-in; hidden by default) |
 | Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
-| Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `Engine::isSystemVisible()` | `system_toggle_settings` action, or the `__system.preferences` menu item |
+| Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `SystemPanels::settingsVisible()` | `system_toggle_settings` action, or the `__system.preferences` menu item |
 | Splash screen | `system/splash.html` | `Engine::splash().splashVisible()` | shown automatically at startup if `splash().splashEnabled()`; dismisses itself (see "Background work" below) |
 | Work status | `system/status.html` | `Engine::splash().statusVisible()` | shown by the engine after the splash while the scene's pipelines build; fades out when they are done |
 | DOM inspector | `system/inspector.html` | `Engine::inspector().visible()` | the `__system.inspector` menu item |

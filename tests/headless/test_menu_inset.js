@@ -3,7 +3,7 @@
 // to force the bar off regardless of bro.menu state, which made headless
 // geometry diverge from windowed and hid inset-dependent compositing bugs
 // (e.g. canvas layers drawn 28px above their element) from every headless
-// test. Exercises Engine::contentInsets() + isSystemDocVisible().
+// test. Exercises Engine::contentInsets() + SystemPanels::visible().
 
 const MENU_H = 28;   // MenuBar::height (engine/menu_bar.h)
 

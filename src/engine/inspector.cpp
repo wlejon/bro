@@ -73,14 +73,14 @@ void Inspector::toggle() {
     }
     // Lay the app document out into its new content area.
     engine_.handleResize(engine_.viewportWidth(), engine_.viewportHeight());
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 void Inspector::setDock(InspectorDock dock) {
     if (dock_ == dock) return;
     dock_ = dock;
     if (visible_) engine_.handleResize(engine_.viewportWidth(), engine_.viewportHeight());
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 void Inspector::setSize(int sizePx) {
@@ -88,13 +88,13 @@ void Inspector::setSize(int sizePx) {
     if (dock_ == InspectorDock::Right) width_ = sizePx;
     else height_ = sizePx;
     if (visible_) engine_.handleResize(engine_.viewportWidth(), engine_.viewportHeight());
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 void Inspector::setPickerMode(bool on) {
     pickerMode_ = on;
     if (!on) pickerHover_.reset();
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 void Inspector::setPickerHover(dom::Element* el) {
@@ -105,7 +105,7 @@ void Inspector::setPickerHover(dom::Element* el) {
 void Inspector::pick(dom::Element* el) {
     if (el) selected_.assign(el->document(), el);
     else selected_.reset();
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 void Inspector::forgetElements() {
@@ -188,7 +188,7 @@ void Inspector::selectById(int id) {
     dom::Element* el = it == nodes_.end() ? nullptr : it->second.get();
     if (!el || !inAppTree(engine_, el)) return;
     selected_.assign(el->document(), el);
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 } // namespace bro::engine

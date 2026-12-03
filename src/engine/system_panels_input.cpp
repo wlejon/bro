@@ -35,27 +35,27 @@ dom::Element* Engine::systemHitTest(SystemDocument& doc, float x, float y) {
 }
 
 bool Engine::systemHandleMouseDown(float x, float y, int button) {
-    if (!isSystemVisible()) return false;
+    if (!systemPanels_->anyVisible()) return false;
 
     systemMouseConsumed_ = false;
-    for (auto& doc : systemDocs_) {
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+    for (auto& doc : systemPanels_->docs()) {
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         ControlContext cctx{doc.document.get(),
-                           renderer_.get(), window_.get(), &systemDirty_,
+                           renderer_.get(), window_.get(), systemPanels_->dirtyFlag(),
                            overlayMgr_.get(), OverlayContext::System,
                            viewportWidth_, viewportHeight_};
         auto* prevActive = doc.document->activeElement();
         auto disp = unfocusPreviousControl(cctx, prevActive);
         if (disp == ClickDisposition::Consumed) {
             systemMouseConsumed_ = true;
-            systemDirty_ = true;
+            systemPanels_->markDirty();
             return true;
         }
     }
 
-    for (int i = static_cast<int>(systemDocs_.size()) - 1; i >= 0; i--) {
-        auto& doc = systemDocs_[i];
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+    for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
+        auto& doc = systemPanels_->docs()[i];
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         ScrollbarMetrics em;
         dom::Element* hitElem = findElementScrollbarHit(
             doc.document->documentElement(), x, y,
@@ -67,20 +67,20 @@ bool Engine::systemHandleMouseDown(float x, float y, int button) {
             scrollbarDragTarget_.assign(doc.document.get(), hitElem);
             scrollbarDragSystemDoc_ = &doc;
         } else if (pageElementScrollbar(hitElem, elementScrollbar_, em, along)) {
-            systemDirty_ = true;
+            systemPanels_->markDirty();
             doc.document->markDirty();
         }
-        systemDirty_ = true;
+        systemPanels_->markDirty();
         return true;
     }
 
-    for (int i = static_cast<int>(systemDocs_.size()) - 1; i >= 0; i--) {
-        auto& doc = systemDocs_[i];
-        if (!isSystemDocVisible(doc)) continue;
+    for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
+        auto& doc = systemPanels_->docs()[i];
+        if (!systemPanels_->visible(doc)) continue;
         dom::Element* target = systemHitTest(doc, x, y);
         if (target) {
             ControlContext cctx{doc.document.get(),
-                               renderer_.get(), window_.get(), &systemDirty_,
+                               renderer_.get(), window_.get(), systemPanels_->dirtyFlag(),
                                overlayMgr_.get(), OverlayContext::System,
                                viewportWidth_, viewportHeight_};
 
@@ -114,21 +114,21 @@ bool Engine::systemHandleMouseDown(float x, float y, int button) {
 }
 
 bool Engine::systemHandleMouseUp(float x, float y, int button) {
-    if (!isSystemVisible()) return false;
+    if (!systemPanels_->anyVisible()) return false;
 
     if (systemMouseConsumed_) {
         systemMouseConsumed_ = false;
         return true;
     }
 
-    for (int i = static_cast<int>(systemDocs_.size()) - 1; i >= 0; i--) {
-        auto& doc = systemDocs_[i];
-        if (!isSystemDocVisible(doc)) continue;
+    for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
+        auto& doc = systemPanels_->docs()[i];
+        if (!systemPanels_->visible(doc)) continue;
         dom::Element* target = systemHitTest(doc, x, y);
 
         if (target) {
             ControlContext cctx{doc.document.get(),
-                               renderer_.get(), window_.get(), &systemDirty_,
+                               renderer_.get(), window_.get(), systemPanels_->dirtyFlag(),
                                overlayMgr_.get(), OverlayContext::System,
                                viewportWidth_, viewportHeight_};
 
@@ -162,9 +162,9 @@ bool Engine::systemHandleMouseUp(float x, float y, int button) {
 
 dom::Element* Engine::systemHoverHit(float x, float y, SystemDocument*& doc) {
     doc = nullptr;
-    for (int i = static_cast<int>(systemDocs_.size()) - 1; i >= 0; i--) {
-        auto& d = systemDocs_[i];
-        if (!isSystemDocVisible(d)) continue;
+    for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
+        auto& d = systemPanels_->docs()[i];
+        if (!systemPanels_->visible(d)) continue;
         if (dom::Element* target = systemHitTest(d, x, y)) {
             doc = &d;
             return target;
@@ -190,11 +190,11 @@ void Engine::systemSetHover(dom::Element* newTarget, SystemDocument* newDoc, flo
     }
     systemHoverTarget_.assign(newDoc ? newDoc->document.get() : nullptr, newTarget);
     systemHoverDoc_ = newDoc;
-    systemDirty_ = true;
+    systemPanels_->markDirty();
 }
 
 bool Engine::systemHandleMouseMove(float x, float y) {
-    if (!isSystemVisible()) return false;
+    if (!systemPanels_->anyVisible()) return false;
 
     SystemDocument* newDoc = nullptr;
     dom::Element* newTarget = systemHoverHit(x, y, newDoc);
@@ -216,11 +216,11 @@ bool Engine::systemHandleMouseMove(float x, float y) {
 // ---------------------------------------------------------------------------
 
 bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat) {
-    if (!systemSettingsVisible_) return false;
+    if (!systemPanels_->settingsVisible()) return false;
     bool prevented = false;
-    for (auto& doc : systemDocs_) {
+    for (auto& doc : systemPanels_->docs()) {
         if (doc.group != "nav" && doc.group != "settings") continue;
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         auto* body = doc.document->body();
         if (!body) continue;
         dom::KeyboardEvent evt("keydown");
@@ -239,11 +239,11 @@ bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat
 }
 
 bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
-    if (!isSystemVisible()) return false;
+    if (!systemPanels_->anyVisible()) return false;
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
-    for (int i = static_cast<int>(systemDocs_.size()) - 1; i >= 0; i--) {
-        auto& doc = systemDocs_[i];
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+    for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
+        auto& doc = systemPanels_->docs()[i];
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         dom::Element* target = systemHitTest(doc, x, y);
         if (!target) continue;
 
@@ -254,7 +254,7 @@ bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
             const float pxX = platform::wheelDeltaToPixels(dx, inputConfig_.scrollSpeed);
             if (wheelScrollChain(target, true, pxX, movedX)) {
                 if (movedX) {
-                    systemDirty_ = true;
+                    systemPanels_->markDirty();
                     if (doc.document) doc.document->markDirty();
                 }
                 if (dy == 0.0f) return true;
@@ -273,7 +273,7 @@ bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
                     float next = std::clamp(prev + scrollPx, 0.0f, maxST);
                     if (next != prev) {
                         el->setScrollTopValue(next);
-                        systemDirty_ = true;
+                        systemPanels_->markDirty();
                         if (doc.document) doc.document->markDirty();
                     }
                     return true;
@@ -281,17 +281,17 @@ bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
             }
             el = el->parentElement();
         }
-        if (systemSettingsVisible_) return true;
+        if (systemPanels_->settingsVisible()) return true;
     }
     return false;
 }
 
 bool Engine::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) {
-    if (!systemSettingsVisible_) return false;
+    if (!systemPanels_->settingsVisible()) return false;
     bool prevented = false;
-    for (auto& doc : systemDocs_) {
+    for (auto& doc : systemPanels_->docs()) {
         if (doc.group != "nav" && doc.group != "settings") continue;
-        if (!isSystemDocVisible(doc) || !doc.document) continue;
+        if (!systemPanels_->visible(doc) || !doc.document) continue;
         auto* body = doc.document->body();
         if (!body) continue;
         dom::KeyboardEvent evt("keyup");
@@ -316,9 +316,9 @@ bool Engine::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) 
 
 dom::Element* Engine::overlayQuerySelector(const std::string& panelName,
                                            const std::string& selector) {
-    for (auto& doc : systemDocs_) {
+    for (auto& doc : systemPanels_->docs()) {
         if (doc.name != panelName) continue;
-        if (!doc.loaded) loadSystemPanel(doc);   // inspecting a panel builds it
+        if (!doc.loaded) systemPanels_->load(doc);   // inspecting a panel builds it
         return doc.document ? doc.document->querySelector(selector) : nullptr;
     }
     return nullptr;
@@ -326,7 +326,7 @@ dom::Element* Engine::overlayQuerySelector(const std::string& panelName,
 
 std::vector<std::string> Engine::overlayPanelNames() const {
     std::vector<std::string> names;
-    for (const auto& doc : systemDocs_) {
+    for (const auto& doc : systemPanels_->docs()) {
         names.push_back(doc.name);
     }
     return names;

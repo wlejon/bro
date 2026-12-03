@@ -421,18 +421,18 @@ void Engine::replayAppLayers(render::SkiaRenderer* renderer,
 void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
                                      int vpW, int vpH) {
     outBuffer.clear();
-    systemDirty_ = false;
-    if (!recordingRenderer_ || !drawTraversal_ || !isSystemVisible()) return;
+    systemPanels_->clearDirty();
+    if (!recordingRenderer_ || !drawTraversal_ || !systemPanels_->anyVisible()) return;
 
     // Layout still runs on main thread using textMetrics_ (paired with
     // renderer_, which the recording renderer also delegates to).
-    layoutSystemPanels(*textMetrics_);
+    systemPanels_->layout(*textMetrics_);
 
     recordingRenderer_->setBuffer(&outBuffer);
 
     bool first = true;
-    for (auto& sdoc : systemDocs_) {
-        if (!isSystemDocVisible(sdoc) || !sdoc.document) continue;
+    for (auto& sdoc : systemPanels_->docs()) {
+        if (!systemPanels_->visible(sdoc) || !sdoc.document) continue;
 
         // Between panels, a surface break: the replayer captures the current
         // panel into a UILayer and starts a new surface.
@@ -443,7 +443,7 @@ void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
     }
 
     recordingRenderer_->setBuffer(nullptr);
-    systemDirty_ = false;
+    systemPanels_->clearDirty();
 }
 
 void Engine::replaySystemPanelLayers(render::SkiaRenderer* renderer,

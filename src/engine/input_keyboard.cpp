@@ -123,12 +123,12 @@ bool Engine::handleGlobalHotkey(int keycode, int mod, bool repeat) {
     const std::string webKey = sdlKeycodeToWebKey(keycode, mod);
     const std::string action = settings_->getActionForKey(webKey);
     if (action == "system_toggle_perf") {
-        toggleSystemPerf();
+        systemPanels_->togglePerf();
         uiDirty_ = true;
         return true;
     }
     if (action == "system_toggle_settings") {
-        toggleSystemSettings();
+        systemPanels_->toggleSettings();
         uiDirty_ = true;
         return true;
     }
@@ -204,16 +204,16 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         return;
     }
 
-    if (systemSettingsVisible_) {
+    if (systemPanels_->settingsVisible()) {
         bool prevented = systemHandleKeyDown(keycode, scancode, mod, repeat);
         if (!prevented && !repeat) {
             if (keycode == platform::kc::Escape) {
-                toggleSystemSettings();
+                systemPanels_->toggleSettings();
                 uiDirty_ = true;
             } else if (settings_) {
                 std::string webKey = sdlKeycodeToWebKey(keycode, mod);
                 if (settings_->getActionForKey(webKey) == "system_toggle_settings") {
-                    toggleSystemSettings();
+                    systemPanels_->toggleSettings();
                     uiDirty_ = true;
                 }
             }
@@ -583,7 +583,7 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
 
     if (remoteKey(scancode, mod, false, repeat)) return;
 
-    if (systemSettingsVisible_) {
+    if (systemPanels_->settingsVisible()) {
         systemHandleKeyUp(keycode, scancode, mod, repeat);
         return;
     }

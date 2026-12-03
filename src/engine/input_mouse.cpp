@@ -143,7 +143,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
         dom::Element* hit = inspector_->pickerHover() ? inspector_->pickerHover() : hitTest(docX, docY);
         if (hit) inspector_->pick(hit);
         inspector_->setPickerMode(false);
-        systemDirty_ = true;
+        systemPanels_->markDirty();
         pressedButtons_ |= domButtonMask(button);
         return;
     }
@@ -403,7 +403,7 @@ void Engine::handleMouseUp(float x, float y, int button) {
         elementScrollbar_.endDrag();
         scrollbarDragTarget_.reset();
         if (scrollbarDragSystemDoc_) {
-            systemDirty_ = true;
+            systemPanels_->markDirty();
             scrollbarDragSystemDoc_ = nullptr;
         }
         uiDirty_ = true;

@@ -178,7 +178,7 @@ void Engine::teardown() {
 
     if (gpuCanvases_) gpuCanvases_->shutdown();  // the WebGL thread joined with the contexts
     if (iframes_) iframes_->destroyAll();
-    destroySystemPanels();
+    if (systemPanels_) systemPanels_->destroy();
 
     layout::ElementRefAdapter::clearCache();
 
@@ -241,7 +241,7 @@ void Engine::handleResize(int w, int h) {
     uiDirty_ = true;
     hasRenderedOnce_ = false;
     drawTraversal_->setViewport(contentWidth(), contentHeight(), 0);
-    resizeSystemPanels(w, h);
+    systemPanels_->resize(w, h);
 
     int cw = contentWidth();
     int ch = contentHeight();
@@ -323,7 +323,7 @@ void Engine::applyMediaResolution() {
     for (auto& doc : iframes_->docs()) {
         if (doc && doc->document) doc->document->setMediaResolution(dppx);
     }
-    for (auto& doc : systemDocs_) {
+    for (auto& doc : systemPanels_->docs()) {
         if (doc.document) doc.document->setMediaResolution(dppx);
     }
     for (auto& host : windowHosts_->all()) {
@@ -346,7 +346,7 @@ void Engine::applyColorScheme() {
     for (auto& doc : iframes_->docs()) {
         if (doc && doc->document) doc->document->setMediaColorScheme(scheme);
     }
-    for (auto& doc : systemDocs_) {
+    for (auto& doc : systemPanels_->docs()) {
         if (doc.document) doc.document->setMediaColorScheme(scheme);
     }
     for (auto& host : windowHosts_->all()) {

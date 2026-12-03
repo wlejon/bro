@@ -153,8 +153,8 @@ void Engine::flush() {
     recordIframeLayers();
     recordWindowHostLayers();
 
-    if (isSystemVisible()) {
-        layoutSystemPanels(*textMetrics_);
+    if (systemPanels_->anyVisible()) {
+        systemPanels_->layout(*textMetrics_);
     }
 
     // Every layout of the step is in: the hover of a still pointer follows
@@ -288,8 +288,8 @@ void Engine::advanceTime(double ms) {
         auto pumps = framePumps_;
         for (auto& pump : pumps) pump();
 
-        tickSystemPanels(clock_.virtualNow());
-        stageSystemPanelCanvases();
+        systemPanels_->tick(clock_.virtualNow());
+        systemPanels_->stageCanvases();
 
         if (!clock_.paused()) iframes_->tick(clock_.now());
         if (!clock_.paused()) windowHosts_->tick(clock_.now());
@@ -413,9 +413,9 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     }
     canvasScenes_.dropGone(document_.get());
 
-    if (isSystemVisible()) {
-        tickSystemPanels(clock_.virtualNow());
-        stageSystemPanelCanvases();
+    if (systemPanels_->anyVisible()) {
+        systemPanels_->tick(clock_.virtualNow());
+        systemPanels_->stageCanvases();
     }
 
     std::vector<UILayer> appLayers, systemLayers;

@@ -109,7 +109,7 @@ bool Engine::takesPointerAt(float x, float y) {
     if (!document_ || !document_->documentElement()) return false;
     if (overlayMgr_->hasActive()) return true;  // an open dropdown closes on a click anywhere
     if (y < static_cast<float>(contentTop())) return true;  // the menu bar
-    if (isSystemVisible()) {
+    if (systemPanels_->anyVisible()) {
         SystemDocument* doc = nullptr;
         if (systemHoverHit(x, y, doc)) return true;
     }
@@ -123,7 +123,7 @@ std::vector<platform::WindowRect> Engine::computeInputRegion() {
     const int w = viewportWidth_, h = viewportHeight_;
     if (!document_ || !document_->documentElement() || w <= 0 || h <= 0) return rects;
     flushLayoutForRead(document_.get());
-    if (overlayMgr_->hasActive() || isSystemVisible()) {
+    if (overlayMgr_->hasActive() || systemPanels_->anyVisible()) {
         rects.push_back({0, 0, w, h});
         return rects;
     }

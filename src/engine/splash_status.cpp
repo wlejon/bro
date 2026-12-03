@@ -76,7 +76,7 @@ void SplashStatus::showSplash(double nowMs) {
 void SplashStatus::dismissSplash() {
     if (!splashVisible_) return;
     splashVisible_ = false;
-    engine_.markSystemDirty();
+    engine_.systemPanels().markDirty();
 }
 
 bool SplashStatus::backgroundWorkPending() {
@@ -89,7 +89,7 @@ void SplashStatus::tick(double nowMs) {
 }
 
 void SplashStatus::tickSplash(double nowMs) {
-    std::vector<SystemDocument>& docs = engine_.systemDocs();
+    std::vector<SystemDocument>& docs = engine_.systemPanels().docs();
     SystemDocument* splash = findGroup(docs, "splash");
     if (!splashVisible_) {
         // A hidden splash animates nothing. Its rAF loop ends itself once its
@@ -121,13 +121,13 @@ void SplashStatus::tickSplash(double nowMs) {
         constexpr double kDismissFadeTimeoutMs = 1500.0;
         if (nowMs - dismissStartMs_ >= kDismissFadeTimeoutMs) {
             splashVisible_ = false;
-            engine_.markSystemDirty();
+            engine_.systemPanels().markDirty();
         }
     }
 }
 
 void SplashStatus::tickWorkStatus(double nowMs) {
-    std::vector<SystemDocument>& docs = engine_.systemDocs();
+    std::vector<SystemDocument>& docs = engine_.systemPanels().docs();
     if (splashVisible_) {
         writeWork(findGroup(docs, "splash"), splashWorkText_, workText(appCompiling_, compileProgress_));
         return;
@@ -145,8 +145,8 @@ void SplashStatus::tickWorkStatus(double nowMs) {
         readyMs_ = -1.0;
         if (!statusVisible_ && nowMs - statusBusySinceMs_ >= kShowAfterMs) {
             statusVisible_ = true;
-            engine_.markSystemDirty();
-            return;  // built at the top of the next frame (loadVisibleSystemPanels)
+            engine_.systemPanels().markDirty();
+            return;  // built at the top of the next frame (SystemPanels::loadVisible)
         }
     } else {
         statusBusySinceMs_ = -1.0;
@@ -176,7 +176,7 @@ void SplashStatus::tickWorkStatus(double nowMs) {
     if (nowMs - statusIdleSinceMs_ >= kHideAfterMs) {
         statusVisible_ = false;
         statusIdleSinceMs_ = -1.0;
-        engine_.markSystemDirty();
+        engine_.systemPanels().markDirty();
     }
 }
 

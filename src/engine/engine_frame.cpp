@@ -448,10 +448,10 @@ void Engine::windowedFrame(bool modal) {
         }
 
         const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();
-        tickSystemPanels(now);
+        systemPanels_->tick(now);
         if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
         if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
-        if (systemDirty_) uiDirty_ = true;
+        if (systemPanels_->dirty()) uiDirty_ = true;
 
         gpuCanvases_->syncSizes();
 
@@ -576,7 +576,7 @@ void Engine::drainDocumentFrees() {
         if (d) drain(d->document.get());
     for (auto& h : windowHosts_->all())
         if (h) drain(h->document.get());
-    for (auto& sys : systemDocs_) drain(sys.document.get());
+    for (auto& sys : systemPanels_->docs()) drain(sys.document.get());
 }
 
 size_t Engine::pendingDocumentFrees() const {
@@ -585,7 +585,7 @@ size_t Engine::pendingDocumentFrees() const {
         if (d && d->document) n += d->document->pendingFreeCount();
     for (auto& h : windowHosts_->all())
         if (h && h->document) n += h->document->pendingFreeCount();
-    for (auto& sys : systemDocs_)
+    for (auto& sys : systemPanels_->docs())
         if (sys.document) n += sys.document->pendingFreeCount();
     return n;
 }
@@ -603,9 +603,9 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
         hovered = hoveredElement_.get();
     } else {
         bool found = false;
-        for (auto& sys : systemDocs_) {
+        for (auto& sys : systemPanels_->docs()) {
             if (sys.document.get() != doc) continue;
-            if (!isSystemDocVisible(sys)) return;
+            if (!systemPanels_->visible(sys)) return;
             width  = static_cast<float>(viewportWidth_);
             height = static_cast<float>(viewportHeight_);
             found = true;

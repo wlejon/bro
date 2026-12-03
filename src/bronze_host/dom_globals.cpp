@@ -127,13 +127,13 @@ void fireAnimationFrames() {
     g_host->rafActiveBatchCancelled.clear();
 
     // A hidden system panel's callbacks wait, in order, ahead of anything
-    // registered this frame (Engine::isSystemDocumentHidden).
+    // registered this frame (SystemPanels::isHidden).
     std::vector<RafEntry> waiting;
     for (RafEntry& entry : current) {
         if (g_host->rafActiveBatchCancelled.count(entry.id)) {
             continue;
         }
-        if (g_host->engine && g_host->engine->isSystemDocumentHidden(entry.doc)) {
+        if (g_host->engine && g_host->engine->systemPanels().isHidden(entry.doc)) {
             waiting.push_back(std::move(entry));
             continue;
         }
@@ -717,7 +717,7 @@ std::vector<std::string> registeredHostGlobals() {
 bool hasPendingAnimationFrames() {
     if (!g_host) return false;
     for (const RafEntry& entry : g_host->rafPending) {
-        if (!g_host->engine || !g_host->engine->isSystemDocumentHidden(entry.doc)) return true;
+        if (!g_host->engine || !g_host->engine->systemPanels().isHidden(entry.doc)) return true;
     }
     return false;
 }

@@ -368,7 +368,7 @@ void Engine::performAppReload() {
     layout::ElTerminal::restartParkedGrace();
 
     uiDirty_ = true;
-    systemDirty_ = true;
+    systemPanels_->markDirty();
     hasRenderedOnce_ = false;
 
     if (displayMode_ == DisplayMode::Headless) flush();

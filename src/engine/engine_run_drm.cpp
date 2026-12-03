@@ -336,10 +336,10 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     }
 
     const double now = util::currentTimeMs();
-    tickSystemPanels(now);
+    systemPanels_->tick(now);
     if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
     if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
-    if (systemDirty_) uiDirty_ = true;
+    if (systemPanels_->dirty()) uiDirty_ = true;
 
     gpuCanvases_->syncSizes();
     const double tJs = util::currentTimeMs();

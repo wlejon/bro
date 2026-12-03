@@ -230,25 +230,15 @@
     // swapped into its cascade, the page kept (app_reload.cpp).
     void restyleInPlace();
 
-    void initSystemPanels();
     void loadCustomFonts();
     bool loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path);
-    void destroySystemPanels();
-    void loadSystemPanels(const std::string& systemDir);
-    void scanSystemPanelDir(const std::string& baseDir, const std::string& relPath);
-    void loadSystemPanel(SystemDocument& doc);
-    void loadVisibleSystemPanels();
-    bool isSystemDocVisible(const SystemDocument& doc) const;
-    void tickSystemPanels(double nowMs);
-    void layoutSystemPanels(layout::SkiaTextMetrics& metrics);
+    // The system panels drawn (system_panels.cpp).
     void drawSystemPanels(render::Renderer* renderer,
                           layout::DrawTraversal& traversal);
     void drawSystemPanelDoc(render::Renderer* renderer,
                             layout::DrawTraversal& traversal,
                             SystemDocument& doc,
                             int vpW, int vpH);
-    void stageSystemPanelCanvases();
-    void resizeSystemPanels(int w, int h);
     void renderSplashImmediate();
     dom::Element* systemHitTest(SystemDocument& doc, float x, float y);
     bool systemHandleMouseDown(float x, float y, int button);
@@ -507,7 +497,7 @@ private:
     double lastFrameTimeMs_ = 0.0;
 
     EngineClock clock_;
-    std::vector<SystemDocument> systemDocs_;
+    std::unique_ptr<SystemPanels> systemPanels_;
     std::unique_ptr<Iframes> iframes_;
     std::unique_ptr<WindowHosts> windowHosts_;
     // The window hosts' layers (engine_compositor.cpp).
@@ -552,17 +542,13 @@ private:
     // bro-server with a server script, that script as the one unit.
     AppManifest loadPageManifest() const;
     std::string serverScript_;
-    bool systemPerfVisible_ = false;
-    bool systemSettingsVisible_ = false;
     std::unique_ptr<SplashStatus> splash_;   // the splash and status panels (splash_status.h)
     std::string aotDir_;
     bool aotRequired_ = false;
     std::string aotBuildDir_;
     std::vector<uint64_t> appModuleHandles_;
     double lastSystemRafMs_ = 0.0;
-    bool systemDirty_ = true;
     bool systemMouseConsumed_ = false;
-    std::string systemActivePanel_;
     dom::ElementHandle systemHoverTarget_;
     SystemDocument* systemHoverDoc_ = nullptr;
 

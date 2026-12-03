@@ -19,7 +19,7 @@
 #include "engine/mouse_dispatch_state.h"
 #include "engine/scrollbar.h"
 #include "engine/settings.h"
-#include "engine/system_document.h"
+#include "engine/system_panels.h"
 #include "engine/ui_layer.h"
 #include "engine/window_host.h"
 #include "engine/engine_drm.h"
@@ -446,21 +446,11 @@ public:
     void installPagePump();
     void removePagePump();
     void drawBootFrame();
-    const std::vector<SystemDocument>& systemDocs() const { return systemDocs_; }
-    std::vector<SystemDocument>& systemDocs() { return systemDocs_; }
-    const std::string& systemActivePanel() const { return systemActivePanel_; }
-    void toggleSystemPerf();
-    void toggleSystemSettings();
-    void showSystemPanel(const std::string& name);
+    /// The system panels (system_panels.h).
+    SystemPanels& systemPanels() { return *systemPanels_; }
+    const SystemPanels& systemPanels() const { return *systemPanels_; }
     net::NetService* netService();
     const net::NetService* netService() const;
-
-    bool isSystemVisible() const;
-    // True for a system panel's document while the panel is not shown. Its
-    // requestAnimationFrame callbacks wait until it is, as a hidden page's do
-    // on the web: a panel that animates a canvas nobody rasterizes would
-    // otherwise record into it forever.
-    bool isSystemDocumentHidden(const dom::Document* doc) const;
     Settings* settings() const { return settings_.get(); }
     OverlayManager& overlays() { return *overlayMgr_; }
 
@@ -693,7 +683,6 @@ public:
     Inspector& inspector() { return *inspector_; }
     const Inspector& inspector() const { return *inspector_; }
     // The system panels (menu, perf, settings, inspector) draw again.
-    void markSystemDirty() { systemDirty_ = true; }
 
     /// The 500 ms rolling frame statistics the perf HUD shows: frames per
     /// second, mean wall time per frame, and the mean per-phase times. Read
