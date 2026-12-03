@@ -272,7 +272,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 frameRemoteViews_.push_back(src.viewId);
             },
             [&](const render::CanvasLayerSource& src) {
-                canvas::CanvasScene* cs = canvasSceneById(src.sceneId);
+                canvas::CanvasScene* cs = canvasScenes_.byId(src.sceneId);
                 if (!cs) return;
                 fc.addKey(cs->contentGeneration());
                 if (render::SkiaImageRef image = cs->gpuImage()) placeSkiaImage(image, at.dst(quad), &quad);

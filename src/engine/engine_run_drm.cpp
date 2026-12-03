@@ -121,7 +121,7 @@ void Engine::drmFrame() {
     gpuCanvases_->pumpContextEvents();
 
     if (framePresenter_->consumeIfReady()) traceRasterConsumed();
-    if (!canvasScenesDetached_.empty() && framePresenter_->isRasterIdle()) canvasScenesDetached_.clear();
+    if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) canvasScenes_.releaseParked();
 
     t = util::currentTimeMs();
     rec.miscMs = t - t1;

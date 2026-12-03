@@ -101,7 +101,6 @@
                                     float movX, float movY, bool bubbles,
                                     dom::Element* relatedTarget = nullptr);
     void advanceFocus(bool reverse);
-    void addCanvasScene(std::unique_ptr<canvas::CanvasScene> scene);
     // Frame composition (engine_frame_composite.cpp). Each frame:
     // beginGpuFrame() before any GPU work, beginFrameComposite(), then
     // compositeLayers() per layer set, then presentCurrentFrame() (windowed)
@@ -436,10 +435,7 @@ private:
     std::function<void(uint64_t)> onDropCompartment_;
     std::function<void()> onShutdownForReload_;
     util::AssetMounts assetMounts_;
-    std::vector<std::unique_ptr<canvas::CanvasScene>> canvasScenes_;
-    std::vector<std::unique_ptr<canvas::CanvasScene>> canvasScenesDetached_;
-    std::unordered_map<uint64_t, canvas::CanvasScene*> canvasSceneRegistry_;
-    canvas::CanvasScene* canvasSceneById(uint64_t id) const;
+    CanvasScenes canvasScenes_;
 
     std::unique_ptr<GpuCanvases> gpuCanvases_;
     bool hdrOutput_ = false;   // setHdrOutput

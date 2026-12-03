@@ -174,9 +174,7 @@ void Engine::teardown() {
         document_->forEachLiveElement(
             [](dom::Element* el) { el->setCanvasScene(nullptr); });
     }
-    canvasScenesDetached_.clear();
     canvasScenes_.clear();
-    canvasSceneRegistry_.clear();
 
     if (gpuCanvases_) gpuCanvases_->shutdown();  // the WebGL thread joined with the contexts
     if (iframes_) iframes_->destroyAll();

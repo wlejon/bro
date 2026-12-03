@@ -97,6 +97,7 @@ add_library(bro_engine STATIC
     source_watcher.cpp
     frame_composite.cpp
     gpu_canvases.cpp
+    canvas_scenes.cpp
     navmesh_subsystem.cpp
     gizmo.cpp
     gizmo_mesh.cpp

@@ -244,9 +244,7 @@ void Engine::performAppReload() {
         document_->forEachLiveElement(
             [](dom::Element* el) { el->setCanvasScene(nullptr); });
     }
-    canvasScenesDetached_.clear();
     canvasScenes_.clear();
-    canvasSceneRegistry_.clear();
 
     gpuCanvases_->clear();
 

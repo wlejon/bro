@@ -9,6 +9,7 @@
 #include "engine/scroll_layers.h"
 #include "engine/engine_config.h"
 #include "engine/engine_fwd.h"
+#include "engine/canvas_scenes.h"
 #include "engine/engine_types.h"
 #include "engine/frame_presenter.h"
 #include "engine/frame_stats.h"

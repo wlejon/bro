@@ -41,12 +41,6 @@
 
 namespace bro::engine {
 
-void Engine::addCanvasScene(std::unique_ptr<canvas::CanvasScene> scene) {
-    if (!scene) return;
-    canvasSceneRegistry_[scene->sceneId()] = scene.get();
-    canvasScenes_.push_back(std::move(scene));
-}
-
 void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
                              int vpW, int vpH,
                              int insetTop, int insetRight, int insetBottom,

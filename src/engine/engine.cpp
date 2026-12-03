@@ -715,11 +715,6 @@ const net::NetService* Engine::netService() const {
     return netService_.get();
 }
 
-canvas::CanvasScene* Engine::canvasSceneById(uint64_t id) const {
-    if (!id) return nullptr;
-    auto it = canvasSceneRegistry_.find(id);
-    return it == canvasSceneRegistry_.end() ? nullptr : it->second;
-}
 
 void Engine::fireFrameCallbacks(double dtMs) {
     auto cbs = frameCallbacks_;

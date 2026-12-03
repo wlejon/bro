@@ -223,24 +223,11 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
 
     double tGpu = util::currentTimeMs();
 
-    for (auto& cs : canvasScenes_) {
+    for (auto& cs : canvasScenes_.all()) {
         cs->setViewportScroll(scrollY_);
         cs->checkElement();
     }
-    for (auto& cs : canvasScenes_) {
-        if (!cs->elementGone()) continue;
-        if (auto* el = static_cast<dom::Element*>(cs->backingElement()))
-            el->setCanvasScene(nullptr);
-    }
-    for (auto it = canvasScenes_.begin(); it != canvasScenes_.end(); ) {
-        if ((*it)->elementGone()) {
-            canvasSceneRegistry_.erase((*it)->sceneId());
-            canvasScenesDetached_.push_back(std::move(*it));
-            it = canvasScenes_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    canvasScenes_.parkGone();
 
     // A window is shown at a new size only once a frame drawn at that size is
     // ready. The raster runs behind the main thread, so for the first frames
@@ -269,7 +256,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         // frame rather than stall this one (CanvasScene::rasterize).
         for (const auto& layer : layers.appLayers) {
             if (const auto* canvas = std::get_if<render::CanvasLayerSource>(&layer.content))
-                if (auto* cs = canvasSceneById(canvas->sceneId)) cs->rasterize(/*mayDefer=*/true);
+                if (auto* cs = canvasScenes_.byId(canvas->sceneId)) cs->rasterize(/*mayDefer=*/true);
         }
 
         beginFrameComposite();

@@ -388,7 +388,7 @@ void Engine::windowedFrame(bool modal) {
 
         if (framePresenter_->consumeIfReady()) traceRasterConsumed();
 
-        if (!canvasScenesDetached_.empty() && framePresenter_->isRasterIdle()) canvasScenesDetached_.clear();
+        if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) canvasScenes_.releaseParked();
         {
             const double t = util::currentTimeMs();
             rec.miscMs = t - tPhase;

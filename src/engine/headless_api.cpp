@@ -193,18 +193,8 @@ void Engine::flush() {
     // As in a windowed frame, a canvas drawing a texture whose upload is not
     // in yet keeps what it showed rather than wait for the copy
     // (render/gpu_image_upload.h); capturePixels and readbacks never defer.
-    for (auto& cs : canvasScenes_) {
-        cs->rasterize(/*mayDefer=*/true);
-        if (!cs->elementGone()) continue;
-        canvasSceneRegistry_.erase(cs->sceneId());
-        if (auto* el = static_cast<dom::Element*>(cs->backingElement())) {
-            if (document_ && document_->isNodeLive(el)) el->setCanvasScene(nullptr);
-        }
-    }
-    canvasScenes_.erase(
-        std::remove_if(canvasScenes_.begin(), canvasScenes_.end(),
-            [](const auto& cs) { return cs->elementGone(); }),
-        canvasScenes_.end());
+    for (auto& cs : canvasScenes_.all()) cs->rasterize(/*mayDefer=*/true);
+    canvasScenes_.dropGone(document_.get());
 
     // Headless has no present: the first flush after the page loaded is its
     // first frame (the page laid out and its canvases drawn), for startup
@@ -417,21 +407,11 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     // rule).
     redrawSkippedScenes();
 
-    for (auto& cs : canvasScenes_) {
+    for (auto& cs : canvasScenes_.all()) {
         cs->setViewportScroll(scrollY_);
         cs->rasterize();
     }
-    canvasScenes_.erase(
-        std::remove_if(canvasScenes_.begin(), canvasScenes_.end(),
-            [this](auto& cs) {
-                if (!cs->elementGone()) return false;
-                if (auto* el = static_cast<dom::Element*>(cs->backingElement())) {
-                    if (document_ && document_->isNodeLive(el)) el->setCanvasScene(nullptr);
-                }
-                canvasSceneRegistry_.erase(cs->sceneId());
-                return true;
-            }),
-        canvasScenes_.end());
+    canvasScenes_.dropGone(document_.get());
 
     if (isSystemVisible()) {
         tickSystemPanels(clock_.virtualNow());

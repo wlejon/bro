@@ -70,7 +70,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     dom::Document* doc = canvas->document();
     if (doc) {
         auto parkInSubDoc = [&](std::vector<std::unique_ptr<canvas::CanvasScene>>& list) {
-            canvasSceneRegistry_[canvasScene->sceneId()] = csPtr;
+            canvasScenes_.track(csPtr);
             list.push_back(std::move(canvasScene));
         };
         for (auto& h : windowHosts_->all()) {
@@ -94,11 +94,9 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     }
 
     // The main document: the one path that registers a scene the compositor
-    // rasterizes — the registry and the raster binding. Registering by hand
-    // here left every 2D canvas whose getContext ran after boot unbound in
-    // windowed mode, so it painted nothing; the scene-context factory below
-    // goes through addCanvasScene too.
-    addCanvasScene(std::move(canvasScene));
+    // rasterizes (CanvasScenes::add); the scene-context factory below goes
+    // through it too.
+    canvasScenes_.add(std::move(canvasScene));
     return csPtr;
 }
 
@@ -131,7 +129,7 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         }, canvas->document());
         auto* csPtr = canvasScene.get();
         canvas->setCanvasScene(csPtr, &canvas::CanvasScene::onBackingElementDestroyed);
-        addCanvasScene(std::move(canvasScene));
+        canvasScenes_.add(std::move(canvasScene));
         return csPtr;
     };
 
