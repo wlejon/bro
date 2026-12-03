@@ -319,8 +319,11 @@ void installTimerGlobals() {
     // Same table, same ids: cancelIdleCallback(id) is clearTimeout(id).
     install("cancelIdleCallback", ev::makeFunction(
         [](Value, std::span<const Value> a) { return clearTimer(a); }, 1));
-    // The DOM queues its own tasks (selectionchange) through this queue.
+    // The DOM queues its own tasks (selectionchange) through this queue, and
+    // so does bronze, for the jobs HTML makes tasks (a MessagePort's message:
+    // after the microtasks queued with it, which React's scheduler relies on).
     dom::Document::setTaskPoster(&postHostTask);
+    ev::setHostTaskPoster(&postHostTask);
 }
 
 void clearHostTimers() {
