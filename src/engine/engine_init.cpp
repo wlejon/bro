@@ -54,7 +54,7 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/script_pump.h"
-#include "api/fs_watch.h"  // Engine owns unique_ptr<FsWatcher>s; the ctor's unwind deletes them
+#include "engine/source_watcher.h"
 #include "audio_inference/audio_inference.h"
 #include "net/net_service.h"
 #include "steam/steam_service.h"
@@ -159,6 +159,7 @@ void Engine::construct(const EngineConfig& config) {
     editUndo_ = std::make_unique<DomUndoHistories>();
     gameInput_ = std::make_unique<GameInput>(*this);
     inspector_ = std::make_unique<Inspector>(*this);
+    sourceWatcher_ = std::make_unique<SourceWatcher>();
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it

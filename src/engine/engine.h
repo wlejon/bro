@@ -66,6 +66,7 @@ class DomUndoHistories;  // engine/dom_undo.h
 class OverlayManager;  // engine/overlay.h
 class GameInput;  // engine/game_input.h
 class Inspector;  // engine/inspector.h
+class SourceWatcher;  // engine/source_watcher.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {

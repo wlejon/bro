@@ -17,7 +17,7 @@
 #include "bronze_host/script_pump.h"
 #include "bronze_host/host_gc.h"
 #include "embed/embed.h"
-#include "api/fs_watch.h"
+#include "engine/source_watcher.h"
 
 #include "canvas/canvas_scene.h"
 #include "a11y/a11y_bridge.h"
@@ -131,7 +131,7 @@ void Engine::teardown() {
         platform::desktop::setShellKeySink({});
     }
 
-    appWatchers_.clear();
+    if (sourceWatcher_) sourceWatcher_->stop();
     // A launch that failed between starting the page's compile and running
     // it: the compile is waited out before anything it read goes away.
     bronze_host::discardAppScriptCompile();

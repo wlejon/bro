@@ -94,6 +94,7 @@ add_library(bro_engine STATIC
     menu_bar.cpp
     inspector_highlight.cpp
     inspector.cpp
+    source_watcher.cpp
     navmesh_subsystem.cpp
     gizmo.cpp
     gizmo_mesh.cpp
@@ -108,7 +109,7 @@ if(WIN32)
     target_link_libraries(bro_engine PRIVATE ole32 shell32 shlwapi propsys version)
 endif()
 target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference broaudio bro_util bro_steam bro_net bro_dynamics bro_scene brogameagent bro_a11y bro_compositor)
-# The source watcher behind the edit loop (app_reload.cpp) is brokit's
+# The source watcher behind the edit loop (source_watcher.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)
 # The agent view asks the apps' control endpoints for their views (brolink IPC).

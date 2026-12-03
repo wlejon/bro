@@ -22,7 +22,6 @@ namespace bro::canvas { class CanvasScene; }
 namespace bro::platform { class Window; class EventLoop; }
 namespace bro::dom { class Document; class Element; class Event; class MouseEvent; class TextNode; }
 namespace bro::layout { class DrawTraversal; class SkiaTextMetrics; }
-namespace brokit::api { class FsWatcher; }
 
 namespace bro::engine {
 
