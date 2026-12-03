@@ -24,15 +24,15 @@
 #   deps       comma-separated bro-ecosystem repos it builds against (from its CMake)
 #
 # name          group     bro        github   platforms        deps
-bro             runtime   self       public   win,linux,mac    bronze,brass,brasslua,brokernel,brotable,bromath,brokit,FastNoise2,box3d,htmlayout,broaudio,bromesh,broflora,brotensor,brogameagent,brolm,brodiffusion,broimage,brosoundml,brovisionml,bropty,brosearch,brothemes,bromux,brolink,brodisplays,brocompositor,broa11y,broseat,browl,brodbus,brovideo,broremote,brodmabuf
+bro             runtime   self       public   win,linux,mac    bronze,brass,brasslua,brokernel,brotable,bromath,brokit,box3d,htmlayout,broaudio,bromesh,broflora,brotensor,brogameagent,brolm,brodiffusion,broimage,brosoundml,brovisionml,bropty,brosearch,brothemes,bromux,brolink,brodisplays,brocompositor,broa11y,broseat,browl,brodbus,brovideo,broremote,brodmabuf
 bronze          compiler  dep        public   win,linux,mac    brass
 brass           compiler  dep        public   win,linux,mac    -
 brasslua        compiler  dep        public   win,linux,mac    brass,bronze
 brokernel       compiler  dep        public   win,linux,mac    brass,bronze,FastNoise2
 brotable        engine    dep        public   win,linux,mac    bronze,brass,brokernel
 bromath         engine    dep        public   win,linux,mac    -
-brokit          engine    dep        public   win,linux,mac    bromath,broimage,bronze,brass,FastNoise2
-FastNoise2      engine    dep        public   win,linux,mac    -
+brokit          engine    dep        public   win,linux,mac    bromath,broimage,bronze,brass
+FastNoise2      tool      -          public   win,linux,mac    -
 box3d           engine    dep        public   win,linux,mac    -
 htmlayout       engine    dep        public   win,linux,mac    -
 broaudio        engine    dep        public   win,linux,mac    bromath,bronze,brass

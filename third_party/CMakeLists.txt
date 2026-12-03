@@ -8,41 +8,6 @@
 # of them from another tree. Order matters only where noted: a library a later
 # one depends on is added first, so the later one's own lookup finds the target.
 
-# --- FastNoise2 (SIMD noise generation) ---
-# Used directly by bro's terrain system, and by brokit, whose own lookup finds
-# the target added here.
-if(NOT TARGET FastNoise)
-    bro_dependency(FastNoise2 TARGET FastNoise SOURCE_ONLY)
-    # FastNoise2 fetches FastSIMD through the CPM.cmake copy vendored next to it.
-    # CPM caches CPM_DIRECTORY and early-returns (defining nothing) when a
-    # *different* copy of CPM.cmake is included later, so a build tree that
-    # moved between FastNoise2 trees keeps a stale CPM_DIRECTORY that leaves
-    # CPMAddPackage undefined. Drop it when it no longer matches.
-    get_filename_component(_fn2_cpm_dir "${FastNoise2_SOURCE_DIR}/cmake" REALPATH)
-    if(DEFINED CPM_DIRECTORY AND NOT CPM_DIRECTORY STREQUAL _fn2_cpm_dir)
-        unset(CPM_DIRECTORY CACHE)
-        unset(CPM_FILE CACHE)
-        unset(CPM_VERSION CACHE)
-    endif()
-    bro_dependency(FastNoise2 TARGET FastNoise
-                   OPTIONS FASTNOISE2_NOISETOOL=OFF FASTNOISE2_TESTS=OFF)
-
-    # Workaround: FastNoise2's CMake sets CMAKE_COMPILE_PDB_OUTPUT_DIRECTORY to
-    # pdb-files/ without a per-config subdir. The VS generator emits
-    # <ProgramDataBaseFileName>pdb-files\Debug</ProgramDataBaseFileName> (no .pdb)
-    # for FastSIMD, while the FastNoise target creates an actual pdb-files\Debug\
-    # directory. The Copy PDB task then sees a directory at the path it expects
-    # to be a file and fails with MSB3025. Give each target a per-config
-    # subdir + explicit name so the basenames don't collide.
-    foreach(_fn_target FastNoise FastSIMD FastSIMD_FastNoise)
-        if(TARGET ${_fn_target})
-            set_target_properties(${_fn_target} PROPERTIES
-                COMPILE_PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/FastNoise2/pdb-files/$<CONFIG>"
-                COMPILE_PDB_NAME ${_fn_target})
-        endif()
-    endforeach()
-endif()
-
 # --- bromath (header-only math library) ---
 bro_dependency(bromath)
 

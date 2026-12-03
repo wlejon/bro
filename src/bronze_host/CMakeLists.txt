@@ -111,7 +111,6 @@ set(BRO_BRONZE_HOST_SOURCES
     eval_jit.cpp
     eval_js_scan.cpp
     script_pump.cpp
-    host_noise.cpp
     host_custom_elements.cpp
     host_imagebitmap.cpp
     host_worker_msg.cpp

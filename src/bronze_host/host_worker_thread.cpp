@@ -55,7 +55,6 @@ void WorkerInstance::threadFunc() {
     BootClock::time_point bootMarks[4] = {bootStart, bootStart, bootStart, bootStart};
     const ProfilerThreadScope profiled(scriptPath_);  // bro.profiler {threads: 'workers'}
     installImageBitmapGlobals();
-    installNoiseGlobals();
     // The bro.math classes BEFORE the roots, as in the main realm: the root
     // aliases their constructors (host_math_funcs.cpp). Per thread, like
     // ImageBitmap's.

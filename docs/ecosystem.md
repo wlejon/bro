@@ -9,7 +9,7 @@ All repositories are at `github.com/wlejon/<name>` under the MIT license unless 
 ## The layers
 
 ```
-apps          broworkshop · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity)
+apps          broworkshop · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity, FastNoise2)
                  │ run on / link (helm adds desktop libs)
 runtime       bro ──────────────────────────────┐
                  │ links                        │ runs all JavaScript through
@@ -38,9 +38,8 @@ Each has a JavaScript binding, `<name>_api` under its own `src/api/`, that bro m
 | [bromath](https://github.com/wlejon/bromath) | Header-only math: vectors, quaternions, matrices, transforms, colour, curves, RNG/hash, spatial hash | none | Windows, Linux, macOS |
 | [htmlayout](https://github.com/wlejon/htmlayout) | HTML5 parsing, CSS cascade and selectors, block/inline/flex/grid layout, hit testing | none | Windows, Linux, macOS |
 | [brotable](https://github.com/wlejon/brotable) | Mutable, reactive, SIMD-JIT-compiled columnar table engine (COW snapshots, hash/range/spatial indexes, CSV/Parquet/Arrow IPC, mmap, timelines, graphs); its JS binding `brotable_api` is `bro.table`, packing columns into brokernel KernelBuffers | brass; bronze and brokernel for its JS binding | Windows, Linux, macOS |
-| [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), FastNoise2, bronze, brass | Windows, Linux, macOS |
+| [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), bronze, brass | Windows, Linux, macOS |
 | [box3d](https://github.com/wlejon/box3d) | The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own | none | Windows, Linux, macOS |
-| [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT) bro builds: positions relative to a double origin, so a field's fine octaves hold far from zero. Its default branch is `master`; no JavaScript binding of its own (brokit's `FastNoise`) | none | Windows, Linux, macOS |
 | [broimage](https://github.com/wlejon/broimage) | Image decode/encode, geometric and colour ops, composable typed-buffer kernels, ML preprocessing | bromath, brotensor, brokernel, bronze, brass | Windows, Linux, macOS |
 | [broaudio](https://github.com/wlejon/broaudio) | Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3 | bromath, brokernel, bronze, brass | Windows, Linux, macOS |
 | [bromesh](https://github.com/wlejon/bromesh) | Mesh generation, CSG, simplification, rigging, glTF/FBX/STL I/O | bromath, bronze, brass | Windows, Linux, macOS |
@@ -92,5 +91,6 @@ Standalone C++20 libraries retained in `bro` for the compositor, Wayland client/
 | [helm](https://github.com/wlejon/helm) | The desktop environment shell and desktop app runtime (`helm <app>`), owning the embedded desktop libs in `libs/` and Bronze JS desktop modules in `src/desktop/`. Links `libbro` | bro, brodbus | Windows, Linux, macOS |
 | [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) | A GUI for ffmpeg: in-process playback, a timeline, a filtergraph editor, exports. GPLv3: it links bro, and bro never links GPL code | bro | Windows, Linux, macOS |
 | [broparity](https://github.com/wlejon/broparity) | Rendering parity between bro and Chromium: pixel and layout-tree diffs over small HTML cases ([live report](https://wlejon.github.io/broparity/)) | bro (`bro-headless`) | Windows, Linux, macOS |
+| [FastNoise2](https://github.com/wlejon/FastNoise2) | The fork of Auburn's SIMD noise library (MIT): positions relative to a double origin, so a field's fine octaves hold far from zero. bro does not build it; brokernel's tests and bench check `std::noise` against it. Its default branch is `master` | none | Windows, Linux, macOS |
 
 How dependencies resolve, how to push, and the release lock: [multi-repo-workflow.md](multi-repo-workflow.md).

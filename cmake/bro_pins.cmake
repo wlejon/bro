@@ -17,10 +17,9 @@ bro_dependency(libjpeg-turbo GITHUB libjpeg-turbo/libjpeg-turbo REF c85e6b905bf2
 bro_dependencies(
     # The JavaScript, Lua and kernel toolchain.
     bronze brass brasslua brokernel brotable
-    # Engine libraries (FastNoise2 is the fork of Auburn's, its positions far
-    # from the origin exact).
+    # Engine libraries.
     bromath htmlayout brokit broimage broaudio bromesh broflora brotensor
-    brogameagent brolm brovisionml brodiffusion brosoundml FastNoise2
+    brogameagent brolm brovisionml brodiffusion brosoundml
     # The fork of Erin Catto's Box3D, the rigid bodies under src/dynamics.
     box3d
     # The <terminal> element and remote sessions.

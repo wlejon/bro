@@ -261,10 +261,6 @@ private:
 
     HeightSource heightSource_;
 
-    // FastNoise2 state (opaque, defined in .cpp)
-    struct NoiseState;
-    std::unique_ptr<NoiseState> noise_;
-
     ChunkCoord lastCamChunk_ = {INT_MAX, INT_MAX, 0};
 
     // Camera altitude (updated each frame, used for altitude-aware LOD)

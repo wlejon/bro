@@ -45,8 +45,7 @@ if (!scene) {
 
     // The frequency is the noise's frequency: at 0.05 a 32-cell line crosses
     // more than a wavelength, so its heights span a good part of the +/-4
-    // amplitude. (A noise source left at FastNoise2's default feature scale
-    // of 100 made this line all but flat.)
+    // amplitude.
     {
         let lo = Infinity, hi = -Infinity;
         for (let x = -16; x < 16; x++) {

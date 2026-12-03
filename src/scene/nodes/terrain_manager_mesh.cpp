@@ -1,20 +1,116 @@
 #include "scene/nodes/terrain_manager.h"
-#include "scene/nodes/terrain_manager_internal.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/mesh_node.h"
+#include "util/log.h"
 
 #include <bromesh/primitives/primitives.h>
 #include <bromesh/manipulation/normals.h>
 #include <bromesh/voxel/voxel_chunk.h>
 
+#include <brokernel/brokernel.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 
 namespace bro::scene {
 
 using bromath::Vec3;
 using bromath::Quat;
+
+namespace {
+
+// The built-in height generator: three simplex FBm fields (the detail noise,
+// the continental amplitude modulation, the mountain ridges) sampled at
+// off + index * step, each field with its own offset, step and seed, then
+// combined into a height. brokernel's CPU build of std::noise, so a chunk's
+// heights come from the same noise the kernels and shaders use.
+constexpr const char* kTerrainHeightsSource = R"(
+import std::noise::*;
+
+@kernel @cpu @grid(2)
+fn terrain_heights(g: grid<2>, out: write_store<f32, 2>,
+                   off_x: f32, off_z: f32, step: f32, seed: i32,
+                   octaves: i32, gain: f32, lacunarity: f32, inv_amp: f32,
+                   base_height: f32, height_amp: f32,
+                   c_on: i32, c_off_x: f32, c_off_z: f32, c_step: f32, c_seed: i32,
+                   c_min: f32, c_max: f32,
+                   m_on: i32, m_off_x: f32, m_off_z: f32, m_step: f32, m_seed: i32,
+                   m_octaves: i32, m_inv_amp: f32, m_amp: f32) {
+    let ix = g.x() as f32;
+    let iz = g.y() as f32;
+
+    let raw = fbm_simplex<f32, 2>(vec2<f32>(off_x + ix * step, off_z + iz * step),
+                                  octaves, lacunarity, gain, 0.0, seed);
+    // Normalised but not clamped: the full height range is kept.
+    let t = (raw * inv_amp + 1.0) * 0.5;
+
+    // Continental modulation scales the amplitude regionally.
+    var amp_scale: f32 = 1.0;
+    if (c_on != 0) {
+        let cn = fbm_simplex<f32, 2>(vec2<f32>(c_off_x + ix * c_step, c_off_z + iz * c_step),
+                                     3, 2.0, 0.5, 0.0, c_seed);
+        amp_scale = c_min + clamp(cn * 0.5 + 0.5, 0.0, 1.0) * (c_max - c_min);
+    }
+
+    var h = base_height + (t - 0.5) * 2.0 * height_amp * amp_scale;
+
+    // Mountain ridges, gated by the continental field: they rise only where
+    // the amplitude scale is high, the gate squared to sharpen it.
+    if (m_on != 0) {
+        let mn = fbm_simplex<f32, 2>(vec2<f32>(m_off_x + ix * m_step, m_off_z + iz * m_step),
+                                     m_octaves, 2.0, 0.5, 0.0, m_seed) * m_inv_amp;
+        let ridge = 1.0 - abs(mn);
+        var gate = clamp((amp_scale - c_min) / max(c_max - c_min, 0.01), 0.0, 1.0);
+        gate = gate * gate;
+        h += ridge * m_amp * gate;
+    }
+
+    out[g.x(), g.y()] = h;
+}
+)";
+
+// The compiled kernel, made once (null when it would not build).
+const brokernel::CompiledKernel* terrainHeightsKernel() {
+    static std::once_flag s_once;
+    static std::unique_ptr<brokernel::CompileResult> s_result;
+    static const brokernel::CompiledKernel* s_kernel = nullptr;
+    std::call_once(s_once, [] {
+        brokernel::Compiler compiler;
+        brokernel::CompileOptions opts;
+        opts.entry_name = "terrain_heights";
+        opts.emit_spirv = false;
+        s_result = std::make_unique<brokernel::CompileResult>(
+            compiler.compile_source(kTerrainHeightsSource, "terrain_heights.bk", opts));
+        const brokernel::CompiledKernel* k =
+            s_result->ok ? s_result->find_kernel("terrain_heights") : nullptr;
+        if (!k || !k->has_cpu_build()) {
+            LOG_ERROR("terrain: the height kernel did not build: %s",
+                      !s_result->ok ? s_result->error_message().c_str()
+                      : k            ? k->cpu_error().c_str()
+                                     : "no terrain_heights kernel");
+            return;
+        }
+        s_kernel = k;
+    });
+    return s_kernel;
+}
+
+// The sum of an FBm's octave amplitudes, at least 1: what divides its output
+// to bring it near [-1, 1].
+float fbmAmplitude(int octaves, float gain) {
+    float amp = 0.0f;
+    float g = 1.0f;
+    for (int i = 0; i < octaves; i++) {
+        amp += g;
+        g *= gain;
+    }
+    return std::max(amp, 1.0f);
+}
+
+} // namespace
 
 // -------------------------------------------------------------------------
 // Heightmap generation (noise → height values, LOD-aware)
@@ -66,81 +162,34 @@ void TerrainManager::generateHeightmap(ChunkEntry& entry, int cx, int cz, int lo
     //
     // Each noise field has its own world-space step, so the skirt offset is
     // field-specific (shift the origin back by one step).
-    float step = effCellSize * config_.noiseFrequency;
-    float worldOffX = cx * config_.chunkSizeX * step - step;
-    float worldOffZ = cz * config_.chunkSizeZ * step - step;
+    auto fieldOffset = [&](float step, int chunk, int chunkSize) {
+        return chunk * chunkSize * step - step;
+    };
+    const float step = effCellSize * config_.noiseFrequency;
+    const float cstep = effCellSize * config_.continentFrequency;
+    const float mstep = effCellSize * config_.mountainFrequency;
+    const bool continentOn = config_.continentFrequency > 0.0f;
+    const bool mountainOn = config_.mountainFrequency > 0.0f;
 
-    noise_->node->GenUniformGrid2D(entry.heightmapPadded.data(),
-                                   worldOffX, worldOffZ,
-                                   paddedW, paddedH,
-                                   step, step,
-                                   config_.seed);
-
-    // Continental noise — same world positions, much lower frequency
-    std::vector<float> continent;
-    if (noise_->continentNode) {
-        continent.resize(paddedCount);
-        float cstep = effCellSize * config_.continentFrequency;
-        float cwOffX = cx * config_.chunkSizeX * cstep - cstep;
-        float cwOffZ = cz * config_.chunkSizeZ * cstep - cstep;
-        noise_->continentNode->GenUniformGrid2D(continent.data(),
-                                                cwOffX, cwOffZ,
-                                                paddedW, paddedH,
-                                                cstep, cstep,
-                                                config_.seed + 7777);
-    }
-
-    // Mountain pass — enormous low-frequency terrain features
-    std::vector<float> mountain;
-    if (noise_->mountainNode) {
-        mountain.resize(paddedCount);
-        float mstep = effCellSize * config_.mountainFrequency;
-        float mwOffX = cx * config_.chunkSizeX * mstep - mstep;
-        float mwOffZ = cz * config_.chunkSizeZ * mstep - mstep;
-        noise_->mountainNode->GenUniformGrid2D(mountain.data(),
-                                               mwOffX, mwOffZ,
-                                               paddedW, paddedH,
-                                               mstep, mstep,
-                                               config_.seed + 55555);
-    }
-
-    float invAmp = 1.0f / noise_->maxAmplitude;
-    float mInvAmp = noise_->mountainNode
-        ? (1.0f / noise_->mountainMaxAmplitude) : 1.0f;
-    float cMin = config_.continentMin;
-    float cMax = config_.continentMax;
-
-    for (size_t i = 0; i < paddedCount; i++) {
-        float raw = entry.heightmapPadded[i];
-        // Normalize but don't clamp — allow full height range
-        float t = (raw * invAmp + 1.0f) * 0.5f;
-
-        // Continental modulation: scale amplitude regionally
-        float ampScale = 1.0f;
-        if (!continent.empty()) {
-            float cn = (continent[i] * 0.5f + 0.5f);
-            cn = std::clamp(cn, 0.0f, 1.0f);
-            ampScale = cMin + cn * (cMax - cMin);
-        }
-
-        float h = config_.baseHeight
-            + (t - 0.5f) * 2.0f * config_.heightAmplitude * ampScale;
-
-        // Add enormous mountain features, gated by continental noise
-        // Mountains only appear in "mountain regions" (high ampScale)
-        if (!mountain.empty()) {
-            float mn = mountain[i] * mInvAmp;  // roughly [-1, 1]
-            float ridge = 1.0f - std::abs(mn);
-            // Fade mountains based on continental influence:
-            // ampScale ranges from continentMin to continentMax
-            // Normalize to [0,1] then threshold so only high regions get mountains
-            float mGate = (ampScale - cMin) / std::max(cMax - cMin, 0.01f);
-            mGate = std::clamp(mGate, 0.0f, 1.0f);
-            mGate = mGate * mGate;  // sharpen: only strong continental regions
-            h += ridge * config_.mountainAmplitude * mGate;
-        }
-
-        entry.heightmapPadded[i] = h;
+    const brokernel::CompiledKernel* k = terrainHeightsKernel();
+    std::string err;
+    if (!k || !k->dispatch_cpu(
+            brokernel::GridShape(static_cast<uint32_t>(paddedW), static_cast<uint32_t>(paddedH)),
+            {brokernel::KernelArg::store(entry.heightmapPadded),
+             fieldOffset(step, cx, config_.chunkSizeX), fieldOffset(step, cz, config_.chunkSizeZ),
+             step, config_.seed, config_.noiseOctaves, config_.noiseGain, config_.noiseLacunarity,
+             1.0f / fbmAmplitude(config_.noiseOctaves, config_.noiseGain),
+             config_.baseHeight, config_.heightAmplitude,
+             static_cast<int32_t>(continentOn),
+             fieldOffset(cstep, cx, config_.chunkSizeX), fieldOffset(cstep, cz, config_.chunkSizeZ),
+             cstep, config_.seed + 7777, config_.continentMin, config_.continentMax,
+             static_cast<int32_t>(mountainOn),
+             fieldOffset(mstep, cx, config_.chunkSizeX), fieldOffset(mstep, cz, config_.chunkSizeZ),
+             mstep, config_.seed + 55555, config_.mountainOctaves,
+             1.0f / fbmAmplitude(config_.mountainOctaves, 0.5f), config_.mountainAmplitude},
+            nullptr, &err)) {
+        if (k) LOG_ERROR("terrain: the height kernel failed: %s", err.c_str());
+        std::fill(entry.heightmapPadded.begin(), entry.heightmapPadded.end(), config_.baseHeight);
     }
 
     // Copy the interior region into the plain heightmap for gameplay queries.

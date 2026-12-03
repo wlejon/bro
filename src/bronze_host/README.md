@@ -133,7 +133,7 @@ backend. An error the binding decides goes down the ring
 ## Workers
 
 A `Worker` is its own thread and realm with brokit, `ImageBitmap`,
-`FastNoise`, `SharedArrayBuffer` (plus `Atomics.wait` / `notify` /
+`SharedArrayBuffer` (plus `Atomics.wait` / `notify` /
 `waitAsync` shared across main and Worker threads), and a cut-down `bro`
 (`installWorkerBroRoot`): `bro.net` +
 `bro.net.sync`, `bro.server`, `bro.motion`, `bro.math`, `bro.gpu`,

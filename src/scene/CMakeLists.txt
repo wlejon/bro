@@ -166,7 +166,7 @@ add_library(bro_scene STATIC
 
 target_include_directories(bro_scene PUBLIC ${bro_SOURCE_DIR}/src)
 target_include_directories(bro_scene PRIVATE ${VK_GEN_DIR})
-target_link_libraries(bro_scene PUBLIC bro_canvas bro_util broimage::broimage bromesh FastNoise brogameagent bro_dom bro_render bro_layout bro_tile Vulkan::Vulkan)
+target_link_libraries(bro_scene PUBLIC bro_canvas bro_util broimage::broimage bromesh brogameagent bro_dom bro_render bro_layout bro_tile Vulkan::Vulkan)
 target_link_libraries(bro_scene PRIVATE brokernel bro_tilecache)
 target_compile_features(bro_scene PUBLIC cxx_std_20)
 

@@ -120,7 +120,7 @@ class of problem.
 
 There are no git submodules; a plain `git clone` is the whole checkout.
 `cmake/bro_pins.cmake` declares every dependency: each ecosystem sibling with
-no commit, so it tracks its main (FastNoise2 and Box3D, wlejon's forks, among them), and SDL and libjpeg-turbo pinned to exact
+no commit, so it tracks its main (Box3D, wlejon's fork, among them), and SDL and libjpeg-turbo pinned to exact
 commits. `cmake/bro_deps.cmake`'s `bro_dependency()` resolves each one at
 configure time, in order:
 

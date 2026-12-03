@@ -62,12 +62,6 @@ Value makeImageDataValue(int width, int height, Value dataArr);
 Value makeImageDataValue(int width, int height, const uint8_t* pixels);
 
 // ---------------------------------------------------------------------------
-// FastNoise
-// ---------------------------------------------------------------------------
-
-void installNoiseGlobals();
-
-// ---------------------------------------------------------------------------
 // customElements
 // ---------------------------------------------------------------------------
 

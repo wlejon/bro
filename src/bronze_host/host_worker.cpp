@@ -382,7 +382,6 @@ void installWorkerGlobals(engine::Engine& engine) {
 }
 
 void installPlatformExtensions(engine::Engine& engine) {
-    installNoiseGlobals();
     installImageBitmapGlobals();
     installCustomElementsGlobals();
     installWorkerGlobals(engine);

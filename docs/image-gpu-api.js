@@ -129,10 +129,10 @@ bro.image.gpu.colormap = function(canvas, src, lut, params) {};
  * canvas's field buffer and the colormap kernel reads it there, so there is no
  * Float32Array and no upload at all.
  *
- * Prefer this over `FastNoise.create('Simplex')` + `genUniformGrid2DInto` +
- * `colormap` whenever you do not need the samples on the CPU. The noise is
+ * Prefer this over filling the field on the CPU (a `bro.kernel` grid kernel)
+ * + `colormap` whenever you do not need the samples on the CPU. The noise is
  * Ashima Arts' 2D simplex; the octave sum is NOT normalized by the amplitude
- * sum — this matches FastNoise2's FractalFBm shape, and `autoRange` absorbs
+ * sum (the shape of `std::noise`'s `fbm_simplex`), and `autoRange` absorbs
  * the difference. Cell (x, y) of the field samples world (x + ox, y + oy) at
  * the base frequency, y growing down the canvas.
  *

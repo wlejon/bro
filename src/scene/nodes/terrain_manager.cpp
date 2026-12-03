@@ -1,5 +1,4 @@
 #include "scene/nodes/terrain_manager.h"
-#include "scene/nodes/terrain_manager_internal.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/mesh_node.h"
 
@@ -14,7 +13,7 @@ namespace bro::scene {
 // -------------------------------------------------------------------------
 
 TerrainManager::TerrainManager(SceneGraph& graph)
-    : graphToken_(graph.livenessToken()), noise_(std::make_unique<NoiseState>()) {}
+    : graphToken_(graph.livenessToken()) {}
 
 TerrainManager::~TerrainManager() {
     clear();
@@ -44,7 +43,6 @@ void TerrainManager::configure(const TerrainConfig& config) {
     c.mountainOctaves = std::clamp(c.mountainOctaves, 0, 16);
     c.lodLevelCount = std::clamp(c.lodLevelCount, 1, 8);
     c.lodScaleFactor = std::clamp(c.lodScaleFactor, 1, 16);
-    noise_->build(config_);
     lastCamChunk_ = {INT_MAX, INT_MAX, 0};
 }
 

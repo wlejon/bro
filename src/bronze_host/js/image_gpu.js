@@ -72,7 +72,7 @@ fn snoise(v: vec2<f32>) -> f32 {
     return 130.0 * dot(m, gv);
 }
 
-// FBm, not normalised by the octaves' amplitude sum (FastNoise2's FractalFBm
+// FBm, not normalised by the octaves' amplitude sum (std::noise's fbm_simplex
 // shape; autoRange compensates). The seed offsets the lattice so seeds differ
 // and lacunarity does not pull every octave through the origin.
 @kernel @grid(2)
@@ -344,8 +344,8 @@ fn k_colormap(g: grid<2>, field: read_store<f32, 1>, lut: read_store<u32, 1>,
      * The field never reaches the CPU: it is made in a KernelBuffer and
      * coloured by the same pass as colormap().
      *
-     * type 'Simplex' (the default) only: the other FastNoise2 types are the
-     * CPU genUniformGrid2DInto + colormap path.
+     * type 'Simplex' (the default) only: other noise is a bro.kernel field
+     * (std::noise) given to colormap.
      */
     gpu.fbm2D = function fbm2D(canvas, lut, params) {
         if (!canvas || canvas.nodeType !== 1)
