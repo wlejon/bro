@@ -4,6 +4,7 @@
 #include "engine/mouse_dispatch_state.h"
 #include "engine/sub_doc_animations.h"
 #include "dom/document.h"
+#include "dom/node_handle.h"
 #include "render/command_buffer.h"
 #include "render/skia_image.h"
 
@@ -26,14 +27,16 @@ struct IframeDoc {
     IframeDoc(const IframeDoc&) = delete;
     IframeDoc& operator=(const IframeDoc&) = delete;
 
-    dom::Element* element = nullptr;  // the <iframe> in the app document (non-owning)
+    // The <iframe> in the app document: a handle, since the app document may
+    // free the element before syncIframes tears this sub-document down.
+    dom::ElementHandle element;
     uint64_t id = 0;                  // registry id for compositor texture resolve
     std::string src;                  // resolved src currently loaded (change detection)
     std::vector<std::unique_ptr<canvas::CanvasScene>> canvasScenes;
     SubDocAnimations animations;      // its transitions and animations (before `document`: outlives it)
     std::unique_ptr<dom::Document> document;
     MouseDispatchState mouseState;    // per-doc click/dblclick tracking
-    dom::Element* hoveredElement = nullptr; // sub-doc :hover target (non-owning)
+    dom::ElementHandle hoveredElement;  // sub-doc :hover target (null once freed)
     int boxW = 0, boxH = 0;           // last content-box size laid out
     render::CommandBuffer cmdBuffer;
     // Drawn by the raster thread: `surface` this replay, `spare` the last

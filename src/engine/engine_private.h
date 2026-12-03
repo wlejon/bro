@@ -267,6 +267,12 @@
 
     // Iframe sub-documents (iframe.cpp)
     void syncIframes();
+    // Free the nodes each document removed (Document::drainPendingFrees): the
+    // app document, every iframe and bro.window.open document, and the system
+    // panels. Main thread, once a frame, between layout passes; a
+    // document whose structure changed since it was laid out keeps them until
+    // its next layout, which no longer reaches them.
+    void drainDocumentFrees();
     void createIframeDoc(dom::Element* el, const std::string& srcAttr);
     void teardownIframeDoc(IframeDoc* doc);
     void destroyAllIframes();
@@ -325,7 +331,10 @@ private:
     bool systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat);
 
     void rasterThreadFunc();
-    void layoutThreadFunc();
+    // The app document's layout pass (engine_threads.cpp), on this thread.
+    void runLayoutPass(const LayoutPassSnapshot& snap);
+    // The CSS transition / animation events its tick queued (engine_frame_render.cpp).
+    void dispatchPendingCssEvents();
     DisplayMode displayMode_;
     bool desktopShell_ = false;
     std::unique_ptr<platform::Window> window_;
@@ -338,7 +347,6 @@ private:
     void runDrm();
     // engine_run_drm.cpp: one frame of the DRM loop, in stages.
     void drmFrame();
-    void drmDrainLayoutEvents();
     void drmPollPlatform();
     double drmTickWorld(double scaledFrameDtMs);  // returns the wall time it ticked panels at
     bool drmSignalLayout(bool baseWasDirty);
@@ -483,7 +491,6 @@ private:
 
     std::atomic<bool> rasterReady_{false};
     std::thread       rasterThread_;
-    std::thread       layoutThread_;
 
     std::vector<render::SkiaRenderer::LayerSurface> htmlSurfacePool_[2];
     int htmlSurfacePoolW_[2] = {0, 0}, htmlSurfacePoolH_[2] = {0, 0};
@@ -566,6 +573,14 @@ private:
     bool tickWindowHosts(double nowMs);
     void recordWindowHostLayers();
     void replayWindowHostLayers(render::SkiaRenderer* renderer);
+    // The hosts the raster thread replays. windowHosts_ itself changes from
+    // script at any time (window.open appends, close marks pendingClose), while
+    // the raster thread may still be replaying the last frame; this list is
+    // rebuilt only while the raster thread is idle, and a host leaves it before
+    // it is destroyed, so the raster thread reads nothing the main thread is
+    // changing.
+    void rebuildRasterWindowHosts();
+    std::vector<WindowHost*> rasterWindowHosts_;
     void destroyAllWindowHosts();
 
     // Window host input internals (window_host_input.cpp)

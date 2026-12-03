@@ -13,11 +13,9 @@
 // the clock on the engine's scaled (bro.time) timeline, and activeThisTick()
 // feeds the compositor-promotion decision.
 //
-// Threading: identical discipline to TransitionManager — records are mutated
-// by JS on the main thread (only while the layout thread is idle, the same
-// handshake that makes DOM mutation safe) and read/ticked on the layout
-// thread during a layout pass. No locks; the layout-pipeline phase handshake
-// orders all accesses.
+// Threading: main thread only, like TransitionManager — records are mutated
+// by JS and read/ticked by the frame's layout pass, which runs between script
+// turns. No locks.
 //
 // Lifetime: a record never trusts its Element* — every dereference goes
 // through Document::isLiveDocument + Document::resolveNode (generation-checked

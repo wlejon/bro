@@ -71,8 +71,9 @@ struct WindowHost {
 
     // Per-window input state
     MouseDispatchState mouseState;
-    dom::Element* hoveredElement = nullptr;
-    dom::Element* activeElement = nullptr;
+    // A handle: the document frees its removed nodes (drainSubDocFrees), and
+    // this then reads null rather than a freed element.
+    dom::ElementHandle hoveredElement;
     float lastMouseX = 0.0f, lastMouseY = 0.0f;
     int pressedButtons = 0;
     // The pointer is in this window (moved in, not left): its hover is hit

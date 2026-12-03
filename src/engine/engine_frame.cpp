@@ -377,14 +377,14 @@ void Engine::installWindowEventHandlers() {
     };
 }
 
-// The layout and raster workers and the handoffs between them and this thread.
+// The raster worker and the handoff between it and this thread, and the
+// layout pass's state (the pass itself runs on this thread).
 void Engine::startFramePipeline() {
     rasterReady_.store(false, std::memory_order_relaxed);
 
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
 
-    layoutThread_ = std::thread(&Engine::layoutThreadFunc, this);
     rasterThread_ = std::thread(&Engine::rasterThreadFunc, this);
     rasterReady_.wait(false, std::memory_order_acquire);
 }
@@ -443,23 +443,6 @@ void Engine::windowedFrame(bool modal) {
         traceFrameBegin(frameWaitStart);
         frameTrace_->current().pacingWaitMs = frameStart - frameWaitStart;
 
-        if (layoutPipeline_->waitForIdle()) {
-            updateDocumentHeight();
-            for (auto& ev : transitionManager_.takePendingEvents()) {
-                dom::TransitionEvent tevt(ev.type, true, false);
-                tevt.setPropertyName(ev.name);
-                tevt.setElapsedTime(ev.elapsedTime);
-                tevt.setIsTrusted(true);
-                dispatchEvent(ev.element, tevt);
-            }
-            for (auto& ev : animationManager_.takePendingEvents()) {
-                dom::AnimationEvent aevt(ev.type, true, false);
-                aevt.setAnimationName(ev.name);
-                aevt.setElapsedTime(ev.elapsedTime);
-                aevt.setIsTrusted(true);
-                dispatchEvent(ev.element, aevt);
-            }
-        }
         FrameRecord& rec = frameTrace_->current();
         double tPhase = util::currentTimeMs();
         rec.eventsMs = tPhase - frameStart;
@@ -482,9 +465,7 @@ void Engine::windowedFrame(bool modal) {
             processPendingAppReload();
         }
 
-        if (document_ && !document_->isStructureDirty()) {
-            document_->drainPendingFrees();
-        }
+        drainDocumentFrees();
 
         pumpVideoEvents();
         pumpTerminals();
@@ -595,6 +576,7 @@ void Engine::windowedFrame(bool modal) {
 
         bool layoutIdle = layoutPipeline_->isIdle();
         bool layoutSignaled = false;
+        double passMs = 0.0;
         // The last layout is in: what is under a still pointer now (a
         // replaced element, one appearing, a scroll), before this frame's.
         if (layoutIdle && hoverRecheckDue()) recheckHover();
@@ -622,12 +604,15 @@ void Engine::windowedFrame(bool modal) {
             ls.animationsActive = animActive;
             ls.hoveredElement   = hoveredElement_.get();
             ls.timeMs           = engineNowMs_;
-            layoutPipeline_->signalLayout(ls);
+            const double tPass = util::currentTimeMs();
+            runLayoutPass(ls);
+            passMs = util::currentTimeMs() - tPass;
             traceLayoutSignalled();
             layoutSignaled = true;
             noteHoverRecheck();
         }
-        rec.tickMs = util::currentTimeMs() - tPhase;
+        // The pass is the record's layoutWait (traceLayoutClaimed), not tick.
+        rec.tickMs = util::currentTimeMs() - tPhase - passMs;
 
         renderAndPresentFrame(frameStart, now, wallFrameDtMs, layoutSignaled, baseWasDirty);
         traceFrameEnd();
@@ -668,6 +653,29 @@ void Engine::removeModalEventWatch() {
     if (eventLoop_) eventLoop_->setModalWindowEventHook(nullptr);
 }
 
+void Engine::drainDocumentFrees() {
+    auto drain = [](dom::Document* doc) {
+        if (doc && !doc->isStructureDirty()) doc->drainPendingFrees();
+    };
+    drain(document_.get());
+    for (auto& d : iframeDocs_)
+        if (d) drain(d->document.get());
+    for (auto& h : windowHosts_)
+        if (h) drain(h->document.get());
+    for (auto& sys : systemDocs_) drain(sys.document.get());
+}
+
+size_t Engine::pendingDocumentFrees() const {
+    size_t n = document_ ? document_->pendingFreeCount() : 0;
+    for (auto& d : iframeDocs_)
+        if (d && d->document) n += d->document->pendingFreeCount();
+    for (auto& h : windowHosts_)
+        if (h && h->document) n += h->document->pendingFreeCount();
+    for (auto& sys : systemDocs_)
+        if (sys.document) n += sys.document->pendingFreeCount();
+    return n;
+}
+
 void Engine::flushLayoutForRead(dom::Document* doc) {
     if (!doc || !textMetrics_ || !doc->isDirty() || !doc->documentElement()) return;
     if (doc->layoutIsCurrent()) return;
@@ -693,7 +701,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             if (!frame || frame->document.get() != doc) continue;
             width  = static_cast<float>(frame->boxW);
             height = static_cast<float>(frame->boxH);
-            hovered = frame->hoveredElement;
+            hovered = frame->hoveredElement.get();
             found = true;
             break;
         }
@@ -701,7 +709,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             if (!host || host->pendingClose || host->document.get() != doc) continue;
             width  = static_cast<float>(host->boxW);
             height = static_cast<float>(host->boxH);
-            hovered = host->hoveredElement;
+            hovered = host->hoveredElement.get();
             found = true;
             break;
         }
@@ -714,7 +722,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     dom::Element* previousHover = hoveredElement_.get();
     layout::ElementRefAdapter::setHoveredElement(hovered);
     // A transition or animation this resolve starts starts now, on the
-    // scaled clock, as one the layout thread starts does (it hands the
+    // scaled clock, as one the frame's layout pass starts does (it hands the
     // document its pass's time). The document still held the last pass's: a
     // page idle for a while (a tooltip's timer) started a 120 ms fade-in
     // hundreds of ms in the past, finished at its first tick, and left the

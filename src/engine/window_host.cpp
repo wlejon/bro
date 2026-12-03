@@ -151,8 +151,11 @@ void Engine::processPendingWindowHosts() {
     // Creates. A create that fails closes the handle the same way an OS
     // close would (registry entry removed), so no forever-pending window.
     std::vector<uint64_t> failed;
-    for (auto& hptr : windowHosts_) {
-        WindowHost* h = hptr.get();
+    // By index: createWindowHostDoc runs the child's scripts, and one that
+    // calls window.open appends to windowHosts_ (its host is created in this
+    // same pass). Each host is its own allocation, so `h` stays valid.
+    for (size_t i = 0; i < windowHosts_.size(); ++i) {
+        WindowHost* h = windowHosts_[i].get();
         if (!h->pendingCreate) continue;
         h->pendingCreate = false;
 
@@ -241,6 +244,9 @@ void Engine::processPendingWindowHosts() {
             }
         }
     }
+    // The raster thread is idle here: drop the hosts just destroyed from what
+    // it replays.
+    rebuildRasterWindowHosts();
 }
 
 // A windowed host on the Vulkan context gets its own swapchain and presenter.
@@ -305,6 +311,7 @@ void Engine::destroyAllWindowHosts() {
         h->published.clear();
         bro::bronze_host::windowHostNotifyClosed(id);
     }
+    rasterWindowHosts_.clear();
     windowHosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
     focusedHostId_ = 0;
 }
@@ -370,9 +377,9 @@ void Engine::handleHostFocusChanged(uint32_t sdlWindowId, bool focused) {
     if (!focused) {
         // Dropping the pointer state avoids a stuck :hover / half-finished
         // click streak when the pointer leaves with the focus.
-        if (host->hoveredElement) {
-            host->hoveredElement->markDirty();
-            host->hoveredElement = nullptr;
+        if (host->hoveredElement.held()) {
+            if (dom::Element* prev = host->hoveredElement.get()) prev->markDirty();
+            host->hoveredElement.reset();
             uiDirty_ = true;
         }
         host->pressedButtons = 0;
@@ -492,8 +499,7 @@ void Engine::createWindowHostDoc(WindowHost& h, SubDocSource& source) {
 
 void Engine::teardownWindowHostDoc(WindowHost& h) {
     if (!h.document) return;
-    h.hoveredElement = nullptr;
-    h.activeElement = nullptr;
+    h.hoveredElement.reset();
     teardownSubDoc(windowHostSubDoc(h));
 }
 

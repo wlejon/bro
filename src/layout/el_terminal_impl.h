@@ -24,7 +24,7 @@ struct ElTerminal::Impl {
     double frameOutputMs = 0.0;  // when `frame` was published (the flight recorder's latency stamps)
 
     // The element's font and the cell metrics measured from it. Read by
-    // getContentSize() on the layout thread too, hence the lock.
+    // getContentSize() during layout too, hence the lock.
     mutable std::mutex fontMu;
     std::string family = "monospace";
     float size = 14.0f;
@@ -59,7 +59,7 @@ struct ElTerminal::Impl {
 
     // The layer (el_terminal_layer.cpp).
     std::shared_ptr<TermLayer> layer;
-    std::atomic<bool> layerDirty{true};  // refreshFont() may set it from the layout thread
+    std::atomic<bool> layerDirty{true};  // refreshFont() may set it during layout
     uint64_t records = 0;
 
     // Colours (el_terminal_theme.cpp): the palette last given to the

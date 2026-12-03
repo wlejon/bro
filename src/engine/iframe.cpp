@@ -45,7 +45,7 @@ static void collectIframes(dom::Element* el, std::vector<dom::Element*>& out) {
 
 Engine::IframeDoc* Engine::iframeDocForElement(const dom::Element* el) {
     for (auto& d : iframeDocs_)
-        if (d->element == el) return d.get();
+        if (el && d->element.get() == el) return d.get();
     return nullptr;
 }
 
@@ -68,7 +68,8 @@ void Engine::syncIframes() {
     // Tear down sub-docs whose <iframe> element has left the tree.
     for (auto it = iframeDocs_.begin(); it != iframeDocs_.end();) {
         bool present = false;
-        for (auto* f : frames) if (f == (*it)->element) { present = true; break; }
+        dom::Element* frameEl = (*it)->element.get();
+        for (auto* f : frames) if (frameEl && f == frameEl) { present = true; break; }
         if (!present) {
             // Hand the GPU surface to its owning context before the IframeDoc
             // (and with it the surface) is destroyed on this thread — see
@@ -121,8 +122,9 @@ void Engine::syncIframes() {
 // sub-document's CSS @media rules or its realm's matchMedia lists. This is the
 // iframe counterpart of syncWindowHostBox().
 void Engine::syncIframeBox(IframeDoc& d) {
-    if (!d.element || !d.document) return;
-    auto& lb = d.element->layoutBox();
+    dom::Element* frameEl = d.element.get();
+    if (!frameEl || !d.document) return;
+    auto& lb = frameEl->layoutBox();
     // A not-yet-laid-out element measures 0; keep the creation-time fallback
     // rather than collapsing the sub-document to nothing.
     if (lb.contentRect.width <= 0 || lb.contentRect.height <= 0) return;
@@ -141,7 +143,7 @@ void Engine::syncIframeBox(IframeDoc& d) {
     // flush() (which never records iframe layers) would otherwise never see the
     // change events. resolveStyles() consumes the flag.
     if (textMetrics_) {
-        layout::ElementRefAdapter::setHoveredElement(d.hoveredElement);
+        layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
         d.document->resolveStyles();
         d.document->performLayout(static_cast<float>(w), static_cast<float>(h),
                                   *textMetrics_);
@@ -170,7 +172,7 @@ void Engine::createIframeDoc(dom::Element* el, const std::string& srcAttr) {
 
     auto doc = std::make_unique<IframeDoc>();
     IframeDoc* dp = doc.get();
-    dp->element = el;
+    dp->element.assign(el->document(), el);
     dp->id = nextIframeId_++;
     dp->src = source.resolvedSrc;
 
@@ -242,7 +244,9 @@ bool Engine::reloadIframeForDocument(const dom::Document* doc) {
     if (!doc) return false;
     for (auto& d : iframeDocs_) {
         if (d && d->document.get() == doc) {
-            reloadIframe(d->element);
+            dom::Element* frameEl = d->element.get();
+            if (!frameEl) return false;
+            reloadIframe(frameEl);
             return true;
         }
     }
@@ -293,7 +297,7 @@ void Engine::processPendingIframeReloads() {
         render::SkiaImageRef salvagedGpuFrame;
         bool haveSalvage = false;
         for (auto it = iframeDocs_.begin(); it != iframeDocs_.end(); ++it) {
-            if ((*it)->element == el) {
+            if (el && (*it)->element.get() == el) {
                 salvaged = std::move((*it)->surface);
                 salvagedSpare = std::move((*it)->spare);
                 salvagedW = (*it)->surfW;
@@ -376,7 +380,7 @@ bool Engine::tickIframes(double nowMs) {
 // main renderer, headless).
 void Engine::teardownIframeDoc(IframeDoc* doc) {
     if (!doc) return;
-    if (doc->element) doc->element->setIframeDoc(nullptr, 0);
+    if (dom::Element* frameEl = doc->element.get()) frameEl->setIframeDoc(nullptr, 0);
     teardownSubDoc(iframeSubDoc(*doc));
 }
 

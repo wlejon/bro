@@ -56,10 +56,11 @@ dom::Element* Engine::iframeSetHover(dom::Element* frameEl, float docX, float do
     if (!dp->document) return nullptr;
     dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
     dom::Element* sub = iframeHitTest(dp, docX - box.x, docY - box.y);
-    if (sub != dp->hoveredElement) {
-        if (dp->hoveredElement) dp->hoveredElement->markDirty();
+    dom::Element* prev = dp->hoveredElement.get();
+    if (sub != prev || (!sub && dp->hoveredElement.held())) {
+        if (prev) prev->markDirty();
         if (sub) sub->markDirty();
-        dp->hoveredElement = sub;
+        dp->hoveredElement.assign(dp->document.get(), sub);
         uiDirty_ = true;
     }
     return sub;
@@ -88,9 +89,9 @@ void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, flo
     if (target == prevHover) return;
     if (prevHover && prevHover->iframeDoc()) {
         auto* pdp = static_cast<IframeDoc*>(prevHover->iframeDoc());
-        if (pdp->hoveredElement) {
-            pdp->hoveredElement->markDirty();
-            pdp->hoveredElement = nullptr;
+        if (pdp->hoveredElement.held()) {
+            if (dom::Element* prevSub = pdp->hoveredElement.get()) prevSub->markDirty();
+            pdp->hoveredElement.reset();
             uiDirty_ = true;
         }
     }
@@ -142,7 +143,7 @@ void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, flo
     }
     hoveredElement_.assign(document_.get(), target);
     // Script's selector queries (matches(':hover'), querySelector) run on
-    // this thread and read its hovered element; the layout thread has its own.
+    // this thread and read its hovered element.
     layout::ElementRefAdapter::setHoveredElement(target);
 }
 
@@ -169,7 +170,7 @@ void Engine::recheckHover() {
             continue;
         WindowHost& h = *hp;
         hostSetHover(h, windowHostHitTest(h, h.lastMouseX, h.lastMouseY), h.lastMouseX, h.lastMouseY, 0.0f, 0.0f);
-        windowHostUpdateCursor(h, h.hoveredElement);
+        windowHostUpdateCursor(h, h.hoveredElement.get());
     }
 
     if (!pointerInWindow_ || pressedButtons_ != 0 || !pointerCaptures_.empty() || lockedElement_.held()) return;

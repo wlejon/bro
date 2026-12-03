@@ -5,9 +5,9 @@
 // know why an animation stuttered asks for the last few seconds after the
 // fact (bro-ctl trace) instead of having had to arm something beforehand.
 //
-// A record says where the frame's wall time went (input, JS, waiting on the
-// layout thread, recording, compositing, the GPU wait, the commit and the
-// wait for the flip), what the layout and raster threads did for it, whether
+// A record says where the frame's wall time went (input, JS, the layout pass,
+// recording, compositing, the GPU wait, the commit and the wait for the
+// flip), what the layout pass and the raster thread did for it, whether
 // it presented and on which vblank (the kernel's flip timestamp and vblank
 // counter, under DRM), and which generation of content it showed: the
 // animation time that content was laid out at. Those last two are what
@@ -35,7 +35,7 @@ struct FrameRecord {
     double inputMs = 0.0;      // seat, libinput dispatch (JS handlers), compositor clients
     double tickMs = 0.0;       // timers, rAF, observers (the frame seam's JS) + world tick
     double jsMs = 0.0;         // of tickMs: the frame callbacks alone
-    double layoutWaitMs = 0.0; // blocked on the layout thread's pass
+    double layoutWaitMs = 0.0; // the layout pass: style + animation tick + layout
     double recordMs = 0.0;     // display-list record + layer bookkeeping
     double compositeMs = 0.0;  // canvas raster + composite recording (CPU side)
     double presentMs = 0.0;    // presentCurrentFrame: submit, GPU wait, commit, flip wait
@@ -48,7 +48,7 @@ struct FrameRecord {
     // finish, 32 a sweep slice.
     uint8_t gcWork = 0;
 
-    // Layout thread, for a pass this frame waited on.
+    // The layout pass this frame ran.
     double styleMs = 0.0;
     double layoutPassMs = 0.0;
     double animTickMs = 0.0;

@@ -353,6 +353,10 @@ public:
 
     scene::SceneGraph* createSceneContext(dom::Element* canvas);
     size_t sceneContextCount() const;
+    /// Freed DOM subtrees not yet destroyed, across the app document, its
+    /// iframes, its window hosts and the system documents (each drains at
+    /// the frame after it lays out).
+    size_t pendingDocumentFrees() const;
     /// `version` 1 is a getContext('webgl') context (WebGLRenderingContext).
     webgl::WebGL2RenderingContext* createWebGL2Context(dom::Element* canvas,
                                                        const webgl::ContextAttributes& attributes = {},

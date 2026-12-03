@@ -51,7 +51,6 @@ void Engine::runDrm() {
     rasterReady_.store(false, std::memory_order_relaxed);
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
-    layoutThread_ = std::thread(&Engine::layoutThreadFunc, this);
     rasterThread_ = std::thread(&Engine::rasterThreadFunc, this);
     rasterReady_.wait(false, std::memory_order_acquire);
     startControl();
@@ -102,11 +101,10 @@ void Engine::drmFrame() {
     traceFrameBegin(frameStart);
     FrameRecord& rec = frameTrace_->current();
 
-    drmDrainLayoutEvents();
     double t = util::currentTimeMs();
     rec.eventsMs = t - frameStart;
 
-    // Agent control commands, while the layout thread is idle (docs/agent-control.md).
+    // Agent control commands, between layout passes (docs/agent-control.md).
     control_->pump();
     double t1 = util::currentTimeMs();
     rec.controlMs = t1 - t;
@@ -116,7 +114,7 @@ void Engine::drmFrame() {
         framePresenter_->waitUntilIdle();
         processPendingAppReload();
     }
-    if (document_ && !document_->isStructureDirty()) document_->drainPendingFrees();
+    drainDocumentFrees();
 
     pumpAppInstances();
     pumpVideoEvents();
@@ -262,7 +260,6 @@ void Engine::drmPaceNextFrame(double frameStart) {
 
 bool Engine::drmDispatchBetweenFrames() {
 #ifdef __linux__
-    drmDrainLayoutEvents();  // the layout pass this frame signalled is done
     const bool wasDirty = document_ && document_->isDirty();
     control_->pump();
     drmPollPlatform();
@@ -302,26 +299,6 @@ void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
     (void)vblankMs;
     (void)sequence;
 #endif
-}
-
-// Transition / animation events the layout thread produced last pass.
-void Engine::drmDrainLayoutEvents() {
-    if (!layoutPipeline_->waitForIdle()) return;
-    updateDocumentHeight();
-    for (auto& ev : transitionManager_.takePendingEvents()) {
-        dom::TransitionEvent tevt(ev.type, true, false);
-        tevt.setPropertyName(ev.name);
-        tevt.setElapsedTime(ev.elapsedTime);
-        tevt.setIsTrusted(true);
-        dispatchEvent(ev.element, tevt);
-    }
-    for (auto& ev : animationManager_.takePendingEvents()) {
-        dom::AnimationEvent aevt(ev.type, true, false);
-        aevt.setAnimationName(ev.name);
-        aevt.setElapsedTime(ev.elapsedTime);
-        aevt.setIsTrusted(true);
-        dispatchEvent(ev.element, aevt);
-    }
 }
 
 // Seat (VT switches), libinput, then the compositor's client events.
@@ -397,8 +374,8 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     return now;
 }
 
-// Hands the layout thread a pass when the document (or an animation, or a
-// scene's HTML nodes) needs one and both pipelines are idle.
+// Runs the layout pass when the document (or an animation, or a scene's HTML
+// nodes) needs one and the raster thread is idle.
 bool Engine::drmSignalLayout(bool baseWasDirty) {
     const bool animActive = layoutPipeline_->animationsActive();
     bool sceneHtmlDirty = false;
@@ -424,7 +401,7 @@ bool Engine::drmSignalLayout(bool baseWasDirty) {
     ls.animationsActive = animActive;
     ls.hoveredElement = hoveredElement_.get();
     ls.timeMs = engineNowMs_;
-    layoutPipeline_->signalLayout(ls);
+    runLayoutPass(ls);
     traceLayoutSignalled();
     return true;
 }

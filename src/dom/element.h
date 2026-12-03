@@ -273,8 +273,7 @@ public:
     // in an earlier epoch than an element's stamp is stale. Its scroll offset
     // stamps its ancestors only. The walk stops at an ancestor already
     // stamped this epoch, whose ancestors were stamped by the same walk.
-    // Atomic: the layout thread stamps restyles and box changes, the main
-    // thread marks.
+    // The layout pass stamps restyles and box changes, script marks.
     void notePaintChanged();
     uint64_t paintStamp() const { return paintStamp_.load(std::memory_order_relaxed); }
     // The epoch a stamp written now carries. Each draw pass advances it first,

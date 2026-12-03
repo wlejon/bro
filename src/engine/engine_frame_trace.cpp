@@ -64,6 +64,7 @@ void Engine::traceLayoutClaimed() {
     r.styleMs = layoutPassTimes_.styleMs;
     r.layoutPassMs = layoutPassTimes_.layoutMs;
     r.animTickMs = layoutPassTimes_.animTickMs;
+    r.layoutWaitMs = r.styleMs + r.animTickMs + r.layoutPassMs;
     r.activeAnimations = layoutPassTimes_.activeAnimations;
     r.promotedElements = layoutPassTimes_.promoted;
     r.layoutPerformed = layoutPassTimes_.layoutPerformed;
@@ -105,7 +106,7 @@ void Engine::traceFrameEnd() {
     }
     r.contentGen = contentGenShown_;
     r.contentTimeMs = contentTimeShown_;
-    // Headless has no layout thread; its step set the flag as it ticked.
+    // Headless's advanceTime has no layout pipeline; its step set the flag as it ticked.
     if (layoutPipeline_) r.animating = layoutPipeline_->animationsActive() || layoutPipeline_->promotedActive();
     // A KMS frame's flip fills in its vblank when it lands (drmFlipLanded),
     // usually before this, sometimes during the next frame.

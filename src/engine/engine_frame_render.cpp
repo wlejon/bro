@@ -31,6 +31,25 @@
 
 namespace bro::engine {
 
+// The transitionend/animationend (and start/iteration/cancel) events the app
+// document's last layout pass queued, dispatched once the pass is claimed.
+void Engine::dispatchPendingCssEvents() {
+    for (auto& ev : transitionManager_.takePendingEvents()) {
+        dom::TransitionEvent tevt(ev.type, true, false);
+        tevt.setPropertyName(ev.name);
+        tevt.setElapsedTime(ev.elapsedTime);
+        tevt.setIsTrusted(true);
+        dispatchEvent(ev.element, tevt);
+    }
+    for (auto& ev : animationManager_.takePendingEvents()) {
+        dom::AnimationEvent aevt(ev.type, true, false);
+        aevt.setAnimationName(ev.name);
+        aevt.setElapsedTime(ev.elapsedTime);
+        aevt.setIsTrusted(true);
+        dispatchEvent(ev.element, aevt);
+    }
+}
+
 FramePresenter::Snapshot Engine::buildRasterSnapshot() const {
     FramePresenter::Snapshot s;
     s.vpWidth     = viewportWidth_;
@@ -47,14 +66,13 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
                                    bool layoutSignaled, bool baseWasDirty) {
     double tRaster = util::currentTimeMs();
 
-    double layoutWaitMs = 0.0;
+    // The layout pass this frame ran (runLayoutPass, before this), for the
+    // frame stats: style, the animation tick and layout.
+    double layoutPassMs = 0.0;
     if (layoutSignaled) {
-        double tWait = util::currentTimeMs();
-        bool layoutClaimed = layoutPipeline_->waitClaimDone();
-        layoutWaitMs = util::currentTimeMs() - tWait;
-        frameTrace_->current().layoutWaitMs = layoutWaitMs;
-        if (layoutClaimed) {
+        if (layoutPipeline_->claimDone()) {
             traceLayoutClaimed();
+            layoutPassMs = frameTrace_->current().layoutWaitMs;
             updateDocumentHeight();
 
             if (document_ && !document_->scrollToBottomElements().empty()) {
@@ -80,20 +98,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
                 }
             }
 
-            for (auto& ev : transitionManager_.takePendingEvents()) {
-                dom::TransitionEvent tevt(ev.type, true, false);
-                tevt.setPropertyName(ev.name);
-                tevt.setElapsedTime(ev.elapsedTime);
-                tevt.setIsTrusted(true);
-                dispatchEvent(ev.element, tevt);
-            }
-            for (auto& ev : animationManager_.takePendingEvents()) {
-                dom::AnimationEvent aevt(ev.type, true, false);
-                aevt.setAnimationName(ev.name);
-                aevt.setElapsedTime(ev.elapsedTime);
-                aevt.setIsTrusted(true);
-                dispatchEvent(ev.element, aevt);
-            }
+            dispatchPendingCssEvents();
 
             syncAllIframeBoxes();
             deliverMediaQueryChangesAllRealms();
@@ -215,8 +220,8 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
     auto layers = framePresenter_->currentLayers();
 
     frameTrace_->current().recordMs = util::currentTimeMs() - tRecord;
-    frameStats_.accumRasterMs += (util::currentTimeMs() - tRaster) - layoutWaitMs;
-    frameStats_.accumLayoutMs += layoutWaitMs;
+    frameStats_.accumRasterMs += util::currentTimeMs() - tRaster;
+    frameStats_.accumLayoutMs += layoutPassMs;
 
     double tGpu = util::currentTimeMs();
 

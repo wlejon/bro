@@ -117,9 +117,11 @@ bool Engine::navigateDocument(dom::Document* doc, const std::string& url) {
         return true;
     }
     if (IframeDoc* frame = iframeForDocument(doc)) {
-        iframeNavigations_[frame->element] = path + url.substr(std::min(url.size(), url.find_first_of("?#")));
-        reloadIframe(frame->element);
-        return true;
+        if (dom::Element* frameEl = frame->element.get()) {
+            iframeNavigations_[frameEl] = path + url.substr(std::min(url.size(), url.find_first_of("?#")));
+            reloadIframe(frameEl);
+            return true;
+        }
     }
     LOG_WARN("navigation to '%s': this document cannot navigate", url.c_str());
     return false;

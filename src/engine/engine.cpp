@@ -336,8 +336,8 @@ void Engine::pumpVideoEvents() {
         // Paint-dirty: a playing video changes pixels, never geometry, so it
         // must not drag the document through a layout pass on every frame.
         document_->markPaintDirty();
-        // markDirty alone isn't enough in the windowed main loop: if the
-        // layout thread is already idle, nothing sets uiDirty_ so the
+        // markDirty alone isn't enough in the windowed main loop: if no
+        // layout pass runs this frame, nothing sets uiDirty_ so the
         // raster signal path is skipped. Set uiDirty_ directly so the
         // "no layout this frame" branch at engine.cpp still signals raster.
         uiDirty_ = true;

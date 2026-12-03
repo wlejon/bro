@@ -257,7 +257,8 @@ fact. A record holds:
 
 - main-thread phases (ms): `events` (transition/animation events), `control`
   (agent commands and their input), `misc`, `input` (libinput, seat, client
-  windows), `tick` (timers, rAF, observers; `js` of it), `layoutWait`,
+  windows), `tick` (timers, rAF, observers; `js` of it), `layoutWait` (the
+  layout pass: style, the animation tick and layout),
   `record`, `composite`, `present` (with `gpuWait` and `flipWait`), and
   `pacingWait`, then `gc` (the JS heap collected between frames, after the
   present; `gcWork` names what ran: `minor`, `full`, or an incremental

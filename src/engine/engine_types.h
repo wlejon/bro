@@ -19,7 +19,7 @@ namespace bro::engine {
 /// Insets reserved by engine UI around the app document.
 struct ContentInsets { int top = 0, right = 0, bottom = 0, left = 0; };
 
-/// Loaded custom font data for registering on layout thread's renderer
+/// Loaded custom font data, registered on the raster thread's renderer
 struct LoadedFont {
     std::string family;
     // The file's bytes, one copy shared by every renderer the face is

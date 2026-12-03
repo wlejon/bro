@@ -18,7 +18,7 @@ namespace bro::engine {
 struct SubDocRef {
     std::vector<std::unique_ptr<canvas::CanvasScene>>& canvasScenes;
     std::unique_ptr<dom::Document>& document;
-    dom::Element*& hoveredElement;
+    dom::ElementHandle& hoveredElement;
     int& boxW;
     int& boxH;
     render::CommandBuffer& cmdBuffer;

@@ -28,7 +28,7 @@ std::vector<PendingLoad>& pending() {
 }
 
 uint64_t g_lastSettled = 0;
-// (Read by the layout thread's record too: a window's is never held.)
+// (Read by a window's record too: a window's is never held.)
 std::atomic<int> g_paintWaits{0};
 
 void queueEvent(dom::Element* el, bool ok) {

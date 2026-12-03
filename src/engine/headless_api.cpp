@@ -149,24 +149,9 @@ void Engine::flush() {
     syncAllIframeBoxes();
     deliverMediaQueryChangesAllRealms();
 
-    for (auto& ev : transitionManager_.takePendingEvents()) {
-        dom::TransitionEvent tevt(ev.type, true, false);
-        tevt.setPropertyName(ev.name);
-        tevt.setElapsedTime(ev.elapsedTime);
-        tevt.setIsTrusted(true);
-        dispatchEvent(ev.element, tevt);
-    }
-    for (auto& ev : animationManager_.takePendingEvents()) {
-        dom::AnimationEvent aevt(ev.type, true, false);
-        aevt.setAnimationName(ev.name);
-        aevt.setElapsedTime(ev.elapsedTime);
-        aevt.setIsTrusted(true);
-        dispatchEvent(ev.element, aevt);
-    }
+    dispatchPendingCssEvents();
 
-    if (document_ && !document_->isStructureDirty()) {
-        document_->drainPendingFrees();
-    }
+    drainDocumentFrees();
 
     recordIframeLayers();
     recordWindowHostLayers();

@@ -123,9 +123,9 @@ public:
 
     // Queue a node for deletion. The node is detached from ownedNodes_ and
     // held in pendingFrees_ until drainPendingFrees() runs. Deferral is
-    // required because the raster/layout threads may still hold pointers
-    // into the DOM from an in-flight traversal — freeing synchronously
-    // while they read would crash. Called after removal from tree + JS
+    // required because the document's last layout and the traversal under
+    // way may still hold pointers to it — freeing synchronously while they
+    // read would crash. Called after removal from tree + JS
     // wrapper invalidation.
     void freeNode(Node* node);
 
@@ -204,9 +204,11 @@ public:
     // across frames to learn that trees were built without walking them.
     static uint64_t nodeAllocations() { return s_nodeAllocations; }
 
-    // Destroy any nodes queued by freeNode(). Caller must guarantee no
-    // other thread is reading the DOM (layout + raster both idle).
+    // Destroy any nodes queued by freeNode(). Caller must guarantee nothing
+    // still reads them: the document laid out since they left it.
     void drainPendingFrees();
+    // Subtrees queued by freeNode() and not yet destroyed.
+    size_t pendingFreeCount() const { return pendingFrees_.size(); }
 
     // Visit every Element whose memory is still alive in this document — both
     // owned nodes and nodes queued in pendingFrees_ (with their subtrees).

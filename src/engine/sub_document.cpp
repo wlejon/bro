@@ -244,7 +244,7 @@ bool tickSubDoc(SubDocRef d, double /*nowMs*/) {
         // nothing records it (a headless advanceTime, a minimized window):
         // what changed is resolved and they are ticked as the record would.
         // The record resolves it again; the document stays dirty for it.
-        layout::ElementRefAdapter::setHoveredElement(d.hoveredElement);
+        layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
         d.document->resolveStyles();
         d.animations.tick(d.document.get(), d.document->animationTime());
         d.animations.markForNextPass();
@@ -267,14 +267,14 @@ void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
     // also kept the frame loop busy (tickSubDoc).
     if (d.document && d.document->documentElement() && d.cmdBuffer.commandCount() > 0 &&
         !d.document->isDirty() && d.recorded.boxW == d.boxW && d.recorded.boxH == d.boxH &&
-        d.recorded.hovered == d.hoveredElement &&
+        d.recorded.hovered == d.hoveredElement.get() &&
         std::none_of(d.canvasScenes.begin(), d.canvasScenes.end(),
                      [](const auto& s) { return s && s->isDirty(); }))
         return;
     d.cmdBuffer.clear();
     d.recorded.needsReplay = true;
     if (!d.document || !d.document->documentElement()) return;
-    layout::ElementRefAdapter::setHoveredElement(d.hoveredElement);
+    layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
     d.document->resolveStyles();
     // Its transitions and animations, after the resolve that starts them (as
     // the app's layout pass ticks its own), at the time it resolved at.
@@ -304,7 +304,7 @@ void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
     d.animations.markForNextPass();
     d.recorded.boxW = d.boxW;
     d.recorded.boxH = d.boxH;
-    d.recorded.hovered = d.hoveredElement;
+    d.recorded.hovered = d.hoveredElement.get();
 }
 
 static void replayBufferWithInlineCanvas(render::SkiaRenderer* renderer,

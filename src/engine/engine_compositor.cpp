@@ -553,6 +553,7 @@ void Engine::replayIframeLayers(render::SkiaRenderer* renderer) {
 // iframe sub-document but sized to the OS window's client area rather than an
 // element box. Runs in the same raster-idle record block.
 void Engine::recordWindowHostLayers() {
+    rebuildRasterWindowHosts();
     if (windowHosts_.empty() || !recordingRenderer_ || !drawTraversal_) return;
     for (auto& h : windowHosts_) {
         if (!h->document || h->pendingClose) continue;
@@ -569,14 +570,22 @@ void Engine::recordWindowHostLayers() {
     }
 }
 
+// Main thread, raster idle (the record block, and processPendingWindowHosts
+// before a host it closes is destroyed): the hosts the next replay draws.
+void Engine::rebuildRasterWindowHosts() {
+    rasterWindowHosts_.clear();
+    for (auto& h : windowHosts_)
+        if (!h->pendingClose) rasterWindowHosts_.push_back(h.get());
+}
+
 // Raster thread: replay each host document into its window-sized surface ->
 // WindowHost::published, which compositeWindowHosts() presents on that host's
-// window.
+// window. It walks rasterWindowHosts_, never windowHosts_, which script may be
+// appending to meanwhile.
 void Engine::replayWindowHostLayers(render::SkiaRenderer* renderer) {
     if (!renderer) return;
     const float appScale = renderer->deviceScale();
-    for (auto& h : windowHosts_) {
-        if (h->pendingClose) continue;
+    for (WindowHost* h : rasterWindowHosts_) {
         renderer->setDeviceScale(h->renderScale);
         replaySubDoc(windowHostSubDoc(*h), renderer);
     }

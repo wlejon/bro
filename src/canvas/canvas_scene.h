@@ -178,7 +178,7 @@ public:
     /// Set the canvas's intrinsic bitmap size (HTML canvas.width/height).
     /// When non-zero, takes precedence over layout-derived size — the surface
     /// resizes the moment the JS attribute is set, without waiting for the
-    /// layout thread to publish a new content rect. Pass 0 to clear back to
+    /// next layout pass to publish a new content rect. Pass 0 to clear back to
     /// layout-driven sizing. Atomic so the raster thread reads consistently.
     void setIntrinsicSize(int w, int h) {
         intrinsicW_.store(w, std::memory_order_relaxed);

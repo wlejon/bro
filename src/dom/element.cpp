@@ -768,7 +768,7 @@ void Element::markDirty() {
 
 void Element::markPaintDirty() {
     // Element still re-resolves (dirty_), but the document is only paint-dirtied
-    // so the layout thread can skip the full layoutTree() pass unless the
+    // so the layout pass can skip the full layoutTree() pass unless the
     // re-resolve turns up an actual geometry change (promoteLayoutDirty).
     dirty_ = true;
     selectorDirty_ = true;   // class / id — descendant rules may re-match

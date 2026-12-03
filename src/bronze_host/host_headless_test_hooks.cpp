@@ -332,6 +332,14 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         return createSceneGraphValue(sg, el);
     });
 
+    // Freed DOM subtrees waiting to be destroyed, over every document the
+    // engine runs (Engine::pendingDocumentFrees).
+    host.def("pendingDocumentFrees", 0, [](Value, std::span<const Value>) {
+        auto* eng = hostEngine();
+        if (!eng) return ev::throwError("__host: no Engine for this realm");
+        return ev::fromDouble(static_cast<double>(eng->pendingDocumentFrees()));
+    });
+
     host.def("sceneLink", 1, [](Value, std::span<const Value> a) {
         if (a.empty()) return ev::throwTypeError("__host.sceneLink(canvas)");
         auto* el = hostElementOf(a[0]);

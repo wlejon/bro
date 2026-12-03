@@ -174,7 +174,7 @@ void ElTerminal::setTheme(const Theme& t) {
 void ElTerminal::setOptions(const Options& o) {
     Impl& m = *impl_;
     {
-        // refreshFont() reads `ligatures` on the layout thread too.
+        // refreshFont() reads `ligatures` during layout too.
         std::lock_guard<std::mutex> g(m.fontMu);
         options_ = o;
         options_.minimumContrast = std::clamp(o.minimumContrast, 1.0f, 21.0f);

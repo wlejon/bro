@@ -145,8 +145,9 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
             // Frames and appviews are hosted by the app's own document only
             // (Engine::syncIframes).
             setup.parent = &appCompartment();
-            setup.hostElement = f->element;
-            if (f->element && (f->element->tagName() == "appview" || f->element->tagName() == "APPVIEW")) {
+            dom::Element* frameEl = f->element.get();
+            setup.hostElement = frameEl;
+            if (frameEl && (frameEl->tagName() == "appview" || frameEl->tagName() == "APPVIEW")) {
                 setup.kind = CompartmentKind::AppView;
                 prepareAppView(engine, setup);
             } else {

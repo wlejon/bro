@@ -64,8 +64,8 @@ struct ElementTransitions {
     std::vector<std::pair<std::string, std::string>> completed;
 };
 
-// Queued CSS event for thread-safe dispatch.
-// Events are queued on the layout thread, then drained on the main thread.
+// Queued CSS event: queued by the layout pass's tick, dispatched once the
+// frame claims the pass (outside the pass, where a listener may change anything).
 struct PendingCSSEvent {
     dom::Element* element;
     std::string type;   // "transitionstart", "transitionend", "animationstart", etc.

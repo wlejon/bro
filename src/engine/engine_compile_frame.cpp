@@ -70,8 +70,8 @@ void Engine::drawBootFrame() {
         handleResize(winW, winH);
     }
 
-    // The layout thread owns the document while it runs; a reload compiles
-    // with it idle, and at boot it has not started.
+    // Not between a layout pass and the frame's claim of it; at boot there
+    // is no pipeline yet.
     if (layoutPipeline_ && !layoutPipeline_->isIdle()) return;
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia || !document_ || !document_->documentElement()) return;

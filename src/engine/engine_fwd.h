@@ -28,6 +28,7 @@ namespace bro::engine {
 
 class Engine;
 class LayoutPipeline;
+struct LayoutPassSnapshot;
 class AudioInference;
 class TerminalLayers;
 class FrameTrace;

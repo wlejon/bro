@@ -92,9 +92,6 @@ void Engine::shutdown() {
     bronze_host::stopBackgroundCompiles();
     bronze::embed::setAtomicsWaitWakeCallback(nullptr, nullptr);
 
-    if (layoutPipeline_) layoutPipeline_->postShutdown();
-    if (layoutThread_.joinable()) layoutThread_.join();
-
     if (framePresenter_) framePresenter_->postShutdown();
     if (rasterThread_.joinable()) rasterThread_.join();
 

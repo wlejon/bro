@@ -171,7 +171,6 @@ void Engine::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
         }
         windowHostDispatchFocus(h, el, nullptr);
         if (h.document) h.document->setActiveElement(nullptr);
-        h.activeElement = nullptr;
         safeStopTextInput(h.window.get());
     }
     if (r.handled) {
@@ -247,9 +246,6 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
 
     ControlContext cctx = windowHostControlContext(h);
     dispatchDocMousePress(cctx, h.mouseState, target, evt, x, y, intent);
-    // dispatchDocMousePress already moved document->activeElement; mirror it
-    // so the keyboard path can read the focus without re-deriving it.
-    h.activeElement = h.document ? h.document->activeElement() : nullptr;
     windowHostUpdateTextInputArea(h);
     windowHostRepaint(h);
 }
@@ -294,13 +290,12 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
                             clickClockMs(),
                             inputConfig_.doubleClickThresholdMs,
                             inputConfig_.doubleClickDistancePx);
-    h.activeElement = h.document ? h.document->activeElement() : nullptr;
     windowHostRepaint(h);
 }
 
 void Engine::hostSetHover(WindowHost& h, dom::Element* target, float x, float y, float xrel, float yrel) {
-    dom::Element* prevHover = h.hoveredElement;
-    if (target == prevHover) return;
+    dom::Element* prevHover = h.hoveredElement.get();
+    if (target == prevHover && (target || !h.hoveredElement.held())) return;
     const int mod = currentModState();
     auto fire = [&](const char* type, dom::Element* el, bool bubbles,
                     dom::Element* related) {
@@ -323,7 +318,7 @@ void Engine::hostSetHover(WindowHost& h, dom::Element* target, float x, float y,
     // the leaving element loses its highlight too.
     if (prevHover) prevHover->markDirty();
     if (target) target->markDirty();
-    h.hoveredElement = target;
+    h.hoveredElement.assign(h.document.get(), target);
     windowHostRepaint(h);
 }
 
@@ -357,7 +352,7 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
     // Per-window CSS cursor. Re-resolved on every move, not just hover
     // changes: a restyle can change the computed cursor with the hit target
     // unchanged.
-    windowHostUpdateCursor(h, h.hoveredElement);
+    windowHostUpdateCursor(h, h.hoveredElement.get());
 
     if (target) {
         dom::MouseEvent moveEvt("mousemove", true, true);
@@ -420,7 +415,6 @@ void Engine::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
     if (auto* prevTa = getElTextarea(activeEl)) prevTa->setFocused(false);
 
     h.document->setActiveElement(nextEl);
-    h.activeElement = nextEl;
     windowHostDispatchFocus(h, activeEl, nextEl);
 
     auto* newInput = getElInput(nextEl);

@@ -11,7 +11,6 @@
 #include "layout/element_ref_adapter.h"
 #include "layout/skia_text_metrics.h"
 #include "platform/window.h"
-#include "render/raster_renderer.h"
 #include "render/skia_backend.h"
 #include "util/log.h"
 #include "util/time.h"
@@ -44,49 +43,20 @@ bool subtreeHasBackdropFilter(const dom::Node* node) {
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Layout thread — owns style resolution + layout computation. Reads DOM tree
-// (read-only after JS phase), writes computedStyle_ + layoutBox_ on each
-// element. No GPU needed — uses CPU-only RasterRenderer for text measurement.
+// The app document's layout pass: style resolution, the animation tick and
+// layout, on the main thread at the point the frame needs it (after the
+// frame's script, before its record). It measures text with the engine's
+// textMetrics_, as the forced layout of a geometry read and every
+// sub-document do.
 // ---------------------------------------------------------------------------
 
-void Engine::layoutThreadFunc() {
-    auto layoutRenderer = std::make_unique<render::RasterRenderer>();
-
-    uint64_t syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
+    if (!textMetrics_) return;
     {
-        std::lock_guard<std::mutex> flk(loadedFontsMu_);
-        for (auto& font : loadedFonts_) {
-            layoutRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
-                                               font.italic);
-        }
-    }
-
-    layout::SkiaTextMetrics layoutTextMetrics(layoutRenderer.get());
-
-    LOG_INFO("Layout thread started");
-
-    while (layoutPipeline_->waitForRequest()) {
-        layoutPipeline_->markBusy();
-        const uint64_t epoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-        if (epoch != syncedFontsEpoch) {
-            std::vector<LoadedFont> fontsCopy;
-            {
-                std::lock_guard<std::mutex> flk(loadedFontsMu_);
-                syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-                fontsCopy = loadedFonts_;
-            }
-            for (auto& font : fontsCopy) {
-                layoutRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
-                                                   font.weight, font.italic);
-            }
-        }
-        auto snap = layoutPipeline_->loadSnapshot();
-
         if (document_) {
             layout::ElementRefAdapter::setHoveredElement(snap.hoveredElement);
-            // bro.time scaled timestamp captured on the main thread at signal
-            // time — NOT this thread's wall clock — so CSS transitions and
-            // animations obey global pause/timescale.
+            // The frame's bro.time scaled timestamp, not the wall clock, so
+            // CSS transitions and animations obey global pause/timescale.
             double now = snap.timeMs;
             document_->setTransitionManager(&transitionManager_, now);
             auto& kfs = document_->cascade().keyframes();
@@ -175,7 +145,7 @@ void Engine::layoutThreadFunc() {
             if (layoutAffecting) {
                 document_->performLayout(static_cast<float>(contentW),
                                          static_cast<float>(contentH),
-                                         layoutTextMetrics);
+                                         *textMetrics_);
                 lastLayoutContentW_ = contentW;
                 lastLayoutContentH_ = contentH;
             }
@@ -190,9 +160,6 @@ void Engine::layoutThreadFunc() {
 
         layoutPipeline_->publishDone();
     }
-
-    layoutRenderer.reset();
-    LOG_INFO("Layout thread stopped");
 }
 
 // ---------------------------------------------------------------------------
@@ -212,32 +179,31 @@ void Engine::rasterThreadFunc() {
     auto rasterRenderer = std::make_unique<render::SkiaRenderer>();
     render::SkiaGpu* gpu = skiaGpu_.get();
     rasterRenderer->setGpu(gpu);
-    uint64_t syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-    {
-        std::lock_guard<std::mutex> flk(loadedFontsMu_);
-        for (auto& font : loadedFonts_) {
-            rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size}, font.weight,
-                                               font.italic);
+    // The page's custom fonts, registered on this renderer when the set
+    // changes (loadedFontsEpoch_), the first pass included.
+    bool fontsSynced = false;
+    uint64_t syncedFontsEpoch = 0;
+    auto syncFonts = [&] {
+        if (fontsSynced && loadedFontsEpoch_.load(std::memory_order_acquire) == syncedFontsEpoch) return;
+        std::vector<LoadedFont> fontsCopy;
+        {
+            std::lock_guard<std::mutex> flk(loadedFontsMu_);
+            syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+            fontsCopy = loadedFonts_;
         }
-    }
+        fontsSynced = true;
+        for (auto& font : fontsCopy) {
+            rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
+                                               font.weight, font.italic);
+        }
+    };
+    syncFonts();
 
     LOG_INFO("Raster thread started");
 
     while (framePresenter_->waitForRequest()) {
         framePresenter_->markBusy();
-        const uint64_t epoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-        if (epoch != syncedFontsEpoch) {
-            std::vector<LoadedFont> fontsCopy;
-            {
-                std::lock_guard<std::mutex> flk(loadedFontsMu_);
-                syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-                fontsCopy = loadedFonts_;
-            }
-            for (auto& font : fontsCopy) {
-                rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
-                                                   font.weight, font.italic);
-            }
-        }
+        syncFonts();
         const double tRaster = util::currentTimeMs();
         auto snap = framePresenter_->loadSnapshot();
 

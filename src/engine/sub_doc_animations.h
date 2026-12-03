@@ -3,7 +3,7 @@
 // A sub-document's CSS transitions, CSS animations and Web Animations (an
 // <iframe>'s, a bro.window.open() window's, a system panel's, laid out in
 // layoutSystemPanels and ticked as a record does). The app document's are the
-// engine's own, ticked by the layout thread's pass; a sub-document is styled
+// engine's own, ticked by the frame's layout pass; a sub-document is styled
 // and laid out on the main thread (recordSubDoc), which ticks these the same
 // way: the resolve starts and samples them at the scaled clock (attach), the
 // tick after it advances them and queues their events, and what is animating
