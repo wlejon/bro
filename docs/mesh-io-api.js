@@ -509,7 +509,108 @@ class SDFGraph {
    */
   evaluateGrid(opts) {}
 
+  // Every query below takes an optional `rootNode` (last argument, or the
+  // `rootNode` option of a config object): evaluate the subtree under that
+  // node instead of the graph's root.
+
+  /**
+   * The surface normal at a point (central differences of the distance).
+   * @param {Array<number>|number} p -  [x,y,z], or three loose numbers.
+   * @param {number} [eps=1e-3]
+   * @returns {number[]} [x, y, z]
+   */
+  evalNormal(p, eps) {}
+
+  /**
+   * Soft shadow factor (1 lit .. 0 shadowed) along `lightDir` from `origin`,
+   * with penumbra sharpness `k`.
+   * @param {Array<number>} origin @param {Array<number>} lightDir
+   * @param {number} [k=16] @param {number} [tMin=0.02] @param {number} [tMax=20]
+   * @param {number} [maxSteps=64]
+   * @returns {number}
+   */
+  softShadow(origin, lightDir, k, tMin, tMax, maxSteps) {}
+
+  /**
+   * Ambient occlusion (1 open .. 0 occluded) sampled `steps` times along
+   * `normal` from `pos`.
+   * @param {Array<number>} pos @param {Array<number>} normal
+   * @param {number} [steps=5] @param {number} [stepSize=0.08] @param {number} [intensity=1.5]
+   * @returns {number}
+   */
+  ambientOcclusion(pos, normal, steps, stepSize, intensity) {}
+
+  /**
+   * Sphere-trace a pinhole camera's image on the GPU.
+   * @param {{width?: number, height?: number, eye?: number[], target?: number[],
+   *          up?: number[], fovY?: number, tMax?: number}} [opts] -  width/height
+   *   1..2048 (default 32), eye [0,0,5], target the origin, fovY 60 degrees,
+   *   tMax 50; plus traceRay's config.
+   * @returns {?{width: number, height: number, hits: Float32Array}} 8 floats a
+   *   pixel, row-major from the top-left, as traceRays packs them; null if
+   *   the GPU trace failed
+   */
+  renderToBuffer(opts) {}
+
+  /**
+   * Mesh the surface, on the GPU for grids of 16^3 cells or more (`gpu`
+   * forces it on or off), else through marchingCubes / surfaceNets.
+   * @param {{mode?: 'marchingCubes'|'surfaceNets', algorithm?: string, gpu?: boolean,
+   *          dims?: number|number[], resolution?: number, dimX?: number, dimY?: number,
+   *          dimZ?: number, bounds?: {min?: number[], max?: number[], size?: number},
+   *          min?: number[], max?: number[], isoLevel?: number, closeBoundary?: boolean,
+   *          computeGradients?: boolean, rootNode?: number}} [opts] -  dims 2..512
+   *   (default 64 a side), bounds [-2, 2] on each axis.
+   * @returns {Mesh}
+   */
+  toMesh(opts) {}
+
+  /**
+   * Change a node's float parameters in place (a radius, a blend radius, an
+   * offset), keeping the graph's shape, so the compiled kernels stay cached.
+   * @param {number} node @param {number} f0 @param {number} [f1] @param {number} [f2] @param {number} [f3]
+   * @returns {boolean} false for a node with no such parameters
+   */
+  updateNode(node, f0, f1, f2, f3) {}
+
+  /** The grid-evaluation compute kernel as SPIR-V. @param {number} [rootNode] @returns {Uint32Array} */
+  compileSpirv(rootNode) {}
+
+  /** The sphere-tracing compute kernel as SPIR-V. @param {Object} [cfg] -  traceRay's config. @param {number} [rootNode] @returns {Uint32Array} */
+  compileRaymarchSpirv(cfg, rootNode) {}
+
+  /** compileSpirv's kernel as Metal Shading Language. @param {number} [rootNode] @returns {string} */
+  compileMsl(rootNode) {}
+
+  /** compileRaymarchSpirv's kernel as Metal Shading Language. @param {Object} [cfg] @param {number} [rootNode] @returns {string} */
+  compileRaymarchMsl(cfg, rootNode) {}
+
+  /**
+   * Verify a compiled kernel: the module parses and is well formed
+   * (structure, dominance, uniform barriers, shared-memory bounds,
+   * portability) and its divisions and square roots are proven safe.
+   * @param {Uint32Array|'raymarch'|'grid'} [what='raymarch'] -  a SPIR-V
+   *   binary, or which of this graph's kernels to compile and check
+   * @param {Object} [cfg] -  traceRay's config, for 'raymarch'
+   * @returns {{ok: boolean, moduleVerified: boolean, parseOk: boolean, structuralOk: boolean,
+   *            dominanceOk: boolean, barriersUniform: boolean, sharedBoundsOk: boolean,
+   *            divSqrtOk: boolean, portabilityOk: boolean, wordCount: number,
+   *            numFunctions: number, numBlocks: number, numInstructions: number,
+   *            hazardCount: number, divisionCount: number, provenSafeDivisions: number,
+   *            diagnostics: string[]}}
+   */
+  auditSpirv(what, cfg) {}
+
 }
+
+// The same queries as functions taking the graph first, on both `bro.mesh`
+// and `bro.scene`: `traceSdfRay(graph, origin, dir, cfg)` is
+// `graph.traceRay(origin, dir, cfg)`, and likewise `compileSdfSpirv`,
+// `compileSdfRaymarchSpirv`, `compileSdfMsl`, `compileSdfRaymarchMsl`,
+// `auditSdfSpirv` (which also takes a bare SPIR-V binary in place of the
+// graph), `evalSdfPoint`, `evalSdfNormal`, `sdfSoftShadow`,
+// `sdfAmbientOcclusion`, `traceSdfRays`, `evaluateSdfGrid`,
+// `renderSdfToBuffer`, `sdfToMesh` and `updateSdfNode`.
 
 /** @returns {SDFGraph} */
 Mesh.createSDF = function() {};

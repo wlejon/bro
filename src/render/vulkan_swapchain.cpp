@@ -90,8 +90,11 @@ bool VulkanSwapchain::init() {
 // Hand the current swapchain's views and present semaphores to the frame ring
 // to destroy once the GPU has finished the frames that used them; the
 // swapchain itself goes the same way (recreate() passes it as oldSwapchain
-// first). Presentation of an old image is ordered before the frame that
-// retires it completes, because later submissions on the queue wait on it.
+// first). The frame ring's ticket covers the submissions, not the presents:
+// a present semaphore is waited on by vkQueuePresentKHR, and with no present
+// fence (VK_EXT_swapchain_maintenance1, not used) nothing says when that wait
+// is done but the present queue going idle. So retiring waits for it, once
+// per resize or recreate, never per frame.
 void VulkanSwapchain::retireSwapchainObjects() {
     VkDevice device = context_.device();
     std::vector<VkImageView> views = std::move(imageViews_);
@@ -101,8 +104,6 @@ void VulkanSwapchain::retireSwapchainObjects() {
     presentSemaphores_.clear();
     images_.clear();
     swapchain_ = VK_NULL_HANDLE;
-    // Wait for any queued/in-flight present operations on the present queue to
-    // finish consuming old binary presentSemaphores_ before destroying them.
     if (!sems.empty() && device != VK_NULL_HANDLE) {
         context_.queue().waitPresentIdle();
     }

@@ -199,14 +199,26 @@ bro.window.getOpacity = function() {};
 bro.window.setOpacity = function(opacity) {};
 
 /**
- * Whether the window is in fullscreen mode.
+ * Whether the window is in fullscreen mode. Settable: `bro.window.fullscreen = true`.
  * @type {boolean}
  */
 bro.window.fullscreen;
 
 /**
- * Toggles fullscreen display mode.
+ * Same as reading `bro.window.fullscreen`.
  * @returns {boolean}
+ */
+bro.window.getFullscreen = function() {};
+
+/**
+ * Same as setting `bro.window.fullscreen`.
+ * @param {boolean} on
+ */
+bro.window.setFullscreen = function(on) {};
+
+/**
+ * Toggles fullscreen display mode.
+ * @returns {boolean} whether the window is fullscreen afterwards
  */
 bro.window.toggleFullscreen = function() {};
 
@@ -216,6 +228,28 @@ bro.window.toggleFullscreen = function() {};
  * @type {boolean}
  */
 bro.window.focused;
+
+/**
+ * Called when the window gains / loses the keyboard focus (one handler each;
+ * null removes it). `addEventListener('focus' | 'blur', fn)` adds listeners
+ * beside it.
+ * @type {?function(): void}
+ */
+bro.window.onfocus;
+/** @type {?function(): void} */
+bro.window.onblur;
+
+/**
+ * Listen for the window gaining or losing the keyboard focus.
+ * @param {'focus'|'blur'} type
+ * @param {function(): void} listener
+ */
+bro.window.addEventListener = function(type, listener) {};
+/**
+ * @param {'focus'|'blur'} type
+ * @param {function(): void} listener
+ */
+bro.window.removeEventListener = function(type, listener) {};
 
 /**
  * Flashes the taskbar/dock button to request user attention until focused.

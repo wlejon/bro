@@ -722,6 +722,20 @@ scripts, static and dynamic imports alike: an exact key to a file, a key
 ending in `/` to a folder; a scope's entries apply page-wide unless they
 remap a top-level key, and a target on the network is skipped.
 
+A page may also be scripted in Lua 5.4: `<script type="text/lua">` (or
+`application/lua`, `application/x-lua`, `lua`) and any `<script src>` naming
+a `.lua` file run through [brasslua](https://github.com/wlejon/brasslua) in
+the page's own realm, with the module scripts, in document order. Lua sees the
+same globals JavaScript does (`document`, `window`, `bro`, `JSON`, `Promise`,
+...): methods are called `obj:method(...)`, JS `null` is the global `null`,
+a Lua function is a JS function (an event listener, a callback), a Lua
+sequence crosses as an Array and `totable(v)` turns a JS object or array into
+a table, 64-bit integers cross as BigInt, and `await(promise)` suspends the
+script until the promise settles. A global either language sets is the
+other's, and `eval(source)` runs JavaScript from Lua. A `.lua` file passed as
+the app (`bro app.lua`), as a headless script, or as `bro-server`'s
+`server.lua` / `main.lua` runs the same way.
+
 The page's URL is `bro://app/<path>` (the app folder's `index.html` is
 `bro://app/`, an iframe's page carries its `src`'s query and fragment).
 `history.pushState` / `replaceState` change it in place (same origin only,

@@ -147,7 +147,7 @@ Every binding is documented in an annotated `.js` file in [docs/](docs/) (JSDoc 
 
 ## Warning
 
-while you technically could easily wire this up to be an actual web browser, it was not built for that. i have not paid mind to security at all. this exposes a _lot_ more of your system to javascript than a browser does. it'd be better if we didn't run random internet code in this unsecured sandbox.
+while you technically could easily wire this up to be an actual web browser, it was not built for that. this exposes a _lot_ more of your system to javascript than a browser does. apps get capabilities one at a time (files beyond their own, network, starting processes, the microphone, the screen, ...), declared in `bro.json` and granted by the user ([docs/apps.md](docs/apps.md#permissions)), and every native that touches a file, a process, the network or a capture device asks that one gate. the aim is to contain an app's mistakes; it is not a browser sandbox (everything runs in one process, and an app reads files outside the user's home without asking), so don't run random internet code in it.
 
 ## why are there so many repos?
 

@@ -306,8 +306,25 @@
  */
 
 /**
+ * A box projected onto the opaque geometry inside it along its local -Y,
+ * alpha-blended onto the lit result: `texture` (a path, or an RGBA8
+ * `{width, height, data}` as `setBaseColorTexture` takes) times `modulate`,
+ * plus `emissionTexture` times `emissionStrength` (HDR, above 1 blooms). With
+ * no texture it projects plain `modulate`.
  * @typedef {Object} DecalNodeOptions
- * @property {string} [texture]
+ * @property {string|Object} [texture]
+ * @property {Object} [emissionTexture]  RGBA8 `{width, height, data}`
+ * @property {number} [emissionStrength=1]
+ * @property {string|Array<number>} [modulate]  tint x opacity: a CSS colour or
+ *   [r, g, b, a] in 0..1 (default white, opaque)
+ * @property {number} [upperFade=0]  falloff exponent from the centre plane to
+ *   the +Y end: alpha x pow(1 - t, upperFade); 0 is none
+ * @property {number} [lowerFade=0]  the same toward the -Y end
+ * @property {number} [normalFade=0]  0..0.99: skip surfaces facing away from
+ *   the projection (smoothstep on a depth-reconstructed normal, so a 1 px
+ *   fringe at silhouettes); 0 is off
+ * @property {number} [renderPriority=0]  overlapping decals draw in ascending
+ *   priority (higher on top); equal ones keep tree order
  * @property {Array<number>} [size]
  * @property {Array<number>} [position]
  * @property {Array<number>} [rotation]
