@@ -133,7 +133,7 @@ add_library(bro::libbro ALIAS bro_libbro)
 # libbro.so the apps of this build map. Include directories and definitions
 # are read off the engine's targets, transitively, at generate time, and
 # written as bracket arguments: a definition may carry quotes
-# (FASTNOISE2_VERSION="1.1.1").
+# (NAME="1.1.1").
 set(_bro_cfg_dir "${CMAKE_BINARY_DIR}")
 if(CMAKE_CONFIGURATION_TYPES)
     set(_bro_cfg_file "${_bro_cfg_dir}/bro-config-$<CONFIG>.cmake")
