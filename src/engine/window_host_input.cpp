@@ -26,6 +26,7 @@
 // host document here never races the raster worker.
 
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/input_common.h"
 #include "engine/key_mapping.h"
 #include "engine/overflow.h"
@@ -452,7 +453,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     // modifier/held-key bookkeeping that feeds simulated modifier state and
     // polled action queries current no matter which window has focus.
     heldModifierMask_ |= modifierBitForKeycode(keycode);
-    heldKeys_[keycode] = sdlKeycodeToWebKey(keycode, mod);
+    gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // System hotkeys stay GLOBAL — F8 (or whatever the user bound) toggles the
     // perf/settings panels while a secondary window has focus, exactly as it
@@ -521,7 +522,7 @@ void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
     dropTextAfterKeyDown_ = false;
 
     heldModifierMask_ &= ~modifierBitForKeycode(keycode);
-    heldKeys_.erase(keycode);
+    gameInput_->noteKeyReleased(keycode);
 
     auto evt = makeKeyboardEvent("keyup", keycode, scancode, mod, repeat);
     auto* activeEl = h.document->activeElement();

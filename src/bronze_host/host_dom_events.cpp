@@ -42,6 +42,7 @@
 
 #include "engine/element_activation.h"
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "dom/document.h"
 #include "dom/drag_data_store.h"
 #include "dom/element.h"
@@ -259,8 +260,8 @@ Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
             try { idx = std::stoi(custom->detail()); } catch (...) {}
         }
         auto* eng = hostEngine();
-        if (eng && idx >= 0 && idx < static_cast<int>(eng->gamepads().size())) {
-            b.set("gamepad", buildGamepadSnapshot(eng->gamepads()[idx]));
+        if (eng && idx >= 0 && idx < static_cast<int>(eng->gameInput().gamepads().size())) {
+            b.set("gamepad", buildGamepadSnapshot(eng->gameInput().gamepads()[idx]));
         } else {
             b.set("gamepad", ev::null());
         }
@@ -762,7 +763,7 @@ void installElementEventTarget(ObjectBuilder& b, ElementSource source,
         std::string type = ev::toUtf8(argAt(a, 0));
         dom::ListenerOptions opts = readOptions(argAt(a, 2));
         if (type.rfind("gamepad", 0) == 0) {
-            if (auto* eng = hostEngine()) eng->useGamepads();
+            if (auto* eng = hostEngine()) eng->gameInput().useGamepads();
         }
 
         if (!el) {

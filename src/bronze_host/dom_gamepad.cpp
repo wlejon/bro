@@ -9,6 +9,7 @@
 
 #include "bronze_host/host_builder.h"
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/gamepad.h"
 #include <string>
 #include <vector>
@@ -114,11 +115,12 @@ Value buildGamepadSnapshot(const engine::GamepadState& gp) {
             if (!ev::isUndefined(v) && !ev::isObject(v)) rightTrigger = ev::toDouble(v);
         }
 
-        bool ok = engine->gamepadRumble(index, static_cast<float>(strong),
-                                        static_cast<float>(weak),
-                                        static_cast<int>(duration));
+        engine::GameInput& input = engine->gameInput();
+        bool ok = input.gamepadRumble(index, static_cast<float>(strong),
+                                      static_cast<float>(weak),
+                                      static_cast<int>(duration));
         if (triggerRumble) {
-            ok = engine->gamepadRumbleTriggers(index,
+            ok = input.gamepadRumbleTriggers(index,
                                                static_cast<float>(leftTrigger),
                                                static_cast<float>(rightTrigger),
                                                static_cast<int>(duration)) && ok;
@@ -132,8 +134,8 @@ Value buildGamepadSnapshot(const engine::GamepadState& gp) {
 
     actuator.def("reset", 0, [index](Value, std::span<const Value>) -> Value {
         if (auto* engine = hostEngine()) {
-            engine->gamepadRumble(index, 0.0f, 0.0f, 0);
-            engine->gamepadRumbleTriggers(index, 0.0f, 0.0f, 0);
+            engine->gameInput().gamepadRumble(index, 0.0f, 0.0f, 0);
+            engine->gameInput().gamepadRumbleTriggers(index, 0.0f, 0.0f, 0);
         }
         ev::Persistent p{ev::createPromise()};
         ev::Persistent result{ev::fromUtf8("complete")};
@@ -156,8 +158,8 @@ Value makeNavigatorValue() {
         if (!engine) {
             return hostArrayOf(0, [](size_t) { return ev::null(); });
         }
-        engine->useGamepads();   // the first call starts reading controllers
-        const auto& pads = engine->gamepads();
+        engine->gameInput().useGamepads();   // the first call starts reading controllers
+        const auto& pads = engine->gameInput().gamepads();
         return hostArrayOf(pads.size(), [&pads](size_t i) -> Value {
             if (!pads[i].connected) return ev::null();
             return buildGamepadSnapshot(pads[i]);

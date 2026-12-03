@@ -11,7 +11,6 @@
 #include "engine/engine_types.h"
 #include "engine/frame_presenter.h"
 #include "engine/frame_stats.h"
-#include "engine/gamepad.h"
 #include "engine/iframe.h"
 #include "engine/inspector_state.h"
 #include "engine/menu_bar.h"
@@ -66,6 +65,7 @@ class RemoteViewHost;
 class GizmoManager;  // engine/gizmo.h
 class DomUndoHistories;  // engine/dom_undo.h
 class OverlayManager;  // engine/overlay.h
+class GameInput;  // engine/game_input.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -185,17 +185,11 @@ public:
     /// screen changed its pointer).
     void refreshHoverCursor();
 
-    // Gamepads (gamepad.cpp)
-    void handleGamepadAdded(uint32_t instanceId);
-    void handleGamepadRemoved(uint32_t instanceId);
-    void handleGamepadButton(uint32_t instanceId, int button, bool down);  // platform::GamepadButton
-    void handleGamepadAxis(uint32_t instanceId, int axis, float value);    // platform::GamepadAxis
-    int  gamepadConnectVirtual(const std::string& id);
-    bool gamepadDisconnectVirtual(int index);
-    bool gamepadSetVirtualButton(int index, int w3cButton, bool pressed, float value);
-    bool gamepadSetVirtualAxis(int index, int w3cAxis, float value);
-    bool gamepadRumble(int index, float strongMagnitude, float weakMagnitude, int durationMs);
-    bool gamepadRumbleTriggers(int index, float leftMagnitude, float rightMagnitude, int durationMs);
+    // Controllers and action bindings (game_input.h).
+    GameInput& gameInput() { return *gameInput_; }
+    const GameInput& gameInput() const { return *gameInput_; }
+    // The DOM mouse buttons held now (bit 0 left, 1 right, 2 middle, ...).
+    int pressedMouseButtons() const { return pressedButtons_; }
 
     // Touch input (touch_input.cpp)
     void handleTouchDown(uint64_t fingerId, float x, float y, float pressure = 1.0f);
@@ -257,16 +251,6 @@ public:
     /// changed: for a reader that just turned on present readback
     /// (bro.remote), which otherwise waits for the page's next change.
     void requestPresent() { uiDirty_ = true; }
-    const std::vector<GamepadState>& gamepads() const { return gamepads_; }
-    /// The page uses gamepads (getGamepads, a gamepad event listener, a
-    /// "gamepad:" action binding): start reading controllers, once. Not at
-    /// startup, where finding them would cost every app ~200 ms.
-    void useGamepads();
-    // Polled action state (action_input.cpp)
-    float actionStrength(const std::string& action) const;
-    bool actionPressed(const std::string& action) const;
-    float getActionStrength(const std::string& action) const { return actionStrength(action); }
-    bool isActionPressed(const std::string& action) const { return actionPressed(action); }
 
     void handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                                  dom::Element* newEl);

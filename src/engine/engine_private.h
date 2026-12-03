@@ -781,22 +781,7 @@ private:
     MouseDispatchState appMouseState_;
     int pressedButtons_ = 0;
 
-    std::vector<GamepadState> gamepads_;
-    GamepadState* gamepadByInstance(uint32_t instanceId);
-    GamepadState* connectedGamepadAt(int index);
-    GamepadState& allocateGamepadSlot();
-    void gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value);
-    void gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value);
-
-    void dispatchActionEventForKey(const std::string& key, const char* phase,
-                                   float strength, int gamepadIndex = -1);
-    void evaluateAxisActions(GamepadState& gp, int w3cAxis);
-    void dispatchMouseButtonAction(int domButton, bool down);
-    int actionMouseDownMask_ = 0;
-    std::unordered_map<int, std::string> heldKeys_;
-    void dispatchGamepadConnectionEvent(const GamepadState& gp, bool connected);
-    void closeAllGamepads();
-    bool gamepadsStarted_ = false;
+    std::unique_ptr<GameInput> gameInput_;
 
     int heldModifierMask_ = 0;
     int currentModState() const;

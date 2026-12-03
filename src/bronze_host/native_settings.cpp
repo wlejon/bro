@@ -21,6 +21,7 @@
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/settings.h"
 #include "platform/window.h"
 #include "util/model_dirs.h"
@@ -201,11 +202,11 @@ void requireSettingAccess(std::string_view key, const std::string& value) {
 }
 
 // An action bound to a gamepad control needs controllers read (they are not
-// at startup: Engine::useGamepads).
+// at startup: GameInput::useGamepads).
 void useGamepadsFor(const std::vector<std::string>& keys) {
     for (const auto& k : keys) {
         if (k.rfind("gamepad:", 0) == 0) {
-            if (auto* eng = hostEngine()) eng->useGamepads();
+            if (auto* eng = hostEngine()) eng->gameInput().useGamepads();
             return;
         }
     }
@@ -366,13 +367,13 @@ ev::Value settingsGetKeyActionFn(ev::Value /*self*/, std::span<const ev::Value> 
 ev::Value settingsGetActionStrengthFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* eng = hostEngine();
-    return ev::fromDouble(eng ? static_cast<double>(eng->actionStrength(action)) : 0.0);
+    return ev::fromDouble(eng ? static_cast<double>(eng->gameInput().actionStrength(action)) : 0.0);
 }
 
 ev::Value settingsIsActionPressedFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     const std::string action = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
     auto* eng = hostEngine();
-    return ev::fromBool(eng && eng->actionPressed(action));
+    return ev::fromBool(eng && eng->gameInput().actionPressed(action));
 }
 
 ev::Value settingsGetActions() {

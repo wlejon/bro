@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
 #include "engine/overlay.h"
@@ -152,7 +153,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
     }
 
     pressedButtons_ |= domButtonMask(button);
-    dispatchMouseButtonAction(button, true);
+    gameInput_->dispatchMouseButtonAction(button, true);
 
     if (!locked) {
         float ct = static_cast<float>(contentTop());
@@ -385,7 +386,7 @@ void Engine::handleMouseUp(float x, float y, int button) {
 
     button = sdlToDomButton(button);
     pressedButtons_ &= ~domButtonMask(button);
-    dispatchMouseButtonAction(button, false);
+    gameInput_->dispatchMouseButtonAction(button, false);
 
     if (overlayMgr_->handleMouseUp(x, overlayMouseY(y), button)) {
         markAppBaseDirty();

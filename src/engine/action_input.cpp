@@ -1,4 +1,4 @@
-// Engine action-binding input — the device-independent half of the
+// GameInput's action bindings (game_input.h) — the device-independent half of the
 // bro.settings action system. One binding string vocabulary:
 //
 //   "w", "ArrowUp", " "     web KeyboardEvent.key values      (keyboard)
@@ -18,8 +18,8 @@
 // input_keyboard.cpp, gamepad buttons in gamepad.cpp) — they all funnel into
 // dispatchActionEventForKey() here.
 
+#include "engine/game_input.h"
 #include "engine/engine.h"
-#include "engine/gamepad.h"
 #include "engine/settings.h"
 
 #include "dom/event_dispatch.h"
@@ -116,10 +116,12 @@ static std::string escapeJson(std::string_view s) {
 // Shared "action" event dispatch
 // ---------------------------------------------------------------------------
 
-void Engine::dispatchActionEventForKey(const std::string& key, const char* phase,
+void GameInput::dispatchActionEventForKey(const std::string& key, const char* phase,
                                        float strength, int gamepadIndex) {
-    if (!settings_ || !document_ || !document_->body()) return;
-    std::string action = settings_->getActionForKey(key);
+    Settings* settings = engine_.settings();
+    dom::Document* doc = engine_.document();
+    if (!settings || !doc || !doc->body()) return;
+    std::string action = settings->getActionForKey(key);
     if (action.empty()) return;
 
     dom::CustomEvent evt("action", /*bubbles=*/true, /*cancelable=*/true);
@@ -136,21 +138,22 @@ void Engine::dispatchActionEventForKey(const std::string& key, const char* phase
     detail += "}";
     evt.setDetail(detail);
 
-    dom::dispatchDomEvent(document_->body(), evt);
+    dom::dispatchDomEvent(doc->body(), evt);
 }
 
 // ---------------------------------------------------------------------------
 // Mouse-button action edges
 // ---------------------------------------------------------------------------
 
-void Engine::dispatchMouseButtonAction(int domButton, bool down) {
+void GameInput::dispatchMouseButtonAction(int domButton, bool down) {
     const char* name = mouseButtonBindingName(domButton);
     if (!name) return;
     const int mask = actionDomButtonMask(domButton);
     if (down) {
         if (actionMouseDownMask_ & mask) return;  // duplicate down
         std::string key = std::string("mouse:") + name;
-        if (!settings_ || settings_->getActionForKey(key).empty()) return;
+        Settings* settings = engine_.settings();
+        if (!settings || settings->getActionForKey(key).empty()) return;
         actionMouseDownMask_ |= mask;
         dispatchActionEventForKey(key, "down", 1.0f);
     } else {
@@ -164,21 +167,22 @@ void Engine::dispatchMouseButtonAction(int domButton, bool down) {
 // Gamepad axis-direction action edges (hysteresis latch per pad + direction)
 // ---------------------------------------------------------------------------
 
-void Engine::evaluateAxisActions(GamepadState& gp, int w3cAxis) {
-    if (!settings_) return;
+void GameInput::evaluateAxisActions(GamepadState& gp, int w3cAxis) {
+    Settings* settings = engine_.settings();
+    if (!settings) return;
     const char* axisName = gamepadAxisName(w3cAxis);
     if (!axisName) return;
 
     const float v = gp.axes[w3cAxis];
     for (int dir = 0; dir < 2; dir++) {
         std::string key = std::string("gamepad:") + axisName + (dir ? "+" : "-");
-        std::string action = settings_->getActionForKey(key);
+        std::string action = settings->getActionForKey(key);
         if (action.empty()) {
             gp.axisActionPressed[w3cAxis][dir] = false;
             continue;
         }
         const float m = (dir == 1) ? std::max(v, 0.0f) : std::max(-v, 0.0f);
-        const float dz = settings_->getActionDeadzone(action);
+        const float dz = settings->getActionDeadzone(action);
         const bool was = gp.axisActionPressed[w3cAxis][dir];
         // Hysteresis: press at >= deadzone, release only below
         // deadzone * kActionAxisReleaseFactor so threshold jitter can't
@@ -195,20 +199,22 @@ void Engine::evaluateAxisActions(GamepadState& gp, int w3cAxis) {
 // Polled action state
 // ---------------------------------------------------------------------------
 
-float Engine::actionStrength(const std::string& action) const {
-    if (!settings_) return 0.0f;
+float GameInput::actionStrength(const std::string& action) const {
+    const Settings* settings = engine_.settings();
+    const int pressedButtons = engine_.pressedMouseButtons();
+    if (!settings) return 0.0f;
     float best = 0.0f;
-    for (const auto& key : settings_->getKeysForAction(action)) {
+    for (const auto& key : settings->getKeysForAction(action)) {
         // Mouse button: 0/1.
         int domButton = mouseBindingButton(key);
         if (domButton >= 0) {
-            if (pressedButtons_ & actionDomButtonMask(domButton)) best = 1.0f;
+            if (pressedButtons & actionDomButtonMask(domButton)) best = 1.0f;
             continue;
         }
         // Gamepad axis direction: deadzone-rescaled deflection, max over pads.
         int axis = 0, dir = 0;
         if (parseAxisBinding(key, axis, dir)) {
-            const float dz = settings_->getActionDeadzone(action);
+            const float dz = settings->getActionDeadzone(action);
             for (const auto& gp : gamepads_) {
                 if (!gp.connected) continue;
                 best = std::max(best, rescaleAxisMagnitude(gp.axes[axis], dir, dz));
@@ -234,12 +240,14 @@ float Engine::actionStrength(const std::string& action) const {
     return best;
 }
 
-bool Engine::actionPressed(const std::string& action) const {
-    if (!settings_) return false;
-    for (const auto& key : settings_->getKeysForAction(action)) {
+bool GameInput::actionPressed(const std::string& action) const {
+    const Settings* settings = engine_.settings();
+    const int pressedButtons = engine_.pressedMouseButtons();
+    if (!settings) return false;
+    for (const auto& key : settings->getKeysForAction(action)) {
         int domButton = mouseBindingButton(key);
         if (domButton >= 0) {
-            if (pressedButtons_ & actionDomButtonMask(domButton)) return true;
+            if (pressedButtons & actionDomButtonMask(domButton)) return true;
             continue;
         }
         int axis = 0, dir = 0;

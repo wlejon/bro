@@ -1,6 +1,5 @@
-// Engine gamepad handling — platform gamepad events in, W3C-standard-layout
-// state out. These are Engine member function implementations (same split style
-// as input_handling.cpp). The JS surface (navigator.getGamepads() snapshots,
+// GameInput's controllers — platform gamepad events in, W3C-standard-layout
+// state out (game_input.h). The JS surface (navigator.getGamepads() snapshots,
 // connection events' `gamepad` payload) is built by bronze_host/dom_gamepad.cpp
 // from the GamepadState slots owned here.
 //
@@ -11,9 +10,8 @@
 //     below the JS API and above the platform, so tests exercise the identical
 //     slot, snapshot, event, and action-dispatch code without hardware.
 
+#include "engine/game_input.h"
 #include "engine/engine.h"
-#include "engine/gamepad.h"
-#include "engine/settings.h"
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -95,24 +93,26 @@ static int platformButtonToW3C(int button) {
     }
 }
 
+GameInput::GameInput(Engine& engine) : engine_(engine) {}
+
 // ---------------------------------------------------------------------------
 // Slot management
 // ---------------------------------------------------------------------------
 
-GamepadState* Engine::gamepadByInstance(uint32_t instanceId) {
+GamepadState* GameInput::gamepadByInstance(uint32_t instanceId) {
     if (instanceId == 0) return nullptr;  // 0 marks virtual pads
     for (auto& gp : gamepads_)
         if (gp.connected && gp.instanceId == instanceId) return &gp;
     return nullptr;
 }
 
-GamepadState* Engine::connectedGamepadAt(int index) {
+GamepadState* GameInput::connectedGamepadAt(int index) {
     if (index < 0 || index >= static_cast<int>(gamepads_.size())) return nullptr;
     GamepadState& gp = gamepads_[static_cast<size_t>(index)];
     return gp.connected ? &gp : nullptr;
 }
 
-GamepadState& Engine::allocateGamepadSlot() {
+GamepadState& GameInput::allocateGamepadSlot() {
     // W3C contract: an index is stable for a device's lifetime, and the first
     // free (previously vacated) slot is reused by the next arrival.
     for (auto& gp : gamepads_) {
@@ -133,12 +133,12 @@ GamepadState& Engine::allocateGamepadSlot() {
 // Connection events + action dispatch
 // ---------------------------------------------------------------------------
 
-void Engine::dispatchGamepadConnectionEvent(const GamepadState& gp, bool connected) {
+void GameInput::dispatchGamepadConnectionEvent(const GamepadState& gp, bool connected) {
     const char* type = connected ? "gamepadconnected" : "gamepaddisconnected";
     dom::CustomEvent evt(type);
     evt.setDetail(std::to_string(gp.index));
     evt.setIsTrusted(true);
-    dispatchWindowEvent(evt);
+    engine_.dispatchWindowEvent(evt);
 }
 
 // A button's analog value changed. Updates the slot, and on a press/release
@@ -147,7 +147,7 @@ void Engine::dispatchGamepadConnectionEvent(const GamepadState& gp, bool connect
 // via bro.settings — binding strings are "gamepad:<name>", e.g.
 // "gamepad:south". detail.strength carries the button's analog value at the
 // edge (1/0 for digital buttons, the trigger's analog value for 6/7).
-void Engine::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value) {
+void GameInput::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value) {
     if (w3cIndex < 0 || w3cIndex >= kGamepadButtonCount) return;
     value = std::clamp(value, 0.0f, 1.0f);
     const bool wasPressed = gp.buttons[w3cIndex] >= kGamepadTriggerPressThreshold;
@@ -165,7 +165,7 @@ void Engine::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value) {
 // land here): update the slot, then run the "gamepad:<axis>+/-" action
 // bindings' edge detection so injected and real axes drive identical
 // dispatch.
-void Engine::gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value) {
+void GameInput::gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value) {
     if (w3cAxis < 0 || w3cAxis >= kGamepadAxisCount) return;
     value = std::clamp(value, -1.0f, 1.0f);
     if (gp.axes[w3cAxis] == value) return;
@@ -178,15 +178,15 @@ void Engine::gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value) {
 // Device event path (called from the EventLoop callbacks; windowed frame loop)
 // ---------------------------------------------------------------------------
 
-void Engine::useGamepads() {
+void GameInput::useGamepads() {
     if (gamepadsStarted_) return;
     gamepadsStarted_ = true;
     // A dedicated server has no window system to read them through.
-    if (displayMode_ == DisplayMode::Server) return;
+    if (engine_.displayMode() == DisplayMode::Server) return;
     platform::gamepads().start();
 }
 
-void Engine::handleGamepadAdded(uint32_t instanceId) {
+void GameInput::handleGamepadAdded(uint32_t instanceId) {
     if (gamepadByInstance(instanceId)) return;  // already open (duplicate event)
     std::string err;
     if (!platform::gamepads().open(instanceId, &err)) {
@@ -204,7 +204,7 @@ void Engine::handleGamepadAdded(uint32_t instanceId) {
     dispatchGamepadConnectionEvent(gp, true);
 }
 
-void Engine::handleGamepadRemoved(uint32_t instanceId) {
+void GameInput::handleGamepadRemoved(uint32_t instanceId) {
     GamepadState* gp = gamepadByInstance(instanceId);
     if (!gp) return;
     if (gp->opened) {
@@ -217,8 +217,8 @@ void Engine::handleGamepadRemoved(uint32_t instanceId) {
     dispatchGamepadConnectionEvent(*gp, false);
 }
 
-void Engine::handleGamepadButton(uint32_t instanceId, int button, bool down) {
-    noteUserActivity();
+void GameInput::handleGamepadButton(uint32_t instanceId, int button, bool down) {
+    engine_.noteUserActivity();
     GamepadState* gp = gamepadByInstance(instanceId);
     if (!gp) return;
     int w3c = platformButtonToW3C(button);
@@ -226,7 +226,7 @@ void Engine::handleGamepadButton(uint32_t instanceId, int button, bool down) {
     gamepadButtonChanged(*gp, w3c, down ? 1.0f : 0.0f);
 }
 
-void Engine::handleGamepadAxis(uint32_t instanceId, int axis, float value) {
+void GameInput::handleGamepadAxis(uint32_t instanceId, int axis, float value) {
     using A = platform::GamepadAxis;
     GamepadState* gp = gamepadByInstance(instanceId);
     if (!gp) return;
@@ -253,7 +253,7 @@ void Engine::handleGamepadAxis(uint32_t instanceId, int axis, float value) {
 // Virtual pads (headless simulation seam)
 // ---------------------------------------------------------------------------
 
-int Engine::gamepadConnectVirtual(const std::string& id) {
+int GameInput::gamepadConnectVirtual(const std::string& id) {
     GamepadState& gp = allocateGamepadSlot();
     gp.instanceId = 0;
     gp.opened = false;
@@ -266,7 +266,7 @@ int Engine::gamepadConnectVirtual(const std::string& id) {
     return index;
 }
 
-bool Engine::gamepadDisconnectVirtual(int index) {
+bool GameInput::gamepadDisconnectVirtual(int index) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp || !gp->virtualPad) return false;
     gp->connected = false;
@@ -275,7 +275,7 @@ bool Engine::gamepadDisconnectVirtual(int index) {
     return true;
 }
 
-bool Engine::gamepadSetVirtualButton(int index, int w3cButton, bool pressed, float value) {
+bool GameInput::gamepadSetVirtualButton(int index, int w3cButton, bool pressed, float value) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp || !gp->virtualPad) return false;
     if (w3cButton < 0 || w3cButton >= kGamepadButtonCount) return false;
@@ -284,7 +284,7 @@ bool Engine::gamepadSetVirtualButton(int index, int w3cButton, bool pressed, flo
     return true;
 }
 
-bool Engine::gamepadSetVirtualAxis(int index, int w3cAxis, float value) {
+bool GameInput::gamepadSetVirtualAxis(int index, int w3cAxis, float value) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp || !gp->virtualPad) return false;
     if (w3cAxis < 0 || w3cAxis >= kGamepadAxisCount) return false;
@@ -299,7 +299,7 @@ bool Engine::gamepadSetVirtualAxis(int index, int w3cAxis, float value) {
 // Rumble
 // ---------------------------------------------------------------------------
 
-bool Engine::gamepadRumble(int index, float strongMagnitude, float weakMagnitude,
+bool GameInput::gamepadRumble(int index, float strongMagnitude, float weakMagnitude,
                            int durationMs) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp) return false;
@@ -316,7 +316,7 @@ bool Engine::gamepadRumble(int index, float strongMagnitude, float weakMagnitude
     return true;  // virtual pad: recorded above, nothing to drive
 }
 
-bool Engine::gamepadRumbleTriggers(int index, float leftMagnitude,
+bool GameInput::gamepadRumbleTriggers(int index, float leftMagnitude,
                                    float rightMagnitude, int durationMs) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp) return false;
@@ -337,7 +337,7 @@ bool Engine::gamepadRumbleTriggers(int index, float leftMagnitude,
 // Teardown
 // ---------------------------------------------------------------------------
 
-void Engine::closeAllGamepads() {
+void GameInput::closeAllGamepads() {
     for (auto& gp : gamepads_) {
         if (gp.opened) {
             platform::gamepads().close(gp.instanceId);

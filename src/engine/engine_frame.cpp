@@ -1,6 +1,7 @@
 #include "engine/engine.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
+#include "engine/game_input.h"
 #include "engine/engine_drm.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
@@ -324,10 +325,10 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onFingerCancel = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
         if (!appReloading_ && mainWin(wid)) handleTouchCancel(id, x, y);
     };
-    eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) handleGamepadAdded(id); };
-    eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) handleGamepadRemoved(id); };
-    eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { if (!appReloading_) handleGamepadButton(id, b, down); };
-    eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { handleGamepadAxis(id, a, v); };
+    eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadAdded(id); };
+    eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadRemoved(id); };
+    eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { if (!appReloading_) gameInput_->handleGamepadButton(id, b, down); };
+    eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { gameInput_->handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
         if (mainWin(id)) pointerInWindow_ = false;
         else if (WindowHost* h = windowHostBySdlId(id)) h->pointerIn = false;

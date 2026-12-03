@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/replaced_elements.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
@@ -184,7 +185,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     dropTextAfterKeyDown_ = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
     heldModifierMask_ |= modifierBitForKeycode(keycode);
-    heldKeys_[keycode] = sdlKeycodeToWebKey(keycode, mod);
+    gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // A captured <remoteview> takes every key, ahead of everything of bro's
     // own (input_remote.cpp).
@@ -570,14 +571,14 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         }
     }
 
-    dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
+    gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
 }
 
 void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
     dropTextAfterKeyDown_ = false;
     heldModifierMask_ &= ~modifierBitForKeycode(keycode);
-    heldKeys_.erase(keycode);
+    gameInput_->noteKeyReleased(keycode);
 
     if (remoteKey(scancode, mod, false, repeat)) return;
 
@@ -588,7 +589,7 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     if (!document_) return;
 
     if (terminalKeyUp(keycode, scancode, mod, repeat)) {
-        dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+        gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
         return;
     }
 
@@ -610,7 +611,7 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
         }
     }
 
-    dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+    gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
 }
 
 void Engine::advanceFocus(bool reverse) {

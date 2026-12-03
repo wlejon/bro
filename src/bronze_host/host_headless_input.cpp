@@ -1,7 +1,7 @@
 #include "bronze_host/host_headless_internal.h"
 #include "bronze_host/host_builder.h"
 #include "engine/engine.h"
-#include "engine/gamepad.h"
+#include "engine/game_input.h"
 #include "engine/key_mapping.h"
 #include "engine/window_host.h"
 #include "platform/keyboard.h"
@@ -511,7 +511,7 @@ void installHeadlessInput(engine::Engine& engine) {
     regBoth("gamepadConnect", ev::makeFunction(
         [&engine](Value, std::span<const Value> a) -> Value {
             std::string id = a.size() > 0 && !ev::isUndefined(a[0]) ? ev::toUtf8(a[0]) : "Virtual Gamepad";
-            int idx = engine.gamepadConnectVirtual(id);
+            int idx = engine.gameInput().gamepadConnectVirtual(id);
             return ev::fromDouble(idx);
         }, 0, "gamepadConnect"));
 
@@ -520,7 +520,7 @@ void installHeadlessInput(engine::Engine& engine) {
         [&engine](Value, std::span<const Value> a) -> Value {
             if (a.empty()) return ev::throwTypeError("gamepadDisconnect(index) requires index");
             int idx = satCast<int>(ev::toDouble(a[0]));
-            bool ok = engine.gamepadDisconnectVirtual(idx);
+            bool ok = engine.gameInput().gamepadDisconnectVirtual(idx);
             engine.flush();
             if (!ok) return ev::throwTypeError("gamepadDisconnect: no virtual gamepad at index " + std::to_string(idx));
             return ev::undefined();
@@ -536,7 +536,7 @@ void installHeadlessInput(engine::Engine& engine) {
                 return ev::throwTypeError("gamepadButton: unknown button");
             bool pressed = ev::toBool(a[2]);
             float val = a.size() > 3 && !ev::isUndefined(a[3]) ? static_cast<float>(ev::toDouble(a[3])) : (pressed ? 1.0f : 0.0f);
-            bool ok = engine.gamepadSetVirtualButton(idx, button, pressed, val);
+            bool ok = engine.gameInput().gamepadSetVirtualButton(idx, button, pressed, val);
             engine.flush();
             if (!ok) return ev::throwTypeError("gamepadButton: no virtual gamepad at index " + std::to_string(idx));
             return ev::undefined();
@@ -551,7 +551,7 @@ void installHeadlessInput(engine::Engine& engine) {
             if (axis < 0 || axis >= engine::kGamepadAxisCount)
                 return ev::throwTypeError("gamepadAxis: unknown axis");
             float val = static_cast<float>(ev::toDouble(a[2]));
-            bool ok = engine.gamepadSetVirtualAxis(idx, axis, val);
+            bool ok = engine.gameInput().gamepadSetVirtualAxis(idx, axis, val);
             engine.flush();
             if (!ok) return ev::throwTypeError("gamepadAxis: no virtual gamepad at index " + std::to_string(idx));
             return ev::undefined();

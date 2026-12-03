@@ -3,6 +3,7 @@
 #include "engine/frame_trace.h"
 #include "engine/engine_drm.h"
 #include "engine/dom_undo.h"  // ~Engine destroys editUndo_
+#include "engine/game_input.h"  // ~Engine destroys gameInput_
 #include "engine/gizmo.h"  // ~Engine destroys gizmo_
 #include "engine/overlay.h"  // and overlayMgr_
 #include "engine/frame_presenter.h"
@@ -95,7 +96,7 @@ void Engine::shutdown() {
     if (framePresenter_) framePresenter_->postShutdown();
     if (rasterThread_.joinable()) rasterThread_.join();
 
-    closeAllGamepads();
+    if (gameInput_) gameInput_->closeAllGamepads();
     destroyAllWindowHosts();
     removeModalEventWatch();
     if (a11yBridge_) a11yBridge_->shutdown();

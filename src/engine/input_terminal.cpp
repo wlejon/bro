@@ -13,6 +13,7 @@
 // the cursor (setPreedit) and its commit is typed into the child.
 
 #include "engine/engine.h"
+#include "engine/game_input.h"
 #include "engine/input_common.h"
 #include "engine/key_mapping.h"
 #include "engine/terminal_layers.h"
@@ -105,7 +106,7 @@ bool Engine::terminalKeyDown(int keycode, int scancode, int mod, bool repeat) {
     // Nothing a terminal encodes (a Cmd shortcut): the engine's hotkeys and
     // the action map still get it.
     if (!handleGlobalHotkey(keycode, mod, repeat))
-        dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
+        gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
     return true;
 }
 
