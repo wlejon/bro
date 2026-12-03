@@ -70,6 +70,7 @@ class Inspector;  // engine/inspector.h
 class SourceWatcher;  // engine/source_watcher.h
 class SplashStatus;  // engine/splash_status.h
 class TouchInput;  // engine/touch_input.h
+class FrameComposite;  // engine/frame_composite.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -161,7 +162,7 @@ public:
     void injectDeviceInput(const DeviceInput& in);
     /// Present the next frame even if it is unchanged (an on-demand readback
     /// of a window that does not read back every present).
-    void presentNextFrame() { presentedKeyValid_ = false; }
+    void presentNextFrame();
     /// A key a hotkey grab holds for the desktop shell while another app has
     /// the foreground (Windows; platform/desktop_hotkeys.h ShellKeySink): to
     /// the document, with `mods` (hotkey_mod bits) as the modifiers held.

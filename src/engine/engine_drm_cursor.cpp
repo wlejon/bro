@@ -5,6 +5,7 @@
 // plane, or a driver that refuses the plane, falls back to drawing the
 // cursor into the frame (renderAndPresentFrame).
 #include "engine/engine.h"
+#include "engine/frame_composite.h"
 #include "render/software_cursor.h"
 #include "render/vulkan_presenter.h"
 #ifdef __linux__
@@ -89,8 +90,8 @@ bool Engine::drmPlaceHardwareCursor() {
             return false;
         }
         // The hotspot moves without a new picture (wl_surface.offset).
-        const float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-        const float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+        const float sx = composite_->scaleX(viewportWidth_);
+        const float sy = composite_->scaleY(viewportHeight_);
         kms->setCursor(true, static_cast<int32_t>(std::lround((lastMouseX_ - cur.hotX) * sx)),
                        static_cast<int32_t>(std::lround((lastMouseY_ - cur.hotY) * sy)));
         return true;
@@ -146,8 +147,8 @@ bool Engine::drmPlaceHardwareCursor() {
         kms->setCursor(false, 0, 0);
         return false;
     }
-    const float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-    const float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+    const float sx = composite_->scaleX(viewportWidth_);
+    const float sy = composite_->scaleY(viewportHeight_);
     kms->setCursor(true, static_cast<int32_t>(std::lround(lastMouseX_ * sx)) - hwCursorHotX_,
                    static_cast<int32_t>(std::lround(lastMouseY_ * sy)) - hwCursorHotY_);
     return true;
@@ -162,12 +163,12 @@ bool Engine::drmPlaceHardwareCursor() {
 // drag moving is never held.
 void Engine::compositeDragIcon() {
     if (!drmCtx_ || !drmCtx_->compositor) return;
-    const float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-    const float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+    const float sx = composite_->scaleX(viewportWidth_);
+    const float sy = composite_->scaleY(viewportHeight_);
     // The shell's own drag (startShellDrag): its label at the pointer.
     if (auto& ctx = *drmCtx_; ctx.shellDrag != 0) {
         if (ctx.shellDragIcon.empty() || ctx.shellDragIconW <= 0 || ctx.shellDragIconH <= 0) return;
-        SkCanvas* canvas = frameSegmentCanvas();
+        SkCanvas* canvas = composite_->segmentCanvas();
         if (!canvas) return;
         const SkImageInfo info =
             SkImageInfo::Make(ctx.shellDragIconW, ctx.shellDragIconH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
@@ -176,8 +177,8 @@ void Engine::compositeDragIcon() {
         if (!image) return;
         const float x = lastMouseX_ - static_cast<float>(ctx.shellDragHotX);
         const float y = lastMouseY_ - static_cast<float>(ctx.shellDragHotY);
-        frameKeyAdd(0x5d4au ^ ctx.shellDrag);
-        frameKeyAdd(static_cast<uint64_t>(std::lround(x)) << 32 ^ static_cast<uint32_t>(std::lround(y)));
+        composite_->addKey(0x5d4au ^ ctx.shellDrag);
+        composite_->addKey(static_cast<uint64_t>(std::lround(x)) << 32 ^ static_cast<uint32_t>(std::lround(y)));
         canvas->drawImageRect(image,
                               SkRect::MakeXYWH(x * sx, y * sy, static_cast<float>(ctx.shellDragIconW) * sx,
                                                static_cast<float>(ctx.shellDragIconH) * sy),
@@ -188,14 +189,14 @@ void Engine::compositeDragIcon() {
     std::vector<compositor::LeasedSurfaceFrame> leased;
     compositor::WaylandCompositor::DragIconPixels icon;
     if (!drmCtx_->compositor->acquireDragIcon(lastMouseX_, lastMouseY_, layers, leased, icon)) return;
-    frameKeyAdd(0xd4a6u);
-    frameKeyAdd(static_cast<uint64_t>(std::lround(lastMouseX_)) << 32 ^ static_cast<uint32_t>(std::lround(lastMouseY_)));
+    composite_->addKey(0xd4a6u);
+    composite_->addKey(static_cast<uint64_t>(std::lround(lastMouseX_)) << 32 ^ static_cast<uint32_t>(std::lround(lastMouseY_)));
     if (!layers.empty()) {
         for (const auto& lf : leased) {
-            frameKeyAdd(lf.surfaceId);
+            composite_->addKey(lf.surfaceId);
 #if BRO_HAVE_WAYLAND_SERVER
-            frameKeyAdd(lf.frame.sequence);
-            frameKeyAdd(lf.frame.image_id);
+            composite_->addKey(lf.frame.sequence);
+            composite_->addKey(lf.frame.image_id);
 #endif
         }
         compositeLayers(layers);
@@ -204,9 +205,9 @@ void Engine::compositeDragIcon() {
         return;
     }
     if (!icon.bgra || icon.pixelW <= 0 || icon.pixelH <= 0) return;
-    SkCanvas* canvas = frameSegmentCanvas();
+    SkCanvas* canvas = composite_->segmentCanvas();
     if (!canvas) return;
-    frameKeyAdd(icon.key);
+    composite_->addKey(icon.key);
     const SkImageInfo info =
         SkImageInfo::Make(icon.pixelW, icon.pixelH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
     sk_sp<SkImage> image =
@@ -224,17 +225,17 @@ bool Engine::drawClientCursorIntoFrame() {
     if (!cursorVisible_ || lockedElement_.get()) return false;
     compositor::WaylandCompositor::CursorPixels cur;
     if (!clientCursor(drmCtx_.get(), isShellApp(), cur)) return false;
-    SkCanvas* canvas = frameSegmentCanvas();
+    SkCanvas* canvas = composite_->segmentCanvas();
     if (!canvas) return false;
     const SkImageInfo info = SkImageInfo::Make(cur.pixelW, cur.pixelH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
     sk_sp<SkImage> image =
         SkImages::RasterFromPixmapCopy(SkPixmap(info, cur.bgra->data(), static_cast<size_t>(cur.pixelW) * 4));
     if (!image) return false;
-    const float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-    const float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+    const float sx = composite_->scaleX(viewportWidth_);
+    const float sy = composite_->scaleY(viewportHeight_);
     const float x = lastMouseX_ - cur.hotX, y = lastMouseY_ - cur.hotY;
-    frameKeyAdd(0xc0c5u ^ cur.key);
-    frameKeyAdd(static_cast<uint64_t>(std::lround(x * 16.0f)) << 32 ^ static_cast<uint32_t>(std::lround(y * 16.0f)));
+    composite_->addKey(0xc0c5u ^ cur.key);
+    composite_->addKey(static_cast<uint64_t>(std::lround(x * 16.0f)) << 32 ^ static_cast<uint32_t>(std::lround(y * 16.0f)));
     canvas->drawImageRect(image, SkRect::MakeXYWH(x * sx, y * sy, cur.w * sx, cur.h * sy),
                           SkSamplingOptions(SkFilterMode::kNearest), nullptr);
     return true;

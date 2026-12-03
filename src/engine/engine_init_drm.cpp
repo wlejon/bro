@@ -2,6 +2,7 @@
 // compositor clients run under. The frame loop is engine_run_drm.cpp, input
 // routing engine_drm_input.cpp.
 #include "engine/engine.h"
+#include "engine/frame_composite.h"
 #include "engine/engine_drm.h"
 #include "platform/drm_seat.h"
 #include "platform/drm_input.h"
@@ -80,7 +81,7 @@ void Engine::initDrm(const EngineConfig& config) {
     drmCtx_->seat->setActiveChangeCallback([this](bool active) {
         // Whatever comes back after the switch is presented in full: the
         // screen no longer shows what was last presented.
-        presentedKeyValid_ = false;
+        composite_->invalidatePresented();
         if (!active) {
             LOG_INFO("Engine: VT switched away, pausing KMS presentation");
             if (vulkanPresenter_ && vulkanPresenter_->kmsDirectPresenter()) {

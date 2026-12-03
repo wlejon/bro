@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/frame_composite.h"
 #include "engine/frame_trace.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
@@ -299,12 +300,12 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
                    !lockedElement_.get() && !drawClientCursorIntoFrame()) {
             const std::string shape = screenCursorShape();
             if (shape != "none") {
-                if (SkCanvas* canvas = frameSegmentCanvas()) {
-                    float sx = static_cast<float>(frameCompositeW_) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-                    float sy = static_cast<float>(frameCompositeH_) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+                if (SkCanvas* canvas = composite_->segmentCanvas()) {
+                    const float sx = composite_->scaleX(viewportWidth_);
+                    const float sy = composite_->scaleY(viewportHeight_);
                     render::drawSoftwareCursor(canvas, lastMouseX_ * sx, lastMouseY_ * sy, shape, deviceScale_.render);
-                    frameKeyAdd(std::hash<std::string>{}(shape));
-                    frameKeyAdd(static_cast<uint64_t>(std::lround(lastMouseX_ * sx)) << 32 ^
+                    composite_->addKey(std::hash<std::string>{}(shape));
+                    composite_->addKey(static_cast<uint64_t>(std::lround(lastMouseX_ * sx)) << 32 ^
                                 static_cast<uint32_t>(std::lround(lastMouseY_ * sy)));
                 }
             }

@@ -20,6 +20,7 @@
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
 #include "engine/touch_input.h"
+#include "engine/frame_composite.h"
 
 #include "canvas/canvas_scene.h"
 #include "a11y/a11y_bridge.h"
@@ -213,7 +214,7 @@ void Engine::teardown() {
     // Skia's context goes once nothing draws with it or holds one of its
     // surface images (the layer lists in the frame presenter do), and before
     // the device it lives on.
-    frameSkiaImages_.clear();
+    if (composite_) composite_->releaseSubmitted();
     framePresenter_.reset();
     skiaGpu_.reset();
 

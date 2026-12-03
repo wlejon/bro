@@ -6,6 +6,7 @@
 
 #include "engine/engine.h"
 #include "engine/app_runtime.h"
+#include "engine/frame_composite.h"
 #include "engine/frame_presenter.h"
 #include "engine/frame_trace.h"
 #include "engine/remote_view_host.h"
@@ -114,56 +115,20 @@ void Engine::beginGpuFrame() {
 // GPU layers alone (Skia on the GPU) has none.
 void Engine::beginFrameComposite() {
     if (skiaGpu_) skiaGpu_->collect();
-    int fbW = deviceScale_.drawableW > 0 ? deviceScale_.drawableW : viewportWidth_;
-    int fbH = deviceScale_.drawableH > 0 ? deviceScale_.drawableH : viewportHeight_;
-    if (frameCompositeW_ != fbW || frameCompositeH_ != fbH) {
-        frameSegments_.clear();
-        frameCompositeW_ = fbW;
-        frameCompositeH_ = fbH;
-    }
-    frameSegmentUsed_.clear();
-    frameImages_.clear();
-    frameSkiaImages_.clear();
+    const int fbW = deviceScale_.drawableW > 0 ? deviceScale_.drawableW : viewportWidth_;
+    const int fbH = deviceScale_.drawableH > 0 ? deviceScale_.drawableH : viewportHeight_;
+    composite_->begin(fbW, fbH, transparentFrames());
     frameRemoteViews_.clear();
-    directImage_ = SIZE_MAX;
-    frameKey_ = 0x84222325cbf29ce4ull;
-    frameVolatile_ = false;
-    frameKeyAdd(static_cast<uint64_t>(fbW) << 32 | static_cast<uint32_t>(fbH));
-    if (framePresenter_) frameKeyAdd(framePresenter_->generation());
-}
-
-void Engine::frameKeyAdd(uint64_t v) {
-    frameKey_ ^= v + 0x9e3779b97f4a7c15ull + (frameKey_ << 6) + (frameKey_ >> 2);
-}
-
-// The segment the next CPU layer composites into: the one above the last GPU
-// image, cleared the first time it is drawn into this frame. The bottom one is
-// the frame's base and starts opaque black, so every frame (and every capture)
-// is opaque; the ones above GPU images start transparent. A transparent
-// window's base starts transparent too: what the page leaves unpainted shows
-// the desktop.
-SkCanvas* Engine::frameSegmentCanvas() {
-    const size_t index = frameImages_.size();
-    while (frameSegments_.size() <= index)
-        frameSegments_.push_back(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(frameCompositeW_, frameCompositeH_)));
-    if (frameSegmentUsed_.size() <= index) frameSegmentUsed_.resize(index + 1, false);
-    SkSurface* surface = frameSegments_[index].get();
-    if (!surface) return nullptr;
-    if (!frameSegmentUsed_[index]) {
-        surface->getCanvas()->clear(index == 0 && !transparentFrames() ? SK_ColorBLACK
-                                                                                : SK_ColorTRANSPARENT);
-        frameSegmentUsed_[index] = true;
-    }
-    return surface->getCanvas();
+    if (framePresenter_) composite_->addKey(framePresenter_->generation());
 }
 
 void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
-    if (layers.empty() || frameCompositeW_ <= 0 || frameCompositeH_ <= 0) return;
+    FrameComposite& fc = *composite_;
+    if (layers.empty() || fc.width() <= 0 || fc.height() <= 0) return;
 
-    const int fbW = frameCompositeW_, fbH = frameCompositeH_;
     LayerPlacement at;
-    at.sx = static_cast<float>(fbW) / static_cast<float>(viewportWidth_ > 0 ? viewportWidth_ : 1);
-    at.sy = static_cast<float>(fbH) / static_cast<float>(viewportHeight_ > 0 ? viewportHeight_ : 1);
+    at.sx = fc.scaleX(viewportWidth_);
+    at.sy = fc.scaleY(viewportHeight_);
     at.oy = static_cast<float>(offsetY);
 
     // A GPU layer's image goes to the presenter, placed and clipped where the
@@ -173,39 +138,19 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
     // scroller's clip, which clips what it paints in place that way).
     auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const SkRect& dst,
                      const render::LayerQuad* quad, bool nearestClip = false) -> render::PresentImage& {
-        render::PresentImage& out = frameImages_.emplace_back();
-        out.image = image;
-        out.layout = layout;
-        out.width = w;
-        out.height = h;
-        out.dstX = dst.left();
-        out.dstY = dst.top();
-        out.dstW = dst.width();
-        out.dstH = dst.height();
         SkRect clip;
-        if (quad && at.clip(*quad, clip)) {
-            // Aliased, Skia keeps a pixel whose centre is inside the clip: an
-            // edge at 280.5 keeps pixel 279, not 280 (round() would). That is
-            // how Ganesh clips an unantialiased rect painting in place; a
-            // scissored draw (text) it rounds half up instead, so at an edge
-            // on exactly half a device pixel a row or column of those can
-            // differ from painting in place.
-            auto centre = [](float v) { return static_cast<int>(std::ceil(v - 0.5f)); };
-            const SkIRect r = nearestClip ? SkIRect::MakeLTRB(centre(clip.left()), centre(clip.top()),
-                                                              centre(clip.right()), centre(clip.bottom()))
-                                          : clip.roundOut();
-            out.clipped = true;
-            out.clip = {{r.left(), r.top()},
-                        {static_cast<uint32_t>(std::max(0, r.width())), static_cast<uint32_t>(std::max(0, r.height()))}};
-        }
-        frameKeyAdd((uint64_t)(image));  // a pointer or a 64-bit handle, by platform
-        frameKeyAdd(static_cast<uint64_t>(w) << 32 | h);
-        for (float f : {out.dstX, out.dstY, out.dstW, out.dstH}) frameKeyAdd(std::bit_cast<uint32_t>(f));
-        if (out.clipped)
-            frameKeyAdd(static_cast<uint64_t>(static_cast<uint32_t>(out.clip.offset.x)) << 32 ^
-                        static_cast<uint32_t>(out.clip.offset.y) ^ static_cast<uint64_t>(out.clip.extent.width) << 16 ^
-                        static_cast<uint64_t>(out.clip.extent.height) << 40);
-        return out;
+        if (!quad || !at.clip(*quad, clip)) return fc.place(image, layout, w, h, dst, nullptr);
+        // Aliased, Skia keeps a pixel whose centre is inside the clip: an
+        // edge at 280.5 keeps pixel 279, not 280 (round() would). That is how
+        // Ganesh clips an unantialiased rect painting in place; a scissored
+        // draw (text) it rounds half up instead, so at an edge on exactly
+        // half a device pixel a row or column of those can differ from
+        // painting in place.
+        auto centre = [](float v) { return static_cast<int>(std::ceil(v - 0.5f)); };
+        const SkIRect r = nearestClip ? SkIRect::MakeLTRB(centre(clip.left()), centre(clip.top()),
+                                                          centre(clip.right()), centre(clip.bottom()))
+                                      : clip.roundOut();
+        return fc.place(image, layout, w, h, dst, &r);
     };
     // A 3D scene's or WebGL canvas's image, sampled where it is. One never
     // drawn into (UNDEFINED) has nothing to show.
@@ -214,7 +159,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
         render::PresentImage& out = place(img.image, img.layout, img.width, img.height, at.dst(q), &q);
         out.view = img.view;
         out.pq = img.pq;
-        frameKeyAdd(img.pq);
+        fc.addKey(img.pq);
     };
     // A Skia GPU image, sampled where it is; kept alive until the frame has
     // been submitted.
@@ -222,7 +167,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                               bool nearestClip = false) {
         place(image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->width, image->height, dst, quad,
               nearestClip).view = image->view;
-        frameSkiaImages_.push_back(image);
+        fc.keepAlive(image);
     };
 
     for (const auto& layer : layers) {
@@ -238,9 +183,9 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
             },
             [&](const ShmClientLayer& src) {
                 if (!src.image) return;
-                frameKeyAdd(src.key);
-                for (float f : {quad.x, quad.y, quad.w, quad.h}) frameKeyAdd(std::bit_cast<uint32_t>(f));
-                if (SkCanvas* canvas = frameSegmentCanvas()) at.draw(canvas, src.image, quad);
+                fc.addKey(src.key);
+                for (float f : {quad.x, quad.y, quad.w, quad.h}) fc.addKey(std::bit_cast<uint32_t>(f));
+                if (SkCanvas* canvas = fc.segmentCanvas()) at.draw(canvas, src.image, quad);
             },
             [&](const render::ScrollLayerSource& src) {
                 // A scroller's content: its window's picture where the
@@ -249,8 +194,8 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 const ScrollLayerSet* set = scrollLayerSet(src.pass);
                 ScrollLayerSet::Shown s;
                 if (!set || !set->shown(src.elementId, s)) return;
-                frameKeyAdd(s.generation);
-                frameKeyAdd(static_cast<uint64_t>(std::bit_cast<uint32_t>(s.scrollX)) << 32 |
+                fc.addKey(s.generation);
+                fc.addKey(static_cast<uint64_t>(std::bit_cast<uint32_t>(s.scrollX)) << 32 |
                             std::bit_cast<uint32_t>(s.scrollY));
                 if (src.part == render::ScrollLayerSource::ThumbV || src.part == render::ScrollLayerSource::ThumbH) {
                     // A thumb, where the scroll puts it along its bar (on a
@@ -292,13 +237,13 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
             [&](const render::IframeLayerSource& src) {
                 IframeDoc* d = iframeDocById(src.docId);
                 if (!d) return;
-                frameKeyAdd(d->published.generation());
+                fc.addKey(d->published.generation());
                 if (render::SkiaImageRef image = d->published.gpu()) placeSkiaImage(image, at.dst(quad), &quad);
             },
             [&](const render::TerminalLayerSource& src) {
                 const PublishedFrame* p = terminalLayers_ ? terminalLayers_->published(src.layerId) : nullptr;
                 if (!p) return;
-                frameKeyAdd(p->generation());
+                fc.addKey(p->generation());
                 // Pixel for pixel at a whole device-pixel origin, so the
                 // glyphs stay as crisp as they were rasterized.
                 auto dstFor = [&](int w, int h) {
@@ -314,8 +259,8 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 if (!remoteViewHost_) return;
                 uint64_t serial = 0;
                 const render::LayerImage img = remoteViewHost_->layerImage(src.viewId, serial);
-                frameKeyAdd(src.viewId);
-                frameKeyAdd(serial);
+                fc.addKey(src.viewId);
+                fc.addKey(serial);
                 if (!img || img.layout == VK_IMAGE_LAYOUT_UNDEFINED || img.width == 0 || img.height == 0) return;
                 const float s = std::min(quad.w / float(img.width), quad.h / float(img.height));
                 render::LayerQuad fit = quad;
@@ -329,13 +274,13 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
             [&](const render::CanvasLayerSource& src) {
                 canvas::CanvasScene* cs = canvasSceneById(src.sceneId);
                 if (!cs) return;
-                frameKeyAdd(cs->contentGeneration());
+                fc.addKey(cs->contentGeneration());
                 if (render::SkiaImageRef image = cs->gpuImage()) placeSkiaImage(image, at.dst(quad), &quad);
                 else if (sk_sp<SkImage> img = cs->displayImage())  // a CPU surface, or an adopted bitmap
-                    if (SkCanvas* canvas = frameSegmentCanvas()) at.draw(canvas, img, quad);
+                    if (SkCanvas* canvas = fc.segmentCanvas()) at.draw(canvas, img, quad);
             },
             [&](const render::SceneLayerSource& src) {
-                frameVolatile_ = true;  // rendered every frame
+                fc.markVolatile();  // rendered every frame
                 for (auto& sg : sceneGraphs_) {
                     if (!sg.graph || sg.elementId != src.elementId) continue;
                     if (sg.graph->renderer().hasMeshContent())
@@ -344,7 +289,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 }
             },
             [&](const render::WebGLLayerSource& src) {
-                frameVolatile_ = true;  // its drawing buffer is redrawn in place
+                fc.markVolatile();  // its drawing buffer is redrawn in place
                 for (auto& entry : webglEntries_) {
                     if (!entry.context || !entry.element || entry.elementId != src.elementId) continue;
                     // The canvas's front holds a finished frame before the
@@ -360,7 +305,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                     // The copies its presents recorded go before the
                     // presenter's submission samples the image.
                     if (vulkanContext_) vulkanContext_->compute().flush();
-                    frameKeyAdd(entry.canvas->generation());
+                    fc.addKey(entry.canvas->generation());
                     placeLayerImage(entry.canvas->image(), quad);
                     return;
                 }
@@ -377,19 +322,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 // (presentDirectScanout: nothing may be drawn over it).
                 const SkRect dst = at.dst(quad);
                 place(buf->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, buf->width, buf->height, dst, &quad).view = buf->view;
-                directImage_ = frameImages_.size() - 1;
-                directSrc_ = src;
-                directQuad_ = render::LayerQuad{};
-                directQuad_.x = dst.left();
-                directQuad_.y = dst.top();
-                directQuad_.w = dst.width();
-                directQuad_.h = dst.height();
-                if (frameImages_.back().clipped) {
-                    directQuad_.clipX = static_cast<float>(frameImages_.back().clip.offset.x);
-                    directQuad_.clipY = static_cast<float>(frameImages_.back().clip.offset.y);
-                    directQuad_.clipW = static_cast<float>(frameImages_.back().clip.extent.width);
-                    directQuad_.clipH = static_cast<float>(frameImages_.back().clip.extent.height);
-                }
+                fc.markDirectCandidate(src);
 #else
                 (void)src;
 #endif
@@ -406,7 +339,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 }
                 std::vector<engine::UILayer> clientLayers;
                 auto leased = drmCtx_->compositor->acquireClientLayers(run, src.parts, clientLayers);
-                frameKeyAdd(clientFramesKey(leased));
+                fc.addKey(clientFramesKey(leased));
                 if (!clientLayers.empty()) compositeLayers(clientLayers);
                 drmCtx_->leasedFrames.insert(drmCtx_->leasedFrames.end(), std::make_move_iterator(leased.begin()),
                                              std::make_move_iterator(leased.end()));
@@ -422,7 +355,7 @@ void Engine::compositeRemainingClientWindows() {
     drmCtx_->clientLayersComposited = true;
     std::vector<engine::UILayer> clientLayers;
     auto leased = drmCtx_->compositor->acquireClientLayers(clientLayers);
-    frameKeyAdd(clientFramesKey(leased));
+    composite_->addKey(clientFramesKey(leased));
     if (!clientLayers.empty()) compositeLayers(clientLayers);
     drmCtx_->leasedFrames.insert(drmCtx_->leasedFrames.end(), std::make_move_iterator(leased.begin()),
                                  std::make_move_iterator(leased.end()));
@@ -450,33 +383,6 @@ void Engine::releaseClientWindowFrames() {
     drmCtx_->leasedFrames.clear();
 }
 
-static render::PresentPixels layerOf(SkSurface* surface) {
-    return surface ? render::VulkanPresenter::surfaceLayer(surface) : render::PresentPixels{};
-}
-
-// The frame as a PresentFrame: the first segment below, then each GPU image
-// with the segment composited after it above, over transparency, at the
-// composite's size.
-render::PresentFrame Engine::describeCompositedFrame() {
-    render::PresentFrame frame;
-    auto segmentUsed = [&](size_t i) {
-        return i < frameSegmentUsed_.size() && frameSegmentUsed_[i] && i < frameSegments_.size();
-    };
-    if (segmentUsed(0)) frame.below = layerOf(frameSegments_[0].get());
-    frame.images = std::move(frameImages_);
-    for (size_t i = 0; i < frame.images.size(); ++i)
-        if (segmentUsed(i + 1)) frame.images[i].above = layerOf(frameSegments_[i + 1].get());
-    frame.clearColor[0] = frame.clearColor[1] = frame.clearColor[2] = 0.0f;
-    // Opaque black under everything; nothing under a transparent window's
-    // page, whose premultiplied alpha the desktop composites.
-    frame.clearColor[3] = transparentFrames() ? 0.0f : 1.0f;
-    frame.width = static_cast<uint32_t>(std::max(0, frameCompositeW_));
-    frame.height = static_cast<uint32_t>(std::max(0, frameCompositeH_));
-    frameImages_.clear();
-    frameSegmentUsed_.clear();
-    return frame;
-}
-
 // A frame that is one client buffer covering the screen, with nothing drawn
 // over it (no shell bar or pill, no software cursor: anything drawn after the
 // buffer lands in the segment above it), is flipped to as that buffer: no
@@ -486,17 +392,17 @@ render::PresentFrame Engine::describeCompositedFrame() {
 // (drmFlipLanded). What is under it does not show.
 bool Engine::presentDirectScanout() {
 #ifdef __linux__
-    if (displayMode_ != DisplayMode::Drm || !drmCtx_ || directImage_ == SIZE_MAX) return false;
+    const FrameComposite& fc = *composite_;
+    if (displayMode_ != DisplayMode::Drm || !drmCtx_ || fc.directBlocker() < 0) return false;
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return false;
     uint8_t& miss = frameTrace_->current().scanoutMiss;
-    if (directImage_ + 1 != frameImages_.size()) return miss = 1, false;  // something GPU-drawn above it
-    if (directImage_ + 1 < frameSegmentUsed_.size() && frameSegmentUsed_[directImage_ + 1]) return miss = 2, false;
-    if (static_cast<uint32_t>(frameCompositeW_) != kms->width() ||
-        static_cast<uint32_t>(frameCompositeH_) != kms->height())
+    // 1: something GPU-drawn above it; 2: something drawn on the CPU above it.
+    if (const int blocker = fc.directBlocker(); blocker > 0) return miss = static_cast<uint8_t>(blocker), false;
+    if (static_cast<uint32_t>(fc.width()) != kms->width() || static_cast<uint32_t>(fc.height()) != kms->height())
         return miss = 3, false;
-    if (!kms->canDirectScanout(directSrc_, directQuad_, kms->width(), kms->height())) return miss = 4, false;
-    if (!kms->directScanout(directSrc_)) return miss = 5, false;
+    if (!kms->canDirectScanout(fc.directSource(), fc.directQuad(), kms->width(), kms->height())) return miss = 4, false;
+    if (!kms->directScanout(fc.directSource())) return miss = 5, false;
     drmCtx_->flipIsDirect = true;
     return true;
 #else
@@ -505,7 +411,7 @@ bool Engine::presentDirectScanout() {
 }
 
 bool Engine::holdUnchangedFrame() {
-    if (frameVolatile_ || !presentedKeyValid_ || frameKey_ != presentedKey_) return false;
+    if (!composite_->unchanged()) return false;
     if (displayMode_ == DisplayMode::Drm) {
 #ifdef __linux__
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
@@ -530,31 +436,30 @@ bool Engine::holdUnchangedFrame() {
         if (!windowIdle()) return false;
         idleHeld_ = true;
     }
-    frameImages_.clear();
-    frameSegmentUsed_.clear();
-    frameSkiaImages_.clear();
+    composite_->drop();
     releaseHeapOnHeldFrame();
     heldFrame_ = frameNumber_;
     if (headlessPipeline_) ++pipelineRun_.held;
     return true;
 }
 
+void Engine::presentNextFrame() {
+    composite_->invalidatePresented();
+}
+
 bool Engine::presentCurrentFrame(bool mayHold) {
     if (mayHold && holdUnchangedFrame()) return false;
-    const uint64_t key = frameKey_;
-    presentedKeyValid_ = false;
+    FrameComposite& fc = *composite_;
+    fc.invalidatePresented();
     if (presentDirectScanout()) {
-        frameImages_.clear();
-        frameSegmentUsed_.clear();
-        frameSkiaImages_.clear();
+        fc.drop();
         noteFramePresented();
         drmFlipFrame_ = frameNumber_;
         frameTrace_->current().presented = 2;  // scanned out directly; its flip fills in the vblank
-        presentedKey_ = key;
-        presentedKeyValid_ = mayHold;
+        fc.notePresented(mayHold);
         return true;
     }
-    const render::PresentFrame frame = describeCompositedFrame();
+    const render::PresentFrame frame = fc.describe();
     bool presented = false;
     if (vulkanPresenter_ && !vulkanPresenter_->isHeadless()) {
         if (!vulkanPresenter_->present(frame)) {
@@ -566,7 +471,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
             if (remoteViewHost_ && !frameRemoteViews_.empty())
                 remoteViewHost_->presented(frameRemoteViews_.data(), frameRemoteViews_.size());
         }
-        frameSkiaImages_.clear();  // submitted
+        fc.releaseSubmitted();
     } else if (headlessPipeline_) {
         // Headless frames of the windowed pipeline present to the offscreen
         // target, paced as a 60 Hz FIFO swapchain would pace them.
@@ -574,8 +479,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
     }
     // Only a frame presented by the path that may hold its repeats keys
     // them: a compile or panel frame in between always re-presents.
-    presentedKey_ = key;
-    presentedKeyValid_ = presented && mayHold;
+    fc.notePresented(presented && mayHold);
     // The frame's GPU work is all submitted: the refinement held for the
     // gap before the next frame starts after it (VulkanCompute::
     // beginBackground).
@@ -588,23 +492,24 @@ bool Engine::presentCurrentFrame(bool mayHold) {
 // the presenter and read back, in one submission and one wait.
 std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
     pipelinePresentedLast_ = false;  // the presenter's readback (or the CPU frame) is this capture now
-    const bool cpuOnly = frameImages_.empty();
-    if (cpuOnly) frameSegmentCanvas();  // a frame nothing was drawn into is black
-    const render::PresentFrame frame = describeCompositedFrame();
+    FrameComposite& fc = *composite_;
+    const bool cpuOnly = !fc.hasImages();
+    if (cpuOnly) fc.segmentCanvas();  // a frame nothing was drawn into is black
+    const render::PresentFrame frame = fc.describe();
     if (!cpuOnly && vulkanPresenter_ && vulkanPresenter_->isHeadless()) {
         std::vector<uint8_t> pixels;
         uint32_t w = 0, h = 0;
         if (held) {
             // Submitted, read later (takeHeldCapture): nothing waits here.
             const bool presented = vulkanPresenter_->present(frame);
-            frameSkiaImages_.clear();
+            fc.releaseSubmitted();
             if (presented) *held = vulkanPresenter_->holdReadback();
             if (*held) return {};
             LOG_ERROR("Engine: GPU frame composite failed");
             return {};
         }
         const bool ok = vulkanPresenter_->present(frame) && vulkanPresenter_->readbackPixels(pixels, w, h);
-        frameSkiaImages_.clear();
+        fc.releaseSubmitted();
         if (ok) {
             if (transparentFrames()) unpremultiplyRgba(pixels);
             return pixels;
@@ -612,9 +517,7 @@ std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
         LOG_ERROR("Engine: GPU frame composite/readback failed");
         return {};
     }
-    SkPixmap pm;
-    if (frameSegments_.empty() || !frameSegments_[0] || !frameSegments_[0]->peekPixels(&pm)) return {};
-    auto pixels = render::pixmapToRgba(pm);
+    auto pixels = fc.basePixels();
     if (transparentFrames()) unpremultiplyRgba(pixels);
     return pixels;
 }
@@ -651,9 +554,7 @@ std::vector<uint8_t> Engine::headlessPresentedPixels() {
         return pixels;
     }
     // Composited on the CPU: the frame is the bottom segment.
-    SkPixmap pm;
-    if (frameSegments_.empty() || !frameSegments_[0] || !frameSegments_[0]->peekPixels(&pm)) return {};
-    auto pixels = render::pixmapToRgba(pm);
+    auto pixels = composite_->basePixels();
     if (transparentFrames()) unpremultiplyRgba(pixels);
     return pixels;
 }

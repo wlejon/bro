@@ -9,6 +9,7 @@
 // loops on, presenting to the headless presenter's offscreen target.
 
 #include "engine/engine.h"
+#include "engine/frame_composite.h"
 #include "engine/app_runtime.h"
 #include "engine/frame_presenter.h"
 #include "engine/frame_trace.h"
@@ -106,7 +107,7 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
     if (vulkanPresenter_) {
         presented = vulkanPresenter_->present(frame);
         if (!presented) LOG_ERROR("Engine: presenting the headless pipeline frame failed");
-        frameSkiaImages_.clear();  // submitted
+        composite_->releaseSubmitted();
     } else {
         presented = static_cast<bool>(frame.below);  // the CPU composite is the frame
     }

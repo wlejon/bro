@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/frame_composite.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
 #include "engine/game_input.h"
@@ -366,7 +367,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onExposed = [this, mainWin](uint32_t id) {
         // The window system asked for the picture again: present the next
         // frame even if it is unchanged.
-        if (mainWin(id)) presentedKeyValid_ = false;
+        if (mainWin(id)) composite_->invalidatePresented();
         else handleHostOccluded(id, false);
     };
     eventLoop_->onSystemThemeChanged = [this]() { applyColorScheme(); };

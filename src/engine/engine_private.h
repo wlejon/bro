@@ -133,7 +133,6 @@
     bool inputRegionStale_ = false;    // a change not yet in the region (its budget)
     double inputRegionAtMs_ = 0.0;     // when, and how long, the last one took
     double inputRegionCostMs_ = 0.0;
-    render::PresentFrame describeCompositedFrame();
     // BRO_CAPTURE_PRESENTS=1: windowed presenters read back each frame they
     // present from the start (agent control turns that on only while it
     // needs it: a screenshot's one present, a recording's length).
@@ -797,37 +796,15 @@ private:
     bool inTimeStep_ = false;          // inside an advanceTime step
     bool testFailure_ = false;
 
-    // The frame's composite, bottom to top: CPU layers composite into
-    // frameSegments_[0] until a GPU layer; its image joins frameImages_ and
-    // the layers after it go into the next segment, blended over it, and so
-    // on. frameSkiaImages_ keeps those images alive until the submit.
-    std::vector<sk_sp<SkSurface>> frameSegments_;
-    std::vector<bool> frameSegmentUsed_;
-    std::vector<render::PresentImage> frameImages_;
-    std::vector<render::SkiaImageRef> frameSkiaImages_;
-    int frameCompositeW_ = 0, frameCompositeH_ = 0;
-    SkCanvas* frameSegmentCanvas();  // the segment being composited into
-    // The client buffer last placed this frame (an index into frameImages_,
-    // SIZE_MAX: none), with its source and where it went in device px: the
-    // frame KMS can show as that buffer alone when it is all there is.
-    size_t directImage_ = SIZE_MAX;
-    render::DmabufLayerSource directSrc_;
-    render::LayerQuad directQuad_;
+    // The frame's composite (frame_composite.h): its GPU images and CPU
+    // segments, the client buffer it could be scanned out as, and its key:
+    // what it shows (the raster generation, every placed image and where it
+    // went, each client frame's sequence, each sub-document's publish, the
+    // drawn cursor), so a frame showing nothing new is not presented.
+    std::unique_ptr<FrameComposite> composite_;
     // DRM: presents this frame by scanning that buffer out directly, when
     // nothing else of the frame would show; false to composite it.
     bool presentDirectScanout();
-
-    // What this frame shows, as a key built while it composites (the raster
-    // generation, every placed image and where it went, each client frame's
-    // sequence, each sub-document's publish, the drawn cursor): a frame
-    // whose key matches the last presented one shows nothing new, and is not
-    // presented. A layer whose content cannot be keyed (a 3D scene, a WebGL
-    // canvas: drawn every frame) makes the frame volatile, always presented.
-    void frameKeyAdd(uint64_t v);
-    uint64_t frameKey_ = 0;
-    bool frameVolatile_ = false;
-    uint64_t presentedKey_ = 0;
-    bool presentedKeyValid_ = false;
     // Present nothing for an unchanged frame: DRM commits the cursor plane
     // alone if the pointer moved; a window keeps its last buffer (where its
     // window system paces without a present). True when held.
