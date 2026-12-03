@@ -142,8 +142,7 @@ if(MSVC)
         # long headless runs actually use produced crash traces of module +
         # rva and nothing else. /Z7 embeds debug info in .obj (sccache-friendly)
         # and /DEBUG below keeps the linker writing a PDB while /OPT:REF
-        # /OPT:ICF preserve release link behaviour, which /DEBUG otherwise
-        # turns off.
+        # preserves release link behaviour, which /DEBUG otherwise turns off.
         $<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release>>:/Z7>
     )
     # BRO_FAST_LINK (default ON outside CI): a Release link writes a
@@ -153,7 +152,10 @@ if(MSVC)
     # jump thunks and pads them, and the stack maps bronze's compiled modules
     # register by code address then overlap ("stack maps registered for ...
     # overlap the registered code of ..."). Release artifacts (CI, nightly,
-    # packaging) are built with it OFF: pruned, with a full PDB.
+    # packaging) are built with it OFF: pruned, with a full PDB. Neither
+    # folds identical code (/OPT:NOICF): bronze interns natives by code
+    # pointer, so a fold makes two builtins one function object, and the
+    # local build and the shipped one must agree on that.
     if(DEFINED ENV{CI})
         set(_bro_fast_link_default OFF)
     else()
@@ -166,7 +168,7 @@ if(MSVC)
         add_link_options(
             $<$<CONFIG:Release>:/DEBUG>
             $<$<CONFIG:Release>:/OPT:REF>
-            $<$<CONFIG:Release>:/OPT:ICF>
+            $<$<CONFIG:Release>:/OPT:NOICF>
         )
     endif()
 else()
