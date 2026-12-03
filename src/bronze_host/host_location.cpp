@@ -201,7 +201,7 @@ void urlAccessor(ObjectBuilder& b, uint64_t home, const char* name, PartOf part,
 Value reloadDocument(dom::Document* doc) {
     engine::Engine* eng = hostEngine();
     if (!doc || !eng) return ev::undefined();
-    if (!eng->reloadIframeForDocument(doc) && doc == eng->document()) eng->requestAppReload();
+    if (!eng->iframes().reloadForDocument(doc) && doc == eng->document()) eng->requestAppReload();
     return ev::undefined();
 }
 

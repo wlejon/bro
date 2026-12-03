@@ -147,7 +147,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
                 return csPtr;
             }
         }
-        for (auto& d : iframeDocs_) {
+        for (auto& d : iframes_->docs()) {
             if (d && d->document.get() == doc) {
                 parkInSubDoc(d->canvasScenes);
                 return csPtr;

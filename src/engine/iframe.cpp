@@ -1,15 +1,14 @@
-// Engine <iframe> sub-document hosting — embedded, isolated documents rendered
-// into an <iframe> element's box. Structurally mirrors the system-panel
-// sub-document mechanism (system_panels.cpp) but binds each sub-document to a
-// DOM element in the app document and lays it out at that element's content box
-// instead of an engine overlay slot. Each iframe is a full, isolated bro app:
-// its own JS realm, DOM tree, timers, and canvas scenes.
+// <iframe> and <appview> sub-documents (iframe.h): embedded, isolated
+// documents rendered into a frame element's box. Structurally they mirror the
+// system panels (system_panels.cpp) but each is bound to an element of the app
+// document and laid out at its content box.
 //
-// The build/teardown/record/replay machinery itself lives in sub_document.cpp,
-// shared with secondary-window hosts (bro.window.open). What stays here is what
-// is genuinely iframe-shaped: reconciliation against <iframe> elements, the
-// element-box geometry, reload(), and the load event on the host element.
+// The build/teardown/record/replay machinery lives in sub_document.cpp, shared
+// with secondary-window hosts (bro.window.open). What is here is what is
+// frame-shaped: reconciliation against the frame elements, the element-box
+// geometry, reload/stop/start, and the load event on the host element.
 
+#include "engine/iframe.h"
 #include "engine/engine.h"
 #include "engine/sub_document.h"
 #include "engine/app_loader.h"
@@ -32,96 +31,108 @@ namespace bro::engine {
 IframeDoc::IframeDoc() = default;
 IframeDoc::~IframeDoc() = default;
 
+SubDocRef IframeDoc::subDoc() {
+    return SubDocRef{canvasScenes, document, hoveredElement, boxW, boxH, cmdBuffer,
+                     surface, spare, surfW, surfH, published, recorded, animations};
+}
+
+namespace {
+
 // Depth-first collect every <iframe> and <appview> element in a document
 // subtree: both host a sub-document, each its own compartment.
-static void collectIframes(dom::Element* el, std::vector<dom::Element*>& out) {
+void collectFrames(dom::Element* el, std::vector<dom::Element*>& out) {
     if (!el) return;
     if (el->isFrameHost()) out.push_back(el);
     for (auto* child : el->childNodes()) {
         if (child->nodeType() == dom::NodeType::Element)
-            collectIframes(static_cast<dom::Element*>(child), out);
+            collectFrames(static_cast<dom::Element*>(child), out);
     }
 }
 
-Engine::IframeDoc* Engine::iframeDocForElement(const dom::Element* el) {
-    for (auto& d : iframeDocs_)
-        if (el && d->element.get() == el) return d.get();
+}  // namespace
+
+Iframes::Iframes(Engine& engine) : engine_(engine) {}
+Iframes::~Iframes() = default;
+
+IframeDoc* Iframes::forElement(const dom::Element* el) const {
+    if (!el) return nullptr;
+    for (auto& d : docs_)
+        if (d->element.get() == el) return d.get();
     return nullptr;
 }
 
-Engine::IframeDoc* Engine::iframeDocById(uint64_t id) {
-    for (auto& d : iframeDocs_)
+IframeDoc* Iframes::byId(uint64_t id) const {
+    for (auto& d : docs_)
         if (d->id == id) return d.get();
     return nullptr;
 }
 
-// captureIframe() lives in engine_compositor.cpp, next to the record/replay
-// helpers it reuses to render the sub-document synchronously on the main thread.
+IframeDoc* Iframes::forDocument(const dom::Document* doc) const {
+    if (!doc) return nullptr;
+    for (auto& d : docs_)
+        if (d && d->document.get() == doc) return d.get();
+    return nullptr;
+}
 
-// Reconcile iframeDocs_ with the <iframe> elements currently in the app document.
-void Engine::syncIframes() {
-    if (!document_) return;
+void Iframes::syncIfNeeded() {
+    if (!syncNeeded_) return;
+    sync();
+    syncNeeded_ = false;
+}
+
+void Iframes::sync() {
+    dom::Document* appDoc = engine_.document();
+    if (!appDoc) return;
 
     std::vector<dom::Element*> frames;
-    collectIframes(document_->documentElement(), frames);
+    collectFrames(appDoc->documentElement(), frames);
+    auto inTree = [&](const dom::Element* el) {
+        return el && std::find(frames.begin(), frames.end(), el) != frames.end();
+    };
 
-    // Tear down sub-docs whose <iframe> element has left the tree.
-    for (auto it = iframeDocs_.begin(); it != iframeDocs_.end();) {
-        bool present = false;
-        dom::Element* frameEl = (*it)->element.get();
-        for (auto* f : frames) if (frameEl && f == frameEl) { present = true; break; }
-        if (!present) {
-            // Hand the GPU surface to its owning context before the IframeDoc
-            // (and with it the surface) is destroyed on this thread — see
-            // queueIframeSurfaceFree. Erasing it here would free it off its thread.
-            queueIframeSurfaceFree(std::move((*it)->surface));
-            queueIframeSurfaceFree(std::move((*it)->spare));
-            teardownIframeDoc(it->get());
-            it = iframeDocs_.erase(it);
+    // Tear down sub-docs whose frame element has left the tree.
+    for (auto it = docs_.begin(); it != docs_.end();) {
+        if (inTree((*it)->element.get())) {
+            ++it;
+            continue;
         }
-        else ++it;
+        // Hand the GPU surface to its owning context before the IframeDoc
+        // (and with it the surface) is destroyed on this thread: erasing it
+        // here would free it off its thread (Engine::queueLayerSurfaceFree).
+        engine_.queueLayerSurfaceFree(std::move((*it)->surface));
+        engine_.queueLayerSurfaceFree(std::move((*it)->spare));
+        teardown(it->get());
+        it = docs_.erase(it);
     }
 
-    // Forget load failures for elements that are gone. Also what keeps stale
-    // Element* keys from accumulating as the DOM churns (addresses get reused).
-    for (auto it = iframeLoadFailed_.begin(); it != iframeLoadFailed_.end();) {
-        bool present = false;
-        for (auto* f : frames) if (f == it->first) { present = true; break; }
-        if (!present) it = iframeLoadFailed_.erase(it);
-        else ++it;
-    }
-    for (auto it = stoppedIframes_.begin(); it != stoppedIframes_.end();) {
-        bool present = false;
-        for (auto* f : frames) if (f == *it) { present = true; break; }
-        if (!present) it = stoppedIframes_.erase(it);
-        else ++it;
-    }
+    // Forget load failures and stops of elements that are gone; also what
+    // keeps stale Element* keys from accumulating as the DOM churns
+    // (addresses get reused).
+    std::erase_if(loadFailed_, [&](const auto& kv) { return !inTree(kv.first); });
+    std::erase_if(stopped_, [&](dom::Element* el) { return !inTree(el); });
 
-    // Create sub-docs for new src'd iframes.
+    // Create sub-docs for new src'd frames.
     for (auto* f : frames) {
         std::string src = f->getAttribute("src");
         if (src.empty()) continue;
-        if (iframeDocForElement(f)) continue;
-        if (stoppedIframes_.count(f)) continue;  // an appview stopped by its page
-        // Don't re-attempt a src that already failed. syncIframes runs on every
-        // DOM structure change, so without this a single bad src re-hits the
+        if (forElement(f)) continue;
+        if (stopped_.count(f)) continue;  // an appview stopped by its page
+        // Don't re-attempt a src that already failed. sync runs on every DOM
+        // structure change, so without this a single bad src re-hits the
         // filesystem and re-logs the error on every mutation, forever. An
         // explicit reload() or src= clears the record and does retry.
-        auto failed = iframeLoadFailed_.find(f);
-        if (failed != iframeLoadFailed_.end() && failed->second == src) continue;
-        createIframeDoc(f, src);
-        if (iframeDocForElement(f)) iframeLoadFailed_.erase(f);
-        else iframeLoadFailed_[f] = src;
+        auto failed = loadFailed_.find(f);
+        if (failed != loadFailed_.end() && failed->second == src) continue;
+        create(f, src);
+        if (forElement(f)) loadFailed_.erase(f);
+        else loadFailed_[f] = src;
     }
 }
 
-// Catch a sub-document up with its <iframe> element's current content box.
-// The box was previously refreshed only in recordIframeLayers(), and only for
-// layout — the media viewport stayed frozen at whatever the element measured
-// when the sub-doc was created, so resizing an <iframe> never re-evaluated the
-// sub-document's CSS @media rules or its realm's matchMedia lists. This is the
-// iframe counterpart of syncWindowHostBox().
-void Engine::syncIframeBox(IframeDoc& d) {
+// The media viewport follows the box too, so resizing a frame re-evaluates
+// the sub-document's @media rules and its realm's matchMedia lists. The
+// counterpart of Engine::syncWindowHostBox.
+void Iframes::syncBox(IframeDoc& d) {
     dom::Element* frameEl = d.element.get();
     if (!frameEl || !d.document) return;
     auto& lb = frameEl->layoutBox();
@@ -142,18 +153,16 @@ void Engine::syncIframeBox(IframeDoc& d) {
     // pending; matchMedia delivery is gated on that pending flag, so a headless
     // flush() (which never records iframe layers) would otherwise never see the
     // change events. resolveStyles() consumes the flag.
-    if (textMetrics_) {
+    if (layout::SkiaTextMetrics* metrics = engine_.textMetrics()) {
         layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
         d.document->resolveStyles();
-        d.document->performLayout(static_cast<float>(w), static_cast<float>(h),
-                                  *textMetrics_);
-        // Put the thread-local back on the host document's target — the next
-        // host resolveStyles would do it anyway, but a sub-doc pass must not
-        // leave :hover pointing into another document in between.
-        layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
+        d.document->performLayout(static_cast<float>(w), static_cast<float>(h), *metrics);
+        // Put the thread-local back on the host document's target: a sub-doc
+        // pass must not leave :hover pointing into another document.
+        layout::ElementRefAdapter::setHoveredElement(engine_.hoveredElement());
     }
 
-    // Per-realm innerWidth/innerHeight + a 'resize' event — the same bridge the
+    // Per-realm innerWidth/innerHeight + a 'resize' event: the same bridge the
     // app realm gets in handleResize() and a secondary window gets in
     // syncWindowHostBox().
     dom::Event resizeEvt("resize", /*bubbles=*/false, /*cancelable=*/false);
@@ -161,232 +170,193 @@ void Engine::syncIframeBox(IframeDoc& d) {
     dom::dispatchWindowEvent(d.document.get(), resizeEvt);
 }
 
-void Engine::syncAllIframeBoxes() {
-    for (auto& d : iframeDocs_) syncIframeBox(*d);
+void Iframes::syncAllBoxes() {
+    for (auto& d : docs_) syncBox(*d);
 }
 
-void Engine::createIframeDoc(dom::Element* el, const std::string& srcAttr) {
-    SubDocSource source = loadSubDocSource(manifest_.basePath, srcAttr,
-                                           &assetMounts_, "iframe");
+void Iframes::create(dom::Element* el, const std::string& srcAttr) {
+    SubDocSource source = loadSubDocSource(engine_.manifest().basePath, srcAttr, &engine_.assetMounts(), "iframe");
     if (!source.ok) return;
 
     auto doc = std::make_unique<IframeDoc>();
     IframeDoc* dp = doc.get();
     dp->element.assign(el->document(), el);
-    dp->id = nextIframeId_++;
+    dp->id = nextId_++;
     dp->src = source.resolvedSrc;
 
-    // Content-box size from the laid-out <iframe> element (fallback 300x150).
+    // Content-box size from the laid-out frame element (fallback 300x150).
     auto& lbox = el->layoutBox();
     dp->boxW = lbox.contentRect.width  > 0 ? static_cast<int>(lbox.contentRect.width)  : 300;
     dp->boxH = lbox.contentRect.height > 0 ? static_cast<int>(lbox.contentRect.height) : 150;
 
-    SubDocRef ref = iframeSubDoc(*dp);
-    buildSubDocDocument(ref, source, effectiveColorScheme(), deviceScale_.ratio,
-                        [this] { return clock_.now(); });
-    if (std::string url = appUrlForPath(source.resolvedSrc); !url.empty())
+    SubDocRef ref = dp->subDoc();
+    Engine& engine = engine_;
+    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.displayScale(),
+                        [&engine] { return engine.clock().now(); });
+    if (std::string url = engine.appUrlForPath(source.resolvedSrc); !url.empty())
         ref.document->setUrl(url + source.urlSuffix);
 
     // Register before finishSubDocLoad so element hooks resolve.
-    iframeDocs_.push_back(std::move(doc));
+    docs_.push_back(std::move(doc));
     el->setIframeDoc(dp, dp->id);
 
-    runSubDocScripts(ref, source, this, /*isChild=*/true);
+    runSubDocScripts(ref, source, &engine, /*isChild=*/true);
 
-    finishSubDocLoad(ref, source, renderer_.get(), audioEngineSource(), *textMetrics_);
+    finishSubDocLoad(ref, source, engine.renderer(), engine.audioEngineSource(), *engine.textMetrics());
 
     LOG_INFO("iframe: loaded sub-document '%s' (%dx%d, id=%llu)",
              source.appDir.c_str(), dp->boxW, dp->boxH,
              static_cast<unsigned long long>(dp->id));
 
-    // Fire a non-bubbling "load" event on the host-side <iframe> element once the
+    // A non-bubbling "load" event on the host-side frame element once the
     // sub-document is parsed and laid out.
     dom::Event loadEvent("load", /*bubbles=*/false, /*cancelable=*/false);
     dom::dispatchDomEvent(el, loadEvent);
 }
 
-// Request an <iframe>'s sub-document be reloaded from its current src. This is
-// the create→look→refine hook — host code rewrites the embedded app's files,
-// then reload() to re-render them. Called from JS (iframe.reload() / src=), so
-// it only QUEUES: tearing the sub-document down here would free JS/DOM/canvas
+// The create→look→refine hook: host code rewrites the embedded app's files,
+// then reload() re-renders them. Called from JS (iframe.reload() / src=), so it
+// only QUEUES: tearing the sub-document down here would free JS/DOM/canvas
 // state the raster thread may be mid-replay on (replayIframeLayers), a
-// use-after-free. processPendingIframeReloads() does the real work at the
-// raster-idle point in the frame loop.
-void Engine::reloadIframe(dom::Element* el) {
+// use-after-free.
+void Iframes::reload(dom::Element* el) {
     if (!el) return;
-    if (std::find(pendingIframeReloads_.begin(), pendingIframeReloads_.end(), el)
-        == pendingIframeReloads_.end())
-        pendingIframeReloads_.push_back(el);
-    // Ensure a frame runs and reaches the isRasterIdle block that drains the
-    // queue (the host document may otherwise be idle).
-    uiDirty_ = true;
+    if (std::find(pendingReloads_.begin(), pendingReloads_.end(), el) == pendingReloads_.end())
+        pendingReloads_.push_back(el);
+    // A frame runs and reaches the raster-idle point that drains the queue
+    // (the host document may otherwise be idle).
+    engine_.requestPresent();
 }
 
-// An <appview>'s stop() and start(): queued like a reload, since the teardown
-// must wait for the raster-idle drain as a reload's does.
-void Engine::stopIframe(dom::Element* el) {
+void Iframes::stop(dom::Element* el) {
     if (!el) return;
-    stoppedIframes_.insert(el);
-    reloadIframe(el);
+    stopped_.insert(el);
+    reload(el);
 }
 
-void Engine::startIframe(dom::Element* el) {
+void Iframes::start(dom::Element* el) {
     if (!el) return;
-    stoppedIframes_.erase(el);
-    reloadIframe(el);
+    stopped_.erase(el);
+    reload(el);
 }
 
-bool Engine::iframeStopped(const dom::Element* el) const {
-    return stoppedIframes_.count(const_cast<dom::Element*>(el)) != 0;
+bool Iframes::stopped(const dom::Element* el) const {
+    return stopped_.count(const_cast<dom::Element*>(el)) != 0;
 }
 
-bool Engine::reloadIframeForDocument(const dom::Document* doc) {
-    if (!doc) return false;
-    for (auto& d : iframeDocs_) {
-        if (d && d->document.get() == doc) {
-            dom::Element* frameEl = d->element.get();
-            if (!frameEl) return false;
-            reloadIframe(frameEl);
-            return true;
-        }
-    }
-    return false;
+bool Iframes::reloadForDocument(const dom::Document* doc) {
+    IframeDoc* d = forDocument(doc);
+    dom::Element* frameEl = d ? d->element.get() : nullptr;
+    if (!frameEl) return false;
+    reload(frameEl);
+    return true;
 }
 
-IframeDoc* Engine::iframeForDocument(const dom::Document* doc) {
-    if (!doc) return nullptr;
-    for (auto& d : iframeDocs_) {
-        if (d && d->document.get() == doc) return d.get();
-    }
-    return nullptr;
+void Iframes::navigate(dom::Element* el, std::string src) {
+    if (!el) return;
+    navigations_[el] = std::move(src);
+    reload(el);
 }
 
-bool Engine::isIframeDocument(const dom::Document* doc) const {
-    if (!doc) return false;
-    for (auto& d : iframeDocs_) {
-        if (d && d->document.get() == doc) return true;
-    }
-    return false;
-}
-
-// Drain queued iframe reloads: tear each sub-document down and rebuild it from
-// src. MUST run only at the raster-idle point in the frame loop (next to
-// recordIframeLayers) — it mutates iframeDocs_ and frees sub-doc state.
-void Engine::processPendingIframeReloads() {
-    if (pendingIframeReloads_.empty()) return;
+// MUST run only at the raster-idle point in the frame loop (next to
+// recordIframeLayers): it mutates docs_ and frees sub-doc state.
+void Iframes::processPendingReloads() {
+    if (pendingReloads_.empty()) return;
     std::vector<dom::Element*> reloads;
-    reloads.swap(pendingIframeReloads_);
+    reloads.swap(pendingReloads_);
     for (dom::Element* el : reloads) {
         if (!el) continue;
         std::string src = el->getAttribute("src");
         // A frame its document navigated loads that page.
-        if (auto nav = iframeNavigations_.find(el); nav != iframeNavigations_.end()) {
+        if (auto nav = navigations_.find(el); nav != navigations_.end()) {
             src = nav->second;
-            iframeNavigations_.erase(nav);
+            navigations_.erase(nav);
         }
-        // An explicit reload()/src= is a request to retry, so drop any record of
-        // a previous failure for this element.
-        iframeLoadFailed_.erase(el);
+        // An explicit reload()/src= is a request to retry, so drop any record
+        // of a previous failure for this element.
+        loadFailed_.erase(el);
         // Salvage the existing layer surface across the reload: the raster
         // thread may be the one drawing into it, so it is not released here.
-        // Hand it to the rebuilt sub-doc; replayIframeLayers resizes it if the
-        // box changed, and keeping its published frame means the preview shows the old frame
-        // until the new one paints instead of flashing blank.
+        // The rebuilt sub-doc gets it (replayIframeLayers resizes it if the
+        // box changed), and keeping its published frame means the preview
+        // shows the old frame until the new one paints instead of flashing.
         render::LayerSurface salvaged, salvagedSpare;
         int salvagedW = 0, salvagedH = 0;
         render::SkiaImageRef salvagedGpuFrame;
         bool haveSalvage = false;
-        for (auto it = iframeDocs_.begin(); it != iframeDocs_.end(); ++it) {
-            if (el && (*it)->element.get() == el) {
-                salvaged = std::move((*it)->surface);
-                salvagedSpare = std::move((*it)->spare);
-                salvagedW = (*it)->surfW;
-                salvagedH = (*it)->surfH;
-                salvagedGpuFrame = (*it)->published.gpu();
-                haveSalvage = true;
-                teardownIframeDoc(it->get());
-                iframeDocs_.erase(it);
-                break;
-            }
+        for (auto it = docs_.begin(); it != docs_.end(); ++it) {
+            if ((*it)->element.get() != el) continue;
+            salvaged = std::move((*it)->surface);
+            salvagedSpare = std::move((*it)->spare);
+            salvagedW = (*it)->surfW;
+            salvagedH = (*it)->surfH;
+            salvagedGpuFrame = (*it)->published.gpu();
+            haveSalvage = true;
+            teardown(it->get());
+            docs_.erase(it);
+            break;
         }
         // A stopped appview is torn down and stays down until start().
-        if (stoppedIframes_.count(el)) src.clear();
+        if (stopped_.count(el)) src.clear();
         if (!src.empty()) {
-            createIframeDoc(el, src);
-            // Record a failed rebuild so syncIframes doesn't immediately retry it
-            // on the next DOM mutation.
-            if (!iframeDocForElement(el)) iframeLoadFailed_[el] = src;
+            create(el, src);
+            // A failed rebuild is recorded so sync does not retry it on the
+            // next DOM mutation.
+            if (!forElement(el)) loadFailed_[el] = src;
         }
         if (!haveSalvage) continue;
-        // Hand the surface to the rebuilt sub-doc — or, if there is no rebuilt
-        // sub-doc (empty src, or createIframeDoc bailed on a missing/broken
-        // app), give it back to the raster thread to destroy. Dropping it here
-        // would release a Skia GPU surface off its thread.
-        if (IframeDoc* nd = src.empty() ? nullptr : iframeDocForElement(el)) {
+        // The surface goes to the rebuilt sub-doc, or, without one, back to
+        // the raster thread to destroy: dropping it here would release a Skia
+        // GPU surface off its thread.
+        if (IframeDoc* nd = src.empty() ? nullptr : forElement(el)) {
             nd->surface = std::move(salvaged);
             nd->spare = std::move(salvagedSpare);
             nd->surfW = salvagedW;
             nd->surfH = salvagedH;
             if (salvagedGpuFrame) nd->published.publish(std::move(salvagedGpuFrame));
         } else {
-            queueIframeSurfaceFree(std::move(salvaged));
-            queueIframeSurfaceFree(std::move(salvagedSpare));
+            engine_.queueLayerSurfaceFree(std::move(salvaged));
+            engine_.queueLayerSurfaceFree(std::move(salvagedSpare));
         }
     }
 }
 
-// Main thread, raster-idle only. See the header for why an iframe surface is
-// released on the raster thread. Secondary-window hosts route their surfaces
-// through the same queue.
-void Engine::queueIframeSurfaceFree(render::LayerSurface&& surf) {
-    if (!surf.surface) return;
-    iframeSurfaceFrees_.push_back(std::move(surf));
-}
-
-// Raster thread.
-void Engine::drainIframeSurfaceFrees(render::SkiaRenderer* renderer) {
-    if (iframeSurfaceFrees_.empty()) return;
-    if (renderer) {
-        for (auto& s : iframeSurfaceFrees_) renderer->releaseLayerSurface(s);
-    }
-    iframeSurfaceFrees_.clear();
-}
-
-// Advance each iframe sub-document's timers + requestAnimationFrame callbacks,
-// and report whether any sub-document needs (re)recording this frame. Iframe
-// activity has no other path to uiDirty_ (the host document may be idle while a
-// preview animates or was just reloaded), so surface it here — otherwise the
-// compositor never records the sub-doc and it publishes no frame, giving a
-// blank preview and a null iframe.capture().
-bool Engine::tickIframes(double nowMs) {
-    if (iframeDocs_.empty()) return false;
+// Iframe activity has no other path to a frame (the host document may be idle
+// while a preview animates or was just reloaded), so it is reported here:
+// otherwise the compositor never records the sub-doc and it publishes no
+// frame, giving a blank preview and a null iframe.capture().
+bool Iframes::tick(double nowMs) {
     bool active = false;
-    for (auto& d : iframeDocs_) {
-        if (tickSubDoc(iframeSubDoc(*d), nowMs)) active = true;
-    }
+    for (auto& d : docs_)
+        if (tickSubDoc(d->subDoc(), nowMs)) active = true;
     return active;
 }
 
-// Tear down one iframe sub-document. Destroy order mirrors destroySystemPanels:
-// timers → document. canvasScenes (a member, declared before `document`)
-// destruct when the owning IframeDoc unique_ptr is finally erased.
+// Destroy order mirrors destroySystemPanels: timers, then the document.
+// canvasScenes (a member declared before `document`) destruct when the owning
+// IframeDoc is erased.
 //
 // Deliberately does NOT touch doc->surface: it belongs to whichever thread
-// replayed the sub-doc, which is not necessarily this thread's (see
-// queueIframeSurfaceFree). Both callers already account for it —
-// processPendingIframeReloads moves the surface out first, and destroyAllIframes
-// runs from ~Engine() after the surfaces have been released on their owning
-// context (the raster thread's exit cleanup windowed; ~Engine() itself, via the
-// main renderer, headless).
-void Engine::teardownIframeDoc(IframeDoc* doc) {
+// replayed the sub-doc. Both callers account for it: processPendingReloads
+// moves the surface out first, and destroyAll runs after the surfaces were
+// released on their owning context.
+void Iframes::teardown(IframeDoc* doc) {
     if (!doc) return;
     if (dom::Element* frameEl = doc->element.get()) frameEl->setIframeDoc(nullptr, 0);
-    teardownSubDoc(iframeSubDoc(*doc));
+    teardownSubDoc(doc->subDoc());
 }
 
-void Engine::destroyAllIframes() {
-    for (auto& d : iframeDocs_) teardownIframeDoc(d.get());
-    iframeDocs_.clear();
+void Iframes::destroyAll() {
+    for (auto& d : docs_) teardown(d.get());
+    docs_.clear();
+}
+
+void Iframes::reset() {
+    destroyAll();
+    pendingReloads_.clear();
+    navigations_.clear();
+    loadFailed_.clear();
+    syncNeeded_ = false;
 }
 
 } // namespace bro::engine

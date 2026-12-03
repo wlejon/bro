@@ -101,7 +101,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
 
             dispatchPendingCssEvents();
 
-            syncAllIframeBoxes();
+            iframes_->syncAllBoxes();
             deliverMediaQueryChangesAllRealms();
 
             bool promotedSetChanged = (promotedElements_ != basePromotedSet_);
@@ -178,14 +178,11 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
             recordSystemPanelLayers(backBuf.systemCommands,
                                     rsnap.vpWidth, rsnap.vpHeight);
 
-            processPendingIframeReloads();
+            iframes_->processPendingReloads();
             processPendingWindowHosts();
             bro::bronze_host::drainHostWindowMessages();
 
-            if (iframeSyncNeeded_) {
-                syncIframes();
-                iframeSyncNeeded_ = false;
-            }
+            iframes_->syncIfNeeded();
             recordIframeLayers();
             recordWindowHostLayers();
             // Each <terminal> whose paint changed, into its own layer.

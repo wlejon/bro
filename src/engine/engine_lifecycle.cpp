@@ -154,14 +154,16 @@ void Engine::teardown() {
         capturePool_[i].clear();
         capturePoolState_[i] = {};
     }
-    for (auto& d : iframeDocs_) {
-        if (!d) continue;
-        d->surface.reset();
-        d->spare.reset();
-        d->surfW = d->surfH = 0;
-        d->published.clear();
+    if (iframes_) {
+        for (auto& d : iframes_->docs()) {
+            if (!d) continue;
+            d->surface.reset();
+            d->spare.reset();
+            d->surfW = d->surfH = 0;
+            d->published.clear();
+        }
     }
-    drainIframeSurfaceFrees(dynamic_cast<render::SkiaRenderer*>(renderer_.get()));
+    drainLayerSurfaceFrees(dynamic_cast<render::SkiaRenderer*>(renderer_.get()));
     if (terminalLayers_) terminalLayers_->releaseAll();  // before the GPU context goes
 
     menuBar_.releaseHandlers();
@@ -179,7 +181,7 @@ void Engine::teardown() {
     webglEntries_.clear();
     webglThread_.reset();  // joined: every context's backend is gone
     kernelCanvases_.clear();
-    destroyAllIframes();
+    if (iframes_) iframes_->destroyAll();
     destroySystemPanels();
 
     layout::ElementRefAdapter::clearCache();
@@ -322,7 +324,7 @@ void Engine::setDeviceScaleFactor(float scale) {
 void Engine::applyMediaResolution() {
     const float dppx = deviceScale_.ratio;
     if (document_) document_->setMediaResolution(dppx);
-    for (auto& doc : iframeDocs_) {
+    for (auto& doc : iframes_->docs()) {
         if (doc && doc->document) doc->document->setMediaResolution(dppx);
     }
     for (auto& doc : systemDocs_) {
@@ -345,7 +347,7 @@ std::string Engine::effectiveColorScheme() const {
 void Engine::applyColorScheme() {
     const std::string scheme = effectiveColorScheme();
     if (document_) document_->setMediaColorScheme(scheme);
-    for (auto& doc : iframeDocs_) {
+    for (auto& doc : iframes_->docs()) {
         if (doc && doc->document) doc->document->setMediaColorScheme(scheme);
     }
     for (auto& doc : systemDocs_) {
@@ -358,7 +360,7 @@ void Engine::applyColorScheme() {
 
 void Engine::deliverMediaQueryChangesAllRealms() {
     if (document_ && document_->mediaRestylePending()) document_->resolveStyles();
-    for (auto& d : iframeDocs_) {
+    for (auto& d : iframes_->docs()) {
         if (d && d->document && d->document->mediaRestylePending()) d->document->resolveStyles();
     }
     for (auto& h : windowHosts_) {

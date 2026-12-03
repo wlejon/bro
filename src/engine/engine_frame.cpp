@@ -532,7 +532,7 @@ void Engine::windowedFrame(bool modal) {
 
         const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();
         tickSystemPanels(now);
-        if (!clock_.paused() && tickIframes(clock_.now())) uiDirty_ = true;
+        if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
         if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
         if (systemDirty_) uiDirty_ = true;
 
@@ -590,7 +590,7 @@ void Engine::windowedFrame(bool modal) {
             (baseWasDirty || animActive || sceneHtmlDirty || !hasRenderedOnce_)) {
             if (document_->isStructureDirty()) {
                 ensureReplacedElements(document_->documentElement());
-                iframeSyncNeeded_ = true;
+                iframes_->markStructureChanged();
             }
             LayoutPipeline::Snapshot ls;
             ls.vpWidth          = viewportWidth_;
@@ -655,7 +655,7 @@ void Engine::drainDocumentFrees() {
         if (doc && !doc->isStructureDirty()) doc->drainPendingFrees();
     };
     drain(document_.get());
-    for (auto& d : iframeDocs_)
+    for (auto& d : iframes_->docs())
         if (d) drain(d->document.get());
     for (auto& h : windowHosts_)
         if (h) drain(h->document.get());
@@ -664,7 +664,7 @@ void Engine::drainDocumentFrees() {
 
 size_t Engine::pendingDocumentFrees() const {
     size_t n = document_ ? document_->pendingFreeCount() : 0;
-    for (auto& d : iframeDocs_)
+    for (auto& d : iframes_->docs())
         if (d && d->document) n += d->document->pendingFreeCount();
     for (auto& h : windowHosts_)
         if (h && h->document) n += h->document->pendingFreeCount();
@@ -694,7 +694,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             found = true;
             break;
         }
-        for (auto& frame : iframeDocs_) {
+        for (auto& frame : iframes_->docs()) {
             if (!frame || frame->document.get() != doc) continue;
             width  = static_cast<float>(frame->boxW);
             height = static_cast<float>(frame->boxH);

@@ -61,7 +61,7 @@ void onExposedNodeFreed(dom::Document*, dom::Node* node) {
 Compartment* viewCompartment(dom::Element* el) {
     engine::Engine* eng = hostEngine();
     if (!el || !eng) return nullptr;
-    engine::IframeDoc* d = eng->iframeDocForElement(el);
+    engine::IframeDoc* d = eng->iframes().forElement(el);
     if (!d || !d->document) return nullptr;
     Compartment* c = compartmentForDocument(d->document.get());
     return c && c->kind == CompartmentKind::AppView && c->document == d->document.get() && !c->dying ? c : nullptr;
@@ -237,7 +237,7 @@ void dispatchAppViewEvents() {
             CompartmentScope scope(page);
             if (!scope.entered()) continue;
             if (dom::Element* el = hostElementOf(t.element->get()))
-                if (engine::Engine* eng = hostEngine()) eng->stopIframe(el);
+                if (engine::Engine* eng = hostEngine()) eng->iframes().stop(el);
         }
         bool prevented = false;
         runEntry(page, EntryKind::Sync, [&t, &prevented, terminated] {
@@ -362,12 +362,12 @@ void decorateAppViewProto(ObjectBuilder& b) {
 
     b.def("start", 0, [](Value self, std::span<const Value>) -> Value {
         if (dom::Element* el = hostElementOf(self))
-            if (engine::Engine* eng = hostEngine()) eng->startIframe(el);
+            if (engine::Engine* eng = hostEngine()) eng->iframes().start(el);
         return ev::undefined();
     });
     b.def("stop", 0, [](Value self, std::span<const Value>) -> Value {
         if (dom::Element* el = hostElementOf(self))
-            if (engine::Engine* eng = hostEngine()) eng->stopIframe(el);
+            if (engine::Engine* eng = hostEngine()) eng->iframes().stop(el);
         return ev::undefined();
     });
     b.accessor("running",

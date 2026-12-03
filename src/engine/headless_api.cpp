@@ -83,7 +83,7 @@ void Engine::flush() {
     if (document_ && (document_->isDirty() || !document_->layoutRoot())) {
         if (document_->isStructureDirty()) {
             ensureReplacedElements(document_->documentElement());
-            iframeSyncNeeded_ = true;
+            iframes_->markStructureChanged();
         }
         noteHoverRecheck();  // laid out again: what is under a still pointer
 
@@ -137,16 +137,13 @@ void Engine::flush() {
         }
     }
 
-    processPendingIframeReloads();
+    iframes_->processPendingReloads();
     processPendingWindowHosts();
     bro::bronze_host::drainHostWindowMessages();
 
-    if (iframeSyncNeeded_) {
-        syncIframes();
-        iframeSyncNeeded_ = false;
-    }
+    iframes_->syncIfNeeded();
 
-    syncAllIframeBoxes();
+    iframes_->syncAllBoxes();
     deliverMediaQueryChangesAllRealms();
 
     dispatchPendingCssEvents();
@@ -304,7 +301,7 @@ void Engine::advanceTime(double ms) {
         tickSystemPanels(clock_.virtualNow());
         stageSystemPanelCanvases();
 
-        if (!clock_.paused()) tickIframes(clock_.now());
+        if (!clock_.paused()) iframes_->tick(clock_.now());
         if (!clock_.paused()) tickWindowHosts(clock_.now());
 
         bro::engine::pumpNavMeshObstacles(static_cast<float>(scaledStep * 0.001));

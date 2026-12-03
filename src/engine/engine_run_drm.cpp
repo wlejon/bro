@@ -337,7 +337,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
 
     const double now = util::currentTimeMs();
     tickSystemPanels(now);
-    if (!clock_.paused() && tickIframes(clock_.now())) uiDirty_ = true;
+    if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
     if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
     if (systemDirty_) uiDirty_ = true;
 
@@ -388,7 +388,7 @@ bool Engine::drmSignalLayout(bool baseWasDirty) {
 
     if (document_->isStructureDirty()) {
         ensureReplacedElements(document_->documentElement());
-        iframeSyncNeeded_ = true;
+        iframes_->markStructureChanged();
     }
     LayoutPipeline::Snapshot ls;
     ls.vpWidth = viewportWidth_;

@@ -137,8 +137,8 @@ void Engine::processPendingWindowHosts() {
         // Document first (frees DOM state the raster thread replays), then
         // the surface into the owning context's free list, then the window.
         teardownWindowHostDoc(*h);
-        queueIframeSurfaceFree(std::move(h->surface));
-        queueIframeSurfaceFree(std::move(h->spare));
+        queueLayerSurfaceFree(std::move(h->surface));
+        queueLayerSurfaceFree(std::move(h->spare));
         h->surfW = h->surfH = 0;
         h->published.clear();
         h->presenter.reset();  // the swapchain's surface must go before its window
@@ -236,8 +236,8 @@ void Engine::processPendingWindowHosts() {
         for (size_t i = 0; i < windowHosts_.size(); ++i) {
             if (windowHosts_[i]->id == id) {
                 teardownWindowHostDoc(*windowHosts_[i]);
-                queueIframeSurfaceFree(std::move(windowHosts_[i]->surface));
-                queueIframeSurfaceFree(std::move(windowHosts_[i]->spare));
+                queueLayerSurfaceFree(std::move(windowHosts_[i]->surface));
+                queueLayerSurfaceFree(std::move(windowHosts_[i]->spare));
                 windowHosts_.erase(windowHosts_.begin() + static_cast<ptrdiff_t>(i));
                 bro::bronze_host::windowHostNotifyClosed(id);
                 break;
@@ -305,8 +305,8 @@ void Engine::destroyAllWindowHosts() {
     for (auto& h : windowHosts_) {
         uint64_t id = h->id;
         teardownWindowHostDoc(*h);
-        queueIframeSurfaceFree(std::move(h->surface));
-        queueIframeSurfaceFree(std::move(h->spare));
+        queueLayerSurfaceFree(std::move(h->surface));
+        queueLayerSurfaceFree(std::move(h->spare));
         h->surfW = h->surfH = 0;
         h->published.clear();
         bro::bronze_host::windowHostNotifyClosed(id);

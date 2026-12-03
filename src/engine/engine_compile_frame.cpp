@@ -96,7 +96,7 @@ void Engine::drawBootFrame() {
     // paint half of the dirty flag stays armed for the first frame, and a
     // structure change leaves the frame its iframe sync.
     if (document_->isDirty()) {
-        if (document_->isStructureDirty()) iframeSyncNeeded_ = true;
+        if (document_->isStructureDirty()) iframes_->markStructureChanged();
         flushLayoutForRead(document_.get());
     }
     if (!document_->layoutRoot()) return;

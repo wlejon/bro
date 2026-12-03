@@ -259,29 +259,19 @@
     bool systemHandleMouseDown(float x, float y, int button);
     bool systemHandleMouseUp(float x, float y, int button);
 
-    // Iframe sub-documents (iframe.cpp)
-    void syncIframes();
     // Free the nodes each document removed (Document::drainPendingFrees): the
     // app document, every iframe and bro.window.open document, and the system
     // panels. Main thread, once a frame, between layout passes; a
     // document whose structure changed since it was laid out keeps them until
     // its next layout, which no longer reaches them.
     void drainDocumentFrees();
-    void createIframeDoc(dom::Element* el, const std::string& srcAttr);
-    void teardownIframeDoc(IframeDoc* doc);
-    void destroyAllIframes();
-    bool tickIframes(double nowMs);
-    void syncIframeBox(IframeDoc& d);
-    void syncAllIframeBoxes();
-    IframeDoc* iframeDocById(uint64_t id);
-    void processPendingIframeReloads();
+    // The iframes' layers (engine_compositor.cpp).
     void recordIframeLayers();
     void replayIframeLayers(render::SkiaRenderer* renderer);
-    SubDocRef iframeSubDoc(IframeDoc& d);
     SubDocRef windowHostSubDoc(WindowHost& h);
     void quiesceRasterForCapture();
-    void queueIframeSurfaceFree(render::SkiaRenderer::LayerSurface&& surf);
-    void drainIframeSurfaceFrees(render::SkiaRenderer* renderer);
+    // Raster thread: release the queued layer surfaces (queueLayerSurfaceFree).
+    void drainLayerSurfaceFrees(render::SkiaRenderer* renderer);
 
     dom::Element* iframeHitTest(IframeDoc* dp, float localX, float localY);
     bool iframeHandleMouseDown(dom::Element* frameEl, float docX, float docY,
@@ -548,8 +538,7 @@ private:
 
     EngineClock clock_;
     std::vector<SystemDocument> systemDocs_;
-    std::vector<std::unique_ptr<IframeDoc>> iframeDocs_;
-    uint64_t nextIframeId_ = 1;
+    std::unique_ptr<Iframes> iframes_;
     std::vector<std::unique_ptr<WindowHost>> windowHosts_;
     uint64_t nextWindowHostId_ = 1;
     uint64_t focusedHostId_ = 0;
@@ -602,13 +591,8 @@ private:
     // A page initAppRealm parses instead of index.html, with no scripts or
     // stylesheets: the error page a failed reload leaves up (app_reload.cpp).
     std::string appHtmlOverride_;
-    std::vector<dom::Element*> pendingIframeReloads_;
-    std::vector<render::SkiaRenderer::LayerSurface> iframeSurfaceFrees_;
-    bool iframeSyncNeeded_ = false;
-    std::unordered_map<dom::Element*, std::string> iframeLoadFailed_;
-    // An iframe its document navigated (navigateDocument): the page its
-    // queued reload loads in place of its src, and that page's URL suffix.
-    std::unordered_map<dom::Element*, std::string> iframeNavigations_;
+    // Sub-document layer surfaces to release on the raster thread.
+    std::vector<render::SkiaRenderer::LayerSurface> layerSurfaceFrees_;
     // The app document's URL (pageUrl), and the page file it names.
     std::string pageUrl_ = "bro://app/";
     std::string pageSource() const;
@@ -616,8 +600,6 @@ private:
     // bro-server with a server script, that script as the one unit.
     AppManifest loadPageManifest() const;
     std::string serverScript_;
-    // <appview>s their page stopped: not loaded until start().
-    std::unordered_set<dom::Element*> stoppedIframes_;
     bool systemPerfVisible_ = false;
     bool systemSettingsVisible_ = false;
     std::unique_ptr<SplashStatus> splash_;   // the splash and status panels (splash_status.h)

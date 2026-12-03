@@ -235,7 +235,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 if (pic.gpu) placeSkiaImage(pic.gpu, dstFor(int(pic.gpu->width), int(pic.gpu->height)), &quad, true);
             },
             [&](const render::IframeLayerSource& src) {
-                IframeDoc* d = iframeDocById(src.docId);
+                IframeDoc* d = iframes_->byId(src.docId);
                 if (!d) return;
                 fc.addKey(d->published.generation());
                 if (render::SkiaImageRef image = d->published.gpu()) placeSkiaImage(image, at.dst(quad), &quad);

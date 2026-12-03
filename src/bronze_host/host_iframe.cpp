@@ -37,7 +37,7 @@ namespace {
 Compartment* frameCompartment(dom::Element* el) {
     engine::Engine* eng = hostEngine();
     if (!el || !eng) return nullptr;
-    engine::IframeDoc* d = eng->iframeDocForElement(el);
+    engine::IframeDoc* d = eng->iframes().forElement(el);
     if (!d || !d->document) return nullptr;
     Compartment* c = compartmentForDocument(d->document.get());
     return c && c->document == d->document.get() && !c->dying ? c : nullptr;
@@ -58,7 +58,7 @@ void decorateIFrameProto(ObjectBuilder& b) {
             el->setAttribute("src", src);
             // The old document's compartment goes with it at the drain
             // (teardownSubDoc); the new one is made when its scripts run.
-            if (engine::Engine* engine = hostEngine()) engine->reloadIframe(el);
+            if (engine::Engine* engine = hostEngine()) engine->iframes().reload(el);
             return ev::undefined();
         });
 
@@ -108,7 +108,7 @@ void decorateIFrameProto(ObjectBuilder& b) {
     b.def("reload", 0, [](Value self, std::span<const Value>) -> Value {
         dom::Element* el = hostElementOf(self);
         if (el && el->isFrameHost()) {
-            if (engine::Engine* engine = hostEngine()) engine->reloadIframe(el);
+            if (engine::Engine* engine = hostEngine()) engine->iframes().reload(el);
         }
         return ev::undefined();
     });
@@ -141,7 +141,7 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
         setup.document = subDoc;
         setup.appDir = appDir;
         setup.basePath = basePath;
-        if (engine::IframeDoc* f = engine.iframeForDocument(subDoc)) {
+        if (engine::IframeDoc* f = engine.iframes().forDocument(subDoc)) {
             // Frames and appviews are hosted by the app's own document only
             // (Engine::syncIframes).
             setup.parent = &appCompartment();

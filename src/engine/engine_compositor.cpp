@@ -517,18 +517,17 @@ void Engine::replaySystemPanelLayers(render::SkiaRenderer* renderer,
 // app-level canvas layers). Called after recordAppLayers so the app's layer-
 // break callbacks are already cleared and won't fire on the sub-doc traversal.
 void Engine::recordIframeLayers() {
-    if (iframeDocs_.empty() || !recordingRenderer_ || !drawTraversal_) return;
-    for (auto& d : iframeDocs_) {
+    if (iframes_->empty() || !recordingRenderer_ || !drawTraversal_) return;
+    for (auto& d : iframes_->docs()) {
         // Refresh the box from the host <iframe> element's current layout, so a
         // resized preview re-lays-out (and re-rasterizes) at the new size instead
         // of stretching a stale-size texture. The element was laid out by the
         // host pass earlier this frame; contentRect is current here. Goes
-        // through syncIframeBox so the media viewport moves with the box too —
-        // this used to set boxW/boxH directly and leave @media / matchMedia
-        // pinned to the creation-time size.
-        syncIframeBox(*d);
+        // through Iframes::syncBox so the media viewport moves with the box
+        // too, and @media / matchMedia follow the size.
+        iframes_->syncBox(*d);
         if (d->document && d->document->isDirty()) noteHoverRecheck();  // laid out again
-        recordSubDoc(iframeSubDoc(*d), recordingRenderer_.get(), drawTraversal_.get(),
+        recordSubDoc(d->subDoc(), recordingRenderer_.get(), drawTraversal_.get(),
                      *textMetrics_);
     }
 }
@@ -544,8 +543,8 @@ void Engine::replayIframeLayers(render::SkiaRenderer* renderer) {
     // ones orphaned since the last replay: nothing else can be drawing into
     // them. Ahead of the empty check, or churn that removed
     // the last iframe would leave its surface queued forever.
-    drainIframeSurfaceFrees(renderer);
-    for (auto& d : iframeDocs_) replaySubDoc(iframeSubDoc(*d), renderer);
+    drainLayerSurfaceFrees(renderer);
+    for (auto& d : iframes_->docs()) replaySubDoc(d->subDoc(), renderer);
 }
 
 // Main thread: record each secondary window host's document, exactly like an
@@ -609,12 +608,12 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
     if (!skia || !recordingRenderer_ || !drawTraversal_) return {};
 
     quiesceRasterForCapture();
-    processPendingIframeReloads();
+    iframes_->processPendingReloads();
     recordIframeLayers();
 
-    IframeDoc* d = iframeDocForElement(el);
+    IframeDoc* d = iframes_->forElement(el);
     if (!d) return {};
-    return captureSubDoc(iframeSubDoc(*d), skia, outW, outH);
+    return captureSubDoc(d->subDoc(), skia, outW, outH);
 }
 
 // The same "look" for a secondary window host, keyed by host id: quiesce the

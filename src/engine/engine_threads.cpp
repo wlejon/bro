@@ -276,7 +276,7 @@ void Engine::rasterThreadFunc() {
     }
 
     // Cleanup — both double-buffered pool copies, and the sub-document
-    // surfaces this thread drew. Reading iframeDocs_ / windowHosts_ here is
+    // surfaces this thread drew. Reading the iframes / windowHosts_ here is
     // race-free: the main thread is blocked in rasterThread_.join().
     for (int i = 0; i < 2; ++i) {
         htmlSurfacePool_[i].clear();
@@ -284,7 +284,7 @@ void Engine::rasterThreadFunc() {
         systemSurfacePool_[i].clear();
     }
     baseScrollLayers_.clear();
-    for (auto& d : iframeDocs_) {
+    for (auto& d : iframes_->docs()) {
         if (!d) continue;
         d->surface.reset();
         d->spare.reset();
@@ -298,7 +298,7 @@ void Engine::rasterThreadFunc() {
         h->surfW = h->surfH = 0;
         h->published.clear();
     }
-    drainIframeSurfaceFrees(rasterRenderer.get());
+    drainLayerSurfaceFrees(rasterRenderer.get());
     if (terminalLayers_) terminalLayers_->releaseAll();
 
     rasterRenderer.reset();

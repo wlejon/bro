@@ -465,7 +465,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
             auto* eng = hostEngine();
             if (!eng) return ev::null();
             dom::Document* curDoc = currentHostDocument();
-            if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->isIframeDocument(curDoc))) return ev::null();
+            if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_ctxkernel__");
             if (ev::isObject(existing)) return existing;
             if (!eng->createKernelCanvas(cs->el)) return ev::null();
@@ -479,7 +479,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
             auto* eng = hostEngine();
             if (!eng) return ev::null();
             dom::Document* curDoc = currentHostDocument();
-            if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->isIframeDocument(curDoc))) return ev::null();
+            if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_scene__");
             if (cs->el->sceneGraph() != nullptr && ev::isObject(existing)) return existing;
             scene::SceneGraph* sg = eng->createSceneContext(cs->el);
@@ -494,7 +494,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
         auto* eng = hostEngine();
         if (!eng) return ev::null();
         dom::Document* curDoc = currentHostDocument();
-        if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->isIframeDocument(curDoc))) return ev::null();
+        if (curDoc && (eng->isWindowHostDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
         Value existing = ev::getProperty(canvasRoot.get(), "__bro_gl__");
         if (cs->hasGl && ev::isObject(existing)) return existing;
         webgl::ContextAttributes attributes;

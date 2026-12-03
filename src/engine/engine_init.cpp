@@ -166,6 +166,7 @@ void Engine::construct(const EngineConfig& config) {
     splash_ = std::make_unique<SplashStatus>(*this);
     touch_ = std::make_unique<TouchInput>(*this);
     composite_ = std::make_unique<FrameComposite>();
+    iframes_ = std::make_unique<Iframes>(*this);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it
@@ -771,7 +772,7 @@ void Engine::initAppRealm() {
         document_->performLayout(static_cast<float>(contentWidth()),
                                  static_cast<float>(contentHeight()), *textMetrics_);
         updateDocumentHeight();
-        if (aotBuildDir_.empty()) syncIframes();
+        if (aotBuildDir_.empty()) iframes_->sync();
         a11yBridge_ = std::make_unique<a11y::AccessibilityBridge>();
         void* a11yNativeWin = nullptr;
 #if defined(_WIN32)

@@ -116,10 +116,9 @@ bool Engine::navigateDocument(dom::Document* doc, const std::string& url) {
         requestAppReload();
         return true;
     }
-    if (IframeDoc* frame = iframeForDocument(doc)) {
+    if (IframeDoc* frame = iframes_->forDocument(doc)) {
         if (dom::Element* frameEl = frame->element.get()) {
-            iframeNavigations_[frameEl] = path + url.substr(std::min(url.size(), url.find_first_of("?#")));
-            reloadIframe(frameEl);
+            iframes_->navigate(frameEl, path + url.substr(std::min(url.size(), url.find_first_of("?#"))));
             return true;
         }
     }

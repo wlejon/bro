@@ -147,7 +147,7 @@ void Engine::pollAppWatcher(double nowMs) {
         const bool onlyCss = std::all_of(files.begin(), files.end(), [](const std::string& f) {
             return f.size() > 4 && f.compare(f.size() - 4, 4, ".css") == 0;
         });
-        if (onlyCss && iframeDocs_.empty()) {
+        if (onlyCss && iframes_->empty()) {
             sourceWatcher_->clearDeferred();
             restyleInPlace();
             return;
@@ -251,21 +251,17 @@ void Engine::performAppReload() {
     webglEntries_.clear();
     kernelCanvases_.clear();
 
-    for (auto& d : iframeDocs_)
+    for (auto& d : iframes_->docs())
         if (d) {
-            queueIframeSurfaceFree(std::move(d->surface));
-            queueIframeSurfaceFree(std::move(d->spare));
+            queueLayerSurfaceFree(std::move(d->surface));
+            queueLayerSurfaceFree(std::move(d->spare));
         }
-    destroyAllIframes();
-    pendingIframeReloads_.clear();
-    iframeNavigations_.clear();
-    iframeLoadFailed_.clear();
-    iframeSyncNeeded_ = false;
+    iframes_->reset();
 
     destroyAllWindowHosts();
     if (displayMode_ == DisplayMode::Headless) {
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get()))
-            drainIframeSurfaceFrees(skia);
+            drainLayerSurfaceFrees(skia);
     }
 
     layout::ElementRefAdapter::clearCache();

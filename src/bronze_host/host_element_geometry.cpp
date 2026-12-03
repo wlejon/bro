@@ -300,7 +300,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    if (dom::Document* doc = st->el->document(); doc && st->el == doc->documentElement()) {
                        if (auto* eng = hostEngine()) {
                            if (auto* wh = eng->windowHostForDocument(doc)) return fromCssPixels(wh->boxH);
-                           if (auto* ifr = eng->iframeForDocument(doc)) return fromCssPixels(ifr->boxH);
+                           if (auto* ifr = eng->iframes().forDocument(doc)) return fromCssPixels(ifr->boxH);
                            return fromCssPixels(eng->contentHeight());
                        }
                    }

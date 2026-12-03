@@ -71,6 +71,7 @@ class SourceWatcher;  // engine/source_watcher.h
 class SplashStatus;  // engine/splash_status.h
 class TouchInput;  // engine/touch_input.h
 class FrameComposite;  // engine/frame_composite.h
+class Iframes;  // engine/iframe.h
 struct ControlContext;  // engine/replaced_elements.h
 
 class Engine {
@@ -210,11 +211,6 @@ public:
     WindowHost* windowHostBySdlId(uint32_t sdlId);
     WindowHost* windowHostForDocument(const dom::Document* doc);
     bool isWindowHostDocument(const dom::Document* doc) const;
-    IframeDoc* iframeForDocument(const dom::Document* doc);
-    // The other direction: the sub-document an <iframe> element hosts, which
-    // is what iframe.contentDocument answers (host_iframe.cpp).
-    IframeDoc* iframeDocForElement(const dom::Element* el);
-    bool isIframeDocument(const dom::Document* doc) const;
     bool anyLiveWindowHosts() const;
     bool anyPresentableWindowHosts() const;
     bool anyWindowHostFocused() const;
@@ -358,13 +354,13 @@ public:
     render::KernelCanvas* createKernelCanvas(dom::Element* canvas);
     canvas::CanvasScene* createCanvasContext(dom::Element* canvas);
     void flushLayoutForRead(dom::Document* doc);
-    void reloadIframe(dom::Element* el);
-    /// An <appview>'s lifecycle: stop tears its sub-document (and compartment)
-    /// down at the next drain and keeps it down; start loads it again.
-    void stopIframe(dom::Element* el);
-    void startIframe(dom::Element* el);
-    bool iframeStopped(const dom::Element* el) const;
-    bool reloadIframeForDocument(const dom::Document* doc);
+    /// The <iframe> and <appview> sub-documents (iframe.h).
+    Iframes& iframes() { return *iframes_; }
+    const Iframes& iframes() const { return *iframes_; }
+    /// A sub-document's layer surface, released on the raster thread that
+    /// drew it (sub_document.cpp): a Skia GPU surface freed off its thread
+    /// is freed on the wrong context.
+    void queueLayerSurfaceFree(render::SkiaRenderer::LayerSurface&& surf);
     /// The app document's URL (its location.href): `bro://app/`, the page's
     /// path in the app folder, its query and fragment.
     const std::string& pageUrl() const { return pageUrl_; }
@@ -681,6 +677,9 @@ public:
     /// so a compile of the app's scripts resolves the same `import "/lib/x.js"`
     /// the asset loader does.
     const util::AssetMounts& assetMounts() const { return assetMounts_; }
+    const AppManifest& manifest() const { return manifest_; }
+    // The app document's :hover target (null when none, or freed).
+    dom::Element* hoveredElement() const { return hoveredElement_.get(); }
 
     int viewportWidth() const { return viewportWidth_; }
     int viewportHeight() const { return viewportHeight_; }

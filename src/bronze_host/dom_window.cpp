@@ -173,7 +173,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                        if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
                            return ev::fromDouble(wh->boxW);
                        }
-                       if (auto* ifr = enginePtr->iframeForDocument(curDoc)) {
+                       if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
                            return ev::fromDouble(ifr->boxW);
                        }
                    }
@@ -186,7 +186,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                        if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
                            return ev::fromDouble(wh->boxH);
                        }
-                       if (auto* ifr = enginePtr->iframeForDocument(curDoc)) {
+                       if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
                            return ev::fromDouble(ifr->boxH);
                        }
                    }
@@ -199,7 +199,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                        if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
                            return ev::fromDouble(wh->width);
                        }
-                       if (auto* ifr = enginePtr->iframeForDocument(curDoc)) {
+                       if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
                            return ev::fromDouble(ifr->boxW);
                        }
                    }
@@ -212,7 +212,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                        if (auto* wh = enginePtr->windowHostForDocument(curDoc)) {
                            return ev::fromDouble(wh->height);
                        }
-                       if (auto* ifr = enginePtr->iframeForDocument(curDoc)) {
+                       if (auto* ifr = enginePtr->iframes().forDocument(curDoc)) {
                            return ev::fromDouble(ifr->boxH);
                        }
                    }
