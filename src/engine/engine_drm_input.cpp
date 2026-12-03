@@ -46,7 +46,7 @@
 namespace bro::engine {
 
 double Engine::activityClockMs() const {
-    return displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs();
+    return displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs();
 }
 
 bool Engine::hostIdleInhibited() const {

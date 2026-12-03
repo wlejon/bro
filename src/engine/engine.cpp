@@ -87,16 +87,10 @@ using bromath::cfromColor8;
 // bro.time — global pause + timescale
 // ---------------------------------------------------------------------------
 
-void Engine::setTimeScale(double scale)
-{
-    if (!std::isfinite(scale)) return;
-    timeScale_ = std::clamp(scale, 0.0, 100.0);
-}
-
 void Engine::setTimePaused(bool paused)
 {
-    if (timePaused_ == paused) return;
-    timePaused_ = paused;
+    if (clock_.paused() == paused) return;
+    clock_.setPaused(paused);
     // Suspend/resume audio output with the clock. broaudio's master pause is
     // a transport freeze (silence out, engine clock stops), not a mute — so
     // scheduled notes/clips resume exactly in place. Timescale is deliberately
@@ -687,7 +681,7 @@ broaudio::Engine* Engine::audioEngine() {
             const auto& audio = settings_->audio();
             audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
         }
-        if (timePaused_) audioEngine_->setMasterPaused(true);
+        if (clock_.paused()) audioEngine_->setMasterPaused(true);
     }
     return audioEngine_.get();
 }

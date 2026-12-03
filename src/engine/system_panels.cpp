@@ -235,7 +235,7 @@ void Engine::loadSystemPanel(SystemDocument& liveDoc) {
         // Its transitions and animations, on the engine's clock, as a
         // sub-document's (engine/sub_doc_animations.h).
         liveDoc.animations = std::make_unique<SubDocAnimations>();
-        liveDoc.animations->attach(liveDoc.document.get(), [this] { return engineNowMs_; });
+        liveDoc.animations->attach(liveDoc.document.get(), [this] { return clock_.now(); });
         liveDoc.document->setMediaViewport(static_cast<float>(viewportWidth_),
                                            static_cast<float>(viewportHeight_));
         liveDoc.document->setMediaColorScheme(effectiveColorScheme());

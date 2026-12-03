@@ -44,11 +44,11 @@ struct HeldClock {
     engine::Engine& engine;
     double scale;
     bool held;
-    HeldClock(engine::Engine& e, bool hold) : engine(e), scale(e.timeScale()), held(hold) {
-        if (held) engine.setTimeScale(0.0);
+    HeldClock(engine::Engine& e, bool hold) : engine(e), scale(e.clock().scale()), held(hold) {
+        if (held) engine.clock().setScale(0.0);
     }
     ~HeldClock() {
-        if (held) engine.setTimeScale(scale);
+        if (held) engine.clock().setScale(scale);
     }
 };
 

@@ -5,7 +5,7 @@ namespace bro::dom { class Element; }
 namespace bro::engine {
 
 /// What a layout pass lays out for: the viewport, the engine's insets, the
-/// hovered element and the bro.time scaled timestamp (engineNowMs_) that CSS
+/// hovered element and the bro.time scaled timestamp (Engine::clock()) that CSS
 /// transitions and animations are ticked with, so they obey global pause and
 /// timescale.
 struct LayoutPassSnapshot {

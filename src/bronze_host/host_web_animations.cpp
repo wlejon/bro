@@ -132,7 +132,7 @@ void settleFinish(AnimationState* st, Value animObjIn) {
         dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id);
         dom::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr;
         if (rec) {
-            double now = eng->timeNowMs();
+            double now = eng->clock().now();
             auto cur = rec->currentTimeMs(now);
             if (cur) ct = ev::fromDouble(*cur);
         }
@@ -429,7 +429,7 @@ Value animationConstructor(Value self, std::span<const Value> a) {
     if (eng) {
         // Of the document whose script made it (an iframe's, a window's, the app's).
         dom::WebAnimation& rec =
-            eng->webAnimationManagerFor(currentHostDocument()).create(nullptr, eng->timeNowMs());
+            eng->webAnimationManagerFor(currentHostDocument()).create(nullptr, eng->clock().now());
         id = rec.id;
     }
     return wrapAnimation(id);
@@ -439,7 +439,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("play", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->play(*c.rec, c.eng->timeNowMs());
+        c.mgr->play(*c.rec, c.eng->clock().now());
         c.rec->cssPlayOverride = true;  // animation-play-state no longer rules it
         if (c.st->promiseSettled) {
             c.st->finishedPromise.set(ev::undefined());
@@ -454,7 +454,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("pause", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->pause(*c.rec, c.eng->timeNowMs());
+        c.mgr->pause(*c.rec, c.eng->clock().now());
         c.rec->cssPlayOverride = true;
         markTargetDirty(c);
         return ev::undefined();
@@ -485,7 +485,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("reverse", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->reverse(*c.rec, c.eng->timeNowMs());
+        c.mgr->reverse(*c.rec, c.eng->clock().now());
         c.rec->cssPlayOverride = true;
         markTargetDirty(c);
         return ev::undefined();
@@ -499,7 +499,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         if (!c.rec) return ev::undefined();
         double r = a.empty() ? 1.0 : ev::toDouble(a[0]);
         if (!std::isfinite(r)) return ev::throwTypeError("updatePlaybackRate: rate must be finite");
-        c.mgr->updateRate(*c.rec, r, c.eng->timeNowMs());
+        c.mgr->updateRate(*c.rec, r, c.eng->clock().now());
         markTargetDirty(c);
         return ev::undefined();
     });
@@ -522,7 +522,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         el = rec ? mgr.resolveElement(*rec) : nullptr;
         if (!rec || !el) return ev::undefined();
         std::vector<std::pair<std::string, std::string>> values;
-        if (mgr.effectValues(*rec, el->computedStyle(), c.eng->timeNowMs(), values)) {
+        if (mgr.effectValues(*rec, el->computedStyle(), c.eng->clock().now(), values)) {
             for (const auto& [prop, value] : values) el->style().setProperty(prop, value);
         }
         return ev::undefined();
@@ -546,7 +546,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.accessor("playState", [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::fromUtf8("idle");
-        return ev::fromUtf8(c.mgr->playState(*c.rec, c.eng->timeNowMs()));
+        return ev::fromUtf8(c.mgr->playState(*c.rec, c.eng->clock().now()));
     }, nullptr);
 
     b.accessor("playbackRate",
@@ -558,7 +558,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
             Call c = callOf(self_);
             if (c.rec) {
                 double r = a.empty() ? 1.0 : ev::toDouble(a[0]);
-                c.mgr->setRate(*c.rec, r, c.eng->timeNowMs());
+                c.mgr->setRate(*c.rec, r, c.eng->clock().now());
                 markTargetDirty(c);
             }
             return ev::undefined();
@@ -568,14 +568,14 @@ void decorateAnimationProto(ObjectBuilder& b) {
         [](Value self_, std::span<const Value>) {
             Call c = callOf(self_);
             if (!c.rec) return ev::null();
-            auto ct = c.rec->currentTimeMs(c.eng->timeNowMs());
+            auto ct = c.rec->currentTimeMs(c.eng->clock().now());
             return ct ? ev::fromDouble(*ct) : ev::null();
         },
         [](Value self_, std::span<const Value> a) {
             Call c = callOf(self_);
             if (c.rec && !a.empty()) {
                 double ct = ev::toDouble(a[0]);
-                c.mgr->setCurrentTime(*c.rec, ct, c.eng->timeNowMs());
+                c.mgr->setCurrentTime(*c.rec, ct, c.eng->clock().now());
                 markTargetDirty(c);
             }
             return ev::undefined();
@@ -595,7 +595,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         [](Value self_, std::span<const Value> a) {
             Call c = callOf(self_);
             if (!c.rec || a.empty() || !ev::isNumber(a[0])) return ev::undefined();
-            c.mgr->setStartTime(*c.rec, ev::toDouble(a[0]), c.eng->timeNowMs());
+            c.mgr->setStartTime(*c.rec, ev::toDouble(a[0]), c.eng->clock().now());
             markTargetDirty(c);
             return ev::undefined();
         });
@@ -650,7 +650,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
             st->promiseSettled = false;
             Call c = callOf(self_);
             if (c.rec) {
-                std::string ps = c.mgr->playState(*c.rec, c.eng->timeNowMs());
+                std::string ps = c.mgr->playState(*c.rec, c.eng->clock().now());
                 if (ps == "finished") resolveFinishedPromise(st, self_);
             }
         }
@@ -755,7 +755,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
             }
         }
 
-        double now = eng->timeNowMs();
+        double now = eng->clock().now();
         dom::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now);
         rec.keyframes = std::move(frames);
         rec.duration = scratch.duration;
@@ -778,7 +778,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         // Style first, as on the web: an animation a class change just
         // started is listed by the getAnimations() that follows it.
         eng->flushLayoutForRead(nst->el->document());
-        auto ids = eng->webAnimationManagerFor(nst->el->document()).animationsFor(nst->el, eng->timeNowMs());
+        auto ids = eng->webAnimationManagerFor(nst->el->document()).animationsFor(nst->el, eng->clock().now());
         return hostArrayOf(ids.size(), [&ids](size_t i) {
             return wrapAnimation(ids[i]);
         });
@@ -798,7 +798,7 @@ void decorateDocumentWebAnimations(ObjectBuilder& b) {
         dom::Document* doc = currentHostDocument();
         if (!doc) doc = eng->document();
         if (doc) eng->flushLayoutForRead(doc);
-        auto ids = eng->webAnimationManagerFor(doc).allAnimations(eng->timeNowMs());
+        auto ids = eng->webAnimationManagerFor(doc).allAnimations(eng->clock().now());
         return hostArrayOf(ids.size(), [&ids](size_t i) {
             return wrapAnimation(ids[i]);
         });
@@ -813,7 +813,7 @@ void deliverWebAnimationFinishEvents() {
     std::vector<uint64_t> ready, finished, canceled;
     struct Removed { uint64_t id; std::optional<double> currentTime; };
     std::vector<Removed> removed;
-    const double now = eng->timeNowMs();
+    const double now = eng->clock().now();
     eng->forEachWebAnimationManager([&](dom::WebAnimationManager& mgr) {
         for (uint64_t id : mgr.takeReadyEvents()) ready.push_back(id);
         for (uint64_t id : mgr.takeFinishedEvents()) finished.push_back(id);

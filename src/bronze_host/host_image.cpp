@@ -153,10 +153,10 @@ void installHostImagePump(engine::Engine& engine) {
     // Animated images run on the engine's clock (bro.time's, virtual under
     // headless advanceTime); one whose next frame is due repaints every
     // document, and painting it again schedules the frame after.
-    render::setImageAnimationClockSource([&engine] { return engine.timeNowMs(); });
+    render::setImageAnimationClockSource([&engine] { return engine.clock().now(); });
     engine.addFramePump([&engine] {
         pumpHostImageDecodes();
-        const double now = engine.timeNowMs();
+        const double now = engine.clock().now();
         render::setImageAnimationClock(now);
         if (render::takeDueImageAnimations(now)) dom::Document::markAllPaintDirty();
         if (ev::microtasksPending()) ev::drainMicrotasks();

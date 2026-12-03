@@ -134,9 +134,9 @@ double Engine::serverUptime() const {
 
 void Engine::run() {
     if (displayMode_ == DisplayMode::Headless) {
-        virtualTime_ = util::currentTimeMs();
-        engineNowMs_ = virtualTime_;
-        splash_->restartSplashClock(virtualTime_);
+        clock_.setVirtual(util::currentTimeMs());
+        clock_.startAt(clock_.virtualNow());
+        splash_->restartSplashClock(clock_.virtualNow());
         startControl();
         return;
     }
@@ -153,13 +153,9 @@ void Engine::run() {
         while (running_ && !serverStopRequested_ && !bro::util::interrupted()) {
             double tickStart = util::currentTimeMs();
 
-            double scaledTickDtMs = 0.0;
-            if (lastWallTickMs_ > 0.0 && tickStart > lastWallTickMs_)
-                scaledTickDtMs = (tickStart - lastWallTickMs_) * effectiveTimeScale();
-            engineNowMs_ += scaledTickDtMs;
-            lastWallTickMs_ = tickStart;
+            const double scaledTickDtMs = clock_.step(clock_.wallSince(tickStart));
 
-            if (!timePaused_) fireFrameCallbacks(scaledTickDtMs);
+            if (!clock_.paused()) fireFrameCallbacks(scaledTickDtMs);
 
             if (audioEngine_) audioEngine_->update();
 
@@ -179,8 +175,8 @@ void Engine::run() {
                 }
             } else {
                 double waitMs = 60000.0;
-                if (!timePaused_) {
-                    const double scale = effectiveTimeScale();
+                if (!clock_.paused()) {
+                    const double scale = clock_.effectiveScale();
                     if (scale > 0.0) {
                         const double timerWaitMs = bronze_host::hostTimerDueInMs() / scale;
                         waitMs = std::min(waitMs, timerWaitMs);
@@ -433,15 +429,12 @@ void Engine::windowedFrame(bool modal) {
         if (stepped) {
             wallFrameDtMs = pipelineStepMs_;
         } else {
-            if (lastWallTickMs_ > 0.0 && clockAt > lastWallTickMs_)
-                wallFrameDtMs = clockAt - lastWallTickMs_;
-            lastWallTickMs_ = std::max(lastWallTickMs_, clockAt);
+            wallFrameDtMs = clock_.wallSince(clockAt);
         }
         // Headless keeps its virtual clock on the frames' time, so what a
         // script does after the run (advanceTime, timers) carries on from it.
-        if (headlessPipeline_) virtualTime_ += wallFrameDtMs;
-        const double scaledFrameDtMs = wallFrameDtMs * effectiveTimeScale();
-        engineNowMs_ += scaledFrameDtMs;
+        if (headlessPipeline_) clock_.advanceVirtual(wallFrameDtMs);
+        const double scaledFrameDtMs = clock_.step(wallFrameDtMs);
         // The record spans the wait: it is this frame's pacing.
         traceFrameBegin(frameWaitStart);
         frameTrace_->current().pacingWaitMs = frameStart - frameWaitStart;
@@ -516,7 +509,7 @@ void Engine::windowedFrame(bool modal) {
         pruneDeadWebGLContexts();
 
         {
-            double nowMs = engineNowMs_;
+            double nowMs = clock_.now();
             float frameDt = (lastFrameTimeMs_ > 0.0)
                 ? static_cast<float>((nowMs - lastFrameTimeMs_) / 1000.0)
                 : 1.0f / 60.0f;
@@ -536,17 +529,17 @@ void Engine::windowedFrame(bool modal) {
             drainWheelSmoothing(wheelDt);
         }
 
-        const double now = headlessPipeline_ ? virtualTime_ : util::currentTimeMs();
+        const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();
         tickSystemPanels(now);
-        if (!timePaused_ && tickIframes(engineNowMs_)) uiDirty_ = true;
-        if (!timePaused_ && tickWindowHosts(engineNowMs_)) uiDirty_ = true;
+        if (!clock_.paused() && tickIframes(clock_.now())) uiDirty_ = true;
+        if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
         if (systemDirty_) uiDirty_ = true;
 
         syncWebGLCanvasSizes();
 
         {
             const double tJs = util::currentTimeMs();
-            if (!timePaused_) fireFrameCallbacks(scaledFrameDtMs);
+            if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
             rec.jsMs = util::currentTimeMs() - tJs;
         }
 
@@ -606,7 +599,7 @@ void Engine::windowedFrame(bool modal) {
             ls.insetBottom      = contentBottom();
             ls.animationsActive = animActive;
             ls.hoveredElement   = hoveredElement_.get();
-            ls.timeMs           = engineNowMs_;
+            ls.timeMs           = clock_.now();
             const double tPass = util::currentTimeMs();
             runLayoutPass(ls);
             passMs = util::currentTimeMs() - tPass;
@@ -730,7 +723,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     // page idle for a while (a tooltip's timer) started a 120 ms fade-in
     // hundreds of ms in the past, finished at its first tick, and left the
     // frame it was recorded in (opacity 0) on screen until the next input.
-    if (doc == document_.get()) doc->setTransitionManager(&transitionManager_, engineNowMs_);
+    if (doc == document_.get()) doc->setTransitionManager(&transitionManager_, clock_.now());
     doc->resolveStyles();
     if (doc->isLayoutDirty() || doc->isStructureDirty() || !doc->layoutRoot())
         doc->performLayout(width, height, *textMetrics_);

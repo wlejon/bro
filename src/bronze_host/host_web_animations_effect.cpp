@@ -166,7 +166,7 @@ void decorateTimelineProto(ObjectBuilder& b) {
     b.accessor("currentTime",
                [](Value, std::span<const Value>) -> Value {
                    engine::Engine* eng = hostEngine();
-                   return eng ? ev::fromDouble(eng->timeNowMs()) : ev::null();
+                   return eng ? ev::fromDouble(eng->clock().now()) : ev::null();
                },
                nullptr);
 }
@@ -203,7 +203,7 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
         o.set("endTime", ev::fromDouble(rec->endTimeMs()));
         std::optional<double> local = rec->state == dom::WebAnimState::Idle
                                           ? std::nullopt
-                                          : rec->currentTimeMs(eng->timeNowMs());
+                                          : rec->currentTimeMs(eng->clock().now());
         double progress = 0, iteration = 0;
         if (local && computedProgress(*rec, *local, progress, iteration)) {
             o.set("localTime", ev::fromDouble(*local));
@@ -272,7 +272,7 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
         rec->fill = scratch.fill;
         rec->easing = scratch.easing;
         if (rec->isCssAnimation) rec->cssTimingOverride |= mask;
-        mgr->timingChanged(*rec, eng->timeNowMs());
+        mgr->timingChanged(*rec, eng->clock().now());
         if (auto* el = mgr->resolveElement(*rec)) el->markDirty();
         return ev::undefined();
     });

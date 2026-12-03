@@ -77,7 +77,7 @@ bool Engine::windowIdle() const {
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
     // Script with work for the very next frame: a requestAnimationFrame
     // callback, promise jobs, a host task, a timer already due.
-    if (!timePaused_ && bronze_host::hostFrameDueInMs() <= 0.0) return false;
+    if (!clock_.paused() && bronze_host::hostFrameDueInMs() <= 0.0) return false;
     return true;
 }
 
@@ -105,9 +105,9 @@ void Engine::releaseHeapOnHeldFrame() {
 
 void Engine::idleWait() {
     double waitMs = kIdlePollMs;
-    if (!timePaused_) {
+    if (!clock_.paused()) {
         // Timer deadlines are on the scaled clock.
-        const double scale = effectiveTimeScale();
+        const double scale = clock_.effectiveScale();
         if (scale > 0.0) waitMs = std::min(waitMs, bronze_host::hostFrameDueInMs() / scale);
     }
     const double now = util::currentTimeMs();

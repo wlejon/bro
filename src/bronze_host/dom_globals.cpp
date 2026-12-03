@@ -303,7 +303,7 @@ double hostFrameDueInMs() {
     if (g_host->engine) {
         const double animDue = render::nextImageAnimationDueMs();
         if (animDue != std::numeric_limits<double>::infinity())
-            due = std::min(due, animDue - g_host->engine->timeNowMs());
+            due = std::min(due, animDue - g_host->engine->clock().now());
     }
     return std::max(0.0, due);
 }

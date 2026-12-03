@@ -56,7 +56,7 @@ void Engine::traceFrameBegin(double frameStart) {
 void Engine::traceLayoutSignalled() {
     FrameRecord& r = frameTrace_->current();
     r.layoutRan = true;
-    layoutSignalTimeMs_ = engineNowMs_;
+    layoutSignalTimeMs_ = clock_.now();
 }
 
 void Engine::traceLayoutClaimed() {

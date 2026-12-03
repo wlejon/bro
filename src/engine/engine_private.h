@@ -547,10 +547,7 @@ private:
     void clearSceneGraphs();
     double lastFrameTimeMs_ = 0.0;
 
-    double timeScale_ = 1.0;
-    bool   timePaused_ = false;
-    double engineNowMs_ = 0.0;
-    double lastWallTickMs_ = 0.0;
+    EngineClock clock_;
     std::vector<SystemDocument> systemDocs_;
     std::vector<std::unique_ptr<IframeDoc>> iframeDocs_;
     uint64_t nextIframeId_ = 1;
@@ -636,7 +633,6 @@ private:
     dom::ElementHandle systemHoverTarget_;
     SystemDocument* systemHoverDoc_ = nullptr;
 
-    double virtualTime_ = 0.0;
     double lastUserActivityMs_ = -1.0;   // activityClockMs() of the last input; -1: none yet
     double audioFrameCarry_ = 0.0;
 

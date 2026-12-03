@@ -390,7 +390,7 @@ void cmdScreenshot(ControlServer& s, const ControlCallPtr& call) {
 void cmdAnimations(ControlServer& s, const ControlCallPtr& call) {
     Engine& e = s.engine();
     dom::WebAnimationManager& wam = e.webAnimationManager();
-    const double now = e.timeNowMs();
+    const double now = e.clock().now();
     const bool all = call->flag("all");
     util::JsonOut j;
     j.beginArray();
@@ -460,8 +460,8 @@ void cmdWaitIdle(ControlServer& s, const ControlCallPtr& call) {
             }
             *quiet = busy ? 0 : *quiet + 1;
         }
-        if (settleMs > 0 && !e.timePaused()) {
-            const double scale = e.effectiveTimeScale();
+        if (settleMs > 0 && !e.clock().paused()) {
+            const double scale = e.clock().effectiveScale();
             const double dueIn = scale > 0 ? bronze_host::hostTimerDueInMs() / scale : 0;
             if (elapsed + dueIn <= settleMs) *quiet = 0;  // script work still to come
         }

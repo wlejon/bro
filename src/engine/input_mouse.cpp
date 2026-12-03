@@ -38,7 +38,7 @@
 namespace bro::engine {
 
 double Engine::clickClockMs() const {
-    return windowedPipeline() ? util::currentTimeMs() : virtualTime_;
+    return windowedPipeline() ? util::currentTimeMs() : clock_.virtualNow();
 }
 
 float Engine::overlayMouseY(float y) const {

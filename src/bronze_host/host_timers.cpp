@@ -3,7 +3,7 @@
 // completions through.
 // CLOCK AND RESOLUTION.
 // This timer table runs on hostClockMs(), the accumulated Engine::onFrame
-// deltas (engineNowMs_ scaled by timescale).
+// deltas (Engine::clock(), scaled by timescale).
 //
 // WHERE THEY FIRE. fireHostTimers runs once per frame from the bronze frame
 // seam, before requestAnimationFrame. Resolution is one frame: timers whose

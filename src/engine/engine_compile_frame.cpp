@@ -83,14 +83,14 @@ void Engine::drawBootFrame() {
     // Their events stay pending for the first frame of the run loop.
     static double s_lastBootFrameMs = 0.0;
     const double bootNow = util::currentTimeMs();
-    if (s_lastBootFrameMs > 0.0) engineNowMs_ += std::clamp(bootNow - s_lastBootFrameMs, 0.0, 50.0);
+    if (s_lastBootFrameMs > 0.0) clock_.startAt(clock_.now() + std::clamp(bootNow - s_lastBootFrameMs, 0.0, 50.0));
     s_lastBootFrameMs = bootNow;
-    document_->setTransitionManager(&transitionManager_, engineNowMs_);
+    document_->setTransitionManager(&transitionManager_, clock_.now());
     animationManager_.setKeyframes(&document_->cascade().keyframes());
     document_->setAnimationManager(&animationManager_);
     document_->setWebAnimationManager(&webAnimationManager_);
-    const bool animActive = transitionManager_.tick(engineNowMs_) | animationManager_.tick(engineNowMs_) |
-                            webAnimationManager_.tick(engineNowMs_);
+    const bool animActive = transitionManager_.tick(clock_.now()) | animationManager_.tick(clock_.now()) |
+                            webAnimationManager_.tick(clock_.now());
     if (animActive) document_->markPaintDirty();
     // Laid out as a script's geometry read lays it out (mid-script too): the
     // paint half of the dirty flag stays armed for the first frame, and a

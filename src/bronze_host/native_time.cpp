@@ -13,17 +13,17 @@ namespace {
 
 double timeScaleGet() {
     auto* eng = hostEngine();
-    return eng ? eng->timeScale() : 1.0;
+    return eng ? eng->clock().scale() : 1.0;
 }
 
 void timeScaleSet(double v) {
-    // Engine::setTimeScale clamps to [0, 100] and ignores non-finite values (e.g. NaN).
-    if (auto* eng = hostEngine()) eng->setTimeScale(v);
+    // EngineClock::setScale clamps to [0, 100] and ignores non-finite values (e.g. NaN).
+    if (auto* eng = hostEngine()) eng->clock().setScale(v);
 }
 
 bool timePausedGet() {
     auto* eng = hostEngine();
-    return eng && eng->timePaused();
+    return eng && eng->clock().paused();
 }
 
 void timePausedSet(bool v) {
@@ -32,7 +32,7 @@ void timePausedSet(bool v) {
 
 double timeNowGet() {
     auto* eng = hostEngine();
-    return eng ? eng->timeNowMs() : hostClockMs();
+    return eng ? eng->clock().now() : hostClockMs();
 }
 
 }  // namespace

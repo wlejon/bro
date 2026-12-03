@@ -163,7 +163,7 @@ void Engine::syncShellWindowFrames() {
         restacked = was[i].id != stack[i].id || was[i].framed != stack[i].framed;
     // Window motion runs on the wall clock (the desktop's, not the app's
     // scalable one), virtual time in headless so tests can step it.
-    const double nowMs = displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs();
+    const double nowMs = displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs();
     drmCtx_->frames.sync(isShellApp() ? document_.get() : nullptr, std::move(stack), nowMs);
     if (restacked) markAppBaseDirty();
 }

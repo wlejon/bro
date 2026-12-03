@@ -1,0 +1,64 @@
+#pragma once
+// The engine's clock: the scaled time everything the page animates runs on
+// (CSS transitions and animations, Web Animations, rAF timestamps, animated
+// images; bro.time.now), its pause and scale (bro.time), and the wall time
+// it is stepped from.
+//
+// Each frame steps it by the wall time since the last frame's instant (the
+// vblank the frame will be shown at, or the server tick's start), times the
+// scale, 0 while paused. Headless runs have a virtual wall clock instead, moved
+// by advanceTime (and by the windowed pipeline's frames when a headless run
+// drives them), so a test is the same on any machine.
+
+#include <algorithm>
+#include <cmath>
+
+namespace bro::engine {
+
+class EngineClock {
+public:
+    // The scaled time, ms.
+    double now() const { return now_; }
+    void startAt(double ms) { now_ = ms; }
+
+    // bro.time: a scale in [0, 100] and a pause. Audio follows the pause, not
+    // the scale (Engine::setTimePaused).
+    double scale() const { return scale_; }
+    void setScale(double scale) {
+        if (std::isfinite(scale)) scale_ = std::clamp(scale, 0.0, 100.0);
+    }
+    bool paused() const { return paused_; }
+    void setPaused(bool paused) { paused_ = paused; }
+    double effectiveScale() const { return paused_ ? 0.0 : scale_; }
+
+    // Advance by `wallMs` of wall time; returns the scaled step.
+    double step(double wallMs) {
+        const double scaled = wallMs * effectiveScale();
+        now_ += scaled;
+        return scaled;
+    }
+    // The wall time from the last frame instant to `atMs` (0 for the first,
+    // and for an instant not after the last), which becomes the last.
+    double wallSince(double atMs) {
+        const double dt = lastWallMs_ > 0.0 && atMs > lastWallMs_ ? atMs - lastWallMs_ : 0.0;
+        lastWallMs_ = std::max(lastWallMs_, atMs);
+        return dt;
+    }
+    // The next frame instant starts the count again (a run starting after
+    // the clock moved under advanceTime).
+    void restartWall() { lastWallMs_ = 0.0; }
+
+    // Headless: the virtual wall clock.
+    double virtualNow() const { return virtual_; }
+    void setVirtual(double ms) { virtual_ = ms; }
+    void advanceVirtual(double ms) { virtual_ += ms; }
+
+private:
+    double now_ = 0.0;
+    double scale_ = 1.0;
+    bool paused_ = false;
+    double lastWallMs_ = 0.0;
+    double virtual_ = 0.0;
+};
+
+} // namespace bro::engine

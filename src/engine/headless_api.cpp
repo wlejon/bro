@@ -66,13 +66,13 @@ void Engine::flush() {
     layout::pumpImageLoads();
 
     if (document_) {
-        document_->setTransitionManager(&transitionManager_, engineNowMs_);
+        document_->setTransitionManager(&transitionManager_, clock_.now());
         animationManager_.setKeyframes(&document_->cascade().keyframes());
         document_->setAnimationManager(&animationManager_);
         document_->setWebAnimationManager(&webAnimationManager_);
-        bool animActive = transitionManager_.tick(engineNowMs_) |
-                          animationManager_.tick(engineNowMs_) |
-                          webAnimationManager_.tick(engineNowMs_);
+        bool animActive = transitionManager_.tick(clock_.now()) |
+                          animationManager_.tick(clock_.now()) |
+                          webAnimationManager_.tick(clock_.now());
         frameTrace_->current().animating |= animActive;
         if (animActive) {
             document_->markPaintDirty();
@@ -230,18 +230,18 @@ void Engine::redrawSkippedScenes() {
 
 void Engine::advanceTime(double ms) {
     double remaining = ms;
-    const double targetVirtual = virtualTime_ + ms;
+    const double targetVirtual = clock_.virtualNow() + ms;
     // The last frame flushed, before the clock moves past it.
     renderPendingScenes();
     while (remaining > 0) {
         double step;
         if (remaining <= 16.0) {
-            step = std::max(0.0, targetVirtual - virtualTime_);
-            virtualTime_ = targetVirtual;
+            step = std::max(0.0, targetVirtual - clock_.virtualNow());
+            clock_.setVirtual(targetVirtual);
             remaining = 0;
         } else {
             step = 16.0;
-            virtualTime_ += step;
+            clock_.advanceVirtual(step);
             remaining -= step;
         }
         inTimeStep_ = true;
@@ -256,8 +256,7 @@ void Engine::advanceTime(double ms) {
         traceFrameBegin(tStep);
         beginGpuFrame();
 
-        double scaledStep = step * effectiveTimeScale();
-        engineNowMs_ += scaledStep;
+        const double scaledStep = clock_.step(step);
 
         drainWheelSmoothing(static_cast<float>(step) / 1000.0f);
 
@@ -295,18 +294,18 @@ void Engine::advanceTime(double ms) {
         const double tTick = util::currentTimeMs();
         frameTrace_->current().controlMs = tTick - tControl;
 
-        if (!timePaused_) fireFrameCallbacks(scaledStep);
+        if (!clock_.paused()) fireFrameCallbacks(scaledStep);
         frameTrace_->current().jsMs = util::currentTimeMs() - tTick;
 
         if (audioInference_) audioInference_->stepInline();
         auto pumps = framePumps_;
         for (auto& pump : pumps) pump();
 
-        tickSystemPanels(virtualTime_);
+        tickSystemPanels(clock_.virtualNow());
         stageSystemPanelCanvases();
 
-        if (!timePaused_) tickIframes(engineNowMs_);
-        if (!timePaused_) tickWindowHosts(engineNowMs_);
+        if (!clock_.paused()) tickIframes(clock_.now());
+        if (!clock_.paused()) tickWindowHosts(clock_.now());
 
         bro::engine::pumpNavMeshObstacles(static_cast<float>(scaledStep * 0.001));
 
@@ -438,7 +437,7 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
         canvasScenes_.end());
 
     if (isSystemVisible()) {
-        tickSystemPanels(virtualTime_);
+        tickSystemPanels(clock_.virtualNow());
         stageSystemPanelCanvases();
     }
 

@@ -179,7 +179,7 @@ void Engine::pumpTerminals() {
     }
     // Headless runs on its virtual clock (the blink phase is then
     // deterministic); windowed on the wall clock.
-    const double now = displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs();
+    const double now = displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs();
     bool repaint = false;
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) {
         dom::Element* el = t.element();

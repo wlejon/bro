@@ -302,8 +302,7 @@ void Engine::construct(const EngineConfig& config) {
     inputConfig_.doubleClickThresholdMs = inp.doubleClickThresholdMs;
     inputConfig_.doubleClickDistancePx = inp.doubleClickDistancePx;
 
-    engineNowMs_ = displayMode_ == DisplayMode::Headless ? virtualTime_
-                                                         : util::currentTimeMs();
+    clock_.startAt(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
 
     // Networking, Steam, audio and audio inference are made on
     // first use (engine.cpp: netService(), ...).
@@ -564,8 +563,8 @@ void Engine::construct(const EngineConfig& config) {
                  deviceScale_.drawableW, deviceScale_.drawableH);
 
     if (displayMode_ == DisplayMode::Headless) {
-        virtualTime_ = util::currentTimeMs();
-        engineNowMs_ = virtualTime_;
+        clock_.setVirtual(util::currentTimeMs());
+        clock_.startAt(clock_.virtualNow());
         // A shell under test can host real clients: the DRM shell host's
         // compositor, window manager and input router, with no seat or KMS.
         const char* hostComp = std::getenv("BRO_HEADLESS_COMPOSITOR");
@@ -641,7 +640,7 @@ void Engine::construct(const EngineConfig& config) {
     if (displayMode_ != DisplayMode::Server && splash_->splashEnabled()) {
         for (auto& d : systemDocs_) {
             if (d.group == "splash") {
-                splash_->showSplash(displayMode_ == DisplayMode::Headless ? virtualTime_ : util::currentTimeMs());
+                splash_->showSplash(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
                 break;
             }
         }
@@ -762,7 +761,7 @@ void Engine::initAppRealm() {
     if (document_) {
         ensureReplacedElements(document_->documentElement());
         layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
-        document_->setTransitionManager(&transitionManager_, engineNowMs_);
+        document_->setTransitionManager(&transitionManager_, clock_.now());
         animationManager_.setKeyframes(&document_->cascade().keyframes());
         document_->setAnimationManager(&animationManager_);
         document_->setWebAnimationManager(&webAnimationManager_);

@@ -183,7 +183,7 @@ void Engine::createIframeDoc(dom::Element* el, const std::string& srcAttr) {
 
     SubDocRef ref = iframeSubDoc(*dp);
     buildSubDocDocument(ref, source, effectiveColorScheme(), deviceScale_.ratio,
-                        [this] { return engineNowMs_; });
+                        [this] { return clock_.now(); });
     if (std::string url = appUrlForPath(source.resolvedSrc); !url.empty())
         ref.document->setUrl(url + source.urlSuffix);
 

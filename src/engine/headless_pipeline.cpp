@@ -62,7 +62,7 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, double stepMs) {
 
     // A clock that last moved under advanceTime (or an earlier run) starts
     // this run from now, not from then.
-    lastWallTickMs_ = 0.0;
+    clock_.restartWall();
     lastUIRenderMs_ = 0.0;
     pipelineVblankMs_ = util::currentTimeMs();
     pipelineStepMs_ = stepMs > 0.0 ? stepMs : 0.0;

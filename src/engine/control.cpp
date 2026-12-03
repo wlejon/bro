@@ -93,7 +93,7 @@ bool ControlServer::start(const std::string& name, std::string* why) {
 void ControlServer::stop() { socket_->stop(); }
 
 double ControlServer::clockMs() const {
-    if (engine_.displayMode() == DisplayMode::Headless) return engine_.virtualTime();
+    if (engine_.displayMode() == DisplayMode::Headless) return engine_.clock().virtualNow();
     return util::currentTimeMs();
 }
 bool ControlServer::running() const { return socket_->running(); }

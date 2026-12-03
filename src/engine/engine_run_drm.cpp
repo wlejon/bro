@@ -94,11 +94,8 @@ void Engine::drmFrame() {
     // refresh period (pacing, input handlers), and an animation sampled at
     // the start time would step unevenly on a screen that steps evenly.
     const double clockAt = drmPresentTargetMs(frameStart);
-    double wallFrameDtMs = 0.0;
-    if (lastWallTickMs_ > 0.0 && clockAt > lastWallTickMs_) wallFrameDtMs = clockAt - lastWallTickMs_;
-    lastWallTickMs_ = std::max(lastWallTickMs_, clockAt);
-    const double scaledFrameDtMs = wallFrameDtMs * effectiveTimeScale();
-    engineNowMs_ += scaledFrameDtMs;
+    const double wallFrameDtMs = clock_.wallSince(clockAt);
+    const double scaledFrameDtMs = clock_.step(wallFrameDtMs);
     traceFrameBegin(frameStart);
     FrameRecord& rec = frameTrace_->current();
 
@@ -324,7 +321,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     pruneDeadWebGLContexts();
 
     {
-        double nowMs = engineNowMs_;
+        double nowMs = clock_.now();
         float frameDt = (lastFrameTimeMs_ > 0.0) ? static_cast<float>((nowMs - lastFrameTimeMs_) / 1000.0)
                                                  : 1.0f / 60.0f;
         frameDt = std::clamp(frameDt, 0.0f, 0.1f);
@@ -340,13 +337,13 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
 
     const double now = util::currentTimeMs();
     tickSystemPanels(now);
-    if (!timePaused_ && tickIframes(engineNowMs_)) uiDirty_ = true;
-    if (!timePaused_ && tickWindowHosts(engineNowMs_)) uiDirty_ = true;
+    if (!clock_.paused() && tickIframes(clock_.now())) uiDirty_ = true;
+    if (!clock_.paused() && tickWindowHosts(clock_.now())) uiDirty_ = true;
     if (systemDirty_) uiDirty_ = true;
 
     syncWebGLCanvasSizes();
     const double tJs = util::currentTimeMs();
-    if (!timePaused_) fireFrameCallbacks(scaledFrameDtMs);
+    if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
     {
         auto pumps = framePumps_;
         for (auto& pump : pumps) pump();
@@ -401,7 +398,7 @@ bool Engine::drmSignalLayout(bool baseWasDirty) {
     ls.insetBottom = contentBottom();
     ls.animationsActive = animActive;
     ls.hoveredElement = hoveredElement_.get();
-    ls.timeMs = engineNowMs_;
+    ls.timeMs = clock_.now();
     runLayoutPass(ls);
     traceLayoutSignalled();
     return true;

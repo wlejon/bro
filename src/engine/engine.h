@@ -5,6 +5,7 @@
 #include "engine/app_loader.h"
 #include "engine/app_permissions.h"
 #include "engine/device_scale.h"
+#include "engine/engine_clock.h"
 #include "engine/scroll_layers.h"
 #include "engine/engine_config.h"
 #include "engine/engine_fwd.h"
@@ -762,14 +763,12 @@ public:
     using SettingsObserver = std::function<void(const std::string& category, const std::string& key)>;
     void setSettingsObserver(SettingsObserver observer) { settingsObserver_ = std::move(observer); }
 
-    double virtualTime() const { return virtualTime_; }
-
-    // bro.time: global pause + timescale
-    double timeScale() const { return timeScale_; }
-    void setTimeScale(double scale);
-    bool timePaused() const { return timePaused_; }
+    // The scaled clock the page animates on, bro.time's pause and scale, and
+    // headless virtual time (engine_clock.h).
+    EngineClock& clock() { return clock_; }
+    const EngineClock& clock() const { return clock_; }
+    // bro.time.paused: the clock and the audio transport stop together.
     void setTimePaused(bool paused);
-    double timeNowMs() const { return engineNowMs_; }
     dom::WebAnimationManager& webAnimationManager() { return webAnimationManager_; }
     // The one that animates `doc`: an <iframe>'s or a secondary window's
     // own (engine/sub_doc_animations.h), else the app document's.
@@ -778,7 +777,6 @@ public:
     dom::WebAnimationManager* webAnimationManagerOf(uint64_t id);
     // Each of them: the app document's, then every sub-document's.
     void forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn);
-    double effectiveTimeScale() const { return timePaused_ ? 0.0 : timeScale_; }
 
     void requestServerStop() { serverStopRequested_ = true; }
     double serverTickRate() const { return serverTickRate_; }
