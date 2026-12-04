@@ -75,7 +75,7 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
                 let pl = length(perp);
                 let u = pl > 0.0000001 ? perp * (x / pl) : vec3<f32>(0.0);
                 let n = u - sd * sqrt(max(1.0 - x * x, 0.0));
-                limb = 1.5 * max(dot(n, lit_from), 0.0) + 0.004;
+                limb = 1.5 * max(dot(n, lit_from), 0.0) + 0.0002;
             }
             let l = e / (atmosphere::PI * alpha * alpha) * limb;
             col += l * atmosphere::transmittance_ray(atm, lighting::atm_transmittance, lighting::linear, ro, rd);
