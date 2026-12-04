@@ -7,8 +7,8 @@
 // the next run runs that module; no module is ever built on nothing; a
 // harvested compile is kept in the code cache under its own key, so another
 // harvested launch of the same text is served from it; a run
-// that enters a cold function often drops the profile, and the launch after
-// it is harvested again; a module out of date fails the run instead of
+// that enters a cold function often preserves its prior profile to merge with
+// the next launch's harvest; a module out of date fails the run instead of
 // falling back to the JIT, and the run is harvested again; a directory that
 // is not an AOT build is refused.
 
@@ -109,7 +109,7 @@ function main() {
     assert(second.out.includes('AOT_RUN page 90000'), 'the module ran the page');
     assert(second.out.includes('AOT_RUN cache aot'), 'startup reports the page ran from its module');
     assert(!second.out.includes('to be harvested'), 'a module is not harvested');
-    assert(!second.out.includes('harvested again'), 'a run like the profiled one keeps its profile');
+    assert(!second.out.includes('preserving prior profile'), 'a run like the profiled one keeps its profile');
     assert(profiles(aot).length === 1, 'the profile stays');
 
     // A harvested compile is kept in the code cache under a key of its own:
@@ -135,22 +135,28 @@ function main() {
     assert(cachedModule.status === 0 && cachedModule.out.includes('(built on its profile)'),
         'the module built on the cached run\'s profile runs: ' + cachedModule.out.slice(-600));
 
-    // A run that enters a cold function often: the profile was too thin, and
-    // the next launch is harvested again, then built on and run as before.
+    // A run that enters a cold function often: the profile was too thin, so the
+    // prior profile is stashed as `.tfb.prior` and merged with the next
+    // launch's harvest, then built on and run as before.
     const busy = run(['--aot', aot, app, busyProbe]);
     assert(busy.status === 0, 'the busy run passes: ' + busy.out.slice(-600));
     assert(busy.out.includes('(built on its profile)'), 'the busy run ran the module');
-    assert(busy.out.includes('harvested again'), 'a cold function entered often drops the profile: ' +
-        busy.out.slice(-600));
-    assert(profiles(aot).length === 0, 'the thin profile is gone');
+    assert(busy.out.includes('preserving prior profile'),
+        'a cold function entered often preserves the prior profile to merge: ' + busy.out.slice(-600));
+    assert(profiles(aot).length === 0, 'the thin active profile is rotated out');
+    assert(fs.readdirSync(aot).filter((f) => f.endsWith('.tfb.prior')).length === 1,
+        'the prior profile is stashed for merging: ' + fs.readdirSync(aot));
     const again = run(['--aot', aot, app, busyProbe]);
     assert(again.status === 0 && again.out.includes('compiled in process, to be harvested'),
         'the launch after it is harvested: ' + again.out.slice(-600));
+    assert(profiles(aot).length === 1, 'the merged profile is written: ' + fs.readdirSync(aot));
+    assert(fs.readdirSync(aot).filter((f) => f.endsWith('.tfb.prior')).length === 0,
+        'the stashed prior profile is consumed after merge: ' + fs.readdirSync(aot));
     assert(run([app, '--aot-build', aot]).status === 0, 'the build on the new profile succeeds');
     assert(units(aot)[0].includes('on its profile'), 'built on the new profile: ' + units(aot)[0]);
     const after = run(['--aot', aot, app, busyProbe]);
     assert(after.status === 0 && after.out.includes('(built on its profile)'), 'the new module runs');
-    assert(!after.out.includes('harvested again'), 'the new profile holds what the run does: ' +
+    assert(!after.out.includes('preserving prior profile'), 'the new profile holds what the run does: ' +
         after.out.slice(-600));
 
     // Stale: an edited script is a failure of the run, said once, and the page
