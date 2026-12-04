@@ -168,7 +168,10 @@
  * penumbra filtered with a disc as wide in metres as their height over it
  * gives, at the level where that disc is a few texels, two levels blended,
  * so a shadow sharpens toward its caster's foot and widens away from it
- * without steps (a radius of 0 gives the PCF filter alone). There is nothing to
+ * without steps (a radius of 0 gives the PCF filter alone). What moves is as
+ * soft: its casters are searched for in the coarsest cascade holding the
+ * point and its disc taken in the finest it spans a few texels of, so a
+ * shadow keeps its edge when its caster stops. There is nothing to
  * size: resolution follows the screen. A custom vertex hook that moves
  * geometry past a node's bounds needs its `cullMargin` set, or the pages
  * its shadow falls in are not found. The margin widens only where shadows

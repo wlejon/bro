@@ -34,15 +34,17 @@ if (!scene) {
                                      x: 0, y: h, z: h * 4 }),
     }));
 
-    const settle = () => {
+    // (`nudge`: a node moved a millimetre each frame, kept in the moving maps.)
+    const settle = (nudge = null) => {
         let img = null;
         // (Until nothing is pending: pipelines in, pages drawn, nothing moving.)
         for (let i = 0; i < 400; i++) {
+            if (nudge) nudge.setPosition(0, nudge.y, nudge.z + (i & 1 ? 0.001 : -0.001));
             img = scene.captureFrame();
             const st = scene.cullStats();
             const mid = ((PX >> 1) * PX + PX - 17) * 4;
             if (i >= 3 && img.data[mid + 1] > 0 && scene.pendingWork().length === 0 && st.shadowPagesWanted === 0 &&
-                st.shadowPagesDrawn === 0 && st.shadowMoving.length === 0) break;
+                st.shadowPagesDrawn === 0 && (nudge ? i >= 30 && st.shadowMoving.length > 0 : st.shadowMoving.length === 0)) break;
         }
         return img;
     };
@@ -62,11 +64,11 @@ if (!scene) {
     // The 10-90 % width (m) of the shadow's edge facing the sun: the plate's
     // east edge (x HALF) falls on the ground at x HALF - h, an eighth of the
     // view (`size` m across) east of its middle, shadow west of it.
-    const edgeWidth = (plate, size = SIZE) => {
+    const edgeWidth = (plate, size = SIZE, moving = false) => {
         const x0 = HALF - plate.h - size / 8, z0 = plate.h * 4;
         scene.setCamera({ mode: 'orthographic', size, near: 1, far: 200,
-                          eye: [x0, 100, z0], target: [x0, 0, z0], up: [0, 0, -1], aspect: 1 });
-        const shaded = rowOf(settle());
+                          eye: [x0, plate.h - 1, z0], target: [x0, 0, z0], up: [0, 0, -1], aspect: 1 });
+        const shaded = rowOf(settle(moving ? plate.node : null));
         plate.node.castsShadow = false;
         const bare = rowOf(settle());
         plate.node.castsShadow = true;
@@ -102,6 +104,16 @@ if (!scene) {
     }
     const ratio = soft[1].width / soft[0].width;
     assert(ratio > 2 && ratio < 4.5, `three times the height, about three times the width (${ratio.toFixed(2)})`);
+
+    // A caster that moves is drawn into the moving maps, cascades four times
+    // coarser each: its penumbra is searched in the coarsest and filtered in
+    // the finest it fits, so the 10 m plate's edge is as soft moving as resting.
+    const moving = edgeWidth(plates[0], SIZE, true);
+    console.log(`plate 10 m up, moving: the edge rises over ${moving.width.toFixed(2)} m, its middle ${moving.mid.toFixed(2)} m from the edge`);
+    assert(moving.width > 0.6 * soft[0].width && moving.width < 1.5 * soft[0].width,
+           `moving, the edge rises over ${moving.width.toFixed(2)} m, about the ${soft[0].width.toFixed(2)} m it does at rest`);
+    assert(Math.abs(moving.mid - soft[0].mid) < 0.2 * predicted(plates[0].h, R),
+           `moving, the penumbra stays where it is at rest (its middle ${moving.mid.toFixed(2)} m against ${soft[0].mid.toFixed(2)} m)`);
 
     // Close to: the real sun's disc behind the 30 m plate, 256 pixels a
     // metre. The penumbra spans some 140 pixels, so the search and the filter

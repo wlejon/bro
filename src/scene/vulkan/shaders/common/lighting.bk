@@ -282,6 +282,7 @@ pub const SP_RESIDENT: u32 = 0x80000000u;
 pub const SP_PHYSICAL_MASK: u32 = 0xFFFFu;
 const SP_MOVING_MAPS: i32 = 4;
 const SP_GUARD_LEVELS: i32 = 5;   // shadow_pages_layout.h
+const SUN_MOVING_REACH: f32 = 8.0;   // texels: how far a moving map's penumbra search and disc reach
 pub const SP_KIND_CLIPMAP: i32 = 0;
 pub const SP_KIND_LOCAL: i32 = 1;
 
@@ -571,30 +572,84 @@ fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe,
     return s;
 }
 
-// Moving map k's shadow at the sun lookup `sp` (x), and how far inside it
-// the point lies (y: 1 inside, falling to 0 across its edge band; -1 out of
-// it, x then 1). Its normal offset and bias are a lookup's of its level
-// (sun_locate's), its taps kept to its square of the atlas.
-fn sun_moving_at(first: i32, k: i32, sp: SunProbe, spread: f32) -> vec2<f32> {
+// Where the sun lookup `sp` falls in moving map k: `inside` 1 within it,
+// falling to 0 across its edge band (-1: out of it, or the map unused); `t`
+// the atlas texel, its taps kept to [lo, hi]; the receiver's depth `z`
+// (ref_z, the compare's, stops at the casters' far bound) and its gradient
+// per texel. Its normal offset and bias are a lookup's of its level
+// (sun_locate's).
+struct MovingTap {
+    inside: f32,
+    t: vec2<f32>,
+    lo: vec2<f32>,
+    hi: vec2<f32>,
+    z: f32,
+    ref_z: f32,
+    grad: vec2<f32>,
+    texel_w: f32,
+    inv_atlas: f32,
+}
+
+fn sun_moving_tap(first: i32, k: i32, sp: SunProbe) -> MovingTap {
     let mm = lighting.shadow_moving[k];
     let level = mm.x as i32;
-    if level < 0 { return vec2<f32>(1.0, -1.0); }
+    var m = MovingTap { inside: -1.0, t: vec2<f32>(0.0), lo: vec2<f32>(0.0), hi: vec2<f32>(0.0), z: 0.0, ref_z: 0.0,
+                        grad: vec2<f32>(0.0), texel_w: 1.0, inv_atlas: 0.0 };
+    if level < 0 { return m; }
     let map0 = lighting.shadow_maps[first];
     let scale = exp2(-(level as f32));
-    let texel_w = map0.bias.z / scale;
+    m.texel_w = map0.bias.z / scale;
     let span = max(map0.depth.y - map0.depth.x, 0.000001);
-    let q = sp.p + sp.n * (map0.bias.y + texel_w * 0.25 * sp.sin_t);
+    let q = sp.p + sp.n * (map0.bias.y + m.texel_w * 0.25 * sp.sin_t);
     let map = lighting.shadow_maps[first + level];
     let t = (q.xy * scale + (map.matrix[3].xy - scale * map0.matrix[3].xy)) * ((SP_WINDOW * SP_PAGE) as f32);
     let l = t - vec2<f32>(mm.y, mm.z);
     let d = min(min(l.x, l.y), min(mm.w - l.x, mm.w - l.y));
-    if d < 2.0 { return vec2<f32>(1.0, -1.0); }
+    if d < 2.0 { return m; }
     let atlas = vec2<f32>((k & 1) as f32, (k >> 1) as f32) * mm.w;
-    let ref_z = min(q.z - map0.bias.x - texel_w * 0.2 / span, 1.0);
-    let s = lighting_helpers::sun_rect_filter(
-        shadow_moving_map, shadow_compare, lighting.params.y as i32, 0.5 / mm.w, atlas + 1.0, atlas + mm.w - 1.0,
-        atlas + l, ref_z, sp.g * (texel_w / span), spread);
-    return vec2<f32>(s, clamp((d - 8.0) / (mm.w * 0.125), 0.0, 1.0));
+    m.inside = clamp((d - 8.0) / (mm.w * 0.125), 0.0, 1.0);
+    m.t = atlas + l;
+    m.lo = atlas + 1.0;
+    m.hi = atlas + mm.w - 1.0;
+    m.z = q.z - map0.bias.x - m.texel_w * 0.2 / span;
+    m.ref_z = min(m.z, 1.0);
+    m.grad = sp.g * (m.texel_w / span);
+    m.inv_atlas = 0.5 / mm.w;
+    return m;
+}
+
+// The radius (m) of the sun disc's penumbra at `sp` from what moves, as
+// sun_soft_at's: blockers searched SUN_MOVING_REACH texels about the point
+// in moving map k (0: none found, or no disc).
+fn sun_moving_radius(first: i32, k: i32, sp: SunProbe) -> f32 {
+    let disc = lighting.shadow_soft.x;
+    if disc <= 0.0 { return 0.0; }
+    let m = sun_moving_tap(first, k, sp);
+    if m.inside < 0.0 { return 0.0; }
+    let map0 = lighting.shadow_maps[first];
+    let span = max(map0.depth.y - map0.depth.x, 0.000001);
+    let b = lighting_helpers::sun_blockers(shadow_moving_map, m.lo, m.hi, m.t, m.z, m.grad,
+                                           SUN_MOVING_REACH, 2.0 * m.texel_w / span);
+    if b.y <= 0.0 { return 0.0; }
+    return 0.5 * disc * (b.x / b.y) * span;
+}
+
+// Moving map k's shadow at `sp` (x), and how far inside it the point lies
+// (y: as MovingTap's inside; -1 out of it, x then 1): the disc filter over
+// `r_world` metres where that is wider than the filter, no wider than
+// SUN_MOVING_REACH texels.
+fn sun_moving_at(first: i32, k: i32, sp: SunProbe, spread: f32, r_world: f32) -> vec2<f32> {
+    let m = sun_moving_tap(first, k, sp);
+    if m.inside < 0.0 { return vec2<f32>(1.0, -1.0); }
+    let base = spread * (((lighting.params.y as i32) - 1) / 2) as f32;
+    let rt = min(r_world / m.texel_w, SUN_MOVING_REACH);
+    if base > 0.0 && rt > base {
+        return vec2<f32>(lighting_helpers::sun_disc_filter(
+            shadow_moving_map, shadow_compare, m.inv_atlas, m.lo, m.hi, m.t, m.ref_z, m.grad, rt), m.inside);
+    }
+    return vec2<f32>(lighting_helpers::sun_rect_filter(
+        shadow_moving_map, shadow_compare, lighting.params.y as i32, m.inv_atlas, m.lo, m.hi,
+        m.t, m.ref_z, m.grad, spread), m.inside);
 }
 
 // A shadow lookup and how it was made, for the debug views (`shadow`,
@@ -642,7 +697,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         let sway = lighting.shadow_view.w as i32;
         var sway_s: f32 = 1.0;
         if sway >= 0 && lighting.shadow_soft.z >= 0.0 {
-            let h = sun_moving_at(first, 0, sp, spread);
+            let h = sun_moving_at(first, 0, sp, spread, sun_moving_radius(first, 0, sp));
             lf = mix(lf, max(lf, (sway + 1) as f32), select(h.y >= 0.0, 1.0 - h.y, 1.0));
             sway_s = h.x;
         }
@@ -692,13 +747,24 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
             while c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
                 c += 1;
             }
-            var h = vec2<f32>(1.0, -1.0);
-            while c < SP_MOVING_MAPS {
-                h = sun_moving_at(first, c, sp, spread);
-                if h.y >= 0.0 { break; }
+            while c < SP_MOVING_MAPS && sun_moving_tap(first, c, sp).inside < 0.0 {
                 c += 1;
             }
             if c < SP_MOVING_MAPS {
+                // The penumbra's radius from the coarsest cascade holding
+                // the point (its search reaches farthest), its disc taken in
+                // the finest at or past c it spans no more than
+                // SUN_MOVING_REACH texels of.
+                var cs: i32 = SP_MOVING_MAPS - 1;
+                while cs > c && sun_moving_tap(first, cs, sp).inside < 0.0 {
+                    cs -= 1;
+                }
+                let r_world = sun_moving_radius(first, cs, sp);
+                let texel0 = lighting.shadow_maps[first].bias.z;
+                while c < cs && r_world > SUN_MOVING_REACH * texel0 * exp2(lighting.shadow_moving[c].x) {
+                    c += 1;
+                }
+                let h = sun_moving_at(first, c, sp, spread, r_world);
                 let lv = lighting.shadow_moving[c].x;
                 mv_level = lv as i32;
                 mv = h.x;
@@ -707,7 +773,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
                 if w > 0.0 {
                     var next: f32 = 1.0;
                     if !last {
-                        let n = sun_moving_at(first, c + 1, sp, spread);
+                        let n = sun_moving_at(first, c + 1, sp, spread, r_world);
                         if n.y >= 0.0 { next = n.x; }
                     }
                     mv = mix(mv, next, w);
