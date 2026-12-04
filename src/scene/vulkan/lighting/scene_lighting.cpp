@@ -11,6 +11,7 @@
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/lighting/scene_atmosphere.h"
+#include "scene/vulkan/lighting/scene_bounce.h"
 #include "scene/vulkan/lighting/scene_environment.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
@@ -151,6 +152,7 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
         shadowMapUniform(plan, plan.maps[m], eye, light.shadowMaps[m]);
     gpu.environment.fillLighting(light, renderer);
     gpu.atmosphere.fill(light.atm, eye);
+    gpu.bounce.fillLighting(light, eye, renderer.bounceIntensity());
     return light;
 }
 
@@ -286,6 +288,12 @@ VkDescriptorSet writeLightingSet(SceneGpu& gpu, const SceneLightingUniforms& uni
     writer.writeBuffer(17, b17.buffer, b17.range, b17.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.writeBuffer(18, b18.buffer, b18.range, b18.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.writeBuffer(19, b19.buffer, b19.range, b19.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    const SceneVkBuffer& probes = gpu.bounce.probes();
+    if (probes.buffer != VK_NULL_HANDLE) {
+        writer.writeBuffer(20, probes.buffer, probes.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    } else {
+        writer.writeBuffer(20, fallback.buffer, fallback.range, fallback.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    }
     writer.updateSet(gpu.device.device(), set);
     return set;
 }

@@ -6,6 +6,7 @@
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "scene/vulkan/lighting/scene_bounce.h"
 #include "scene/vulkan/post/pass_ssao.h"
 #include "scene/vulkan/shadow/scene_shadow_pages.h"
 #include "deferred.bk.src.h"
@@ -16,9 +17,11 @@
 namespace bro::scene::vk {
 
 namespace {
-// Set 2: the G-buffer (0-5), the depth (6), the SSAO visibility (7).
+// Set 2: the G-buffer (0-5), the depth (6), the SSAO visibility (7), the
+// leaving light (8: the frame's).
 constexpr uint32_t kDepthBinding = SceneTargets::kGBufferCount;
 constexpr uint32_t kAoBinding = kDepthBinding + 1;
+constexpr uint32_t kLeavingBinding = kAoBinding + 1;
 }  // namespace
 
 bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
@@ -29,6 +32,7 @@ bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
     for (uint32_t b = 0; b <= kAoBinding; ++b) {
         builder.addBinding(b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     }
+    builder.addBinding(kLeavingBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
 
@@ -55,7 +59,8 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     SceneVkShaderModule::destroy(dev, fsMs_);
-    vs_ = fs_ = fsMs_ = VK_NULL_HANDLE;
+    SceneVkShaderModule::destroy(dev, fsInject_);
+    vs_ = fs_ = fsMs_ = fsInject_ = VK_NULL_HANDLE;
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
@@ -65,14 +70,18 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
 void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in) {
     if (in.lightingSets.empty()) return;
     const bool ms = in.multisampled;
-    if (ms && !fsMs_) {
-        fsMs_ = createKernelStageModule(device_->device(), "lighting/deferred.bk", kBkDeferredSrc, "deferred_ms_frag");
-        if (!fsMs_) return;
+    const bool inject = in.leaving != VK_NULL_HANDLE;
+    if (ms && !inject) return;
+    const char* entry = ms ? "deferred_ms_frag" : inject ? "deferred_inject_frag" : "deferred_frag";
+    VkShaderModule& fs = ms ? fsMs_ : inject ? fsInject_ : fs_;
+    if (!fs) {
+        fs = createKernelStageModule(device_->device(), "lighting/deferred.bk", kBkDeferredSrc, entry);
+        if (!fs) return;
     }
-    VkPipeline pipeline = pipelines_.get(ms ? 1 : 0, target, [&] {
+    VkPipeline pipeline = pipelines_.get(ms ? 1 : inject ? 2 : 0, target, [&] {
         SceneVkPipelineBuilder b;
         b.setLabel("deferred light")
-         .setShaderStages(vs_, ms ? fsMs_ : fs_, "postfx_vert", ms ? "deferred_ms_frag" : "deferred_frag")
+         .setShaderStages(vs_, fs, "postfx_vert", entry)
          .setCullMode(VK_CULL_MODE_NONE)
          .setTarget(target)
          .disableBlending(target.colorCount);
@@ -95,6 +104,10 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     writer.writeImage(kDepthBinding, in.depth, defaults_->nearestSampler,
                       ms ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writer.writeImage(kAoBinding, in.ao ? in.ao : defaults_->white.view, defaults_->sampler);
+    if (inject) {
+        writer.writeImage(kLeavingBinding, in.leaving, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    }
     writer.updateSet(device_->device(), set);
 
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -110,10 +123,18 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     }
 }
 
+// The frame's light stores its surfaces' leaving light for the bounce light
+// (and always with MSAA, whose one stage stores it).
+bool PassDeferredLight::injects(const SceneFrame& frame) {
+    return frame.gpu.bounce.leaving().isValid() &&
+           (frame.renderer.bounceIntensity() > 0.0f || frame.gpu.targets.msaa());
+}
+
 void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
+    if (injects(frame)) io.storage(frame.gpu.bounce.leaving());
     if (t.msaa()) {
         for (SceneVkImage& g : t.gbufferMsaa) io.sample(g);
         io.hdr({.readOnlyDepth = true});   // (depthMsaa: attached read-only, sampled)
@@ -136,6 +157,7 @@ void PassDeferredLight::record(SceneFrame& frame) {
         in.gbuffer[i] = (in.multisampled ? t.gbufferMsaa[i] : t.gbuffer[i]).view;
     }
     in.depth = in.multisampled ? t.depthMsaa.view : t.depthSnapshot.view;
+    if (injects(frame)) in.leaving = frame.gpu.bounce.leaving().view;
     in.ao = ao ? ssao_.visibility().view : VK_NULL_HANDLE;
     in.aoIntensity = frame.renderer.ssaoIntensity();
     in.cameraSet = frame.cameraSet;

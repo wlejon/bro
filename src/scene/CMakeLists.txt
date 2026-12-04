@@ -54,6 +54,7 @@ embed_vk_shader(lighting/light_cull.bk          kBkLightCullSrc)
 embed_vk_shader(lighting/sky.bk                 kBkSkySrc)
 embed_vk_shader(lighting/deferred.bk            kBkDeferredSrc)
 embed_vk_shader(lighting/layers_resolve.bk      kBkLayersResolveSrc)
+embed_vk_shader(lighting/bounce.bk              kBkBounceSrc)
 embed_vk_shader(post/postfx.bk                  kBkPostFxSrc)
 embed_vk_shader(post/exposure.bk                kBkExposureSrc)
 embed_vk_shader(draw/draw_counts.bk             kBkDrawCountsSrc)
@@ -155,6 +156,7 @@ add_library(bro_scene STATIC
     vulkan/lighting/pass_atmosphere.cpp
     vulkan/lighting/pass_deferred_light.cpp
     vulkan/lighting/scene_layers.cpp
+    vulkan/lighting/scene_bounce.cpp
     vulkan/lighting/pass_environment.cpp
     vulkan/lighting/pass_reflection_probe.cpp
     vulkan/shadow/pass_shadow.cpp

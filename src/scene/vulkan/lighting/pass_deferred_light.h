@@ -43,6 +43,10 @@ public:
         /// The G-buffer and depth are multisampled (the target's samples):
         /// lit sample by sample at edges, the depth also attached read-only.
         bool multisampled = false;
+        /// Where the frame's light stores the light leaving its surfaces
+        /// (SceneBounce::leaving, in GENERAL), or none. Multisampled, it
+        /// must be given.
+        VkImageView leaving = VK_NULL_HANDLE;
         VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
         float aoIntensity = 0.0f;
         VkDescriptorSet cameraSet = VK_NULL_HANDLE;
@@ -63,7 +67,8 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
-    VkShaderModule fsMs_ = VK_NULL_HANDLE;   // deferred_ms_frag, on first use
+    VkShaderModule fsMs_ = VK_NULL_HANDLE;       // deferred_ms_frag, on first use
+    VkShaderModule fsInject_ = VK_NULL_HANDLE;   // deferred_inject_frag, on first use
     PipelineVariants pipelines_;
 };
 
@@ -78,6 +83,7 @@ public:
     void cleanup(SceneGpu&) override {}
 
 private:
+    static bool injects(const SceneFrame& frame);
     PassSSAO& ssao_;
 };
 

@@ -46,6 +46,7 @@ class SceneShadowPages;
 class SceneCasterDrawer;
 class SceneDeferredLight;
 class SceneLayers;
+class SceneBounce;
 struct SceneVkImage;
 
 struct SceneGpu {
@@ -62,6 +63,7 @@ struct SceneGpu {
     SceneCasterDrawer& casters;
     SceneDeferredLight& deferred;
     SceneLayers& layers;
+    SceneBounce& bounce;
 };
 
 struct SceneFrame {

@@ -24,6 +24,9 @@ const scene = canvas.getContext('scene');
 if (!scene) {
     missingGpuContext('scene');
 } else {
+    // (Off compared with never enabled pixel for pixel: the bounce light
+    // gathers over frames.)
+    scene.setBounce(false);
     scene.setToneMap({ mode: 'linear', gamma: 1.0 });
     scene.setCamera({
         fov: 60, near: 0.1, far: 100,

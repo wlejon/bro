@@ -1,0 +1,264 @@
+// The bounce light (lighting/scene_bounce.h): a clipmap of voxels about the
+// eye holding the light the frame's surfaces send out, and probes in it
+// that gather what reaches them, which common/lighting.bk's bounce_light
+// reads as the light that has bounced onto a surface.
+//
+// bounce_gather, a voxel a thread: the voxel is looked at through the
+// frame's depth at a point jittered within it each frame. A surface there
+// inside the voxel puts its leaving light (lighting/deferred.bk's, before
+// the air) and normal into it; a surface well behind it (or the sky) means
+// the eye sees through it, and what it held fades (what moved away leaves
+// no ghost); hidden, it keeps what it had. What goes out of view stays.
+// A voxel the window scrolled onto starts empty.
+//
+// A voxel out of view that still holds its cell is not touched.
+//
+// bounce_probes, a probe a workgroup and a ray a thread: an eighth of the
+// probes each update, in turn. A probe keeps its world cell as a tag
+// (probe_tag); one last updated for another cell (the window moved since)
+// starts again, and the lighting reads no probe whose tag is not its cell's. Each ray marches the voxels from the probe,
+// through its own level then the coarser ones, compositing what it meets
+// front to back (a voxel met from behind, its normal away from the ray,
+// adds nothing: the far side of a wall is not lit by its near side); what
+// escapes adds nothing (the sky is the ambient's own term). The rays'
+// radiance goes into L1 spherical harmonics, blended into the probe's
+// history. A probe whose rays mostly meet back faces is inside a solid,
+// and its validity falls to 0.
+//
+// All positions camera-relative. Storage is toroidal: a voxel or probe
+// lives at its world cell modulo the window, so the window scrolls without
+// moving what it holds.
+
+const VOX: i32 = 64;            // a level's voxels a side
+const PROBES: i32 = 16;         // a level's probes a side (a probe every 4 voxels)
+const PROBE_WORDS: i32 = 4;
+const RAYS: i32 = 32;
+const PI: f32 = 3.14159265;
+
+struct BounceBlock {
+    view_proj: mat4f,
+    inv_view_proj: mat4f,
+    rotation: mat4f,            // this update's turn of the rays
+    // x, y the target's size, z the update's index, w the levels
+    params: vec4<f32>,
+    // By level, three: the window's least corner and the voxel size (m);
+    // its least voxel's storage index; the voxels it moved since the last
+    // update, w 1 when it holds nothing yet.
+    levels: array<vec4<f32>, 12>,
+    // By level: its least probe's storage index.
+    probe_first: array<vec4<f32>, 4>,
+}
+
+@binding(0, 0) var u: uniform<BounceBlock>;
+@binding(0, 1) var depth_map: sampler2d<f32>;
+@binding(0, 2) var normal_map: sampler2d<vec4<f32>>;   // common/gbuffer.bk's g2
+@binding(0, 3) @format(rgba16f) var leaving: image2d<vec4<f32>>;
+@binding(0, 4) var voxels: buffer<vec4<f32>>;          // two a voxel: light + opacity, normal
+@binding(0, 5) var probes: buffer<vec4<f32>>;
+
+shared var sh_c0: array<vec3<f32>, 32>;
+shared var sh_cx: array<vec3<f32>, 32>;
+shared var sh_cy: array<vec3<f32>, 32>;
+shared var sh_cz: array<vec3<f32>, 32>;
+shared var sh_back: array<f32, 32>;
+
+fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
+    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
+}
+
+// (common/gbuffer.bk's oct_decode.)
+fn oct_decode(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-z, 0.0);
+    let x = e.x + (e.x >= 0.0 ? -t : t);
+    let y = e.y + (e.y >= 0.0 ? -t : t);
+    return normalize(vec3<f32>(x, y, z));
+}
+
+fn hash(x: u32) -> u32 {
+    var h = x * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}
+
+fn unit(h: u32) -> f32 {
+    return ((h & 0xFFFFu) as f32) / 65535.0;
+}
+
+fn wrap(i: i32, first: f32, n: i32) -> i32 {
+    return (i + (first as i32)) & (n - 1);
+}
+
+fn voxel_at(lv: i32, i: vec3<i32>) -> i32 {
+    let f = u.levels[3 * lv + 1];
+    let sx = wrap(i.x, f.x, VOX);
+    let sy = wrap(i.y, f.y, VOX);
+    let sz = wrap(i.z, f.z, VOX);
+    return (((lv * VOX + sz) * VOX + sy) * VOX + sx) * 2;
+}
+
+fn in_window(i: vec3<i32>, n: i32) -> bool {
+    return i.x >= 0 && i.y >= 0 && i.z >= 0 && i.x < n && i.y < n && i.z < n;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn bounce_gather() {
+    let gz = global_id_z();
+    let lv = gz / VOX;
+    if (lv >= (u.params.w as i32)) { return; }
+    let i = vec3<i32>(global_id_x(), global_id_y(), gz - lv * VOX);
+    let l0 = u.levels[3 * lv];
+    let l2 = u.levels[3 * lv + 2];
+    let size = l0.w;
+    let at = voxel_at(lv, i);
+    let fresh = l2.w > 0.5 || !in_window(i + vec3<i32>(l2.xyz), VOX);
+
+    let seed = hash(((((lv * VOX + i.z) * VOX + i.y) * VOX + i.x) as u32) ^ hash(u.params.z as u32));
+    let j = vec3<f32>(unit(seed), unit(hash(seed)), unit(hash(seed + 1u))) * 0.8 + vec3<f32>(0.1);
+    let lo = l0.xyz + vec3<f32>(i) * size;
+    let p = lo + j * size;
+    let clip = mul4(u.view_proj, vec4<f32>(p, 1.0));
+    let ndc = clip.xy / max(clip.w, 1e-6);
+    let seen = clip.w > 0.0 && abs(ndc.x) < 1.0 && abs(ndc.y) < 1.0;
+    // (Out of view and still the cell it held: nothing to read or write.)
+    if (!seen && !fresh) { return; }
+    var light = vec4<f32>(0.0);
+    var normal = vec4<f32>(0.0);
+    if (!fresh) {
+        light = voxels[at];
+        normal = voxels[at + 1];
+    }
+    if (seen) {
+        {
+            let full = vec2<f32>(u.params.x, u.params.y);
+            let half = vec2<i32>(((u.params.x as i32) + 1) / 2, ((u.params.y as i32) + 1) / 2);
+            let hp = min(vec2<i32>(floor((ndc * 0.5 + 0.5) * vec2<f32>(half))), half - vec2<i32>(1, 1));
+            let px = min(hp * 2, vec2<i32>(full) - vec2<i32>(1, 1));
+            let d = depth_map.fetch(px, 0);
+            var seen_through: bool = d <= 0.0;
+            if (d > 0.0) {
+                let n2 = (vec2<f32>(px) + 0.5) / full * 2.0 - 1.0;
+                let h = mul4(u.inv_view_proj, vec4<f32>(n2.x, n2.y, d, 1.0));
+                let s = h.xyz / h.w;
+                let pad = 0.25 * size;
+                let inside = s.x >= lo.x - pad && s.y >= lo.y - pad && s.z >= lo.z - pad &&
+                             s.x <= lo.x + size + pad && s.y <= lo.y + size + pad && s.z <= lo.z + size + pad;
+                if (inside) {
+                    let w = light.w < 0.01 ? 1.0 : 0.3;
+                    let l = leaving.load(hp).xyz;
+                    let nn = oct_decode(normal_map.fetch(px, 0).xy);
+                    light = vec4<f32>(mix(light.xyz, l, w), mix(light.w, 1.0, w));
+                    normal = vec4<f32>(normalize(mix(normal.xyz, nn, w) + vec3<f32>(0.0, 1e-4, 0.0)), 0.0);
+                } else {
+                    seen_through = length(s) > length(p) + size;
+                }
+            }
+            if (seen_through) {
+                light.w *= 0.8;
+            }
+        }
+    }
+    voxels[at] = light;
+    voxels[at + 1] = normal;
+}
+
+// A probe's world cell, modulo 256 an axis, packed (exact in a float): the
+// window's least probe's (`first`, packed alike) plus its local index `pi`.
+// (common/lighting.bk's bounce_tag.)
+fn probe_tag(first: f32, pi: vec3<i32>) -> f32 {
+    let f = first as i32;
+    let x = ((f & 255) + pi.x) & 255;
+    let y = (((f >> 8) & 255) + pi.y) & 255;
+    let z = (((f >> 16) & 255) + pi.z) & 255;
+    return (x | (y << 8) | (z << 16)) as f32;
+}
+
+// Ray k of RAYS, spread evenly over the sphere (spherical Fibonacci).
+fn ray_dir(k: i32) -> vec3<f32> {
+    let n = (k as f32) + 0.5;
+    let z = 1.0 - 2.0 * n / (RAYS as f32);
+    let phi = 2.39996323 * n;
+    let s = sqrt(max(1.0 - z * z, 0.0));
+    return normalize(mul4(u.rotation, vec4<f32>(s * cos(phi), s * sin(phi), z, 0.0)).xyz);
+}
+
+@compute @workgroup_size(32, 1, 1)
+fn bounce_probes() {
+    let k = local_index();
+    let probe = workgroup_id().x * 8 + ((u.params.z as i32) & 7);
+    let per_level = PROBES * PROBES * PROBES;
+    let lv = probe / per_level;
+    let levels = u.params.w as i32;
+    let r = probe - lv * per_level;
+    let pi = vec3<i32>(r % PROBES, (r / PROBES) % PROBES, r / (PROBES * PROBES));
+    let l0 = u.levels[3 * lv];
+    let pos = l0.xyz + (vec3<f32>(pi * 4) + vec3<f32>(2.0)) * l0.w;
+    let dir = ray_dir(k);
+
+    // March, a voxel a step: within this level to 16 of its voxels, then
+    // the coarser ones.
+    var t: f32 = 0.6 * l0.w;
+    var through: f32 = 1.0;
+    var radiance: vec3<f32> = vec3<f32>(0.0);
+    var back: f32 = 0.0;
+    var at_lv: i32 = lv;
+    for (var step: i32 = 0; step < 64; step += 1) {
+        let ll = u.levels[3 * at_lv];
+        let q = pos + dir * t;
+        let vi = vec3<i32>(floor((q - ll.xyz) / ll.w));
+        if (!in_window(vi, VOX) || (t > 16.0 * ll.w && at_lv + 1 < levels)) {
+            at_lv += 1;
+            if (at_lv >= levels) { break; }
+            continue;
+        }
+        let at = voxel_at(at_lv, vi);
+        let v = voxels[at];
+        if (v.w > 0.02) {
+            let a = min(v.w, 1.0);
+            if (dot(dir, voxels[at + 1].xyz) > 0.25) {
+                back += through * a;
+            } else {
+                radiance += through * a * v.xyz;
+            }
+            through *= 1.0 - a;
+            if (through < 0.03) { break; }
+        }
+        t += ll.w;
+    }
+
+    sh_c0[k] = radiance * 0.282095;
+    sh_cx[k] = radiance * (0.488603 * dir.x);
+    sh_cy[k] = radiance * (0.488603 * dir.y);
+    sh_cz[k] = radiance * (0.488603 * dir.z);
+    sh_back[k] = back;
+    barrier();
+    for (var stride: i32 = 16; stride > 0; stride >>= 1) {
+        if (k < stride) {
+            sh_c0[k] = sh_c0[k] + sh_c0[k + stride];
+            sh_cx[k] = sh_cx[k] + sh_cx[k + stride];
+            sh_cy[k] = sh_cy[k] + sh_cy[k + stride];
+            sh_cz[k] = sh_cz[k] + sh_cz[k + stride];
+            sh_back[k] = sh_back[k] + sh_back[k + stride];
+        }
+        barrier();
+    }
+    if (k != 0) { return; }
+
+    let pf = u.probe_first[lv];
+    let sx = wrap(pi.x, pf.x, PROBES);
+    let sy = wrap(pi.y, pf.y, PROBES);
+    let sz = wrap(pi.z, pf.z, PROBES);
+    let at = (((lv * PROBES + sz) * PROBES + sy) * PROBES + sx) * PROBE_WORDS;
+    // (The probe's world cell, as its tag: a probe last updated for another
+    // cell, the window having moved since, starts again.)
+    let tag = probe_tag(pf.w, pi);
+    let fresh = u.levels[3 * lv + 2].w > 0.5 || probes[at + 1].w != tag;
+    let keep = fresh ? 0.0 : 0.8;
+    let norm = 4.0 * PI / (RAYS as f32);
+    let valid = clamp(1.0 - (sh_back[0] / (RAYS as f32) - 0.1) * 3.0, 0.0, 1.0);
+    let old = probes[at];
+    probes[at] = vec4<f32>(mix(sh_c0[0] * norm, old.xyz, keep), mix(valid, old.w, keep));
+    probes[at + 1] = vec4<f32>(mix(sh_cx[0] * norm, probes[at + 1].xyz, keep), tag);
+    probes[at + 2] = vec4<f32>(mix(sh_cy[0] * norm, probes[at + 2].xyz, keep), 0.0);
+    probes[at + 3] = vec4<f32>(mix(sh_cz[0] * norm, probes[at + 3].xyz, keep), 0.0);
+}

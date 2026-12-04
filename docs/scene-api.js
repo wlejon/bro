@@ -1044,6 +1044,17 @@ class SceneGraph {
   setSSAO(opts) {}
 
   /**
+   * The bounce light (lighting-api.js, BounceConfig); on by default.
+   * `false` or no argument turns it off.
+   *
+   * @example
+   *   scene.setBounce({ intensity: 1.5, voxel: 0.25 });
+   *   scene.setBounce(false);                          // off
+   * @param {BounceConfig|false} [opts]
+   */
+  setBounce(opts) {}
+
+  /**
    * @param {SSRConfig} [opts]
    */
   setSSR(opts) {}

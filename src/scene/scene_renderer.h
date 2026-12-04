@@ -321,6 +321,16 @@ public:
         ssaoIntensity_ = intensity < 0.0f ? 0.0f : intensity;
         ssaoBias_      = bias;
     }
+    /// The bounce light (vulkan/lighting/scene_bounce.h): the light the
+    /// surfaces send onto each other, `intensity` times (0 turns it off),
+    /// gathered in voxels `voxel` m a side about the eye (each of the
+    /// coarser levels twice the last's).
+    void setBounce(float intensity, float voxel) {
+        bounceIntensity_ = intensity < 0.0f ? 0.0f : intensity;
+        bounceVoxel_ = voxel > 0.01f ? voxel : 0.5f;
+    }
+    float bounceIntensity() const { return bounceIntensity_; }
+    float bounceVoxel() const { return bounceVoxel_; }
     bool ssaoEnabled() const { return ssaoEnabled_; }
     float ssaoRadius() const { return ssaoRadius_; }
     float ssaoIntensity() const { return ssaoIntensity_; }
@@ -713,6 +723,8 @@ private:
     bool  ssaoEnabled_   = false;
     float ssaoRadius_    = 0.5f;
     float ssaoIntensity_ = 1.0f;
+    float bounceIntensity_ = 1.0f;
+    float bounceVoxel_ = 0.5f;
     float ssaoBias_      = 0.025f;
 
     // --- SSR ---

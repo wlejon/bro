@@ -160,7 +160,19 @@ pub fn position(fc: vec2<f32>, d: f32) -> vec3<f32> {
 // reflection (its light with no body: black, a dielectric's 4 % at normal
 // incidence and more at grazing) whole over what shows through.
 pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<f32> {
+    return light_leaving(s, pos, occlusion, blended).color;
+}
+
+// light's colour, and the light leaving the surface before the air and the
+// shade map (what the bounce light gathers: lighting/bounce.bk).
+pub struct Lit {
+    color: vec4<f32>,
+    leaving: vec3<f32>,
+}
+
+pub fn light_leaving(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> Lit {
     let flags = s.flags;
+    var leaving: vec3<f32> = s.emissive;
     let cam_dist = length(pos);
     let view = pos * (-1.0 / max(cam_dist, 1e-6));
     let air = lighting::air(pos, cam_dist);
@@ -193,6 +205,7 @@ pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<
             sun_diffuse: s.sun_diffuse,
         };
         color = lighting::direct_light(ls) + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
+        leaving = color;
         color = (color * air.transmittance + air.inscatter) * s.shade;
         if ((flags & REFLECTANCE) != 0u) {
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
@@ -220,5 +233,6 @@ pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<
             color *= alpha;
         }
     }
-    return vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha);
+    return Lit { color: vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha),
+                 leaving: min(leaving, vec3<f32>(scene::HDR_MAX)) };
 }

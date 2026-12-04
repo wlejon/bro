@@ -334,6 +334,23 @@ Value sgSetSSAO(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
+// setBounce({intensity, voxel}): the bounce light; no argument or
+// `false` turns it off.
+Value sgSetBounce(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
+    float intensity = 0.0f, voxel = g->bounceVoxel();
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        intensity = 1.0f;
+        readFloatOpt(opts.get(), "intensity", intensity);
+        readFloatOpt(opts.get(), "voxel", voxel);
+    }
+    g->setBounce(intensity, voxel);
+    return ev::undefined();
+}
+
 Value sgSetSSR(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     if (a.empty() || !ev::isObject(a[0])) {
@@ -868,6 +885,7 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("setTiltShift", 1, sgSetTiltShift);
     sg.rawMethod("setBloom", 1, sgSetBloom);
     sg.rawMethod("setSSAO", 1, sgSetSSAO);
+    sg.rawMethod("setBounce", 1, sgSetBounce);
     sg.rawMethod("setSSR", 1, sgSetSSR);
     sg.rawMethod("setDepthOfField", 1, sgSetDepthOfField);
     sg.rawMethod("setColorLUT", 1, sgSetColorLUT);

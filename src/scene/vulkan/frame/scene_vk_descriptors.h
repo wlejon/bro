@@ -131,7 +131,9 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float iblParams[4];     // x = enabled, y = intensity, z = rotation (rad), w = prefilter max LOD
     alignas(16) float groundBounce[4];  // rgb = the ground's bounce, irradiance over pi and intensity (0: none)
     alignas(16) float localParams[4];   // x = localLightsCount, y = interiorVolumesCount, z = tilesX, w = tilesY
-    AtmosphereGpu atm;                  // the atmosphere (sunDir[3] = 1 when on)
+    alignas(16) float bounce[4];        // x = the bounce light's intensity (0: none), y = its levels (SceneBounce)
+    alignas(16) float bounceLevels[8][4];   // by level: window corner + probe spacing; least probe's storage index
+    AtmosphereGpu atm;                 // the atmosphere (sunDir[3] = 1 when on)
 };
 static_assert(sizeof(SceneLightUniform) == 80 && sizeof(SceneShadowMapUniform) == 112);
 

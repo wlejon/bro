@@ -447,6 +447,11 @@ public:
     }
     bool ssaoEnabled() const { return renderer_.ssaoEnabled(); }
 
+    /// The bounce light. See SceneRenderer::setBounce.
+    void setBounce(float intensity, float voxel) { renderer_.setBounce(intensity, voxel); }
+    float bounceIntensity() const { return renderer_.bounceIntensity(); }
+    float bounceVoxel() const { return renderer_.bounceVoxel(); }
+
     /// Screen-space reflections on opaque surfaces, composited over the IBL
     /// specular before the blended passes. See SceneRenderer::setSSR for
     /// parameter semantics.

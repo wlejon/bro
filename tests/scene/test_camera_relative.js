@@ -11,7 +11,8 @@
 // renderer's own rounding. The sun casts no shadow here: its clipmap's pages
 // snap to a grid anchored in light space (deliberately, so they do not
 // shimmer under a pan), which a shift that is not a whole number of texels
-// moves by design.
+// moves by design. The bounce light is off for the same reason: its voxels
+// lie on a world grid, and it gathers over frames.
 
 function freshScene(size) {
     const cv = document.createElement('canvas');
@@ -19,7 +20,9 @@ function freshScene(size) {
     cv.setAttribute('height', String(size));
     document.body.appendChild(cv);
     flush();
-    return { canvas: cv, scene: cv.getContext('scene') };
+    const scene = cv.getContext('scene');
+    scene?.setBounce(false);
+    return { canvas: cv, scene };
 }
 
 function compare(a, b) {

@@ -47,6 +47,12 @@ pub struct Lighting {
     ibl_params: vec4<f32>,     // x enabled, y intensity, z rotation, w the prefilter's last LOD
     ground_bounce: vec4<f32>,  // rgb the ground's bounce, as irradiance over pi and intensity (0: none)
     local_params: vec4<f32>,   // x local light count, y interior volume count, z tiles_x, w tiles_y
+    // The bounce light's probes (lighting/scene_bounce.h): x its intensity
+    // (0: none), y the levels held.
+    bounce: vec4<f32>,
+    // By level, two: the probe window's least corner (camera-relative) and
+    // its probe spacing (m); its least probe's storage index on each axis.
+    bounce_levels: array<vec4<f32>, 8>,
     atm: atmosphere::Atmosphere,   // the atmosphere, atm.sun_dir.w on
 }
 
@@ -71,6 +77,84 @@ pub struct Lighting {
 @binding(1, 17) var local_lights: read_buffer<vec4<f32>>;
 @binding(1, 18) var interior_volumes: read_buffer<vec4<f32>>;
 @binding(1, 19) var light_tiles: read_buffer<u32>;
+// The bounce light's probes, BOUNCE_PROBE_WORDS vec4s a probe
+// (lighting/bounce.bk's bounce_probes writes them).
+@binding(1, 20) var bounce_probes: read_buffer<vec4<f32>>;
+
+pub const BOUNCE_PROBES: i32 = 16;       // a level's probes a side
+pub const BOUNCE_PROBE_WORDS: i32 = 4;
+
+// A probe's world cell modulo 256 an axis, packed: the window's least
+// probe's (`first`, packed alike) plus `cell` (lighting/bounce.bk's
+// probe_tag, which the probe keeps).
+fn bounce_tag(first: f32, cell: vec3<i32>) -> f32 {
+    let f = first as i32;
+    let x = ((f & 255) + cell.x) & 255;
+    let y = (((f >> 8) & 255) + cell.y) & 255;
+    let z = (((f >> 16) & 255) + cell.z) & 255;
+    return (x | (y << 8) | (z << 16)) as f32;
+}
+
+// The light that has bounced off what stands about `pos` onto a surface
+// facing `n`, as irradiance over pi, from the probes (rgb), and how much of
+// it the probes cover (a: 0 where none holds the point). The finest level
+// whose window holds the point is read, fading into the next over its last
+// two probes. Eight probes about the point are weighed by distance, by
+// whether they lie in front of the surface (one behind it sees the other
+// side of what the surface is on) and by their validity (one inside a solid
+// sees only its inside).
+fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let levels = lighting.bounce.y as i32;
+    var acc: vec3<f32> = vec3<f32>(0.0);
+    var remain: f32 = 1.0;
+    for (var lv: i32 = 0; lv < levels; lv += 1) {
+        let o = lighting.bounce_levels[2 * lv];
+        let first = lighting.bounce_levels[2 * lv + 1];
+        let spacing = o.w;
+        let g = (pos + n * (0.4 * spacing) - o.xyz) / spacing - vec3<f32>(0.5);
+        let top = (BOUNCE_PROBES - 1) as f32;
+        let edge = min(min(min(g.x, g.y), g.z), min(min(top - g.x, top - g.y), top - g.z));
+        if edge < 0.0 { continue; }
+        let base = floor(g);
+        let f = g - base;
+        var sum: vec4<f32> = vec4<f32>(0.0);
+        var c0: vec3<f32> = vec3<f32>(0.0);
+        var cx: vec3<f32> = vec3<f32>(0.0);
+        var cy: vec3<f32> = vec3<f32>(0.0);
+        var cz: vec3<f32> = vec3<f32>(0.0);
+        var wsum: f32 = 0.0;
+        for (var k: i32 = 0; k < 8; k += 1) {
+            let corner = vec3<f32>((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32);
+            let cell = vec3<i32>(base + corner);
+            let tri = mix(vec3<f32>(1.0) - f, f, corner);
+            let to_probe = (base + corner + vec3<f32>(0.5)) * spacing + o.xyz - pos;
+            let facing = 0.5 * (dot(normalize(to_probe), n) + 1.0);
+            let sx = (cell.x + (first.x as i32)) & (BOUNCE_PROBES - 1);
+            let sy = (cell.y + (first.y as i32)) & (BOUNCE_PROBES - 1);
+            let sz = (cell.z + (first.z as i32)) & (BOUNCE_PROBES - 1);
+            let at = ((lv * BOUNCE_PROBES + sz) * BOUNCE_PROBES + sy) * BOUNCE_PROBES + sx;
+            let p0 = bounce_probes[at * BOUNCE_PROBE_WORDS];
+            let px = bounce_probes[at * BOUNCE_PROBE_WORDS + 1];
+            // (Not yet updated for this cell since the window moved: none.)
+            let current = select(px.w == bounce_tag(first.w, cell), 1.0, 0.0);
+            let w = tri.x * tri.y * tri.z * (facing * facing + 0.05) * p0.w * current;
+            c0 += p0.xyz * w;
+            cx += px.xyz * w;
+            cy += bounce_probes[at * BOUNCE_PROBE_WORDS + 2].xyz * w;
+            cz += bounce_probes[at * BOUNCE_PROBE_WORDS + 3].xyz * w;
+            wsum += w;
+        }
+        if wsum <= 1e-5 { continue; }
+        // (L1: irradiance over pi of the radiance the coefficients hold.)
+        let inv = 1.0 / wsum;
+        let e = max(0.282095 * c0 * inv + 0.325735 * (cx * n.x + cy * n.y + cz * n.z) * inv, vec3<f32>(0.0));
+        let fade = clamp(edge * 0.5, 0.0, 1.0);
+        acc += e * (remain * fade);
+        remain *= 1.0 - fade;
+        if remain < 0.01 { break; }
+    }
+    return vec4<f32>(acc * lighting.bounce.x, 1.0 - remain);
+}
 
 pub fn atmosphere_on() -> bool {
     return lighting.atm.sun_dir.w > 0.5;
@@ -870,6 +954,13 @@ pub fn ambient(s: Surface) -> vec3<f32> {
             let mu = max(dot(up, to_sun()), 0.0);
             bounce = (1.0 - s.sky_visibility) * s.occluder_sun * mu / 3.14159265 * s.base_color * e;
         }
+    }
+    // Where the bounce light's probes hold the point, the light they measured
+    // off what stands about it takes the place of the occluders' guessed
+    // sunlit share above.
+    if lighting.bounce.x > 0.0 {
+        let b = bounce_light(s.position, s.normal);
+        bounce = mix(bounce, b.xyz, b.w);
     }
     var glow: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     if s.sun_diffuse > 0.0 {

@@ -51,7 +51,10 @@ function freshScene(size) {
     cv.setAttribute('height', String(size));
     document.body.appendChild(cv);
     flush();
-    return { canvas: cv, scene: cv.getContext('scene') };
+    const scene = cv.getContext('scene');
+    // (Frames compared pixel for pixel: the bounce light gathers over frames.)
+    scene?.setBounce(false);
+    return { canvas: cv, scene };
 }
 
 function dropScene(s) {

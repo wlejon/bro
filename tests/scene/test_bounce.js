@@ -1,0 +1,60 @@
+// The bounce light (scene.setBounce): the light the surfaces send onto each
+// other. A red wall faces a low sun; a white wall stands beside it, its face
+// turned from the sun and under a roof slab. The red wall's light reaches the
+// white wall and the floor in front of it, so with the bounce on those grey
+// surfaces turn red; off, they keep their grey. The bounce gathers over
+// frames, so each setting is given frames to settle before it is read.
+
+const canvas = document.createElement('canvas');
+canvas.setAttribute('width', '240');
+canvas.setAttribute('height', '160');
+document.body.appendChild(canvas);
+flush();
+
+const scene = canvas.getContext('scene');
+if (!scene) {
+    missingGpuContext('scene');
+} else {
+    scene.setToneMap({ mode: 'linear', gamma: 1.0 });
+    scene.setCamera({ fov: 55, near: 0.1, far: 300, position: [6, 3, 9], target: [0, 1.5, 0], up: [0, 1, 0] });
+    scene.createLight({ type: 'directional', direction: [-0.8, -0.5, -0.3], intensity: 3, castShadow: true });
+    scene.setAmbient({ intensity: 0.15 });
+    scene.createMesh({ mesh: 'box', color: [0.8, 0.8, 0.8, 1], scale: [30, 0.1, 30], y: -0.05 });
+    scene.createMesh({ mesh: 'box', color: [0.85, 0.1, 0.08, 1], scale: [0.2, 4, 6], x: -3, y: 2 });
+    scene.createMesh({ mesh: 'box', color: [0.9, 0.9, 0.9, 1], scale: [6, 4, 0.2], y: 2, z: -3 });
+    scene.createMesh({ mesh: 'box', color: [0.5, 0.5, 0.5, 1], scale: [7, 0.2, 3], x: 0.5, y: 4.1, z: -1.6 });
+
+    const settle = () => { for (let i = 0; i < 40; i++) { advanceTime(16); flush(); } };
+
+    scene.setBounce(false);
+    settle();
+    const off = scene.captureFrame();
+    scene.setBounce({ intensity: 1 });
+    settle();
+    const on = scene.captureFrame();
+
+    // Grey surfaces (red and green alike when off) that the bounce reddens.
+    let grey = 0, reddened = 0, nonFinite = 0;
+    for (let i = 0; i < off.data.length; i += 4) {
+        const r0 = off.data[i], g0 = off.data[i + 1];
+        const r1 = on.data[i], g1 = on.data[i + 1];
+        if (r0 > 4 && Math.abs(r0 - g0) <= 3) {
+            grey++;
+            if ((r1 - g1) - (r0 - g0) >= 6) reddened++;
+        }
+        // (A NaN or infinity from the probes shows as black or white.)
+        if ((r1 === 0 && r0 > 40) || (r1 === 255 && r0 < 200)) nonFinite++;
+    }
+    console.log(`grey ${grey}, reddened by the bounce ${reddened}, broken ${nonFinite}`);
+    assert(grey > 2000, `the scene shows grey surfaces (${grey} px)`);
+    assert(reddened > grey * 0.05, `the red wall's light reddens the grey surfaces near it (${reddened} of ${grey} px)`);
+    assert(nonFinite === 0, `no pixel turns black or white with the bounce (${nonFinite} px)`);
+
+    // Turned off again, the frame is as it was before it was on.
+    scene.setBounce(false);
+    settle();
+    const again = scene.captureFrame();
+    let maxDelta = 0;
+    for (let i = 0; i < off.data.length; i++) maxDelta = Math.max(maxDelta, Math.abs(off.data[i] - again.data[i]));
+    assert(maxDelta <= 1, `off again renders as before (maxDelta=${maxDelta})`);
+}
