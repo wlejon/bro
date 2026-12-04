@@ -604,6 +604,35 @@ std::optional<bronze::eval::LoadedModule> loadAotUnitForDir(engine::Engine& engi
     return std::nullopt;
 }
 
+fs::path priorProfilePath(const fs::path& profile) {
+    fs::path p = profile;
+    p += ".prior";
+    return p;
+}
+
+void stashPriorProfile(const fs::path& profile) {
+    std::error_code ec;
+    if (!fs::is_regular_file(profile, ec)) return;
+    const fs::path prior = priorProfilePath(profile);
+    if (fs::is_regular_file(prior, ec)) {
+        if (bronze::eval::mergeFeedbackProfiles(u8str(prior), u8str(profile), u8str(prior))) {
+            fs::remove(profile, ec);
+            return;
+        }
+        fs::remove(prior, ec);
+    }
+    fs::rename(profile, prior, ec);
+    if (ec) fs::remove(profile, ec);
+}
+
+void mergePriorProfileIfPresent(const fs::path& profile) {
+    std::error_code ec;
+    const fs::path prior = priorProfilePath(profile);
+    if (!fs::is_regular_file(prior, ec) || !fs::is_regular_file(profile, ec)) return;
+    bronze::eval::mergeFeedbackProfiles(u8str(prior), u8str(profile), u8str(profile));
+    fs::remove(prior, ec);
+}
+
 void settleProfiledForDir(const std::string& filterDir) {
     std::error_code ec;
     for (auto it = s_profiled.begin(); it != s_profiled.end();) {
@@ -615,9 +644,10 @@ void settleProfiledForDir(const std::string& filterDir) {
         double seconds = 0.0;
         if (profileTooThin(it->coldEntries, it->coldEntryCount, it->startMs, most, seconds)) {
             fs::remove(it->record, ec);
-            fs::remove(it->profile, ec);
-            LOG_INFO("aot: %s entered a function its profile saw cold %llu times in %.0f s: its next launch is "
-                     "harvested again", it->name.c_str(), static_cast<unsigned long long>(most), seconds);
+            stashPriorProfile(it->profile);
+            LOG_INFO("aot: %s entered a function its profile saw cold %llu times in %.0f s: preserving prior profile "
+                     "to merge with next launch's harvest", it->name.c_str(), static_cast<unsigned long long>(most),
+                     seconds);
         }
         it = s_profiled.erase(it);
     }
@@ -647,6 +677,7 @@ void settleAotHarvestsForDir(const std::string& aotDir) {
             continue;
         }
         if (fs::is_regular_file(it->profile, ec)) {
+            mergePriorProfileIfPresent(it->profile);
             LOG_INFO("aot: %s: its run is harvested, and its module is built on it", it->name.c_str());
             if (appDir.empty()) {
                 appDir = it->appDir;
@@ -666,6 +697,7 @@ void settleAotHarvests(engine::Engine& engine) {
     std::vector<std::tuple<std::string, std::string, std::string>> childDirs;
     for (const HarvestedRun& h : s_harvested) {
         if (!fs::is_regular_file(h.profile, ec)) continue;
+        mergePriorProfileIfPresent(h.profile);
         LOG_INFO("aot: %s: its run is harvested, and its module is built on it", h.name.c_str());
         if (isMainAotDir(engine, h.aotDir)) {
             mainAny = true;
@@ -817,9 +849,9 @@ void settleWorkerAot(WorkerAotRun& run) {
         double seconds = 0.0;
         if (profileTooThin(run.coldEntries, run.coldEntryCount, run.startMs, most, seconds)) {
             fs::remove(u8path(run.record), ec);
-            fs::remove(u8path(run.profile), ec);
-            LOG_INFO("aot: worker %s entered a function its profile saw cold %llu times in %.0f s: it is harvested "
-                     "again when it next starts",
+            stashPriorProfile(u8path(run.profile));
+            LOG_INFO("aot: worker %s entered a function its profile saw cold %llu times in %.0f s: preserving prior "
+                     "profile to merge with next launch's harvest",
                      run.name.c_str(), static_cast<unsigned long long>(most), seconds);
         }
         run.coldEntries = nullptr;
@@ -836,6 +868,7 @@ void settleWorkerAot(WorkerAotRun& run) {
         if (last && fs::is_regular_file(u8path(run.harvestOut), ec)) {
             fs::rename(u8path(run.harvestOut), u8path(run.profile), ec);
             written = !ec;
+            if (written) mergePriorProfileIfPresent(u8path(run.profile));
             if (ec) fs::remove(u8path(run.harvestOut), ec);
         }
     }
