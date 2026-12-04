@@ -16,10 +16,10 @@ namespace bro::scene::vk {
 using namespace mesh_drawer_detail;
 
 uint32_t SceneMeshDrawer::rasterVariant(const MeshDraw& draw) const {
-    return (draw.translucent ? raster::kTranslucent : 0u) |
-           (draw.twoSided ? raster::kTwoSided : 0u) |
+    // (A blended draw differs by its target: SceneLayers::drawTarget.)
+    return (draw.twoSided ? raster::kTwoSided : 0u) |
            (draw.lines ? raster::kLines : 0u) | (draw.mirrored ? raster::kMirrored : 0u) |
-           (draw.noDepthTest ? raster::kNoDepth : 0u) | (draw.coverage ? raster::kCoverage : 0u) |
+           (draw.coverage ? raster::kCoverage : 0u) |
            (draw.push.extra[0] != 0.0f || draw.push.pbrParams[2] > 0.0f ? raster::kCuts : 0u);
 }
 
@@ -52,13 +52,11 @@ VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, 
      .setDepthBias(true)
      .setDynamicStates(dynamic);
     if (rasterBits & raster::kCoverage) b.setAlphaToCoverage(true);
-    if (rasterBits & raster::kTranslucent) {
-        b.enableAlphaBlending(1);
-        if (rasterBits & raster::kNoDepth) {
-            b.disableDepthTest();
-        } else {
-            b.enableDepthTest(false);
-        }
+    if (!SceneTargets::isGBuffer(target)) {
+        // A blended draw's layers (common/layers.bk): no attachment, its
+        // records appended to its pixels', the opaque depth tested in the
+        // stage.
+        b.disableDepthTest();
     } else {
         // Every attachment is written: the G-buffer's by the G-buffer
         // variant, which a G-buffer target draws with.
@@ -156,8 +154,9 @@ VkPipeline SceneMeshDrawer::customPipeline(CustomProgram& prog, const MeshDraw& 
         } else {
             if (!gbuffer || cuts) {
                 if (prog.variantFailed) return VK_NULL_HANDLE;
-                VkShaderModule& dst = gbuffer ? prog.fsCuts : (cuts ? prog.fsLitCuts : prog.fsLit);
-                std::string& dstEntry = gbuffer ? prog.fsCutsEntry : (cuts ? prog.fsLitCutsEntry : prog.fsLitEntry);
+                VkShaderModule& dst = gbuffer ? prog.fsCuts : (cuts ? prog.fsLayerCuts : prog.fsLayer);
+                std::string& dstEntry =
+                    gbuffer ? prog.fsCutsEntry : (cuts ? prog.fsLayerCutsEntry : prog.fsLayerEntry);
                 if (!dst) {
                     KernelHookStage bin;
                     std::string err;

@@ -50,8 +50,10 @@
  *   and [0.5, 0.5, 0.5] a lighter one. This holds for every scene colour that takes a string
  *   (emissive, shapes' fill and stroke, lights, fog, ambient, gizmo); a shape's fill read back
  *   as a string is sRGB again. An alpha
- *   below 1 draws the mesh blended after the opaque pass (sorted far to near, depth
- *   tested, no depth write): its lit body covers `a` of what is behind, and its specular
+ *   below 1 draws the mesh blended after the opaque pass: each of its pixels in front of
+ *   the opaque surfaces is kept as a layer of that pixel, lit as every surface is, and the
+ *   nearest 8 layers of a pixel blend far to near, whatever order the meshes and their
+ *   triangles are drawn in. Its lit body covers `a` of what is behind, and its specular
  *   reflection (a dielectric's Fresnel of the sky, probes and lights) is added whole, as a
  *   glass pane's is. Screen-space reflections are not traced for it.
  * @property {{metallic?: number, roughness?: number}} [material] - PBR params; the flat keys below win.
@@ -611,7 +613,7 @@ class SceneNode {
    * to import; `uniforms` gives initial uniform values by field name). Registered
    * as `hook` beside the engine's modules (`src/scene/vulkan/shaders/common/*.bk`,
    * `draw/mesh.bk`) and compiled in process by brass (`scene`, `atmosphere`,
-   * `lighting`, `gbuffer`, `custom`, `vegetation`, `procedural`, `bark`,
+   * `lighting`, `gbuffer`, `layers`, `custom`, `vegetation`, `procedural`, `bark`,
    * `impostor`, `mesh` and `hook` are the engine's module names and refused in
    * `modules`;
    * `impostor` draws what `SceneGraph.bakeImpostor` bakes, scene-api.js).

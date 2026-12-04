@@ -4,8 +4,9 @@
 // (visible with every ancestor, attached to the root, in tree order — what
 // every node-gathering pass iterates), every shown mesh prepared as a MeshDraw (camera-culled ones included, flagged — the
 // shadow and probe passes still draw them), split into the opaque and
-// back-to-front translucent lists and the unlit overlay (unlit meshes draw
-// after tonemapping, so their authored colours come out exactly).
+// translucent lists (the translucent ones' layers are sorted per pixel,
+// SceneLayers) and the unlit overlay (unlit meshes draw after tonemapping,
+// so their authored colours come out exactly).
 
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 
@@ -23,7 +24,7 @@ struct SceneDrawLists {
     std::vector<SceneNode*> nodes;         // shown nodes, tree (pre)order
     std::vector<MeshDraw> meshes;          // every prepared mesh, in tree order
     std::vector<uint32_t> opaque;          // indices into meshes (not culled)
-    std::vector<uint32_t> translucent;     // indices, far to near (not culled)
+    std::vector<uint32_t> translucent;     // indices, tree order (not culled)
     std::vector<uint32_t> overlay;         // unlit meshes, tree order (not culled)
     std::vector<MeshDraw> volumes;         // volumes (MeshNode::isVolume), tree order: the volume pass draws them
 };

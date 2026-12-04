@@ -12,7 +12,7 @@ namespace bro::scene::vk {
 namespace {
 
 // The node's world bounds (the shadow pass and probe faces cull by them),
-// their centre (probe selection) and its view depth (translucent sorting),
+// their centre (probe selection) and its view depth (the opaque order),
 // relative to nothing but the scene's own frame.
 void placeDraw(const SceneFrame& frame, SceneNode* node,
                const std::optional<bromath::AABB3>& bounds, MeshDraw& draw) {
@@ -124,9 +124,6 @@ void buildDrawLists(SceneFrame& frame) {
         const MeshDraw& db = lists.meshes[b];
         if (da.order != db.order) return da.order < db.order;
         return da.viewDepth < db.viewDepth;
-    });
-    std::stable_sort(lists.translucent.begin(), lists.translucent.end(), [&](uint32_t a, uint32_t b) {
-        return lists.meshes[a].viewDepth > lists.meshes[b].viewDepth;
     });
 }
 

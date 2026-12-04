@@ -141,12 +141,25 @@ fn reflectance(n: vec3<f32>, view: vec3<f32>, base_color: vec3<f32>, metallic: f
     return dot(f, vec3<f32>(0.2126, 0.7152, 0.0722)) * (1.0 - smoothstep(0.4, 0.6, roughness));
 }
 
+// The camera-relative position of the pixel at frag coord `fc`, depth `d`.
+pub fn position(fc: vec2<f32>, d: f32) -> vec3<f32> {
+    let uv = fc / max(scene::camera.viewport.xy, vec2<f32>(1.0));
+    let v = scene::mul4(scene::camera.inv_proj, vec4<f32>(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0, d, 1.0));
+    let inv_w = 1.0 / v.w;
+    return scene::mul4(scene::camera.inv_view, vec4<f32>(v.x * inv_w, v.y * inv_w, v.z * inv_w, 1.0)).xyz;
+}
+
 // Surface `s` at camera-relative `pos`, lit: its direct light, its ambient
 // taken down by its occlusion times `occlusion` (the screen-space AO's, 1
 // for none), its emission, then the air between it and the eye and the
 // shade map's factor; alpha its own (SSR's mask on a REFLECTANCE surface),
 // fading with the air. An UNLIT surface is its emissive through the air.
-pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32) -> vec4<f32> {
+//
+// `blended` (a layer, common/layers.bk): the colour comes back
+// premultiplied, what it lets through thinned by its alpha but its
+// reflection (its light with no body: black, a dielectric's 4 % at normal
+// incidence and more at grazing) whole over what shows through.
+pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<f32> {
     let flags = s.flags;
     let cam_dist = length(pos);
     let view = pos * (-1.0 / max(cam_dist, 1e-6));
@@ -184,11 +197,28 @@ pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32) -> vec4<f32> {
         if ((flags & REFLECTANCE) != 0u) {
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
         }
+        alpha = mix(alpha, 0.0, air.fade);
+        if (blended) {
+            var bare = ls;
+            bare.base_color = vec3<f32>(0.0);
+            bare.metallic = 0.0;
+            let reflection = (lighting::direct_light(bare) + lighting::ambient(bare)) * air.transmittance;
+            let r = min(reflection, color);
+            color = (color - r) * alpha + r;
+        }
     }
-    alpha = mix(alpha, 0.0, air.fade);
+    if ((flags & UNLIT) != 0u) {
+        alpha = mix(alpha, 0.0, air.fade);
+        if (blended) {
+            color *= alpha;
+        }
+    }
     let dv = scene::debug_view();
     if (lighting::is_shadow_debug(dv)) {
         color = lighting::shadow_debug(dv, pos, s.normal);
+        if (blended) {
+            color *= alpha;
+        }
     }
     return vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha);
 }

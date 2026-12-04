@@ -488,9 +488,9 @@ int main() {
         static constexpr const char* kMeshEntries[] = {
             "mesh_vert", "mesh_instanced_vert", "mesh_skinned_vert",
             "mesh_scatter_vert", "mesh_tube_vert", "mesh_veg_vert", "mesh_instanced_veg_vert",
-            "mesh_frag", "mesh_cuts_frag", "mesh_gbuf_frag", "mesh_gbuf_cuts_frag",
+            "mesh_layer_frag", "mesh_layer_cuts_frag", "mesh_gbuf_frag", "mesh_gbuf_cuts_frag",
             "mesh_veg_gbuf_frag", "mesh_bark_gbuf_frag",
-            "mesh_veg_frag", "mesh_bark_frag",
+            "mesh_veg_layer_frag", "mesh_bark_layer_frag",
         };
         for (const char* entry : kMeshEntries) {
             KernelHookStage st;

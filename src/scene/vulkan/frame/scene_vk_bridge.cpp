@@ -42,7 +42,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
       allocator_(device_),
       resources_(allocator_),
       gpu_{device_, allocator_, defaults_, targets_, resources_, meshes_, environment_, world_, atmosphere_, shadows_, casters_,
-           deferred_},
+           deferred_, layers_},
       timer_(context) {
     // The frame, in order. A pass draws into the HDR scope or brings its own
     // targets; the graph does every shared transition (scene_frame_graph.h).
@@ -87,7 +87,8 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassVolumeComposite>(volumes));
     graph_.add(std::make_unique<PassColorSnapshot>());
     graph_.add(std::make_unique<PassSSR>());
-    graph_.add(std::make_unique<PassTranslucent>());
+    auto& translucent = static_cast<PassTranslucent&>(graph_.add(std::make_unique<PassTranslucent>()));
+    graph_.add(std::make_unique<PassTranslucentComposite>(translucent));
     graph_.add(std::make_unique<PassGaussianSplat>());
     graph_.add(std::make_unique<PassParticles>());
     graph_.add(std::make_unique<PassBillboard>());
@@ -108,6 +109,7 @@ SceneVkBridge::~SceneVkBridge() {
     atmosphere_.cleanup(gpu_);
     meshes_.cleanup(gpu_);
     deferred_.cleanup(device_);
+    layers_.cleanup();
     environment_.cleanup(device_, allocator_);
     resources_.cleanup();
     targets_.cleanup(allocator_);
@@ -122,7 +124,8 @@ bool SceneVkBridge::init() {
     }
     if (!defaults_.setup(device_, allocator_) || !targets_.setup(device_, allocator_) || !meshes_.setup(gpu_) ||
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
-        !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) || !graph_.setup(gpu_)) {
+        !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) ||
+        !layers_.setup(device_, allocator_, defaults_) || !graph_.setup(gpu_)) {
         LOG_ERROR("SceneVkBridge: Failed setting up the scene renderer");
         return false;
     }

@@ -208,7 +208,6 @@ struct MeshDraw {
     bool lines = false;         // indices are line pairs; drawn unlit
     float lineWidth = 1.0f;
     bool mirrored = false;       // drawn through a y-flipped projection (probe faces): clockwise is front
-    bool noDepthTest = false;    // ignores depth entirely (gizmo handles)
     /// A volume (MeshNode::isVolume): only `custom`, `customSet` and
     /// `nodeId` are set, and only recordVolume draws it.
     bool volume = false;
@@ -330,12 +329,12 @@ private:
         VkShaderModule vs = VK_NULL_HANDLE;
         // The fragment stage's variants: the G-buffer's (fs, what the opaque
         // scope draws with, compiled with the program) and the rest on first
-        // use: the G-buffer's that cuts and the lit two (blended draws,
-        // reflection-probe faces).
+        // use: the G-buffer's that cuts and the layers' two (blended draws,
+        // common/layers.bk).
         VkShaderModule fs = VK_NULL_HANDLE;
         VkShaderModule fsCuts = VK_NULL_HANDLE;
-        VkShaderModule fsLit = VK_NULL_HANDLE;
-        VkShaderModule fsLitCuts = VK_NULL_HANDLE;
+        VkShaderModule fsLayer = VK_NULL_HANDLE;
+        VkShaderModule fsLayerCuts = VK_NULL_HANDLE;
         PipelineVariants pipelines;
         // A volume whose chunk gives a near medium: its near pass's stage.
         bool medium = false;
@@ -345,8 +344,8 @@ private:
         std::string vsEntry = "main";
         std::string fsEntry = "main";
         std::string fsCutsEntry = "main";
-        std::string fsLitEntry = "main";
-        std::string fsLitCutsEntry = "main";
+        std::string fsLayerEntry = "main";
+        std::string fsLayerCutsEntry = "main";
         std::string fsNearEntry = "main";
         std::vector<uint32_t> vsSpirv;
         std::vector<uint32_t> fsSpirv;

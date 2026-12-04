@@ -1,0 +1,119 @@
+// The blended surfaces' layers: every fragment of a translucent (or
+// overlay) draw appends its G-buffer record (common/gbuffer.bk) to a list
+// of its pixel's, then the layers are lit by gbuffer::light, in place, and
+// composited back to front over what is behind them (SceneLayers,
+// lighting/layers_resolve.bk). One lighting for every surface, opaque or not.
+//
+// Camera set bindings 3 and 4 (bound only where layers are drawn):
+//   heads  a word a pixel (row-major, the camera's viewport wide): its
+//          newest record, NONE for none; then the records taken so far
+//   nodes  RECORD_WORDS words a record:
+//            0  the fragment's depth (reversed-Z, bits)
+//            1  the pixel's next record, NONE at its end
+//            2..5  g0 (emissive, alpha) as f32 bits; once lit, the layer's
+//                  premultiplied colour and alpha
+//            6  base colour (its square root, unorm8 x3) and occlusion
+//            7  normal, 8  sky normal (octahedral, unorm16 x2)
+//            9  g3, 10  g4 (unorm8 x4)
+//            11 flags
+// A record past the nodes' capacity is dropped (and counted: the pool grows).
+module layers;
+
+import scene;
+import gbuffer;
+
+@binding(0, 3) pub var heads: buffer<u32>;
+@binding(0, 4) pub var nodes: buffer<u32>;
+
+pub const NONE: u32 = 0xffffffffu;
+pub const RECORD_WORDS: i32 = 12;
+
+fn pack4(v: vec4<f32>) -> u32 {
+    let c = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + vec4<f32>(0.5);
+    return (c.x as u32) | ((c.y as u32) << 8u) | ((c.z as u32) << 16u) | ((c.w as u32) << 24u);
+}
+
+fn pack2(v: vec2<f32>) -> u32 {
+    let c = clamp(v * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0)) * 65535.0 + vec2<f32>(0.5);
+    return (c.x as u32) | ((c.y as u32) << 16u);
+}
+
+fn unpack2(u: u32) -> vec2<f32> {
+    return unpack_unorm2x16(u) * 2.0 - vec2<f32>(1.0);
+}
+
+// The pixel at frag coord `fc`'s head word.
+pub fn pixel(fc: vec2<f32>) -> i32 {
+    let w = max(scene::camera.viewport.x, 1.0) as i32;
+    return (fc.y as i32) * w + (fc.x as i32);
+}
+
+// The opaque surface's depth under `fc` is in front of `z`: the layer is hidden.
+fn hidden(fc: vec2<f32>, z: f32) -> bool {
+    return z < scene::scene_depth_map.fetch(vec2<i32>(fc.x as i32, fc.y as i32), 0).x;
+}
+
+// Append this fragment's record to its pixel's layers.
+// A fragment behind the opaque depth (the camera set's depth snapshot) is
+// not one: no depth attachment tests it.
+pub fn append(o: gbuffer::Out) {
+    let fc = frag_coord();
+    if (hidden(fc.xy, fc.z)) {
+        return;
+    }
+    let count_at = heads.len() - 1;
+    let i = heads.atomic_add(count_at, 1u) as i32;
+    if (i >= nodes.len() / RECORD_WORDS) {
+        return;
+    }
+    let b = i * RECORD_WORDS;
+    let base = vec4<f32>(sqrt(max(o.g1.xyz, vec3<f32>(0.0))), o.g1.w);
+    nodes[b] = bitcast<u32>(fc.z);
+    nodes[b + 2] = bitcast<u32>(o.g0.x);
+    nodes[b + 3] = bitcast<u32>(o.g0.y);
+    nodes[b + 4] = bitcast<u32>(o.g0.z);
+    nodes[b + 5] = bitcast<u32>(o.g0.w);
+    nodes[b + 6] = pack4(base);
+    nodes[b + 7] = pack2(o.g2.xy);
+    nodes[b + 8] = pack2(o.g2.zw);
+    nodes[b + 9] = pack4(o.g3);
+    nodes[b + 10] = pack4(o.g4);
+    nodes[b + 11] = o.flags;
+    nodes[b + 1] = heads.atomic_exchange(pixel(fc.xy), i as u32);
+}
+
+pub fn depth(i: u32) -> f32 {
+    return bitcast<f32>(nodes[(i as i32) * RECORD_WORDS]);
+}
+
+pub fn next(i: u32) -> u32 {
+    return nodes[(i as i32) * RECORD_WORDS + 1];
+}
+
+pub fn flags(i: u32) -> u32 {
+    return nodes[(i as i32) * RECORD_WORDS + 11];
+}
+
+// Words 2..5 as a vec4: g0, or the lit layer.
+pub fn color(i: u32) -> vec4<f32> {
+    let b = (i as i32) * RECORD_WORDS;
+    return vec4<f32>(bitcast<f32>(nodes[b + 2]), bitcast<f32>(nodes[b + 3]), bitcast<f32>(nodes[b + 4]),
+                     bitcast<f32>(nodes[b + 5]));
+}
+
+pub fn set_color(i: u32, c: vec4<f32>) {
+    let b = (i as i32) * RECORD_WORDS;
+    nodes[b + 2] = bitcast<u32>(c.x);
+    nodes[b + 3] = bitcast<u32>(c.y);
+    nodes[b + 4] = bitcast<u32>(c.z);
+    nodes[b + 5] = bitcast<u32>(c.w);
+}
+
+pub fn surface(i: u32) -> gbuffer::Surface {
+    let b = (i as i32) * RECORD_WORDS;
+    let g1 = unpack_unorm4x8(nodes[b + 6]);
+    let n = unpack2(nodes[b + 7]);
+    let sn = unpack2(nodes[b + 8]);
+    return gbuffer::decode(color(i), vec4<f32>(g1.xyz * g1.xyz, g1.w), vec4<f32>(n.x, n.y, sn.x, sn.y),
+                           unpack_unorm4x8(nodes[b + 9]), unpack_unorm4x8(nodes[b + 10]), nodes[b + 11]);
+}

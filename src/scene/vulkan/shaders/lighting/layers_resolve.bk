@@ -1,0 +1,86 @@
+// The blended surfaces' layers (common/layers.bk) resolved, full-screen
+// (post/postfx.bk's postfx_vert), in two draws:
+//
+//   layers_light_frag      lights every layer of its pixel drawn with the
+//                          probe slot this draw lights (one draw a slot,
+//                          each with that slot's lighting set) by
+//                          gbuffer::light, writing the premultiplied colour
+//                          back into the record; no attachment.
+//   layers_composite_frag  the nearest MAX_LAYERS layers sorted and blended
+//                          back to front, written premultiplied over the
+//                          target (ONE, ONE_MINUS_SRC_ALPHA).
+import scene;
+import gbuffer;
+import layers;
+
+// Past this many in a pixel, the farthest are left out.
+const MAX_LAYERS: i32 = 8;
+// A list longer than this is not walked further (a broken one cannot hang).
+const MAX_WALK: i32 = 256;
+
+struct LayersPush {
+    // x: the probe slot this draw lights (layers_light_frag)
+    v: vec4<f32>,
+}
+
+@fragment fn layers_light_frag(@location(0) in_uv: vec2<f32>, push: LayersPush) {
+    let fc = frag_coord().xy;
+    let slot = (push.v.x + 0.5) as u32;
+    var i = layers::heads[layers::pixel(fc)];
+    for (var n: i32 = 0; n < MAX_WALK; n += 1) {
+        if (i == layers::NONE) {
+            break;
+        }
+        let flags = layers::flags(i);
+        if ((flags >> gbuffer::PROBE_SHIFT) == slot) {
+            if ((flags & gbuffer::FINAL) != 0u) {
+                let c = layers::color(i);
+                layers::set_color(i, vec4<f32>(c.xyz * c.w, c.w));
+            } else {
+                let pos = gbuffer::position(fc, layers::depth(i));
+                layers::set_color(i, gbuffer::light(layers::surface(i), pos, 1.0, true));
+            }
+        }
+        i = layers::next(i);
+    }
+    discard_fragment();
+}
+
+@fragment fn layers_composite_frag(@location(0) in_uv: vec2<f32>, push: LayersPush) {
+    let fc = frag_coord().xy;
+    var i = layers::heads[layers::pixel(fc)];
+    if (i == layers::NONE) {
+        discard_fragment();
+    }
+    // The nearest MAX_LAYERS, nearest first (reversed-Z: the larger depth).
+    var near_d: array<f32, 8>;
+    var near_i: array<u32, 8>;
+    var count: i32 = 0;
+    for (var n: i32 = 0; n < MAX_WALK; n += 1) {
+        if (i == layers::NONE) {
+            break;
+        }
+        let d = layers::depth(i);
+        if (count < MAX_LAYERS || d > near_d[MAX_LAYERS - 1]) {
+            var k: i32 = min(count, MAX_LAYERS - 1);
+            while (k > 0 && near_d[k - 1] < d) {
+                near_d[k] = near_d[k - 1];
+                near_i[k] = near_i[k - 1];
+                k -= 1;
+            }
+            near_d[k] = d;
+            near_i[k] = i;
+            count = min(count + 1, MAX_LAYERS);
+        }
+        i = layers::next(i);
+    }
+    // Back to front: each layer over what the farther ones made.
+    var acc: vec3<f32> = vec3<f32>(0.0);
+    var through: f32 = 1.0;
+    for (var k: i32 = count - 1; k >= 0; k -= 1) {
+        let c = layers::color(near_i[k]);
+        acc = c.xyz + acc * (1.0 - c.w);
+        through *= 1.0 - c.w;
+    }
+    set_frag_output(0, vec4<f32>(acc, 1.0 - through));
+}

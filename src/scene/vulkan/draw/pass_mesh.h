@@ -49,6 +49,8 @@ public:
     void cleanup(SceneGpu&) override {}
 };
 
+/// The translucent draws' layers (SceneLayers): drawn, then lit, outside
+/// the HDR target; PassTranslucentComposite blends them over it.
 class PassTranslucent final : public ScenePass {
 public:
     const char* name() const override { return "translucent"; }
@@ -57,6 +59,26 @@ public:
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
     void cleanup(SceneGpu&) override {}
+
+    /// This frame's layers were made (begin succeeded); their camera set.
+    VkDescriptorSet layersSet() const { return set_; }
+
+private:
+    VkDescriptorSet set_ = VK_NULL_HANDLE;
+};
+
+class PassTranslucentComposite final : public ScenePass {
+public:
+    explicit PassTranslucentComposite(PassTranslucent& layers) : layers_(layers) {}
+    const char* name() const override { return "translucent-composite"; }
+    bool setup(SceneGpu&) override { return true; }
+    bool active(const SceneFrame& frame) const override;
+    void declare(const SceneFrame& frame, PassIO& io) const override;
+    void record(SceneFrame& frame) override;
+    void cleanup(SceneGpu&) override {}
+
+private:
+    PassTranslucent& layers_;
 };
 
 class PassOverlay final : public ScenePass {

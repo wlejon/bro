@@ -38,6 +38,7 @@ embed_vk_shader(common/local_lighting.bk        kBkLocalLightingSrc)
 embed_vk_shader(common/lighting_helpers.bk      kBkLightingHelpersSrc)
 embed_vk_shader(common/lighting.bk              kBkLightingSrc)
 embed_vk_shader(common/gbuffer.bk               kBkGBufferSrc)
+embed_vk_shader(common/layers.bk                kBkLayersSrc)
 embed_vk_shader(common/custom.bk                kBkCustomSrc)
 embed_vk_shader(common/impostor.bk              kBkImpostorSrc)
 embed_vk_shader(common/vegetation.bk            kBkVegetationSrc)
@@ -52,6 +53,7 @@ embed_vk_shader(lighting/ibl.bk                 kBkIblSrc)
 embed_vk_shader(lighting/light_cull.bk          kBkLightCullSrc)
 embed_vk_shader(lighting/sky.bk                 kBkSkySrc)
 embed_vk_shader(lighting/deferred.bk            kBkDeferredSrc)
+embed_vk_shader(lighting/layers_resolve.bk      kBkLayersResolveSrc)
 embed_vk_shader(post/postfx.bk                  kBkPostFxSrc)
 embed_vk_shader(post/exposure.bk                kBkExposureSrc)
 embed_vk_shader(draw/draw_counts.bk             kBkDrawCountsSrc)
@@ -152,6 +154,7 @@ add_library(bro_scene STATIC
     vulkan/lighting/scene_atmosphere.cpp
     vulkan/lighting/pass_atmosphere.cpp
     vulkan/lighting/pass_deferred_light.cpp
+    vulkan/lighting/scene_layers.cpp
     vulkan/lighting/pass_environment.cpp
     vulkan/lighting/pass_reflection_probe.cpp
     vulkan/shadow/pass_shadow.cpp

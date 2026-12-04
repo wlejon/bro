@@ -8,6 +8,7 @@
 #include "scene/vulkan/frame/scene_gpu_timer.h"
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_targets.h"
+#include "scene/vulkan/lighting/scene_layers.h"
 #include "scene/vulkan/shadow/scene_shadow_pages.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
@@ -84,29 +85,37 @@ bool PassTranslucent::active(const SceneFrame& frame) const {
     return frame.renderer.debugView() != 6 && !frame.lists.translucent.empty();
 }
 
+namespace {
+
+// Slot 0 with the frame's lighting set, then each probe's with its own.
+std::vector<VkDescriptorSet> slotLightingSets(const SceneFrame& frame) {
+    std::vector<VkDescriptorSet> sets{frame.lightingSet};
+    sets.insert(sets.end(), frame.probeLightingSets.begin(), frame.probeLightingSets.end());
+    return sets;
+}
+
+}  // namespace
+
 void PassTranslucent::declare(const SceneFrame& frame, PassIO& io) const {
-    io.hdr();
+    // (Its draws append to the layers, no target; read what a hook samples.)
     io.sample(frame.gpu.targets.colorSnapshot);
     io.sample(frame.gpu.targets.depthSnapshot);
-    // (Its draws light through the shadow pages' pool and overlays.)
+    // (The layers light through the shadow pages' pool and overlays.)
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
 }
 
 void PassTranslucent::record(SceneFrame& frame) {
-    const SceneCameraUniforms cam = frame.view.uniforms(&frame.renderer);
-    const VkDescriptorBufferInfo camInfo = frame.gpu.device.frameUniform(&cam, sizeof(cam));
-    const SceneDefaults& d = frame.gpu.defaults;
+    set_ = VK_NULL_HANDLE;
+    SceneLayers& layers = frame.gpu.layers;
     const SceneTargets& t = frame.gpu.targets;
-    VkDescriptorSet camSet = frame.gpu.device.frameSet(d.cameraLayout);
-    SceneVkDescriptorWriter camWriter;
-    camWriter.writeBuffer(0, camInfo.buffer, camInfo.range, camInfo.offset);
-    camWriter.writeImage(1, t.colorSnapshot.view, d.sampler);
-    camWriter.writeImage(2, t.depthSnapshot.view, t.depthSnapshot.sampler);
-    camWriter.updateSet(frame.gpu.device.device(), camSet);
+    if (!layers.begin(frame.cmd, t.width(), t.height())) return;
+    const SceneCameraUniforms cam = frame.view.uniforms(&frame.renderer);
+    VkDescriptorSet camSet = layers.cameraSet(&cam, sizeof(cam), t.colorSnapshot.view, t.depthSnapshot.view);
+    if (camSet == VK_NULL_HANDLE) return;
 
+    layers.beginDraws(frame.cmd);
     const bool transIdView = frame.renderer.debugView() == 7;
-    // (Drawn whole, not cut to chunks: a blend's order is its triangles'.)
     for (uint32_t i : frame.lists.translucent) {
         const MeshDraw& draw = frame.lists.meshes[i];
         MeshDraw md = draw.culledIn(0) ? draw.inView(0) : draw;
@@ -117,8 +126,24 @@ void PassTranslucent::record(SceneFrame& frame) {
             md.push.emissive[2] = static_cast<float>((nid >> 16) & 0xFFu) / 255.0f;
             md.push.emissive[3] = 1.0f;
         }
-        frame.gpu.meshes.record(frame.cmd, frame.hdrTarget, camSet, frame.lightingSet, md);
+        frame.gpu.meshes.record(frame.cmd, SceneLayers::drawTarget(), camSet, frame.lightingSet, md);
     }
+    layers.endDraws(frame.cmd);
+    layers.light(frame.cmd, camSet, slotLightingSets(frame));
+    set_ = camSet;
+}
+
+bool PassTranslucentComposite::active(const SceneFrame& frame) const {
+    return layers_.active(frame);
+}
+
+void PassTranslucentComposite::declare(const SceneFrame&, PassIO& io) const {
+    io.hdr();
+}
+
+void PassTranslucentComposite::record(SceneFrame& frame) {
+    if (layers_.layersSet() == VK_NULL_HANDLE) return;
+    frame.gpu.layers.composite(frame.cmd, frame.hdrTarget, layers_.layersSet());
 }
 
 bool PassOverlay::active(const SceneFrame& frame) const {
@@ -128,14 +153,17 @@ bool PassOverlay::active(const SceneFrame& frame) const {
 
 void PassOverlay::declare(const SceneFrame& frame, PassIO& io) const {
     io.colorTarget(*frame.ldrResult);
-    io.depthTarget(frame.gpu.targets.depth);
+    // (Its draws are layers hidden behind the opaque depth, lit through the
+    // shadow pages, composited over the LDR result.)
+    io.sample(frame.gpu.targets.depthSnapshot);
+    io.sample(frame.gpu.shadows.pool);
+    io.sample(frame.gpu.shadows.scratch);
 }
 
 void PassOverlay::record(SceneFrame& frame) {
     SceneGpu& gpu = frame.gpu;
     VkCommandBuffer cmd = frame.cmd;
     SceneVkImage& color = *frame.ldrResult;
-    SceneVkImage& depth = gpu.targets.depth;
 
     std::vector<MeshNode*> gizmos;
     if (frame.graph.hasGizmoProvider()) gizmos = frame.graph.gizmoMeshes();
@@ -154,74 +182,78 @@ void PassOverlay::record(SceneFrame& frame) {
     SceneCameraUniforms cam = frame.view.uniforms(&frame.renderer);
     std::fill(std::begin(cam.fogParams), std::end(cam.fogParams), 0.0f);
     std::fill(std::begin(cam.fogColor), std::end(cam.fogColor), 0.0f);
-    const VkDescriptorBufferInfo camInfo = gpu.device.frameUniform(&cam, sizeof(cam));
-    VkDescriptorSet cameraSet = gpu.device.frameSet(gpu.defaults.cameraLayout);
-    SceneVkDescriptorWriter camWriter;
-    camWriter.writeBuffer(0, camInfo.buffer, camInfo.range, camInfo.offset);
-    camWriter.writeImage(1, gpu.defaults.black.view, gpu.defaults.sampler);
-    camWriter.writeImage(2, gpu.defaults.black.view, gpu.defaults.nearestSampler);
-    camWriter.updateSet(gpu.device.device(), cameraSet);
+    SceneLayers& layers = gpu.layers;
+    const std::vector<VkDescriptorSet> lightingSets = slotLightingSets(frame);
+    // One round of layers: drawn, lit, composited over the LDR result. The
+    // overlay's meshes (hidden behind the opaque depth), then the gizmo
+    // handles over them (hidden behind nothing: they stay on top).
+    auto round = [&](VkImageView depth, auto&& draws) {
+        if (!layers.begin(cmd, color.width, color.height)) return;
+        VkDescriptorSet set = layers.cameraSet(&cam, sizeof(cam), VK_NULL_HANDLE, depth);
+        if (set == VK_NULL_HANDLE) return;
+        layers.beginDraws(cmd);
+        draws(set);
+        layers.endDraws(cmd);
+        layers.light(cmd, set, lightingSets);
 
-    VkRenderingAttachmentInfo colorAtt{};
-    colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    colorAtt.imageView = color.view;
-    colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingAttachmentInfo depthAtt{};
-    depthAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depthAtt.imageView = depth.view;
-    depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkRenderingInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    info.renderArea = {{0, 0}, {color.width, color.height}};
-    info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &colorAtt;
-    info.pDepthAttachment = &depthAtt;
-    gpu.device.cmdBeginRendering(cmd, &info);
-    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(color.width), static_cast<float>(color.height), 0.0f,
-                              1.0f};
-    const VkRect2D scissor{{0, 0}, {color.width, color.height}};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
+        VkRenderingAttachmentInfo colorAtt{};
+        colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colorAtt.imageView = color.view;
+        colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        info.renderArea = {{0, 0}, {color.width, color.height}};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &colorAtt;
+        gpu.device.cmdBeginRendering(cmd, &info);
+        const VkViewport viewport{0.0f, 0.0f, static_cast<float>(color.width), static_cast<float>(color.height),
+                                  0.0f, 1.0f};
+        const VkRect2D scissor{{0, 0}, {color.width, color.height}};
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        layers.composite(cmd, TargetFormat::colorOnly(color.format), set);
+        gpu.device.cmdEndRendering(cmd);
+    };
 
-    TargetFormat target = TargetFormat::colorOnly(color.format);
-    target.depth = depth.format;
-    for (uint32_t i : frame.lists.overlay) {
-        MeshDraw draw = frame.lists.meshes[i];
-        draw.translucent = true;   // blended, depth tested, no depth write
-        draw.push.pbrParams[3] = static_cast<float>(
-            (static_cast<uint32_t>(draw.push.pbrParams[3]) & ~mesh_flags::kReflectance) | mesh_flags::kTranslucent |
-            mesh_flags::kDisplay);
-        gpu.meshes.record(cmd, target, cameraSet, frame.lightingSet, draw);
-    }
+    const TargetFormat target = SceneLayers::drawTarget();
+    if (!frame.lists.overlay.empty()) round(gpu.targets.depthSnapshot.view, [&](VkDescriptorSet cameraSet) {
+        for (uint32_t i : frame.lists.overlay) {
+            MeshDraw draw = frame.lists.meshes[i];
+            draw.translucent = true;
+            draw.push.pbrParams[3] = static_cast<float>(
+                (static_cast<uint32_t>(draw.push.pbrParams[3]) & ~mesh_flags::kReflectance) |
+                mesh_flags::kTranslucent | mesh_flags::kDisplay);
+            gpu.meshes.record(cmd, target, cameraSet, frame.lightingSet, draw);
+        }
+    });
 
-    for (MeshNode* gizmo : gizmos) {
-        if (!gizmo || gizmo->mesh().empty()) continue;
-        const GpuMesh* gm = gpu.resources.mesh(gizmo->id(), 0, gizmo->geometryGeneration(), gizmo->mesh());
-        if (!gm) continue;
-        MeshDraw draw;
-        draw.kind = MeshKind::Static;
-        draw.nodeId = gizmo->id();
-        draw.vertices = gm->vertices.buffer;
-        draw.indices = gm->indices.buffer;
-        draw.indexCount = gm->indexCount;
-        draw.translucent = true;
-        draw.noDepthTest = true;   // handles stay on top
-        std::memcpy(draw.push.model, frame.view.relative(gizmo->worldMatrix()).data, sizeof(draw.push.model));
-        std::memcpy(draw.push.baseColor, gizmo->color(), sizeof(draw.push.baseColor));
-        std::memcpy(draw.push.emissive, gizmo->emissiveColor(), 3 * sizeof(float));
-        draw.push.emissive[3] = gizmo->emissive();
-        draw.push.pbrParams[0] = 0.0f;   // metallic
-        draw.push.pbrParams[1] = 1.0f;   // roughness
-        draw.push.pbrParams[3] = static_cast<float>(mesh_flags::kUnlit | mesh_flags::kTranslucent | mesh_flags::kDisplay);
-        gpu.meshes.record(cmd, target, cameraSet, frame.lightingSet, draw);
-        frame.drewContent = true;
-    }
-    gpu.device.cmdEndRendering(cmd);
+    if (!gizmos.empty()) round(VK_NULL_HANDLE, [&](VkDescriptorSet cameraSet) {
+        for (MeshNode* gizmo : gizmos) {
+            if (!gizmo || gizmo->mesh().empty()) continue;
+            const GpuMesh* gm = gpu.resources.mesh(gizmo->id(), 0, gizmo->geometryGeneration(), gizmo->mesh());
+            if (!gm) continue;
+            MeshDraw draw;
+            draw.kind = MeshKind::Static;
+            draw.nodeId = gizmo->id();
+            draw.vertices = gm->vertices.buffer;
+            draw.indices = gm->indices.buffer;
+            draw.indexCount = gm->indexCount;
+            draw.translucent = true;
+            std::memcpy(draw.push.model, frame.view.relative(gizmo->worldMatrix()).data, sizeof(draw.push.model));
+            std::memcpy(draw.push.baseColor, gizmo->color(), sizeof(draw.push.baseColor));
+            std::memcpy(draw.push.emissive, gizmo->emissiveColor(), 3 * sizeof(float));
+            draw.push.emissive[3] = gizmo->emissive();
+            draw.push.pbrParams[0] = 0.0f;   // metallic
+            draw.push.pbrParams[1] = 1.0f;   // roughness
+            draw.push.pbrParams[3] =
+                static_cast<float>(mesh_flags::kUnlit | mesh_flags::kTranslucent | mesh_flags::kDisplay);
+            gpu.meshes.record(cmd, target, cameraSet, frame.lightingSet, draw);
+            frame.drewContent = true;
+        }
+    });
 }
 
 }  // namespace bro::scene::vk

@@ -100,7 +100,7 @@ int main() {
         KernelHookStage meshVs, meshFs, shadowVs;
         std::string meshErr;
         assert(compileKernelMeshStage("mesh_vert", meshVs, meshErr) && !meshVs.spirv.empty() && meshVs.spirv[0] == 0x07230203);
-        assert(compileKernelMeshStage("mesh_frag", meshFs, meshErr) && !meshFs.spirv.empty() && meshFs.spirv[0] == 0x07230203);
+        assert(compileKernelMeshStage("mesh_gbuf_frag", meshFs, meshErr) && !meshFs.spirv.empty() && meshFs.spirv[0] == 0x07230203);
         assert(compileKernelShadowStage("shadow_vert", shadowVs, meshErr) && !shadowVs.spirv.empty() && shadowVs.spirv[0] == 0x07230203);
 
         // 2. Runtime brokernel hook compilation

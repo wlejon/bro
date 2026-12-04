@@ -61,6 +61,10 @@ VkDescriptorSetLayout SceneVkDescriptorLayoutBuilder::createCameraLayout(VkDevic
     // Opaque scene colour and depth snapshots for refractive/depth-aware translucent passes.
     builder.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    // The blended surfaces' layers (common/layers.bk, SceneLayers): written
+    // only where layers are drawn and resolved.
+    builder.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     return builder.build(device);
 }
 

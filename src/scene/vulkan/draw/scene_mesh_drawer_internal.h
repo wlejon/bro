@@ -11,11 +11,11 @@ inline constexpr const char* kVsEntries[kMeshKindCount] = {
 inline constexpr const char* kVsPassthroughEntries[3] = {
     "mesh_hook_passthrough_vert", "mesh_skinned_hook_passthrough_vert", "mesh_instanced_hook_passthrough_vert",
 };
-// By (shading: built-in, vegetation, bark) (lit, G-buffer) (whole, cuts).
+// By (shading: built-in, vegetation, bark) (layers, G-buffer) (whole, cuts).
 inline constexpr const char* kFsEntries[3][2][2] = {
-    {{"mesh_frag", "mesh_cuts_frag"}, {"mesh_gbuf_frag", "mesh_gbuf_cuts_frag"}},
-    {{"mesh_veg_frag", "mesh_veg_cuts_frag"}, {"mesh_veg_gbuf_frag", "mesh_veg_gbuf_cuts_frag"}},
-    {{"mesh_bark_frag", "mesh_bark_cuts_frag"}, {"mesh_bark_gbuf_frag", "mesh_bark_gbuf_cuts_frag"}},
+    {{"mesh_layer_frag", "mesh_layer_cuts_frag"}, {"mesh_gbuf_frag", "mesh_gbuf_cuts_frag"}},
+    {{"mesh_veg_layer_frag", "mesh_veg_layer_cuts_frag"}, {"mesh_veg_gbuf_frag", "mesh_veg_gbuf_cuts_frag"}},
+    {{"mesh_bark_layer_frag", "mesh_bark_layer_cuts_frag"}, {"mesh_bark_gbuf_frag", "mesh_bark_gbuf_cuts_frag"}},
 };
 
 inline SceneRenderer::CustomShaderTarget shaderTarget(MeshKind kind) {
@@ -32,11 +32,9 @@ inline SceneRenderer::CustomShaderTarget shaderTarget(MeshKind kind) {
 }
 
 namespace raster {
-inline constexpr uint32_t kTranslucent = 1;
 inline constexpr uint32_t kTwoSided = 2;
 inline constexpr uint32_t kLines = 4;
 inline constexpr uint32_t kMirrored = 8;
-inline constexpr uint32_t kNoDepth = 16;
 // It cuts pixels (a near clip or an alpha cutoff): the *_cuts_frag entry
 // points (draw/mesh_main.bk), the only ones that discard. A fragment stage
 // that can discard is depth-tested after it shades, so every layer behind

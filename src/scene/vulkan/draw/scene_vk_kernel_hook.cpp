@@ -30,6 +30,7 @@
 #include "lighting_helpers.bk.src.h"
 #include "lighting.bk.src.h"
 #include "gbuffer.bk.src.h"
+#include "layers.bk.src.h"
 #include "custom.bk.src.h"
 #include "impostor.bk.src.h"
 #include "vegetation.bk.src.h"
@@ -98,7 +99,7 @@ std::string engineSource(const char* file, const char* embedded) {
 }
 
 constexpr const char* kEngineModules[] = {
-    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "gbuffer", "custom", "volume", "near",
+    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "gbuffer", "layers", "custom", "volume", "near",
     "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
 };
 
@@ -138,6 +139,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("lighting_helpers", engineSource("common/lighting_helpers.bk", kBkLightingHelpersSrc));
     compiler.register_module("lighting", engineSource("common/lighting.bk", kBkLightingSrc));
     compiler.register_module("gbuffer", engineSource("common/gbuffer.bk", kBkGBufferSrc));
+    compiler.register_module("layers", engineSource("common/layers.bk", kBkLayersSrc));
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));
     compiler.set_module_resolver([](std::string_view name) { return brokernel::ModuleRegistry::resolve_default(name); });
@@ -381,10 +383,10 @@ const char* vertexEntryForTarget(SceneRenderer::CustomShaderTarget target) {
 const char* fragmentEntry(bool hasLight, bool gbuffer, bool cuts) {
     if (hasLight) {
         if (gbuffer) return cuts ? "mesh_hook_light_gbuf_cuts_frag" : "mesh_hook_light_gbuf_frag";
-        return cuts ? "mesh_hook_light_cuts_frag" : "mesh_hook_light_frag";
+        return cuts ? "mesh_hook_light_layer_cuts_frag" : "mesh_hook_light_layer_frag";
     }
     if (gbuffer) return cuts ? "mesh_hook_gbuf_cuts_frag" : "mesh_hook_gbuf_frag";
-    return cuts ? "mesh_hook_cuts_frag" : "mesh_hook_frag";
+    return cuts ? "mesh_hook_layer_cuts_frag" : "mesh_hook_layer_frag";
 }
 
 const char* shadowEntry(ShadowCaster caster, bool cutout) {

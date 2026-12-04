@@ -163,7 +163,7 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
     for (auto& [key, prog] : custom_) {
         prog->pipelines.destroy(gpu.device);
         prog->nearPipelines.destroy(gpu.device);
-        for (VkShaderModule m : {prog->vs, prog->fs, prog->fsCuts, prog->fsLit, prog->fsLitCuts, prog->fsNear})
+        for (VkShaderModule m : {prog->vs, prog->fs, prog->fsCuts, prog->fsLayer, prog->fsLayerCuts, prog->fsNear})
             SceneVkShaderModule::destroy(device_, m);
     }
     custom_.clear();
