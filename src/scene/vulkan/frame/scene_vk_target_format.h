@@ -64,6 +64,19 @@ int takeSkips();
 /// The skips so far this render, not taken (a pass's own: the count after
 /// it less the count before).
 int skips();
+/// First-use shader work of the process so far, on any thread: graphics and
+/// compute pipelines created (and the ms vkCreate*Pipelines took), and
+/// brokernel stages compiled for the scene's draws (mesh, shadow, volume;
+/// the ms each compile took, on-disk cache hits included). perf.shaderWork.
+struct Work {
+    int pipelines = 0;
+    double pipelineMs = 0.0;
+    int stages = 0;
+    double stageMs = 0.0;
+};
+Work work();
+void notePipelineBuilt(double ms);
+void noteStageCompiled(double ms);
 }  // namespace pipeline_async
 
 struct TargetFormat {

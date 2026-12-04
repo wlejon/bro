@@ -215,7 +215,21 @@ std::mutex s_stageMu;
 std::unordered_map<std::string, StageFuture> s_stages;
 
 StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult()> compile) {
-    const auto run = [compile] { return std::make_shared<const brokernel::CompileResult>(compile()); };
+    // A slow compile names itself: the stage file, its entry, and the first
+    // line of its hook (a hook module's opening comment names it).
+    std::string tag = key.substr(0, key.find('\x1e'));
+    for (char& ch : tag)
+        if (ch == '\x1f') ch = ' ';
+    if (const size_t nl = tag.find('\n'); nl != std::string::npos) tag.resize(nl);
+    if (tag.size() > 120) tag.resize(120);
+    const auto run = [compile, tag] {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto r = std::make_shared<const brokernel::CompileResult>(compile());
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        pipeline_async::noteStageCompiled(ms);
+        if (ms >= 500.0) LOG_INFO("scene stage compiled in %.0f ms: %s", ms, tag.c_str());
+        return r;
+    };
     if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) {
         std::promise<StageResult> p;
         p.set_value(run());

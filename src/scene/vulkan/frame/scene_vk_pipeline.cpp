@@ -298,6 +298,28 @@ int inFlight() { return s_inFlight.load(std::memory_order_relaxed); }
 void noteSkip() { s_skips.fetch_add(1, std::memory_order_relaxed); }
 int takeSkips() { return s_skips.exchange(0, std::memory_order_relaxed); }
 int skips() { return s_skips.load(std::memory_order_relaxed); }
+namespace {
+std::atomic<int> s_pipelines{0};
+std::atomic<int64_t> s_pipelineUs{0};
+std::atomic<int> s_stages{0};
+std::atomic<int64_t> s_stageUs{0};
+}
+Work work() {
+    Work w;
+    w.pipelines = s_pipelines.load(std::memory_order_relaxed);
+    w.pipelineMs = static_cast<double>(s_pipelineUs.load(std::memory_order_relaxed)) / 1000.0;
+    w.stages = s_stages.load(std::memory_order_relaxed);
+    w.stageMs = static_cast<double>(s_stageUs.load(std::memory_order_relaxed)) / 1000.0;
+    return w;
+}
+void notePipelineBuilt(double ms) {
+    s_pipelines.fetch_add(1, std::memory_order_relaxed);
+    s_pipelineUs.fetch_add(static_cast<int64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
+void noteStageCompiled(double ms) {
+    s_stages.fetch_add(1, std::memory_order_relaxed);
+    s_stageUs.fetch_add(static_cast<int64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
 }  // namespace pipeline_async
 
 VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layout) {
@@ -386,6 +408,7 @@ VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layou
     VkResult res = vkCreateGraphicsPipelines(device, render::VulkanPipelineCache::forDevice(device), 1,
                                              &pipelineInfo, nullptr, &pipeline);
     stalls::notePipeline(stalls::nowMs() - t0);
+    pipeline_async::notePipelineBuilt(stalls::nowMs() - t0);
     if (res != VK_SUCCESS) {
         LOG_ERROR("SceneVkPipelineBuilder: Failed to create graphics pipeline: %d", res);
         return VK_NULL_HANDLE;
@@ -412,6 +435,7 @@ VkPipeline createComputePipeline(VkDevice device, VkShaderModule module, VkPipel
     const VkResult res =
         vkCreateComputePipelines(device, render::VulkanPipelineCache::forDevice(device), 1, &ci, nullptr, &pipeline);
     stalls::notePipeline(stalls::nowMs() - t0);
+    pipeline_async::notePipelineBuilt(stalls::nowMs() - t0);
     if (res != VK_SUCCESS) {
         LOG_ERROR("createComputePipeline: Failed creating %s", name);
         pipeline = VK_NULL_HANDLE;

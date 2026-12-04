@@ -516,6 +516,19 @@ void installHeadlessScenePerf(engine::Engine& engine,
             if (!a.empty() && !ev::isUndefined(a[0])) scene::SceneRenderer::setAsyncShaders(ev::toBool(a[0]));
             return ev::fromBool(scene::SceneRenderer::asyncShaders());
         });
+    // perf.shaderWork(): the process's first-use shader work so far:
+    // { pipelines, pipelineMs, stages, stageMs } (pipelines created and the
+    // driver's time on them; the scene's brokernel stages compiled).
+    setPerfFn("shaderWork", 0,
+        [](Value, std::span<const Value>) -> Value {
+            const scene::SceneRenderer::ShaderWork w = scene::SceneRenderer::shaderWork();
+            nlohmann::json j;
+            j["pipelines"] = w.pipelines;
+            j["pipelineMs"] = w.pipelineMs;
+            j["stages"] = w.stages;
+            j["stageMs"] = w.stageMs;
+            return fromJson(j);
+        });
     // perf.loadShaderSet(dir | { dir, sources }): set B from a shader tree
     // and/or sources by name.
     setPerfFn("loadShaderSet", 1,

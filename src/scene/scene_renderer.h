@@ -157,6 +157,15 @@ public:
     /// for this process from now on (perf.asyncShaders).
     static void setAsyncShaders(bool on);
     static bool asyncShaders();
+    /// The process's first-use shader work so far
+    /// (vk::pipeline_async::work(); perf.shaderWork).
+    struct ShaderWork {
+        int pipelines = 0;
+        double pipelineMs = 0.0;
+        int stages = 0;
+        double stageMs = 0.0;
+    };
+    static ShaderWork shaderWork();
 
     /// Shader set B (vulkan/frame/scene_shader_sets.h): the scene's shaders
     /// from another source tree, twinned beside set A's, for an A/B in one

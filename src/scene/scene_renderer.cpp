@@ -307,6 +307,10 @@ void SceneRenderer::settleAll(bool on) { WorldService::settleAll(on); }
 
 void SceneRenderer::setAsyncShaders(bool on) { vk::pipeline_async::setAsync(on); }
 bool SceneRenderer::asyncShaders() { return vk::pipeline_async::async(); }
+SceneRenderer::ShaderWork SceneRenderer::shaderWork() {
+    const vk::pipeline_async::Work w = vk::pipeline_async::work();
+    return {w.pipelines, w.pipelineMs, w.stages, w.stageMs};
+}
 
 namespace {
 SceneRenderer::ShaderSetSummary summaryOf(const vk::ShaderSetInfo& i) {
