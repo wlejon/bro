@@ -359,7 +359,10 @@ bro.ear.spectrogram = function(clipOrClips, opts) {};
 // so frequencies and times move by ratios. When a run converges or stalls
 // (under 5 % better over its last 20 + 50·n/population generations) it
 // restarts from a random point with twice the population, while budget
-// remains; the best candidate of all runs is the result. Every candidate of a
+// remains; the best candidate of all runs is the result. The start (each
+// param's `start`) is itself a candidate of the first generation, so a fit
+// started from a good guess never ends worse than that guess; from a guess, a
+// smaller `sigma` and `restarts: false` keep the search near it. Every candidate of a
 // generation renders and is scored in parallel on native threads (the
 // renders are thread-safe and bit-identical to the live voice).
 //
