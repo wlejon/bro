@@ -112,8 +112,8 @@ constexpr bool streamless(MeshKind k) {
 struct InstanceCullViews {
     /// The camera's second region of an opaque draw: the instances in sight
     /// that view 0, last frame's, left out (pass_draw_counts.h).
-    static constexpr int kLate = 1 + SP_MAX_VIEWS;
-    static constexpr int kViews = 2 + SP_MAX_VIEWS;
+    static constexpr int kLate = 1 + SP_MAX_VIEWS + SP_MOVING_MAPS;
+    static constexpr int kViews = 2 + SP_MAX_VIEWS + SP_MOVING_MAPS;
     VkBuffer out = VK_NULL_HANDLE;
     VkBuffer commands = VK_NULL_HANDLE;
     bool has[kViews] = {};
@@ -198,8 +198,8 @@ struct MeshDraw {
     /// Drawn by the shadow passes alone: in no colour list, no probe face.
     bool shadowOnly = false;
     /// How it casts (SceneRenderer::shadowMotion): in the cached depth, in
-    /// the overlays drawn over it each frame, or swaying (in the overlays of
-    /// the levels its sway shows in, the cached depth of the rest).
+    /// the sun's moving cascades drawn each frame, or swaying (in the
+    /// swaying map where its sway shows, the cached depth past it).
     ShadowMotion shadowMotion = ShadowMotion::Still;
     ShadowRange shadowRange = ShadowRange::All;   // which part of its sun shadow it casts
     uint32_t shadowIndexCount = 0;   // a caster's indices, a prefix of indexCount's (0: all of them)

@@ -154,8 +154,14 @@
  * A sun that turns is followed in steps of about 0.1 degree: the next
  * clipmap is drawn behind the shown one over the following frames and
  * shown when it is complete, every shadow moving by the step at once.
- * What moves every frame (skinned or moving nodes, swaying plants) is
- * drawn each frame over the cached depth. There is nothing to
+ * What moves (skinned or moving nodes) is in no page of the sun's: it is
+ * drawn every frame into three cascades snapped in whole texels about the
+ * eye (some 32 m, 130 m and 500 m across), multiplied into the cached
+ * shadow, so a moving shadow is whole wherever it goes in them; swaying
+ * plants are drawn every frame into a fourth, about the eye, which the
+ * finest levels read (farther off they hold still in the cached pages,
+ * where a texel hides their sway). A spot or point light's pages that a
+ * moving caster touches are redrawn each frame it moves. There is nothing to
  * size: resolution follows the screen. A custom vertex hook that moves
  * geometry past a node's bounds needs its `cullMargin` set, or the pages
  * its shadow falls in are not found. The margin widens only where shadows

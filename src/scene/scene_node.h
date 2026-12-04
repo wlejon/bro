@@ -137,7 +137,7 @@ public:
     /// vertex hook's binding (a buffer or a uniform it places from) bound
     /// again. Its cached shadow pages are redrawn with it in them; a change
     /// of changeGeneration() instead takes it out of the cached depth and
-    /// into the overlays until it holds still (shadow_casters.h).
+    /// into the sun's moving cascades until it holds still (shadow_casters.h).
     uint64_t editGeneration() const { return editGeneration_; }
     void bumpEditGeneration() { ++editGeneration_; }
 

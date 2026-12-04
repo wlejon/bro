@@ -133,7 +133,7 @@ bool PassDeferredLight::injects(const SceneFrame& frame) {
 void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.scratch);
+    io.sample(frame.gpu.shadows.moving);
     if (injects(frame)) io.storage(frame.gpu.bounce.own());
     if (t.msaa()) {
         for (SceneVkImage& g : t.gbufferMsaa) io.sample(g);

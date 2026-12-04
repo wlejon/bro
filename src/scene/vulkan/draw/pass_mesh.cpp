@@ -22,9 +22,9 @@ namespace bro::scene::vk {
 
 void PassOpaque::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr({.gbuffer = true});
-    // (A hook may read the shadow pages' pool and overlays.)
+    // (A hook may read the shadow pages' pool and the moving maps.)
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.scratch);
+    io.sample(frame.gpu.shadows.moving);
 }
 
 namespace {
@@ -76,7 +76,7 @@ bool PassOpaqueLate::active(const SceneFrame& frame) const {
 void PassOpaqueLate::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr({.gbuffer = true});
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.scratch);
+    io.sample(frame.gpu.shadows.moving);
 }
 
 void PassOpaqueLate::record(SceneFrame& frame) { recordOpaque(frame, InstanceCullViews::kLate); }
@@ -100,9 +100,9 @@ void PassTranslucent::declare(const SceneFrame& frame, PassIO& io) const {
     // (Its draws append to the layers, no target; read what a hook samples.)
     io.sample(frame.gpu.targets.colorSnapshot);
     io.sample(frame.gpu.targets.depthSnapshot);
-    // (The layers light through the shadow pages' pool and overlays.)
+    // (The layers light through the shadow pages' pool and the moving maps.)
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.scratch);
+    io.sample(frame.gpu.shadows.moving);
 }
 
 void PassTranslucent::record(SceneFrame& frame) {
@@ -157,7 +157,7 @@ void PassOverlay::declare(const SceneFrame& frame, PassIO& io) const {
     // shadow pages, composited over the LDR result.)
     io.sample(frame.gpu.targets.depthSnapshot);
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.scratch);
+    io.sample(frame.gpu.shadows.moving);
 }
 
 void PassOverlay::record(SceneFrame& frame) {

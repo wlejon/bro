@@ -57,14 +57,13 @@ struct CullStats {
     int shadowDrawn = 0,     shadowCulled = 0;
     // The cached shadow pages (world/shadow_pages.h): pages the newest
     // marking named, those of them sampled this frame, pages redrawn into
-    // the cache, overlays drawn over it, pages wanted and left for later
-    // frames, pages taken from others, and the views (rects) drawn.
-    int shadowPagesNeeded = 0, shadowPagesResident = 0, shadowPagesDrawn = 0, shadowPagesDynamic = 0;
+    // the cache, pages wanted and left for later frames, pages taken from
+    // others, and the views (rects of pages) drawn.
+    int shadowPagesNeeded = 0, shadowPagesResident = 0, shadowPagesDrawn = 0;
     int shadowPagesWanted = 0, shadowPagesEvicted = 0, shadowViews = 0, shadowPagesBuilding = 0;
-    int shadowOverlaysDropped = 0;   // pages wanting an overlay that did not fit the scratch target
     int shadowFootprintBias = 0;     // levels the sun's footprint is taken coarser while the pool is short
-    // The casters this frame drew into the overlays as moving (node ids),
-    // out of the cached depth.
+    // The casters this frame drew as moving (node ids), into the sun's
+    // moving cascades, out of its cached depth.
     std::vector<uint32_t> shadowMoving;
     // The casters whose change made the pages they touch stale this frame.
     std::vector<uint32_t> shadowRedrawn;
@@ -657,8 +656,8 @@ private:
     // counters of cullStats_). The Vulkan shadow pass draws what it plans and
     // counts the casters it draws and culls.
     void prepareShadows(const std::vector<LightNode*>& lights);
-    // The casters (shadowMotion_, the casters' states, the overlays of what
-    // moves) and their bounds' union, cull margins in (where shadows can
+    // The casters (shadowMotion_, the casters' states, the local pages what
+    // moves makes stale) and their bounds' union, cull margins in (where shadows can
     // fall) and out (the sun's depth range).
     void gatherShadowCasters(bromath::AABB3& casterBounds, bromath::AABB3& depthBounds);
     /// The bounds of what the camera sees out to `reach` (0: its far plane).

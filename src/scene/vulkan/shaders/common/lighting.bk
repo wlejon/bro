@@ -35,6 +35,7 @@ pub struct Lighting {
     params: vec4<f32>,         // x the light count, y the PCF grid's side, z 1 / the pool's side, w the pool's columns
     shadow_view: vec4<f32>,
     shadow_soft: vec4<f32>,
+    shadow_moving: array<vec4<f32>, 4>,   // the sun's moving maps: level (-1 none), first texel in its window, side
     lights: array<Light, 32>,
     shadow_maps: array<ShadowMap, 32>,
     probe_world_to_local: mat4f,
@@ -72,7 +73,7 @@ pub struct Lighting {
 @binding(1, 12) var atm_air_transmittance: texture3d<vec4<f32>>;
 @binding(1, 13) var atm_sky_light: texture3d<vec4<f32>>;
 @binding(1, 14) var shadow_table: read_buffer<u32>;
-@binding(1, 15) var shadow_overlay: texture2d_shadow;
+@binding(1, 15) var shadow_moving_map: texture2d_shadow;
 @binding(1, 16) var shadow_compare: sampler;
 @binding(1, 17) var local_lights: read_buffer<vec4<f32>>;
 @binding(1, 18) var interior_volumes: read_buffer<vec4<f32>>;
@@ -279,8 +280,7 @@ pub const SP_LOCAL: i32 = 8;
 pub const SP_LOCAL_MIPS: i32 = 4;
 pub const SP_RESIDENT: u32 = 0x80000000u;
 pub const SP_PHYSICAL_MASK: u32 = 0xFFFFu;
-pub const SP_OVERLAY_BITS: u32 = 12u;
-pub const SP_OVERLAY_MASK: u32 = 0xFFFu;
+const SP_MOVING_MAPS: i32 = 4;
 pub const SP_KIND_CLIPMAP: i32 = 0;
 pub const SP_KIND_LOCAL: i32 = 1;
 
@@ -315,7 +315,6 @@ struct ShadowHit {
     valid: bool,
     in_page: vec2<f32>,
     page: u32,
-    overlay: u32,
     depth: f32,
     z_eye: f32,
     ref_z: f32,
@@ -326,7 +325,6 @@ fn no_shadow_hit() -> ShadowHit {
         valid: false,
         in_page: vec2<f32>(0.0, 0.0),
         page: 0u,
-        overlay: 0u,
         depth: 0.0,
         z_eye: 1.0,
         ref_z: 0.0,
@@ -350,8 +348,7 @@ fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
     return ShadowHit {
         valid: true,
         in_page: (pc - vec2<f32>(p)) * (SP_PAGE as f32),
-        page: shadow_table[2 * e],
-        overlay: shadow_table[2 * e + 1],
+        page: shadow_table[e],
         depth: ndc.z,
         z_eye: z_eye,
         ref_z: 0.0,
@@ -361,11 +358,6 @@ fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
 fn shadow_filter_page(first: vec2<f32>, texel: vec2<f32>, inv: f32, ref_z: f32, spread: f32) -> f32 {
     return lighting_helpers::filter_shadow(
         shadow_pool, shadow_compare, lighting.params.y as i32, first, texel, inv, ref_z, spread);
-}
-
-fn shadow_filter_overlay(first: vec2<f32>, texel: vec2<f32>, inv: f32, ref_z: f32, spread: f32) -> f32 {
-    return lighting_helpers::filter_shadow(
-        shadow_overlay, shadow_compare, lighting.params.y as i32, first, texel, inv, ref_z, spread);
 }
 
 fn shadow_probe(m: i32, mip: i32, texel_w: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> ShadowHit {
@@ -383,7 +375,6 @@ fn shadow_probe(m: i32, mip: i32, texel_w: f32, pos: vec3<f32>, n: vec3<f32>, n_
         valid: true,
         in_page: h.in_page,
         page: h.page,
-        overlay: h.overlay,
         depth: h.depth,
         z_eye: h.z_eye,
         ref_z: ref_z,
@@ -413,13 +404,6 @@ fn shadow_blocked_at(hit: ShadowHit, ref_z: f32) -> f32 {
     let f = t - 0.5 - g0;
     let v = shadow_pool.gather(shadow_compare, (g0 + 1.0) * lighting.params.z, ref_z);
     return 1.0 - mix(mix(v.w, v.z, f.x), mix(v.x, v.y, f.x), f.y);
-}
-
-fn shadow_overlay_at(hit: ShadowHit, ref_z: f32, spread: f32) -> f32 {
-    if (hit.overlay & SP_RESIDENT) == 0u { return 1.0; }
-    let first = vec2<f32>((hit.overlay & SP_OVERLAY_MASK) as f32,
-                          ((hit.overlay >> SP_OVERLAY_BITS) & SP_OVERLAY_MASK) as f32);
-    return shadow_filter_overlay(first, first + hit.in_page, 1.0 / (shadow_overlay.size(0).x as f32), ref_z, -abs(spread));
 }
 
 // The point a sun lookup is for, in light space (level 0's window), and its
@@ -517,29 +501,54 @@ fn sun_locate(first: i32, level: i32, sp: SunProbe) -> ShadowHit {
     return ShadowHit {
         valid: true,
         in_page: (pc - vec2<f32>(p)) * (SP_PAGE as f32),
-        page: shadow_table[2 * e],
-        overlay: shadow_table[2 * e + 1],
+        page: shadow_table[e],
         depth: q.z,
         z_eye: 1.0,
         ref_z: ref_z,
     };
 }
 
+// Moving map k's shadow at the sun lookup `sp` (x), and how far inside it
+// the point lies (y: 1 inside, falling to 0 across its edge band; -1 out of
+// it, x then 1). Its normal offset and bias are a lookup's of its level
+// (sun_locate's), its taps kept to its square of the atlas.
+fn sun_moving_at(first: i32, k: i32, sp: SunProbe, spread: f32) -> vec2<f32> {
+    let mm = lighting.shadow_moving[k];
+    let level = mm.x as i32;
+    if level < 0 { return vec2<f32>(1.0, -1.0); }
+    let map0 = lighting.shadow_maps[first];
+    let scale = exp2(-(level as f32));
+    let texel_w = map0.bias.z / scale;
+    let span = max(map0.depth.y - map0.depth.x, 0.000001);
+    let q = sp.p + sp.n * (map0.bias.y + texel_w * 0.25 * sp.sin_t);
+    let map = lighting.shadow_maps[first + level];
+    let t = (q.xy * scale + (map.matrix[3].xy - scale * map0.matrix[3].xy)) * ((SP_WINDOW * SP_PAGE) as f32);
+    let l = t - vec2<f32>(mm.y, mm.z);
+    let d = min(min(l.x, l.y), min(mm.w - l.x, mm.w - l.y));
+    if d < 2.0 { return vec2<f32>(1.0, -1.0); }
+    let atlas = vec2<f32>((k & 1) as f32, (k >> 1) as f32) * mm.w;
+    let ref_z = min(q.z - map0.bias.x - texel_w * 0.2 / span, 1.0);
+    let s = lighting_helpers::sun_rect_filter(
+        shadow_moving_map, shadow_compare, lighting.params.y as i32, 0.5 / mm.w, atlas + 1.0, atlas + mm.w - 1.0,
+        atlas + l, ref_z, sp.g * (texel_w / span), spread);
+    return vec2<f32>(s, clamp((d - 8.0) / (mm.w * 0.125), 0.0, 1.0));
+}
+
 // A shadow lookup and how it was made, for the debug views (`shadow`,
-// `shadow_level`, `shadow_overlay`): `s` the visibility, `level` the level
+// `shadow_level`, `shadow_moving`): `s` the visibility, `level` the level
 // (sun) or mip (local) read and `want` the one its footprint asked for
-// (-1: no lookup), `overlay` the moving casters' factor in `s` and
-// `ov_level` the level it was read at (-1: no overlay page there).
+// (-1: no lookup), `moving` the moving cascades' factor in `s` and
+// `mv_level` the level of the one read (-1: none holds the point).
 pub struct ShadowTrace {
     s: f32,
     level: i32,
     want: i32,
-    overlay: f32,
-    ov_level: i32,
+    moving: f32,
+    mv_level: i32,
 }
 
 fn shadow_trace(s: f32) -> ShadowTrace {
-    return ShadowTrace { s: s, level: -1, want: -1, overlay: 1.0, ov_level: -1 };
+    return ShadowTrace { s: s, level: -1, want: -1, moving: 1.0, mv_level: -1 };
 }
 
 pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> f32 {
@@ -562,6 +571,17 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
                                                 scale_last * lighting.shadow_maps[first].matrix[3].xy)) * (SP_WINDOW as f32);
         if pc_last.x < -1.0 || pc_last.y < -1.0 || pc_last.x > ((SP_WINDOW + 1) as f32) || pc_last.y > ((SP_WINDOW + 1) as f32) {
             return shadow_trace(1.0);
+        }
+        // What sways is in the swaying map, out of the cached depth of the
+        // sway level and finer: outside the map (across its edge band) the
+        // lookup is taken no finer than a level past it, as the marking
+        // pass takes it.
+        let sway = lighting.shadow_view.w as i32;
+        var sway_s: f32 = 1.0;
+        if sway >= 0 {
+            let h = sun_moving_at(first, 0, sp, spread);
+            lf = mix(lf, max(lf, (sway + 1) as f32), select(h.y >= 0.0, 1.0 - h.y, 1.0));
+            sway_s = h.x;
         }
         let search = lighting.shadow_soft.z as i32;
         if search >= 0 && search < count && lf < (search as f32) {
@@ -600,7 +620,10 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
             }
             if level < 0 { return shadow_trace(1.0); }
         }
-        var s: f32 = sun_page_at(first, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0)));
+        // (A level's cached depth at the sway level and finer lacks what
+        // sways: the swaying map's shadow is multiplied in.)
+        var s: f32 = sun_page_at(first, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0))) *
+                     select(level <= sway, sway_s, 1.0);
         // The top of a level's band fades into the next level (its filter
         // there is the same width in metres), so no ring shows where one
         // gives way to the next.
@@ -608,32 +631,47 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         if level == want && up > 0.0 && level + 1 < count {
             let nh = sun_locate(first, level + 1, sp);
             if nh.valid && (nh.page & SP_RESIDENT) != 0u {
-                s = mix(s, sun_page_at(first, level + 1, nh, sp, spread), up);
+                s = mix(s, sun_page_at(first, level + 1, nh, sp, spread) * select(level + 1 <= sway, sway_s, 1.0), up);
             }
         }
-        let sway = min(lighting.shadow_view.w as i32, count - 1);
-        var ov: f32 = 1.0;
-        var ov_level: i32 = -1;
-        if s > 0.0 && sway >= 0 {
-            ov_level = level;
-            if level < sway {
-                ov_level = sway;
-                let sw_hit = sun_locate(first, sway, sp);
-                if sw_hit.valid {
-                    hit = sw_hit;
-                } else {
-                    hit = ShadowHit { valid: hit.valid, in_page: hit.in_page, page: hit.page, overlay: 0u, depth: hit.depth, z_eye: hit.z_eye, ref_z: hit.ref_z };
-                }
+        // What moves: the finest cascade at or past the level the footprint
+        // wants that holds the point, fading into the next over the top of
+        // its band and across its edge.
+        var mv: f32 = 1.0;
+        var mv_level: i32 = -1;
+        if sway >= 0 && s > 0.0 {
+            var c: i32 = 1;
+            while c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
+                c += 1;
             }
-            if (hit.overlay & SP_RESIDENT) == 0u { ov_level = -1; }
-            ov = shadow_overlay_at(hit, hit.ref_z, spread);
-            s *= ov;
+            var h = vec2<f32>(1.0, -1.0);
+            while c < SP_MOVING_MAPS {
+                h = sun_moving_at(first, c, sp, spread);
+                if h.y >= 0.0 { break; }
+                c += 1;
+            }
+            if c < SP_MOVING_MAPS {
+                let lv = lighting.shadow_moving[c].x;
+                mv_level = lv as i32;
+                mv = h.x;
+                let last = c + 1 >= SP_MOVING_MAPS || lighting.shadow_moving[c + 1].x < 0.0;
+                let w = max(select(last, 0.0, smoothstep(lv + 0.5, lv + 1.0, lf)), 1.0 - h.y);
+                if w > 0.0 {
+                    var next: f32 = 1.0;
+                    if !last {
+                        let n = sun_moving_at(first, c + 1, sp, spread);
+                        if n.y >= 0.0 { next = n.x; }
+                    }
+                    mv = mix(mv, next, w);
+                }
+                s *= mv;
+            }
         }
         let reach = light.shadow_reach.x;
         if reach > 0.0 {
             s = mix(s, 1.0, smoothstep(0.9 * reach, reach, cam_dist));
         }
-        return ShadowTrace { s: s, level: level, want: want, overlay: ov, ov_level: ov_level };
+        return ShadowTrace { s: s, level: level, want: want, moving: mv, mv_level: mv_level };
     }
     let to_frag = pos - light.position.xyz;
     let m = first + select(count == 6, shadow_cube_face(to_frag), 0);
@@ -649,8 +687,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
     }
     if mip >= SP_LOCAL_MIPS { return shadow_trace(1.0); }
     let s = shadow_page_at(hit, hit.ref_z, spread);
-    let ov = select(s > 0.0 && lighting.shadow_view.w >= 0.0, shadow_overlay_at(hit, hit.ref_z, spread), 1.0);
-    return ShadowTrace { s: s * ov, level: mip, want: mip, overlay: ov, ov_level: select((hit.overlay & SP_RESIDENT) != 0u, mip, -1) };
+    return ShadowTrace { s: s, level: mip, want: mip, moving: 1.0, mv_level: -1 };
 }
 
 // Where `pos` falls in the sun's level 0, in its texels (the debug views'):
@@ -676,7 +713,7 @@ pub fn sun_shadow_trace(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>) -> ShadowTr
         if (light.position.w as i32) == 0 && (light.shadow.z as i32) >= 0 {
             let l = -light.direction.xyz;
             let nl = dot(n, l);
-            if nl <= 0.0 { return ShadowTrace { s: 0.0, level: -1, want: -2, overlay: 1.0, ov_level: -1 }; }
+            if nl <= 0.0 { return ShadowTrace { s: 0.0, level: -1, want: -2, moving: 1.0, mv_level: -1 }; }
             return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
         }
     }
@@ -1042,9 +1079,9 @@ pub fn ambient(s: Surface) -> vec3<f32> {
 // turned from the sun reads 0), 12 shadow_level (the level read, a hue each
 // from level 0's red, dim where it is the level wanted, bright where it fell
 // back to another whose page is in, black with no lookup), 13
-// shadow_overlay (the moving casters' factor: green its visibility, red
-// where the level read has no overlay page, blue where it is read at a
-// coarser level than the cached depth's), 14 shadow_texel (screen pixels a
+// shadow_moving (the moving cascades' factor: green its visibility, red
+// where the surface is lit and no cascade holds it, blue the more the
+// cascade read is coarser than the cached level read), 14 shadow_texel (screen pixels a
 // texel of the level read covers on the surface, the most along any
 // direction: green at 1 or under, yellow at 2, red at 4, magenta at 8 and
 // over, where an edge stair-steps and crawls as the eye moves).
@@ -1082,8 +1119,8 @@ pub fn shadow_debug(dv: i32, world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     if (t.want < 0) {
         return vec3<f32>(0.0);
     }
-    return vec3<f32>(select(t.ov_level < 0, 0.8, 0.0), clamp(t.overlay, 0.0, 1.0) * 0.8,
-                     select(t.ov_level > t.level, 0.6, 0.0));
+    return vec3<f32>(select(t.mv_level < 0 && t.s > 0.0, 0.8, 0.0), clamp(t.moving, 0.0, 1.0) * 0.8,
+                     select(t.mv_level >= 0, clamp(((t.mv_level - t.level) as f32) * 0.2, 0.0, 0.8), 0.0));
 }
 
 pub fn cell_shade(pos: vec3<f32>, geom_normal: vec3<f32>) -> f32 {

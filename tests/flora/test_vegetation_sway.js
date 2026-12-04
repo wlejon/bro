@@ -57,6 +57,8 @@ if (bro.flora && bro.flora.available === false) {
     document.body.appendChild(cv);
     flush();
     const scene = cv.getContext('scene');
+    // (The bounce light gathers over frames: off, so a calm's frames match.)
+    scene?.setBounce(false);
     if (!scene) {
         missingGpuContext('scene');
     } else {
@@ -164,14 +166,13 @@ function run(scene) {
         const c1 = scene.captureFrame();
         const st = scene.cullStats();
         assert(diffCount(c0, c1, 0) === 0, name + ': still in a calm');
-        assert(st.shadowPagesDynamic === 0 && st.shadowPagesDrawn === 0,
-            name + `: a calm keeps its shadow in the cached pages (${st.shadowPagesDynamic} overlays, ` +
-            `${st.shadowPagesDrawn} drawn)`);
+        assert(st.shadowPagesDrawn === 0,
+            name + `: a calm keeps its shadow in the cached pages (${st.shadowPagesDrawn} drawn)`);
 
         // In a wind, from a couple of metres off the crown's shadow on the
         // ground (the crown is about 20 m up; the sun throws its shadow
         // about 9 m -x, 7 m -z), where the shadow's texels are about a
-        // centimetre: the sway level's, whose overlays carry what sways.
+        // centimetre: the sway level and finer, which read the swaying map.
         // (Farther off, where a texel hides the sway, it holds still in the
         // cached pages.)
         scene.setWind({ speed: 5, gust: 1.5, gustScale: 15 });
@@ -182,14 +183,12 @@ function run(scene) {
         const m1 = scene.captureFrame();
         const moving = diffCount(m0, m1, 2);
         assert(moving > 10, name + ': its shadow sways in a wind (' + moving + ' px changed)');
-        // Swaying, it is drawn every frame into the overlays over the cached
-        // depth, and no page is redrawn for it.
+        // Swaying, it is drawn every frame into the swaying map, and no page
+        // is redrawn for it.
         for (let i = 0; i < 4; i++) {
             scene.captureFrame();
             const st = scene.cullStats();
-            assert(st.shadowPagesDynamic > 0 && st.shadowPagesDrawn === 0,
-                name + `: a swaying frame draws overlays, not pages (${st.shadowPagesDynamic} overlays, ` +
-                `${st.shadowPagesDrawn} drawn)`);
+            assert(st.shadowPagesDrawn === 0, name + `: a swaying frame redraws no page (${st.shadowPagesDrawn} drawn)`);
         }
         scene.setCamera({ fov: 45, near: 0.1, far: 100, position: [0, 4, 14], target: [0, 3, 0] });
         for (const n of nodes) n.destroy();

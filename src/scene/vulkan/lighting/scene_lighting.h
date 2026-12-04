@@ -40,6 +40,11 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
 /// search level (-1: none).
 void shadowSoftUniform(const SceneRenderer& renderer, float out[4]);
 
+/// The sun's moving maps as the lit shaders read them (SceneLightingUniforms::
+/// shadowMoving): each its level (-1: none), first texel in its level's
+/// window and side.
+void shadowMovingUniform(const ShadowPlan& plan, float out[SP_MOVING_MAPS][4]);
+
 /// Shadow map `map` of `plan`, for positions relative to `eye`.
 void shadowMapUniform(const ShadowPlan& plan, const ShadowMapPlan& map, const bromath::Vec3& eye,
                       SceneShadowMapUniform& out);
