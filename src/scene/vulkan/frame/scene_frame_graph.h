@@ -54,7 +54,7 @@ private:
 
     std::vector<std::unique_ptr<ScenePass>> passes_;
     bool scopeOpen_ = false;
-    bool scopeGBuffer_ = false;
+    HdrScope scope_;   // the open scope's
     bool firstScope_ = true;
     bool hdrCleared_ = false;
     bool gbufferCleared_ = false;

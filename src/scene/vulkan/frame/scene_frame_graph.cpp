@@ -113,7 +113,7 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         // The frame's first reader of its compute results: the graphics is
         // split here, the rest waiting for the compute (outside rendering).
         const bool join = io.readsComputeResults() && frame.computeApart() && !frame.computeJoined;
-        if (scopeOpen_ && (join || moves(io) || !io.drawsHdr() || io.scope().gbuffer != scopeGBuffer_))
+        if (scopeOpen_ && (join || moves(io) || !io.drawsHdr() || !(io.scope() == scope_)))
             closeScope(frame);
         if (join) frame.joinCompute();
         for (const auto& use : io.uses()) transition(frame.cmd, *use.image, layoutFor(use.access));
@@ -144,8 +144,9 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
     constexpr VkImageLayout kDepth = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 
     const bool gbuffer = scope.gbuffer;
-    transition(cmd, t.depthDrawn(), kDepth);
-    if (msaa) transition(cmd, t.depth, kDepth);
+    const VkImageLayout depthLayout = scope.readOnlyDepth ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : kDepth;
+    transition(cmd, t.depthDrawn(), depthLayout);
+    if (msaa && !scope.readOnlyDepth) transition(cmd, t.depth, kDepth);
     if (gbuffer) {
         for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
             transition(cmd, t.gbufferDrawn(i), kColor);
@@ -180,6 +181,14 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
     }
     VkRenderingAttachmentInfo depthAtt = attachment(t.depthDrawn(), resolving ? &t.depth : nullptr,
                                                     t.depthResolve(), kDepth, firstScope_, clearDepth);
+    if (scope.readOnlyDepth) {
+        // (Read and sampled, never written: nothing to store or resolve.)
+        depthAtt.imageLayout = depthLayout;
+        depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+        depthAtt.resolveMode = VK_RESOLVE_MODE_NONE;
+        depthAtt.resolveImageView = VK_NULL_HANDLE;
+    }
 
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -197,7 +206,7 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
 
     frame.hdrTarget = t.hdrTarget(gbuffer);
     scopeOpen_ = true;
-    scopeGBuffer_ = gbuffer;
+    scope_ = scope;
     firstScope_ = false;
 }
 

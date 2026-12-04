@@ -12,6 +12,10 @@
 //   SceneDeferredLight  the lighting draw, into whatever target is open:
 //                       the frame's HDR scope (PassDeferredLight), a
 //                       reflection probe's face (PassReflectionProbe).
+//                       With MSAA it reads the multisampled G-buffer and
+//                       depth (the depth attached read-only, HdrScope::
+//                       readOnlyDepth): a pixel of one surface lit once, an
+//                       edge's samples each lit and averaged.
 //   PassDeferredLight   the frame's. A pixel drawn with a reflection probe's
 //                       lighting set keeps that probe's slot in its flags
 //                       (SceneFrame::probeSlotNodes); the pass draws once a
@@ -36,6 +40,9 @@ public:
     struct Inputs {
         VkImageView gbuffer[SceneTargets::kGBufferCount] = {};
         VkImageView depth = VK_NULL_HANDLE;   // sampled; the far plane is the sky
+        /// The G-buffer and depth are multisampled (the target's samples):
+        /// lit sample by sample at edges, the depth also attached read-only.
+        bool multisampled = false;
         VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
         float aoIntensity = 0.0f;
         VkDescriptorSet cameraSet = VK_NULL_HANDLE;
@@ -56,6 +63,7 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
+    VkShaderModule fsMs_ = VK_NULL_HANDLE;   // deferred_ms_frag, on first use
     PipelineVariants pipelines_;
 };
 

@@ -115,9 +115,11 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
     }
     if (ok && msaa()) {
         ok = createAttachment(allocator, hdrMsaa, kHdrFormat, kColor, samples) &&
-             createAttachment(allocator, depthMsaa, kDepthFormat, kDepthUse, samples);
+             createAttachment(allocator, depthMsaa, kDepthFormat, kDepthUse | VK_IMAGE_USAGE_SAMPLED_BIT, samples);
+        // (The deferred light reads the G-buffer and depth sample by sample.)
         for (uint32_t i = 0; ok && i < kGBufferCount; ++i) {
-            ok = createAttachment(allocator, gbufferMsaa[i], kGBufferFormats[i], kColor, samples);
+            ok = createAttachment(allocator, gbufferMsaa[i], kGBufferFormats[i], kColor | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                  samples);
         }
     }
     if (!ok) {

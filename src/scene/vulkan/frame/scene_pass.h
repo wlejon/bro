@@ -42,6 +42,10 @@ enum class ImageAccess : uint8_t {
 /// G-buffer clears it; every later one loads them.
 struct HdrScope {
     bool gbuffer = false;   // the opaque surfaces' scope: the G-buffer in place of the colour
+    /// The depth attached read-only (DEPTH_READ_ONLY_OPTIMAL, not resolved),
+    /// so the pass may also sample it (the drawn one: depthDrawn()).
+    bool readOnlyDepth = false;
+    bool operator==(const HdrScope&) const = default;
 };
 
 class PassIO {

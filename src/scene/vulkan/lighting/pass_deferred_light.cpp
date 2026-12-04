@@ -54,7 +54,8 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
     pipelines_.destroy(device);
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
-    vs_ = fs_ = VK_NULL_HANDLE;
+    SceneVkShaderModule::destroy(dev, fsMs_);
+    vs_ = fs_ = fsMs_ = VK_NULL_HANDLE;
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
@@ -63,10 +64,15 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
 
 void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in) {
     if (in.lightingSets.empty()) return;
-    VkPipeline pipeline = pipelines_.get(0, target, [&] {
+    const bool ms = in.multisampled;
+    if (ms && !fsMs_) {
+        fsMs_ = createKernelStageModule(device_->device(), "lighting/deferred.bk", kBkDeferredSrc, "deferred_ms_frag");
+        if (!fsMs_) return;
+    }
+    VkPipeline pipeline = pipelines_.get(ms ? 1 : 0, target, [&] {
         SceneVkPipelineBuilder b;
         b.setLabel("deferred light")
-         .setShaderStages(vs_, fs_, "postfx_vert", "deferred_frag")
+         .setShaderStages(vs_, ms ? fsMs_ : fs_, "postfx_vert", ms ? "deferred_ms_frag" : "deferred_frag")
          .setCullMode(VK_CULL_MODE_NONE)
          .setTarget(target)
          .disableBlending(target.colorCount);
@@ -86,7 +92,8 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
         writer.writeImage(i, in.gbuffer[i], defaults_->nearestSampler);
     }
-    writer.writeImage(kDepthBinding, in.depth, defaults_->nearestSampler);
+    writer.writeImage(kDepthBinding, in.depth, defaults_->nearestSampler,
+                      ms ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writer.writeImage(kAoBinding, in.ao ? in.ao : defaults_->white.view, defaults_->sampler);
     writer.updateSet(device_->device(), set);
 
@@ -96,7 +103,8 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     for (size_t slot = 0; slot < in.lightingSets.size(); ++slot) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &in.lightingSets[slot], 0,
                                 nullptr);
-        const float push[4] = {in.aoIntensity, in.ao ? 1.0f : 0.0f, static_cast<float>(slot), 0.0f};
+        const float push[4] = {in.aoIntensity, in.ao ? 1.0f : 0.0f, static_cast<float>(slot),
+                               static_cast<float>(target.samples)};
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
@@ -104,10 +112,15 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
 
 void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
-    for (SceneVkImage& g : t.gbuffer) io.sample(g);
-    io.sample(t.depthSnapshot);
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
+    if (t.msaa()) {
+        for (SceneVkImage& g : t.gbufferMsaa) io.sample(g);
+        io.hdr({.readOnlyDepth = true});   // (depthMsaa: attached read-only, sampled)
+        return;
+    }
+    for (SceneVkImage& g : t.gbuffer) io.sample(g);
+    io.sample(t.depthSnapshot);
     io.hdr();
 }
 
@@ -118,8 +131,11 @@ void PassDeferredLight::record(SceneFrame& frame) {
     std::vector<VkDescriptorSet> sets{frame.lightingSet};
     sets.insert(sets.end(), frame.probeLightingSets.begin(), frame.probeLightingSets.end());
     SceneDeferredLight::Inputs in;
-    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) in.gbuffer[i] = t.gbuffer[i].view;
-    in.depth = t.depthSnapshot.view;
+    in.multisampled = t.msaa();
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+        in.gbuffer[i] = (in.multisampled ? t.gbufferMsaa[i] : t.gbuffer[i]).view;
+    }
+    in.depth = in.multisampled ? t.depthMsaa.view : t.depthSnapshot.view;
     in.ao = ao ? ssao_.visibility().view : VK_NULL_HANDLE;
     in.aoIntensity = frame.renderer.ssaoIntensity();
     in.cameraSet = frame.cameraSet;

@@ -47,3 +47,72 @@ struct DeferredPush {
     }
     set_frag_output(0, gbuffer::light(s, gbuffer::position(fc, d), occlusion, false));
 }
+
+// Sample `i` of the multisampled G-buffer, lit (alpha -1: not this draw's).
+fn light_sample(fc: vec2<f32>, px: vec2<i32>, i: i32, slot: u32, occlusion: f32,
+                g0_ms: sampler2d_ms<vec4<f32>>, g1_ms: sampler2d_ms<vec4<f32>>, g2_ms: sampler2d_ms<vec4<f32>>,
+                g3_ms: sampler2d_ms<vec4<f32>>, g4_ms: sampler2d_ms<vec4<f32>>, flags_ms: sampler2d_ms<u32>,
+                depth_ms: sampler2d_ms<f32>) -> vec4<f32> {
+    let d = depth_ms.fetch(px, i);
+    let flags = flags_ms.fetch(px, i);
+    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != slot) {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    let g0 = g0_ms.fetch(px, i);
+    if ((flags & gbuffer::FINAL) != 0u) {
+        return g0;
+    }
+    let s = gbuffer::decode(g0, g1_ms.fetch(px, i), g2_ms.fetch(px, i), g3_ms.fetch(px, i), g4_ms.fetch(px, i),
+                            flags);
+    return gbuffer::light(s, gbuffer::position(fc, d), occlusion, false);
+}
+
+// With MSAA: the G-buffer and depth read sample by sample (push.ao.w of
+// them). A pixel whose samples are one surface (the same depth, flags and
+// normals) is lit once; an edge's samples are each lit and averaged, so a
+// silhouette blends two surfaces' light rather than lighting a blend of
+// their normals and materials. Drawn into the multisampled HDR colour at
+// the pixel's rate over the depth attached read-only, NOT_EQUAL at the far
+// plane: the colour lands on the covered samples, the sky's keep the sky.
+@fragment fn deferred_ms_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush,
+                              @binding(2, 0) g0_ms: sampler2d_ms<vec4<f32>>,
+                              @binding(2, 1) g1_ms: sampler2d_ms<vec4<f32>>,
+                              @binding(2, 2) g2_ms: sampler2d_ms<vec4<f32>>,
+                              @binding(2, 3) g3_ms: sampler2d_ms<vec4<f32>>,
+                              @binding(2, 4) g4_ms: sampler2d_ms<vec4<f32>>,
+                              @binding(2, 5) flags_ms: sampler2d_ms<u32>,
+                              @binding(2, 6) depth_ms: sampler2d_ms<f32>) {
+    let fc = frag_coord().xy;
+    let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    let slot = (push.ao.z + 0.5) as u32;
+    let n = max(push.ao.w as i32, 1);
+    var occlusion: f32 = 1.0;
+    if (push.ao.y > 0.5) {
+        occlusion = clamp(mix(1.0, ao_map.sample(in_uv).x, push.ao.x), 0.0, 1.0);
+    }
+    // One surface under every sample?
+    let d0 = depth_ms.fetch(px, 0);
+    let f0 = flags_ms.fetch(px, 0);
+    let n0 = g2_ms.fetch(px, 0);
+    var uniform_px: bool = true;
+    for (var i: i32 = 1; i < n; i += 1) {
+        let ni = g2_ms.fetch(px, i);
+        if (depth_ms.fetch(px, i) != d0 || flags_ms.fetch(px, i) != f0 || ni.x != n0.x || ni.y != n0.y) {
+            uniform_px = false;
+        }
+    }
+    let count = select(uniform_px, 1, n);
+    var sum: vec4<f32> = vec4<f32>(0.0);
+    var lit: f32 = 0.0;
+    for (var i: i32 = 0; i < count; i += 1) {
+        let c = light_sample(fc, px, i, slot, occlusion, g0_ms, g1_ms, g2_ms, g3_ms, g4_ms, flags_ms, depth_ms);
+        if (c.w >= 0.0) {
+            sum += c;
+            lit += 1.0;
+        }
+    }
+    if (lit <= 0.0) {
+        discard_fragment();
+    }
+    set_frag_output(0, sum * (1.0 / lit));
+}

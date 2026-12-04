@@ -10,8 +10,9 @@
 //   gbuffer / gbufferMsaa    the opaque surfaces' G-buffer (common/gbuffer.bk),
 //                            the opaque scope's attachments in place of the
 //                            HDR colour; PassDeferredLight lights the HDR
-//                            colour from their single-sample images. MSAA
-//                            resolves them: averaged, the flags sample 0's.
+//                            colour from them (with MSAA, from gbufferMsaa
+//                            and depthMsaa sample by sample). MSAA resolves
+//                            them too: averaged, the flags sample 0's.
 //   depth / depthMsaa        scene depth; the MSAA depth resolves to the
 //                            nearest sample (depth::resolveNearest). The
 //                            shadow pages' marking pass samples depth.
