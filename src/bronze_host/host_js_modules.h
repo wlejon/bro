@@ -81,7 +81,6 @@ void installVisionWildlifeModule();
 void installNetModule();
 void installTerrainModule();
 void installTileWorldModule();
-void installLightingModule();
 void installAnimationModule();
 void installSceneModule();
 

@@ -83,7 +83,7 @@ void installBroRoots(engine::Engine& engine) {
     // Heap-allocated and never freed, like every root this layer keeps for
     // the life of the process (host_class.h, HostClass).
     auto* bro = new ev::Persistent(makeRoot({"time", "server", "window", "settings", "mesh", "net", "rigging", "gizmo",
-                                             "scene", "terrain", "tile_world", "lighting", "animation", "lm",
+                                             "scene", "terrain", "tile_world", "animation", "lm",
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                                              "flora", "tensor", "ai", "search", "profiler", "models", "dynamics"}));
@@ -209,7 +209,7 @@ void markAvailableNamespaces() {
         "tts", "lm", "stt", "diar", "net", "ai", "gesture", "gizmo", "kws",
         "listen", "motion", "rave", "music", "sense", "triposplat", "vision", "wake", "diffusion",
         "tensor", "flora", "media", "mesh", "rigging", "scene", "terrain",
-        "tile_world", "lighting", "animation", "mic", "conf", "themes", "keys", "search",
+        "tile_world", "animation", "mic", "conf", "themes", "keys", "search",
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
         "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics",

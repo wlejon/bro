@@ -220,7 +220,10 @@
  * @typedef {Object} LightNodeOptions
  * @property {string} [type]
  * @property {Array<number>} [color]
- * @property {number} [intensity]
+ * @property {number} [intensity] - a light at intensity 0 (or black) costs a
+ *   surface nothing: it is not shaded (with the atmosphere on, a dark
+ *   directional light can still be its sun, as the brightest there is), so
+ *   a moon by day or a lamp switched off can stay in the scene.
  * @property {number} [range]
  * @property {number} [innerAngle] - a spot's inner cone (radians)
  * @property {number} [outerAngle] - a spot's outer cone (radians)

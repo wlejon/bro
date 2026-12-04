@@ -193,7 +193,6 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_tile.cpp
     native_scene_tile_ops.cpp
     native_scene_tile_objects.cpp
-    native_scene_lighting.cpp
     native_scene_anim.cpp
     native_scene_clip.cpp
     native_scene_gizmo.cpp

@@ -217,11 +217,6 @@ void installTileWorldModule() {
     adoptGlobalProperty("TileWorld");
 }
 
-void installLightingModule() {
-    ev::Persistent broRoot(ev::globalValue("bro").value);
-    installLightingApi(broRoot.get());
-}
-
 void installAnimationModule() {
     ev::Persistent broRoot(ev::globalValue("bro").value);
     installAnimationApi(broRoot.get());
@@ -544,14 +539,13 @@ void installDeferredModules() {
         ModuleGroup& g = newGroup("3d", [] {
             installTerrainModule();
             installTileWorldModule();
-            installLightingModule();
             installAnimationModule();
             installSceneModule();
         });
         for (const char* name : {"Terrain", "TileWorld", "Tween", "AnimationPlayer", "SceneNode", "SceneGraph"}) {
             deferGlobal(g, name);
         }
-        for (const char* ns : {"scene", "terrain", "tile_world", "lighting", "animation"}) {
+        for (const char* ns : {"scene", "terrain", "tile_world", "animation"}) {
             deferMember(g, bro.get(), ns);
         }
     }

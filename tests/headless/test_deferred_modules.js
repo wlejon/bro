@@ -41,7 +41,6 @@ assert(!deferred('3d'), 'the read entered the 3D family: ' + modulesLine());
 assert(typeof SceneNode === 'function', 'SceneNode came with it');
 assert(typeof Terrain === 'function' && typeof Tween === 'function', 'the rest of the family is there');
 assert(bro.scene && bro.scene.available === true, 'bro.scene is mounted and available');
-assert(typeof bro.lighting.LightNode === 'function', 'bro.lighting is mounted');
 assert(globalThis.SceneGraph === SceneGraph, 'globalThis.SceneGraph is the same class');
 
 // A namespace member enters its group.
