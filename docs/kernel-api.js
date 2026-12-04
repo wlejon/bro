@@ -577,6 +577,21 @@ if (bro.kernel.gpu) {
 //   import std::dsp;     // db_to_lin, lin_to_db, one_pole, soft_clip, tanh_sat, phasor_step, biquad_*, adsr_envelope
 //   import std::image;   // srgb_to_linear[3], linear_to_srgb[3], luma709, premultiply, unpremultiply, aces_tonemap, box_blur_3x3, sobel_mag_3x3
 //   import std::sim;     // body_state, symplectic_euler_step, verlet_step, spring_force, sdf_circle, sdf_aabb, collide_circle_boundary
+//   import std::fuzzy;   // truths in [0, 1]: gt, lt (logistic of the difference over a width; width 0 is the
+//                        // hard comparison), gt_ratio, lt_ratio (in log units), between, both, either, invert,
+//                        // pick (soft if), sigmoid, logit, bce. A rule written with them has knob gradients
+//                        // everywhere, so its thresholds and widths fit to labels through knobGradGrid:
+//
+//     @knob const PUSH: f32 = 1.0;
+//     @knob const W: f32 = 0.0;           // 0: the exact hard rule
+//     pub fn tips(push: f32, heavy: f32) -> f32 {
+//         return fuzzy::pick(fuzzy::gt(heavy, 0.5, W), 0.0, fuzzy::gt_ratio(push, PUSH, W));
+//     }
+//     pub fn cell_loss(g: grid<1>, xs: read_store<f32, 1>, ys: read_store<f32, 1>) -> f32 {
+//         let i = g.x();
+//         return fuzzy::bce(tips(xs[i * 2], xs[i * 2 + 1]), ys[i]);
+//     }
+//     // mod.knobGradGrid('cell_loss', ['PUSH', 'W'], 1).setKnobs({PUSH, W}).run(N, xs, ys, grads)
 
 // ============================================================================
 // 13. Tensor Interop (`bro.tensor` <-> `bro.kernel`)
