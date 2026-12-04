@@ -64,7 +64,7 @@ struct alignas(16) SceneLightUniform {
     alignas(16) float direction[4];     // xyz = unit direction (light -> scene), w = range
     alignas(16) float color[4];         // rgb = color, a = intensity
     alignas(16) float shadow[4];        // x = cos(inner), y = cos(outer), z = first shadow map (-1), w = map count
-    alignas(16) float shadowReach[4];   // x = how far from the eye it shadows (0: no limit)
+    alignas(16) float shadowReach[4];   // x = how far from the eye it shadows (0: no limit), y = a spot or point light's radius (m)
 };
 
 /// One virtual shadow map (a sun's clipmap level, a spot's map, a point

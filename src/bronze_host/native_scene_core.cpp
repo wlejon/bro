@@ -292,6 +292,7 @@ Value sgCreateLight(Value self, std::span<const Value> a) {
 
         readOptF("intensity", [&](float x) { node->setIntensity(x); });
         readOptF("range", [&](float x) { node->setRange(x); });
+        readOptF("radius", [&](float x) { node->setRadius(x); });
         readOptF2("innerCone", "innerAngle", [&](float x) { node->setInnerAngle(x); });
         readOptF2("outerCone", "outerAngle", [&](float x) { node->setOuterAngle(x); });
         Value csV = ev::getProperty(optsP.get(), "castShadow");

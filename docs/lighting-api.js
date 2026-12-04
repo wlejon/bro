@@ -149,7 +149,9 @@
  * before; a surface the sun grazes (a low sun on the ground) reads a level
  * up to four times finer, a texel the width of a pixel as the sun sees it,
  * so a long shadow's edges are not texels stretched into stair steps.
- * Spots and points have their own maps on the same page pool. A page is
+ * Spots and points have their own maps on the same page pool, their
+ * penumbra as wide as a light's `radius` makes it (searched for in its
+ * coarsest mip, filtered at the mip it spans a couple of texels of). A page is
  * drawn when a view first needs it and kept until its light moves
  * or a caster over it changes, so a still scene draws no shadow casters.
  * A sun that turns is followed in steps of about 0.1 degree: the next

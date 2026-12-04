@@ -17,7 +17,7 @@ pub struct Light {
     direction: vec4<f32>,     // xyz unit direction (light -> scene), w range (0 = unbounded)
     color: vec4<f32>,         // rgb linear, a intensity
     shadow: vec4<f32>,        // x cos(inner), y cos(outer), z first shadow map (-1 = none), w map count
-    shadow_reach: vec4<f32>,  // x how far from the eye it shadows (0: no limit)
+    shadow_reach: vec4<f32>,  // x how far from the eye it shadows (0: no limit), y a spot or point light's radius (m)
 }
 
 // A virtual shadow map (scene/world/shadow_pages.h, ShadowMapGpu).
@@ -394,6 +394,82 @@ fn shadow_page_at(hit: ShadowHit, ref_z: f32, spread: f32) -> f32 {
     return shadow_filter_page(first, first + hit.in_page, lighting.params.z, ref_z, spread);
 }
 
+// A local map's stored depth as a distance along its axis (m): linear maps
+// store it as is, perspective ones as 1 - near/z scaled to the range.
+fn local_eye_depth(map: ShadowMap, z: f32) -> f32 {
+    let span = max(map.depth.y - map.depth.x, 0.000001);
+    if map.depth.z > 0.5 { return map.depth.x + z * span; }
+    return map.depth.x * map.depth.y / max(map.depth.y - z * span, 0.000001);
+}
+
+// A spot or point light's shadow at mip `mip` (its lookup `hit`) with the
+// penumbra its `radius` (m) gives: the casters over the point are searched
+// for in the one-page top mip (the light's size seen from the point, in its
+// texels), the penumbra is radius x (receiver - caster) / caster wide (along
+// the map's axis), and it is filtered with a disc at the mip where that is
+// 2 texels and the next finer (where it is up to 4, which a page's border
+// holds), the two blended. With no plane to compare across, a sloped
+// receiver is biased by the disc's reach.
+fn local_soft_at(m: i32, mip: i32, hit: ShadowHit, texel0: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32,
+                 spread: f32, radius: f32) -> f32 {
+    let hk = ((lighting.params.y as i32) - 1) / 2;
+    if radius <= 0.0 || spread <= 0.0 || hk <= 0 {
+        return shadow_page_at(hit, hit.ref_z, spread);
+    }
+    let map = lighting.shadow_maps[m];
+    let span = max(map.depth.y - map.depth.x, 0.000001);
+    let top = SP_LOCAL_MIPS - 1;
+    let texel_top = texel0 * exp2(top as f32);
+    let th = shadow_probe(m, top, texel_top, pos, n, n_dot_l);
+    if !th.valid || (th.page & SP_RESIDENT) == 0u {
+        return shadow_page_at(hit, hit.ref_z, spread);
+    }
+    let border = SP_BORDER as f32;
+    let tf = shadow_page_first(th);
+    let rz = th.ref_z + max(th.depth - 1.0, 0.0);
+    let b = lighting_helpers::sun_blockers(
+        shadow_pool, tf - border + 1.0, tf + (SP_PAGE as f32) + border - 1.0, tf + th.in_page, rz,
+        vec2<f32>(0.0), clamp(radius / texel_top, 1.0, 16.0), 0.0);
+    if b.y <= 0.0 {
+        return shadow_page_at(hit, hit.ref_z, spread);
+    }
+    let d_r = local_eye_depth(map, min(th.depth, 1.0));
+    let d_b = local_eye_depth(map, rz - b.x / b.y);
+    let r_world = radius * max(d_r - d_b, 0.0) / max(d_b, 0.000001);
+    let base = spread * (hk as f32);
+    let rt = r_world / (texel0 * exp2(mip as f32));
+    if rt <= base {
+        return shadow_page_at(hit, hit.ref_z, spread);
+    }
+    let lv = (mip as f32) + clamp(log2(rt / 2.0), 0.0, (top - mip) as f32);
+    let l0 = min(floor(lv) as i32, top);
+    let fr = lv - (l0 as f32);
+    let sin_t = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+    let tan_t = min(sin_t / max(n_dot_l, 0.001), 3.0);
+    var s: f32 = 1.0;
+    var have = false;
+    for (var k: i32 = 0; k < 2; k += 1) {
+        let l = l0 + k;
+        if l > top || (k == 1 && fr <= 0.0) { break; }
+        let tw = texel0 * exp2(l as f32);
+        var h = hit;
+        if l != mip { h = shadow_probe(m, l, tw, pos, n, n_dot_l); }
+        if !h.valid || (h.page & SP_RESIDENT) == 0u { continue; }
+        let r = min(r_world / tw, 4.0);
+        let lift = r * tw * tan_t;
+        let lift01 = select(map.depth.z > 0.5, lift / span,
+                            lift * map.depth.x * map.depth.y / (span * h.z_eye * h.z_eye));
+        let pf = shadow_page_first(h);
+        let v = lighting_helpers::sun_disc_filter(
+            shadow_pool, shadow_compare, lighting.params.z, pf - border + 1.0, pf + (SP_PAGE as f32) + border - 1.0,
+            pf + h.in_page, h.ref_z - lift01, vec2<f32>(0.0), r);
+        s = select(have, mix(s, v, fr), v);
+        have = true;
+    }
+    if !have { return shadow_page_at(hit, hit.ref_z, spread); }
+    return s;
+}
+
 
 // The point a sun lookup is for, in light space (level 0's window), and its
 // receiver plane: `g` the depth (m) the surface gains a metre across the
@@ -513,9 +589,10 @@ fn sun_disc_at(first: i32, level: i32, hit: ShadowHit, sp: SunProbe, radius: f32
 // at the guard level (SP_GUARD_LEVELS coarser, which the marking always
 // asks for), within 3 of its texels: their mean height over the receiver
 // plane, times the sun's angular diameter, is the penumbra's width. It is
-// filtered with a disc of that radius at the level where the radius is 3
+// filtered with a disc of that radius at the level where the radius is 2
 // texels (no finer than `level`, no coarser than the guard), the two levels
-// either side of it blended, so the width grows with the caster's height
+// either side of it blended (the finer's disc up to 4 of its texels, which
+// a page's border holds), so the width grows with the caster's height
 // without a step. A penumbra under the filter's own (`spread` texels a
 // tap) is filtered as before.
 fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe, spread: f32) -> f32 {
@@ -549,7 +626,7 @@ fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe,
     if rt <= base {
         return sun_page_at(first, level, hit, sp, spread);
     }
-    let lv = (level as f32) + clamp(log2(rt / 3.0), 0.0, (guard - level) as f32);
+    let lv = (level as f32) + clamp(log2(rt / 2.0), 0.0, (guard - level) as f32);
     let l0 = min(floor(lv) as i32, guard);
     let fr = lv - (l0 as f32);
     var h0 = hit;
@@ -557,13 +634,13 @@ fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe,
     var s: f32 = 1.0;
     var have = false;
     if h0.valid && (h0.page & SP_RESIDENT) != 0u {
-        s = sun_disc_at(first, l0, h0, sp, min(rt * exp2((level - l0) as f32), 3.0));
+        s = sun_disc_at(first, l0, h0, sp, min(rt * exp2((level - l0) as f32), 4.0));
         have = true;
     }
     if fr > 0.0 && l0 + 1 <= guard {
         let h1 = sun_locate(first, l0 + 1, sp);
         if h1.valid && (h1.page & SP_RESIDENT) != 0u {
-            let s1 = sun_disc_at(first, l0 + 1, h1, sp, min(rt * exp2((level - l0 - 1) as f32), 3.0));
+            let s1 = sun_disc_at(first, l0 + 1, h1, sp, min(rt * exp2((level - l0 - 1) as f32), 4.0));
             s = select(have, mix(s, s1, fr), s1);
             have = true;
         }
@@ -800,7 +877,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         mip += 1;
     }
     if mip >= SP_LOCAL_MIPS { return shadow_trace(1.0); }
-    let s = shadow_page_at(hit, hit.ref_z, spread);
+    let s = local_soft_at(m, mip, hit, texel0, pos, n, n_dot_l, spread, light.shadow_reach.y);
     return ShadowTrace { s: s, level: mip, want: mip, moving: 1.0, mv_level: -1 };
 }
 

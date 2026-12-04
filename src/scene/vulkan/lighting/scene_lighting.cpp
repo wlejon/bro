@@ -48,6 +48,7 @@ void setLight(SceneLightUniform& out, const LightNode& l, const bromath::Vec3& e
     out.shadow[0] = std::cos(l.innerAngle());
     out.shadow[1] = std::cos(l.outerAngle());
     out.shadow[2] = -1.0f;
+    out.shadowReach[1] = l.kind() == LightNode::Kind::Directional ? 0.0f : l.radius();
 }
 
 }  // namespace

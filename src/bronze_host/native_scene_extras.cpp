@@ -486,13 +486,21 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         });
 
     // ---- Shape: radius, fillColor, strokeColor, strokeWidth, cornerRadius -
+    // (`radius` is a light's too: its size, which its shadows' penumbra is
+    // as wide as.)
     sn.rawProp("radius",
         [](Value self, std::span<const Value>) -> Value {
-            auto* s = shapeOf(unwrapSceneNode(self));
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Light)
+                return ev::fromDouble(static_cast<scene::LightNode*>(n)->radius());
+            auto* s = shapeOf(n);
             return s ? ev::fromDouble(s->radius()) : ev::undefined();
         },
         [](Value self, std::span<const Value> a) -> Value {
-            if (auto* s = shapeOf(unwrapSceneNode(self))) s->setRadius(static_cast<float>(toNum(arg0(a))));
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::Light)
+                static_cast<scene::LightNode*>(n)->setRadius(static_cast<float>(toNum(arg0(a))));
+            else if (auto* s = shapeOf(n)) s->setRadius(static_cast<float>(toNum(arg0(a))));
             return ev::undefined();
         });
     sn.rawProp("fillColor",

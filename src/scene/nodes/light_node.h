@@ -62,6 +62,13 @@ public:
     bool castsShadow() const { return castsShadow_; }
     void setCastsShadow(bool b) { castsShadow_ = b; }
 
+    /// A spot or point light's radius (m): the size of what gives the light,
+    /// which its shadows' penumbra is as wide as. 0 (the default) is a point,
+    /// its shadows' edges the filter's alone. The sun's is setAtmosphere's
+    /// sunAngularRadius.
+    float radius() const { return radius_; }
+    void setRadius(float r) { radius_ = r > 0.0f ? r : 0.0f; }
+
     /// Extra constant depth bias added to the shadow comparison reference
     /// value, in light-clip [0,1] depth space, on top of the renderer's own
     /// texel-scaled slope bias. Default 0: the automatic bias is sized from
@@ -94,6 +101,7 @@ private:
     float innerAngle_ = 0.35f;  // ~20 deg
     float outerAngle_ = 0.52f;  // ~30 deg
     bool castsShadow_ = false;
+    float radius_ = 0.0f;
     float shadowBias_ = 0.0f;
     float shadowNormalBias_ = 0.03f;
     float shadowDistance_ = 0.0f;

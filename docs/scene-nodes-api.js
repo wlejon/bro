@@ -226,6 +226,11 @@
  * @property {number} [outerAngle] - a spot's outer cone (radians)
  * @property {Array<number>} [direction]
  * @property {boolean} [castsShadow]
+ * @property {number} [radius=0] - a spot or point light's size (m): its
+ *   shadows' penumbra is radius x (receiver - caster) / caster wide either
+ *   side of the edge, so a shadow sharpens toward its caster and softens away
+ *   from it. 0: a point, the edge the filter's alone. (The sun's is
+ *   setAtmosphere's `sunAngularRadius`.)
  * @property {number} [shadowBias]
  * @property {number} [shadowNormalBias]
  * @property {number} [shadowDistance=0] - how far from the camera a

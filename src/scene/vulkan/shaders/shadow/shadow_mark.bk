@@ -10,8 +10,8 @@
 // at the bottom (an approach's next), and every level to the guard,
 // SP_GUARD_LEVELS coarser (where the lookup searches for the casters a
 // penumbra's width comes from, and between which it filters it), the next
-// level's guard too at the top of the band; a local light's mip and its
-// one-page top. A point near its
+// level's guard too at the top of the band; a local light's mip and every
+// coarser one, to its one-page top. A point near its
 // page's edge marks the neighbour the filter and the normal offset may reach.
 // While something sways, outside the swaying map the sun's footprint is
 // taken no finer than a level past the sway level, as the lookup takes it
@@ -212,11 +212,14 @@ fn shadow_mark() {
                         if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x < 1.0 && uv.y < 1.0) {
                             let texel0 = max(map.bias.w * ld, 1.0e-9);
                             let mip = clamp(floor(log2(max(footprint / texel0, 1.0e-9))) as i32, 0, SP_LOCAL_MIPS - 1);
-                            let n = SP_LOCAL >> mip;
-                            let uv_n = uv * (n as f32);
-                            let page = min(vec2<i32>(uv_n.x as i32, uv_n.y as i32), vec2<i32>(n - 1));
-                            mark_entry(shadow_local_entry(map, mip, page));
-                            mark_entry(shadow_local_entry(map, SP_LOCAL_MIPS - 1, vec2<i32>(0, 0)));
+                            // The mip and every coarser one: a light's penumbra
+                            // is filtered at the mip it spans a few texels of.
+                            for (var mp: i32 = mip; mp < SP_LOCAL_MIPS; mp += 1) {
+                                let n = SP_LOCAL >> mp;
+                                let uv_n = uv * (n as f32);
+                                let page = min(vec2<i32>(uv_n.x as i32, uv_n.y as i32), vec2<i32>(n - 1));
+                                mark_entry(shadow_local_entry(map, mp, page));
+                            }
                         }
                     }
                 }
