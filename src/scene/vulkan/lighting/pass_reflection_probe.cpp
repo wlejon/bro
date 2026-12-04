@@ -1,4 +1,5 @@
 #include "scene/vulkan/lighting/pass_reflection_probe.h"
+#include "scene/vulkan/lighting/pass_deferred_light.h"
 
 #include "scene/depth_policy.h"
 #include "scene/nodes/reflection_probe_node.h"
@@ -62,6 +63,7 @@ void PassReflectionProbe::release(SceneGpu& gpu, Probe& probe) {
     gpu.allocator.destroyImage(probe.capture);
     gpu.allocator.destroyImage(probe.specular);
     gpu.allocator.destroyImage(probe.depth);
+    for (SceneVkImage& g : probe.gbuffer) gpu.allocator.destroyImage(g);
     probe.captured = false;
 }
 
@@ -91,9 +93,15 @@ PassReflectionProbe::Probe* PassReflectionProbe::ensure(SceneGpu& gpu, const Ref
     bool ok = createCube(gpu.allocator, size, mips, probe.capture) &&
               createCube(gpu.allocator, size, specularMips(res), probe.specular) &&
               gpu.allocator.createImage(size, size, SceneTargets::kDepthFormat,
-                                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, probe.depth, 1, VK_SAMPLE_COUNT_1_BIT,
                                         VK_IMAGE_ASPECT_DEPTH_BIT);
+    for (uint32_t i = 0; ok && i < SceneTargets::kGBufferCount; ++i) {
+        ok = gpu.allocator.createImage(size, size, SceneTargets::kGBufferFormats[i],
+                                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, probe.gbuffer[i], 1,
+                                       VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
     for (uint32_t f = 0; ok && f < 6; ++f) {
         VkImageViewCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -160,9 +168,6 @@ bool PassReflectionProbe::capture(SceneFrame& frame, const ReflectionProbeNode& 
     alloc.transitionImageLayout(frame.cmd, cube.image, kCubeFormat, cube.currentLayout,
                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, cube.mipLevels, 0,
                                 VK_IMAGE_ASPECT_COLOR_BIT, 6, 0);
-    alloc.transitionImageLayout(frame.cmd, probe.depth.image, SceneTargets::kDepthFormat, probe.depth.currentLayout,
-                                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, 1, 0, VK_IMAGE_ASPECT_DEPTH_BIT);
-    probe.depth.currentLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     for (int f = 0; f < 6; ++f) renderFace(frame, node, probe, f);
 
     // Mip the capture (the prefilter's Krivanek bias reads its levels), then
@@ -206,26 +211,37 @@ void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNod
     const bromath::Vec3 rebase = frame.view.eye - eye;
     std::map<const uint8_t*, VkDescriptorSet> shadedSets;
 
-    VkRenderingAttachmentInfo color{};
-    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color.imageView = probe.faces[face];
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    color.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
-    VkRenderingAttachmentInfo depthAtt{};
-    depthAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depthAtt.imageView = probe.depth.view;
-    depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    // The G-buffer and depth, cleared (the depth to the far plane, which the
+    // light leaves to the sky).
+    SceneVkAllocator& alloc = gpu.allocator;
+    for (SceneVkImage& g : probe.gbuffer) {
+        alloc.transitionImageLayout(cmd, g.image, g.format, g.currentLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        g.currentLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    alloc.transitionImageLayout(cmd, probe.depth.image, SceneTargets::kDepthFormat, probe.depth.currentLayout,
+                                VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, 1, 0, VK_IMAGE_ASPECT_DEPTH_BIT);
+    probe.depth.currentLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    auto attach = [](VkImageView view, VkImageLayout layout) {
+        VkRenderingAttachmentInfo a{};
+        a.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        a.imageView = view;
+        a.imageLayout = layout;
+        a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        return a;
+    };
+    VkRenderingAttachmentInfo gAtt[SceneTargets::kGBufferCount];
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+        gAtt[i] = attach(probe.gbuffer[i].view, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
+    VkRenderingAttachmentInfo depthAtt = attach(probe.depth.view, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     depthAtt.clearValue.depthStencil = {depth::clearFar(), 0};
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     info.renderArea = {{0, 0}, {res, res}};
     info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &color;
+    info.colorAttachmentCount = SceneTargets::kGBufferCount;
+    info.pColorAttachments = gAtt;
     info.pDepthAttachment = &depthAtt;
     gpu.device.cmdBeginRendering(cmd, &info);
     const VkViewport viewport{0.0f, 0.0f, static_cast<float>(res), static_cast<float>(res), 0.0f, 1.0f};
@@ -233,11 +249,10 @@ void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNod
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    TargetFormat target = TargetFormat::colorOnly(kCubeFormat);
+    TargetFormat target;
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) target.color[i] = SceneTargets::kGBufferFormats[i];
+    target.colorCount = SceneTargets::kGBufferCount;
     target.depth = SceneTargets::kDepthFormat;
-    if (gpu.environment.skyVisible(frame.renderer, true)) {
-        gpu.environment.drawSky(gpu, cmd, target, cameraSet, lightingSet, frame.renderer);
-    }
 
     const bool cull = frame.renderer.frustumCullingEnabled();
     for (const MeshDraw& draw : frame.lists.meshes) {
@@ -258,6 +273,34 @@ void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNod
         const SceneMeshDrawer::ChunkCull chunkCull{cull ? &view.frustum : nullptr, eye, true};
         gpu.meshes.record(cmd, target, cameraSet, lightingSet, faceDraw, &chunkCull);
     }
+    gpu.device.cmdEndRendering(cmd);
+
+    // Then the face: the sky, and the surfaces lit over it.
+    for (SceneVkImage& g : probe.gbuffer) {
+        alloc.transitionImageLayout(cmd, g.image, g.format, g.currentLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        g.currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    alloc.transitionImageLayout(cmd, probe.depth.image, SceneTargets::kDepthFormat, probe.depth.currentLayout,
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1, 0, VK_IMAGE_ASPECT_DEPTH_BIT);
+    probe.depth.currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkRenderingAttachmentInfo color = attach(probe.faces[face], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    color.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &color;
+    info.pDepthAttachment = nullptr;
+    gpu.device.cmdBeginRendering(cmd, &info);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    const TargetFormat faceTarget = TargetFormat::colorOnly(kCubeFormat);
+    if (gpu.environment.skyVisible(frame.renderer, true)) {
+        gpu.environment.drawSky(gpu, cmd, faceTarget, cameraSet, lightingSet, frame.renderer);
+    }
+    SceneDeferredLight::Inputs in;
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) in.gbuffer[i] = probe.gbuffer[i].view;
+    in.depth = probe.depth.view;
+    in.cameraSet = cameraSet;
+    in.lightingSets = std::span<const VkDescriptorSet>(&lightingSet, 1);
+    gpu.deferred.record(cmd, faceTarget, in);
     gpu.device.cmdEndRendering(cmd);
 }
 

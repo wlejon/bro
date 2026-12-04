@@ -41,7 +41,8 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     : device_(context),
       allocator_(device_),
       resources_(allocator_),
-      gpu_{device_, allocator_, defaults_, targets_, resources_, meshes_, environment_, world_, atmosphere_, shadows_, casters_},
+      gpu_{device_, allocator_, defaults_, targets_, resources_, meshes_, environment_, world_, atmosphere_, shadows_, casters_,
+           deferred_},
       timer_(context) {
     // The frame, in order. A pass draws into the HDR scope or brings its own
     // targets; the graph does every shared transition (scene_frame_graph.h).
@@ -76,11 +77,11 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     // The pages the opaque surfaces' pixels need, for the next plans.
     graph_.add(std::make_unique<PassShadowMark>());
     graph_.add(std::make_unique<PassDepthSnapshot>());
+    // Decals paint the G-buffer, so the light lights them as the surface
+    // under them; SSR runs before anything blended, which draws over both.
+    graph_.add(std::make_unique<PassDecal>());
     auto& ssao = static_cast<PassSSAO&>(graph_.add(std::make_unique<PassSSAO>()));
     graph_.add(std::make_unique<PassDeferredLight>(ssao));
-    // Decals land on the opaque result and so in the reflections; SSR runs
-    // before anything blended, which draws over both.
-    graph_.add(std::make_unique<PassDecal>());
     auto& near = static_cast<PassVolumeNear&>(graph_.add(std::make_unique<PassVolumeNear>()));
     auto& volumes = static_cast<PassVolume&>(graph_.add(std::make_unique<PassVolume>(near)));
     graph_.add(std::make_unique<PassVolumeComposite>(volumes));
@@ -106,6 +107,7 @@ SceneVkBridge::~SceneVkBridge() {
     shadows_.cleanup(gpu_);
     atmosphere_.cleanup(gpu_);
     meshes_.cleanup(gpu_);
+    deferred_.cleanup(device_);
     environment_.cleanup(device_, allocator_);
     resources_.cleanup();
     targets_.cleanup(allocator_);
@@ -120,7 +122,7 @@ bool SceneVkBridge::init() {
     }
     if (!defaults_.setup(device_, allocator_) || !targets_.setup(device_, allocator_) || !meshes_.setup(gpu_) ||
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
-        !casters_.setup(gpu_) || !graph_.setup(gpu_)) {
+        !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) || !graph_.setup(gpu_)) {
         LOG_ERROR("SceneVkBridge: Failed setting up the scene renderer");
         return false;
     }

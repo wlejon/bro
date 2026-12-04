@@ -1,14 +1,13 @@
-// The opaque surfaces' light (PassDeferredLight): every covered sample of the
-// HDR target lit from the G-buffer the opaque passes wrote (common/gbuffer.bk)
-// as draw/mesh.bk's finish_surface lights a forward surface, the screen-space
-// ambient occlusion taken off its indirect light. The lighting is compiled
-// once, here, rather than into every material's fragment stage.
+// The opaque surfaces' light (SceneDeferredLight): every covered pixel of the
+// target lit from the G-buffer the opaque passes wrote (common/gbuffer.bk),
+// by gbuffer::light, the screen-space ambient occlusion taken off its
+// indirect light. The lighting is compiled once, here, rather than into
+// every material's fragment stage.
 //
-// Drawn by post/postfx.bk's postfx_vert at the far plane with the depth test
-// NOT_EQUAL: the sky's samples keep the sky the environment drew. Positions
-// are rebuilt from the depth snapshot (camera-relative, as every scene stage's).
+// Drawn by post/postfx.bk's postfx_vert over the whole target; a pixel at
+// the far plane (the sky, drawn before) is left as it is. Positions are
+// rebuilt from the depth (camera-relative, as every scene stage's).
 import scene;
-import lighting;
 import gbuffer;
 
 @binding(2, 0) var g0_map: sampler2d<vec4<f32>>;
@@ -34,21 +33,12 @@ fn position_at(fc: vec2<f32>, d: f32) -> vec3<f32> {
     return scene::mul4(scene::camera.inv_view, vec4<f32>(v.x * inv_w, v.y * inv_w, v.z * inv_w, 1.0)).xyz;
 }
 
-// The reflection mask SSR reads (alpha of a REFLECTANCE surface): its
-// Fresnel's luminance, fading out as it roughens.
-fn reflectance(n: vec3<f32>, view: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32) -> f32 {
-    let f0 = mix(vec3<f32>(0.04), base_color, metallic);
-    let c = 1.0 - clamp(dot(n, view), 0.0, 1.0);
-    let c2 = c * c;
-    let f = f0 + (vec3<f32>(1.0) - f0) * (c2 * c2 * c);
-    return dot(f, vec3<f32>(0.2126, 0.7152, 0.0722)) * (1.0 - smoothstep(0.4, 0.6, roughness));
-}
-
 @fragment fn deferred_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush) {
     let fc = frag_coord().xy;
     let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    let d = depth_map.fetch(px, 0);
     let flags = flags_map.fetch(px, 0);
-    if ((flags >> gbuffer::PROBE_SHIFT) != ((push.ao.z + 0.5) as u32)) {
+    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != ((push.ao.z + 0.5) as u32)) {
         discard_fragment();
     }
     let g0 = g0_map.fetch(px, 0);
@@ -58,52 +48,9 @@ fn reflectance(n: vec3<f32>, view: vec3<f32>, base_color: vec3<f32>, metallic: f
     }
     let s = gbuffer::decode(g0, g1_map.fetch(px, 0), g2_map.fetch(px, 0), g3_map.fetch(px, 0),
                             g4_map.fetch(px, 0), flags);
-    let pos = position_at(fc, depth_map.fetch(px, 0));
-    let cam_dist = length(pos);
-    let view = pos * (-1.0 / max(cam_dist, 1e-6));
-    let air = lighting::air(pos, cam_dist);
-    var alpha: f32 = s.alpha;
-    var color: vec3<f32> = vec3<f32>(0.0);
-    if ((flags & gbuffer::UNLIT) != 0u) {
-        color = (s.emissive * air.transmittance + air.inscatter) * s.shade;
-        if ((flags & gbuffer::DISPLAY) != 0u && scene::debug_view() == 0) {
-            let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
-            color = select(c <= vec3<f32>(0.0031308), c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055);
-        }
-    } else {
-        let leaf = (flags & gbuffer::LEAF) != 0u;
-        let ls = lighting::Surface {
-            position: pos,
-            normal: s.normal,
-            view: view,
-            cam_dist: cam_dist,
-            base_color: s.base_color,
-            metallic: s.metallic,
-            roughness: s.roughness,
-            receives_shadow: (flags & gbuffer::RECEIVES_SHADOW) != 0u,
-            two_sided: (flags & gbuffer::TWO_SIDED) != 0u,
-            subsurface: s.subsurface,
-            translucency: leaf ? (s.subsurface > 0.0 ? min(1.4 * s.subsurface, 1.0) : 0.6) : 0.0,
-            sun_visibility: s.sun_visibility,
-            sky_visibility: s.sky_visibility,
-            sky_normal: s.sky_normal,
-            occluder_sun: s.occluder_sun,
-            sun_diffuse: s.sun_diffuse,
-        };
-        var ao: f32 = s.ao;
-        if (push.ao.y > 0.5) {
-            ao *= clamp(mix(1.0, ao_map.sample(in_uv).x, push.ao.x), 0.0, 1.0);
-        }
-        color = lighting::direct_light(ls) + lighting::ambient(ls) * ao + s.emissive;
-        color = (color * air.transmittance + air.inscatter) * s.shade;
-        if ((flags & gbuffer::REFLECTANCE) != 0u) {
-            alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
-        }
+    var occlusion: f32 = 1.0;
+    if (push.ao.y > 0.5) {
+        occlusion = clamp(mix(1.0, ao_map.sample(in_uv).x, push.ao.x), 0.0, 1.0);
     }
-    alpha = mix(alpha, 0.0, air.fade);
-    let dv = scene::debug_view();
-    if (lighting::is_shadow_debug(dv)) {
-        color = lighting::shadow_debug(dv, pos, s.normal);
-    }
-    set_frag_output(0, vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha));
+    set_frag_output(0, gbuffer::light(s, position_at(fc, d), occlusion));
 }

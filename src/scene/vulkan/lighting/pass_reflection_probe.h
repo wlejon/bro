@@ -4,9 +4,10 @@
 //
 // Capture: every visible probe that asks for one renders its six cube faces
 // from its origin (90°, near 0.05, far at least 1000) into a mipmapped
-// RGBA16F cube — the sky, then the frame's opaque meshes (static, skinned,
-// instanced, custom), lit and shadowed by the frame's own lighting set with
-// no probe, each face frustum-culled — and the shared GGX prefilter
+// RGBA16F cube — the frame's opaque meshes (static, skinned, instanced,
+// custom) drawn into the face's G-buffer, each face frustum-culled, then the
+// sky and the scene's light (SceneDeferredLight) with the face's own
+// lighting set, no probe — and the shared GGX prefilter
 // (SceneEnvironment::prefilter) turns it into the probe's specular cube,
 // roughness down mips that end at an 8 px face. Translucent meshes, the
 // overlay, terrain, decals, particles, splats and post are left out.
@@ -24,6 +25,7 @@
 // draws. Cubes are keyed by node id and dropped with their node.
 
 #include "scene/vulkan/frame/scene_pass.h"
+#include "scene/vulkan/frame/scene_targets.h"
 
 #include <array>
 #include <cstdint>
@@ -49,7 +51,9 @@ private:
         SceneVkImage capture;     // res², full mip chain
         SceneVkImage specular;    // res², GGX prefiltered down to 8 px
         std::array<VkImageView, 6> faces{};
-        SceneVkImage depth;
+        SceneVkImage depth;       // sampled by the face's light
+        // A face's G-buffer (res²): drawn, then lit into the face.
+        SceneVkImage gbuffer[SceneTargets::kGBufferCount];
         int resolution = 0;
         bool captured = false;
     };

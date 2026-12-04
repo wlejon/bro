@@ -2,10 +2,11 @@
 
 // Projected decals: each DecalNode's unit box is rasterised (back faces, so
 // a camera inside the box still sees it) and every covered pixel whose
-// opaque surface lies inside the box takes the decal's albedo and emission,
-// reconstructed from the depth snapshot. Drawn in the HDR scope after the
-// opaque surfaces and before SSR (so reflections show decals; the scene's
-// alpha, SSR's mask, is kept), in renderPriority order.
+// opaque surface lies inside the box (reconstructed from the depth snapshot)
+// takes the decal's albedo as its base colour and its emission into the
+// G-buffer, in renderPriority order, after the opaque surfaces and before
+// the deferred light: a decal is lit, shadowed and reflected as the surface
+// under it is.
 
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"

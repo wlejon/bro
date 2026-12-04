@@ -307,7 +307,9 @@
 
 /**
  * A box projected onto the opaque geometry inside it along its local -Y,
- * alpha-blended onto the lit result: `texture` (a path, or an RGBA8
+ * painted over the surface's colour (and over its emission, by the decal's
+ * opacity) before it is lit, so the decal takes the surface's light, shadows
+ * and reflections: `texture` (a path, or an RGBA8
  * `{width, height, data}` as `setBaseColorTexture` takes) times `modulate`,
  * plus `emissionTexture` times `emissionStrength` (HDR, above 1 blooms). With
  * no texture it projects plain `modulate`.

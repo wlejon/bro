@@ -1,10 +1,10 @@
 // Projected box decal (PassDecal): reconstructs the opaque surface world
 // position from the depth snapshot, projects into the decal's unit box
-// [-0.5, 0.5]^3, and blends sun + sky lit albedo and emission.
+// [-0.5, 0.5]^3, and paints the G-buffer under it before the deferred light
+// lights it (common/gbuffer.bk): its albedo over the base colour (location
+// 1, by its coverage), its emission added to the emissive (location 0).
 import scene;
-import lighting;
 from scene import camera;
-from lighting import lighting;
 
 @binding(2, 0) var u_scene_depth: sampler2d<vec4<f32>>;
 @binding(2, 1) var u_albedo_tex: sampler2d<vec4<f32>>;
@@ -80,19 +80,12 @@ struct DecalPush {
     let albedo = push.flags.x == 1 ? u_albedo_tex.sample(uv) : vec4<f32>(1.0, 1.0, 1.0, 1.0);
     let a = albedo.w * fade;
 
-    let ambient = lighting::open_sky_irradiance(world_pos, nrm);
-    let sun_dir = lighting.sun_direction.xyz;
-    var sun_col: vec3<f32> = lighting.sun_color.xyz * lighting.sun_color.w;
-    if (lighting::atmosphere_on()) {
-        sun_col *= lighting::sun_transmittance(world_pos);
-    }
-    let lit = ambient + sun_col * (max(dot(nrm, -sun_dir), 0.0) / scene::PI);
-    var rgb: vec3<f32> = albedo.xyz * push.modulate.xyz * lit * a;
-
+    var emission: vec3<f32> = vec3<f32>(0.0);
     if (push.flags.y == 1) {
-        let emission_strength = push.decal_up.w;
-        rgb += u_emission_tex.sample(uv).xyz * push.modulate.xyz * emission_strength * fade;
+        emission = u_emission_tex.sample(uv).xyz * push.modulate.xyz * push.decal_up.w * fade;
     }
-
-    set_frag_output(0, vec4<f32>(rgb, a));
+    // Over the surface's emission by its coverage (a sticker on a glowing
+    // panel hides the glow), its own added.
+    set_frag_output(0, vec4<f32>(emission, a));
+    set_frag_output(1, vec4<f32>(albedo.xyz * push.modulate.xyz, a));
 }

@@ -1,45 +1,76 @@
 #pragma once
 
-// The opaque surfaces' light. The opaque passes (PassOpaque, PassVoxelDag,
-// PassOpaqueLate) write the G-buffer (SceneTargets::gbuffer,
-// common/gbuffer.bk) instead of lighting each fragment; this pass then lights
-// every covered sample of the HDR colour from it, full-screen, with
-// lighting/deferred.bk: direct light from the sun, local lights and shadows,
-// the ambient and reflections taken down by the material's occlusion and the
-// screen-space ambient occlusion (PassSSAO), emission, then the fog. The sky
-// the environment drew keeps its samples (depth test NOT_EQUAL the far plane).
+// The scene's light. The opaque passes (PassOpaque, PassVoxelDag,
+// PassOpaqueLate) and the decals write the G-buffer (SceneTargets::gbuffer,
+// common/gbuffer.bk) instead of lighting each fragment; then every covered
+// pixel is lit from it, full-screen, by lighting/deferred.bk (gbuffer::light:
+// direct light from the sun, local lights and shadows, the ambient and
+// reflections taken down by the material's occlusion and the screen-space
+// ambient occlusion, emission, then the air). A pixel at the far plane keeps
+// the sky drawn before.
 //
-// A pixel drawn with a reflection probe's lighting set keeps that probe's
-// slot in its flags (SceneFrame::probeSlotNodes); the pass draws once a slot,
-// each with its probe's lighting set, each lighting only its slot's pixels.
+//   SceneDeferredLight  the lighting draw, into whatever target is open:
+//                       the frame's HDR scope (PassDeferredLight), a
+//                       reflection probe's face (PassReflectionProbe).
+//   PassDeferredLight   the frame's. A pixel drawn with a reflection probe's
+//                       lighting set keeps that probe's slot in its flags
+//                       (SceneFrame::probeSlotNodes); the pass draws once a
+//                       slot, each with its probe's lighting set, each
+//                       lighting only its slot's pixels.
 
 #include "scene/vulkan/frame/scene_pass.h"
+#include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
 
 #include <vulkan/vulkan.h>
 
+#include <span>
+
 namespace bro::scene::vk {
 
 class PassSSAO;
+class SceneDefaults;
+
+class SceneDeferredLight {
+public:
+    struct Inputs {
+        VkImageView gbuffer[SceneTargets::kGBufferCount] = {};
+        VkImageView depth = VK_NULL_HANDLE;   // sampled; the far plane is the sky
+        VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
+        float aoIntensity = 0.0f;
+        VkDescriptorSet cameraSet = VK_NULL_HANDLE;
+        /// By probe slot: [0] the view's own lighting set, then each probe's.
+        std::span<const VkDescriptorSet> lightingSets;
+    };
+
+    bool setup(SceneVkDevice& device, SceneDefaults& defaults);
+    void cleanup(SceneVkDevice& device);
+    /// Light into the open target (`target`: its formats; a depth
+    /// attachment, when it has one, skips the far plane's samples early).
+    void record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in);
+
+private:
+    SceneVkDevice* device_ = nullptr;
+    SceneDefaults* defaults_ = nullptr;
+    VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    VkShaderModule vs_ = VK_NULL_HANDLE;
+    VkShaderModule fs_ = VK_NULL_HANDLE;
+    PipelineVariants pipelines_;
+};
 
 class PassDeferredLight final : public ScenePass {
 public:
     explicit PassDeferredLight(PassSSAO& ssao) : ssao_(ssao) {}
 
     const char* name() const override { return "deferred-light"; }
-    bool setup(SceneGpu& gpu) override;
+    bool setup(SceneGpu&) override { return true; }
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
-    void cleanup(SceneGpu& gpu) override;
+    void cleanup(SceneGpu&) override {}
 
 private:
     PassSSAO& ssao_;
-    SceneVkDevice* device_ = nullptr;
-    VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkShaderModule vs_ = VK_NULL_HANDLE;
-    VkShaderModule fs_ = VK_NULL_HANDLE;
-    PipelineVariants pipelines_;
 };
 
 }  // namespace bro::scene::vk

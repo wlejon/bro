@@ -4,7 +4,6 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
-#include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
 #include "scene/vulkan/post/pass_ssao.h"
@@ -12,17 +11,20 @@
 #include "deferred.bk.src.h"
 #include "postfx.bk.src.h"
 
+#include <vector>
+
 namespace bro::scene::vk {
 
 namespace {
-// Set 2: the G-buffer (0-5), the depth snapshot (6), the SSAO visibility (7).
+// Set 2: the G-buffer (0-5), the depth (6), the SSAO visibility (7).
 constexpr uint32_t kDepthBinding = SceneTargets::kGBufferCount;
 constexpr uint32_t kAoBinding = kDepthBinding + 1;
 }  // namespace
 
-bool PassDeferredLight::setup(SceneGpu& gpu) {
-    device_ = &gpu.device;
-    VkDevice dev = gpu.device.device();
+bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
+    device_ = &device;
+    defaults_ = &defaults;
+    VkDevice dev = device.device();
     SceneVkDescriptorLayoutBuilder builder;
     for (uint32_t b = 0; b <= kAoBinding; ++b) {
         builder.addBinding(b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -30,7 +32,7 @@ bool PassDeferredLight::setup(SceneGpu& gpu) {
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
 
-    const VkDescriptorSetLayout sets[3] = {gpu.defaults.cameraLayout, gpu.defaults.lightingLayout, setLayout_};
+    const VkDescriptorSetLayout sets[3] = {defaults.cameraLayout, defaults.lightingLayout, setLayout_};
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = 4 * sizeof(float);
@@ -47,9 +49,9 @@ bool PassDeferredLight::setup(SceneGpu& gpu) {
     return vs_ && fs_;
 }
 
-void PassDeferredLight::cleanup(SceneGpu& gpu) {
-    VkDevice dev = gpu.device.device();
-    pipelines_.destroy(gpu.device);
+void SceneDeferredLight::cleanup(SceneVkDevice& device) {
+    VkDevice dev = device.device();
+    pipelines_.destroy(device);
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
@@ -57,6 +59,47 @@ void PassDeferredLight::cleanup(SceneGpu& gpu) {
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
+}
+
+void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in) {
+    if (in.lightingSets.empty()) return;
+    VkPipeline pipeline = pipelines_.get(0, target, [&] {
+        SceneVkPipelineBuilder b;
+        b.setLabel("deferred light")
+         .setShaderStages(vs_, fs_, "postfx_vert", "deferred_frag")
+         .setCullMode(VK_CULL_MODE_NONE)
+         .setTarget(target)
+         .disableBlending(target.colorCount);
+        // (Drawn at the far plane: NOT_EQUAL passes only what a surface covers.)
+        if (target.depth != VK_FORMAT_UNDEFINED) {
+            b.enableDepthTest(false, VK_COMPARE_OP_NOT_EQUAL);
+        } else {
+            b.disableDepthTest();
+        }
+        return b.build(device_->device(), layout_);
+    });
+    if (!pipeline) return;
+
+    VkDescriptorSet set = device_->frameSet(setLayout_);
+    if (set == VK_NULL_HANDLE) return;
+    SceneVkDescriptorWriter writer;
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+        writer.writeImage(i, in.gbuffer[i], defaults_->nearestSampler);
+    }
+    writer.writeImage(kDepthBinding, in.depth, defaults_->nearestSampler);
+    writer.writeImage(kAoBinding, in.ao ? in.ao : defaults_->white.view, defaults_->sampler);
+    writer.updateSet(device_->device(), set);
+
+    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &in.cameraSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &set, 0, nullptr);
+    for (size_t slot = 0; slot < in.lightingSets.size(); ++slot) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &in.lightingSets[slot], 0,
+                                nullptr);
+        const float push[4] = {in.aoIntensity, in.ao ? 1.0f : 0.0f, static_cast<float>(slot), 0.0f};
+        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
 }
 
 void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
@@ -69,45 +112,19 @@ void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
 }
 
 void PassDeferredLight::record(SceneFrame& frame) {
-    VkPipeline pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
-        // The far plane's depth, so only the samples a surface covers pass.
-        SceneVkPipelineBuilder b;
-        b.setLabel("deferred light")
-         .setShaderStages(vs_, fs_, "postfx_vert", "deferred_frag")
-         .setCullMode(VK_CULL_MODE_NONE)
-         .setTarget(frame.hdrTarget)
-         .disableBlending(frame.hdrTarget.colorCount)
-         .enableDepthTest(false, VK_COMPARE_OP_NOT_EQUAL);
-        return b.build(device_->device(), layout_);
-    });
-    if (!pipeline) return;
-
-    VkDescriptorSet set = device_->frameSet(setLayout_);
-    if (set == VK_NULL_HANDLE) return;
     SceneTargets& t = frame.gpu.targets;
     const bool ao = frame.ssao && frame.renderer.ssaoIntensity() > 0.0f;
-    SceneVkDescriptorWriter writer;
-    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
-        writer.writeImage(i, t.gbuffer[i].view, frame.gpu.defaults.nearestSampler);
-    }
-    writer.writeImage(kDepthBinding, t.depthSnapshot.view, frame.gpu.defaults.nearestSampler);
-    writer.writeImage(kAoBinding, ao ? ssao_.visibility().view : frame.gpu.defaults.white.view,
-                      frame.gpu.defaults.sampler);
-    writer.updateSet(device_->device(), set);
-
-    VkCommandBuffer cmd = frame.cmd;
-    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.cameraSet, 0, nullptr);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &set, 0, nullptr);
     // Slot 0 with the frame's lighting set, then each probe's with its own.
-    const size_t slots = frame.probeLightingSets.size() + 1;
-    for (size_t slot = 0; slot < slots; ++slot) {
-        const VkDescriptorSet lighting = slot == 0 ? frame.lightingSet : frame.probeLightingSets[slot - 1];
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, 1, &lighting, 0, nullptr);
-        const float push[4] = {frame.renderer.ssaoIntensity(), ao ? 1.0f : 0.0f, static_cast<float>(slot), 0.0f};
-        vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-    }
+    std::vector<VkDescriptorSet> sets{frame.lightingSet};
+    sets.insert(sets.end(), frame.probeLightingSets.begin(), frame.probeLightingSets.end());
+    SceneDeferredLight::Inputs in;
+    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) in.gbuffer[i] = t.gbuffer[i].view;
+    in.depth = t.depthSnapshot.view;
+    in.ao = ao ? ssao_.visibility().view : VK_NULL_HANDLE;
+    in.aoIntensity = frame.renderer.ssaoIntensity();
+    in.cameraSet = frame.cameraSet;
+    in.lightingSets = sets;
+    frame.gpu.deferred.record(frame.cmd, frame.hdrTarget, in);
 }
 
 }  // namespace bro::scene::vk

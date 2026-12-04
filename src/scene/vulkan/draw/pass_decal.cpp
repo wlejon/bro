@@ -81,7 +81,7 @@ bool PassDecal::active(const SceneFrame& frame) const {
 
 void PassDecal::declare(const SceneFrame& frame, PassIO& io) const {
     io.sample(frame.gpu.targets.depthSnapshot);
-    io.hdr();
+    io.hdr({.gbuffer = true});
 }
 
 void PassDecal::record(SceneFrame& frame) {
@@ -103,17 +103,24 @@ void PassDecal::record(SceneFrame& frame) {
     VkPipeline pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
         const VkVertexInputBindingDescription binding{0, 3 * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
         const VkVertexInputAttributeDescription position{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
-        // Premultiplied over the scene colour; the scene's alpha is kept.
-        VkPipelineColorBlendAttachmentState blend{};
-        blend.blendEnable = VK_TRUE;
-        blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        blend.colorBlendOp = VK_BLEND_OP_ADD;
-        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend.alphaBlendOp = VK_BLEND_OP_ADD;
-        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                               VK_COLOR_COMPONENT_A_BIT;
+        // The G-buffer (common/gbuffer.bk): the emissive (0) covered by the
+        // decal's coverage and its emission added, the albedo over the base
+        // colour by its coverage (1); their alphas (the surface's alpha, its
+        // occlusion) and the rest kept.
+        constexpr VkColorComponentFlags kRgb =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+        VkPipelineColorBlendAttachmentState cover{};
+        cover.blendEnable = VK_TRUE;
+        cover.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        cover.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        cover.colorBlendOp = VK_BLEND_OP_ADD;
+        cover.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        cover.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        cover.alphaBlendOp = VK_BLEND_OP_ADD;
+        cover.colorWriteMask = kRgb;
+        VkPipelineColorBlendAttachmentState over = cover;
+        over.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        const VkPipelineColorBlendAttachmentState kept{};   // nothing written
         SceneVkPipelineBuilder b;
         b.setLabel("decal")
          .setShaderStages(vs_, fs_, "decal_vert", "decal_frag")
@@ -122,9 +129,12 @@ void PassDecal::record(SceneFrame& frame) {
          .setPolygonMode(VK_POLYGON_MODE_FILL)
          .setCullMode(VK_CULL_MODE_FRONT_BIT)   // back faces: a camera inside the box still sees it
          .setTarget(frame.hdrTarget)
-         .setColorBlendAttachment(0, blend)
+         .disableBlending(frame.hdrTarget.colorCount)
          // The box's back faces lie at or behind the surfaces it covers.
          .enableDepthTest(false, depth::compareFartherEqual());
+        for (uint32_t i = 0; i < frame.hdrTarget.colorCount; ++i) {
+            b.setColorBlendAttachment(i, i == 0 ? cover : i == 1 ? over : kept);
+        }
         return b.build(device_->device(), layout_);
     });
     if (!pipeline) return;
@@ -133,8 +143,7 @@ void PassDecal::record(SceneFrame& frame) {
     const SceneDefaults& d = frame.gpu.defaults;
     const SceneVkImage& depth = frame.gpu.targets.depthSnapshot;
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    const VkDescriptorSet frameSets[2] = {frame.cameraSet, frame.lightingSet};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, frameSets, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.cameraSet, 0, nullptr);
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &cube_.buffer, &offset);
 

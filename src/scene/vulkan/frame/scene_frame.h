@@ -43,6 +43,7 @@ class SceneWorldService;
 class SceneAtmosphere;
 class SceneShadowPages;
 class SceneCasterDrawer;
+class SceneDeferredLight;
 struct SceneVkImage;
 
 struct SceneGpu {
@@ -57,6 +58,7 @@ struct SceneGpu {
     SceneAtmosphere& atmosphere;
     SceneShadowPages& shadows;
     SceneCasterDrawer& casters;
+    SceneDeferredLight& deferred;
 };
 
 struct SceneFrame {

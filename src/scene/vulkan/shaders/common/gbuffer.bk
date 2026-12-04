@@ -16,7 +16,13 @@
 //
 // With FINAL, location 0 is the pixel itself (a debug view's colour and
 // alpha), written as it is.
+//
+// light() is the one place a scene surface is lit: the deferred pass lights
+// every G-buffer pixel with it, a probe face's too.
 module gbuffer;
+
+import scene;
+import lighting;
 
 pub const PROBE_SHIFT: u32 = 8u;
 
@@ -123,4 +129,66 @@ pub fn decode(g0: vec4<f32>, g1: vec4<f32>, g2: vec4<f32>, g3: vec4<f32>, g4: ve
         shade: g4.w,
         flags: flags,
     };
+}
+
+// The reflection mask SSR reads (alpha of a REFLECTANCE surface): its
+// Fresnel's luminance, fading out as it roughens.
+fn reflectance(n: vec3<f32>, view: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32) -> f32 {
+    let f0 = mix(vec3<f32>(0.04), base_color, metallic);
+    let c = 1.0 - clamp(dot(n, view), 0.0, 1.0);
+    let c2 = c * c;
+    let f = f0 + (vec3<f32>(1.0) - f0) * (c2 * c2 * c);
+    return dot(f, vec3<f32>(0.2126, 0.7152, 0.0722)) * (1.0 - smoothstep(0.4, 0.6, roughness));
+}
+
+// Surface `s` at camera-relative `pos`, lit: its direct light, its ambient
+// taken down by its occlusion times `occlusion` (the screen-space AO's, 1
+// for none), its emission, then the air between it and the eye and the
+// shade map's factor; alpha its own (SSR's mask on a REFLECTANCE surface),
+// fading with the air. An UNLIT surface is its emissive through the air.
+pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32) -> vec4<f32> {
+    let flags = s.flags;
+    let cam_dist = length(pos);
+    let view = pos * (-1.0 / max(cam_dist, 1e-6));
+    let air = lighting::air(pos, cam_dist);
+    var alpha: f32 = s.alpha;
+    var color: vec3<f32> = vec3<f32>(0.0);
+    if ((flags & UNLIT) != 0u) {
+        color = (s.emissive * air.transmittance + air.inscatter) * s.shade;
+        if ((flags & DISPLAY) != 0u && scene::debug_view() == 0) {
+            let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+            color = select(c <= vec3<f32>(0.0031308), c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055);
+        }
+    } else {
+        let leaf = (flags & LEAF) != 0u;
+        let ls = lighting::Surface {
+            position: pos,
+            normal: s.normal,
+            view: view,
+            cam_dist: cam_dist,
+            base_color: s.base_color,
+            metallic: s.metallic,
+            roughness: s.roughness,
+            receives_shadow: (flags & RECEIVES_SHADOW) != 0u,
+            two_sided: (flags & TWO_SIDED) != 0u,
+            subsurface: s.subsurface,
+            translucency: leaf ? (s.subsurface > 0.0 ? min(1.4 * s.subsurface, 1.0) : 0.6) : 0.0,
+            sun_visibility: s.sun_visibility,
+            sky_visibility: s.sky_visibility,
+            sky_normal: s.sky_normal,
+            occluder_sun: s.occluder_sun,
+            sun_diffuse: s.sun_diffuse,
+        };
+        color = lighting::direct_light(ls) + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
+        color = (color * air.transmittance + air.inscatter) * s.shade;
+        if ((flags & REFLECTANCE) != 0u) {
+            alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
+        }
+    }
+    alpha = mix(alpha, 0.0, air.fade);
+    let dv = scene::debug_view();
+    if (lighting::is_shadow_debug(dv)) {
+        color = lighting::shadow_debug(dv, pos, s.normal);
+    }
+    return vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha);
 }
