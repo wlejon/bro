@@ -43,10 +43,11 @@ public:
         /// The G-buffer and depth are multisampled (the target's samples):
         /// lit sample by sample at edges, the depth also attached read-only.
         bool multisampled = false;
-        /// Where the frame's light stores the light leaving its surfaces
-        /// (SceneBounce::leaving, in GENERAL), or none. Multisampled, it
-        /// must be given.
-        VkImageView leaving = VK_NULL_HANDLE;
+        /// Where the frame's light stores the bounce light's records of its
+        /// surfaces (SceneBounce::own and body, in GENERAL), or none.
+        /// Multisampled, they must be given.
+        VkImageView own = VK_NULL_HANDLE;
+        VkImageView body = VK_NULL_HANDLE;
         VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
         float aoIntensity = 0.0f;
         VkDescriptorSet cameraSet = VK_NULL_HANDLE;

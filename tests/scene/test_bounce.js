@@ -17,7 +17,7 @@ if (!scene) {
 } else {
     scene.setToneMap({ mode: 'linear', gamma: 1.0 });
     scene.setCamera({ fov: 55, near: 0.1, far: 300, position: [6, 3, 9], target: [0, 1.5, 0], up: [0, 1, 0] });
-    scene.createLight({ type: 'directional', direction: [-0.8, -0.5, -0.3], intensity: 3, castShadow: true });
+    const sun = scene.createLight({ type: 'directional', direction: [-0.8, -0.5, -0.3], intensity: 3, castShadow: true });
     scene.setAmbient({ intensity: 0.15 });
     scene.createMesh({ mesh: 'box', color: [0.8, 0.8, 0.8, 1], scale: [30, 0.1, 30], y: -0.05 });
     scene.createMesh({ mesh: 'box', color: [0.85, 0.1, 0.08, 1], scale: [0.2, 4, 6], x: -3, y: 2 });
@@ -64,6 +64,32 @@ if (!scene) {
     }
     console.log(`changed between settled frames: ${changed} px`);
     assert(changed <= a.data.length / 4 / 500, `a settled still view holds still (${changed} px changed)`);
+
+    // The sun goes out: its bounce goes with it at once, rather than staying
+    // held in the voxels (the voxels are lit again every frame by the light
+    // as it is, and the probes all traced again when it changes sharply).
+    // Against the same dark scene with no bounce at all, nothing is left of
+    // the red wall's light two frames on.
+    sun.intensity = 0;
+    scene.setBounce(false);
+    settle();
+    const darkOff = scene.captureFrame();
+    scene.setBounce({ intensity: 1 });
+    sun.intensity = 3;
+    settle();
+    sun.intensity = 0;
+    advanceTime(16); flush();
+    advanceTime(16); flush();
+    const darkOn = scene.captureFrame();
+    let red = 0;
+    for (let i = 0; i < darkOn.data.length; i += 4) {
+        const was = darkOff.data[i] - darkOff.data[i + 1];
+        const is = darkOn.data[i] - darkOn.data[i + 1];
+        if (is - was >= 6) red++;
+    }
+    console.log(`reddened two frames after the sun went out: ${red} px`);
+    assert(red <= darkOn.data.length / 4 / 500, `the sun's bounce goes when the sun does (${red} px still red)`);
+    sun.intensity = 3;
 
     // Turned off again, the frame is as it was before it was on.
     scene.setBounce(false);

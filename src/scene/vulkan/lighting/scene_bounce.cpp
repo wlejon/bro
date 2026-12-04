@@ -3,6 +3,7 @@
 #include "render/vulkan_util.h"
 #include "scene/scene_renderer.h"
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
+#include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_gpu_timer.h"
 #include "scene/vulkan/frame/scene_shader_sets.h"
@@ -24,7 +25,7 @@ namespace bro::scene::vk {
 namespace {
 
 constexpr VkDeviceSize kVoxelBytes = static_cast<VkDeviceSize>(SceneBounce::kLevels) * SceneBounce::kVoxels *
-                                     SceneBounce::kVoxels * SceneBounce::kVoxels * 2 * 16;
+                                     SceneBounce::kVoxels * SceneBounce::kVoxels * SceneBounce::kVoxelWords * 16;
 constexpr VkDeviceSize kProbeBytes = static_cast<VkDeviceSize>(SceneBounce::kLevels) * SceneBounce::kProbes *
                                      SceneBounce::kProbes * SceneBounce::kProbes * SceneBounce::kProbeWords * 16;
 
@@ -35,6 +36,7 @@ struct alignas(16) BounceBlockGpu {
     float params[4];
     float levels[3 * SceneBounce::kLevels][4];
     float probeFirst[SceneBounce::kLevels][4];
+    float probePass[4];
 };
 
 int64_t floorDiv(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
@@ -63,16 +65,19 @@ bool SceneBounce::setup(SceneVkAllocator& allocator) {
 void SceneBounce::cleanup(SceneVkAllocator& allocator) {
     allocator.destroyBuffer(voxels_);
     allocator.destroyBuffer(probes_);
-    allocator.destroyImage(leaving_);
+    allocator.destroyImage(own_);
+    allocator.destroyImage(body_);
     published_ = false;
 }
 
 bool SceneBounce::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height) {
     const uint32_t w = (width + 1) / 2, h = (height + 1) / 2;
-    if (leaving_.isValid() && leaving_.width == w && leaving_.height == h) return true;
-    allocator.destroyImage(leaving_);
-    if (!allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, leaving_, false)) {
-        LOG_ERROR("SceneBounce: Failed creating the leaving light's image (%ux%u)", w, h);
+    if (own_.isValid() && own_.width == w && own_.height == h) return true;
+    allocator.destroyImage(own_);
+    allocator.destroyImage(body_);
+    if (!allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, own_, false) ||
+        !allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, body_, false)) {
+        LOG_ERROR("SceneBounce: Failed creating the surfaces' records (%ux%u)", w, h);
         return false;
     }
     return true;
@@ -95,10 +100,26 @@ void SceneBounce::publish(const Window windows[kLevels]) {
     published_ = true;
 }
 
+void SceneBounce::follow(const SceneLightingUniforms& light) {
+    auto luminance = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    // The sun by how far down its light goes (its direction is the light's
+    // way), the flat ambient, the environment's light.
+    float level = luminance(light.ambientColor);
+    if (light.sunDirection[3] > 0.0f)
+        level += luminance(light.sunColor) * light.sunColor[3] * std::max(-light.sunDirection[1], 0.0f);
+    if (light.iblParams[0] > 0.5f) level += light.iblParams[1];
+    level = std::max(level, 1e-4f);
+    if (level_ > 0.0f && (level > 2.0f * level_ || level < 0.5f * level_)) catchUp_ = kCatchUp;
+    level_ = level;
+}
+
 void SceneBounce::fillLighting(SceneLightingUniforms& light, const bromath::Vec3& eye, float intensity) const {
     std::memset(light.bounce, 0, sizeof(light.bounce));
     std::memset(light.bounceLevels, 0, sizeof(light.bounceLevels));
-    if (!published_ || intensity <= 0.0f) return;
+    // (Nothing held, or the sun and sky just changed sharply: the probes hold
+    // the light as it was, so this frame reads none, and its relight starts
+    // the bounce again from the light as it is.)
+    if (!published_ || intensity <= 0.0f || catchUp_ == kCatchUp) return;
     light.bounce[0] = intensity;
     light.bounce[1] = static_cast<float>(kLevels);
     const double e[3] = {eye.x, eye.y, eye.z};
@@ -131,12 +152,16 @@ bool PassBounce::setup(SceneGpu& gpu) {
     b.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     setLayout_ = b.build(dev);
     if (!setLayout_) return false;
+    // Sets 0 and 1 the frame's camera and lighting (bounce_relight lights
+    // the voxels with the lighting), 2 the bounce light's own.
+    const VkDescriptorSetLayout sets[3] = {gpu.defaults.cameraLayout, gpu.defaults.lightingLayout, setLayout_};
     VkPipelineLayoutCreateInfo li{};
     li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    li.setLayoutCount = 1;
-    li.pSetLayouts = &setLayout_;
+    li.setLayoutCount = 3;
+    li.pSetLayouts = sets;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout_) != VK_SUCCESS) return false;
 
     auto build = [&](const char* entry, VkPipeline& out) {
@@ -151,31 +176,32 @@ bool PassBounce::setup(SceneGpu& gpu) {
         SceneVkShaderModule::destroy(dev, mod);
         return out != VK_NULL_HANDLE;
     };
-    return build("bounce_gather", gather_) && build("bounce_probes", probes_);
+    return build("bounce_gather", gather_) && build("bounce_relight", relight_) && build("bounce_probes", probes_);
 }
 
 void PassBounce::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {gather_, probes_}) {
+    for (VkPipeline p : {gather_, relight_, probes_}) {
         if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
     }
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
-    gather_ = probes_ = VK_NULL_HANDLE;
+    gather_ = relight_ = probes_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
     sampler_ = VK_NULL_HANDLE;
 }
 
 bool PassBounce::active(const SceneFrame& frame) const {
-    return frame.renderer.bounceIntensity() > 0.0f && frame.gpu.bounce.leaving().isValid();
+    return frame.renderer.bounceIntensity() > 0.0f && frame.gpu.bounce.own().isValid();
 }
 
 void PassBounce::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(t.depthSnapshot);
     io.sample(t.gbuffer[2]);
-    io.storage(frame.gpu.bounce.leaving());
+    io.storage(frame.gpu.bounce.own());
+    io.storage(frame.gpu.bounce.body());
 }
 
 void PassBounce::record(SceneFrame& frame) {
@@ -214,6 +240,9 @@ void PassBounce::record(SceneFrame& frame) {
         u.levels[3 * l + 2][3] = held ? 0.0f : 1.0f;
     }
 
+    const uint32_t probeStride = bounce.catchingUp() ? 1u : 8u;
+    u.probePass[0] = static_cast<float>(probeStride);
+    u.probePass[1] = static_cast<float>(view.frameIndex % probeStride);
     const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(&u, sizeof(u));
     VkDescriptorSet set = frame.gpu.device.frameSet(setLayout_);
     if (!ubo.buffer || !set) return;
@@ -222,9 +251,10 @@ void PassBounce::record(SceneFrame& frame) {
     w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
     w.writeImage(1, t.depthSnapshot.view, sampler_);
     w.writeImage(2, t.gbuffer[2].view, sampler_);
-    w.writeImage(3, bounce.leaving().view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    w.writeImage(3, bounce.own().view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     w.writeBuffer(4, bounce.voxels().buffer, bounce.voxels().size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(5, bounce.probes().buffer, bounce.probes().size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeImage(6, bounce.body().view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     w.updateSet(frame.gpu.device.device(), set);
 
     // Nothing held yet: the probes start empty (a probe waits for its
@@ -236,22 +266,31 @@ void PassBounce::record(SceneFrame& frame) {
         render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
-    // The deferred light's leaving light (a fragment stage's storage writes)
-    // and every read of the probes so far this frame, before the gather.
+    // The deferred light's records (a fragment stage's storage writes) and
+    // every read of the probes so far this frame, before the gather.
     render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gather_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &frame.cameraSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 1, 1, &frame.lightingSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 2, 1, &set, 0, nullptr);
     constexpr uint32_t groups = SceneBounce::kVoxels / 4;
     vkCmdDispatch(cmd, groups, groups, groups * SceneBounce::kLevels);
     if (frame.timer) frame.timer->mark(cmd, "bounce:gather");
     render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    // An eighth of the probes, a workgroup each.
+    // Every voxel held lit by the light as it is now (out of view too).
+    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, relight_);
+    vkCmdDispatch(cmd, groups, groups, groups * SceneBounce::kLevels);
+    if (frame.timer) frame.timer->mark(cmd, "bounce:relight");
+    render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    // An eighth of the probes (all, catching up), a workgroup each.
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, probes_);
-    constexpr uint32_t probeGroups = SceneBounce::kProbes * SceneBounce::kProbes * SceneBounce::kProbes / 8;
-    vkCmdDispatch(cmd, probeGroups * SceneBounce::kLevels, 1, 1);
+    constexpr uint32_t perLevel = SceneBounce::kProbes * SceneBounce::kProbes * SceneBounce::kProbes;
+    vkCmdDispatch(cmd, perLevel / probeStride * SceneBounce::kLevels, 1, 1);
+    bounce.caughtUp();
     render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT);

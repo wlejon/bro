@@ -80,28 +80,31 @@ VkDescriptorSetLayout SceneVkDescriptorLayoutBuilder::createLightingLayout(VkDev
                                                                          VkSampler shadowCompareSampler,
                                                                          VkSampler linearSampler) {
     assert(shadowCompareSampler != VK_NULL_HANDLE && linearSampler != VK_NULL_HANDLE);
+    // (Compute too: the bounce light relights its voxels with the lighting,
+    // lighting/bounce.bk's bounce_relight.)
+    constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
     SceneVkDescriptorLayoutBuilder builder;
-    builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, stages);
     // The shadow pages' pool (1) and the frame's overlays in the scratch
     // target (15), bare images compared through binding 16's sampler.
     // Bare images sharing binding 8's sampler: two sampler descriptors for the
     // whole set, so material + custom + lighting stay within 16 per stage.
     for (uint32_t binding = 1; binding <= 7; ++binding)
-        builder.addBinding(binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, linearSampler);
+        builder.addBinding(binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stages);
+    builder.addBinding(8, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stages, linearSampler);
     // The atmosphere's tables (SceneAtmosphere::writeBindings), through the
     // same sampler: transmittance, sky view, the aerial perspective's
     // in-scatter and transmittance, the sky's light.
     for (uint32_t binding = 9; binding <= 13; ++binding)
-        builder.addBinding(binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(14, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(16, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, shadowCompareSampler);
-    builder.addBinding(17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    builder.addBinding(19, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+        builder.addBinding(binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stages);
+    builder.addBinding(14, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
+    builder.addBinding(15, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, stages);
+    builder.addBinding(16, VK_DESCRIPTOR_TYPE_SAMPLER, 1, stages, shadowCompareSampler);
+    builder.addBinding(17, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
+    builder.addBinding(18, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
+    builder.addBinding(19, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
     // The bounce light's probes (SceneBounce).
-    builder.addBinding(20, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(20, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
     return builder.build(device);
 }
 

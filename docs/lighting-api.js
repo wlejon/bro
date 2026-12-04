@@ -264,22 +264,30 @@
 
 /**
  * The bounce light (scene.setBounce): the light the surfaces send onto each
- * other, on by default. Each frame the light leaving the surfaces it shows
- * is gathered into voxels about the camera: four nested levels of 64 voxels
- * a side, each level's voxels twice the size of the last level's. Probes,
- * one every 4 voxels, trace rays through those voxels and keep the light
- * reaching them as L1 spherical harmonics, an eighth of the probes per
- * frame. Every lit surface reads the probes about it as the light from its
- * surroundings, in place of a guess from the sun and the occluders above it.
- * A sunlit red wall reddens the shaded floor in front of it, a lit street
- * lifts the shaded faces across it, and the light bounces again each frame.
- * Only what the camera has seen is gathered, and it keeps what it has seen
- * until its voxel leaves the window. Each voxel keeps a running mean of
- * what it has been seen to send out, and each probe casts the same rays on
- * every update, so a still view settles over about a second. A test that
+ * other, on by default. Each frame, what the surfaces on screen are is
+ * gathered into voxels about the camera: four nested levels of 64 voxels a
+ * side, each level's voxels twice the size of the last level's. A voxel
+ * keeps how solid it is, its normal, diffuse albedo and sky visibility, how
+ * much of the sun reaches it, and its own light (its emission and what
+ * lights other than the sun give it), each a running mean of what it has
+ * been seen to be. Every frame each voxel is lit again by the sun and sky
+ * as they are then and by the bounce light reaching it, so when the light
+ * changes (dusk, night) every voxel changes with it, out of view too, and
+ * each bounce keeps only the albedo's share of the light. Probes, one every
+ * 4 voxels, trace the same rays through the voxels on every update and keep
+ * the light reaching them as L1 spherical harmonics, an eighth of the
+ * probes per frame, or all of them for a few frames when the sun and sky
+ * change by more than twice. Every lit surface reads the probes about it as
+ * the light from its surroundings, in place of a guess from the sun and the
+ * occluders above it. A sunlit red wall reddens the shaded floor in front
+ * of it, and a lit street lifts the shaded faces across it. A still view
+ * holds still; an enclosed lit room takes a second or two to settle its
+ * bounces after it first comes into view. Only what the camera has seen is
+ * gathered, and it is kept until its voxel leaves the window. A test that
  * compares frames pixel for pixel turns the bounce off, because the frames
- * change while the light gathers.
- * Costs about 0.1 ms of GPU time a frame at 1080p.
+ * change while the light gathers. Costs about 0.13 ms of GPU time a frame at
+ * 1080p, plus about 0.1 ms in the deferred light for the records it stores,
+ * and 64 MB for the voxels.
  * @typedef {Object} BounceConfig
  * @property {number} [intensity=1]  Multiplies the bounced light; 0 turns it off.
  * @property {number} [voxel=0.5]  The finest level's voxel size, world units.

@@ -18,10 +18,11 @@ namespace bro::scene::vk {
 
 namespace {
 // Set 2: the G-buffer (0-5), the depth (6), the SSAO visibility (7), the
-// leaving light (8: the frame's).
+// bounce light's records of the surfaces (8, 9: the frame's).
 constexpr uint32_t kDepthBinding = SceneTargets::kGBufferCount;
 constexpr uint32_t kAoBinding = kDepthBinding + 1;
-constexpr uint32_t kLeavingBinding = kAoBinding + 1;
+constexpr uint32_t kOwnBinding = kAoBinding + 1;
+constexpr uint32_t kBodyBinding = kOwnBinding + 1;
 }  // namespace
 
 bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
@@ -32,7 +33,8 @@ bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
     for (uint32_t b = 0; b <= kAoBinding; ++b) {
         builder.addBinding(b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     }
-    builder.addBinding(kLeavingBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(kOwnBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(kBodyBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
 
@@ -70,7 +72,7 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
 void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in) {
     if (in.lightingSets.empty()) return;
     const bool ms = in.multisampled;
-    const bool inject = in.leaving != VK_NULL_HANDLE;
+    const bool inject = in.own != VK_NULL_HANDLE && in.body != VK_NULL_HANDLE;
     if (ms && !inject) return;
     const char* entry = ms ? "deferred_ms_frag" : inject ? "deferred_inject_frag" : "deferred_frag";
     VkShaderModule& fs = ms ? fsMs_ : inject ? fsInject_ : fs_;
@@ -105,7 +107,9 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
                       ms ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     writer.writeImage(kAoBinding, in.ao ? in.ao : defaults_->white.view, defaults_->sampler);
     if (inject) {
-        writer.writeImage(kLeavingBinding, in.leaving, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+        writer.writeImage(kOwnBinding, in.own, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        writer.writeImage(kBodyBinding, in.body, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
                           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     }
     writer.updateSet(device_->device(), set);
@@ -123,10 +127,10 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     }
 }
 
-// The frame's light stores its surfaces' leaving light for the bounce light
-// (and always with MSAA, whose one stage stores it).
+// The frame's light stores its surfaces' records for the bounce light (and
+// always with MSAA, whose one stage stores them).
 bool PassDeferredLight::injects(const SceneFrame& frame) {
-    return frame.gpu.bounce.leaving().isValid() &&
+    return frame.gpu.bounce.own().isValid() &&
            (frame.renderer.bounceIntensity() > 0.0f || frame.gpu.targets.msaa());
 }
 
@@ -134,7 +138,10 @@ void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
-    if (injects(frame)) io.storage(frame.gpu.bounce.leaving());
+    if (injects(frame)) {
+        io.storage(frame.gpu.bounce.own());
+        io.storage(frame.gpu.bounce.body());
+    }
     if (t.msaa()) {
         for (SceneVkImage& g : t.gbufferMsaa) io.sample(g);
         io.hdr({.readOnlyDepth = true});   // (depthMsaa: attached read-only, sampled)
@@ -157,7 +164,10 @@ void PassDeferredLight::record(SceneFrame& frame) {
         in.gbuffer[i] = (in.multisampled ? t.gbufferMsaa[i] : t.gbuffer[i]).view;
     }
     in.depth = in.multisampled ? t.depthMsaa.view : t.depthSnapshot.view;
-    if (injects(frame)) in.leaving = frame.gpu.bounce.leaving().view;
+    if (injects(frame)) {
+        in.own = frame.gpu.bounce.own().view;
+        in.body = frame.gpu.bounce.body().view;
+    }
     in.ao = ao ? ssao_.visibility().view : VK_NULL_HANDLE;
     in.aoIntensity = frame.renderer.ssaoIntensity();
     in.cameraSet = frame.cameraSet;

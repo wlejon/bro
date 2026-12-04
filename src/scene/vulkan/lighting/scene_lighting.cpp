@@ -152,6 +152,7 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
         shadowMapUniform(plan, plan.maps[m], eye, light.shadowMaps[m]);
     gpu.environment.fillLighting(light, renderer);
     gpu.atmosphere.fill(light.atm, eye);
+    gpu.bounce.follow(light);
     gpu.bounce.fillLighting(light, eye, renderer.bounceIntensity());
     return light;
 }

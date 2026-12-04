@@ -103,7 +103,7 @@ fn bounce_tag(first: f32, cell: vec3<i32>) -> f32 {
 // whether they lie in front of the surface (one behind it sees the other
 // side of what the surface is on) and by their validity (one inside a solid
 // sees only its inside).
-fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let levels = lighting.bounce.y as i32;
     var acc: vec3<f32> = vec3<f32>(0.0);
     var remain: f32 = 1.0;
@@ -186,7 +186,8 @@ pub fn open_sky_irradiance(pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         return atmosphere::sh_irradiance(atmosphere::sky_light_sh(lighting.atm, atm_sky_light, linear, pos), n);
     }
     if (lighting.ibl_params.x > 0.5) {
-        let e = irradiance_map.sample(linear, rotate_y(n, lighting.ibl_params.z)).xyz;
+        // (Its level 0, explicitly: compute stages read it too.)
+        let e = irradiance_map.sample_lod(linear, rotate_y(n, lighting.ibl_params.z), 0.0).xyz;
         return (e + lighting.ground_bounce.xyz * (0.5 - 0.5 * n.y)) * lighting.ibl_params.y;
     }
     return lighting.ambient_color.xyz;
@@ -714,7 +715,7 @@ fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> v
 // normal, so a surface belongs to the side it faces. A roof facing up out of
 // a volume reaching to it is outdoors; the ceiling a centimetre under it,
 // facing down, is in.
-fn eval_enclosure_at(pos: vec3<f32>, n: vec3<f32>) -> local_lighting::Enclosure {
+pub fn eval_enclosure_at(pos: vec3<f32>, n: vec3<f32>) -> local_lighting::Enclosure {
     return eval_enclosure(pos + n * 0.05);
 }
 
@@ -786,11 +787,27 @@ pub fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 
 }
 
 pub fn direct_light(s: Surface) -> vec3<f32> {
+    return direct_light_split(s).all;
+}
+
+// A surface's direct light, with the sun's share of it apart and how much of
+// the sun reaches it (its shadow, its enclosure's and occluders' share; 1
+// where it faces away and none was looked up): the bounce light keeps the
+// rest as the surface's own and lights it with the sun as the sun is now.
+pub struct Direct {
+    all: vec3<f32>,
+    sun: vec3<f32>,
+    sun_vis: f32,
+}
+
+pub fn direct_light_split(s: Surface) -> Direct {
     let n = s.normal;
     let v = s.view;
     let n_dot_v = max(dot(n, v), 0.0001);
     let f0 = mix(vec3<f32>(0.04, 0.04, 0.04), s.base_color, s.metallic);
     var lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    var sun_lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    var sun_vis: f32 = 1.0;
     let has_enc = lighting.local_params.y > 0.5;
     let enc_sun = has_enc ? eval_enclosure_at(s.position, n).sun_vis : 1.0;
     let sun_i = sun_index();
@@ -825,15 +842,22 @@ pub fn direct_light(s: Surface) -> vec3<f32> {
         }
         if i == sun_i {
             radiance *= enc_sun;
-            if enc_sun <= 0.0 { continue; }
+            if enc_sun <= 0.0 {
+                sun_vis = 0.0;
+                continue;
+            }
         }
         if i == sun {
             radiance *= s.sun_visibility;
-            if s.sun_visibility <= 0.0 { continue; }
+            if s.sun_visibility <= 0.0 {
+                sun_vis = 0.0;
+                continue;
+            }
         }
+        var c: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
         if s.two_sided && s.subsurface > 0.0 && s.translucency <= 0.0 {
             let wrap = max(0.0, dot(-n, l) + s.subsurface) * s.subsurface;
-            lo += s.base_color * radiance * wrap * 0.6;
+            c += s.base_color * radiance * wrap * 0.6;
         }
         let leafy = s.translucency > 0.0;
         let nl = dot(n, l);
@@ -848,22 +872,29 @@ pub fn direct_light(s: Surface) -> vec3<f32> {
             let back = pow(max(dot(-v, l), 0.0), 3.0);
             let amount = s.translucency * through * (0.1 + 0.9 * back);
             let tcol = sqrt(max(s.base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
-            lo += tcol * radiance * amount * leaf_shadow;
+            c += tcol * radiance * amount * leaf_shadow;
         }
 
         let n_dot_l = max(nl, 0.0);
         let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
-        if diff_nl <= 0.0 { continue; }
-
-        var shadow: f32 = 1.0;
-        if leafy {
-            shadow = leaf_shadow;
-        } else if s.receives_shadow {
-            shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
+        if diff_nl > 0.0 {
+            var shadow: f32 = 1.0;
+            if leafy {
+                shadow = leaf_shadow;
+            } else if s.receives_shadow {
+                shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
+            }
+            c += shadow * local_lighting::eval_pbr_light(
+                n, v, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
+                l, diff_nl, n_dot_l, radiance);
+            if i == sun_i {
+                sun_vis = shadow * enc_sun * select(i == sun, s.sun_visibility, 1.0);
+            }
         }
-        lo += shadow * local_lighting::eval_pbr_light(
-            n, v, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
-            l, diff_nl, n_dot_l, radiance);
+        lo += c;
+        if i == sun_i {
+            sun_lo += c;
+        }
     }
 
     let local_count = min(lighting.local_params.x as i32, local_lighting::MAX_LOCAL_LIGHTS);
@@ -889,7 +920,7 @@ pub fn direct_light(s: Surface) -> vec3<f32> {
             }
         }
     }
-    return lo;
+    return Direct { all: lo, sun: sun_lo, sun_vis: sun_vis };
 }
 
 fn probe_radiance(pos: vec3<f32>, r: vec3<f32>, rough: f32) -> vec4<f32> {

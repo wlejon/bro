@@ -160,19 +160,25 @@ pub fn position(fc: vec2<f32>, d: f32) -> vec3<f32> {
 // reflection (its light with no body: black, a dielectric's 4 % at normal
 // incidence and more at grazing) whole over what shows through.
 pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<f32> {
-    return light_leaving(s, pos, occlusion, blended).color;
+    return light_voxel(s, pos, occlusion, blended).color;
 }
 
-// light's colour, and the light leaving the surface before the air and the
-// shade map (what the bounce light gathers: lighting/bounce.bk).
+// light's colour, and what the bounce light's voxels keep of the surface
+// (lighting/bounce.bk), which lights them again each frame from the sun and
+// sky as they are then: `own` rgb the light it sends of its own (its
+// emission, and the light lights other than the sun give it; before the air
+// and the shade map), w the share of the sun that reaches it; `body` rgb its
+// diffuse albedo, w its sky visibility. An UNLIT surface has no body.
 pub struct Lit {
     color: vec4<f32>,
-    leaving: vec3<f32>,
+    own: vec4<f32>,
+    body: vec4<f32>,
 }
 
-pub fn light_leaving(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> Lit {
+pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> Lit {
     let flags = s.flags;
-    var leaving: vec3<f32> = s.emissive;
+    var own: vec4<f32> = vec4<f32>(s.emissive, 0.0);
+    var body: vec4<f32> = vec4<f32>(0.0);
     let cam_dist = length(pos);
     let view = pos * (-1.0 / max(cam_dist, 1e-6));
     let air = lighting::air(pos, cam_dist);
@@ -204,8 +210,10 @@ pub fn light_leaving(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) 
             occluder_sun: s.occluder_sun,
             sun_diffuse: s.sun_diffuse,
         };
-        color = lighting::direct_light(ls) + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
-        leaving = color;
+        let direct = lighting::direct_light_split(ls);
+        color = direct.all + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
+        own = vec4<f32>(s.emissive + direct.all - direct.sun, direct.sun_vis);
+        body = vec4<f32>(s.base_color * (1.0 - s.metallic), s.sky_visibility);
         color = (color * air.transmittance + air.inscatter) * s.shade;
         if ((flags & REFLECTANCE) != 0u) {
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
@@ -234,5 +242,5 @@ pub fn light_leaving(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) 
         }
     }
     return Lit { color: vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), alpha),
-                 leaving: min(leaving, vec3<f32>(scene::HDR_MAX)) };
+                 own: vec4<f32>(min(own.xyz, vec3<f32>(scene::HDR_MAX)), own.w), body: body };
 }
