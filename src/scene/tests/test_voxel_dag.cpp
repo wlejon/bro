@@ -128,7 +128,7 @@ void testSpirvVerification() {
         }
     }
 
-    for (const char* entry : {"voxeldag_vert", "voxeldag_frag", "voxeldag_indirect_frag"}) {
+    for (const char* entry : {"voxeldag_vert", "voxeldag_frag"}) {
         scene::vk::KernelHookStage stage;
         std::string err;
         const bool compiled = scene::vk::compileKernelVoxelDagStage(entry, stage, err);

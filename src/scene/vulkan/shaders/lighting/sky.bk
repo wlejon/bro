@@ -74,11 +74,6 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
     set_frag_output(0, sky_atmosphere_color(in_world_dir, frag_coord().xy));
 }
 
-@fragment fn sky_atmosphere_indirect_frag(@location(0) in_world_dir: vec3<f32>) {
-    set_frag_output(0, sky_atmosphere_color(in_world_dir, frag_coord().xy));
-    set_frag_output(1, vec4<f32>(0.0));
-}
-
 fn skybox_color(in_world_dir: vec3<f32>) -> vec4<f32> {
     let d = lighting::rotate_y(normalize(in_world_dir), lighting.ibl_params.z);
     return vec4<f32>(lighting::sky_map.sample(lighting::linear, d).xyz * lighting.ibl_params.y, 1.0);
@@ -86,11 +81,6 @@ fn skybox_color(in_world_dir: vec3<f32>) -> vec4<f32> {
 
 @fragment fn skybox_frag(@location(0) in_world_dir: vec3<f32>) {
     set_frag_output(0, skybox_color(in_world_dir));
-}
-
-@fragment fn skybox_indirect_frag(@location(0) in_world_dir: vec3<f32>) {
-    set_frag_output(0, skybox_color(in_world_dir));
-    set_frag_output(1, vec4<f32>(0.0));
 }
 
 fn h21(p: vec2<f32>) -> f32 {
@@ -157,9 +147,4 @@ fn starfield_color(in_world_dir: vec3<f32>, sky: SkyPush) -> vec4<f32> {
 
 @fragment fn starfield_frag(@location(0) in_world_dir: vec3<f32>, sky: SkyPush) {
     set_frag_output(0, starfield_color(in_world_dir, sky));
-}
-
-@fragment fn starfield_indirect_frag(@location(0) in_world_dir: vec3<f32>, sky: SkyPush) {
-    set_frag_output(0, starfield_color(in_world_dir, sky));
-    set_frag_output(1, vec4<f32>(0.0));
 }

@@ -7,9 +7,10 @@
 //
 // The HDR scope renders into SceneTargets' HDR colour and depth (their MSAA
 // twins when multisampled, resolved into the single-sample images at the end
-// of a scope) and, when a pass asks for them, the sub-pixel mark and the
-// indirect-light attachment. The first scope of a frame clears colour to transparent black
-// and depth to the far plane; later scopes load what the earlier ones left.
+// of a scope), or for the opaque passes into the G-buffer and depth. The
+// first scope of a frame clears depth to the far plane, the first to attach
+// the colour clears it to transparent black and the first to attach the
+// G-buffer clears it to zero; later scopes load what the earlier ones left.
 // Closing a scope makes everything it wrote — resolves included — visible to
 // whatever comes next.
 //
@@ -53,9 +54,10 @@ private:
 
     std::vector<std::unique_ptr<ScenePass>> passes_;
     bool scopeOpen_ = false;
-    bool scopeIndirect_ = false;
+    bool scopeGBuffer_ = false;
     bool firstScope_ = true;
-    bool indirectCleared_ = false;
+    bool hdrCleared_ = false;
+    bool gbufferCleared_ = false;
 };
 
 }  // namespace bro::scene::vk

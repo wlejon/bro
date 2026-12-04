@@ -333,12 +333,25 @@ VkDescriptorSet lightingSetFor(SceneFrame& frame, const ProbeLighting* probe, co
     if (auto it = frame.lightingSets.find(key); it != frame.lightingSets.end()) return it->second;
 
     SceneLightingUniforms light = frame.lighting;
-    if (probe) setProbe(light, *probe->node, probe->mipLevels, frame.view.eye);
+    // A probe's slot (its index in frame.probeLightingSets, plus one): the
+    // G-buffer keeps it, and the deferred light lights the pixel with a set
+    // carrying that probe.
+    size_t slot = 0;
+    if (probe) {
+        setProbe(light, *probe->node, probe->mipLevels, frame.view.eye);
+        const auto it = std::find(frame.probeSlotNodes.begin(), frame.probeSlotNodes.end(), probe->node->id());
+        slot = static_cast<size_t>(it - frame.probeSlotNodes.begin()) + 1;
+        light.probeParams[3] = static_cast<float>(slot);
+    }
     const SceneVkImage* shadeImage = shade ? frame.gpu.resources.shadeMap(*shade) : nullptr;
     if (shadeImage) setShade(light, *shade, frame.view.eye);
     const LocalLightingBuffers local{frame.localLightsBuf, frame.interiorVolumesBuf, frame.lightTilesBuf};
     VkDescriptorSet set = writeLightingSet(frame.gpu, light, probe ? probe->view : VK_NULL_HANDLE, shadeImage, &local);
     frame.lightingSets.emplace(key, set);
+    if (slot > frame.probeSlotNodes.size()) {
+        frame.probeSlotNodes.push_back(probe->node->id());
+        frame.probeLightingSets.push_back(set);
+    }
     return set;
 }
 

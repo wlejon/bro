@@ -260,8 +260,7 @@ bool PassVoxelDag::setup(SceneGpu& gpu) {
 
     vs_ = createKernelStageModule(dev, "draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, "voxeldag_vert");
     fs_ = createKernelStageModule(dev, "draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, "voxeldag_frag");
-    fsIndirect_ = createKernelStageModule(dev, "draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, "voxeldag_indirect_frag");
-    return vs_ != VK_NULL_HANDLE && fs_ != VK_NULL_HANDLE && fsIndirect_ != VK_NULL_HANDLE;
+    return vs_ != VK_NULL_HANDLE && fs_ != VK_NULL_HANDLE;
 }
 
 void PassVoxelDag::cleanup(SceneGpu& gpu) {
@@ -274,8 +273,7 @@ void PassVoxelDag::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyBuffer(dummyBuf_);
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
-    SceneVkShaderModule::destroy(dev, fsIndirect_);
-    vs_ = fs_ = fsIndirect_ = VK_NULL_HANDLE;
+    vs_ = fs_ = VK_NULL_HANDLE;
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (set2Layout_) vkDestroyDescriptorSetLayout(dev, set2Layout_, nullptr);
     layout_ = VK_NULL_HANDLE;
@@ -296,7 +294,7 @@ bool PassVoxelDag::active(const SceneFrame& frame) const {
 }
 
 void PassVoxelDag::declare(const SceneFrame& frame, PassIO& io) const {
-    io.hdr({.indirect = frame.ssao});
+    io.hdr({.gbuffer = true});
     io.sample(frame.gpu.targets.depthSnapshot);
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
@@ -331,15 +329,10 @@ void PassVoxelDag::record(SceneFrame& frame) {
     }
     if (worlds.empty()) return;
 
-    const bool hasIndirect = frame.hdrTarget.colorCount > 1;
-    const uint64_t variant = hasIndirect ? 1u : 0u;
-    VkShaderModule chosenFs = hasIndirect ? fsIndirect_ : fs_;
-    const char* fsEntry = hasIndirect ? "voxeldag_indirect_frag" : "voxeldag_frag";
-
-    VkPipeline pipeline = pipelines_.get(variant, frame.hdrTarget, [&] {
+    VkPipeline pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
         SceneVkPipelineBuilder b;
         b.setLabel("voxeldag")
-         .setShaderStages(vs_, chosenFs, "voxeldag_vert", fsEntry)
+         .setShaderStages(vs_, fs_, "voxeldag_vert", "voxeldag_frag")
          .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
          .setPolygonMode(VK_POLYGON_MODE_FILL)
          .setCullMode(VK_CULL_MODE_NONE)

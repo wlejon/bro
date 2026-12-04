@@ -20,8 +20,8 @@
 namespace bro::scene::vk {
 
 void PassOpaque::declare(const SceneFrame& frame, PassIO& io) const {
-    io.hdr({.indirect = frame.ssao});
-    // (Its draws light through the shadow pages' pool and overlays.)
+    io.hdr({.gbuffer = true});
+    // (A hook may read the shadow pages' pool and overlays.)
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
 }
@@ -73,7 +73,7 @@ bool PassOpaqueLate::active(const SceneFrame& frame) const {
 }
 
 void PassOpaqueLate::declare(const SceneFrame& frame, PassIO& io) const {
-    io.hdr({.indirect = frame.ssao});
+    io.hdr({.gbuffer = true});
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.scratch);
 }

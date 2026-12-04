@@ -468,13 +468,14 @@ int main() {
     assert(targets.ensure(allocator, 32, 16, samples, true));
     assert(targets.ldr.format == SceneTargets::kHdrOutputFormat && targets.ldrBytes() == 8);
     assert(targets.ensure(allocator, 32, 16, samples, false));
-    assert(targets.ensureIndirect(allocator) && targets.indirect.isValid());
-    const TargetFormat hdr = targets.hdrTarget(true);
-    assert(hdr.colorCount == 2 && hdr.samples == samples && hdr.depth == SceneTargets::kDepthFormat);
-    assert(SceneTargets::carriesIndirect(hdr));
+    for (const SceneVkImage& g : targets.gbuffer) assert(g.isValid() && g.width == 32);
+    const TargetFormat gbuf = targets.hdrTarget(true);
+    assert(gbuf.colorCount == SceneTargets::kGBufferCount && gbuf.samples == samples &&
+           gbuf.depth == SceneTargets::kDepthFormat);
+    assert(SceneTargets::isGBuffer(gbuf));
     const TargetFormat plain = targets.hdrTarget(false);
-    assert(plain.colorCount == 1 && !SceneTargets::carriesIndirect(plain));
-    assert(plain.key() != hdr.key());
+    assert(plain.colorCount == 1 && !SceneTargets::isGBuffer(plain));
+    assert(plain != gbuf);
     targets.cleanup(allocator);
     std::cout << "PASSED" << std::endl;
 
@@ -487,7 +488,8 @@ int main() {
         static constexpr const char* kMeshEntries[] = {
             "mesh_vert", "mesh_instanced_vert", "mesh_skinned_vert",
             "mesh_scatter_vert", "mesh_tube_vert", "mesh_veg_vert", "mesh_instanced_veg_vert",
-            "mesh_frag", "mesh_cuts_frag", "mesh_indirect_frag", "mesh_indirect_cuts_frag",
+            "mesh_frag", "mesh_cuts_frag", "mesh_gbuf_frag", "mesh_gbuf_cuts_frag",
+            "mesh_veg_gbuf_frag", "mesh_bark_gbuf_frag",
             "mesh_veg_frag", "mesh_bark_frag",
         };
         for (const char* entry : kMeshEntries) {

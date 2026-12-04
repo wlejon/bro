@@ -10,6 +10,7 @@ module mesh;
 
 import scene;
 import lighting;
+import gbuffer;
 import vegetation;
 import procedural;
 import bark;
@@ -113,7 +114,6 @@ pub struct Surface {
 
 pub struct FragOut {
     color: vec4<f32>,
-    indirect: vec4<f32>,
 }
 
 pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
@@ -372,6 +372,19 @@ pub fn cost_heatmap(t_in: f32) -> vec3<f32> {
 pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
                      base_color: vec3<f32>, roughness: f32, metallic: f32,
                      id_rgb: vec3<f32>, s: Surface, world_pos: vec3<f32>) -> vec3<f32> {
+    // 11..14, the sun's shadow as a surface looks it up (lighting::shadow_debug).
+    let dv = scene::debug_view();
+    if (lighting::is_shadow_debug(dv)) {
+        return lighting::shadow_debug(dv, world_pos, n);
+    }
+    return debug_material(debug_col, n, view, base_color, roughness, metallic, id_rgb, s, world_pos);
+}
+
+// The debug views a surface's own fields answer: all but the shadow's,
+// which the lighting answers (lighting::shadow_debug).
+pub fn debug_material(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
+                      base_color: vec3<f32>, roughness: f32, metallic: f32,
+                      id_rgb: vec3<f32>, s: Surface, world_pos: vec3<f32>) -> vec3<f32> {
     let dv = scene::debug_view();
     // The surface's other fields as its hook left them (what an impostor's
     // bake captures, impostor.js): 8 sky_visibility, 9 leaf, 10 view_depth
@@ -385,51 +398,6 @@ pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
     if (dv == 10) {
         let z = -scene::view_pos(world_pos).z;
         return vec3<f32>(clamp((z - scene::camera.viewport.z) / max(scene::camera.viewport.w - scene::camera.viewport.z, 1e-6), 0.0, 1.0));
-    }
-    // The sun's shadow, as direct_light looks it up (lighting::sun_shadow_trace):
-    // 11 shadow (its visibility; a face turned from the sun reads 0), 12
-    // shadow_level (the level read, a hue each from level 0's red, dim
-    // where it is the level wanted, bright where it fell back to another
-    // whose page is in, black with no lookup), 13 shadow_overlay (the moving
-    // casters' factor: green its visibility, red where the level read has no
-    // overlay page, blue where it is read at a coarser level than the cached
-    // depth's).
-    // 14 shadow_texel: screen pixels a texel of the level read covers on the
-    // surface (the most along any direction): green at 1 or under (each
-    // pixel its own texel or finer), yellow at 2, red at 4, magenta at 8 and
-    // over, where an edge stair-steps and crawls as the eye moves.
-    if (dv == 14) {
-        let tc = lighting::sun_texel0(world_pos);
-        let fp = max(length(dpdx(tc)), length(dpdy(tc)));
-        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), normalize(n));
-        if (t.level < 0 || fp <= 0.0) {
-            return vec3<f32>(0.0);
-        }
-        let px = exp2(t.level as f32) / fp;
-        let k = clamp(log2(max(px, 1e-6)) / 3.0, 0.0, 1.0);
-        let c = select(k < 0.333, mix(vec3<f32>(0.1, 0.8, 0.1), vec3<f32>(0.9, 0.9, 0.1), k * 3.0),
-                       select(k < 0.667, mix(vec3<f32>(0.9, 0.9, 0.1), vec3<f32>(0.9, 0.1, 0.1), (k - 0.333) * 3.0),
-                              mix(vec3<f32>(0.9, 0.1, 0.1), vec3<f32>(0.9, 0.1, 0.9), (k - 0.667) * 3.0)));
-        return select(px <= 1.0, vec3<f32>(0.1, 0.5, 0.1), c);
-    }
-    if (dv == 11 || dv == 12 || dv == 13) {
-        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), normalize(n));
-        if (dv == 11) {
-            return vec3<f32>(clamp(t.s, 0.0, 1.0));
-        }
-        if (dv == 12) {
-            if (t.level < 0) {
-                return vec3<f32>(0.0);
-            }
-            let h = fract((t.level as f32) * 0.13);
-            let hue = clamp(abs(fract(vec3<f32>(h, h + 0.6667, h + 0.3333)) * 6.0 - vec3<f32>(3.0)) - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0));
-            return select(t.level == t.want, hue * 0.45, hue);
-        }
-        if (t.want < 0) {
-            return vec3<f32>(0.0);
-        }
-        return vec3<f32>(select(t.ov_level < 0, 0.8, 0.0), clamp(t.overlay, 0.0, 1.0) * 0.8,
-                         select(t.ov_level > t.level, 0.6, 0.0));
     }
     if (dv == 6 || dv == 7) {
         return id_rgb;
@@ -537,7 +505,6 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
         }
         return FragOut {
             color: vec4<f32>(min(color, vec3<f32>(scene::HDR_MAX)), out_a),
-            indirect: vec4<f32>(0.0),
         };
     }
 
@@ -566,12 +533,11 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
         sun_diffuse: clamp(s_in.sun_diffuse, 0.0, 1.0),
     };
 
-    var indirect: vec3<f32> = lighting::ambient(ls);
+    var ao: f32 = veg_ao;
     if ((fl & OCCLUSION_MAP) != 0u) {
-        indirect *= occlusion_map.sample(in_uv).x;
+        ao *= occlusion_map.sample(in_uv).x;
     }
-    indirect *= veg_ao;
-    var color: vec3<f32> = lighting::direct_light(ls) + indirect + s_in.emissive;
+    var color: vec3<f32> = lighting::direct_light(ls) + lighting::ambient(ls) * ao + s_in.emissive;
     // A blended surface's reflection: its light with no body (black, a
     // dielectric's 4 % at normal incidence and more at grazing), written
     // whole over what shows through rather than thinned by alpha.
@@ -593,13 +559,10 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
     }
 
     color = color * air.transmittance + air.inscatter;
-    indirect *= air.transmittance;
     alpha = mix(alpha, 0.0, air.fade);
 
     if ((fl & SHADE_MAP) != 0u && lighting::lighting.shade_origin.w > 0.5) {
-        let shade = lighting::cell_shade(world_pos, geom_n);
-        color *= shade;
-        indirect *= shade;
+        color *= lighting::cell_shade(world_pos, geom_n);
     }
     if ((fl & TRANSLUCENT) != 0u) {
         let r = min(reflection * air.transmittance, color);
@@ -608,7 +571,6 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
 
     if (scene::debug_view() != 0) {
         color = debug_pixel(s_in.debug, ls.normal, ls.view, ls.base_color, ls.roughness, ls.metallic, push.emissive.xyz, s_in, world_pos);
-        indirect = vec3<f32>(0.0);
         if (scene::debug_view() == 6) {
             alpha = 1.0;
         } else if (scene::debug_view() == 7) {
@@ -628,7 +590,6 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
     let hdr_max = vec3<f32>(scene::HDR_MAX);
     return FragOut {
         color: vec4<f32>(min(color, hdr_max), alpha),
-        indirect: vec4<f32>(min(indirect, hdr_max), 0.0),
     };
 }
 
@@ -695,6 +656,119 @@ pub fn shade_veg(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: 
 pub fn shade_bark(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
                   in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
                   in_inst_color: vec4<f32>, in_veg_shade: vec4<f32>, front_in: bool) -> FragOut {
+    let b = bark_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_in);
+    return finish_surface(push, world_pos, normalize(in_normal), in_uv, b.s, in_veg_shade.w < 0.0, b.ao);
+}
+
+// The opaque surfaces' G-buffer (common/gbuffer.bk), lit by the deferred
+// pass (lighting/deferred.bk) as finish_surface lights a forward one.
+pub fn gbuffer_builtin(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
+                       in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
+                       in_inst_color: vec4<f32>, front_facing: bool) -> gbuffer::Out {
+    let s = prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing);
+    return gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
+}
+
+pub fn gbuffer_veg(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
+                   in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
+                   in_inst_color: vec4<f32>, in_veg_shade: vec4<f32>, front_in: bool) -> gbuffer::Out {
+    let s = shade_veg_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_in);
+    return gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, in_veg_shade.w < 0.0, abs(in_veg_shade.w));
+}
+
+pub fn gbuffer_bark(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
+                    in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
+                    in_inst_color: vec4<f32>, in_veg_shade: vec4<f32>, front_in: bool) -> gbuffer::Out {
+    let b = bark_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_in);
+    return gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, b.s, in_veg_shade.w < 0.0, b.ao);
+}
+
+// What finish_surface lights, as the deferred pass reads it back: the
+// surface's fields, its flags, the indirect light's occlusion (an occlusion
+// map's and a plant's) and the shade map's factor; a debug view a surface's
+// own fields answer is its final pixel (gbuffer::FINAL).
+pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv: vec2<f32>,
+                       s_in: Surface, veg_leaf: bool, veg_ao: f32) -> gbuffer::Out {
+    let fl = flags(push);
+    let dv = scene::debug_view();
+    let n = normalize(s_in.normal);
+    let unlit = (fl & UNLIT) != 0u;
+    if (dv != 0 && !lighting::is_shadow_debug(dv)) {
+        let view = normalize(-world_pos);
+        let color = select(unlit,
+                           debug_material(s_in.debug, geom_n, view, s_in.base_color, s_in.roughness, s_in.metallic, push.emissive.xyz, s_in, world_pos),
+                           debug_material(s_in.debug, n, view, s_in.base_color, clamp(s_in.roughness, 0.04, 1.0), clamp(s_in.metallic, 0.0, 1.0), push.emissive.xyz, s_in, world_pos));
+        var alpha: f32 = s_in.alpha;
+        if (dv == 6) {
+            alpha = 1.0;
+        } else if (dv == 7) {
+            alpha = select(s_in.alpha >= 0.015, 1.0, 0.0);
+        } else if ((fl & REFLECTANCE) != 0u && (fl & COVERAGE) == 0u) {
+            alpha = 0.0;
+        }
+        return gbuffer::final_pixel(color, alpha);
+    }
+    var shade: f32 = 1.0;
+    if ((fl & SHADE_MAP) != 0u && lighting::lighting.shade_origin.w > 0.5) {
+        shade = lighting::cell_shade(world_pos, geom_n);
+    }
+    var gflags: u32 = 0u;
+    if ((fl & RECEIVES_SHADOW) != 0u) {
+        gflags = gflags | gbuffer::RECEIVES_SHADOW;
+    }
+    if ((fl & TWO_SIDED) != 0u) {
+        gflags = gflags | gbuffer::TWO_SIDED;
+    }
+    if (unlit) {
+        gflags = gflags | gbuffer::UNLIT;
+        if ((fl & DISPLAY) != 0u) {
+            gflags = gflags | gbuffer::DISPLAY;
+        }
+    } else if ((fl & REFLECTANCE) != 0u && (fl & COVERAGE) == 0u) {
+        gflags = gflags | gbuffer::REFLECTANCE;
+    }
+    if (veg_leaf || s_in.leaf > 0.5) {
+        gflags = gflags | gbuffer::LEAF;
+    }
+    gflags = gflags | (((lighting::lighting.probe_params.w + 0.5) as u32) << gbuffer::PROBE_SHIFT);
+    var ao: f32 = veg_ao;
+    if ((fl & OCCLUSION_MAP) != 0u) {
+        ao *= occlusion_map.sample(in_uv).x;
+    }
+    // (Unlit: the colour is the emissive, seen through the air; an unlit
+    // reflective surface's alpha is no SSR mask.)
+    var alpha: f32 = s_in.alpha;
+    if (unlit && (fl & REFLECTANCE) != 0u) {
+        alpha = 0.0;
+    }
+    let sky_n = dot(s_in.sky_normal, s_in.sky_normal) > 0.0001 ? normalize(s_in.sky_normal) : n;
+    return gbuffer::encode(gbuffer::Surface {
+        emissive: select(unlit, s_in.base_color, s_in.emissive),
+        alpha: alpha,
+        base_color: select(unlit, vec3<f32>(0.0), s_in.base_color),
+        ao: clamp(ao, 0.0, 1.0),
+        normal: n,
+        sky_normal: sky_n,
+        metallic: clamp(s_in.metallic, 0.0, 1.0),
+        roughness: clamp(s_in.roughness, 0.04, 1.0),
+        sun_visibility: clamp(s_in.sun_visibility, 0.0, 1.0),
+        sky_visibility: clamp(s_in.sky_visibility, 0.0, 1.0),
+        occluder_sun: clamp(s_in.occluder_sun, 0.0, 1.0),
+        sun_diffuse: clamp(s_in.sun_diffuse, 0.0, 1.0),
+        subsurface: clamp(s_in.subsurface, 0.0, 1.0),
+        shade: clamp(shade, 0.0, 1.0),
+        flags: gflags,
+    });
+}
+
+pub struct BarkSurface {
+    s: Surface,
+    ao: f32,
+}
+
+pub fn bark_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
+                    in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
+                    in_inst_color: vec4<f32>, in_veg_shade: vec4<f32>, front_in: bool) -> BarkSurface {
     let s0 = shade_veg_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_in);
     var base_color: vec3<f32> = s0.base_color;
     var normal: vec3<f32> = s0.normal;
@@ -724,5 +798,5 @@ pub fn shade_bark(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv:
         leaf: s0.leaf,
         subsurface: s0.subsurface,
     };
-    return finish_surface(push, world_pos, normalize(in_normal), in_uv, s, in_veg_shade.w < 0.0, veg_ao);
+    return BarkSurface { s: s, ao: veg_ao };
 }

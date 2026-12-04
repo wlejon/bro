@@ -1,0 +1,126 @@
+// The opaque surfaces' G-buffer: what a mesh or a voxel region's fragment
+// leaves for the deferred lighting pass (lighting/deferred.bk) to light, one
+// attachment a location (SceneTargets::gbufferTarget):
+//
+//   0  RGBA16F    emissive rgb (light added whole), alpha (the coverage
+//                 alpha-to-coverage reads, and what the pixel's alpha becomes)
+//   1  RGBA8 sRGB base colour rgb, a: the indirect light's occlusion (an
+//                 occlusion map's, a plant's)
+//   2  RGBA16F    the shading normal and the sky normal, each octahedral
+//   3  RGBA8      metallic, roughness, sun visibility, sky visibility
+//   4  RGBA8      occluder sun, sun diffuse, subsurface, shade (the shade
+//                 map's factor, 1 off it)
+//   5  R16_UINT   flags, and in bits 8..15 the reflection probe slot of the
+//                 lighting set it was drawn with (lighting.probe_params.w; 0
+//                 the frame's own), which the pass lights it with
+//
+// With FINAL, location 0 is the pixel itself (a debug view's colour and
+// alpha), written as it is.
+module gbuffer;
+
+pub const PROBE_SHIFT: u32 = 8u;
+
+pub const RECEIVES_SHADOW: u32 = 1u;
+pub const TWO_SIDED: u32 = 2u;
+// Lit as foliage: translucency from its subsurface, wrapped diffuse.
+pub const LEAF: u32 = 4u;
+// No light: the emissive is its colour, seen through the air.
+pub const UNLIT: u32 = 8u;
+// Unlit and encoded to sRGB as it is written (a display's pixels).
+pub const DISPLAY: u32 = 16u;
+// Alpha is the reflection mask SSR reads, from the surface's Fresnel.
+pub const REFLECTANCE: u32 = 32u;
+pub const FINAL: u32 = 64u;
+
+pub struct Surface {
+    emissive: vec3<f32>,
+    alpha: f32,
+    base_color: vec3<f32>,
+    ao: f32,
+    normal: vec3<f32>,
+    sky_normal: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    sun_visibility: f32,
+    sky_visibility: f32,
+    occluder_sun: f32,
+    sun_diffuse: f32,
+    subsurface: f32,
+    shade: f32,
+    flags: u32,
+}
+
+pub struct Out {
+    g0: vec4<f32>,
+    g1: vec4<f32>,
+    g2: vec4<f32>,
+    g3: vec4<f32>,
+    g4: vec4<f32>,
+    flags: u32,
+}
+
+fn sign_nz(v: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(select(v.x >= 0.0, 1.0, -1.0), select(v.y >= 0.0, 1.0, -1.0));
+}
+
+// A unit vector as two numbers in [-1, 1] (octahedral).
+pub fn oct_encode(n: vec3<f32>) -> vec2<f32> {
+    let p = n.xy * (1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-8));
+    if (n.z >= 0.0) {
+        return p;
+    }
+    return (vec2<f32>(1.0, 1.0) - abs(vec2<f32>(p.y, p.x))) * sign_nz(p);
+}
+
+pub fn oct_decode(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-z, 0.0);
+    let x = e.x + select(e.x >= 0.0, -t, t);
+    let y = e.y + select(e.y >= 0.0, -t, t);
+    return normalize(vec3<f32>(x, y, z));
+}
+
+pub fn encode(s: Surface) -> Out {
+    let n = oct_encode(s.normal);
+    let sn = oct_encode(s.sky_normal);
+    return Out {
+        g0: vec4<f32>(s.emissive, s.alpha),
+        g1: vec4<f32>(s.base_color, s.ao),
+        g2: vec4<f32>(n.x, n.y, sn.x, sn.y),
+        g3: vec4<f32>(s.metallic, s.roughness, s.sun_visibility, s.sky_visibility),
+        g4: vec4<f32>(s.occluder_sun, s.sun_diffuse, s.subsurface, s.shade),
+        flags: s.flags,
+    };
+}
+
+// The final pixel (FINAL): a debug view's colour and alpha.
+pub fn final_pixel(color: vec3<f32>, alpha: f32) -> Out {
+    return Out {
+        g0: vec4<f32>(color, alpha),
+        g1: vec4<f32>(0.0),
+        g2: vec4<f32>(0.0),
+        g3: vec4<f32>(0.0),
+        g4: vec4<f32>(0.0),
+        flags: FINAL,
+    };
+}
+
+pub fn decode(g0: vec4<f32>, g1: vec4<f32>, g2: vec4<f32>, g3: vec4<f32>, g4: vec4<f32>, flags: u32) -> Surface {
+    return Surface {
+        emissive: g0.xyz,
+        alpha: g0.w,
+        base_color: g1.xyz,
+        ao: g1.w,
+        normal: oct_decode(g2.xy),
+        sky_normal: oct_decode(g2.zw),
+        metallic: g3.x,
+        roughness: g3.y,
+        sun_visibility: g3.z,
+        sky_visibility: g3.w,
+        occluder_sun: g4.x,
+        sun_diffuse: g4.y,
+        subsurface: g4.z,
+        shade: g4.w,
+        flags: flags,
+    };
+}

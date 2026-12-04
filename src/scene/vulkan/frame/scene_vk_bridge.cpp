@@ -10,6 +10,7 @@
 #include "scene/vulkan/draw/pass_voxel_dag.h"
 #include "scene/vulkan/post/pass_dof.h"
 #include "scene/vulkan/lighting/pass_atmosphere.h"
+#include "scene/vulkan/lighting/pass_deferred_light.h"
 #include "scene/vulkan/lighting/pass_environment.h"
 #include "scene/vulkan/lighting/pass_light_cull.h"
 #include "scene/vulkan/draw/pass_gaussian_splat.h"
@@ -76,7 +77,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassShadowMark>());
     graph_.add(std::make_unique<PassDepthSnapshot>());
     auto& ssao = static_cast<PassSSAO&>(graph_.add(std::make_unique<PassSSAO>()));
-    graph_.add(std::make_unique<PassAoApply>(ssao));
+    graph_.add(std::make_unique<PassDeferredLight>(ssao));
     // Decals land on the opaque result and so in the reflections; SSR runs
     // before anything blended, which draws over both.
     graph_.add(std::make_unique<PassDecal>());
@@ -166,7 +167,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     clock.step("frame setup");
     frame.lighting = sceneLighting(renderer, gpu_, frame.view);
     writeCameraSet(frame);
-    frame.ssao = renderer.ssaoEnabled() && targets_.ensureIndirect(allocator_);
+    frame.ssao = renderer.ssaoEnabled();
     frame.ssr = renderer.ssrEnabled() && renderer.ssrIntensity() > 0.0f && renderer.debugView() == 0;
     frame.dof = renderer.depthOfFieldEnabled() && renderer.debugView() == 0;
     frame.tilt = renderer.tiltShiftEnabled() && renderer.debugView() == 0;

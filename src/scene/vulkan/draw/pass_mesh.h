@@ -3,9 +3,10 @@
 // The scene's meshes in the HDR scope, from this frame's draw lists
 // (scene_draw_list.h), drawn by SceneMeshDrawer:
 //
-//   PassOpaque       the opaque meshes. Always runs, so the frame's first
-//                    HDR scope (which clears) always exists. Carries the
-//                    indirect-light attachment while SSAO is on.
+//   PassOpaque       the opaque meshes, into the G-buffer (the opaque scope:
+//                    SceneTargets::gbuffer), which PassDeferredLight lights.
+//                    Always runs, so the G-buffer scope (which clears it)
+//                    always exists.
 //   PassOpaqueLate   the instances of the opaque culled draws that this
 //                    frame's depth shows in sight and PassOpaque, drawing
 //                    those seen last frame, left out (pass_draw_counts.h):

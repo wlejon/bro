@@ -609,8 +609,9 @@ class SceneNode {
    * to import; `uniforms` gives initial uniform values by field name). Registered
    * as `hook` beside the engine's modules (`src/scene/vulkan/shaders/common/*.bk`,
    * `draw/mesh.bk`) and compiled in process by brass (`scene`, `atmosphere`,
-   * `lighting`, `custom`, `vegetation`, `procedural`, `bark`, `impostor`, `mesh`
-   * and `hook` are the engine's module names and refused in `modules`;
+   * `lighting`, `gbuffer`, `custom`, `vegetation`, `procedural`, `bark`,
+   * `impostor`, `mesh` and `hook` are the engine's module names and refused in
+   * `modules`;
    * `impostor` draws what `SceneGraph.bakeImpostor` bakes, scene-api.js).
    *
    * A mesh hook (`createMesh`, `createSkinnedMesh`, `createInstancedMesh`) may
@@ -757,7 +758,9 @@ class SceneNode {
    * what each function's body built, with its callees', and that share of the
    * stage; the entry first) and hardware
    * pipeline executable statistics (`sgprs`, `vgprs`, `scratchBytes`, `executables`)
-   * for the node's custom shader stages (`fragment`, `vertex`, `near`).
+   * for the node's custom shader stages (`fragment`, `vertex`, `near`). A
+   * mesh's `fragment` is the stage its opaque draws use, which writes the
+   * G-buffer the scene's deferred light then lights (lighting/deferred.bk).
    *
    * @returns {{fragment?: Object, vertex?: Object, near?: Object}|null}
    */

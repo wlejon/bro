@@ -29,6 +29,7 @@
 #include "local_lighting.bk.src.h"
 #include "lighting_helpers.bk.src.h"
 #include "lighting.bk.src.h"
+#include "gbuffer.bk.src.h"
 #include "custom.bk.src.h"
 #include "impostor.bk.src.h"
 #include "vegetation.bk.src.h"
@@ -97,7 +98,7 @@ std::string engineSource(const char* file, const char* embedded) {
 }
 
 constexpr const char* kEngineModules[] = {
-    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "custom", "volume", "near",
+    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "gbuffer", "custom", "volume", "near",
     "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
 };
 
@@ -136,6 +137,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("local_lighting", engineSource("common/local_lighting.bk", kBkLocalLightingSrc));
     compiler.register_module("lighting_helpers", engineSource("common/lighting_helpers.bk", kBkLightingHelpersSrc));
     compiler.register_module("lighting", engineSource("common/lighting.bk", kBkLightingSrc));
+    compiler.register_module("gbuffer", engineSource("common/gbuffer.bk", kBkGBufferSrc));
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));
     compiler.set_module_resolver([](std::string_view name) { return brokernel::ModuleRegistry::resolve_default(name); });
@@ -376,12 +378,12 @@ const char* vertexEntryForTarget(SceneRenderer::CustomShaderTarget target) {
     }
 }
 
-const char* fragmentEntry(bool hasLight, bool indirect, bool cuts) {
+const char* fragmentEntry(bool hasLight, bool gbuffer, bool cuts) {
     if (hasLight) {
-        if (indirect) return cuts ? "mesh_hook_light_indirect_cuts_frag" : "mesh_hook_light_indirect_frag";
+        if (gbuffer) return cuts ? "mesh_hook_light_gbuf_cuts_frag" : "mesh_hook_light_gbuf_frag";
         return cuts ? "mesh_hook_light_cuts_frag" : "mesh_hook_light_frag";
     }
-    if (indirect) return cuts ? "mesh_hook_indirect_cuts_frag" : "mesh_hook_indirect_frag";
+    if (gbuffer) return cuts ? "mesh_hook_gbuf_cuts_frag" : "mesh_hook_gbuf_frag";
     return cuts ? "mesh_hook_cuts_frag" : "mesh_hook_frag";
 }
 
@@ -673,7 +675,8 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
     }
     out.probes.clear();
     if (out.hasFragment) {
-        const char* fsEntry = fragmentEntry(out.hasLight, false, false);
+        // (The G-buffer's: what the opaque scope draws with.)
+        const char* fsEntry = fragmentEntry(out.hasLight, true, false);
         fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
         if (!takeStage(fsRes, fsEntry, out.fs, err)) return fail();
         for (const auto& p : fsRes.probes) {
@@ -704,7 +707,7 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
 }
 
 bool compileKernelMeshHookFragment(const std::string& module0, const std::string& file,
-                                   const KernelHookModules& modules0, bool hasLight, bool indirect, bool cuts,
+                                   const KernelHookModules& modules0, bool hasLight, bool gbuffer, bool cuts,
                                    KernelHookStage& out, std::string& err,
                                    const KernelHookKnobs& knobs, HookInstrument instrument) {
     const HookInputs in = hookInputs(file, module0, modules0);
@@ -716,7 +719,7 @@ bool compileKernelMeshHookFragment(const std::string& module0, const std::string
         err = file + ": " + err;
         return false;
     }
-    const char* fsEntry = fragmentEntry(hasLight, indirect, cuts);
+    const char* fsEntry = fragmentEntry(hasLight, gbuffer, cuts);
     const brokernel::CompileResult fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
     if (!takeStage(fsRes, fsEntry, out, err)) {
         err = file + ": " + err;
@@ -724,10 +727,10 @@ bool compileKernelMeshHookFragment(const std::string& module0, const std::string
     }
     if (!shader_sets::compilingSetB() && instrument == HookInstrument::None) {
         noteHookRecipe(file, fsEntry, out.spirv,
-                       [module0, file, modules0, hasLight, indirect, cuts, knobs](std::vector<uint32_t>& w,
-                                                                                 std::string& e) {
+                       [module0, file, modules0, hasLight, gbuffer, cuts, knobs](std::vector<uint32_t>& w,
+                                                                                std::string& e) {
                            KernelHookStage st;
-                           if (!compileKernelMeshHookFragment(module0, file, modules0, hasLight, indirect, cuts, st, e,
+                           if (!compileKernelMeshHookFragment(module0, file, modules0, hasLight, gbuffer, cuts, st, e,
                                                               knobs, HookInstrument::None))
                                return false;
                            w = st.spirv;
@@ -807,9 +810,10 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
         stages.push_back(shadowStage(shadowEntry(caster, true), hook, modules, knobs));
     }
     if (kernelSourceDefinesFn(hook, "fragment")) {
-        for (const bool indirect : {false, true})
-            for (const bool cuts : {false, true})
-                stages.push_back(meshStage(fragmentEntry(hasLight, indirect, cuts), hook, modules, knobs, HookInstrument::None));
+        // The G-buffer's two the opaque scope draws with; a lit stage
+        // (blended or probe draws only) compiles where it is first drawn.
+        for (const bool cuts : {false, true})
+            stages.push_back(meshStage(fragmentEntry(hasLight, true, cuts), hook, modules, knobs, HookInstrument::None));
     }
     return readyWhenAll(std::move(stages));
 }

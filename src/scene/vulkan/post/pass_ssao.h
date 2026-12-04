@@ -1,18 +1,11 @@
 #pragma once
 
-// Screen-space ambient occlusion, applied to indirect light only.
-//
-// While SSAO is on, the opaque scope carries a colour attachment that
-// the mesh shaders (draw/mesh_main.bk) fill with each surface's indirect light —
-// ambient plus probe reflection, after shade-map and fog. Then:
-//
-//   PassSSAO     estimates visibility at half resolution from the depth
-//                snapshot (hemisphere kernel, rotation noise) and blurs it
-//                separably, into its own R8 targets.
-//   PassAoApply  subtracts indirect * (1 - visibility) from the HDR colour,
-//                full-screen in the HDR scope, before decals, SSR and the
-//                translucents draw: direct light and emission keep their
-//                full value, and nothing drawn later is darkened.
+// Screen-space ambient occlusion: PassSSAO estimates visibility at half
+// resolution from the depth snapshot (hemisphere kernel, rotation noise) and
+// blurs it separably, into its own R8 targets. The deferred light
+// (PassDeferredLight) takes it off the opaque surfaces' indirect light only,
+// before decals, SSR and the translucents draw: direct light and emission
+// keep their full value, and nothing drawn later is darkened.
 
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -60,27 +53,6 @@ private:
     VkSampler clampSampler_ = VK_NULL_HANDLE;
     float kernel_[16 * 4] = {};
     uint8_t noisePixels_[16 * 4] = {};   // the 4x4 rotation noise, RGBA8
-};
-
-class PassAoApply final : public ScenePass {
-public:
-    explicit PassAoApply(PassSSAO& ssao) : ssao_(ssao) {}
-
-    const char* name() const override { return "ao-apply"; }
-    bool setup(SceneGpu& gpu) override;
-    bool active(const SceneFrame& frame) const override;
-    void declare(const SceneFrame& frame, PassIO& io) const override;
-    void record(SceneFrame& frame) override;
-    void cleanup(SceneGpu& gpu) override;
-
-private:
-    PassSSAO& ssao_;
-    SceneVkDevice* device_ = nullptr;
-    VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout layout_ = VK_NULL_HANDLE;
-    VkShaderModule vs_ = VK_NULL_HANDLE;
-    VkShaderModule fs_ = VK_NULL_HANDLE;
-    PipelineVariants pipelines_;
 };
 
 }  // namespace bro::scene::vk

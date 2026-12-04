@@ -7,9 +7,11 @@
 //   hdr / hdrMsaa            the HDR scene colour (RGBA16F). With MSAA the
 //                            passes draw into hdrMsaa and every scope resolves
 //                            into hdr, which is what later passes sample.
-//   indirect / indirectMsaa  the opaque surfaces' indirect light, the opaque
-//                            scope's second attachment while SSAO is on
-//                            (allocated on first use).
+//   gbuffer / gbufferMsaa    the opaque surfaces' G-buffer (common/gbuffer.bk),
+//                            the opaque scope's attachments in place of the
+//                            HDR colour; PassDeferredLight lights the HDR
+//                            colour from their single-sample images. MSAA
+//                            resolves them: averaged, the flags sample 0's.
 //   depth / depthMsaa        scene depth; the MSAA depth resolves to the
 //                            nearest sample (depth::resolveNearest). The
 //                            shadow pages' marking pass samples depth.
@@ -39,9 +41,16 @@ public:
     /// (SceneRenderer::setHdrOutput) RGBA16F holding BT.2100 PQ.
     static constexpr VkFormat kSdrOutputFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr VkFormat kHdrOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    // The opaque scope's indirect-light attachment, at this output location
-    // of the shaders that draw in it (draw/mesh_main.bk, lighting/sky.bk).
-    static constexpr uint32_t kIndirectSlot = 1;
+    // The G-buffer's attachments, by output location (common/gbuffer.bk).
+    static constexpr uint32_t kGBufferCount = 6;
+    static constexpr VkFormat kGBufferFormats[kGBufferCount] = {
+        VK_FORMAT_R16G16B16A16_SFLOAT,   // emissive, alpha
+        VK_FORMAT_R8G8B8A8_SRGB,         // base colour, occlusion
+        VK_FORMAT_R16G16B16A16_SFLOAT,   // normal, sky normal (octahedral)
+        VK_FORMAT_R8G8B8A8_UNORM,        // metallic, roughness, sun / sky visibility
+        VK_FORMAT_R8G8B8A8_UNORM,        // occluder sun, sun diffuse, subsurface, shade
+        VK_FORMAT_R16_UINT,              // flags, probe slot
+    };
 
     bool setup(SceneVkDevice& device, SceneVkAllocator& allocator);
     void cleanup(SceneVkAllocator& allocator);
@@ -60,9 +69,6 @@ public:
     VkFormat ldrFormat() const { return hdrOutput_ ? kHdrOutputFormat : kSdrOutputFormat; }
     /// Bytes a pixel of ldr.
     uint32_t ldrBytes() const { return hdrOutput_ ? 8u : 4u; }
-    /// Allocate the indirect-light attachments if they are not yet.
-    bool ensureIndirect(SceneVkAllocator& allocator);
-
     bool valid() const { return hdr.isValid() && depth.isValid() && ldr.isValid(); }
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
@@ -70,21 +76,21 @@ public:
     bool msaa() const { return samples_ != VK_SAMPLE_COUNT_1_BIT; }
     VkResolveModeFlagBits depthResolve() const { return depthResolve_; }
 
-    /// The HDR scope's attachment formats: the colour, then (the opaque
-    /// scope's, while SSAO is on) the indirect light.
-    TargetFormat hdrTarget(bool indirect) const;
-    /// Whether a target carries the opaque scope's indirect light.
-    static bool carriesIndirect(const TargetFormat& t) {
-        return t.colorCount > kIndirectSlot && t.color[kIndirectSlot] == kHdrFormat;
+    /// The HDR scope's attachment formats: the colour, or (the opaque
+    /// scope's) the G-buffer.
+    TargetFormat hdrTarget(bool gbuffer = false) const;
+    /// Whether a target is the opaque scope's G-buffer.
+    static bool isGBuffer(const TargetFormat& t) {
+        return t.colorCount == kGBufferCount && t.color[kGBufferCount - 1] == kGBufferFormats[kGBufferCount - 1];
     }
 
     // Drawn into by the HDR scope (the MSAA images when msaa()).
     SceneVkImage& hdrDrawn() { return msaa() ? hdrMsaa : hdr; }
-    SceneVkImage& indirectDrawn() { return msaa() ? indirectMsaa : indirect; }
+    SceneVkImage& gbufferDrawn(uint32_t i) { return msaa() ? gbufferMsaa[i] : gbuffer[i]; }
     SceneVkImage& depthDrawn() { return msaa() ? depthMsaa : depth; }
 
     SceneVkImage hdr, hdrMsaa;
-    SceneVkImage indirect, indirectMsaa;
+    SceneVkImage gbuffer[kGBufferCount], gbufferMsaa[kGBufferCount];
     SceneVkImage depth, depthMsaa;
     SceneVkImage depthSnapshot;
     SceneVkImage colorSnapshot;

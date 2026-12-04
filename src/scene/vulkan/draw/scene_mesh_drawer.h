@@ -3,8 +3,9 @@
 // Draws scene meshes — static, instanced (including static batches, foliage
 // scatter and branch tubes) and GPU-skinned, with the built-in PBR shading or
 // a node's custom shader chunks — into whatever target the
-// calling pass has open: the HDR scope (with or without the indirect-light
-// attachment, at the scene's sample count) or a reflection-probe face.
+// calling pass has open: the opaque scope's G-buffer (the `*_gbuf_*` fragment
+// stages, which the deferred light lights), the HDR colour (lit stages:
+// blended draws), at the scene's sample count, or a reflection-probe face.
 //
 // prepare() turns a node into a MeshDraw once per frame: geometry and
 // textures from SceneGpuResources, this frame's instance data, bone palette,
@@ -30,6 +31,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -321,15 +323,19 @@ private:
     }
     struct CustomProgram {
         bool failed = false;
-        bool indirectFailed = false;
+        bool variantFailed = false;
         bool hasLight = false;
         bool isVolume = false;
         CustomShaderInterface iface;
         VkShaderModule vs = VK_NULL_HANDLE;
+        // The fragment stage's variants: the G-buffer's (fs, what the opaque
+        // scope draws with, compiled with the program) and the rest on first
+        // use: the G-buffer's that cuts and the lit two (blended draws,
+        // reflection-probe faces).
         VkShaderModule fs = VK_NULL_HANDLE;
         VkShaderModule fsCuts = VK_NULL_HANDLE;
-        VkShaderModule fsIndirect = VK_NULL_HANDLE;   // compiled on first use
-        VkShaderModule fsIndirectCuts = VK_NULL_HANDLE;
+        VkShaderModule fsLit = VK_NULL_HANDLE;
+        VkShaderModule fsLitCuts = VK_NULL_HANDLE;
         PipelineVariants pipelines;
         // A volume whose chunk gives a near medium: its near pass's stage.
         bool medium = false;
@@ -339,8 +345,8 @@ private:
         std::string vsEntry = "main";
         std::string fsEntry = "main";
         std::string fsCutsEntry = "main";
-        std::string fsIndirectEntry = "main";
-        std::string fsIndirectCutsEntry = "main";
+        std::string fsLitEntry = "main";
+        std::string fsLitCutsEntry = "main";
         std::string fsNearEntry = "main";
         std::vector<uint32_t> vsSpirv;
         std::vector<uint32_t> fsSpirv;
@@ -348,7 +354,7 @@ private:
         std::vector<StageFunctionCost> vsCosts, fsCosts, nearCosts;
         std::vector<KernelProbeSlot> probes;
         // Profiled (HookInstrument::Profile): each fragment variant's slot
-        // names, by (indirect ? 2 : 0) | (cuts ? 1 : 0).
+        // names, by (gbuffer ? 2 : 0) | (cuts ? 1 : 0).
         std::vector<std::string> fsProfile[4];
     };
 
@@ -391,7 +397,11 @@ private:
     VkPipelineLayout nearLayout_ = VK_NULL_HANDLE;
     VkShaderModule vs_[kMeshKindCount] = {};
     VkShaderModule vsPassthrough_[3] = {};
+    // By kFsEntries' index: the G-buffer's made at setup, the lit ones on
+    // first use (builtinFs; pipelines build off the frame thread).
     VkShaderModule fs_[3][2][2] = {};
+    std::mutex fsMutex_;
+    VkShaderModule builtinFs(int shading, bool gbuffer, bool cuts);
     VkShaderModule vsVolume_ = VK_NULL_HANDLE;
     PipelineVariants builtin_;
     std::unordered_map<std::string, std::unique_ptr<CustomProgram>> custom_;

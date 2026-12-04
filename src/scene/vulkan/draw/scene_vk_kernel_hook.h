@@ -65,7 +65,7 @@ struct KernelMeshHook {
     bool hasFragment = false;
     bool hasLight = false;
     KernelHookStage vs;         // empty when !hasVertex (uses built-in passthrough vs)
-    KernelHookStage fs;         // empty when !hasFragment (uses built-in mesh_frag)
+    KernelHookStage fs;         // the G-buffer's stage; empty when !hasFragment (built-in mesh_gbuf_frag)
     CustomShaderInterface iface;
     std::vector<KernelProbeSlot> probes;
 };
@@ -131,9 +131,9 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
                            KernelMeshHook& out, std::string& err,
                            const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None);
 
-/// Compile a mesh hook's fragment variant (cuts / indirect output).
+/// Compile a mesh hook's fragment variant (cuts / the G-buffer's outputs).
 bool compileKernelMeshHookFragment(const std::string& module, const std::string& file,
-                                   const KernelHookModules& modules, bool hasLight, bool indirect, bool cuts,
+                                   const KernelHookModules& modules, bool hasLight, bool gbuffer, bool cuts,
                                    KernelHookStage& out, std::string& err,
                                    const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None);
 
@@ -142,8 +142,8 @@ bool compileKernelMeshHookFragment(const std::string& module, const std::string&
 using KernelHookReady = std::function<bool()>;
 
 /// Start compiling, each on a thread of its own, the stages a mesh hook set
-/// for `target` may draw with: its vertex stage, its fragment stage's
-/// variants (indirect, cuts) and its shadow casters. A stage is compiled once
+/// for `target` may draw with: its vertex stage, the G-buffer's two fragment
+/// stages (whole, cuts) and its shadow casters. A stage is compiled once
 /// for all its callers, keyed as compileKernelMeshHook keys it, so the
 /// compile or draw that first takes one finds it built rather than compiling
 /// it then.

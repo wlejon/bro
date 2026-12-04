@@ -39,7 +39,7 @@ VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, 
     SceneVkPipelineBuilder b;
     if (render::pipelineStatsEnabled()) {
         b.setLabel(std::string(what) + " kind " + std::to_string(static_cast<int>(kind)) +
-                   (SceneTargets::carriesIndirect(target) ? " indirect" : "") + " raster " +
+                   (SceneTargets::isGBuffer(target) ? " gbuffer" : "") + " raster " +
                    std::to_string(rasterBits));
     }
     b.setShaderStages(vs, fs, vsEntry, fsEntry)
@@ -60,9 +60,8 @@ VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, 
             b.enableDepthTest(false);
         }
     } else {
-        // Every attachment is written: the sub-pixel mark by every build of
-        // the fragment stage, the indirect-light one, when the target has
-        // it, by the indirect variant.
+        // Every attachment is written: the G-buffer's by the G-buffer
+        // variant, which a G-buffer target draws with.
         b.disableBlending(target.colorCount).enableDepthTest(true);
     }
     return b.build(device_, layout_);
@@ -75,11 +74,13 @@ VkPipeline SceneMeshDrawer::builtinPipeline(const MeshDraw& draw, const TargetFo
     const uint32_t variant = static_cast<uint32_t>(draw.kind) * raster::kCount + rasterBits;
     VkPipeline p = builtin_.get(variant, target, [&] {
         const int f = draw.kind == MeshKind::Tube ? 2 : vegetationShading(draw.kind) ? 1 : 0;
-        const int i = SceneTargets::carriesIndirect(target) ? 1 : 0;
+        const int i = SceneTargets::isGBuffer(target) ? 1 : 0;
         const int c = (rasterBits & raster::kCuts) != 0 ? 1 : 0;
         const int v = static_cast<int>(draw.kind);
-        return buildPipeline(vs_[v], fs_[f][i][c], draw.kind, rasterBits, target, "mesh", true,
-                             kVsEntries[v], kFsEntries[f][i][c]);
+        VkShaderModule fs = builtinFs(f, i != 0, c != 0);
+        if (!fs) return static_cast<VkPipeline>(VK_NULL_HANDLE);
+        return buildPipeline(vs_[v], fs, draw.kind, rasterBits, target, "mesh", true, kVsEntries[v],
+                             kFsEntries[f][i][c]);
     }, true, variant ^ raster::kCuts);
     return p;
 }
@@ -118,11 +119,11 @@ SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState
             prog->fsEntry = hook.fs.entry;
             prog->fsSpirv = std::move(hook.fs.spirv);
             prog->fsCosts = std::move(hook.fs.costs);
-            prog->fsProfile[0] = std::move(hook.fs.profileFunctions);
+            prog->fsProfile[2] = std::move(hook.fs.profileFunctions);
         } else {
             KernelHookStage bin;
             std::string stageErr;
-            if (compileKernelMeshStage("mesh_frag", bin, stageErr)) {
+            if (compileKernelMeshStage("mesh_gbuf_frag", bin, stageErr)) {
                 prog->fsSpirv = std::move(bin.spirv);
                 prog->fsCosts = std::move(bin.costs);
             }
@@ -143,31 +144,33 @@ VkPipeline SceneMeshDrawer::customPipeline(CustomProgram& prog, const MeshDraw& 
     const MeshKind kind = draw.kind;
     const uint32_t rasterBits = rasterVariant(draw);
     VkPipeline p = prog.pipelines.get(rasterBits, target, [&]() -> VkPipeline {
-        const bool indirect = SceneTargets::carriesIndirect(target);
+        const bool gbuffer = SceneTargets::isGBuffer(target);
         const bool cuts = (rasterBits & raster::kCuts) != 0;
         const auto st = shaderTarget(kind);
         VkShaderModule vs = prog.vs ? prog.vs : vsPassthrough_[static_cast<int>(st)];
-        VkShaderModule fs = fs_[0][indirect ? 1 : 0][cuts ? 1 : 0];
-        const char* fsEntry = kFsEntries[0][indirect ? 1 : 0][cuts ? 1 : 0];
-        if (prog.fs) {
-            if (indirect || cuts) {
-                if (prog.indirectFailed) return VK_NULL_HANDLE;
-                VkShaderModule& dst = indirect ? (cuts ? prog.fsIndirectCuts : prog.fsIndirect) : prog.fsCuts;
-                std::string& dstEntry =
-                    indirect ? (cuts ? prog.fsIndirectCutsEntry : prog.fsIndirectEntry) : prog.fsCutsEntry;
+        VkShaderModule fs = VK_NULL_HANDLE;
+        const char* fsEntry = kFsEntries[0][gbuffer ? 1 : 0][cuts ? 1 : 0];
+        if (!prog.fs) {
+            fs = builtinFs(0, gbuffer, cuts);
+            if (!fs) return VK_NULL_HANDLE;
+        } else {
+            if (!gbuffer || cuts) {
+                if (prog.variantFailed) return VK_NULL_HANDLE;
+                VkShaderModule& dst = gbuffer ? prog.fsCuts : (cuts ? prog.fsLitCuts : prog.fsLit);
+                std::string& dstEntry = gbuffer ? prog.fsCutsEntry : (cuts ? prog.fsLitCutsEntry : prog.fsLitEntry);
                 if (!dst) {
                     KernelHookStage bin;
                     std::string err;
                     if (!compileKernelMeshHookFragment(draw.custom->module, draw.custom->moduleFile,
-                                                       draw.custom->modules, prog.hasLight, indirect, cuts, bin,
+                                                       draw.custom->modules, prog.hasLight, gbuffer, cuts, bin,
                                                        err, draw.custom->knobs, instrument())) {
                         LOG_ERROR("SceneMeshDrawer: Failed compiling module variant: %s", err.c_str());
-                        prog.indirectFailed = true;
+                        prog.variantFailed = true;
                         return VK_NULL_HANDLE;
                     }
                     dst = SceneVkShaderModule::create(device_, bin.spirv);
                     dstEntry = bin.entry;
-                    prog.fsProfile[(indirect ? 2 : 0) | (cuts ? 1 : 0)] = std::move(bin.profileFunctions);
+                    prog.fsProfile[(gbuffer ? 2 : 0) | (cuts ? 1 : 0)] = std::move(bin.profileFunctions);
                 }
                 fs = dst;
                 fsEntry = dstEntry.c_str();

@@ -128,15 +128,11 @@ bool SceneEnvironment::setup(SceneVkDevice& device, SceneVkAllocator&, const Sce
     if (vkCreatePipelineLayout(dev_, &layoutInfo, nullptr, &skyLayout_) != VK_SUCCESS) skyLayout_ = VK_NULL_HANDLE;
     skyVs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "sky_vert");
     atmosphereFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "sky_atmosphere_frag");
-    atmosphereIndirectFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "sky_atmosphere_indirect_frag");
     skyboxFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "skybox_frag");
-    skyboxIndirectFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "skybox_indirect_frag");
     starfieldFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "starfield_frag");
-    starfieldIndirectFs_ = createKernelStageModule(dev_, "lighting/sky.bk", kBkSkySrc, "starfield_indirect_frag");
 
     if (!convertPipeline_ || !irradiancePipeline_ || !prefilterPipeline_ || !brdfPipeline_ || !equirectSampler_ ||
-        !skyLayout_ || !skyVs_ || !atmosphereFs_ || !atmosphereIndirectFs_ || !skyboxFs_ || !skyboxIndirectFs_ ||
-        !starfieldFs_ || !starfieldIndirectFs_) {
+        !skyLayout_ || !skyVs_ || !atmosphereFs_ || !skyboxFs_ || !starfieldFs_) {
         LOG_ERROR("SceneEnvironment: Failed creating the environment pipelines");
         return false;
     }
@@ -152,8 +148,7 @@ void SceneEnvironment::cleanup(SceneVkDevice& device, SceneVkAllocator& allocato
         *p = VK_NULL_HANDLE;
     }
     for (VkShaderModule* m : {&postVs_, &convertFs_, &irradianceFs_, &prefilterFs_, &brdfFs_, &skyVs_, &atmosphereFs_,
-                              &atmosphereIndirectFs_, &skyboxFs_, &skyboxIndirectFs_, &starfieldFs_,
-                              &starfieldIndirectFs_}) {
+                              &skyboxFs_, &starfieldFs_}) {
         SceneVkShaderModule::destroy(dev_, *m);
         *m = VK_NULL_HANDLE;
     }
@@ -385,7 +380,6 @@ bool SceneEnvironment::skyVisible(const SceneRenderer& renderer, bool perspectiv
 
 void SceneEnvironment::drawSky(SceneGpu& gpu, VkCommandBuffer cmd, const TargetFormat& target,
                                VkDescriptorSet cameraSet, VkDescriptorSet lightingSet, const SceneRenderer& renderer) {
-    const bool indirect = target.colorCount > 1;
     auto pipeline = [&](SkyVariant variant, VkShaderModule fs, const char* fsEntry) {
         return skyPipelines_.get(variant, target, [&] {
             SceneVkPipelineBuilder b;
@@ -397,8 +391,7 @@ void SceneEnvironment::drawSky(SceneGpu& gpu, VkCommandBuffer cmd, const TargetF
              .setTarget(target)
              .disableDepthTest();
             if (variant == kSkyStars) {
-                // Added onto the sky's colour; the indirect attachment
-                // untouched. The stars are sky, so the frame is covered
+                // Added onto the sky's colour. The stars are sky, so the frame is covered
                 // (alpha 1) with or without a background under them.
                 VkPipelineColorBlendAttachmentState add{};
                 add.blendEnable = VK_TRUE;
@@ -422,11 +415,9 @@ void SceneEnvironment::drawSky(SceneGpu& gpu, VkCommandBuffer cmd, const TargetF
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, skyLayout_, 0, 2, sets, 0, nullptr);
     VkPipeline background = VK_NULL_HANDLE;
     if (renderer.atmosphere().enabled) {
-        background = pipeline(kSkyAtmosphere, indirect ? atmosphereIndirectFs_ : atmosphereFs_,
-                              indirect ? "sky_atmosphere_indirect_frag" : "sky_atmosphere_frag");
+        background = pipeline(kSkyAtmosphere, atmosphereFs_, "sky_atmosphere_frag");
     } else if (radiance_.isValid()) {
-        background = pipeline(kSkybox, indirect ? skyboxIndirectFs_ : skyboxFs_,
-                              indirect ? "skybox_indirect_frag" : "skybox_frag");
+        background = pipeline(kSkybox, skyboxFs_, "skybox_frag");
     }
     if (background) {
         bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, background);
@@ -434,8 +425,7 @@ void SceneEnvironment::drawSky(SceneGpu& gpu, VkCommandBuffer cmd, const TargetF
     }
     const StarfieldParams& stars = renderer.starfield();
     if (!stars.enabled) return;
-    if (VkPipeline p = pipeline(kSkyStars, indirect ? starfieldIndirectFs_ : starfieldFs_,
-                                indirect ? "starfield_indirect_frag" : "starfield_frag")) {
+    if (VkPipeline p = pipeline(kSkyStars, starfieldFs_, "starfield_frag")) {
         const float push[4] = {stars.intensity, stars.density, stars.rotation, 0.0f};
         bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
         vkCmdPushConstants(cmd, skyLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);

@@ -11,10 +11,11 @@ inline constexpr const char* kVsEntries[kMeshKindCount] = {
 inline constexpr const char* kVsPassthroughEntries[3] = {
     "mesh_hook_passthrough_vert", "mesh_skinned_hook_passthrough_vert", "mesh_instanced_hook_passthrough_vert",
 };
+// By (shading: built-in, vegetation, bark) (lit, G-buffer) (whole, cuts).
 inline constexpr const char* kFsEntries[3][2][2] = {
-    {{"mesh_frag", "mesh_cuts_frag"}, {"mesh_indirect_frag", "mesh_indirect_cuts_frag"}},
-    {{"mesh_veg_frag", "mesh_veg_cuts_frag"}, {"mesh_veg_indirect_frag", "mesh_veg_indirect_cuts_frag"}},
-    {{"mesh_bark_frag", "mesh_bark_cuts_frag"}, {"mesh_bark_indirect_frag", "mesh_bark_indirect_cuts_frag"}},
+    {{"mesh_frag", "mesh_cuts_frag"}, {"mesh_gbuf_frag", "mesh_gbuf_cuts_frag"}},
+    {{"mesh_veg_frag", "mesh_veg_cuts_frag"}, {"mesh_veg_gbuf_frag", "mesh_veg_gbuf_cuts_frag"}},
+    {{"mesh_bark_frag", "mesh_bark_cuts_frag"}, {"mesh_bark_gbuf_frag", "mesh_bark_gbuf_cuts_frag"}},
 };
 
 inline SceneRenderer::CustomShaderTarget shaderTarget(MeshKind kind) {

@@ -83,10 +83,24 @@ void SceneMeshDrawer::vertexInput(MeshKind kind, std::vector<VkVertexInputBindin
 void SceneMeshDrawer::prewarmStages() {
     std::vector<const char*> entries(std::begin(kVsEntries), std::end(kVsEntries));
     entries.insert(entries.end(), std::begin(kVsPassthroughEntries), std::end(kVsPassthroughEntries));
+    // (The G-buffer's; a lit stage compiles where it is first drawn.)
     for (const auto& f : kFsEntries)
-        for (const auto& i : f)
-            for (const char* e : i) entries.push_back(e);
+        for (const char* e : f[1]) entries.push_back(e);
     prewarmKernelMeshStages(entries);
+}
+
+VkShaderModule SceneMeshDrawer::builtinFs(int shading, bool gbuffer, bool cuts) {
+    std::lock_guard<std::mutex> lock(fsMutex_);
+    VkShaderModule& m = fs_[shading][gbuffer ? 1 : 0][cuts ? 1 : 0];
+    if (m) return m;
+    KernelHookStage bin;
+    std::string err;
+    if (!compileKernelMeshStage(kFsEntries[shading][gbuffer ? 1 : 0][cuts ? 1 : 0], bin, err)) {
+        LOG_ERROR("SceneMeshDrawer: %s", err.c_str());
+        return VK_NULL_HANDLE;
+    }
+    m = SceneVkShaderModule::create(device_, bin.spirv);
+    return m;
 }
 
 bool SceneMeshDrawer::setup(SceneGpu& gpu) {
@@ -135,8 +149,7 @@ bool SceneMeshDrawer::setup(SceneGpu& gpu) {
     for (int k = 0; k < kMeshKindCount; ++k) ok = (vs_[k] = compile(kVsEntries[k])) && ok;
     for (int t = 0; t < 3; ++t) ok = (vsPassthrough_[t] = compile(kVsPassthroughEntries[t])) && ok;
     for (int f = 0; f < 3; ++f)
-        for (int i = 0; i < 2; ++i)
-            for (int c = 0; c < 2; ++c) ok = (fs_[f][i][c] = compile(kFsEntries[f][i][c])) && ok;
+        for (int c = 0; c < 2; ++c) ok = builtinFs(f, true, c != 0) && ok;
     vsVolume_ = createKernelStageModule(device_, "draw/volume.bk", kBkVolumeSrc, "volume_vert");
     if (!ok || !vsVolume_) {
         LOG_ERROR("SceneMeshDrawer: Failed creating the mesh shader modules");
@@ -150,7 +163,7 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
     for (auto& [key, prog] : custom_) {
         prog->pipelines.destroy(gpu.device);
         prog->nearPipelines.destroy(gpu.device);
-        for (VkShaderModule m : {prog->vs, prog->fs, prog->fsCuts, prog->fsIndirect, prog->fsIndirectCuts, prog->fsNear})
+        for (VkShaderModule m : {prog->vs, prog->fs, prog->fsCuts, prog->fsLit, prog->fsLitCuts, prog->fsNear})
             SceneVkShaderModule::destroy(device_, m);
     }
     custom_.clear();
@@ -302,7 +315,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
             probeRecords_.push_back({nodeId, static_cast<const float*>(slice.mapped), prog.probes});
         }
     }
-    if (profileActive_ && !prog.isVolume && !prog.fsProfile[0].empty()) {
+    if (profileActive_ && !prog.isVolume && !prog.fsProfile[2].empty()) {
         // The stage's slots (kMaxProfileSlots of kProfileSlotWords u32 words),
         // zeroed; its subgroups add to them.
         const VkDeviceSize bytes = brokernel::kMaxProfileSlots * brokernel::kProfileSlotWords * sizeof(uint32_t);
@@ -726,9 +739,9 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
                 // The fragment variant it draws with names its buffer's slots.
                 auto it = profileBySet_.find(draw.customSet);
                 if (it != profileBySet_.end()) {
-                    const bool indirect = SceneTargets::carriesIndirect(target);
+                    const bool gbuffer = SceneTargets::isGBuffer(target);
                     const bool cuts = (rasterVariant(draw) & raster::kCuts) != 0;
-                    const auto& names = prog->fsProfile[(indirect ? 2 : 0) | (cuts ? 1 : 0)];
+                    const auto& names = prog->fsProfile[(gbuffer ? 2 : 0) | (cuts ? 1 : 0)];
                     if (!names.empty()) profileRecords_[it->second].names = &names;
                 }
             }

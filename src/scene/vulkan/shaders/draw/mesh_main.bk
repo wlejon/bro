@@ -1,6 +1,9 @@
 // Built-in and custom-hook vertex and fragment entry points for all scene
 // meshes (Static, Instanced, Skinned, Scatter, Tube, Vegetation,
-// InstancedVegetation) and custom shadow-caster vertex hooks.
+// InstancedVegetation) and custom shadow-caster vertex hooks. A fragment
+// stage comes lit (`*_frag`, `*_cuts_frag`: blended draws, reflection-probe
+// faces, any target of one colour) or writing the opaque surfaces' G-buffer
+// (`*_gbuf_*`, common/gbuffer.bk) for the deferred pass to light.
 import scene;
 import lighting;
 import vegetation;
@@ -292,7 +295,7 @@ import hook;
     set_frag_output(0, out.color);
 }
 
-@fragment fn mesh_indirect_frag(
+@fragment fn mesh_gbuf_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -302,12 +305,16 @@ import hook;
     @location(6) @flat in_inst_color: vec4<f32>,
     push: mesh::Push
 ) {
-    let out = mesh::shade_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
-@fragment fn mesh_indirect_cuts_frag(
+@fragment fn mesh_gbuf_cuts_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -320,9 +327,13 @@ import hook;
     if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
-    let out = mesh::shade_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
 @fragment fn mesh_veg_frag(
@@ -358,7 +369,7 @@ import hook;
     set_frag_output(0, out.color);
 }
 
-@fragment fn mesh_veg_indirect_frag(
+@fragment fn mesh_veg_gbuf_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -369,12 +380,16 @@ import hook;
     @location(7) in_veg_shade: vec4<f32>,
     push: mesh::Push
 ) {
-    let out = mesh::shade_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
-@fragment fn mesh_veg_indirect_cuts_frag(
+@fragment fn mesh_veg_gbuf_cuts_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -388,9 +403,13 @@ import hook;
     if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
-    let out = mesh::shade_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
 @fragment fn mesh_bark_frag(
@@ -426,7 +445,7 @@ import hook;
     set_frag_output(0, out.color);
 }
 
-@fragment fn mesh_bark_indirect_frag(
+@fragment fn mesh_bark_gbuf_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -437,12 +456,16 @@ import hook;
     @location(7) in_veg_shade: vec4<f32>,
     push: mesh::Push
 ) {
-    let out = mesh::shade_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
-@fragment fn mesh_bark_indirect_cuts_frag(
+@fragment fn mesh_bark_gbuf_cuts_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -456,9 +479,13 @@ import hook;
     if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
-    let out = mesh::shade_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
 // ---------------------------------------------------------------------------
@@ -675,7 +702,7 @@ import hook;
     set_frag_output(0, out.color);
 }
 
-@fragment fn mesh_hook_indirect_frag(
+@fragment fn mesh_hook_gbuf_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -695,12 +722,16 @@ import hook;
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
     let s = hook::fragment(v, s0);
-    let out = mesh::finish_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
-@fragment fn mesh_hook_indirect_cuts_frag(
+@fragment fn mesh_hook_gbuf_cuts_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -726,9 +757,13 @@ import hook;
     if (mesh::hook_cut(push, s)) {
         discard_fragment();
     }
-    let out = mesh::finish_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
 fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
@@ -809,7 +844,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     set_frag_output(0, out.color);
 }
 
-@fragment fn mesh_hook_light_indirect_frag(
+@fragment fn mesh_hook_light_gbuf_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -830,12 +865,16 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
     let s1 = prep_light_surface(hook::fragment(v, s0));
     let s = hook::light(v, s1);
-    let out = mesh::finish_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }
 
-@fragment fn mesh_hook_light_indirect_cuts_frag(
+@fragment fn mesh_hook_light_gbuf_cuts_frag(
     @location(0) world_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
     @location(2) in_uv: vec2<f32>,
@@ -862,7 +901,11 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
         discard_fragment();
     }
     let s = hook::light(v, s1);
-    let out = mesh::finish_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
 }

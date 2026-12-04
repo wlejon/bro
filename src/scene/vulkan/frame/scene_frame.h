@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <map>
 #include <unordered_map>
+#include <vector>
 #include <utility>
 #include <vector>
 
@@ -106,7 +107,7 @@ struct SceneFrame {
     SceneGpuTimer* timer = nullptr;
 
     // Effects that change the pass structure, decided once per frame.
-    bool ssao = false;   // opaque scope carries the indirect attachment; AO applies
+    bool ssao = false;   // SSAO estimated; the deferred light takes it off the indirect light
     bool ssr = false;    // opaque draws write the reflectance mask; SSR consumes it
     bool dof = false;
     bool tilt = false;   // tilt-shift after the overlay
@@ -127,6 +128,12 @@ struct SceneFrame {
     /// The lighting sets written this frame per (probe node id, shade map
     /// pixels), beyond the frame's own (lightingSetFor).
     std::map<std::pair<uint32_t, const uint8_t*>, VkDescriptorSet> lightingSets;
+    /// The reflection probes whose boxes hold this frame's draws, by slot
+    /// less one (the slot a lighting set's probeParams[3] carries into the
+    /// G-buffer), and a lighting set carrying each: what the deferred light
+    /// lights that slot's pixels with.
+    std::vector<uint32_t> probeSlotNodes;
+    std::vector<VkDescriptorSet> probeLightingSets;
 
     /// This frame's camera and lighting sets (written by the frame-uniforms
     /// pass). A draw inside a reflection probe's box carries that probe's

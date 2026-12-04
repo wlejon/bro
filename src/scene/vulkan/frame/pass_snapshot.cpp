@@ -1,7 +1,5 @@
 #include "scene/vulkan/frame/pass_snapshot.h"
 
-#include "scene/nodes/particles3d_node.h"
-#include "scene/scene_renderer.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_targets.h"
 
@@ -20,19 +18,9 @@ void copyWhole(VkCommandBuffer cmd, const SceneVkImage& src, const SceneVkImage&
 
 }  // namespace
 
-bool PassDepthSnapshot::active(const SceneFrame& frame) const {
-    if (frame.ssao || frame.ssr || frame.dof || !frame.lists.volumes.empty() || !frame.lists.translucent.empty()) {
-        return true;
-    }
-    for (const SceneNode* node : frame.lists.nodes) {
-        if (node->type() == SceneNode::Type::Decal) return true;
-        if (node->type() == SceneNode::Type::Particles3D) {
-            const auto* p = static_cast<const Particles3DNode*>(node);
-            if (p->softness() > 0.0f && p->liveCount() > 0) return true;
-        }
-    }
-    return false;
-}
+// Every frame: the deferred light rebuilds the opaque surfaces' positions
+// from it (PassDeferredLight).
+bool PassDepthSnapshot::active(const SceneFrame&) const { return true; }
 
 void PassDepthSnapshot::declare(const SceneFrame& frame, PassIO& io) const {
     io.transferSrc(frame.gpu.targets.depth);

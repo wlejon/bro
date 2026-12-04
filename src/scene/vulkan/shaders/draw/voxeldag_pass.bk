@@ -1,10 +1,12 @@
-// SVDAG raymarching pass composing into HDR + indirect + reversed-Z depth.
+// SVDAG raymarching pass writing the opaque surfaces' G-buffer
+// (common/gbuffer.bk, lit by lighting/deferred.bk) and reversed-Z depth.
 // Each region is drawn as the near faces of its content box (an instance a
 // region, nearest first), so a pixel marches only the regions whose content
 // it sees. A hit is never nearer than the face drawn (set_frag_depth_less), so
 // the early depth test skips a region wholly behind a nearer hit or the scene.
 import scene;
 import lighting;
+import gbuffer;
 import atmosphere;
 import vegetation;
 import voxeldag;
@@ -25,8 +27,7 @@ struct VoxelDagParams {
 @binding(2, 8) var b_anim_frames: read_buffer<u32>;
 
 struct VoxelFragOut {
-    color: vec4<f32>,
-    indirect: vec4<f32>,
+    g: gbuffer::Out,
     depth: f32,
 }
 
@@ -198,38 +199,31 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
     let hemi = 0.5 + 0.5 * dot(best.normal, local_up);
     let sky_vis = clamp(mix(0.28, 1.0, shade_vis) * mix(0.45, 1.0, hemi), 0.16, 1.0);
 
-    let ls = lighting::Surface {
-        position: best.pos,
-        normal: best.normal,
-        view: -rd,
-        cam_dist: best.t,
-        base_color: best.color,
-        metallic: 0.0,
-        roughness: clamp(best.roughness, 0.08, 1.0),
-        receives_shadow: true,
-        two_sided: foliage,
-        subsurface: foliage ? 0.5 : 0.0,
-        translucency: foliage ? 0.7 : 0.0,
-        sun_visibility: 1.0,
-        sky_visibility: sky_vis,
-        sky_normal: best.normal,
-        occluder_sun: 0.0,
-        sun_diffuse: 0.0,
-    };
-
-    var indirect: vec3<f32> = lighting::ambient(ls);
-    let emissive = best.color * best.emissive;
-    var color: vec3<f32> = lighting::direct_light(ls) + indirect + emissive;
-    let air = lighting::air(best.pos, best.t);
-    color = color * air.transmittance + air.inscatter;
-    indirect *= air.transmittance;
-
-    let hdr_max = vec3<f32>(scene::HDR_MAX, scene::HDR_MAX, scene::HDR_MAX);
+    var flags: u32 = gbuffer::RECEIVES_SHADOW;
+    if (foliage) {
+        // (gbuffer::LEAF with subsurface 0.5: translucency 0.7.)
+        flags = flags | gbuffer::TWO_SIDED | gbuffer::LEAF;
+    }
     let cpos = scene::clip(best.pos);
     let z = clamp(cpos.z / max(cpos.w, 1e-6), 0.0, 1.0);
     return VoxelFragOut {
-        color: vec4<f32>(min(color, hdr_max), 1.0),
-        indirect: vec4<f32>(min(indirect, hdr_max), 0.0),
+        g: gbuffer::encode(gbuffer::Surface {
+            emissive: best.color * best.emissive,
+            alpha: 1.0,
+            base_color: best.color,
+            ao: 1.0,
+            normal: best.normal,
+            sky_normal: best.normal,
+            metallic: 0.0,
+            roughness: clamp(best.roughness, 0.08, 1.0),
+            sun_visibility: 1.0,
+            sky_visibility: sky_vis,
+            occluder_sun: 0.0,
+            sun_diffuse: 0.0,
+            subsurface: foliage ? 0.5 : 0.0,
+            shade: 1.0,
+            flags: flags,
+        }),
         depth: z,
     };
 }
@@ -354,13 +348,11 @@ fn shadow_unproject(ndc: vec3<f32>) -> vec3<f32> {
 // The region's bend comes from its box's vertices (the same at all 36).
 @fragment fn voxeldag_frag(@location(0) region: u32, @location(1) bend: vec4<f32>) {
     let out = shade_voxeldag(region, bend);
-    set_frag_output(0, out.color);
-    set_frag_depth_less(out.depth);
-}
-
-@fragment fn voxeldag_indirect_frag(@location(0) region: u32, @location(1) bend: vec4<f32>) {
-    let out = shade_voxeldag(region, bend);
-    set_frag_output(0, out.color);
-    set_frag_output(1, out.indirect);
+    set_frag_output(0, out.g.g0);
+    set_frag_output(1, out.g.g1);
+    set_frag_output(2, out.g.g2);
+    set_frag_output(3, out.g.g3);
+    set_frag_output(4, out.g.g4);
+    set_frag_output(5, out.g.flags);
     set_frag_depth_less(out.depth);
 }

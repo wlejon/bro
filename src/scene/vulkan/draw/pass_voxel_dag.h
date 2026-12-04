@@ -3,8 +3,9 @@
 // SVDAG world rendering passes:
 //   PassVoxelDagPreDepth  snapshots the opaque raster depth before voxel rays
 //                         draw so raster foreground geometry occludes voxels.
-//   PassVoxelDag          raymarches visible VoxelWorldNode regions into HDR,
-//                         optional SSAO indirect buffer, and reversed-Z depth.
+//   PassVoxelDag          raymarches visible VoxelWorldNode regions into the
+//                         G-buffer (PassDeferredLight lights them) and
+//                         reversed-Z depth.
 //   PassVoxelShadow       the casting regions into the shadow pages the frame
 //                         redraws (after PassShadow's casters, before the
 //                         copy into the pool): each region's box drawn in a
@@ -70,7 +71,6 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
-    VkShaderModule fsIndirect_ = VK_NULL_HANDLE;
     SceneVkBuffer dummyBuf_;
     PipelineVariants pipelines_;
     std::unordered_map<uint32_t, GpuPool> nodePools_;

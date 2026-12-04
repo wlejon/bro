@@ -190,7 +190,7 @@ bool SceneMeshDrawer::shaderStats(const CustomShaderState& cs, MeshKind kind, bo
         if (!compileKernelMeshHook(st, cs.module, cs.moduleFile, cs.modules, hook, err, cs.knobs))
             return false;
         if (!hook.hasFragment) {
-            compileKernelMeshStage("mesh_frag", hook.fs, err);
+            compileKernelMeshStage("mesh_gbuf_frag", hook.fs, err);
         }
         if (!hook.hasVertex) {
             constexpr const char* kPassthrough[3] = {
@@ -239,16 +239,17 @@ bool SceneMeshDrawer::shaderStats(const CustomShaderState& cs, MeshKind kind, bo
             return b.build(device_, layout_);
         }, /*async=*/false);
     } else {
+        // (The G-buffer's stage, as the opaque scope draws it.)
         TargetFormat target;
-        target.color[0] = SceneTargets::kHdrFormat;
-        target.colorCount = 1;
+        for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) target.color[i] = SceneTargets::kGBufferFormats[i];
+        target.colorCount = SceneTargets::kGBufferCount;
         target.depth = SceneTargets::kDepthFormat;
         target.samples = VK_SAMPLE_COUNT_1_BIT;
         const auto st = shaderTargetForKind(kind);
         pipeline = prog->pipelines.get(0u, target, [&] {
             VkShaderModule vs = prog->vs ? prog->vs : vsPassthrough_[static_cast<int>(st)];
-            VkShaderModule fs = prog->fs ? prog->fs : fs_[0][0][0];
-            const char* fsEntry = prog->fs ? prog->fsEntry.c_str() : "mesh_frag";
+            VkShaderModule fs = prog->fs ? prog->fs : builtinFs(0, true, false);
+            const char* fsEntry = prog->fs ? prog->fsEntry.c_str() : "mesh_gbuf_frag";
             return buildPipeline(vs, fs, kind, 0u, target, "custom mesh", true, prog->vsEntry.c_str(), fsEntry);
         }, /*async=*/false);
     }

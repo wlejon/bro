@@ -3,9 +3,10 @@
 // Copies of the HDR scope's results that later passes sample while the scope
 // keeps drawing into the originals:
 //
-//   PassDepthSnapshot  the opaque depth -> SceneTargets::depthSnapshot, for
-//                      SSAO, SSR, decals, soft particles and depth of field;
-//                      copied only on a frame where one of them reads it.
+//   PassDepthSnapshot  the opaque depth -> SceneTargets::depthSnapshot, every
+//                      frame: the deferred light rebuilds positions from it;
+//                      SSAO, SSR, decals, soft particles and depth of field
+//                      read it too.
 //   PassColorSnapshot  the lit, ambient-occluded opaque colour ->
 //                      SceneTargets::colorSnapshot, which SSR reflects.
 

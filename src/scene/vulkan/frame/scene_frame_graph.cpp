@@ -101,7 +101,8 @@ void SceneFrameGraph::transition(VkCommandBuffer cmd, SceneVkImage& image, VkIma
 void SceneFrameGraph::run(SceneFrame& frame) {
     scopeOpen_ = false;
     firstScope_ = true;
-    indirectCleared_ = false;
+    hdrCleared_ = false;
+    gbufferCleared_ = false;
 
     for (size_t i = 0; i < passes_.size(); ++i) {
         ScenePass& pass = *passes_[i];
@@ -112,7 +113,7 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         // The frame's first reader of its compute results: the graphics is
         // split here, the rest waiting for the compute (outside rendering).
         const bool join = io.readsComputeResults() && frame.computeApart() && !frame.computeJoined;
-        if (scopeOpen_ && (join || moves(io) || !io.drawsHdr() || io.scope().indirect != scopeIndirect_))
+        if (scopeOpen_ && (join || moves(io) || !io.drawsHdr() || io.scope().gbuffer != scopeGBuffer_))
             closeScope(frame);
         if (join) frame.joinCompute();
         for (const auto& use : io.uses()) transition(frame.cmd, *use.image, layoutFor(use.access));
@@ -142,32 +143,40 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
     constexpr VkImageLayout kColor = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     constexpr VkImageLayout kDepth = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 
-    transition(cmd, t.hdrDrawn(), kColor);
+    const bool gbuffer = scope.gbuffer;
     transition(cmd, t.depthDrawn(), kDepth);
-    if (msaa) {
-        transition(cmd, t.hdr, kColor);
-        transition(cmd, t.depth, kDepth);
-    }
-    const bool indirect = scope.indirect;
-    if (indirect) {
-        transition(cmd, t.indirectDrawn(), kColor);
-        if (msaa) transition(cmd, t.indirect, kColor);
+    if (msaa) transition(cmd, t.depth, kDepth);
+    if (gbuffer) {
+        for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+            transition(cmd, t.gbufferDrawn(i), kColor);
+            if (msaa) transition(cmd, t.gbuffer[i], kColor);
+        }
+    } else {
+        transition(cmd, t.hdrDrawn(), kColor);
+        if (msaa) transition(cmd, t.hdr, kColor);
     }
 
     VkClearValue clearColor{};
     VkClearValue clearDepth{};
     clearDepth.depthStencil = {depth::clearFar(), 0};
 
-    VkRenderingAttachmentInfo colors[2];
-    colors[0] = attachment(t.hdrDrawn(), resolving ? &t.hdr : nullptr, VK_RESOLVE_MODE_AVERAGE_BIT, kColor,
-                           firstScope_, clearColor);
-    uint32_t colorCount = 1;
-    if (indirect) {
-        colors[SceneTargets::kIndirectSlot] =
-            attachment(t.indirectDrawn(), resolving ? &t.indirect : nullptr, VK_RESOLVE_MODE_AVERAGE_BIT, kColor,
-                       !indirectCleared_, clearColor);
-        colorCount = SceneTargets::kIndirectSlot + 1;
-        indirectCleared_ = true;
+    VkRenderingAttachmentInfo colors[SceneTargets::kGBufferCount];
+    uint32_t colorCount = 0;
+    if (gbuffer) {
+        // (The flags are integers: a resolve takes sample 0's.)
+        for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+            const bool integer = SceneTargets::kGBufferFormats[i] == VK_FORMAT_R16_UINT;
+            colors[i] = attachment(t.gbufferDrawn(i), resolving ? &t.gbuffer[i] : nullptr,
+                                   integer ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_AVERAGE_BIT, kColor,
+                                   !gbufferCleared_, clearColor);
+        }
+        colorCount = SceneTargets::kGBufferCount;
+        gbufferCleared_ = true;
+    } else {
+        colors[0] = attachment(t.hdrDrawn(), resolving ? &t.hdr : nullptr, VK_RESOLVE_MODE_AVERAGE_BIT, kColor,
+                               !hdrCleared_, clearColor);
+        colorCount = 1;
+        hdrCleared_ = true;
     }
     VkRenderingAttachmentInfo depthAtt = attachment(t.depthDrawn(), resolving ? &t.depth : nullptr,
                                                     t.depthResolve(), kDepth, firstScope_, clearDepth);
@@ -186,9 +195,9 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    frame.hdrTarget = t.hdrTarget(indirect);
+    frame.hdrTarget = t.hdrTarget(gbuffer);
     scopeOpen_ = true;
-    scopeIndirect_ = indirect;
+    scopeGBuffer_ = gbuffer;
     firstScope_ = false;
 }
 

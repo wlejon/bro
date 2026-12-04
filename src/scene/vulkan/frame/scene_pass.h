@@ -35,13 +35,13 @@ enum class ImageAccess : uint8_t {
 };
 
 /// The HDR raster scope: the frame's colour + depth target (MSAA when the
-/// renderer asks for it, resolved at the end of a scope); the opaque surfaces'
-/// scope also carries, while SSAO needs it, the indirect light
-/// (SceneTargets::kIndirectSlot). The frame's first scope clears colour and
-/// depth, the first that carries the indirect light clears it; every later
-/// one loads them.
+/// renderer asks for it, resolved at the end of a scope), or for the opaque
+/// surfaces the G-buffer + depth (SceneTargets::gbuffer), which the deferred
+/// light then lights into the colour. The first scope of the frame clears
+/// depth, the first to attach the colour clears it, the first to attach the
+/// G-buffer clears it; every later one loads them.
 struct HdrScope {
-    bool indirect = false;   // the opaque surfaces' scope, with the indirect-light attachment
+    bool gbuffer = false;   // the opaque surfaces' scope: the G-buffer in place of the colour
 };
 
 class PassIO {

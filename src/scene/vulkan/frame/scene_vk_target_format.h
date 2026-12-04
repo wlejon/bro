@@ -2,8 +2,8 @@
 
 // What a pipeline must agree with about the attachments it draws into:
 // formats, count and sample count. A pass that can draw into more than one
-// target (the HDR scope at 1x or MSAA, with or without the indirect-light
-// attachment; a probe face at 1x) keeps one pipeline per TargetFormat in a
+// target (the HDR scope at 1x or MSAA, its colour or the opaque surfaces'
+// G-buffer; a probe face at 1x) keeps one pipeline per TargetFormat in a
 // PipelineVariants map instead of rebuilding when the target changes.
 
 #include "scene/vulkan/frame/scene_shader_sets.h"
@@ -80,9 +80,10 @@ void noteStageCompiled(double ms);
 }  // namespace pipeline_async
 
 struct TargetFormat {
-    static constexpr uint32_t kMaxColor = 4;
+    static constexpr uint32_t kMaxColor = 6;
 
-    VkFormat color[kMaxColor] = {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    VkFormat color[kMaxColor] = {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED,
+                                 VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
     uint32_t colorCount = 0;
     VkFormat depth = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
@@ -103,10 +104,10 @@ struct TargetFormat {
                (static_cast<uint64_t>(samples) << 36) |
                (static_cast<uint64_t>(colorCount) << 44);
     }
-    /// The third and fourth colour formats (key() holds the rest).
-    uint32_t keyMore() const {
-        return static_cast<uint32_t>((static_cast<uint64_t>(color[2]) & 0xFFF) |
-                                     ((static_cast<uint64_t>(color[3]) & 0xFFF) << 12));
+    /// The third to sixth colour formats (key() holds the rest).
+    uint64_t keyMore() const {
+        return (static_cast<uint64_t>(color[2]) & 0xFFF) | ((static_cast<uint64_t>(color[3]) & 0xFFF) << 12) |
+               ((static_cast<uint64_t>(color[4]) & 0xFFF) << 24) | ((static_cast<uint64_t>(color[5]) & 0xFFF) << 36);
     }
     bool operator==(const TargetFormat& o) const { return key() == o.key() && keyMore() == o.keyMore(); }
     bool operator!=(const TargetFormat& o) const { return !(*this == o); }
@@ -191,12 +192,12 @@ public:
 private:
     struct Key {
         uint64_t lo;
-        uint32_t more;
+        uint64_t more;
         bool operator==(const Key& o) const { return lo == o.lo && more == o.more; }
     };
     struct KeyHash {
         size_t operator()(const Key& k) const {
-            return std::hash<uint64_t>()(k.lo ^ (static_cast<uint64_t>(k.more) * 0x9E3779B97F4A7C15ull));
+            return std::hash<uint64_t>()(k.lo ^ (k.more * 0x9E3779B97F4A7C15ull));
         }
     };
     std::unordered_map<Key, VkPipeline, KeyHash> pipelines_;

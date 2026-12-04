@@ -6,8 +6,7 @@
 //  - tilt_composite_frag:   tilt-shift miniature focus band + saturation/contrast
 //  - fxaa_frag:             FXAA 3.11 quality-12 edge search + sub-pixel filter
 //  - dof_frag:              circle-of-confusion depth-of-field composite
-//  - ssao_frag:             half-resolution 16-tap hemisphere SSAO
-//  - apply_ao_frag:         subtractive indirect-light ambient occlusion apply
+//  - ssao_frag:             half-resolution 16-tap hemisphere SSAO (lighting/deferred.bk applies it)
 //  - ssr_frag:              screen-space reflection ray march + binary refinement
 //  - volume_resolve_frag:   the volumes' interleaved marches + reprojected history, neighbourhood clamped
 //  - volume_composite_frag: volume composite over the HDR scene target
@@ -498,19 +497,6 @@ fn ssao_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
         }
     }
     set_frag_output(0, vec4<f32>(sum / wsum, 0.0, 0.0, 0.0));
-}
-
-@fragment fn apply_ao_frag(
-    @location(0) in_uv: vec2<f32>,
-    @binding(0, 0) u_ao_tex: sampler2d<vec4<f32>>,
-    @binding(0, 1) u_indirect_tex: sampler2d<vec4<f32>>,
-    ao_params: vec4<f32>
-) {
-    let ao = u_ao_tex.sample(in_uv).x;
-    let visibility = clamp(mix(1.0, ao, ao_params.x), 0.0, 1.0);
-    let fc = frag_coord().xy;
-    let indirect = u_indirect_tex.fetch(vec2<i32>(fc.x as i32, fc.y as i32), 0).xyz;
-    set_frag_output(0, vec4<f32>(indirect * (1.0 - visibility), 0.0));
 }
 
 fn ssr_is_sky(d: f32) -> bool {

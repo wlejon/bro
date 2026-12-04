@@ -878,6 +878,55 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     return ((lighting.ambient_color.xyz * enc.sky_vis + glow * enc.sun_vis) * diffuse_occ + bounce * enc.sun_vis) * s.base_color * (1.0 - s.metallic) + env_fill + probe_spec * probe_w;
 }
 
+// The sun's shadow, as direct_light looks it up (sun_shadow_trace), for the
+// debug views (scene/debug_views.h): 11 shadow (its visibility; a face
+// turned from the sun reads 0), 12 shadow_level (the level read, a hue each
+// from level 0's red, dim where it is the level wanted, bright where it fell
+// back to another whose page is in, black with no lookup), 13
+// shadow_overlay (the moving casters' factor: green its visibility, red
+// where the level read has no overlay page, blue where it is read at a
+// coarser level than the cached depth's), 14 shadow_texel (screen pixels a
+// texel of the level read covers on the surface, the most along any
+// direction: green at 1 or under, yellow at 2, red at 4, magenta at 8 and
+// over, where an edge stair-steps and crawls as the eye moves).
+pub fn is_shadow_debug(dv: i32) -> bool {
+    return dv >= 11 && dv <= 14;
+}
+
+pub fn shadow_debug(dv: i32, world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (dv == 14) {
+        let tc = sun_texel0(world_pos);
+        let fp = max(length(dpdx(tc)), length(dpdy(tc)));
+        let t = sun_shadow_trace(world_pos, length(world_pos), normalize(n));
+        if (t.level < 0 || fp <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let px = exp2(t.level as f32) / fp;
+        let k = clamp(log2(max(px, 1e-6)) / 3.0, 0.0, 1.0);
+        let c = select(k < 0.333, mix(vec3<f32>(0.1, 0.8, 0.1), vec3<f32>(0.9, 0.9, 0.1), k * 3.0),
+                       select(k < 0.667, mix(vec3<f32>(0.9, 0.9, 0.1), vec3<f32>(0.9, 0.1, 0.1), (k - 0.333) * 3.0),
+                              mix(vec3<f32>(0.9, 0.1, 0.1), vec3<f32>(0.9, 0.1, 0.9), (k - 0.667) * 3.0)));
+        return select(px <= 1.0, vec3<f32>(0.1, 0.5, 0.1), c);
+    }
+    let t = sun_shadow_trace(world_pos, length(world_pos), normalize(n));
+    if (dv == 11) {
+        return vec3<f32>(clamp(t.s, 0.0, 1.0));
+    }
+    if (dv == 12) {
+        if (t.level < 0) {
+            return vec3<f32>(0.0);
+        }
+        let h = fract((t.level as f32) * 0.13);
+        let hue = clamp(abs(fract(vec3<f32>(h, h + 0.6667, h + 0.3333)) * 6.0 - vec3<f32>(3.0)) - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+        return select(t.level == t.want, hue * 0.45, hue);
+    }
+    if (t.want < 0) {
+        return vec3<f32>(0.0);
+    }
+    return vec3<f32>(select(t.ov_level < 0, 0.8, 0.0), clamp(t.overlay, 0.0, 1.0) * 0.8,
+                     select(t.ov_level > t.level, 0.6, 0.0));
+}
+
 pub fn cell_shade(pos: vec3<f32>, geom_normal: vec3<f32>) -> f32 {
     let cc = lighting_helpers::cell_shade_coord(pos, geom_normal, lighting.shade_origin, lighting.shade_params);
     if cc.x < 0 || cc.y < 0 || cc.x >= (lighting.shade_params.z as i32) || cc.y >= (lighting.shade_params.w as i32) {

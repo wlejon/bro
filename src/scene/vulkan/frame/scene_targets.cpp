@@ -28,11 +28,7 @@ bool SceneTargets::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     return true;
 }
 
-void SceneTargets::cleanup(SceneVkAllocator& allocator) {
-    destroyFrameImages(allocator);
-    allocator.destroyImage(indirect);
-    allocator.destroyImage(indirectMsaa);
-}
+void SceneTargets::cleanup(SceneVkAllocator& allocator) { destroyFrameImages(allocator); }
 
 VkSampleCountFlagBits SceneTargets::supportedSamples(int requested) const {
     for (VkSampleCountFlagBits c : {VK_SAMPLE_COUNT_8_BIT, VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT}) {
@@ -41,13 +37,13 @@ VkSampleCountFlagBits SceneTargets::supportedSamples(int requested) const {
     return VK_SAMPLE_COUNT_1_BIT;
 }
 
-TargetFormat SceneTargets::hdrTarget(bool withIndirect) const {
+TargetFormat SceneTargets::hdrTarget(bool gbuffer) const {
     TargetFormat t;
     t.color[0] = kHdrFormat;
     t.colorCount = 1;
-    if (withIndirect) {
-        t.color[kIndirectSlot] = kHdrFormat;
-        t.colorCount = kIndirectSlot + 1;
+    if (gbuffer) {
+        for (uint32_t i = 0; i < kGBufferCount; ++i) t.color[i] = kGBufferFormats[i];
+        t.colorCount = kGBufferCount;
     }
     t.depth = kDepthFormat;
     t.samples = samples_;
@@ -85,6 +81,10 @@ void SceneTargets::destroyFrameImages(SceneVkAllocator& allocator) {
                               &dofHdr, &postLdr, &ldr}) {
         allocator.destroyImage(*img);
     }
+    for (uint32_t i = 0; i < kGBufferCount; ++i) {
+        allocator.destroyImage(gbuffer[i]);
+        allocator.destroyImage(gbufferMsaa[i]);
+    }
 }
 
 bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height,
@@ -92,10 +92,7 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
     if (valid() && width == width_ && height == height_ && samples == samples_ && hdrOutput == hdrOutput_)
         return false;
 
-    const bool hadIndirect = indirect.isValid();
     destroyFrameImages(allocator);
-    allocator.destroyImage(indirect);
-    allocator.destroyImage(indirectMsaa);
     width_ = width;
     height_ = height;
     samples_ = samples;
@@ -112,31 +109,23 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
               createSampled(allocator, dofHdr, kHdrFormat, kColor, false) &&
               createSampled(allocator, postLdr, ldrFormat(), kColor, false) &&
               createSampled(allocator, ldr, ldrFormat(), kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false);
+    // (Read back by texel, so their samplers are nearest: the flags are integers.)
+    for (uint32_t i = 0; ok && i < kGBufferCount; ++i) {
+        ok = createSampled(allocator, gbuffer[i], kGBufferFormats[i], kColor, true);
+    }
     if (ok && msaa()) {
         ok = createAttachment(allocator, hdrMsaa, kHdrFormat, kColor, samples) &&
              createAttachment(allocator, depthMsaa, kDepthFormat, kDepthUse, samples);
+        for (uint32_t i = 0; ok && i < kGBufferCount; ++i) {
+            ok = createAttachment(allocator, gbufferMsaa[i], kGBufferFormats[i], kColor, samples);
+        }
     }
-    if (ok && hadIndirect) ok = ensureIndirect(allocator);
     if (!ok) {
         LOG_ERROR("SceneTargets: Failed creating the frame targets (%ux%u, %d samples)", width, height,
                   static_cast<int>(samples));
         destroyFrameImages(allocator);
     }
     return true;
-}
-
-bool SceneTargets::ensureIndirect(SceneVkAllocator& allocator) {
-    if (indirect.isValid()) return true;
-    bool ok = createSampled(allocator, indirect, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, false);
-    if (ok && msaa()) {
-        ok = createAttachment(allocator, indirectMsaa, kHdrFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, samples_);
-    }
-    if (!ok) {
-        LOG_ERROR("SceneTargets: Failed creating the indirect-light target");
-        allocator.destroyImage(indirect);
-        allocator.destroyImage(indirectMsaa);
-    }
-    return ok;
 }
 
 }  // namespace bro::scene::vk
