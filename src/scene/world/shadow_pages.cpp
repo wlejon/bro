@@ -612,6 +612,10 @@ int ShadowPages::swayLevel() const {
     return std::clamp(l, 0, config_.levels - 1);
 }
 
+int ShadowPages::searchLevel() const {
+    const int l = static_cast<int>(std::lround(std::log2(config_.stillPenumbra / config_.finestTexel)));
+    return std::clamp(l, std::min(swayLevel() + 1, config_.levels - 1), config_.levels - 1);
+}
 
 void ShadowPages::addDynamic(const bromath::AABB3& box) { dynamic_.push_back(box); }
 

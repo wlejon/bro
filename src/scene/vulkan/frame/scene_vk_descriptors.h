@@ -81,7 +81,7 @@ struct alignas(16) SceneShadowMarkUniforms {
     alignas(16) float invViewProj[16];  // Vulkan clip (the camera's reversed depth) -> camera-relative
     alignas(16) float grid[4];          // x, y = the depth target's size, z = pixels a side an invocation marks for, w = lights
     alignas(16) float view[4];          // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = levels
-    alignas(16) float sway[4];          // x = the sway level while something sways (-1: nothing does), y = pixels a pixel is taken as (ShadowPlan::footprintScale)
+    alignas(16) float soft[4];          // x = the sun's search level (-1: none), its lighting's shadowSoft.z, y = the sway level (-1: no swaying map)
     alignas(16) float swayMap[4];       // the swaying map (SceneLightingUniforms::shadowMoving[0]): level, first texel x, y, side
     alignas(16) float lights[kSceneMaxLights][4];    // first map, maps, kind (0 sun, 1 spot, 2 point), reach (0: none)
     alignas(16) float lightPos[kSceneMaxLights][4];  // camera-relative position, range
@@ -118,7 +118,7 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float ambientColor[4];  // rgb = flat ambient
     alignas(16) float params[4];        // light count, PCF taps, 1 / the shadow pool's side (texels), pool columns
     alignas(16) float shadowView[4];    // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = the sway level (-1: no moving maps this frame)
-    alignas(16) float shadowSoft[4];    // x = the sun's angular diameter (radians): its penumbra's width a metre along the light, y = pixels a pixel is taken as (ShadowPlan::footprintScale), z = the sway level while something sways (ShadowPlan::swaying; -1: nothing does)
+    alignas(16) float shadowSoft[4];    // x = the sun's penumbra a metre along the light, y = the still penumbra (m), z = the search level (-1: none)
     // The sun's moving maps (ShadowPlan::moving): [0] what sways, then the
     // cascades of what moves; each its level (-1: none), its first texel in
     // the level's window (x, y) and its side (texels). Map k is square

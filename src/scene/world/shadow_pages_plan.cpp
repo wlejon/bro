@@ -118,6 +118,8 @@ void ShadowPages::plan(ShadowPlan& out) {
     out.finestTexel = config_.finestTexel;
     out.levels = config_.levels;
     out.swayLevel = swayLevel();
+    out.searchLevel = searchLevel();
+    out.stillPenumbra = config_.stillPenumbra;
     out.poolColumns = config_.poolColumns;
     out.poolRows = config_.poolRows;
     out.scratchSize = config_.scratchSize;

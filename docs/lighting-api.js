@@ -146,11 +146,7 @@
  * Shadows are cached virtual pages (scene/world/shadow_pages.h):
  * the sun's is a clipmap fixed in light space, its finest level about a
  * texel a screen pixel near the eye, each level twice the extent of the one
- * before. A surface reads the level whose texel is about a pixel across the
- * way it is most foreshortened in the sun's view, from its pixels'
- * derivatives, but no more than one level finer than its distance alone
- * would pick: a facade the sun grazes reads finer than ground beside it, a
- * surface seen edge-on coarser. Spots and points have their own maps on the same page pool. A
+ * before; spots and points have their own maps on the same page pool. A
  * page is drawn when a view first needs it and kept until its light moves
  * or a caster over it changes, so a still scene draws no shadow casters.
  * A sun that turns is followed in steps of about 0.1 degree: the next
@@ -163,13 +159,7 @@
  * plants are drawn every frame into a fourth, about the eye, which the
  * finest levels read (farther off they hold still in the cached pages,
  * where a texel hides their sway). A spot or point light's pages that a
- * moving caster touches are redrawn each frame it moves. The sun's shadow
- * is as soft as its disc (setAtmosphere's `sunAngularRadius`) makes it: the
- * casters over a point are searched for a few levels coarser, and its
- * penumbra filtered with a disc as wide in metres as their height over it
- * gives, at the level where that disc is a few texels, two levels blended,
- * so a shadow sharpens toward its caster's foot and widens away from it
- * without steps (a radius of 0 gives the PCF filter alone). There is nothing to
+ * moving caster touches are redrawn each frame it moves. There is nothing to
  * size: resolution follows the screen. A custom vertex hook that moves
  * geometry past a node's bounds needs its `cullMargin` set, or the pages
  * its shadow falls in are not found. The margin widens only where shadows
@@ -243,7 +233,7 @@
  * @property {Array<number>} [sunDirection]  Pins the direction towards the sun, [x, y, z] (`sunPosition` is an alias).
  * @property {Array<number>} [sunColor]  With sunIntensity, pins the sun's illuminance above the air (sunColor * sunIntensity).
  * @property {number} [sunIntensity]
- * @property {number} [sunAngularRadius]  Radians (default 0.004675, the real sun's): its disc, and its shadows' penumbra (twice this a metre of a caster's height over the ground).
+ * @property {number} [sunAngularRadius]  Radians (default 0.004675, the real sun's).
  */
 
 /**

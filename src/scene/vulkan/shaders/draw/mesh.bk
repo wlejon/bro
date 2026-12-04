@@ -395,14 +395,13 @@ pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
     // and no cascade holds it, blue the more the cascade read is coarser
     // than the cached level read).
     // 14 shadow_texel: screen pixels a texel of the level read covers on the
-    // surface, across the way it is most foreshortened (lighting::
-    // sun_footprint): green at 1 or under (each pixel its own texel or
-    // finer), yellow at 2, red at 4, magenta at 8 and over, where an edge
-    // stair-steps and crawls as the eye moves.
-    let tc = lighting::sun_texel0(world_pos);
-    let fp = lighting::sun_footprint(dpdx(tc), dpdy(tc));
+    // surface (the most along any direction): green at 1 or under (each
+    // pixel its own texel or finer), yellow at 2, red at 4, magenta at 8 and
+    // over, where an edge stair-steps and crawls as the eye moves.
     if (dv == 14) {
-        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), fp, normalize(n));
+        let tc = lighting::sun_texel0(world_pos);
+        let fp = max(length(dpdx(tc)), length(dpdy(tc)));
+        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), normalize(n));
         if (t.level < 0 || fp <= 0.0) {
             return vec3<f32>(0.0);
         }
@@ -414,7 +413,7 @@ pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
         return select(px <= 1.0, vec3<f32>(0.1, 0.5, 0.1), c);
     }
     if (dv == 11 || dv == 12 || dv == 13) {
-        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), fp, normalize(n));
+        let t = lighting::sun_shadow_trace(world_pos, length(world_pos), normalize(n));
         if (dv == 11) {
             return vec3<f32>(clamp(t.s, 0.0, 1.0));
         }
@@ -509,10 +508,6 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
                       s_in: Surface, veg_leaf: bool, veg_ao: f32) -> FragOut {
     let fl = flags(push);
     let cam_dist = length(world_pos);
-    // The sun's shadow texels a pixel spans here, its level's measure: taken
-    // before any branch, where the quad's derivatives are whole.
-    let tc0 = lighting::sun_texel0(world_pos);
-    let sun_texels = lighting::sun_footprint(dpdx(tc0), dpdy(tc0));
     let air = lighting::air(world_pos, cam_dist);
     if ((fl & UNLIT) != 0u) {
         var color: vec3<f32> = s_in.base_color * air.transmittance + air.inscatter;
@@ -557,7 +552,6 @@ pub fn finish_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_uv
         normal: n,
         view: normalize(-world_pos),
         cam_dist: cam_dist,
-        sun_texels: sun_texels,
         base_color: s_in.base_color,
         metallic: clamp(s_in.metallic, 0.0, 1.0),
         roughness: clamp(s_in.roughness, 0.04, 1.0),

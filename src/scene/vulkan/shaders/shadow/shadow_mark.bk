@@ -3,19 +3,14 @@
 // back to a camera-relative position, and for each shadowed light sets the
 // request bit of every page the lit shaders' lookup of that point wants
 // (common/lighting.bk's light_shadow): the sun's clipmap level its footprint
-// picks (the sun's texels a pixel spans, from the surface under the pixels
-// either side, as the lit shader takes it from its derivatives; or the
-// first coarser level whose window holds it), the next coarser
+// picks (or the first coarser one whose window holds it), the next coarser
 // at the top of its band (where the lookup fades into it) and the next finer
-// at the bottom (an approach's next), and every level to the guard,
-// SP_GUARD_LEVELS coarser (where the lookup searches for the casters a
-// penumbra's width comes from, and between which it filters it), the next
-// level's guard too at the top of the band; a local light's mip and its
-// one-page top. A point near its
+// at the bottom (an approach's next), the guard SP_GUARD_LEVELS coarser, and
+// the search level and the two finer (a wide
+// penumbra's); a local light's mip and its one-page top. A point near its
 // page's edge marks the neighbour the filter and the normal offset may reach.
-// While something sways, outside the swaying map the sun's footprint is
-// taken no finer than a level past the sway level, as the lookup takes it
-// (sway_edge).
+// Outside the swaying map the sun's footprint is taken no finer than a level
+// past the sway level, as the lookup takes it (sway_edge).
 
 const SP_PAGE: i32 = 128;
 const SP_BORDER: i32 = 4;
@@ -36,7 +31,7 @@ struct ShadowMarkUBO {
     inv_view_proj: mat4f,
     grid: vec4<f32>,
     view: vec4<f32>,
-    sway: vec4<f32>,       // x the sway level while something sways (-1: nothing does), y pixels a pixel is taken as
+    soft: vec4<f32>,
     sway_map: vec4<f32>,
     lights: array<vec4<f32>, 32>,
     light_pos: array<vec4<f32>, 32>,
@@ -96,42 +91,6 @@ fn sway_edge(t: vec2<f32>, sm: vec4<f32>) -> f32 {
     return 1.0 - clamp((d - 8.0) / (sm.w * 0.125), 0.0, 1.0);
 }
 
-// The camera-relative position under pixel q (w 0: no surface there).
-fn unproject(q: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
-    if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) { return vec4<f32>(0.0); }
-    let depth = scene_depth.fetch(q, 0).x;
-    if (depth <= 0.0) { return vec4<f32>(0.0); }
-    let ndc = (vec2<f32>(q.x as f32, q.y as f32) + 0.5) / vec2<f32>(size.x as f32, size.y as f32) * 2.0 - 1.0;
-    let h = mul4(u.inv_view_proj, vec4<f32>(ndc.x, ndc.y, depth, 1.0));
-    return vec4<f32>(h.xyz / h.w, 1.0);
-}
-
-// The sun's level 0 texels (map m) a step of a pixel along `d` moves the
-// surface at px (t0 there): the nearer side's, so a step off the surface's
-// edge onto another behind it is not taken for the surface. Zero with
-// neither side on a surface.
-fn texel_step(m: i32, px: vec2<i32>, d: vec2<i32>, size: vec2<i32>, t0: vec2<f32>) -> vec2<f32> {
-    let a = unproject(px + d, size);
-    let b = unproject(px - d, size);
-    let ta = mul4(u.maps[m].matrix, vec4<f32>(a.xyz, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32) - t0;
-    let tb = t0 - mul4(u.maps[m].matrix, vec4<f32>(b.xyz, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32);
-    if (a.w == 0.0 && b.w == 0.0) { return vec2<f32>(0.0); }
-    if (a.w == 0.0) { return tb; }
-    if (b.w == 0.0) { return ta; }
-    return dot(ta, ta) <= dot(tb, tb) ? ta : tb;
-}
-
-// common/lighting.bk's sun_footprint: the level 0 texels a pixel spans
-// across the way the surface is most foreshortened in the light, no less
-// than an eighth of the most.
-fn sun_footprint(dx: vec2<f32>, dy: vec2<f32>) -> f32 {
-    let s = dot(dx, dx) + dot(dy, dy);
-    let det = abs(dx.x * dy.y - dx.y * dy.x);
-    let smax = sqrt(0.5 * (s + sqrt(max(s * s - 4.0 * det * det, 0.0))));
-    let smin = det / max(smax, 1.0e-12);
-    return max(smin, smax * 0.125);
-}
-
 fn mark_clipmap(m: i32, pos: vec3<f32>) -> bool {
     let map = u.maps[m];
     let pc = mul4(map.matrix, vec4<f32>(pos, 1.0)).xy * (SP_WINDOW as f32);
@@ -175,15 +134,8 @@ fn shadow_mark() {
         let kind = l.z as i32;
         if (!(l.w > 0.0 && dist > l.w)) {
             if (kind == 0) {
-                // The level the lit shader's derivatives pick
-                // (sun_footprint), from the pixels either side.
-                let t0 = mul4(u.maps[first].matrix, vec4<f32>(pos, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32);
-                let fp = sun_footprint(texel_step(first, px, vec2<i32>(1, 0), size, t0),
-                                       texel_step(first, px, vec2<i32>(0, 1), size, t0));
-                // (No more than one level finer than the distance's.)
-                let ld = log2(max(footprint / u.view.z, 1.0e-9));
-                var lf: f32 = fp > 0.0 ? max(log2(max(fp * u.sway.y, 1.0e-9)), ld - 1.0) : ld;
-                let sway = u.sway.x as i32;
+                var lf: f32 = log2(max(footprint / u.view.z, 1.0e-9));
+                let sway = u.soft.y as i32;
                 if (sway >= 0 && sway < count) {
                     let sm = u.sway_map;
                     let t = mul4(u.maps[first + sway].matrix, vec4<f32>(pos, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32);
@@ -198,16 +150,20 @@ fn shadow_mark() {
                     // The next level, which the top of the band fades into,
                     // and near its bottom the finer one an approach is about
                     // to want (drawn before it is shown, not after).
-                    // Each level to the guard: the penumbra's search is
-                    // at the guard, its filter at any level between. In
-                    // the band's top, the next level's too.
                     let fr = lf - (level as f32);
-                    let top = select(fr > 0.7, level + 1 + SP_GUARD_LEVELS, level + SP_GUARD_LEVELS);
-                    for (var s: i32 = level + 1; s <= min(top, count - 1); s += 1) {
-                        mark_clipmap(first + s, pos);
+                    if (fr > 0.7 && level + 1 < count) {
+                        mark_clipmap(first + level + 1, pos);
                     }
                     if (level == want && level > 0 && fr < 0.3) {
                         mark_clipmap(first + level - 1, pos);
+                    }
+                    mark_clipmap(first + min(level + SP_GUARD_LEVELS, count - 1), pos);
+                    let search = u.soft.x as i32;
+                    if (search >= 0 && level < search) {
+                        let s_end = min(search, count - 1);
+                        for (var s: i32 = max(search - 2, level + 1); s <= s_end; s += 1) {
+                            mark_clipmap(first + s, pos);
+                        }
                     }
                 }
             } else {
