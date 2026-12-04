@@ -6,10 +6,9 @@
 // least-recently-needed reuse, invalidation by bounds and by a light's move,
 // the sun's next clipmap (begun by a turn or an outgrown depth range, built
 // under the shown one's wants, shown when drawn or after buildFrames,
-// requests read late across the show), the sun's moving maps (snapped about
-// the eye, what each view takes), a moving caster's local pages, the rect
-// covers, the casters' still and moving states, and the loads that price a
-// plants page.
+// requests read late across the show), the overlays of what moves (from the sway level up,
+// the finer levels reading the sway level's), the rect covers, and the
+// casters' still and moving states, and the loads that price a plants page.
 
 #include "scene/world/shadow_casters.h"
 #include "scene/world/shadow_pages.h"
@@ -42,8 +41,21 @@ ShadowSun downSun(Vec3 dir = {0.0f, -1.0f, 0.0f}) {
 
 /// The requests that name `entries` (a bit an entry).
 std::vector<uint32_t> bitsOf(const ShadowPages& p, const std::vector<int>& entries) {
-    std::vector<uint32_t> bits(static_cast<size_t>(p.entryCount() + 31) / 32, 0u);
-    for (int e : entries) bits[static_cast<size_t>(e) / 32] |= 1u << (e % 32);
+    // (Both runs, as the marking pass sets them: a page's overlay read where
+    // the page is needed, the sway level's page over it for a finer one.)
+    const size_t run = static_cast<size_t>(p.entryCount() + 31) / 32;
+    std::vector<uint32_t> bits(2 * run, 0u);
+    const int s = p.swayLevel(), clip = p.config().levels * SP_LEVEL_ENTRIES;
+    for (int e : entries) {
+        bits[static_cast<size_t>(e) / 32] |= 1u << (e % 32);
+        int o = e;
+        if (e < clip && e / SP_LEVEL_ENTRIES < s) {
+            const int level = e / SP_LEVEL_ENTRIES;
+            const ShadowPages::EntryView v = p.entry(e);
+            o = p.clipmapEntry(s, v.x >> (s - level), v.y >> (s - level));
+        }
+        if (o >= 0) bits[run + static_cast<size_t>(o) / 32] |= 1u << (o % 32);
+    }
     return bits;
 }
 
@@ -135,7 +147,7 @@ void testRequestsWantsAndGrants() {
     ShadowPlan plan;
     const Vec3 eye{3.3f, 1.0f, -2.1f};
     frame(p, plan, eye, {}, downSun(), false);
-    check(p.wants().empty() && p.stats().views == 0, "nothing requested, nothing wanted or drawn");
+    check(p.wants().empty() && plan.viewCount == 0, "nothing requested, nothing wanted or drawn");
     const int fine = entryAt(p, eye, 2), guard = entryAt(p, eye, 2 + SP_GUARD_LEVELS);
     frame(p, plan, eye, {fine, guard}, downSun(), false);
     ShadowPageWant wf, wg;
@@ -152,19 +164,18 @@ void testRequestsWantsAndGrants() {
     p.endLights();
     p.request(p.serial(), bitsOf(p, {fine, guard}));
     p.plan(plan);
-    check(p.stats().views == 1 && plan.copyOut.size() == 1 && plan.staticPages == 1, "a grant is one view and one copy");
-    check(plan.views[0].w == 1 && plan.views[0].h == 1 && plan.views[0].kind == ShadowViewKind::Pages,
-          "a page's view is the page");
-    check((plan.table[static_cast<size_t>(guard)] & SP_PHYSICAL_MASK) ==
+    check(plan.viewCount == 1 && plan.copyOut.size() == 1 && plan.staticPages == 1, "a grant is one view and one copy");
+    check(plan.views[0].w == 1 && plan.views[0].h == 1 && !plan.views[0].dynamic, "a page's view is the page");
+    check((plan.table[2 * static_cast<size_t>(guard)] & SP_PHYSICAL_MASK) ==
                   static_cast<uint32_t>(p.entry(guard).physical) &&
-              (plan.table[static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&
+              (plan.table[2 * static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&
               plan.copyOut[0].physical == p.entry(guard).physical,
           "a page drawn this frame is copied into its physical page and sampled there this frame");
     check(hasWant(p, fine, &wf) && wf.error == 8.0f, "the page under a drawn page 3 levels up is 8 pixels wrong");
     check(!hasWant(p, guard), "a drawn page is not wanted");
     frame(p, plan, eye, {fine, guard}, downSun(), false);
-    check((plan.table[static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&
-              (plan.table[static_cast<size_t>(guard)] & SP_PHYSICAL_MASK) ==
+    check((plan.table[2 * static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&
+              (plan.table[2 * static_cast<size_t>(guard)] & SP_PHYSICAL_MASK) ==
                   static_cast<uint32_t>(p.entry(guard).physical) &&
               plan.copyOut.empty(),
           "the frame after, the table still finds it, with nothing redrawn");
@@ -183,28 +194,31 @@ void testRequestsWantsAndGrants() {
     check(!p.entry(fine).needed, "a page the newest requests do not name is not needed");
 }
 
-void testSwayingPlants() {
-    // What sways is in the swaying map over the sway level and finer: their
-    // cached pages take none of it; past the sway level, all of it, still.
+void testStillCrowns() {
+    // A low sun's penumbra hides a tall crown's sway: the cached pages at
+    // the sway level and finer take those crowns, the overlay the rest,
+    // parted by the clipmap's own penumbra; past the sway level, all.
     ShadowPages p;
     ShadowPlan plan;
     const Vec3 eye{3.3f, 1.0f, -2.1f};
-    const ShadowSun sun = downSun(bromath::vnorm(Vec3{std::sqrt(3.0f), -1.0f, 0.0f}));   // 30 degrees up
+    ShadowSun sun = downSun(bromath::vnorm(Vec3{std::sqrt(3.0f), -1.0f, 0.0f}));   // 30 degrees up
+    sun.angularRadius = 0.005f;
     const int s = p.swayLevel();
     const int fine = entryAt(p, eye, s - 1), coarse = entryAt(p, eye, s + 1);
     frame(p, plan, eye, {fine, coarse}, sun);
     frame(p, plan, eye, {fine, coarse}, sun);
-    int none = 0, all = 0;
+    int still = 0, all = 0;
     for (int v = 0; v < plan.viewCount; ++v) {
         const ShadowViewPlan& view = plan.views[v];
-        if (view.kind != ShadowViewKind::Pages) continue;
+        if (view.dynamic) continue;
         const int level = plan.maps[view.map].level;
-        if (level <= s) none += view.plants == ShadowPlants::None;
+        if (level <= s) still += view.plants == ShadowPlants::Still;
         else all += view.plants == ShadowPlants::All;
-        check(shadowCastsInto(view, ShadowMotion::Swaying, ShadowRange::All) == (level > s),
-              "what sways is in the cached pages past the sway level alone");
+        check(std::fabs(view.penumbra - 0.02f) < 1e-5f, "a view's penumbra is the disc's over the sun's height");
+        check(!shadowCastsInto(view, ShadowMotion::Swaying) || level > s,
+              "only the plants part their crowns: what else sways stays off the near pages");
     }
-    check(none > 0 && all > 0, "the near pages take no sway, the coarse ones every plant");
+    check(still > 0 && all > 0, "the near pages take the still crowns, the coarse ones every plant");
     uint32_t copies = 0;
     for (const ShadowPageCopy& c : plan.copyOut) copies += c.plants;
     check(copies == plan.plantPages && plan.plantPages > 0 && plan.plantPages < plan.staticPages,
@@ -345,7 +359,7 @@ void testInvalidation() {
     check(p.entry(near).dirty && !p.entry(far).dirty, "a caster's bounds invalidate the pages they touch");
     ShadowPageWant w;
     check(hasWant(p, near, &w) && w.error == 1.0f && !w.required, "a stale page is a pixel wrong, and draws meanwhile");
-    check((plan.table[static_cast<size_t>(near)] & SP_RESIDENT) != 0, "a stale page keeps being sampled");
+    check((plan.table[2 * static_cast<size_t>(near)] & SP_RESIDENT) != 0, "a stale page keeps being sampled");
     std::vector<uint64_t> keys;
     for (const ShadowPageWant& x : p.wants()) keys.push_back(x.key);
     p.grant(keys);
@@ -385,7 +399,7 @@ void testSunTurnBuildsTheNext() {
     // marking both; none are read back yet.)
     const ShadowSun turned = downSun(bromath::vnorm(Vec3{std::sin(0.01f), -1.0f, 0.0f}));
     frame(p, plan, eye, {}, turned, false);
-    check(p.building() && !p.entry(near).dirty && (plan.table[static_cast<size_t>(near)] & SP_RESIDENT) != 0,
+    check(p.building() && !p.entry(near).dirty && (plan.table[2 * static_cast<size_t>(near)] & SP_RESIDENT) != 0,
           "a turn past the threshold begins the next clipmap and keeps the shown one");
     check(plan.nextCount == SP_MAX_LEVELS && plan.mapCount == SP_MAX_LEVELS, "its levels are planned apart");
     check(plan.table.size() / 2 < static_cast<size_t>(plan.entryCount) && plan.entryCount == p.entryCount(),
@@ -416,7 +430,7 @@ void testSunTurnBuildsTheNext() {
     check(shown == near && p.entry(shown).drawn && p.entry(shown).physical == nextPhys,
           "once its needed pages are drawn it is shown, its pages kept");
     check(p.stats().resident >= 1 &&
-              (plan.table[static_cast<size_t>(shown)] & SP_PHYSICAL_MASK) == static_cast<uint32_t>(nextPhys),
+              (plan.table[2 * static_cast<size_t>(shown)] & SP_PHYSICAL_MASK) == static_cast<uint32_t>(nextPhys),
           "and sampled");
     // The sun has turned on since (further): the next one begins at once.
     check(p.building(), "a turn past the one shown begins another");
@@ -458,89 +472,78 @@ void testBuildAcrossShowAndRange() {
     check(p.entry(near).needed && hasWant(p, near), "a late request for the built page names the shown one");
 }
 
-void testMovingMaps() {
+void testOverlays() {
     ShadowPages p;
     ShadowPlan plan;
-    const Vec3 eye{0.3f, 1.0f, -0.2f};
+    const Vec3 eye{0.0f, 1.0f, 0.0f};
     frame(p, plan, eye, {});
     const int s = p.swayLevel();
-    check(s == 4, "the sway level is the one whose texel is about 16 mm");
-    const int n = p.config().movingSize;
-    check(plan.movingSize == n, "a sun has moving maps");
-    // [0] what sways at the sway level, then the cascades from it.
-    const int levels[SP_MOVING_MAPS] = {s, s, s + 2, s + 4};
-    for (int k = 0; k < SP_MOVING_MAPS; ++k) {
-        const ShadowMovingMap& mm = plan.moving[k];
-        check(mm.level == levels[k], "each moving map at its level");
-        check(mm.atlasX == (k & 1) * n && mm.atlasY == (k >> 1) * n, "a square of the atlas each");
-        const ShadowViewPlan& v = plan.views[mm.view];
-        check(v.kind == (k == 0 ? ShadowViewKind::Sway : ShadowViewKind::Moving) && v.sun && v.texelsW == n &&
-                  v.texelsH == n && v.scratchX == mm.atlasX && v.scratchY == mm.atlasY,
-              "its view draws its square");
-        // The eye's texel is its middle one.
-        double a, b, c;
-        p.sunCoordinates(eye, a, b, c);
-        int64_t ox, oy;
-        p.window(mm.level, ox, oy);
-        const double texel = p.pageSize(mm.level) / SP_PAGE;
-        check(mm.originX + n / 2 == static_cast<int>(std::floor(a / texel) - ox * SP_PAGE) &&
-                  mm.originY + n / 2 == static_cast<int>(std::floor(b / texel) - oy * SP_PAGE),
-              "a moving map is the square about the eye's texel");
-    }
-    check(plan.views[plan.moving[0].view].plants == ShadowPlants::Swaying, "the swaying map takes the plants");
-    // Snapped in whole texels: a move within the eye's texel moves none of
-    // them; a texel's move moves the finest by a texel.
-    const auto absX = [&] {
-        int64_t wx, wy;
-        p.window(s, wx, wy);
-        return plan.moving[1].originX + wx * SP_PAGE;
+    check(s == 3, "the sway level is the one whose texel is about 8 mm");
+    const int l0 = entryAt(p, eye, 0), ls = entryAt(p, eye, s), l6 = entryAt(p, eye, 6);
+    frame(p, plan, eye, {l0, l6});
+    frame(p, plan, eye, {l0, l6});
+    const auto moving = [&](bool sways, std::initializer_list<int> needed) {
+        p.beginFrame(eye);
+        p.setSun(downSun());
+        p.endLights();
+        p.addDynamic({{-0.2f, 0.0f, -0.2f}, {0.2f, 3.0f, 0.2f}}, sways);
+        if (needed.size()) p.request(p.serial(), bitsOf(p, needed));
+        p.plan(plan);
     };
-    const int64_t x0 = absX();
-    const float t1 = static_cast<float>(p.pageSize(s) / SP_PAGE);
-    frame(p, plan, eye + Vec3{0.2f * t1, 0.0f, 0.0f}, {});
-    const int64_t x1 = absX();
-    frame(p, plan, eye + Vec3{1.2f * t1, 0.0f, 0.0f}, {});
-    const int64_t x2 = absX();
-    check(std::llabs(x1 - x0) <= 1 && std::llabs(x2 - x1) == 1, "a map moves in whole texels, a texel a texel's move");
-    // What each view takes.
+    // Something swaying at the eye: its overlay is the sway level's page
+    // over the needed level 0 page (not itself needed), and none other.
+    moving(true, {l0, l6});
+    const size_t i0 = 2 * static_cast<size_t>(l0), is = 2 * static_cast<size_t>(ls), i6 = 2 * static_cast<size_t>(l6);
+    check(plan.viewCount == 1 && plan.views[0].dynamic && plan.views[0].w == 1 && plan.views[0].h == 1,
+          "an overlay is a dynamic view of the sway level's page");
+    check(plan.copyOut.empty(), "an overlay is not copied: it is sampled where it is drawn");
+    check((plan.table[i0] & SP_PHYSICAL_MASK) == static_cast<uint32_t>(p.entry(l0).physical) && plan.table[i0 + 1] == 0u,
+          "the level 0 page samples its cached depth and has no overlay of its own");
+    const uint32_t os = plan.table[is + 1];
+    check((os & SP_RESIDENT) && (os & SP_OVERLAY_MASK) == static_cast<uint32_t>(plan.views[0].scratchX + SP_BORDER) &&
+              ((os >> SP_OVERLAY_BITS) & SP_OVERLAY_MASK) == static_cast<uint32_t>(plan.views[0].scratchY + SP_BORDER),
+          "the sway level's overlay word names its page's first texel in the scratch target");
+    check(plan.table[i6 + 1] == 0u, "what sways has no overlay past the sway level");
+    check(plan.views[0].plants == ShadowPlants::Swaying, "the sway level's overlay takes the swaying plants");
+    check(shadowCastsInto(plan.views[0], ShadowMotion::Swaying), "and whatever else sways");
+    // What moves (not sways) also overlays the coarser needed pages.
+    moving(false, {l0, l6});
+    check((plan.table[is + 1] & SP_RESIDENT) && (plan.table[i6 + 1] & SP_RESIDENT) && plan.table[i0 + 1] == 0u,
+          "what moves overlays the sway level and the coarser levels");
+    for (int v = 0; v < plan.viewCount; ++v)
+        if (plan.views[v].map == 6)
+            check(plan.views[v].plants == ShadowPlants::None, "a coarser overlay takes no sway");
+    // The requests come back a frame or two late: a page needed one plan
+    // ago is still needed.
+    moving(true, {});
+    check(plan.table[is + 1] != 0u, "a page needed a frame ago keeps its overlay");
+    // Large dynamic overlays must never 100% starve static drawPages out of scratch.
     {
-        const ShadowViewPlan& mv = plan.views[plan.moving[1].view];
-        const ShadowViewPlan& sw = plan.views[plan.moving[0].view];
-        ShadowViewPlan page;
-        page.sun = true;
-        check(shadowCastsInto(mv, ShadowMotion::Moving, ShadowRange::All) &&
-                  shadowCastsInto(mv, ShadowMotion::Settling, ShadowRange::All) &&
-                  !shadowCastsInto(mv, ShadowMotion::Still, ShadowRange::All) &&
-                  !shadowCastsInto(mv, ShadowMotion::Swaying, ShadowRange::All),
-              "a cascade takes what moves and what settles, nothing still or swaying");
-        check(shadowCastsInto(sw, ShadowMotion::Swaying, ShadowRange::All) &&
-                  shadowCastsInto(sw, ShadowMotion::Still, ShadowRange::Near) &&
-                  !shadowCastsInto(sw, ShadowMotion::Moving, ShadowRange::All) &&
-                  !shadowCastsInto(sw, ShadowMotion::Swaying, ShadowRange::Far),
-              "the swaying map takes what sways and the near range");
-        check(shadowCastsInto(page, ShadowMotion::Still, ShadowRange::All) &&
-                  shadowCastsInto(page, ShadowMotion::Settling, ShadowRange::All) &&
-                  !shadowCastsInto(page, ShadowMotion::Moving, ShadowRange::All) &&
-                  !shadowCastsInto(page, ShadowMotion::Still, ShadowRange::Near),
-              "a sun page takes what holds still, never what moves");
+        ShadowPages sp;
+        ShadowPlan splan;
+        const Vec3 seye{0.0f, 1.0f, 0.0f};
+        frame(sp, splan, seye, {});
+        const int s4 = entryAt(sp, seye, 4);
+        const int s5 = entryAt(sp, seye, 5);
+        const int s6 = entryAt(sp, seye, 6);
+        const int s7 = entryAt(sp, seye, 7);
+        const int s8 = entryAt(sp, seye, 8);
+        // Request pages across multiple levels, grant s4/s5, and also flood dynamic overlays.
+        sp.beginFrame(seye);
+        sp.setSun(downSun());
+        sp.endLights();
+        sp.request(sp.serial(), bitsOf(sp, {s4, s5, s6, s7, s8}));
+        sp.plan(splan);
+        sp.grant(std::vector<uint64_t>{static_cast<uint64_t>(s4), static_cast<uint64_t>(s5)});
+        sp.beginFrame(seye);
+        sp.setSun(downSun());
+        sp.endLights();
+        sp.addDynamic({{-1e5f, -10.0f, -1e5f}, {1e5f, 100.0f, 1e5f}}, false);
+        sp.request(sp.serial(), bitsOf(sp, {s4, s5, s6, s7, s8}));
+        sp.plan(splan);
+        check(splan.staticPages >= 2 && sp.entry(s4).drawn && sp.entry(s5).drawn,
+              "static drawPages make progress even with huge dynamic overlays");
     }
-    // What moves redraws no page of the sun's, however much of it there is.
-    const int l0 = entryAt(p, eye, 0), l6 = entryAt(p, eye, 6);
-    frame(p, plan, eye, {l0, l6});
-    frame(p, plan, eye, {l0, l6});
-    p.beginFrame(eye);
-    p.setSun(downSun());
-    p.endLights();
-    p.addDynamic({{-1e5f, -10.0f, -1e5f}, {1e5f, 100.0f, 1e5f}});
-    p.request(p.serial(), bitsOf(p, {l0, l6}));
-    p.plan(plan);
-    check(!p.entry(l0).dirty && !p.entry(l6).dirty && plan.staticPages == 0, "what moves leaves the sun's pages alone");
-    check(plan.viewCount == SP_MOVING_MAPS, "the frame draws its moving maps");
-    // No sun: no moving maps.
-    p.beginFrame(eye);
-    p.endLights();
-    p.plan(plan);
-    check(plan.movingSize == 0, "no sun, no moving maps");
 }
 
 void testCoverRects() {
@@ -608,21 +611,6 @@ void testLocalMaps() {
     p.plan(plan);
     check(!p.entry(fine).dirty && !p.entry(top).dirty && plan.staticPages == 2,
           "a light that moves redraws its pages, the frame it moves");
-    // Something moving over page (1, 1) of its finest mip: that page is
-    // redrawn the frame it moves, with it in it, the rest left alone.
-    p.beginFrame({0.0f, 0.0f, 0.0f});
-    p.setSun(downSun());
-    p.addLocal(spot);
-    p.addDynamic({{-0.7f, 0.6f, -1.0f}, {-0.6f, 0.7f, 1.0f}});
-    p.endLights();
-    p.request(p.serial(), bitsOf(p, {top, fine}));
-    p.plan(plan);
-    check(!p.entry(fine).dirty && plan.staticPages == 1 && p.stats().drawn == 1,
-          "what moves redraws the local pages it touches each frame it moves");
-    bool pagesOnly = true;
-    for (int v = 0; v < plan.viewCount; ++v)
-        if (!plan.views[v].sun) pagesOnly = pagesOnly && plan.views[v].kind == ShadowViewKind::Pages;
-    check(pagesOnly, "a local light has no moving maps: its pages take what moves");
     // A frame without it gives its pages back.
     p.beginFrame({0.0f, 0.0f, 0.0f});
     p.setSun(downSun());
@@ -646,7 +634,7 @@ void testStaleNow() {
     frame(p, plan, eye, {near});
     frame(p, plan, eye, {near});
     frame(p, plan, eye, {near});
-    check(p.entry(other).drawn && (plan.table[static_cast<size_t>(other)] & SP_RESIDENT) != 0,
+    check(p.entry(other).drawn && (plan.table[2 * static_cast<size_t>(other)] & SP_RESIDENT) != 0,
           "a page no longer needed is still sampled while it holds");
     p.beginFrame(eye);
     p.setSun(downSun());
@@ -655,7 +643,7 @@ void testStaleNow() {
     p.request(p.serial(), bitsOf(p, {near}));
     p.plan(plan);
     check(!p.entry(near).dirty && plan.staticPages >= 1, "a stale needed page is redrawn the frame it goes stale");
-    check(p.entry(other).dirty && (plan.table[static_cast<size_t>(other)] & SP_RESIDENT) == 0,
+    check(p.entry(other).dirty && (plan.table[2 * static_cast<size_t>(other)] & SP_RESIDENT) == 0,
           "a stale page no one needs is not sampled");
 }
 
@@ -674,7 +662,7 @@ void testBase() {
     p.plan(plan);
     // The casters' 2 m across the light in 4 pages: level 2 (0.5 m pages).
     const int e = entryAt(p, eye, 2);
-    check(plan.staticPages > 0 && p.entry(e).drawn && (plan.table[static_cast<size_t>(e)] & SP_RESIDENT) != 0,
+    check(plan.staticPages > 0 && p.entry(e).drawn && (plan.table[2 * static_cast<size_t>(e)] & SP_RESIDENT) != 0,
           "the first frame draws the base pages and samples them");
     check(p.stats().needed == plan.staticPages && p.wants().empty(), "base pages are needed, and none waits");
     check(!p.entry(entryAt(p, eye + Vec3{5.0f, 0.0f, 0.0f}, 2)).drawn, "where no shadow can fall nothing is drawn");
@@ -741,20 +729,19 @@ void testCasters() {
         ++frames;
     }
     check(frames == ShadowCasters::kSettleFrames && p.entry(e).dirty, "still for a while, it rests: back in the depth");
-    check(!p.settled(5), "and in the moving cascades still while its page is stale (its shadow in neither would wink out)");
+    check(p.stats().dynamic > 0, "and in the overlays still while its page is stale (its shadow in neither would wink out)");
     {
-        ShadowViewPlan cached, cascade;
-        cached.sun = true;
-        cascade.kind = ShadowViewKind::Moving;
-        check(casters.settling(5) && shadowCastsInto(cached, ShadowMotion::Settling, ShadowRange::All) &&
-                  shadowCastsInto(cascade, ShadowMotion::Settling, ShadowRange::All),
-              "settling, it is drawn into the cached pages and the cascades both");
+        ShadowViewPlan cached, overlay;
+        overlay.dynamic = true;
+        check(casters.settling(5) && shadowCastsInto(cached, ShadowMotion::Settling) &&
+                  shadowCastsInto(overlay, ShadowMotion::Settling),
+              "settling, it is drawn into the cached pages and the overlays both");
     }
     step(2, false);
     check(!p.entry(e).dirty, "and its pages are redrawn with it");
     step(2, false);
     step(2, false);
-    check(p.settled(5) && !casters.settling(5), "out of the cascades once they are");
+    check(p.stats().dynamic == 0, "out of the overlays once they are");
     // An edit (a still hook's buffer bound again) redraws in place.
     ++edits;
     check(!step(2, false) && p.entry(e).dirty, "an edit is not a move: its pages are redrawn with it in them");
@@ -816,7 +803,7 @@ void testCasters() {
 int main() {
     testAddressingAndSnapping();
     testRequestsWantsAndGrants();
-    testSwayingPlants();
+    testStillCrowns();
     testUnits();
     testWindowMoveAndLateRequests();
     testLruReuse();
@@ -827,7 +814,7 @@ int main() {
     testStaleNow();
     testBase();
     testBaseCapped();
-    testMovingMaps();
+    testOverlays();
     testCoverRects();
     testLocalMaps();
     testCasters();

@@ -1,18 +1,17 @@
 #pragma once
 
-// The shadow views a frame draws (SceneRenderer's ShadowPlan; world/
-// shadow_plan.h, world/shadow_pages.h), each its casters drawn depth-only
-// into its rect of its target. Two kinds:
-//  - the sun's moving maps (ShadowViewKind::Moving, Sway), drawn every
-//    frame into the moving atlas (SceneShadowPages::moving), cleared first:
-//    the cascades take what moves (skinned meshes, custom vertex chunks, a
-//    caster changing, one settling), the swaying map what sways near the
-//    eye. The lit shaders multiply them into the cached shadow.
-//  - a rect of pages redrawn into the cache (ShadowViewKind::Pages), into
-//    the scratch target (SceneShadowPages::scratch), cleared and drawn with
-//    what holds still (and what sways where its sway does not show; all of
-//    a local light's casters), then copied into the pool (PassShadowCopy),
-//    timed as the world service's span of shadow pages.
+// The shadow pages a frame draws (SceneRenderer's ShadowPlan; world/
+// shadow_plan.h, world/shadow_pages.h): each view, a rect of one shadow
+// map's pages and their border, gets its casters drawn depth-only into its
+// rect of the scratch target (SceneShadowPages::scratch). Two kinds of view:
+//  - an overlay (ShadowViewPlan::dynamic): cleared and drawn with what moves
+//    alone (skinned meshes, custom vertex chunks, a caster changing;
+//    swaying vegetation in the levels where its sway shows), and sampled
+//    where it is, its shadow multiplied into the cached page's;
+//  - a redrawn page: cleared and drawn with everything that holds still
+//    (and what sways where its sway does not show), then copied into the
+//    pool (PassShadowCopy), timed as the world service's span of shadow
+//    pages.
 // Static, instanced (batched too), skinned and branch-tube casters (scatter
 // leaves only when they carry vegetation records), drawn by the shared
 // caster drawer (scene_caster_drawer.h: the colour pass's sways and custom

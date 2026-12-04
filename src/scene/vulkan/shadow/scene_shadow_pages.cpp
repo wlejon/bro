@@ -22,16 +22,14 @@ bool SceneShadowPages::setup(SceneGpu& gpu) {
     kind_ = gpu.world.addKind(this, {"shadow pages", WorldSchedule::Raster, 4e-7f, true});
     stillKind_ = gpu.world.addKind(this, {"shadow pages, still", WorldSchedule::Raster, 0.0001f, true});
     // 1x1 until a light casts a shadow: the lighting set always has a pool
-    // and a moving atlas.
+    // and a scratch target.
     return kind_ >= 0 && stillKind_ >= 0 && ensureImage(gpu, pool, 1, kPoolUsage, "pool") &&
-           ensureImage(gpu, scratch, 1, kScratchUsage, "scratch target") &&
-           ensureImage(gpu, moving, 1, kMovingUsage, "moving atlas");
+           ensureImage(gpu, scratch, 1, kScratchUsage, "scratch target");
 }
 
 void SceneShadowPages::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyImage(pool);
     gpu.allocator.destroyImage(scratch);
-    gpu.allocator.destroyImage(moving);
     gpu.allocator.destroyBuffer(requests_);
     for (Readback& r : ring_) gpu.allocator.destroyBuffer(r.buffer);
 }
@@ -94,19 +92,15 @@ bool SceneShadowPages::beginFrame(SceneGpu& gpu, SceneRenderer& renderer) {
     const bool had = pool.width > 1;
     const uint32_t poolSide = static_cast<uint32_t>(std::max(plan.poolColumns, plan.poolRows) * SP_STRIDE);
     const bool poolOk = pool.isValid() && pool.width == poolSide;
-    // (A request bit an entry. The moving atlas keeps its size while the
-    // sun is away.)
-    const uint32_t movingSide = plan.movingSize > 0 ? static_cast<uint32_t>(2 * plan.movingSize) : moving.width;
+    // (Two request bits an entry, a run of words each: its page wanted, its
+    // overlay read.)
     if (!ensureImage(gpu, pool, poolSide, kPoolUsage, "page pool") ||
         !ensureImage(gpu, scratch, static_cast<uint32_t>(plan.scratchSize), kScratchUsage, "scratch target") ||
-        !ensureImage(gpu, moving, movingSide, kMovingUsage, "moving atlas") ||
-        !ensureRequests(gpu, static_cast<VkDeviceSize>((plan.entryCount + 31) / 32) * 4u)) {
+        !ensureRequests(gpu, static_cast<VkDeviceSize>((plan.entryCount + 31) / 32) * 8u)) {
         gpu.allocator.destroyImage(pool);
         gpu.allocator.destroyImage(scratch);
-        gpu.allocator.destroyImage(moving);
         ensureImage(gpu, pool, 1, kPoolUsage, "pool");
         ensureImage(gpu, scratch, 1, kScratchUsage, "scratch target");
-        ensureImage(gpu, moving, 1, kMovingUsage, "moving atlas");
         renderer.invalidateShadowPages();
         return none();
     }

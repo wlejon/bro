@@ -8,22 +8,21 @@
 // vegetation: alwaysMoving) or when its change generation moved last frame;
 // it holds still again after kSettleFrames frames without a change (twice
 // that each time it moves again soon after it rested, to kMaxSettleFrames:
-// what is updated in bursts stays moving). Going from still to moving takes
-// it out of the cached depth (its old bounds' pages are redrawn without it;
-// it is in the sun's moving cascades from that frame), coming to rest puts
-// it back (its bounds' pages are redrawn with it, and it stays in the
-// cascades until none of them needed is stale: a page waits frames for its
-// turn, and a shadow in neither would wink out), and a still caster that
-// appears or goes redraws the pages it touches.
+// what is updated in bursts stays in the overlays). Going
+// from still to moving takes it out of the cached depth (its old bounds'
+// pages are redrawn without it; it is in the overlays from that frame),
+// coming to rest puts it back (its bounds' pages are redrawn with it, and
+// it stays in the overlays until none of them needed is stale: a page
+// waits frames for its turn, and a shadow in neither would wink out), and
+// a still caster that appears or goes redraws the pages it touches.
 //
 // An edit is not a move: a change of a still caster's edit generation (a
 // still vertex hook's buffer or uniform bound again: a city's buildings
 // placed from one buffer of records, a few of them taken down) redraws the
 // pages its bounds touch with it still in them, the old depth shown until
 // each is redrawn. Taking a caster the size of a city out of the cached
-// depth for an edit would leave its shadow to the moving cascades, which
-// cover the eye's surroundings, not such a view: its shadows would drop out
-// until it settled. Edits on
+// depth for an edit would leave its shadow to the overlays, which do not
+// cover such a view: its shadows would drop out until it settled. Edits on
 // kEditRun frames running are a move after all (a hook placed from a
 // uniform set every frame).
 
@@ -50,10 +49,11 @@ public:
         redrawn_.clear();
     }
     /// Caster `id` this frame: its change generation, edit generation and
-    /// world bounds. True when it moves (drawn into the moving cascades).
+    /// world bounds. True when it moves (drawn into the frame's overlays).
     /// One that holds still but `sways` (vegetation in a wind) is out of the
-    /// cached depth of the sway level and finer and in the swaying map, so a
-    /// turn of the wind to or from a calm redraws the pages it touches.
+    /// cached depth of the sway level and finer and in the sway level's
+    /// overlays, so a turn of the wind to or from a calm redraws the pages it
+    /// touches.
     bool caster(uint32_t id, uint64_t generation, uint64_t edits, const bromath::AABB3& bounds, bool alwaysMoving,
                 ShadowPages& pages, bool sways = false) {
         auto [it, added] = states_.try_emplace(id);
@@ -105,9 +105,9 @@ public:
         s.sways = sways;
         s.frame = frame_;
         if (s.moving) pages.addDynamic(bounds);
-        // Come to rest: in the moving cascades still until the pages it is
-        // back in are redrawn with it (the last plan's word, once it has had
-        // one).
+        else if (sways) pages.addDynamic(bounds, true);
+        // Come to rest: in the overlays still until the pages it is back in
+        // are redrawn with it (the last plan's word, once it has had one).
         if (!s.moving && s.settling) {
             if (s.settlingSeen && pages.settled(id)) {
                 s.settling = false;
@@ -119,7 +119,7 @@ public:
         return s.moving;
     }
     /// Caster `id` this frame, one that never moves out of the cached depth
-    /// (the plants, whose sway the swaying map carries near the eye):
+    /// (the plants, whose sway the overlays of the near levels carry):
     /// its change redraws the pages its old and new bounds touch, or, when
     /// it knows what changed since the generation it was last seen with
     /// (`changes`, given that generation: its cells come and go), the pages
@@ -169,8 +169,8 @@ public:
         const auto it = states_.find(id);
         return it != states_.end() && it->second.moving;
     }
-    /// At rest and back in the cached depth, and drawn into the moving
-    /// cascades too until its pages are redrawn with it (ShadowMotion::Settling).
+    /// At rest and back in the cached depth, and drawn into the overlays
+    /// too until its pages are redrawn with it (ShadowMotion::Settling).
     bool settling(uint32_t id) const {
         const auto it = states_.find(id);
         return it != states_.end() && !it->second.moving && it->second.settling;

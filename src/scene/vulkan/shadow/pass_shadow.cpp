@@ -32,7 +32,6 @@ bool PassShadow::active(const SceneFrame& frame) const {
 
 void PassShadow::declare(const SceneFrame& frame, PassIO& io) const {
     io.depthTarget(frame.gpu.shadows.scratch);
-    if (frame.renderer.shadowPlan().movingSize > 0) io.depthTarget(frame.gpu.shadows.moving);
 }
 
 void PassShadow::drawView(SceneFrame& frame, int index) {
@@ -48,9 +47,9 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
     // (the same eye unless a caller re-planned in between).
     const bromath::Mat4 lightViewProj = toVulkanClip(rebased(view.relViewProj, frame.view.eye - plan.origin));
     const bool culling = frame.renderer.cullingFrustum() != nullptr;
-    // The timed passes' names: the moving maps' casters by kind and the
-    // pages' by kind, a run of draws under one name marked once as it ends.
-    static constexpr const char* kMoving[kMeshKindCount] = {
+    // The timed passes' names: the overlays' casters by kind and the pages'
+    // by kind, a run of draws under one name marked once as it ends.
+    static constexpr const char* kOverlay[kMeshKindCount] = {
         "shadow:moving:static", "shadow:moving:instanced", "shadow:moving:skinned", "shadow:moving:scatter",
         "shadow:moving:tube",   "shadow:moving:veg",       "shadow:moving:instancedVeg"};
     static constexpr const char* kPages[kMeshKindCount] = {
@@ -64,7 +63,7 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
             continue;
         }
         frame.stats.shadowDrawn++;
-        const char* label = (view.kind != ShadowViewKind::Pages ? kMoving : kPages)[static_cast<int>(draw.kind)];
+        const char* label = (view.dynamic ? kOverlay : kPages)[static_cast<int>(draw.kind)];
         if (frame.timer && run && run != label) frame.timer->mark(cmd, run);
         run = label;
         // (A culled draw casts the instances this view holds.)
@@ -79,37 +78,23 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
 void PassShadow::record(SceneFrame& frame) {
     VkCommandBuffer cmd = frame.cmd;
     const ShadowPlan& plan = frame.renderer.shadowPlan();
+    const SceneVkImage& scratch = frame.gpu.shadows.scratch;
 
-    // Depth into `target`, cleared whole first (the moving atlas) or rect
-    // by rect as each view is drawn (the scratch target).
-    const auto begin = [&](const SceneVkImage& target, bool clear) {
-        VkRenderingAttachmentInfo depth{};
-        depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        depth.imageView = target.view;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-        depth.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        depth.clearValue.depthStencil = {1.0f, 0};
-        VkRenderingInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        info.renderArea = {{0, 0}, {target.width, target.height}};
-        info.layerCount = 1;
-        info.pDepthAttachment = &depth;
-        frame.gpu.device.cmdBeginRendering(cmd, &info);
-        vkCmdSetDepthBias(cmd, kDepthBiasConstant, 0.0f, kDepthBiasSlope);
-    };
+    VkRenderingAttachmentInfo depth{};
+    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth.imageView = scratch.view;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    // Each view's rect is cleared as it is drawn.
+    depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    info.renderArea = {{0, 0}, {scratch.width, scratch.height}};
+    info.layerCount = 1;
+    info.pDepthAttachment = &depth;
+    frame.gpu.device.cmdBeginRendering(cmd, &info);
+    vkCmdSetDepthBias(cmd, kDepthBiasConstant, 0.0f, kDepthBiasSlope);
 
-    // The sun's moving maps: what moves and what sways, every frame.
-    if (plan.movingSize > 0) {
-        begin(frame.gpu.shadows.moving, true);
-        for (int v = 0; v < plan.viewCount; ++v)
-            if (plan.views[v].kind != ShadowViewKind::Pages) drawView(frame, v);
-        frame.gpu.device.cmdEndRendering(cmd);
-        if (frame.timer) frame.timer->mark(cmd, "shadow:moving");
-    }
-    if (plan.staticPages == 0) return;
-
-    begin(frame.gpu.shadows.scratch, false);
     const auto clearView = [&](int v) {
         VkClearAttachment clear{};
         clear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -117,19 +102,25 @@ void PassShadow::record(SceneFrame& frame) {
         const VkClearRect clearRect{viewRect(plan.views[v]), 0, 1};
         vkCmdClearAttachments(cmd, 1, &clear, 1, &clearRect);
     };
+    // The overlays: what moves, alone.
+    for (int v = 0; v < plan.viewCount; ++v) {
+        if (!plan.views[v].dynamic) continue;
+        clearView(v);
+        drawView(frame, v);
+    }
+    if (frame.timer) frame.timer->mark(cmd, "shadow:moving");
 
     // The pages redrawn into the cache, all their casters at once: the
     // world service's jobs, each kind's views timed as its span with their
     // pages' units (a page; a page every plant draws into, its
     // ShadowPageWant::units).
-    {
+    if (plan.staticPages > 0) {
         const auto drawKind = [&](int kind, bool plants, uint32_t pages, double units) {
             if (pages == 0) return;
             const bool stamped =
                 frame.timer && kind >= 0 && frame.timer->beginSpan(cmd, static_cast<uint32_t>(kind), false);
             for (int v = 0; v < plan.viewCount; ++v) {
-                if (plan.views[v].kind != ShadowViewKind::Pages || (plan.views[v].plants == ShadowPlants::All) != plants)
-                    continue;
+                if (plan.views[v].dynamic || (plan.views[v].plants == ShadowPlants::All) != plants) continue;
                 clearView(v);
                 drawView(frame, v);
             }

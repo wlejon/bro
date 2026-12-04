@@ -114,19 +114,22 @@ along the motion.
  * @property {number} [shadowCulled]  shadow casters culled
  * @property {number} [shadowPagesNeeded]    shadow pages the newest marking of the depth buffer named
  * @property {number} [shadowPagesResident]  of those, the pages drawn and sampled this frame
- * @property {number} [shadowPagesDrawn]     pages drawn into the cache this frame (0 in a still scene;
- *   a spot or point light's pages a moving caster touches are redrawn each frame it moves)
+ * @property {number} [shadowPagesDrawn]     pages drawn into the cache this frame (0 in a still scene)
+ * @property {number} [shadowPagesDynamic]   overlays drawn over the cached depth this frame, for what
+ *   moves every frame (skinned or moving nodes, swaying plants)
  * @property {number} [shadowPagesWanted]    needed pages left for a later frame; a coarser (or finer)
  *   resident level shows in their place meanwhile
  * @property {number} [shadowPagesEvicted]   pages taken from others this frame (least recently used)
  * @property {number} [shadowPagesBuilding]  while the sun's next clipmap is built (after a turn past
  *   about 0.1 degree), its needed pages not drawn yet; it is shown, every shadow moving at once,
  *   when this reaches 0
- * @property {number} [shadowViews]          the views (page rects) the shadow pass drew into the cache
+ * @property {number} [shadowViews]          the views (page rects) the shadow pass drew
+ * @property {number} [shadowOverlaysDropped] pages wanting an overlay whose view found no room in the
+ *   frame's scratch target: what moves casts no shadow on them this frame (0 when every overlay fits)
  * @property {number} [shadowFootprintBias] levels coarser than a texel a pixel the sun's shadow is taken
  *   because the view needs more pages than the pool holds (0 normally; it steps back once the view needs few)
  * @property {Array<string>} [shadowMoving]  the names of the casters drawn this frame as moving: into
- *   the sun's moving cascades (drawn every frame about the eye), out of its cached depth
+ *   the overlays, out of the cached depth
  * @property {Array<string>} [shadowRedrawn] the names of the casters whose change this frame made the
  *   pages they touch stale (one that began to move, came to rest, was edited, or went; '' for a node
  *   no longer in the scene): what to look at when `shadowPagesDrawn` jumps in a still view
@@ -906,10 +909,10 @@ class SceneGraph {
    * 0 on a face turned from the sun), `shadow_level` (the clipmap level
    * read, a hue each, dim where it is the level the pixel's footprint wants
    * and bright where that level's page was not in and another was read;
-   * black with no lookup) and `shadow_moving` (the moving cascades' share:
-   * green their visibility, red where the surface is lit and no cascade
-   * holds it, so nothing moving shades it; blue the more the cascade read is
-   * coarser than the cached level), and `shadow_texel` the screen pixels a
+   * black with no lookup) and `shadow_overlay` (the moving casters' share:
+   * green their visibility, red where the level read has no overlay page so
+   * nothing moving shades it, blue where the overlay is read at a coarser
+   * level than the cached depth), and `shadow_texel` the screen pixels a
    * texel of the level read covers on the surface (dark green at one or
    * under; then green, yellow at 2, red at 4, magenta at 8 and over: where
    * an edge steps and crawls as the eye moves).

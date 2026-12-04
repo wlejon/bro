@@ -76,17 +76,10 @@ int ShadowPages::allocate() {
 void ShadowPages::grant(std::span<const uint64_t> keys) { granted_.insert(granted_.end(), keys.begin(), keys.end()); }
 
 void ShadowPages::viewMatrix(const Map& m, const Rect& r, ShadowViewPlan& v) const {
-    cropView(m, r.mip, static_cast<double>(r.x * SP_PAGE - SP_BORDER), static_cast<double>(r.y * SP_PAGE - SP_BORDER),
-             static_cast<double>((r.x + r.w) * SP_PAGE + SP_BORDER),
-             static_cast<double>((r.y + r.h) * SP_PAGE + SP_BORDER), v);
-}
-
-void ShadowPages::cropView(const Map& m, int mip, double tx0, double ty0, double tx1, double ty1,
-                           ShadowViewPlan& v) const {
-    const int n = m.kind == SP_KIND_CLIPMAP ? SP_WINDOW : SP_LOCAL >> mip;
+    const int n = m.kind == SP_KIND_CLIPMAP ? SP_WINDOW : SP_LOCAL >> r.mip;
     const double total = static_cast<double>(n) * SP_PAGE;
-    const double u0 = tx0 / total, u1 = tx1 / total;
-    const double v0 = ty0 / total, v1 = ty1 / total;
+    const double u0 = (r.x * SP_PAGE - SP_BORDER) / total, u1 = ((r.x + r.w) * SP_PAGE + SP_BORDER) / total;
+    const double v0 = (r.y * SP_PAGE - SP_BORDER) / total, v1 = ((r.y + r.h) * SP_PAGE + SP_BORDER) / total;
     // (u, v) are Vulkan's: v runs down, against bromath's clip y.
     const double x0 = 2.0 * u0 - 1.0, x1 = 2.0 * u1 - 1.0;
     const double y0 = 1.0 - 2.0 * v1, y1 = 1.0 - 2.0 * v0;
@@ -97,11 +90,11 @@ void ShadowPages::cropView(const Map& m, int mip, double tx0, double ty0, double
     crop.at(1, 3) = static_cast<float>(-(y1 + y0) / (y1 - y0));
     v.relViewProj = bromath::mmul(crop, m.relViewProj);
     v.frustum = makeFrustum(bromath::mmul(crop, m.viewProj));
-    v.texelsW = static_cast<int>(std::lround(tx1 - tx0));
-    v.texelsH = static_cast<int>(std::lround(ty1 - ty0));
+    v.texelsW = r.w * SP_PAGE + 2 * SP_BORDER;
+    v.texelsH = r.h * SP_PAGE + 2 * SP_BORDER;
     v.ortho = m.ortho;
     v.texel = m.kind == SP_KIND_CLIPMAP ? m.texel : 0.0f;
-    v.texelPerMetre = m.kind == SP_KIND_LOCAL ? std::ldexp(m.texelPerMetre, mip) : 0.0f;
+    v.texelPerMetre = m.kind == SP_KIND_LOCAL ? std::ldexp(m.texelPerMetre, r.mip) : 0.0f;
 }
 
 void ShadowPages::plan(ShadowPlan& out) {
@@ -130,10 +123,8 @@ void ShadowPages::plan(ShadowPlan& out) {
     out.plantUnits = 0.0;
     out.nextCount = 0;
     out.entryCount = entryCount();
-    out.movingSize = 0;
-    for (ShadowMovingMap& mm : out.moving) mm = {};
     // (The table ends before the clipmap built: nothing samples it.)
-    out.table.assign(static_cast<size_t>(clipFirst(true)), 0u);
+    out.table.assign(static_cast<size_t>(clipFirst(true)) * 2, 0u);
 
     for (const Map& m : maps_) {
         if (m.next ? out.nextCount >= SP_MAX_LEVELS : out.mapCount >= SP_MAX_MAPS) continue;
@@ -170,11 +161,18 @@ void ShadowPages::plan(ShadowPlan& out) {
         return;
     }
 
-    // The base pages, the settling casters still in stale pages, and the
-    // local maps' pages what moves makes stale.
+    // The overlays: the pages what moves touches that want one, the finest
+    // first while overlayPages allows.
     markBase();
     markSettling();
-    markDynamic();
+    std::vector<int> dynamicPages;
+    markDynamic(dynamicPages);
+    if (static_cast<int>(dynamicPages.size()) > config_.overlayPages) {
+        // (Clipmap entries run finest level first, a local map's finest mip first.)
+        for (size_t k = static_cast<size_t>(config_.overlayPages); k < dynamicPages.size(); ++k)
+            entries_[static_cast<size_t>(dynamicPages[k])].dynamic = false;
+        dynamicPages.resize(static_cast<size_t>(config_.overlayPages));
+    }
 
     // The base pages missing or stale (drawn now: they are what shows while
     // a page waits), then the world service's grants of last frame still
@@ -226,15 +224,17 @@ void ShadowPages::plan(ShadowPlan& out) {
     // Rects: a group a (map, mip, class), each its grid's cells covered
     // exactly, coarser blocks where the frame's views run out. The classes,
     // in the order they are packed: the pages required now (base, stale),
-    // then the world service's grants (a grant that waits shows a coarser
-    // page a frame longer).
-    enum : int { kRequired = 0, kGranted = 1 };
+    // the overlays (what moves loses its shadow on a page whose overlay
+    // finds no room), then the world service's grants (a grant that waits
+    // shows a coarser page a frame longer).
+    enum : int { kRequired = 0, kOverlay = 1, kGranted = 2 };
     struct Group {
         int map, mip, n;
         int cls;
         std::vector<uint8_t> grid;
         std::vector<int> rects;
         int block = 1;
+        bool dynamic() const { return cls == kOverlay; }
     };
     std::vector<Group> groups;
     const auto cellOf = [&](int i, int& map, int& m, int& x, int& y, int& n) {
@@ -266,12 +266,29 @@ void ShadowPages::plan(ShadowPlan& out) {
             g->grid[static_cast<size_t>(y) * n + x] = 1;
         }
     };
+    addPages(dynamicPages.data(), dynamicPages.size(), kOverlay);
     addPages(drawPages.data(), requiredPages, kRequired);
     addPages(drawPages.data() + requiredPages, drawPages.size() - requiredPages, kGranted);
+    // An overlay group is one rect, its pages' bounds, where that fits: a
+    // view's cost is mostly its casters' (each plant drawn once a view it
+    // touches), not its texels.
     const int maxSide = std::max(1, (config_.scratchSize - 2 * SP_BORDER) / SP_PAGE);
     int total = 0;
     for (Group& g : groups) {
-        shadowCoverRects(g.grid, g.n, g.n, maxSide, 1, g.rects);
+        int x0 = g.n, y0 = g.n, x1 = -1, y1 = -1;
+        if (g.dynamic())
+            for (int y = 0; y < g.n; ++y)
+                for (int x = 0; x < g.n; ++x)
+                    if (g.grid[static_cast<size_t>(y) * g.n + x]) {
+                        x0 = std::min(x0, x);
+                        x1 = std::max(x1, x);
+                        y0 = std::min(y0, y);
+                        y1 = std::max(y1, y);
+                    }
+        if (g.dynamic() && x1 - x0 < maxSide && y1 - y0 < maxSide)
+            g.rects = {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+        else
+            shadowCoverRects(g.grid, g.n, g.n, maxSide, 1, g.rects);
         total += static_cast<int>(g.rects.size() / 4);
     }
     while (total > SP_MAX_VIEWS) {
@@ -286,12 +303,17 @@ void ShadowPages::plan(ShadowPlan& out) {
     }
 
     // Packed into the scratch target in shelves, a class at a time, tallest
-    // first: the required pages, then the grants; a rect that does not fit
-    // waits (its pages stay wanted).
-    std::vector<Rect> rects[2];
+    // first: the required pages, the overlays, then the grants (a few views
+    // kept for them, so they always make progress); a static rect that does
+    // not fit waits (its pages stay wanted). An
+    // overlay rect that does not fit (a level's bounds of what moves) is
+    // packed again as the rects of its pages alone, so what moves loses its
+    // shadow only on the pages that find no room, not the level's.
+    std::vector<Rect> rects[3];
     for (const Group& g : groups)
         for (size_t k = 0; k + 3 < g.rects.size(); k += 4)
-            rects[g.cls].push_back({g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3]});
+            rects[g.cls].push_back(
+                {g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.dynamic()});
     const auto tallFirst = [](const Rect& a, const Rect& b) { return a.h > b.h; };
     for (auto& rs : rects) std::stable_sort(rs.begin(), rs.end(), tallFirst);
     std::vector<uint8_t> inView(entries_.size(), 0);
@@ -313,21 +335,27 @@ void ShadowPages::plan(ShadowPlan& out) {
         shelfH = h;
         const Map& m = maps_[static_cast<size_t>(r.map)];
         ShadowViewPlan& v = out.views[out.viewCount++];
-        v = ShadowViewPlan{};
         v.map = r.map;
         v.mip = r.mip;
         v.x = r.x;
         v.y = r.y;
         v.w = r.w;
         v.h = r.h;
-        v.kind = ShadowViewKind::Pages;
-        v.sun = m.kind == SP_KIND_CLIPMAP;
+        v.dynamic = r.dynamic;
         v.scratchX = shelfX;
         v.scratchY = shelfY;
         viewMatrix(m, r, v);
-        // What sways: the swaying map over the sway level and finer, the
-        // cached depth past it.
-        v.plants = v.sun && m.level > swayLevel() ? ShadowPlants::All : ShadowPlants::None;
+        if (m.kind == SP_KIND_CLIPMAP) {
+            // What sways: the sway level's overlays, the cached depth past
+            // it; at the sway level and finer the cached depth holds the
+            // crowns whose penumbra hides their sway.
+            const int s = swayLevel();
+            if (r.dynamic) v.plants = m.level == s ? ShadowPlants::Swaying : ShadowPlants::None;
+            else v.plants = m.level > s ? ShadowPlants::All : ShadowPlants::Still;
+            v.penumbra = sunOf(m.next).penumbra;
+        } else {
+            v.plants = r.dynamic ? ShadowPlants::All : ShadowPlants::None;
+        }
         shelfX += tw;
         shelfH = std::max(shelfH, th);
         // Its pages: the group's cells inside it.
@@ -341,11 +369,21 @@ void ShadowPages::plan(ShadowPlan& out) {
                 else
                     i = m.first + SP_LOCAL_MIP_FIRST(r.mip) + y * n + x;
                 Entry& e = entries_[static_cast<size_t>(i)];
-                if (!chosen[static_cast<size_t>(i)] || inView[static_cast<size_t>(i)]) continue;
-                inView[static_cast<size_t>(i)] = 1;
+                // (An overlay rect's every page has its overlay drawn.)
+                const bool mine = r.dynamic ? (m.kind != SP_KIND_CLIPMAP || e.occupied) : chosen[static_cast<size_t>(i)] != 0;
+                if (!mine || inView[static_cast<size_t>(i)] & (r.dynamic ? 1 : 2)) continue;
+                inView[static_cast<size_t>(i)] |= r.dynamic ? 1 : 2;
                 ShadowPageCopy c;
                 c.scratchX = v.scratchX + (x - r.x) * SP_PAGE;
                 c.scratchY = v.scratchY + (y - r.y) * SP_PAGE;
+                if (r.dynamic) {
+                    // Sampled in place: its page's first texel (past the border).
+                    touched_.push_back(i);
+                    e.overlay = SP_RESIDENT | static_cast<uint32_t>(c.scratchX + SP_BORDER) |
+                                (static_cast<uint32_t>(c.scratchY + SP_BORDER) << SP_OVERLAY_BITS);
+                    ++stats_.dynamic;
+                    continue;
+                }
                 c.physical = e.physical;
                 c.plants = v.plants == ShadowPlants::All;
                 ++out.staticPages;
@@ -356,24 +394,55 @@ void ShadowPages::plan(ShadowPlan& out) {
         return true;
     };
     for (const Rect& r : rects[kRequired]) place(r);
+    std::vector<Rect> unplaced;
+    for (const Rect& r : rects[kOverlay])
+        if (!place(r)) unplaced.push_back(r);
+    // The overlay rects that found no room: their flagged pages' own rects,
+    // in blocks coarse enough for the views left (a few kept for the grants).
+    const int grantViews = std::min(static_cast<int>(rects[kGranted].size()), SP_MAX_VIEWS / 4);
+    std::vector<Rect> pieces;
+    std::vector<int> cover;
+    for (const Rect& r : unplaced) {
+        const Group* g = nullptr;
+        for (const Group& h : groups)
+            if (h.dynamic() && h.map == r.map && h.mip == r.mip) g = &h;
+        if (!g) continue;
+        std::vector<uint8_t> sub(static_cast<size_t>(r.w) * r.h, 0);
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x)
+                sub[static_cast<size_t>(y) * r.w + x] = g->grid[static_cast<size_t>(r.y + y) * g->n + r.x + x];
+        const int views = std::max(1, SP_MAX_VIEWS - grantViews - out.viewCount);
+        for (int block = 1;; block *= 2) {
+            shadowCoverRects(sub, r.w, r.h, maxSide, block, cover);
+            if (static_cast<int>(cover.size() / 4) <= views || block >= std::max(r.w, r.h)) break;
+        }
+        for (size_t k = 0; k + 3 < cover.size(); k += 4)
+            pieces.push_back({r.map, r.mip, r.x + cover[k], r.y + cover[k + 1], cover[k + 2], cover[k + 3], true});
+    }
+    std::stable_sort(pieces.begin(), pieces.end(), tallFirst);
+    for (const Rect& r : pieces)
+        if (out.viewCount < SP_MAX_VIEWS - grantViews) place(r);
     for (const Rect& r : rects[kGranted]) place(r);
     stats_.views = static_cast<uint32_t>(out.viewCount);
-    // A page granted and not drawn gives its physical page back if it had
-    // nothing in it.
+    // What did not fit: no overlay; a page granted and not drawn gives its
+    // physical page back if it had nothing in it.
+    for (const int i : dynamicPages)
+        if (!(inView[static_cast<size_t>(i)] & 1)) {
+            entries_[static_cast<size_t>(i)].dynamic = false;
+            ++stats_.overlaysDropped;
+        }
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
-        if (inView[static_cast<size_t>(i)]) continue;
+        if (inView[static_cast<size_t>(i)] & 2) continue;
         e.fresh = false;
         if (!e.drawn) release(i);
     }
-    // The moving maps, after the views of pages.
-    planMoving(out);
 
     // The page table: this frame's draws (in the pool before the lit
-    // passes sample it) and the pages that held depth before.
+    // passes sample it), the pages that held depth before and the overlays.
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
-        if (!inView[static_cast<size_t>(i)]) continue;
+        if (!(inView[static_cast<size_t>(i)] & 2)) continue;
         e.fresh = !e.drawn;
         touched_.push_back(i);
         e.drawn = true;
@@ -388,9 +457,10 @@ void ShadowPages::plan(ShadowPlan& out) {
             const Entry& e = entries_[static_cast<size_t>(i)];
             const bool needed = neededNow(e);
             stats_.needed += needed;
+            out.table[2 * static_cast<size_t>(i) + 1] = e.overlay;
             // (A stale page no one needs is not sampled: a coarser one is.)
             if (!e.drawn || e.physical < 0 || (e.dirty && !needed)) continue;
-            out.table[static_cast<size_t>(i)] = SP_RESIDENT | static_cast<uint32_t>(e.physical);
+            out.table[2 * static_cast<size_t>(i)] = SP_RESIDENT | static_cast<uint32_t>(e.physical);
             stats_.resident += needed;
         }
     }

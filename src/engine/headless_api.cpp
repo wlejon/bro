@@ -637,10 +637,12 @@ scene::CullStats Engine::sceneCullStats() const {
         sum.shadowPagesNeeded   += s.shadowPagesNeeded;
         sum.shadowPagesResident += s.shadowPagesResident;
         sum.shadowPagesDrawn    += s.shadowPagesDrawn;
+        sum.shadowPagesDynamic  += s.shadowPagesDynamic;
         sum.shadowPagesWanted   += s.shadowPagesWanted;
         sum.shadowPagesEvicted  += s.shadowPagesEvicted;
         sum.shadowPagesBuilding += s.shadowPagesBuilding;
         sum.shadowViews         += s.shadowViews;
+        sum.shadowOverlaysDropped += s.shadowOverlaysDropped;
         sum.worldBudgetMs       += s.worldBudgetMs;
         sum.worldSpentMs        += s.worldSpentMs;
         sum.worldJobs           += s.worldJobs;

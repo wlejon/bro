@@ -60,10 +60,13 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
     casterBounds = bromath::aempty3();
     depthBounds = bromath::aempty3();
 
-    // A caster of the near range is in no cached page of the sun's, so it
-    // has no state to keep: drawn into the swaying map wherever it is, its
+    // A caster of the near range is in no cached page, so it has no state
+    // to keep: drawn into the sway level's overlays wherever it is, its
     // coming, going and changing redraw nothing.
-    auto nearCaster = [&](uint32_t id, const bromath::AABB3&) { shadowMotion_[id] = ShadowMotion::Swaying; };
+    auto nearCaster = [&](uint32_t id, const bromath::AABB3& wb) {
+        pages.addDynamic(wb, true);
+        shadowMotion_[id] = ShadowMotion::Swaying;
+    };
     auto walk = [&](auto&& self, SceneNode* n) -> void {
         if (!n || !n->renderVisible()) return;
         if (n->type() == SceneNode::Type::Mesh) {
@@ -191,6 +194,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
             sun.bias = L->shadowBias();
             sun.normalBias = L->shadowNormalBias();
             sun.reach = L->shadowDistance();
+            sun.angularRadius = atmosphere_.sunAngularRadius;
             sunReach = sun.reach;
             pages.setSun(sun);
             continue;
@@ -244,10 +248,12 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     cullStats_.shadowPagesNeeded = static_cast<int>(s.needed);
     cullStats_.shadowPagesResident = static_cast<int>(s.resident);
     cullStats_.shadowPagesDrawn = static_cast<int>(s.drawn);
+    cullStats_.shadowPagesDynamic = static_cast<int>(s.dynamic);
     cullStats_.shadowPagesWanted = static_cast<int>(s.wanted);
     cullStats_.shadowPagesEvicted = static_cast<int>(s.evicted);
     cullStats_.shadowPagesBuilding = static_cast<int>(s.building);
     cullStats_.shadowViews = static_cast<int>(s.views);
+    cullStats_.shadowOverlaysDropped = static_cast<int>(s.overlaysDropped);
     cullStats_.shadowFootprintBias = static_cast<int>(std::lround(std::log2(pages.footprintScale())));
     cullStats_.shadowRedrawn = shadowCasterStates_.redrawn();
     cullStats_.shadowMoving.clear();

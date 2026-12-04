@@ -10,9 +10,8 @@
 //     space): it draws only the pages that come into view.
 //   - A caster's change redraws the pages its bounds touch, the frame it
 //     changes; a light's move redraws its own.
-//   - What moves every frame (a skinned caster) is drawn into the sun's
-//     moving cascades each frame, never by redrawing the sun's pages; a
-//     spot light's pages a moving caster touches are redrawn as it moves.
+//   - What moves every frame (a skinned caster) is drawn into overlays each
+//     frame over the cached depth, never by redrawing pages.
 
 function diffCount(a, b, tol) {
     if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
@@ -142,15 +141,14 @@ if (!probe.scene) {
         assert(settle(scn) > 0, 'two spots settle');
         const before = scn.captureFrame();
 
-        // A caster that moves redraws the spots' pages it touches every
-        // frame while it moves, and its shadow tracks it.
+        // A caster that moves is drawn every frame (an overlay) while it
+        // moves, and its shadow tracks it.
         let during = null;
         for (let i = 0; i < 4; ++i) {
             mover.x += 0.25;
             during = scn.captureFrame();
             const st = scn.cullStats();
-            assert(st.shadowMoving.length > 0 && st.shadowPagesDrawn > 0,
-                `the moving caster is drawn this frame (frame ${i}: ${st.shadowMoving.length} moving, ${st.shadowPagesDrawn} pages)`);
+            assert(st.shadowPagesDynamic > 0, `the moving caster is drawn this frame (frame ${i}: ${st.shadowPagesDynamic})`);
         }
         assert(diffCount(before, during, 2) > 0, 'the shadow follows the caster');
         // Come to rest (a few frames without a change), it is back in the
@@ -158,7 +156,7 @@ if (!probe.scene) {
         for (let i = 0; i < 10; ++i) scn.captureFrame();
         assert(settle(scn) > 0, 'the caster at rest settles');
         const rest = scn.captureFrame();
-        assert(scn.cullStats().shadowMoving.length === 0, 'a caster at rest is not moving');
+        assert(scn.cullStats().shadowPagesDynamic === 0, 'a caster at rest draws no overlay');
         assert(diffCount(during, rest, 2) < 160 * 160 / 400, 'at rest it shadows as it did moving');
 
         // The light moves: its pages are redrawn.
@@ -171,8 +169,8 @@ if (!probe.scene) {
     }
 
     // =====================================================================
-    // Section 3: a skinned caster moves every frame: drawn into the moving
-    // cascades, the cached pages untouched.
+    // Section 3: a skinned caster moves every frame: drawn into overlays,
+    // the cached pages untouched.
     // =====================================================================
     {
         const s = freshScene(128);
@@ -203,9 +201,9 @@ if (!probe.scene) {
         for (let i = 0; i < 3; ++i) {
             scn.captureFrame();
             const st = scn.cullStats();
-            assert(st.shadowMoving.length > 0 && st.shadowPagesDrawn === 0,
-                `a skinned caster moves each frame, no page redrawn (frame ${i}: ` +
-                `${st.shadowMoving.length} moving, ${st.shadowPagesDrawn} pages)`);
+            assert(st.shadowPagesDynamic > 0 && st.shadowPagesDrawn === 0,
+                `a skinned caster is an overlay each frame, no page redrawn (frame ${i}: ` +
+                `${st.shadowPagesDynamic} overlays, ${st.shadowPagesDrawn} pages)`);
         }
         dropScene(s);
     }
@@ -213,7 +211,7 @@ if (!probe.scene) {
     // =====================================================================
     // Section 4: an InstancedMeshNode with a non-displacing fn vertex
     // (varying-only) caches static shadow pages, while a displacing
-    // fn vertex moves (the moving cascades) every frame.
+    // fn vertex draws dynamic overlays every frame.
     // =====================================================================
     {
         const s = freshScene(128);
@@ -247,8 +245,8 @@ if (!probe.scene) {
         assert(settle(scn) > 0, 'instanced varying-only hook settles');
         scn.captureFrame();
         const stStatic = scn.cullStats();
-        assert(stStatic.shadowMoving.length === 0 && stStatic.shadowPagesDrawn === 0,
-            `varying-only fn vertex caches static shadow pages (moving=${stStatic.shadowMoving.length}, drawn=${stStatic.shadowPagesDrawn})`);
+        assert(stStatic.shadowPagesDynamic === 0 && stStatic.shadowPagesDrawn === 0,
+            `varying-only fn vertex caches static shadow pages (dynamic=${stStatic.shadowPagesDynamic}, drawn=${stStatic.shadowPagesDrawn})`);
 
         inst.setShader({
             module: `
@@ -263,13 +261,13 @@ if (!probe.scene) {
         });
         for (let i = 0; i < 4; ++i) scn.captureFrame();
         const stDisp = scn.cullStats();
-        assert(stDisp.shadowMoving.length > 0,
-            `displacing fn vertex moves every frame (moving=${stDisp.shadowMoving.length})`);
+        assert(stDisp.shadowPagesDynamic > 0,
+            `displacing fn vertex draws dynamic shadow overlays (dynamic=${stDisp.shadowPagesDynamic})`);
 
         // A still hook (placed from a buffer) bound again is an edit, not a
         // move: its pages are redrawn with it in them, the frame it is bound,
-        // and it never moves (a city of buildings placed from one buffer
-        // would leave its shadow to cascades that cover only about the eye).
+        // and it never goes to the overlays (a city of buildings placed from
+        // one buffer would leave its shadow to overlays that cannot cover it).
         inst.setShader({
             module: `
                 module hook;
@@ -288,17 +286,17 @@ if (!probe.scene) {
         // (Rests: the shader swap before it moved it; it holds still for the
         // casters' settle frames, then its pages are redrawn with it.)
         for (let i = 0; i < 16; ++i) scn.captureFrame();
-        assert(settle(scn) >= 0 && scn.cullStats().shadowMoving.length === 0, 'a still hook at rest is not moving');
+        assert(settle(scn) >= 0 && scn.cullStats().shadowPagesDynamic === 0, 'a still hook at rest draws no overlay');
         inst.setShaderBuffer('lift', lift);
-        let redrawn = 0, moving = 0;
+        let redrawn = 0, overlays = 0;
         for (let i = 0; i < 12; ++i) {
             scn.captureFrame();
             const st = scn.cullStats();
             redrawn += st.shadowPagesDrawn;
-            moving += st.shadowMoving.length;
+            overlays += st.shadowPagesDynamic;
         }
-        assert(redrawn > 0 && moving === 0,
-            `a still hook bound again redraws its pages in place (drawn ${redrawn}, moving ${moving})`);
+        assert(redrawn > 0 && overlays === 0,
+            `a still hook bound again redraws its pages in place (drawn ${redrawn}, overlays ${overlays})`);
         dropScene(s);
     }
 

@@ -38,8 +38,7 @@ void ShadowPages::configure(const ShadowPagesConfig& config) {
     config_ = config;
     config_.levels = std::clamp(config_.levels, 1, SP_MAX_LEVELS);
     const int total = std::max(2, config_.poolColumns * config_.poolRows);
-    config_.movingSize = std::clamp(config_.movingSize, 64, 8192);
-    config_.movingStep = std::max(config_.movingStep, 1);
+    config_.overlayPages = std::max(config_.overlayPages, 0);
     entries_.assign(static_cast<size_t>(clipFirst(true)) + static_cast<size_t>(config_.levels) * SP_LEVEL_ENTRIES,
                     Entry{});
     touched_.clear();
@@ -147,6 +146,8 @@ void ShadowPages::beginFrame(const bromath::Vec3& eye) {
     for (const int32_t i : touched_) {
         Entry& e = entries_[static_cast<size_t>(i)];
         e.fresh = false;
+        e.dynamic = false;
+        e.overlay = 0;
     }
     touched_.clear();
 }
@@ -166,6 +167,7 @@ void ShadowPages::releaseMap(int first, int count) {
     for (int i = first; i < first + count; ++i) {
         release(i);
         entries_[static_cast<size_t>(i)].needed = 0;
+        entries_[static_cast<size_t>(i)].overlayRead = 0;
         entries_[static_cast<size_t>(i)].occupied = false;
     }
 }
@@ -195,12 +197,13 @@ void ShadowPages::moveWindows(Sun& sun, int first) {
                 e.x = x;
                 e.y = y;
                 e.needed = 0;
+                e.overlayRead = 0;
             }
     }
     sun.haveWindows = true;
 }
 
-void ShadowPages::beginBasis(Sun& sun, const double d[3], const Sun* from) const {
+void ShadowPages::beginBasis(Sun& sun, const double d[3], float angularRadius, const Sun* from) const {
     // mlookAt's: across = normalize(d x up), up' = across x d.
     const double up[3] = {0.0, std::fabs(d[1]) > 0.99 ? 0.0 : 1.0, std::fabs(d[1]) > 0.99 ? 1.0 : 0.0};
     double s[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]};
@@ -213,6 +216,10 @@ void ShadowPages::beginBasis(Sun& sun, const double d[3], const Sun* from) const
     std::memcpy(sun.s, s, sizeof(s));
     std::memcpy(sun.u, u, sizeof(u));
     std::memcpy(sun.d, d, sizeof(sun.d));
+    // A caster h above its receiver blurs over the disc's width at the
+    // light's distance to it, h / sin(elevation) (the sun at the horizon
+    // kept off it).
+    sun.penumbra = static_cast<float>(2.0 * angularRadius / std::max(-d[1], 0.02));
     std::memcpy(sun.anchor, eye, sizeof(eye));
     std::memcpy(sun.offset, offset, sizeof(offset));
 }
@@ -336,7 +343,7 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         sun_ = Sun{};
         next_ = Sun{};
         building_ = ready_ = false;
-        beginBasis(sun_, d, nullptr);
+        beginBasis(sun_, d, sun.angularRadius, nullptr);
         sun_.had = true;
         sun_.lightId = sun.lightId;
     } else if (building_ && (ready_ || serial_ - begun_ >= static_cast<uint64_t>(config_.buildFrames))) {
@@ -362,7 +369,7 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         next_.bias = sun.bias;
         next_.normalBias = sun.normalBias;
         next_.reach = sun.reach;
-        beginBasis(next_, d, &sun_);
+        beginBasis(next_, d, sun.angularRadius, &sun_);
         building_ = true;
         ready_ = false;
         begun_ = serial_;
@@ -617,7 +624,7 @@ int ShadowPages::searchLevel() const {
     return std::clamp(l, std::min(swayLevel() + 1, config_.levels - 1), config_.levels - 1);
 }
 
-void ShadowPages::addDynamic(const bromath::AABB3& box) { dynamic_.push_back(box); }
+void ShadowPages::addDynamic(const bromath::AABB3& box, bool sways) { dynamic_.push_back({box, sways}); }
 
 void ShadowPages::addSettling(uint32_t id, const bromath::AABB3& box) { settling_.emplace_back(id, box); }
 
@@ -633,61 +640,108 @@ void ShadowPages::markSettling() {
             const Entry& e = entries_[static_cast<size_t>(i)];
             if (e.occupied && e.drawn && e.dirty && neededNow(e)) stale = true;
         });
-        if (stale) unsettled_.push_back(id);
+        if (!stale) continue;
+        dynamic_.push_back({box, false});
+        unsettled_.push_back(id);
     }
 }
 
-void ShadowPages::markDynamic() {
-    // (A clipmap level range that is empty: the local maps alone.)
-    for (const bromath::AABB3& box : dynamic_)
-        forPages(box, 1, 0, false, [this](int i) {
-            Entry& e = entries_[static_cast<size_t>(i)];
-            if (e.drawn) e.dirty = true;
-        });
-}
-
-void ShadowPages::planMoving(ShadowPlan& out) {
-    out.movingSize = 0;
-    for (ShadowMovingMap& mm : out.moving) mm = {};
-    if (!sun_.on || !sun_.haveWindows) return;
-    const int n = config_.movingSize;
-    const double eye[3] = {eye_.x, eye_.y, eye_.z};
-    double ea, eb, ec;
-    sunPlane(sun_, eye, ea, eb, ec);
+void ShadowPages::markDynamic(std::vector<int>& pages) {
+    // A sun level's page is wanted for its overlay where a pixel's lookup
+    // reads it (the marking pass names those: the level the lookup settles
+    // on, the sway level's page over it when that is finer), not wherever
+    // its cached depth is needed: the guard levels and the far bands' pages
+    // lie under what moves near the eye too, and are never read there.
+    // And over a needed page not drawn yet, the pages the lookup climbs to
+    // in its place: the coarser ones up to the first that is drawn.
+    if (dynamic_.empty()) return;
     const int s = swayLevel();
-    out.movingSize = n;
-    for (int k = 0; k < SP_MOVING_MAPS; ++k) {
-        // [0] what sways, at the sway level; then the cascades from it.
-        const int level = std::min(k == 0 ? s : s + (k - 1) * config_.movingStep, config_.levels - 1);
-        const Map* m = nullptr;
-        for (const Map& c : maps_)
-            if (c.kind == SP_KIND_CLIPMAP && !c.next && c.level == level) m = &c;
-        if (!m || out.viewCount >= SP_MAX_VIEWS + SP_MOVING_MAPS) continue;
-        // The eye's texel in the level, the square about it in whole texels,
-        // in the window's texels.
-        const double texel = static_cast<double>(levelTexel(level));
-        const int64_t x0 = static_cast<int64_t>(std::floor(ea / texel)) - n / 2 - sun_.ox[level] * SP_PAGE;
-        const int64_t y0 = static_cast<int64_t>(std::floor(eb / texel)) - n / 2 - sun_.oy[level] * SP_PAGE;
-        ShadowMovingMap& mm = out.moving[k];
-        mm.level = level;
-        mm.view = out.viewCount;
-        mm.originX = static_cast<int>(x0);
-        mm.originY = static_cast<int>(y0);
-        mm.atlasX = (k & 1) * n;
-        mm.atlasY = (k >> 1) * n;
-        ShadowViewPlan& v = out.views[out.viewCount++];
-        v = ShadowViewPlan{};
-        v.map = static_cast<int>(m - maps_.data());
-        v.x = mm.originX;
-        v.y = mm.originY;
-        v.w = v.h = n;
-        v.kind = k == 0 ? ShadowViewKind::Sway : ShadowViewKind::Moving;
-        v.sun = true;
-        v.plants = k == 0 ? ShadowPlants::Swaying : ShadowPlants::None;
-        v.scratchX = mm.atlasX;
-        v.scratchY = mm.atlasY;
-        cropView(*m, 0, static_cast<double>(x0), static_cast<double>(y0), static_cast<double>(x0 + n),
-                 static_cast<double>(y0 + n), v);
+    std::vector<uint8_t> climbed;
+    if (sun_.on) {
+        climbed.assign(static_cast<size_t>(config_.levels) * SP_LEVEL_ENTRIES, 0);
+        for (int level = 0; level < config_.levels; ++level)
+            for (int k = 0; k < SP_LEVEL_ENTRIES; ++k) {
+                const int i = level * SP_LEVEL_ENTRIES + k;
+                const Entry& e = entries_[static_cast<size_t>(i)];
+                if (!e.occupied) continue;
+                if (!(e.physical >= 0 && e.drawn) && neededNow(e))
+                    for (int up = level + 1; up < config_.levels; ++up) {
+                        const int a = clipmapEntry(up, e.x >> (up - level), e.y >> (up - level));
+                        if (a < 0) break;
+                        const int over = up < s ? clipmapEntry(s, e.x >> (s - level), e.y >> (s - level)) : a;
+                        if (over >= 0) climbed[static_cast<size_t>(over)] = 1;
+                        const Entry& p = entries_[static_cast<size_t>(a)];
+                        if (p.physical >= 0 && p.drawn) break;
+                    }
+                // With none coarser drawn the lookup takes a finer page, a
+                // base page: those under a needed page not drawn, and every
+                // one of them before any request has named a page.
+                if (e.base != serial_) continue;
+                bool read = newestRequest_ == 0;
+                for (int up = level + 1; up < config_.levels && !read; ++up) {
+                    const int a = clipmapEntry(up, e.x >> (up - level), e.y >> (up - level));
+                    if (a < 0) break;
+                    const Entry& p = entries_[static_cast<size_t>(a)];
+                    read = neededNow(p) && !(p.physical >= 0 && p.drawn);
+                }
+                if (!read) continue;
+                const int over = level < s ? clipmapEntry(s, e.x >> (s - level), e.y >> (s - level)) : i;
+                if (over >= 0) climbed[static_cast<size_t>(over)] = 1;
+            }
+    }
+    // The pages that would take an overlay, each tested against the boxes'
+    // page rects: a box over the city spans every page of the coarse levels,
+    // the wanted pages are a few hundred.
+    struct Want {
+        int entry, map, mip;
+    };
+    std::vector<Want> wanted;
+    for (size_t mi = 0; mi < maps_.size(); ++mi) {
+        const Map& m = maps_[mi];
+        if (m.next) continue;
+        if (m.kind == SP_KIND_CLIPMAP) {
+            if (m.level < s) continue;
+            for (int k = 0; k < SP_LEVEL_ENTRIES; ++k) {
+                const Entry& e = entries_[static_cast<size_t>(m.first + k)];
+                if (e.occupied && (overlayReadNow(e) || climbed[static_cast<size_t>(m.first + k)]))
+                    wanted.push_back({m.first + k, static_cast<int>(mi), 0});
+            }
+        } else {
+            for (int j = 0; j < SP_LOCAL_ENTRIES; ++j)
+                if (neededNow(entries_[static_cast<size_t>(m.first + j)]))
+                    wanted.push_back({m.first + j, static_cast<int>(mi), j >= 84 ? 3 : j >= 80 ? 2 : j >= 64 ? 1 : 0});
+        }
+    }
+    if (wanted.empty()) return;
+    std::vector<uint8_t> hit(wanted.size(), 0);
+    // One box's rects: (map, mip) -> its pages.
+    std::vector<int64_t> rects(maps_.size() * SP_LOCAL_MIPS * 4);
+    std::vector<uint8_t> has(maps_.size() * SP_LOCAL_MIPS);
+    for (const Dynamic& d : dynamic_) {
+        std::fill(has.begin(), has.end(), 0);
+        bool any = false;
+        forPageRects(d.box, s, d.sways ? s : SP_MAX_LEVELS, false, [&](int mi, int mip, const int64_t* r) {
+            const size_t k = static_cast<size_t>(mi) * SP_LOCAL_MIPS + static_cast<size_t>(mip);
+            std::memcpy(&rects[k * 4], r, 4 * sizeof(int64_t));
+            has[k] = 1;
+            any = true;
+        });
+        if (!any) continue;
+        for (size_t n = 0; n < wanted.size(); ++n) {
+            const Want& w = wanted[n];
+            const size_t k = static_cast<size_t>(w.map) * SP_LOCAL_MIPS + static_cast<size_t>(w.mip);
+            if (!has[k]) continue;
+            const Entry& e = entries_[static_cast<size_t>(w.entry)];
+            const int64_t* r = &rects[k * 4];
+            if (e.x >= r[0] && e.x <= r[1] && e.y >= r[2] && e.y <= r[3]) hit[n] = 1;
+        }
+    }
+    // (In the maps' order, each map's entries in order: the finest first.)
+    for (size_t n = 0; n < wanted.size(); ++n) {
+        if (!hit[n]) continue;
+        entries_[static_cast<size_t>(wanted[n].entry)].dynamic = true;
+        touched_.push_back(wanted[n].entry);
+        pages.push_back(wanted[n].entry);
     }
 }
 
@@ -746,9 +800,12 @@ void ShadowPages::request(uint64_t serial, std::span<const uint32_t> bits) {
     if (h.serial != serial || serial == 0) return;
     newestRequest_ = std::max(newestRequest_, serial);
     const int clip = config_.levels * SP_LEVEL_ENTRIES, nextFirst = clipFirst(true);
-    const size_t words = std::min(bits.size(), (entries_.size() + 31) / 32);
-    for (size_t w = 0; w < words; ++w) {
-        uint32_t word = bits[w];
+    const size_t run = bits.size() / 2;
+    const size_t words = std::min(run, (entries_.size() + 31) / 32);
+    for (size_t hw = 0; hw < 2 * words; ++hw) {
+        const bool overlay = hw >= words;
+        const size_t w = overlay ? hw - words : hw;
+        uint32_t word = bits[overlay ? run + w : w];
         while (word) {
             const int bit = std::countr_zero(word);
             word &= word - 1;
@@ -781,7 +838,8 @@ void ShadowPages::request(uint64_t serial, std::span<const uint32_t> bits) {
                     continue;
             }
             Entry& e = entries_[static_cast<size_t>(i)];
-            e.needed = std::max(e.needed, serial);
+            if (overlay) e.overlayRead = std::max(e.overlayRead, serial);
+            else e.needed = std::max(e.needed, serial);
         }
     }
 }

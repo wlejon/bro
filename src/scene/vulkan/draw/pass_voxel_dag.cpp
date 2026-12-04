@@ -299,7 +299,7 @@ void PassVoxelDag::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr({.indirect = frame.ssao});
     io.sample(frame.gpu.targets.depthSnapshot);
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.moving);
+    io.sample(frame.gpu.shadows.scratch);
 }
 
 PassVoxelDag::GpuPool& PassVoxelDag::syncNodePool(
@@ -446,7 +446,7 @@ bool PassVoxelShadow::active(const SceneFrame& frame) const {
     if (!frame.gpu.shadows.ready() || !anyRenderableVoxelWorld(frame)) return false;
     const ShadowPlan& plan = frame.renderer.shadowPlan();
     for (int v = 0; v < plan.viewCount; ++v) {
-        if (plan.views[v].kind == ShadowViewKind::Pages) return true;
+        if (!plan.views[v].dynamic) return true;
     }
     return false;
 }
@@ -524,7 +524,7 @@ void PassVoxelShadow::record(SceneFrame& frame) {
     std::vector<GpuVoxelRegion> inView;
     for (int v = 0; v < plan.viewCount; ++v) {
         const ShadowViewPlan& view = plan.views[v];
-        if (view.kind != ShadowViewKind::Pages) continue;
+        if (view.dynamic) continue;
         const VkRect2D rect{{view.scratchX, view.scratchY},
                             {static_cast<uint32_t>(view.texelsW), static_cast<uint32_t>(view.texelsH)}};
         const VkViewport viewport{static_cast<float>(rect.offset.x), static_cast<float>(rect.offset.y),

@@ -123,7 +123,7 @@ void PassReflectionProbe::declare(const SceneFrame& frame, PassIO& io) const {
     if (!capturing) return;
     // The faces bind the frame's lighting set, whose shadow bindings must be readable.
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.moving);
+    io.sample(frame.gpu.shadows.scratch);
     // Its faces draw the atmosphere's sky and air from this frame's tables.
     if (frame.gpu.atmosphere.active()) io.readsCompute();
 }

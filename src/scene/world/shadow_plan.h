@@ -4,8 +4,7 @@
 // (the sun's clipmap levels, a spot's map, a point light's six faces), the
 // page table that finds each map's resident pages in the physical pool, and
 // what the frame draws: the rects of pages it redraws (views), each into the
-// scratch target, the copies between the scratch and the pool, and the sun's
-// moving maps, drawn every frame with what moves and sways. Built by
+// scratch target, and the copies between the scratch and the pool. Built by
 // SceneRenderer's planner (scene_renderer_shadow.cpp) over the paging policy
 // (world/shadow_pages.h); drawn by the Vulkan shadow pass
 // (vulkan/shadow/pass_shadow.h), marked by the marking pass
@@ -46,29 +45,29 @@ struct ShadowMapPlan {
     float normalBias = 0.0f;     // the light's normal offset (m)
 };
 
-/// Which of the swaying plants a sun view draws: the moving map of what
-/// sways takes them (Swaying), the cached pages past the sway level take
-/// them as they stand (All), where their sway hides under the filter, and
-/// the cached pages of the sway level and finer none (the lit shaders read
-/// the swaying map over those). A local light's pages take them as they
-/// stand.
-enum class ShadowPlants : uint8_t { None, Swaying, All };
+/// Which of the plants a shadow view draws. A crown sways in its shadow only
+/// where the sun's penumbra under it is narrower than its sway shows
+/// through: the sun's clipmap draws the plants into the sway level's
+/// overlays (Swaying: the crowns whose penumbra is under
+/// ShadowPlan::stillPenumbra), the rest (Still) into the cached pages of
+/// the sway level and finer, and all of them (All) into the cached pages
+/// past it, where sway hides under the filter. The lit shaders read a wide
+/// penumbra's shadow from the level it spans, past the sway level, so the
+/// Still crowns of the finer pages, drawn as coarse as their penumbra,
+/// serve only where a receiver lies nearer its caster than the crown's
+/// height. A local light's overlays take them all.
+enum class ShadowPlants : uint8_t { None, Swaying, Still, All };
 
-/// What a view draws: a rect of a map's pages (into the scratch target,
-/// copied into the pool), or one of the sun's moving maps (into the moving
-/// atlas, sampled there): what sways, or a cascade of what moves.
-enum class ShadowViewKind : uint8_t { Pages, Sway, Moving };
-
-/// A view drawn this frame: a rect of a map's pages and their border, or a
-/// moving map.
+/// A rect of a map's pages drawn this frame into the scratch target, its
+/// pages and their border.
 struct ShadowViewPlan {
     int map = 0;
     int mip = 0;                 // a local map's mip
-    int x = 0, y = 0, w = 0, h = 0;   // pages, in the map's (mip's) grid of (u, v) (a moving map's: texels)
-    ShadowViewKind kind = ShadowViewKind::Pages;
-    bool sun = false;            // of the sun's clipmap (not a local light's map)
-    ShadowPlants plants = ShadowPlants::None;   // the swaying plants' casters that go in
-    int scratchX = 0, scratchY = 0;   // the rect's first texel in its target (the scratch target, the moving atlas)
+    int x = 0, y = 0, w = 0, h = 0;   // pages, in the map's (mip's) grid of (u, v)
+    bool dynamic = false;        // an overlay: what moves alone, sampled in place over the pages' cached depth
+    ShadowPlants plants = ShadowPlants::None;   // the plants' casters that go in
+    float penumbra = 0.0f;       // a sun view's penumbra a metre above the receiver (m): parts Swaying from Still
+    int scratchX = 0, scratchY = 0;   // the bordered rect's first texel in the scratch target
     int texelsW = 0, texelsH = 0;     // its size
     bromath::Mat4 relViewProj;   // relative to ShadowPlan::origin, cropped to the bordered rect
     bromath::Frustum frustum;    // of the absolute view-projection: caster culling
@@ -77,58 +76,44 @@ struct ShadowViewPlan {
     bool ortho = true;
 };
 
-/// How a caster casts: still (in the pages' cached depth), moving (in the
-/// sun's moving cascades, drawn every frame; a local light's pages it
-/// touches are redrawn each frame it moves), swaying (in the sun's moving
-/// map of what sways, which the sway level and finer read, and the cached
-/// depth of the coarser levels, where its sway hides under the filter),
-/// settling (come to rest and back in the cached depth, and in the moving
-/// cascades too until the pages it is back in are redrawn with it).
+/// How a caster casts: still (in the pages' cached depth), moving (drawn
+/// each frame into the overlays over it), swaying (in the sway level's
+/// overlays, which it and the finer levels read, and the cached depth of
+/// the coarser levels, where its sway hides under the filter), settling (come
+/// to rest and back in the cached depth, and in the overlays too until the
+/// pages it is back in are redrawn with it).
 enum class ShadowMotion : uint8_t { Still, Moving, Swaying, Settling };
 
 /// Which part of a caster's sun shadow it casts (MeshNode::shadowRange): All;
-/// Near, the moving map of what sways alone (as swaying vegetation does, in
-/// any wind), so its coming and going redraws no cached page; Far, the
-/// cached pages past the sway level alone. A plant drawn in detail near the
-/// eye casts Near and a stable stand-in for it Far: the shadow sways where
-/// it shows and is cached where it does not, and the detailed plant's
-/// levels of detail come and go without redrawing the cache. A local
-/// light's pages take Near, not Far.
+/// Near, the sway level's overlays alone (as swaying vegetation does, in any
+/// wind), so its coming and going redraws no cached page; Far, the cached
+/// pages past the sway level alone. A plant drawn in detail near the eye
+/// casts Near and a stable stand-in for it Far: the shadow sways where it
+/// shows and is cached where it does not, and the detailed plant's levels
+/// of detail come and go without redrawing the cache. A local light's
+/// overlays take Near; its cached pages take neither.
 enum class ShadowRange : uint8_t { All, Near, Far };
 
-/// Whether a caster of `motion` and `range` draws into view `v`.
-inline bool shadowCastsInto(const ShadowViewPlan& v, ShadowMotion motion, ShadowRange range) {
-    switch (v.kind) {
-    case ShadowViewKind::Moving:
-        return range == ShadowRange::All && (motion == ShadowMotion::Moving || motion == ShadowMotion::Settling);
-    case ShadowViewKind::Sway: return range == ShadowRange::Near || (range == ShadowRange::All && motion == ShadowMotion::Swaying);
-    case ShadowViewKind::Pages: break;
-    }
-    // A local light's pages: all but the far stand-ins (what moves redraws
-    // the pages it touches each frame).
-    if (!v.sun) return range != ShadowRange::Far;
-    switch (range) {
-    case ShadowRange::Near: return false;
-    case ShadowRange::Far: return v.plants == ShadowPlants::All;
-    case ShadowRange::All: break;
-    }
+/// Whether a caster of `motion` draws into view `v`.
+inline bool shadowCastsInto(const ShadowViewPlan& v, ShadowMotion motion) {
     switch (motion) {
-    case ShadowMotion::Still:
+    case ShadowMotion::Still: return !v.dynamic;
+    case ShadowMotion::Moving: return v.dynamic;
+    case ShadowMotion::Swaying: return v.plants == ShadowPlants::Swaying || v.plants == ShadowPlants::All;
     case ShadowMotion::Settling: return true;
-    case ShadowMotion::Moving: return false;
-    case ShadowMotion::Swaying: return v.plants == ShadowPlants::All;
     }
     return false;
 }
 
-/// One of the sun's moving maps this frame: a square of the moving atlas
-/// over a rect of clipmap level `level`'s window, snapped in whole texels.
-struct ShadowMovingMap {
-    int level = -1;              // -1: none this frame
-    int view = -1;               // its view in ShadowPlan::views
-    int originX = 0, originY = 0;   // its first texel in the level's window (texels)
-    int atlasX = 0, atlasY = 0;  // and in the atlas
-};
+/// Whether a caster of `motion` and `range` draws into view `v`.
+inline bool shadowCastsInto(const ShadowViewPlan& v, ShadowMotion motion, ShadowRange range) {
+    switch (range) {
+    case ShadowRange::Near: return v.dynamic && (v.plants == ShadowPlants::Swaying || v.plants == ShadowPlants::All);
+    case ShadowRange::Far: return !v.dynamic && v.plants == ShadowPlants::All;
+    case ShadowRange::All: break;
+    }
+    return shadowCastsInto(v, motion);
+}
 
 /// A page redrawn this frame, copied from the scratch target into the pool,
 /// SP_STRIDE texels square (the page and its border).
@@ -159,7 +144,7 @@ struct ShadowPlan {
     ShadowMapPlan next[SP_MAX_LEVELS];
     float finestTexel = 0.0f;    // the sun's level 0 texel (m)
     int levels = 0;              // the sun's clipmap levels
-    int swayLevel = 0;           // the levels to it read the moving map of what sways (ShadowPages::swayLevel)
+    int swayLevel = 0;           // the level whose overlays the finer ones read (ShadowPages::swayLevel)
     int searchLevel = 0;         // where the lit shaders look for wide penumbrae (ShadowPages::searchLevel)
     float stillPenumbra = 0.0f;  // ShadowPagesConfig's: a shadow blurred wider hides its caster's sway
     // A screen pixel's footprint, which picks the level (or mip) a surface
@@ -167,24 +152,20 @@ struct ShadowPlan {
     // eye (a perspective camera), or metres a pixel (an orthographic one).
     float pixelAngle = 0.0f, orthoPixel = 0.0f;
 
-    // The page table, a word an entry (a sampled map's run each): its cached
-    // page (SP_RESIDENT | physical), and the pool's size in pages. The
-    // entries the marking pass may name run on past it (the next clipmap's).
+    // The page table, two words an entry (a sampled map's run each): its
+    // cached page (SP_RESIDENT | physical) and its overlay this frame
+    // (SP_RESIDENT | the page's first texel in the scratch target,
+    // SP_OVERLAY_X/Y), and the pool's size in pages. The entries the
+    // marking pass may name run on past it (the next clipmap's).
     std::vector<uint32_t> table;
     int entryCount = 0;
     int poolColumns = 0, poolRows = 0;
     int scratchSize = 0;         // the scratch target's side, texels
 
-    // The sun's moving maps: [0] what sways, then the cascades of what
-    // moves, finest first; each movingSize texels a side in an atlas of
-    // 2 x 2 of them (0: none this frame).
-    int movingSize = 0;
-    ShadowMovingMap moving[SP_MOVING_MAPS];
-
-    // What the frame draws: the views of pages, whose pages are copied out
-    // to the pool (copyOut), then the moving maps'.
+    // What the frame draws: the overlays first, then the static views,
+    // whose pages are copied out to the pool (copyOut).
     int viewCount = 0;
-    ShadowViewPlan views[SP_MAX_VIEWS + SP_MOVING_MAPS];
+    ShadowViewPlan views[SP_MAX_VIEWS];
     std::vector<ShadowPageCopy> copyOut;
     uint32_t staticPages = 0;    // pages the static views redraw (the world service's jobs)
     uint32_t plantPages = 0;     // of them, in views every plant draws into (ShadowPlants::All)

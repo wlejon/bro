@@ -78,8 +78,8 @@ VkDescriptorSetLayout SceneVkDescriptorLayoutBuilder::createLightingLayout(VkDev
     assert(shadowCompareSampler != VK_NULL_HANDLE && linearSampler != VK_NULL_HANDLE);
     SceneVkDescriptorLayoutBuilder builder;
     builder.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
-    // The shadow pages' pool (1) and the sun's moving atlas (15), bare
-    // images compared through binding 16's sampler.
+    // The shadow pages' pool (1) and the frame's overlays in the scratch
+    // target (15), bare images compared through binding 16's sampler.
     // Bare images sharing binding 8's sampler: two sampler descriptors for the
     // whole set, so material + custom + lighting stay within 16 per stage.
     for (uint32_t binding = 1; binding <= 7; ++binding)

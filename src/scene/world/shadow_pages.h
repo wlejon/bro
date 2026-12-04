@@ -51,28 +51,30 @@
 // sampled the frame they are drawn (copied into the pool ahead of the lit
 // passes); a stale one keeps drawing until it is redrawn in place.
 //
-// What moves. A page holds what does not move. What moves is in no page of
-// the sun's: it is drawn every frame into the sun's moving maps
-// (planMoving), SP_MOVING_MAPS squares of movingSize texels, each a rect of
-// a clipmap level's window snapped in whole texels about the eye, so they
-// cover all about it whatever moves and wherever: three cascades of what
-// moves (from the sway level, movingStep levels apart), multiplied into the
-// cached shadow, and one of what sways at the sway level (swayLevel(), its
-// texel about swayTexel). What sways is out of the cached depth of the sway
-// level and every finer one, and the lookups of those levels multiply in
-// the swaying map (they are taken no finer than a level past the sway level
-// outside it, so it covers every lookup that reads it); coarser, where its
-// sway hides under the filter, it holds still in the cached depth. A local
-// light's pages take what moves too: each page a moving caster's bounds
-// touch is stale each frame it moves (addDynamic), redrawn the frame it is
-// needed. What a caster's change invalidates is the pages its bounds
-// (padded by a page's border) touch (invalidate()).
+// What moves. A page holds what does not move. What moves every frame is
+// drawn alone each frame into an overlay of each page its bounds touch
+// (addDynamic) whose overlay a pixel's lookup reads (the marking pass names
+// them apart from the pages needed: a guard level's page, or a far band's
+// under what moves near the eye, is needed and never read for it; and over
+// a needed page not drawn yet, the coarser ones the lookup climbs to): a
+// page of the scratch target, cleared and sampled in place, its shadow
+// multiplied into the cached page's. Overlays are drawn in
+// the sun's levels from the sway level (swayLevel(), its texel about
+// swayTexel) up; a finer level reads its sway-level ancestor's, since a
+// leaf's shadow is softer than that texel (the sun's half degree across the
+// metres to the ground), so what moves near the eye costs one level's pages,
+// not the four or five finer ones' too. What sways is in the
+// sway level's overlays alone and out of the cached depth of it and every
+// finer level; coarser, where their sway hides under the filter, they hold
+// still in the cached depth. What a caster's change invalidates is the
+// pages its bounds (padded by a page's border) touch (invalidate()).
 //
 // What a frame draws (plan()): rects of pages (views) cut from the pages it
 // redraws, each map's covered exactly while the frame's SP_MAX_VIEWS allow,
 // coarser blocks where they do not, packed into the scratch target: the
-// pages required now (base pages, stale ones), then the world service's
-// grants, which wait a frame where they do not fit; then the moving maps.
+// pages required now (base pages, stale ones), the overlays (a level's
+// split into its pages' rects where its bounds do not fit), then the world
+// service's grants, which wait a frame where they do not fit.
 
 #include "scene/world/shadow_plan.h"
 
@@ -91,15 +93,14 @@ struct ShadowPagesConfig {
     float finestTexel = 1.0f / 1024.0f;   // the sun's level 0 texel (m)
     int levels = SP_MAX_LEVELS;           // the sun's clipmap levels
     int poolColumns = 60, poolRows = 60;  // the pool, pages a side
+    int overlayPages = 512;               // the frame's overlays at most
     int staleNow = 128;                   // stale needed pages redrawn the frame they go stale, at most
     int scratchSize = 4096;               // the scratch target's side, texels
     float sunTurn = 0.0017f;              // radians the sun turns before the next clipmap is begun (~0.1 degree)
     int buildFrames = 90;                 // a next clipmap is shown after at most this many frames
-    // The sway level's texel (m): the moving maps start at the level with
-    // about this texel, and the levels to it read the swaying map.
-    float swayTexel = 0.016f;
-    int movingSize = 2048;                // a moving map's side, texels
-    int movingStep = 2;                   // levels between the cascades of what moves
+    // The sway level's texel (m): the overlays of what moves start at the
+    // level with about this texel, and the finer levels read them.
+    float swayTexel = 0.008f;
     // A shadow the sun's penumbra blurs wider than this (m) hides its
     // caster's sway: the plants whose crowns cast it are cached at every
     // level (ShadowPlants), and the lit shaders filter it at the level of
@@ -116,6 +117,7 @@ struct ShadowSun {
     bromath::AABB3 depthCasters = bromath::aempty3();   // without the margins: the depth range (empty: casters)
     float bias = 0.0f, normalBias = 0.0f;
     float reach = 0.0f;                   // how far from the eye it shadows (m; 0 none)
+    float angularRadius = 0.0f;           // the sun disc's (radians): its penumbra
 };
 
 /// A local light this frame: a spot (one face) or a point light (six).
@@ -144,11 +146,13 @@ struct ShadowPageWant {
 struct ShadowPagesStats {
     uint32_t needed = 0;        // pages the newest requests name
     uint32_t resident = 0;      // needed and sampled this frame
-    uint32_t drawn = 0;         // pages the views redraw
+    uint32_t drawn = 0;         // pages the static views redraw
+    uint32_t dynamic = 0;       // overlays drawn
     uint32_t wanted = 0;        // needed, not drawn or stale, left for later frames
     uint32_t evicted = 0;       // pages taken from another this frame
-    uint32_t views = 0;         // views of pages
+    uint32_t views = 0;
     uint32_t building = 0;      // the next clipmap's needed pages not drawn yet
+    uint32_t overlaysDropped = 0;   // pages wanting an overlay whose view did not fit this frame
 };
 
 class ShadowPages {
@@ -178,13 +182,14 @@ public:
     /// Every page drawn lacking a caster since the last call is stale: a
     /// frame skipped nothing, so it would now be drawn whole.
     void redrawLacking();
-    /// Something moves inside `box` this frame (drawn into the sun's moving
-    /// cascades): the local maps' pages it touches are stale.
-    void addDynamic(const bromath::AABB3& box);
+    /// Something moves inside `box` this frame: drawn into the overlays of
+    /// the needed pages it touches, in every local map and the sun's levels
+    /// from swayLevel() up (`sways`: that level alone).
+    void addDynamic(const bromath::AABB3& box, bool sways = false);
     /// Caster `id` has come to rest inside `box` and is back in the cached
     /// depth, which the pages it touches show only once they are redrawn:
-    /// while any of them needed is still stale it is drawn into the moving
-    /// cascades as well (settled() false), so its shadow is never in neither.
+    /// while any of them needed is still stale, it is drawn into the
+    /// overlays as though it moved, so its shadow is never in neither.
     void addSettling(uint32_t id, const bromath::AABB3& box);
     /// Whether the last plan found every needed page caster `id`'s settling
     /// box touches redrawn (it was not added, or nothing it touches waits).
@@ -198,21 +203,22 @@ public:
     /// shows them rather than no shadow.
     void setSeen(const bromath::AABB3& box);
     /// The sun's level whose texel is about ShadowPagesConfig::swayTexel:
-    /// the swaying map's, read by it and every finer level.
+    /// its overlays carry what moves for it and every finer level.
     int swayLevel() const;
     /// The sun's level whose texel is about ShadowPagesConfig::stillPenumbra,
     /// past the sway level: where the lit shaders look for blockers whose
     /// penumbra is wider (a gather there spans about that penumbra).
     int searchLevel() const;
 
-    /// The marking pass's requests for the plan `serial` named: a bit an
-    /// entry (SP_LEVEL_ENTRIES a clipmap level, then the local maps', then
-    /// the next clipmap's levels), set where a pixel needed the page.
+    /// The marking pass's requests for the plan `serial` named: two runs of
+    /// bits, half of `bits` each, a bit an entry (SP_LEVEL_ENTRIES a clipmap
+    /// level, then the local maps', then the next clipmap's levels): set
+    /// where a pixel needed the page, and where its lookup reads the page's
+    /// overlay (a sun level's: what moves is drawn into those alone).
     void request(uint64_t serial, std::span<const uint32_t> bits);
 
     /// The frame's plan: its maps and page table, and what it draws (the
-    /// pages required now and the grants the world service made last frame,
-    /// the moving maps).
+    /// overlays and the grants the world service made last frame).
     void plan(ShadowPlan& out);
     /// The pages wanted and not drawn this frame, for the world service.
     const std::vector<ShadowPageWant>& wants() const { return wants_; }
@@ -255,12 +261,15 @@ private:
     struct Entry {
         int64_t x = 0, y = 0;    // its page: a clipmap level's absolute plane page, a local mip's
         int32_t physical = -1;
+        uint32_t overlay = 0;    // its overlay's table word this frame (0: none)
         uint64_t needed = 0;     // the newest plan serial whose requests named it
+        uint64_t overlayRead = 0;   // and the newest whose requests named its overlay
         uint64_t base = 0;       // the plan serial it was a base page of (setSeen)
         bool occupied = false;   // a clipmap slot: (x, y) is in its level's window
         bool drawn = false;
         bool dirty = false;
         bool fresh = false;      // first drawn this frame
+        bool dynamic = false;    // overlaid this frame
     };
     struct Map {
         int kind = SP_KIND_CLIPMAP;
@@ -280,6 +289,7 @@ private:
         uint32_t lightId = 0;
         int lightIndex = 0;
         double s[3] = {}, u[3] = {}, d[3] = {};   // the basis: across (a), up (-b), along (c)
+        float penumbra = 0.0f;                    // its penumbra a metre above the receiver (ShadowViewPlan's)
         double anchor[3] = {};
         double offset[3] = {};                    // (a, b, c) at the anchor
         double zLo = 0.0, zHi = 0.0;              // the depth range (c)
@@ -307,8 +317,13 @@ private:
         bool building = false;
         uint64_t shown = 0;      // shown_ then
     };
+    struct Dynamic {
+        bromath::AABB3 box;
+        bool sways;
+    };
     struct Rect {
         int map, mip, x, y, w, h;
+        bool dynamic;
     };
 
     int localFirst(int slot) const { return config_.levels * SP_LEVEL_ENTRIES + slot * SP_LOCAL_ENTRIES; }
@@ -324,8 +339,10 @@ private:
     static void sunPlane(const Sun& sun, const double p[3], double& a, double& b, double& c);
     void moveWindows(Sun& sun, int first);
     /// Begin `sun`'s light space along `d` about the eye, its plane
-    /// coordinates there kept from `from`'s.
-    void beginBasis(Sun& sun, const double d[3], const Sun* from) const;
+    /// coordinates there kept from `from`'s, its penumbra the sun's of
+    /// `angularRadius` along `d` (both fixed for the clipmap's life, so its
+    /// cached pages and its overlays part the plants alike).
+    void beginBasis(Sun& sun, const double d[3], float angularRadius, const Sun* from) const;
     /// Fit `sun`'s depth range to the casters' `depthBox` (`box` where it is
     /// empty) and its casters' plane rect to `box`; true when a range it had
     /// must grow (grown only with `grow`).
@@ -352,21 +369,19 @@ private:
     /// Calls f(entry) for each page of clipmap level map `m` the plane rect
     /// (padded by the border) touches.
     template <class F> void forLevelRect(const Map& m, const double rect[4], F&& f);
-    /// The local maps' pages the frame's moving bounds touch are stale.
-    void markDynamic();
-    /// The settling casters whose pages are still stale: into unsettled_.
+    /// Flag the pages the frame's moving bounds touch that want an overlay:
+    /// needed ones, and the sway level's over a needed finer page.
+    void markDynamic(std::vector<int>& pages /* the flagged ones, appended */);
+    /// The settling casters whose pages are still stale: into dynamic_.
     void markSettling();
-    /// The sun's moving maps about the eye, and their views (appended).
-    void planMoving(ShadowPlan& out);
     /// Flag the frame's base pages (setSeen).
     void markBase();
     bool neededNow(const Entry& e) const {
         return (e.needed != 0 && e.needed + 1 >= newestRequest_) || e.base == serial_;
     }
+    bool overlayReadNow(const Entry& e) const { return e.overlayRead != 0 && e.overlayRead + 1 >= newestRequest_; }
     int allocate();
     void viewMatrix(const Map& m, const Rect& r, ShadowViewPlan& v) const;
-    /// `v`'s matrices and size: map `m`'s (mip's) texels [x0, x1) x [y0, y1).
-    void cropView(const Map& m, int mip, double x0, double y0, double x1, double y1, ShadowViewPlan& v) const;
 
     ShadowPagesConfig config_;
     std::vector<Entry> entries_;
@@ -380,10 +395,10 @@ private:
     uint64_t shown_ = 0;              // the clipmaps shown so far
     LocalSlot locals_[kLocalSlots];
     std::vector<Map> maps_;           // this frame's: the sun's levels, then local faces
-    std::vector<bromath::AABB3> dynamic_;   // this frame's moving bounds (addDynamic)
+    std::vector<Dynamic> dynamic_;
     std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
-    std::vector<int32_t> touched_;    // entries flagged fresh since beginFrame
+    std::vector<int32_t> touched_;    // entries flagged fresh/dynamic/overlay since beginFrame
     std::vector<bromath::AABB3> invalid_;   // invalidate()s met before endLights(), applied there
     std::vector<int32_t> drawnNow_;   // the entries the last plan drew
     std::vector<int32_t> lacking_;    // drawn lacking a caster (drewLacking)

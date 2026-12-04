@@ -1,5 +1,5 @@
 // Verifies that world-space static InstancedMeshNode batches keep cached
-// shadow pages (none of them moving) as the camera translates across a
+// shadow pages (shadowPagesDynamic === 0) as the camera translates across a
 // large world without re-calling setInstances().
 
 const cv = document.createElement('canvas');
@@ -53,7 +53,7 @@ if (!scn) {
     }
     assert(settled, 'static world building shadow pages settle');
     assert(scn.cullStats().shadowPagesResident > 0, `shadow pages resident (${scn.cullStats().shadowPagesResident})`);
-    assert(scn.cullStats().shadowMoving.length === 0, 'stationary instanced buildings are not moving');
+    assert(scn.cullStats().shadowPagesDynamic === 0, 'stationary instanced buildings report shadowPagesDynamic === 0');
 
     // Move camera across the scene without mutating instances
     for (let step = 1; step <= 8; step++) {
@@ -61,7 +61,7 @@ if (!scn) {
         scn.setCamera({ fov: 55, near: 0.5, far: 3000, position: [step * 10, 35, zPos], target: [step * 10, 5, zPos - 120] });
         scn.captureFrame();
         const st = scn.cullStats();
-        assert(st.shadowMoving.length === 0, `camera step ${step} keeps the buildings still (moving: ${st.shadowMoving.length})`);
+        assert(st.shadowPagesDynamic === 0, `camera step ${step} keeps shadowPagesDynamic === 0 (got ${st.shadowPagesDynamic})`);
     }
 
     document.body.removeChild(cv);

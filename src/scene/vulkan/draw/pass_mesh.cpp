@@ -21,9 +21,9 @@ namespace bro::scene::vk {
 
 void PassOpaque::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr({.indirect = frame.ssao});
-    // (Its draws light through the shadow pages' pool and the moving maps.)
+    // (Its draws light through the shadow pages' pool and overlays.)
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.moving);
+    io.sample(frame.gpu.shadows.scratch);
 }
 
 namespace {
@@ -75,7 +75,7 @@ bool PassOpaqueLate::active(const SceneFrame& frame) const {
 void PassOpaqueLate::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr({.indirect = frame.ssao});
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.moving);
+    io.sample(frame.gpu.shadows.scratch);
 }
 
 void PassOpaqueLate::record(SceneFrame& frame) { recordOpaque(frame, InstanceCullViews::kLate); }
@@ -88,9 +88,9 @@ void PassTranslucent::declare(const SceneFrame& frame, PassIO& io) const {
     io.hdr();
     io.sample(frame.gpu.targets.colorSnapshot);
     io.sample(frame.gpu.targets.depthSnapshot);
-    // (Its draws light through the shadow pages' pool and the moving maps.)
+    // (Its draws light through the shadow pages' pool and overlays.)
     io.sample(frame.gpu.shadows.pool);
-    io.sample(frame.gpu.shadows.moving);
+    io.sample(frame.gpu.shadows.scratch);
 }
 
 void PassTranslucent::record(SceneFrame& frame) {
