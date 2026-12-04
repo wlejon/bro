@@ -11,8 +11,9 @@
 //
 // bounce_gather, a voxel a thread: the voxel is looked at through the
 // frame's depth at a point within it, a different one each frame (the R3
-// sequence). A surface there inside the voxel is a hit, bringing its records
-// (gbuffer::Lit's own and body, lighting/deferred.bk's) and normal; a surface
+// sequence). A surface there inside the voxel is a hit, bringing its own
+// light (gbuffer::Lit's own, lighting/deferred.bk's) and, from the G-buffer,
+// its normal, diffuse albedo and sky visibility; a surface
 // well behind it (or the sky) a miss; hidden, the look learns nothing. The
 // voxel keeps running means over its last SAMPLES looks: its opacity the
 // share of hits, the rest premultiplied by it. So a still view settles, and
@@ -47,6 +48,7 @@
 // moving what it holds.
 import scene;
 import lighting;
+import gbuffer;
 
 const VOX: i32 = 64;            // a level's voxels a side
 const VOXEL_WORDS: i32 = 4;     // vec4s a voxel (scene_bounce.cpp's kVoxelWords)
@@ -78,7 +80,9 @@ struct BounceBlock {
 @binding(2, 3) @format(rgba16f) var own_map: image2d<vec4<f32>>;
 @binding(2, 4) var voxels: buffer<vec4<f32>>;
 @binding(2, 5) var probes: buffer<vec4<f32>>;
-@binding(2, 6) @format(rgba16f) var body_map: image2d<vec4<f32>>;
+@binding(2, 6) var g1_map: sampler2d<vec4<f32>>;       // base colour + occlusion
+@binding(2, 7) var g3_map: sampler2d<vec4<f32>>;       // metallic, roughness, sun and sky visibility
+@binding(2, 8) var flags_map: sampler2d<u32>;
 
 shared var sh_c0: array<vec3<f32>, 32>;
 shared var sh_cx: array<vec3<f32>, 32>;
@@ -194,7 +198,12 @@ fn bounce_gather() {
             if (hit > 0.5) {
                 nn = oct_decode(normal_map.fetch(px, 0).xy);
                 own = own_map.load(hp);
-                body = body_map.load(hp);
+                // (An unlit or finished surface is light alone: no body.)
+                let flags = flags_map.fetch(px, 0);
+                if ((flags & (gbuffer::UNLIT | gbuffer::FINAL)) == 0u) {
+                    let g3 = g3_map.fetch(px, 0);
+                    body = vec4<f32>(g1_map.fetch(px, 0).xyz * (1.0 - g3.x), g3.w);
+                }
             }
             w0 = vec4<f32>(w0.xyz, mix(w0.w, hit, w));
             w1 = vec4<f32>(mix(w1.xyz, nn, w), looks);

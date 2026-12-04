@@ -15,9 +15,9 @@
 // the probes for every lit surface (lighting::ambient), in place of the
 // occluders' guessed sunlit share.
 //
-// The frame's deferred light (PassDeferredLight) stores each surface's
-// records (gbuffer::Lit's own and body) at half resolution (own(), body());
-// then PassBounce gathers them into the voxels, relights the voxels and
+// The frame's deferred light (PassDeferredLight) stores the light each
+// surface sends of its own (gbuffer::Lit's own) at half resolution (own());
+// then PassBounce gathers it and the G-buffer into the voxels, relights them and
 // updates an eighth of the probes. A voxel sends its albedo's share of the
 // light reaching it, the bounce included, so light bounces again each frame
 // and what is gone (the sun at night) dies away a bounce at a time. The
@@ -57,13 +57,12 @@ public:
 
     bool setup(SceneVkAllocator& allocator);
     void cleanup(SceneVkAllocator& allocator);
-    /// The surfaces' records' images for a width x height target (half each way).
+    /// The own light's image for a width x height target (half each way).
     bool ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height);
 
-    /// The surfaces' records, as the deferred light stores them (GENERAL):
-    /// own light and sun share; diffuse albedo and sky visibility.
+    /// The light the surfaces send of their own and the share of the sun
+    /// reaching them, as the deferred light stores it (GENERAL).
     SceneVkImage& own() { return own_; }
-    SceneVkImage& body() { return body_; }
     const SceneVkBuffer& voxels() const { return voxels_; }
     const SceneVkBuffer& probes() const { return probes_; }
 
@@ -98,7 +97,6 @@ private:
     SceneVkBuffer voxels_;
     SceneVkBuffer probes_;
     SceneVkImage own_;
-    SceneVkImage body_;
     Window windows_[kLevels];
     bool published_ = false;
     float level_ = 0.0f;   // the sun and sky's light, as follow() last saw it

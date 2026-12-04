@@ -66,7 +66,6 @@ void SceneBounce::cleanup(SceneVkAllocator& allocator) {
     allocator.destroyBuffer(voxels_);
     allocator.destroyBuffer(probes_);
     allocator.destroyImage(own_);
-    allocator.destroyImage(body_);
     published_ = false;
 }
 
@@ -74,10 +73,8 @@ bool SceneBounce::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t h
     const uint32_t w = (width + 1) / 2, h = (height + 1) / 2;
     if (own_.isValid() && own_.width == w && own_.height == h) return true;
     allocator.destroyImage(own_);
-    allocator.destroyImage(body_);
-    if (!allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, own_, false) ||
-        !allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, body_, false)) {
-        LOG_ERROR("SceneBounce: Failed creating the surfaces' records (%ux%u)", w, h);
+    if (!allocator.createStorageImage(w, h, 1, VK_FORMAT_R16G16B16A16_SFLOAT, own_, false)) {
+        LOG_ERROR("SceneBounce: Failed creating the surfaces' own light (%ux%u)", w, h);
         return false;
     }
     return true;
@@ -152,7 +149,8 @@ bool PassBounce::setup(SceneGpu& gpu) {
     b.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    for (uint32_t g = 6; g <= 8; ++g)   // the G-buffer's g1, g3 and flags
+        b.addBinding(g, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     setLayout_ = b.build(dev);
     if (!setLayout_) return false;
     // Sets 0 and 1 the frame's camera and lighting (bounce_relight lights
@@ -200,8 +198,10 @@ void PassBounce::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(t.depthSnapshot);
     io.sample(t.gbuffer[2]);
+    io.sample(t.gbuffer[1]);
+    io.sample(t.gbuffer[3]);
+    io.sample(t.gbuffer[5]);
     io.storage(frame.gpu.bounce.own());
-    io.storage(frame.gpu.bounce.body());
 }
 
 void PassBounce::record(SceneFrame& frame) {
@@ -254,7 +254,9 @@ void PassBounce::record(SceneFrame& frame) {
     w.writeImage(3, bounce.own().view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     w.writeBuffer(4, bounce.voxels().buffer, bounce.voxels().size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(5, bounce.probes().buffer, bounce.probes().size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeImage(6, bounce.body().view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+    w.writeImage(6, t.gbuffer[1].view, sampler_);
+    w.writeImage(7, t.gbuffer[3].view, sampler_);
+    w.writeImage(8, t.gbuffer[5].view, sampler_);
     w.updateSet(frame.gpu.device.device(), set);
 
     // Nothing held yet: the probes start empty (a probe waits for its
