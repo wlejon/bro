@@ -7,19 +7,22 @@
 // normal there gives (sun_texel_wanted: finer where the sun grazes it), or
 // the first coarser one whose window holds it, the next coarser
 // at the top of its band (where the lookup fades into it) and the next finer
-// at the bottom (an approach's next), the guard SP_GUARD_LEVELS coarser, and
-// the search level and the two finer (a wide
-// penumbra's); a local light's mip and its one-page top. A point near its
+// at the bottom (an approach's next), and every level to the guard,
+// SP_GUARD_LEVELS coarser (where the lookup searches for the casters a
+// penumbra's width comes from, and between which it filters it), the next
+// level's guard too at the top of the band; a local light's mip and its
+// one-page top. A point near its
 // page's edge marks the neighbour the filter and the normal offset may reach.
-// Outside the swaying map the sun's footprint is taken no finer than a level
-// past the sway level, as the lookup takes it (sway_edge).
+// While something sways, outside the swaying map the sun's footprint is
+// taken no finer than a level past the sway level, as the lookup takes it
+// (sway_edge).
 
 const SP_PAGE: i32 = 128;
 const SP_BORDER: i32 = 4;
 const SP_WINDOW: i32 = 64;
 const SP_LOCAL: i32 = 8;
 const SP_LOCAL_MIPS: i32 = 4;
-const SP_GUARD_LEVELS: i32 = 3;
+const SP_GUARD_LEVELS: i32 = 5;
 const SP_MARK_MAPS: i32 = 48;
 
 struct ShadowMapGpu {
@@ -33,7 +36,7 @@ struct ShadowMarkUBO {
     inv_view_proj: mat4f,
     grid: vec4<f32>,
     view: vec4<f32>,
-    soft: vec4<f32>,
+    sway: vec4<f32>,       // x the sway level while something sways (-1: nothing does)
     sway_map: vec4<f32>,
     lights: array<vec4<f32>, 32>,
     light_pos: array<vec4<f32>, 32>,
@@ -170,7 +173,7 @@ fn shadow_mark() {
             if (kind == 0) {
                 let texel = sun_texel_wanted(u.maps[first].matrix, normal, -pos / max(dist, 1.0e-6), footprint);
                 var lf: f32 = log2(max(texel / u.view.z, 1.0e-9));
-                let sway = u.soft.y as i32;
+                let sway = u.sway.x as i32;
                 if (sway >= 0 && sway < count) {
                     let sm = u.sway_map;
                     let t = mul4(u.maps[first + sway].matrix, vec4<f32>(pos, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32);
@@ -185,20 +188,16 @@ fn shadow_mark() {
                     // The next level, which the top of the band fades into,
                     // and near its bottom the finer one an approach is about
                     // to want (drawn before it is shown, not after).
+                    // Each level to the guard: the penumbra's search is
+                    // at the guard, its filter at any level between. In
+                    // the band's top, the next level's too.
                     let fr = lf - (level as f32);
-                    if (fr > 0.7 && level + 1 < count) {
-                        mark_clipmap(first + level + 1, pos);
+                    let top = select(fr > 0.7, level + 1 + SP_GUARD_LEVELS, level + SP_GUARD_LEVELS);
+                    for (var s: i32 = level + 1; s <= min(top, count - 1); s += 1) {
+                        mark_clipmap(first + s, pos);
                     }
                     if (level == want && level > 0 && fr < 0.3) {
                         mark_clipmap(first + level - 1, pos);
-                    }
-                    mark_clipmap(first + min(level + SP_GUARD_LEVELS, count - 1), pos);
-                    let search = u.soft.x as i32;
-                    if (search >= 0 && level < search) {
-                        let s_end = min(search, count - 1);
-                        for (var s: i32 = max(search - 2, level + 1); s <= s_end; s += 1) {
-                            mark_clipmap(first + s, pos);
-                        }
                     }
                 }
             } else {

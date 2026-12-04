@@ -46,7 +46,7 @@
 // A pixel marks its page at the level its footprint wants and at
 // SP_GUARD_LEVELS coarser: the guard, a page that covers the eye's moves for
 // longer, and the top of what it needs.
-#define SP_GUARD_LEVELS         3
+#define SP_GUARD_LEVELS         5
 
 #define SP_RESIDENT             0x80000000u
 #define SP_PHYSICAL_MASK        0xFFFFu

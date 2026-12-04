@@ -160,7 +160,8 @@ void testRequestsWantsAndGrants() {
               (plan.table[static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&
               plan.copyOut[0].physical == p.entry(guard).physical,
           "a page drawn this frame is copied into its physical page and sampled there this frame");
-    check(hasWant(p, fine, &wf) && wf.error == 8.0f, "the page under a drawn page 3 levels up is 8 pixels wrong");
+    check(hasWant(p, fine, &wf) && wf.error == static_cast<float>(1 << SP_GUARD_LEVELS),
+          "the page under a drawn page n levels up is 2^n pixels wrong");
     check(!hasWant(p, guard), "a drawn page is not wanted");
     frame(p, plan, eye, {fine, guard}, downSun(), false);
     check((plan.table[static_cast<size_t>(guard)] & SP_RESIDENT) != 0 &&

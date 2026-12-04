@@ -34,7 +34,7 @@ pub struct Lighting {
     ambient_color: vec4<f32>,  // rgb flat ambient
     params: vec4<f32>,         // x the light count, y the PCF grid's side, z 1 / the pool's side, w the pool's columns
     shadow_view: vec4<f32>,
-    shadow_soft: vec4<f32>,
+    shadow_soft: vec4<f32>,    // x the sun's angular diameter (radians; 0: a point, no penumbra search), z the sway level while something sways (-1: nothing does)
     shadow_moving: array<vec4<f32>, 4>,   // the sun's moving maps: level (-1 none), first texel in its window, side
     lights: array<Light, 32>,
     shadow_maps: array<ShadowMap, 32>,
@@ -281,6 +281,7 @@ pub const SP_LOCAL_MIPS: i32 = 4;
 pub const SP_RESIDENT: u32 = 0x80000000u;
 pub const SP_PHYSICAL_MASK: u32 = 0xFFFFu;
 const SP_MOVING_MAPS: i32 = 4;
+const SP_GUARD_LEVELS: i32 = 5;   // shadow_pages_layout.h
 pub const SP_KIND_CLIPMAP: i32 = 0;
 pub const SP_KIND_LOCAL: i32 = 1;
 
@@ -392,19 +393,6 @@ fn shadow_page_at(hit: ShadowHit, ref_z: f32, spread: f32) -> f32 {
     return shadow_filter_page(first, first + hit.in_page, lighting.params.z, ref_z, spread);
 }
 
-// How much of the texels about the hit is nearer the sun than `ref_z`,
-// bilinearly weighted: continuous across texels, so what it decides (the
-// level the penumbra wants) changes along a curve, not a staircase of a
-// coarse level's texels.
-fn shadow_blocked_at(hit: ShadowHit, ref_z: f32) -> f32 {
-    let first = shadow_page_first(hit);
-    let t = clamp(first + hit.in_page, first - (SP_BORDER as f32) + 1.0,
-                  first + ((SP_PAGE + SP_BORDER) as f32) - 1.0);
-    let g0 = floor(t - 0.5);
-    let f = t - 0.5 - g0;
-    let v = shadow_pool.gather(shadow_compare, (g0 + 1.0) * lighting.params.z, ref_z);
-    return 1.0 - mix(mix(v.w, v.z, f.x), mix(v.x, v.y, f.x), f.y);
-}
 
 // The point a sun lookup is for, in light space (level 0's window), and its
 // receiver plane: `g` the depth (m) the surface gains a metre across the
@@ -508,6 +496,81 @@ fn sun_locate(first: i32, level: i32, sp: SunProbe) -> ShadowHit {
     };
 }
 
+// A sun page's 12-tap disc of `radius` texels about the hit, on its plane.
+fn sun_disc_at(first: i32, level: i32, hit: ShadowHit, sp: SunProbe, radius: f32) -> f32 {
+    let map0 = lighting.shadow_maps[first];
+    let texel_w = map0.bias.z * exp2(level as f32);
+    let grad = sp.g * (texel_w / max(map0.depth.y - map0.depth.x, 0.000001));
+    let pf = shadow_page_first(hit);
+    return lighting_helpers::sun_disc_filter(
+        shadow_pool, shadow_compare, lighting.params.z, pf - (SP_BORDER as f32) + 1.0,
+        pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0, pf + hit.in_page, hit.ref_z, grad, radius);
+}
+
+// The sun's shadow read at `level` (its hit `hit`), its penumbra as wide in
+// metres as the sun's disc makes it. The casters over the point are found
+// at the guard level (SP_GUARD_LEVELS coarser, which the marking always
+// asks for), within 3 of its texels: their mean height over the receiver
+// plane, times the sun's angular diameter, is the penumbra's width. It is
+// filtered with a disc of that radius at the level where the radius is 3
+// texels (no finer than `level`, no coarser than the guard), the two levels
+// either side of it blended, so the width grows with the caster's height
+// without a step. A penumbra under the filter's own (`spread` texels a
+// tap) is filtered as before.
+fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe, spread: f32) -> f32 {
+    let disc = lighting.shadow_soft.x;
+    let hk = ((lighting.params.y as i32) - 1) / 2;
+    if disc <= 0.0 || spread <= 0.0 || hk <= 0 {
+        return sun_page_at(first, level, hit, sp, spread);
+    }
+    let map0 = lighting.shadow_maps[first];
+    let span = max(map0.depth.y - map0.depth.x, 0.000001);
+    let guard = min(level + SP_GUARD_LEVELS, count - 1);
+    var r_world: f32 = 0.0;
+    let gh = sun_locate(first, guard, sp);
+    if gh.valid && (gh.page & SP_RESIDENT) != 0u {
+        let texel_g = map0.bias.z * exp2(guard as f32);
+        let pf = shadow_page_first(gh);
+        // (The receiver's own depth, not the compare's, which stops at the
+        // casters' far bound: a receiver past every caster (ground that
+        // casts nothing) is as far below them as it is.)
+        let rz = select(gh.ref_z >= 1.0, gh.depth, gh.ref_z);
+        let b = lighting_helpers::sun_blockers(
+            shadow_pool, pf - (SP_BORDER as f32) + 1.0, pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0,
+            pf + gh.in_page, rz, sp.g * (texel_g / span), (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
+        if b.y > 0.0 {
+            r_world = 0.5 * disc * (b.x / b.y) * span;
+        }
+    }
+    let texel_l = map0.bias.z * exp2(level as f32);
+    let base = spread * (hk as f32);
+    let rt = max(r_world / texel_l, base);
+    if rt <= base {
+        return sun_page_at(first, level, hit, sp, spread);
+    }
+    let lv = (level as f32) + clamp(log2(rt / 3.0), 0.0, (guard - level) as f32);
+    let l0 = min(floor(lv) as i32, guard);
+    let fr = lv - (l0 as f32);
+    var h0 = hit;
+    if l0 != level { h0 = sun_locate(first, l0, sp); }
+    var s: f32 = 1.0;
+    var have = false;
+    if h0.valid && (h0.page & SP_RESIDENT) != 0u {
+        s = sun_disc_at(first, l0, h0, sp, min(rt * exp2((level - l0) as f32), 3.0));
+        have = true;
+    }
+    if fr > 0.0 && l0 + 1 <= guard {
+        let h1 = sun_locate(first, l0 + 1, sp);
+        if h1.valid && (h1.page & SP_RESIDENT) != 0u {
+            let s1 = sun_disc_at(first, l0 + 1, h1, sp, min(rt * exp2((level - l0 - 1) as f32), 3.0));
+            s = select(have, mix(s, s1, fr), s1);
+            have = true;
+        }
+    }
+    if !have { return sun_page_at(first, level, hit, sp, spread); }
+    return s;
+}
+
 // Moving map k's shadow at the sun lookup `sp` (x), and how far inside it
 // the point lies (y: 1 inside, falling to 0 across its edge band; -1 out of
 // it, x then 1). Its normal offset and bias are a lookup's of its level
@@ -573,30 +636,15 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
             return shadow_trace(1.0);
         }
         // What sways is in the swaying map, out of the cached depth of the
-        // sway level and finer: outside the map (across its edge band) the
-        // lookup is taken no finer than a level past it, as the marking
-        // pass takes it.
+        // sway level and finer: while anything sways, outside the map
+        // (across its edge band) the lookup is taken no finer than a level
+        // past it, as the marking pass takes it.
         let sway = lighting.shadow_view.w as i32;
         var sway_s: f32 = 1.0;
-        if sway >= 0 {
+        if sway >= 0 && lighting.shadow_soft.z >= 0.0 {
             let h = sun_moving_at(first, 0, sp, spread);
             lf = mix(lf, max(lf, (sway + 1) as f32), select(h.y >= 0.0, 1.0 - h.y, 1.0));
             sway_s = h.x;
-        }
-        let search = lighting.shadow_soft.z as i32;
-        if search >= 0 && search < count && lf < (search as f32) {
-            let sh = sun_locate(first, search, sp);
-            if sh.valid && (sh.page & SP_RESIDENT) != 0u {
-                hit = sh;
-                let map0 = lighting.shadow_maps[first];
-                let still = lighting.shadow_soft.y / (lighting.shadow_soft.x * max(map0.depth.y - map0.depth.x, 0.000001));
-                let f0 = shadow_blocked_at(hit, hit.ref_z - still);
-                if f0 > 0.0 {
-                    let lp = log2(lighting.shadow_soft.y / (4.0 * lighting.shadow_view.z)) +
-                             shadow_blocked_at(hit, hit.ref_z - 2.0 * still) + shadow_blocked_at(hit, hit.ref_z - 4.0 * still);
-                    lf = max(lf, mix(lf, lp, f0));
-                }
-            }
         }
         let want = clamp(floor(lf) as i32, 0, count - 1);
         var level: i32 = want;
@@ -622,7 +670,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         }
         // (A level's cached depth at the sway level and finer lacks what
         // sways: the swaying map's shadow is multiplied in.)
-        var s: f32 = sun_page_at(first, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0))) *
+        var s: f32 = sun_soft_at(first, count, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0))) *
                      select(level <= sway, sway_s, 1.0);
         // The top of a level's band fades into the next level (its filter
         // there is the same width in metres), so no ring shows where one
@@ -631,7 +679,7 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         if level == want && up > 0.0 && level + 1 < count {
             let nh = sun_locate(first, level + 1, sp);
             if nh.valid && (nh.page & SP_RESIDENT) != 0u {
-                s = mix(s, sun_page_at(first, level + 1, nh, sp, spread) * select(level + 1 <= sway, sway_s, 1.0), up);
+                s = mix(s, sun_soft_at(first, count, level + 1, nh, sp, spread) * select(level + 1 <= sway, sway_s, 1.0), up);
             }
         }
         // What moves: the finest cascade at or past the level the footprint

@@ -89,15 +89,6 @@ void shadowMovingUniform(const ShadowPlan& plan, float out[SP_MOVING_MAPS][4]) {
     }
 }
 
-void shadowSoftUniform(const SceneRenderer& renderer, float out[4]) {
-    const ShadowPlan& plan = renderer.shadowPlan();
-    const float disc = 2.0f * renderer.atmosphere().sunAngularRadius;
-    out[0] = disc;
-    out[1] = plan.stillPenumbra;
-    out[2] = disc > 0.0f && plan.stillPenumbra > 0.0f && plan.levels > 0 ? static_cast<float>(plan.searchLevel) : -1.0f;
-    out[3] = 0.0f;
-}
-
 SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGpu& gpu, const SceneView& view) {
     const bromath::Vec3 eye = view.eye;
     SceneLightingUniforms light{};
@@ -158,7 +149,9 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
     const bool moving = plan.movingSize > 0 && gpu.shadows.ready();
     light.shadowView[3] = moving ? static_cast<float>(plan.swayLevel) : -1.0f;
     shadowMovingUniform(plan, light.shadowMoving);
-    shadowSoftUniform(renderer, light.shadowSoft);
+    // The sun's disc: its penumbra's width a metre along the light.
+    light.shadowSoft[0] = 2.0f * renderer.atmosphere().sunAngularRadius;
+    light.shadowSoft[2] = moving && plan.swaying ? static_cast<float>(plan.swayLevel) : -1.0f;
     for (int m = 0; m < plan.mapCount && m < kSceneMaxShadowMaps; ++m)
         shadowMapUniform(plan, plan.maps[m], eye, light.shadowMaps[m]);
     gpu.environment.fillLighting(light, renderer);

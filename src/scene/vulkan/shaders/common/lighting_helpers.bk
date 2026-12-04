@@ -173,9 +173,72 @@ fn sun_tap(
     let g0 = floor(tc - 0.5);
     let f = tc - 0.5 - g0;
     let c = g0 + 1.0;
-    let r = ref_z + dot(grad, c - t0) - slack;
+    // (No further than the casters' far bound, which a texel no caster was
+    // drawn into holds: past it, the plane would take nothing for a caster.)
+    let r = min(ref_z + dot(grad, c - t0) - slack, 1.0);
     let v = pool.gather(cmp, c * inv_pool, r);
     return mix(mix(v.w, v.z, f.x), mix(v.x, v.y, f.x), f.y);
+}
+
+// Tap i of n on a Vogel disc of radius 1: the same pattern at every point,
+// fixed in the light's texels, so a penumbra holds still as the eye moves.
+fn vogel(i: i32, n: i32) -> vec2<f32> {
+    let r = sqrt(((i as f32) + 0.5) / (n as f32));
+    let a = (i as f32) * 2.3999632;
+    return vec2<f32>(cos(a), sin(a)) * r;
+}
+
+// The casters over a receiver plane within `radius` texels of t0 in a
+// rect [lo, hi] of `pool`: x the sum of how far each texel's depth lies
+// above the plane (past `eps`), y how many do. 8 taps of 2x2 texels.
+pub fn sun_blockers(
+    pool: texture2d_shadow,
+    lo: vec2<f32>,
+    hi: vec2<f32>,
+    t0: vec2<f32>,
+    ref_z: f32,
+    grad: vec2<f32>,
+    radius: f32,
+    eps: f32
+) -> vec2<f32> {
+    var sum: f32 = 0.0;
+    var n: f32 = 0.0;
+    for (var i: i32 = 0; i < 8; i += 1) {
+        let tc = clamp(t0 + vogel(i, 8) * radius, lo, hi);
+        let g0 = floor(tc - 0.5);
+        for (var k: i32 = 0; k < 4; k += 1) {
+            let c = g0 + vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+            let z = pool.fetch(vec2<i32>(c), 0);
+            let d = ref_z + dot(grad, c + 0.5 - t0) - eps - z;
+            // (A texel no caster was drawn into holds the far bound: none.)
+            if d > 0.0 && z < 1.0 {
+                sum += d;
+                n += 1.0;
+            }
+        }
+    }
+    return vec2<f32>(sum, n);
+}
+
+// The receiver-plane filter over a disc of `radius` texels about t0: 12
+// bilinear taps on a fixed Vogel disc, kept to texels [lo, hi].
+pub fn sun_disc_filter(
+    pool: texture2d_shadow,
+    cmp: sampler,
+    inv_pool: f32,
+    lo: vec2<f32>,
+    hi: vec2<f32>,
+    t0: vec2<f32>,
+    ref_z: f32,
+    grad: vec2<f32>,
+    radius: f32
+) -> f32 {
+    let slack = 0.5 * (abs(grad.x) + abs(grad.y));
+    var s: f32 = 0.0;
+    for (var i: i32 = 0; i < 12; i += 1) {
+        s += sun_tap(pool, cmp, inv_pool, lo, hi, t0 + vogel(i, 12) * radius, t0, ref_z, grad, slack);
+    }
+    return s / 12.0;
 }
 
 pub fn sun_page_filter(

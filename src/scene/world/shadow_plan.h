@@ -160,8 +160,10 @@ struct ShadowPlan {
     float finestTexel = 0.0f;    // the sun's level 0 texel (m)
     int levels = 0;              // the sun's clipmap levels
     int swayLevel = 0;           // the levels to it read the moving map of what sways (ShadowPages::swayLevel)
-    int searchLevel = 0;         // where the lit shaders look for wide penumbrae (ShadowPages::searchLevel)
-    float stillPenumbra = 0.0f;  // ShadowPagesConfig's: a shadow blurred wider hides its caster's sway
+    // Something casts into the swaying map this frame (a swaying plant, a
+    // near-range caster): the sway level and finer lack its shadow outside
+    // the map, so a lookup there is taken no finer than a level past it.
+    bool swaying = false;
     // A screen pixel's footprint, which picks the level (or mip) a surface
     // samples and the marking pass marks: metres a pixel a metre from the
     // eye (a perspective camera), or metres a pixel (an orthographic one).

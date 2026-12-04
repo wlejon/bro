@@ -100,11 +100,6 @@ struct ShadowPagesConfig {
     float swayTexel = 0.016f;
     int movingSize = 2048;                // a moving map's side, texels
     int movingStep = 2;                   // levels between the cascades of what moves
-    // A shadow the sun's penumbra blurs wider than this (m) hides its
-    // caster's sway: the plants whose crowns cast it are cached at every
-    // level (ShadowPlants), and the lit shaders filter it at the level of
-    // its penumbra (ShadowPlan::searchLevel).
-    float stillPenumbra = 0.5f;
 };
 
 /// The sun this frame.
@@ -200,10 +195,6 @@ public:
     /// The sun's level whose texel is about ShadowPagesConfig::swayTexel:
     /// the swaying map's, read by it and every finer level.
     int swayLevel() const;
-    /// The sun's level whose texel is about ShadowPagesConfig::stillPenumbra,
-    /// past the sway level: where the lit shaders look for blockers whose
-    /// penumbra is wider (a gather there spans about that penumbra).
-    int searchLevel() const;
 
     /// The marking pass's requests for the plan `serial` named: a bit an
     /// entry (SP_LEVEL_ENTRIES a clipmap level, then the local maps', then

@@ -239,6 +239,14 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     // What the marking passes read back since the last frame, then the plan.
     if (vkBridge_) vkBridge_->shadowRequests(pages);
     pages.plan(plan);
+    // Whether anything casts into the swaying map this frame: only then do
+    // the sway level and finer lack a shadow outside it.
+    plan.swaying = false;
+    for (const auto& [id, motion] : shadowMotion_)
+        if (motion == ShadowMotion::Swaying) {
+            plan.swaying = true;
+            break;
+        }
 
     const ShadowPagesStats& s = pages.stats();
     cullStats_.shadowPagesNeeded = static_cast<int>(s.needed);

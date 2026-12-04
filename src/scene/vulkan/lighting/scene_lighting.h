@@ -35,11 +35,6 @@ namespace bro::scene::vk {
 /// (camera-relative rendering, scene_view.h).
 SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGpu& gpu, const SceneView& view);
 
-/// The sun's penumbra as the lit shaders read it (SceneLightingUniforms::
-/// shadowSoft): its width a metre along the light, the still penumbra, the
-/// search level (-1: none).
-void shadowSoftUniform(const SceneRenderer& renderer, float out[4]);
-
 /// The sun's moving maps as the lit shaders read them (SceneLightingUniforms::
 /// shadowMoving): each its level (-1: none), first texel in its level's
 /// window and side.
