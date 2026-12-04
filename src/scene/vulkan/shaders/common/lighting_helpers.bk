@@ -189,9 +189,25 @@ pub fn sun_page_filter(
     grad: vec2<f32>,
     spread: f32
 ) -> f32 {
+    return sun_rect_filter(pool, cmp, pcf_side, inv_pool, pf - (SP_BORDER as f32) + 1.0,
+                           pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0, t0, ref_z, grad, spread);
+}
+
+// The receiver-plane filter of sun_page_filter over any rect of `pool`:
+// its taps kept to texels [lo, hi].
+pub fn sun_rect_filter(
+    pool: texture2d_shadow,
+    cmp: sampler,
+    pcf_side: i32,
+    inv_pool: f32,
+    lo: vec2<f32>,
+    hi: vec2<f32>,
+    t0: vec2<f32>,
+    ref_z: f32,
+    grad: vec2<f32>,
+    spread: f32
+) -> f32 {
     let slack = 0.5 * (abs(grad.x) + abs(grad.y));
-    let lo = pf - (SP_BORDER as f32) + 1.0;
-    let hi = pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0;
     let hk = (pcf_side - 1) / 2;
     if hk <= 0 || spread == 0.0 {
         return sun_tap(pool, cmp, inv_pool, lo, hi, t0, t0, ref_z, grad, slack);

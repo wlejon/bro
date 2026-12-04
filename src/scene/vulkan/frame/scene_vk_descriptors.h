@@ -81,7 +81,8 @@ struct alignas(16) SceneShadowMarkUniforms {
     alignas(16) float invViewProj[16];  // Vulkan clip (the camera's reversed depth) -> camera-relative
     alignas(16) float grid[4];          // x, y = the depth target's size, z = pixels a side an invocation marks for, w = lights
     alignas(16) float view[4];          // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = levels
-    alignas(16) float soft[4];          // x = the sun's search level (-1: none), its lighting's shadowSoft.z, y = the overlay bits' first word of the requests, z = the sway level
+    alignas(16) float soft[4];          // x = the sun's search level (-1: none), its lighting's shadowSoft.z, y = the sway level (-1: no swaying map)
+    alignas(16) float swayMap[4];       // the swaying map (SceneLightingUniforms::shadowMoving[0]): level, first texel x, y, side
     alignas(16) float lights[kSceneMaxLights][4];    // first map, maps, kind (0 sun, 1 spot, 2 point), reach (0: none)
     alignas(16) float lightPos[kSceneMaxLights][4];  // camera-relative position, range
     // The sampled maps, then the sun's next clipmap's levels while it is built.
@@ -116,8 +117,13 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float sunColor[4];      // rgb = color, a = intensity
     alignas(16) float ambientColor[4];  // rgb = flat ambient
     alignas(16) float params[4];        // light count, PCF taps, 1 / the shadow pool's side (texels), pool columns
-    alignas(16) float shadowView[4];    // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = the sway level (-1: no overlays this frame)
+    alignas(16) float shadowView[4];    // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = the sway level (-1: no moving maps this frame)
     alignas(16) float shadowSoft[4];    // x = the sun's penumbra a metre along the light, y = the still penumbra (m), z = the search level (-1: none)
+    // The sun's moving maps (ShadowPlan::moving): [0] what sways, then the
+    // cascades of what moves; each its level (-1: none), its first texel in
+    // the level's window (x, y) and its side (texels). Map k is square
+    // (k & 1, k >> 1) of the 2 x 2 atlas.
+    alignas(16) float shadowMoving[SP_MOVING_MAPS][4];
     SceneLightUniform lights[kSceneMaxLights];
     SceneShadowMapUniform shadowMaps[kSceneMaxShadowMaps];
     // The probe and shade map, like every position here, camera-relative.
@@ -157,7 +163,7 @@ public:
     /// shadowCompareSampler), reflection probe cubemap, tile shade map, then
     /// the environment's irradiance and prefiltered cubes, the BRDF LUT and
     /// the sky cube, the shared sampler (8), the atmosphere's tables (9-13),
-    /// the shadow pages' page table (14) and overlays (15) and the compare
+    /// the shadow pages' page table (14), the sun's moving atlas (15), the compare
     /// sampler (16).
     static VkDescriptorSetLayout createLightingLayout(VkDevice device, VkSampler shadowCompareSampler,
                                                       VkSampler linearSampler);

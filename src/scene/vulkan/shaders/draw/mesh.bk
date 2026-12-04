@@ -390,10 +390,10 @@ pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
     // 11 shadow (its visibility; a face turned from the sun reads 0), 12
     // shadow_level (the level read, a hue each from level 0's red, dim
     // where it is the level wanted, bright where it fell back to another
-    // whose page is in, black with no lookup), 13 shadow_overlay (the moving
-    // casters' factor: green its visibility, red where the level read has no
-    // overlay page, blue where it is read at a coarser level than the cached
-    // depth's).
+    // whose page is in, black with no lookup), 13 shadow_moving (the moving
+    // cascades' factor: green its visibility, red where the surface is lit
+    // and no cascade holds it, blue the more the cascade read is coarser
+    // than the cached level read).
     // 14 shadow_texel: screen pixels a texel of the level read covers on the
     // surface (the most along any direction): green at 1 or under (each
     // pixel its own texel or finer), yellow at 2, red at 4, magenta at 8 and
@@ -428,8 +428,8 @@ pub fn debug_pixel(debug_col: vec4<f32>, n: vec3<f32>, view: vec3<f32>,
         if (t.want < 0) {
             return vec3<f32>(0.0);
         }
-        return vec3<f32>(select(t.ov_level < 0, 0.8, 0.0), clamp(t.overlay, 0.0, 1.0) * 0.8,
-                         select(t.ov_level > t.level, 0.6, 0.0));
+        return vec3<f32>(select(t.mv_level < 0 && t.s > 0.0, 0.8, 0.0), clamp(t.moving, 0.0, 1.0) * 0.8,
+                         select(t.mv_level >= 0, clamp(((t.mv_level - t.level) as f32) * 0.2, 0.0, 0.8), 0.0));
     }
     if (dv == 6 || dv == 7) {
         return id_rgb;

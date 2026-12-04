@@ -4,10 +4,11 @@
 //   pool      the physical pages, ShadowPlan::poolColumns x poolRows pages
 //             of SP_STRIDE texels (a page and its border) in one D32 image,
 //             sampled through the lighting layout's compare sampler.
-//   scratch   the depth target the frame's views (rects of pages) are drawn
-//             into: a redrawn page is copied from it into the pool
-//             (pass_shadow_copy.h), an overlay sampled in it in place (the
-//             lighting set's binding 15).
+//   scratch   the depth target the frame's views of pages are drawn into,
+//             each redrawn page then copied into the pool (pass_shadow_copy.h).
+//   moving    the sun's moving maps (ShadowPlan::moving), 2 x 2 of them in
+//             one D32 image, cleared and drawn every frame and sampled
+//             through the lighting set's binding 15.
 //   table     the frame's page table (ShadowPlan::table) in the frame's
 //             upload memory, the lighting set's binding 14.
 //   requests  the marking pass's bits (pass_shadow_mark.h), a bit a page
@@ -58,8 +59,8 @@ public:
     /// The pool's view (1x1 until a light casts a shadow; it never shrinks,
     /// so the pages survive frames without shadows).
     VkImageView poolView() const { return pool.view; }
-    /// The scratch target's view: the frame's overlays, sampled in place.
-    VkImageView scratchView() const { return scratch.view; }
+    /// The moving atlas's view (1x1 with no sun).
+    VkImageView movingView() const { return moving.view; }
     /// The frame's page table (a single zero entry when there is none).
     VkDescriptorBufferInfo table() const { return table_; }
     /// The world service's kinds of shadow page jobs: a page the swaying
@@ -84,13 +85,16 @@ public:
 
     SceneVkImage pool;
     SceneVkImage scratch;
+    SceneVkImage moving;
 
 private:
     static constexpr int kRing = 4;
     static constexpr VkImageUsageFlags kPoolUsage =
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     static constexpr VkImageUsageFlags kScratchUsage =
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    static constexpr VkImageUsageFlags kMovingUsage =
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     struct Readback {
         SceneVkBuffer buffer;
         VkDeviceSize bytes = 0;

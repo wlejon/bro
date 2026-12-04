@@ -297,8 +297,8 @@ public:
     void setShadowOnly(bool b) { shadowOnly_ = b; }
     bool shadowOnly() const { return shadowOnly_; }
     /// Which part of its sun shadow it casts (ShadowRange): All, Near (the
-    /// sway level's overlays alone: its coming and going redraws no cached
-    /// page) or Far (the cached pages past the sway level alone).
+    /// swaying map alone: its coming and going redraws no cached page) or
+    /// Far (the cached pages past the sway level alone).
     void setShadowRange(ShadowRange r) { shadowRange_ = r; }
     ShadowRange shadowRange() const { return shadowRange_; }
 

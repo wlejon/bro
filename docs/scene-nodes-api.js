@@ -442,21 +442,21 @@ class SceneNode {
 
   /**
    * Mesh, InstancedMesh: which part of its sun shadow it casts. The sun's
-   * shadow is a clipmap of levels, finest at the eye, and the sway level
-   * (about 8 mm a texel, some 30 m around the eye) is where swaying plants
-   * draw into overlays redrawn each frame, past it into cached pages.
+   * shadow is a clipmap of levels, finest at the eye; to the sway level
+   * (about 16 mm a texel) the levels read the swaying map, drawn each frame
+   * about the eye (some 32 m across), where swaying plants draw; past it
+   * they hold still in the cached pages.
    *  - 'all' (default): every level, as its motion decides.
-   *  - 'near': the sway level's overlays alone (and the finer levels, which
-   *    read them), drawn each frame as swaying vegetation is in any wind:
-   *    no cached page holds it, so its coming, going and changing redraw
-   *    none. A surface whose pixels read a coarser level (farther off, or
-   *    under a wide penumbra) does not see it.
+   *  - 'near': the swaying map alone, drawn each frame as swaying vegetation
+   *    is in any wind: no cached page of the sun's holds it, so its coming,
+   *    going and changing redraw none. A surface whose pixels read a
+   *    coarser level (farther off, or under a wide penumbra) does not see it.
    *  - 'far': the cached pages past the sway level alone.
    * A plant drawn in levels of detail near the eye casts 'near' and a still
    * stand-in for it (one instanced shadowOnly mesh over a stand) casts
    * 'far': the shadow sways where it shows, is cached where it does not,
-   * and the levels of detail swap without redrawing the cache. A local
-   * light's overlays take 'near'; its cached pages take neither.
+   * and the levels of detail swap without redrawing the cache. A spot or
+   * point light's pages take 'near', not 'far'.
    *
    * @example
    *   const tree = scene.createMesh({ data: leaves, shadowRange: 'near' });
@@ -1242,7 +1242,7 @@ class SceneNode {
    * The same buffer set again with the same options, its spheres rewritten,
    * is an edit, as a shader buffer bound again is: a still caster (a
    * `hookStill` node) has its cached shadow pages redrawn in place, not
-   * taken to the overlays as though it moved.
+   * taken to the moving cascades as though it moved.
    *
    * @param {KernelBuffer|null} buffer
    * @param {{maxDistance?: number, fade?: number, minDistance?: number}} [opts]

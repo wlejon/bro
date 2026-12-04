@@ -67,7 +67,7 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface { return s; 
         const shade = lum(img, scn.projectLocal(-2.5, 0, 0));
         const lit = lum(img, scn.projectLocal(2.5, 0, 0));
         const st = scn.cullStats();
-        console.log(`${c.name}: shade ${shade.toFixed(1)} lit ${lit.toFixed(1)} (dynamic overlays ${st.shadowPagesDynamic})`);
+        console.log(`${c.name}: shade ${shade.toFixed(1)} lit ${lit.toFixed(1)} (moving ${st.shadowMoving.length})`);
         assert(shade < lit * 0.6, `${c.name}: the batch casts its shadow (shade ${shade.toFixed(1)}, lit ${lit.toFixed(1)})`);
         scn.destroyNode(node);
     }

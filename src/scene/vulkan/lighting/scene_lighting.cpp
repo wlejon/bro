@@ -77,6 +77,17 @@ void shadowMapUniform(const ShadowPlan& plan, const ShadowMapPlan& map, const br
     out.depth[3] = static_cast<float>(map.level);
 }
 
+void shadowMovingUniform(const ShadowPlan& plan, float out[SP_MOVING_MAPS][4]) {
+    for (int k = 0; k < SP_MOVING_MAPS; ++k) {
+        const ShadowMovingMap& mm = plan.moving[k];
+        const bool on = plan.movingSize > 0 && mm.level >= 0;
+        out[k][0] = on ? static_cast<float>(mm.level) : -1.0f;
+        out[k][1] = static_cast<float>(mm.originX);
+        out[k][2] = static_cast<float>(mm.originY);
+        out[k][3] = static_cast<float>(plan.movingSize);
+    }
+}
+
 void shadowSoftUniform(const SceneRenderer& renderer, float out[4]) {
     const ShadowPlan& plan = renderer.shadowPlan();
     const float disc = 2.0f * renderer.atmosphere().sunAngularRadius;
@@ -141,11 +152,11 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
     light.shadowView[0] = plan.pixelAngle;
     light.shadowView[1] = plan.orthoPixel;
     light.shadowView[2] = plan.finestTexel;
-    // The sway level, or -1 when the frame draws no overlay (lit shaders
-    // then read none).
-    bool overlays = false;
-    for (int v = 0; v < plan.viewCount; ++v) overlays = overlays || plan.views[v].dynamic;
-    light.shadowView[3] = overlays ? static_cast<float>(plan.swayLevel) : -1.0f;
+    // The sway level, or -1 when the frame draws no moving maps (lit
+    // shaders then read none).
+    const bool moving = plan.movingSize > 0 && gpu.shadows.ready();
+    light.shadowView[3] = moving ? static_cast<float>(plan.swayLevel) : -1.0f;
+    shadowMovingUniform(plan, light.shadowMoving);
     shadowSoftUniform(renderer, light.shadowSoft);
     for (int m = 0; m < plan.mapCount && m < kSceneMaxShadowMaps; ++m)
         shadowMapUniform(plan, plan.maps[m], eye, light.shadowMaps[m]);
@@ -263,10 +274,10 @@ VkDescriptorSet writeLightingSet(SceneGpu& gpu, const SceneLightingUniforms& uni
     VkDescriptorSet set = gpu.device.frameSet(d.lightingLayout);
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
-    // The shadow pages' pool and overlays, through binding 16's compare sampler.
+    // The shadow pages' pool and the moving atlas, through binding 16's compare sampler.
     writer.writeImage(1, gpu.shadows.poolView(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
-    writer.writeImage(15, gpu.shadows.scratchView(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    writer.writeImage(15, gpu.shadows.movingView(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
     writer.writeImage(2, probeView ? probeView : d.cube.view, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                       VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
