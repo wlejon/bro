@@ -538,6 +538,35 @@ bro.image.decodeU16 = function(src) {};
 bro.image.decodeF32 = function(src) {};
 
 /**
+ * A GeoTIFF's (or any TIFF's) raster as native float values, e.g. metres of
+ * an elevation model: classic TIFF or BigTIFF, stripped or tiled (a Cloud-
+ * Optimized GeoTIFF reads straight), 1/2/4/8/16/32-bit unsigned, 8/16/32-bit
+ * signed or 32/64-bit float samples (with the horizontal or floating-point
+ * predictor), converted to float32. `window` decodes only that rectangle of
+ * pixels (width/height 0: to the edge). Throws on what it cannot read.
+ * @param {string|ArrayBufferView} src  a path or the file's bytes
+ * @param {{x?:number,y?:number,width?:number,height?:number}} [window]
+ * @returns {{width:number,height:number,channels:number,pixels:Float32Array,samples:Float32Array,info:object}}
+ *   pixels (also as samples): width * height * channels, row 0 the top; info as readGeoTiffInfo's
+ * @example // A Copernicus GLO-30 tile: 3600 x 3600 metres, its corner at (lon -112, lat 37)
+ * const t = bro.image.decodeGeoTiff('Copernicus_DSM_COG_10_N36_00_W112_00_DEM.tif');
+ * const [, , , lon0, lat0] = t.info.tiepoints;  // pixel (0, 0)'s corner
+ */
+bro.image.decodeGeoTiff = function(src, window) {};
+
+/**
+ * A GeoTIFF's layout and georeferencing without its pixels.
+ * @param {string|ArrayBufferView} src
+ * @returns {{width:number,height:number,channels:number,bitsPerSample:number,
+ *   sampleFormat:number,tileWidth:number,tileHeight:number,isTiled:boolean,isBigTiff:boolean,
+ *   pixelScale:number[],tiepoints:number[],modelTransform:number[]|null,noData:number|null,epsg:number|null}}
+ *   sampleFormat 1 unsigned, 2 signed, 3 float; pixelScale (ModelPixelScale) and
+ *   tiepoints (groups of 6: i, j, k, x, y, z) as the file has them; epsg the
+ *   projected or geographic CRS code where its GeoKeys give one
+ */
+bro.image.readGeoTiffInfo = function(src) {};
+
+/**
  * Decode to 8-bit RGBA with the EXIF orientation already applied, so phone
  * photos come out upright — the Orientation tag of a JPEG, a TIFF (its own
  * IFD0), a WebP or a PNG (eXIf); for a HEIF, its irot/imir. Never returns
