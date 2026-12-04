@@ -1,10 +1,12 @@
 name: Nightly
 
 # Builds the full runtime for Linux / Windows / macOS-arm64 every night
-# and publishes the binaries to a single rolling "nightly" release, marked Latest. The tag is re-pointed each
-# run, so downloaders always find one "latest nightly". If hand-cut vX.Y.Z
-# releases resume, revisit the --latest flag in Publish below — nightly claims
-# Latest unconditionally today because it is the only channel bro ships.
+# and publishes the binaries to a single rolling "nightly" release, marked
+# Latest, through scripts/ci/publish-nightly.sh: the release is made again each
+# run at the new commit, and its zips have fixed names, so
+# /releases/latest/download/bro-<platform>.zip is always the newest. If
+# hand-cut vX.Y.Z releases resume, revisit the script's --latest — nightly
+# claims Latest unconditionally today because it is the only channel bro ships.
 #
 # Friendliness: brotensor compiles its CUDA backend as pure C++ (Brass MIR ->
 # PTX JIT) and loads nvcuda.dll / libcuda.so.1 dynamically with zero CUDA Toolkit
@@ -246,7 +248,9 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          VERSION="nightly-$(date -u +%Y%m%d)-$(git rev-parse --short HEAD)"
+          # The commit's date, not the clock's: every job of the run names its
+          # zip alike even when the jobs finish on either side of midnight UTC.
+          VERSION="nightly-$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d)-$(git rev-parse --short HEAD)"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           if [ "${{ runner.os }}" = "Windows" ]; then
             scripts/package-release.sh --version "$VERSION" --build-dir build --config Release
@@ -440,57 +444,13 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      # Re-point the single "nightly" tag/release at this run's commit and
-      # replace its assets, keeping the release itself so /releases/latest and
-      # its download links never go missing mid-publish:
-      #   1. move the tag through the refs API (gh release edit --target only
-      #      names the commit a tag is created at; it never moves one that
-      #      exists);
-      #   2. upload this run's zips (--clobber covers a re-run of the same
-      #      commit on the same day, whose names are identical);
-      #   3. delete every other asset: each zip's name carries its date and
-      #      sha, so --clobber never replaces an earlier night's zip;
-      #   4. update title, notes and Latest.
-      # Uploading before pruning means the release always holds a full set.
-      #
-      # --latest is explicit and load-bearing: nightly is the only release bro
-      # publishes right now, so it must be the one GitHub serves at
-      # /releases/latest and shows at the top of the releases page. Without it
-      # (or worse, with --prerelease, which is what this used to do) GitHub
-      # falls back to "most recent non-prerelease" and picks whatever else
-      # happens to exist — in practice the skia-prebuilt-m147 build artifact,
-      # which is infrastructure and not something to hand a user.
+      # The release is made again at this run's commit, its zips under fixed
+      # names (bro-linux-x64.zip ...); scripts/ci/publish-nightly.sh says why.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          NOTES="Automated nightly build from \`${GITHUB_SHA::7}\` on $(date -u +%Y-%m-%d).
+          NIGHTLY_NOTES: |-
+            Single self-contained binary per platform — uses your NVIDIA GPU when present, falls back to CPU otherwise (macOS uses Metal). bro is pre-alpha; nightly is the current release channel.
 
-          Single self-contained binary per platform — uses your NVIDIA GPU when present, falls back to CPU otherwise (macOS uses Metal). bro is pre-alpha; nightly is the current release channel.
-
-          JavaScript is compiled by the engine itself: \`bro myapp\` compiles the app's scripts in process, and \`bro --install myapp\` gives it an executable of its own whose scripts are compiled ahead of time on what its first run did. No compiler, linker or toolchain is needed on the machine."
-          if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
-              -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release upload nightly artifacts/*.zip --clobber
-            KEEP="$(cd artifacts && ls -1 *.zip)"
-            gh release view nightly --json assets --jq '.assets[].name' |
-              while IFS= read -r asset; do
-                if ! grep -qxF "$asset" <<<"$KEEP"; then
-                  echo "removing stale asset $asset"
-                  gh release delete-asset nightly "$asset" --yes </dev/null
-                fi
-              done
-            gh release edit nightly \
-              --target "$GITHUB_SHA" \
-              --title "Nightly ($(date -u +%Y-%m-%d))" \
-              --notes "$NOTES" \
-              --latest
-          else
-            gh release create nightly \
-              --target "$GITHUB_SHA" \
-              --title "Nightly ($(date -u +%Y-%m-%d))" \
-              --notes "$NOTES" \
-              --latest \
-              artifacts/*.zip
-          fi
+            JavaScript is compiled by the engine itself: `bro myapp` compiles the app's scripts in process, and `bro --install myapp` gives it an executable of its own whose scripts are compiled ahead of time on what its first run did. No compiler, linker or toolchain is needed on the machine.
+        run: scripts/ci/publish-nightly.sh artifacts

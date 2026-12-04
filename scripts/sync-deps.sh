@@ -13,12 +13,15 @@
 #     Third-party REFs are left alone. A release pins wlejon repos with
 #     cmake/bro_lock.cmake (scripts/lock-deps.sh), never with a REF.
 #
+# and, for every repo of the list (or of the named ones) with a
+# .github/workflows/nightly.yml, copies bro's scripts/ci/publish-nightly.sh.
+#
 #   --check   change nothing: list what differs, exit 1 if anything does.
 #
 # Nothing is committed; review with git diff in each repo.
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 check=0
 names=()
@@ -44,10 +47,22 @@ if ((${#names[@]} == 0)); then
 fi
 
 ref_re='(bro_dependency\([A-Za-z0-9_.-]+( +GITHUB +wlejon/[A-Za-z0-9_.-]+)?) +REF +[0-9a-f]{40}'
+nightly="$bro/scripts/ci/publish-nightly.sh"
 issues=0
 for name in bro "${names[@]}"; do
     dir="$root/$name"
     [[ "$name" == bro ]] && dir="$bro"
+    if [[ "$name" != bro && -f "$dir/.github/workflows/nightly.yml" ]] &&
+       ! cmp -s "$nightly" "$dir/scripts/ci/publish-nightly.sh"; then
+        issues=$((issues + 1))
+        if ((check)); then
+            echo "$name: scripts/ci/publish-nightly.sh differs from bro's"
+        else
+            mkdir -p "$dir/scripts/ci"
+            cp -p "$nightly" "$dir/scripts/ci/publish-nightly.sh"
+            echo "$name: scripts/ci/publish-nightly.sh updated"
+        fi
+    fi
     [[ -f "$dir/cmake/bro_deps.cmake" ]] || continue
     if [[ "$name" != bro ]] && ! cmp -s "$master" "$dir/cmake/bro_deps.cmake"; then
         issues=$((issues + 1))
@@ -77,7 +92,7 @@ for name in bro "${names[@]}"; do
 done
 
 if ((check)); then
-    ((issues == 0)) && echo "all repos in sync with bro's cmake/bro_deps.cmake" || exit 1
+    ((issues == 0)) && echo "all repos in sync with bro's cmake/bro_deps.cmake and scripts/ci/publish-nightly.sh" || exit 1
 else
     echo "$issues change(s); review with git diff in each repo"
 fi

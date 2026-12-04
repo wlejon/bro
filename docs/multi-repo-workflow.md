@@ -18,7 +18,7 @@ The configure prints which it took for each dependency (`bronze: working tree ..
 - To build what CI builds, configure from a clone with no siblings beside it.
 - `BRASS_ROOT` (cache or environment) points brass elsewhere.
 - Keep a call's `name`, `GITHUB` and `REF` on one line; the scripts below match them line by line.
-- `scripts/sync-deps.sh [--check]` copies bro's `bro_deps.cmake` to every repo and drops any `REF` on a wlejon dependency.
+- `scripts/sync-deps.sh [--check]` copies bro's `bro_deps.cmake` to every repo and drops any `REF` on a wlejon dependency. It also copies `scripts/ci/publish-nightly.sh` to every repo with a nightly workflow (bronze, brass, ffmpeg-bro). That script publishes each repo's rolling `nightly` release, deleted and created again every night at the new commit, with zips under fixed names (`/releases/latest/download/<name>-<platform>.zip`).
 
 See [build-options.md](build-options.md) for platform subsystem availability and CMake options.
 
