@@ -780,6 +780,7 @@ void installHeadlessFrame(engine::Engine& engine) {
                 snum("shadowPagesEvicted", s.shadowPagesEvicted);
                 snum("shadowPagesBuilding", s.shadowPagesBuilding);
                 snum("shadowViews", s.shadowViews);
+                snum("shadowOverlaysDropped", s.shadowOverlaysDropped);
                 snum("worldBudgetMs", s.worldBudgetMs);
                 snum("worldSpentMs", s.worldSpentMs);
                 snum("worldJobs", s.worldJobs);

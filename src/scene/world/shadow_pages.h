@@ -71,8 +71,10 @@
 //
 // What a frame draws (plan()): rects of pages (views) cut from the pages it
 // redraws, each map's covered exactly while the frame's SP_MAX_VIEWS allow,
-// coarser blocks where they do not, packed into the scratch target; the
-// overlays first, then the world service's grants.
+// coarser blocks where they do not, packed into the scratch target: the
+// pages required now (base pages, stale ones), the overlays (a level's
+// split into its pages' rects where its bounds do not fit), then the world
+// service's grants, which wait a frame where they do not fit.
 
 #include "scene/world/shadow_plan.h"
 
@@ -150,6 +152,7 @@ struct ShadowPagesStats {
     uint32_t evicted = 0;       // pages taken from another this frame
     uint32_t views = 0;
     uint32_t building = 0;      // the next clipmap's needed pages not drawn yet
+    uint32_t overlaysDropped = 0;   // pages wanting an overlay whose view did not fit this frame
 };
 
 class ShadowPages {
@@ -173,6 +176,12 @@ public:
     /// for them).
     void invalidate(const bromath::AABB3& box);
     void invalidateAll();
+    /// The pages this frame's plan drew lack a caster (its pipeline was not
+    /// in): redrawLacking() makes them stale.
+    void drewLacking();
+    /// Every page drawn lacking a caster since the last call is stale: a
+    /// frame skipped nothing, so it would now be drawn whole.
+    void redrawLacking();
     /// Something moves inside `box` this frame: drawn into the overlays of
     /// the needed pages it touches, in every local map and the sun's levels
     /// from swayLevel() up (`sways`: that level alone).
@@ -391,6 +400,8 @@ private:
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
     std::vector<int32_t> touched_;    // entries flagged fresh/dynamic/overlay since beginFrame
     std::vector<bromath::AABB3> invalid_;   // invalidate()s met before endLights(), applied there
+    std::vector<int32_t> drawnNow_;   // the entries the last plan drew
+    std::vector<int32_t> lacking_;    // drawn lacking a caster (drewLacking)
     /// A plants page's units: its texels.
     static constexpr double kPlantUnits = static_cast<double>(SP_PAGE) * SP_PAGE;
     bool lightsSet_ = false;

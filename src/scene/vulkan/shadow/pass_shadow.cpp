@@ -127,8 +127,12 @@ void PassShadow::record(SceneFrame& frame) {
             if (stamped) frame.timer->endSpan(cmd, static_cast<uint32_t>(kind), false, units);
         };
         const uint32_t stillPages = plan.staticPages - plan.plantPages;
+        // A caster skipped for a pipeline not yet in is missing from the
+        // pages drawn now: they are drawn again once a frame skips nothing.
+        const int skipsBefore = pipeline_async::skips();
         drawKind(frame.gpu.shadows.stillKind(), false, stillPages, stillPages);
         drawKind(frame.gpu.shadows.kind(), true, plan.plantPages, plan.plantUnits);
+        if (pipeline_async::skips() != skipsBefore) frame.renderer.shadowPages().drewLacking();
         if (frame.timer) frame.timer->mark(cmd, "shadow:pages");
     }
 

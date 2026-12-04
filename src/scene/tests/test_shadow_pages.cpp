@@ -718,7 +718,8 @@ void testCasters() {
         return moving;
     };
     check(!step(1, false) && p.entry(e).dirty, "a still caster that appears redraws the pages it touches");
-    step(1, false);
+    // (A good while at rest: its next rest waits kSettleFrames again.)
+    for (int i = 0; i < 4 * ShadowCasters::kSettleFrames + 1; ++i) step(1, false);
     check(!p.entry(e).dirty, "and they are redrawn");
     check(step(2, false) && p.entry(e).dirty, "a change moves it: out of the cached depth");
     bool moving = true;
@@ -752,18 +753,49 @@ void testCasters() {
         moved = step(2, false);
     }
     check(moved, "edits every frame are a move");
-    for (int i = 0; i < ShadowCasters::kSettleFrames + 1; ++i) step(2, false);
+    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 1 && casters.moving(5); ++i) step(2, false);
     check(!casters.moving(5), "and it rests again when they stop");
     check(step(2, true), "a caster told to move moves");
     // Gone: a still caster's pages are redrawn without it.
-    step(2, false);
-    for (int i = 0; i < ShadowCasters::kSettleFrames + 2; ++i) step(2, false);
+    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 2 && (casters.moving(5) || casters.settling(5)); ++i)
+        step(2, false);
     p.beginFrame(eye);
     p.setSun(downSun());
     p.endLights();
     casters.begin();
     casters.end(p);
     check(p.entry(e).dirty && !casters.moving(5), "a still caster gone redraws its pages");
+    // Moved in bursts with pauses past kSettleFrames (a worker's instances):
+    // each rest that ends soon waits twice as long next time, so the pauses
+    // stop putting it back into the cached depth.
+    uint64_t g = 100;
+    int rests = 0;
+    for (int burst = 0; burst < 6; ++burst) {
+        step(++g, false);
+        for (int i = 0; i < ShadowCasters::kSettleFrames + 2; ++i)
+            if (!step(g, false) && casters.settling(5)) {
+                ++rests;
+                break;
+            }
+    }
+    check(rests <= 1, "a caster moved in bursts rests once, not at every pause (" + std::to_string(rests) + ")");
+    // Moving, gone a few frames (its instances empty), and back: still
+    // moving, no page redrawn into or out of the cached depth.
+    step(++g, false);
+    check(casters.moving(5), "(moving)");
+    for (int i = 0; i < 3; ++i) {
+        p.beginFrame(eye);
+        p.setSun(downSun());
+        p.endLights();
+        casters.begin();
+        casters.end(p);
+        p.request(p.serial(), bitsOf(p, {e}));
+        p.plan(plan);
+    }
+    step(g, false);
+    step(g, false);
+    check(!p.entry(e).dirty && casters.moving(5) && casters.redrawn().empty(),
+          "a moving caster gone a few frames comes back moving, redrawing nothing");
 }
 
 }  // namespace

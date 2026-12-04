@@ -6,7 +6,9 @@
 //
 // A caster moves when it is told to (skinned, a vertex chunk, swaying
 // vegetation: alwaysMoving) or when its change generation moved last frame;
-// it holds still again after kSettleFrames frames without a change. Going
+// it holds still again after kSettleFrames frames without a change (twice
+// that each time it moves again soon after it rested, to kMaxSettleFrames:
+// what is updated in bursts stays in the overlays). Going
 // from still to moving takes it out of the cached depth (its old bounds'
 // pages are redrawn without it; it is in the overlays from that frame),
 // coming to rest puts it back (its bounds' pages are redrawn with it, and
@@ -28,6 +30,7 @@
 
 #include <bromath/aabb.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <unordered_map>
@@ -38,9 +41,13 @@ namespace bro::scene {
 class ShadowCasters {
 public:
     static constexpr int kSettleFrames = 8;
+    static constexpr int kMaxSettleFrames = 256;
     static constexpr int kEditRun = 4;
 
-    void begin() { ++frame_; }
+    void begin() {
+        ++frame_;
+        redrawn_.clear();
+    }
     /// Caster `id` this frame: its change generation, edit generation and
     /// world bounds. True when it moves (drawn into the frame's overlays).
     /// One that holds still but `sways` (vegetation in a wind) is out of the
@@ -51,30 +58,47 @@ public:
                 ShadowPages& pages, bool sways = false) {
         auto [it, added] = states_.try_emplace(id);
         State& s = it->second;
+        bool redrew = false;
+        const auto redraw = [&](const bromath::AABB3& box) {
+            pages.invalidate(box);
+            redrew = true;
+        };
         const bool edited = !added && edits != s.edits;
         s.editRun = edited ? (s.editFrame + 1 == frame_ ? s.editRun + 1 : 1) : 0;
         if (edited) s.editFrame = frame_;
         if (added) {
             s.moving = alwaysMoving;
-            if (!alwaysMoving) pages.invalidate(bounds);
+            if (!alwaysMoving) redraw(bounds);
         } else if (alwaysMoving || generation != s.generation || s.editRun >= kEditRun) {
-            if (!s.moving) pages.invalidate(s.bounds);
+            if (!s.moving) {
+                redraw(s.bounds);
+                // Moved again soon after it came to rest (instances a worker
+                // sends when it can, a pause between steps): it waits twice
+                // as long to rest next time, or its pages are redrawn into
+                // the cached depth and out again at every pause. One that
+                // stayed at rest a good while waits kSettleFrames again.
+                s.settleFrames = s.restFrame != 0 && frame_ - s.restFrame <= static_cast<uint64_t>(4 * s.settleFrames)
+                                     ? std::min(2 * s.settleFrames, kMaxSettleFrames)
+                                     : kSettleFrames;
+            }
             s.moving = true;
             s.still = 0;
             s.settling = false;
-        } else if (s.moving && !edited && ++s.still >= kSettleFrames) {
+        } else if (s.moving && !edited && ++s.still >= s.settleFrames) {
             s.moving = false;
-            pages.invalidate(bounds);
+            s.restFrame = frame_;
+            redraw(bounds);
             s.settling = true;
             s.settlingSeen = false;
         } else if (s.moving && edited) {
             s.still = 0;
         } else if (edited) {
             // In place: the pages it touched and touches, with it in them.
-            pages.invalidate(s.bounds);
-            pages.invalidate(bounds);
+            redraw(s.bounds);
+            redraw(bounds);
         }
-        if (!added && !s.moving && sways != s.sways) pages.invalidate(bounds);
+        if (!added && !s.moving && sways != s.sways) redraw(bounds);
+        if (redrew) redrawn_.push_back(id);
         s.generation = generation;
         s.edits = edits;
         s.bounds = bounds;
@@ -120,16 +144,27 @@ public:
         s.frame = frame_;
     }
     /// The frame's casters are in: those gone take their depth with them.
+    /// One that moved is in no cached page: it is remembered while it is
+    /// gone a while (a set of instances empty between the worker's frames),
+    /// so it comes back moving, not as a still caster drawn into every page
+    /// it touches and out again.
     void end(ShadowPages& pages) {
         for (auto it = states_.begin(); it != states_.end();) {
-            if (it->second.frame == frame_) {
+            const State& s = it->second;
+            if (s.frame == frame_ || (s.moving && frame_ - s.frame < static_cast<uint64_t>(kMaxSettleFrames))) {
                 ++it;
                 continue;
             }
-            if (!it->second.moving) pages.invalidate(it->second.bounds);
+            if (!s.moving) {
+                pages.invalidate(s.bounds);
+                redrawn_.push_back(it->first);
+            }
             it = states_.erase(it);
         }
     }
+    /// The casters whose change this frame (moved, came to rest, edited,
+    /// appeared still or went) made the pages they touch stale.
+    const std::vector<uint32_t>& redrawn() const { return redrawn_; }
     bool moving(uint32_t id) const {
         const auto it = states_.find(id);
         return it != states_.end() && it->second.moving;
@@ -151,12 +186,15 @@ private:
         bool settling = false;       // come to rest, its pages not all redrawn with it yet
         bool settlingSeen = false;   // and a plan has looked since
         int still = 0;
+        int settleFrames = kSettleFrames;   // frames still before it rests (grows while it moves again soon)
+        uint64_t restFrame = 0;             // the frame it last came to rest
         uint64_t frame = 0;
         uint64_t edits = 0;
         uint64_t editFrame = 0;   // the frame of its last edit
         int editRun = 0;          // frames running with an edit, to this one
     };
     std::unordered_map<uint32_t, State> states_;
+    std::vector<uint32_t> redrawn_;   // redrawn(), this frame's
     uint64_t frame_ = 0;
 };
 

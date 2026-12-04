@@ -99,6 +99,7 @@ void ShadowPages::viewMatrix(const Map& m, const Rect& r, ShadowViewPlan& v) con
 
 void ShadowPages::plan(ShadowPlan& out) {
     stats_ = {};
+    drawnNow_.clear();
     out.origin = eye_;
     out.serial = serial_;
     out.mapCount = 0;
@@ -192,8 +193,12 @@ void ShadowPages::plan(ShadowPlan& out) {
             ++stale;
         }
     }
+    const size_t requiredKeys = keys.size();
     keys.insert(keys.end(), granted_.begin(), granted_.end());
-    for (const uint64_t key : keys) {
+    size_t requiredPages = 0;   // drawPages' first, the base and stale-now pages
+    for (size_t k = 0; k < keys.size(); ++k) {
+        if (k == requiredKeys) requiredPages = drawPages.size();
+        const uint64_t key = keys[k];
         if (key >= entries_.size()) continue;
         const int i = static_cast<int>(key);
         Entry& e = entries_[key];
@@ -213,16 +218,23 @@ void ShadowPages::plan(ShadowPlan& out) {
         chosen[key] = 1;
         drawPages.push_back(i);
     }
+    if (requiredKeys == keys.size()) requiredPages = drawPages.size();
     granted_.clear();
 
-    // Rects: a group a (map, mip, overlay or not), each its grid's cells
-    // covered exactly, coarser blocks where the frame's views run out.
+    // Rects: a group a (map, mip, class), each its grid's cells covered
+    // exactly, coarser blocks where the frame's views run out. The classes,
+    // in the order they are packed: the pages required now (base, stale),
+    // the overlays (what moves loses its shadow on a page whose overlay
+    // finds no room), then the world service's grants (a grant that waits
+    // shows a coarser page a frame longer).
+    enum : int { kRequired = 0, kOverlay = 1, kGranted = 2 };
     struct Group {
         int map, mip, n;
-        bool dynamic;
+        int cls;
         std::vector<uint8_t> grid;
         std::vector<int> rects;
         int block = 1;
+        bool dynamic() const { return cls == kOverlay; }
     };
     std::vector<Group> groups;
     const auto cellOf = [&](int i, int& map, int& m, int& x, int& y, int& n) {
@@ -240,22 +252,23 @@ void ShadowPages::plan(ShadowPlan& out) {
             n = SP_LOCAL >> m;
         }
     };
-    const auto addPages = [&](const std::vector<int>& pages, bool dynamic) {
-        for (const int i : pages) {
+    const auto addPages = [&](const int* pages, size_t count, int cls) {
+        for (size_t k = 0; k < count; ++k) {
             int map, m, x, y, n;
-            cellOf(i, map, m, x, y, n);
+            cellOf(pages[k], map, m, x, y, n);
             Group* g = nullptr;
             for (Group& h : groups)
-                if (h.map == map && h.mip == m && h.dynamic == dynamic) g = &h;
+                if (h.map == map && h.mip == m && h.cls == cls) g = &h;
             if (!g) {
-                groups.push_back({map, m, n, dynamic, std::vector<uint8_t>(static_cast<size_t>(n) * n, 0), {}, 1});
+                groups.push_back({map, m, n, cls, std::vector<uint8_t>(static_cast<size_t>(n) * n, 0), {}, 1});
                 g = &groups.back();
             }
             g->grid[static_cast<size_t>(y) * n + x] = 1;
         }
     };
-    addPages(dynamicPages, true);
-    addPages(drawPages, false);
+    addPages(dynamicPages.data(), dynamicPages.size(), kOverlay);
+    addPages(drawPages.data(), requiredPages, kRequired);
+    addPages(drawPages.data() + requiredPages, drawPages.size() - requiredPages, kGranted);
     // An overlay group is one rect, its pages' bounds, where that fits: a
     // view's cost is mostly its casters' (each plant drawn once a view it
     // touches), not its texels.
@@ -263,7 +276,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     int total = 0;
     for (Group& g : groups) {
         int x0 = g.n, y0 = g.n, x1 = -1, y1 = -1;
-        if (g.dynamic)
+        if (g.dynamic())
             for (int y = 0; y < g.n; ++y)
                 for (int x = 0; x < g.n; ++x)
                     if (g.grid[static_cast<size_t>(y) * g.n + x]) {
@@ -272,7 +285,7 @@ void ShadowPages::plan(ShadowPlan& out) {
                         y0 = std::min(y0, y);
                         y1 = std::max(y1, y);
                     }
-        if (g.dynamic && x1 - x0 < maxSide && y1 - y0 < maxSide)
+        if (g.dynamic() && x1 - x0 < maxSide && y1 - y0 < maxSide)
             g.rects = {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
         else
             shadowCoverRects(g.grid, g.n, g.n, maxSide, 1, g.rects);
@@ -289,30 +302,37 @@ void ShadowPages::plan(ShadowPlan& out) {
         total += static_cast<int>(worst->rects.size() / 4);
     }
 
-    // Packed into the scratch target in shelves, static drawPages first so
-    // granted/base/stale pages always make progress and dynamic overlays
-    // cannot 100% starve them; a rect that does not fit waits (its pages stay
-    // wanted, its overlays' pages show their cached depth alone).
-    std::vector<Rect> rects;
+    // Packed into the scratch target in shelves, a class at a time, tallest
+    // first: the required pages, the overlays, then the grants (a few views
+    // kept for them, so they always make progress); a static rect that does
+    // not fit waits (its pages stay wanted). An
+    // overlay rect that does not fit (a level's bounds of what moves) is
+    // packed again as the rects of its pages alone, so what moves loses its
+    // shadow only on the pages that find no room, not the level's.
+    std::vector<Rect> rects[3];
     for (const Group& g : groups)
         for (size_t k = 0; k + 3 < g.rects.size(); k += 4)
-            rects.push_back({g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.dynamic});
-    std::stable_sort(rects.begin(), rects.end(), [](const Rect& a, const Rect& b) {
-        if (a.dynamic != b.dynamic) return !a.dynamic;
-        return a.h > b.h;
-    });
+            rects[g.cls].push_back(
+                {g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.dynamic()});
+    const auto tallFirst = [](const Rect& a, const Rect& b) { return a.h > b.h; };
+    for (auto& rs : rects) std::stable_sort(rs.begin(), rs.end(), tallFirst);
     std::vector<uint8_t> inView(entries_.size(), 0);
     int shelfX = 0, shelfY = 0, shelfH = 0;
     const int scratch = config_.scratchSize;
-    for (const Rect& r : rects) {
-        if (out.viewCount >= SP_MAX_VIEWS) break;
+    const auto place = [&](const Rect& r) -> bool {
+        if (out.viewCount >= SP_MAX_VIEWS) return false;
         const int tw = r.w * SP_PAGE + 2 * SP_BORDER, th = r.h * SP_PAGE + 2 * SP_BORDER;
-        if (shelfX + tw > scratch) {
-            shelfY += shelfH;
-            shelfX = 0;
-            shelfH = 0;
+        if (tw > scratch) return false;
+        int x = shelfX, y = shelfY, h = shelfH;
+        if (x + tw > scratch) {
+            y += h;
+            x = 0;
+            h = 0;
         }
-        if (shelfY + th > scratch || tw > scratch) continue;
+        if (y + th > scratch) return false;
+        shelfX = x;
+        shelfY = y;
+        shelfH = h;
         const Map& m = maps_[static_cast<size_t>(r.map)];
         ShadowViewPlan& v = out.views[out.viewCount++];
         v.map = r.map;
@@ -371,12 +391,46 @@ void ShadowPages::plan(ShadowPlan& out) {
                 if (c.plants) out.plantUnits += kPlantUnits;
                 out.copyOut.push_back(c);
             }
+        return true;
+    };
+    for (const Rect& r : rects[kRequired]) place(r);
+    std::vector<Rect> unplaced;
+    for (const Rect& r : rects[kOverlay])
+        if (!place(r)) unplaced.push_back(r);
+    // The overlay rects that found no room: their flagged pages' own rects,
+    // in blocks coarse enough for the views left (a few kept for the grants).
+    const int grantViews = std::min(static_cast<int>(rects[kGranted].size()), SP_MAX_VIEWS / 4);
+    std::vector<Rect> pieces;
+    std::vector<int> cover;
+    for (const Rect& r : unplaced) {
+        const Group* g = nullptr;
+        for (const Group& h : groups)
+            if (h.dynamic() && h.map == r.map && h.mip == r.mip) g = &h;
+        if (!g) continue;
+        std::vector<uint8_t> sub(static_cast<size_t>(r.w) * r.h, 0);
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x)
+                sub[static_cast<size_t>(y) * r.w + x] = g->grid[static_cast<size_t>(r.y + y) * g->n + r.x + x];
+        const int views = std::max(1, SP_MAX_VIEWS - grantViews - out.viewCount);
+        for (int block = 1;; block *= 2) {
+            shadowCoverRects(sub, r.w, r.h, maxSide, block, cover);
+            if (static_cast<int>(cover.size() / 4) <= views || block >= std::max(r.w, r.h)) break;
+        }
+        for (size_t k = 0; k + 3 < cover.size(); k += 4)
+            pieces.push_back({r.map, r.mip, r.x + cover[k], r.y + cover[k + 1], cover[k + 2], cover[k + 3], true});
     }
+    std::stable_sort(pieces.begin(), pieces.end(), tallFirst);
+    for (const Rect& r : pieces)
+        if (out.viewCount < SP_MAX_VIEWS - grantViews) place(r);
+    for (const Rect& r : rects[kGranted]) place(r);
     stats_.views = static_cast<uint32_t>(out.viewCount);
     // What did not fit: no overlay; a page granted and not drawn gives its
     // physical page back if it had nothing in it.
     for (const int i : dynamicPages)
-        if (!(inView[static_cast<size_t>(i)] & 1)) entries_[static_cast<size_t>(i)].dynamic = false;
+        if (!(inView[static_cast<size_t>(i)] & 1)) {
+            entries_[static_cast<size_t>(i)].dynamic = false;
+            ++stats_.overlaysDropped;
+        }
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
         if (inView[static_cast<size_t>(i)] & 2) continue;
@@ -393,6 +447,7 @@ void ShadowPages::plan(ShadowPlan& out) {
         touched_.push_back(i);
         e.drawn = true;
         e.dirty = false;
+        drawnNow_.push_back(i);
         ++stats_.drawn;
     }
     for (const Map& m : maps_) {

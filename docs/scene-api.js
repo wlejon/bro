@@ -124,8 +124,13 @@ along the motion.
  *   about 0.1 degree), its needed pages not drawn yet; it is shown, every shadow moving at once,
  *   when this reaches 0
  * @property {number} [shadowViews]          the views (page rects) the shadow pass drew
+ * @property {number} [shadowOverlaysDropped] pages wanting an overlay whose view found no room in the
+ *   frame's scratch target: what moves casts no shadow on them this frame (0 when every overlay fits)
  * @property {Array<string>} [shadowMoving]  the names of the casters drawn this frame as moving: into
  *   the overlays, out of the cached depth
+ * @property {Array<string>} [shadowRedrawn] the names of the casters whose change this frame made the
+ *   pages they touch stale (one that began to move, came to rest, was edited, or went; '' for a node
+ *   no longer in the scene): what to look at when `shadowPagesDrawn` jumps in a still view
  * @property {number} [worldBudgetMs]   the world service's budget this frame: GPU ms the last frames left
  *   under the target (their heaviest of the last four, less the service's own share), never under a
  *   floor of 0.1 ms, and the floor after a frame over the target

@@ -42,6 +42,8 @@ void ShadowPages::configure(const ShadowPagesConfig& config) {
     entries_.assign(static_cast<size_t>(clipFirst(true)) + static_cast<size_t>(config_.levels) * SP_LEVEL_ENTRIES,
                     Entry{});
     touched_.clear();
+    drawnNow_.clear();
+    lacking_.clear();
     owner_.assign(static_cast<size_t>(total), -1);
     free_.clear();
     for (int p = total - 1; p >= 0; --p) free_.push_back(p);
@@ -595,6 +597,16 @@ void ShadowPages::invalidate(const bromath::AABB3& box) {
         Entry& e = entries_[static_cast<size_t>(i)];
         if (e.drawn) e.dirty = true;
     });
+}
+
+void ShadowPages::drewLacking() { lacking_.insert(lacking_.end(), drawnNow_.begin(), drawnNow_.end()); }
+
+void ShadowPages::redrawLacking() {
+    for (const int32_t i : lacking_) {
+        Entry& e = entries_[static_cast<size_t>(i)];
+        if (e.drawn) e.dirty = true;
+    }
+    lacking_.clear();
 }
 
 void ShadowPages::invalidateAll() {

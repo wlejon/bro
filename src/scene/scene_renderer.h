@@ -61,9 +61,12 @@ struct CullStats {
     // frames, pages taken from others, and the views (rects) drawn.
     int shadowPagesNeeded = 0, shadowPagesResident = 0, shadowPagesDrawn = 0, shadowPagesDynamic = 0;
     int shadowPagesWanted = 0, shadowPagesEvicted = 0, shadowViews = 0, shadowPagesBuilding = 0;
+    int shadowOverlaysDropped = 0;   // pages wanting an overlay that did not fit the scratch target
     // The casters this frame drew into the overlays as moving (node ids),
     // out of the cached depth.
     std::vector<uint32_t> shadowMoving;
+    // The casters whose change made the pages they touch stale this frame.
+    std::vector<uint32_t> shadowRedrawn;
     // The world service (world/world_service.h): this frame's budget (GPU
     // ms from the measured slack under frameTargetMs), the cost of the jobs
     // it granted, how many it granted and left queued, and the largest

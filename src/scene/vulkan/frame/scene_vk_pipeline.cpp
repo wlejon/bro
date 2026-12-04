@@ -297,6 +297,7 @@ Capture*& current() {
 int inFlight() { return s_inFlight.load(std::memory_order_relaxed); }
 void noteSkip() { s_skips.fetch_add(1, std::memory_order_relaxed); }
 int takeSkips() { return s_skips.exchange(0, std::memory_order_relaxed); }
+int skips() { return s_skips.load(std::memory_order_relaxed); }
 }  // namespace pipeline_async
 
 VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layout) {

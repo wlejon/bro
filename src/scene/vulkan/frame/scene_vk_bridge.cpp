@@ -226,10 +226,10 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     clock.finish();
     stalls::current() = nullptr;
     // What the frame skipped for want of a pipeline or a shader set: the
-    // shadow pages it redrew lack those casters, so once a frame skips
-    // nothing every page is drawn again.
+    // shadow pages drawn while a caster was skipped (PassShadow) lack it, so
+    // once a frame skips nothing they are drawn again.
     frame.stats.pipelineSkips = pipeline_async::takeSkips();
-    if (skippedLastFrame_ && frame.stats.pipelineSkips == 0) renderer.invalidateShadowPages();
+    if (skippedLastFrame_ && frame.stats.pipelineSkips == 0) renderer.shadowPages().redrawLacking();
     skippedLastFrame_ = frame.stats.pipelineSkips > 0;
     stats = frame.stats;
     return frame.drewContent;

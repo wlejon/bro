@@ -56,11 +56,14 @@ int inFlight();
 /// in yet (PipelineVariants::get, AsyncComputePipeline::get say it): the
 /// settle state counts the frame's
 /// (SceneRenderer::pendingWork), and what cached such a frame's drawing
-/// draws it again once nothing is skipped (the shadow pages).
+/// draws it again once nothing is skipped (the shadow pages it redrew).
 void noteSkip();
 /// The skips since the last call (the bridge: once a render, at its start
 /// and its end).
 int takeSkips();
+/// The skips so far this render, not taken (a pass's own: the count after
+/// it less the count before).
+int skips();
 }  // namespace pipeline_async
 
 struct TargetFormat {
