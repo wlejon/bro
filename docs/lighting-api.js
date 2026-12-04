@@ -251,9 +251,17 @@
  */
 
 /**
+ * The starfield (scene.setStarfield): procedural stars added over the sky,
+ * the atmosphere's included, at a fixed radiance, so under auto exposure
+ * they show as the sky darkens (scale starSize with the sun's depth below
+ * the horizon to hide them by day). setStarfield() is the default field;
+ * setStarfield(null) or {enabled: false} turns it off; every call replaces
+ * the whole field.
  * @typedef {Object} StarfieldConfig
+ * @property {boolean} [enabled]  false turns it off (default true).
  * @property {number} [starCount]  Relative density: 1000 is the default field, about 0..2000.
  * @property {number} [starSize]  Brightness multiplier (default 1); star sprites have a fixed size.
+ * @property {number} [rotation]  Radians the celestial sphere is turned about +Y (default 0): the sky's turn through the night.
  */
 
 /**

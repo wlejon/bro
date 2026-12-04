@@ -938,13 +938,18 @@ void installSceneApi(Value broRoot) {
     sg.rawMethod("setStarfield", 1, [](Value self, std::span<const Value> a) -> Value {
         const ev::Persistent selfP(self);
         scene::StarfieldParams s;
-        s.enabled = true;
+        // No argument is the default field; null turns it off, as {enabled: false} does.
+        s.enabled = a.empty() || !ev::isNull(a[0]);
         if (!a.empty() && ev::isObject(a[0])) {
             const ev::Persistent opts(a[0]);
-            Value v = ev::getProperty(opts.get(), "starCount");
+            Value v = ev::getProperty(opts.get(), "enabled");
+            if (!ev::isUndefined(v)) s.enabled = ev::toBool(v);
+            v = ev::getProperty(opts.get(), "starCount");
             if (!ev::isUndefined(v)) s.density = static_cast<float>(satCast<int32_t>(ev::toDouble(v))) / 1000.0f;
             v = ev::getProperty(opts.get(), "starSize");
             if (!ev::isUndefined(v)) s.intensity = static_cast<float>(ev::toDouble(v));
+            v = ev::getProperty(opts.get(), "rotation");
+            if (!ev::isUndefined(v)) s.rotation = static_cast<float>(ev::toDouble(v));
         }
         if (auto* g = unwrapSceneGraph(selfP.get())) g->setStarfield(s);
         return ev::undefined();
