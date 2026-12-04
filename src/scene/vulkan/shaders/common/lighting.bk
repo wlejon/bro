@@ -404,10 +404,31 @@ fn sun_locate(first: i32, level: i32, sp: SunProbe) -> ShadowHit {
     };
 }
 
+// A shadow lookup and how it was made, for the debug views (`shadow`,
+// `shadow_level`, `shadow_overlay`): `s` the visibility, `level` the level
+// (sun) or mip (local) read and `want` the one its footprint asked for
+// (-1: no lookup), `overlay` the moving casters' factor in `s` and
+// `ov_level` the level it was read at (-1: no overlay page there).
+pub struct ShadowTrace {
+    s: f32,
+    level: i32,
+    want: i32,
+    overlay: f32,
+    ov_level: i32,
+}
+
+fn shadow_trace(s: f32) -> ShadowTrace {
+    return ShadowTrace { s: s, level: -1, want: -1, overlay: 1.0, ov_level: -1 };
+}
+
 pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> f32 {
+    return light_shadow_trace(i, pos, cam_dist, light_dist, n, n_dot_l, spread).s;
+}
+
+pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> ShadowTrace {
     let light = lighting.lights[i];
     let first = light.shadow.z as i32;
-    if first < 0 { return 1.0; }
+    if first < 0 { return shadow_trace(1.0); }
     let count = light.shadow.w as i32;
     let footprint = select(lighting.shadow_view.x > 0.0, cam_dist * lighting.shadow_view.x, lighting.shadow_view.y);
     var hit = no_shadow_hit();
@@ -418,7 +439,7 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
         let pc_last = (sp.p.xy * scale_last + (lighting.shadow_maps[first + count - 1].matrix[3].xy -
                                                 scale_last * lighting.shadow_maps[first].matrix[3].xy)) * (SP_WINDOW as f32);
         if pc_last.x < -1.0 || pc_last.y < -1.0 || pc_last.x > ((SP_WINDOW + 1) as f32) || pc_last.y > ((SP_WINDOW + 1) as f32) {
-            return 1.0;
+            return shadow_trace(1.0);
         }
         let search = lighting.shadow_soft.z as i32;
         if search >= 0 && search < count && lf < (search as f32) {
@@ -455,7 +476,7 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
                 }
                 level -= 1;
             }
-            if level < 0 { return 1.0; }
+            if level < 0 { return shadow_trace(1.0); }
         }
         var s: f32 = sun_page_at(first, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0)));
         // The top of a level's band fades into the next level (its filter
@@ -469,8 +490,12 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
             }
         }
         let sway = min(lighting.shadow_view.w as i32, count - 1);
+        var ov: f32 = 1.0;
+        var ov_level: i32 = -1;
         if s > 0.0 && sway >= 0 {
+            ov_level = level;
             if level < sway {
+                ov_level = sway;
                 let sw_hit = sun_locate(first, sway, sp);
                 if sw_hit.valid {
                     hit = sw_hit;
@@ -478,13 +503,15 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
                     hit = ShadowHit { valid: hit.valid, in_page: hit.in_page, page: hit.page, overlay: 0u, depth: hit.depth, z_eye: hit.z_eye, ref_z: hit.ref_z };
                 }
             }
-            s *= shadow_overlay_at(hit, hit.ref_z, spread);
+            if (hit.overlay & SP_RESIDENT) == 0u { ov_level = -1; }
+            ov = shadow_overlay_at(hit, hit.ref_z, spread);
+            s *= ov;
         }
         let reach = light.shadow_reach.x;
         if reach > 0.0 {
             s = mix(s, 1.0, smoothstep(0.9 * reach, reach, cam_dist));
         }
-        return s;
+        return ShadowTrace { s: s, level: level, want: want, overlay: ov, ov_level: ov_level };
     }
     let to_frag = pos - light.position.xyz;
     let m = first + select(count == 6, shadow_cube_face(to_frag), 0);
@@ -498,9 +525,40 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
         }
         mip += 1;
     }
-    if mip >= SP_LOCAL_MIPS { return 1.0; }
+    if mip >= SP_LOCAL_MIPS { return shadow_trace(1.0); }
     let s = shadow_page_at(hit, hit.ref_z, spread);
-    return select(s > 0.0 && lighting.shadow_view.w >= 0.0, s * shadow_overlay_at(hit, hit.ref_z, spread), s);
+    let ov = select(s > 0.0 && lighting.shadow_view.w >= 0.0, shadow_overlay_at(hit, hit.ref_z, spread), 1.0);
+    return ShadowTrace { s: s * ov, level: mip, want: mip, overlay: ov, ov_level: select((hit.overlay & SP_RESIDENT) != 0u, mip, -1) };
+}
+
+// Where `pos` falls in the sun's level 0, in its texels (the debug views'):
+// a level L texel is 2^L of them. (0, 0) with no shadowed sun.
+pub fn sun_texel0(pos: vec3<f32>) -> vec2<f32> {
+    let count = min(lighting.params.x as i32, MAX_LIGHTS);
+    for (var i: i32 = 0; i < count; i += 1) {
+        let light = lighting.lights[i];
+        let first = light.shadow.z as i32;
+        if (light.position.w as i32) == 0 && first >= 0 {
+            return scene::mul4(lighting.shadow_maps[first].matrix, vec4<f32>(pos, 1.0)).xy * ((SP_WINDOW * SP_PAGE) as f32);
+        }
+    }
+    return vec2<f32>(0.0, 0.0);
+}
+
+// The sun's shadow at a surface, traced (the debug views'): its light's
+// lookup as direct_light makes it, or none (want -1) with no shadowed sun.
+pub fn sun_shadow_trace(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>) -> ShadowTrace {
+    let count = min(lighting.params.x as i32, MAX_LIGHTS);
+    for (var i: i32 = 0; i < count; i += 1) {
+        let light = lighting.lights[i];
+        if (light.position.w as i32) == 0 && (light.shadow.z as i32) >= 0 {
+            let l = -light.direction.xyz;
+            let nl = dot(n, l);
+            if nl <= 0.0 { return ShadowTrace { s: 0.0, level: -1, want: -2, overlay: 1.0, ov_level: -1 }; }
+            return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
+        }
+    }
+    return shadow_trace(1.0);
 }
 
 // ---------------------------------------------------------------------------

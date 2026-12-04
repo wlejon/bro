@@ -8,7 +8,8 @@ namespace bro::scene::debug_views {
 namespace {
 std::mutex g_mutex;
 std::vector<std::string> g_names = {"cost", "albedo", "roughness", "normals", "metallic", "id", "id_translucent",
-                                    "sky_visibility", "leaf", "view_depth"};   // ids 1..10 (mesh.bk debug_pixel)
+                                    "sky_visibility", "leaf", "view_depth", "shadow", "shadow_level",
+                                    "shadow_overlay", "shadow_texel"};   // ids 1..14 (mesh.bk debug_pixel)
 } // namespace
 
 int idOf(const std::string& name) {

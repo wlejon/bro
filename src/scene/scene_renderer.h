@@ -62,6 +62,7 @@ struct CullStats {
     int shadowPagesNeeded = 0, shadowPagesResident = 0, shadowPagesDrawn = 0, shadowPagesDynamic = 0;
     int shadowPagesWanted = 0, shadowPagesEvicted = 0, shadowViews = 0, shadowPagesBuilding = 0;
     int shadowOverlaysDropped = 0;   // pages wanting an overlay that did not fit the scratch target
+    int shadowFootprintBias = 0;     // levels the sun's footprint is taken coarser while the pool is short
     // The casters this frame drew into the overlays as moving (node ids),
     // out of the cached depth.
     std::vector<uint32_t> shadowMoving;

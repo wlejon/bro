@@ -481,6 +481,7 @@ Value sgCullStats(Value self, std::span<const Value>) {
     j.set("shadowPagesBuilding", s.shadowPagesBuilding);
     j.set("shadowViews", s.shadowViews);
     j.set("shadowOverlaysDropped", s.shadowOverlaysDropped);
+    j.set("shadowFootprintBias", s.shadowFootprintBias);
     {
         ev::ArrayBuilder moving;
         for (uint32_t id : s.shadowMoving) {

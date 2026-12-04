@@ -126,6 +126,8 @@ along the motion.
  * @property {number} [shadowViews]          the views (page rects) the shadow pass drew
  * @property {number} [shadowOverlaysDropped] pages wanting an overlay whose view found no room in the
  *   frame's scratch target: what moves casts no shadow on them this frame (0 when every overlay fits)
+ * @property {number} [shadowFootprintBias] levels coarser than a texel a pixel the sun's shadow is taken
+ *   because the view needs more pages than the pool holds (0 normally; it steps back once the view needs few)
  * @property {Array<string>} [shadowMoving]  the names of the casters drawn this frame as moving: into
  *   the overlays, out of the cached depth
  * @property {Array<string>} [shadowRedrawn] the names of the casters whose change this frame made the
@@ -902,7 +904,18 @@ class SceneGraph {
    * The engine's own views show a mesh surface's fields as its hook left
    * them: `albedo`, `normals` (world space, 0.5 + 0.5 n), `roughness`,
    * `metallic`, `sky_visibility`, `leaf`, and `view_depth` (along the
-   * camera's forward, 0 at its near plane to 1 at its far).
+   * camera's forward, 0 at its near plane to 1 at its far). Three show the
+   * sun's shadow as the lit surface looks it up: `shadow` (its visibility,
+   * 0 on a face turned from the sun), `shadow_level` (the clipmap level
+   * read, a hue each, dim where it is the level the pixel's footprint wants
+   * and bright where that level's page was not in and another was read;
+   * black with no lookup) and `shadow_overlay` (the moving casters' share:
+   * green their visibility, red where the level read has no overlay page so
+   * nothing moving shades it, blue where the overlay is read at a coarser
+   * level than the cached depth), and `shadow_texel` the screen pixels a
+   * texel of the level read covers on the surface (dark green at one or
+   * under; then green, yellow at 2, red at 4, magenta at 8 and over: where
+   * an edge steps and crawls as the eye moves).
    * @param {string|null} name
    * @example
    *   scene.setDebugView('water');  // a module: if (SCENE_DEBUG(water)) { out.debug = vec4<f32>(vec3<f32>(share), 1.0); }
