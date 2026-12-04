@@ -27,6 +27,7 @@
 #include "modules/modules.h"
 #include "brasslua/bronze_bridge.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -106,26 +107,26 @@ void settleRejections() {
     }
 }
 
-// A headless driver script suspended at a top-level `await` is still
-// running: frames are pumped — timers, rAF, host tasks, worker messages, the
-// microtask checkpoint, each advancing the virtual clock one frame and kept
-// no faster than the wall clock, so a worker or a decode on another thread
-// gets the time its reply takes — until the script reaches its end or the
-// run has already failed. One that never gets there fails the run: a test
-// whose remainder never executed has not passed.
-void awaitScriptCompletion(engine::Engine& engine, const std::string& filename) {
-    if (engine.displayMode() != engine::DisplayMode::Headless) return;
-    if (scriptDone() || hasTestFailure() || engine.hasTestFailure()) return;
-
+double scriptSettleLimitMs() {
     double limitMs = 30000.0;
     if (const char* env = std::getenv("BRO_SCRIPT_SETTLE_MS")) {
         const double v = std::atof(env);
         if (v > 0.0) limitMs = v;
     }
+    return limitMs;
+}
+
+// Headless frames pumped until `done()` or the run has failed: timers, rAF,
+// host tasks, worker messages, the microtask checkpoint, each advancing the
+// virtual clock one frame and kept no faster than the wall clock, so a
+// worker or a decode on another thread gets the time its reply takes.
+// Returns the virtual milliseconds pumped.
+template <typename Done>
+double pumpFramesUntil(engine::Engine& engine, double limitMs, Done done) {
     constexpr double kFrameMs = 1000.0 / 60.0;
     const auto start = std::chrono::steady_clock::now();
     double virtualMs = 0.0;
-    while (!scriptDone() && !hasTestFailure() && !engine.hasTestFailure()) {
+    while (!done() && !hasTestFailure() && !engine.hasTestFailure()) {
         const double wallMs = std::chrono::duration<double, std::milli>(
                                   std::chrono::steady_clock::now() - start).count();
         if (wallMs >= limitMs) break;
@@ -138,10 +139,73 @@ void awaitScriptCompletion(engine::Engine& engine, const std::string& filename) 
         if (ev::microtasksPending()) ev::drainMicrotasks();
         settleRejections();
     }
+    return virtualMs;
+}
+
+// A headless driver script suspended at a top-level `await` is still
+// running: frames are pumped until the script reaches its end or the run has
+// already failed. One that never gets there fails the run: a test whose
+// remainder never executed has not passed.
+void awaitScriptCompletion(engine::Engine& engine, const std::string& filename) {
+    if (engine.displayMode() != engine::DisplayMode::Headless) return;
+    if (scriptDone() || hasTestFailure() || engine.hasTestFailure()) return;
+    const double limitMs = scriptSettleLimitMs();
+    const double virtualMs = pumpFramesUntil(engine, limitMs, [] { return scriptDone(); });
     if (!scriptDone() && !hasTestFailure() && !engine.hasTestFailure()) {
         LOG_ERROR("evalScriptFileJit: the script's top-level await never settled "
                   "(%.0f ms, %.0f ms of frames) — the rest of %s did not run",
                   limitMs, virtualMs, filename.c_str());
+        setTestFailure(true);
+        engine.setTestFailure(true);
+    }
+}
+
+// The page's module scripts whose top level is still running: suspended at
+// a top-level `await`, so not yet published to the realm's module registry
+// (a unit publishes a module once its statements have run; bronze
+// modules/link.cpp). Keyed as the registry keys them, with the realm whose
+// registry they publish to.
+struct PendingModule {
+    bronze::embed::Realm* realm;
+    std::string key;
+};
+std::vector<PendingModule> s_pagePendingModules;
+
+std::string registryKey(const std::string& filename) {
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::weakly_canonical(filename, ec);
+    return (ec ? std::filesystem::path(filename) : p).generic_string();
+}
+
+// This realm's page modules all published (others' are not this realm's
+// imports, and a destroyed realm's are dropped with it).
+bool pageModulesSettled() {
+    bronze::embed::Realm* realm = bronze::embed::currentRealm();
+    std::erase_if(s_pagePendingModules, [realm](const PendingModule& m) {
+        Value ns;
+        return m.realm == realm && bronze::embed::lookupModuleRegistryEntry(m.key, ns);
+    });
+    return std::none_of(s_pagePendingModules.begin(), s_pagePendingModules.end(),
+                        [realm](const PendingModule& m) { return m.realm == realm; });
+}
+
+void dropRealmPendingModules(bronze::embed::Realm* realm) {
+    std::erase_if(s_pagePendingModules, [realm](const PendingModule& m) { return m.realm == realm; });
+}
+
+// A driver binds the page's module instances through the registry; one
+// compiled while a page module is still at a top-level `await` finds it
+// unpublished and compiles a second instance of it, which boots the app a
+// second time beside the first. So the driver waits for the page's modules
+// to finish, as an importer of a module still evaluating asynchronously
+// waits for it.
+void awaitPageModules(engine::Engine& engine, const std::string& filename) {
+    if (engine.displayMode() != engine::DisplayMode::Headless || pageModulesSettled()) return;    const double limitMs = scriptSettleLimitMs();
+    const double virtualMs = pumpFramesUntil(engine, limitMs, [] { return pageModulesSettled(); });
+    if (!pageModulesSettled() && !hasTestFailure() && !engine.hasTestFailure()) {
+        LOG_ERROR("evalScriptFileJit: the page's module %s never finished its top-level await "
+                  "(%.0f ms, %.0f ms of frames); %s did not run",
+                  s_pagePendingModules.front().key.c_str(), limitMs, virtualMs, filename.c_str());
         setTestFailure(true);
         engine.setTestFailure(true);
     }
@@ -425,6 +489,20 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
         auto compiled = compileWithPumping(engine, opts, execCode);
         res = bronze::eval::runCompiledScript(std::move(compiled), opts);
     }
+    // A module script that returned at a top-level `await` publishes when
+    // it finishes; a driver compiled before then waits for it.
+    if (opts.publishEntry && !res.thrown) {
+        PendingModule m{bronze::embed::currentRealm(), registryKey(opts.filename)};
+        Value ns;
+        if (!bronze::embed::lookupModuleRegistryEntry(m.key, ns)) {
+            static const bool hooked = [] {
+                bronze::embed::addRealmDestroyHook(dropRealmPendingModules);
+                return true;
+            }();
+            (void)hooked;
+            s_pagePendingModules.push_back(std::move(m));
+        }
+    }
 
     if (res.thrown && !hasImportStmt(code)) {
         bronze::embed::Persistent thrownRoot(res.value);
@@ -546,6 +624,9 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     // native TLA) returns from its top level long before that, and without
     // the marker a run would stop there: the rest of the test never executed
     // and the run still read as a pass.
+    awaitPageModules(engine, absPath.string());
+    if (hasTestFailure() || engine.hasTestFailure()) return false;
+
     const std::string source = content + kScriptDoneMarker;
     resetScriptDone();
 

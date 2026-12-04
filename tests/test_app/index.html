@@ -42,6 +42,9 @@
          imports. Named twice on purpose — one src is one module, run once. -->
     <script type="module" src="module_entry/main.js"></script>
     <script type="module" src="module_entry/main.js"></script>
+    <!-- tests/headless/test_module_tla_entry_shared.js: a module entry still
+         at its top-level await when the driver starts. -->
+    <script type="module" src="module_tla/main.js"></script>
     <script>
         // Hide the menu bar so innerHeight matches the configured viewport.
         // (Mouse coords from getBoundingClientRect work either way thanks

@@ -959,6 +959,12 @@ virtual time. A script whose await never settles fails the run after 30 s
 (`BRO_SCRIPT_SETTLE_MS` changes the limit): a test whose remainder never ran
 has not passed.
 
+A script's `import "/app/main.js"` binds the page's instance of the module,
+not a second one. A page module still at a top-level `await` when the script
+starts (an app that awaits its assets at its top) has not finished, so the
+script waits for it first, pumping frames the same way, before it compiles;
+a page module that never finishes fails the run after the same limit.
+
 A synchronous pump loop is still the way to wait while measuring or
 interleaving steps, since you choose each frame's step and can time it:
 
