@@ -3,7 +3,9 @@
 // back to a camera-relative position, and for each shadowed light sets the
 // request bit of every page the lit shaders' lookup of that point wants
 // (common/lighting.bk's light_shadow): the sun's clipmap level its footprint
-// picks (or the first coarser one whose window holds it), the next coarser
+// picks, the footprint as the sun sees it on the surface the G-buffer's
+// normal there gives (sun_texel_wanted: finer where the sun grazes it), or
+// the first coarser one whose window holds it, the next coarser
 // at the top of its band (where the lookup fades into it) and the next finer
 // at the bottom (an approach's next), the guard SP_GUARD_LEVELS coarser, and
 // the search level and the two finer (a wide
@@ -42,6 +44,37 @@ struct ShadowMarkUBO {
 @binding(0, 0) var u: uniform<ShadowMarkUBO>;
 @binding(0, 1) var scene_depth: sampler2d<vec4<f32>>;
 @binding(0, 2) var requests: buffer<u32>;
+@binding(0, 3) var gbuffer_normal: sampler2d<vec4<f32>>;   // common/gbuffer.bk's g2
+
+// (common/gbuffer.bk's oct_decode.)
+fn oct_decode(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-z, 0.0);
+    let x = e.x + (e.x >= 0.0 ? -t : t);
+    let y = e.y + (e.y >= 0.0 ? -t : t);
+    return normalize(vec3<f32>(x, y, z));
+}
+
+// The sun's texel a pixel wants: common/lighting.bk's sun_texel_wanted.
+const SUN_ANISO: f32 = 4.0;
+
+fn sun_texel_wanted(m: mat4f, n: vec3<f32>, v: vec3<f32>, f: f32) -> f32 {
+    let ax = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
+    let ay = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
+    var e1 = cross(n, v);
+    if (dot(e1, e1) < 1e-8) { return f; }
+    e1 = normalize(e1);
+    let e2 = cross(n, e1);
+    let b = f / max(abs(dot(n, v)), 0.05);
+    let m00 = dot(ax, e1) * f;
+    let m10 = dot(ay, e1) * f;
+    let m01 = dot(ax, e2) * b;
+    let m11 = dot(ay, e2) * b;
+    let tr = m00 * m00 + m10 * m10 + m01 * m01 + m11 * m11;
+    let det = abs(m00 * m11 - m01 * m10);
+    let wide = sqrt(max(0.5 * (tr + sqrt(max(tr * tr - 4.0 * det * det, 0.0))), 1e-12));
+    return min(max(det / wide, wide / SUN_ANISO), f);
+}
 
 fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
     return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
@@ -146,6 +179,7 @@ fn shadow_mark() {
     let pos = h.xyz / h.w;
     let dist = length(pos);
     let footprint = u.view.x > 0.0 ? (dist * u.view.x) : u.view.y;
+    let normal = oct_decode(gbuffer_normal.fetch(px, 0).xy);
 
     let lights = u.grid.w as i32;
     for (var k: i32 = 0; k < lights; k += 1) {
@@ -155,7 +189,8 @@ fn shadow_mark() {
         let kind = l.z as i32;
         if (!(l.w > 0.0 && dist > l.w)) {
             if (kind == 0) {
-                let lf = log2(max(footprint / u.view.z, 1.0e-9));
+                let texel = sun_texel_wanted(u.maps[first].matrix, normal, -pos / max(dist, 1.0e-6), footprint);
+                let lf = log2(max(texel / u.view.z, 1.0e-9));
                 let want = clamp(floor(lf) as i32, 0, count - 1);
                 var level: i32 = want;
                 while (level < count && !mark_clipmap(first + level, pos)) {

@@ -9,7 +9,7 @@ namespace {
 std::mutex g_mutex;
 std::vector<std::string> g_names = {"cost", "albedo", "roughness", "normals", "metallic", "id", "id_translucent",
                                     "sky_visibility", "leaf", "view_depth", "shadow", "shadow_level",
-                                    "shadow_overlay", "shadow_texel"};   // ids 1..14 (mesh.bk debug_pixel)
+                                    "shadow_overlay", "shadow_texel"};   // ids 1..14 (gbuffer.bk's light)
 } // namespace
 
 int idOf(const std::string& name) {

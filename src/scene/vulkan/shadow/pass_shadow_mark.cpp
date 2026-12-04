@@ -33,6 +33,7 @@ bool PassShadowMark::setup(SceneGpu& gpu) {
     b.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     setLayout_ = b.build(dev);
     if (!setLayout_) return false;
     VkPipelineLayoutCreateInfo li{};
@@ -67,7 +68,13 @@ bool PassShadowMark::active(const SceneFrame& frame) const {
     return frame.gpu.shadows.ready() && frame.renderer.shadowPlan().mapCount > 0;
 }
 
-void PassShadowMark::declare(const SceneFrame& frame, PassIO& io) const { io.sample(frame.gpu.targets.depth); }
+// (The G-buffer's normals: a grazing sun's receivers want finer pages.)
+constexpr uint32_t kNormalGBuffer = 2;
+
+void PassShadowMark::declare(const SceneFrame& frame, PassIO& io) const {
+    io.sample(frame.gpu.targets.depth);
+    io.sample(frame.gpu.targets.gbuffer[kNormalGBuffer]);
+}
 
 void PassShadowMark::record(SceneFrame& frame) {
     const ShadowPlan& plan = frame.renderer.shadowPlan();
@@ -131,6 +138,7 @@ void PassShadowMark::record(SceneFrame& frame) {
     w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
     w.writeImage(1, frame.gpu.targets.depth.view, sampler_);
     w.writeBuffer(2, pages.requestBuffer(), pages.requestBytes(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeImage(3, frame.gpu.targets.gbuffer[kNormalGBuffer].view, sampler_);
     w.updateSet(frame.gpu.device.device(), set);
 
     // Cleared (after the last frame's copy out read it), marked, copied out.

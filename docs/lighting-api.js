@@ -146,7 +146,9 @@
  * Shadows are cached virtual pages (scene/world/shadow_pages.h):
  * the sun's is a clipmap fixed in light space, its finest level about a
  * texel a screen pixel near the eye, each level twice the extent of the one
- * before; spots and points have their own maps on the same page pool. A
+ * before; a surface the sun grazes (a low sun on the ground) reads a level
+ * up to four times finer, a texel the width of a pixel as the sun sees it,
+ * so a long shadow's edges are not texels stretched into stair steps; spots and points have their own maps on the same page pool. A
  * page is drawn when a view first needs it and kept until its light moves
  * or a caster over it changes, so a still scene draws no shadow casters.
  * A sun that turns is followed in steps of about 0.1 degree: the next
