@@ -910,7 +910,8 @@ class SceneGraph {
    * green their visibility, red where the surface is lit and no cascade
    * holds it, so nothing moving shades it; blue the more the cascade read is
    * coarser than the cached level), and `shadow_texel` the screen pixels a
-   * texel of the level read covers on the surface (dark green at one or
+   * texel of the level read covers on the surface, across the way it is
+   * most foreshortened in the sun's view (dark green at one or
    * under; then green, yellow at 2, red at 4, magenta at 8 and over: where
    * an edge steps and crawls as the eye moves).
    * @param {string|null} name

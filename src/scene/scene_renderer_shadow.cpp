@@ -149,6 +149,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     const float rows = static_cast<float>(std::max(targetHeight(), 1)) / pages.footprintScale();
     plan.pixelAngle = graph_.cameraIsPerspective_ ? 2.0f * std::tan(graph_.cameraFovY_ * 0.5f) / rows : 0.0f;
     plan.orthoPixel = graph_.cameraIsPerspective_ ? 0.0f : (graph_.cameraOrthoT_ - graph_.cameraOrthoB_) / rows;
+    plan.footprintScale = pages.footprintScale();
     shadowMotion_.clear();
     const Vec3 eye = graph_.cameraEye_;
     pages.beginFrame(eye);
@@ -239,6 +240,14 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     // What the marking passes read back since the last frame, then the plan.
     if (vkBridge_) vkBridge_->shadowRequests(pages);
     pages.plan(plan);
+    // Whether anything casts into the swaying map this frame: only then do
+    // the sway level and finer lack a shadow outside it.
+    plan.swaying = false;
+    for (const auto& [id, motion] : shadowMotion_)
+        if (motion == ShadowMotion::Swaying) {
+            plan.swaying = true;
+            break;
+        }
 
     const ShadowPagesStats& s = pages.stats();
     cullStats_.shadowPagesNeeded = static_cast<int>(s.needed);

@@ -86,10 +86,8 @@ void PassShadowMark::record(SceneFrame& frame) {
     u.view[1] = plan.orthoPixel;
     u.view[2] = plan.finestTexel;
     u.view[3] = static_cast<float>(plan.levels);
-    float soft[4];
-    shadowSoftUniform(frame.renderer, soft);
-    u.soft[0] = soft[2];
-    u.soft[1] = plan.movingSize > 0 && plan.moving[0].level >= 0 ? static_cast<float>(plan.swayLevel) : -1.0f;
+    u.sway[0] = plan.swaying && plan.movingSize > 0 && plan.moving[0].level >= 0 ? static_cast<float>(plan.swayLevel) : -1.0f;
+    u.sway[1] = plan.footprintScale;
     float moving[SP_MOVING_MAPS][4];
     shadowMovingUniform(plan, moving);
     std::memcpy(u.swayMap, moving[0], sizeof(u.swayMap));

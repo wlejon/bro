@@ -192,7 +192,7 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
     let si = lighting::sun_index();
     if (si >= 0) {
         let sun_dir = lighting::to_sun();
-        shade_vis = lighting::light_shadow(si, best.pos, best.t, 0.0, best.normal,
+        shade_vis = lighting::light_shadow(si, best.pos, best.t, 0.0, 0.0, best.normal,
                                            max(abs(dot(best.normal, sun_dir)), 0.2), 1.0);
     }
     let hemi = 0.5 + 0.5 * dot(best.normal, local_up);
@@ -203,6 +203,7 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
         normal: best.normal,
         view: -rd,
         cam_dist: best.t,
+        sun_texels: 0.0,   // a marched hit: its level from its distance
         base_color: best.color,
         metallic: 0.0,
         roughness: clamp(best.roughness, 0.08, 1.0),
