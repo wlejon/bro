@@ -216,15 +216,16 @@ void SceneAtmosphere::beginFrame(SceneFrame& frame) {
     std::copy(a.mieScattering, a.mieScattering + 3, g.mie);
     g.mie[3] = a.scaleHeightM;
     std::copy(a.mieAbsorption, a.mieAbsorption + 3, g.mieAbsorb);
-    g.mieAbsorb[3] = 0.0f;
+    // The disc's light (discLitFrom) in the three spare lanes.
+    g.mieAbsorb[3] = a.discLitFrom[0];
     std::copy(a.mieG, a.mieG + 3, g.mieG);
-    g.mieG[3] = 0.0f;
+    g.mieG[3] = a.discLitFrom[1];
     std::copy(a.ozone, a.ozone + 3, g.ozone);
     g.ozone[3] = a.ozoneCenter;
     g.shell[0] = a.planetRadius;
     g.shell[1] = a.planetRadius + a.thickness;
     g.shell[2] = std::max(a.ozoneWidth, 1.0f);
-    g.shell[3] = 0.0f;
+    g.shell[3] = a.discLitFrom[2];
     std::copy(a.groundAlbedo, a.groundAlbedo + 3, g.ground);
     g.ground[3] = static_cast<float>(sunLight);
     seaLevel_ = a.seaLevel;

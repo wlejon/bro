@@ -62,7 +62,21 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
         let cos_alpha = cos(alpha);
         if (c > cos_alpha) {
             let x = clamp(acos(min(c, 1.0)) / alpha, 0.0, 1.0);
-            let limb = (1.0 - SUN_LIMB_U * (1.0 - sqrt(1.0 - x * x))) / (1.0 - SUN_LIMB_U / 3.0);
+            var limb: f32 = (1.0 - SUN_LIMB_U * (1.0 - sqrt(1.0 - x * x))) / (1.0 - SUN_LIMB_U / 3.0);
+            let lit_from = vec3<f32>(atm.mie_absorb.w, atm.mie_g.w, atm.shell.w);
+            if (dot(lit_from, lit_from) > 0.5) {
+                // A moon: the sphere's point under this ray (its offset across
+                // the disc, x of the radius, its normal back towards the eye),
+                // lit by lit_from, a full disc's total the illuminance (the
+                // mean of its light over a disc lit from behind the eye is
+                // 2/3), the unlit side faintly by the earthshine.
+                let sd = atm.sun_dir.xyz;
+                let perp = rd - sd * c;
+                let pl = length(perp);
+                let u = pl > 0.0000001 ? perp * (x / pl) : vec3<f32>(0.0);
+                let n = u - sd * sqrt(max(1.0 - x * x, 0.0));
+                limb = 1.5 * max(dot(n, lit_from), 0.0) + 0.004;
+            }
             let l = e / (atmosphere::PI * alpha * alpha) * limb;
             col += l * atmosphere::transmittance_ray(atm, lighting::atm_transmittance, lighting::linear, ro, rd);
         }

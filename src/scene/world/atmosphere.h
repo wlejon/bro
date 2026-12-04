@@ -38,6 +38,10 @@ struct AtmosphereParams {
     float sunColor[3] = {1.0f, 1.0f, 1.0f};
     bool  sunColorExplicit = false;
     float sunAngularRadius = 0.004675f;   // radians; the real sun (0.2678 degrees)
+    // The direction towards the light the disc is lit by: the disc drawn as
+    // a sphere so lit (a moon in the sun's place, its phase). Zero: it shines
+    // itself, limb-darkened (the sun).
+    float discLitFrom[3] = {0.0f, 0.0f, 0.0f};
 
     float planetRadius = 6360000.0f;   // metres
     float thickness    = 100000.0f;    // metres of air above the surface

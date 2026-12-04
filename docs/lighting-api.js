@@ -248,6 +248,7 @@
  * @property {Array<number>} [sunColor]  With sunIntensity, pins the sun's illuminance above the air (sunColor * sunIntensity).
  * @property {number} [sunIntensity]
  * @property {number} [sunAngularRadius]  Radians (default 0.004675, the real sun's): its disc, and its shadows' penumbra (twice this a metre of a caster's height over the ground).
+ * @property {Array<number>} [discLitFrom]  [x, y, z] towards the light the disc is lit by: the disc drawn as a sphere so lit, for a moon in the sun's place (the light the Moon at night, `discLitFrom` the real sun's direction: its phase and the crescent's tilt follow), its unlit side faint with earthshine, a full disc as bright in total as the sun's. Omitted, the disc shines itself, limb-darkened.
  */
 
 /**

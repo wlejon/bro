@@ -743,6 +743,13 @@ Value sgSetAtmosphere(Value self, std::span<const Value> a) {
             }
         }
         readOpt("sunAngularRadius", atmo.sunAngularRadius, 1e-4f, 0.5f);
+
+        std::vector<double> litVec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "discLitFrom"), litVec) && litVec.size() >= 3) {
+            const double n = std::sqrt(litVec[0] * litVec[0] + litVec[1] * litVec[1] + litVec[2] * litVec[2]);
+            if (std::isfinite(n) && n > 1e-9)
+                for (size_t k = 0; k < 3; ++k) atmo.discLitFrom[k] = static_cast<float>(litVec[k] / n);
+        }
     }
 
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setAtmosphere(atmo);
