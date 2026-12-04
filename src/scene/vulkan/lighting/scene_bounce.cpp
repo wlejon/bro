@@ -32,7 +32,6 @@ constexpr VkDeviceSize kProbeBytes = static_cast<VkDeviceSize>(SceneBounce::kLev
 struct alignas(16) BounceBlockGpu {
     float viewProj[16];
     float invViewProj[16];
-    float rotation[16];
     float params[4];
     float levels[3 * SceneBounce::kLevels][4];
     float probeFirst[SceneBounce::kLevels][4];
@@ -47,34 +46,6 @@ float probeTagBase(const SceneBounce::Window& w) {
     int64_t packed = 0;
     for (int a = 0; a < 3; ++a) packed |= mod(floorDiv(w.origin[a], 4), 256) << (8 * a);
     return static_cast<float>(packed);
-}
-
-uint32_t hash(uint32_t x) {
-    x ^= x >> 16;
-    x *= 0x7feb352dU;
-    x ^= x >> 15;
-    x *= 0x846ca68bU;
-    x ^= x >> 16;
-    return x;
-}
-
-// A rotation that turns the probes' rays each update, so their few
-// directions cover the sphere over the updates the history blends.
-void rayTurn(uint32_t update, float out[16]) {
-    const float u1 = static_cast<float>(hash(update) & 0xffff) / 65535.0f;
-    const float u2 = static_cast<float>(hash(update + 7919u) & 0xffff) / 65535.0f;
-    const float u3 = static_cast<float>(hash(update + 104729u) & 0xffff) / 65535.0f;
-    // A uniform random unit quaternion (Shoemake).
-    const float a = std::sqrt(1.0f - u1), b = std::sqrt(u1);
-    const float x = a * std::sin(6.2831853f * u2), y = a * std::cos(6.2831853f * u2);
-    const float z = b * std::sin(6.2831853f * u3), w = b * std::cos(6.2831853f * u3);
-    const float m[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w),     2 * (x * z - y * w),
-                        2 * (x * y - z * w),     1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
-                        2 * (x * z + y * w),     2 * (y * z - x * w),     1 - 2 * (x * x + y * y)};
-    std::memset(out, 0, 16 * sizeof(float));
-    for (int c = 0; c < 3; ++c)
-        for (int r = 0; r < 3; ++r) out[c * 4 + r] = m[c * 3 + r];
-    out[15] = 1.0f;
 }
 
 }  // namespace
@@ -223,7 +194,6 @@ void PassBounce::record(SceneFrame& frame) {
     std::memcpy(u.viewProj, view.relViewProj.data, sizeof(u.viewProj));
     const bromath::Mat4 inv = bromath::minverse(view.relViewProj);
     std::memcpy(u.invViewProj, inv.data, sizeof(u.invViewProj));
-    rayTurn(view.frameIndex, u.rotation);
     u.params[0] = static_cast<float>(frame.gpu.targets.width());
     u.params[1] = static_cast<float>(frame.gpu.targets.height());
     u.params[2] = static_cast<float>(view.frameIndex);

@@ -274,8 +274,11 @@
  * A sunlit red wall reddens the shaded floor in front of it, a lit street
  * lifts the shaded faces across it, and the light bounces again each frame.
  * Only what the camera has seen is gathered, and it keeps what it has seen
- * until its voxel leaves the window. Frames go on changing as the light
- * gathers, so a test comparing frames pixel for pixel turns the bounce off.
+ * until its voxel leaves the window. Each voxel keeps a running mean of
+ * what it has been seen to send out, and each probe casts the same rays on
+ * every update, so a still view settles over about a second. A test that
+ * compares frames pixel for pixel turns the bounce off, because the frames
+ * change while the light gathers.
  * Costs about 0.1 ms of GPU time a frame at 1080p.
  * @typedef {Object} BounceConfig
  * @property {number} [intensity=1]  Multiplies the bounced light; 0 turns it off.

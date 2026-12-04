@@ -50,6 +50,21 @@ if (!scene) {
     assert(reddened > grey * 0.05, `the red wall's light reddens the grey surfaces near it (${reddened} of ${grey} px)`);
     assert(nonFinite === 0, `no pixel turns black or white with the bounce (${nonFinite} px)`);
 
+    // Settled, a still view holds still: the voxels keep running means and
+    // the probes cast the same rays every update, so nothing shimmers.
+    for (let i = 0; i < 120; i++) { advanceTime(16); flush(); }
+    const a = scene.captureFrame();
+    advanceTime(16); flush();
+    const b = scene.captureFrame();
+    let changed = 0;
+    for (let i = 0; i < a.data.length; i += 4) {
+        const d = Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) +
+                  Math.abs(a.data[i + 2] - b.data[i + 2]);
+        if (d > 6) changed++;
+    }
+    console.log(`changed between settled frames: ${changed} px`);
+    assert(changed <= a.data.length / 4 / 500, `a settled still view holds still (${changed} px changed)`);
+
     // Turned off again, the frame is as it was before it was on.
     scene.setBounce(false);
     settle();
