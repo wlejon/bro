@@ -407,8 +407,15 @@ VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layou
     const double t0 = stalls::nowMs();
     VkResult res = vkCreateGraphicsPipelines(device, render::VulkanPipelineCache::forDevice(device), 1,
                                              &pipelineInfo, nullptr, &pipeline);
-    stalls::notePipeline(stalls::nowMs() - t0);
-    pipeline_async::notePipelineBuilt(stalls::nowMs() - t0);
+    const double ms = stalls::nowMs() - t0;
+    stalls::notePipeline(ms);
+    pipeline_async::notePipelineBuilt(ms);
+    if (ms >= 500.0) {
+        std::string entries;
+        for (const std::string& e : stageEntryNames_) entries += (entries.empty() ? "" : " / ") + e;
+        LOG_INFO("scene pipeline built in %.0f ms: %s (%s)", ms, label_.empty() ? "graphics" : label_.c_str(),
+                 entries.c_str());
+    }
     if (res != VK_SUCCESS) {
         LOG_ERROR("SceneVkPipelineBuilder: Failed to create graphics pipeline: %d", res);
         return VK_NULL_HANDLE;
