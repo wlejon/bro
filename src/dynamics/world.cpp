@@ -20,6 +20,14 @@ World::World() : impl_(std::make_unique<Impl>()) {
 }
 
 World::~World() {
+    if (impl_->stepper.joinable()) {
+        {
+            std::lock_guard<std::mutex> lock(impl_->stepMutex);
+            impl_->stopStepper = true;
+        }
+        impl_->stepCv.notify_all();
+        impl_->stepper.join();  // (after the step in flight, if one is)
+    }
     impl_->structures.clear();
     if (b3World_IsValid(impl_->world)) b3DestroyWorld(impl_->world);
     for (BodyRec& r : impl_->bodies) {
@@ -287,6 +295,53 @@ void World::removeBody(std::uint32_t body) {
 }
 
 void World::step(float dt, int substeps) {
+    join();
+    stepNow(dt, substeps);
+}
+
+void World::stepAsync(float dt, int substeps) {
+    join();
+    Impl& s = *impl_;
+    if (!s.stepper.joinable()) {
+        s.stepper = std::thread([&s, this] {
+            std::unique_lock<std::mutex> lock(s.stepMutex);
+            for (;;) {
+                s.stepCv.wait(lock, [&s] { return s.stepAsked || s.stopStepper; });
+                if (s.stepAsked) {
+                    s.stepAsked = false;
+                    const float dt = s.askedDt;
+                    const int substeps = s.askedSubsteps;
+                    lock.unlock();
+                    stepNow(dt, substeps);
+                    lock.lock();
+                    s.inFlight.store(false, std::memory_order_release);
+                    s.stepCv.notify_all();
+                    continue;
+                }
+                return;
+            }
+        });
+    }
+    {
+        std::lock_guard<std::mutex> lock(s.stepMutex);
+        s.askedDt = dt;
+        s.askedSubsteps = substeps;
+        s.stepAsked = true;
+        s.inFlight.store(true, std::memory_order_release);
+    }
+    s.stepCv.notify_all();
+}
+
+void World::join() {
+    Impl& s = *impl_;
+    if (!s.inFlight.load(std::memory_order_acquire)) return;
+    std::unique_lock<std::mutex> lock(s.stepMutex);
+    s.stepCv.wait(lock, [&s] { return !s.inFlight.load(std::memory_order_acquire); });
+}
+
+bool World::stepping() const { return impl_->inFlight.load(std::memory_order_acquire); }
+
+void World::stepNow(float dt, int substeps) {
     const auto t0 = std::chrono::steady_clock::now();
     if (!impl_->structures.empty()) {
         awake(impl_->awake);

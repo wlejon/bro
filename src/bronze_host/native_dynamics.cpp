@@ -107,11 +107,17 @@ bro::dynamics::BodyDesc parseBodyDesc(const char* what, ev::Value obj, const flo
 
 namespace dynamics_detail {
 
-bro::dynamics::World* worldOf(int32_t id) {
+bro::dynamics::World* worldInFlightOf(int32_t id) {
     if (!t_worlds) return nullptr;
     auto& t = *t_worlds;
     if (id < 0 || static_cast<std::size_t>(id) >= t.size()) return nullptr;
     return t[static_cast<std::size_t>(id)].get();
+}
+
+bro::dynamics::World* worldOf(int32_t id) {
+    World* w = worldInFlightOf(id);
+    if (w) w->join();
+    return w;
 }
 
 bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) {
@@ -595,6 +601,19 @@ void HostDynamicsWorld::step(std::optional<double> dt, std::optional<int32_t> su
     }
 }
 
+void HostDynamicsWorld::stepAsync(std::optional<double> dt, std::optional<int32_t> substeps) {
+    if (World* w = worldOf(worldId)) {
+        w->stepAsync(static_cast<float>(dt.value_or(1.0 / 60.0)), substeps.value_or(4));
+    }
+}
+
+void HostDynamicsWorld::join() { (void)worldOf(worldId); }
+
+bool HostDynamicsWorld::steppingGet() {
+    World* w = worldInFlightOf(worldId);
+    return w && w->stepping();
+}
+
 ev::Value HostDynamicsWorld::pose(int32_t body) {
     std::vector<float> v = {0, 0, 0, 0, 0, 0, 1};
     if (World* w = worldOf(worldId)) {
@@ -890,6 +909,9 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::setJointLimits>("setJointLimits")
         .method<&W::jointState>("jointState")
         .method<&W::step>("step")
+        .method<&W::stepAsync>("stepAsync")
+        .method<&W::join>("join")
+        .prop<&W::steppingGet>("stepping")
         .method<&W::pose>("pose")
         .method<&W::setPose>("setPose")
         .method<&W::velocity>("velocity")

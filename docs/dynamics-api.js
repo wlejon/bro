@@ -241,6 +241,29 @@ class World {
      */
     step(dt, substeps) {}
 
+    /**
+     * The same step on a thread of the world's own: returns at once, and the page draws
+     * while it runs (its structures' weighing and breaking with it). The world is the step's
+     * until it is done: any call into it (a read, an add, the next step) joins first, so
+     * nothing races it and what is read is the step's end; a step taken so is the same, bit
+     * for bit, as one taken by step(). A host stepping at a fixed rate begins each step where
+     * it would have taken it, and reads its results at the next one (a step behind, drawn
+     * between that step and the one before).
+     * @param {number} [dt=1/60] seconds
+     * @param {number} [substeps=4]
+     *
+     * @example
+     * // Each 60 Hz tick: what the last step did, the host's bodies driven, the next begun.
+     * readResults(w.moved());        // (joins the step in flight)
+     * w.moveTo(mech, pose, 1 / 60);
+     * w.stepAsync(1 / 60);
+     */
+    stepAsync(dt, substeps) {}
+    /** Waits for the step in flight (stepAsync), if one is. */
+    join() {}
+    /** Whether a step is in flight, asked without waiting for it. @type {boolean} */
+    get stepping() {}
+
     /** @returns {Float32Array} [x, y, z, qx, qy, qz, qw] */
     pose(body) {}
     setPose(body, pose) {}

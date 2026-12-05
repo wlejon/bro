@@ -7,8 +7,12 @@
 #include "box3d/math_functions.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace bro::dynamics {
@@ -122,6 +126,16 @@ struct World::Impl {
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
     double stepMs = 0;
+
+    // World::stepAsync's thread, started by the first such step: it takes the step asked
+    // for (dt, substeps), runs it, and clears inFlight.
+    std::thread stepper;
+    std::mutex stepMutex;
+    std::condition_variable stepCv;
+    std::atomic<bool> inFlight{false};
+    bool stepAsked = false, stopStepper = false;
+    float askedDt = 0;
+    int askedSubsteps = 1;
 
     // A contact of a structure's body, before it is solved: the structure says whether
     // the other is stopped by it.

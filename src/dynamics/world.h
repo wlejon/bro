@@ -215,6 +215,14 @@ public:
     void jointState(std::uint32_t joint, float out[4]) const;
 
     void step(float dt, int substeps);
+    // The same step on a thread of this world's own: it returns at once, and the world is
+    // the step's until it is done, the caller drawing a frame or two meanwhile. join() waits
+    // for it (returning at once with none in flight); a caller joins before anything else it
+    // asks of the world (bro.dynamics's binding joins on every call). step() joins first, and
+    // a step taken here is the same, bit for bit, as one taken by step().
+    void stepAsync(float dt, int substeps);
+    void join();
+    bool stepping() const;
 
     Pose pose(std::uint32_t body) const;
     void setPose(std::uint32_t body, const Pose& pose);
@@ -283,6 +291,8 @@ public:
     Counts counts() const;
 
 private:
+    void stepNow(float dt, int substeps);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

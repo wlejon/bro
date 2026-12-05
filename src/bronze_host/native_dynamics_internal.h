@@ -22,7 +22,11 @@ inline int32_t namedId(std::uint32_t id) {
     return id == bro::dynamics::kWorld ? -1 : static_cast<int32_t>(id);
 }
 
+// The world named `id` on this thread, its step in flight (World::stepAsync) waited for:
+// every use of a world from script goes through here, so none races its step.
 bro::dynamics::World* worldOf(int32_t id);
+// The same without waiting: only for asking whether it is stepping.
+bro::dynamics::World* worldInFlightOf(int32_t id);
 bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId);
 
 bronze::embed::Value makeF32Array(const std::vector<float>& v);
@@ -118,6 +122,9 @@ struct HostDynamicsWorld {
     void setJointLimits(int32_t joint, double lower, double upper, std::optional<bool> enabled);
     bronze::embed::Value jointState(int32_t joint);
     void step(std::optional<double> dt, std::optional<int32_t> substeps);
+    void stepAsync(std::optional<double> dt, std::optional<int32_t> substeps);
+    void join();
+    bool steppingGet();
     bronze::embed::Value pose(int32_t body);
     void setPose(int32_t body, bronze::embed::Value poseVal);
     bronze::embed::Value velocity(int32_t body);
