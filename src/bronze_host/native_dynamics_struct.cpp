@@ -11,6 +11,7 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ev = bronze::embed;
@@ -301,6 +302,108 @@ ev::Value HostDynamicsStructure::moved() {
     return makeF32Array(v);
 }
 
+// The cells the last step moved, written into rows of the caller's (a picture's instance
+// data): see docs/dynamics-api.js.
+ev::Value HostDynamicsStructure::writeMoved(ev::Value rowsV, ev::Value layout) {
+    const char* pre = "Structure.writeMoved";
+    if (!ev::isTypedArray(rowsV)) ev::throwTypeError(std::string(pre) + " takes a Float32Array of rows");
+    const auto info = ev::typedArrayInfo(rowsV);
+    if (!info.data || info.elementKind != ev::elements::Float32)
+        ev::throwTypeError(std::string(pre) + " takes a Float32Array of rows");
+    float* rows = reinterpret_cast<float*>(info.data);
+    const std::size_t len = info.elementCount;
+    auto num = [](ev::Value o, const char* k, double d) {
+        if (!ev::isObject(o)) return d;
+        const ev::Value v = ev::getProperty(o, k);
+        return ev::isNumber(v) ? ev::toDouble(v) : d;
+    };
+    const long stride = static_cast<long>(num(layout, "stride", 0));
+    if (stride <= 0) ev::throwTypeError(std::string(pre) + ": { stride } is a row's floats, more than 0");
+    const long first = static_cast<long>(num(layout, "first", 0));
+    const long pos = static_cast<long>(num(layout, "position", -1));
+    const long rot = static_cast<long>(num(layout, "rotation", -1));
+    const ev::Value prevV = ev::isObject(layout) ? ev::getProperty(layout, "previous") : ev::undefined();
+    const long prevPos = static_cast<long>(num(prevV, "position", -1));
+    const long prevRot = static_cast<long>(num(prevV, "rotation", -1));
+    const double bin = num(layout, "bins", 0);
+    if ((pos >= 0 && pos + 3 > stride) || (rot >= 0 && rot + 4 > stride) || (prevPos >= 0 && prevPos + 3 > stride) ||
+        (prevRot >= 0 && prevRot + 4 > stride) || (prevPos >= 0 && pos < 0) || (prevRot >= 0 && rot < 0))
+        ev::throwTypeError(std::string(pre) + ": a field outside its row, or a previous one without its current");
+
+    bro::dynamics::Structure* s = structureOf(worldId, structureId);
+    if (!s) return ev::null();
+    const auto& moved = s->moved();
+    const auto& cells = s->cells();
+    auto rowOf = [&](std::uint32_t c) -> float* {
+        const long k = first + static_cast<long>(c);
+        if (k < 0) return nullptr;
+        const std::size_t r = static_cast<std::size_t>(k) * static_cast<std::size_t>(stride);
+        return r + static_cast<std::size_t>(stride) <= len ? rows + r : nullptr;
+    };
+    long lo = -1, hi = -1;
+    auto touch = [&](std::uint32_t c) {
+        const long k = first + static_cast<long>(c);
+        if (lo < 0 || k < lo) lo = k;
+        if (k + 1 > hi) hi = k + 1;
+    };
+    // What was drawn now is drawn from: the cells written last time (some stopped since) and
+    // those written now.
+    if (prevPos >= 0 || prevRot >= 0) {
+        auto keep = [&](std::uint32_t c) {
+            float* r = rowOf(c);
+            if (!r) return;
+            if (prevPos >= 0) for (int i = 0; i < 3; ++i) r[prevPos + i] = r[pos + i];
+            if (prevRot >= 0) for (int i = 0; i < 4; ++i) r[prevRot + i] = r[rot + i];
+            touch(c);
+        };
+        for (std::uint32_t c : written) keep(c);
+        for (const auto& m : moved) keep(m.cell);
+    }
+    written.clear();
+    float mn[3] = {INFINITY, INFINITY, INFINITY}, mx[3] = {-INFINITY, -INFINITY, -INFINITY};
+    std::vector<float> bins;  // x and z cells, then the sums of x y z, then the count
+    std::unordered_map<std::int64_t, std::uint32_t> binOf;
+    for (const auto& m : moved) {
+        float* r = rowOf(m.cell);
+        if (!r || m.cell >= cells.size()) continue;
+        const float* p = m.pose.p;
+        if (pos >= 0) for (int i = 0; i < 3; ++i) r[pos + i] = p[i];
+        if (rot >= 0) {
+            // Its turn from how it was built: q * conj(q0).
+            const float* q = m.pose.q;
+            const float* b = cells[m.cell].pose.q;
+            const float bx = -b[0], by = -b[1], bz = -b[2], bw = b[3];
+            r[rot + 0] = q[3] * bx + q[0] * bw + q[1] * bz - q[2] * by;
+            r[rot + 1] = q[3] * by - q[0] * bz + q[1] * bw + q[2] * bx;
+            r[rot + 2] = q[3] * bz + q[0] * by - q[1] * bx + q[2] * bw;
+            r[rot + 3] = q[3] * bw - q[0] * bx - q[1] * by - q[2] * bz;
+        }
+        written.push_back(m.cell);
+        touch(m.cell);
+        for (int i = 0; i < 3; ++i) { mn[i] = std::min(mn[i], p[i]); mx[i] = std::max(mx[i], p[i]); }
+        if (bin > 0) {
+            const std::int64_t ix = static_cast<std::int64_t>(std::floor(p[0] / bin));
+            const std::int64_t iz = static_cast<std::int64_t>(std::floor(p[2] / bin));
+            const std::int64_t key = (ix << 32) ^ (iz & 0xffffffff);
+            auto [it, fresh] = binOf.try_emplace(key, static_cast<std::uint32_t>(bins.size()));
+            const std::uint32_t at = it->second;
+            if (fresh) bins.insert(bins.end(), {static_cast<float>(ix), static_cast<float>(iz), 0, 0, 0, 0});
+            bins[at + 2] += p[0];
+            bins[at + 3] += p[1];
+            bins[at + 4] += p[2];
+            bins[at + 5] += 1;
+        }
+    }
+    ev::ObjectBuilder o;
+    o.set("count", static_cast<double>(written.size()));
+    o.set("lo", static_cast<double>(lo < 0 ? 0 : lo));
+    o.set("hi", static_cast<double>(hi < 0 ? 0 : hi));
+    o.set("bounds", makeF32Array(written.empty() ? std::vector<float>{}
+                                                 : std::vector<float>{mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]}));
+    if (bin > 0) o.set("bins", makeF32Array(bins));
+    return o.build();
+}
+
 ev::Value HostDynamicsStructure::crushed() {
     std::vector<int32_t> v;
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
@@ -469,6 +572,7 @@ void installDynamicsStructureClass() {
         .prop<&S::cellsGet>("cells")
         .method<&S::state>("state")
         .method<&S::moved>("moved")
+        .method<&S::writeMoved>("writeMoved")
         .method<&S::crushed>("crushed")
         .method<&S::bared>("bared")
         .method<&S::raycast>("raycast")

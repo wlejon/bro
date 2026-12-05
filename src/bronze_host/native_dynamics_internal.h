@@ -43,6 +43,8 @@ struct HostDynamicsStructure {
     int32_t worldId = -1;
     int32_t structureId = -1;
     bronze::embed::Persistent* cachedCells = nullptr;
+    // The cells writeMoved last wrote (their previous pose is caught up at the next call).
+    std::vector<uint32_t> written;
 
     HostDynamicsStructure() = default;
     HostDynamicsStructure(int32_t w, int32_t s) : worldId(w), structureId(s) {}
@@ -52,6 +54,7 @@ struct HostDynamicsStructure {
     bronze::embed::Value cellsGet();
     bronze::embed::Value state();
     bronze::embed::Value moved();
+    bronze::embed::Value writeMoved(bronze::embed::Value rows, bronze::embed::Value layout);
     bronze::embed::Value crushed();
     bronze::embed::Value bared();
     bronze::embed::Value raycast(bronze::embed::Value origin, bronze::embed::Value direction,

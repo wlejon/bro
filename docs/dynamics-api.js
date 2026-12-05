@@ -548,6 +548,38 @@ class Structure {
     moved() {}
 
     /**
+     * moved(), written straight into a picture's rows (instance data) with no
+     * per-cell work in script: cell c's row starts at float
+     * `(first + c) * stride`; its position (3 floats) goes at `position`, and
+     * at `rotation` (4) its turn from how it was built, q * conj(q0) (q0 its
+     * frame's rotation, so a cell drawn by its frame's box shape is turned by
+     * it). With `previous`, a row's position and rotation are first copied to
+     * previous.position / previous.rotation, for the cells written now and for
+     * those written by the last call that have stopped since. A picture drawn
+     * between the last two steps then has both. Call it once after each step.
+     * A row that does not fit in `rows` is skipped.
+     *
+     * Returns `count` (cells written), `lo`..`hi` (the rows touched, hi past
+     * the last; 0..0 for none), `bounds` (the moved cells' min xyz, max xyz;
+     * empty for none) and, with `bins` (metres), `bins`: six numbers for each
+     * grid square of that size, on x and z, that moved cells lie in: its x and
+     * z index, the sums of their x, y and z, and their count.
+     *
+     * @param {Float32Array} rows
+     * @param {{stride: number, first?: number, position?: number, rotation?: number,
+     *          previous?: {position?: number, rotation?: number}, bins?: number}} layout
+     * @returns {{count: number, lo: number, hi: number, bounds: Float32Array, bins?: Float32Array}|null}
+     *   null once the structure is gone
+     * @example
+     *   // 20 floats a row: position at 4, rotation at 12, the last step's at 8 and 16
+     *   w.step(1 / 60);
+     *   const r = wall.writeMoved(rows, { stride: 20, position: 4, rotation: 12,
+     *                                     previous: { position: 8, rotation: 16 } });
+     *   if (r.hi > r.lo) upload(rows, r.lo, r.hi);
+     */
+    writeMoved(rows, layout) {}
+
+    /**
      * The dents it has taken, in the order it took them, from the `from`th
      * (default 0), eight numbers each: the point as built (3), the reach R,
      * the way in (3, unit), the depth D. A dent moves a point x as built by
