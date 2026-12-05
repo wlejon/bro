@@ -802,6 +802,31 @@ class Solid {
      */
     addJoint(o) {}
 
+    /**
+     * Many boxes at once (a building's members): a row of 11 floats a box, position 3,
+     * rotation 4 (x, y, z, w), half 3, mass; each `asleep` and of `friction` as given.
+     * @param {Float32Array} rows
+     * @param {{asleep?: boolean, friction?: number}} [o]
+     * @returns {number} the first box's body; the rest follow it, one apart
+     * @example
+     * const first = s.addBoxes(new Float32Array([0, 2, 0, 0, 0, 0, 1, 2, 2, 2, 19000,
+     *                                            0, 6, 0, 0, 0, 0, 1, 2, 2, 2, 19000]), { asleep: true });
+     */
+    addBoxes(rows, o) {}
+
+    /**
+     * Many joints at once: `pairs` the bodies, `stride` ints a joint (2; a and b first, each
+     * plus `base`), and `params` 9 floats a joint: at 3, compression, tension, shear, torque,
+     * give, bend (none left unset).
+     * @param {Int32Array} pairs
+     * @param {Float32Array} params
+     * @param {{stride?: number, base?: number}} [o]
+     * @returns {number} the first joint; the rest follow it, one apart
+     * @example
+     * s.addJoints(new Int32Array([0, 1]), new Float32Array([0, 4, 0, 1e7, 1e6, 1e6, 2e6, 0.5, 0.25]), { base: first });
+     */
+    addJoints(pairs, params, o) {}
+
     /** `dt` s on. */
     step(dt) {}
 

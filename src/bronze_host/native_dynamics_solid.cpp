@@ -97,6 +97,79 @@ struct HostSolid {
         return static_cast<int32_t>(id);
     }
 
+    // addBoxes(rows, {asleep, friction}?): a box a row of 11 floats (position 3, rotation 4,
+    // half 3, mass); the first's body (the rest follow it, one apart).
+    int32_t addBoxes(ev::Value rows, std::optional<ev::Value> options) {
+        Solid& s = get("addBoxes");
+        if (!ev::isTypedArray(rows)) ev::throwTypeError("Solid.addBoxes: rows is a Float32Array");
+        const auto info = ev::typedArrayInfo(rows);
+        if (!info.data || info.elementKind != ev::elements::Float32 || info.elementCount % 11)
+            ev::throwTypeError("Solid.addBoxes: rows is a Float32Array of 11 floats a box");
+        const float* r = reinterpret_cast<const float*>(info.data);
+        const std::size_t n = info.elementCount / 11;
+        bro::dynamics::SolidBoxDesc d;
+        d.friction = options ? static_cast<float>(num(*options, "friction", 0.6)) : 0.6f;
+        if (options && ev::isObject(*options)) {
+            const ev::Value asleep = ev::getProperty(*options, "asleep");
+            d.asleep = ev::isBool(asleep) && ev::toBool(asleep);
+        }
+        for (std::size_t i = 0; i < n * 11; i++)
+            if (!std::isfinite(r[i])) ev::throwTypeError("Solid.addBoxes: every number must be finite");
+        for (std::size_t i = 0; i < n; i++)
+            if (r[i * 11 + 10] < 0) ev::throwRangeError("Solid.addBoxes: mass must be 0 (fixed) or more");
+        int32_t first = static_cast<int32_t>(s.bodyCount());
+        for (std::size_t i = 0; i < n; i++, r += 11) {
+            std::copy(r, r + 3, d.p);
+            std::copy(r + 3, r + 7, d.q);
+            std::copy(r + 7, r + 10, d.half);
+            d.mass = r[10];
+            s.addBox(d);
+        }
+        return first;
+    }
+
+    // addJoints(pairs, params, {stride, base}?): a joint a pair of bodies (pairs: an
+    // Int32Array, `stride` ints a joint, a and b first, each plus `base`) and a row of
+    // params (a Float32Array, 9 a joint: at 3, compression, tension, shear, torque, give,
+    // bend); the first's id (the rest follow it, one apart).
+    int32_t addJoints(ev::Value pairs, ev::Value params, std::optional<ev::Value> options) {
+        Solid& s = get("addJoints");
+        if (!ev::isTypedArray(pairs) || !ev::isTypedArray(params)) ev::throwTypeError("Solid.addJoints: an Int32Array of pairs and a Float32Array of params");
+        const auto pi = ev::typedArrayInfo(pairs), qi = ev::typedArrayInfo(params);
+        const int stride = options ? static_cast<int>(num(*options, "stride", 2)) : 2;
+        const double base = options ? num(*options, "base", 0) : 0;
+        if (stride < 2) ev::throwRangeError("Solid.addJoints: stride is 2 or more");
+        if (!pi.data || pi.elementKind != ev::elements::Int32 || !qi.data || qi.elementKind != ev::elements::Float32 ||
+            pi.elementCount % stride || qi.elementCount != pi.elementCount / stride * 9)
+            ev::throwTypeError("Solid.addJoints: `stride` ints and 9 floats a joint");
+        const auto* p = reinterpret_cast<const int32_t*>(pi.data);
+        const float* q = reinterpret_cast<const float*>(qi.data);
+        const std::size_t n = pi.elementCount / stride, bodies = s.bodyCount();
+        for (std::size_t i = 0; i < n * 9; i++)
+            if (!std::isfinite(q[i])) ev::throwTypeError("Solid.addJoints: every number must be finite");
+        for (std::size_t i = 0; i < n; i++) {
+            const double a = p[i * stride] + base, b = p[i * stride + 1] + base;
+            if (!(a >= 0 && b >= 0 && a < static_cast<double>(bodies) && b < static_cast<double>(bodies) && a != b))
+                ev::throwRangeError("Solid.addJoints: a and b are two bodies of the solid");
+        }
+        int32_t first = -1;
+        for (std::size_t i = 0; i < n; i++, q += 9) {
+            bro::dynamics::SolidJointDesc d;
+            d.a = static_cast<std::uint32_t>(p[i * stride] + base);
+            d.b = static_cast<std::uint32_t>(p[i * stride + 1] + base);
+            std::copy(q, q + 3, d.at);
+            d.compression = q[3];
+            d.tension = q[4];
+            d.shear = q[5];
+            d.torque = q[6];
+            d.give = q[7];
+            d.bend = q[8];
+            const auto id = static_cast<int32_t>(s.addJoint(d));
+            if (first < 0) first = id;
+        }
+        return first < 0 ? static_cast<int32_t>(s.jointCount()) : first;
+    }
+
     void step(double dt) { get("step").step(static_cast<float>(dt)); }
 
     // poses(out?, first = 0, count = all from first)
@@ -233,6 +306,8 @@ void installSolidClass(ev::Value dynamics) {
         .prop<&S::groundGet>("ground")
         .method<&S::addBox>("addBox")
         .method<&S::addJoint>("addJoint")
+        .method<&S::addBoxes>("addBoxes")
+        .method<&S::addJoints>("addJoints")
         .method<&S::step>("step")
         .method<&S::poses>("poses")
         .method<&S::awakeBodies>("awakeBodies")

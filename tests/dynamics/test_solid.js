@@ -5,7 +5,8 @@
 // - ground heights laid over the plane: their height and normal, boxes resting on a step,
 //   on a slope (held by friction) and on the plane off the patch;
 // - a joint carries the weight hung from it; one made weaker than the weight gives, and
-//   breaks once it has given its give, named by broken();
+//   breaks once it has given its give, named by broken(); the same added at once
+//   (addBoxes, addJoints);
 // - a tower of sleeping 4 m sections (columns strong pushed together, every joint weaker
 //   sheared or pulled apart) struck at 40 m/s by a 40 t block: the block is stopped, the
 //   sections it struck are left dented in (the joints about them gave and stay given), and
@@ -95,6 +96,20 @@ function near(a, b, eps, msg) {
     assert(brokeAt > 0, 'a weak one gives, then breaks (step ' + brokeAt + ')');
     assert(s.pose(weak)[1] < 15, 'and what it held falls');
     s.destroy();
+    // The same added at once: a post, a box held from it, a box held weaker; the joints of
+    // the pairs (post, held) and (post, weak), by their indices from the first.
+    const t = bro.dynamics.createSolid();
+    const first = t.addBoxes(new Float32Array([
+        0, 20, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 0,
+        0, 19, 0, 0, 0, 0, 1, 0.5, 0.5, 0.5, 100,
+        0, 19, 2, 0, 0, 0, 1, 0.5, 0.5, 0.5, 100]));
+    const jf = t.addJoints(new Int32Array([0, 1, 9, 0, 2, 9]), new Float32Array([
+        0, 19.5, 0, 3000, 3000, 3000, 3000, 0.5, 0.5,
+        0, 19.5, 2, 500, 500, 500, 3000, 0.3, 0.5]), { stride: 3, base: first });
+    for (let i = 0; i < 120; i++) t.step(1 / 60);
+    near(t.pose(first + 1)[1], 19, 0.01, 'added at once, the strong joint holds');
+    assert(t.joint(jf + 1).broken && t.pose(first + 2)[1] < 15, 'and the weak one breaks, and what it held falls');
+    t.destroy();
     console.log('PASS hold, give, break');
 }
 
