@@ -36,8 +36,12 @@ namespace {
 constexpr float kWakeSpeed2 = 1.0f;   // (m/s)^2: a body joined to a sleeper moving this fast wakes it
 constexpr float kWakeGive = 0.002f;   // m (or rad) a joint gives in a step that wakes the sleeper it holds
 constexpr float kSleepSpeed2 = 0.01f; // (m/s)^2 and (rad/s)^2 under which a body is still
+constexpr float kStillMove = 0.005f;  // m a body moves from where it came still, and is still
+constexpr float kStillTurn = 0.005f;  // rad it turns, and is still
 constexpr float kSleepTime = 0.4f;    // s a body and those joined to it are still before it sleeps
-constexpr float kPushSpeed = 1.0f;    // m/s at which bodies found already into each other are pushed apart
+constexpr float kElasticSlip = 0.003f;  // m a joint is held apart before it gives
+constexpr float kElasticTurn = 0.003f;  // rad a joint is held turned before it gives
+constexpr float kPushSpeed = 1.0f;   // m/s at which bodies found already into each other are pushed apart
 constexpr int kSpin = 20000;          // pauses a worker spins for the next run before it sleeps
 
 }  // namespace
@@ -129,7 +133,7 @@ Solid::~Solid() = default;
 
 std::uint32_t Solid::addBox(const SolidBoxDesc& d) {
     Body b;
-    b.p = Vec3{d.p[0], d.p[1], d.p[2]};
+    b.p = DVec3{d.p[0], d.p[1], d.p[2]};
     b.q = qnorm(Quat{d.q[0], d.q[1], d.q[2], d.q[3]});
     b.qPrev = b.q;
     b.v = Vec3{d.v[0], d.v[1], d.v[2]};
@@ -267,9 +271,12 @@ void Solid::Impl::solveJoint(std::uint32_t ji, float h2) {
             float full = 0;
             const float lam = correctTurn(j.b, j.a, rot, 0.0f, h2, j.torque * h2, &full);
             j.moment = std::max(j.moment, lam / h2);
-            if (full > lam && full > 0) {
-                // What it could not hold, it gives: the rest turned that far toward b.
-                const Vec3 left = rot * (1.0f - lam / full);
+            const float leftTurn = full > lam && full > 0 ? vlen(rot) * (1.0f - lam / full) : 0.0f;
+            if (leftTurn > kElasticTurn) {
+                // What it could not hold past its elastic reach, it gives: the rest turned that
+                // far toward b. (Within reach it is only bent, and corrected on: what a substep's
+                // one pass leaves of its neighbours' corrections is that small, and is not given.)
+                const Vec3 left = rot * ((1.0f - lam / full) * (1.0f - kElasticTurn / leftTurn));
                 const Quat given = turned(target, left * -1.0f);
                 j.rest = qnorm(qmul(qconjugate(A.q), given));
                 j.turn += vlen(left);
@@ -297,7 +304,10 @@ void Solid::Impl::solveJoint(std::uint32_t ji, float h2) {
                 j.force = std::max(j.force, lam / h2);
                 if (full > lam && full > 0) leftAll += corr * (1.0f - lam / full);
             }
-            if (vlen2(leftAll) > 0) {
+            const float leftSlip = vlen(leftAll);
+            if (leftSlip > kElasticSlip) {
+                // (Past its elastic reach only, as its turn.)
+                leftAll = leftAll * (1.0f - kElasticSlip / leftSlip);
                 j.rb = qrotate(qconjugate(B.q), qrotate(B.q, j.rb) - leftAll);
                 j.slip += vlen(leftAll);
                 j.gaveNow += vlen(leftAll);
@@ -706,8 +716,19 @@ void Solid::step(float dt) {
         }
         for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
             Body& b = I.bodies[I.islandBodies[isl.bodies + k]];
-            if (vlen2(b.v) < kSleepSpeed2 && vlen2(b.w) < kSleepSpeed2) b.still += dt;
-            else b.still = 0;
+            // Still while it is slow, or stays where it was when it came still: its speed alone
+            // is no measure, a substep's one pass leaving a standing tower's members a speed (g h
+            // for each storey the pass has not reached) that moves them nowhere.
+            if (b.still == 0) {
+                b.stillAt = b.p;
+                b.stillQ = b.q;
+            }
+            const bool slow = vlen2(b.v) < kSleepSpeed2 && vlen2(b.w) < kSleepSpeed2;
+            if (slow || (vlen2(b.p - b.stillAt) < kStillMove * kStillMove &&
+                         vlen2(rotationBetween(b.q, b.stillQ)) < kStillTurn * kStillTurn))
+                b.still += dt;
+            else
+                b.still = 0;
         }
     }
     // A body still long enough, with every awake body joined to it still as long, sleeps: held
@@ -757,7 +778,8 @@ void Solid::poses(float* out, std::uint32_t first, std::uint32_t count) const {
     const std::size_t end = std::min<std::size_t>(B.size(), static_cast<std::size_t>(first) + count);
     for (std::size_t i = first; i < end; i++) {
         const Body& b = B[i];
-        out[0] = b.p.x; out[1] = b.p.y; out[2] = b.p.z;
+        const Vec3 p = b.p.f();
+        out[0] = p.x; out[1] = p.y; out[2] = p.z;
         out[3] = b.q.x; out[4] = b.q.y; out[5] = b.q.z; out[6] = b.q.w;
         out += 7;
     }
@@ -811,7 +833,8 @@ float Solid::Impl::groundAt(float x, float z, Vec3& n) const {
 void Solid::pose(std::uint32_t body, float p[3], float q[4]) const {
     if (body >= impl_->bodies.size()) return;
     const Body& b = impl_->bodies[body];
-    p[0] = b.p.x; p[1] = b.p.y; p[2] = b.p.z;
+    const Vec3 at = b.p.f();
+    p[0] = at.x; p[1] = at.y; p[2] = at.z;
     q[0] = b.q.x; q[1] = b.q.y; q[2] = b.q.z; q[3] = b.q.w;
 }
 

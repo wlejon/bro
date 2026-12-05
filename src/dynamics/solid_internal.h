@@ -33,6 +33,28 @@ namespace solid {
 
 inline Vec3 mulDiag(Vec3 d, Vec3 v) { return {d.x * v.x, d.y * v.y, d.z * v.z}; }
 
+// Where a body is, in doubles: what a step moves it is added to it without rounding to a
+// float's spacing at a city's coordinates (60 um at 900 m), which, rounded, sets each body a
+// little off where its joints hold it every step, and what the joints pull back the next step
+// is a speed that never lets a standing building sleep. What is read from it is a float: the
+// way from one body to another, or from a body to a point.
+struct DVec3 {
+    double x = 0, y = 0, z = 0;
+    DVec3& operator+=(Vec3 v) {
+        x += v.x;
+        y += v.y;
+        z += v.z;
+        return *this;
+    }
+    Vec3 f() const { return Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}; }
+};
+inline Vec3 operator-(const DVec3& a, const DVec3& b) {
+    return Vec3{static_cast<float>(a.x - b.x), static_cast<float>(a.y - b.y), static_cast<float>(a.z - b.z)};
+}
+inline Vec3 operator-(Vec3 a, const DVec3& b) {
+    return Vec3{static_cast<float>(a.x - b.x), static_cast<float>(a.y - b.y), static_cast<float>(a.z - b.z)};
+}
+
 // Turned by the small rotation w (rad, world): q + 0.5 [w, 0] q, normalized. (After every
 // correction: left unnormalized over a substep's many, a light, long body turned far by each
 // (a roof strip 11 m long and 16 cm thick) grows its quaternion, rotates its levers longer
@@ -73,11 +95,12 @@ inline Vec3 rotationBetween(Quat a, Quat b) {
 }
 
 struct Body {
-    // Where it was at the step's start, and how far it has moved in the step: a substep's move
-    // (a body at rest falls 2 um in one of 1/2400 s) is far under a float's spacing at a city's
-    // coordinates (60 um at 900 m), so moves are kept apart from where it is, and added to it
-    // once the step is done.
-    Vec3 p{}, d{}, v{}, w{};
+    // Where it was at the step's start (in doubles), and how far it has moved in the step: a
+    // substep's move (a body at rest falls 2 um in one of 1/2400 s) is far under a float's
+    // spacing at a city's coordinates (60 um at 900 m), so moves are kept apart from where it
+    // is, and added to it once the step is done.
+    DVec3 p{};
+    Vec3 d{}, v{}, w{};
     Quat q{0, 0, 0, 1};
     Vec3 dPrev{};        // d at the substep's start
     Quat qPrev{0, 0, 0, 1};
@@ -91,6 +114,8 @@ struct Body {
     bool loose = false;  // no longer joined to anything fixed
     int held = 0;        // its joints not broken
     float still = 0;     // s it has hardly moved
+    DVec3 stillAt{};     // where it was, and how it was turned, when it came still
+    Quat stillQ{0, 0, 0, 1};
     bool wakeNext = false;
 };
 
@@ -244,8 +269,7 @@ struct Solid::Impl {
     void colour(std::size_t wide);
     void integrate(solid::Body& b, float h, Vec3 g);
     void settle(solid::Body& b, float h);
-    void solveJoint(std::uint32_t j, float h2);
-    // `pushed`: how far (m) a contact's first overlap may have been pushed out by this substep.
+    void solveJoint(std::uint32_t j, float h2);    // `pushed`: how far (m) a contact's first overlap may have been pushed out by this substep.
     void solveContact(solid::Contact& c, float h2, float pushed);
     // A joint broken in a solve, after: what collides, what wakes.
     void afterBreak(std::uint32_t j);

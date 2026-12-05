@@ -41,7 +41,7 @@ struct Obb {
 
 Obb obbOf(const Body& b, float skin = 0.0f) {
     Obb o;
-    o.c = b.p;
+    o.c = b.p.f();
     o.u[0] = qrotate(b.q, Vec3{1, 0, 0});
     o.u[1] = qrotate(b.q, Vec3{0, 1, 0});
     o.u[2] = qrotate(b.q, Vec3{0, 0, 1});

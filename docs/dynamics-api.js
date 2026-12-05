@@ -728,7 +728,9 @@ class Structure {
  * small steps; src/dynamics/solid.h), not Box3D. It is made for structures struck hard: a
  * joint holds two boxes as they were up to its strengths, gives past them and stays given, so
  * a building struck is left bent where it was hit, and breaks once it has given `give` metres
- * or turned `bend` radians.
+ * or turned `bend` radians. Within 3 mm (or 3 mrad) of its rest it is only held apart, not
+ * given: a structure standing, solved in one pass a substep, keeps its joints that close to
+ * their rest without any of them being loaded past its strengths.
  *
  * A joint's axis runs from `a`'s centre through the joint, along whichever of `a`'s own axes
  * is nearest (the face of `a` it is on). Along it the two are pushed together (`compression`)
@@ -740,7 +742,10 @@ class Structure {
  * standing building costs nothing until something comes at it. It wakes when a body moving
  * faster than 0.5 m/s comes into it, or when a joint to it gives 2 mm (or 0.002 rad) in a step
  * or what it is joined to moves faster than 1 m/s; awake, it sleeps once it and every awake
- * body joined to it have moved slower than 0.1 m/s for 0.4 s. Bodies no longer joined to
+ * body joined to it have stayed within 5 mm (and 5 mrad) of where they were for 0.4 s (by
+ * where they are, not their speed: a standing tower's members, solved in one pass a substep,
+ * keep a speed that moves them nowhere). Bodies are kept where they are in doubles, so this
+ * holds as well at a city's coordinates as at the origin. Bodies no longer joined to
  * anything fixed, through joints, wake and fall.
  *
  * A step finds the contacts, then the islands of awake bodies (joined by joints that hold, or
