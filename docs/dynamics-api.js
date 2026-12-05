@@ -747,7 +747,8 @@ class Structure {
  * touching); each island is solved through the step's substeps on its own, the islands at once
  * on `workers` threads. What is asleep or fixed is only read, so separate buildings struck,
  * and the pieces of one apart from each other, are solved side by side. An island of 128
- * bodies or more (a building coming down whole) is solved on all the workers itself: its
+ * bodies or more that is also more than an eighth of all that is awake (a building coming down
+ * whole, with little else moving) is solved on all the workers itself: its
  * joints and contacts coloured so that none of a colour moves the same body, each colour in
  * runs at once. The colours do not depend on the workers, so a step comes out the same for any
  * number of them.

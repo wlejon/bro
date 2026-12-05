@@ -13,7 +13,6 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -152,8 +151,7 @@ struct Solid::Impl {
     SolidDesc desc;
     std::vector<solid::Body> bodies;
     std::vector<solid::Joint> joints;
-    std::vector<std::vector<std::uint32_t>> jointsOf;   // each body's joints
-    std::unordered_set<std::uint64_t> joined;           // pairs an unbroken joint holds: they do not collide
+    std::vector<std::vector<std::uint32_t>> jointsOf;   // each body's joints (two joined by one that holds do not collide)
     std::vector<solid::Contact> contacts;
     std::vector<std::uint32_t> brokenNow;
     SolidCounts counts{};
@@ -167,6 +165,8 @@ struct Solid::Impl {
     std::vector<std::uint32_t> islandBodies, islandJoints, islandContacts;
     // Islands of this many bodies or more are solved wide (coloured, on all the workers).
     static constexpr std::uint32_t kWideIsland = 128;
+    static constexpr std::uint32_t kWideShare = 8;   // ...and more than this share of the awake bodies
+    std::uint32_t wideAt = kWideIsland;              // this step's
     static constexpr std::uint32_t kColours = 32;         // the colours; past them, one thread
     static constexpr std::uint32_t kBodyRun = 64;         // bodies a run, wide
     static constexpr std::uint32_t kConstraintRun = 32;   // joints or contacts a run, wide
@@ -196,11 +196,7 @@ struct Solid::Impl {
     std::vector<std::uint32_t> queue;
     std::uint32_t stamp = 0;
 
-    static constexpr float kCell = 4.0f;
-    static std::uint64_t pairKey(std::uint32_t a, std::uint32_t b) {
-        if (a > b) std::swap(a, b);
-        return (static_cast<std::uint64_t>(a) << 32) | b;
-    }
+    static constexpr float kCell = 8.0f;  // m, the resting bodies' cells
 
     float invMassOf(const solid::Body& b) const { return b.asleep ? 0.0f : b.invMass; }
     // (Taken as the body was turned at the start of the substep: it turns little within one.)

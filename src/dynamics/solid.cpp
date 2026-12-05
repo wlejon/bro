@@ -185,7 +185,6 @@ std::uint32_t Solid::addJoint(const SolidJointDesc& d) {
     I.jointsOf[d.b].push_back(id);
     I.bodies[d.a].held++;
     I.bodies[d.b].held++;
-    I.joined.insert(Impl::pairKey(d.a, d.b));
     return id;
 }
 
@@ -246,7 +245,6 @@ float Solid::Impl::correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, flo
 
 void Solid::Impl::afterBreak(std::uint32_t ji) {
     const Joint& j = joints[ji];
-    joined.erase(pairKey(j.a, j.b));
     bodies[j.a].held--;
     bodies[j.b].held--;
     brokenNow.push_back(ji);
@@ -565,7 +563,11 @@ void Solid::Impl::buildIslands() {
     for (std::uint32_t k = 0; k < islands.size(); k++) islandOrder[k] = k;
     const auto work = [&](std::uint32_t k) { return islands[k].bodyCount + islands[k].jointCount + islands[k].contactCount; };
     // (The wide ones first, then the most work first.)
-    const auto wideOf = [&](std::uint32_t k) { return islands[k].bodyCount >= kWideIsland; };
+    // An island is wide when it is large and more than a share of all that is awake: smaller,
+    // the islands solved one to a worker keep the workers as busy, with nothing to wait on.
+    // (The share is a constant, not the workers: the same islands go wide for any number.)
+    wideAt = std::max(kWideIsland, static_cast<std::uint32_t>(awakeList.size() / kWideShare));
+    const auto wideOf = [&](std::uint32_t k) { return islands[k].bodyCount >= wideAt; };
     std::sort(islandOrder.begin(), islandOrder.end(), [&](std::uint32_t x, std::uint32_t y) {
         if (wideOf(x) != wideOf(y)) return wideOf(x);
         return work(x) != work(y) ? work(x) > work(y) : x < y;
@@ -647,7 +649,7 @@ void Solid::step(float dt) {
     // The large islands one at a time, each on all the workers; then the rest at once, each
     // on one. (The order is largest first: the large ones lead it.)
     std::size_t wide = 0;
-    while (wide < I.islandOrder.size() && I.islands[I.islandOrder[wide]].bodyCount >= Impl::kWideIsland) wide++;
+    while (wide < I.islandOrder.size() && I.islands[I.islandOrder[wide]].bodyCount >= I.wideAt) wide++;
     if (wide) I.solveWide(wide, dt);
     const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[wide + k]], dt); };
     I.pool->run(static_cast<int>(I.islands.size() - wide), solve);

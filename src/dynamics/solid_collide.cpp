@@ -237,20 +237,29 @@ void Solid::Impl::collide(float dt) {
     if (bigMark.size() < bodies.size()) bigMark.resize(bodies.size(), 0);
     bigAwake.clear();
     const float inv = 1.0f / kAwakeCell;
-    for (const std::uint32_t i : awakeList) {
-        Body& b = bodies[i];
-        b.reach = extentOf(obbOf(b));
-        const Vec3 e = b.reach;
-        if (std::max(e.x, std::max(e.y, e.z)) + growOf(b) >= 0.5f * kAwakeCell) {
-            bigMark[i] = stepTag;
-            bigAwake.push_back(i);
-            continue;
+    // (Each body's bounds and cell on the workers; a big one's cell is marked ~0.)
+    awakeCells.resize(awakeList.size());
+    const std::function<void(int)> place = [&](int r) {
+        const std::size_t to = std::min(awakeList.size(), static_cast<std::size_t>(r + 1) * 256);
+        for (std::size_t k = static_cast<std::size_t>(r) * 256; k < to; k++) {
+            const std::uint32_t i = awakeList[k];
+            Body& b = bodies[i];
+            b.reach = extentOf(obbOf(b));
+            const Vec3 e = b.reach;
+            const bool big = std::max(e.x, std::max(e.y, e.z)) + growOf(b) >= 0.5f * kAwakeCell;
+            awakeCells[k] = {big ? ~std::uint64_t{0}
+                                 : cellKey(static_cast<int>(std::floor(b.p.x * inv)), static_cast<int>(std::floor(b.p.y * inv)),
+                                           static_cast<int>(std::floor(b.p.z * inv))),
+                             i};
         }
-        awakeCells.push_back({cellKey(static_cast<int>(std::floor(b.p.x * inv)), static_cast<int>(std::floor(b.p.y * inv)),
-                                      static_cast<int>(std::floor(b.p.z * inv))),
-                              i});
-    }
+    };
+    pool->run(static_cast<int>((awakeList.size() + 255) / 256), place);
     std::sort(awakeCells.begin(), awakeCells.end());
+    while (!awakeCells.empty() && awakeCells.back().first == ~std::uint64_t{0}) {
+        bigMark[awakeCells.back().second] = stepTag;
+        bigAwake.push_back(awakeCells.back().second);
+        awakeCells.pop_back();
+    }
 
     // The awake bodies in runs, each run's contacts found on a worker into its own list, the
     // lists then joined in order (the same contacts, in the same order, however many workers).
@@ -296,7 +305,16 @@ void Solid::Impl::collideRun(std::size_t from, std::size_t to, float dt, std::ve
         if (std::fabs(A.p.x - B.p.x) > A.reach.x + B.reach.x + g || std::fabs(A.p.y - B.p.y) > A.reach.y + B.reach.y + g ||
             std::fabs(A.p.z - B.p.z) > A.reach.z + B.reach.z + g)
             return;
-        if (joined.count(pairKey(i, j))) return;
+        // Joined by a joint that holds: they do not collide. (The shorter list of joints looked
+        // through.)
+        {
+            const bool fromA = jointsOf[i].size() <= jointsOf[j].size();
+            const std::uint32_t self = fromA ? i : j, other = fromA ? j : i;
+            for (const std::uint32_t ji : jointsOf[self]) {
+                const Joint& jt = joints[ji];
+                if (!jt.broken && (jt.a == other || jt.b == other)) return;
+            }
+        }
         const float skin = A.held > 0 && B.held > 0 ? kSkin : 0.0f;
         const Obb oa = obbOf(A, skin), ob = obbOf(B, skin);
         pts.clear();
@@ -331,14 +349,14 @@ void Solid::Impl::collideRun(std::size_t from, std::size_t to, float dt, std::ve
             const float inv = 1.0f / kAwakeCell;
             const int cx = static_cast<int>(std::floor(A.p.x * inv)), cy = static_cast<int>(std::floor(A.p.y * inv)),
                       cz = static_cast<int>(std::floor(A.p.z * inv));
+            // (A column's three cells along z are keys one after another: one search for them.)
             for (int x = cx - 1; x <= cx + 1; x++)
-                for (int y = cy - 1; y <= cy + 1; y++)
-                    for (int z = cz - 1; z <= cz + 1; z++) {
-                        const std::uint64_t key = cellKey(x, y, z);
-                        auto it = std::lower_bound(awakeCells.begin(), awakeCells.end(), std::pair<std::uint64_t, std::uint32_t>{key, 0});
-                        for (; it != awakeCells.end() && it->first == key; ++it)
-                            if (it->second > i) pair(i, it->second, grow);
-                    }
+                for (int y = cy - 1; y <= cy + 1; y++) {
+                    const std::uint64_t lo = cellKey(x, y, cz - 1), hi = cellKey(x, y, cz + 1);
+                    auto it = std::lower_bound(awakeCells.begin(), awakeCells.end(), std::pair<std::uint64_t, std::uint32_t>{lo, 0});
+                    for (; it != awakeCells.end() && it->first <= hi; ++it)
+                        if (it->second > i) pair(i, it->second, grow);
+                }
         }
         // Awake against what rests, by the cells its bounds (and how far it may move) cover.
         const std::uint32_t tag = ++stamp;
