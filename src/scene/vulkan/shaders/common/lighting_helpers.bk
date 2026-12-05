@@ -221,7 +221,11 @@ pub fn sun_blockers(
 }
 
 // The receiver-plane filter over a disc of `radius` texels about t0: 12
-// bilinear taps on a fixed Vogel disc, kept to texels [lo, hi].
+// bilinear taps on a Vogel disc, kept to texels [lo, hi]. The disc turns
+// by a hash of where t0 falls, an eighth of a texel to a cell: with one
+// disc everywhere each tap's edge is a copy of the caster's, offset, and a
+// penumbra stretched over a low sun shows them as streaks; turned, they
+// spread into a grain fixed to the map.
 pub fn sun_disc_filter(
     pool: texture2d_shadow,
     cmp: sampler,
@@ -234,9 +238,15 @@ pub fn sun_disc_filter(
     radius: f32
 ) -> f32 {
     let slack = 0.5 * (abs(grad.x) + abs(grad.y));
+    let cell = floor(t0 * 8.0);
+    let a = 6.2831853 * scene::hash2(cell.x as i32 as u32, cell.y as i32 as u32);
+    let cs = cos(a);
+    let sn = sin(a);
     var s: f32 = 0.0;
     for (var i: i32 = 0; i < 12; i += 1) {
-        s += sun_tap(pool, cmp, inv_pool, lo, hi, t0 + vogel(i, 12) * radius, t0, ref_z, grad, slack);
+        let v = vogel(i, 12);
+        let o = vec2<f32>(v.x * cs - v.y * sn, v.x * sn + v.y * cs) * radius;
+        s += sun_tap(pool, cmp, inv_pool, lo, hi, t0 + o, t0, ref_z, grad, slack);
     }
     return s / 12.0;
 }
