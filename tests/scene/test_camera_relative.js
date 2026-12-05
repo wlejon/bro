@@ -71,13 +71,16 @@ if (!s.scene) {
                         position: [O + 2.5, 4, O + 6], target: [O, 0.5, O], up: [0, 1, 0] });
         flush();
         // The shadow pages the frame's pixels ask for are drawn over the
-        // next frames (a light that moved redraws its own): a few frames
-        // settle them.
-        for (let i = 0; i < 10; i++) {
+        // next frames (a light that moved redraws its own), and the scene's
+        // own pending work clears: frames until both have settled. On
+        // Lavapipe that took far more than the ten frames this once allowed,
+        // and the decal's lit patch was captured before its shadows were.
+        for (let i = 0; i < 400; i++) {
             scn.captureFrame();
             const st = scn.cullStats();
             // (The pixels' requests come back a frame or two late.)
-            if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) break;
+            if (i >= 3 && scn.pendingWork().length === 0 &&
+                st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) break;
         }
         return scn.captureFrame();
     }
