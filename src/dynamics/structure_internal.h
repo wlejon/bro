@@ -288,6 +288,7 @@ struct Structure::Impl : StructurePlan {
     std::vector<structure_detail::V3> push;  // N s on each loose cell, in the space it was built in, since squeeze
     std::vector<std::uint32_t> found, mark;
     std::vector<std::pair<float, std::uint32_t>> near;
+    std::vector<std::pair<float, std::uint32_t>> nearAll;  // a dent's cells within its widest, nearest first
     std::vector<Press> pressScratch;
     std::mutex meetMutex;
 

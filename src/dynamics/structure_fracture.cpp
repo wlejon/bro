@@ -52,34 +52,48 @@ float Structure::Impl::dent(V3 point, V3 dir, float reach, float budget, float& 
         });
         point = point - dir * std::max(0.0f, dot(u, dir));
     }
-    // w of each cell within `reach` (mark: tag; load: w), and the joints about them (js).
-    std::uint32_t tag = 0;
-    std::vector<std::uint32_t> js;
-    if (load.size() < cells.size()) load.resize(cells.size());
-    if (jointSeen.size() < joints.size()) jointSeen.resize(joints.size(), 0);
-    const auto gather = [&] {
-        near.clear();
-        js.clear();
-        const V3 r{reach, reach, reach};
+    // The cells a dent of any reach up to `widest` takes, nearest first, found once: a
+    // reach's are the ones nearer than it. (The dent widens a tenth at a time until it
+    // takes the blow, and finding them again for each width was most of what a dent cost.)
+    nearAll.clear();
+    {
+        const V3 r{widest, widest, widest};
         eachMember(point - r, point + r, [&](std::uint32_t mi) {
             const Member& m = members[mi];
             for (int i = 0; i < m.cells; i++) {
                 const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
                 if (cells[c].piece != kStanding || cells[c].anchored) continue;
-                const float d = length(cells[c].p - point);
-                if (d < reach) near.push_back({d, c});
+                const V3 diff = cells[c].p - point;
+                const float d2 = dot(diff, diff);
+                if (d2 < widest * widest) nearAll.push_back({std::sqrt(d2), c});
             }
         });
-        std::sort(near.begin(), near.end());
-        tag = ++stamp;
+        std::sort(nearAll.begin(), nearAll.end());
+    }
+    // w of each cell within `reach` (mark: tag; load: w), and the joints about them (js).
+    std::uint32_t tag = 0;
+    std::vector<std::uint32_t> js;
+    if (load.size() < cells.size()) load.resize(cells.size());
+    if (jointSeen.size() < joints.size()) jointSeen.resize(joints.size(), 0);
+    // (Widened, it only adds the cells newly in reach and their joints to what it has.)
+    float gatheredAt = -1;
+    const auto gather = [&] {
+        if (gatheredAt < 0 || reach < gatheredAt) {
+            near.clear();
+            js.clear();
+            tag = ++stamp;
+        }
+        gatheredAt = reach;
+        const std::size_t from = near.size();
+        for (std::size_t i = from; i < nearAll.size() && nearAll[i].first < reach; i++) near.push_back(nearAll[i]);
         const float r2 = 1.0f / (reach * reach);
         for (const auto& [d, c] : near) {
             mark[c] = tag;
             const float s = d * d * r2;
             load[c] = (1.0f - s) * (1.0f - s);
         }
-        for (const auto& [d, c] : near) {
-            const Cell& cell = cells[c];
+        for (std::size_t i = from; i < near.size(); i++) {
+            const Cell& cell = cells[near[i].second];
             for (std::uint32_t k = 0; k < cell.adjN; k++) {
                 const std::uint32_t ji = adj[cell.adj0 + k];
                 if (jointSeen[ji] == tag || !joints[ji].held) continue;
