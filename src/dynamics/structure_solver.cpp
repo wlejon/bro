@@ -70,7 +70,13 @@ void Structure::Impl::bent(std::uint32_t c) {
     Cell& cell = cells[c];
     Member& m = members[cell.member];
     if (!m.bent) m.bent = true;
-    if (m.body != kWorld) m.stale = true;
+    // (A held member's body is rebuilt once a cell has moved enough from where it has it,
+    // and not more often than kRebuildEvery steps: a sag of millimetres a step would
+    // rebuild every loaded member every step.)
+    if (m.body != kWorld) {
+        const V3 d = cell.u - cell.uHeld;
+        if (dot(d, d) > kHeldBend * kHeldBend) m.bentStale = true;
+    }
     if (cell.told != static_cast<std::uint32_t>(tick)) {
         cell.told = static_cast<std::uint32_t>(tick);
         bentNow.push_back(c);

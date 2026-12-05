@@ -81,11 +81,14 @@ inline constexpr int kPasses = 8;          // times a loose body's push is sent 
 inline constexpr std::size_t kBeam = 48;   // cells: a loose body of fewer is too small to bend as a beam
 inline constexpr float kLanding = 0.05f;   // of what a loose body loses where it lands, the part that breaks it
 inline constexpr int kHold = 30;           // steps a member keeps its body after the last thing near it
+inline constexpr float kHeldBend = 0.02f;  // m a cell bends from where its member's body has it before the body is rebuilt
+inline constexpr int kRebuildEvery = 6;    // steps at the least between rebuilds of a member's body for its bending
 inline constexpr float kGridCell = 8.0f;
 
 struct Cell {
     V3 p;                 // centre as built, world
     V3 u;                 // how far it has been bent from there (dents, sag), world
+    V3 uHeld;             // u as its member's body was built (it is rebuilt past kHeldBend from it)
     float h[3] = {0, 0, 0};
     std::uint32_t member = 0;
     float mass = 0;
@@ -140,7 +143,10 @@ struct Member {
     std::uint32_t body = kWorld;  // its fixed body while something is near
     int until = 0;
     std::uint32_t seen = 0;
-    bool stale = false;   // its body shows cells that have left, or not as bent as they are
+    bool stale = false;   // its body shows cells that have left, or an opening not cut: rebuilt now
+    bool bentStale = false;  // a cell of it is bent past kHeldBend from where its body has it:
+                             // rebuilt once the body is kRebuildEvery steps old
+    int heldAt = 0;       // the tick its body was built
     bool bent = false;    // a cell of it is bent from where it was built
 };
 

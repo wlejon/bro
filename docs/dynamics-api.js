@@ -393,8 +393,12 @@ class World {
 
     /**
      * Its bodies and joints, the bodies awake, and the last step's wall time
-     * (ms). Cheap: read it every step.
-     * @type {{bodies: number, joints: number, awake: number, stepMs: number}}
+     * (ms), split into its structures' work ahead of the solve (`beforeMs`:
+     * holding members that something nears, blows struck), the solve
+     * (`solveMs`: Box3D's step and its events) and the structures' work after
+     * it (`afterMs`: weighing, breaking). Cheap: read it every step.
+     * @type {{bodies: number, joints: number, awake: number, stepMs: number,
+     *         beforeMs: number, solveMs: number, afterMs: number}}
      */
     get counts() {}
 

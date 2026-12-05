@@ -293,6 +293,7 @@ void Structure::Impl::solid(std::uint32_t ci, std::vector<LocalBox>& out) const 
 
 void Structure::Impl::hold(std::uint32_t mi) {
     Member& m = members[mi];
+    for (int i = 0; i < m.cells; i++) cells[m.cell0 + static_cast<std::uint32_t>(i)].uHeld = cells[m.cell0 + static_cast<std::uint32_t>(i)].u;
     std::vector<Part> parts;
     if (m.standing == m.cells && !m.bent && m.openings.empty()) {
         Part p;
@@ -313,6 +314,8 @@ void Structure::Impl::hold(std::uint32_t mi) {
         }
     }
     m.stale = false;
+    m.bentStale = false;
+    m.heldAt = tick;
     if (parts.empty()) return;
     BodyDesc d = bodyDesc();
     to(d.pose.p, m.c);

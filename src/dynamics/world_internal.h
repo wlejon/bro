@@ -125,7 +125,7 @@ struct World::Impl {
     std::vector<Awake> awake;
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
-    double stepMs = 0;
+    double stepMs = 0, beforeMs = 0, solveMs = 0, afterMs = 0;
 
     // World::stepAsync's thread, started by the first such step: it takes the step asked
     // for (dt, substeps), runs it, and clears inFlight.

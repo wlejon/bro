@@ -835,6 +835,9 @@ ev::Value HostDynamicsWorld::countsGet() {
     o.set("joints", static_cast<double>(c.joints));
     o.set("awake", static_cast<double>(c.awake));
     o.set("stepMs", static_cast<double>(c.stepMs));
+    o.set("beforeMs", static_cast<double>(c.beforeMs));
+    o.set("solveMs", static_cast<double>(c.solveMs));
+    o.set("afterMs", static_cast<double>(c.afterMs));
     return o.build();
 }
 

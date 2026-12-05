@@ -344,7 +344,7 @@ void Structure::before(float dt, const std::vector<Awake>& awake) {
     }
     for (std::size_t i = 0; i < s.held.size();) {
         Member& m = s.members[s.held[i]];
-        if (m.stale) {
+        if (m.stale || (m.bentStale && s.tick - m.heldAt >= kRebuildEvery)) {
             s.unhold(m);
             if (m.standing > 0) s.hold(s.held[i]);
         } else if (m.until < s.tick && s.world.touching(m.body) == 0) {

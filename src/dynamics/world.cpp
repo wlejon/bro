@@ -349,6 +349,7 @@ void World::stepNow(float dt, int substeps) {
             if (s) s->before(dt, impl_->awake);
         }
     }
+    const auto t1 = std::chrono::steady_clock::now();
     impl_->fresh.clear();
     b3World_Step(impl_->world, dt, substeps < 1 ? 1 : substeps);
     impl_->moved.clear();
@@ -389,10 +390,16 @@ void World::stepNow(float dt, int substeps) {
         h.speed = e.approachSpeed;
         impl_->hits.push_back(h);
     }
+    const auto t2 = std::chrono::steady_clock::now();
     for (auto& s : impl_->structures) {
         if (s) s->after(dt);
     }
-    impl_->stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto t3 = std::chrono::steady_clock::now();
+    using Ms = std::chrono::duration<double, std::milli>;
+    impl_->beforeMs = Ms(t1 - t0).count();
+    impl_->solveMs = Ms(t2 - t1).count();
+    impl_->afterMs = Ms(t3 - t2).count();
+    impl_->stepMs = Ms(t3 - t0).count();
 }
 
 Pose World::pose(std::uint32_t body) const {
@@ -642,6 +649,9 @@ Counts World::counts() const {
     c.joints = impl_->jointCount;
     c.awake = b3World_GetAwakeBodyCount(impl_->world);
     c.stepMs = impl_->stepMs;
+    c.beforeMs = impl_->beforeMs;
+    c.solveMs = impl_->solveMs;
+    c.afterMs = impl_->afterMs;
     return c;
 }
 
