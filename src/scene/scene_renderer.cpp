@@ -105,12 +105,22 @@ std::optional<bromath::AABB3> SceneRenderer::nodeWorldBounds(SceneNode* n, bool 
     case SceneNode::Type::InstancedMesh: {
         auto* m = static_cast<InstancedMeshNode*>(n);
         float lo[3], hi[3];
-        if (!m->computeWorldInstanceBounds(lo, hi)) return std::nullopt;
-        if (const std::optional<bromath::AABB3>& cb = m->cullBounds()) {
-            // What a vertex hook places, as the node says (setCullBounds).
+        if (const std::optional<bromath::AABB3>& cb = m->cullBounds();
+            cb && !m->isScatter() && !m->isTube()) {
+            // What a vertex hook places, as the node says (setCullBounds): the
+            // instances' own union (O(instances), rebuilt at every write to
+            // them) is not computed at all.
+            if (m->instanceCount() == 0) return std::nullopt;
             const bromath::AABB3 w = bromath::atransform(*cb, m->worldMatrix());
             lo[0] = w.min.x; lo[1] = w.min.y; lo[2] = w.min.z;
             hi[0] = w.max.x; hi[1] = w.max.y; hi[2] = w.max.z;
+        } else {
+            if (!m->computeWorldInstanceBounds(lo, hi)) return std::nullopt;
+            if (cb) {
+                const bromath::AABB3 w = bromath::atransform(*cb, m->worldMatrix());
+                lo[0] = w.min.x; lo[1] = w.min.y; lo[2] = w.min.z;
+                hi[0] = w.max.x; hi[1] = w.max.y; hi[2] = w.max.z;
+            }
         }
         const float pad = (margin ? m->cullMargin() : 0.0f) +
                           (m->hasVegetation() ? vegetationReach(m->vegetationHeight(), m->worldMatrix()) : 0.0f);
