@@ -110,6 +110,9 @@ along the motion.
  * @property {number} [pipelineSkips] draws the frame skipped because their pipeline was still building
  *   (a window's policy, `perf.asyncShaders(true)`); a draw whose variant is building but whose sibling
  *   across a cut (a near clip, an alpha cutoff, a fade) is built draws with that one and is not skipped
+ * @property {number} [gpuMs] the GPU time (ms, its timestamps) of the newest of this scene's renders
+ *   the GPU has finished, a frame or two behind the one drawn; read without waiting, in a window as
+ *   in headless (-1 before any)
  * @property {number} [shadowDrawn]   shadow casters drawn this frame (per caster × page view)
  * @property {number} [shadowCulled]  shadow casters culled
  * @property {number} [shadowPagesNeeded]    shadow pages the newest marking of the depth buffer named
