@@ -105,6 +105,11 @@ const c = s.counts;
 console.log(`BENCH ${sections} sections, ${joints} joints, ${thrown.length} thrown; ${HZ} Hz, ${SUB} substeps, ${c.workers} threads${WEAK ? ', weak joints' : ''}${FALL ? ', the middle tower falling' : ''}; ${c.broken} joints broken`);
 secs.forEach((q, k) =>
     console.log(`BENCH second ${k}: step mean ${(q.sum / q.n).toFixed(2)} ms (collide ${(q.collide / q.n).toFixed(2)}), worst ${q.worst.toFixed(2)}; awake up to ${q.awake}, contacts up to ${q.contacts}, islands up to ${q.islands} (largest ${q.largest} bodies)`));
+// (Every pose summed: the same city for any number of workers.)
+const P = s.poses();
+let sum = 0;
+for (let k = 0; k < P.length; k++) sum += P[k] * ((k % 7) + 1);
+console.log(`BENCH poses sum ${sum.toFixed(3)}`);
 const simulated = STEPS / HZ, took = total / 1000;
 console.log(`BENCH ${simulated.toFixed(2)} s simulated in ${took.toFixed(2)} s (${(simulated / took).toFixed(2)}x real time); worst step ${worst.toFixed(2)} ms against ${(1000 / HZ).toFixed(2)} ms; awake up to ${maxAwake}, contacts up to ${maxContacts}`);
 if (argv.includes('--why')) {

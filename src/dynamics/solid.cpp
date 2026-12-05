@@ -244,11 +244,6 @@ float Solid::Impl::correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, flo
     return lam;
 }
 
-void Solid::Impl::breakJoint(Island& isl, std::uint32_t ji) {
-    joints[ji].broken = true;
-    isl.broke.push_back(ji);
-}
-
 void Solid::Impl::afterBreak(std::uint32_t ji) {
     const Joint& j = joints[ji];
     joined.erase(pairKey(j.a, j.b));
@@ -260,13 +255,14 @@ void Solid::Impl::afterBreak(std::uint32_t ji) {
     wakeBody(j.b);
 }
 
-void Solid::Impl::solveJoints(Island& isl, float h2) {
-    for (std::uint32_t k = 0; k < isl.jointCount; k++) {
-        const std::uint32_t ji = islandJoints[isl.joints + k];
-        Joint& j = joints[ji];
-        if (j.broken) continue;
-        Body& A = bodies[j.a];
-        Body& B = bodies[j.b];
+// A joint broken in a solve is only marked (the solve may be one of many at once); the step
+// finds it after, in its island's joints.
+void Solid::Impl::solveJoint(std::uint32_t ji, float h2) {
+    Joint& j = joints[ji];
+    if (j.broken) return;
+    Body& A = bodies[j.a];
+    Body& B = bodies[j.b];
+    {
         // Turning: b held at a's turn by the rest, up to the joint's torque.
         {
             const Quat target = qmul(A.q, j.rest);
@@ -282,8 +278,8 @@ void Solid::Impl::solveJoints(Island& isl, float h2) {
                 j.turn += vlen(left);
                 j.gaveNow += vlen(left);
                 if (j.turn > j.bend) {
-                    breakJoint(isl, ji);
-                    continue;
+                    j.broken = true;
+                    return;
                 }
             }
         }
@@ -308,7 +304,7 @@ void Solid::Impl::solveJoints(Island& isl, float h2) {
                 j.rb = qrotate(qconjugate(B.q), qrotate(B.q, j.rb) - leftAll);
                 j.slip += vlen(leftAll);
                 j.gaveNow += vlen(leftAll);
-                if (j.slip > j.give) breakJoint(isl, ji);
+                if (j.slip > j.give) j.broken = true;
             }
         }
     }
@@ -317,57 +313,148 @@ void Solid::Impl::solveJoints(Island& isl, float h2) {
 // What two bodies were already into each other when their contact was found (a joint that
 // broke where it had given, a body woken inside another) is pushed out at no more than
 // kPushSpeed; what they come into each other in the step is met at once.
-void Solid::Impl::solveContacts(const Island& isl, float h2, float pushed) {
-    for (std::uint32_t k = 0; k < isl.contactCount; k++) {
-        Contact& c = contacts[islandContacts[isl.contacts + k]];
-        Body& A = bodies[c.a];
-        Body& B = bodies[c.b];
-        c.lambdaN = 0;
-        Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
-        const float d = vdot((A.p + raW) - (B.p + rbW), c.n) - std::max(0.0f, c.depth0 - pushed);
-        if (!(d > 0)) continue;
-        const float lamN = correct(c.a, c.b, raW, rbW, c.n * -d, 0.0f, h2, std::numeric_limits<float>::max(), nullptr);
-        c.lambdaN = lamN;
-        // Friction: what the two points slid past each other this substep, undone as far as
-        // the friction of what pressed them together holds.
-        raW = qrotate(A.q, c.ra);
-        rbW = qrotate(B.q, c.rb);
-        const Vec3 da = (A.p + raW) - (A.pPrev + qrotate(A.qPrev, c.ra));
-        const Vec3 db = (B.p + rbW) - (B.pPrev + qrotate(B.qPrev, c.rb));
-        const Vec3 dp = da - db;
-        const Vec3 dt = dp - c.n * vdot(dp, c.n);
-        const float mu = std::sqrt(A.friction * B.friction);
-        if (vlen2(dt) > 1e-12f) correct(c.a, c.b, raW, rbW, dt * -1.0f, 0.0f, h2, mu * lamN, nullptr);
-    }
+void Solid::Impl::solveContact(Contact& c, float h2, float pushed) {
+    Body& A = bodies[c.a];
+    Body& B = bodies[c.b];
+    c.lambdaN = 0;
+    Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
+    const float d = vdot((A.p + raW) - (B.p + rbW), c.n) - std::max(0.0f, c.depth0 - pushed);
+    if (!(d > 0)) return;
+    const float lamN = correct(c.a, c.b, raW, rbW, c.n * -d, 0.0f, h2, std::numeric_limits<float>::max(), nullptr);
+    c.lambdaN = lamN;
+    // Friction: what the two points slid past each other this substep, undone as far as the
+    // friction of what pressed them together holds.
+    raW = qrotate(A.q, c.ra);
+    rbW = qrotate(B.q, c.rb);
+    const Vec3 da = (A.p + raW) - (A.pPrev + qrotate(A.qPrev, c.ra));
+    const Vec3 db = (B.p + rbW) - (B.pPrev + qrotate(B.qPrev, c.rb));
+    const Vec3 dp = da - db;
+    const Vec3 dt = dp - c.n * vdot(dp, c.n);
+    const float mu = std::sqrt(A.friction * B.friction);
+    if (vlen2(dt) > 1e-12f) correct(c.a, c.b, raW, rbW, dt * -1.0f, 0.0f, h2, mu * lamN, nullptr);
 }
 
-void Solid::Impl::solveIsland(Island& isl, float dt) {
+void Solid::Impl::integrate(Body& b, float h, Vec3 g) {
+    b.pPrev = b.p;
+    b.qPrev = b.q;
+    b.v += g * h;
+    b.p += b.v * h;
+    b.q = turned(b.q, b.w * h);
+    b.invInertiaW = worldInverseInertia(b.q, b.invInertia);
+}
+
+void Solid::Impl::settle(Body& b, float h) {
+    b.q = qnorm(b.q);
+    b.v = (b.p - b.pPrev) * (1.0f / h);
+    b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
+}
+
+void Solid::Impl::solveIsland(const Island& isl, float dt) {
     const int n = desc.substeps;
     const float h = dt / static_cast<float>(n), h2 = h * h;
     const Vec3 g{desc.gravity[0], desc.gravity[1], desc.gravity[2]};
     const std::uint32_t* own = islandBodies.data() + isl.bodies;
-    for (std::uint32_t k = 0; k < isl.jointCount; k++) {
-        Joint& j = joints[islandJoints[isl.joints + k]];
-        j.force = j.moment = j.gaveNow = 0;
-    }
+    const std::uint32_t* js = islandJoints.data() + isl.joints;
+    const std::uint32_t* cs = islandContacts.data() + isl.contacts;
     for (int s = 0; s < n; s++) {
-        for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
-            Body& b = bodies[own[k]];
-            b.pPrev = b.p;
-            b.qPrev = b.q;
-            b.v += g * h;
-            b.p += b.v * h;
-            b.q = turned(b.q, b.w * h);
-            b.invInertiaW = worldInverseInertia(b.q, b.invInertia);
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) integrate(bodies[own[k]], h, g);
+        for (std::uint32_t k = 0; k < isl.jointCount; k++) solveJoint(js[k], h2);
+        const float pushed = kPushSpeed * h * static_cast<float>(s + 1);
+        for (std::uint32_t k = 0; k < isl.contactCount; k++) solveContact(contacts[cs[k]], h2, pushed);
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) settle(bodies[own[k]], h);
+    }
+}
+
+// A large island's joints, then its contacts, are coloured so that no two of a colour move
+// the same body; each colour is solved in runs on all the workers at once. (The colours are the
+// island's own, whatever the workers, so the step is the same however many there are.) What
+// would need more colours than kColours is solved last, on one thread.
+void Solid::Impl::colour(const Island& isl) {
+    if (colourMask.size() < bodies.size()) colourMask.resize(bodies.size(), 0);
+    const std::uint32_t* own = islandBodies.data() + isl.bodies;
+    const auto moved = [&](std::uint32_t i) { return !bodies[i].asleep && bodies[i].invMass > 0; };
+    const auto sort = [&](std::uint32_t count, auto&& pairOf, std::vector<std::uint32_t>& out,
+                          std::vector<std::uint32_t>& start, const std::uint32_t* items) {
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) colourMask[own[k]] = 0;
+        colourOf.resize(count);
+        std::uint32_t perColour[kColours + 1] = {};
+        for (std::uint32_t k = 0; k < count; k++) {
+            const auto [a, b] = pairOf(items[k]);
+            std::uint64_t used = 0;
+            if (moved(a)) used |= colourMask[a];
+            if (moved(b)) used |= colourMask[b];
+            std::uint32_t c = kColours;  // (the last: solved alone)
+            if (~used & ((std::uint64_t{1} << kColours) - 1)) {
+                unsigned long at = 0;
+                std::uint64_t free = ~used;
+#if defined(_MSC_VER)
+                _BitScanForward64(&at, free);
+#else
+                at = static_cast<unsigned long>(__builtin_ctzll(free));
+#endif
+                c = static_cast<std::uint32_t>(at);
+                if (moved(a)) colourMask[a] |= std::uint64_t{1} << c;
+                if (moved(b)) colourMask[b] |= std::uint64_t{1} << c;
+            }
+            colourOf[k] = c;
+            perColour[c]++;
         }
-        solveJoints(isl, h2);
-        solveContacts(isl, h2, kPushSpeed * h * static_cast<float>(s + 1));
-        for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
-            Body& b = bodies[own[k]];
-            b.q = qnorm(b.q);
-            b.v = (b.p - b.pPrev) * (1.0f / h);
-            b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
+        start.assign(kColours + 2, 0);
+        for (std::uint32_t c = 0; c <= kColours; c++) start[c + 1] = start[c] + perColour[c];
+        out.resize(count);
+        std::uint32_t fill[kColours + 1];
+        for (std::uint32_t c = 0; c <= kColours; c++) fill[c] = start[c];
+        for (std::uint32_t k = 0; k < count; k++) out[fill[colourOf[k]]++] = items[k];
+    };
+    sort(isl.jointCount, [&](std::uint32_t ji) { return std::pair{joints[ji].a, joints[ji].b}; }, colouredJoints,
+         jointColourStart, islandJoints.data() + isl.joints);
+    sort(isl.contactCount, [&](std::uint32_t ci) { return std::pair{contacts[ci].a, contacts[ci].b}; },
+         colouredContacts, contactColourStart, islandContacts.data() + isl.contacts);
+}
+
+void Solid::Impl::solveIslandWide(const Island& isl, float dt) {
+    colour(isl);
+    const int n = desc.substeps;
+    const float h = dt / static_cast<float>(n), h2 = h * h;
+    const Vec3 g{desc.gravity[0], desc.gravity[1], desc.gravity[2]};
+    const std::uint32_t* own = islandBodies.data() + isl.bodies;
+    const auto runsOf = [](std::uint32_t count, std::uint32_t per) { return static_cast<int>((count + per - 1) / per); };
+    float pushed = 0;
+    const std::function<void(int)> integrateRun = [&](int r) {
+        const std::uint32_t to = std::min(isl.bodyCount, (r + 1) * kBodyRun);
+        for (std::uint32_t k = r * kBodyRun; k < to; k++) integrate(bodies[own[k]], h, g);
+    };
+    const std::function<void(int)> settleRun = [&](int r) {
+        const std::uint32_t to = std::min(isl.bodyCount, (r + 1) * kBodyRun);
+        for (std::uint32_t k = r * kBodyRun; k < to; k++) settle(bodies[own[k]], h);
+    };
+    std::uint32_t from = 0, to = 0;
+    const std::function<void(int)> jointRun = [&](int r) {
+        const std::uint32_t end = std::min(to, from + (r + 1) * kConstraintRun);
+        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) solveJoint(colouredJoints[k], h2);
+    };
+    const std::function<void(int)> contactRun = [&](int r) {
+        const std::uint32_t end = std::min(to, from + (r + 1) * kConstraintRun);
+        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) solveContact(contacts[colouredContacts[k]], h2, pushed);
+    };
+    for (int s = 0; s < n; s++) {
+        pushed = kPushSpeed * h * static_cast<float>(s + 1);
+        pool->run(runsOf(isl.bodyCount, kBodyRun), integrateRun);
+        for (std::uint32_t c = 0; c < kColours; c++) {
+            from = jointColourStart[c];
+            to = jointColourStart[c + 1];
+            pool->run(runsOf(to - from, kConstraintRun), jointRun);
         }
+        for (std::uint32_t k = jointColourStart[kColours]; k < jointColourStart[kColours + 1]; k++)
+            solveJoint(colouredJoints[k], h2);
+        for (std::uint32_t c = 0; c < kColours; c++) {
+            from = contactColourStart[c];
+            to = contactColourStart[c + 1];
+            pool->run(runsOf(to - from, kConstraintRun), contactRun);
+        }
+        for (std::uint32_t k = contactColourStart[kColours]; k < contactColourStart[kColours + 1]; k++)
+            solveContact(contacts[colouredContacts[k]], h2, pushed);
+        pool->run(runsOf(isl.bodyCount, kBodyRun), settleRun);
     }
 }
 
@@ -433,7 +520,6 @@ void Solid::Impl::buildIslands() {
         nj += isl.jointCount;
         nc += isl.contactCount;
         isl.bodyCount = isl.jointCount = isl.contactCount = 0;
-        isl.broke.clear();
     }
     islandBodies.resize(nb);
     islandJoints.resize(nj);
@@ -526,15 +612,24 @@ void Solid::step(float dt) {
     I.collide(dt);
     I.buildIslands();
     const auto t1 = clock::now();
-    const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[k]], dt); };
-    I.pool->run(static_cast<int>(I.islands.size()), solve);
+    for (const std::uint32_t ji : I.islandJoints) {
+        Joint& j = I.joints[ji];
+        j.force = j.moment = j.gaveNow = 0;
+    }
+    // The large islands one at a time, each on all the workers; then the rest at once, each
+    // on one. (The order is largest first: the large ones lead it.)
+    std::size_t wide = 0;
+    while (wide < I.islandOrder.size() && I.islands[I.islandOrder[wide]].bodyCount >= Impl::kWideIsland)
+        I.solveIslandWide(I.islands[I.islandOrder[wide++]], dt);
+    const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[wide + k]], dt); };
+    I.pool->run(static_cast<int>(I.islands.size() - wide), solve);
     const auto t2 = clock::now();
 
     // What the solves broke, in island order: no longer kept from colliding, the bodies
     // woken, and what came loose by it woken to fall.
     bool broke = false;
-    for (const Island& isl : I.islands)
-        for (const std::uint32_t ji : isl.broke) {
+    for (const std::uint32_t ji : I.islandJoints)
+        if (I.joints[ji].broken) {
             I.afterBreak(ji);
             broke = true;
         }

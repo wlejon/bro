@@ -123,7 +123,6 @@ struct Island {
     std::uint32_t bodies = 0, bodyCount = 0;        // into Impl::islandBodies
     std::uint32_t joints = 0, jointCount = 0;       // into Impl::islandJoints
     std::uint32_t contacts = 0, contactCount = 0;   // into Impl::islandContacts
-    std::vector<std::uint32_t> broke;               // joints its solve broke
 };
 
 struct Joint {
@@ -165,6 +164,15 @@ struct Solid::Impl {
     std::vector<solid::Island> islands;
     std::vector<std::uint32_t> islandOrder;  // largest first
     std::vector<std::uint32_t> islandBodies, islandJoints, islandContacts;
+    // Islands of this many bodies or more are solved wide (coloured, on all the workers).
+    static constexpr std::uint32_t kWideIsland = 128;
+    static constexpr std::uint32_t kColours = 32;         // the colours; past them, one thread
+    static constexpr std::uint32_t kBodyRun = 64;         // bodies a run, wide
+    static constexpr std::uint32_t kConstraintRun = 32;   // joints or contacts a run, wide
+    std::vector<std::uint64_t> colourMask;  // by body: the colours its constraints have taken
+    std::vector<std::uint32_t> colourOf;
+    std::vector<std::uint32_t> colouredJoints, colouredContacts;       // by colour
+    std::vector<std::uint32_t> jointColourStart, contactColourStart;   // kColours + 2 each
     std::vector<std::uint32_t> wakeList;   // the sleepers to wake at the next step
     std::vector<std::uint32_t> sleepers;   // the bodies a step puts to sleep
     std::vector<std::uint32_t> heldMark;   // stepTag: found held to something fixed this step
@@ -211,13 +219,17 @@ struct Solid::Impl {
     std::vector<std::vector<std::uint32_t>> runWake;
     std::uint32_t find(std::uint32_t i);
     void buildIslands();
-    // An island through the step's substeps.
-    void solveIsland(solid::Island& isl, float dt);
-    void solveJoints(solid::Island& isl, float h2);
+    // An island through the step's substeps, on this thread.
+    void solveIsland(const solid::Island& isl, float dt);
+    // A large one, on all the pool's workers: its joints and contacts coloured first.
+    void solveIslandWide(const solid::Island& isl, float dt);
+    void colour(const solid::Island& isl);
+    void integrate(solid::Body& b, float h, Vec3 g);
+    void settle(solid::Body& b, float h);
+    void solveJoint(std::uint32_t j, float h2);
     // `pushed`: how far (m) a contact's first overlap may have been pushed out by this substep.
-    void solveContacts(const solid::Island& isl, float h2, float pushed);
-    // A joint broken in a solve: marked at once; the rest (what collides, what wakes) after.
-    void breakJoint(solid::Island& isl, std::uint32_t j);
+    void solveContact(solid::Contact& c, float h2, float pushed);
+    // A joint broken in a solve, after: what collides, what wakes.
     void afterBreak(std::uint32_t j);
     // The bodies about a broken joint no longer joined to anything fixed, woken to fall.
     void wakeUnheld(std::uint32_t from);

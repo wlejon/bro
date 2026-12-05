@@ -746,8 +746,11 @@ class Structure {
  * A step finds the contacts, then the islands of awake bodies (joined by joints that hold, or
  * touching); each island is solved through the step's substeps on its own, the islands at once
  * on `workers` threads. What is asleep or fixed is only read, so separate buildings struck,
- * and the pieces of one apart from each other, are solved side by side; one island is solved
- * on one thread.
+ * and the pieces of one apart from each other, are solved side by side. An island of 128
+ * bodies or more (a building coming down whole) is solved on all the workers itself: its
+ * joints and contacts coloured so that none of a colour moves the same body, each colour in
+ * runs at once. The colours do not depend on the workers, so a step comes out the same for any
+ * number of them.
  *
  * Body 0 (`ground`) is fixed: a plane at `ground` m up that every box rests on, and what a
  * building's lowest boxes are joined to. Two boxes joined by a joint that holds do not
