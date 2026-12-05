@@ -65,7 +65,9 @@ struct SolidJointState {
 struct SolidCounts {
     int bodies = 0, awake = 0, joints = 0, broken = 0, contacts = 0;
     int islands = 0, largest = 0, workers = 0;  // the last step's islands, the most bodies in one, threads
-    double stepMs = 0, collideMs = 0, solveMs = 0;
+    // The last step: all of it, finding the contacts, the islands, solving them, and what
+    // follows (what broke, what wakes and sleeps).
+    double stepMs = 0, collideMs = 0, islandsMs = 0, solveMs = 0, afterMs = 0;
 };
 
 class Solid {

@@ -166,7 +166,9 @@ struct HostSolid {
         o.set("workers", static_cast<double>(c.workers));
         o.set("stepMs", c.stepMs);
         o.set("collideMs", c.collideMs);
+        o.set("islandsMs", c.islandsMs);
         o.set("solveMs", c.solveMs);
+        o.set("afterMs", c.afterMs);
         return o.build();
     }
 };

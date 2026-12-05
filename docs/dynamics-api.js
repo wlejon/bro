@@ -837,12 +837,12 @@ class Solid {
     broken() {}
 
     /**
-     * `stepMs` the last step, `collideMs` its finding of contacts and islands, `solveMs` the
-     * islands' solve; `islands` the last step's, `largest` the most bodies in one, `workers`
-     * the threads.
+     * `stepMs` the last step, and its parts: `collideMs` finding the contacts, `islandsMs`
+     * the islands, `solveMs` solving them, `afterMs` what broke, woke and slept; `islands`
+     * the last step's, `largest` the most bodies in one, `workers` the threads.
      * @type {{bodies: number, awake: number, joints: number, broken: number, contacts: number,
-     *         islands: number, largest: number, workers: number,
-     *         stepMs: number, collideMs: number, solveMs: number}}
+     *         islands: number, largest: number, workers: number, stepMs: number,
+     *         collideMs: number, islandsMs: number, solveMs: number, afterMs: number}}
      */
     get counts() {}
 }

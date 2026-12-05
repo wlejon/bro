@@ -4,10 +4,13 @@
 // 3 x 3 towers of 4 m sections, 5 x 5 x 16 each (3600 sections, about 9400 joints), every
 // joint as in test_solid. Eight 40 t blocks (a mech's weight) are thrown at 30 to 45 m/s into
 // the towers' faces at storeys 2 to 12, two at a time a quarter second apart, and the city is
-// stepped on for 4 s (480 steps). Prints each second's step times (mean, worst), the awake
-// bodies and contacts, and whether the whole ran faster than the time it simulated.
+// stepped on for 4 s (480 steps). Prints each second's step times (mean and its parts, worst),
+// the awake bodies, contacts and islands, the poses summed (the same for any --workers), and
+// whether the whole ran faster than the time it simulated. --weak, --fall and --grid make it
+// harder (below); --why counts the bodies falling asleep and waking in the last second.
 //
-//   bro-headless tests/test_app tests/dynamics/bench_solid.js [-- --steps 480 --substeps 6]
+//   bro-headless tests/test_app tests/dynamics/bench_solid.js
+//       [-- --steps 480 --substeps 6 --workers 0 --weak --fall --grid 3 --why]
 
 const argv = bro.app.argv;
 const arg = (f, d) => (argv.includes(f) ? +argv[argv.indexOf(f) + 1] : d);
@@ -18,22 +21,24 @@ const HZ = 120, STEPS = arg('--steps', 480), SUB = arg('--substeps', 6), WORKERS
 // holding half what stands on them pushed together (and a tenth of a section's weight across):
 // its top ten storeys crush down onto the six below, all one island while they hold together.
 const WEAK = argv.includes('--weak'), FALL = argv.includes('--fall');
+// --grid N: N x N towers (3); the throws, and the falling tower, repeated for every nine.
+const GRID = arg('--grid', 3), REPEAT = Math.max(1, Math.floor((GRID * GRID) / 9));
 const SHEAR = WEAK ? 1 : 5, COMPRESSION = WEAK ? 0 : 20;
 const s = bro.dynamics.createSolid({ substeps: SUB, workers: WORKERS });
 const NX = 5, NZ = 5, NY = 16, S = 4, m = 19000, g = 9.81, GAP = 12;
 const TW = NX * S, TD = NZ * S;
 let sections = 0, joints = 0;
 const towers = [];
-for (let tx = 0; tx < 3; tx++)
-    for (let tz = 0; tz < 3; tz++) {
-        const ox = (tx - 1) * (TW + GAP), oz = (tz - 1) * (TD + GAP);
+for (let tx = 0; tx < GRID; tx++)
+    for (let tz = 0; tz < GRID; tz++) {
+        const ox = (tx - (GRID - 1) / 2) * (TW + GAP), oz = (tz - (GRID - 1) / 2) * (TD + GAP);
         const ids = [];
         const id = (x, y, z) => ids[(y * NZ + z) * NX + x];
         for (let y = 0; y < NY; y++)
             for (let z = 0; z < NZ; z++)
                 for (let x = 0; x < NX; x++) {
                     ids.push(s.addBox({ position: [ox + (x - (NX - 1) / 2) * S, S / 2 + y * S, oz + (z - (NZ - 1) / 2) * S],
-                        half: [S / 2, S / 2, S / 2], mass: m, asleep: !(FALL && towers.length === 4) }));
+                        half: [S / 2, S / 2, S / 2], mass: m, asleep: !(FALL && towers.length % 9 === 4) }));
                     sections++;
                 }
         const join = (a, b, at, carries) => {
@@ -45,7 +50,7 @@ for (let tx = 0; tx < 3; tx++)
             for (let z = 0; z < NZ; z++)
                 for (let x = 0; x < NX; x++) {
                     const p = [ox + (x - (NX - 1) / 2) * S, S / 2 + y * S, oz + (z - (NZ - 1) / 2) * S], above = (NY - y) * m * g;
-                    if (FALL && towers.length === 4 && y === 6) {
+                    if (FALL && towers.length % 9 === 4 && y === 6) {
                         const weak = 0.1 * m * g;
                         s.addJoint({ a: id(x, y - 1, z), b: id(x, y, z), at: [p[0], p[1] - S / 2, p[2]], compression: 0.5 * above,
                             tension: weak, shear: weak, torque: weak * S / 2, give: 0.6, bend: 0.25 });
@@ -58,12 +63,14 @@ for (let tx = 0; tx < 3; tx++)
     }
 
 // The throws: [tower, side (0 +z face, 1 -x face), storey, speed, step thrown].
-const throws = [
-    [4, 0, 8, 40, 10], [0, 1, 3, 35, 10],
-    [2, 0, 11, 45, 40], [6, 1, 6, 30, 40],
-    [8, 0, 2, 40, 70], [4, 1, 12, 38, 70],
-    [1, 0, 5, 42, 100], [7, 1, 9, 36, 100],
-];
+const throws = [];
+for (let r = 0; r < REPEAT; r++)
+    for (const [t, side, storey, speed, at] of [
+        [4, 0, 8, 40, 10], [0, 1, 3, 35, 10],
+        [2, 0, 11, 45, 40], [6, 1, 6, 30, 40],
+        [8, 0, 2, 40, 70], [4, 1, 12, 38, 70],
+        [1, 0, 5, 42, 100], [7, 1, 9, 36, 100],
+    ]) throws.push([(t + 9 * r) % towers.length, side, storey, speed, at + 3 * r]);
 const thrown = [];
 function throwOne([t, side, storey, speed]) {
     const { ox, oz } = towers[t], y = S / 2 + storey * S;
@@ -87,7 +94,11 @@ for (let i = 0; i < STEPS; i++) {
         }
     else if (argv.includes('--why')) for (let b = 1; b <= sections; b++) was[b] = s.awake(b) ? 1 : 0;
     const c = s.counts, ms = c.stepMs;   // (headless time is virtual: the solver's own clock)
-    if (i % HZ === 0) secs.push((cur = { n: 0, sum: 0, worst: 0, awake: 0, contacts: 0, collide: 0, islands: 0, largest: 0 }));
+    if (i % HZ === 0)
+        secs.push((cur = { n: 0, sum: 0, worst: 0, awake: 0, contacts: 0, collide: 0, islandsMs: 0, solve: 0, after: 0, islands: 0, largest: 0 }));
+    cur.islandsMs += c.islandsMs;
+    cur.solve += c.solveMs;
+    cur.after += c.afterMs;
     cur.islands = Math.max(cur.islands, c.islands);
     cur.largest = Math.max(cur.largest, c.largest);
     cur.n++;
@@ -104,7 +115,7 @@ for (let i = 0; i < STEPS; i++) {
 const c = s.counts;
 console.log(`BENCH ${sections} sections, ${joints} joints, ${thrown.length} thrown; ${HZ} Hz, ${SUB} substeps, ${c.workers} threads${WEAK ? ', weak joints' : ''}${FALL ? ', the middle tower falling' : ''}; ${c.broken} joints broken`);
 secs.forEach((q, k) =>
-    console.log(`BENCH second ${k}: step mean ${(q.sum / q.n).toFixed(2)} ms (collide ${(q.collide / q.n).toFixed(2)}), worst ${q.worst.toFixed(2)}; awake up to ${q.awake}, contacts up to ${q.contacts}, islands up to ${q.islands} (largest ${q.largest} bodies)`));
+    console.log(`BENCH second ${k}: step mean ${(q.sum / q.n).toFixed(2)} ms (collide ${(q.collide / q.n).toFixed(2)}, islands ${(q.islandsMs / q.n).toFixed(2)}, solve ${(q.solve / q.n).toFixed(2)}, after ${(q.after / q.n).toFixed(2)}), worst ${q.worst.toFixed(2)}; awake up to ${q.awake}, contacts up to ${q.contacts}, islands up to ${q.islands} (largest ${q.largest} bodies)`));
 // (Every pose summed: the same city for any number of workers.)
 const P = s.poses();
 let sum = 0;

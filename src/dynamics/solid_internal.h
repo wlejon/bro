@@ -83,6 +83,7 @@ struct Body {
     Vec3 pPrev{};
     Quat qPrev{0, 0, 0, 1};
     Vec3 half{};
+    Vec3 reach{};        // its bounds' half size in the world: as it rests, or at the step's start
     Vec3 invInertia{};   // local, diagonal
     Sym3 invInertiaW{};  // in the world, as it was turned at the start of the substep (awake bodies)
     float invMass = 0;   // 0: fixed
@@ -169,9 +170,13 @@ struct Solid::Impl {
     static constexpr std::uint32_t kColours = 32;         // the colours; past them, one thread
     static constexpr std::uint32_t kBodyRun = 64;         // bodies a run, wide
     static constexpr std::uint32_t kConstraintRun = 32;   // joints or contacts a run, wide
+    // A joint (first, 1), or a pair's contact points (contacts[first, first + count)), coloured.
+    struct Unit {
+        std::uint32_t first = 0, count = 0, colour = 0;
+    };
     std::vector<std::uint64_t> colourMask;  // by body: the colours its constraints have taken
-    std::vector<std::uint32_t> colourOf;
-    std::vector<std::uint32_t> colouredJoints, colouredContacts;       // by colour
+    std::vector<std::uint32_t> wideBodies;
+    std::vector<Unit> units, colouredJoints, colouredContacts;         // by colour
     std::vector<std::uint32_t> jointColourStart, contactColourStart;   // kColours + 2 each
     std::vector<std::uint32_t> wakeList;   // the sleepers to wake at the next step
     std::vector<std::uint32_t> sleepers;   // the bodies a step puts to sleep
@@ -181,8 +186,11 @@ struct Solid::Impl {
     // The bodies at rest (asleep, or fixed) by the grid cells their bounds cover: kept as they
     // sleep and wake, so a standing city costs nothing to look up against.
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> resting;
-    // The awake bodies by cell, each step: (cell << 32 | body), sorted.
+    // The awake bodies by the cell (kAwakeCell a side) of their centres, each step: (cell,
+    // body), sorted; those too big for it, apart.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> awakeCells;
+    std::vector<std::uint32_t> bigAwake, bigMark;  // bigMark: stepTag, big this step
+    static constexpr float kAwakeCell = 8.0f;
     std::vector<std::uint32_t> awakeList;
     std::vector<std::uint32_t> seen;
     std::vector<std::uint32_t> queue;
@@ -221,9 +229,10 @@ struct Solid::Impl {
     void buildIslands();
     // An island through the step's substeps, on this thread.
     void solveIsland(const solid::Island& isl, float dt);
-    // A large one, on all the pool's workers: its joints and contacts coloured first.
-    void solveIslandWide(const solid::Island& isl, float dt);
-    void colour(const solid::Island& isl);
+    // The first `wide` of islandOrder (the large ones), together on all the pool's workers:
+    // their joints and contacts coloured first.
+    void solveWide(std::size_t wide, float dt);
+    void colour(std::size_t wide);
     void integrate(solid::Body& b, float h, Vec3 g);
     void settle(solid::Body& b, float h);
     void solveJoint(std::uint32_t j, float h2);

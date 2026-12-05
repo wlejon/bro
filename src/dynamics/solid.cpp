@@ -365,96 +365,120 @@ void Solid::Impl::solveIsland(const Island& isl, float dt) {
     }
 }
 
-// A large island's joints, then its contacts, are coloured so that no two of a colour move
-// the same body; each colour is solved in runs on all the workers at once. (The colours are the
-// island's own, whatever the workers, so the step is the same however many there are.) What
+// The large islands' joints, then their contacts (a pair's points as one), are coloured so
+// that no two of a colour move the same body; each colour is solved in runs on all the workers
+// at once, the large islands together. (Each island's colours are its own, whatever the workers
+// and whatever else is large, so the step is the same however many workers there are.) What
 // would need more colours than kColours is solved last, on one thread.
-void Solid::Impl::colour(const Island& isl) {
+void Solid::Impl::colour(std::size_t wide) {
     if (colourMask.size() < bodies.size()) colourMask.resize(bodies.size(), 0);
-    const std::uint32_t* own = islandBodies.data() + isl.bodies;
     const auto moved = [&](std::uint32_t i) { return !bodies[i].asleep && bodies[i].invMass > 0; };
-    const auto sort = [&](std::uint32_t count, auto&& pairOf, std::vector<std::uint32_t>& out,
-                          std::vector<std::uint32_t>& start, const std::uint32_t* items) {
-        for (std::uint32_t k = 0; k < isl.bodyCount; k++) colourMask[own[k]] = 0;
-        colourOf.resize(count);
-        std::uint32_t perColour[kColours + 1] = {};
-        for (std::uint32_t k = 0; k < count; k++) {
-            const auto [a, b] = pairOf(items[k]);
-            std::uint64_t used = 0;
-            if (moved(a)) used |= colourMask[a];
-            if (moved(b)) used |= colourMask[b];
-            std::uint32_t c = kColours;  // (the last: solved alone)
-            if (~used & ((std::uint64_t{1} << kColours) - 1)) {
-                unsigned long at = 0;
-                std::uint64_t free = ~used;
+    wideBodies.clear();
+    for (std::size_t w = 0; w < wide; w++) {
+        const Island& isl = islands[islandOrder[w]];
+        wideBodies.insert(wideBodies.end(), islandBodies.begin() + isl.bodies, islandBodies.begin() + isl.bodies + isl.bodyCount);
+    }
+    const auto colourOfPair = [&](std::uint32_t a, std::uint32_t b) {
+        std::uint64_t used = 0;
+        if (moved(a)) used |= colourMask[a];
+        if (moved(b)) used |= colourMask[b];
+        if (!(~used & ((std::uint64_t{1} << kColours) - 1))) return kColours;  // (the last: solved alone)
+        unsigned long at = 0;
 #if defined(_MSC_VER)
-                _BitScanForward64(&at, free);
+        _BitScanForward64(&at, ~used);
 #else
-                at = static_cast<unsigned long>(__builtin_ctzll(free));
+        at = static_cast<unsigned long>(__builtin_ctzll(~used));
 #endif
-                c = static_cast<std::uint32_t>(at);
-                if (moved(a)) colourMask[a] |= std::uint64_t{1} << c;
-                if (moved(b)) colourMask[b] |= std::uint64_t{1} << c;
-            }
-            colourOf[k] = c;
-            perColour[c]++;
-        }
+        const auto c = static_cast<std::uint32_t>(at);
+        if (moved(a)) colourMask[a] |= std::uint64_t{1} << c;
+        if (moved(b)) colourMask[b] |= std::uint64_t{1} << c;
+        return c;
+    };
+    // Each unit (a joint; a pair's run of contact points) with its colour, then sorted by it.
+    const auto bucket = [&](std::vector<Unit>& units, std::vector<Unit>& out, std::vector<std::uint32_t>& start) {
+        std::uint32_t per[kColours + 1] = {};
+        for (const Unit& u : units) per[u.colour]++;
         start.assign(kColours + 2, 0);
-        for (std::uint32_t c = 0; c <= kColours; c++) start[c + 1] = start[c] + perColour[c];
-        out.resize(count);
+        for (std::uint32_t c = 0; c <= kColours; c++) start[c + 1] = start[c] + per[c];
         std::uint32_t fill[kColours + 1];
         for (std::uint32_t c = 0; c <= kColours; c++) fill[c] = start[c];
-        for (std::uint32_t k = 0; k < count; k++) out[fill[colourOf[k]]++] = items[k];
+        out.resize(units.size());
+        for (const Unit& u : units) out[fill[u.colour]++] = u;
     };
-    sort(isl.jointCount, [&](std::uint32_t ji) { return std::pair{joints[ji].a, joints[ji].b}; }, colouredJoints,
-         jointColourStart, islandJoints.data() + isl.joints);
-    sort(isl.contactCount, [&](std::uint32_t ci) { return std::pair{contacts[ci].a, contacts[ci].b}; },
-         colouredContacts, contactColourStart, islandContacts.data() + isl.contacts);
+    for (const std::uint32_t i : wideBodies) colourMask[i] = 0;
+    units.clear();
+    for (std::size_t w = 0; w < wide; w++) {
+        const Island& isl = islands[islandOrder[w]];
+        for (std::uint32_t k = 0; k < isl.jointCount; k++) {
+            const std::uint32_t ji = islandJoints[isl.joints + k];
+            units.push_back(Unit{ji, 1, colourOfPair(joints[ji].a, joints[ji].b)});
+        }
+    }
+    bucket(units, colouredJoints, jointColourStart);
+    for (const std::uint32_t i : wideBodies) colourMask[i] = 0;
+    units.clear();
+    for (std::size_t w = 0; w < wide; w++) {
+        const Island& isl = islands[islandOrder[w]];
+        // (A pair's points were found one after another, so they lie together here too.)
+        for (std::uint32_t k = 0; k < isl.contactCount;) {
+            const std::uint32_t first = islandContacts[isl.contacts + k];
+            std::uint32_t count = 1;
+            while (k + count < isl.contactCount && islandContacts[isl.contacts + k + count] == first + count &&
+                   contacts[first + count].a == contacts[first].a && contacts[first + count].b == contacts[first].b)
+                count++;
+            units.push_back(Unit{first, count, colourOfPair(contacts[first].a, contacts[first].b)});
+            k += count;
+        }
+    }
+    bucket(units, colouredContacts, contactColourStart);
 }
 
-void Solid::Impl::solveIslandWide(const Island& isl, float dt) {
-    colour(isl);
+void Solid::Impl::solveWide(std::size_t wide, float dt) {
+    colour(wide);
     const int n = desc.substeps;
     const float h = dt / static_cast<float>(n), h2 = h * h;
     const Vec3 g{desc.gravity[0], desc.gravity[1], desc.gravity[2]};
-    const std::uint32_t* own = islandBodies.data() + isl.bodies;
-    const auto runsOf = [](std::uint32_t count, std::uint32_t per) { return static_cast<int>((count + per - 1) / per); };
+    const auto count = static_cast<std::uint32_t>(wideBodies.size());
+    const auto runsOf = [](std::uint32_t items, std::uint32_t per) { return static_cast<int>((items + per - 1) / per); };
     float pushed = 0;
     const std::function<void(int)> integrateRun = [&](int r) {
-        const std::uint32_t to = std::min(isl.bodyCount, (r + 1) * kBodyRun);
-        for (std::uint32_t k = r * kBodyRun; k < to; k++) integrate(bodies[own[k]], h, g);
+        const std::uint32_t to = std::min(count, (r + 1) * kBodyRun);
+        for (std::uint32_t k = r * kBodyRun; k < to; k++) integrate(bodies[wideBodies[k]], h, g);
     };
     const std::function<void(int)> settleRun = [&](int r) {
-        const std::uint32_t to = std::min(isl.bodyCount, (r + 1) * kBodyRun);
-        for (std::uint32_t k = r * kBodyRun; k < to; k++) settle(bodies[own[k]], h);
+        const std::uint32_t to = std::min(count, (r + 1) * kBodyRun);
+        for (std::uint32_t k = r * kBodyRun; k < to; k++) settle(bodies[wideBodies[k]], h);
     };
     std::uint32_t from = 0, to = 0;
+    const auto joint = [&](const Unit& u) { solveJoint(u.first, h2); };
+    const auto contact = [&](const Unit& u) {
+        for (std::uint32_t k = 0; k < u.count; k++) solveContact(contacts[u.first + k], h2, pushed);
+    };
     const std::function<void(int)> jointRun = [&](int r) {
         const std::uint32_t end = std::min(to, from + (r + 1) * kConstraintRun);
-        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) solveJoint(colouredJoints[k], h2);
+        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) joint(colouredJoints[k]);
     };
     const std::function<void(int)> contactRun = [&](int r) {
         const std::uint32_t end = std::min(to, from + (r + 1) * kConstraintRun);
-        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) solveContact(contacts[colouredContacts[k]], h2, pushed);
+        for (std::uint32_t k = from + r * kConstraintRun; k < end; k++) contact(colouredContacts[k]);
     };
     for (int s = 0; s < n; s++) {
         pushed = kPushSpeed * h * static_cast<float>(s + 1);
-        pool->run(runsOf(isl.bodyCount, kBodyRun), integrateRun);
+        pool->run(runsOf(count, kBodyRun), integrateRun);
         for (std::uint32_t c = 0; c < kColours; c++) {
             from = jointColourStart[c];
             to = jointColourStart[c + 1];
             pool->run(runsOf(to - from, kConstraintRun), jointRun);
         }
-        for (std::uint32_t k = jointColourStart[kColours]; k < jointColourStart[kColours + 1]; k++)
-            solveJoint(colouredJoints[k], h2);
+        for (std::uint32_t k = jointColourStart[kColours]; k < jointColourStart[kColours + 1]; k++) joint(colouredJoints[k]);
         for (std::uint32_t c = 0; c < kColours; c++) {
             from = contactColourStart[c];
             to = contactColourStart[c + 1];
             pool->run(runsOf(to - from, kConstraintRun), contactRun);
         }
         for (std::uint32_t k = contactColourStart[kColours]; k < contactColourStart[kColours + 1]; k++)
-            solveContact(contacts[colouredContacts[k]], h2, pushed);
-        pool->run(runsOf(isl.bodyCount, kBodyRun), settleRun);
+            contact(colouredContacts[k]);
+        pool->run(runsOf(count, kBodyRun), settleRun);
     }
 }
 
@@ -540,7 +564,10 @@ void Solid::Impl::buildIslands() {
     islandOrder.resize(islands.size());
     for (std::uint32_t k = 0; k < islands.size(); k++) islandOrder[k] = k;
     const auto work = [&](std::uint32_t k) { return islands[k].bodyCount + islands[k].jointCount + islands[k].contactCount; };
+    // (The wide ones first, then the most work first.)
+    const auto wideOf = [&](std::uint32_t k) { return islands[k].bodyCount >= kWideIsland; };
     std::sort(islandOrder.begin(), islandOrder.end(), [&](std::uint32_t x, std::uint32_t y) {
+        if (wideOf(x) != wideOf(y)) return wideOf(x);
         return work(x) != work(y) ? work(x) > work(y) : x < y;
     });
 }
@@ -610,6 +637,7 @@ void Solid::step(float dt) {
     I.wakeList.clear();
     if (!(dt > 0)) return;
     I.collide(dt);
+    const auto tc = clock::now();
     I.buildIslands();
     const auto t1 = clock::now();
     for (const std::uint32_t ji : I.islandJoints) {
@@ -619,8 +647,8 @@ void Solid::step(float dt) {
     // The large islands one at a time, each on all the workers; then the rest at once, each
     // on one. (The order is largest first: the large ones lead it.)
     std::size_t wide = 0;
-    while (wide < I.islandOrder.size() && I.islands[I.islandOrder[wide]].bodyCount >= Impl::kWideIsland)
-        I.solveIslandWide(I.islands[I.islandOrder[wide++]], dt);
+    while (wide < I.islandOrder.size() && I.islands[I.islandOrder[wide]].bodyCount >= Impl::kWideIsland) wide++;
+    if (wide) I.solveWide(wide, dt);
     const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[wide + k]], dt); };
     I.pool->run(static_cast<int>(I.islands.size() - wide), solve);
     const auto t2 = clock::now();
@@ -691,8 +719,10 @@ void Solid::step(float dt) {
         }
     }
     const auto t3 = clock::now();
-    I.counts.collideMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    I.counts.collideMs = std::chrono::duration<double, std::milli>(tc - t0).count();
+    I.counts.islandsMs = std::chrono::duration<double, std::milli>(t1 - tc).count();
     I.counts.solveMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    I.counts.afterMs = std::chrono::duration<double, std::milli>(t3 - t2).count();
     I.counts.stepMs = std::chrono::duration<double, std::milli>(t3 - t0).count();
     I.counts.islands = static_cast<int>(I.islands.size());
     I.counts.largest = I.islandOrder.empty() ? 0 : static_cast<int>(I.islands[I.islandOrder[0]].bodyCount);
