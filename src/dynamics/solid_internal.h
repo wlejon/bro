@@ -33,17 +33,13 @@ namespace solid {
 
 inline Vec3 mulDiag(Vec3 d, Vec3 v) { return {d.x * v.x, d.y * v.y, d.z * v.z}; }
 
-// Turned by the small rotation w (rad, world): q + 0.5 [w, 0] q.
+// Turned by the small rotation w (rad, world): q + 0.5 [w, 0] q, normalized. (After every
+// correction: left unnormalized over a substep's many, a light, long body turned far by each
+// (a roof strip 11 m long and 16 cm thick) grows its quaternion, rotates its levers longer
+// than they are, and the corrections that follow drive it faster each step.)
 inline Quat turned(Quat q, Vec3 w) {
     const Quat d = qmul(Quat{w.x, w.y, w.z, 0.0f}, q);
     return qnorm(Quat{q.x + 0.5f * d.x, q.y + 0.5f * d.y, q.z + 0.5f * d.z, q.w + 0.5f * d.w});
-}
-
-// The same, not normalized: for the many small turns a substep's corrections make, the body's
-// turn normalized once at its end.
-inline Quat turnedRaw(Quat q, Vec3 w) {
-    const Quat d = qmul(Quat{w.x, w.y, w.z, 0.0f}, q);
-    return Quat{q.x + 0.5f * d.x, q.y + 0.5f * d.y, q.z + 0.5f * d.z, q.w + 0.5f * d.w};
 }
 
 // A symmetric 3x3 (xx, yy, zz, xy, xz, yz): a body's inverse inertia in the world, R D R^T.

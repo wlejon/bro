@@ -212,11 +212,11 @@ float Solid::Impl::correct(std::uint32_t ia, std::uint32_t ib, Vec3 ra, Vec3 rb,
     const Vec3 P = n * lam;
     if (mA > 0) {
         A.d += P * mA;
-        A.q = turnedRaw(A.q, invInertiaWorld(A, vcross(ra, P)));
+        A.q = turned(A.q, invInertiaWorld(A, vcross(ra, P)));
     }
     if (mB > 0) {
         B.d -= P * mB;
-        B.q = turnedRaw(B.q, invInertiaWorld(B, vcross(rb, P)) * -1.0f);
+        B.q = turned(B.q, invInertiaWorld(B, vcross(rb, P)) * -1.0f);
     }
     return lam;
 }
@@ -237,8 +237,8 @@ float Solid::Impl::correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, flo
     if (full) *full = all;
     const float lam = std::min(all, cap);
     const Vec3 P = n * lam;
-    if (invMassOf(A) > 0) A.q = turnedRaw(A.q, invInertiaWorld(A, P));
-    if (invMassOf(B) > 0) B.q = turnedRaw(B.q, invInertiaWorld(B, P) * -1.0f);
+    if (invMassOf(A) > 0) A.q = turned(A.q, invInertiaWorld(A, P));
+    if (invMassOf(B) > 0) B.q = turned(B.q, invInertiaWorld(B, P) * -1.0f);
     return lam;
 }
 
@@ -341,7 +341,6 @@ void Solid::Impl::integrate(Body& b, float h, Vec3 g) {
 }
 
 void Solid::Impl::settle(Body& b, float h) {
-    b.q = qnorm(b.q);
     b.v = (b.d - b.dPrev) * (1.0f / h);
     b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
 }
