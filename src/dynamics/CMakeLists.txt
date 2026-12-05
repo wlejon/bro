@@ -5,11 +5,13 @@ add_library(bro_dynamics STATIC
     structure_build.cpp
     structure_solver.cpp
     structure_fracture.cpp
+    solid.cpp
+    solid_collide.cpp
 )
 
 target_include_directories(bro_dynamics PUBLIC ${bro_SOURCE_DIR}/src)
 # Box3D stays behind dynamics/world.h: nothing outside this directory includes its headers.
-target_link_libraries(bro_dynamics PRIVATE box3d)
+target_link_libraries(bro_dynamics PRIVATE box3d PUBLIC bromath)
 target_compile_features(bro_dynamics PUBLIC cxx_std_20)
 
 if(MSVC)

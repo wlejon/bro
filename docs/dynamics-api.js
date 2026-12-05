@@ -15,6 +15,9 @@
  * arrays ([x, y, z]); a rotation is a quaternion [x, y, z, w]. Units are SI.
  *
  * Always built into `bro` (`bro.dynamics.available === true`).
+ *
+ * `createSolid` (at the end) is a world of another kind: boxes held by joints that bend, stay
+ * bent and break, on a solver of its own.
  */
 
 /**
@@ -716,6 +719,116 @@ class Structure {
      * @type {{cells: number, standing: number, pieces: number, held: number, joints: number,
      *         bent: number, deepest: number, dented: number, sunk: number, yielding: number,
      *         dents: number, dentEdits: number, solveMs: number}}
+     */
+    get counts() {}
+}
+
+/**
+ * A Solid: a world of boxes and the joints that hold them, stepped by its own solver (XPBD in
+ * small steps; src/dynamics/solid.h), not Box3D. It is made for structures struck hard: a
+ * joint holds two boxes as they were up to its strengths, gives past them and stays given, so
+ * a building struck is left bent where it was hit, and breaks once it has given `give` metres
+ * or turned `bend` radians.
+ *
+ * A joint's axis runs from `a`'s centre through the joint, along whichever of `a`'s own axes
+ * is nearest (the face of `a` it is on). Along it the two are pushed together (`compression`)
+ * or pulled apart (`tension`); across it they are sheared (`shear`); and they turn against
+ * `torque`. Each is a strength of its own, so a column carries the storeys on it and still
+ * shears off when struck from the side.
+ *
+ * A body asleep holds still and is held as fixed by what touches it or is joined to it: a
+ * standing building costs nothing until something comes at it. It wakes when a body moving
+ * faster than 0.5 m/s comes into it, or when a joint to it gives or what it is joined to
+ * moves faster than 1 m/s; awake and still for 45 steps, it sleeps. Bodies no longer joined
+ * to anything fixed, through joints, wake and fall.
+ *
+ * Body 0 (`ground`) is fixed: a plane at `ground` m up that every box rests on, and what a
+ * building's lowest boxes are joined to. Two boxes joined by a joint that holds do not
+ * collide; two boxes each still held by a joint meet 5 cm inside their faces (so a struck
+ * box's neighbours across an edge do not shove it back out).
+ *
+ * @param {{gravity?: number[], ground?: number, substeps?: number}} [options]  gravity
+ *   [0, -9.81, 0]; the ground plane's height, 0; substeps a step, 12
+ * @returns {Solid}
+ *
+ * @example
+ * const s = bro.dynamics.createSolid();
+ * const below = s.addBox({ position: [0, 2, 0], half: [2, 2, 2], mass: 19000, asleep: true });
+ * const above = s.addBox({ position: [0, 6, 0], half: [2, 2, 2], mass: 19000, asleep: true });
+ * s.addJoint({ a: s.ground, b: below, at: [0, 0, 0], compression: 2e6, shear: 4e5, tension: 4e5, torque: 8e5 });
+ * s.addJoint({ a: below, b: above, at: [0, 4, 0], compression: 1e6, shear: 4e5, tension: 4e5, torque: 8e5 });
+ * const ram = s.addBox({ position: [0, 6, 8], half: [1, 1, 1], mass: 20000, velocity: [0, 0, -30] });
+ * for (let i = 0; i < 60; i++) s.step(1 / 60);
+ * s.joint(1);        // { broken, slip, turn, force, moment }
+ */
+bro.dynamics.createSolid = function (options) {};
+
+class Solid {
+    /** Frees the solid. */
+    destroy() {}
+
+    /** Body 0: the ground. @type {number} */
+    get ground() {}
+
+    /**
+     * A box. `mass` 0 is fixed. `asleep`: made asleep (a building's boxes, until struck).
+     * @param {{position?: number[], rotation?: number[], half?: number[], mass?: number,
+     *          velocity?: number[], angular?: number[], friction?: number, asleep?: boolean}} o
+     *   half [0.5, 0.5, 0.5], mass 1, friction 0.6
+     * @returns {number} the body
+     */
+    addBox(o) {}
+
+    /**
+     * A joint holding `a` and `b` as they are, at `at` (world). `strength` (N) sets
+     * compression, tension and shear at once; each named one is over it. Unset, a strength
+     * is unlimited. `give` (m, 0.5) and `bend` (rad, 0.5): how far it gives before it breaks.
+     * @param {{a: number, b: number, at: number[], strength?: number, compression?: number,
+     *          tension?: number, shear?: number, torque?: number, give?: number, bend?: number}} o
+     * @returns {number} the joint
+     */
+    addJoint(o) {}
+
+    /** `dt` s on. */
+    step(dt) {}
+
+    /**
+     * Every body's pose, 7 floats a body ([x, y, z, qx, qy, qz, qw], body 0 the ground), into
+     * `out` when given (a Float32Array of 7 * bodies at the least), else a new one.
+     * @param {Float32Array} [out]
+     * @returns {Float32Array}
+     */
+    poses(out) {}
+
+    /** @returns {Float32Array} [x, y, z, qx, qy, qz, qw] */
+    pose(body) {}
+
+    /** @returns {Float32Array} [vx, vy, vz, wx, wy, wz] */
+    velocity(body) {}
+
+    /** Sets a body's velocity (and spin), waking it. */
+    setVelocity(body, velocity, angular) {}
+
+    /** @returns {boolean} */
+    awake(body) {}
+
+    /** Wakes a body. */
+    wake(body) {}
+
+    /**
+     * A joint: broken, how far it has given (`slip`, m) and turned (`turn`, rad), and the
+     * force (N) and moment (N m) it bore in the last step.
+     * @returns {{broken: boolean, slip: number, turn: number, force: number, moment: number}}
+     */
+    joint(j) {}
+
+    /** The joints the last step broke. @returns {Int32Array} */
+    broken() {}
+
+    /**
+     * `stepMs` the last step, `collideMs` its finding of contacts, `solveMs` the rest.
+     * @type {{bodies: number, awake: number, joints: number, broken: number, contacts: number,
+     *         stepMs: number, collideMs: number, solveMs: number}}
      */
     get counts() {}
 }

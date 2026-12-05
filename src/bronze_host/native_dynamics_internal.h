@@ -158,9 +158,13 @@ struct HostDynamicsWorld {
 inline thread_local bronze::embed::HostClass g_dynamicsWorldClass;
 inline thread_local bronze::embed::HostClass g_dynamicsStructureClass;
 inline thread_local bronze::embed::HostClass g_dynamicsPlanClass;
+inline thread_local bronze::embed::HostClass g_dynamicsSolidClass;
+struct HostSolid;
 
 void installDynamicsStructureClass();
 void installStructurePlanClass();
+// bro.dynamics.Solid and createSolid, on the namespace object.
+void installSolidClass(bronze::embed::Value dynamics);
 
 }  // namespace dynamics_detail
 
@@ -175,3 +179,6 @@ BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsStruc
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostStructurePlan,
                             bro::bronze_host::dynamics_detail::g_dynamicsPlanClass,
                             "StructurePlan");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostSolid,
+                            bro::bronze_host::dynamics_detail::g_dynamicsSolidClass,
+                            "Solid");

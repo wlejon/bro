@@ -1,0 +1,322 @@
+// Solid's contacts (solid.h): found once a step for the awake bodies, against each other and
+// against the bodies at rest, by the grid cells their bounds cover; each pair of boxes by
+// their separating axes (the face of least overlap clipped against the other's face, or two
+// edges' nearest points), the ground by each corner. A contact is kept as a point on each body
+// in its own frame and the normal between them, and is met again in each substep where the
+// bodies are by then. Contacts are found a little before they touch (as far as the two can
+// close in the step), so a fast body is met in the substep it arrives.
+
+#include "dynamics/solid_internal.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bro::dynamics {
+
+using namespace solid;
+
+namespace {
+
+constexpr float kMargin = 0.02f;   // m: contacts found this far before they touch
+constexpr float kWakeSpeed = 0.5f; // m/s: a body coming at a sleeper this fast wakes it
+// m: two boxes both still held in a structure (each with a joint not broken) meet this far
+// inside their faces. Built side by side, a box's neighbours across an edge touch it along
+// that edge; sagged or turned a little they overlap a hair on two sides, and the side of
+// least overlap (the normal) swings to whichever way they last moved, which shoves a box
+// struck into a building straight back out. Kept a skin apart, they meet only once they truly
+// come into each other. Loose boxes, and the ground, meet at their faces.
+constexpr float kSkin = 0.05f;
+
+std::uint64_t cellKey(int x, int y, int z) {
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x + (1 << 20)) & 0x1FFFFF) << 42) |
+           (static_cast<std::uint64_t>(static_cast<std::uint32_t>(y + (1 << 20)) & 0x1FFFFF) << 21) |
+           (static_cast<std::uint64_t>(static_cast<std::uint32_t>(z + (1 << 20)) & 0x1FFFFF));
+}
+
+struct Obb {
+    Vec3 c;
+    Vec3 u[3];
+    float h[3];
+};
+
+Obb obbOf(const Body& b, float skin = 0.0f) {
+    Obb o;
+    o.c = b.p;
+    o.u[0] = qrotate(b.q, Vec3{1, 0, 0});
+    o.u[1] = qrotate(b.q, Vec3{0, 1, 0});
+    o.u[2] = qrotate(b.q, Vec3{0, 0, 1});
+    o.h[0] = std::max(0.5f * b.half.x, b.half.x - skin);
+    o.h[1] = std::max(0.5f * b.half.y, b.half.y - skin);
+    o.h[2] = std::max(0.5f * b.half.z, b.half.z - skin);
+    return o;
+}
+
+Vec3 extentOf(const Obb& o) {
+    Vec3 e{0, 0, 0};
+    for (int k = 0; k < 3; k++) {
+        e.x += std::fabs(o.u[k].x) * o.h[k];
+        e.y += std::fabs(o.u[k].y) * o.h[k];
+        e.z += std::fabs(o.u[k].z) * o.h[k];
+    }
+    return e;
+}
+
+struct Point {
+    Vec3 pa, pb;  // on a, on b (world)
+};
+
+// The polygon clipped to the side of the plane dot(p, n) <= d.
+void clipTo(std::vector<Vec3>& poly, Vec3 n, float d, std::vector<Vec3>& out) {
+    out.clear();
+    const std::size_t m = poly.size();
+    for (std::size_t i = 0; i < m; i++) {
+        const Vec3 a = poly[i], b = poly[(i + 1) % m];
+        const float da = vdot(a, n) - d, db = vdot(b, n) - d;
+        if (da <= 0) out.push_back(a);
+        if ((da < 0) != (db < 0) && da != db) out.push_back(a + (b - a) * (da / (da - db)));
+    }
+    poly.swap(out);
+}
+
+// Reference box R's face along n (n = ±R.u[i], pointing out of R toward I), the incident box
+// I's face most against n clipped to it: the points of I's face within `margin` of R's face
+// (or inside it), each with the point of R's face it is over.
+void faceContacts(const Obb& R, int i, Vec3 n, const Obb& I, float margin, bool rIsA, std::vector<Point>& pts) {
+    int j = 0;
+    float best = -1;
+    for (int k = 0; k < 3; k++) {
+        const float d = std::fabs(vdot(I.u[k], n));
+        if (d > best) {
+            best = d;
+            j = k;
+        }
+    }
+    const float s = vdot(I.u[j], n) > 0 ? -1.0f : 1.0f;
+    const Vec3 fc = I.c + I.u[j] * (s * I.h[j]);
+    const int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
+    const Vec3 t1 = I.u[j1] * I.h[j1], t2 = I.u[j2] * I.h[j2];
+    static thread_local std::vector<Vec3> poly, tmp;
+    poly.assign({fc + t1 + t2, fc - t1 + t2, fc - t1 - t2, fc + t1 - t2});
+    const int k1 = (i + 1) % 3, k2 = (i + 2) % 3;
+    for (const int k : {k1, k2}) {
+        const float c = vdot(R.c, R.u[k]);
+        clipTo(poly, R.u[k], c + R.h[k], tmp);
+        clipTo(poly, R.u[k] * -1.0f, -c + R.h[k], tmp);
+        if (poly.empty()) return;
+    }
+    const Vec3 face = R.c + n * R.h[i];
+    for (const Vec3& p : poly) {
+        const float sep = vdot(p - face, n);
+        if (sep > margin) continue;
+        const Vec3 onR = p - n * sep;
+        pts.push_back(rIsA ? Point{onR, p} : Point{p, onR});
+    }
+}
+
+// The contacts of boxes a and b, if they are within margin: the normal (a to b) and points.
+bool boxBox(const Obb& A, const Obb& B, float margin, Vec3& nOut, std::vector<Point>& pts) {
+    const Vec3 d = B.c - A.c;
+    float best = 1e30f;
+    int type = -1, bi = 0, bj = 0;
+    Vec3 bn{};
+    const auto test = [&](Vec3 L, int t, int i, int j) {
+        const float l2 = vlen2(L);
+        // (Two edges within ~3 degrees of parallel: their cross is no direction to trust, and
+        // the faces either side meet them.)
+        if (l2 < (t < 2 ? 1e-6f : 0.0025f)) return true;
+        L = L * (1.0f / std::sqrt(l2));
+        float ra = 0, rb = 0;
+        for (int k = 0; k < 3; k++) {
+            ra += A.h[k] * std::fabs(vdot(A.u[k], L));
+            rb += B.h[k] * std::fabs(vdot(B.u[k], L));
+        }
+        const float dist = vdot(d, L);
+        const float overlap = ra + rb - std::fabs(dist);
+        if (overlap < -margin) return false;
+        // (Faces are taken over edges of nearly the same overlap: they hold more steadily.)
+        const bool better = t < 2 ? overlap < best : overlap < best * 0.95f - 0.01f;
+        if (better) {
+            best = overlap;
+            type = t;
+            bi = i;
+            bj = j;
+            bn = dist < 0 ? L * -1.0f : L;
+        }
+        return true;
+    };
+    for (int i = 0; i < 3; i++)
+        if (!test(A.u[i], 0, i, 0)) return false;
+    for (int j = 0; j < 3; j++)
+        if (!test(B.u[j], 1, 0, j)) return false;
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            if (!test(vcross(A.u[i], B.u[j]), 2, i, j)) return false;
+    if (type < 0) return false;
+    nOut = bn;
+    if (type == 0) {
+        faceContacts(A, bi, bn, B, margin, true, pts);
+    } else if (type == 1) {
+        faceContacts(B, bj, bn * -1.0f, A, margin, false, pts);
+    } else {
+        // Two edges: the edge of a furthest along n, the edge of b furthest against it.
+        Vec3 pa = A.c, pb = B.c;
+        for (int k = 0; k < 3; k++) {
+            if (k != bi) pa += A.u[k] * (vdot(A.u[k], bn) > 0 ? A.h[k] : -A.h[k]);
+            if (k != bj) pb += B.u[k] * (vdot(B.u[k], bn) > 0 ? -B.h[k] : B.h[k]);
+        }
+        const Vec3 da = A.u[bi], db = B.u[bj], r = pa - pb;
+        const float e = vdot(da, db), f = vdot(da, r), g = vdot(db, r), den = 1.0f - e * e;
+        float s = den > 1e-6f ? (e * g - f) / den : 0.0f;
+        s = std::clamp(s, -A.h[bi], A.h[bi]);
+        float t = std::clamp(g + e * s, -B.h[bj], B.h[bj]);
+        s = std::clamp(t * e - f, -A.h[bi], A.h[bi]);
+        pts.push_back(Point{pa + da * s, pb + db * t});
+    }
+    return !pts.empty();
+}
+
+}  // namespace
+
+void Solid::Impl::cellRange(const Body& b, float grow, int lo[3], int hi[3]) const {
+    const Vec3 e = extentOf(obbOf(b));
+    const float inv = 1.0f / kCell;
+    lo[0] = static_cast<int>(std::floor((b.p.x - e.x - grow) * inv));
+    lo[1] = static_cast<int>(std::floor((b.p.y - e.y - grow) * inv));
+    lo[2] = static_cast<int>(std::floor((b.p.z - e.z - grow) * inv));
+    hi[0] = static_cast<int>(std::floor((b.p.x + e.x + grow) * inv));
+    hi[1] = static_cast<int>(std::floor((b.p.y + e.y + grow) * inv));
+    hi[2] = static_cast<int>(std::floor((b.p.z + e.z + grow) * inv));
+}
+
+void Solid::Impl::addResting(std::uint32_t i) {
+    const Body& b = bodies[i];
+    if (i == kGround || !(b.asleep || b.invMass == 0)) return;
+    int lo[3], hi[3];
+    cellRange(b, 0.0f, lo, hi);
+    for (int x = lo[0]; x <= hi[0]; x++)
+        for (int y = lo[1]; y <= hi[1]; y++)
+            for (int z = lo[2]; z <= hi[2]; z++) resting[cellKey(x, y, z)].push_back(i);
+}
+
+void Solid::Impl::removeResting(std::uint32_t i) {
+    int lo[3], hi[3];
+    cellRange(bodies[i], 0.0f, lo, hi);
+    for (int x = lo[0]; x <= hi[0]; x++)
+        for (int y = lo[1]; y <= hi[1]; y++)
+            for (int z = lo[2]; z <= hi[2]; z++) {
+                auto it = resting.find(cellKey(x, y, z));
+                if (it == resting.end()) continue;
+                auto& v = it->second;
+                const auto at = std::find(v.begin(), v.end(), i);
+                if (at != v.end()) {
+                    *at = v.back();
+                    v.pop_back();
+                }
+                if (v.empty()) resting.erase(it);
+            }
+}
+
+void Solid::Impl::collide(float dt) {
+    contacts.clear();
+    awakeList.clear();
+    awakeCells.clear();
+    for (std::uint32_t i = 1; i < bodies.size(); i++) {
+        const Body& b = bodies[i];
+        if (b.asleep || b.invMass == 0) continue;
+        awakeList.push_back(i);
+    }
+    const auto growOf = [&](const Body& b) {
+        const float r = std::max(b.half.x, std::max(b.half.y, b.half.z));
+        return (vlen(b.v) + vlen(b.w) * r) * dt + kMargin;
+    };
+    for (const std::uint32_t i : awakeList) {
+        int lo[3], hi[3];
+        cellRange(bodies[i], growOf(bodies[i]), lo, hi);
+        for (int x = lo[0]; x <= hi[0]; x++)
+            for (int y = lo[1]; y <= hi[1]; y++)
+                for (int z = lo[2]; z <= hi[2]; z++) awakeCells.push_back({cellKey(x, y, z), i});
+    }
+    std::sort(awakeCells.begin(), awakeCells.end());
+    if (seen.size() < bodies.size()) seen.resize(bodies.size(), 0);
+    static thread_local std::vector<Point> pts;
+    static thread_local std::vector<std::uint32_t> toWake;
+    toWake.clear();
+
+    const auto pair = [&](std::uint32_t i, std::uint32_t j, float grow) {
+        const Body& A = bodies[i];
+        const Body& B = bodies[j];
+        if (joined.count(pairKey(i, j))) return;
+        const float skin = A.held > 0 && B.held > 0 ? kSkin : 0.0f;
+        const Obb oa = obbOf(A, skin), ob = obbOf(B, skin);
+        const Vec3 ea = extentOf(oa), eb = extentOf(ob);
+        const float g = grow + (B.asleep || B.invMass == 0 ? 0.0f : growOf(B));
+        if (std::fabs(oa.c.x - ob.c.x) > ea.x + eb.x + g || std::fabs(oa.c.y - ob.c.y) > ea.y + eb.y + g ||
+            std::fabs(oa.c.z - ob.c.z) > ea.z + eb.z + g)
+            return;
+        pts.clear();
+        Vec3 n{};
+        if (!boxBox(oa, ob, g, n, pts)) return;
+        for (const Point& p : pts) {
+            Contact c;
+            c.a = i;
+            c.b = j;
+            c.n = n;
+            c.ra = qrotate(qconjugate(A.q), p.pa - A.p);
+            c.rb = qrotate(qconjugate(B.q), p.pb - B.p);
+            c.depth0 = std::max(0.0f, vdot(p.pa - p.pb, n));
+            contacts.push_back(c);
+        }
+        if (B.asleep) {
+            const float r = std::max(A.half.x, std::max(A.half.y, A.half.z));
+            if (vlen(A.v) + vlen(A.w) * r > kWakeSpeed) toWake.push_back(j);
+        }
+    };
+
+    const float groundY = desc.groundY;
+    for (const std::uint32_t i : awakeList) {
+        const Body& A = bodies[i];
+        const float grow = growOf(A);
+        const std::uint32_t tag = ++stamp;
+        seen[i] = tag;
+        int lo[3], hi[3];
+        cellRange(A, grow, lo, hi);
+        for (int x = lo[0]; x <= hi[0]; x++)
+            for (int y = lo[1]; y <= hi[1]; y++)
+                for (int z = lo[2]; z <= hi[2]; z++) {
+                    const std::uint64_t key = cellKey(x, y, z);
+                    auto it = std::lower_bound(awakeCells.begin(), awakeCells.end(), std::pair<std::uint64_t, std::uint32_t>{key, 0});
+                    for (; it != awakeCells.end() && it->first == key; ++it) {
+                        const std::uint32_t j = it->second;
+                        if (j <= i || seen[j] == tag) continue;
+                        seen[j] = tag;
+                        pair(i, j, grow);
+                    }
+                    const auto rest = resting.find(key);
+                    if (rest == resting.end()) continue;
+                    for (const std::uint32_t j : rest->second) {
+                        if (seen[j] == tag) continue;
+                        seen[j] = tag;
+                        pair(i, j, grow);
+                    }
+                }
+        // The ground: each corner within the margin of it.
+        const Obb o = obbOf(A);
+        if (o.c.y - extentOf(o).y > groundY + grow) continue;
+        for (int k = 0; k < 8; k++) {
+            const Vec3 p = o.c + o.u[0] * ((k & 1) ? o.h[0] : -o.h[0]) + o.u[1] * ((k & 2) ? o.h[1] : -o.h[1]) +
+                           o.u[2] * ((k & 4) ? o.h[2] : -o.h[2]);
+            if (p.y > groundY + grow) continue;
+            Contact c;
+            c.a = i;
+            c.b = kGround;
+            c.n = Vec3{0, -1, 0};
+            c.ra = qrotate(qconjugate(A.q), p - A.p);
+            c.rb = Vec3{p.x, groundY, p.z};
+            c.depth0 = std::max(0.0f, groundY - p.y);
+            contacts.push_back(c);
+        }
+    }
+    for (const std::uint32_t j : toWake) wakeBody(j);
+}
+
+}  // namespace bro::dynamics
