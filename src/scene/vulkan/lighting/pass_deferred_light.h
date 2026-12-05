@@ -49,6 +49,10 @@ public:
         VkImageView own = VK_NULL_HANDLE;
         VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
         float aoIntensity = 0.0f;
+        /// The single-sample depth the sun's contact shadows march over, and
+        /// the march's length in pixels; none, or 0, for no contact shadows.
+        VkImageView contactDepth = VK_NULL_HANDLE;
+        float contactPixels = 0.0f;
         VkDescriptorSet cameraSet = VK_NULL_HANDLE;
         /// By probe slot: [0] the view's own lighting set, then each probe's.
         std::span<const VkDescriptorSet> lightingSets;

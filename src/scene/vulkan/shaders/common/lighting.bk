@@ -218,6 +218,21 @@ pub fn to_sun() -> vec3<f32> {
     return normalize(-lighting.lights[i].direction.xyz);
 }
 
+// The normal offset (m) the sun's shadow lookups take, under which a caster
+// is lost to them (deferred.bk's contact shadows reach past it); -1 with no
+// sun casting shadows.
+pub fn sun_normal_offset() -> f32 {
+    let i = sun_index();
+    if (i < 0) {
+        return -1.0;
+    }
+    let first = lighting.lights[i].shadow.z as i32;
+    if (first < 0) {
+        return -1.0;
+    }
+    return lighting.shadow_maps[first].bias.y;
+}
+
 // The sun's illuminance at camera-relative `pos` (its light's colour times
 // intensity): what the air and the planet's shadow leave of it when it is
 // the atmosphere's sun. Black without a sun.

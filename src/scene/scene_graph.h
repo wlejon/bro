@@ -518,7 +518,8 @@ public:
     /// The receivers' filter: `pcfTaps` is 1 (single sample), 3 (3x3 PCF,
     /// default) or 5. The shadows themselves are cached pages sized to the
     /// screen (world/shadow_pages.h), with nothing to tune.
-    void setShadowQuality(int pcfTaps) { renderer_.setShadowQuality(pcfTaps); }
+    /// `contactPixels`: the sun's contact shadows' march, in pixels (0: none).
+    void setShadowQuality(int pcfTaps, float contactPixels) { renderer_.setShadowQuality(pcfTaps, contactPixels); }
     int shadowPCFTaps() const { return renderer_.shadowPCFTaps(); }
 
     /// Editor affordance: when true, every LightNode renders a small

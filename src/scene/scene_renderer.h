@@ -449,12 +449,19 @@ public:
     /// the culling pad of a node carrying vegetation records (0 in a calm).
     float vegetationReach(float height, const bromath::Mat4& world) const;
 
+    static constexpr float kDefaultContactShadowPixels = 16.0f;
     /// The side of the receiver's PCF grid: 1 (one hardware-bilinear tap), 3
     /// (3x3 taps, a 4-texel tent — default) or 5 (5x5 taps, softer). The
     /// shadow maps' resolution is not set: their pages are a texel a pixel
-    /// wherever they are sampled (world/shadow_pages.h).
-    void setShadowQuality(int pcfTaps) { shadowPCFTaps_ = (pcfTaps >= 5) ? 5 : (pcfTaps >= 3) ? 3 : 1; }
+    /// wherever they are sampled (world/shadow_pages.h). `contactPixels`: how
+    /// far, in pixels, the sun's contact shadows march toward it over the
+    /// depth (0 turns them off).
+    void setShadowQuality(int pcfTaps, float contactPixels) {
+        shadowPCFTaps_ = (pcfTaps >= 5) ? 5 : (pcfTaps >= 3) ? 3 : 1;
+        contactShadowPixels_ = contactPixels > 0.0f ? contactPixels : 0.0f;
+    }
     int shadowPCFTaps() const { return shadowPCFTaps_; }
+    float contactShadowPixels() const { return contactShadowPixels_; }
 
     void setShowLightIcons(bool on) { showLightIcons_ = on; }
     bool showLightIcons() const { return showLightIcons_; }
@@ -769,6 +776,7 @@ private:
 
     // --- Shadow planner state ---
     int shadowPCFTaps_ = 3;       // PCF grid side: 1, 3 or 5 (see setShadowQuality)
+    float contactShadowPixels_ = kDefaultContactShadowPixels;
     ShadowPages shadowPages_;
     ShadowCasters shadowCasterStates_;
     // The voxel worlds' casting regions, keyed by node and region id.

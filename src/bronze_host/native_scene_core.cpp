@@ -926,6 +926,7 @@ void installSceneApi(Value broRoot) {
     sg.rawMethod("setShadowQuality", 1, [](Value self, std::span<const Value> a) -> Value {
         const ev::Persistent selfP(self);
         int32_t taps = 3;
+        float contact = scene::SceneRenderer::kDefaultContactShadowPixels;
         if (!a.empty() && ev::isObject(a[0])) {
             Value v = ev::getProperty(a[0], "pcfTaps");
             if (!ev::isUndefined(v)) {
@@ -934,8 +935,10 @@ void installSceneApi(Value broRoot) {
                     return ev::throwRangeError("setShadowQuality: pcfTaps is 1, 3 or 5");
                 }
             }
+            v = ev::getProperty(a[0], "contactShadows");
+            if (!ev::isUndefined(v)) contact = static_cast<float>(ev::toDouble(v));
         }
-        if (auto* g = unwrapSceneGraph(selfP.get())) g->setShadowQuality(taps);
+        if (auto* g = unwrapSceneGraph(selfP.get())) g->setShadowQuality(taps, contact);
         return ev::undefined();
     });
 
