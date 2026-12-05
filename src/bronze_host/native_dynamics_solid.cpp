@@ -42,6 +42,7 @@ struct HostSolid {
             readVec3(ev::getProperty(*options, "gravity"), d.gravity);
             d.groundY = static_cast<float>(num(*options, "ground", 0));
             d.substeps = static_cast<int>(num(*options, "substeps", d.substeps));
+            d.workers = static_cast<int>(num(*options, "workers", d.workers));
         }
         solid = std::make_unique<Solid>(d);
     }
@@ -160,6 +161,9 @@ struct HostSolid {
         o.set("joints", static_cast<double>(c.joints));
         o.set("broken", static_cast<double>(c.broken));
         o.set("contacts", static_cast<double>(c.contacts));
+        o.set("islands", static_cast<double>(c.islands));
+        o.set("largest", static_cast<double>(c.largest));
+        o.set("workers", static_cast<double>(c.workers));
         o.set("stepMs", c.stepMs);
         o.set("collideMs", c.collideMs);
         o.set("solveMs", c.solveMs);

@@ -5,8 +5,13 @@
 #include <bromath/quat.h>
 #include <bromath/vec.h>
 
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -54,8 +59,40 @@ struct Body {
     bool asleep = false;
     bool loose = false;  // no longer joined to anything fixed
     int held = 0;        // its joints not broken
-    int still = 0;       // steps it has hardly moved
+    float still = 0;     // s it has hardly moved
     bool wakeNext = false;
+};
+
+// Workers that run a count of jobs, each job on one of them (the caller's thread too), and
+// return once all are done. Between runs they spin a moment, then sleep.
+class Pool {
+public:
+    explicit Pool(int threads);
+    ~Pool();
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+    int threads() const { return static_cast<int>(workers_.size()) + 1; }
+    void run(int count, const std::function<void(int)>& job);
+
+private:
+    void work();
+    void drain();
+    std::vector<std::thread> workers_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::atomic<std::uint64_t> word_{0};
+    std::atomic<int> left_{0};
+    const std::function<void(int)>* job_ = nullptr;
+    std::atomic<bool> stop_{false};
+};
+
+// The awake bodies joined to each other (by joints that hold, or touching), solved as one:
+// what is asleep or fixed is not moved by the solve, so islands are solved apart, at once.
+struct Island {
+    std::uint32_t bodies = 0, bodyCount = 0;        // into Impl::islandBodies
+    std::uint32_t joints = 0, jointCount = 0;       // into Impl::islandJoints
+    std::uint32_t contacts = 0, contactCount = 0;   // into Impl::islandContacts
+    std::vector<std::uint32_t> broke;               // joints its solve broke
 };
 
 struct Joint {
@@ -66,7 +103,7 @@ struct Joint {
     float compression = 0, tension = 0, shear = 0, torque = 0, give = 0, bend = 0;
     float slip = 0, turn = 0;
     float force = 0, moment = 0;
-    float use = 0;       // the most of any of its strengths it bore in the last step (0..1)
+    float gaveNow = 0;   // m it gave, and rad it turned, in the last step
     bool broken = false;
 };
 
@@ -88,8 +125,19 @@ struct Solid::Impl {
     std::unordered_set<std::uint64_t> joined;           // pairs an unbroken joint holds: they do not collide
     std::vector<solid::Contact> contacts;
     std::vector<std::uint32_t> brokenNow;
-    bool brokeThisStep = false;
     SolidCounts counts{};
+    int awakeNow = 0, brokenAll = 0;
+
+    std::unique_ptr<solid::Pool> pool;
+    std::vector<std::uint32_t> parent;   // union-find over the awake bodies, by body
+    std::vector<std::uint32_t> islandOf; // each awake body's island
+    std::vector<solid::Island> islands;
+    std::vector<std::uint32_t> islandOrder;  // largest first
+    std::vector<std::uint32_t> islandBodies, islandJoints, islandContacts;
+    std::vector<std::uint32_t> wakeList;   // the sleepers to wake at the next step
+    std::vector<std::uint32_t> sleepers;   // the bodies a step puts to sleep
+    std::vector<std::uint32_t> heldMark;   // stepTag: found held to something fixed this step
+    std::uint32_t stepTag = 0;
 
     // The bodies at rest (asleep, or fixed) by the grid cells their bounds cover: kept as they
     // sleep and wake, so a standing city costs nothing to look up against.
@@ -124,11 +172,18 @@ struct Solid::Impl {
     float correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, float alpha, float h2, float cap, float* full);
 
     void collide(float dt);
-    void solveJoints(float h2);
+    std::uint32_t find(std::uint32_t i);
+    void buildIslands();
+    // An island through the step's substeps.
+    void solveIsland(solid::Island& isl, float dt);
+    void solveJoints(solid::Island& isl, float h2);
     // `pushed`: how far (m) a contact's first overlap may have been pushed out by this substep.
-    void solveContacts(float h2, float pushed);
-    void breakJoint(std::uint32_t j);
-    void wakeUnheld();
+    void solveContacts(const solid::Island& isl, float h2, float pushed);
+    // A joint broken in a solve: marked at once; the rest (what collides, what wakes) after.
+    void breakJoint(solid::Island& isl, std::uint32_t j);
+    void afterBreak(std::uint32_t j);
+    // The bodies about a broken joint no longer joined to anything fixed, woken to fall.
+    void wakeUnheld(std::uint32_t from);
     void wakeBody(std::uint32_t i);
     // The cells a body's bounds (grown by `grow`) cover.
     void cellRange(const solid::Body& b, float grow, int lo[3], int hi[3]) const;

@@ -738,17 +738,25 @@ class Structure {
  *
  * A body asleep holds still and is held as fixed by what touches it or is joined to it: a
  * standing building costs nothing until something comes at it. It wakes when a body moving
- * faster than 0.5 m/s comes into it, or when a joint to it gives or what it is joined to
- * moves faster than 1 m/s; awake and still for 45 steps, it sleeps. Bodies no longer joined
- * to anything fixed, through joints, wake and fall.
+ * faster than 0.5 m/s comes into it, or when a joint to it gives 2 mm (or 0.002 rad) in a step
+ * or what it is joined to moves faster than 1 m/s; awake, it sleeps once it and every awake
+ * body joined to it have moved slower than 0.1 m/s for 0.4 s. Bodies no longer joined to
+ * anything fixed, through joints, wake and fall.
+ *
+ * A step finds the contacts, then the islands of awake bodies (joined by joints that hold, or
+ * touching); each island is solved through the step's substeps on its own, the islands at once
+ * on `workers` threads. What is asleep or fixed is only read, so separate buildings struck,
+ * and the pieces of one apart from each other, are solved side by side; one island is solved
+ * on one thread.
  *
  * Body 0 (`ground`) is fixed: a plane at `ground` m up that every box rests on, and what a
  * building's lowest boxes are joined to. Two boxes joined by a joint that holds do not
  * collide; two boxes each still held by a joint meet 5 cm inside their faces (so a struck
  * box's neighbours across an edge do not shove it back out).
  *
- * @param {{gravity?: number[], ground?: number, substeps?: number}} [options]  gravity
- *   [0, -9.81, 0]; the ground plane's height, 0; substeps a step, 12
+ * @param {{gravity?: number[], ground?: number, substeps?: number, workers?: number}} [options]
+ *   gravity [0, -9.81, 0]; the ground plane's height, 0; substeps a step, 12; workers, the
+ *   threads (the caller's among them), 0: one fewer than the machine's, at most 8
  * @returns {Solid}
  *
  * @example
@@ -826,8 +834,11 @@ class Solid {
     broken() {}
 
     /**
-     * `stepMs` the last step, `collideMs` its finding of contacts, `solveMs` the rest.
+     * `stepMs` the last step, `collideMs` its finding of contacts and islands, `solveMs` the
+     * islands' solve; `islands` the last step's, `largest` the most bodies in one, `workers`
+     * the threads.
      * @type {{bodies: number, awake: number, joints: number, broken: number, contacts: number,
+     *         islands: number, largest: number, workers: number,
      *         stepMs: number, collideMs: number, solveMs: number}}
      */
     get counts() {}

@@ -7,11 +7,13 @@
 // strength (a force) and its stiffness against turning (a torque); loaded past either it gives,
 // and what it gave stays (its rest moves), so a struck building is left bent where it was hit;
 // once it has given `give` metres or turned `bend` radians it breaks. A body is asleep until
-// something comes at it (a body moving into it, or a joint to a body that is moving pulling on
-// it past half its strength): asleep, it holds still and is held as fixed by what touches it,
-// which is what keeps a standing building standing at no cost. Bodies that are no longer joined
-// to the ground, through joints, wake and fall. Body 0 is the ground: fixed, a plane at
-// `groundY` that every body collides with, and what a building's lowest bodies are joined to.
+// something comes at it (a body moving into it, a joint to it giving, or what it is joined to
+// moving fast): asleep, it holds still and is held as fixed by what touches it, which is what
+// keeps a standing building standing at no cost. Bodies that are no longer joined to the
+// ground, through joints, wake and fall. Body 0 is the ground: fixed, a plane at `groundY`
+// that every body collides with, and what a building's lowest bodies are joined to. The awake
+// bodies are solved in islands (those joined or touching), the islands at once on `workers`
+// threads.
 
 #include <cstdint>
 #include <memory>
@@ -23,6 +25,7 @@ struct SolidDesc {
     float gravity[3] = {0.0f, -9.81f, 0.0f};
     float groundY = 0.0f;
     int substeps = 12;
+    int workers = 0;              // threads islands are solved on; 0: as many as suit the machine
 };
 
 struct SolidBoxDesc {
@@ -61,6 +64,7 @@ struct SolidJointState {
 
 struct SolidCounts {
     int bodies = 0, awake = 0, joints = 0, broken = 0, contacts = 0;
+    int islands = 0, largest = 0, workers = 0;  // the last step's islands, the most bodies in one, threads
     double stepMs = 0, collideMs = 0, solveMs = 0;
 };
 

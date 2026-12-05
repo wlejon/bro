@@ -5,12 +5,27 @@
 // takes the velocities from how far they moved. A joint's correction is capped at its
 // strength (a force is the multiplier over the substep squared); what it could not correct
 // stays as its new rest, which is how a joint gives and stays given.
+//
+// A step finds the contacts, then the islands: the awake bodies joined to each other, by
+// joints that hold or by touching. What is asleep or fixed is not moved by a solve, only
+// read, so each island is solved through all the step's substeps on its own, on the pool's
+// workers at once; what a solve does beyond its island (a joint broken: what collides, what
+// wakes) waits for the end of the step. A body sleeps once it and every awake body joined to it
+// have been still a while; a sleeper wakes when a joint to it truly gives (not when it merely
+// stops a slow neighbour, which loads the joint to its strength for a substep or two).
 
 #include "dynamics/solid_internal.h"
 
 #include <algorithm>
 #include <chrono>
 #include <limits>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#define BRO_SOLID_PAUSE() _mm_pause()
+#else
+#define BRO_SOLID_PAUSE() std::this_thread::yield()
+#endif
 
 namespace bro::dynamics {
 
@@ -19,15 +34,89 @@ using namespace solid;
 namespace {
 
 constexpr float kWakeSpeed2 = 1.0f;   // (m/s)^2: a body joined to a sleeper moving this fast wakes it
-constexpr float kSleepSpeed2 = 0.04f; // (m/s)^2 and (rad/s)^2 under which a body is still
-constexpr int kSleepSteps = 45;       // steps still before it sleeps
+constexpr float kWakeGive = 0.002f;   // m (or rad) a joint gives in a step that wakes the sleeper it holds
+constexpr float kSleepSpeed2 = 0.01f; // (m/s)^2 and (rad/s)^2 under which a body is still
+constexpr float kSleepTime = 0.4f;    // s a body and those joined to it are still before it sleeps
 constexpr float kPushSpeed = 1.0f;    // m/s at which bodies found already into each other are pushed apart
+constexpr int kSpin = 20000;          // pauses a worker spins for the next run before it sleeps
 
 }  // namespace
+
+// --- the pool ---------------------------------------------------------------------------
+
+// The run's state is one word: its number (24 bits), how many jobs (20) and the next to take
+// (20), so a job is taken only from the run it belongs to, by one compare-and-swap.
+namespace {
+constexpr std::uint64_t kJobBits = 20, kJobMask = (1u << kJobBits) - 1;
+std::uint64_t runOf(std::uint64_t w) { return w >> (2 * kJobBits); }
+}  // namespace
+
+Pool::Pool(int threads) {
+    for (int i = 1; i < threads; i++) workers_.emplace_back([this] { work(); });
+}
+
+Pool::~Pool() {
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        stop_ = true;
+        word_.store((runOf(word_.load()) + 1) << (2 * kJobBits));
+    }
+    cv_.notify_all();
+    for (std::thread& t : workers_) t.join();
+}
+
+void Pool::drain() {
+    for (;;) {
+        std::uint64_t w = word_.load(std::memory_order_acquire);
+        const std::uint64_t at = w & kJobMask, count = (w >> kJobBits) & kJobMask;
+        if (at >= count) return;
+        if (!word_.compare_exchange_weak(w, w + 1, std::memory_order_acq_rel)) continue;
+        (*job_)(static_cast<int>(at));
+        left_.fetch_sub(1, std::memory_order_acq_rel);
+    }
+}
+
+void Pool::run(int count, const std::function<void(int)>& job) {
+    if (count <= 0) return;
+    if (workers_.empty() || count == 1) {
+        for (int i = 0; i < count; i++) job(i);
+        return;
+    }
+    job_ = &job;
+    left_.store(count, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        const std::uint64_t run = (runOf(word_.load()) + 1) & 0xFFFFFF;
+        word_.store((run << (2 * kJobBits)) | (static_cast<std::uint64_t>(count) << kJobBits), std::memory_order_release);
+    }
+    cv_.notify_all();
+    drain();
+    while (left_.load(std::memory_order_acquire) > 0) BRO_SOLID_PAUSE();
+}
+
+void Pool::work() {
+    std::uint64_t seen = 0;  // (the run when the pool was made: a worker may start after the first)
+    const auto fresh = [&] { return runOf(word_.load(std::memory_order_acquire)) != seen; };
+    for (;;) {
+        for (int spun = 0; !fresh() && spun < kSpin; spun++) BRO_SOLID_PAUSE();
+        if (!fresh()) {
+            std::unique_lock<std::mutex> lock(m_);
+            cv_.wait(lock, fresh);
+        }
+        seen = runOf(word_.load(std::memory_order_acquire));
+        if (stop_.load(std::memory_order_acquire)) return;
+        drain();
+    }
+}
+
+// --- bodies and joints --------------------------------------------------------------------
 
 Solid::Solid(const SolidDesc& desc) : impl_(std::make_unique<Impl>()) {
     impl_->desc = desc;
     impl_->desc.substeps = std::max(1, desc.substeps);
+    int threads = desc.workers;
+    if (threads <= 0) threads = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 1, 8);
+    impl_->pool = std::make_unique<Pool>(std::clamp(threads, 1, 64));
     // Body 0: the ground, fixed.
     Body g;
     g.invMass = 0;
@@ -58,6 +147,7 @@ std::uint32_t Solid::addBox(const SolidBoxDesc& d) {
     impl_->bodies.push_back(b);
     impl_->jointsOf.emplace_back();
     impl_->addResting(id);
+    if (!b.asleep && b.invMass > 0) impl_->awakeNow++;
     return id;
 }
 
@@ -101,6 +191,8 @@ std::uint32_t Solid::addJoint(const SolidJointDesc& d) {
 
 std::size_t Solid::bodyCount() const { return impl_->bodies.size(); }
 std::size_t Solid::jointCount() const { return impl_->joints.size(); }
+
+// --- the solve ----------------------------------------------------------------------------
 
 float Solid::Impl::correct(std::uint32_t ia, std::uint32_t ib, Vec3 ra, Vec3 rb, Vec3 corr, float alpha, float h2,
                            float cap, float* full) {
@@ -152,26 +244,29 @@ float Solid::Impl::correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, flo
     return lam;
 }
 
-void Solid::Impl::breakJoint(std::uint32_t ji) {
-    Joint& j = joints[ji];
-    if (j.broken) return;
-    j.broken = true;
+void Solid::Impl::breakJoint(Island& isl, std::uint32_t ji) {
+    joints[ji].broken = true;
+    isl.broke.push_back(ji);
+}
+
+void Solid::Impl::afterBreak(std::uint32_t ji) {
+    const Joint& j = joints[ji];
     joined.erase(pairKey(j.a, j.b));
     bodies[j.a].held--;
     bodies[j.b].held--;
     brokenNow.push_back(ji);
-    brokeThisStep = true;
+    brokenAll++;
     wakeBody(j.a);
     wakeBody(j.b);
 }
 
-void Solid::Impl::solveJoints(float h2) {
-    for (std::uint32_t ji = 0; ji < joints.size(); ji++) {
+void Solid::Impl::solveJoints(Island& isl, float h2) {
+    for (std::uint32_t k = 0; k < isl.jointCount; k++) {
+        const std::uint32_t ji = islandJoints[isl.joints + k];
         Joint& j = joints[ji];
         if (j.broken) continue;
         Body& A = bodies[j.a];
         Body& B = bodies[j.b];
-        if (invMassOf(A) == 0 && invMassOf(B) == 0) continue;
         // Turning: b held at a's turn by the rest, up to the joint's torque.
         {
             const Quat target = qmul(A.q, j.rest);
@@ -179,15 +274,15 @@ void Solid::Impl::solveJoints(float h2) {
             float full = 0;
             const float lam = correctTurn(j.b, j.a, rot, 0.0f, h2, j.torque * h2, &full);
             j.moment = std::max(j.moment, lam / h2);
-            j.use = std::max(j.use, lam / (j.torque * h2));
             if (full > lam && full > 0) {
                 // What it could not hold, it gives: the rest turned that far toward b.
                 const Vec3 left = rot * (1.0f - lam / full);
                 const Quat given = turned(target, left * -1.0f);
                 j.rest = qnorm(qmul(qconjugate(A.q), given));
                 j.turn += vlen(left);
+                j.gaveNow += vlen(left);
                 if (j.turn > j.bend) {
-                    breakJoint(ji);
+                    breakJoint(isl, ji);
                     continue;
                 }
             }
@@ -207,13 +302,13 @@ void Solid::Impl::solveJoints(float h2) {
                 float full = 0;
                 const float lam = correct(j.a, j.b, raW, rbW, corr, 0.0f, h2, cap * h2, &full);
                 j.force = std::max(j.force, lam / h2);
-                j.use = std::max(j.use, lam / (cap * h2));
                 if (full > lam && full > 0) leftAll += corr * (1.0f - lam / full);
             }
             if (vlen2(leftAll) > 0) {
                 j.rb = qrotate(qconjugate(B.q), qrotate(B.q, j.rb) - leftAll);
                 j.slip += vlen(leftAll);
-                if (j.slip > j.give) breakJoint(ji);
+                j.gaveNow += vlen(leftAll);
+                if (j.slip > j.give) breakJoint(isl, ji);
             }
         }
     }
@@ -222,12 +317,12 @@ void Solid::Impl::solveJoints(float h2) {
 // What two bodies were already into each other when their contact was found (a joint that
 // broke where it had given, a body woken inside another) is pushed out at no more than
 // kPushSpeed; what they come into each other in the step is met at once.
-void Solid::Impl::solveContacts(float h2, float pushed) {
-    for (Contact& c : contacts) {
+void Solid::Impl::solveContacts(const Island& isl, float h2, float pushed) {
+    for (std::uint32_t k = 0; k < isl.contactCount; k++) {
+        Contact& c = contacts[islandContacts[isl.contacts + k]];
         Body& A = bodies[c.a];
         Body& B = bodies[c.b];
         c.lambdaN = 0;
-        if (invMassOf(A) == 0 && invMassOf(B) == 0) continue;
         Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
         const float d = vdot((A.p + raW) - (B.p + rbW), c.n) - std::max(0.0f, c.depth0 - pushed);
         if (!(d > 0)) continue;
@@ -246,6 +341,124 @@ void Solid::Impl::solveContacts(float h2, float pushed) {
     }
 }
 
+void Solid::Impl::solveIsland(Island& isl, float dt) {
+    const int n = desc.substeps;
+    const float h = dt / static_cast<float>(n), h2 = h * h;
+    const Vec3 g{desc.gravity[0], desc.gravity[1], desc.gravity[2]};
+    const std::uint32_t* own = islandBodies.data() + isl.bodies;
+    for (std::uint32_t k = 0; k < isl.jointCount; k++) {
+        Joint& j = joints[islandJoints[isl.joints + k]];
+        j.force = j.moment = j.gaveNow = 0;
+    }
+    for (int s = 0; s < n; s++) {
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
+            Body& b = bodies[own[k]];
+            b.pPrev = b.p;
+            b.qPrev = b.q;
+            b.v += g * h;
+            b.p += b.v * h;
+            b.q = turned(b.q, b.w * h);
+        }
+        solveJoints(isl, h2);
+        solveContacts(isl, h2, kPushSpeed * h * static_cast<float>(s + 1));
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
+            Body& b = bodies[own[k]];
+            b.v = (b.p - b.pPrev) * (1.0f / h);
+            b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
+        }
+    }
+}
+
+// --- islands ------------------------------------------------------------------------------
+
+std::uint32_t Solid::Impl::find(std::uint32_t i) {
+    while (parent[i] != i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    return i;
+}
+
+void Solid::Impl::buildIslands() {
+    if (parent.size() < bodies.size()) {
+        parent.resize(bodies.size());
+        islandOf.resize(bodies.size());
+    }
+    const auto moving = [&](std::uint32_t i) { return !bodies[i].asleep && bodies[i].invMass > 0; };
+    for (const std::uint32_t i : awakeList) parent[i] = i;
+    const auto unite = [&](std::uint32_t a, std::uint32_t b) {
+        a = find(a);
+        b = find(b);
+        if (a == b) return;
+        if (a < b) std::swap(a, b);
+        parent[a] = b;  // (the lower body is the root: the same islands whatever the order)
+    };
+    for (const std::uint32_t i : awakeList)
+        for (const std::uint32_t ji : jointsOf[i]) {
+            const Joint& j = joints[ji];
+            const std::uint32_t o = j.a == i ? j.b : j.a;
+            if (!j.broken && o > i && moving(o)) unite(i, o);
+        }
+    for (const Contact& c : contacts)
+        if (moving(c.b)) unite(c.a, c.b);
+
+    // Number the islands by their lowest body, then gather each one's bodies, joints and
+    // contacts (a joint or contact goes with the awake body of it that comes first).
+    std::sort(awakeList.begin(), awakeList.end());
+    islands.clear();
+    for (const std::uint32_t i : awakeList) {
+        if (find(i) != i) continue;
+        islandOf[i] = static_cast<std::uint32_t>(islands.size());
+        islands.emplace_back();
+    }
+    for (const std::uint32_t i : awakeList) islandOf[i] = islandOf[find(i)];
+    for (const std::uint32_t i : awakeList) {
+        Island& isl = islands[islandOf[i]];
+        isl.bodyCount++;
+        for (const std::uint32_t ji : jointsOf[i]) {
+            const Joint& j = joints[ji];
+            const std::uint32_t o = j.a == i ? j.b : j.a;
+            if (!j.broken && (!moving(o) || o > i)) isl.jointCount++;
+        }
+    }
+    for (const Contact& c : contacts) islands[islandOf[c.a]].contactCount++;
+    std::uint32_t nb = 0, nj = 0, nc = 0;
+    for (Island& isl : islands) {
+        isl.bodies = nb;
+        isl.joints = nj;
+        isl.contacts = nc;
+        nb += isl.bodyCount;
+        nj += isl.jointCount;
+        nc += isl.contactCount;
+        isl.bodyCount = isl.jointCount = isl.contactCount = 0;
+        isl.broke.clear();
+    }
+    islandBodies.resize(nb);
+    islandJoints.resize(nj);
+    islandContacts.resize(nc);
+    for (const std::uint32_t i : awakeList) {
+        Island& isl = islands[islandOf[i]];
+        islandBodies[isl.bodies + isl.bodyCount++] = i;
+        for (const std::uint32_t ji : jointsOf[i]) {
+            const Joint& j = joints[ji];
+            const std::uint32_t o = j.a == i ? j.b : j.a;
+            if (!j.broken && (!moving(o) || o > i)) islandJoints[isl.joints + isl.jointCount++] = ji;
+        }
+    }
+    for (std::uint32_t k = 0; k < contacts.size(); k++) {
+        Island& isl = islands[islandOf[contacts[k].a]];
+        islandContacts[isl.contacts + isl.contactCount++] = k;
+    }
+    islandOrder.resize(islands.size());
+    for (std::uint32_t k = 0; k < islands.size(); k++) islandOrder[k] = k;
+    const auto work = [&](std::uint32_t k) { return islands[k].bodyCount + islands[k].jointCount + islands[k].contactCount; };
+    std::sort(islandOrder.begin(), islandOrder.end(), [&](std::uint32_t x, std::uint32_t y) {
+        return work(x) != work(y) ? work(x) > work(y) : x < y;
+    });
+}
+
+// --- waking and sleeping ------------------------------------------------------------------
+
 void Solid::Impl::wakeBody(std::uint32_t i) {
     Body& b = bodies[i];
     b.still = 0;
@@ -255,35 +468,43 @@ void Solid::Impl::wakeBody(std::uint32_t i) {
     b.v = b.w = Vec3{0, 0, 0};
     b.pPrev = b.p;
     b.qPrev = b.q;
+    awakeNow++;
 }
 
-// Bodies no longer joined to anything fixed, through joints, wake and fall: once, as they
-// come loose (a body never joined to anything is loose from the first).
-void Solid::Impl::wakeUnheld() {
-    const std::uint32_t tag = ++stamp;
+// The bodies joined, through joints that hold, to `from`: if none of them is fixed, they have
+// come loose, and wake to fall (once). Bodies found held to something fixed are marked for the
+// rest of the step, so a search that reaches one stops there.
+void Solid::Impl::wakeUnheld(std::uint32_t from) {
+    if (heldMark.size() < bodies.size()) heldMark.resize(bodies.size(), 0);
     if (seen.size() < bodies.size()) seen.resize(bodies.size(), 0);
+    if (heldMark[from] == stepTag || bodies[from].loose) return;
+    const std::uint32_t tag = ++stamp;
     queue.clear();
-    for (std::uint32_t i = 0; i < bodies.size(); i++) {
-        if (bodies[i].invMass == 0) {
-            seen[i] = tag;
-            queue.push_back(i);
+    queue.push_back(from);
+    seen[from] = tag;
+    bool held = false;
+    for (std::size_t at = 0; at < queue.size() && !held; at++) {
+        const std::uint32_t i = queue[at];
+        if (bodies[i].invMass == 0 || heldMark[i] == stepTag) {
+            held = true;
+            break;
         }
-    }
-    for (std::size_t at = 0; at < queue.size(); at++) {
-        for (const std::uint32_t ji : jointsOf[queue[at]]) {
+        for (const std::uint32_t ji : jointsOf[i]) {
             const Joint& j = joints[ji];
             if (j.broken) continue;
-            const std::uint32_t o = j.a == queue[at] ? j.b : j.a;
+            const std::uint32_t o = j.a == i ? j.b : j.a;
             if (seen[o] == tag) continue;
             seen[o] = tag;
             queue.push_back(o);
         }
     }
-    for (std::uint32_t i = 1; i < bodies.size(); i++) {
-        Body& b = bodies[i];
-        if (seen[i] == tag || b.loose || jointsOf[i].empty()) continue;
-        b.loose = true;
-        wakeBody(i);
+    for (const std::uint32_t i : queue) {
+        if (held) {
+            heldMark[i] = stepTag;
+        } else if (!bodies[i].loose) {
+            bodies[i].loose = true;
+            wakeBody(i);
+        }
     }
 }
 
@@ -292,68 +513,95 @@ void Solid::step(float dt) {
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     I.brokenNow.clear();
-    I.brokeThisStep = false;
-    for (std::uint32_t i = 1; i < I.bodies.size(); i++) {
-        if (I.bodies[i].wakeNext) {
-            I.bodies[i].wakeNext = false;
-            I.wakeBody(i);
-        }
+    I.stepTag++;
+    for (std::uint32_t i : I.wakeList) {
+        if (!I.bodies[i].wakeNext) continue;
+        I.bodies[i].wakeNext = false;
+        I.wakeBody(i);
     }
+    I.wakeList.clear();
     if (!(dt > 0)) return;
     I.collide(dt);
+    I.buildIslands();
     const auto t1 = clock::now();
-    const int n = I.desc.substeps;
-    const float h = dt / static_cast<float>(n), h2 = h * h;
-    const Vec3 g{I.desc.gravity[0], I.desc.gravity[1], I.desc.gravity[2]};
-    for (Joint& j : I.joints) j.force = j.moment = j.use = 0;
-    for (int s = 0; s < n; s++) {
-        for (Body& b : I.bodies) {
-            if (b.asleep || b.invMass == 0) continue;
-            b.pPrev = b.p;
-            b.qPrev = b.q;
-            b.v += g * h;
-            b.p += b.v * h;
-            b.q = turned(b.q, b.w * h);
-        }
-        I.solveJoints(h2);
-        I.solveContacts(h2, kPushSpeed * h * static_cast<float>(s + 1));
-        for (Body& b : I.bodies) {
-            if (b.asleep || b.invMass == 0) continue;
-            b.v = (b.p - b.pPrev) * (1.0f / h);
-            b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
-        }
-    }
-    // A sleeper wakes for the next step when a joint to it gave, or what it is joined to is
-    // moving: what it carries standing (an awake neighbour's weight on it) does not wake it.
-    for (const Joint& j : I.joints) {
-        if (j.broken) continue;
-        Body& A = I.bodies[j.a];
-        Body& B = I.bodies[j.b];
-        if (A.asleep == B.asleep) continue;
-        const Body& moving = A.asleep ? B : A;
-        if (j.use < 0.999f && vlen2(moving.v) < kWakeSpeed2) continue;
-        (A.asleep ? A : B).wakeNext = true;
-    }
-    // Still long enough, a body sleeps: held where it is, fixed to what touches it.
-    for (std::uint32_t i = 1; i < I.bodies.size(); i++) {
-        Body& b = I.bodies[i];
-        if (b.asleep || b.invMass == 0) continue;
-        if (vlen2(b.v) < kSleepSpeed2 && vlen2(b.w) < kSleepSpeed2) {
-            if (++b.still >= kSleepSteps) {
-                b.asleep = true;
-                b.v = b.w = Vec3{0, 0, 0};
-                I.addResting(i);
-            }
-        } else {
-            b.still = 0;
-        }
-    }
-    if (I.brokeThisStep) I.wakeUnheld();
+    const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[k]], dt); };
+    I.pool->run(static_cast<int>(I.islands.size()), solve);
     const auto t2 = clock::now();
+
+    // What the solves broke, in island order: no longer kept from colliding, the bodies
+    // woken, and what came loose by it woken to fall.
+    bool broke = false;
+    for (const Island& isl : I.islands)
+        for (const std::uint32_t ji : isl.broke) {
+            I.afterBreak(ji);
+            broke = true;
+        }
+    if (broke)
+        for (const std::uint32_t ji : I.brokenNow) {
+            I.wakeUnheld(I.joints[ji].a);
+            I.wakeUnheld(I.joints[ji].b);
+        }
+    for (const Island& isl : I.islands) {
+        // A sleeper wakes for the next step when a joint to it gave, or what it is joined to
+        // is moving fast: what it carries (an awake neighbour's weight on it, or a slow one
+        // stopped against it) does not wake it.
+        for (std::uint32_t k = 0; k < isl.jointCount; k++) {
+            const Joint& j = I.joints[I.islandJoints[isl.joints + k]];
+            if (j.broken) continue;
+            Body& A = I.bodies[j.a];
+            Body& B = I.bodies[j.b];
+            if (A.asleep == B.asleep) continue;
+            const Body& moving = A.asleep ? B : A;
+            if (j.gaveNow < kWakeGive && vlen2(moving.v) < kWakeSpeed2) continue;
+            Body& sleeper = A.asleep ? A : B;
+            if (!sleeper.wakeNext) I.wakeList.push_back(A.asleep ? j.a : j.b);
+            sleeper.wakeNext = true;
+        }
+        for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
+            Body& b = I.bodies[I.islandBodies[isl.bodies + k]];
+            if (vlen2(b.v) < kSleepSpeed2 && vlen2(b.w) < kSleepSpeed2) b.still += dt;
+            else b.still = 0;
+        }
+    }
+    // A body still long enough, with every awake body joined to it still as long, sleeps: held
+    // where it is, fixed to what touches it. (Its neighbours, stopped against it, are barely
+    // moving: the joints between them hold them without giving.)
+    I.sleepers.clear();
+    for (const std::uint32_t i : I.islandBodies) {
+        const Body& b = I.bodies[i];
+        if (b.asleep || b.still < kSleepTime) continue;
+        bool settled = true;
+        for (const std::uint32_t ji : I.jointsOf[i]) {
+            const Joint& j = I.joints[ji];
+            const Body& o = I.bodies[j.a == i ? j.b : j.a];
+            if (!j.broken && !o.asleep && o.invMass > 0 && o.still < kSleepTime) {
+                settled = false;
+                break;
+            }
+        }
+        if (settled) I.sleepers.push_back(i);
+    }
+    for (const std::uint32_t i : I.sleepers) {
+        Body& b = I.bodies[i];
+        b.asleep = true;
+        b.v = b.w = Vec3{0, 0, 0};
+        I.addResting(i);
+        I.awakeNow--;
+        for (const std::uint32_t ji : I.jointsOf[i]) {
+            Joint& j = I.joints[ji];
+            if (I.bodies[j.a].asleep || I.bodies[j.a].invMass == 0)
+                if (I.bodies[j.b].asleep || I.bodies[j.b].invMass == 0) j.force = j.moment = 0;
+        }
+    }
+    const auto t3 = clock::now();
     I.counts.collideMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
     I.counts.solveMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
-    I.counts.stepMs = std::chrono::duration<double, std::milli>(t2 - t0).count();
+    I.counts.stepMs = std::chrono::duration<double, std::milli>(t3 - t0).count();
+    I.counts.islands = static_cast<int>(I.islands.size());
+    I.counts.largest = I.islandOrder.empty() ? 0 : static_cast<int>(I.islands[I.islandOrder[0]].bodyCount);
 }
+
+// --- reading ------------------------------------------------------------------------------
 
 void Solid::poses(float* out) const {
     for (const Body& b : impl_->bodies) {
@@ -411,12 +659,11 @@ SolidCounts Solid::counts() const {
     const auto& I = *impl_;
     SolidCounts c = I.counts;
     c.bodies = static_cast<int>(I.bodies.size()) - 1;
-    c.awake = 0;
-    for (std::size_t i = 1; i < I.bodies.size(); i++) c.awake += !I.bodies[i].asleep && I.bodies[i].invMass > 0;
+    c.awake = I.awakeNow;
     c.joints = static_cast<int>(I.joints.size());
-    c.broken = 0;
-    for (const Joint& j : I.joints) c.broken += j.broken;
+    c.broken = I.brokenAll;
     c.contacts = static_cast<int>(I.contacts.size());
+    c.workers = I.pool->threads();
     return c;
 }
 

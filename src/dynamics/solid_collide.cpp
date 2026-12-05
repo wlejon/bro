@@ -316,7 +316,12 @@ void Solid::Impl::collide(float dt) {
             contacts.push_back(c);
         }
     }
-    for (const std::uint32_t j : toWake) wakeBody(j);
+    // Woken, a body joins this step's solve with the contacts found for it.
+    for (const std::uint32_t j : toWake) {
+        if (!bodies[j].asleep) continue;
+        wakeBody(j);
+        awakeList.push_back(j);
+    }
 }
 
 }  // namespace bro::dynamics
