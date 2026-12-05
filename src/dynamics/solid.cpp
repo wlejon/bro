@@ -147,7 +147,7 @@ std::uint32_t Solid::addBox(const SolidBoxDesc& d) {
     impl_->bodies.push_back(b);
     impl_->jointsOf.emplace_back();
     impl_->addResting(id);
-    if (!b.asleep && b.invMass > 0) impl_->awakeNow++;
+    if (!b.asleep && b.invMass > 0) impl_->markAwake(id, true);
     return id;
 }
 
@@ -585,7 +585,24 @@ void Solid::Impl::wakeBody(std::uint32_t i) {
     b.v = b.w = Vec3{0, 0, 0};
     b.pPrev = b.p;
     b.qPrev = b.q;
-    awakeNow++;
+    markAwake(i, true);
+}
+
+void Solid::Impl::markAwake(std::uint32_t i, bool awake) {
+    if (awakeAt.size() < bodies.size()) awakeAt.resize(bodies.size(), ~0u);
+    if (awake) {
+        if (awakeAt[i] != ~0u) return;
+        awakeAt[i] = static_cast<std::uint32_t>(awakeSet.size());
+        awakeSet.push_back(i);
+    } else {
+        const std::uint32_t at = awakeAt[i];
+        if (at == ~0u) return;
+        awakeSet[at] = awakeSet.back();
+        awakeAt[awakeSet[at]] = at;
+        awakeSet.pop_back();
+        awakeAt[i] = ~0u;
+    }
+    awakeNow = static_cast<int>(awakeSet.size());
 }
 
 // The bodies joined, through joints that hold, to `from`: if none of them is fixed, they have
@@ -713,7 +730,7 @@ void Solid::step(float dt) {
         b.asleep = true;
         b.v = b.w = Vec3{0, 0, 0};
         I.addResting(i);
-        I.awakeNow--;
+        I.markAwake(i, false);
         for (const std::uint32_t ji : I.jointsOf[i]) {
             Joint& j = I.joints[ji];
             if (I.bodies[j.a].asleep || I.bodies[j.a].invMass == 0)
@@ -732,12 +749,60 @@ void Solid::step(float dt) {
 
 // --- reading ------------------------------------------------------------------------------
 
-void Solid::poses(float* out) const {
-    for (const Body& b : impl_->bodies) {
+void Solid::poses(float* out, std::uint32_t first, std::uint32_t count) const {
+    const auto& B = impl_->bodies;
+    const std::size_t end = std::min<std::size_t>(B.size(), static_cast<std::size_t>(first) + count);
+    for (std::size_t i = first; i < end; i++) {
+        const Body& b = B[i];
         out[0] = b.p.x; out[1] = b.p.y; out[2] = b.p.z;
         out[3] = b.q.x; out[4] = b.q.y; out[5] = b.q.z; out[6] = b.q.w;
         out += 7;
     }
+}
+
+const std::vector<std::uint32_t>& Solid::awakeBodies() const { return impl_->awakeSet; }
+
+void Solid::addGround(const SolidGroundDesc& d) {
+    if (d.nx < 2 || d.nz < 2 || !d.heights || !(d.cell > 0)) return;
+    GroundTile t;
+    t.x0 = d.x0;
+    t.z0 = d.z0;
+    t.cell = d.cell;
+    t.nx = d.nx;
+    t.nz = d.nz;
+    t.h.assign(d.heights, d.heights + static_cast<std::size_t>(d.nx) * d.nz);
+    t.top = *std::max_element(t.h.begin(), t.h.end());
+    impl_->groundTop = std::max(impl_->groundTop, t.top);
+    // (The newest first: laid over what was before.)
+    impl_->ground.insert(impl_->ground.begin(), std::move(t));
+}
+
+float Solid::groundAt(float x, float z, float n[3]) const {
+    Vec3 nn;
+    const float h = impl_->groundAt(x, z, nn);
+    n[0] = nn.x;
+    n[1] = nn.y;
+    n[2] = nn.z;
+    return h;
+}
+
+float Solid::Impl::groundAt(float x, float z, Vec3& n) const {
+    for (const GroundTile& t : ground) {
+        const float fx = (x - t.x0) / t.cell, fz = (z - t.z0) / t.cell;
+        if (!(fx >= 0 && fz >= 0 && fx <= t.nx - 1 && fz <= t.nz - 1)) continue;
+        const int i = std::min(static_cast<int>(fx), t.nx - 2), k = std::min(static_cast<int>(fz), t.nz - 2);
+        const float u = fx - i, w = fz - k;
+        const float* r0 = t.h.data() + static_cast<std::size_t>(k) * t.nx + i;
+        const float* r1 = r0 + t.nx;
+        const float h00 = r0[0], h10 = r0[1], h01 = r1[0], h11 = r1[1];
+        const float dx = ((h10 - h00) * (1 - w) + (h11 - h01) * w) / t.cell;
+        const float dz = ((h01 - h00) * (1 - u) + (h11 - h10) * u) / t.cell;
+        const float l = std::sqrt(dx * dx + dz * dz + 1.0f);
+        n = Vec3{-dx / l, 1.0f / l, -dz / l};
+        return (h00 * (1 - u) + h10 * u) * (1 - w) + (h01 * (1 - u) + h11 * u) * w;
+    }
+    n = Vec3{0, 1, 0};
+    return desc.groundY;
 }
 
 void Solid::pose(std::uint32_t body, float p[3], float q[4]) const {

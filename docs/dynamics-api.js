@@ -753,7 +753,8 @@ class Structure {
  * runs at once. The colours do not depend on the workers, so a step comes out the same for any
  * number of them.
  *
- * Body 0 (`ground`) is fixed: a plane at `ground` m up that every box rests on, and what a
+ * Body 0 (`ground`) is fixed: a plane at `ground` m up, with patches of heights laid over it
+ * (`addGround`: a city's graded land), that every box rests on, and what a
  * building's lowest boxes are joined to. Two boxes joined by a joint that holds do not
  * collide; two boxes each still held by a joint meet 5 cm inside their faces (so a struck
  * box's neighbours across an edge do not shove it back out).
@@ -805,12 +806,31 @@ class Solid {
     step(dt) {}
 
     /**
-     * Every body's pose, 7 floats a body ([x, y, z, qx, qy, qz, qw], body 0 the ground), into
-     * `out` when given (a Float32Array of 7 * bodies at the least), else a new one.
+     * The poses of bodies `first` to `first + count` (all from `first` when `count` is left
+     * out; every body from 0 when both are), 7 floats a body ([x, y, z, qx, qy, qz, qw], body 0
+     * the ground), into `out` when given (a Float32Array of 7 * count at the least), else a
+     * new one.
      * @param {Float32Array} [out]
+     * @param {number} [first]
+     * @param {number} [count]
      * @returns {Float32Array}
      */
-    poses(out) {}
+    poses(out, first, count) {}
+
+    /** The bodies awake now, in no order (what a reader of poses need look at). @returns {Int32Array} */
+    awakeBodies() {}
+
+    /**
+     * Lays a patch of ground heights over the plane (and over patches laid before, where they
+     * overlap): `heights[k * nx + i]` the height at (x0 + i * cell, z0 + k * cell), taken
+     * bilinearly between. Boxes rest on it and slide down it along its normal.
+     * @param {{origin: number[], dim: number[], cell: number, heights: Float32Array}} o
+     *   origin [x0, z0], dim [nx, nz] (2 or more each)
+     */
+    addGround(o) {}
+
+    /** The ground's height at (x, z) and its normal. @returns {Float32Array} [height, nx, ny, nz] */
+    groundAt(x, z) {}
 
     /** @returns {Float32Array} [x, y, z, qx, qy, qz, qw] */
     pose(body) {}

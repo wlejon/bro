@@ -6,6 +6,7 @@
 #include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -98,18 +99,60 @@ struct HostSolid {
 
     void step(double dt) { get("step").step(static_cast<float>(dt)); }
 
-    ev::Value poses(std::optional<ev::Value> out) {
+    // poses(out?, first = 0, count = all from first)
+    ev::Value poses(std::optional<ev::Value> out, std::optional<ev::Value> firstV, std::optional<ev::Value> countV) {
         Solid& s = get("poses");
-        const std::size_t n = s.bodyCount() * 7;
+        const std::size_t bodies = s.bodyCount();
+        const double f = firstV && ev::isNumber(*firstV) ? ev::toDouble(*firstV) : 0;
+        if (!(f >= 0 && f <= static_cast<double>(bodies))) ev::throwRangeError("Solid.poses: first is a body of the solid");
+        const auto first = static_cast<std::size_t>(f);
+        const double c = countV && ev::isNumber(*countV) ? ev::toDouble(*countV) : static_cast<double>(bodies - first);
+        const auto count = static_cast<std::size_t>(std::clamp(c, 0.0, static_cast<double>(bodies - first)));
+        const std::size_t n = count * 7;
         if (out && ev::isTypedArray(*out)) {
             const auto info = ev::typedArrayInfo(*out);
             if (!info.data || info.elementKind != ev::elements::Float32 || info.elementCount < n)
                 ev::throwTypeError("Solid.poses: the Float32Array must hold 7 floats a body");
-            s.poses(reinterpret_cast<float*>(info.data));
+            s.poses(reinterpret_cast<float*>(info.data), static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count));
             return *out;
         }
         std::vector<float> v(n);
-        s.poses(v.data());
+        s.poses(v.data(), static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count));
+        return makeF32Array(v);
+    }
+
+    ev::Value awakeBodies() {
+        const auto& a = get("awakeBodies").awakeBodies();
+        return makeI32Array(std::vector<int32_t>(a.begin(), a.end()));
+    }
+
+    // addGround({ origin: [x0, z0], dim: [nx, nz], cell, heights })
+    void addGround(ev::Value o) {
+        Solid& s = get("addGround");
+        if (!ev::isObject(o)) ev::throwTypeError("Solid.addGround takes an object");
+        bro::dynamics::SolidGroundDesc d;
+        const ev::Value origin = ev::getProperty(o, "origin"), dim = ev::getProperty(o, "dim"), h = ev::getProperty(o, "heights");
+        if (!ev::isObject(origin) || !ev::isObject(dim)) ev::throwTypeError("Solid.addGround: origin [x0, z0] and dim [nx, nz]");
+        d.x0 = static_cast<float>(num(origin, "0", 0));
+        d.z0 = static_cast<float>(num(origin, "1", 0));
+        d.nx = static_cast<int>(num(dim, "0", 0));
+        d.nz = static_cast<int>(num(dim, "1", 0));
+        d.cell = static_cast<float>(num(o, "cell", 1));
+        if (d.nx < 2 || d.nz < 2 || !(d.cell > 0)) ev::throwRangeError("Solid.addGround: dim of 2 or more each way, and a cell over 0");
+        if (!ev::isTypedArray(h)) ev::throwTypeError("Solid.addGround: heights is a Float32Array");
+        const auto info = ev::typedArrayInfo(h);
+        if (!info.data || info.elementKind != ev::elements::Float32 ||
+            info.elementCount < static_cast<std::size_t>(d.nx) * static_cast<std::size_t>(d.nz))
+            ev::throwTypeError("Solid.addGround: heights is a Float32Array of nx * nz");
+        finite("addGround", {d.x0, d.z0, d.cell});
+        d.heights = reinterpret_cast<const float*>(info.data);
+        s.addGround(d);
+    }
+
+    // [height, nx, ny, nz]
+    ev::Value groundAt(double x, double z) {
+        std::vector<float> v(4);
+        v[0] = get("groundAt").groundAt(static_cast<float>(x), static_cast<float>(z), v.data() + 1);
         return makeF32Array(v);
     }
 
@@ -192,6 +235,9 @@ void installSolidClass(ev::Value dynamics) {
         .method<&S::addJoint>("addJoint")
         .method<&S::step>("step")
         .method<&S::poses>("poses")
+        .method<&S::awakeBodies>("awakeBodies")
+        .method<&S::addGround>("addGround")
+        .method<&S::groundAt>("groundAt")
         .method<&S::pose>("pose")
         .method<&S::velocity>("velocity")
         .method<&S::setVelocity>("setVelocity")

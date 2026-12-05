@@ -94,6 +94,12 @@ struct Body {
     bool wakeNext = false;
 };
 
+struct GroundTile {
+    float x0 = 0, z0 = 0, cell = 1, top = 0;
+    int nx = 0, nz = 0;
+    std::vector<float> h;
+};
+
 // Workers that run a count of jobs, each job on one of them (the caller's thread too), and
 // return once all are done. Between runs they spin a moment, then sleep.
 class Pool {
@@ -156,6 +162,13 @@ struct Solid::Impl {
     std::vector<std::uint32_t> brokenNow;
     SolidCounts counts{};
     int awakeNow = 0, brokenAll = 0;
+    // The awake bodies, kept as they wake and sleep (for those reading them: a step finds its
+    // own), and each one's place in it.
+    std::vector<std::uint32_t> awakeSet, awakeAt;
+    void markAwake(std::uint32_t i, bool awake);
+    std::vector<solid::GroundTile> ground;   // newest first
+    float groundTop = -1e30f;                // the highest of them
+    float groundAt(float x, float z, Vec3& n) const;
 
     std::unique_ptr<solid::Pool> pool;
     std::vector<std::uint32_t> parent;   // union-find over the awake bodies, by body

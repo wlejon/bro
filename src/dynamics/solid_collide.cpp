@@ -373,20 +373,24 @@ void Solid::Impl::collideRun(std::size_t from, std::size_t to, float dt, std::ve
                         pair(i, j, grow);
                     }
                 }
-        // The ground: each corner within the margin of it.
+        // The ground (the plane, or the heights laid over it): each corner within the margin of
+        // it, met along the ground's normal under it.
         const Obb o = obbOf(A);
-        if (o.c.y - extentOf(o).y > groundY + grow) continue;
+        if (o.c.y - A.reach.y > std::max(groundY, groundTop) + grow) continue;
         for (int k = 0; k < 8; k++) {
             const Vec3 p = o.c + o.u[0] * ((k & 1) ? o.h[0] : -o.h[0]) + o.u[1] * ((k & 2) ? o.h[1] : -o.h[1]) +
                            o.u[2] * ((k & 4) ? o.h[2] : -o.h[2]);
-            if (p.y > groundY + grow) continue;
+            Vec3 gn;
+            const float gh = groundAt(p.x, p.z, gn);
+            const float into = (gh - p.y) * gn.y;  // how far the corner is under the ground, along its normal
+            if (into < -grow) continue;
             Contact c;
             c.a = i;
             c.b = kGround;
-            c.n = Vec3{0, -1, 0};
+            c.n = gn * -1.0f;
             c.ra = qrotate(qconjugate(A.q), p - A.p);
-            c.rb = Vec3{p.x, groundY, p.z};
-            c.depth0 = std::max(0.0f, groundY - p.y);
+            c.rb = p + gn * into;
+            c.depth0 = std::max(0.0f, into);
             found.push_back(c);
         }
     }

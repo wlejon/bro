@@ -1,6 +1,8 @@
 // bro.dynamics.createSolid: boxes, the ground, joints that give and break, and a tower struck.
 //
 // - a box falls as far as gravity takes it and rests on the ground; boxes stacked stand;
+// - ground heights laid over the plane: their height and normal, boxes resting on a step,
+//   on a slope (held by friction) and on the plane off the patch;
 // - a joint carries the weight hung from it; one made weaker than the weight gives, and
 //   breaks once it has given its give, named by broken();
 // - a tower of sleeping 4 m sections (columns strong pushed together, every joint weaker
@@ -29,6 +31,39 @@ function near(a, b, eps, msg) {
     assert(!s.awake(stack[0]), 'and at rest it sleeps');
     s.destroy();
     console.log('PASS fall, rest, stack');
+}
+
+// --- ground heights ------------------------------------------------------------------
+{
+    // A patch 20 m square, 2 m a cell: a step 3 m up past x = 0, a slope of 1 in 2 along z
+    // past z = 0 for x < 0; outside it the plane at 0.
+    const s = bro.dynamics.createSolid();
+    const nx = 11, nz = 11, h = new Float32Array(nx * nz);
+    for (let k = 0; k < nz; k++)
+        for (let i = 0; i < nx; i++) {
+            const x = -10 + i * 2, z = -10 + k * 2;
+            h[k * nx + i] = x > 0 ? 3 : z > 0 ? z * 0.5 : 0;
+        }
+    s.addGround({ origin: [-10, -10], dim: [nx, nz], cell: 2, heights: h });
+    const g = s.groundAt(5, 5);
+    near(g[0], 3, 1e-5, 'the height on the step');
+    const sl = s.groundAt(-5, 3);
+    near(sl[0], 1.5, 1e-5, 'the height on the slope');
+    near(sl[3], -0.5 / Math.hypot(0.5, 1), 1e-5, 'and its normal leans down the slope');
+    near(s.groundAt(30, 30)[0], 0, 0, 'off the patch: the plane');
+    const onStep = s.addBox({ position: [5, 6, -5], half: [0.5, 0.5, 0.5], mass: 100 });
+    const off = s.addBox({ position: [15, 3, 0], half: [0.5, 0.5, 0.5], mass: 100, friction: 1 });
+    // (Friction 1 on a slope of 1 in 2: it holds.)
+    const onSlope = s.addBox({ position: [-5, 3, 5], half: [0.5, 0.5, 0.5], mass: 100, friction: 1,
+        rotation: [Math.sin(Math.atan(0.5) / 2) * -1, 0, 0, Math.cos(Math.atan(0.5) / 2)] });
+    for (let i = 0; i < 240; i++) s.step(1 / 60);
+    near(s.pose(onStep)[1], 3.5, 0.03, 'a box rests on the step');
+    near(s.pose(off)[1], 0.5, 0.03, 'and off the patch on the plane');
+    const sp = s.pose(onSlope);
+    near(sp[1], sp[2] * 0.5 + 0.5 * Math.hypot(1, 0.5), 0.05, 'a box rests on the slope');
+    near(sp[2], 5, 0.3, 'held there by its friction');
+    s.destroy();
+    console.log('PASS ground heights');
 }
 
 // --- a joint carries what hangs from it, gives and breaks -----------------------------

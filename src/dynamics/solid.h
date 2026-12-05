@@ -11,7 +11,8 @@
 // moving fast): asleep, it holds still and is held as fixed by what touches it, which is what
 // keeps a standing building standing at no cost. Bodies that are no longer joined to the
 // ground, through joints, wake and fall. Body 0 is the ground: fixed, a plane at `groundY`
-// that every body collides with, and what a building's lowest bodies are joined to. The awake
+// with patches of heights laid over it (addGround), that every body collides with, and what a
+// building's lowest bodies are joined to. The awake
 // bodies are solved in islands (those joined or touching), the islands at once on `workers`
 // threads.
 
@@ -70,6 +71,14 @@ struct SolidCounts {
     double stepMs = 0, collideMs = 0, islandsMs = 0, solveMs = 0, afterMs = 0;
 };
 
+// A patch of ground heights: `heights` (nx * nz, row by row along x) every `cell` m from
+// (x0, z0). Where there are none, the ground is the plane at groundY.
+struct SolidGroundDesc {
+    float x0 = 0, z0 = 0, cell = 1;
+    int nx = 0, nz = 0;
+    const float* heights = nullptr;
+};
+
 class Solid {
 public:
     explicit Solid(const SolidDesc& desc);
@@ -81,13 +90,19 @@ public:
 
     std::uint32_t addBox(const SolidBoxDesc& d);
     std::uint32_t addJoint(const SolidJointDesc& d);
+    // Lays a patch of ground (over any laid before where they overlap).
+    void addGround(const SolidGroundDesc& d);
+    // The ground's height at (x, z), and its normal.
+    float groundAt(float x, float z, float n[3]) const;
     std::size_t bodyCount() const;
     std::size_t jointCount() const;
 
     void step(float dt);
 
-    // p[3] q[4] of each body, 7 floats a body, into out (bodyCount() * 7).
-    void poses(float* out) const;
+    // p[3] q[4] of bodies [first, first + count), 7 floats a body, into out.
+    void poses(float* out, std::uint32_t first, std::uint32_t count) const;
+    // The bodies awake now.
+    const std::vector<std::uint32_t>& awakeBodies() const;
     void pose(std::uint32_t body, float p[3], float q[4]) const;
     void velocity(std::uint32_t body, float v[3], float w[3]) const;
     void setVelocity(std::uint32_t body, const float v[3], const float w[3]);
