@@ -350,7 +350,7 @@ pub fn eval_local_light_sample(
     if (diff_nl <= 0.0) { return out; }
     out += local_lighting::eval_pbr_light(
         normal, view, n_dot_v, f0, base_color, metallic, roughness,
-        l, diff_nl, n_dot_l, radiance);
+        l, diff_nl, radiance, local_lighting::sphere_spec(to_light, reflect(-view, normal), sp.z, roughness));
     return out;
 }
 

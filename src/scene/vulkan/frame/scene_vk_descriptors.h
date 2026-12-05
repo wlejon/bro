@@ -43,7 +43,7 @@ struct alignas(16) SceneLocalLightGpu {
     alignas(16) float posType[4];         // xyz = camera-relative position, w = kind (1 point, 2 spot)
     alignas(16) float dirRange[4];        // xyz = normalized direction (light -> scene), w = range
     alignas(16) float colorIntensity[4];  // rgb = linear color, a = intensity
-    alignas(16) float spotPad[4];         // x = cos(inner), y = cos(outer), zw = 0
+    alignas(16) float spotPad[4];         // x = cos(inner), y = cos(outer), z = radius (m), w = 0
 };
 static_assert(sizeof(SceneLocalLightGpu) == 64);
 

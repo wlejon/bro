@@ -232,8 +232,12 @@
  * @property {number} [radius=0] - a spot or point light's size (m): its
  *   shadows' penumbra is radius x (receiver - caster) / caster wide either
  *   side of the edge, so a shadow sharpens toward its caster and softens away
- *   from it. 0: a point, the edge the filter's alone. (The sun's is
- *   setAtmosphere's `sunAngularRadius`.)
+ *   from it. Its highlight is a sphere's as large: taken from the point of
+ *   the sphere nearest each reflected ray, the lobe widened by the angle the
+ *   sphere spans and its peak lowered to keep its light, so a big lamp shows
+ *   a broad soft highlight in a glossy floor, with or without a shadow.
+ *   0: a point, the edge the filter's alone. (The sun's is setAtmosphere's
+ *   `sunAngularRadius`.)
  * @property {number} [shadowBias]
  * @property {number} [shadowNormalBias]
  * @property {number} [shadowDistance=0] - how far from the camera a

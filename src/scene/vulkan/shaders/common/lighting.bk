@@ -1127,9 +1127,16 @@ pub fn direct_light_split(s: Surface) -> Direct {
             } else if s.receives_shadow {
                 shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
             }
+            // (A spot or point light's radius widens its highlight as it
+            // softens its shadow.)
+            var spec = local_lighting::point_spec(l);
+            if ltype != 0 {
+                spec = local_lighting::sphere_spec(light.position.xyz - s.position, reflect(-v, n),
+                                                   light.shadow_reach.y, s.roughness);
+            }
             c += shadow * local_lighting::eval_pbr_light(
                 n, v, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
-                l, diff_nl, n_dot_l, radiance);
+                l, diff_nl, radiance, spec);
             if i == sun_i {
                 sun_vis = shadow * enc_sun * select(i == sun, s.sun_visibility, 1.0);
             }

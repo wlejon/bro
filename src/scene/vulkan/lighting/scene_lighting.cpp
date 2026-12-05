@@ -211,7 +211,7 @@ void uploadLocalLightingData(const SceneRenderer& renderer, SceneGpu& gpu, const
 
             dst.spotPad[0] = std::cos(l.innerAngle());
             dst.spotPad[1] = std::cos(l.outerAngle());
-            dst.spotPad[2] = 0.0f;
+            dst.spotPad[2] = l.radius();
             dst.spotPad[3] = 0.0f;
         }
         const VkDescriptorBufferInfo uploaded =

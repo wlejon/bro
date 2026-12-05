@@ -68,14 +68,46 @@ pub fn eval_pbr_light(
     roughness: f32,
     l: vec3<f32>,
     diff_nl: f32,
-    n_dot_l: f32,
-    radiance: vec3<f32>
+    radiance: vec3<f32>,
+    spec: SpecLight
 ) -> vec3<f32> {
     let h = normalize(v + l);
-    let d_term = dist_ggx(max(dot(n, h), 0.0), roughness);
-    let g_term = geom_smith(n_dot_v, n_dot_l, roughness);
     let f_term = fresnel(max(dot(v, h), 0.0), f0);
-    let specular = (d_term * g_term * f_term) / max(4.0 * n_dot_v * n_dot_l, 0.0001);
     let diffuse = (vec3<f32>(1.0, 1.0, 1.0) - f_term) * (1.0 - metallic) * base_color / scene::PI;
-    return (diffuse * diff_nl + specular * n_dot_l) * radiance;
+    let sl = spec.l;
+    let s_nl = max(dot(n, sl), 0.0);
+    let sh = normalize(v + sl);
+    let d_term = dist_ggx(max(dot(n, sh), 0.0), roughness) * spec.norm;
+    let g_term = geom_smith(n_dot_v, s_nl, roughness);
+    let sf = fresnel(max(dot(v, sh), 0.0), f0);
+    let specular = (d_term * g_term * sf) / max(4.0 * n_dot_v * s_nl, 0.0001);
+    return (diffuse * diff_nl + specular * s_nl) * radiance;
+}
+
+// Where a light's highlight is taken from: `l` toward it, its lobe's
+// energy times `norm` (1 for a point).
+pub struct SpecLight {
+    l: vec3<f32>,
+    norm: f32,
+}
+
+pub fn point_spec(l: vec3<f32>) -> SpecLight {
+    return SpecLight { l: l, norm: 1.0 };
+}
+
+// A sphere of `radius` m at `to_light` (from the surface) as a highlight
+// (Karis 2013): from the point of the sphere nearest the reflected ray
+// `r`, the lobe widened by the angle the sphere spans (alpha + radius /
+// 2 dist) and its peak lowered by as much, so it carries the energy it had.
+pub fn sphere_spec(to_light: vec3<f32>, r: vec3<f32>, radius: f32, roughness: f32) -> SpecLight {
+    let d = length(to_light);
+    if (radius <= 0.0 || d <= 0.0001) {
+        return SpecLight { l: to_light / max(d, 0.0001), norm: 1.0 };
+    }
+    let to_ray = r * dot(to_light, r) - to_light;
+    let p = to_light + to_ray * clamp(radius / max(length(to_ray), 0.0001), 0.0, 1.0);
+    let a = max(roughness * roughness, 0.002);
+    let wide = clamp(a + radius / (2.0 * d), 0.0, 1.0);
+    let k = a / wide;
+    return SpecLight { l: normalize(p), norm: k * k };
 }
