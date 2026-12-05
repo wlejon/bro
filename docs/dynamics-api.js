@@ -436,9 +436,15 @@ class World {
      * straight from their memory, so a structure of 10 000 members is not
      * 100 000 property reads.
      *
+     * Cutting the members into cells and joining them is nearly all a large
+     * structure costs to stand up (a city building of a few thousand cells,
+     * milliseconds): `o` may be a `StructurePlan` made ahead
+     * (`bro.dynamics.planStructure`), which is only adopted (copied in; waited
+     * for if it is not made yet), so the thread stepping the world never cuts.
+     *
      * @param {{members: Object[]|Float32Array, ties?: number[][]|Int32Array, frames?: Object[], chunk?: number,
      *          safety?: number, friction?: number, restitution?: number,
-     *          layers?: number, mask?: number, maxPieces?: number}} o
+     *          layers?: number, mask?: number, maxPieces?: number}|StructurePlan} o
      *   `safety` (2): a joint holds this many times what it carried as built,
      *   if that is more than its material does, whichever way the load comes
      *   through it now. `maxPieces`: optional budget
@@ -465,6 +471,33 @@ class World {
      * for (let i = 0; i < 60; i++) { w.step(1 / 60); draw(wall.moved()); }
      */
     addStructure(o) {}
+}
+
+/**
+ * bro.dynamics.planStructure(desc, { gravity = [0, -9.81, 0] }): a structure
+ * (World.addStructure's description, the same in every way) cut into its
+ * cells and joined on a thread of its own, the weight each joint carries as
+ * built found under `gravity`. Returns at once. It needs no world: make it
+ * where the description is made (a Worker), or on the thread that steps the
+ * world ahead of when it is needed. Adopted by any number of worlds
+ * (`addStructure(plan)`); a world with other gravity weighs it again (only
+ * that, not the cutting). A description that is not right throws here.
+ *
+ * @example
+ * const plan = bro.dynamics.planStructure(desc);   // a building seen coming
+ * // ... frames later
+ * if (plan.ready) structure = world.addStructure(plan);
+ */
+class StructurePlan {
+    /** Whether it is made: adopting it, or reading `cells`, will not wait. @type {boolean} */
+    get ready() {}
+
+    /**
+     * Its cells as built, as the Structure adopting it will give them
+     * (Structure.cells); waits for it to be made.
+     * @type {Float32Array}
+     */
+    get cells() {}
 }
 
 class Structure {

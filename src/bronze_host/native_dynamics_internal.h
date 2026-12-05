@@ -5,6 +5,7 @@
 #include "embed/embed_bind.h"
 
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -62,6 +63,23 @@ struct HostDynamicsStructure {
     void drop(int32_t body);
     bronze::embed::Value countsGet();
 };
+
+// bro.dynamics.planStructure's: a structure being cut on a thread of its own, for
+// World.addStructure to adopt.
+struct HostStructurePlan {
+    std::shared_future<std::shared_ptr<const bro::dynamics::StructurePlan>> plan;
+    bronze::embed::Persistent* cachedCells = nullptr;
+
+    ~HostStructurePlan() { delete cachedCells; }
+
+    // The plan, waited for if it is not made yet.
+    std::shared_ptr<const bro::dynamics::StructurePlan> get();
+    bool readyGet();
+    bronze::embed::Value cellsGet();
+};
+
+std::unique_ptr<HostStructurePlan> planStructureFn(bronze::embed::Value desc,
+                                                   std::optional<bronze::embed::Value> options);
 
 struct HostDynamicsWorld {
     int32_t worldId = -1;
@@ -129,8 +147,10 @@ struct HostDynamicsWorld {
 
 inline thread_local bronze::embed::HostClass g_dynamicsWorldClass;
 inline thread_local bronze::embed::HostClass g_dynamicsStructureClass;
+inline thread_local bronze::embed::HostClass g_dynamicsPlanClass;
 
 void installDynamicsStructureClass();
+void installStructurePlanClass();
 
 }  // namespace dynamics_detail
 
@@ -142,3 +162,6 @@ BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsWorld
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsStructure,
                             bro::bronze_host::dynamics_detail::g_dynamicsStructureClass,
                             "Structure");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostStructurePlan,
+                            bro::bronze_host::dynamics_detail::g_dynamicsPlanClass,
+                            "StructurePlan");

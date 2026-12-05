@@ -298,4 +298,52 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     w.destroy();
 }
 
+// --- planned ahead ---------------------------------------------------------------------
+// A plan is cut on a thread of its own; adopted, it is the structure addStructure makes
+// from the description, here and now. Planned under other gravity, it is weighed again
+// under the world's, and stands and breaks as the other does.
+{
+    const desc = {
+        members: [
+            { center: [0, -0.4, 0], half: [7, 0.4, 0.6], anchored: true },
+            { center: [0, 4.8, 0], half: [6, 4.8, 0.15] },
+        ],
+        ties: [[0, 1]],
+    };
+    const plan = bro.dynamics.planStructure(desc);
+    const sideways = bro.dynamics.planStructure(desc, { gravity: [9.81, 0, 0] });
+    assert(typeof plan.ready === 'boolean', 'a plan says whether it is made');
+    assert(plan.cells.length === 92 * 12, 'its cells, waited for: ' + plan.cells.length / 12);
+    assert(plan.ready, 'and made once they are read');
+
+    const run = (made) => {
+        const w = bro.dynamics.createWorld();
+        w.addBox({ half: [60, 0.5, 60], position: [0, -1.3, 0], mass: 0 });
+        const wall = made(w);
+        idle(w, 10);
+        w.addSphere({ radius: 0.5, position: [2, 5, 10], mass: 5000, velocity: [0, 0, -40] });
+        idle(w, 60);
+        const out = { cells: Array.from(wall.cells), standing: wall.counts.standing, state: Array.from(wall.state()) };
+        w.destroy();
+        return out;
+    };
+    const now = run((w) => w.addStructure(desc));
+    const ahead = run((w) => w.addStructure(plan));
+    const turned = run((w) => w.addStructure(sideways));
+    assert(JSON.stringify(ahead.cells) === JSON.stringify(now.cells), 'the plan\'s cells are the structure\'s');
+    assert(now.standing < 92 && JSON.stringify(ahead.state) === JSON.stringify(now.state),
+        'planned ahead, it breaks as one made now: ' + ahead.standing + ' and ' + now.standing + ' standing');
+    assert(JSON.stringify(turned.state) === JSON.stringify(now.state),
+        'and planned under other gravity, as one made in the world: ' + turned.standing + ' standing');
+    // A plan is adopted by as many worlds as want it.
+    const twice = run((w) => w.addStructure(plan));
+    assert(JSON.stringify(twice.state) === JSON.stringify(now.state), 'and adopted again, the same');
+
+    let threw = false;
+    try { bro.dynamics.planStructure({ members: [{ center: [0, 0, 0], half: [0, 1, 1] }] }); } catch (e) {
+        threw = /planStructure: member 0: half/.test(String(e));
+    }
+    assert(threw, 'a bad description throws as it is planned, by name');
+}
+
 console.log('test_structure: PASS');

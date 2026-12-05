@@ -152,6 +152,7 @@ struct Press {
 
 class Structure;
 struct StructureDesc;
+struct StructurePlan;
 
 struct Moved {
     std::uint32_t body = 0;
@@ -244,8 +245,10 @@ public:
     void awake(std::vector<Awake>& out) const;
 
     // A structure standing in this world (dynamics/structure.h), stepped with it. Named by
-    // a small index, reused once removed.
+    // a small index, reused once removed. From a description it is planned here and now
+    // (planStructure, under this world's gravity); a plan made ahead is only adopted.
     std::uint32_t addStructure(const StructureDesc& d);
+    std::uint32_t addStructure(const StructurePlan& plan);
     void removeStructure(std::uint32_t structure);
     Structure* structure(std::uint32_t structure) const;
 

@@ -175,12 +175,12 @@ inline std::uint64_t gridKey(int x, int y, int z) {
 
 }  // namespace structure_detail
 
-struct Structure::Impl {
-    World& world;
-    std::uint32_t index;
-    float chunk, safety, friction, restitution;
+// The structure as built (structure.h): what planStructure makes with no world, and what a
+// Structure starts from. Its methods are the ones that need nothing of a world.
+struct StructurePlan {
+    float chunk = 1.2f, safety = 2.0f, friction = 0.7f, restitution = 0.0f;
     int maxPieces = 0;
-    std::uint32_t layers, mask;
+    std::uint32_t layers = 1, mask = 0xffffffffu;
     structure_detail::V3 up{0, 1, 0};
     float g = 9.81f;
 
@@ -189,67 +189,28 @@ struct Structure::Impl {
     std::vector<structure_detail::Joint> joints;
     std::vector<std::uint32_t> adj;  // per cell, the joints on it
     std::vector<structure_detail::Member> members;
-    std::vector<structure_detail::Piece> pieces;
-    std::vector<std::uint32_t> freePieces;
-    std::vector<std::int32_t> bodyPiece, bodyMember;  // by body
-    std::vector<std::uint32_t> held;                  // members with a body
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid;
     structure_detail::V3 lo{structure_detail::kInf, structure_detail::kInf, structure_detail::kInf};
     structure_detail::V3 hi{-structure_detail::kInf, -structure_detail::kInf, -structure_detail::kInf};
-    std::vector<structure_detail::Blow> blows;
-    std::vector<structure_detail::Dent> dents;
-    std::vector<std::pair<std::uint32_t, structure_detail::LocalBox>> openings;  // member, box: in the order cut
-    // Bodies that spent themselves on a dent in the last step, and the way they struck.
-    std::vector<std::pair<std::uint32_t, structure_detail::V3>> halting;
+    int standing = 0, jointsHeld = 0;
+
+    // weigh()'s.
     std::vector<std::uint32_t> yielding;  // joints stretching, overloaded
     std::vector<std::uint32_t> sinking;   // standing cells sinking as they do
-    std::vector<std::uint32_t> bentNow;   // standing cells bent in the last step
-    std::vector<std::uint32_t> jointSeen; // scratch stamps, by joint
-    int bentCells = 0;                    // standing cells bent (counts()), as of bentKey
-    std::int64_t bentKey = -1;
-    float deepest = 0;                    // m: the furthest any cell is bent
-    float dented = 0;                     // m: the deepest dent one blow made
-    float sunk = 0;                       // m: the furthest any cell has sunk
-    int dentEdits = 0;                    // dents taken or deepened
-    std::vector<CellMove> moved;
-    std::vector<std::uint32_t> gone;  // the cells the last step crushed
-    std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
-    std::vector<CellFaces> faces;     // and what is bare of each now
-    std::vector<std::uint32_t> none;
-    int tick = 0;
-    int standing = 0, jointsHeld = 0, pieceCount = 0;
-    bool unsettled = false;
     float pressedOver = 0;  // s over which the cells' `pressed` was gathered
     double solveMs = 0;
-    std::uint32_t stamp = 0;
-
-    // Scratch.
     std::vector<float> dist, load;
-    std::vector<std::uint64_t> block;
-    std::vector<structure_detail::V3> push;  // N s on each loose cell, in the space it was built in, since squeeze
-    std::vector<std::uint32_t> order, found, mark;
-    std::vector<std::pair<float, std::uint32_t>> near;
-    std::vector<Press> pressScratch;
-    std::mutex meetMutex;
+    std::vector<std::uint32_t> order;
 
-    Impl(World& w, std::uint32_t i, const StructureDesc& d);
+    StructurePlan() = default;
+    StructurePlan(const StructureDesc& d, const float gravity[3]);
 
     structure_detail::V3 axis(const structure_detail::Member& m, int k) const {
         return structure_detail::rot(m.q, structure_detail::V3{k == 0 ? 1.0f : 0.0f, k == 1 ? 1.0f : 0.0f,
                                                                  k == 2 ? 1.0f : 0.0f});
     }
-
+    void setGravity(const float gravity[3]);
     void join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da, const MemberDesc& db);
-    // N a joint resists being bent along `dir` (unit) with: pressed across its face, its
-    // section folding (kFold of sigma x area: a floor pushed along its own plane buckles and
-    // crumples, it is not crushed whole); pushed across along its face, the plastic hinge's
-    // moment the face's depth that way makes, over the lever between the two centres.
-    float resists(const structure_detail::Joint& e, structure_detail::V3 dir) const {
-        const float l = std::max(e.apart, 0.25f);
-        return e.sigma * (structure_detail::kFold * e.e1 * e.e2 * std::fabs(structure_detail::dot(dir, e.n)) +
-                          e.e2 * e.e1 * e.e1 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a1)) +
-                          e.e1 * e.e2 * e.e2 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a2)));
-    }
     void build(const StructureDesc& d);
     void tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& da, const MemberDesc& db);
 
@@ -278,6 +239,65 @@ struct Structure::Impl {
         }
     }
 
+    std::uint32_t across(const structure_detail::Joint& e, std::uint32_t c) const { return e.a == c ? e.b : e.a; }
+    float bears(const structure_detail::Joint& e) const { return std::max(e.crush * e.area, safety * e.p0); }
+    // How far a joint goes before it parts: its give, or bearing, its upper cell's shortening.
+    float giveOf(const structure_detail::Joint& e) const;
+    bool weigh(bool record);
+};
+
+struct Structure::Impl : StructurePlan {
+    World& world;
+    std::uint32_t index;
+
+    std::vector<structure_detail::Piece> pieces;
+    std::vector<std::uint32_t> freePieces;
+    std::vector<std::int32_t> bodyPiece, bodyMember;  // by body
+    std::vector<std::uint32_t> held;                  // members with a body
+    std::vector<structure_detail::Blow> blows;
+    std::vector<structure_detail::Dent> dents;
+    std::vector<std::pair<std::uint32_t, structure_detail::LocalBox>> openings;  // member, box: in the order cut
+    // Bodies that spent themselves on a dent in the last step, and the way they struck.
+    std::vector<std::pair<std::uint32_t, structure_detail::V3>> halting;
+    std::vector<std::uint32_t> bentNow;   // standing cells bent in the last step
+    std::vector<std::uint32_t> jointSeen; // scratch stamps, by joint
+    int bentCells = 0;                    // standing cells bent (counts()), as of bentKey
+    std::int64_t bentKey = -1;
+    float deepest = 0;                    // m: the furthest any cell is bent
+    float dented = 0;                     // m: the deepest dent one blow made
+    float sunk = 0;                       // m: the furthest any cell has sunk
+    int dentEdits = 0;                    // dents taken or deepened
+    std::vector<CellMove> moved;
+    std::vector<std::uint32_t> gone;  // the cells the last step crushed
+    std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
+    std::vector<CellFaces> faces;     // and what is bare of each now
+    std::vector<std::uint32_t> none;
+    int tick = 0;
+    int pieceCount = 0;
+    bool unsettled = false;
+    std::uint32_t stamp = 0;
+
+    // Scratch.
+    std::vector<std::uint64_t> block;
+    std::vector<structure_detail::V3> push;  // N s on each loose cell, in the space it was built in, since squeeze
+    std::vector<std::uint32_t> found, mark;
+    std::vector<std::pair<float, std::uint32_t>> near;
+    std::vector<Press> pressScratch;
+    std::mutex meetMutex;
+
+    Impl(World& w, std::uint32_t i, const StructurePlan& plan);
+
+    // N a joint resists being bent along `dir` (unit) with: pressed across its face, its
+    // section folding (kFold of sigma x area: a floor pushed along its own plane buckles and
+    // crumples, it is not crushed whole); pushed across along its face, the plastic hinge's
+    // moment the face's depth that way makes, over the lever between the two centres.
+    float resists(const structure_detail::Joint& e, structure_detail::V3 dir) const {
+        const float l = std::max(e.apart, 0.25f);
+        return e.sigma * (structure_detail::kFold * e.e1 * e.e2 * std::fabs(structure_detail::dot(dir, e.n)) +
+                          e.e2 * e.e1 * e.e1 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a1)) +
+                          e.e1 * e.e2 * e.e2 / (4.0f * l) * std::fabs(structure_detail::dot(dir, e.a2)));
+    }
+
     // The members with cells standing whose boxes reach into a box, each once.
     template <class F>
     void eachMember(structure_detail::V3 mn, structure_detail::V3 mx, F&& f) {
@@ -297,7 +317,6 @@ struct Structure::Impl {
         }, false);
     }
 
-    std::uint32_t across(const structure_detail::Joint& e, std::uint32_t c) const { return e.a == c ? e.b : e.a; }
     // Where a cell's centre is now, bent.
     structure_detail::V3 at(std::uint32_t c) const { return cells[c].p + cells[c].u; }
     // What of a cell is solid, in its member's frame as it is now (bent): its box, less its
@@ -413,11 +432,6 @@ struct Structure::Impl {
     // The standing cell nearest `at`, its centre within `r` plus a cell; -1 if none.
     std::int32_t cellNear(structure_detail::V3 at, float r);
 
-    float bears(const structure_detail::Joint& e) const { return std::max(e.crush * e.area, safety * e.p0); }
-    // How far a joint goes before it parts: its give, or bearing, its upper cell's shortening.
-    float giveOf(const structure_detail::Joint& e) const;
-
-    bool weigh(bool record);
     void flow(float dt);
     void pressing(float dt);
 

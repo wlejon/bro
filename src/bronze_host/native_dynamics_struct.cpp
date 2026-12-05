@@ -4,23 +4,31 @@
 #include "embed/embed_object_builder.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace ev = bronze::embed;
 
 namespace bro::bronze_host::dynamics_detail {
 
-std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value o) {
+namespace {
+
+// A structure's description from script ({ frames, members, ties, chunk, ... }); `pre` names
+// the call in what it throws.
+bro::dynamics::StructureDesc parseStructureDesc(ev::Value o, const std::string& pre) {
     if (ev::isNull(o) || !ev::isObject(o)) {
-        ev::throwTypeError("bro.dynamics: addStructure takes { members, ties }");
+        ev::throwTypeError(pre + " takes { members, ties }");
     }
     ev::Persistent op(o);
     ev::Value membersV = ev::getProperty(op.get(), "members");
     if (ev::isNull(membersV) || !ev::isObject(membersV)) {
-        ev::throwTypeError("bro.dynamics: addStructure takes { members, ties }");
+        ev::throwTypeError(pre + " takes { members, ties }");
     }
     ev::Persistent membersP(membersV);
     // Members as rows: a Float32Array of 12 floats each (frame, center xyz, half xyz, mass,
@@ -30,7 +38,7 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     if (ev::isTypedArray(membersV)) {
         auto info = ev::typedArrayInfo(membersV);
         if (!info.data || info.elementKind != ev::elements::Float32 || info.elementCount % 12 != 0) {
-            ev::throwTypeError("bro.dynamics: addStructure: members as rows are a Float32Array of 12 floats each");
+            ev::throwTypeError(pre + ": members as rows are a Float32Array of 12 floats each");
         }
         rows = reinterpret_cast<const float*>(info.data);
         n = static_cast<uint32_t>(info.elementCount / 12);
@@ -87,18 +95,18 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
         bro::dynamics::MemberDesc& m = d.members[i];
         const int32_t frame = static_cast<int32_t>(r[0]);
         if (!(r[4] > 0.0f && r[5] > 0.0f && r[6] > 0.0f)) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": half must be three lengths over 0");
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": half must be three lengths over 0");
         }
         if (frame < 0 || static_cast<uint32_t>(frame) >= d.frames.size()) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": no frame " + std::to_string(frame));
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": no frame " + std::to_string(frame));
         }
         for (int k = 0; k < 12; ++k) {
             if (!std::isfinite(r[k])) {
-                ev::throwTypeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": every number must be finite");
+                ev::throwTypeError(pre + ": member " + std::to_string(i) + ": every number must be finite");
             }
         }
         if (!(r[7] > 0.0f)) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": mass must be over 0");
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": mass must be over 0");
         }
         m.frame = static_cast<std::uint32_t>(frame);
         m.c[0] = r[1]; m.c[1] = r[2]; m.c[2] = r[3];
@@ -109,18 +117,18 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     for (uint32_t i = 0; i < n && !rows; ++i) {
         ev::Value mV = ev::getElement(membersP.get(), i);
         if (ev::isNull(mV) || !ev::isObject(mV)) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": half must be three lengths over 0");
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": half must be three lengths over 0");
         }
         ev::Persistent mP(mV);
         float h[3] = {0, 0, 0};
         if (!readVec3(ev::getProperty(mP.get(), "half"), h) ||
             !(h[0] > 0.0f && h[1] > 0.0f && h[2] > 0.0f)) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": half must be three lengths over 0");
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": half must be three lengths over 0");
         }
         ev::Value frV = ev::getProperty(mP.get(), "frame");
         const int32_t frame = ev::isUndefined(frV) ? 0 : static_cast<int32_t>(ev::toDouble(frV));
         if (frame < 0 || static_cast<uint32_t>(frame) >= d.frames.size()) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) +
+            ev::throwRangeError(pre + ": member " + std::to_string(i) +
                                 ": no frame " + std::to_string(frame));
         }
 
@@ -142,11 +150,11 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
         };
         for (float v : vals) {
             if (!std::isfinite(v)) {
-                ev::throwTypeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": every number must be finite");
+                ev::throwTypeError(pre + ": member " + std::to_string(i) + ": every number must be finite");
             }
         }
         if (!(m.mass > 0.0f)) {
-            ev::throwRangeError("bro.dynamics: addStructure: member " + std::to_string(i) + ": mass must be over 0");
+            ev::throwRangeError(pre + ": member " + std::to_string(i) + ": mass must be over 0");
         }
     }
 
@@ -154,12 +162,12 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     if (ev::isTypedArray(tiesV)) {
         // Ties as pairs: an Int32Array of member indices, two to a tie.
         const std::vector<int32_t> flat = readI32List(tiesV, "ties");
-        if (flat.size() % 2 != 0) ev::throwTypeError("bro.dynamics: addStructure: ties as pairs are an Int32Array, two to a tie");
+        if (flat.size() % 2 != 0) ev::throwTypeError(pre + ": ties as pairs are an Int32Array, two to a tie");
         d.ties.resize(flat.size() / 2);
         for (std::size_t i = 0; i < d.ties.size(); ++i) {
             const int32_t a = flat[2 * i], b = flat[2 * i + 1];
             if (a < 0 || static_cast<uint32_t>(a) >= n || b < 0 || static_cast<uint32_t>(b) >= n) {
-                ev::throwRangeError("bro.dynamics: addStructure: tie " + std::to_string(i) + " names a member that is not there");
+                ev::throwRangeError(pre + ": tie " + std::to_string(i) + " names a member that is not there");
             }
             d.ties[i].a = rawId(a);
             d.ties[i].b = rawId(b);
@@ -175,7 +183,7 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
             const int32_t a = static_cast<int32_t>(ev::toDouble(ev::getElement(pairP.get(), 0)));
             const int32_t b = static_cast<int32_t>(ev::toDouble(ev::getElement(pairP.get(), 1)));
             if (a < 0 || static_cast<uint32_t>(a) >= n || b < 0 || static_cast<uint32_t>(b) >= n) {
-                ev::throwRangeError("bro.dynamics: addStructure: tie " + std::to_string(i) + " names a member that is not there");
+                ev::throwRangeError(pre + ": tie " + std::to_string(i) + " names a member that is not there");
             }
             d.ties[i].a = rawId(a);
             d.ties[i].b = rawId(b);
@@ -188,14 +196,75 @@ std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value
     d.restitution = numMember(op.get(), "restitution", 0.0);
     d.maxPieces = static_cast<int>(numMember(op.get(), "maxPieces", 0.0));
     if (!(d.chunk > 0.0f)) {
-        ev::throwRangeError("bro.dynamics: addStructure: chunk must be over 0");
+        ev::throwRangeError(pre + ": chunk must be over 0");
     }
     d.layers = parseLayers(op.get());
     d.mask = parseMask(op.get());
+    return d;
+}
 
+ev::Value cellsArray(const std::vector<bro::dynamics::CellInfo>& cells) {
+    std::vector<float> v(cells.size() * 12);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        float* r = v.data() + i * 12;
+        r[0] = static_cast<float>(cells[i].member);
+        for (int k = 0; k < 3; ++k) r[1 + k] = cells[i].pose.p[k];
+        for (int k = 0; k < 4; ++k) r[4 + k] = cells[i].pose.q[k];
+        for (int k = 0; k < 3; ++k) r[8 + k] = cells[i].h[k];
+        r[11] = cells[i].mass;
+    }
+    return makeF32Array(v);
+}
+
+}  // namespace
+
+std::unique_ptr<HostDynamicsStructure> HostDynamicsWorld::addStructure(ev::Value o) {
     bro::dynamics::World* w = worldOf(worldId);
-    const std::uint32_t id = w ? w->addStructure(d) : bro::dynamics::kWorld;
+    std::uint32_t id = bro::dynamics::kWorld;
+    if (HostStructurePlan* plan = static_cast<HostStructurePlan*>(g_dynamicsPlanClass.unwrap(o))) {
+        const auto p = plan->get();
+        if (w) id = w->addStructure(*p);
+    } else {
+        const bro::dynamics::StructureDesc d = parseStructureDesc(o, "bro.dynamics: addStructure");
+        if (w) id = w->addStructure(d);
+    }
     return std::make_unique<HostDynamicsStructure>(worldId, static_cast<int32_t>(id));
+}
+
+std::unique_ptr<HostStructurePlan> planStructureFn(ev::Value desc, std::optional<ev::Value> options) {
+    bro::dynamics::StructureDesc d = parseStructureDesc(desc, "bro.dynamics: planStructure");
+    float gravity[3] = {0.0f, -9.81f, 0.0f};
+    if (options && ev::isObject(*options)) {
+        ev::Persistent oP(*options);
+        ev::Value gv = ev::getProperty(oP.get(), "gravity");
+        if (!ev::isUndefined(gv)) readVec3(gv, gravity);
+    }
+    auto out = std::make_unique<HostStructurePlan>();
+    const std::array<float, 3> g{gravity[0], gravity[1], gravity[2]};
+    // Cut on a thread of its own: the caller goes on, and adopts it once `ready`.
+    out->plan = std::async(std::launch::async, [d = std::move(d), g] { return bro::dynamics::planStructure(d, g.data()); })
+                    .share();
+    return out;
+}
+
+std::shared_ptr<const bro::dynamics::StructurePlan> HostStructurePlan::get() { return plan.get(); }
+
+bool HostStructurePlan::readyGet() {
+    return plan.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+ev::Value HostStructurePlan::cellsGet() {
+    if (!cachedCells) cachedCells = new ev::Persistent(cellsArray(bro::dynamics::planCells(*get())));
+    return cachedCells->get();
+}
+
+void installStructurePlanClass() {
+    using P = HostStructurePlan;
+    ev::bindClass<P>(false)
+        .nonConstructible()
+        .prop<&P::readyGet>("ready")
+        .prop<&P::cellsGet>("cells")
+        .install();
 }
 
 void HostDynamicsStructure::destroy() {
@@ -206,20 +275,8 @@ void HostDynamicsStructure::destroy() {
 
 ev::Value HostDynamicsStructure::cellsGet() {
     if (cachedCells) return cachedCells->get();
-    std::vector<float> v;
-    if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) {
-        const auto& cells = s->cells();
-        v.resize(cells.size() * 12);
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            float* r = v.data() + i * 12;
-            r[0] = static_cast<float>(cells[i].member);
-            for (int k = 0; k < 3; ++k) r[1 + k] = cells[i].pose.p[k];
-            for (int k = 0; k < 4; ++k) r[4 + k] = cells[i].pose.q[k];
-            for (int k = 0; k < 3; ++k) r[8 + k] = cells[i].h[k];
-            r[11] = cells[i].mass;
-        }
-    }
-    cachedCells = new ev::Persistent(makeF32Array(v));
+    bro::dynamics::Structure* s = structureOf(worldId, structureId);
+    cachedCells = new ev::Persistent(cellsArray(s ? s->cells() : std::vector<bro::dynamics::CellInfo>{}));
     return cachedCells->get();
 }
 

@@ -4,7 +4,8 @@ namespace bro::dynamics {
 
 using namespace structure_detail;
 
-Structure::Structure(World& world, std::uint32_t index, const StructureDesc& d) : impl_(std::make_unique<Impl>(world, index, d)) {}
+Structure::Structure(World& world, std::uint32_t index, const StructurePlan& plan)
+    : impl_(std::make_unique<Impl>(world, index, plan)) {}
 Structure::~Structure() = default;
 
 const std::vector<CellInfo>& Structure::cells() const { return impl_->info; }

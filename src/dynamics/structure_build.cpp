@@ -4,20 +4,50 @@ namespace bro::dynamics {
 
 using namespace structure_detail;
 
-Structure::Impl::Impl(World& w, std::uint32_t i, const StructureDesc& d)
-    : world(w), index(i), chunk(d.chunk > 0.05f ? d.chunk : 0.05f), safety(d.safety > 1.0f ? d.safety : 1.0f),
-      friction(d.friction), restitution(d.restitution), maxPieces(d.maxPieces > 0 ? d.maxPieces : 0),
-      layers(d.layers), mask(d.mask) {
+StructurePlan::StructurePlan(const StructureDesc& d, const float gravity[3])
+    : chunk(d.chunk > 0.05f ? d.chunk : 0.05f), safety(d.safety > 1.0f ? d.safety : 1.0f), friction(d.friction),
+      restitution(d.restitution), maxPieces(d.maxPieces > 0 ? d.maxPieces : 0), layers(d.layers), mask(d.mask) {
+    setGravity(gravity);
+    build(d);
+}
+
+void StructurePlan::setGravity(const float gravity[3]) {
+    g = length(from(gravity));
+    up = g > 1e-6f ? from(gravity) * (-1.0f / g) : V3{0, 1, 0};
+}
+
+std::shared_ptr<const StructurePlan> planStructure(const StructureDesc& d, const float gravity[3]) {
+    return std::make_shared<const StructurePlan>(d, gravity);
+}
+
+const std::vector<CellInfo>& planCells(const StructurePlan& plan) { return plan.info; }
+
+// Adopted into the world: what it carried as built is weighed again under the world's own
+// gravity if the plan was made under another (the cells and joints are the same: only which
+// way is down, and so which joints are upright and what they carry, differ).
+Structure::Impl::Impl(World& w, std::uint32_t i, const StructurePlan& plan) : StructurePlan(plan), world(w), index(i) {
     float gv[3];
     world.gravity(gv);
-    g = length(from(gv));
-    if (g > 1e-6f) up = from(gv) * (-1.0f / g);
-    build(d);
+    const V3 had = up * g;
+    if (std::fabs(had.x + gv[0]) + std::fabs(had.y + gv[1]) + std::fabs(had.z + gv[2]) > 1e-4f) {
+        setGravity(gv);
+        for (Joint& e : joints) {
+            const V3 dd = cells[e.b].p - cells[e.a].p;
+            const float rise = dot(dd, up);
+            e.aside = length(dd - up * rise);
+            e.upright = std::fabs(rise) >= e.aside;
+            e.aUnder = rise > 0.0f;
+            e.weight = std::max(kUpright * std::fabs(rise) + e.aside, 1.0e-4f);
+        }
+        weigh(true);
+    }
+    mark.assign(cells.size(), 0);
+    release();
 }
 
 // A joint between cells i and j across axis k of i's member, whose faces overlap by ou along
 // axis k + 1 and ov along k + 2.
-void Structure::Impl::join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da,
+void StructurePlan::join(std::uint32_t i, std::uint32_t j, int k, float ou, float ov, const MemberDesc& da,
                            const MemberDesc& db) {
     ou = std::max(ou, kTouch);
     ov = std::max(ov, kTouch);
@@ -45,7 +75,7 @@ void Structure::Impl::join(std::uint32_t i, std::uint32_t j, int k, float ou, fl
     joints.push_back(e);
 }
 
-void Structure::Impl::build(const StructureDesc& d) {
+void StructurePlan::build(const StructureDesc& d) {
     members.resize(d.members.size());
     for (std::size_t mi = 0; mi < d.members.size(); mi++) {
         const MemberDesc& md = d.members[mi];
@@ -128,7 +158,6 @@ void Structure::Impl::build(const StructureDesc& d) {
 
     standing = static_cast<int>(cells.size());
     jointsHeld = static_cast<int>(joints.size());
-    mark.assign(cells.size(), 0);
     info.resize(cells.size());
     for (std::size_t i = 0; i < cells.size(); i++) {
         const Cell& c = cells[i];
@@ -144,11 +173,10 @@ void Structure::Impl::build(const StructureDesc& d) {
         o.mass = c.mass;
     }
     weigh(true);
-    release();
 }
 
 // The cells of two members that touch, joined.
-void Structure::Impl::tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& da, const MemberDesc& db) {
+void StructurePlan::tie(std::uint32_t ma, std::uint32_t mb, const MemberDesc& da, const MemberDesc& db) {
     const Member& A = members[ma];
     const Member& B = members[mb];
     // B's axes as A sees them.

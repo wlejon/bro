@@ -859,6 +859,7 @@ void installDynamicsApi(ev::Value broRoot) {
     ev::Persistent dynP(dynObj);
 
     dynamics_detail::installDynamicsStructureClass();
+    dynamics_detail::installStructurePlanClass();
 
     using W = dynamics_detail::HostDynamicsWorld;
     ev::Value worldCtor = ev::bindClass<W>(false)
@@ -914,7 +915,8 @@ void installDynamicsApi(ev::Value broRoot) {
 
     ev::setProperty(dynP.get(), "World", worldCtor);
     ev::bindNamespace(dynP.get(), "bro.dynamics")
-        .fn<&createWorldFn>("createWorld");
+        .fn<&createWorldFn>("createWorld")
+        .fn<&dynamics_detail::planStructureFn>("planStructure");
 }
 
 }  // namespace bro::bronze_host

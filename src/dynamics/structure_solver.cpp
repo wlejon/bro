@@ -19,7 +19,7 @@ float Structure::Impl::cost(std::uint32_t c) const {
     return std::max(sum - cell.damage, 0.0f);
 }
 
-float Structure::Impl::giveOf(const Joint& e) const {
+float StructurePlan::giveOf(const Joint& e) const {
     if (!e.bearing) return e.give;
     // The upper cell's height, along up.
     const Cell& top = cells[e.aUnder ? e.b : e.a];
@@ -84,7 +84,7 @@ void Structure::Impl::bent(std::uint32_t c) {
 // to stretch at (flow() stretches it, and sinks what it holds), and what it holds is more the
 // further it has stretched. `record` keeps what each joint carries as what it carried as
 // built, and yields nothing. Returns whether anything yields.
-bool Structure::Impl::weigh(bool record) {
+bool StructurePlan::weigh(bool record) {
     const auto t0 = std::chrono::steady_clock::now();
     const std::size_t n = cells.size();
     dist.assign(n, kInf);

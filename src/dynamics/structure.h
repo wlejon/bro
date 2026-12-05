@@ -142,9 +142,20 @@ struct StructureCounts {
 inline constexpr std::int32_t kStanding = -1;
 inline constexpr std::int32_t kGone = -2;
 
+// A structure as built, before it is in a world: its members cut into cells, the cells
+// joined, and the weight each joint carries as built (under `gravity`). Made from a
+// description alone, on any thread, and adopted by World::addStructure, which only copies
+// it in and gives a body to whatever of it does not reach the ground. The cutting and
+// tying is all but the whole of what standing a structure up costs, so a structure made
+// ahead costs the thread that steps the world next to nothing.
+struct StructurePlan;
+std::shared_ptr<const StructurePlan> planStructure(const StructureDesc& d, const float gravity[3]);
+// Its cells as built, as Structure::cells() will give them.
+const std::vector<CellInfo>& planCells(const StructurePlan& plan);
+
 class Structure {
 public:
-    Structure(World& world, std::uint32_t index, const StructureDesc& d);
+    Structure(World& world, std::uint32_t index, const StructurePlan& plan);
     ~Structure();
     Structure(const Structure&) = delete;
     Structure& operator=(const Structure&) = delete;

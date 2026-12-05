@@ -233,10 +233,16 @@ void World::awake(std::vector<Awake>& out) const {
 }
 
 std::uint32_t World::addStructure(const StructureDesc& d) {
+    float gv[3];
+    gravity(gv);
+    return addStructure(*planStructure(d, gv));
+}
+
+std::uint32_t World::addStructure(const StructurePlan& plan) {
     std::uint32_t slot = 0;
     while (slot < impl_->structures.size() && impl_->structures[slot]) slot++;
     if (slot == impl_->structures.size()) impl_->structures.emplace_back();
-    impl_->structures[slot] = std::make_unique<Structure>(*this, slot, d);
+    impl_->structures[slot] = std::make_unique<Structure>(*this, slot, plan);
     return slot;
 }
 
