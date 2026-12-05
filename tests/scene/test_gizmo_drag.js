@@ -41,6 +41,15 @@ function makeCanvas(cssScale) {
     return c;
 }
 
+// The canvas's scene, without the bounce light: what is tested is picking
+// and drag math, not the picture, and on Lavapipe the bounce's gather made
+// this test's many frames over six times slower.
+function sceneOf(c) {
+    const s = c.getContext('scene');
+    s?.setBounce(false);
+    return s;
+}
+
 // Attach a recording target and return it. Deltas accumulate so a test can
 // compare total world movement for a gesture.
 function attachTarget() {
@@ -67,7 +76,7 @@ function attachTarget() {
 // ===========================================================================
 function dragAlongX(cssScale) {
     const c = makeCanvas(cssScale);
-    const s = c.getContext('scene');
+    const s = sceneOf(c);
     if (!s) return null;
     s.setCamera({ fov: 60, near: 0.1, far: 100,
                   position: [0, 0, 8], target: [0, 0, 0], up: [0, 1, 0] });
@@ -111,7 +120,7 @@ if (!plain) {
     // =======================================================================
     function handleExtent(camera) {
         const c = makeCanvas(1);
-        const s = c.getContext('scene');
+        const s = sceneOf(c);
         if (!s) return -1;
         s.setCamera(camera);
         flush();
@@ -178,7 +187,7 @@ if (!plain) {
     // =======================================================================
     function scanAxes(camera, y) {
         const c = makeCanvas(1);
-        const s = c.getContext('scene');
+        const s = sceneOf(c);
         if (!s) return '';
         s.setCamera(camera);
         flush();
@@ -228,7 +237,7 @@ if (!plain) {
     // Returns { counts, at } keyed by handle name and by bucket respectively.
     function surveyHandles(mode, camera, x0, x1, y0, y1, step, key) {
         const c = makeCanvas(1);
-        const s = c.getContext('scene');
+        const s = sceneOf(c);
         if (!s) return { counts: {}, at: {} };
         s.setCamera(camera);
         flush();
@@ -278,7 +287,7 @@ if (!plain) {
         const grab = tSurvey.at[want];
         if (!grab) return null;
         const c = makeCanvas(1);
-        const s = c.getContext('scene');
+        const s = sceneOf(c);
         if (!s) return null;
         s.setCamera(angled);
         flush();
@@ -324,7 +333,7 @@ if (!plain) {
     // =======================================================================
     function rotateHarness(camera) {
         const c = makeCanvas(1);
-        const s = c.getContext('scene');
+        const s = sceneOf(c);
         if (!s) return null;
         s.setCamera(camera);
         flush();
