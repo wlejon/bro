@@ -198,9 +198,12 @@ void dropRealmPendingModules(bronze::embed::Realm* realm) {
 // unpublished and compiles a second instance of it, which boots the app a
 // second time beside the first. So the driver waits for the page's modules
 // to finish, as an importer of a module still evaluating asynchronously
-// waits for it.
-void awaitPageModules(engine::Engine& engine, const std::string& filename) {
-    if (engine.displayMode() != engine::DisplayMode::Headless || pageModulesSettled()) return;    const double limitMs = scriptSettleLimitMs();
+// waits for it. Returns false when a module never finished, which fails the
+// run: the driver does not run then. A page that already failed the run (a
+// script of it threw) still has its driver run, as it always did.
+bool awaitPageModules(engine::Engine& engine, const std::string& filename) {
+    if (engine.displayMode() != engine::DisplayMode::Headless || pageModulesSettled()) return true;
+    const double limitMs = scriptSettleLimitMs();
     const double virtualMs = pumpFramesUntil(engine, limitMs, [] { return pageModulesSettled(); });
     if (!pageModulesSettled() && !hasTestFailure() && !engine.hasTestFailure()) {
         LOG_ERROR("evalScriptFileJit: the page's module %s never finished its top-level await "
@@ -208,7 +211,9 @@ void awaitPageModules(engine::Engine& engine, const std::string& filename) {
                   s_pagePendingModules.front().key.c_str(), limitMs, virtualMs, filename.c_str());
         setTestFailure(true);
         engine.setTestFailure(true);
+        return false;
     }
+    return true;
 }
 
 // The on-disk code cache (bronze src/eval/code_cache.h, docs/code-cache.md):
@@ -624,8 +629,7 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     // native TLA) returns from its top level long before that, and without
     // the marker a run would stop there: the rest of the test never executed
     // and the run still read as a pass.
-    awaitPageModules(engine, absPath.string());
-    if (hasTestFailure() || engine.hasTestFailure()) return false;
+    if (!awaitPageModules(engine, absPath.string())) return false;
 
     const std::string source = content + kScriptDoneMarker;
     resetScriptDone();
