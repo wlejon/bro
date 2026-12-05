@@ -77,9 +77,13 @@ inline Vec3 rotationBetween(Quat a, Quat b) {
 }
 
 struct Body {
-    Vec3 p{}, v{}, w{};
+    // Where it was at the step's start, and how far it has moved in the step: a substep's move
+    // (a body at rest falls 2 um in one of 1/2400 s) is far under a float's spacing at a city's
+    // coordinates (60 um at 900 m), so moves are kept apart from where it is, and added to it
+    // once the step is done.
+    Vec3 p{}, d{}, v{}, w{};
     Quat q{0, 0, 0, 1};
-    Vec3 pPrev{};
+    Vec3 dPrev{};        // d at the substep's start
     Quat qPrev{0, 0, 0, 1};
     Vec3 half{};
     Vec3 reach{};        // its bounds' half size in the world: as it rests, or at the step's start

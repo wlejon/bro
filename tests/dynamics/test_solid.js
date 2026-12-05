@@ -1,6 +1,7 @@
 // bro.dynamics.createSolid: boxes, the ground, joints that give and break, and a tower struck.
 //
-// - a box falls as far as gravity takes it and rests on the ground; boxes stacked stand;
+// - a box falls as far as gravity takes it and rests on the ground; boxes stacked stand; a
+//   box far from the origin stepped in many short substeps falls as far;
 // - ground heights laid over the plane: their height and normal, boxes resting on a step,
 //   on a slope (held by friction) and on the plane off the patch;
 // - a joint carries the weight hung from it; one made weaker than the weight gives, and
@@ -30,6 +31,13 @@ function near(a, b, eps, msg) {
     near(s.pose(stack[4])[0], 3, 0.05, 'and the stack is straight');
     assert(!s.awake(stack[0]), 'and at rest it sleeps');
     s.destroy();
+    // Far from the origin, in many short substeps (each one's move far under a float's
+    // spacing there), it falls as far: no move is lost.
+    const far = bro.dynamics.createSolid({ substeps: 48, ground: -1000 });
+    const fb = far.addBox({ position: [900, 200, -800], half: [1, 1, 1], mass: 1000 });
+    for (let i = 0; i < 120; i++) far.step(1 / 120);
+    near(far.pose(fb)[1], 200 - 0.5 * 9.81, 0.05, 'a second of falling at (900, 200, -800) in 48 substeps');
+    far.destroy();
     console.log('PASS fall, rest, stack');
 }
 

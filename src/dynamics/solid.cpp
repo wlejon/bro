@@ -131,7 +131,6 @@ std::uint32_t Solid::addBox(const SolidBoxDesc& d) {
     Body b;
     b.p = Vec3{d.p[0], d.p[1], d.p[2]};
     b.q = qnorm(Quat{d.q[0], d.q[1], d.q[2], d.q[3]});
-    b.pPrev = b.p;
     b.qPrev = b.q;
     b.v = Vec3{d.v[0], d.v[1], d.v[2]};
     b.w = Vec3{d.w[0], d.w[1], d.w[2]};
@@ -212,11 +211,11 @@ float Solid::Impl::correct(std::uint32_t ia, std::uint32_t ib, Vec3 ra, Vec3 rb,
     const float lam = std::min(all, cap);
     const Vec3 P = n * lam;
     if (mA > 0) {
-        A.p += P * mA;
+        A.d += P * mA;
         A.q = turnedRaw(A.q, invInertiaWorld(A, vcross(ra, P)));
     }
     if (mB > 0) {
-        B.p -= P * mB;
+        B.d -= P * mB;
         B.q = turnedRaw(B.q, invInertiaWorld(B, vcross(rb, P)) * -1.0f);
     }
     return lam;
@@ -288,7 +287,7 @@ void Solid::Impl::solveJoint(std::uint32_t ji, float h2) {
             Vec3 leftAll{0, 0, 0};
             for (int part = 0; part < 2; part++) {
                 const Vec3 raW = qrotate(A.q, j.ra), rbW = qrotate(B.q, j.rb);
-                const Vec3 gap = (B.p + rbW) - (A.p + raW);
+                const Vec3 gap = (B.p - A.p) + (B.d - A.d) + (rbW - raW);
                 const float along = vdot(gap, n);
                 // (b's point come toward a's centre past a's: pushed together.)
                 const Vec3 corr = part == 0 ? n * along : gap - n * along;
@@ -316,7 +315,7 @@ void Solid::Impl::solveContact(Contact& c, float h2, float pushed) {
     Body& B = bodies[c.b];
     c.lambdaN = 0;
     Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
-    const float d = vdot((A.p + raW) - (B.p + rbW), c.n) - std::max(0.0f, c.depth0 - pushed);
+    const float d = vdot((A.p - B.p) + (A.d - B.d) + (raW - rbW), c.n) - std::max(0.0f, c.depth0 - pushed);
     if (!(d > 0)) return;
     const float lamN = correct(c.a, c.b, raW, rbW, c.n * -d, 0.0f, h2, std::numeric_limits<float>::max(), nullptr);
     c.lambdaN = lamN;
@@ -324,8 +323,8 @@ void Solid::Impl::solveContact(Contact& c, float h2, float pushed) {
     // friction of what pressed them together holds.
     raW = qrotate(A.q, c.ra);
     rbW = qrotate(B.q, c.rb);
-    const Vec3 da = (A.p + raW) - (A.pPrev + qrotate(A.qPrev, c.ra));
-    const Vec3 db = (B.p + rbW) - (B.pPrev + qrotate(B.qPrev, c.rb));
+    const Vec3 da = (A.d - A.dPrev) + (raW - qrotate(A.qPrev, c.ra));
+    const Vec3 db = (B.d - B.dPrev) + (rbW - qrotate(B.qPrev, c.rb));
     const Vec3 dp = da - db;
     const Vec3 dt = dp - c.n * vdot(dp, c.n);
     const float mu = std::sqrt(A.friction * B.friction);
@@ -333,17 +332,17 @@ void Solid::Impl::solveContact(Contact& c, float h2, float pushed) {
 }
 
 void Solid::Impl::integrate(Body& b, float h, Vec3 g) {
-    b.pPrev = b.p;
+    b.dPrev = b.d;
     b.qPrev = b.q;
     b.v += g * h;
-    b.p += b.v * h;
+    b.d += b.v * h;
     b.q = turned(b.q, b.w * h);
     b.invInertiaW = worldInverseInertia(b.q, b.invInertia);
 }
 
 void Solid::Impl::settle(Body& b, float h) {
     b.q = qnorm(b.q);
-    b.v = (b.p - b.pPrev) * (1.0f / h);
+    b.v = (b.d - b.dPrev) * (1.0f / h);
     b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
 }
 
@@ -583,7 +582,6 @@ void Solid::Impl::wakeBody(std::uint32_t i) {
     removeResting(i);
     b.asleep = false;
     b.v = b.w = Vec3{0, 0, 0};
-    b.pPrev = b.p;
     b.qPrev = b.q;
     markAwake(i, true);
 }
@@ -670,6 +668,12 @@ void Solid::step(float dt) {
     if (wide) I.solveWide(wide, dt);
     const std::function<void(int)> solve = [&](int k) { I.solveIsland(I.islands[I.islandOrder[wide + k]], dt); };
     I.pool->run(static_cast<int>(I.islands.size() - wide), solve);
+    // Each body's move in the step added to where it was.
+    for (const std::uint32_t i : I.islandBodies) {
+        Body& b = I.bodies[i];
+        b.p += b.d;
+        b.d = b.dPrev = Vec3{0, 0, 0};
+    }
     const auto t2 = clock::now();
 
     // What the solves broke, in island order: no longer kept from colliding, the bodies
