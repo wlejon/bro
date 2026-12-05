@@ -145,7 +145,8 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.set_module_resolver([](std::string_view name) { return brokernel::ModuleRegistry::resolve_default(name); });
 }
 
-KernelHookModules resolveHookModules(const std::string& hook, const KernelHookModules& modules) {
+KernelHookModules resolveHookModulesNow(const std::string& hook, const KernelHookModules& modules,
+                                        std::vector<std::string>* unresolved = nullptr) {
     KernelHookModules out = modules;
     auto hasMod = [&](const std::string& name) {
         if (name == "tiles") return true;
@@ -168,10 +169,97 @@ KernelHookModules resolveHookModules(const std::string& hook, const KernelHookMo
             if (auto resolved = brokernel::ModuleRegistry::resolve_default(imp)) {
                 out.emplace_back(std::move(imp), *resolved);
                 queue.push_back(*resolved);
+            } else if (unresolved) {
+                unresolved->push_back(std::move(imp));
             }
         }
     }
     return out;
+}
+
+// A mesh hook's text as its stages compile it (expandMeshHookVaryings) and
+// what it defines, remembered per source: the expansion parses the whole hook,
+// and every stage a draw first takes (a mesh program, its shadow caster, each
+// fragment variant) asked it again on the render thread.
+struct ExpandedHook {
+    bool ok = false;
+    std::string hook;
+    std::string err;
+    bool hasVertex = false;
+    bool hasVertexPos = false;
+    bool hasFragment = false;
+    bool hasLight = false;
+};
+
+std::shared_ptr<const ExpandedHook> expandedHook(const std::string& hook0, const std::string& file) {
+    std::string key = file;
+    key += '\x1f';
+    key += hook0;
+    static std::mutex mu;
+    static std::unordered_map<std::string, std::shared_ptr<const ExpandedHook>> seen;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        if (auto it = seen.find(key); it != seen.end()) return it->second;
+    }
+    auto e = std::make_shared<ExpandedHook>();
+    e->ok = expandMeshHookVaryings(hook0, file, e->hook, e->err);
+    if (e->ok) {
+        e->hasVertex = kernelSourceDefinesFn(e->hook, "vertex");
+        e->hasVertexPos = e->hasVertex && kernelSourceModifiesVertexPos(hook0);
+        e->hasFragment = kernelSourceDefinesFn(e->hook, "fragment");
+        e->hasLight = kernelSourceDefinesFn(e->hook, "light");
+    }
+    std::lock_guard<std::mutex> lock(mu);
+    if (seen.size() >= 256) seen.clear();      // edits under hot reload are new sources
+    seen.emplace(std::move(key), e);
+    return e;
+}
+
+// resolveHookModulesNow, remembered per hook and module set: each stage a draw
+// first takes asks it again on the render thread, and lexing a large hook and
+// its modules each time cost the frame milliseconds. What it took from the
+// registry (bro.kernel.registerModule) is looked up again on each use, and the
+// imports it could not find, so a module registered or replaced since resolves
+// anew.
+struct ResolvedHookModules {
+    KernelHookModules out;
+    size_t given = 0;                       // out's first `given` are the caller's
+    std::vector<std::string> unresolved;
+};
+
+KernelHookModules resolveHookModules(const std::string& hook, const KernelHookModules& modules) {
+    std::string key = hook;
+    for (const auto& [name, source] : modules) {
+        key += '\x1e';
+        key += name;
+        key += '\x1f';
+        key += source;
+    }
+    static std::mutex mu;
+    static std::unordered_map<std::string, std::shared_ptr<const ResolvedHookModules>> seen;
+    std::shared_ptr<const ResolvedHookModules> hit;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        if (auto it = seen.find(key); it != seen.end()) hit = it->second;
+    }
+    if (hit) {
+        bool current = true;
+        for (size_t i = hit->given; current && i < hit->out.size(); i++) {
+            const auto resolved = brokernel::ModuleRegistry::resolve_default(hit->out[i].first);
+            current = resolved && *resolved == hit->out[i].second;
+        }
+        for (size_t i = 0; current && i < hit->unresolved.size(); i++) {
+            current = !brokernel::ModuleRegistry::resolve_default(hit->unresolved[i]);
+        }
+        if (current) return hit->out;
+    }
+    auto r = std::make_shared<ResolvedHookModules>();
+    r->given = modules.size();
+    r->out = resolveHookModulesNow(hook, modules, &r->unresolved);
+    std::lock_guard<std::mutex> lock(mu);
+    if (seen.size() >= 256) seen.clear();      // edits under hot reload are new sources
+    seen[std::move(key)] = r;
+    return r->out;
 }
 
 // Every hook stage compiled, by all it is compiled from (the stage's file and
@@ -654,12 +742,16 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
         err = file + ": " + err;
         return false;
     };
-    std::string hook;
-    if (!expandMeshHookVaryings(hook0, file, hook, err)) return fail();
-    out.hasVertex = kernelSourceDefinesFn(hook, "vertex");
-    out.hasVertexPos = out.hasVertex && kernelSourceModifiesVertexPos(hook0);
-    out.hasFragment = kernelSourceDefinesFn(hook, "fragment");
-    out.hasLight = kernelSourceDefinesFn(hook, "light");
+    const auto expanded = expandedHook(hook0, file);
+    if (!expanded->ok) {
+        err = expanded->err;
+        return fail();
+    }
+    const std::string& hook = expanded->hook;
+    out.hasVertex = expanded->hasVertex;
+    out.hasVertexPos = expanded->hasVertexPos;
+    out.hasFragment = expanded->hasFragment;
+    out.hasLight = expanded->hasLight;
     if (!out.hasVertex && !out.hasFragment) {
         err = "mesh module must define fn vertex and/or fn fragment";
         return fail();
@@ -716,11 +808,12 @@ bool compileKernelMeshHookFragment(const std::string& module0, const std::string
     const std::string& module = in.module;
     const KernelHookModules& modules = in.modules;
     const std::string hook0 = debug_views::expand(module, "scene::debug_view()");
-    std::string hook;
-    if (!expandMeshHookVaryings(hook0, file, hook, err)) {
-        err = file + ": " + err;
+    const auto expanded = expandedHook(hook0, file);
+    if (!expanded->ok) {
+        err = file + ": " + expanded->err;
         return false;
     }
+    const std::string& hook = expanded->hook;
     const char* fsEntry = fragmentEntry(hasLight, gbuffer, cuts);
     const brokernel::CompileResult fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
     if (!takeStage(fsRes, fsEntry, out, err)) {
@@ -750,11 +843,12 @@ bool compileKernelShadowHook(ShadowCaster caster, bool cutout, const std::string
     const std::string& module = in.module;
     const KernelHookModules& modules = in.modules;
     const std::string hook0 = debug_views::expand(module, "scene::debug_view()");
-    std::string hook;
-    if (!expandMeshHookVaryings(hook0, file, hook, err)) {
-        err = file + ": " + err;
+    const auto expanded = expandedHook(hook0, file);
+    if (!expanded->ok) {
+        err = file + ": " + expanded->err;
         return false;
     }
+    const std::string& hook = expanded->hook;
     const char* vsEntry = shadowEntry(caster, cutout);
     const brokernel::CompileResult vsRes = compileShadowEntry(vsEntry, hook, modules, knobs);
     if (!takeStage(vsRes, vsEntry, out, err)) {
@@ -794,14 +888,14 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
     if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) return [] { return true; };
     const HookInputs in = hookInputs(file, module0, modules0);
     const std::string hook0 = debug_views::expand(in.module, "scene::debug_view()");
-    std::string hook;
-    std::string unusedErr;
+    const auto expanded = expandedHook(hook0, file);
     // A hook that does not expand fails when it is set; nothing to wait for.
-    if (!expandMeshHookVaryings(hook0, file, hook, unusedErr)) return [] { return true; };
+    if (!expanded->ok) return [] { return true; };
+    const std::string& hook = expanded->hook;
     const KernelHookModules& modules = in.modules;
-    const bool hasVertex = kernelSourceDefinesFn(hook, "vertex");
-    const bool hasVertexPos = hasVertex && kernelSourceModifiesVertexPos(hook0);
-    const bool hasLight = kernelSourceDefinesFn(hook, "light");
+    const bool hasVertex = expanded->hasVertex;
+    const bool hasVertexPos = expanded->hasVertexPos;
+    const bool hasLight = expanded->hasLight;
     std::vector<StageFuture> stages;
     if (hasVertex) {
         stages.push_back(meshStage(vertexEntryForTarget(target), hook, modules, knobs, HookInstrument::None));
@@ -811,7 +905,7 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
         if (hasVertexPos) stages.push_back(shadowStage(shadowEntry(caster, false), hook, modules, knobs));
         stages.push_back(shadowStage(shadowEntry(caster, true), hook, modules, knobs));
     }
-    if (kernelSourceDefinesFn(hook, "fragment")) {
+    if (expanded->hasFragment) {
         // The G-buffer's two the opaque scope draws with; a lit stage
         // (blended or probe draws only) compiles where it is first drawn.
         for (const bool cuts : {false, true})
