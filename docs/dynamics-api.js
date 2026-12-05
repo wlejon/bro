@@ -391,7 +391,11 @@ class World {
      */
     collideCapsule(position, capsule, mask) {}
 
-    /** @type {{bodies: number, joints: number, awake: number, contacts: number, stepMs: number}} */
+    /**
+     * Its bodies and joints, the bodies awake, and the last step's wall time
+     * (ms). Cheap: read it every step.
+     * @type {{bodies: number, joints: number, awake: number, stepMs: number}}
+     */
     get counts() {}
 
     /**

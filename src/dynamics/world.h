@@ -164,7 +164,6 @@ struct Counts {
     int bodies = 0;
     int joints = 0;
     int awake = 0;
-    int contacts = 0;
     double stepMs = 0;  // the last step's wall time
 };
 

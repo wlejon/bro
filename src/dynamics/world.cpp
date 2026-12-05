@@ -641,7 +641,6 @@ Counts World::counts() const {
     c.bodies = impl_->bodyCount;
     c.joints = impl_->jointCount;
     c.awake = b3World_GetAwakeBodyCount(impl_->world);
-    c.contacts = b3World_GetCounters(impl_->world).contactCount;
     c.stepMs = impl_->stepMs;
     return c;
 }
