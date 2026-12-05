@@ -237,10 +237,42 @@ void Solid::Impl::collide(float dt) {
                 for (int z = lo[2]; z <= hi[2]; z++) awakeCells.push_back({cellKey(x, y, z), i});
     }
     std::sort(awakeCells.begin(), awakeCells.end());
-    if (seen.size() < bodies.size()) seen.resize(bodies.size(), 0);
-    static thread_local std::vector<Point> pts;
-    static thread_local std::vector<std::uint32_t> toWake;
+
+    // The awake bodies in runs, each run's contacts found on a worker into its own list, the
+    // lists then joined in order (the same contacts, in the same order, however many workers).
+    const int runs = std::min(static_cast<int>((awakeList.size() + kCollideRun - 1) / kCollideRun), 256);
+    if (runFound.size() < static_cast<std::size_t>(runs)) runFound.resize(runs);
+    if (runWake.size() < static_cast<std::size_t>(runs)) runWake.resize(runs);
+    const std::size_t per = runs ? (awakeList.size() + runs - 1) / runs : 0;
+    const std::function<void(int)> job = [&](int r) {
+        collideRun(r * per, std::min(awakeList.size(), (r + 1) * per), dt, runFound[r], runWake[r]);
+    };
+    pool->run(runs, job);
+    std::size_t total = 0;
+    for (int r = 0; r < runs; r++) total += runFound[r].size();
+    contacts.reserve(total);
+    for (int r = 0; r < runs; r++) contacts.insert(contacts.end(), runFound[r].begin(), runFound[r].end());
+    // Woken, a body joins this step's solve with the contacts found for it.
+    for (int r = 0; r < runs; r++)
+        for (const std::uint32_t j : runWake[r]) {
+            if (!bodies[j].asleep) continue;
+            wakeBody(j);
+            awakeList.push_back(j);
+        }
+}
+
+void Solid::Impl::collideRun(std::size_t from, std::size_t to, float dt, std::vector<Contact>& found,
+                             std::vector<std::uint32_t>& toWake) const {
+    found.clear();
     toWake.clear();
+    static thread_local std::vector<Point> pts;
+    static thread_local std::vector<std::uint32_t> seen;
+    static thread_local std::uint32_t stamp = 0;
+    if (seen.size() < bodies.size()) seen.resize(bodies.size(), 0);
+    const auto growOf = [&](const Body& b) {
+        const float r = std::max(b.half.x, std::max(b.half.y, b.half.z));
+        return (vlen(b.v) + vlen(b.w) * r) * dt + kMargin;
+    };
 
     const auto pair = [&](std::uint32_t i, std::uint32_t j, float grow) {
         const Body& A = bodies[i];
@@ -264,7 +296,7 @@ void Solid::Impl::collide(float dt) {
             c.ra = qrotate(qconjugate(A.q), p.pa - A.p);
             c.rb = qrotate(qconjugate(B.q), p.pb - B.p);
             c.depth0 = std::max(0.0f, vdot(p.pa - p.pb, n));
-            contacts.push_back(c);
+            found.push_back(c);
         }
         if (B.asleep) {
             const float r = std::max(A.half.x, std::max(A.half.y, A.half.z));
@@ -273,7 +305,8 @@ void Solid::Impl::collide(float dt) {
     };
 
     const float groundY = desc.groundY;
-    for (const std::uint32_t i : awakeList) {
+    for (std::size_t at = from; at < to; at++) {
+        const std::uint32_t i = awakeList[at];
         const Body& A = bodies[i];
         const float grow = growOf(A);
         const std::uint32_t tag = ++stamp;
@@ -313,14 +346,8 @@ void Solid::Impl::collide(float dt) {
             c.ra = qrotate(qconjugate(A.q), p - A.p);
             c.rb = Vec3{p.x, groundY, p.z};
             c.depth0 = std::max(0.0f, groundY - p.y);
-            contacts.push_back(c);
+            found.push_back(c);
         }
-    }
-    // Woken, a body joins this step's solve with the contacts found for it.
-    for (const std::uint32_t j : toWake) {
-        if (!bodies[j].asleep) continue;
-        wakeBody(j);
-        awakeList.push_back(j);
     }
 }
 

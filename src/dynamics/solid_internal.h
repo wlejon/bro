@@ -40,6 +40,36 @@ inline Quat turned(Quat q, Vec3 w) {
     return qnorm(Quat{q.x + 0.5f * d.x, q.y + 0.5f * d.y, q.z + 0.5f * d.z, q.w + 0.5f * d.w});
 }
 
+// The same, not normalized: for the many small turns a substep's corrections make, the body's
+// turn normalized once at its end.
+inline Quat turnedRaw(Quat q, Vec3 w) {
+    const Quat d = qmul(Quat{w.x, w.y, w.z, 0.0f}, q);
+    return Quat{q.x + 0.5f * d.x, q.y + 0.5f * d.y, q.z + 0.5f * d.z, q.w + 0.5f * d.w};
+}
+
+// A symmetric 3x3 (xx, yy, zz, xy, xz, yz): a body's inverse inertia in the world, R D R^T.
+struct Sym3 {
+    float xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+    Vec3 operator*(Vec3 v) const {
+        return Vec3{xx * v.x + xy * v.y + xz * v.z, xy * v.x + yy * v.y + yz * v.z, xz * v.x + yz * v.y + zz * v.z};
+    }
+};
+inline Sym3 worldInverseInertia(Quat q, Vec3 d) {
+    // R's columns are the body's axes in the world.
+    const float x = q.x, y = q.y, z = q.z, w = q.w;
+    const float r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - z * w), r02 = 2 * (x * z + y * w);
+    const float r10 = 2 * (x * y + z * w), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * w);
+    const float r20 = 2 * (x * z - y * w), r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y);
+    Sym3 s;
+    s.xx = r00 * r00 * d.x + r01 * r01 * d.y + r02 * r02 * d.z;
+    s.yy = r10 * r10 * d.x + r11 * r11 * d.y + r12 * r12 * d.z;
+    s.zz = r20 * r20 * d.x + r21 * r21 * d.y + r22 * r22 * d.z;
+    s.xy = r00 * r10 * d.x + r01 * r11 * d.y + r02 * r12 * d.z;
+    s.xz = r00 * r20 * d.x + r01 * r21 * d.y + r02 * r22 * d.z;
+    s.yz = r10 * r20 * d.x + r11 * r21 * d.y + r12 * r22 * d.z;
+    return s;
+}
+
 // The rotation (rad, world) that takes b to a: 2 vec(a conj(b)), the short way.
 inline Vec3 rotationBetween(Quat a, Quat b) {
     Quat d = qmul(a, qconjugate(b));
@@ -54,6 +84,7 @@ struct Body {
     Quat qPrev{0, 0, 0, 1};
     Vec3 half{};
     Vec3 invInertia{};   // local, diagonal
+    Sym3 invInertiaW{};  // in the world, as it was turned at the start of the substep (awake bodies)
     float invMass = 0;   // 0: fixed
     float friction = 0.6f;
     bool asleep = false;
@@ -156,10 +187,10 @@ struct Solid::Impl {
     }
 
     float invMassOf(const solid::Body& b) const { return b.asleep ? 0.0f : b.invMass; }
+    // (Taken as the body was turned at the start of the substep: it turns little within one.)
     Vec3 invInertiaWorld(const solid::Body& b, Vec3 n) const {
         if (b.asleep || b.invMass == 0) return Vec3{0, 0, 0};
-        const Vec3 l = qrotate(qconjugate(b.q), n);
-        return qrotate(b.q, solid::mulDiag(b.invInertia, l));
+        return b.invInertiaW * n;
     }
 
     // Moves a's point (world offset ra from a) and b's (rb from b) toward each other along
@@ -172,6 +203,12 @@ struct Solid::Impl {
     float correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, float alpha, float h2, float cap, float* full);
 
     void collide(float dt);
+    // The contacts of awakeList[from, to), and the sleepers to wake for them.
+    void collideRun(std::size_t from, std::size_t to, float dt, std::vector<solid::Contact>& found,
+                    std::vector<std::uint32_t>& toWake) const;
+    static constexpr std::size_t kCollideRun = 32;  // awake bodies a run of the contacts' finding, at least
+    std::vector<std::vector<solid::Contact>> runFound;
+    std::vector<std::vector<std::uint32_t>> runWake;
     std::uint32_t find(std::uint32_t i);
     void buildIslands();
     // An island through the step's substeps.

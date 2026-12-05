@@ -12,6 +12,13 @@
 const argv = bro.app.argv;
 const arg = (f, d) => (argv.includes(f) ? +argv[argv.indexOf(f) + 1] : d);
 const HZ = 120, STEPS = arg('--steps', 480), SUB = arg('--substeps', 6), WORKERS = arg('--workers', 0);
+// --weak: joints that shear or pull apart at one section's weight (not five), and push
+// together at what stands on them alone: the towers struck come apart and partly fall.
+// --fall: also the middle tower is built awake with the joints between its storeys 5 and 6
+// holding half what stands on them pushed together (and a tenth of a section's weight across):
+// its top ten storeys crush down onto the six below, all one island while they hold together.
+const WEAK = argv.includes('--weak'), FALL = argv.includes('--fall');
+const SHEAR = WEAK ? 1 : 5, COMPRESSION = WEAK ? 0 : 20;
 const s = bro.dynamics.createSolid({ substeps: SUB, workers: WORKERS });
 const NX = 5, NZ = 5, NY = 16, S = 4, m = 19000, g = 9.81, GAP = 12;
 const TW = NX * S, TD = NZ * S;
@@ -26,11 +33,11 @@ for (let tx = 0; tx < 3; tx++)
             for (let z = 0; z < NZ; z++)
                 for (let x = 0; x < NX; x++) {
                     ids.push(s.addBox({ position: [ox + (x - (NX - 1) / 2) * S, S / 2 + y * S, oz + (z - (NZ - 1) / 2) * S],
-                        half: [S / 2, S / 2, S / 2], mass: m, asleep: true }));
+                        half: [S / 2, S / 2, S / 2], mass: m, asleep: !(FALL && towers.length === 4) }));
                     sections++;
                 }
         const join = (a, b, at, carries) => {
-            const compression = Math.max(20 * m * g, 3 * carries), shear = 5 * m * g;
+            const compression = Math.max(COMPRESSION * m * g, 3 * carries), shear = SHEAR * m * g;
             s.addJoint({ a, b, at, compression, tension: shear, shear, torque: shear * S / 2, give: 0.6, bend: 0.25 });
             joints++;
         };
@@ -38,7 +45,12 @@ for (let tx = 0; tx < 3; tx++)
             for (let z = 0; z < NZ; z++)
                 for (let x = 0; x < NX; x++) {
                     const p = [ox + (x - (NX - 1) / 2) * S, S / 2 + y * S, oz + (z - (NZ - 1) / 2) * S], above = (NY - y) * m * g;
-                    join(y ? id(x, y - 1, z) : s.ground, id(x, y, z), [p[0], p[1] - S / 2, p[2]], above);
+                    if (FALL && towers.length === 4 && y === 6) {
+                        const weak = 0.1 * m * g;
+                        s.addJoint({ a: id(x, y - 1, z), b: id(x, y, z), at: [p[0], p[1] - S / 2, p[2]], compression: 0.5 * above,
+                            tension: weak, shear: weak, torque: weak * S / 2, give: 0.6, bend: 0.25 });
+                        joints++;
+                    } else join(y ? id(x, y - 1, z) : s.ground, id(x, y, z), [p[0], p[1] - S / 2, p[2]], above);
                     if (x) join(id(x - 1, y, z), id(x, y, z), [p[0] - S / 2, p[1], p[2]], 0);
                     if (z) join(id(x, y, z - 1), id(x, y, z), [p[0], p[1], p[2] - S / 2], 0);
                 }
@@ -90,7 +102,7 @@ for (let i = 0; i < STEPS; i++) {
     maxContacts = Math.max(maxContacts, c.contacts);
 }
 const c = s.counts;
-console.log(`BENCH ${sections} sections, ${joints} joints, ${thrown.length} thrown; ${HZ} Hz, ${SUB} substeps, ${c.workers} threads; ${c.broken} joints broken`);
+console.log(`BENCH ${sections} sections, ${joints} joints, ${thrown.length} thrown; ${HZ} Hz, ${SUB} substeps, ${c.workers} threads${WEAK ? ', weak joints' : ''}${FALL ? ', the middle tower falling' : ''}; ${c.broken} joints broken`);
 secs.forEach((q, k) =>
     console.log(`BENCH second ${k}: step mean ${(q.sum / q.n).toFixed(2)} ms (collide ${(q.collide / q.n).toFixed(2)}), worst ${q.worst.toFixed(2)}; awake up to ${q.awake}, contacts up to ${q.contacts}, islands up to ${q.islands} (largest ${q.largest} bodies)`));
 const simulated = STEPS / HZ, took = total / 1000;

@@ -214,11 +214,11 @@ float Solid::Impl::correct(std::uint32_t ia, std::uint32_t ib, Vec3 ra, Vec3 rb,
     const Vec3 P = n * lam;
     if (mA > 0) {
         A.p += P * mA;
-        A.q = turned(A.q, invInertiaWorld(A, vcross(ra, P)));
+        A.q = turnedRaw(A.q, invInertiaWorld(A, vcross(ra, P)));
     }
     if (mB > 0) {
         B.p -= P * mB;
-        B.q = turned(B.q, invInertiaWorld(B, vcross(rb, P)) * -1.0f);
+        B.q = turnedRaw(B.q, invInertiaWorld(B, vcross(rb, P)) * -1.0f);
     }
     return lam;
 }
@@ -239,8 +239,8 @@ float Solid::Impl::correctTurn(std::uint32_t ia, std::uint32_t ib, Vec3 rot, flo
     if (full) *full = all;
     const float lam = std::min(all, cap);
     const Vec3 P = n * lam;
-    if (invMassOf(A) > 0) A.q = turned(A.q, invInertiaWorld(A, P));
-    if (invMassOf(B) > 0) B.q = turned(B.q, invInertiaWorld(B, P) * -1.0f);
+    if (invMassOf(A) > 0) A.q = turnedRaw(A.q, invInertiaWorld(A, P));
+    if (invMassOf(B) > 0) B.q = turnedRaw(B.q, invInertiaWorld(B, P) * -1.0f);
     return lam;
 }
 
@@ -358,11 +358,13 @@ void Solid::Impl::solveIsland(Island& isl, float dt) {
             b.v += g * h;
             b.p += b.v * h;
             b.q = turned(b.q, b.w * h);
+            b.invInertiaW = worldInverseInertia(b.q, b.invInertia);
         }
         solveJoints(isl, h2);
         solveContacts(isl, h2, kPushSpeed * h * static_cast<float>(s + 1));
         for (std::uint32_t k = 0; k < isl.bodyCount; k++) {
             Body& b = bodies[own[k]];
+            b.q = qnorm(b.q);
             b.v = (b.p - b.pPrev) * (1.0f / h);
             b.w = rotationBetween(b.q, b.qPrev) * (1.0f / h);
         }
