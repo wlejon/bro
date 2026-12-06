@@ -32,7 +32,9 @@ The launcher and a curated set of starter apps live in the sibling [broworkshop]
 
 Coding agents build web UIs really well. While they can build native UIs, in my experience, there's a lot more debugging happening to get something working. Electron solves that, but only for what the web platform natively supports.
 
-In bro, HTML/CSS/JS is the UI/app layer like Electron but the rendering pipeline is ours, which means we can plug in whatever we want underneath. And we have: a 3D scene graph, rigid-body dynamics, a real-time audio engine, mesh generation and CSG, navmesh pathfinding, game networking over GNS, native file dialogs, menu bars. All exposed to JS, all running in one process, no IPC to a Chromium renderer.
+In bro, HTML/CSS/JS is the UI/app layer like Electron, but the rendering pipeline is ours — so we can plug in whatever we want underneath.
+
+We expose a 3D scene graph, rigid-body dynamics, real-time audio, mesh generation and CSG, navmesh pathfinding, GNS game networking, native file dialogs, and menu bars directly to JS. Everything runs in one process with no IPC to a Chromium renderer.
 
 None of this is new, it's just a reconfiguration that works better for coding agents.
 
@@ -57,7 +59,9 @@ See [broworkshop](https://github.com/wlejon/broworkshop) for example application
 
 ## What you get
 
-**The app layer.** Write the UI the way you already do. HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Workers, Fetch, localStorage, form controls with real text editing. Text is shaped by HarfBuzz with bidi reordering, so ligatures, cursive joining, and RTL come out right. three.js and jQuery just work, and your web knowledge (and your coding agent's) transfers.
+**The app layer.** Write UI the way you already do: HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Workers, Fetch, `localStorage`, and real text inputs.
+
+HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RTL come out right. `three.js` and jQuery just work, and your web knowledge (and your coding agent's) transfers directly.
 
 **Beyond the web.** Reachable from the same JS, one process, no IPC:
 
@@ -87,13 +91,13 @@ See [broworkshop](https://github.com/wlejon/broworkshop) for example application
 
 The left-hand `bro.*` names are the whole surface. Each has an annotated JSDoc reference in [`docs/`](docs/) (read the `.js` files, not the source).
 
-**For development.** Headless mode runs the full pipeline (GPU, real fonts, WebGL) without a window, driven by JS with virtual time for deterministic testing. See [docs/headless.md](docs/headless.md). Line-coverage reports via OpenCppCoverage are wired up for bro and every sibling, `pwsh scripts/coverage.ps1` in any repo. See [docs/coverage.md](docs/coverage.md).
+**For development.** Headless mode runs the full GPU/font/WebGL pipeline without a window, driven by JS with virtual time for deterministic tests ([docs/headless.md](docs/headless.md)). Line coverage via OpenCppCoverage runs via `pwsh scripts/coverage.ps1` in any repo ([docs/coverage.md](docs/coverage.md)).
 
 ## Architecture
 
-C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3 and Box3D, with JavaScript compiled by [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass), inside the engine: in process at boot (interpreter plus tiered JIT), and for an installed app (`bro --install myapp`, an executable of its own) ahead of time on what its first run did, with no compiler or linker on the machine ([docs/apps.md](docs/apps.md)). The engine is one shared library, `libbro`, under three executables: `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated game server, no window or renderer).
+C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass) — interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
-The rest lives in sibling libraries; [docs/ecosystem.md](docs/ecosystem.md) lists every repo, and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md) covers working across them.
+The engine is one shared library, `libbro`, under three executables: `bro` (windowed), `bro-headless` (scripting and testing), and `bro-server` (dedicated game server, no window or renderer). The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
 
 ## Building
 
@@ -147,7 +151,9 @@ Every binding is documented in an annotated `.js` file in [docs/](docs/) (JSDoc 
 
 ## Warning
 
-while you technically could easily wire this up to be an actual web browser, it was not built for that. this exposes a _lot_ more of your system to javascript than a browser does. apps get capabilities one at a time (files beyond their own, network, starting processes, the microphone, the screen, ...), declared in `bro.json` and granted by the user ([docs/apps.md](docs/apps.md#permissions)), and every native that touches a file, a process, the network or a capture device asks that one gate. the aim is to contain an app's mistakes; it is not a browser sandbox (everything runs in one process, and an app reads files outside the user's home without asking), so don't run random internet code in it.
+while you technically could easily wire this up to be an actual web browser, it was not built for that. this exposes a _lot_ more of your system to javascript than a browser does.
+
+apps request capabilities one at a time in `bro.json` (files, network, processes, mic, screen, ...) and users grant them at one gate ([docs/apps.md](docs/apps.md#permissions)). that contains mistakes, not hostile code — everything shares one process and reads outside home don't prompt, so don't run untrusted internet code.
 
 ## why are there so many repos?
 
