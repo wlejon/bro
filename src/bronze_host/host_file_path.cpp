@@ -1,8 +1,9 @@
 // A `File` for a path on disk — what a drop and an <input type=file> pick
 // hand a page. The class is brokit's (`File`, host_brokit.cpp installs it),
 // so a dropped file and one built by `new File([...], name)` are the same
-// kind of object down to `instanceof`; what this adds is the read off disk,
-// the MIME type the extension implies, and the non-standard `.path`. Not a
+// kind of object down to `instanceof`; what this adds is bytes left on the
+// disk until read, the MIME type the extension implies, and the non-standard
+// `.path`. Not a
 // web property, and deliberately kept: a drop or a pick is the one moment a
 // page is handed a real filesystem path (docs/paths-api.js, docs/file-api.js).
 
@@ -10,6 +11,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_brokit.h"
+#include "api/api.h"  // brokit::api::makeFileOnDisk
 
 #include <chrono>
 #include <cctype>
@@ -46,19 +48,26 @@ std::string mimeForName(const std::string& name) {
 
 }  // namespace
 
+// **The bytes stay on the disk until the page reads them** (brokit's
+// `makeFileOnDisk`). This read the whole file first — a byte at a time through
+// `istreambuf_iterator`, then a copy into a typed array sized through a
+// `uint32_t` — so a 12 GB video dropped on ffmpeg-bro froze the window for a
+// minute and then crashed it, for a page that wanted only `.path`. `size`,
+// `name`, `type` and `slice` need no read; `arrayBuffer`, `text`, a FileReader
+// and an object URL read it when they are asked.
 Value makeFileFromPath(const std::string& path) {
     std::error_code ec;
     const std::filesystem::path fsPath(path);
 
-    std::ifstream in(fsPath, std::ios::binary);
-    if (!in) return ev::undefined();
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
-    if (in.bad()) return ev::undefined();
-
-    ev::GlobalValue fileCtor = ev::globalValue("File");
-    if (!fileCtor.found || !ev::isFunction(fileCtor.value)) return ev::undefined();
-    ev::Persistent ctor(fileCtor.value);
+    // Unreadable (a directory, a permission error, a path that names nothing)
+    // is undefined, as it was: the caller stands a descriptor in for it.
+    if (!std::filesystem::is_regular_file(fsPath, ec) || ec) return ev::undefined();
+    const uint64_t size = std::filesystem::file_size(fsPath, ec);
+    if (ec) return ev::undefined();
+    {
+        std::ifstream probe(fsPath, std::ios::binary);
+        if (!probe) return ev::undefined();
+    }
 
     const std::string name = fsPath.filename().string();
     // Best effort, and zero when the clock is unreadable: `lastModified` is
@@ -71,24 +80,8 @@ Value makeFileFromPath(const std::string& path) {
                 mtime.time_since_epoch()).count());
     }
 
-    // `new File([bytes], name, {type, lastModified})`, every allocation
-    // rooted before the next one.
-    ev::Persistent view(ev::createTypedArray(ev::elements::Uint8,
-                                             static_cast<uint32_t>(bytes.size())));
-    ev::fillTypedArray(view.get(), bytes);
-    ev::Persistent parts(hostArrayOf(1, [&view](size_t) { return view.get(); }));
-    ev::Persistent opts(ev::createObject());
-    ev::Persistent mime(ev::fromUtf8(mimeForName(name)));
-    opts.set(ev::setProperty(opts.get(), "type", mime.get()));
-    opts.set(ev::setProperty(opts.get(), "lastModified", ev::fromDouble(lastModified)));
-    ev::Persistent nameV(ev::fromUtf8(name));
-    Value args[3] = {parts.get(), nameV.get(), opts.get()};
-    ev::CallResult r = ev::construct(ctor.get(), std::span<const Value>(args, 3));
-    if (r.thrown) {
-        reportBronzeError("File from path", r.value);
-        return ev::undefined();
-    }
-    ev::Persistent file(r.value);
+    ev::Persistent file(brokit::api::makeFileOnDisk(path, name, mimeForName(name),
+                                                    lastModified, size));
     ev::Persistent pathV(ev::fromUtf8(path));
     file.set(ev::setProperty(file.get(), "path", pathV.get()));
     return file.get();

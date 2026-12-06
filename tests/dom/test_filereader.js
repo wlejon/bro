@@ -131,6 +131,37 @@ await (async function () {
     URL.revokeObjectURL(url);
 
     assert((await f.text()) === payload, 'blob.text() works on it too');
+    assert((await f.slice(13, 25).text()) === payload.slice(13, 25),
+           'a slice of a dropped file reads only its range');
+
+    // **A dropped file's bytes stay on the disk until they are read.** Reading
+    // them first made a 12 GB video a minute of frozen window and then a crash
+    // (a typed array sized through uint32). A sparse 5 GB file costs no disk:
+    // the drop must arrive at once, say its whole size, and slice its tail.
+    const huge = path.join(bro.appDir, 'filereader_drop_huge.bin');
+    let made = false;
+    try { fs.writeFileSync(huge, ''); fs.truncateSync(huge, 5e9); made = fs.statSync(huge).size === 5e9; }
+    catch (e) { made = false; }
+    if (made) {
+        const began = Date.now();
+        const bigDrop = await new Promise(function (resolve) {
+            document.getElementById('dropzone').addEventListener('drop', function (e) {
+                e.preventDefault();
+                resolve(e.dataTransfer);
+            }, { once: true });
+            dropFiles(100, 100, [huge]);
+        });
+        const took = Date.now() - began;
+        const big = bigDrop.files[0];
+        assert(big instanceof File && big.size === 5e9,
+               'a 5 GB drop is a File of its whole size, got ' + (big && big.size));
+        assert(took < 2000, 'and arrives without reading it, in ' + took + ' ms');
+        const tail = new Uint8Array(await big.slice(5e9 - 4).arrayBuffer());
+        assert(tail.length === 4, 'its last four bytes read as a slice, got ' + tail.length);
+    } else {
+        console.log('  (no sparse 5 GB file on this filesystem; the big drop is not tried)');
+    }
+    try { fs.unlinkSync(huge); } catch (e) { /* never made */ }
 
     fs.unlinkSync(tmp);
     root.innerHTML = '';
