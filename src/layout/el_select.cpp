@@ -184,7 +184,25 @@ void ElSelect::draw(render::Renderer* renderer,
     auto opts = getOptions();
     int idx = std::clamp(selectedIndex_, 0, std::max(0, static_cast<int>(opts.size()) - 1));
     if (!opts.empty() && idx < static_cast<int>(opts.size())) {
-        renderer_->drawText(opts[idx].text, x, textY, fontRef, color);
+        // The label stops short of the arrow, cut with an ellipsis where it
+        // does not fit (as Chromium draws it). Clipped only to the box, a long
+        // value ran under the arrow and the two read as one smudge.
+        const float room = w - 20.0f;
+        std::string label = opts[idx].text;
+        if (room > 0 && renderer_->measureText(label, fontRef).width > room) {
+            static const std::string kEllipsis = "\xE2\x80\xA6";
+            const float ew = renderer_->measureText(kEllipsis, fontRef).width;
+            while (!label.empty() &&
+                   renderer_->measureText(label, fontRef).width + ew > room) {
+                // Drop one UTF-8 code point from the end.
+                size_t n = label.size() - 1;
+                while (n > 0 && (static_cast<unsigned char>(label[n]) & 0xC0) == 0x80) --n;
+                label.resize(n);
+            }
+            while (!label.empty() && label.back() == ' ') label.pop_back();
+            label += kEllipsis;
+        }
+        renderer_->drawText(label, x, textY, fontRef, color);
     }
 
     // Dropdown arrow
