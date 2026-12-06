@@ -33,9 +33,7 @@ namespace sg3 = brovisionml::stylegan3;
 
 struct BirefnetJob {
     bvm::BirefnetWrapper* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 0;
-    int inH = 0;
+    brovisionml::ImageInput input;
     int modelSize = 1024;
     bool live = false;
     brovisionml::birefnet::Matte matte;
@@ -57,10 +55,12 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
 
     auto job = std::make_shared<BirefnetJob>();
     job->w = w;
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &keep, err)) {
         return ev::throwTypeError(std::string("removeBackground: ") + err);
     }
+    ev::Persistent inputKeep(keep);
     job->modelSize = w->modelSize;
     Value opts = args.size() > 1 ? args[1] : ev::undefined();
     ev::Persistent optsRoot(opts);
@@ -69,26 +69,18 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "removeBackground")
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
-        job->matte.width = job->inW;
-        job->matte.height = job->inH;
+        job->matte.width = job->input.width;
+        job->matte.height = job->input.height;
         if (!job->live) {
-            job->matte.alpha.assign(static_cast<std::size_t>(job->inW) * job->inH, 0.0f);
+            job->matte.alpha.assign(
+                static_cast<std::size_t>(job->input.width) * job->input.height, 0.0f);
             return;
         }
-        // removeBackground() consumes interleaved float RGB; the decoded
-        // alpha plane does not participate in matting.
-        const std::size_t n = static_cast<std::size_t>(job->inW) * job->inH;
-        std::vector<float> rgb(n * 3);
-        for (std::size_t i = 0; i < n; ++i) {
-            rgb[3 * i + 0] = job->rgba[4 * i + 0];
-            rgb[3 * i + 1] = job->rgba[4 * i + 1];
-            rgb[3 * i + 2] = job->rgba[4 * i + 2];
-        }
         brotensor::DeviceScope scope(job->w->device);
-        job->matte = job->w->net->removeBackground(rgb.data(), job->inW, job->inH,
-                                                   /*rgbIs255=*/true, job->modelSize);
+        job->matte = job->w->net->removeBackground(job->input, job->modelSize);
     };
 
     auto build = [job]() -> Value {
@@ -98,7 +90,8 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
             bytes[i] = static_cast<uint8_t>(
                 std::lround(std::clamp(m.alpha[i], 0.0f, 1.0f) * 255.0f));
         }
-        std::vector<uint8_t> cut = job->rgba;
+        std::vector<uint8_t> cut;
+        brovisionml::extract_rgba8_host(job->input, cut);
         for (std::size_t i = 0; i < m.alpha.size() && i * 4 + 3 < cut.size(); ++i) {
             cut[4 * i + 3] = bytes[i];
         }
@@ -128,7 +121,7 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
 
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -187,9 +180,7 @@ struct Sg3Job {
     int cutoff = -1;
     bool returnLatents = false;
     // invert
-    std::vector<uint8_t> rgba;
-    int inW = 0;
-    int inH = 0;
+    brovisionml::ImageInput input;
     int steps = 350;
     float lr = 0.05f;
     float regW = 0.0f;
@@ -318,11 +309,13 @@ Value sgInvert(Value thisIn, std::span<const Value> args) {
 
     auto job = std::make_shared<Sg3Job>();
     job->w = w;
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &keep, err)) {
         return ev::throwTypeError(std::string("invert: ") + err);
     }
-    if (job->inW != w->imgResolution || job->inH != w->imgResolution) {
+    ev::Persistent inputKeep(keep);
+    if (job->input.width != w->imgResolution || job->input.height != w->imgResolution) {
         return ev::throwTypeError(
             "invert: image must be square at the model resolution; "
             "resize the source first");
@@ -344,20 +337,11 @@ Value sgInvert(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "invert")
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         auto* g = job->w;
         brotensor::DeviceScope scope(g->device);
-        sg3::Image target;
-        target.width = job->inW;
-        target.height = job->inH;
-        target.channels = 3;
-        target.rgb.resize(static_cast<std::size_t>(job->inW) * job->inH * 3);
-        for (std::size_t i = 0, n = static_cast<std::size_t>(job->inW) * job->inH; i < n; ++i) {
-            target.rgb[3 * i + 0] = job->rgba[4 * i + 0];
-            target.rgb[3 * i + 1] = job->rgba[4 * i + 1];
-            target.rgb[3 * i + 2] = job->rgba[4 * i + 2];
-        }
 
         sg3::Generator::InvertOptions io;
         io.num_steps = job->steps;
@@ -372,7 +356,7 @@ Value sgInvert(Value thisIn, std::span<const Value> args) {
         job->out.lossCurve.reserve(static_cast<std::size_t>(job->steps));
         io.on_step = [job](int, float l) { job->out.lossCurve.push_back(l); };
 
-        sg3::Generator::InvertResult r = g->generator->invert(target, io);
+        sg3::Generator::InvertResult r = g->generator->invert(job->input, io);
         brotensor::Tensor wc = r.w.to(brotensor::Device::CPU);
         const float* p = wc.host_f32();
         job->out.ws.assign(p, p + static_cast<std::size_t>(g->numWs) * g->wDim);
@@ -384,7 +368,7 @@ Value sgInvert(Value thisIn, std::span<const Value> args) {
     auto build = [job]() -> Value { return sg3Result(*job->w, job->out); };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 }  // namespace

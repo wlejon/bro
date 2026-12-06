@@ -14,65 +14,108 @@
 
 namespace bro::bronze_host {
 
-void installWebGLFramebuffers(ObjectBuilder& b) {
+void WebGLContextCell::bindFramebuffer(double target, Value fb) noexcept {
+    const uint32_t t = webglU32(target);
+    if (webgl1Refuses(context, WebGL1Enum::FramebufferTarget, t)) return;
+    if (auto* cl = client(context))
+        cl->bindFramebuffer(t, webgl::WebGLFramebuffer{idOf(fb, WebGLCell::Framebuffer)});
+}
+
+void WebGLContextCell::framebufferTexture2D(double target, double attachment, double textarget,
+                                            Value tex, double level) noexcept {
+    if (auto* cl = client(context))
+        cl->framebufferTexture2D(webglU32(target), webglU32(attachment), webglU32(textarget),
+                                 webgl::WebGLTexture{idOf(tex, WebGLCell::Texture)}, webglI32(level));
+}
+
+void WebGLContextCell::framebufferTextureLayer(double target, double attachment, Value tex,
+                                               double level, double layer) noexcept {
+    if (auto* cl = client(context))
+        cl->framebufferTextureLayer(webglU32(target), webglU32(attachment),
+                                    webgl::WebGLTexture{idOf(tex, WebGLCell::Texture)},
+                                    webglI32(level), webglI32(layer));
+}
+
+void WebGLContextCell::framebufferRenderbuffer(double target, double attachment, double rbTarget,
+                                               Value rb) noexcept {
+    if (auto* cl = client(context))
+        cl->framebufferRenderbuffer(webglU32(target), webglU32(attachment), webglU32(rbTarget),
+                                    webgl::WebGLRenderbuffer{idOf(rb, WebGLCell::Renderbuffer)});
+}
+
+void WebGLContextCell::readBuffer(double src) noexcept {
+    if (auto* cl = client(context)) cl->readBuffer(webglU32(src));
+}
+
+void WebGLContextCell::clearBufferfi(double buffer, double drawbuffer, double depth, double stencil) noexcept {
+    if (auto* cl = client(context))
+        cl->clearBufferfi(webglU32(buffer), webglI32(drawbuffer), webglF32(depth), webglI32(stencil));
+}
+
+void WebGLContextCell::blitFramebuffer(double srcX0, double srcY0, double srcX1, double srcY1,
+                                       double dstX0, double dstY0, double dstX1, double dstY1,
+                                       double mask, double filter) noexcept {
+    if (auto* cl = client(context))
+        cl->blitFramebuffer(webglI32(srcX0), webglI32(srcY0), webglI32(srcX1), webglI32(srcY1),
+                            webglI32(dstX0), webglI32(dstY0), webglI32(dstX1), webglI32(dstY1),
+                            webglU32(mask), webglU32(filter));
+}
+
+void WebGLContextCell::bindRenderbuffer(double target, Value rb) noexcept {
+    if (auto* cl = client(context))
+        cl->bindRenderbuffer(webglU32(target), webgl::WebGLRenderbuffer{idOf(rb, WebGLCell::Renderbuffer)});
+}
+
+void WebGLContextCell::renderbufferStorage(double target, double internalformat,
+                                           double width, double height) noexcept {
+    const uint32_t fmt = webglU32(internalformat);
+    if (webgl1Refuses(context, WebGL1Enum::RenderbufferFormat, fmt)) return;
+    if (auto* cl = client(context))
+        cl->renderbufferStorage(webglU32(target), fmt, webglI32(width), webglI32(height));
+}
+
+void WebGLContextCell::renderbufferStorageMultisample(double target, double samples, double internalformat,
+                                                      double width, double height) noexcept {
+    if (auto* cl = client(context))
+        cl->renderbufferStorageMultisample(webglU32(target), webglI32(samples), webglU32(internalformat),
+                                           webglI32(width), webglI32(height));
+}
+
+template <HostClass* HcPtr>
+void installWebGLFramebuffers(WebGLProtoBinder<HcPtr>& b) {
     using webgl::WebGLFramebuffer;
     using webgl::WebGLRenderbuffer;
-    using webgl::WebGLTexture;
     // --- Framebuffers ---
-    defMethod(b, "createFramebuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createFramebuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->createFramebuffer(id);
         return webglObject(c, WebGLCell::Framebuffer, id);
     });
-    defMethod(b, "deleteFramebuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteFramebuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Framebuffer);
         if (auto* cl = client(c)) cl->deleteFramebuffer(WebGLFramebuffer{id});
         forgetWebGLObject(c, WebGLCell::Framebuffer, id);
         return ev::undefined();
     });
-    defMethod(b, "bindFramebuffer", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (webgl1Refuses(c, WebGL1Enum::FramebufferTarget, u32At(a, 0))) return ev::undefined();
-        if (auto* cl = client(c))
-            cl->bindFramebuffer(u32At(a, 0), WebGLFramebuffer{idOf(argAt(a, 1), WebGLCell::Framebuffer)});
-        return ev::undefined();
-    });
-    defMethod(b, "isFramebuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::bindFramebuffer>("bindFramebuffer");
+    b.raw("isFramebuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const WebGLFramebuffer fb{idOf(argAt(a, 0), WebGLCell::Framebuffer)};
         return ev::fromBool(cl && cl->sync([fb](WebGLBackend& gl) { return gl.isFramebuffer(fb); }) != GL_FALSE);
     });
-    defMethod(b, "framebufferTexture2D", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->framebufferTexture2D(u32At(a, 0), u32At(a, 1), u32At(a, 2),
-                                     WebGLTexture{idOf(argAt(a, 3), WebGLCell::Texture)}, i32At(a, 4));
-        return ev::undefined();
-    });
-    defMethod(b, "framebufferTextureLayer", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->framebufferTextureLayer(u32At(a, 0), u32At(a, 1), WebGLTexture{idOf(argAt(a, 2), WebGLCell::Texture)},
-                                        i32At(a, 3), i32At(a, 4));
-        return ev::undefined();
-    });
-    defMethod(b, "framebufferRenderbuffer", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->framebufferRenderbuffer(u32At(a, 0), u32At(a, 1), u32At(a, 2),
-                                        WebGLRenderbuffer{idOf(argAt(a, 3), WebGLCell::Renderbuffer)});
-        return ev::undefined();
-    });
-    defMethod(b, "checkFramebufferStatus", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::framebufferTexture2D>("framebufferTexture2D");
+    b.template method<&WebGLContextCell::framebufferTextureLayer>("framebufferTextureLayer");
+    b.template method<&WebGLContextCell::framebufferRenderbuffer>("framebufferRenderbuffer");
+    b.raw("checkFramebufferStatus", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLenum target = u32At(a, 0);
         return ev::fromDouble(cl ? cl->sync([target](WebGLBackend& gl) { return gl.checkFramebufferStatus(target); })
                                  : 0x8CDD /* FRAMEBUFFER_UNSUPPORTED */);
     });
 
-    // readPixels(x, y, w, h, format, type, dstView) into a typed array —
-    // the backend checks the view holds the result before writing — or
-    // readPixels(..., offset) into the bound PIXEL_PACK_BUFFER (encoded: a
-    // GPU copy, nothing comes back).
-    defMethod(b, "readPixels", 7, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("readPixels", 7, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::undefined();
         GLint x = i32At(a, 0), y = i32At(a, 1);
@@ -84,7 +127,6 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
             return ev::undefined();
         }
         if (auto info = ev::typedArrayInfo(dest)) {
-            // The view's pointer is good while this thread waits in sync().
             cl->sync([&](WebGLBackend& gl) { gl.readPixels(x, y, w, h, format, type, info.data, info.byteLength); });
         } else {
             cl->syntheticError(GL_INVALID_VALUE);
@@ -92,16 +134,9 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    defMethod(b, "readBuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->readBuffer(u32At(a, 0));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::readBuffer>("readBuffer");
 
-    // drawBuffers(sequence<GLenum>). three.js passes a plain JS array here,
-    // which uint32Data copies into host storage via embed element reads —
-    // the copy is what the client encodes, so the reads' allocations are
-    // harmless.
-    defMethod(b, "drawBuffers", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("drawBuffers", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<uint32_t, 16> storage;
         const uint32_t* p = nullptr;
         size_t n = 0;
@@ -111,11 +146,7 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    // clearBuffer{fv,iv,uiv}(buffer, drawbuffer, values [, srcOffset]) — the
-    // spec's length rule: COLOR needs 4 values past srcOffset, DEPTH/STENCIL
-    // 1; short is INVALID_VALUE and no call. Same host-copy note as
-    // drawBuffers above.
-    defMethod(b, "clearBufferfv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("clearBufferfv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<float, 16> storage;
         const float* p = nullptr;
         size_t n = 0;
@@ -130,7 +161,7 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "clearBufferiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("clearBufferiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<int32_t, 16> storage;
         const int32_t* p = nullptr;
         size_t n = 0;
@@ -145,7 +176,7 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "clearBufferuiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("clearBufferuiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<uint32_t, 16> storage;
         const uint32_t* p = nullptr;
         size_t n = 0;
@@ -160,21 +191,10 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "clearBufferfi", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->clearBufferfi(u32At(a, 0), i32At(a, 1), static_cast<GLfloat>(numAt(a, 2)), i32At(a, 3));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::clearBufferfi>("clearBufferfi");
+    b.template method<&WebGLContextCell::blitFramebuffer>("blitFramebuffer");
 
-    defMethod(b, "blitFramebuffer", 10, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->blitFramebuffer(i32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), i32At(a, 4), i32At(a, 5),
-                                i32At(a, 6), i32At(a, 7), u32At(a, 8), u32At(a, 9));
-        return ev::undefined();
-    });
-
-    // invalidate{Sub}Framebuffer(target, attachments[, x, y, width, height]).
-    defMethod(b, "invalidateFramebuffer", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("invalidateFramebuffer", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<uint32_t, 16> storage;
         const uint32_t* p = nullptr;
         size_t n = 0;
@@ -182,7 +202,7 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
         if (auto* cl = client(c)) cl->invalidateFramebuffer(u32At(a, 0), reinterpret_cast<const GLenum*>(p), n);
         return ev::undefined();
     });
-    defMethod(b, "invalidateSubFramebuffer", 6, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("invalidateSubFramebuffer", 6, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         SmallBuffer<uint32_t, 16> storage;
         const uint32_t* p = nullptr;
         size_t n = 0;
@@ -194,39 +214,32 @@ void installWebGLFramebuffers(ObjectBuilder& b) {
     });
 
     // --- Renderbuffers ---
-    defMethod(b, "createRenderbuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createRenderbuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->createRenderbuffer(id);
         return webglObject(c, WebGLCell::Renderbuffer, id);
     });
-    defMethod(b, "deleteRenderbuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteRenderbuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Renderbuffer);
         if (auto* cl = client(c)) cl->deleteRenderbuffer(WebGLRenderbuffer{id});
         forgetWebGLObject(c, WebGLCell::Renderbuffer, id);
         return ev::undefined();
     });
-    defMethod(b, "bindRenderbuffer", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->bindRenderbuffer(u32At(a, 0), WebGLRenderbuffer{idOf(argAt(a, 1), WebGLCell::Renderbuffer)});
-        return ev::undefined();
-    });
-    defMethod(b, "isRenderbuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::bindRenderbuffer>("bindRenderbuffer");
+    b.raw("isRenderbuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const WebGLRenderbuffer rb{idOf(argAt(a, 0), WebGLCell::Renderbuffer)};
         return ev::fromBool(cl && cl->sync([rb](WebGLBackend& gl) { return gl.isRenderbuffer(rb); }) != GL_FALSE);
     });
-    defMethod(b, "renderbufferStorage", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (webgl1Refuses(c, WebGL1Enum::RenderbufferFormat, u32At(a, 1))) return ev::undefined();
-        if (auto* cl = client(c)) cl->renderbufferStorage(u32At(a, 0), u32At(a, 1), i32At(a, 2), i32At(a, 3));
-        return ev::undefined();
-    });
-    defMethod(b, "renderbufferStorageMultisample", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->renderbufferStorageMultisample(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::renderbufferStorage>("renderbufferStorage");
+    b.template method<&WebGLContextCell::renderbufferStorageMultisample>("renderbufferStorageMultisample");
 }
+
+template void installWebGLFramebuffers<&g_webgl2RenderingContextClass>(
+    WebGLProtoBinder<&g_webgl2RenderingContextClass>&);
+template void installWebGLFramebuffers<&g_webglRenderingContextClass>(
+    WebGLProtoBinder<&g_webglRenderingContextClass>&);
 
 }  // namespace bro::bronze_host

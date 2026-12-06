@@ -250,7 +250,7 @@ std::unique_ptr<HostStructurePlan> planStructureFn(ev::Value desc, std::optional
 
 std::shared_ptr<const bro::dynamics::StructurePlan> HostStructurePlan::get() { return plan.get(); }
 
-bool HostStructurePlan::readyGet() {
+bool HostStructurePlan::readyGet() noexcept {
     return plan.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
@@ -268,7 +268,7 @@ void installStructurePlanClass() {
         .install();
 }
 
-void HostDynamicsStructure::destroy() {
+void HostDynamicsStructure::destroy() noexcept {
     if (structureId < 0) return;
     if (bro::dynamics::World* w = worldOf(worldId)) w->removeStructure(rawId(structureId));
     structureId = -1;
@@ -540,7 +540,7 @@ ev::Value HostDynamicsStructure::openings(std::optional<double> from) {
     return makeF32Array(v);
 }
 
-void HostDynamicsStructure::drop(int32_t body) {
+void HostDynamicsStructure::drop(int32_t body) noexcept {
     if (bro::dynamics::Structure* s = structureOf(worldId, structureId)) s->drop(rawId(body));
 }
 

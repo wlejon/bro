@@ -213,51 +213,110 @@ void refuseDomSource3D(webgl::WebGL2RenderingContext* c, const char* who) {
 }  // namespace
 
 
-void installWebGLTextures(ObjectBuilder& b) {
+void WebGLContextCell::activeTexture(double texture) noexcept {
+    if (auto* cl = client(context)) cl->activeTexture(webglU32(texture));
+}
+
+void WebGLContextCell::bindTexture(double target, Value tex) noexcept {
+    const uint32_t t = webglU32(target);
+    if (webgl1Refuses(context, WebGL1Enum::TextureTarget, t)) return;
+    if (auto* cl = client(context)) cl->bindTexture(t, webgl::WebGLTexture{idOf(tex, WebGLCell::Texture)});
+}
+
+void WebGLContextCell::texParameteri(double target, double pname, double param) noexcept {
+    const uint32_t p = webglU32(pname);
+    if (webgl1Refuses(context, WebGL1Enum::TexParameter, p)) return;
+    if (auto* cl = client(context)) cl->texParameteri(webglU32(target), p, webglI32(param));
+}
+
+void WebGLContextCell::texParameterf(double target, double pname, double param) noexcept {
+    const uint32_t p = webglU32(pname);
+    if (webgl1Refuses(context, WebGL1Enum::TexParameter, p)) return;
+    if (auto* cl = client(context)) cl->texParameterf(webglU32(target), p, webglF32(param));
+}
+
+void WebGLContextCell::texStorage2D(double target, double levels, double internalformat,
+                                    double width, double height) noexcept {
+    if (auto* cl = client(context))
+        cl->texStorage2D(webglU32(target), webglI32(levels), webglU32(internalformat),
+                         webglI32(width), webglI32(height));
+}
+
+void WebGLContextCell::texStorage3D(double target, double levels, double internalformat,
+                                    double width, double height, double depth) noexcept {
+    if (auto* cl = client(context))
+        cl->texStorage3D(webglU32(target), webglI32(levels), webglU32(internalformat),
+                         webglI32(width), webglI32(height), webglI32(depth));
+}
+
+void WebGLContextCell::generateMipmap(double target) noexcept {
+    if (auto* cl = client(context)) cl->generateMipmap(webglU32(target));
+}
+
+void WebGLContextCell::copyTexImage2D(double target, double level, double internalformat,
+                                      double x, double y, double width, double height, double border) noexcept {
+    if (auto* cl = client(context))
+        cl->copyTexImage2D(webglU32(target), webglI32(level), webglU32(internalformat),
+                           webglI32(x), webglI32(y), webglI32(width), webglI32(height), webglI32(border));
+}
+
+void WebGLContextCell::copyTexSubImage2D(double target, double level, double xoffset, double yoffset,
+                                         double x, double y, double width, double height) noexcept {
+    if (auto* cl = client(context))
+        cl->copyTexSubImage2D(webglU32(target), webglI32(level), webglI32(xoffset), webglI32(yoffset),
+                              webglI32(x), webglI32(y), webglI32(width), webglI32(height));
+}
+
+void WebGLContextCell::copyTexSubImage3D(double target, double level, double xoffset, double yoffset,
+                                         double zoffset, double x, double y, double width, double height) noexcept {
+    if (auto* cl = client(context))
+        cl->copyTexSubImage3D(webglU32(target), webglI32(level), webglI32(xoffset), webglI32(yoffset),
+                              webglI32(zoffset), webglI32(x), webglI32(y), webglI32(width), webglI32(height));
+}
+
+void WebGLContextCell::bindSampler(double unit, Value sampler) noexcept {
+    if (auto* cl = client(context)) cl->bindSampler(webglU32(unit), samplerOf(sampler));
+}
+
+void WebGLContextCell::samplerParameteri(Value sampler, double pname, double param) noexcept {
+    if (auto* cl = client(context)) cl->samplerParameteri(samplerOf(sampler), webglU32(pname), webglI32(param));
+}
+
+void WebGLContextCell::samplerParameterf(Value sampler, double pname, double param) noexcept {
+    if (auto* cl = client(context)) cl->samplerParameterf(samplerOf(sampler), webglU32(pname), webglF32(param));
+}
+
+template <HostClass* HcPtr>
+void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
     using webgl::WebGLSampler;
     using webgl::WebGLTexture;
-    defMethod(b, "createTexture", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createTexture", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->createTexture(id);
         return webglObject(c, WebGLCell::Texture, id);
     });
-    defMethod(b, "deleteTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Texture);
         if (auto* cl = client(c)) cl->deleteTexture(WebGLTexture{id});
         forgetWebGLObject(c, WebGLCell::Texture, id);
         return ev::undefined();
     });
-    defMethod(b, "bindTexture", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (webgl1Refuses(c, WebGL1Enum::TextureTarget, u32At(a, 0))) return ev::undefined();
-        if (auto* cl = client(c)) cl->bindTexture(u32At(a, 0), WebGLTexture{idOf(argAt(a, 1), WebGLCell::Texture)});
-        return ev::undefined();
-    });
-    defMethod(b, "isTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::bindTexture>("bindTexture");
+    b.raw("isTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const WebGLTexture tex{idOf(argAt(a, 0), WebGLCell::Texture)};
         return ev::fromBool(cl && cl->sync([tex](WebGLBackend& gl) { return gl.isTexture(tex); }) != GL_FALSE);
     });
-    defMethod(b, "activeTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->activeTexture(u32At(a, 0));
-        return ev::undefined();
-    });
-    defMethod(b, "texParameteri", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (webgl1Refuses(c, WebGL1Enum::TexParameter, u32At(a, 1))) return ev::undefined();
-        if (auto* cl = client(c)) cl->texParameteri(u32At(a, 0), u32At(a, 1), i32At(a, 2));
-        return ev::undefined();
-    });
-    defMethod(b, "texParameterf", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (webgl1Refuses(c, WebGL1Enum::TexParameter, u32At(a, 1))) return ev::undefined();
-        if (auto* cl = client(c)) cl->texParameterf(u32At(a, 0), u32At(a, 1), static_cast<float>(numAt(a, 2)));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::activeTexture>("activeTexture");
+    b.template method<&WebGLContextCell::texParameteri>("texParameteri");
+    b.template method<&WebGLContextCell::texParameterf>("texParameterf");
 
     // texImage2D: the 6-arg DOM-source form, or the 9/10-arg form whose
     // pixels are null, a PIXEL_UNPACK_BUFFER offset, a typed array (with
     // WebGL 2's srcOffset), or a DOM source of the given size.
-    defMethod(b, "texImage2D", 9, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("texImage2D", 9, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         // Short calls are padded to arity with undefined, so the 6-arg
         // DOM-source call announces itself by an OBJECT where the 9-arg form
         // has `border` (a number, required to be 0).
@@ -302,7 +361,7 @@ void installWebGLTextures(ObjectBuilder& b) {
 
     // texSubImage2D: the 7-arg DOM-source form (three.js's default WebGL 2
     // path: texStorage2D, then this), or the 9/10-arg form.
-    defMethod(b, "texSubImage2D", 9, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("texSubImage2D", 9, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (ev::isObject(argAt(a, 6))) {
             uint32_t fmt = u32At(a, 4), ty = u32At(a, 5);
             if (webgl1Refuses(c, WebGL1Enum::TexType, ty)) return ev::undefined();
@@ -340,15 +399,12 @@ void installWebGLTextures(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    defMethod(b, "texStorage2D", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->texStorage2D(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::texStorage2D>("texStorage2D");
 
     // The 3D family. Not an optional extra: WebGLState's constructor builds
     // its empty TEXTURE_2D_ARRAY / TEXTURE_3D textures with texImage3D, so a
     // renderer cannot even be CONSTRUCTED without it.
-    defMethod(b, "texImage3D", 10, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("texImage3D", 10, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLenum target = u32At(a, 0), format = u32At(a, 7), type = u32At(a, 8);
         const GLint level = i32At(a, 1), internalformat = i32At(a, 2), border = i32At(a, 6);
         const GLsizei width = i32At(a, 3), height = i32At(a, 4), depth = i32At(a, 5);
@@ -370,7 +426,7 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "texSubImage3D", 11, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("texSubImage3D", 11, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLenum target = u32At(a, 0), format = u32At(a, 8), type = u32At(a, 9);
         const GLint level = i32At(a, 1), x = i32At(a, 2), y = i32At(a, 3), z = i32At(a, 4);
         const GLsizei width = i32At(a, 5), height = i32At(a, 6), depth = i32At(a, 7);
@@ -392,20 +448,13 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "texStorage3D", 6, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->texStorage3D(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4), i32At(a, 5));
-        return ev::undefined();
-    });
-    defMethod(b, "generateMipmap", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->generateMipmap(u32At(a, 0));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::texStorage3D>("texStorage3D");
+    b.template method<&WebGLContextCell::generateMipmap>("generateMipmap");
 
     // Compressed uploads: a view (with the WebGL 2 srcOffset /
     // srcLengthOverride tail, in elements), or imageSize + a byte offset
     // into the bound PIXEL_UNPACK_BUFFER.
-    defMethod(b, "compressedTexImage2D", 7, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("compressedTexImage2D", 7, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (ev::isNumber(argAt(a, 6))) {
             if (auto* cl = client(c))
                 cl->compressedTexImageFromPBO(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4), 1,
@@ -417,7 +466,7 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "compressedTexSubImage2D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("compressedTexSubImage2D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (ev::isNumber(argAt(a, 7))) {
             if (auto* cl = client(c))
                 cl->compressedTexSubImageFromPBO(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), 0,
@@ -430,7 +479,7 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "compressedTexImage3D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("compressedTexImage3D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (ev::isNumber(argAt(a, 7))) {
             if (auto* cl = client(c))
                 cl->compressedTexImageFromPBO(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4),
@@ -443,7 +492,7 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "compressedTexSubImage3D", 10, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("compressedTexSubImage3D", 10, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (ev::isNumber(argAt(a, 9))) {
             if (auto* cl = client(c))
                 cl->compressedTexSubImageFromPBO(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), i32At(a, 4),
@@ -458,53 +507,28 @@ void installWebGLTextures(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    defMethod(b, "copyTexImage2D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->copyTexImage2D(u32At(a, 0), i32At(a, 1), u32At(a, 2), i32At(a, 3), i32At(a, 4), i32At(a, 5),
-                               i32At(a, 6), i32At(a, 7));
-        return ev::undefined();
-    });
-    defMethod(b, "copyTexSubImage2D", 8, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->copyTexSubImage2D(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), i32At(a, 4), i32At(a, 5),
-                                  i32At(a, 6), i32At(a, 7));
-        return ev::undefined();
-    });
-    defMethod(b, "copyTexSubImage3D", 9, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->copyTexSubImage3D(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), i32At(a, 4), i32At(a, 5),
-                                  i32At(a, 6), i32At(a, 7), i32At(a, 8));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::copyTexImage2D>("copyTexImage2D");
+    b.template method<&WebGLContextCell::copyTexSubImage2D>("copyTexSubImage2D");
+    b.template method<&WebGLContextCell::copyTexSubImage3D>("copyTexSubImage3D");
 
     // --- WebGLSampler ---
-    defMethod(b, "createSampler", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createSampler", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->createSampler(id);
         return webglObject(c, WebGLCell::Sampler, id);
     });
-    defMethod(b, "deleteSampler", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteSampler", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const WebGLSampler s = samplerOf(argAt(a, 0));
         if (auto* cl = client(c)) cl->deleteSampler(s);
         forgetWebGLObject(c, WebGLCell::Sampler, s.id);
         return ev::undefined();
     });
-    defMethod(b, "bindSampler", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->bindSampler(u32At(a, 0), samplerOf(argAt(a, 1)));
-        return ev::undefined();
-    });
-    defMethod(b, "samplerParameteri", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->samplerParameteri(samplerOf(argAt(a, 0)), u32At(a, 1), i32At(a, 2));
-        return ev::undefined();
-    });
-    defMethod(b, "samplerParameterf", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->samplerParameterf(samplerOf(argAt(a, 0)), u32At(a, 1), static_cast<float>(numAt(a, 2)));
-        return ev::undefined();
-    });
-    defMethod(b, "getSamplerParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::bindSampler>("bindSampler");
+    b.template method<&WebGLContextCell::samplerParameteri>("samplerParameteri");
+    b.template method<&WebGLContextCell::samplerParameterf>("samplerParameterf");
+    b.raw("getSamplerParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLenum pname = u32At(a, 1);
@@ -515,11 +539,14 @@ void installWebGLTextures(ObjectBuilder& b) {
         }
         return ev::fromDouble(cl->sync([&](WebGLBackend& gl) { return gl.getSamplerParameteri(s, pname); }));
     });
-    defMethod(b, "isSampler", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("isSampler", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const WebGLSampler s = samplerOf(argAt(a, 0));
         return ev::fromBool(cl && cl->sync([s](WebGLBackend& gl) { return gl.isSampler(s); }) != GL_FALSE);
     });
 }
+
+template void installWebGLTextures<&g_webgl2RenderingContextClass>(WebGLProtoBinder<&g_webgl2RenderingContextClass>&);
+template void installWebGLTextures<&g_webglRenderingContextClass>(WebGLProtoBinder<&g_webglRenderingContextClass>&);
 
 }  // namespace bro::bronze_host

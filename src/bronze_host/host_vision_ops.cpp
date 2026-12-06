@@ -8,6 +8,7 @@
 // brovisionml/src/api/native_vision_models.cpp so the two agree.
 
 #include "bronze_host/host_vision_ops_internal.h"
+#include "bronze_host/host_globals_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,9 +26,7 @@ namespace {
 
 struct DepthJob {
     bvm::DepthEstimatorWrapper* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 512;
-    int inH = 512;
+    brovisionml::ImageInput input;
     bool invert = false;
     brovisionml::depth::DepthMap dm;
 };
@@ -54,18 +53,21 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
     job->w = w;
     job->invert = visionBoolOpt(args.size() > 1 ? args[1] : ev::undefined(), "invert", false);
 
+    Value inputKeepRaw = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &inputKeepRaw, err)) {
         return ev::throwTypeError(std::string("DepthEstimator.estimate: ") + err);
     }
+    ev::Persistent inputKeep(inputKeepRaw);
 
     BRO_VISION_BEGIN(w, "estimate")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->dm = job->w->estimator->estimate(job->rgba.data(), job->inW, job->inH, 4);
+        job->dm = job->w->estimator->estimate(job->input);
     };
 
     auto build = [job]() -> Value {
@@ -104,7 +106,7 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
 
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -114,9 +116,7 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
 
 struct NormalJob {
     bvm::NormalEstimatorWrapper* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 512;
-    int inH = 512;
+    brovisionml::ImageInput input;
     bool hasIntrinsics = false;
     float fx = 0.0f;
     float fy = 0.0f;
@@ -159,20 +159,22 @@ Value normalEstimate(Value thisIn, std::span<const Value> args) {
         }
     }
 
+    Value inputKeepRaw = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &inputKeepRaw, err)) {
         return ev::throwTypeError(std::string("NormalEstimator.estimate: ") + err);
     }
+    ev::Persistent inputKeep(inputKeepRaw);
 
     BRO_VISION_BEGIN(w, "estimate")
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
         job->nm = job->hasIntrinsics
-                      ? job->w->estimator->estimate(job->rgba.data(), job->inW, job->inH, 4,
-                                                    job->fx, job->fy, job->cx, job->cy)
-                      : job->w->estimator->estimate(job->rgba.data(), job->inW, job->inH, 4);
+                      ? job->w->estimator->estimate(job->input, job->fx, job->fy, job->cx, job->cy)
+                      : job->w->estimator->estimate(job->input);
     };
 
     auto build = [job]() -> Value {
@@ -194,7 +196,45 @@ Value normalEstimate(Value thisIn, std::span<const Value> args) {
 
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
+}
+
+// Wrap a sibling method whose arg[0] is an image so engine ImageBitmaps
+// seamlessly convert to { width, height, data } while GpuTensor, ImageData,
+// and file paths pass straight through untouched.
+void wrapBitmapArg0(Value protoVal, const char* methodName, uint32_t arity) {
+    ev::Persistent protoP(protoVal);
+    Value orig = ev::getProperty(protoP.get(), methodName);
+    if (!ev::isFunction(orig)) return;
+    auto origFn = std::make_shared<ev::Persistent>(orig);
+    ObjectBuilder proto(protoP.get());
+    proto.def(methodName, arity, [origFn](Value thisIn, std::span<const Value> args) -> Value {
+        ev::Persistent selfP(thisIn);
+        std::vector<ev::Persistent> rooted;
+        rooted.reserve(args.size());
+        for (Value a : args) rooted.emplace_back(a);
+        if (!args.empty()) {
+            if (const HostImageBitmap* bmp = hostImageBitmapOf(rooted[0].get())) {
+                const uint8_t* px = bmp->rgba();
+                if (!px || bmp->closed || bmp->width <= 0 || bmp->height <= 0) {
+                    return ev::throwTypeError("ImageBitmap is closed or empty");
+                }
+                const size_t n = static_cast<size_t>(bmp->width) * static_cast<size_t>(bmp->height) * 4;
+                ev::Persistent dataP(bvm::makeUint8Array(px, n));
+                ObjectBuilder img;
+                img.set("width", ev::fromDouble(bmp->width));
+                img.set("height", ev::fromDouble(bmp->height));
+                img.set("data", dataP.get());
+                rooted[0].set(img.get());
+            }
+        }
+        std::vector<Value> fwd;
+        fwd.reserve(rooted.size());
+        for (const auto& p : rooted) fwd.push_back(p.get());
+        ev::CallResult r = ev::call(origFn->get(), selfP.get(), fwd);
+        if (r.thrown) return ev::throwValue(r.value);
+        return r.value;
+    });
 }
 
 }  // namespace
@@ -207,6 +247,19 @@ void installVisionDepthOps() {
     {
         ObjectBuilder proto(bvm::g_normalEstimatorClass.prototype());
         proto.def("estimate", 2, normalEstimate);
+    }
+    wrapBitmapArg0(bvm::g_dinov2Class.prototype(), "encode", 2);
+    wrapBitmapArg0(bvm::g_dinov3Class.prototype(), "encode", 2);
+    Value broVal = ev::globalValue("bro").value;
+    if (ev::isObject(broVal)) {
+        ev::Persistent visP(ev::getProperty(broVal, "vision"));
+        if (ev::isObject(visP.get())) {
+            ev::Persistent owlCtor(ev::getProperty(visP.get(), "Owlv2"));
+            if (ev::isObject(owlCtor.get())) {
+                Value owlProto = ev::getProperty(owlCtor.get(), "prototype");
+                if (ev::isObject(owlProto)) wrapBitmapArg0(owlProto, "detect", 2);
+            }
+        }
     }
 }
 

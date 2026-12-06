@@ -10,37 +10,38 @@
 
 namespace bro::bronze_host {
 
-namespace {
-
 HostClass g_webgl2RenderingContextClass;
 HostClass g_webglRenderingContextClass;
 
-// One prototype's members: every family, then the drawing-buffer size.
-void installContextPrototype(ObjectBuilder& proto, bool webgl1) {
+double WebGLContextCell::drawingBufferWidth() const noexcept {
+    return context ? static_cast<double>(context->canvasWidth()) : 0.0;
+}
+
+double WebGLContextCell::drawingBufferHeight() const noexcept {
+    return context ? static_cast<double>(context->canvasHeight()) : 0.0;
+}
+
+namespace {
+
+template <HostClass* HcPtr>
+void installWebGLContextInterface(const char* name, bool webgl1) {
+    auto cls = ev::bindClass<WebGLContextCell, HcPtr>(*HcPtr, name, true);
+    cls.nonConstructible();
+    WebGLProtoBinder<HcPtr> b{cls, webgl1};
+    installWebGLState(b);
+    installWebGLBuffers(b);
+    installWebGLShaders(b);
+    installWebGLTextures(b);
+    installWebGLFramebuffers(b);
+    installWebGLQueries(b);
+    installWebGLTransformFeedback(b);
+    b.template prop<&WebGLContextCell::drawingBufferWidth>("drawingBufferWidth");
+    b.template prop<&WebGLContextCell::drawingBufferHeight>("drawingBufferHeight");
+    cls.install();
+
+    ObjectBuilder proto(HcPtr->prototype());
     installWebGLConstants(proto, webgl1);
-    installWebGLState(proto);
-    installWebGLBuffers(proto);
-    installWebGLShaders(proto);
-    installWebGLTextures(proto);
-    installWebGLFramebuffers(proto);
-    installWebGLQueries(proto);
-    installWebGLTransformFeedback(proto);
-    // drawingBufferWidth/Height, live from the drawing buffer's size.
-    proto.accessor("drawingBufferWidth",
-        [](Value self, std::span<const Value>) -> Value {
-            webgl::WebGL2RenderingContext* c = contextOf(self);
-            if (!c) return ev::throwTypeError("Illegal invocation");
-            return ev::fromDouble(c->canvasWidth());
-        },
-        nullptr);
-    proto.accessor("drawingBufferHeight",
-        [](Value self, std::span<const Value>) -> Value {
-            webgl::WebGL2RenderingContext* c = contextOf(self);
-            if (!c) return ev::throwTypeError("Illegal invocation");
-            return ev::fromDouble(c->canvasHeight());
-        },
-        nullptr);
-    if (webgl1) removeWebGL2OnlyMethods(proto.get());
+    installWebGLConstants(*HcPtr, webgl1);
 }
 
 }  // namespace
@@ -59,14 +60,8 @@ void installWebGLGlobals() {
     // them. Two unrelated interfaces, as in a browser (neither prototype
     // inherits the other): a getContext('webgl') context is an instance of
     // the second, with WebGL 1's members only.
-    g_webgl2RenderingContextClass.install(
-        "WebGL2RenderingContext", 0, nullptr,
-        [](ObjectBuilder& proto) { installContextPrototype(proto, false); });
-    installWebGLConstants(g_webgl2RenderingContextClass);
-    g_webglRenderingContextClass.install(
-        "WebGLRenderingContext", 0, nullptr,
-        [](ObjectBuilder& proto) { installContextPrototype(proto, true); });
-    installWebGLConstants(g_webglRenderingContextClass, true);
+    installWebGLContextInterface<&g_webgl2RenderingContextClass>("WebGL2RenderingContext", false);
+    installWebGLContextInterface<&g_webglRenderingContextClass>("WebGLRenderingContext", true);
     installWebGLObjectClasses();
 }
 

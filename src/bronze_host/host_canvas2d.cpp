@@ -6,6 +6,7 @@
 #include "bronze_host/host_canvas2d_paths.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_image.h"
@@ -24,42 +25,24 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 namespace bro::bronze_host {
 
+HostClass g_canvas2DContextClass;
+
 namespace {
 
-// HTML's serialization of a color, which is what the fillStyle / strokeStyle
-// / shadowColor getters answer: `#rrggbb` when opaque, `rgba(r, g, b, a)`
-// otherwise — so `ctx.fillStyle = 'red'; ctx.fillStyle` is "#ff0000", the
-// string apps compare against in every browser.
+void canvas2dCellDtor(void* p) {
+    delete static_cast<HostCanvas2DCell*>(p);
+}
+
 std::string colorToRGBA(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return util::serializeCanvasColor(r, g, b, a);
 }
 
-// A gradient or pattern assigned to fillStyle/strokeStyle is answered back as
-// the very object, so it is kept here (and saved/restored alongside the
-// scene's state); a color is answered from the scene. Undefined in `fill` /
-// `stroke` means the style is a color.
-struct CustomStyles {
-    ev::Persistent fill;
-    ev::Persistent stroke;
-    std::vector<ev::Persistent> fillStack;
-    std::vector<ev::Persistent> strokeStack;
-
-    void reset() {
-        fill.set(ev::undefined());
-        stroke.set(ev::undefined());
-        fillStack.clear();
-        strokeStack.clear();
-    }
-};
-
-// What `currentcolor` means to a 2D context: the canvas element's computed
-// `color` at the time the colour is assigned (not when it is drawn), opaque
-// black when there is none to read.
 canvas::FilterColor canvasCurrentColor(dom::Element* el) {
     canvas::FilterColor c;
     engine::Engine* eng = hostEngine();
@@ -72,7 +55,6 @@ canvas::FilterColor canvasCurrentColor(dom::Element* el) {
     return c;
 }
 
-// A fillStyle / strokeStyle / shadowColor string: a colour, or currentcolor.
 bool parseStyleColor(dom::Element* el, const std::string& str, uint8_t& r, uint8_t& g,
                      uint8_t& b, uint8_t& a) {
     if (util::toLower(util::trim(str)) == "currentcolor") {
@@ -83,16 +65,11 @@ bool parseStyleColor(dom::Element* el, const std::string& str, uint8_t& r, uint8
     return canvas::parseCSSColor(str, r, g, b, a);
 }
 
-// ctx.filter's drop-shadow() takes currentcolor too. Only a value with a
-// drop-shadow() needs it, so only that one pays for the style flush.
 canvas::FilterColor filterCurrentColor(dom::Element* el, const std::string& value) {
     if (util::toLower(value).find("drop-shadow") == std::string::npos) return {};
     return canvasCurrentColor(el);
 }
 
-// The root font size (rem) and viewport (vw/vh) a ctx.filter length resolves
-// against: those of the canvas's own document, as window.innerWidth reads
-// them. The em size is the context's font, which the scene fills in.
 canvas::FilterLengthContext filterLengthContext(dom::Element* el) {
     canvas::FilterLengthContext cx;
     engine::Engine* eng = hostEngine();
@@ -116,139 +93,184 @@ canvas::FilterLengthContext filterLengthContext(dom::Element* el) {
     return cx;
 }
 
-}  // namespace
-
-Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
-    // `canvasVal` is current only until the first allocation, and building the
-    // context allocates on nearly every line: root it before anything else.
-    ev::Persistent canvasRoot(canvasVal);
-
-    auto tracker = std::make_shared<Canvas2DTransformTracker>();
-    auto styles = std::make_shared<CustomStyles>();
-    tracker->addSaveHook([styles]() {
-        styles->fillStack.emplace_back(styles->fill.get());
-        styles->strokeStack.emplace_back(styles->stroke.get());
-    });
-    tracker->addRestoreHook([styles]() {
-        if (!styles->fillStack.empty()) {
-            styles->fill.set(styles->fillStack.back().get());
-            styles->fillStack.pop_back();
-        }
-        if (!styles->strokeStack.empty()) {
-            styles->stroke.set(styles->strokeStack.back().get());
-            styles->strokeStack.pop_back();
-        }
-    });
-    // The scene resets its own drawing state; this is the binding's share of
-    // it — the transform getTransform() answers, the save stack beside it,
-    // and any gradient or pattern style object. The hook reaches the state
-    // weakly: the context object's methods own it, the scene does not.
-    if (liveCanvasSceneFor(el)) {
-        std::weak_ptr<Canvas2DTransformTracker> weakTracker = tracker;
-        std::weak_ptr<CustomStyles> weakStyles = styles;
-        liveCanvasSceneFor(el)->setResetHook([weakTracker, weakStyles]() {
-            if (auto t = weakTracker.lock()) t->reset();
-            if (auto s = weakStyles.lock()) s->reset();
-        });
-    }
-
-    ObjectBuilder b;
-    b.set("canvas", canvasRoot.get());
-
-    // fillStyle and strokeStyle share one setter body: a CanvasGradient or a
-    // CanvasPattern is kept as the object, a string is parsed as a color, and
-    // anything else (an unparseable string, a foreign object) is ignored as
-    // the spec says, leaving the previous style in place.
-    auto setStyle = [el, styles](bool fill, std::span<const Value> a) -> Value {
-        ev::Persistent& custom = fill ? styles->fill : styles->stroke;
-        if (!liveCanvasSceneFor(el) || a.empty()) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        if (ev::isObject(a[0])) {
-            if (auto* grad = hostCanvasGradientOf(a[0])) {
-                if (fill) cs->setFillShader(grad->buildShader());
-                else cs->setStrokeShader(grad->buildShader());
-                custom.set(a[0]);
-            } else if (auto* pat = hostCanvasPatternOf(a[0])) {
-                if (fill) cs->setFillPattern(pat->data);
-                else cs->setStrokePattern(pat->data);
-                custom.set(a[0]);
-            }
-            return ev::undefined();
-        }
-        std::string str = ev::toUtf8(a[0]);
-        uint8_t r, g, b, a_col;
-        if (parseStyleColor(el, str, r, g, b, a_col)) {
-            custom.set(ev::undefined());
-            if (fill) cs->setFillColor(r, g, b, a_col);
-            else cs->setStrokeColor(r, g, b, a_col);
+Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a) {
+    auto* cs = cell->scene();
+    if (!cs || a.empty() || !cell->styles) return ev::undefined();
+    ev::Persistent& custom = fill ? cell->styles->fill : cell->styles->stroke;
+    if (ev::isObject(a[0])) {
+        if (auto* grad = hostCanvasGradientOf(a[0])) {
+            if (fill) cs->setFillShader(grad->buildShader());
+            else cs->setStrokeShader(grad->buildShader());
+            custom.set(a[0]);
+        } else if (auto* pat = hostCanvasPatternOf(a[0])) {
+            if (fill) cs->setFillPattern(pat->data);
+            else cs->setStrokePattern(pat->data);
+            custom.set(a[0]);
         }
         return ev::undefined();
-    };
+    }
+    std::string str = ev::toUtf8(a[0]);
+    uint8_t r, g, b, a_col;
+    if (parseStyleColor(cell->el, str, r, g, b, a_col)) {
+        custom.set(ev::undefined());
+        if (fill) cs->setFillColor(r, g, b, a_col);
+        else cs->setStrokeColor(r, g, b, a_col);
+    }
+    return ev::undefined();
+}
 
-    b.accessor("fillStyle",
-        [el, styles](Value, std::span<const Value>) -> Value {
-            if (!styles->fill.get().isUndefined()) {
-                return styles->fill.get();
+}  // namespace
+
+canvas::CanvasScene* HostCanvas2DCell::scene() const noexcept {
+    return liveCanvasSceneFor(el);
+}
+
+double HostCanvas2DCell::lineWidthGet() const noexcept {
+    if (auto* cs = scene()) return cs->lineWidth();
+    return 1.0;
+}
+
+void HostCanvas2DCell::lineWidthSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setLineWidth(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::miterLimitGet() const noexcept {
+    if (auto* cs = scene()) return cs->miterLimit();
+    return 10.0;
+}
+
+void HostCanvas2DCell::miterLimitSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setMiterLimit(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::globalAlphaGet() const noexcept {
+    if (auto* cs = scene()) return cs->globalAlpha();
+    return 1.0;
+}
+
+void HostCanvas2DCell::globalAlphaSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setGlobalAlpha(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::shadowBlurGet() const noexcept {
+    if (auto* cs = scene()) return cs->shadowBlur();
+    return 0.0;
+}
+
+void HostCanvas2DCell::shadowBlurSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setShadowBlur(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::shadowOffsetXGet() const noexcept {
+    if (auto* cs = scene()) return cs->shadowOffsetX();
+    return 0.0;
+}
+
+void HostCanvas2DCell::shadowOffsetXSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setShadowOffsetX(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::shadowOffsetYGet() const noexcept {
+    if (auto* cs = scene()) return cs->shadowOffsetY();
+    return 0.0;
+}
+
+void HostCanvas2DCell::shadowOffsetYSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setShadowOffsetY(static_cast<float>(v));
+}
+
+double HostCanvas2DCell::lineDashOffsetGet() const noexcept {
+    if (auto* cs = scene()) return cs->lineDashOffset();
+    return 0.0;
+}
+
+void HostCanvas2DCell::lineDashOffsetSet(double v) noexcept {
+    if (auto* cs = scene()) cs->setLineDashOffset(static_cast<float>(v));
+}
+
+bool HostCanvas2DCell::imageSmoothingEnabledGet() const noexcept {
+    if (auto* cs = scene()) return cs->imageSmoothingEnabled();
+    return true;
+}
+
+void HostCanvas2DCell::imageSmoothingEnabledSet(bool v) noexcept {
+    if (auto* cs = scene()) cs->setImageSmoothingEnabled(v);
+}
+
+double HostCanvas2DCell::canvasWidthGet() const noexcept {
+    if (auto* cs = scene()) return cs->width();
+    return 0.0;
+}
+
+double HostCanvas2DCell::canvasHeightGet() const noexcept {
+    if (auto* cs = scene()) return cs->height();
+    return 0.0;
+}
+
+void installCanvas2DContextClass() {
+    if (!firstInRealm(&g_canvas2DContextClass)) return;
+
+    auto cls = ev::bindClass<HostCanvas2DCell>(true);
+    cls.rawCtor(0, [](Value, std::span<const Value>) -> Value {
+        return ev::throwTypeError("Illegal constructor");
+    });
+
+    cls.rawProp("fillStyle",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (cell->styles && !cell->styles->fill.get().isUndefined()) {
+                return cell->styles->fill.get();
             }
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+            if (auto* cs = cell->scene()) {
                 uint8_t r, g, b, a;
                 cs->getFillColor(r, g, b, a);
                 return ev::fromUtf8(colorToRGBA(r, g, b, a));
             }
             return ev::fromUtf8("#000000");
         },
-        [setStyle](Value, std::span<const Value> a) -> Value {
-            return setStyle(true, a);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            return setCanvasStyle(cell, true, a);
         });
 
-    b.accessor("strokeStyle",
-        [el, styles](Value, std::span<const Value>) -> Value {
-            if (!styles->stroke.get().isUndefined()) {
-                return styles->stroke.get();
+    cls.rawProp("strokeStyle",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (cell->styles && !cell->styles->stroke.get().isUndefined()) {
+                return cell->styles->stroke.get();
             }
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+            if (auto* cs = cell->scene()) {
                 uint8_t r, g, b, a;
                 cs->getStrokeColor(r, g, b, a);
                 return ev::fromUtf8(colorToRGBA(r, g, b, a));
             }
             return ev::fromUtf8("#000000");
         },
-        [setStyle](Value, std::span<const Value> a) -> Value {
-            return setStyle(false, a);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            return setCanvasStyle(cell, false, a);
         });
 
-    b.accessor("lineWidth",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->lineWidth());
-            }
-            return ev::fromDouble(1.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setLineWidth(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
+    cls.prop<&HostCanvas2DCell::lineWidthGet, &HostCanvas2DCell::lineWidthSet>("lineWidth");
 
-    b.accessor("lineCap",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("lineCap",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 int v = cs->lineCap();
                 return ev::fromUtf8(v == 1 ? "round" : (v == 2 ? "square" : "butt"));
             }
             return ev::fromUtf8("butt");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                // An unknown string is ignored and the state keeps its value,
-                // as the HTML spec says for lineCap.
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "butt") cs->setLineCap(0);
                 else if (s == "round") cs->setLineCap(1);
@@ -257,18 +279,20 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("lineJoin",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("lineJoin",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 int v = cs->lineJoin();
                 return ev::fromUtf8(v == 1 ? "round" : (v == 2 ? "bevel" : "miter"));
             }
             return ev::fromUtf8("miter");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "miter") cs->setLineJoin(0);
                 else if (s == "round") cs->setLineJoin(1);
@@ -277,42 +301,14 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("miterLimit",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->miterLimit());
-            }
-            return ev::fromDouble(10.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setMiterLimit(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
+    cls.prop<&HostCanvas2DCell::miterLimitGet, &HostCanvas2DCell::miterLimitSet>("miterLimit");
+    cls.prop<&HostCanvas2DCell::globalAlphaGet, &HostCanvas2DCell::globalAlphaSet>("globalAlpha");
 
-    b.accessor("globalAlpha",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->globalAlpha());
-            }
-            return ev::fromDouble(1.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setGlobalAlpha(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
-
-    b.accessor("globalCompositeOperation",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("globalCompositeOperation",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 static const char* names[] = {
                     "source-over", "source-in", "source-out", "source-atop",
                     "destination-over", "destination-in", "destination-out", "destination-atop",
@@ -326,9 +322,10 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             }
             return ev::fromUtf8("source-over");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 static const char* names[] = {
                     "source-over", "source-in", "source-out", "source-atop",
@@ -348,19 +345,21 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("textAlign",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("textAlign",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 static const char* names[] = {"start", "center", "right", "end", "left"};
                 int v = cs->textAlign();
                 return ev::fromUtf8((v >= 0 && v <= 4) ? names[v] : "start");
             }
             return ev::fromUtf8("start");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "start") cs->setTextAlign(0);
                 else if (s == "center") cs->setTextAlign(1);
@@ -371,19 +370,21 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("textBaseline",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("textBaseline",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 static const char* names[] = {"alphabetic", "top", "middle", "bottom", "hanging", "ideographic"};
                 int v = cs->textBaseline();
                 return ev::fromUtf8((v >= 0 && v <= 5) ? names[v] : "alphabetic");
             }
             return ev::fromUtf8("alphabetic");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "alphabetic") cs->setTextBaseline(0);
                 else if (s == "top") cs->setTextBaseline(1);
@@ -395,18 +396,20 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("direction",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("direction",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 int v = cs->direction();
                 return ev::fromUtf8(v == 1 ? "rtl" : (v == 2 ? "inherit" : "ltr"));
             }
             return ev::fromUtf8("ltr");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "ltr") cs->setDirection(0);
                 else if (s == "rtl") cs->setDirection(1);
@@ -415,121 +418,66 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("font",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromUtf8(cs->fontString());
-            }
+    cls.rawProp("font",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) return ev::fromUtf8(cs->fontString());
             return ev::fromUtf8("10px sans-serif");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 cs->setFont(ev::toUtf8(a[0]));
             }
             return ev::undefined();
         });
 
-    b.accessor("shadowBlur",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->shadowBlur());
-            }
-            return ev::fromDouble(0.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setShadowBlur(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
+    cls.prop<&HostCanvas2DCell::shadowBlurGet, &HostCanvas2DCell::shadowBlurSet>("shadowBlur");
+    cls.prop<&HostCanvas2DCell::shadowOffsetXGet, &HostCanvas2DCell::shadowOffsetXSet>("shadowOffsetX");
+    cls.prop<&HostCanvas2DCell::shadowOffsetYGet, &HostCanvas2DCell::shadowOffsetYSet>("shadowOffsetY");
 
-    b.accessor("shadowOffsetX",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->shadowOffsetX());
-            }
-            return ev::fromDouble(0.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setShadowOffsetX(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
-
-    b.accessor("shadowOffsetY",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->shadowOffsetY());
-            }
-            return ev::fromDouble(0.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setShadowOffsetY(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
-
-    b.accessor("shadowColor",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+    cls.rawProp("shadowColor",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) {
                 uint8_t r, g, b, a;
                 cs->getShadowColor(r, g, b, a);
                 return ev::fromUtf8(colorToRGBA(r, g, b, a));
             }
             return ev::fromUtf8("rgba(0, 0, 0, 0)");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
-                uint8_t r, g, b, a;
-                if (parseStyleColor(el, s, r, g, b, a)) {
-                    cs->setShadowColor(r, g, b, a);
+                uint8_t r, g, b, a_col;
+                if (parseStyleColor(cell->el, s, r, g, b, a_col)) {
+                    cs->setShadowColor(r, g, b, a_col);
                 }
             }
             return ev::undefined();
         });
 
-    b.accessor("imageSmoothingEnabled",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromBool(cs->imageSmoothingEnabled());
-            }
-            return ev::fromBool(true);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setImageSmoothingEnabled(ev::toBool(a[0]));
-            }
-            return ev::undefined();
-        });
+    cls.prop<&HostCanvas2DCell::imageSmoothingEnabledGet,
+             &HostCanvas2DCell::imageSmoothingEnabledSet>("imageSmoothingEnabled");
 
-    b.accessor("imageSmoothingQuality",
-        [el](Value, std::span<const Value>) -> Value {
+    cls.rawProp("imageSmoothingQuality",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
             static const char* names[] = {"low", "medium", "high"};
             int q = 0;
-            if (liveCanvasSceneFor(el)) {
-                q = liveCanvasSceneFor(el)->imageSmoothingQuality();
-            }
+            if (auto* cs = cell->scene()) q = cs->imageSmoothingQuality();
             return ev::fromUtf8(names[(q >= 0 && q <= 2) ? q : 0]);
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                // An enum attribute: a value outside the enum is ignored.
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
                 if (s == "low") cs->setImageSmoothingQuality(0);
                 else if (s == "medium") cs->setImageSmoothingQuality(1);
@@ -538,90 +486,63 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             return ev::undefined();
         });
 
-    b.accessor("filter",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                return ev::fromUtf8(liveCanvasSceneFor(el)->filterString());
-            }
+    cls.rawProp("filter",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) return ev::fromUtf8(cs->filterString());
             return ev::fromUtf8("none");
         },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                // An unparseable value is ignored and the filter kept.
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) {
                 const std::string value = ev::toUtf8(a[0]);
-                cs->setFilter(value, filterCurrentColor(el, value), filterLengthContext(el));
+                cs->setFilter(value, filterCurrentColor(cell->el, value), filterLengthContext(cell->el));
             }
             return ev::undefined();
         });
 
-    b.accessor("lineDashOffset",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->lineDashOffset());
-            }
-            return ev::fromDouble(0.0);
-        },
-        [el](Value, std::span<const Value> a) -> Value {
-            if (liveCanvasSceneFor(el) && !a.empty()) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->setLineDashOffset(static_cast<float>(ev::toDouble(a[0])));
-            }
-            return ev::undefined();
-        });
+    cls.prop<&HostCanvas2DCell::lineDashOffsetGet, &HostCanvas2DCell::lineDashOffsetSet>("lineDashOffset");
+    cls.prop<&HostCanvas2DCell::canvasWidthGet>("canvasWidth");
+    cls.prop<&HostCanvas2DCell::canvasHeightGet>("canvasHeight");
 
-    b.accessor("canvasWidth",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->width());
-            }
-            return ev::fromDouble(0);
-        }, nullptr);
+    installCanvas2DPaths(cls);
 
-    b.accessor("canvasHeight",
-        [el](Value, std::span<const Value>) -> Value {
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                return ev::fromDouble(cs->height());
-            }
-            return ev::fromDouble(0);
-        }, nullptr);
-
-    installCanvas2DPaths(b, el);
-
-    b.def("fillText", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el) && a.size() >= 3) {
-            auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("fillText", 4, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        if (auto* cs = cell->scene(); cs && a.size() >= 3) {
             float maxWidth = -1.0f;
             if (a.size() >= 4 && !ev::isUndefined(a[3]) && !ev::isNull(a[3])) {
                 maxWidth = static_cast<float>(ev::toDouble(a[3]));
             }
-            cs->fillText(ev::toUtf8(a[0]), static_cast<float>(ev::toDouble(a[1])), static_cast<float>(ev::toDouble(a[2])), maxWidth);
+            cs->fillText(ev::toUtf8(a[0]), static_cast<float>(ev::toDouble(a[1])),
+                         static_cast<float>(ev::toDouble(a[2])), maxWidth);
         }
         return ev::undefined();
     });
 
-    b.def("strokeText", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el) && a.size() >= 3) {
-            auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("strokeText", 4, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        if (auto* cs = cell->scene(); cs && a.size() >= 3) {
             float maxWidth = -1.0f;
             if (a.size() >= 4 && !ev::isUndefined(a[3]) && !ev::isNull(a[3])) {
                 maxWidth = static_cast<float>(ev::toDouble(a[3]));
             }
-            cs->strokeText(ev::toUtf8(a[0]), static_cast<float>(ev::toDouble(a[1])), static_cast<float>(ev::toDouble(a[2])), maxWidth);
+            cs->strokeText(ev::toUtf8(a[0]), static_cast<float>(ev::toDouble(a[1])),
+                           static_cast<float>(ev::toDouble(a[2])), maxWidth);
         }
         return ev::undefined();
     });
 
-    b.def("measureText", 1, [el](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("measureText", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
         std::string s = a.empty() ? "" : ev::toUtf8(a[0]);
         canvas::CanvasTextMetrics m;
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            m = cs->measureText(s);
-        }
+        if (auto* cs = cell->scene()) m = cs->measureText(s);
         ObjectBuilder obj;
         obj.set("width", ev::fromDouble(m.width));
         obj.set("actualBoundingBoxLeft", ev::fromDouble(m.actualLeft));
@@ -638,11 +559,11 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return obj.get();
     });
 
-
-
-    b.def("setLineDash", 1, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.empty()) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("setLineDash", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs || a.empty()) return ev::undefined();
         std::vector<float> segs;
         if (ev::isObject(a[0])) {
             uint32_t len = 0;
@@ -654,24 +575,23 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
                 segs.push_back(static_cast<float>(ev::toDouble(ev::getElement(a[0], i))));
             }
         }
-        // Stored as given: getLineDash() answers the list the caller set, and
-        // the paint path (CanvasScene::applyStroke) is what doubles an odd
-        // list, so doubling here too would make the getter answer a list four
-        // times as long as the one set.
         cs->setLineDash(segs);
         return ev::undefined();
     });
 
-    b.def("getLineDash", 0, [el](Value, std::span<const Value>) -> Value {
-        if (!liveCanvasSceneFor(el)) return hostArrayOf(0, [](size_t) { return ev::undefined(); });
-        auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("getLineDash", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs) return hostArrayOf(0, [](size_t) { return ev::undefined(); });
         const auto& d = cs->lineDash();
         return hostArrayOf(d.size(), [&d](size_t i) { return ev::fromDouble(d[i]); });
     });
 
-    installCanvas2DTransformMethods(b, el, tracker);
+    installCanvas2DTransformMethods(cls);
 
-    b.def("createLinearGradient", 4, [](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("createLinearGradient", 4, [](Value self, std::span<const Value> a) -> Value {
+        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
         if (a.size() < 4) return ev::undefined();
         float x0 = static_cast<float>(ev::toDouble(a[0]));
         float y0 = static_cast<float>(ev::toDouble(a[1]));
@@ -680,7 +600,8 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return makeLinearGradientValue(x0, y0, x1, y1);
     });
 
-    b.def("createRadialGradient", 6, [](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("createRadialGradient", 6, [](Value self, std::span<const Value> a) -> Value {
+        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
         if (a.size() < 6) return ev::undefined();
         float x0 = static_cast<float>(ev::toDouble(a[0]));
         float y0 = static_cast<float>(ev::toDouble(a[1]));
@@ -691,23 +612,21 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return makeRadialGradientValue(x0, y0, r0, x1, y1, r1);
     });
 
-    b.def("createPattern", 2, [](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("createPattern", 2, [](Value self, std::span<const Value> a) -> Value {
+        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
         return createCanvasPatternValue(a);
     });
 
-    b.def("drawImage", 9, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.empty()) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        // Rooted: the source probes below may allocate (a property read by
-        // name), and each must see the value's current address.
+    cls.rawMethod("drawImage", 9, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs || a.empty()) return ev::undefined();
         const Rooted src(a[0]);
 
         const uint8_t* rgba = nullptr;
         int imgW = 0, imgH = 0;
         sk_sp<SkImage> skImg;
-        // The source's texture, uploading since it arrived (a big bitmap, a
-        // big decoded <img>): the replay samples it rather than uploading
-        // the raster image in the frame (render/gpu_image_upload.h).
         std::shared_ptr<render::GpuImageUpload> upload;
 
         if (auto* bmp = hostImageBitmapOfMut(src)) {
@@ -723,7 +642,6 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
                 imgH = bmp->height;
             }
         } else if (const HostImage* img = hostImageOf(src)) {
-            // The decoded picture by reference: no copy of a photo per draw.
             if (img && img->ok && (skImg = img->skImage())) {
                 imgW = skImg->width();
                 imgH = skImg->height();
@@ -779,13 +697,13 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return ev::undefined();
     });
 
-    b.def("getImageData", 4, [el](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("getImageData", 4, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
         int x = a.size() > 0 ? satCast<int>(ev::toDouble(a[0])) : 0;
         int y = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
         int w = a.size() > 2 ? satCast<int>(ev::toDouble(a[2])) : 1;
         int h = a.size() > 3 ? satCast<int>(ev::toDouble(a[3])) : 1;
-        // The spec's rectangle rules: a zero side is an IndexSizeError, and a
-        // negative one names the same rectangle from its other edge.
         if (w == 0 || h == 0) {
             return ev::throwValue(hostMakeDomError(
                 "IndexSizeError", "getImageData: the source width or height is 0"));
@@ -797,17 +715,13 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
                                        std::to_string(h) + " is larger than one ImageData can hold");
         }
         std::vector<uint8_t> pixels;
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            pixels = cs->getImageData(x, y, w, h);
-        }
-        if (pixels.empty()) {
-            pixels.resize(static_cast<size_t>(w) * h * 4, 0);
-        }
+        if (auto* cs = cell->scene()) pixels = cs->getImageData(x, y, w, h);
+        if (pixels.empty()) pixels.resize(static_cast<size_t>(w) * h * 4, 0);
         return makeImageDataValue(w, h, pixels.data());
     });
 
-    b.def("createImageData", 2, [](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("createImageData", 2, [](Value self, std::span<const Value> a) -> Value {
+        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
         int w = 1, h = 1;
         if (a.size() >= 2) {
             w = satCast<int>(ev::toDouble(a[0]));
@@ -816,8 +730,6 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             w = satCast<int>(ev::toDouble(ev::getProperty(a[0], "width")));
             h = satCast<int>(ev::toDouble(ev::getProperty(a[0], "height")));
         }
-        // createImageData(sw, sh): a zero side is an IndexSizeError, a
-        // negative one counts by its magnitude.
         if (w == 0 || h == 0) {
             return ev::throwValue(hostMakeDomError(
                 "IndexSizeError", "createImageData: the width or height is 0"));
@@ -831,11 +743,11 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return makeImageDataValue(w, h, nullptr);
     });
 
-    b.def("putImageData", 7, [el](Value, std::span<const Value> a) -> Value {
-        if (a.size() < 3 || !liveCanvasSceneFor(el)) return ev::undefined();
-        // Every read goes through a[0], a rooted argument slot: each
-        // getProperty may allocate (or run a getter), which leaves a copied
-        // Value naming the pre-collection address.
+    cls.rawMethod("putImageData", 7, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (a.size() < 3 || !cs) return ev::undefined();
         int dx = satCast<int>(ev::toDouble(a[1]));
         int dy = satCast<int>(ev::toDouble(a[2]));
         const bool dirty = a.size() >= 7;
@@ -846,12 +758,7 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         int w = satCast<int>(ev::toDouble(ev::getProperty(a[0], "width")));
         int h = satCast<int>(ev::toDouble(ev::getProperty(a[0], "height")));
         Value dataVal = ev::getProperty(a[0], "data");
-        // The byte pointer is heap-borrowed: nothing may allocate between
-        // here and the putImageData that copies it out.
         auto info = ev::typedArrayInfo(dataVal);
-        // width, height and data are three separate reads of whatever object
-        // the script passed, and the copy below reads width*height*4 bytes:
-        // a data array shorter than that is refused, never read past.
         if (info.data && w > 0 && h > 0 &&
             (!rgbaBufferFits(w, h) ||
              static_cast<uint64_t>(info.byteLength) < static_cast<uint64_t>(w) * h * 4)) {
@@ -859,7 +766,6 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
                                       "width*height*4 bytes");
         }
         if (info.data && w > 0 && h > 0) {
-            auto* cs = liveCanvasSceneFor(el);
             if (dirty) {
                 cs->putImageData(info.data, w, h, dx, dy, dirtyX, dirtyY, dirtyW, dirtyH);
             } else {
@@ -869,14 +775,46 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
         return ev::undefined();
     });
 
-    // Branded: `ctx instanceof CanvasRenderingContext2D` and
-    // `ctx.constructor.name`, which a canvas library sniffs before deciding
-    // it has a 2D context. The value handed back is the post-call address.
-    // The prototype is fetched in its own statement: the class installs
-    // lazily, and an allocation there would move the object after b.get()
-    // had already been read as the other argument.
-    Value proto = canvasRenderingContext2DHostClass().prototype();
-    return ev::setPrototype(b.get(), proto);
+    cls.install();
+}
+
+Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
+    ev::Persistent canvasRoot(canvasVal);
+    installCanvas2DContextClass();
+
+    auto tracker = std::make_shared<Canvas2DTransformTracker>();
+    auto styles = std::make_shared<Canvas2DCustomStyles>();
+    tracker->addSaveHook([styles]() {
+        styles->fillStack.emplace_back(styles->fill.get());
+        styles->strokeStack.emplace_back(styles->stroke.get());
+    });
+    tracker->addRestoreHook([styles]() {
+        if (!styles->fillStack.empty()) {
+            styles->fill.set(styles->fillStack.back().get());
+            styles->fillStack.pop_back();
+        }
+        if (!styles->strokeStack.empty()) {
+            styles->stroke.set(styles->strokeStack.back().get());
+            styles->strokeStack.pop_back();
+        }
+    });
+    if (auto* cs = liveCanvasSceneFor(el)) {
+        std::weak_ptr<Canvas2DTransformTracker> weakTracker = tracker;
+        std::weak_ptr<Canvas2DCustomStyles> weakStyles = styles;
+        cs->setResetHook([weakTracker, weakStyles]() {
+            if (auto t = weakTracker.lock()) t->reset();
+            if (auto s = weakStyles.lock()) s->reset();
+        });
+    }
+
+    auto* cell = new HostCanvas2DCell;
+    cell->el = el;
+    cell->tracker = std::move(tracker);
+    cell->styles = std::move(styles);
+
+    ObjectBuilder b(g_canvas2DContextClass.make(cell, canvas2dCellDtor, ev::Finalize::Deferred));
+    b.set("canvas", canvasRoot.get());
+    return b.get();
 }
 
 }  // namespace bro::bronze_host

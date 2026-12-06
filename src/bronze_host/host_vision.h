@@ -39,6 +39,8 @@
 
 #include "embed/embed.h"
 
+#include <brovisionml/image_input.h>
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -92,15 +94,27 @@ using VisionReleaseFn = std::function<void()>;
 // Synchronous when `onDone` is not a function: compute inline, return
 // build()'s value (or throw). Asynchronous when it is: return an AsyncHandle
 // with `.cancel()` and later call onDone(result, {cancelled, error?}).
-// `selfRef` is the model value, rooted for the life of an async job so a
-// collection cannot free the C++ the worker is reading.
+// `selfRef` is the model value and `inputRef` is any optional GpuTensor handle,
+// both rooted for the life of an async job so GC cannot free C++ memory the
+// worker is reading.
 Value runVisionOp(Value onDone, Value selfRef, VisionComputeFn compute,
-                  VisionBuildFn build, VisionReleaseFn release);
+                  VisionBuildFn build, VisionReleaseFn release,
+                  Value inputRef = ev::undefined());
 
-// Read an image input into RGBA8 pixels: accepts ImageBitmap, GpuTensor
-// ({ tensor, width, height } or square GpuTensor), ImageData, or typed array
-// formats handled by brovisionml::api::readImageInput.
+// Read an image input into a GPU-preserving ImageInput: accepts ImageBitmap,
+// GpuTensor ({ tensor, width, height } or square GpuTensor — stays GPU-resident
+// with zero CPU download!), ImageData, or file path formats handled by
+// brovisionml::api::readImageOrTensorInput.
+bool readVisionImageInput(Value v, brovisionml::ImageInput& out,
+                          Value* outKeepAliveVal, std::string& err,
+                          bool allow3chHost = false);
+
+// Legacy RGBA8 host reader wrapper over readVisionImageInput.
 bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, std::string& err);
+
+// Flushes any thread-local GPU stream commands on the JS thread before handing
+// a GPU-resident ImageInput to a background VisionJob worker thread.
+void syncVisionInputForWorker(const brovisionml::ImageInput& in);
 
 // `opts.onDone`, or undefined for a non-object / absent option bag.
 Value visionOnDone(Value opts);

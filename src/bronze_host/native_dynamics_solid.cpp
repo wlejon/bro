@@ -53,9 +53,9 @@ struct HostSolid {
         return *solid;
     }
 
-    void destroy() { solid.reset(); }
+    void destroy() noexcept { solid.reset(); }
 
-    int32_t groundGet() { return static_cast<int32_t>(Solid::kGround); }
+    int32_t groundGet() noexcept { return static_cast<int32_t>(Solid::kGround); }
 
     int32_t addBox(ev::Value o) {
         Solid& s = get("addBox");

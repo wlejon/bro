@@ -1,6 +1,8 @@
 #pragma once
 
+#include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_class.h"
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -58,6 +60,6 @@ private:
     std::vector<Hook> restoreHooks_;
 };
 
-void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::shared_ptr<Canvas2DTransformTracker> tracker);
+void installCanvas2DTransformMethods(ev::ClassBinding<HostCanvas2DCell>& cls);
 
 }  // namespace bro::bronze_host

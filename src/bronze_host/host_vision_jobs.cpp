@@ -28,6 +28,7 @@
 
 #include <brotensor/api.h>
 #include <brotensor/kernel_interop.h>
+#include <brotensor/runtime.h>
 #include <brotensor/tensor.h>
 
 #include <algorithm>
@@ -63,6 +64,7 @@ struct VisionJob {
     std::thread th;
     ev::Persistent onDone;
     ev::Persistent selfRef;
+    ev::Persistent inputRef;
     VisionBuildFn build;
     VisionReleaseFn release;
 
@@ -132,7 +134,11 @@ Value visionOnDone(Value opts) {
     return ev::getProperty(opts, "onDone");
 }
 
-bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, std::string& err) {
+bool readVisionImageInput(Value v, brovisionml::ImageInput& out,
+                          Value* outKeepAliveVal, std::string& err,
+                          bool allow3chHost) {
+    if (outKeepAliveVal) *outKeepAliveVal = ev::undefined();
+
     // 1. Engine ImageBitmap (straight-alpha RGBA8).
     if (const HostImageBitmap* bmp = hostImageBitmapOf(v)) {
         const uint8_t* px = bmp->rgba();
@@ -140,72 +146,39 @@ bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, s
             err = "ImageBitmap is closed or empty";
             return false;
         }
-        w = bmp->width;
-        h = bmp->height;
-        rgba.assign(px, px + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        const int w = bmp->width;
+        const int h = bmp->height;
+        std::vector<uint8_t> rgba(px, px + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        out = brovisionml::ImageInput::from_owned_host(std::move(rgba), w, h, 4);
         return true;
     }
 
-    // 2. GpuTensor directly or { tensor, width, height } (e.g. scene.captureTensor()).
-    brotensor::Tensor* tensor = brotensor::api::getTensorFromHandle(v);
-    int hintW = 0, hintH = 0;
-    if (!tensor && ev::isObject(v)) {
-        ev::Persistent objP(v);
-        Value tv = ev::getProperty(objP.get(), "tensor");
-        tensor = brotensor::api::getTensorFromHandle(tv);
-        if (tensor) {
-            Value wv = ev::getProperty(objP.get(), "width");
-            Value hv = ev::getProperty(objP.get(), "height");
-            if (ev::isNumber(wv)) hintW = static_cast<int>(ev::toDouble(wv));
-            if (ev::isNumber(hv)) hintH = static_cast<int>(ev::toDouble(hv));
-        }
+    // 2. GpuTensor (zero CPU download!), { tensor, width, height }, ImageData, or file path.
+    return brovisionml::api::readImageOrTensorInput(v, out, outKeepAliveVal, err, allow3chHost);
+}
+
+bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, std::string& err) {
+    brovisionml::ImageInput input;
+    if (!readVisionImageInput(v, input, nullptr, err)) return false;
+    w = input.width;
+    h = input.height;
+    if (!input.is_tensor() && input.channels == 4 && !input.owned_host.empty()) {
+        rgba = std::move(input.owned_host);
+        return true;
     }
-    if (tensor) {
-        if (tensor->cols != 4 || tensor->rows <= 0) {
-            err = "GpuTensor image input must have shape [width*height, 4]";
-            return false;
-        }
-        const int npix = tensor->rows;
-        if (hintW > 0 && hintH > 0) {
-            if (hintW * hintH != npix) {
-                err = "GpuTensor pixel count does not match width*height";
-                return false;
-            }
-            w = hintW;
-            h = hintH;
-        } else {
-            const int side = static_cast<int>(std::lround(std::sqrt(static_cast<double>(npix))));
-            if (side <= 0 || side * side != npix) {
-                err = "GpuTensor image input requires { tensor, width, height } for non-square frames";
-                return false;
-            }
-            w = h = side;
-        }
-        if (tensor->dtype == brotensor::Dtype::INT8) {
-            rgba.resize(static_cast<size_t>(npix) * 4);
-            if (!brotensor::interop::copy_bytes_from_tensor(*tensor, rgba.data(), rgba.size(), &err)) {
-                return false;
-            }
-            return true;
-        }
-        if (tensor->dtype == brotensor::Dtype::FP32) {
-            std::vector<float> fp(static_cast<size_t>(npix) * 4);
-            if (!brotensor::interop::copy_bytes_from_tensor(*tensor, fp.data(), fp.size() * sizeof(float), &err)) {
-                return false;
-            }
-            rgba.resize(fp.size());
-            for (size_t i = 0; i < fp.size(); ++i) {
-                const float clamped = std::clamp(fp[i], 0.0f, 1.0f);
-                rgba[i] = static_cast<uint8_t>(std::lround(clamped * 255.0f));
-            }
-            return true;
-        }
-        err = "GpuTensor image input must use dtype 'u8' (INT8) or 'f32' (FP32)";
+    try {
+        brovisionml::extract_rgba8_host(input, rgba);
+        return true;
+    } catch (const std::exception& e) {
+        err = e.what();
         return false;
     }
+}
 
-    // 3. brovisionml's standard ImageData / typed-array / object reader.
-    return brovisionml::api::readImageInput(v, rgba, w, h, err);
+void syncVisionInputForWorker(const brovisionml::ImageInput& in) {
+    if (in.is_tensor() && in.tensor->device != brotensor::Device::CPU) {
+        brotensor::sync(in.tensor->device);
+    }
 }
 
 bool visionMarkBusy(const void* model) {
@@ -218,7 +191,8 @@ void visionClearBusy(const void* model) {
 }
 
 Value runVisionOp(Value onDone, Value selfRef, VisionComputeFn compute,
-                  VisionBuildFn build, VisionReleaseFn release) {
+                  VisionBuildFn build, VisionReleaseFn release,
+                  Value inputRef) {
     if (!ev::isFunction(onDone)) {
         // Synchronous: the same compute and the same builder, inline. A
         // throwing model is a thrown JS error, as it was before the job
@@ -245,6 +219,7 @@ Value runVisionOp(Value onDone, Value selfRef, VisionComputeFn compute,
     job->work = std::make_shared<VisionWork>();
     job->onDone = ev::Persistent(onDone);
     job->selfRef = ev::Persistent(selfRef);
+    job->inputRef = ev::Persistent(inputRef);
     job->build = std::move(build);
     job->release = std::move(release);
 

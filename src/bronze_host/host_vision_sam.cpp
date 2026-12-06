@@ -89,9 +89,7 @@ std::vector<std::array<float, 4>> readBoxes(Value v) {
 
 struct SamSetImageJob {
     bvm::SamWrapper* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 0;
-    int inH = 0;
+    brovisionml::ImageInput input;
     bool live = false;
 };
 
@@ -105,14 +103,16 @@ Value samSetImage(Value thisIn, std::span<const Value> args) {
 
     auto job = std::make_shared<SamSetImageJob>();
     job->w = w;
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &keep, err)) {
         return ev::throwTypeError(std::string("setImage: ") + err);
     }
+    ev::Persistent inputKeep(keep);
     // The sibling records the geometry before the encode, so a segment()
     // that arrives with no weights still knows the frame it is talking about.
-    w->imageW = job->inW;
-    w->imageH = job->inH;
+    w->imageW = job->input.width;
+    w->imageH = job->input.height;
     w->hasImage = true;
     job->live = w->loaded && w->sam;
 
@@ -120,16 +120,17 @@ Value samSetImage(Value thisIn, std::span<const Value> args) {
     Value opts = args.size() > 1 ? args[1] : ev::undefined();
     ev::Persistent optsRoot(opts);
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         if (!job->live) return;
         brotensor::DeviceScope scope(job->w->device);
-        job->w->sam->set_image(job->rgba.data(), job->inW, job->inH, 4);
+        job->w->sam->set_image(job->input);
     };
     auto build = []() -> Value { return ev::undefined(); };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -231,9 +232,7 @@ Value samSegment(Value thisIn, std::span<const Value> args) {
 
 struct SamEverythingJob {
     bvm::SamWrapper* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 0;
-    int inH = 0;
+    brovisionml::ImageInput input;
     brovisionml::sam::AmgConfig cfg;
     std::vector<brovisionml::sam::GeneratedMask> masks;
 };
@@ -248,10 +247,12 @@ Value samSegmentEverything(Value thisIn, std::span<const Value> args) {
 
     auto job = std::make_shared<SamEverythingJob>();
     job->w = w;
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->input, &keep, err)) {
         return ev::throwTypeError(std::string("segmentEverything: ") + err);
     }
+    ev::Persistent inputKeep(keep);
 
     Value opts = args.size() > 1 ? args[1] : ev::undefined();
     ev::Persistent optsRoot(opts);
@@ -270,18 +271,19 @@ Value samSegmentEverything(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "segmentEverything")
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
         brovisionml::sam::AutomaticMaskGenerator gen(*job->w->sam, job->cfg);
-        job->masks = gen.generate(job->rgba.data(), job->inW, job->inH, 4);
+        job->masks = gen.generate(job->input);
     };
 
     auto build = [job]() -> Value {
         // generate() leaves its own image cached on the model.
         job->w->hasImage = true;
-        job->w->imageW = job->inW;
-        job->w->imageH = job->inH;
+        job->w->imageW = job->input.width;
+        job->w->imageH = job->input.height;
         ev::Persistent arr(hostArrayOf(job->masks.size(), [&job](std::size_t i) -> Value {
             const auto& gm = job->masks[i];
             ev::Persistent bmp(
@@ -313,15 +315,15 @@ Value samSegmentEverything(Value thisIn, std::span<const Value> args) {
         }));
 
         ObjectBuilder res;
-        res.set("width", ev::fromDouble(job->inW));
-        res.set("height", ev::fromDouble(job->inH));
+        res.set("width", ev::fromDouble(job->input.width));
+        res.set("height", ev::fromDouble(job->input.height));
         res.set("masks", arr.get());
         return res.get();
     };
 
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 }  // namespace

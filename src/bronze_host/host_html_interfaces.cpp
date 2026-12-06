@@ -1,6 +1,7 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
 #include "bronze_host/host_shadow_dom.h"
 #include "bronze_host/host_template.h"
@@ -241,7 +242,6 @@ HostClass g_mathMLElementClass;
 // Platform brands for objects the host builds as plain objects — the 2D
 // context, drag / clipboard dataTransfer, AudioDestinationNode — so
 // `ctx instanceof CanvasRenderingContext2D` holds and the names exist.
-HostClass g_canvas2DContextClass;
 HostClass g_dataTransferClass;
 HostClass g_audioDestinationNodeClass;
 
@@ -483,7 +483,7 @@ void installHtmlInterfaces() {
     g_mathMLElementClass.inherit(g_elementClass);
 
     // 8. Platform brands
-    g_canvas2DContextClass.install("CanvasRenderingContext2D", 0, illegalConstructor, nullptr);
+    installCanvas2DContextClass();
     g_dataTransferClass.install("DataTransfer", 0, illegalConstructor, nullptr);
     g_audioDestinationNodeClass.install("AudioDestinationNode", 0, illegalConstructor, nullptr);
     installPath2DClass();

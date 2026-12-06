@@ -420,8 +420,24 @@ Value wrapDynamic(webgl::WebGL2RenderingContext* c, const DynamicParameter& d) {
 
 } // namespace
 
-void installWebGLQueries(ObjectBuilder& b) {
-    defMethod(b, "getParameter", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+void WebGLContextCell::waitSync(Value sync, double flags, double timeout) noexcept {
+    if (auto* cl = client(context)) {
+        const double timeoutNs = webglNum(timeout);
+        cl->waitSync(idOf(sync, WebGLCell::Sync), webglU32(flags), timeoutNs);
+    }
+}
+
+void WebGLContextCell::beginQuery(double target, Value query) noexcept {
+    if (auto* cl = client(context)) cl->beginQuery(webglU32(target), idOf(query, WebGLCell::Query));
+}
+
+void WebGLContextCell::endQuery(double target) noexcept {
+    if (auto* cl = client(context)) cl->endQuery(webglU32(target));
+}
+
+template <HostClass* HcPtr>
+void installWebGLQueries(WebGLProtoBinder<HcPtr>& b) {
+    b.raw("getParameter", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         GLenum pname = u32At(a, 0);
@@ -473,7 +489,7 @@ void installWebGLQueries(ObjectBuilder& b) {
     // getExtension: the extension's object (its constants, and methods for
     // the few that have them), the same one on every call; null when the
     // extension is not supported or the context is lost.
-    defMethod(b, "getExtension", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getExtension", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value nameV = argAt(a, 0);
         if (ev::isObject(nameV) || !client(c)) return ev::null();
         std::string name = ev::toUtf8(nameV);
@@ -483,7 +499,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         return webglExtension(c, name, [c, &name] { return makeExtension(c, name); });
     });
 
-    defMethod(b, "getIndexedParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getIndexedParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl || a.size() < 2) return ev::null();
         uint32_t pname = u32At(a, 0);
@@ -507,7 +523,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         }
     });
 
-    defMethod(b, "getSupportedExtensions", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("getSupportedExtensions", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         if (!client(c)) return ev::null();
         const std::vector<std::string>& exts = c->caps().extensions;
         return hostArrayOf(exts.size(), [&exts](size_t i) {
@@ -516,7 +532,7 @@ void installWebGLQueries(ObjectBuilder& b) {
     });
 
     // The caps' precisions (every one is highp).
-    defMethod(b, "getShaderPrecisionFormat", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getShaderPrecisionFormat", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (!client(c)) return ev::null();
         const GLenum type = u32At(a, 1);
         const bool integer = type >= 0x8DF3 && type <= 0x8DF5;  // LOW_INT .. HIGH_INT
@@ -528,12 +544,12 @@ void installWebGLQueries(ObjectBuilder& b) {
         return o.get();
     });
 
-    defMethod(b, "isContextLost", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("isContextLost", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         return ev::fromBool(c->isContextLost());
     });
 
     // What the context was granted (webgl::ContextAttributes).
-    defMethod(b, "getContextAttributes", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("getContextAttributes", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         if (c->isContextLost()) return ev::null();
         const webgl::ContextAttributes& at = c->attributes();
         using PP = webgl::ContextAttributes::PowerPreference;
@@ -555,20 +571,20 @@ void installWebGLQueries(ObjectBuilder& b) {
     });
 
     // --- WebGLSync: answered by the client, never the backend ---
-    defMethod(b, "fenceSync", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("fenceSync", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         if (!cl->fenceSync(id, u32At(a, 0), u32At(a, 1))) return ev::null();
         return webglObject(c, WebGLCell::Sync, id);
     });
-    defMethod(b, "deleteSync", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteSync", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Sync);
         if (auto* cl = client(c)) cl->dropFence(id);
         forgetWebGLObject(c, WebGLCell::Sync, id);
         return ev::undefined();
     });
-    defMethod(b, "clientWaitSync", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("clientWaitSync", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::fromDouble(0x911D);  // WAIT_FAILED
         const double timeoutNs = numAt(a, 2);
@@ -578,51 +594,35 @@ void installWebGLQueries(ObjectBuilder& b) {
         }
         return ev::fromDouble(cl->clientWaitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), timeoutNs));
     });
-    defMethod(b, "waitSync", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) {
-            const double timeoutNs = numAt(a, 2);
-            if (std::isnan(timeoutNs)) {
-                cl->syntheticError(GL_INVALID_VALUE);
-                return ev::undefined();
-            }
-            cl->waitSync(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), timeoutNs);
-        }
-        return ev::undefined();
-    });
-    defMethod(b, "getSyncParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::waitSync>("waitSync");
+    b.raw("getSyncParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         GLint v = 0;
         if (!cl || !cl->getSyncParameter(idOf(argAt(a, 0), WebGLCell::Sync), u32At(a, 1), v)) return ev::null();
         return ev::fromDouble(v);
     });
-    defMethod(b, "isSync", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("isSync", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         return ev::fromBool(cl && cl->isFence(idOf(argAt(a, 0), WebGLCell::Sync)));
     });
 
     // --- WebGLQuery: status and result from what the replay published ---
-    defMethod(b, "createQuery", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createQuery", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->createQuery(id);
         return webglObject(c, WebGLCell::Query, id);
     });
-    defMethod(b, "deleteQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Query);
         if (auto* cl = client(c)) cl->deleteQuery(id);
         forgetWebGLObject(c, WebGLCell::Query, id);
         return ev::undefined();
     });
-    defMethod(b, "beginQuery", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->beginQuery(u32At(a, 0), idOf(argAt(a, 1), WebGLCell::Query));
-        return ev::undefined();
-    });
-    defMethod(b, "endQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->endQuery(u32At(a, 0));
-        return ev::undefined();
-    });
-    defMethod(b, "getQuery", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::beginQuery>("beginQuery");
+    b.template method<&WebGLContextCell::endQuery>("endQuery");
+    b.raw("getQuery", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLenum target = u32At(a, 0), pname = u32At(a, 1);
@@ -635,7 +635,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         return webglObject(c, WebGLCell::Query,
                            cl->sync([target](WebGLBackend& gl) { return gl.currentQuery(target); }));
     });
-    defMethod(b, "getQueryParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getQueryParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Query);
@@ -657,14 +657,14 @@ void installWebGLQueries(ObjectBuilder& b) {
         if (pname == GL_QUERY_RESULT_AVAILABLE) return ev::fromBool(v != 0);
         return ev::fromDouble(static_cast<double>(v));
     });
-    defMethod(b, "isQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("isQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Query);
         return ev::fromBool(cl && cl->sync([id](WebGLBackend& gl) { return gl.isQuery(id); }) != GL_FALSE);
     });
 
     // --- Internalformat ---
-    defMethod(b, "getInternalformatParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getInternalformatParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         GLenum target = u32At(a, 0);
@@ -679,7 +679,7 @@ void installWebGLQueries(ObjectBuilder& b) {
     });
 
     // --- WebGL2 parameter queries: round trips ---
-    defMethod(b, "getTexParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getTexParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (webgl1Refuses(c, WebGL1Enum::TextureTarget, u32At(a, 0)) ||
             webgl1Refuses(c, WebGL1Enum::TexParameter, u32At(a, 1)))
             return ev::null();
@@ -695,7 +695,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         }
     });
 
-    defMethod(b, "getFramebufferAttachmentParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getFramebufferAttachmentParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLenum target = u32At(a, 0), attachment = u32At(a, 1), pname = u32At(a, 2);
         WebGLBackend::AttachmentParameter p;
@@ -710,7 +710,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         return ev::fromDouble(p.value);
     });
 
-    defMethod(b, "getRenderbufferParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getRenderbufferParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLenum target = u32At(a, 0), pname = u32At(a, 1);
         return cl ? ev::fromDouble(
@@ -718,7 +718,7 @@ void installWebGLQueries(ObjectBuilder& b) {
                   : ev::null();
     });
 
-    defMethod(b, "getBufferParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getBufferParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLenum target = u32At(a, 0), pname = u32At(a, 1);
         GLint v = 0;
@@ -727,7 +727,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         return ev::fromDouble(v);
     });
 
-    defMethod(b, "getVertexAttrib", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getVertexAttrib", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLuint index = u32At(a, 0);
         const GLenum pname = u32At(a, 1);
@@ -737,7 +737,7 @@ void installWebGLQueries(ObjectBuilder& b) {
         return glValue(c, v);
     });
 
-    defMethod(b, "getVertexAttribOffset", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getVertexAttribOffset", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const GLuint index = u32At(a, 0);
         const GLenum pname = u32At(a, 1);
@@ -746,7 +746,7 @@ void installWebGLQueries(ObjectBuilder& b) {
                : 0);
     });
 
-    defMethod(b, "getUniform", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getUniform", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const webgl::WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
         const webgl::WebGLUniformLocation loc = locOf(argAt(a, 1));
@@ -757,12 +757,15 @@ void installWebGLQueries(ObjectBuilder& b) {
 
     // --- WebXR ---
     // There is no XR device, so makeXRCompatible rejects with AbortError.
-    defMethod(b, "makeXRCompatible", 0, [](webgl::WebGL2RenderingContext*, std::span<const Value>) {
+    b.raw("makeXRCompatible", 0, [](webgl::WebGL2RenderingContext*, std::span<const Value>) {
         ev::Persistent p{ev::createPromise()};
         ev::Persistent err{hostMakeDomError("AbortError", "WebXR is not supported")};
         ev::rejectPromise(p.get(), err.get());
         return p.get();
     });
 }
+
+template void installWebGLQueries<&g_webgl2RenderingContextClass>(WebGLProtoBinder<&g_webgl2RenderingContextClass>&);
+template void installWebGLQueries<&g_webglRenderingContextClass>(WebGLProtoBinder<&g_webglRenderingContextClass>&);
 
 }  // namespace bro::bronze_host

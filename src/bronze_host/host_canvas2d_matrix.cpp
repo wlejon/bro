@@ -117,10 +117,56 @@ Value Canvas2DTransformTracker::toDOMMatrixValue() const {
     return makeHostMatrix2DValue(current_.a, current_.b, current_.c, current_.d, current_.e, current_.f);
 }
 
-void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::shared_ptr<Canvas2DTransformTracker> tracker) {
-    b.def("isPointInPath", 2, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.empty()) return ev::fromBool(false);
-        auto* cs = liveCanvasSceneFor(el);
+void HostCanvas2DCell::save() noexcept {
+    if (tracker) tracker->save();
+    if (auto* cs = scene()) cs->save();
+}
+
+void HostCanvas2DCell::restore() noexcept {
+    if (tracker) tracker->restore();
+    if (auto* cs = scene()) cs->restore();
+}
+
+void HostCanvas2DCell::translate(double tx, double ty) noexcept {
+    if (!std::isfinite(tx) || !std::isfinite(ty)) return;
+    if (tracker) tracker->translate(tx, ty);
+    if (auto* cs = scene()) cs->translate(static_cast<float>(tx), static_cast<float>(ty));
+}
+
+void HostCanvas2DCell::scale(double sx, double sy) noexcept {
+    if (!std::isfinite(sx) || !std::isfinite(sy)) return;
+    if (tracker) tracker->scale(sx, sy);
+    if (auto* cs = scene()) cs->scale(static_cast<float>(sx), static_cast<float>(sy));
+}
+
+void HostCanvas2DCell::rotate(double angle) noexcept {
+    if (!std::isfinite(angle)) return;
+    if (tracker) tracker->rotate(angle);
+    if (auto* cs = scene()) cs->rotate(static_cast<float>(angle));
+}
+
+void HostCanvas2DCell::transform(double a, double b, double c, double d, double e, double f) noexcept {
+    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c) ||
+        !std::isfinite(d) || !std::isfinite(e) || !std::isfinite(f)) return;
+    if (tracker) tracker->transform(a, b, c, d, e, f);
+    if (auto* cs = scene()) {
+        cs->transform(static_cast<float>(a), static_cast<float>(b),
+                      static_cast<float>(c), static_cast<float>(d),
+                      static_cast<float>(e), static_cast<float>(f));
+    }
+}
+
+void HostCanvas2DCell::resetTransform() noexcept {
+    if (tracker) tracker->resetTransform();
+    if (auto* cs = scene()) cs->resetTransform();
+}
+
+void installCanvas2DTransformMethods(ev::ClassBinding<HostCanvas2DCell>& cls) {
+    cls.rawMethod("isPointInPath", 2, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs || a.empty()) return ev::fromBool(false);
         HostCanvasPath2D* path = hostCanvasPath2DOf(a[0]);
         size_t argIdx = path ? 1 : 0;
         if (a.size() < argIdx + 2) return ev::fromBool(false);
@@ -131,7 +177,7 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             fillRule = ev::toUtf8(a[argIdx + 2]);
         }
         double localX = x, localY = y;
-        if (!tracker->current().invert(x, y, localX, localY)) {
+        if (cell->tracker && !cell->tracker->current().invert(x, y, localX, localY)) {
             return ev::fromBool(false);
         }
         bool in = false;
@@ -145,75 +191,22 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
         return ev::fromBool(in);
     });
 
-    b.def("save", 0, [el, tracker](Value, std::span<const Value>) -> Value {
-        tracker->save();
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->save();
-        }
-        return ev::undefined();
-    });
+    cls.method<&HostCanvas2DCell::save>("save");
+    cls.method<&HostCanvas2DCell::restore>("restore");
+    cls.method<&HostCanvas2DCell::translate>("translate");
+    cls.method<&HostCanvas2DCell::scale>("scale");
+    cls.method<&HostCanvas2DCell::rotate>("rotate");
 
-    b.def("restore", 0, [el, tracker](Value, std::span<const Value>) -> Value {
-        tracker->restore();
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->restore();
-        }
-        return ev::undefined();
-    });
-
-    b.def("translate", 2, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (a.size() >= 2) {
-            double tx = ev::toDouble(a[0]);
-            double ty = ev::toDouble(a[1]);
-            tracker->translate(tx, ty);
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->translate(static_cast<float>(tx), static_cast<float>(ty));
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("scale", 2, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (a.size() >= 2) {
-            double sx = ev::toDouble(a[0]);
-            double sy = ev::toDouble(a[1]);
-            tracker->scale(sx, sy);
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->scale(static_cast<float>(sx), static_cast<float>(sy));
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("rotate", 1, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (a.size() >= 1) {
-            double angle = ev::toDouble(a[0]);
-            tracker->rotate(angle);
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->rotate(static_cast<float>(angle));
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("setTransform", 6, [el, tracker](Value, std::span<const Value> a) -> Value {
+    cls.rawMethod("setTransform", 6, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* tracker = cell->tracker.get();
         if (a.empty()) {
-            tracker->resetTransform();
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->resetTransform();
-            }
+            if (tracker) tracker->resetTransform();
+            if (auto* cs = cell->scene()) cs->resetTransform();
             return ev::undefined();
         }
         if (a.size() == 1 && ev::isObject(a[0])) {
-            // Each getProperty may allocate (or run a getter), so every read
-            // goes through the rooted argument slot a[0] and is reduced to a
-            // number before the next one.
             auto member = [&a](const char* key, bool& present) {
                 Value v = ev::getProperty(a[0], key);
                 present = ev::isNumber(v);
@@ -227,9 +220,8 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             const double me = member("e", unused);
             const double mf = member("f", unused);
             if (hasA && hasD) {
-                tracker->setTransform(ma, mb, mc, md, me, mf);
-                if (liveCanvasSceneFor(el)) {
-                    auto* cs = liveCanvasSceneFor(el);
+                if (tracker) tracker->setTransform(ma, mb, mc, md, me, mf);
+                if (auto* cs = cell->scene()) {
                     cs->setTransform(static_cast<float>(ma), static_cast<float>(mb),
                                      static_cast<float>(mc), static_cast<float>(md),
                                      static_cast<float>(me), static_cast<float>(mf));
@@ -244,53 +236,27 @@ void installCanvas2DTransformMethods(ObjectBuilder& b, dom::Element* el, std::sh
             double md = ev::toDouble(a[3]);
             double me = ev::toDouble(a[4]);
             double mf = ev::toDouble(a[5]);
-            tracker->setTransform(ma, mb, mc, md, me, mf);
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
+            if (tracker) tracker->setTransform(ma, mb, mc, md, me, mf);
+            if (auto* cs = cell->scene()) {
                 cs->setTransform(static_cast<float>(ma), static_cast<float>(mb),
                                  static_cast<float>(mc), static_cast<float>(md),
                                  static_cast<float>(me), static_cast<float>(mf));
             }
         } else {
-            tracker->resetTransform();
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->resetTransform();
-            }
+            if (tracker) tracker->resetTransform();
+            if (auto* cs = cell->scene()) cs->resetTransform();
         }
         return ev::undefined();
     });
 
-    b.def("resetTransform", 0, [el, tracker](Value, std::span<const Value>) -> Value {
-        tracker->resetTransform();
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->resetTransform();
-        }
-        return ev::undefined();
-    });
+    cls.method<&HostCanvas2DCell::resetTransform>("resetTransform");
+    cls.method<&HostCanvas2DCell::transform>("transform");
 
-    b.def("transform", 6, [el, tracker](Value, std::span<const Value> a) -> Value {
-        if (a.size() >= 6) {
-            double ma = ev::toDouble(a[0]);
-            double mb = ev::toDouble(a[1]);
-            double mc = ev::toDouble(a[2]);
-            double md = ev::toDouble(a[3]);
-            double me = ev::toDouble(a[4]);
-            double mf = ev::toDouble(a[5]);
-            tracker->transform(ma, mb, mc, md, me, mf);
-            if (liveCanvasSceneFor(el)) {
-                auto* cs = liveCanvasSceneFor(el);
-                cs->transform(static_cast<float>(ma), static_cast<float>(mb),
-                              static_cast<float>(mc), static_cast<float>(md),
-                              static_cast<float>(me), static_cast<float>(mf));
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("getTransform", 0, [tracker](Value, std::span<const Value>) -> Value {
-        return tracker->toDOMMatrixValue();
+    cls.rawMethod("getTransform", 0, [](Value self, std::span<const Value>) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        return cell->tracker ? cell->tracker->toDOMMatrixValue()
+                             : makeHostMatrix2DValue(1, 0, 0, 1, 0, 0);
     });
 }
 

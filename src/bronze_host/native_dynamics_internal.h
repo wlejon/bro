@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bronze_host/host_numeric.h"
 #include "dynamics/structure.h"
 #include "dynamics/world.h"
 #include "embed/embed_bind.h"
@@ -14,25 +15,27 @@ namespace bro::bronze_host {
 
 namespace dynamics_detail {
 
-inline std::uint32_t rawId(int32_t v) {
+inline std::uint32_t rawId(int32_t v) noexcept {
     return v < 0 ? bro::dynamics::kWorld : static_cast<std::uint32_t>(v);
 }
 
-inline int32_t namedId(std::uint32_t id) {
+inline int32_t namedId(std::uint32_t id) noexcept {
     return id == bro::dynamics::kWorld ? -1 : static_cast<int32_t>(id);
 }
 
 // The world named `id` on this thread, its step in flight (World::stepAsync) waited for:
 // every use of a world from script goes through here, so none races its step.
-bro::dynamics::World* worldOf(int32_t id);
+bro::dynamics::World* worldOf(int32_t id) noexcept;
 // The same without waiting: only for asking whether it is stepping.
-bro::dynamics::World* worldInFlightOf(int32_t id);
-bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId);
+bro::dynamics::World* worldInFlightOf(int32_t id) noexcept;
+bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) noexcept;
 
 bronze::embed::Value makeF32Array(const std::vector<float>& v);
 bronze::embed::Value makeI32Array(const std::vector<int32_t>& v);
 std::vector<float> readF32List(bronze::embed::Value v, const char* what);
 std::vector<int32_t> readI32List(bronze::embed::Value v, const char* what);
+double readNumProp(bronze::embed::Value obj, const char* key, double fallback);
+int32_t readIntProp(bronze::embed::Value obj, const char* key, int32_t fallback);
 bool readVec3(bronze::embed::Value v, float out[3]);
 bool readQuat(bronze::embed::Value v, float out[4]);
 uint32_t parseLayers(bronze::embed::Value obj);
@@ -50,7 +53,7 @@ struct HostDynamicsStructure {
     HostDynamicsStructure(int32_t w, int32_t s) : worldId(w), structureId(s) {}
     ~HostDynamicsStructure() { delete cachedCells; }
 
-    void destroy();
+    void destroy() noexcept;
     bronze::embed::Value cellsGet();
     bronze::embed::Value state();
     bronze::embed::Value moved();
@@ -67,7 +70,7 @@ struct HostDynamicsStructure {
     bronze::embed::Value dents(std::optional<double> from);
     bool open(int32_t member, bronze::embed::Value center, bronze::embed::Value half);
     bronze::embed::Value openings(std::optional<double> from);
-    void drop(int32_t body);
+    void drop(int32_t body) noexcept;
     bronze::embed::Value countsGet();
 };
 
@@ -81,7 +84,7 @@ struct HostStructurePlan {
 
     // The plan, waited for if it is not made yet.
     std::shared_ptr<const bro::dynamics::StructurePlan> get();
-    bool readyGet();
+    bool readyGet() noexcept;
     bronze::embed::Value cellsGet();
 };
 
@@ -93,7 +96,7 @@ struct HostDynamicsWorld {
 
     explicit HostDynamicsWorld(std::optional<bronze::embed::Value> options);
 
-    void destroy();
+    void destroy() noexcept;
     void setGravity(bronze::embed::Value g);
     int32_t addBox(bronze::embed::Value o);
     int32_t addSphere(bronze::embed::Value o);
@@ -103,31 +106,31 @@ struct HostDynamicsWorld {
     int32_t addMesh(bronze::embed::Value o);
     int32_t addCompound(bronze::embed::Value o);
     int32_t addHeightField(bronze::embed::Value o);
-    void removeBody(int32_t body);
-    bool hasBody(int32_t body);
-    bronze::embed::Value maxSpeedGet() { return bronze::embed::undefined(); }
-    void maxSpeedSet(double speed);
-    bronze::embed::Value hitSpeedGet() { return bronze::embed::undefined(); }
-    void hitSpeedSet(double speed);
-    void setWorkers(int32_t n);
+    void removeBody(int32_t body) noexcept;
+    bool hasBody(int32_t body) noexcept;
+    bronze::embed::Value maxSpeedGet() noexcept { return bronze::embed::undefined(); }
+    void maxSpeedSet(double speed) noexcept;
+    bronze::embed::Value hitSpeedGet() noexcept { return bronze::embed::undefined(); }
+    void hitSpeedSet(double speed) noexcept;
+    void setWorkers(int32_t n) noexcept;
     int32_t addJoint(bronze::embed::Value o);
-    void removeJoint(int32_t joint);
-    bool hasJoint(int32_t joint);
+    void removeJoint(int32_t joint) noexcept;
+    bool hasJoint(int32_t joint) noexcept;
     bronze::embed::Value jointLoad(int32_t joint);
     void setJointMotor(int32_t joint, double speed, std::optional<double> maxEffort,
-                       std::optional<bool> enabled);
+                       std::optional<bool> enabled) noexcept;
     void setJointTarget(int32_t joint, double target, std::optional<double> hertz,
                         std::optional<double> damping, std::optional<double> maxEffort,
-                        std::optional<bool> enabled);
+                        std::optional<bool> enabled) noexcept;
     void setJointRotation(int32_t joint, bronze::embed::Value rotation, std::optional<double> hertz,
                           std::optional<double> damping, std::optional<double> maxTorque,
                           std::optional<bool> enabled);
-    void setJointLimits(int32_t joint, double lower, double upper, std::optional<bool> enabled);
+    void setJointLimits(int32_t joint, double lower, double upper, std::optional<bool> enabled) noexcept;
     bronze::embed::Value jointState(int32_t joint);
-    void step(std::optional<double> dt, std::optional<int32_t> substeps);
-    void stepAsync(std::optional<double> dt, std::optional<int32_t> substeps);
-    void join();
-    bool steppingGet();
+    void step(double dt, double substeps) noexcept;
+    void stepAsync(double dt, double substeps) noexcept;
+    void join() noexcept;
+    bool steppingGet() noexcept;
     bronze::embed::Value pose(int32_t body);
     void setPose(int32_t body, bronze::embed::Value poseVal);
     bronze::embed::Value velocity(int32_t body);
@@ -136,10 +139,10 @@ struct HostDynamicsWorld {
     void applyImpulse(int32_t body, bronze::embed::Value impulse, bronze::embed::Value at);
     void applyForce(int32_t body, bronze::embed::Value force, bronze::embed::Value at);
     void applyTorque(int32_t body, bronze::embed::Value torque);
-    double mass(int32_t body);
+    double mass(int32_t body) noexcept;
     void moveTo(int32_t body, bronze::embed::Value poseVal, std::optional<double> dt);
-    void wake(int32_t body);
-    void setFilter(int32_t body, double layers, double mask);
+    void wake(int32_t body) noexcept;
+    void setFilter(int32_t body, double layers, double mask) noexcept;
     bronze::embed::Value moved();
     bronze::embed::Value broken();
     bronze::embed::Value touched();
@@ -155,10 +158,13 @@ struct HostDynamicsWorld {
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
 };
 
-inline thread_local bronze::embed::HostClass g_dynamicsWorldClass;
-inline thread_local bronze::embed::HostClass g_dynamicsStructureClass;
-inline thread_local bronze::embed::HostClass g_dynamicsPlanClass;
-inline thread_local bronze::embed::HostClass g_dynamicsSolidClass;
+// HostClass stores per-realm slots internally in a thread_local table while
+// rtRegisterHostBrand is process-wide, so HostClass instances must have static
+// (not thread_local) storage duration across main thread and Workers.
+inline bronze::embed::HostClass g_dynamicsWorldClass;
+inline bronze::embed::HostClass g_dynamicsStructureClass;
+inline bronze::embed::HostClass g_dynamicsPlanClass;
+inline bronze::embed::HostClass g_dynamicsSolidClass;
 struct HostSolid;
 
 void installDynamicsStructureClass();

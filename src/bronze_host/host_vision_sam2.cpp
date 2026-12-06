@@ -50,8 +50,7 @@ const void* busyKey(const std::shared_ptr<brovisionml::Sam2>& sam) { return sam.
 struct SetImageJob {
     std::shared_ptr<brovisionml::Sam2> sam;
     brotensor::Device device = brotensor::Device::CPU;
-    std::vector<uint8_t> rgba;
-    int w = 0, h = 0;
+    brovisionml::ImageInput input;
 };
 
 Value sam2SetImage(Value thisIn, std::span<const Value> args) {
@@ -60,9 +59,11 @@ Value sam2SetImage(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("Sam2.prototype.setImage: not a Sam2 instance");
     if (args.empty()) return ev::throwTypeError("setImage(image, opts?): image is required");
     auto job = std::make_shared<SetImageJob>();
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->w, job->h, err))
+    if (!readVisionImageInput(args[0], job->input, &keep, err))
         return ev::throwTypeError("setImage: " + err);
+    ev::Persistent inputKeep(keep);
     if (!(w->loaded && w->sam)) return ev::throwError("Sam2.setImage: model is not loaded");
     job->sam = w->sam;
     job->device = w->device;
@@ -71,13 +72,15 @@ Value sam2SetImage(Value thisIn, std::span<const Value> args) {
     BRO_VISION_BEGIN(key, "setImage")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->device);
-        job->sam->set_image(job->rgba.data(), job->w, job->h, 4);
+        job->sam->set_image(job->input);
     };
     auto build = []() -> Value { return ev::undefined(); };
     auto release = [key]() { visionClearBusy(key); };
-    return runVisionOp(onDone, thisVal, std::move(compute), std::move(build), std::move(release));
+    return runVisionOp(onDone, thisVal, std::move(compute), std::move(build), std::move(release),
+                       inputKeep.get());
 }
 
 // ── Sam2.segment(opts) ──────────────────────────────────────────────────────
@@ -139,8 +142,7 @@ struct TrackerJob {
     std::shared_ptr<brovisionml::Sam2> sam;   // keeps the weights alive
     brovisionml::Sam2Tracker* tracker = nullptr;
     brotensor::Device device = brotensor::Device::CPU;
-    std::vector<uint8_t> rgba;
-    int w = 0, h = 0;
+    brovisionml::ImageInput input;
     int frame = -1;
     bool reverse = false;
     brovisionml::Sam2Prompt prompt;
@@ -174,13 +176,16 @@ std::shared_ptr<TrackerJob> trackerJob(bvm::Sam2TrackerWrapper* t) {
 enum class Shape { None, Index, One, All };
 
 Value runTrackerOp(const char* op, Value thisVal, Value opts, const std::shared_ptr<TrackerJob>& job,
-                   std::function<void(TrackerJob&)> body, Shape shape) {
+                   std::function<void(TrackerJob&)> body, Shape shape,
+                   Value inputRef = ev::undefined()) {
     const void* key = busyKey(job->sam);
     ev::Persistent optsRoot(opts);
+    ev::Persistent inputKeep(inputRef);
     if (!visionMarkBusy(key)) {
         return ev::throwError(std::string(op) + ": an operation is already in flight on this model");
     }
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
     auto compute = [job, body = std::move(body)](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->device);
         body(*job);
@@ -194,7 +199,8 @@ Value runTrackerOp(const char* op, Value thisVal, Value opts, const std::shared_
                            [&job](std::size_t i) { return frameWithImage(job->results[i]); });
     };
     auto release = [key]() { visionClearBusy(key); };
-    return runVisionOp(onDone, thisVal, std::move(compute), std::move(build), std::move(release));
+    return runVisionOp(onDone, thisVal, std::move(compute), std::move(build), std::move(release),
+                       inputKeep.get());
 }
 
 Value trkAddFrame(Value thisIn, std::span<const Value> args) {
@@ -203,14 +209,16 @@ Value trkAddFrame(Value thisIn, std::span<const Value> args) {
     if (!t) return ev::throwTypeError("Sam2Tracker.prototype.addFrame: not a Sam2Tracker");
     if (args.empty()) return ev::throwTypeError("addFrame(image, opts?): image is required");
     auto job = trackerJob(t);
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], job->rgba, job->w, job->h, err))
+    if (!readVisionImageInput(args[0], job->input, &keep, err))
         return ev::throwTypeError("addFrame: " + err);
+    ev::Persistent inputKeep(keep);
     return runTrackerOp("addFrame", thisVal, args.size() > 1 ? args[1] : ev::undefined(), job,
                         [](TrackerJob& j) {
-                            j.index = j.tracker->add_frame(j.rgba.data(), j.w, j.h, 4);
+                            j.index = j.tracker->add_frame(j.input);
                         },
-                        Shape::Index);
+                        Shape::Index, inputKeep.get());
 }
 
 Value trkPrompt(Value thisIn, std::span<const Value> args) {

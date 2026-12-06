@@ -49,21 +49,19 @@ Value scalarPlaneResult(int w, int h, const std::vector<float>& plane, const cha
     return res.get();
 }
 
-// The launch-side state every annotator shares: the decoded pixels.
+// The launch-side state every annotator shares: the decoded/GPU image input.
 template <typename WrapperT>
 struct AnnotatorInput {
     WrapperT* w = nullptr;
-    std::vector<uint8_t> rgba;
-    int inW = 0;
-    int inH = 0;
+    brovisionml::ImageInput input;
 };
 
 // The sibling's refusals, in its order and words (native_vision_annotators.cpp):
 // no weights, no image, an image that does not decode. Each one throws; there
 // is no placeholder answer.
 template <typename WrapperT, typename DetectorPtrT>
-void fillAnnotatorInput(AnnotatorInput<WrapperT>& in, WrapperT* w, std::span<const Value> args,
-                        DetectorPtrT WrapperT::*detector, const char* name) {
+Value fillAnnotatorInput(AnnotatorInput<WrapperT>& in, WrapperT* w, std::span<const Value> args,
+                         DetectorPtrT WrapperT::*detector, const char* name) {
     in.w = w;
     if (!w->loaded || (w->*detector) == nullptr) {
         ev::throwError(std::string(name) + ": detector is uninitialized or model weights not loaded");
@@ -71,10 +69,12 @@ void fillAnnotatorInput(AnnotatorInput<WrapperT>& in, WrapperT* w, std::span<con
     if (args.empty()) {
         ev::throwTypeError(std::string(name) + ".detect: image argument required");
     }
+    Value keep = ev::undefined();
     std::string err;
-    if (!readVisionImageInput(args[0], in.rgba, in.inW, in.inH, err)) {
+    if (!readVisionImageInput(args[0], in.input, &keep, err)) {
         ev::throwTypeError(std::string(name) + ".detect: " + err);
     }
+    return keep;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,22 +93,23 @@ Value hedDetect(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("SoftEdgeDetector.prototype.detect: not a detector");
 
     auto job = std::make_shared<HedJob>();
-    fillAnnotatorInput(*job, w, args, &bvm::HedWrapper::detector, "Hed");
+    ev::Persistent inputKeep(fillAnnotatorInput(*job, w, args, &bvm::HedWrapper::detector, "Hed"));
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->em = job->w->detector->detect(job->rgba.data(), job->inW, job->inH, 4);
+        job->em = job->w->detector->detect(job->input);
     };
     auto build = [job]() -> Value {
         return scalarPlaneResult(job->em.width, job->em.height, job->em.edge, "edge", "edges");
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -126,22 +127,24 @@ Value lineartDetect(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("LineartDetector.prototype.detect: not a detector");
 
     auto job = std::make_shared<LineartJob>();
-    fillAnnotatorInput(*job, w, args, &bvm::LineartWrapper::detector, "Lineart");
+    ev::Persistent inputKeep(
+        fillAnnotatorInput(*job, w, args, &bvm::LineartWrapper::detector, "Lineart"));
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->lm = job->w->detector->detect(job->rgba.data(), job->inW, job->inH, 4);
+        job->lm = job->w->detector->detect(job->input);
     };
     auto build = [job]() -> Value {
         return scalarPlaneResult(job->lm.width, job->lm.height, job->lm.line, "line", "lines");
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -158,15 +161,17 @@ Value mlsdDetect(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("MLSDdetector.prototype.detect: not a detector");
 
     auto job = std::make_shared<MlsdJob>();
-    fillAnnotatorInput(*job, w, args, &bvm::MlsdWrapper::detector, "Mlsd");
+    ev::Persistent inputKeep(
+        fillAnnotatorInput(*job, w, args, &bvm::MlsdWrapper::detector, "Mlsd"));
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->lm = job->w->detector->detect(job->rgba.data(), job->inW, job->inH, 4);
+        job->lm = job->w->detector->detect(job->input);
     };
     auto build = [job]() -> Value {
         const auto& lm = job->lm;
@@ -202,7 +207,7 @@ Value mlsdDetect(Value thisIn, std::span<const Value> args) {
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -220,15 +225,17 @@ Value openposeDetect(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("OpenposeDetector.prototype.detect: not a detector");
 
     auto job = std::make_shared<OpenposeJob>();
-    fillAnnotatorInput(*job, w, args, &bvm::OpenposeWrapper::detector, "Openpose");
+    ev::Persistent inputKeep(
+        fillAnnotatorInput(*job, w, args, &bvm::OpenposeWrapper::detector, "Openpose"));
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->pose = job->w->detector->detect(job->rgba.data(), job->inW, job->inH, 4);
+        job->pose = job->w->detector->detect(job->input);
     };
     auto build = [job]() -> Value {
         const auto& pose = job->pose;
@@ -269,7 +276,7 @@ Value openposeDetect(Value thisIn, std::span<const Value> args) {
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -287,15 +294,17 @@ Value segformerDetect(Value thisIn, std::span<const Value> args) {
     if (!w) return ev::throwTypeError("SegformerDetector.prototype.detect: not a detector");
 
     auto job = std::make_shared<SegformerJob>();
-    fillAnnotatorInput(*job, w, args, &bvm::SegformerWrapper::detector, "Segformer");
+    ev::Persistent inputKeep(
+        fillAnnotatorInput(*job, w, args, &bvm::SegformerWrapper::detector, "Segformer"));
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
     Value onDone = visionOnDone(optsRoot.get());
+    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->sm = job->w->detector->detect(job->rgba.data(), job->inW, job->inH, 4);
+        job->sm = job->w->detector->detect(job->input);
     };
     auto build = [job]() -> Value {
         const auto& sm = job->sm;
@@ -326,7 +335,7 @@ Value segformerDetect(Value thisIn, std::span<const Value> args) {
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
-                       std::move(release));
+                       std::move(release), inputKeep.get());
 }
 
 // Both names for the same body, as the sibling publishes them.

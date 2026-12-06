@@ -104,26 +104,116 @@ bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
     return true;
 }
 
-void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
-    b.def("beginPath", 0, [el](Value, std::span<const Value>) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->beginPath();
-        }
-        return ev::undefined();
-    });
+void HostCanvas2DCell::beginPath() noexcept {
+    if (auto* cs = scene()) cs->beginPath();
+}
 
-    b.def("closePath", 0, [el](Value, std::span<const Value>) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->closePath();
-        }
-        return ev::undefined();
-    });
+void HostCanvas2DCell::closePath() noexcept {
+    if (auto* cs = scene()) cs->closePath();
+}
 
-    b.def("fill", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
+void HostCanvas2DCell::reset() noexcept {
+    if (auto* cs = scene()) cs->reset();
+}
+
+void HostCanvas2DCell::fillRect(double x, double y, double w, double h) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return;
+    if (auto* cs = scene()) {
+        cs->fillRect(static_cast<float>(x), static_cast<float>(y),
+                     static_cast<float>(w), static_cast<float>(h));
+    }
+}
+
+void HostCanvas2DCell::strokeRect(double x, double y, double w, double h) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return;
+    if (auto* cs = scene()) {
+        cs->strokeRect(static_cast<float>(x), static_cast<float>(y),
+                       static_cast<float>(w), static_cast<float>(h));
+    }
+}
+
+void HostCanvas2DCell::clearRect(double x, double y, double w, double h) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return;
+    if (auto* cs = scene()) {
+        cs->clearRect(static_cast<float>(x), static_cast<float>(y),
+                      static_cast<float>(w), static_cast<float>(h));
+    }
+}
+
+void HostCanvas2DCell::moveTo(double x, double y) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+    if (auto* cs = scene()) cs->moveTo(static_cast<float>(x), static_cast<float>(y));
+}
+
+void HostCanvas2DCell::lineTo(double x, double y) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+    if (auto* cs = scene()) cs->lineTo(static_cast<float>(x), static_cast<float>(y));
+}
+
+void HostCanvas2DCell::rect(double x, double y, double w, double h) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return;
+    if (auto* cs = scene()) {
+        cs->rect(static_cast<float>(x), static_cast<float>(y),
+                 static_cast<float>(w), static_cast<float>(h));
+    }
+}
+
+void HostCanvas2DCell::arcTo(double x1, double y1, double x2, double y2, double r) noexcept {
+    if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) ||
+        !std::isfinite(y2) || !std::isfinite(r)) return;
+    if (auto* cs = scene()) {
+        cs->arcTo(static_cast<float>(x1), static_cast<float>(y1),
+                  static_cast<float>(x2), static_cast<float>(y2), static_cast<float>(r));
+    }
+}
+
+void HostCanvas2DCell::bezierCurveTo(double cp1x, double cp1y, double cp2x, double cp2y,
+                                     double x, double y) noexcept {
+    if (!std::isfinite(cp1x) || !std::isfinite(cp1y) || !std::isfinite(cp2x) ||
+        !std::isfinite(cp2y) || !std::isfinite(x) || !std::isfinite(y)) return;
+    if (auto* cs = scene()) {
+        cs->bezierCurveTo(static_cast<float>(cp1x), static_cast<float>(cp1y),
+                          static_cast<float>(cp2x), static_cast<float>(cp2y),
+                          static_cast<float>(x), static_cast<float>(y));
+    }
+}
+
+void HostCanvas2DCell::quadraticCurveTo(double cpx, double cpy, double x, double y) noexcept {
+    if (!std::isfinite(cpx) || !std::isfinite(cpy) || !std::isfinite(x) || !std::isfinite(y)) return;
+    if (auto* cs = scene()) {
+        cs->quadraticCurveTo(static_cast<float>(cpx), static_cast<float>(cpy),
+                             static_cast<float>(x), static_cast<float>(y));
+    }
+}
+
+void HostCanvas2DCell::arc(double cx, double cy, double r, double sa, double ea, bool acw) noexcept {
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(r) ||
+        !std::isfinite(sa) || !std::isfinite(ea)) return;
+    if (auto* cs = scene()) {
+        cs->arc(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(r),
+                static_cast<float>(sa), static_cast<float>(ea), acw);
+    }
+}
+
+void HostCanvas2DCell::ellipse(double cx, double cy, double rx, double ry, double rot,
+                               double sa, double ea, bool acw) noexcept {
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(rx) || !std::isfinite(ry) ||
+        !std::isfinite(rot) || !std::isfinite(sa) || !std::isfinite(ea)) return;
+    if (auto* cs = scene()) {
+        cs->ellipse(static_cast<float>(cx), static_cast<float>(cy),
+                    static_cast<float>(rx), static_cast<float>(ry), static_cast<float>(rot),
+                    static_cast<float>(sa), static_cast<float>(ea), acw);
+    }
+}
+
+void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
+    cls.method<&HostCanvas2DCell::beginPath>("beginPath");
+    cls.method<&HostCanvas2DCell::closePath>("closePath");
+
+    cls.rawMethod("fill", 2, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        if (auto* cs = cell->scene()) {
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             std::string fillRule = "nonzero";
             if (path) {
@@ -137,9 +227,10 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
         return ev::undefined();
     });
 
-    b.def("stroke", 1, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("stroke", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        if (auto* cs = cell->scene()) {
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             if (path) {
                 cs->stroke(path->snapshot());
@@ -150,9 +241,10 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
         return ev::undefined();
     });
 
-    b.def("clip", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("clip", 2, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        if (auto* cs = cell->scene()) {
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             std::string fillRule = "nonzero";
             if (path) {
@@ -166,78 +258,19 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
         return ev::undefined();
     });
 
-    b.def("reset", 0, [el](Value, std::span<const Value>) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->reset();
-        }
-        return ev::undefined();
-    });
+    cls.method<&HostCanvas2DCell::reset>("reset");
+    cls.method<&HostCanvas2DCell::fillRect>("fillRect");
+    cls.method<&HostCanvas2DCell::strokeRect>("strokeRect");
+    cls.method<&HostCanvas2DCell::clearRect>("clearRect");
+    cls.method<&HostCanvas2DCell::moveTo>("moveTo");
+    cls.method<&HostCanvas2DCell::lineTo>("lineTo");
+    cls.method<&HostCanvas2DCell::rect>("rect");
 
-    b.def("fillRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-            float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-            float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-            float h = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-            cs->fillRect(x, y, w, h);
-        }
-        return ev::undefined();
-    });
-
-    b.def("strokeRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-            float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-            float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-            float h = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-            cs->strokeRect(x, y, w, h);
-        }
-        return ev::undefined();
-    });
-
-    b.def("clearRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el)) {
-            auto* cs = liveCanvasSceneFor(el);
-            float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-            float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-            float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-            float h = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-            cs->clearRect(x, y, w, h);
-        }
-        return ev::undefined();
-    });
-
-    b.def("moveTo", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el) && a.size() >= 2) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->moveTo(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])));
-        }
-        return ev::undefined();
-    });
-
-    b.def("lineTo", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el) && a.size() >= 2) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->lineTo(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])));
-        }
-        return ev::undefined();
-    });
-
-    b.def("rect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (liveCanvasSceneFor(el) && a.size() >= 4) {
-            auto* cs = liveCanvasSceneFor(el);
-            cs->rect(static_cast<float>(ev::toDouble(a[0])), static_cast<float>(ev::toDouble(a[1])),
-                     static_cast<float>(ev::toDouble(a[2])), static_cast<float>(ev::toDouble(a[3])));
-        }
-        return ev::undefined();
-    });
-
-    b.def("roundRect", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 4) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
+    cls.rawMethod("roundRect", 4, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs || a.size() < 4) return ev::undefined();
         float x = static_cast<float>(ev::toDouble(a[0]));
         float y = static_cast<float>(ev::toDouble(a[1]));
         float w = static_cast<float>(ev::toDouble(a[2]));
@@ -252,72 +285,17 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
         return ev::undefined();
     });
 
-    b.def("arc", 6, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 5) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        float cx = static_cast<float>(ev::toDouble(a[0]));
-        float cy = static_cast<float>(ev::toDouble(a[1]));
-        float r  = static_cast<float>(ev::toDouble(a[2]));
-        float sa = static_cast<float>(ev::toDouble(a[3]));
-        float ea = static_cast<float>(ev::toDouble(a[4]));
-        bool acw = a.size() >= 6 ? ev::toBool(a[5]) : false;
-        cs->arc(cx, cy, r, sa, ea, acw);
-        return ev::undefined();
-    });
+    cls.method<&HostCanvas2DCell::arc>("arc");
+    cls.method<&HostCanvas2DCell::arcTo>("arcTo");
+    cls.method<&HostCanvas2DCell::bezierCurveTo>("bezierCurveTo");
+    cls.method<&HostCanvas2DCell::quadraticCurveTo>("quadraticCurveTo");
+    cls.method<&HostCanvas2DCell::ellipse>("ellipse");
 
-    b.def("arcTo", 5, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 5) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        cs->arcTo(static_cast<float>(ev::toDouble(a[0])),
-                  static_cast<float>(ev::toDouble(a[1])),
-                  static_cast<float>(ev::toDouble(a[2])),
-                  static_cast<float>(ev::toDouble(a[3])),
-                  static_cast<float>(ev::toDouble(a[4])));
-        return ev::undefined();
-    });
-
-    b.def("bezierCurveTo", 6, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 6) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        cs->bezierCurveTo(static_cast<float>(ev::toDouble(a[0])),
-                          static_cast<float>(ev::toDouble(a[1])),
-                          static_cast<float>(ev::toDouble(a[2])),
-                          static_cast<float>(ev::toDouble(a[3])),
-                          static_cast<float>(ev::toDouble(a[4])),
-                          static_cast<float>(ev::toDouble(a[5])));
-        return ev::undefined();
-    });
-
-    b.def("quadraticCurveTo", 4, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 4) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        cs->quadraticCurveTo(static_cast<float>(ev::toDouble(a[0])),
-                             static_cast<float>(ev::toDouble(a[1])),
-                             static_cast<float>(ev::toDouble(a[2])),
-                             static_cast<float>(ev::toDouble(a[3])));
-        return ev::undefined();
-    });
-
-    b.def("ellipse", 8, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 7) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        float cx  = static_cast<float>(ev::toDouble(a[0]));
-        float cy  = static_cast<float>(ev::toDouble(a[1]));
-        float rx  = static_cast<float>(ev::toDouble(a[2]));
-        float ry  = static_cast<float>(ev::toDouble(a[3]));
-        float rot = static_cast<float>(ev::toDouble(a[4]));
-        float sa  = static_cast<float>(ev::toDouble(a[5]));
-        float ea  = static_cast<float>(ev::toDouble(a[6]));
-        bool acw  = a.size() >= 8 ? ev::toBool(a[7]) : false;
-        cs->ellipse(cx, cy, rx, ry, rot, sa, ea, acw);
-        return ev::undefined();
-    });
-
-    b.def("polyline", 1, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.empty()) return ev::undefined();
-        auto* cs = liveCanvasSceneFor(el);
-        // a[0] is a rooted argument slot; a copy of it would go stale at the
-        // first getElement that allocates.
+    cls.rawMethod("polyline", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        auto* cs = cell->scene();
+        if (!cs || a.empty()) return ev::undefined();
         auto tinfo = ev::typedArrayInfo(a[0]);
         if (tinfo.data && tinfo.byteLength >= sizeof(float) * 2) {
             int numPoints = static_cast<int>(tinfo.byteLength / (sizeof(float) * 2));
@@ -337,22 +315,6 @@ void installCanvas2DPaths(ObjectBuilder& b, dom::Element* el) {
             }
         }
         return ev::undefined();
-    });
-
-    b.def("isPointInPath", 2, [el](Value, std::span<const Value> a) -> Value {
-        if (!liveCanvasSceneFor(el) || a.size() < 2) return ev::fromBool(false);
-        auto* cs = liveCanvasSceneFor(el);
-        if (auto* p = hostCanvasPath2DOf(a[0])) {
-            float x = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-            float y = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-            std::string fillRule = (a.size() > 3 && ev::isString(a[3])) ? ev::toUtf8(a[3]) : "nonzero";
-            return ev::fromBool(cs->isPointInPath(p->snapshot(), x, y, fillRule));
-        } else {
-            float x = static_cast<float>(ev::toDouble(a[0]));
-            float y = static_cast<float>(ev::toDouble(a[1]));
-            std::string fillRule = (a.size() > 2 && ev::isString(a[2])) ? ev::toUtf8(a[2]) : "nonzero";
-            return ev::fromBool(cs->isPointInPath(x, y, fillRule));
-        }
     });
 }
 

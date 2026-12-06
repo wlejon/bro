@@ -177,6 +177,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_table_tensor.cpp
     host_steam.cpp
     native_dynamics.cpp
+    native_dynamics_bodies.cpp
     native_dynamics_struct.cpp
     native_dynamics_solid.cpp
     native_scene_nodes.cpp

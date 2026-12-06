@@ -79,9 +79,71 @@ bool linkParameter(const webgl::ProgramLink& link, GLenum pname, GLint& out) {
 
 }  // namespace
 
-void installWebGLShaders(ObjectBuilder& b) {
+void WebGLContextCell::useProgram(Value prog) noexcept {
+    if (auto* cl = client(context)) cl->useProgram(WebGLProgram{idOf(prog, WebGLCell::Program)});
+}
+
+void WebGLContextCell::uniformBlockBinding(Value prog, double blockIndex, double blockBinding) noexcept {
+    if (auto* cl = client(context))
+        cl->uniformBlockBinding(WebGLProgram{idOf(prog, WebGLCell::Program)},
+                                webglU32(blockIndex), webglU32(blockBinding));
+}
+
+void WebGLContextCell::uniform1f(Value loc, double x) noexcept {
+    if (auto* cl = client(context)) cl->uniform1f(locOf(loc), webglF32(x));
+}
+
+void WebGLContextCell::uniform2f(Value loc, double x, double y) noexcept {
+    if (auto* cl = client(context)) cl->uniform2f(locOf(loc), webglF32(x), webglF32(y));
+}
+
+void WebGLContextCell::uniform3f(Value loc, double x, double y, double z) noexcept {
+    if (auto* cl = client(context)) cl->uniform3f(locOf(loc), webglF32(x), webglF32(y), webglF32(z));
+}
+
+void WebGLContextCell::uniform4f(Value loc, double x, double y, double z, double w) noexcept {
+    if (auto* cl = client(context))
+        cl->uniform4f(locOf(loc), webglF32(x), webglF32(y), webglF32(z), webglF32(w));
+}
+
+void WebGLContextCell::uniform1i(Value loc, double x) noexcept {
+    if (auto* cl = client(context)) cl->uniform1i(locOf(loc), webglI32(x));
+}
+
+void WebGLContextCell::uniform2i(Value loc, double x, double y) noexcept {
+    if (auto* cl = client(context)) cl->uniform2i(locOf(loc), webglI32(x), webglI32(y));
+}
+
+void WebGLContextCell::uniform3i(Value loc, double x, double y, double z) noexcept {
+    if (auto* cl = client(context)) cl->uniform3i(locOf(loc), webglI32(x), webglI32(y), webglI32(z));
+}
+
+void WebGLContextCell::uniform4i(Value loc, double x, double y, double z, double w) noexcept {
+    if (auto* cl = client(context))
+        cl->uniform4i(locOf(loc), webglI32(x), webglI32(y), webglI32(z), webglI32(w));
+}
+
+void WebGLContextCell::uniform1ui(Value loc, double x) noexcept {
+    if (auto* cl = client(context)) cl->uniform1ui(locOf(loc), webglU32(x));
+}
+
+void WebGLContextCell::uniform2ui(Value loc, double x, double y) noexcept {
+    if (auto* cl = client(context)) cl->uniform2ui(locOf(loc), webglU32(x), webglU32(y));
+}
+
+void WebGLContextCell::uniform3ui(Value loc, double x, double y, double z) noexcept {
+    if (auto* cl = client(context)) cl->uniform3ui(locOf(loc), webglU32(x), webglU32(y), webglU32(z));
+}
+
+void WebGLContextCell::uniform4ui(Value loc, double x, double y, double z, double w) noexcept {
+    if (auto* cl = client(context))
+        cl->uniform4ui(locOf(loc), webglU32(x), webglU32(y), webglU32(z), webglU32(w));
+}
+
+template <HostClass* HcPtr>
+void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
     // --- Shaders ---
-    defMethod(b, "createShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("createShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
@@ -89,7 +151,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         if (!cl->newShader(id, type)) return ev::null();
         return webglObject(c, WebGLCell::Shader, id, type);
     });
-    defMethod(b, "deleteShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         if (cell) {
             const GLuint id = cell->id;
@@ -98,7 +160,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "shaderSource", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("shaderSource", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         Value src = argAt(a, 1);
         if (cell && !ev::isObject(src)) {
@@ -108,7 +170,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
-    defMethod(b, "getShaderSource", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getShaderSource", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         auto* cl = client(c);
         if (!cl || !cell) return ev::null();
@@ -116,13 +178,13 @@ void installWebGLShaders(ObjectBuilder& b) {
         const WebGLShader s{cell->id, cell->shaderType};
         return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) { return gl.getShaderSource(s); }));
     });
-    defMethod(b, "compileShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("compileShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         auto* cl = client(c);
         if (cl && cell) cl->compileShader(WebGLShader{cell->id, cell->shaderType});
         return ev::undefined();
     });
-    defMethod(b, "getShaderParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getShaderParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         auto* cl = client(c);
         if (!cl || !cell) return ev::null();
@@ -151,7 +213,7 @@ void installWebGLShaders(ObjectBuilder& b) {
                 return ev::null();
         }
     });
-    defMethod(b, "getShaderInfoLog", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getShaderInfoLog", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         auto* cl = client(c);
         if (!cl || !cell) return ev::null();
@@ -159,7 +221,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         const WebGLShader s{cell->id, cell->shaderType};
         return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) { return gl.getShaderInfoLog(s); }));
     });
-    defMethod(b, "isShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("isShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cell = cellOf(argAt(a, 0), WebGLCell::Shader);
         auto* cl = client(c);
         if (!cl || !cell) return ev::fromBool(false);
@@ -168,34 +230,34 @@ void installWebGLShaders(ObjectBuilder& b) {
     });
 
     // --- Programs ---
-    defMethod(b, "createProgram", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
+    b.raw("createProgram", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         cl->newProgram(id);
         return webglObject(c, WebGLCell::Program, id);
     });
-    defMethod(b, "deleteProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("deleteProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Program);
         if (auto* cl = client(c)) cl->dropProgram(WebGLProgram{id});
         forgetWebGLObject(c, WebGLCell::Program, id);
         return ev::undefined();
     });
-    defMethod(b, "attachShader", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("attachShader", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* sh = cellOf(argAt(a, 1), WebGLCell::Shader);
         auto* cl = client(c);
         if (cl && sh)
             cl->attachShader(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)}, WebGLShader{sh->id, sh->shaderType});
         return ev::undefined();
     });
-    defMethod(b, "detachShader", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("detachShader", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* sh = cellOf(argAt(a, 1), WebGLCell::Shader);
         auto* cl = client(c);
         if (cl && sh)
             cl->detachShader(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)}, WebGLShader{sh->id, sh->shaderType});
         return ev::undefined();
     });
-    defMethod(b, "getAttachedShaders", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getAttachedShaders", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -208,19 +270,16 @@ void installWebGLShaders(ObjectBuilder& b) {
         return hostArrayOf(ids.size(),
                            [&](size_t i) { return webglObject(c, WebGLCell::Shader, ids[i], types[i]); });
     });
-    defMethod(b, "linkProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("linkProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (auto* cl = client(c)) cl->linkProgram(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)});
         return ev::undefined();
     });
-    defMethod(b, "validateProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("validateProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         if (auto* cl = client(c)) cl->validateProgram(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)});
         return ev::undefined();
     });
-    defMethod(b, "useProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->useProgram(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)});
-        return ev::undefined();
-    });
-    defMethod(b, "getProgramParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.template method<&WebGLContextCell::useProgram>("useProgram");
+    b.raw("getProgramParameter", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -256,21 +315,21 @@ void installWebGLShaders(ObjectBuilder& b) {
                 return ev::fromDouble(value);
         }
     });
-    defMethod(b, "getProgramInfoLog", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getProgramInfoLog", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
         if (const webgl::ProgramLink* link = linkOf(cl, p.id)) return ev::fromUtf8(link->infoLog);
         return ev::fromUtf8(cl->sync([p](WebGLBackend& gl) { return gl.getProgramInfoLog(p); }));
     });
-    defMethod(b, "isProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("isProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
         return ev::fromBool(cl && cl->sync([p](WebGLBackend& gl) { return gl.isProgram(p); }) != GL_FALSE);
     });
 
     // --- Locations and introspection: from the program's last link ---
-    defMethod(b, "bindAttribLocation", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("bindAttribLocation", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value name = argAt(a, 2);
         if (ev::isObject(name)) return ev::undefined();
         const std::string n = ev::toUtf8(name);
@@ -278,7 +337,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             cl->bindAttribLocation(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)}, u32At(a, 1), n);
         return ev::undefined();
     });
-    defMethod(b, "getAttribLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getAttribLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value name = argAt(a, 1);
         if (!client(c) || ev::isObject(name)) return ev::fromDouble(-1);
         const std::string n = ev::toUtf8(name);
@@ -294,7 +353,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         }
         return ev::fromDouble(cl->sync([&](WebGLBackend& gl) { return gl.getAttribLocation(p, n); }));
     });
-    defMethod(b, "getFragDataLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getFragDataLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value name = argAt(a, 1);
         if (!client(c) || ev::isObject(name)) return ev::fromDouble(-1);
         const std::string n = ev::toUtf8(name);
@@ -310,7 +369,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         }
         return ev::fromDouble(cl->sync([&](WebGLBackend& gl) { return gl.getFragDataLocation(p, n); }));
     });
-    defMethod(b, "getUniformLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getUniformLocation", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value name = argAt(a, 1);
         if (!client(c) || ev::isObject(name)) return ev::null();
         const std::string n = ev::toUtf8(name);
@@ -326,7 +385,7 @@ void installWebGLShaders(ObjectBuilder& b) {
         }
         return wrapUniformLocation(cl->sync([&](WebGLBackend& gl) { return gl.getUniformLocation(p, n); }));
     });
-    defMethod(b, "getActiveAttrib", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getActiveAttrib", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -338,7 +397,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             info = cl->sync([&](WebGLBackend& gl) { return gl.getActiveAttrib(p, index); });
         return makeActiveInfo(info);
     });
-    defMethod(b, "getActiveUniform", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getActiveUniform", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -350,7 +409,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             info = cl->sync([&](WebGLBackend& gl) { return gl.getActiveUniform(p, index); });
         return makeActiveInfo(info);
     });
-    defMethod(b, "getUniformBlockIndex", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getUniformBlockIndex", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         Value name = argAt(a, 1);
         if (!client(c) || ev::isObject(name)) return ev::fromDouble(4294967295.0);  // INVALID_INDEX
         const std::string n = ev::toUtf8(name);
@@ -361,7 +420,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             return ev::fromDouble(webgl::vk::lookupUniformBlockIndex(*link->iface, n));
         return ev::fromDouble(cl->sync([&](WebGLBackend& gl) { return gl.getUniformBlockIndex(p, n); }));
     });
-    defMethod(b, "getActiveUniformBlockName", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getActiveUniformBlockName", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -373,7 +432,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             name = cl->sync([&](WebGLBackend& gl) { return gl.getActiveUniformBlockName(p, index); });
         return ev::fromUtf8(name);
     });
-    defMethod(b, "getUniformIndices", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getUniformIndices", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const WebGLProgram prog{idOf(argAt(a, 0), WebGLCell::Program)};
         Value namesVal = argAt(a, 1);
         if (!client(c) || !ev::isObject(namesVal)) return ev::null();
@@ -397,7 +456,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             indices = cl->sync([&](WebGLBackend& gl) { return gl.getUniformIndices(prog, names); });
         return hostArrayOf(indices.size(), [&indices](size_t i) { return ev::fromDouble(indices[i]); });
     });
-    defMethod(b, "getActiveUniforms", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getActiveUniforms", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const WebGLProgram prog{idOf(argAt(a, 0), WebGLCell::Program)};
         uint32_t pname = u32At(a, 2);
         SmallBuffer<uint32_t, 64> storage;
@@ -419,7 +478,7 @@ void installWebGLShaders(ObjectBuilder& b) {
             return ev::fromDouble(params[i]);
         });
     });
-    defMethod(b, "getActiveUniformBlockParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+    b.raw("getActiveUniformBlockParameter", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
         if (!cl) return ev::null();
         const WebGLProgram prog{idOf(argAt(a, 0), WebGLCell::Program)};
@@ -451,72 +510,21 @@ void installWebGLShaders(ObjectBuilder& b) {
             }
         }
     });
-    defMethod(b, "uniformBlockBinding", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniformBlockBinding(webgl::WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)}, u32At(a, 1), u32At(a, 2));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::uniformBlockBinding>("uniformBlockBinding");
 
     // --- Scalar uniforms ---
-    defMethod(b, "uniform1f", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform1f(locOf(argAt(a, 0)), static_cast<float>(numAt(a, 1)));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform2f", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniform2f(locOf(argAt(a, 0)), static_cast<float>(numAt(a, 1)),
-                          static_cast<float>(numAt(a, 2)));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform3f", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniform3f(locOf(argAt(a, 0)), static_cast<float>(numAt(a, 1)),
-                          static_cast<float>(numAt(a, 2)), static_cast<float>(numAt(a, 3)));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform4f", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniform4f(locOf(argAt(a, 0)), static_cast<float>(numAt(a, 1)),
-                          static_cast<float>(numAt(a, 2)), static_cast<float>(numAt(a, 3)),
-                          static_cast<float>(numAt(a, 4)));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform1i", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform1i(locOf(argAt(a, 0)), i32At(a, 1));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform2i", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform2i(locOf(argAt(a, 0)), i32At(a, 1), i32At(a, 2));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform3i", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform3i(locOf(argAt(a, 0)), i32At(a, 1), i32At(a, 2), i32At(a, 3));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform4i", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniform4i(locOf(argAt(a, 0)), i32At(a, 1), i32At(a, 2), i32At(a, 3),
-                          i32At(a, 4));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform1ui", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform1ui(locOf(argAt(a, 0)), u32At(a, 1));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform2ui", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform2ui(locOf(argAt(a, 0)), u32At(a, 1), u32At(a, 2));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform3ui", 4, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c)) cl->uniform3ui(locOf(argAt(a, 0)), u32At(a, 1), u32At(a, 2), u32At(a, 3));
-        return ev::undefined();
-    });
-    defMethod(b, "uniform4ui", 5, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        if (auto* cl = client(c))
-            cl->uniform4ui(locOf(argAt(a, 0)), u32At(a, 1), u32At(a, 2), u32At(a, 3),
-                           u32At(a, 4));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::uniform1f>("uniform1f");
+    b.template method<&WebGLContextCell::uniform2f>("uniform2f");
+    b.template method<&WebGLContextCell::uniform3f>("uniform3f");
+    b.template method<&WebGLContextCell::uniform4f>("uniform4f");
+    b.template method<&WebGLContextCell::uniform1i>("uniform1i");
+    b.template method<&WebGLContextCell::uniform2i>("uniform2i");
+    b.template method<&WebGLContextCell::uniform3i>("uniform3i");
+    b.template method<&WebGLContextCell::uniform4i>("uniform4i");
+    b.template method<&WebGLContextCell::uniform1ui>("uniform1ui");
+    b.template method<&WebGLContextCell::uniform2ui>("uniform2ui");
+    b.template method<&WebGLContextCell::uniform3ui>("uniform3ui");
+    b.template method<&WebGLContextCell::uniform4ui>("uniform4ui");
 
     // --- Vector uniforms. One shape per element type; the component count
     //     divides the data length into the uniform `count`.
@@ -524,7 +532,7 @@ void installWebGLShaders(ObjectBuilder& b) {
     using Ctx = webgl::WebGLClient;
     auto defFv = [&](const char* name, int comps,
                      void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLfloat*, size_t)) {
-        defMethod(b, name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
             SmallBuffer<float, 64> storage;
             const float* p = nullptr;
             size_t n = 0;
@@ -547,7 +555,7 @@ void installWebGLShaders(ObjectBuilder& b) {
     };
     auto defIv = [&](const char* name, int comps,
                      void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLint*, size_t)) {
-        defMethod(b, name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
             SmallBuffer<int32_t, 64> storage;
             const int32_t* p = nullptr;
             size_t n = 0;
@@ -570,7 +578,7 @@ void installWebGLShaders(ObjectBuilder& b) {
     };
     auto defUiv = [&](const char* name, int comps,
                       void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLuint*, size_t)) {
-        defMethod(b, name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
             SmallBuffer<uint32_t, 64> storage;
             const uint32_t* p = nullptr;
             size_t n = 0;
@@ -608,7 +616,7 @@ void installWebGLShaders(ObjectBuilder& b) {
     auto defMat = [&](const char* name, int comps,
                       void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, GLboolean,
                                       const GLfloat*, size_t)) {
-        defMethod(b, name, 3, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+        b.raw(name, 3, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
             SmallBuffer<float, 64> storage;
             const float* p = nullptr;
             size_t n = 0;
@@ -640,5 +648,8 @@ void installWebGLShaders(ObjectBuilder& b) {
     defMat("uniformMatrix3x4fv", 12, &Ctx::uniformMatrix3x4fv);
     defMat("uniformMatrix4x3fv", 12, &Ctx::uniformMatrix4x3fv);
 }
+
+template void installWebGLShaders<&g_webgl2RenderingContextClass>(WebGLProtoBinder<&g_webgl2RenderingContextClass>&);
+template void installWebGLShaders<&g_webglRenderingContextClass>(WebGLProtoBinder<&g_webglRenderingContextClass>&);
 
 }  // namespace bro::bronze_host
