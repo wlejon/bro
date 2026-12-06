@@ -75,6 +75,12 @@ bool SdlRuntime::acquire() {
         // time to actually hit anything. Browsers and native apps pass that
         // click through; so do we.
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+
+        // Control-click is the right click on a Mac, and the only one a
+        // one-button trackpad set up without secondary click has: Safari and
+        // Chrome open the context menu for it. Without the hint a page's
+        // `contextmenu` was out of reach to such a user.
+        SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "1");
     }
     ++s_refCount;
     return true;
