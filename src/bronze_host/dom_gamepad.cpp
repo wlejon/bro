@@ -150,7 +150,18 @@ Value buildGamepadSnapshot(const engine::GamepadState& gp) {
 Value makeNavigatorValue() {
     ObjectBuilder b;
     b.set("userAgent", ev::fromUtf8("Bro/1.0"));
+    // The host's own OS, in the words browsers use for it (Chromium says
+    // "MacIntel" on Apple silicon too). It said "Win32" everywhere, so a page
+    // choosing ⌘ over Ctrl, or a notch size, by platform chose wrong on macOS.
+#if defined(_WIN32)
     b.set("platform", ev::fromUtf8("Win32"));
+#elif defined(__APPLE__)
+    b.set("platform", ev::fromUtf8("MacIntel"));
+#elif defined(__aarch64__)
+    b.set("platform", ev::fromUtf8("Linux aarch64"));
+#else
+    b.set("platform", ev::fromUtf8("Linux x86_64"));
+#endif
     b.set("language", ev::fromUtf8("en-US"));
     b.set("maxTouchPoints", ev::fromDouble(0));
     b.def("getGamepads", 0, [](Value, std::span<const Value>) {
