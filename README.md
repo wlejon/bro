@@ -18,6 +18,29 @@ Two familiar yardsticks, plus one that doesn't have a name yet:
 - **Feature parity with Godot's engine** (no editor). 3D, physics, audio, the game runtime.
 - **On-device generation and perception as a native engine subsystem.** Every modality the engine renders, it can also generate and understand, locally.
 
+## Getting started
+
+The fastest way to try `bro` is the automated **nightly bundle** — one download includes the runtime, `workshop/` (90+ runnable games, tools & demos), starter templates, offline API `docs/`, and `AGENTS.md`:
+
+```bash
+# Linux (x64) & macOS (Apple Silicon)
+curl -fsSL https://wlejon.github.io/bro/install.sh | sh
+
+# Windows (PowerShell)
+irm https://wlejon.github.io/bro/install.ps1 | iex
+```
+
+Or grab the nightly zip directly from [GitHub Releases](https://github.com/wlejon/bro/releases/tag/nightly), then run:
+
+```bash
+bro                         # open the project manager (includes Bro Workshop)
+bro --init hello            # scaffold a new app (see: bro --list-templates)
+bro hello                   # run your app
+bro --install hello         # stamp a standalone native executable with AOT JS
+```
+
+Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io/bro](https://wlejon.github.io/bro/)** and [docs/getting-started.md](docs/getting-started.md).
+
 ## Broworkshop
 
 [broworkshop](https://github.com/wlejon/broworkshop) houses the apps built with bro used to demonstrate the functionality.

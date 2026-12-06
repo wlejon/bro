@@ -1,0 +1,903 @@
+{
+  "guides": [
+    {
+      "file": "getting-started.md",
+      "desc": "Install nightly, run Workshop examples, scaffold and ship your first app"
+    },
+    {
+      "file": "apps.md",
+      "desc": "Folder apps: manifest, command line, per-app dirs, permissions, install"
+    },
+    {
+      "file": "projects.md",
+      "desc": "Built-in project manager and starter skeletons"
+    },
+    {
+      "file": "hot-reload.md",
+      "desc": "Hot reload: edit loop, file watcher, F5 refresh"
+    },
+    {
+      "file": "headless.md",
+      "desc": "Headless mode: globals, input sim, virtual time, screenshots"
+    },
+    {
+      "file": "inspect.md",
+      "desc": "DOM inspector, useful in headless and windowed mode"
+    },
+    {
+      "file": "agent-control.md",
+      "desc": "bro-ctl: local control socket for screenshots, input, eval, recordings"
+    },
+    {
+      "file": "agent-view.md",
+      "desc": "Agent view: element-handle UI inspection and control via bro-ctl view"
+    },
+    {
+      "file": "agent-inbox.md",
+      "desc": "Agent inbox: bro-ctl ask / inbox commands across apps or --remote"
+    },
+    {
+      "file": "settings.md",
+      "desc": "Settings system: defaults, overrides, action binding"
+    },
+    {
+      "file": "system-panels.md",
+      "desc": "System panels: __bro bridge, panel authoring, PanelLayout"
+    },
+    {
+      "file": "screen-capture.md",
+      "desc": "Screen capture across platforms and KMS scanout under bro --drm"
+    },
+    {
+      "file": "embedding.md",
+      "desc": "Linking libbro / bro_engine into your own executable"
+    },
+    {
+      "file": "build-options.md",
+      "desc": "Build options: platform availability and CMake knobs"
+    },
+    {
+      "file": "code-cache.md",
+      "desc": "Compiled IL cache: storage format, location, cache keys"
+    },
+    {
+      "file": "compile-progress.md",
+      "desc": "Compilation progress indicators and styling"
+    },
+    {
+      "file": "coverage.md",
+      "desc": "OpenCppCoverage line-coverage reports"
+    },
+    {
+      "file": "perf-ratchet.md",
+      "desc": "Performance regression ratchet and benchmark thresholds"
+    },
+    {
+      "file": "ecosystem.md",
+      "desc": "Every repo in the bro family: roles, dependencies, platforms"
+    },
+    {
+      "file": "multi-repo-workflow.md",
+      "desc": "Working across bro and its sibling repos"
+    }
+  ],
+  "apiGroups": [
+    {
+      "heading": "Web platform",
+      "items": [
+        {
+          "file": "brokit-api.js",
+          "desc": "fs, fetch, crypto, WebSocket, streams, storage"
+        },
+        {
+          "file": "worker-api.js",
+          "desc": "Worker: web worker threads"
+        },
+        {
+          "file": "image-api.js",
+          "desc": "bro.image: CPU typed-array kernels (decode, geometry, color, preproc)"
+        },
+        {
+          "file": "image-gpu-api.js",
+          "desc": "bro.image.gpu: brokernel GPU colormap / fbm2D renderer on a 'kernel' canvas"
+        },
+        {
+          "file": "imagebitmap-api.js",
+          "desc": "ImageBitmap / createImageBitmap"
+        },
+        {
+          "file": "file-api.js",
+          "desc": "Blob / File, FileReader, URL.createObjectURL"
+        },
+        {
+          "file": "clipboard-api.js",
+          "desc": "navigator.clipboard, ClipboardItem, and copy/cut/paste events"
+        },
+        {
+          "file": "video-api.js",
+          "desc": "<video> playback, VideoEncoder (WebM/VP9), GifEncoder"
+        },
+        {
+          "file": "media-api.js",
+          "desc": "VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)"
+        },
+        {
+          "file": "iframe-api.js",
+          "desc": "<iframe src=dir>: isolated sub-document"
+        },
+        {
+          "file": "appview-api.js",
+          "desc": "<appview src=dir>: inline child app compartment with capability prompts"
+        },
+        {
+          "file": "window-api.js",
+          "desc": "bro.window: multi-window, borderless, displays"
+        },
+        {
+          "file": "matchmedia-api.js",
+          "desc": "window.matchMedia: MediaQueryList + change events"
+        },
+        {
+          "file": "web-animations-api.js",
+          "desc": "element.animate(): WAAPI subset"
+        },
+        {
+          "file": "pointer-api.js",
+          "desc": "Pointer + Touch Events: capture, compat synthesis"
+        },
+        {
+          "file": "gamepad-api.js",
+          "desc": "Gamepad API: snapshots, rumble, action bindings"
+        },
+        {
+          "file": "time-api.js",
+          "desc": "bro.time: global pause + timescale"
+        },
+        {
+          "file": "abort-api.js",
+          "desc": "AbortController & AbortSignal: cancellation primitives"
+        },
+        {
+          "file": "canvas-api.js",
+          "desc": "HTMLCanvasElement & CanvasRenderingContext2D"
+        },
+        {
+          "file": "webgl2-api.js",
+          "desc": "WebGL2RenderingContext: 3D hardware-accelerated graphics"
+        },
+        {
+          "file": "custom_elements-api.js",
+          "desc": "customElements: custom element registry and lifecycle"
+        },
+        {
+          "file": "cssom-api.js",
+          "desc": "CSSOM: document.styleSheets, CSSStyleSheet, adoptedStyleSheets, rules"
+        },
+        {
+          "file": "domparser-api.js",
+          "desc": "DOMParser: XML / HTML string to document tree"
+        },
+        {
+          "file": "geometry-api.js",
+          "desc": "DOMRect, DOMPoint, DOMMatrix, DOMQuad, and SVG matrix helpers"
+        },
+        {
+          "file": "events-api.js",
+          "desc": "EventTarget, Event, CustomEvent: DOM event dispatch"
+        },
+        {
+          "file": "intl-api.js",
+          "desc": "Intl: DateTimeFormat, NumberFormat, Collator"
+        },
+        {
+          "file": "text-api.js",
+          "desc": "bro.text: text shaping cluster map, caret positioning & UAX #9 bidi diagnostics"
+        },
+        {
+          "file": "server-api.js",
+          "desc": "bro.server: dedicated server & worker host runtime control"
+        }
+      ]
+    },
+    {
+      "heading": "Graphics & 3D",
+      "items": [
+        {
+          "file": "scene-api.js",
+          "desc": "3D scene graph: SceneGraph, node core, cameras, render settings"
+        },
+        {
+          "file": "scene-nodes-api.js",
+          "desc": "Scene node types: meshes, splats, shapes, sprites, particles, decals, probes"
+        },
+        {
+          "file": "vegetation-api.js",
+          "desc": "Vegetation records and their wind sway (setVegetation)"
+        },
+        {
+          "file": "lighting-api.js",
+          "desc": "PBR lighting: dir/point/spot lights, materials, tonemap"
+        },
+        {
+          "file": "kernel-api.js",
+          "desc": "bro.kernel: brokernel CPU/GPU compute kernels and 'kernel' canvas contexts"
+        },
+        {
+          "file": "tiles-api.js",
+          "desc": "bro.tiles.createCache: GPU tile caches over a plane or cube-sphere quadtree"
+        },
+        {
+          "file": "voxeldag-api.js",
+          "desc": "bro.voxeldag.createWorld: sparse voxel DAG regions raymarched on GPU"
+        },
+        {
+          "file": "eye-api.js",
+          "desc": "bro.eye: deterministic visual, DOM, and 3D spatial critic"
+        },
+        {
+          "file": "mesh-api.js",
+          "desc": "bro.mesh: Mesh, primitives, CSG, simplification, analysis"
+        },
+        {
+          "file": "mesh-bvh-api.js",
+          "desc": "MeshBVH ray / closest-point queries, ProgressiveMesh LOD"
+        },
+        {
+          "file": "mesh-io-api.js",
+          "desc": "bro.mesh I/O: loaders/savers, Draco, splats, isosurface, PolyMesh"
+        },
+        {
+          "file": "mesh-plants-api.js",
+          "desc": "bro.mesh procedural: sweeps, leaf cards, branch trees, LSystem"
+        },
+        {
+          "file": "rigging-api.js",
+          "desc": "bro.rigging: skins, skeletons, poses, clips, IK, autoRig"
+        },
+        {
+          "file": "animation-api.js",
+          "desc": "Keyframe clips, blend spaces, state machine, root motion"
+        },
+        {
+          "file": "terrain-api.js",
+          "desc": "Chunked height-field terrain: noise, streaming, edits, raycast"
+        },
+        {
+          "file": "tile-api.js",
+          "desc": "scene.createTileWorld: square + hex tile grids"
+        },
+        {
+          "file": "flora-api.js",
+          "desc": "bro.flora: ecosystem sim, plants, foliage, blooms"
+        },
+        {
+          "file": "gizmo-api.js",
+          "desc": "3D transform handles for scene editing"
+        }
+      ]
+    },
+    {
+      "heading": "Physics & audio",
+      "items": [
+        {
+          "file": "dynamics-api.js",
+          "desc": "bro.dynamics: rigid bodies over Box3D, joints, touches and hits, raycasts"
+        },
+        {
+          "file": "audio-api.js",
+          "desc": "AudioContext, Web Audio nodes, synth, sequencing, spatial"
+        },
+        {
+          "file": "audio-engine-api.js",
+          "desc": "AudioContext engine API: id-addressed voices, clips, buses, effects"
+        },
+        {
+          "file": "audio-synth-graph-api.js",
+          "desc": "SynthGraph: procedural sound voices from declarative graphs"
+        },
+        {
+          "file": "ear-api.js",
+          "desc": "bro.ear: offline audio analysis, spectrograms, comparison, fitting"
+        },
+        {
+          "file": "mic-api.js",
+          "desc": "bro.mic: live mic chunk consumer"
+        }
+      ]
+    },
+    {
+      "heading": "On-device AI/ML",
+      "items": [
+        {
+          "file": "gpu-api.js",
+          "desc": "bro.gpu: runtime backend probe (vulkan / cuda / metal / cpu)"
+        },
+        {
+          "file": "models-api.js",
+          "desc": "bro.models: model weights discovery and verified resumable downloads"
+        },
+        {
+          "file": "tensor-api.js",
+          "desc": "bro.tensor: GpuTensor, RNG, safetensors, dense ops, optimisers"
+        },
+        {
+          "file": "tensor-nn-api.js",
+          "desc": "bro.tensor part 2: attention, conv, quant, audio/codec ops"
+        },
+        {
+          "file": "lm-api.js",
+          "desc": "bro.lm: Qwen3 / Mistral text generation"
+        },
+        {
+          "file": "laya-api.js",
+          "desc": "bro.lm.loadLaya: Laya neural decision model & multi-GPU scheduler"
+        },
+        {
+          "file": "diffusion-api.js",
+          "desc": "bro.diffusion: text-to-image (U-Net/VAE/LoRA)"
+        },
+        {
+          "file": "diffusion-control-api.js",
+          "desc": "bro.diffusion steering: ControlNet, control vectors, krea2, VAE"
+        },
+        {
+          "file": "tts-api.js",
+          "desc": "bro.tts: text-to-speech (Kokoro, Qwen3-TTS, OmniVoice)"
+        },
+        {
+          "file": "stt-api.js",
+          "desc": "bro.stt: Whisper, Parakeet-TDT, Qwen3-ASR"
+        },
+        {
+          "file": "diar-api.js",
+          "desc": "bro.diar: speaker diarization (streaming + clustering)"
+        },
+        {
+          "file": "motion-api.js",
+          "desc": "bro.motion: text-to-motion (G1 skeleton)"
+        },
+        {
+          "file": "wake-api.js",
+          "desc": "bro.wake: streaming wake-word detection"
+        },
+        {
+          "file": "kws-api.js",
+          "desc": "bro.kws: open-vocabulary keyword spotting"
+        },
+        {
+          "file": "sense-api.js",
+          "desc": "bro.sense: model-free acoustic sensors (VAD/onset)"
+        },
+        {
+          "file": "gesture-api.js",
+          "desc": "bro.gesture: non-speech gesture matching"
+        },
+        {
+          "file": "listen-api.js",
+          "desc": "bro.listen: N concurrent unmixed audio streams"
+        },
+        {
+          "file": "vision-api.js",
+          "desc": "bro.vision: SAM, SAM 2.1, depth, normals, matting, ControlNet, wildlife"
+        },
+        {
+          "file": "triposplat-api.js",
+          "desc": "bro.triposplat: single image to a 3D Gaussian splat"
+        },
+        {
+          "file": "rave-api.js",
+          "desc": "bro.rave: RAVE neural audio autoencoder"
+        },
+        {
+          "file": "music-api.js",
+          "desc": "bro.music: YuE2-3B song generation, stage seams, and YuE2 VAE"
+        },
+        {
+          "file": "music-separate-api.js",
+          "desc": "bro.music.loadSeparator: HTDemucs 4-stem source separation"
+        },
+        {
+          "file": "music-endless-api.js",
+          "desc": "yue.endless: steered endless instrumental YuE2 stream and beat phase"
+        }
+      ]
+    },
+    {
+      "heading": "Game & networking",
+      "items": [
+        {
+          "file": "ai-api.js",
+          "desc": "bro.ai: index of the game-AI surface, split by area"
+        },
+        {
+          "file": "ai-game-api.js",
+          "desc": "bro.ai.game: NavGrid, HexNav, NavMesh, pathfinding"
+        },
+        {
+          "file": "ai-game-planning.js",
+          "desc": "bro.ai.game: Agent, World, Unit, steering, perception"
+        },
+        {
+          "file": "ai-game-learning.js",
+          "desc": "bro.ai.game: MCTS family, planners, belief, replay"
+        },
+        {
+          "file": "ai-nn-api.js",
+          "desc": "bro.ai.game.nn: circuits, nets, ops, WeightsHandle"
+        },
+        {
+          "file": "ai-learn-api.js",
+          "desc": "bro.ai.game.learn: replay buffers, trainers, inference"
+        },
+        {
+          "file": "ai-game-tools.js",
+          "desc": "bro.ai.game.grid: observation windows, tapes, GridTrainer"
+        },
+        {
+          "file": "net-api.js",
+          "desc": "bro.net: game networking via GNS"
+        },
+        {
+          "file": "net-sync-api.js",
+          "desc": "bro.net.sync: replication + RPCs (host-star)"
+        }
+      ]
+    },
+    {
+      "heading": "Native shell & tools",
+      "items": [
+        {
+          "file": "dialogs-api.js",
+          "desc": "Native open/save file and folder dialogs"
+        },
+        {
+          "file": "menu-api.js",
+          "desc": "bro.menu: native menu bar"
+        },
+        {
+          "file": "math-api.js",
+          "desc": "bro.math: bromath types (SpatialHash3D)"
+        },
+        {
+          "file": "paths-api.js",
+          "desc": "bro.appDir / bro.resolvePath: real filesystem paths"
+        },
+        {
+          "file": "app-api.js",
+          "desc": "bro.app: folder app identity, argv, config/data/cache dirs, permissions, reload"
+        },
+        {
+          "file": "permissions-api.js",
+          "desc": "bro.permissions: capability grants, queries, and dev-mode store"
+        },
+        {
+          "file": "terminal-api.js",
+          "desc": "<terminal> + bro.terminal: native terminal element over bropty"
+        },
+        {
+          "file": "table-api.js",
+          "desc": "bro.table: off-heap columnar store, zero-copy views, and JIT query engine"
+        },
+        {
+          "file": "solve-api.js",
+          "desc": "bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification"
+        },
+        {
+          "file": "profiler-api.js",
+          "desc": "bro.profiler: bronze sampling profiler (self/total, call graphs)"
+        },
+        {
+          "file": "inbox-api.js",
+          "desc": "bro.inbox: agent inbox service and request/response registration"
+        },
+        {
+          "file": "steam-api.js",
+          "desc": "bro.steam: Steamworks integration (identity, overlay, lobbies, voice)"
+        }
+      ]
+    },
+    {
+      "heading": "Desktop substrate",
+      "items": [
+        {
+          "file": "search-api.js",
+          "desc": "bro.search: fuzzy matching, directory walk, and regex grep"
+        },
+        {
+          "file": "themes-api.js",
+          "desc": "bro.themes: color schemes, WCAG/APCA contrast, import/export"
+        },
+        {
+          "file": "displays-api.js",
+          "desc": "bro.displays: display snapshot, test-then-revert config, night light"
+        },
+        {
+          "file": "seat-api.js",
+          "desc": "bro.seat: session state, VT switching, lock events, idle inhibition"
+        },
+        {
+          "file": "compositor-api.js",
+          "desc": "bro.compositor: window management, workspace switching, layouts"
+        },
+        {
+          "file": "wl-api.js",
+          "desc": "bro.wl: Wayland client protocols (layer-shell, toplevel, lock, screencopy)"
+        },
+        {
+          "file": "a11y-api.js",
+          "desc": "bro.a11y: accessibility tree inspection, announcements, custom roles"
+        },
+        {
+          "file": "remote-api.js",
+          "desc": "bro.remote: host this screen for a remote viewer; <remoteview> sessions"
+        },
+        {
+          "file": "apps-api.js",
+          "desc": "bro.apps: desktop application discovery, MIME defaults, and launch (helm)"
+        },
+        {
+          "file": "clip-api.js",
+          "desc": "bro.clip: system clipboard history and MIME selection daemon (helm)"
+        },
+        {
+          "file": "conf-api.js",
+          "desc": "bro.conf: hierarchical desktop settings store and change watches (helm)"
+        },
+        {
+          "file": "cred-api.js",
+          "desc": "bro.cred: OS keyring and credential storage (helm)"
+        },
+        {
+          "file": "decor-api.js",
+          "desc": "bro.decor: window frame decorations and hit regions (helm)"
+        },
+        {
+          "file": "ime-api.js",
+          "desc": "bro.ime: input-method framework bridge and preedit state (helm)"
+        },
+        {
+          "file": "keys-api.js",
+          "desc": "bro.keys: global keybinding grabs and shortcut registration (helm)"
+        },
+        {
+          "file": "mpris-api.js",
+          "desc": "bro.mpris: MPRIS media player controls and now-playing metadata (helm)"
+        },
+        {
+          "file": "portal-api.js",
+          "desc": "bro.portal: XDG desktop portal dialogs, URIs, and screencast requests (helm)"
+        },
+        {
+          "file": "pulse-api.js",
+          "desc": "bro.pulse: PulseAudio / PipeWire volume, sink/source, and per-app streams (helm)"
+        },
+        {
+          "file": "sys-api.js",
+          "desc": "bro.sys: system audio, network, Bluetooth, power, and notifications (helm)"
+        },
+        {
+          "file": "thumb-api.js",
+          "desc": "bro.thumb: asynchronous freedesktop file thumbnail generation (helm)"
+        },
+        {
+          "file": "vfs-api.js",
+          "desc": "bro.vfs: desktop virtual filesystem, mounts, trash, and file ops (helm)"
+        }
+      ]
+    }
+  ],
+  "skeletons": [
+    {
+      "name": "ai",
+      "title": "AI Chat",
+      "description": "GPU backend probe and local GGUF chat (bro.gpu + bro.lm)"
+    },
+    {
+      "name": "blank",
+      "title": "Blank",
+      "description": "Minimal HTML, CSS, and JS app"
+    },
+    {
+      "name": "canvas2d",
+      "title": "Canvas 2D",
+      "description": "2D canvas animation loop with pointer interaction"
+    },
+    {
+      "name": "headless-tool",
+      "title": "Headless Tool",
+      "description": "Scripted CLI/automation starter for bro-headless"
+    },
+    {
+      "name": "physics",
+      "title": "Physics Sandbox",
+      "description": "Interactive rigid-body physics sandbox (bro.dynamics)"
+    },
+    {
+      "name": "scene3d",
+      "title": "Scene 3D",
+      "description": "3D PBR scene with lights and camera (bro.scene)"
+    }
+  ],
+  "repos": [
+    {
+      "name": "bro",
+      "group": "runtime",
+      "platforms": "win,linux,mac",
+      "role": "The app runtime: HTML/CSS/JS apps on a GPU (Vulkan 1.3) engine with 3D, physics, audio, a native terminal element and on-device AI",
+      "url": "https://github.com/wlejon/bro"
+    },
+    {
+      "name": "bronze",
+      "group": "compiler",
+      "platforms": "win,linux,mac",
+      "role": "JavaScript compiler and shared runtime: AOT to native modules, plus in-process JIT. bro runs every app's script through it",
+      "url": "https://github.com/wlejon/bronze"
+    },
+    {
+      "name": "brass",
+      "group": "compiler",
+      "platforms": "win,linux,mac",
+      "role": "Code-generation backend, GPU compiler, formal verification & runtime: MIR, JIT/AOT for x86-64 and AArch64, SPIR-V / PTX / MSL GPU targets, bitvector SMT solver, moving GC",
+      "url": "https://github.com/wlejon/brass"
+    },
+    {
+      "name": "brasslua",
+      "group": "compiler",
+      "platforms": "win,linux,mac",
+      "role": "Lua 5.4 JIT/AOT compiler and runtime on `brass` with shared `brass::gc::Heap` and `bronze::embed` bridge (`brasslua_bronze`)",
+      "url": "https://github.com/wlejon/brasslua"
+    },
+    {
+      "name": "brokernel",
+      "group": "compiler",
+      "platforms": "win,linux,mac",
+      "role": "WGSL-like kernel language (modules, generics, `f64`, grids/stencils, `std::noise`) compiled via brass to SPIR-V (GPU) and native CPU; mounted as `bro.kernel`",
+      "url": "https://github.com/wlejon/brokernel"
+    },
+    {
+      "name": "brotable",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Mutable, reactive, SIMD-JIT columnar table engine (COW snapshots, indexes, CSV/Parquet/Arrow IPC, mmap, timelines, graphs); JS `bro.table` packs into `KernelBuffer`s",
+      "url": "https://github.com/wlejon/brotable"
+    },
+    {
+      "name": "bromath",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Header-only math: vectors, quaternions, matrices, transforms, colour, curves, RNG/hash, spatial hash",
+      "url": "https://github.com/wlejon/bromath"
+    },
+    {
+      "name": "brokit",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process",
+      "url": "https://github.com/wlejon/brokit"
+    },
+    {
+      "name": "box3d",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own",
+      "url": "https://github.com/wlejon/box3d"
+    },
+    {
+      "name": "htmlayout",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "HTML5 parsing, CSS cascade and selectors, block/inline/flex/grid layout, hit testing",
+      "url": "https://github.com/wlejon/htmlayout"
+    },
+    {
+      "name": "broaudio",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3",
+      "url": "https://github.com/wlejon/broaudio"
+    },
+    {
+      "name": "bromesh",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Mesh generation, CSG, simplification, rigging, glTF/FBX/STL I/O",
+      "url": "https://github.com/wlejon/bromesh"
+    },
+    {
+      "name": "broflora",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Plant ecosystem simulation emitting branch and foliage geometry",
+      "url": "https://github.com/wlejon/broflora"
+    },
+    {
+      "name": "brotensor",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "One tensor type, device-neutral ops including training; CPU always, CUDA JIT + Vulkan on Linux/Windows, Metal on macOS",
+      "url": "https://github.com/wlejon/brotensor"
+    },
+    {
+      "name": "brogameagent",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Game AI: navigation, steering, perception, MCTS planners, an autograd-free NN stack",
+      "url": "https://github.com/wlejon/brogameagent"
+    },
+    {
+      "name": "brolm",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Text-model inference: tokenizers, CLIP/T5 encoders, LLMs from safetensors and GGUF",
+      "url": "https://github.com/wlejon/brolm"
+    },
+    {
+      "name": "brodiffusion",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Diffusion inference: text-to-image, image-to-3D, text-to-motion, terrain",
+      "url": "https://github.com/wlejon/brodiffusion"
+    },
+    {
+      "name": "broimage",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Image decode/encode, geometric and colour ops, composable typed-buffer kernels, ML preprocessing",
+      "url": "https://github.com/wlejon/broimage"
+    },
+    {
+      "name": "brosoundml",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Audio-ML inference: TTS, STT, diarization, RAVE, keyword spotting, wake words",
+      "url": "https://github.com/wlejon/brosoundml"
+    },
+    {
+      "name": "brovisionml",
+      "group": "engine",
+      "platforms": "win,linux,mac",
+      "role": "Vision-ML inference: segmentation, depth, normals, matting, pose, ControlNet annotators",
+      "url": "https://github.com/wlejon/brovisionml"
+    },
+    {
+      "name": "bropty",
+      "group": "terminal",
+      "platforms": "win,linux,mac",
+      "role": "Headless terminal: VT/xterm emulation, scrollback, reflow, inline images, Kitty keyboard protocol, PTY and ConPTY plumbing",
+      "url": "https://github.com/wlejon/bropty"
+    },
+    {
+      "name": "brosearch",
+      "group": "terminal",
+      "platforms": "win,linux,mac",
+      "role": "Search: fzf-compatible fuzzy matching, rg-compatible file walking with gitignore rules, a linear-time Unicode regex engine for grep",
+      "url": "https://github.com/wlejon/brosearch"
+    },
+    {
+      "name": "brothemes",
+      "group": "terminal",
+      "platforms": "win,linux,mac",
+      "role": "Colour schemes: import/export of terminal and editor theme formats, Oklab/Oklch, WCAG and APCA contrast. bro uses it for the terminal's minimum contrast",
+      "url": "https://github.com/wlejon/brothemes"
+    },
+    {
+      "name": "bromux",
+      "group": "terminal",
+      "platforms": "win,linux,mac",
+      "role": "Terminal multiplexer as a library: a server owns PTY sessions and their emulators, clients attach locally or over ssh. Backs persistent terminal sessions; optional in bro",
+      "url": "https://github.com/wlejon/bromux"
+    },
+    {
+      "name": "brolink",
+      "group": "terminal",
+      "platforms": "win,linux,mac",
+      "role": "Local IPC and ssh transport (platform APIs only): framed wire helpers, peer-credential sockets/named pipes, stdio/`--pty` relay, and token-joined lanes. Backs bromux, broremote, and `bro-ctl`",
+      "url": "https://github.com/wlejon/brolink"
+    },
+    {
+      "name": "brocas",
+      "group": "desktop",
+      "platforms": "win,linux,mac",
+      "role": "Content-addressed storage: BLAKE3, FastCDC chunking, Merkle DAG manifests, a sync wire protocol",
+      "url": "https://github.com/wlejon/brocas"
+    },
+    {
+      "name": "brodisplays",
+      "group": "desktop",
+      "platforms": "win,linux,mac",
+      "role": "Display configuration: enumeration, modes, scale, EDID, HDR, gamma and night light, hot-plug, test-then-revert",
+      "url": "https://github.com/wlejon/brodisplays"
+    },
+    {
+      "name": "brocompositor",
+      "group": "desktop",
+      "platforms": "win,linux,mac",
+      "role": "Window management and compositing: a portable WM core, a shell over DWM on Windows, window tracking on macOS, a wlroots Wayland compositor on Linux whose output the host renders",
+      "url": "https://github.com/wlejon/brocompositor"
+    },
+    {
+      "name": "broa11y",
+      "group": "desktop",
+      "platforms": "win,linux,mac",
+      "role": "Accessibility tree with AT-SPI 2, UI Automation and NSAccessibility bridges",
+      "url": "https://github.com/wlejon/broa11y"
+    },
+    {
+      "name": "broseat",
+      "group": "desktop",
+      "platforms": "linux",
+      "role": "Session and seat management: libseat / logind device access, systemd user session, XDG autostart, inhibitors",
+      "url": "https://github.com/wlejon/broseat"
+    },
+    {
+      "name": "brodmabuf",
+      "group": "desktop",
+      "platforms": "linux",
+      "role": "GPU buffer sharing: DMA-BUF and DRM formats, GBM allocation, Vulkan external memory, DRM sync objects",
+      "url": "https://github.com/wlejon/brodmabuf"
+    },
+    {
+      "name": "brodbus",
+      "group": "desktop",
+      "platforms": "linux",
+      "role": "D-Bus layer: connection setup with private bus Hello, signal matching, property caching, message containers, and test fixtures",
+      "url": "https://github.com/wlejon/brodbus"
+    },
+    {
+      "name": "browl",
+      "group": "desktop",
+      "platforms": "linux",
+      "role": "Wayland shell-protocol client: layer shell, session lock, foreign toplevels, screencopy, idle inhibit",
+      "url": "https://github.com/wlejon/browl"
+    },
+    {
+      "name": "brovideo",
+      "group": "desktop",
+      "platforms": "win,linux,mac",
+      "role": "Hardware video encode/decode via platform APIs only: VA-API (Linux), Media Foundation (Windows), VideoToolbox (macOS), Raw fallback, and capability probe. Codec layer for broremote",
+      "url": "https://github.com/wlejon/brovideo"
+    },
+    {
+      "name": "broremote",
+      "group": "desktop",
+      "platforms": "win,linux",
+      "role": "Remote session server (composited dmabuf/CPU frames encoded via brovideo + input drain) and headless `ViewerSession` over local IPC or ssh; backs `bro.remote` and `helm --remote`",
+      "url": "https://github.com/wlejon/broremote"
+    },
+    {
+      "name": "broworkshop",
+      "group": "app",
+      "platforms": "win,linux,mac",
+      "role": "The launcher and starter apps (games, tools, demos, AI labs) that show what the engine does. Run by bro, not built against it",
+      "url": "https://github.com/wlejon/broworkshop"
+    },
+    {
+      "name": "helm",
+      "group": "app",
+      "platforms": "win,linux,mac",
+      "role": "The desktop environment shell and desktop app runtime (`helm <app>`), owning the embedded desktop libs in `libs/` and Bronze JS desktop modules in `src/desktop/`. Links `libbro`",
+      "url": "https://github.com/wlejon/helm"
+    },
+    {
+      "name": "helmapps",
+      "group": "app",
+      "platforms": "win,linux,mac",
+      "role": "The helm desktop's core apps, one bro folder app each (no native code, no build step), starting with term/, the terminal over bro's `<terminal>` element",
+      "url": "https://github.com/wlejon/helmapps"
+    },
+    {
+      "name": "ffmpeg-bro",
+      "group": "app",
+      "platforms": "win,linux,mac",
+      "role": "A GUI for ffmpeg: in-process playback, a timeline, a filtergraph editor, exports. GPLv3: it links bro, and bro never links GPL code",
+      "url": "https://github.com/wlejon/ffmpeg-bro"
+    },
+    {
+      "name": "broparity",
+      "group": "tool",
+      "platforms": "win,linux,mac",
+      "role": "Rendering parity between bro and Chromium: pixel and layout-tree diffs over small HTML cases (live report)",
+      "url": "https://github.com/wlejon/broparity"
+    }
+  ]
+}

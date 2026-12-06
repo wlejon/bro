@@ -23,6 +23,20 @@ const APP_DIR = process.env.BRO_APP_DIR || process.cwd();
 const BRO = path.join(EXE_DIR, 'bro' + EXE_SUFFIX);
 // Skeletons live as siblings of system/projects/ — i.e. system/skeletons/.
 const SKELETONS_DIR = path.join(path.dirname(APP_DIR), 'skeletons');
+const DEFAULT_PROJECTS_DIR = path.join(os.homedir(), 'bro-projects');
+
+function findBundledWorkshop() {
+    const candidates = [
+        path.join(EXE_DIR, 'workshop'),
+        path.resolve(EXE_DIR, '..', '..', '..', 'workshop'),
+        path.resolve(EXE_DIR, '..', '..', 'broworkshop'),
+        path.resolve(EXE_DIR, '..', 'broworkshop'),
+    ];
+    for (const c of candidates) {
+        if (isValidProjectDir(c)) return c;
+    }
+    return null;
+}
 
 function userDataDir() {
     const home = os.homedir();
@@ -178,11 +192,48 @@ function render() {
         || p.path.toLowerCase().includes(filterText.toLowerCase()));
 
     if (sorted.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.innerHTML = `<h2>No projects yet</h2>
-            <p>Create a new project, open an existing one, or drop a folder or .zip onto this window.</p>`;
-        grid.appendChild(empty);
+        const welcome = document.createElement('div');
+        welcome.className = 'welcome';
+
+        const hero = document.createElement('div');
+        hero.className = 'welcome-hero';
+        hero.innerHTML = `<h2>Welcome to bro</h2>
+            <p>Start a new app from a template, explore the bundled examples, or drop any folder or .zip onto this window.</p>`;
+        welcome.appendChild(hero);
+
+        const workshopPath = findBundledWorkshop();
+        if (workshopPath) {
+            const card = document.createElement('div');
+            card.className = 'workshop-card';
+            card.innerHTML = `<div>
+                <h3>Bro Workshop</h3>
+                <p>Explore 90+ runnable games, 3D scenes, synth &amp; shader tools, and local AI labs.</p>
+            </div>
+            <button class="primary">Open Workshop</button>`;
+            card.addEventListener('click', () => launch({ path: workshopPath, name: 'Bro Workshop' }, card));
+            welcome.appendChild(card);
+        }
+
+        const skels = listSkeletons();
+        if (skels.length > 0) {
+            const sec = document.createElement('div');
+            sec.className = 'starter-section';
+            sec.innerHTML = '<h3>Start a new app</h3>';
+            const sgrid = document.createElement('div');
+            sgrid.className = 'starter-grid';
+            for (const s of skels) {
+                const sc = document.createElement('div');
+                sc.className = 'starter-card';
+                sc.innerHTML = `<div class="sname">${escapeHtml(s.name)}</div>
+                    <div class="sdesc">${escapeHtml(s.description)}</div>`;
+                sc.addEventListener('click', () => openNewModal(s.name));
+                sgrid.appendChild(sc);
+            }
+            sec.appendChild(sgrid);
+            welcome.appendChild(sec);
+        }
+
+        grid.appendChild(welcome);
         setStatus('');
         return;
     }
@@ -254,18 +305,29 @@ function render() {
 
 // ─── Skeletons ────────────────────────────────────────────────────────────
 
-const SKELETON_DESCRIPTIONS = {
-    'ai':            'GPU probe + local LLM chat (bro.lm)',
-    'blank':         'HTML/CSS/JS only',
-    'canvas2d':      'Canvas 2D + animation',
-    'scene3d':       '3D scene with bro.scene',
-    'headless-tool': 'CLI script for bro-headless',
-};
+function readSkeletonInfo(name) {
+    const fallback = { name, title: name, description: '' };
+    try {
+        const raw = fs.readFileSync(path.join(SKELETONS_DIR, name, 'bro.json'), 'utf-8');
+        const data = JSON.parse(raw);
+        return {
+            name,
+            title: data.title || data.name || name,
+            description: data.description || data.title || '',
+        };
+    } catch {
+        return fallback;
+    }
+}
 
 function listSkeletons() {
     try {
         const entries = fs.readdirSync(SKELETONS_DIR, { withFileTypes: true });
-        return entries.filter(e => e.isDirectory()).map(e => e.name).sort();
+        return entries
+            .filter(e => e.isDirectory())
+            .map(e => e.name)
+            .sort()
+            .map(readSkeletonInfo);
     } catch (e) {
         console.error('listSkeletons failed:', e);
         return [];
@@ -325,10 +387,10 @@ const newParent = document.getElementById('new-parent');
 const newError = document.getElementById('new-error');
 let selectedSkeleton = null;
 
-function openNewModal() {
+function openNewModal(preselect) {
     selectedSkeleton = null;
     newName.value = '';
-    newParent.value = '';
+    newParent.value = DEFAULT_PROJECTS_DIR;
     newError.textContent = '';
 
     const list = document.getElementById('skeleton-list');
@@ -337,22 +399,28 @@ function openNewModal() {
     if (skels.length === 0) {
         list.innerHTML = '<div class="error">No skeletons found at ' + escapeHtml(SKELETONS_DIR) + '</div>';
     }
-    for (const name of skels) {
+    let initialEl = null;
+    for (const skel of skels) {
         const el = document.createElement('div');
         el.className = 'skel';
-        el.innerHTML = `<div class="skel-name">${escapeHtml(name)}</div>
-                        <div class="skel-desc">${escapeHtml(SKELETON_DESCRIPTIONS[name] || '')}</div>`;
+        el.innerHTML = `<div class="skel-name">${escapeHtml(skel.name)}</div>
+                        <div class="skel-desc">${escapeHtml(skel.description || '')}</div>`;
         el.addEventListener('click', () => {
-            selectedSkeleton = name;
+            selectedSkeleton = skel.name;
             list.querySelectorAll('.skel').forEach(s => s.classList.remove('selected'));
             el.classList.add('selected');
         });
         list.appendChild(el);
+        if (preselect && skel.name === preselect) {
+            selectedSkeleton = skel.name;
+            initialEl = el;
+        }
     }
-    if (skels.length > 0) {
-        selectedSkeleton = skels[0];
-        list.firstChild.classList.add('selected');
+    if (!selectedSkeleton && skels.length > 0) {
+        selectedSkeleton = skels[0].name;
+        initialEl = list.firstChild;
     }
+    if (initialEl) initialEl.classList.add('selected');
 
     modalNew.classList.remove('hidden');
     newName.focus();
@@ -360,11 +428,25 @@ function openNewModal() {
 
 function closeNewModal() { modalNew.classList.add('hidden'); }
 
-document.getElementById('btn-new').addEventListener('click', openNewModal);
+document.getElementById('btn-new').addEventListener('click', () => openNewModal());
 document.getElementById('new-cancel').addEventListener('click', closeNewModal);
+newName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('new-create').click();
+    else if (e.key === 'Escape') closeNewModal();
+});
+
+const btnWorkshop = document.getElementById('btn-workshop');
+if (btnWorkshop) {
+    const wp = findBundledWorkshop();
+    if (wp) {
+        btnWorkshop.classList.remove('hidden');
+        btnWorkshop.addEventListener('click', () => launch({ path: wp, name: 'Bro Workshop' }, null));
+    }
+}
 
 document.getElementById('new-parent-pick').addEventListener('click', () => {
-    const picked = showOpenFolderDialog(os.homedir(), false);
+    const startDir = pathExists(newParent.value) ? newParent.value : os.homedir();
+    const picked = showOpenFolderDialog(startDir, false);
     if (picked && picked.length > 0) newParent.value = picked[0];
 });
 

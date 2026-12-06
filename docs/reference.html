@@ -3,97 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bro reference</title>
-<meta name="description" content="API references and guides for bro.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css">
+<title>bro — Reference &amp; Guides</title>
+<meta name="description" content="Guides and annotated JavaScript API references for bro.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
 <style>
 :root {
-  color-scheme: dark;
-  --bg:      #080a0f;
-  --bg2:     #0b0e14;
-  --panel:   #0f141c;
-  --border:  #1b2330;
-  --border2: #28323f;
-  --text:    #c3ccd8;
-  --dim:     #828d9c;
-  --faint:   #5c6573;
-  --head:    #eef2f7;
-  --cyan:    #34e3c9;
-  --violet:  #a78bfa;
+  color-scheme: light dark;
+  --bg:       #fafaf8;
+  --surface:  #f2f1ec;
+  --card:     #ffffff;
+  --border:   #e2e0d8;
+  --border2:  #cbc7bc;
+  --text:     #24292f;
+  --muted:    #57606a;
+  --faint:    #7a828c;
+  --head:     #111418;
+  --accent:   #0c7a6b;
+  --accentBg: rgba(12, 122, 107, 0.08);
+  --codeBg:   #f5f4ef;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:       #12151b;
+    --surface:  #181c24;
+    --card:     #1b2029;
+    --border:   #282f3c;
+    --border2:  #384152;
+    --text:     #cdd4df;
+    --muted:    #939dac;
+    --faint:    #6c7686;
+    --head:     #f0f3f7;
+    --accent:   #4fd1be;
+    --accentBg: rgba(79, 209, 190, 0.10);
+    --codeBg:   #141820;
+  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; }
 body {
   font-family: var(--sans); background: var(--bg); color: var(--text); line-height: 1.6;
-  display: grid; grid-template-columns: 296px 1fr; -webkit-font-smoothing: antialiased;
+  display: grid; grid-template-columns: 300px 1fr; -webkit-font-smoothing: antialiased;
 }
-a { color: var(--cyan); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code, pre { font-family: var(--mono); }
 
 nav {
-  background: var(--bg2); border-right: 1px solid var(--border);
+  background: var(--surface); border-right: 1px solid var(--border);
   height: 100vh; overflow-y: auto; padding: 0 0 32px; position: sticky; top: 0;
 }
-nav .home {
-  padding: 18px 20px 16px; border-bottom: 1px solid var(--border); margin-bottom: 10px;
-  position: sticky; top: 0; background: var(--bg2); z-index: 2;
+nav .top {
+  padding: 14px 16px 12px; border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; background: var(--surface); z-index: 2;
 }
-nav .home a { color: var(--head); font-family: var(--mono); font-weight: 700; font-size: 16px; }
-nav .home a:hover { text-decoration: none; color: var(--cyan); }
-nav .home .crumb { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.1em; margin-top: 4px; }
-nav h3 { margin: 18px 20px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--cyan); font-weight: 600; }
-nav ul { list-style: none; margin: 0; padding: 0; }
-nav li a { display: block; padding: 7px 20px 7px 20px; color: var(--text); font-size: 13px; border-left: 2px solid transparent; }
-nav li a:hover { background: var(--panel); text-decoration: none; }
-nav li a.active { background: rgba(52,227,201,0.08); border-left-color: var(--cyan); color: var(--cyan); font-weight: 500; }
-nav li a.active .desc { color: var(--dim); }
-nav li .name { font-family: var(--mono); }
-nav li .desc { display: block; font-size: 11px; color: var(--faint); margin-top: 2px; line-height: 1.4; }
+nav .top-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+nav .top a.home-link { color: var(--head); font-family: var(--mono); font-weight: 700; font-size: 15px; }
+nav .top a.home-link:hover { text-decoration: none; color: var(--accent); }
+nav .top .crumb { font-size: 11px; color: var(--faint); font-family: var(--mono); }
+#doc-filter {
+  width: 100%; padding: 7px 10px; font-size: 13px; border-radius: 6px;
+  border: 1px solid var(--border2); background: var(--card); color: var(--text);
+}
+#doc-filter:focus { outline: none; border-color: var(--accent); }
 
-main { padding: 30px 44px 90px; max-width: 1000px; min-width: 0; }
-.bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
-.bar h1 { margin: 0; font-size: 22px; font-family: var(--mono); color: var(--head); }
-.bar .meta { font-size: 12px; color: var(--faint); }
-.bar .meta a { margin-left: 12px; color: var(--dim); }
-#content { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0; overflow: hidden; }
-#content.md { padding: 28px 34px; }
+nav h3 {
+  margin: 16px 16px 5px; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--accent); font-weight: 600;
+}
+nav ul { list-style: none; margin: 0; padding: 0; }
+nav li a {
+  display: block; padding: 6px 16px; color: var(--text); font-size: 13px;
+  border-left: 2px solid transparent;
+}
+nav li a:hover { background: var(--card); text-decoration: none; }
+nav li a.active { background: var(--accentBg); border-left-color: var(--accent); color: var(--accent); font-weight: 500; }
+nav li a.active .desc { color: var(--muted); }
+nav li .name { font-family: var(--mono); }
+nav li .desc { display: block; font-size: 11.5px; color: var(--faint); margin-top: 1px; line-height: 1.38; }
+.nav-empty { padding: 18px 16px; font-size: 13px; color: var(--faint); }
+
+main { padding: 28px 40px 80px; max-width: 980px; min-width: 0; }
+.bar {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+}
+.bar h1 { margin: 0; font-size: 20px; font-family: var(--mono); color: var(--head); }
+.bar .meta { font-size: 12.5px; color: var(--faint); }
+.bar .meta a { margin-left: 12px; color: var(--muted); }
+
+#content { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+#content.md { padding: 26px 32px; }
 #content pre { margin: 0; }
-#content pre code.hljs { padding: 24px 28px; font-size: 13px; line-height: 1.6; background: var(--bg2); }
-/* markdown */
-.md h1 { font-size: 27px; margin: 0 0 14px; color: var(--head); }
-.md h2 { font-size: 20px; margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); color: var(--head); }
-.md h3 { font-size: 16px; margin: 22px 0 8px; color: var(--head); }
-.md h4 { font-size: 14px; margin: 18px 0 6px; color: var(--text); }
-.md p { margin: 0 0 12px; color: var(--text); }
+#content pre code.hljs { padding: 22px 26px; font-size: 13px; line-height: 1.6; background: var(--codeBg); }
+
+.md h1 { font-size: 26px; margin: 0 0 14px; color: var(--head); }
+.md h2 { font-size: 19px; margin: 26px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); color: var(--head); }
+.md h3 { font-size: 15.5px; margin: 20px 0 8px; color: var(--head); }
+.md h4 { font-size: 14px; margin: 16px 0 6px; color: var(--text); }
+.md p { margin: 0 0 12px; }
 .md ul, .md ol { margin: 0 0 12px; padding-left: 24px; }
 .md li { margin-bottom: 4px; }
-.md code { background: var(--bg2); padding: 1px 6px; border-radius: 4px; font-size: 13px; color: var(--cyan); border: 1px solid var(--border); }
-.md pre { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 0 0 14px; }
+.md code { background: var(--codeBg); padding: 1px 5px; border-radius: 4px; font-size: 13px; color: var(--accent); border: 1px solid var(--border); }
+.md pre { background: var(--codeBg); border: 1px solid var(--border); border-radius: 8px; padding: 13px 16px; overflow-x: auto; margin: 0 0 14px; }
 .md pre code { background: transparent; padding: 0; font-size: 13px; border: none; color: var(--text); }
-.md blockquote { margin: 0 0 12px; padding: 8px 14px; border-left: 3px solid var(--border2); color: var(--dim); background: var(--bg2); border-radius: 0 6px 6px 0; }
+.md blockquote { margin: 0 0 12px; padding: 8px 14px; border-left: 3px solid var(--accent); color: var(--muted); background: var(--surface); border-radius: 0 6px 6px 0; }
 .md table { border-collapse: collapse; margin: 0 0 14px; width: 100%; }
-.md th, .md td { border: 1px solid var(--border); padding: 7px 12px; text-align: left; font-size: 13px; }
-.md th { background: var(--bg2); color: var(--head); }
-.md a { color: var(--cyan); }
+.md th, .md td { border: 1px solid var(--border); padding: 7px 11px; text-align: left; font-size: 13px; }
+.md th { background: var(--surface); color: var(--head); }
 .loading { padding: 44px; text-align: center; color: var(--faint); font-size: 14px; }
-.error { padding: 28px 32px; color: #e0975a; }
+.error { padding: 26px 30px; color: #c46d2d; }
+
 @media (max-width: 820px) {
   body { grid-template-columns: 1fr; }
-  nav { position: static; height: auto; max-height: 56vh; }
-  nav .home { position: static; }
-  main { padding: 22px; }
+  nav { position: static; height: auto; max-height: 52vh; }
+  nav .top { position: static; }
+  main { padding: 20px; }
+  #content.md { padding: 20px; }
 }
 </style>
 </head>
 <body>
 
 <nav>
-  <div class="home">
-    <a href="./">← bro<span style="color:var(--cyan)">.</span></a>
-    <div class="crumb">Reference</div>
+  <div class="top">
+    <div class="top-row">
+      <a class="home-link" href="./">← bro</a>
+      <span class="crumb" id="doc-count">Reference</span>
+    </div>
+    <input id="doc-filter" type="search" placeholder="Filter docs… (press /)" autocomplete="off">
   </div>
   <div id="sidebar"></div>
 </nav>
@@ -103,183 +143,87 @@ main { padding: 30px 44px 90px; max-width: 1000px; min-width: 0; }
     <h1 id="doc-title">Reference</h1>
     <div class="meta" id="doc-meta"></div>
   </div>
-  <div id="content" class="loading">Pick a document from the sidebar.</div>
+  <div id="content" class="loading">Loading catalog…</div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
 <script>
-// Grouped catalog. Each group: [heading, [[file, description], ...]]
-const GROUPS = [
-  ["Web platform", [
-    ["brokit-api.js", "fs, fetch, crypto, WebSocket, streams, storage"],
-    ["worker-api.js", "Worker: web worker threads"],
-    ["image-api.js", "bro.image: CPU typed-array kernels (decode, geometry, color, preproc)"],
-    ["image-gpu-api.js", "bro.image.gpu: brokernel GPU colormap / fbm2D renderer on a 'kernel' canvas"],
-    ["imagebitmap-api.js", "ImageBitmap / createImageBitmap"],
-    ["file-api.js", "Blob / File, FileReader, URL.createObjectURL"],
-    ["clipboard-api.js", "navigator.clipboard, ClipboardItem, and copy/cut/paste events"],
-    ["video-api.js", "&lt;video&gt; playback, VideoEncoder (WebM/VP9), GifEncoder"],
-    ["media-api.js", "VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)"],
-    ["iframe-api.js", "&lt;iframe src=dir&gt;: isolated sub-document"],
-    ["appview-api.js", "&lt;appview src=dir&gt;: sandboxed inline child app compartment with capability prompts and host exposure"],
-    ["window-api.js", "bro.window: multi-window, borderless, displays"],
-    ["matchmedia-api.js", "window.matchMedia: MediaQueryList + change events"],
-    ["web-animations-api.js", "element.animate(): WAAPI subset"],
-    ["pointer-api.js", "Pointer + Touch Events: capture, compat synthesis"],
-    ["gamepad-api.js", "Gamepad API: snapshots, rumble, action bindings"],
-    ["time-api.js", "bro.time: global pause + timescale"],
-    ["abort-api.js", "AbortController & AbortSignal: cancellation primitives"],
-    ["canvas-api.js", "HTMLCanvasElement & CanvasRenderingContext2D"],
-    ["webgl2-api.js", "WebGL2RenderingContext: 3D hardware-accelerated graphics"],
-    ["custom_elements-api.js", "customElements: custom element registry and lifecycle"],
-    ["cssom-api.js", "CSSOM: document.styleSheets, CSSStyleSheet, adoptedStyleSheets, rules"],
-    ["domparser-api.js", "DOMParser: XML / HTML string to document tree"],
-    ["geometry-api.js", "DOMRect, DOMPoint, DOMMatrix, DOMQuad, and SVG matrix helpers"],
-    ["events-api.js", "EventTarget, Event, CustomEvent: DOM event dispatch"],
-    ["intl-api.js", "Intl: DateTimeFormat, NumberFormat, Collator"],
-    ["text-api.js", "bro.text: text shaping cluster map, caret positioning & UAX #9 bidi diagnostics"],
-    ["server-api.js", "bro.server: dedicated server & worker host runtime control (tickrate, uptime, stop)"],
-  ]],
-  ["Graphics & 3D", [
-    ["scene-api.js", "3D scene graph: SceneGraph, node core, cameras, render settings"],
-    ["scene-nodes-api.js", "Scene node types: meshes, splats, shapes, sprites, particles, decals, probes"],
-    ["vegetation-api.js", "Vegetation records and their wind sway (setVegetation)"],
-    ["lighting-api.js", "PBR lighting: dir/point/spot lights, materials, tonemap"],
-    ["kernel-api.js", "bro.kernel: brokernel CPU/GPU compute kernels and 'kernel' canvas contexts"],
-    ["tiles-api.js", "bro.tiles.createCache: GPU tile caches over a plane or cube-sphere quadtree forest"],
-    ["voxeldag-api.js", "bro.voxeldag.createWorld: sparse voxel DAG regions raymarched on GPU"],
-    ["eye-api.js", "bro.eye: deterministic visual, DOM, and 3D spatial critic"],
-    ["mesh-api.js", "bro.mesh: Mesh, primitives, CSG, simplification, analysis"],
-    ["mesh-bvh-api.js", "MeshBVH ray / closest-point queries, ProgressiveMesh LOD"],
-    ["mesh-io-api.js", "bro.mesh I/O: loaders/savers, Draco, splats, isosurface, PolyMesh"],
-    ["mesh-plants-api.js", "bro.mesh procedural: sweeps, leaf cards, branch trees, LSystem"],
-    ["rigging-api.js", "bro.rigging: skins, skeletons, poses, clips, IK, autoRig"],
-    ["animation-api.js", "Keyframe clips, blend spaces, state machine, root motion"],
-    ["terrain-api.js", "Chunked height-field terrain: noise, streaming, edits, raycast"],
-    ["tile-api.js", "scene.createTileWorld: square + hex tile grids"],
-    ["flora-api.js", "bro.flora: ecosystem sim, plants, foliage, blooms"],
-    ["gizmo-api.js", "3D transform handles for scene editing"],
-  ]],
-  ["Physics & audio", [
-    ["dynamics-api.js", "bro.dynamics: rigid bodies over Box3D, joints, touches and hits, raycasts"],
-    ["audio-api.js", "AudioContext, Web Audio nodes, synth, sequencing, spatial"],
-    ["audio-engine-api.js", "AudioContext engine API: id-addressed voices, clips, buses, effects"],
-    ["audio-synth-graph-api.js", "SynthGraph: procedural sound voices from declarative graphs"],
-    ["ear-api.js", "bro.ear: offline audio analysis, spectrograms, comparison, fitting"],
-    ["mic-api.js", "bro.mic: live mic chunk consumer"],
-  ]],
-  ["On-device AI/ML", [
-    ["gpu-api.js", "bro.gpu: runtime backend probe (vulkan / cuda / metal / cpu)"],
-    ["models-api.js", "bro.models: model weights discovery and verified resumable downloads"],
-    ["tensor-api.js", "bro.tensor: GpuTensor, RNG, safetensors, dense ops, optimisers"],
-    ["tensor-nn-api.js", "bro.tensor part 2: attention, conv, quant, audio/codec ops"],
-    ["lm-api.js", "bro.lm: Qwen3 / Mistral text generation"],
-    ["laya-api.js", "bro.lm.loadLaya: Laya neural decision model & multi-GPU scheduler"],
-    ["diffusion-api.js", "bro.diffusion: text-to-image (U-Net/VAE/LoRA)"],
-    ["diffusion-control-api.js", "bro.diffusion steering: ControlNet, control vectors, krea2, VAE"],
-    ["tts-api.js", "bro.tts: text-to-speech (Kokoro, Qwen3-TTS, OmniVoice)"],
-    ["stt-api.js", "bro.stt: Whisper, Parakeet-TDT, Qwen3-ASR"],
-    ["diar-api.js", "bro.diar: speaker diarization (streaming + clustering)"],
-    ["motion-api.js", "bro.motion: text-to-motion (G1 skeleton)"],
-    ["wake-api.js", "bro.wake: streaming wake-word detection"],
-    ["kws-api.js", "bro.kws: open-vocabulary keyword spotting"],
-    ["sense-api.js", "bro.sense: model-free acoustic sensors (VAD/onset)"],
-    ["gesture-api.js", "bro.gesture: non-speech gesture matching"],
-    ["listen-api.js", "bro.listen: N concurrent unmixed audio streams"],
-    ["vision-api.js", "bro.vision: SAM, SAM 2.1, depth, normals, matting, ControlNet, wildlife"],
-    ["triposplat-api.js", "bro.triposplat: single image to a 3D Gaussian splat"],
-    ["rave-api.js", "bro.rave: RAVE neural audio autoencoder"],
-    ["music-api.js", "bro.music: YuE2-3B song generation, stage seams, and YuE2 VAE"],
-    ["music-separate-api.js", "bro.music.loadSeparator: HTDemucs 4-stem source separation"],
-    ["music-endless-api.js", "yue.endless: steered endless instrumental YuE2 stream and beat phase"],
-  ]],
-  ["Game & networking", [
-    ["ai-api.js", "bro.ai: index of the game-AI surface, split by area"],
-    ["ai-game-api.js", "bro.ai.game: NavGrid, HexNav, NavMesh, pathfinding"],
-    ["ai-game-planning.js", "bro.ai.game: Agent, World, Unit, steering, perception"],
-    ["ai-game-learning.js", "bro.ai.game: MCTS family, planners, belief, replay"],
-    ["ai-nn-api.js", "bro.ai.game.nn: circuits, nets, ops, WeightsHandle"],
-    ["ai-learn-api.js", "bro.ai.game.learn: replay buffers, trainers, inference"],
-    ["ai-game-tools.js", "bro.ai.game.grid: observation windows, tapes, GridTrainer"],
-    ["net-api.js", "bro.net: game networking via GNS"],
-    ["net-sync-api.js", "bro.net.sync: replication + RPCs (host-star)"],
-  ]],
-  ["Native shell & tools", [
-    ["dialogs-api.js", "Native open/save file and folder dialogs"],
-    ["menu-api.js", "bro.menu: native menu bar"],
-    ["math-api.js", "bro.math: bromath types (SpatialHash3D)"],
-    ["paths-api.js", "bro.appDir / bro.resolvePath: real filesystem paths"],
-    ["app-api.js", "bro.app: folder app identity, argv, config/data/cache dirs, single instance, permissions, scheduled launches, reloadModule"],
-    ["permissions-api.js", "bro.permissions: capability grants, queries, and dev-mode store (shell only)"],
-    ["terminal-api.js", "&lt;terminal&gt; + bro.terminal: native terminal element over bropty"],
-    ["table-api.js", "bro.table: off-heap columnar store, zero-copy views, and JIT query engine"],
-    ["solve-api.js", "bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification"],
-    ["profiler-api.js", "bro.profiler: bronze sampling profiler (self/total, call graphs)"],
-    ["inbox-api.js", "bro.inbox: agent inbox service and request/response registration"],
-    ["steam-api.js", "bro.steam: Steamworks integration (identity, overlay, friends, rich presence, lobbies, voice)"],
-  ]],
-  ["Desktop substrate", [
-    ["search-api.js", "bro.search: fuzzy matching, directory walk, and regex grep"],
-    ["themes-api.js", "bro.themes: color schemes, WCAG/APCA contrast, import/export"],
-    ["displays-api.js", "bro.displays: display snapshot, test-then-revert config, night light"],
-    ["seat-api.js", "bro.seat: session state, VT switching, lock events, idle inhibition"],
-    ["compositor-api.js", "bro.compositor: window management, workspace switching, layouts"],
-    ["wl-api.js", "bro.wl: Wayland client protocols (layer-shell, toplevel, lock, screencopy)"],
-    ["a11y-api.js", "bro.a11y: accessibility tree inspection, announcements, custom roles"],
-    ["remote-api.js", "bro.remote: host this screen for a remote viewer; &lt;remoteview&gt; viewer sessions"],
-  ]],
-];
-const GUIDES = [
-  ["headless.md", "Headless mode: globals, input sim, virtual time"],
-  ["settings.md", "Settings system: defaults, overrides, action binding"],
-  ["inspect.md", "DOM inspector, useful in headless"],
-  ["system-panels.md", "System panels: __bro bridge, panel authoring, PanelLayout"],
-  ["projects.md", "Built-in project manager and skeletons"],
-  ["build-options.md", "Build options: platform availability and CMake knobs"],
-  ["ecosystem.md", "Every repo in the bro family: roles, dependencies, platforms"],
-  ["multi-repo-workflow.md", "Working across bro and its sibling repos"],
-  ["embedding.md", "Linking bro_engine into your own executable"],
-  ["coverage.md", "OpenCppCoverage line-coverage reports"],
-  ["apps.md", "Folder apps: manifest, command line, per-app dirs, single instance, scheduled launches, permissions, install"],
-  ["agent-control.md", "bro-ctl: the local control socket for screenshots, input, eval, recordings, compartments"],
-  ["agent-inbox.md", "Agent inbox: bro-ctl ask / inbox commands across apps or --remote"],
-  ["agent-view.md", "Agent view: element-handle UI inspection and control via bro-ctl view"],
-  ["screen-capture.md", "Screen capture: the desktop on every platform (captureScreen({display, rect}), the screen capability) and the KMS scanout under bro --drm"],
-  ["hot-reload.md", "Hot reload: edit loop, file watcher, F5 refresh"],
-  ["code-cache.md", "Compiled IL cache: storage format, location, cache keys"],
-  ["compile-progress.md", "Compilation progress indicators and styling"],
-  ["perf-ratchet.md", "Performance regression ratchet and benchmark thresholds"],
-];
+let SECTIONS = [];
+let ALL_FILES = new Set();
+let activeFile = "";
 
-const ALL = [...GROUPS.flatMap(([, items]) => items), ...GUIDES];
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
 
-function buildSidebar() {
+function slugify(text) {
+  return text.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+}
+
+function renderSidebar(query) {
+  const q = (query || "").trim().toLowerCase();
   const root = document.getElementById("sidebar");
   let html = "";
-  for (const [heading, items] of GROUPS) {
-    html += `<h3>${heading}</h3><ul>` + items.map(([file, desc]) =>
-      `<li><a href="#${file}" data-file="${file}"><span class="name">${file}</span><span class="desc">${desc}</span></a></li>`
-    ).join("") + `</ul>`;
+  let shown = 0;
+
+  for (const sec of SECTIONS) {
+    const items = q
+      ? sec.items.filter(it => it.file.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q))
+      : sec.items;
+    if (!items.length) continue;
+    shown += items.length;
+    html += `<h3>${escapeHtml(sec.heading)}</h3><ul>` + items.map(it => {
+      const cls = it.file === activeFile ? ' class="active"' : "";
+      return `<li><a href="#${encodeURIComponent(it.file)}" data-file="${escapeHtml(it.file)}"${cls}>
+        <span class="name">${escapeHtml(it.file)}</span>
+        <span class="desc">${escapeHtml(it.desc)}</span>
+      </a></li>`;
+    }).join("") + `</ul>`;
   }
-  html += `<h3>Guides</h3><ul>` + GUIDES.map(([file, desc]) =>
-    `<li><a href="#${file}" data-file="${file}"><span class="name">${file}</span><span class="desc">${desc}</span></a></li>`
-  ).join("") + `</ul>`;
-  root.innerHTML = html;
+
+  root.innerHTML = shown ? html : `<div class="nav-empty">No docs match "${escapeHtml(q)}".</div>`;
 }
 
 function setActive(file) {
+  activeFile = file;
   document.querySelectorAll("nav a[data-file]").forEach(a => {
     a.classList.toggle("active", a.dataset.file === file);
   });
 }
 
-async function loadDoc(file) {
+function parseHash() {
+  const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (!raw) return { file: null, anchor: "" };
+  const idx = raw.indexOf("#");
+  const file = idx >= 0 ? raw.slice(0, idx) : raw;
+  const anchor = idx >= 0 ? raw.slice(idx + 1) : "";
+  return { file: ALL_FILES.has(file) ? file : null, anchor };
+}
+
+function rewriteRelativeLinks(container) {
+  container.querySelectorAll("h1, h2, h3, h4").forEach(h => {
+    if (!h.id) h.id = slugify(h.textContent);
+  });
+  container.querySelectorAll("a[href]").forEach(a => {
+    const href = a.getAttribute("href") || "";
+    if (!href || /^(https?:|mailto:|#)/.test(href)) return;
+    const [rawPath, anchor] = href.split("#");
+    const base = rawPath.replace(/^\.\//, "");
+    if (ALL_FILES.has(base)) {
+      a.setAttribute("href", "#" + base + (anchor ? "#" + anchor : ""));
+    }
+  });
+}
+
+async function loadDoc(file, anchor) {
   const isMd = file.endsWith(".md");
   const isJs = file.endsWith(".js");
   document.getElementById("doc-title").textContent = file;
   document.getElementById("doc-meta").innerHTML =
-    `<a href="${file}" target="_blank" rel="noopener">view raw →</a>`;
+    `<a href="${encodeURI(file)}" target="_blank" rel="noopener">raw file ↗</a>` +
+    `<a href="https://github.com/wlejon/bro/blob/main/docs/${encodeURI(file)}" target="_blank" rel="noopener">GitHub ↗</a>`;
+
   const content = document.getElementById("content");
   content.className = "loading";
   content.textContent = "Loading…";
@@ -290,6 +234,7 @@ async function loadDoc(file) {
     if (isMd) {
       content.className = "md";
       content.innerHTML = marked.parse(text);
+      rewriteRelativeLinks(content);
       content.querySelectorAll("pre code").forEach(el => {
         try { hljs.highlightElement(el); } catch {}
       });
@@ -311,33 +256,67 @@ async function loadDoc(file) {
     content.className = "error";
     content.textContent = `Failed to load ${file}: ${e.message}`;
   }
+
   setActive(file);
+  if (anchor) {
+    const el = document.getElementById(anchor) || document.getElementById(slugify(anchor));
+    if (el) { el.scrollIntoView(); return; }
+  }
   window.scrollTo(0, 0);
 }
 
-function fileFromHash() {
-  const h = location.hash.replace(/^#/, "");
-  if (!h) return null;
-  return ALL.some(([f]) => f === h) ? h : null;
-}
+async function init() {
+  try {
+    const res = await fetch("catalog.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const cat = await res.json();
+    SECTIONS = [
+      { heading: "Guides", items: cat.guides || [] },
+      ...(cat.apiGroups || []),
+    ];
+    for (const s of SECTIONS) for (const it of s.items) ALL_FILES.add(it.file);
+    document.getElementById("doc-count").textContent = `${ALL_FILES.size} docs`;
+  } catch (e) {
+    const content = document.getElementById("content");
+    content.className = "error";
+    content.textContent = `Could not load catalog.json: ${e.message}`;
+    return;
+  }
 
-function init() {
-  buildSidebar();
-  const initial = fileFromHash() || ALL[0][0];
-  loadDoc(initial);
-  window.addEventListener("hashchange", () => {
-    const f = fileFromHash();
-    if (f) loadDoc(f);
+  const filter = document.getElementById("doc-filter");
+  filter.addEventListener("input", () => renderSidebar(filter.value));
+  window.addEventListener("keydown", e => {
+    if (e.key === "/" && document.activeElement !== filter) {
+      e.preventDefault();
+      filter.focus();
+    } else if (e.key === "Escape" && document.activeElement === filter) {
+      filter.value = "";
+      renderSidebar("");
+      filter.blur();
+    }
   });
+
+  renderSidebar("");
+
+  const { file, anchor } = parseHash();
+  const initial = file || (ALL_FILES.has("getting-started.md") ? "getting-started.md" : SECTIONS[0]?.items[0]?.file);
+  if (initial) loadDoc(initial, anchor);
+
+  window.addEventListener("hashchange", () => {
+    const next = parseHash();
+    if (next.file) loadDoc(next.file, next.anchor);
+  });
+
   document.querySelector("nav").addEventListener("click", e => {
     const a = e.target.closest("a[data-file]");
     if (!a) return;
     e.preventDefault();
     const f = a.dataset.file;
-    if (location.hash.replace(/^#/, "") === f) loadDoc(f);
+    if (parseHash().file === f) loadDoc(f, "");
     else location.hash = f;
   });
 }
+
 init();
 </script>
 </body>

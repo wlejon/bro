@@ -245,6 +245,12 @@ jobs:
             echo "$OUT" | grep -iE "Vulkan|Fatal" | head -5
           fi
 
+      - name: Checkout broworkshop for nightly bundle
+        shell: bash
+        run: |
+          rm -rf _workshop_stage
+          git clone --depth 1 https://github.com/wlejon/broworkshop.git _workshop_stage
+
       - name: Package
         shell: bash
         run: |
@@ -253,10 +259,41 @@ jobs:
           VERSION="nightly-$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d)-$(git rev-parse --short HEAD)"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            scripts/package-release.sh --version "$VERSION" --build-dir build --config Release
+            scripts/package-release.sh --version "$VERSION" --build-dir build --config Release --workshop _workshop_stage
           else
-            scripts/package-release.sh --version "$VERSION" --build-dir build
+            scripts/package-release.sh --version "$VERSION" --build-dir build --workshop _workshop_stage
           fi
+          rm -rf _workshop_stage
+
+      # Verify the getting-started bundle from the packaged tree: docs, workshop,
+      # CLI scaffolding (`bro --init`), and booting both a scaffolded template
+      # and a workshop app on runners with a Vulkan device.
+      - name: Smoke test (getting started bundle)
+        shell: bash
+        run: |
+          d=$(ls -d dist/bro-${VERSION}-*/ | sed 's:/$::' | head -1)
+          PKG="$(pwd)/$d"
+          [ -f "$PKG/docs/catalog.json" ]
+          [ -f "$PKG/AGENTS.md" ]
+          [ -f "$PKG/workshop/bro.json" ]
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            BRO_BIN="$PKG/Bro.app/Contents/MacOS/bro"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            BRO_BIN="$PKG/bro.exe"
+          else
+            BRO_BIN="$PKG/bro"
+          fi
+          "$BRO_BIN" --version
+          "$BRO_BIN" --list-templates | grep -q '^physics	'
+          "$BRO_BIN" --init "$PKG/smokeinit" --template physics
+          [ -f "$PKG/smokeinit/bro.json" ] && [ -f "$PKG/smokeinit/index.html" ]
+          cd "$PKG"
+          if ./bro-headless smokeinit -e 'advanceTime(64)' >/dev/null 2>&1; then
+            ./bro-headless workshop/games/snake -e 'advanceTime(64)' >/dev/null
+          else
+            echo "::notice::no Vulkan device on this runner; headless workshop smoke skipped"
+          fi
+          rm -rf "$PKG/smokeinit"
 
       # An installed app's scripts compiled ahead of time, from the packaged
       # tree and nowhere else: a first run harvested, a build on its profile
@@ -450,7 +487,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_NOTES: |-
-            Single self-contained binary per platform — uses your NVIDIA GPU when present, falls back to CPU otherwise (macOS uses Metal). bro is pre-alpha; nightly is the current release channel.
+            All-in-one nightly bundle per platform: `bro` runtime, `workshop/` (90+ runnable games, tools & demos), starter templates (`bro --init`), offline API `docs/`, and `AGENTS.md`. Uses your NVIDIA/AMD/Apple GPU when present and falls back to CPU otherwise. bro is pre-alpha; nightly is the current release channel.
 
-            JavaScript is compiled by the engine itself: `bro myapp` compiles the app's scripts in process, and `bro --install myapp` gives it an executable of its own whose scripts are compiled ahead of time on what its first run did. No compiler, linker or toolchain is needed on the machine.
+            **Quick install** (always fetches the latest nightly):
+            - Linux / macOS: `curl -fsSL https://wlejon.github.io/bro/install.sh | sh`
+            - Windows (PowerShell): `irm https://wlejon.github.io/bro/install.ps1 | iex`
+
+            Guide, examples & live API reference: https://wlejon.github.io/bro/
         run: scripts/ci/publish-nightly.sh artifacts

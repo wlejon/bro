@@ -1,5 +1,6 @@
 {
     "title": "Canvas 2D",
+    "description": "2D canvas animation loop with pointer interaction",
     "width": 800,
     "height": 600
 }

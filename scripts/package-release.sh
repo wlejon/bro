@@ -2,7 +2,7 @@
 # Stage a release directory for zipping and uploading to GitHub.
 #
 # Usage:
-#   scripts/package-release.sh [--version X.Y.Z] [--build-dir build] [--config Release]
+#   scripts/package-release.sh [--version X.Y.Z] [--build-dir build] [--config Release] [--workshop <dir> | --no-workshop]
 #
 # Output: dist/bro-<version>-<platform>-<arch>/
 # Zip it yourself after verifying contents.
@@ -12,12 +12,16 @@ set -euo pipefail
 VERSION=""
 BUILD_DIR="build"
 CONFIG="Release"
+WORKSHOP_DIR=""
+NO_WORKSHOP=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version) VERSION="$2"; shift 2 ;;
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
         --config) CONFIG="$2"; shift 2 ;;
+        --workshop) WORKSHOP_DIR="$2"; shift 2 ;;
+        --no-workshop) NO_WORKSHOP=1; shift ;;
         -h|--help)
             sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 1 ;;
@@ -237,7 +241,7 @@ ICD
     done
 fi
 
-# --- README + LICENSE -----------------------------------------------------
+# --- README + AGENTS.md + LICENSE -----------------------------------------
 # Double-clicking bro with no app argument falls through to the built-in
 # project manager at system/projects/, so no root bro.json is needed.
 cp LICENSE "$OUT_DIR/"
@@ -245,10 +249,17 @@ if [[ "$PLATFORM" == "macos" ]]; then
     cat > "$OUT_DIR/README.txt" <<EOF
 Bro ${VERSION} (${PLATFORM}-${ARCH})
 
-Run:
-  open Bro.app                              # opens the project manager
-  Bro.app/Contents/MacOS/bro path/to/app    # runs a specific app from terminal
-  ./bro-headless path/to/app script.js      # CLI, headless mode
+Quick start:
+  open Bro.app                                  # open the project manager
+  Bro.app/Contents/MacOS/bro workshop           # browse 90+ games, tools & demos
+  Bro.app/Contents/MacOS/bro --init hello       # scaffold a new app
+  Bro.app/Contents/MacOS/bro hello              # run your app
+  Bro.app/Contents/MacOS/bro --list-templates   # list starter templates
+  ./bro-headless path/to/app script.js          # headless runner & testing
+
+Offline API docs & guides:
+  docs/reference.html (or read docs/*-api.js and docs/getting-started.md)
+  AGENTS.md — quick guide for coding agents working with this build
 
 Unsigned build
 --------------
@@ -266,12 +277,44 @@ else
     cat > "$OUT_DIR/README.txt" <<EOF
 Bro ${VERSION} (${PLATFORM}-${ARCH})
 
-Run:
-  ./bro${EXE}                    # opens the project manager
-  ./bro${EXE} path/to/app        # runs a specific app
+Quick start:
+  ./bro${EXE}                               # open the project manager
+  ./bro${EXE} workshop                      # browse 90+ games, tools & demos
+  ./bro${EXE} --init hello                  # scaffold a new app
+  ./bro${EXE} hello                         # run your app
+  ./bro${EXE} --list-templates              # list starter templates
+  ./bro${EXE} --install hello               # package as a standalone native app
   ./bro-headless${EXE} path/to/app script.js
+
+Offline API docs & guides:
+  docs/reference.html (or read docs/*-api.js and docs/getting-started.md)
+  AGENTS.md — quick guide for coding agents working with this build
 EOF
 fi
+
+cat > "$OUT_DIR/AGENTS.md" <<EOF
+# Building Apps with bro (${VERSION})
+
+This folder is a self-contained bro runtime (${PLATFORM}-${ARCH}) with matching offline API docs and runnable examples.
+
+## Core Commands
+- Scaffold a new app:       \`bro --init <dir> [--template blank|canvas2d|physics|scene3d|ai|headless-tool]\`
+- List templates:           \`bro --list-templates\`
+- Run an app window:        \`bro <dir>\`
+- Run Workshop examples:    \`bro workshop\` (or \`bro workshop/games/snake\`, etc.)
+- Test headlessly:          \`bro-headless <dir> [script.js | -e "advanceTime(100); screenshot('out.png')"]\`
+- Inspect a live window:    \`bro-ctl --help\` (DOM view, screenshots, input, eval)
+- Build standalone binary:  \`bro --install <dir>\` or \`bro --build-exe <dir> --out <exe>\`
+
+## Where the API Docs Live
+- \`docs/catalog.json\` — machine-readable index of all JS API docs, guides, and starter templates.
+- \`docs/*-api.js\` — annotated JSDoc references matched to this exact build (read these instead of guessing APIs).
+- Key guides: \`docs/getting-started.md\`, \`docs/apps.md\`, \`docs/headless.md\`, \`docs/hot-reload.md\`, \`docs/agent-control.md\`.
+- Runnable patterns: \`workshop/lib/kit/\`, \`workshop/lib/arcade/\`, \`workshop/games/\`, \`workshop/tools/\`, \`workshop/demos/\`.
+
+## Fast Edit Loop
+Set \`"watch": true\` in \`bro.json\` for automatic hot reload on file save, and use \`bro-headless\` with \`advanceTime(ms)\` + \`screenshot(path)\` to verify changes deterministically.
+EOF
 
 # --- system/ (global UI: splash, menu, nav, perf, settings, project manager,
 #     skeletons) ----------------------------------------------------------
@@ -279,6 +322,33 @@ fi
 # system/projects/ is the no-args fallback shown on naked bro.exe; it lists
 # user projects and creates new ones from system/skeletons/<name>/.
 cp -a system "$OUT_DIR/"
+
+# --- docs/ (offline API references, guides, catalog.json) ----------------
+if command -v python3 >/dev/null 2>&1 && [[ -f scripts/gen-docs-catalog.py ]]; then
+    python3 scripts/gen-docs-catalog.py >/dev/null
+fi
+cp -a docs "$OUT_DIR/"
+
+# --- workshop/ (runnable games, tools, demos, templates from broworkshop) -
+if [[ "$NO_WORKSHOP" == "0" ]]; then
+    if [[ -z "$WORKSHOP_DIR" && -d "../broworkshop" ]]; then
+        WORKSHOP_DIR="../broworkshop"
+    fi
+    if [[ -n "$WORKSHOP_DIR" && -d "$WORKSHOP_DIR" ]]; then
+        echo ">>> Bundling workshop from $WORKSHOP_DIR"
+        mkdir -p "$OUT_DIR/workshop"
+        if [[ -d "$WORKSHOP_DIR/.git" ]] && command -v git >/dev/null 2>&1; then
+            # Export tracked files only so local untracked caches/models never leak in.
+            git -C "$WORKSHOP_DIR" archive HEAD | tar -x -C "$OUT_DIR/workshop"
+        else
+            cp -a "$WORKSHOP_DIR/." "$OUT_DIR/workshop/"
+            rm -rf "$OUT_DIR/workshop/.git"
+        fi
+        rm -rf "$OUT_DIR/workshop/tests" "$OUT_DIR/workshop/lib-tests" "$OUT_DIR/workshop/.gitignore"
+    else
+        echo "note: broworkshop not found; packaging without workshop/ (pass --workshop <dir> to bundle)" >&2
+    fi
+fi
 
 # --- macOS .app bundle ----------------------------------------------------
 # Finder launches a Mach-O binary in Terminal; wrap the GUI binary in a bundle

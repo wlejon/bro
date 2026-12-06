@@ -60,6 +60,7 @@ button.primary {
 }
 
 button.primary:hover { background: #8aa0ff; }
+button.hidden { display: none; }
 
 /* ── Grid ─────────────────────────────────────────────────────────────── */
 
@@ -79,6 +80,102 @@ main {
     text-align: center;
     color: #6a6d77;
     padding: 80px 20px;
+}
+
+.welcome {
+    grid-column: 1 / -1;
+    max-width: 860px;
+    width: 100%;
+    margin: 16px auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.welcome-hero h2 {
+    margin: 0 0 6px;
+    font-size: 22px;
+    font-weight: 600;
+    color: #eef0f4;
+}
+
+.welcome-hero p {
+    margin: 0;
+    font-size: 13px;
+    color: #9397a3;
+}
+
+.workshop-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 18px 20px;
+    background: #1d2230;
+    border: 1px solid #354061;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 120ms, background 120ms;
+}
+
+.workshop-card:hover {
+    border-color: #6c8cff;
+    background: #22283a;
+}
+
+.workshop-card h3 {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #eef0f4;
+}
+
+.workshop-card p {
+    margin: 0;
+    font-size: 13px;
+    color: #9ca3b5;
+}
+
+.starter-section h3 {
+    margin: 0 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #8a8d96;
+}
+
+.starter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+}
+
+.starter-card {
+    padding: 13px 15px;
+    background: #1b1d23;
+    border: 1px solid #2a2d35;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 120ms, background 120ms;
+}
+
+.starter-card:hover {
+    border-color: #6c8cff;
+    background: #1f222a;
+}
+
+.starter-card .sname {
+    font-size: 14px;
+    font-weight: 500;
+    color: #e8e8ea;
+    margin-bottom: 4px;
+}
+
+.starter-card .sdesc {
+    font-size: 12px;
+    color: #8a8d96;
+    line-height: 1.4;
 }
 
 .empty-state h2 {

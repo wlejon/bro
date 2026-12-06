@@ -362,6 +362,10 @@ std::string installExe(const std::string& appDir, const AppDescriptor& m, bool s
 int runAppCommand(const std::vector<std::string>& args, const std::string& defaultExecPath) {
     if (args.empty()) return -1;
     const std::string& cmd = args[0];
+    if (cmd == "--init" || cmd == "--list-templates" || cmd == "--version" || cmd == "-v") {
+        attachConsole();
+        return runInitCommand(args);
+    }
     const bool permissionsCmd = cmd == "--permissions" || cmd == "--grant-app" || cmd == "--revoke-app" ||
                                 cmd == "--reset-app" || cmd == "--dev-mode";
     if (cmd != "--install" && cmd != "--uninstall" && cmd != "--list-apps" && cmd != "--desktop-entry" &&

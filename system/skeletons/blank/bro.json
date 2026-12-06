@@ -1,5 +1,6 @@
 {
     "title": "Blank",
+    "description": "Minimal HTML, CSS, and JS app",
     "width": 800,
     "height": 600
 }

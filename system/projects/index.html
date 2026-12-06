@@ -8,14 +8,15 @@
 <body>
     <header>
         <input id="filter" type="text" placeholder="Filter projects…" autocomplete="off">
+        <button id="btn-workshop" class="hidden">Open Workshop</button>
         <button id="btn-new" class="primary">New project</button>
         <button id="btn-open">Open existing</button>
     </header>
 
     <main id="grid">
         <div class="empty-state" id="empty">
-            <h2>No projects yet</h2>
-            <p>Create a new project, open an existing one, or drop a folder or .zip onto this window.</p>
+            <h2>Welcome to bro</h2>
+            <p>Start from a template, open Bro Workshop, or drop a project folder or .zip onto this window.</p>
         </div>
     </main>
 
@@ -39,7 +40,7 @@
             <label>
                 <span>Parent folder</span>
                 <div class="row">
-                    <input id="new-parent" type="text" readonly placeholder="(pick a folder)">
+                    <input id="new-parent" type="text" placeholder="folder for new project">
                     <button id="new-parent-pick">Pick…</button>
                 </div>
             </label>

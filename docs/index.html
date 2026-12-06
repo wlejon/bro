@@ -3,413 +3,675 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bro: an HTML/CSS/JS runtime for desktop apps and games</title>
-<meta name="description" content="Bro is a desktop app and game runtime that renders HTML/CSS/JS with its own pipeline (a custom layout engine, Skia, and Vulkan) and wires 3D, physics, audio, game networking, and on-device AI/ML straight into the DOM.">
-<meta property="og:title" content="Bro: an HTML/CSS/JS runtime for desktop apps and games">
-<meta property="og:description" content="An Electron-shaped runtime with its own rendering pipeline: HTML/CSS/JS for the UI, with 3D, physics, audio, game networking, and on-device AI/ML wired straight into the DOM.">
-<meta property="og:type" content="website">
+<title>bro — learn &amp; build native apps in HTML, CSS, and JS</title>
+<meta name="description" content="Build native desktop apps and games in HTML, CSS, and JavaScript inside one process, with 3D, Box3D physics, real-time audio, and on-device GPU AI.">
 <style>
 :root {
-  color-scheme: dark;
-  --bg:      #080a0f;
-  --bg2:     #0b0e14;
-  --panel:   #0f141c;
-  --panel2:  #11171f;
-  --border:  #1b2330;
-  --border2: #28323f;
-  --text:    #c3ccd8;
-  --dim:     #828d9c;
-  --faint:   #5c6573;
-  --head:    #eef2f7;
-  --cyan:    #34e3c9;
-  --violet:  #a78bfa;
-  --amber:   #f0b35b;
+  color-scheme: light dark;
+  --bg:       #fafaf8;
+  --surface:  #f2f1ec;
+  --card:     #ffffff;
+  --border:   #e2e0d8;
+  --border2:  #cbc7bc;
+  --text:     #24292f;
+  --muted:    #57606a;
+  --faint:    #7a828c;
+  --head:     #111418;
+  --accent:   #0c7a6b;
+  --accentBg: rgba(12, 122, 107, 0.08);
+  --warn:     #9a5b13;
+  --warnBg:   rgba(154, 91, 19, 0.08);
+  --codeBg:   #f5f4ef;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:       #12151b;
+    --surface:  #181c24;
+    --card:     #1b2029;
+    --border:   #282f3c;
+    --border2:  #384152;
+    --text:     #cdd4df;
+    --muted:    #939dac;
+    --faint:    #6c7686;
+    --head:     #f0f3f7;
+    --accent:   #4fd1be;
+    --accentBg: rgba(79, 209, 190, 0.10);
+    --warn:     #e5b567;
+    --warnBg:   rgba(229, 181, 103, 0.10);
+    --codeBg:   #141820;
+  }
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font-family: var(--sans); line-height: 1.6; font-size: 16px;
+  font-family: var(--sans); font-size: 16px; line-height: 1.65;
   -webkit-font-smoothing: antialiased;
 }
-a { color: var(--cyan); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-code, pre, .mono { font-family: var(--mono); }
+code, pre { font-family: var(--mono); }
+code {
+  font-size: 0.88em; background: var(--codeBg); border: 1px solid var(--border);
+  padding: 1px 5px; border-radius: 4px;
+}
+pre {
+  margin: 0; padding: 14px 16px; background: var(--codeBg);
+  border: 1px solid var(--border); border-radius: 8px;
+  font-size: 13px; line-height: 1.6; overflow-x: auto;
+}
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
 
-/* ---- top nav ---- */
+.wrap { max-width: 920px; margin: 0 auto; padding: 0 22px; }
+
+/* ---- nav ---- */
 .nav {
   position: sticky; top: 0; z-index: 20;
-  background: rgba(8,10,15,0.82); backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg); border-bottom: 1px solid var(--border);
 }
 .nav .inner {
-  max-width: 1080px; margin: 0 auto; padding: 0 24px;
-  height: 56px; display: flex; align-items: center; gap: 24px;
+  max-width: 920px; margin: 0 auto; padding: 0 22px; height: 54px;
+  display: flex; align-items: center; gap: 20px;
 }
-.nav .brand { font-family: var(--mono); font-weight: 700; font-size: 17px; color: var(--head); letter-spacing: 0.02em; }
-.nav .brand .dot { color: var(--cyan); }
-.nav .links { margin-left: auto; display: flex; gap: 22px; align-items: center; }
-.nav .links a { color: var(--dim); font-size: 14px; }
-.nav .links a:hover { color: var(--text); text-decoration: none; }
-.nav .links a.gh { color: var(--text); }
+.brand { font-family: var(--mono); font-weight: 700; font-size: 16px; color: var(--head); }
+.brand:hover { text-decoration: none; }
+.nav-links { margin-left: auto; display: flex; gap: 18px; align-items: center; font-size: 14px; }
+.nav-links a { color: var(--muted); }
+.nav-links a:hover { color: var(--head); text-decoration: none; }
 
-.wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+/* ---- header ---- */
+header.intro { padding: 48px 0 36px; border-bottom: 1px solid var(--border); }
+.status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 12px; padding: 3px 10px; border-radius: 999px;
+  background: var(--warnBg); color: var(--warn); border: 1px solid var(--border);
+}
+.badge.nightly { background: var(--accentBg); color: var(--accent); }
+h1 { margin: 0 0 12px; font-size: 32px; line-height: 1.2; color: var(--head); font-weight: 700; letter-spacing: -0.015em; }
+.lede { margin: 0 0 20px; font-size: 17px; color: var(--muted); max-width: 720px; }
+.quick-links { display: flex; flex-wrap: wrap; gap: 10px; }
 
-/* ---- hero ---- */
-.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); }
-.hero::before {
-  content: ""; position: absolute; inset: 0; z-index: 0;
-  background:
-    radial-gradient(820px 400px at 78% -8%, rgba(52,227,201,0.16), transparent 60%),
-    radial-gradient(700px 420px at 12% 8%, rgba(167,139,250,0.14), transparent 62%);
-  pointer-events: none;
-}
-.hero::after {
-  content: ""; position: absolute; inset: 0; z-index: 0; opacity: 0.5;
-  background-image:
-    linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(680px 360px at 50% 0%, #000 35%, transparent 78%);
-  pointer-events: none;
-}
-.hero .inner { position: relative; z-index: 1; padding: 72px 0 64px; }
-.hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 48px; align-items: center; }
-.pill {
-  display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono);
-  font-size: 12px; color: var(--amber); background: rgba(240,179,91,0.08);
-  border: 1px solid rgba(240,179,91,0.28); padding: 4px 12px; border-radius: 999px; margin-bottom: 22px;
-}
-.pill .blip { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); }
-h1 {
-  font-size: 46px; line-height: 1.08; margin: 0 0 18px; color: var(--head);
-  letter-spacing: -0.02em; font-weight: 700;
-}
-h1 .grad {
-  background: linear-gradient(100deg, var(--cyan), var(--violet));
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-}
-.lede { font-size: 18px; color: var(--dim); margin: 0 0 30px; max-width: 540px; }
-.cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .btn {
-  display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500;
-  padding: 11px 20px; border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 500;
+  padding: 9px 16px; border-radius: 7px; border: 1px solid var(--border2);
+  background: var(--card); color: var(--head); cursor: pointer;
 }
-.btn.primary { background: linear-gradient(100deg, var(--cyan), #4cc8e0); color: #04201c; }
-.btn.primary:hover { text-decoration: none; filter: brightness(1.08); }
-.btn.ghost { border-color: var(--border2); color: var(--text); background: rgba(255,255,255,0.02); }
-.btn.ghost:hover { border-color: var(--cyan); color: var(--head); text-decoration: none; }
+.btn:hover { border-color: var(--accent); text-decoration: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+@media (prefers-color-scheme: dark) { .btn.primary { color: #09201c; } }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.sm { padding: 5px 10px; font-size: 12px; font-family: var(--mono); }
 
-/* code card in hero */
-.codecard { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: 0 24px 60px -30px rgba(0,0,0,0.8); }
-.codecard .bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--bg2); }
-.codecard .bar .d { width: 11px; height: 11px; border-radius: 50%; background: #2a3340; }
-.codecard .bar .name { margin-left: 8px; font-family: var(--mono); font-size: 12px; color: var(--faint); }
-.codecard pre { margin: 0; padding: 18px 18px; font-size: 13px; line-height: 1.7; overflow-x: auto; }
-.codecard pre + pre { border-top: 1px solid var(--border); background: var(--bg2); }
-.tok-tag { color: var(--violet); }
-.tok-atr { color: var(--cyan); }
-.tok-str { color: #e3a06b; }
-.tok-fn  { color: #7fd3ff; }
-.tok-kw  { color: var(--violet); }
-.tok-com { color: var(--faint); }
-.tok-pun { color: var(--dim); }
-.prompt-line .p { color: var(--cyan); }
+/* ---- sections ---- */
+section { padding: 40px 0; border-bottom: 1px solid var(--border); }
+h2 { margin: 0 0 8px; font-size: 22px; color: var(--head); letter-spacing: -0.01em; }
+h3 { margin: 0 0 6px; font-size: 16px; color: var(--head); }
+.sub { margin: 0 0 20px; color: var(--muted); font-size: 15px; max-width: 720px; }
+p { margin: 0 0 12px; }
 
-/* ---- generic section ---- */
-section { padding: 64px 0; border-bottom: 1px solid var(--border); }
-.kicker { font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cyan); margin: 0 0 12px; }
-h2 { font-size: 28px; margin: 0 0 14px; color: var(--head); letter-spacing: -0.01em; }
-.section-lede { font-size: 17px; color: var(--dim); max-width: 680px; margin: 0 0 8px; }
-p { margin: 0 0 14px; }
-b, strong { color: var(--text); font-weight: 600; }
-
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
-.prose p { color: var(--dim); }
-.prose p strong { color: var(--text); }
-
-/* ---- parity ---- */
-.parity-card {
-  background: linear-gradient(180deg, var(--panel) 0%, rgba(52,227,201,0.03) 100%);
-  border: 1px solid var(--border2); border-radius: 12px; padding: 26px 28px;
+/* ---- start card ---- */
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 20px 22px;
 }
-.parity-stats { display: flex; gap: 14px; flex-wrap: wrap; margin: 18px 0 20px; }
-.pstat { flex: 1 1 180px; background: var(--bg2); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
-.pstat .v { font-size: 30px; font-weight: 700; color: var(--head); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.pstat .v small { font-size: 13px; font-weight: 500; color: var(--cyan); }
-.pstat .os { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 4px; }
-.pstat .sub { font-size: 12px; color: var(--faint); margin-top: 2px; }
-.pstat.loading .v { color: var(--faint); }
-.perr { color: var(--faint); font-size: 14px; }
-
-/* ---- capability grid ---- */
-.cap-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 28px; }
-.cap {
-  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 22px 22px;
-  transition: border-color 0.15s, transform 0.15s;
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.tab {
+  font-family: var(--mono); font-size: 12.5px; padding: 6px 12px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
 }
-.cap:hover { border-color: var(--border2); }
-.cap.feat { grid-column: span 2; background: linear-gradient(180deg, var(--panel) 0%, rgba(167,139,250,0.04) 100%); border-color: var(--border2); }
-.cap h3 { margin: 0 0 6px; font-size: 16px; color: var(--head); display: flex; align-items: center; gap: 9px; }
-.cap h3 .ic { color: var(--cyan); font-family: var(--mono); font-size: 14px; }
-.cap.feat h3 .ic { color: var(--violet); }
-.cap p { font-size: 14px; color: var(--dim); margin: 0 0 12px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip {
-  font-family: var(--mono); font-size: 12px; color: var(--text);
-  background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px;
+.tab:hover { color: var(--head); border-color: var(--border2); }
+.tab.active { background: var(--accentBg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+
+.cmd-row { position: relative; margin-bottom: 12px; }
+.cmd-row pre { padding-right: 76px; }
+.copy-btn {
+  position: absolute; top: 8px; right: 8px;
+  font-family: var(--mono); font-size: 11.5px; padding: 4px 9px; border-radius: 5px;
+  border: 1px solid var(--border2); background: var(--card); color: var(--muted); cursor: pointer;
 }
-.cap.feat .chip { border-color: var(--border2); }
-.chip.accent { color: var(--cyan); border-color: rgba(52,227,201,0.3); }
-.cap.feat .chip.accent { color: var(--violet); border-color: rgba(167,139,250,0.32); }
+.copy-btn:hover { color: var(--head); border-color: var(--accent); }
 
-/* ---- architecture ---- */
-.arch-diagram {
-  background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
-  padding: 22px 24px; margin: 8px 0 26px; overflow-x: auto;
-  font-family: var(--mono); font-size: 12.5px; line-height: 1.9; color: var(--dim); white-space: pre;
+.dl-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+  font-size: 13.5px; color: var(--muted);
 }
-.arch-diagram .l { color: var(--head); }
-.arch-diagram .a { color: var(--cyan); }
-.arch-diagram .ar { color: var(--faint); }
-.repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-.repo { display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; }
-.repo:hover { border-color: var(--cyan); text-decoration: none; }
-.repo .n { font-family: var(--mono); font-size: 13px; color: var(--cyan); }
-.repo .d { font-size: 12px; color: var(--faint); margin-top: 3px; }
+.bundle-note { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
 
-/* ---- reference cta ---- */
-.ref-cta { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
-  background: var(--panel); border: 1px solid var(--border2); border-radius: 12px; padding: 26px 28px; }
-.ref-cta .t h3 { margin: 0 0 6px; font-size: 19px; color: var(--head); }
-.ref-cta .t p { margin: 0; color: var(--dim); font-size: 15px; max-width: 560px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.step {
+  background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+  padding: 15px 16px;
+}
+.step .num { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+.step p { font-size: 13.5px; color: var(--muted); margin: 0 0 10px; }
+.step pre { padding: 9px 11px; font-size: 12px; }
 
-/* ---- footer ---- */
-footer { padding: 40px 0 56px; }
-.foot-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; color: var(--faint); font-size: 13px; }
-.foot-inner a { color: var(--dim); }
-.foot-note { font-size: 12px; color: var(--faint); margin-top: 18px; max-width: 720px; line-height: 1.6; }
+/* ---- example viewer ---- */
+.ex-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 10px; margin-bottom: 10px; font-size: 13.5px; color: var(--muted);
+}
 
-@media (max-width: 880px) {
-  .hero-grid { grid-template-columns: 1fr; gap: 32px; }
-  .two-col { grid-template-columns: 1fr; gap: 28px; }
-  .cap-grid { grid-template-columns: 1fr; }
-  .cap.feat { grid-column: span 1; }
-  h1 { font-size: 36px; }
-  .nav .links a:not(.gh) { display: none; }
+/* ---- templates & agent callout ---- */
+.grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tile {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 13px 15px;
+}
+.tile .tname { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--head); margin-bottom: 3px; }
+.tile .tdesc { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.tile .tcmd { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+
+.callout {
+  margin-top: 18px; background: var(--surface); border: 1px solid var(--border);
+  border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 15px 18px;
+  font-size: 14px;
+}
+.callout p:last-child { margin-bottom: 0; }
+
+/* ---- capabilities & parity ---- */
+.cap-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.cap-item {
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px;
+}
+.cap-item p { font-size: 13.5px; color: var(--muted); margin: 0 0 8px; }
+.links-inline { display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--mono); font-size: 12px; }
+
+.parity-stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.pstat {
+  flex: 1 1 170px; background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 14px;
+}
+.pstat .v { font-size: 22px; font-weight: 700; color: var(--head); font-variant-numeric: tabular-nums; }
+.pstat .v small { font-size: 12px; font-weight: 500; color: var(--accent); margin-left: 3px; }
+.pstat .os { font-family: var(--mono); font-size: 12px; color: var(--text); margin-top: 2px; }
+.pstat .meta { font-size: 12px; color: var(--faint); }
+
+/* ---- ecosystem ---- */
+.repo-group { margin-top: 18px; }
+.repo-group h3 { font-size: 13px; font-family: var(--mono); color: var(--muted); margin: 0 0 8px; }
+.repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 9px; }
+.repo {
+  display: block; background: var(--card); border: 1px solid var(--border);
+  border-radius: 7px; padding: 10px 12px;
+}
+.repo:hover { border-color: var(--accent); text-decoration: none; }
+.repo .n { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--accent); }
+.repo .d { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+
+footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
+.foot-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.foot-row a { color: var(--muted); }
+
+@media (max-width: 760px) {
+  .steps, .grid-2, .grid-3, .cap-list { grid-template-columns: 1fr; }
+  h1 { font-size: 26px; }
+  .nav-links a.hide-sm { display: none; }
 }
 </style>
 </head>
 <body>
 
-<div class="nav">
+<nav class="nav">
   <div class="inner">
-    <span class="brand">bro<span class="dot">.</span></span>
-    <nav class="links">
-      <a href="#what">What it is</a>
-      <a href="#capabilities">Capabilities</a>
-      <a href="#architecture">Architecture</a>
+    <a class="brand" href="./">bro</a>
+    <div class="nav-links">
+      <a href="#start">Start</a>
+      <a href="#examples">Examples</a>
+      <a href="#templates" class="hide-sm">Templates</a>
       <a href="reference.html">Reference</a>
-      <a class="gh" href="https://github.com/wlejon/bro">GitHub ↗</a>
-    </nav>
+      <a href="#ecosystem" class="hide-sm">Ecosystem</a>
+      <a href="https://github.com/wlejon/bro">GitHub ↗</a>
+    </div>
   </div>
-</div>
+</nav>
 
-<header class="hero">
-  <div class="wrap inner">
-    <div class="hero-grid">
-      <div>
-        <span class="pill"><span class="blip"></span> pre-alpha</span>
-        <h1>An HTML/CSS/JS runtime for <span class="grad">desktop apps and games</span>.</h1>
-        <p class="lede">Electron-shaped, but the rendering pipeline is ours: a custom layout engine, Skia, and Vulkan. So 3D, physics, audio, game networking, and on-device AI/ML wire straight into the DOM, in one process, no IPC to a Chromium renderer.</p>
-        <div class="cta-row">
-          <a class="btn primary" href="reference.html">Browse the reference →</a>
-          <a class="btn ghost" href="https://github.com/wlejon/bro">View on GitHub ↗</a>
-        </div>
-      </div>
-      <div class="codecard">
-        <div class="bar"><span class="d"></span><span class="d"></span><span class="d"></span><span class="name">hello/index.html</span></div>
-<pre><span class="tok-com">&lt;!-- a bro app is just a folder with an index.html --&gt;</span>
-<span class="tok-pun">&lt;</span><span class="tok-tag">h1</span> <span class="tok-atr">id</span>=<span class="tok-str">"msg"</span><span class="tok-pun">&gt;</span>Hello<span class="tok-pun">&lt;/</span><span class="tok-tag">h1</span><span class="tok-pun">&gt;</span>
-<span class="tok-pun">&lt;</span><span class="tok-tag">button</span> <span class="tok-atr">id</span>=<span class="tok-str">"btn"</span><span class="tok-pun">&gt;</span>Click me<span class="tok-pun">&lt;/</span><span class="tok-tag">button</span><span class="tok-pun">&gt;</span>
-<span class="tok-pun">&lt;</span><span class="tok-tag">script</span><span class="tok-pun">&gt;</span>
-  <span class="tok-fn">document</span>.<span class="tok-fn">getElementById</span>(<span class="tok-str">'btn'</span>).<span class="tok-fn">addEventListener</span>(<span class="tok-str">'click'</span>, () <span class="tok-kw">=&gt;</span> {
-    <span class="tok-fn">document</span>.<span class="tok-fn">getElementById</span>(<span class="tok-str">'msg'</span>).textContent = <span class="tok-str">'Hello, bro'</span>;
-  });
-<span class="tok-pun">&lt;/</span><span class="tok-tag">script</span><span class="tok-pun">&gt;</span></pre>
-<pre class="prompt-line"><span class="p">$</span> bro path/to/hello</pre>
-      </div>
+<header class="intro">
+  <div class="wrap">
+    <div class="status-row">
+      <span class="badge">pre-alpha</span>
+      <span class="badge nightly" id="nightly-badge">nightly builds · Linux / Windows / macOS</span>
+    </div>
+    <h1>Build native desktop apps and games in HTML, CSS, and JavaScript.</h1>
+    <p class="lede">
+      <code>bro</code> is a single-process native runtime (custom HTML/CSS layout, Skia, Vulkan 1.3, Bronze/Brass JS compiler) with 3D scenes, Box3D rigid-body physics, real-time audio, a native <code>&lt;terminal&gt;</code>, and on-device GPU AI wired straight into JavaScript.
+    </p>
+    <div class="quick-links">
+      <a class="btn primary" href="#start">Get started (nightly)</a>
+      <a class="btn" href="reference.html#getting-started.md">Read the guide</a>
+      <a class="btn" href="reference.html">Browse API reference</a>
+      <a class="btn" href="https://github.com/wlejon/bro">Source on GitHub ↗</a>
     </div>
   </div>
 </header>
 
-<section id="what">
+<section id="start">
   <div class="wrap">
-    <div class="two-col">
-      <div>
-        <p class="kicker">Why it exists</p>
-        <h2>The web platform is a great UI layer. The rest, we built in.</h2>
-        <p class="section-lede">Coding agents build web UIs really well. Native UIs take more debugging to get right. Electron solves that, but only for what the web platform natively supports.</p>
+    <h2>Start in 60 seconds</h2>
+    <p class="sub">
+      Because <code>bro</code> evolves daily, the recommended download is the automated <strong>nightly bundle</strong>. One download includes the runtime, <code>workshop/</code> (90+ runnable games, tools &amp; demos), starter templates, and matching offline API <code>docs/</code>.
+    </p>
+
+    <div class="card">
+      <div class="tabs" id="os-tabs" role="tablist">
+        <button class="tab" data-os="linux" role="tab">Linux (x64)</button>
+        <button class="tab" data-os="windows" role="tab">Windows (x64)</button>
+        <button class="tab" data-os="macos" role="tab">macOS (Apple Silicon)</button>
       </div>
-      <div class="prose">
-        <p>In bro, HTML/CSS/JS is the UI/app layer like Electron. But the rendering pipeline is ours, which means we can plug in whatever we want underneath. And we have: a <strong>3D scene graph</strong>, <strong>rigid-body dynamics</strong>, a real-time <strong>audio engine</strong>, <strong>mesh generation and CSG</strong>, <strong>navmesh pathfinding</strong>, <strong>game networking over GNS</strong>, and a full <strong>on-device AI/ML inference stack</strong>. All of it is exposed to JS, all running in one process, no IPC to a Chromium renderer.</p>
-        <p>None of this is new. It's a reconfiguration that works better for coding agents.</p>
+
+      <div class="cmd-row">
+        <pre><code id="install-cmd">curl -fsSL https://wlejon.github.io/bro/install.sh | sh</code></pre>
+        <button class="copy-btn" data-copy-target="install-cmd">Copy</button>
+      </div>
+
+      <div class="dl-row">
+        <a class="btn primary sm" id="zip-link" href="https://github.com/wlejon/bro/releases/latest/download/bro-linux-x64.zip">Download bro-linux-x64.zip</a>
+        <span id="zip-meta">Always points to the latest nightly build.</span>
+        <a href="https://github.com/wlejon/bro/releases/tag/nightly">All nightly assets ↗</a>
+      </div>
+
+      <p class="bundle-note" id="os-note"></p>
+    </div>
+
+    <div class="steps">
+      <div class="step">
+        <div class="num">1 · Explore examples</div>
+        <p>Run <code>bro</code> for the Project Manager, or launch the bundled Workshop directly.</p>
+        <pre><code>bro
+bro workshop/games/snake</code></pre>
+      </div>
+      <div class="step">
+        <div class="num">2 · Create your app</div>
+        <p>Scaffold any starter template and edit <code>index.html</code> with hot reload.</p>
+        <pre><code>bro --init hello
+bro hello</code></pre>
+      </div>
+      <div class="step">
+        <div class="num">3 · Package or test</div>
+        <p>Stamp a standalone native app (AOT JS, no compiler needed) or run headlessly.</p>
+        <pre><code>bro --install hello
+bro-headless hello test.js</code></pre>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Building with a coding agent?</strong>
+      <p style="margin-top:4px;">
+        Every nightly zip ships <code>AGENTS.md</code> and the exact <code>docs/*-api.js</code> files for that build right beside the binary. Point Claude Code, Antigravity, Cursor, or Codex at your unzipped <code>bro</code> folder — it can read the JSDoc files directly, verify changes with <code>bro-headless</code> + <code>screenshot()</code>, and inspect live windows through <code>bro-ctl</code>.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section id="examples">
+  <div class="wrap">
+    <h2>Learn by example</h2>
+    <p class="sub">
+      An app is just a folder with an <code>index.html</code> (plus an optional <code>bro.json</code>). Pick a snippet below, save it in a folder, and run <code>bro my-folder</code>.
+    </p>
+
+    <div class="card">
+      <div class="tabs" id="ex-tabs" role="tablist">
+        <button class="tab active" data-ex="dom" role="tab">DOM + Hot Reload</button>
+        <button class="tab" data-ex="scene" role="tab">3D Scene</button>
+        <button class="tab" data-ex="physics" role="tab">Physics</button>
+        <button class="tab" data-ex="audio" role="tab">Audio Synth</button>
+        <button class="tab" data-ex="ai" role="tab">Local GPU AI</button>
+      </div>
+      <div class="ex-head">
+        <span id="ex-desc">Minimal HTML/JS app with automatic reload on save.</span>
+        <a id="ex-doc" href="reference.html#hot-reload.md">Read docs →</a>
+      </div>
+      <div class="cmd-row" style="margin-bottom:0;">
+        <pre><code id="ex-code"></code></pre>
+        <button class="copy-btn" data-copy-target="ex-code">Copy</button>
       </div>
     </div>
   </div>
 </section>
 
-<section id="parity">
+<section id="templates">
   <div class="wrap">
-    <p class="kicker">Rendering parity vs Chromium</p>
-    <h2>Bro draws its own pixels.</h2>
-    <p class="section-lede">HTML and CSS are rendered by our own engine, not by embedding Chromium. <a href="https://github.com/wlejon/broparity">Broparity</a> is a side-by-side test suite that compares bro's output to Chromium, pixel-by-pixel and structurally, on a curated set of layout cases.</p>
-    <div class="parity-card" style="margin-top:22px;">
-      <div class="parity-stats" id="parity-stats">
-        <div class="pstat loading"><div class="v">…</div><div class="os">loading</div><div class="sub">fetching live numbers</div></div>
-      </div>
-      <a class="btn ghost" href="https://wlejon.github.io/broparity/">View the live parity report →</a>
+    <h2>Starter templates &amp; guides</h2>
+    <p class="sub">
+      Scaffold any built-in template with <code>bro --init &lt;dir&gt; --template &lt;name&gt;</code>, or pick one in the Project Manager UI.
+    </p>
+    <div class="grid-3" id="skeleton-grid">
+      <div class="tile"><div class="tname">Loading templates…</div></div>
     </div>
+    <p style="margin-top:16px; font-size:14px; color:var(--muted);">
+      Helpful guides:
+      <a href="reference.html#getting-started.md">Getting Started</a> ·
+      <a href="reference.html#apps.md">Folder Apps &amp; Permissions</a> ·
+      <a href="reference.html#hot-reload.md">Hot Reload</a> ·
+      <a href="reference.html#headless.md">Headless Testing</a> ·
+      <a href="reference.html#agent-control.md">bro-ctl Control</a> ·
+      <a href="https://github.com/wlejon/bro/blob/main/BUILDING.md">Building from Source ↗</a>
+    </p>
   </div>
 </section>
 
 <section id="capabilities">
   <div class="wrap">
-    <p class="kicker">What you get</p>
-    <h2>A web runtime, plus everything a game and an AI app need.</h2>
-    <p class="section-lede">Every surface below is exposed to JavaScript and documented in the <a href="reference.html">reference</a>.</p>
+    <h2>What's built into the runtime</h2>
+    <p class="sub">
+      Everything runs in one native process and is documented in annotated <code>.js</code> files under <a href="reference.html">the API reference</a>.
+    </p>
 
-    <div class="cap-grid">
-      <div class="cap">
-        <h3><span class="ic">&lt;/&gt;</span> Web platform</h3>
-        <p>HTML5 parsing, CSS (flexbox, gradients, border-radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Workers, Fetch, localStorage, and form controls with real text editing. three.js and jQuery work.</p>
-        <div class="chips"><span class="chip">HTML5 + CSS</span><span class="chip">Canvas 2D</span><span class="chip">WebGL 2.0</span><span class="chip">Shadow DOM</span><span class="chip">Workers</span><span class="chip">Fetch</span></div>
-      </div>
-
-      <div class="cap">
-        <h3><span class="ic">◆</span> Graphics &amp; 3D</h3>
-        <p>A 3D scene graph with mesh rendering, skinned characters, height-field terrain, lands to the horizon, tile grids, PBR lighting, procedural mesh generation and CSG, SIMD noise, an ecosystem sim, and transform gizmos for editing.</p>
-        <div class="chips"><span class="chip accent">bro.scene</span><span class="chip accent">bro.mesh</span><span class="chip accent">bro.kernel</span><span class="chip accent">bro.flora</span><span class="chip accent">bro.gizmo</span></div>
-      </div>
-
-      <div class="cap">
-        <h3><span class="ic">▸</span> Physics &amp; audio</h3>
-        <p>Rigid bodies over Box3D in worlds the app steps: joints that break, touches and hits, raycasts. A real-time Web Audio engine with synthesis, effects, spatialization, and MIDI, plus live mic capture.</p>
-        <div class="chips"><span class="chip accent">bro.dynamics</span><span class="chip accent">AudioContext</span><span class="chip accent">bro.mic</span></div>
-      </div>
-
-      <div class="cap">
-        <h3><span class="ic">⬡</span> Game systems</h3>
-        <p>Navmesh and A* pathfinding, steering, and perception for game agents. Peer-to-peer game networking over Valve's GameNetworkingSockets, plus a headless <code style="font-family:var(--mono);color:var(--text)">bro-server</code> for dedicated servers. Native file dialogs, menu bars, and Steamworks.</p>
-        <div class="chips"><span class="chip accent">bro.ai.game</span><span class="chip accent">bro.net</span><span class="chip accent">bro-server</span><span class="chip accent">dialogs</span><span class="chip accent">bro.menu</span><span class="chip accent">bro.steam</span></div>
-      </div>
-
-      <div class="cap feat">
-        <h3><span class="ic">✦</span> On-device AI/ML inference</h3>
-        <p>GPU-accelerated model inference wired into JS: Vulkan, CUDA, or Metal with a CPU fallback (<code style="font-family:var(--mono);color:var(--text)">bro.gpu</code> probes the live backend). A unified tensor type and op set underpins text generation, diffusion, speech, and vision, all running locally, no server.</p>
-        <div class="chips">
-          <span class="chip accent">bro.tensor</span>
-          <span class="chip accent">bro.lm: Qwen3</span>
-          <span class="chip accent">bro.diffusion: SD U-Net/VAE/LoRA</span>
-          <span class="chip accent">bro.tts: Kokoro, Qwen3-TTS</span>
-          <span class="chip accent">bro.stt: Whisper, Parakeet</span>
-          <span class="chip accent">bro.wake</span>
-          <span class="chip accent">bro.vision: SAM, depth, normals, ControlNet</span>
-          <span class="chip accent">bro.image</span>
-          <span class="chip accent">bro.triposplat: image to 3D</span>
+    <div class="cap-list">
+      <div class="cap-item">
+        <h3>Web UI &amp; DOM</h3>
+        <p>HTML5, CSS (flexbox, grid, variables, gradients, scroll), SVG, HarfBuzz text shaping + RTL, Canvas 2D, WebGL 2.0, Shadow DOM, Web Workers, Fetch, and native forms.</p>
+        <div class="links-inline">
+          <a href="reference.html#brokit-api.js">brokit</a>
+          <a href="reference.html#canvas-api.js">canvas</a>
+          <a href="reference.html#webgl2-api.js">webgl2</a>
+          <a href="reference.html#window-api.js">bro.window</a>
         </div>
       </div>
-
-      <div class="cap">
-        <h3><span class="ic">&gt;_</span> Native terminal</h3>
-        <p>A <code style="font-family:var(--mono);color:var(--text)">&lt;terminal&gt;</code> element backed by a native VT emulator and PTY/ConPTY: scrollback, search, inline images, shell-integration marks, and persistent sessions that outlive the app. The terminal app in <a href="https://github.com/wlejon/helmapps">helmapps</a> is built on it.</p>
-        <div class="chips"><span class="chip accent">&lt;terminal&gt;</span><span class="chip accent">bro.terminal</span><span class="chip">bropty</span><span class="chip">bromux</span></div>
+      <div class="cap-item">
+        <h3>3D Graphics, Physics &amp; Audio</h3>
+        <p>PBR 3D scene graph, skinned animation, terrain, procedural mesh/CSG, GPU/CPU kernels (<code>brokernel</code>), Box3D rigid bodies, and lock-free real-time synthesis/spatial audio.</p>
+        <div class="links-inline">
+          <a href="reference.html#scene-api.js">bro.scene</a>
+          <a href="reference.html#dynamics-api.js">bro.dynamics</a>
+          <a href="reference.html#audio-api.js">AudioContext</a>
+          <a href="reference.html#kernel-api.js">bro.kernel</a>
+        </div>
       </div>
-
-      <div class="cap">
-        <h3><span class="ic">⌘</span> Built for development</h3>
-        <p>Headless mode runs the full pipeline (GPU, real fonts, WebGL) without a window, driven by JS with virtual time for deterministic testing. A DOM inspector, settings system, and line-coverage reports round it out.</p>
-        <div class="chips"><span class="chip">bro-headless</span><span class="chip">virtual time</span><span class="chip">inspect()</span><span class="chip">coverage</span></div>
+      <div class="cap-item">
+        <h3>On-device GPU AI/ML</h3>
+        <p>Local inference across Vulkan, CUDA, Metal, and CPU fallback with no API keys or Python sidecar: LLMs, diffusion, TTS/STT, vision/SAM, 3D splats, and neural audio.</p>
+        <div class="links-inline">
+          <a href="reference.html#gpu-api.js">bro.gpu</a>
+          <a href="reference.html#tensor-api.js">bro.tensor</a>
+          <a href="reference.html#lm-api.js">bro.lm</a>
+          <a href="reference.html#diffusion-api.js">bro.diffusion</a>
+          <a href="reference.html#vision-api.js">bro.vision</a>
+        </div>
       </div>
+      <div class="cap-item">
+        <h3>Native tools, Terminal &amp; Verification</h3>
+        <p>Native <code>&lt;terminal&gt;</code> element over PTY/ConPTY, dialogs, menus, game networking (GNS), columnar JIT tables, and in-process bitvector SMT solving (<code>bro.solve</code> / <code>bro.prove</code>).</p>
+        <div class="links-inline">
+          <a href="reference.html#terminal-api.js">&lt;terminal&gt;</a>
+          <a href="reference.html#table-api.js">bro.table</a>
+          <a href="reference.html#solve-api.js">bro.solve</a>
+          <a href="reference.html#net-api.js">bro.net</a>
+        </div>
+      </div>
+    </div>
 
-      <div class="cap">
-        <h3><span class="ic">⊞</span> The launcher</h3>
-        <p>Naked <code style="font-family:var(--mono);color:var(--text)">bro</code> opens a built-in project manager. The launcher and a curated set of starter apps live in the sibling <a href="https://github.com/wlejon/broworkshop">broworkshop</a> repo: games, tools, demos, and AI/research apps you can clone and reshape.</p>
-        <div class="chips"><span class="chip">games</span><span class="chip">tools</span><span class="chip">demos</span><span class="chip">ai</span></div>
+    <div style="margin-top:24px;">
+      <h3>Live HTML/CSS rendering parity vs. Chromium</h3>
+      <p style="font-size:14px; color:var(--muted); margin-bottom:8px;">
+        <code>bro</code> draws its own pixels with <a href="https://github.com/wlejon/htmlayout">htmlayout</a> + Skia rather than embedding Chromium. <a href="https://wlejon.github.io/broparity/">broparity ↗</a> tracks pixel and layout-tree diffs across ~330 HTML/CSS cases:
+      </p>
+      <div class="parity-stats" id="parity-stats">
+        <div class="pstat"><div class="v">…</div><div class="os">loading</div><div class="meta">fetching live scores</div></div>
       </div>
     </div>
   </div>
 </section>
 
-<section id="architecture">
+<section id="ecosystem" style="border-bottom:none;">
   <div class="wrap">
-    <p class="kicker">Architecture</p>
-    <h2>One engine, layered cleanly.</h2>
-    <p class="section-lede">HTML is parsed into a single DOM, CSS resolved by a cascade, layout computed, and the tree rasterized by Skia, then composited with the 3D scene layer via a high-performance Vulkan 1.3 pipeline. The subsystems stack:</p>
-    <div class="arch-diagram"><span class="ar">       </span><span class="l">util</span>  <span class="ar">logging · strings (standalone)</span>
-<span class="ar">         ↑</span>
-<span class="ar">     </span><span class="l">platform</span>  <span class="ar">SDL3 window · event loop</span>
-<span class="ar">         ↑</span>
-<span class="ar">      </span><span class="l">render</span>  <span class="ar">Renderer · SkiaRenderer · RasterRenderer</span>
-<span class="ar">         ↑</span>
-<span class="ar">  </span><span class="l">svg → layout → dom</span>  <span class="ar">htmlayout adapters · draw traversal · tree</span>
-<span class="ar">         ↑</span>
-<span class="a">canvas</span>  <span class="a">webgl</span>  <span class="a">scene</span>  <span class="a">dynamics</span>  <span class="ar">2D · WebGL2 · 3D · Box3D</span>
-<span class="ar">         ↑</span>
-<span class="ar">     </span><span class="l">engine</span>  <span class="ar">orchestrates every subsystem · main loop</span></div>
-
-    <p class="section-lede" style="margin-bottom:18px;">Each piece lives in its own sibling repo so it can be used independently of bro:</p>
-    <div class="repos">
-      <a class="repo" href="https://github.com/wlejon/brokit"><div class="n">brokit</div><div class="d">web + system APIs (fetch, fs, crypto)</div></a>
-      <a class="repo" href="https://github.com/wlejon/htmlayout"><div class="n">htmlayout</div><div class="d">HTML parse · CSS · layout</div></a>
-      <a class="repo" href="https://github.com/wlejon/broaudio"><div class="n">broaudio</div><div class="d">real-time audio engine</div></a>
-      <a class="repo" href="https://github.com/wlejon/bromesh"><div class="n">bromesh</div><div class="d">mesh generation · CSG · I/O</div></a>
-      <a class="repo" href="https://github.com/wlejon/bromath"><div class="n">bromath</div><div class="d">header-only math: Vec/Quat/Mat</div></a>
-      <a class="repo" href="https://github.com/wlejon/brotensor"><div class="n">brotensor</div><div class="d">tensor + ops · CPU/CUDA/Metal/Vulkan · training</div></a>
-      <a class="repo" href="https://github.com/wlejon/brolm"><div class="n">brolm</div><div class="d">language/text-model inference</div></a>
-      <a class="repo" href="https://github.com/wlejon/brodiffusion"><div class="n">brodiffusion</div><div class="d">text-to-image diffusion</div></a>
-      <a class="repo" href="https://github.com/wlejon/brosoundml"><div class="n">brosoundml</div><div class="d">TTS · STT · neural codec</div></a>
-      <a class="repo" href="https://github.com/wlejon/brovisionml"><div class="n">brovisionml</div><div class="d">SAM · depth · normals · ControlNet</div></a>
-      <a class="repo" href="https://github.com/wlejon/broimage"><div class="n">broimage</div><div class="d">image decode + composable kernels</div></a>
-      <a class="repo" href="https://github.com/wlejon/brogameagent"><div class="n">brogameagent</div><div class="d">navmesh · pathfinding · perception</div></a>
-      <a class="repo" href="https://github.com/wlejon/broflora"><div class="n">broflora</div><div class="d">ecosystem simulation</div></a>
-      <a class="repo" href="https://github.com/wlejon/bropty"><div class="n">bropty</div><div class="d">VT emulation · PTY/ConPTY</div></a>
-      <a class="repo" href="https://github.com/wlejon/brosearch"><div class="n">brosearch</div><div class="d">fuzzy · file walking · regex grep</div></a>
-      <a class="repo" href="https://github.com/wlejon/brothemes"><div class="n">brothemes</div><div class="d">colour schemes · contrast</div></a>
-      <a class="repo" href="https://github.com/wlejon/bromux"><div class="n">bromux</div><div class="d">terminal multiplexer sessions</div></a>
-      <a class="repo" href="https://github.com/wlejon/bronze"><div class="n">bronze</div><div class="d">AOT JavaScript compiler</div></a>
-      <a class="repo" href="https://github.com/wlejon/brass"><div class="n">brass</div><div class="d">JIT/AOT code generation · GC</div></a>
-    </div>
-    <p class="section-lede" style="margin-top:24px; font-size:15px;">Plus <b>Box3D</b> for rigid bodies, <b>Skia</b> for rasterization, and <b>SDL3</b> for windowing and Vulkan surfaces.</p>
-    <p class="section-lede" style="font-size:15px;">These are part of a larger family heading toward a cross-platform desktop environment: the <a href="https://github.com/wlejon/helmapps">helmapps</a> desktop apps and the desktop substrate libraries (files, system services, displays, compositing, keybindings, and more). The <a href="reference.html#ecosystem.md">ecosystem index</a> lists every repo.</p>
-  </div>
-</section>
-
-<section id="reference" style="border-bottom:none;">
-  <div class="wrap">
-    <div class="ref-cta">
-      <div class="t">
-        <h3>Read the reference</h3>
-        <p>Every API surface, from audio and scene to physics, mesh, networking, and AI/ML, is documented as an annotated <code style="font-family:var(--mono);color:var(--text)">.js</code> file with JSDoc and usage examples. Guides cover headless mode, settings, the inspector, projects, and multi-repo workflow.</p>
-      </div>
-      <a class="btn primary" href="reference.html">Browse the reference →</a>
+    <h2>The ecosystem</h2>
+    <p class="sub">
+      <code>bro</code> is split into focused standalone C++20 libraries so humans and coding agents can work on each piece independently. This index is loaded live from <a href="catalog.json">catalog.json</a> (generated from <code>scripts/repos.txt</code>).
+    </p>
+    <div id="ecosystem-groups">
+      <p style="font-size:14px; color:var(--muted);">Loading ecosystem index…</p>
     </div>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
-    <div class="foot-inner">
-      <span><a href="https://github.com/wlejon/bro">github.com/wlejon/bro</a> · MIT</span>
-      <span>htmlayout · Skia · Vulkan · Box3D · brotensor</span>
+    <div class="foot-row">
+      <span><a href="https://github.com/wlejon/bro">github.com/wlejon/bro</a> · MIT License</span>
+      <span><a href="reference.html">API Reference</a> · <a href="reference.html#ecosystem.md">Ecosystem Map</a> · <a href="https://github.com/wlejon/broworkshop">Workshop</a></span>
     </div>
-    <p class="foot-note">Heads up: bro exposes far more of your system to JavaScript than a browser does, and was not built with a security sandbox. Don't point it at untrusted code.</p>
+    <p style="margin:0; max-width:760px;">
+      Heads up: <code>bro</code> exposes desktop capabilities to JavaScript (declared in <code>bro.json</code> and granted per app) and is not a browser sandbox. Don't run untrusted code from the internet in it.
+    </p>
   </div>
 </footer>
 
 <script>
+const OS_DATA = {
+  linux: {
+    cmd: "curl -fsSL https://wlejon.github.io/bro/install.sh | sh",
+    asset: "bro-linux-x64.zip",
+    note: "Requires a Vulkan 1.3 driver (Mesa RADV/ANV, NVIDIA, or Lavapipe for headless). NVIDIA GPUs are auto-detected for AI via libcuda.so.1; AMD/Intel use Vulkan."
+  },
+  windows: {
+    cmd: "irm https://wlejon.github.io/bro/install.ps1 | iex",
+    asset: "bro-win-x64.zip",
+    note: "Authenticode-signed binaries. Uses your NVIDIA/AMD/Intel GPU automatically and falls back to CPU when no compatible GPU is present."
+  },
+  macos: {
+    cmd: "curl -fsSL https://wlejon.github.io/bro/install.sh | sh",
+    asset: "bro-macos-arm64.zip",
+    note: "Apple Silicon (arm64), macOS 15+. Bundles its own Vulkan loader + MoltenVK and Metal AI backend. install.sh clears Gatekeeper quarantine automatically; if unzipping manually, run: xattr -dr com.apple.quarantine Bro.app"
+  }
+};
+
+const EXAMPLES = {
+  dom: {
+    desc: "Save as index.html (add bro.json with {\"watch\": true} for instant reload on save).",
+    doc: "reference.html#hot-reload.md",
+    docLabel: "Hot reload guide →",
+    code: `<!doctype html>
+<h1 id="msg">Hello</h1>
+<button id="btn">Click me</button>
+<script>
+  let n = 0;
+  document.getElementById('btn').addEventListener('click', () => {
+    document.getElementById('msg').textContent = 'Clicked ' + (++n) + ' times';
+  });
+<\/script>`
+  },
+  scene: {
+    desc: "3D PBR scene graph wired straight into a <canvas> via getContext('scene').",
+    doc: "reference.html#scene-api.js",
+    docLabel: "scene-api.js →",
+    code: `<!doctype html>
+<canvas id="c" style="width:100vw;height:100vh;display:block"></canvas>
+<script>
+  const scene = document.getElementById('c').getContext('scene');
+  scene.setCamera({ position: [3, 2.5, 4], target: [0, 0, 0], fov: 55 });
+  scene.createLight({ type: 'directional', direction: [-0.4, -1, -0.3], intensity: 1.4 });
+  const cube = scene.createMesh({ mesh: 'box', color: '#d68b4a', roughness: 0.45 });
+  scene.createMesh({ mesh: 'plane', halfW: 6, halfD: 6, y: -0.6, color: '#222836' });
+  function tick() {
+    cube.ry = (cube.ry || 0) + 0.8;
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+<\/script>`
+  },
+  physics: {
+    desc: "Deterministic Box3D rigid-body world stepped directly from JavaScript.",
+    doc: "reference.html#dynamics-api.js",
+    docLabel: "dynamics-api.js →",
+    code: `const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
+world.addBox({ position: [0, -1, 0], half: [20, 1, 20], mass: 0 });
+const crate = world.addBox({ position: [0, 4, 0], half: [0.5, 0.5, 0.5], mass: 10 });
+
+for (let i = 0; i < 60; i++) world.step(1 / 60);
+const [x, y, z, qx, qy, qz, qw] = world.pose(crate);
+console.log('crate landed at y =', y.toFixed(2));`
+  },
+  audio: {
+    desc: "Real-time lock-free Web Audio synthesis (PipeWire on Linux, SDL3 on Windows/macOS).",
+    doc: "reference.html#audio-api.js",
+    docLabel: "audio-api.js →",
+    code: `const ctx = new AudioContext();
+function playNote(hz) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = hz;
+  gain.gain.setValueAtTime(0.25, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 0.42);
+}
+document.body.addEventListener('click', () => playNote(440));`
+  },
+  ai: {
+    desc: "Probe the live GPU backend and stream tokens from a local GGUF model with zero Python.",
+    doc: "reference.html#lm-api.js",
+    docLabel: "lm-api.js →",
+    code: `console.log('GPU backend:', bro.gpu.backend, bro.gpu.deviceName());
+
+const { model, tokenizer } = bro.lm.loadQwen('/path/to/Qwen3-4B-Q4_K_M.gguf');
+const prompt = tokenizer.applyChatTemplate([{ role: 'user', content: 'Hi!' }], true);
+const ids = tokenizer.encode(prompt);
+model.allocateCache(ids.length + 128);
+
+const out = [];
+bro.lm.generate(model, ids, {
+  maxNewTokens: 128,
+  eosId: tokenizer.imEndId,
+  onToken(id) { out.push(id); console.log(tokenizer.decode(out)); }
+});`
+  }
+};
+
+let releaseAssets = {};
+let releaseSummary = "";
+
+function detectOS() {
+  const ua = (navigator.userAgent || "") + " " + (navigator.platform || "");
+  if (/Win/i.test(ua)) return "windows";
+  if (/Mac/i.test(ua)) return "macos";
+  return "linux";
+}
+
+function selectOS(os) {
+  const info = OS_DATA[os] || OS_DATA.linux;
+  document.querySelectorAll("#os-tabs .tab").forEach(b => b.classList.toggle("active", b.dataset.os === os));
+  document.getElementById("install-cmd").textContent = info.cmd;
+  const link = document.getElementById("zip-link");
+  link.href = "https://github.com/wlejon/bro/releases/latest/download/" + info.asset;
+  link.textContent = "Download " + info.asset;
+  document.getElementById("os-note").textContent = info.note;
+
+  const meta = document.getElementById("zip-meta");
+  const asset = releaseAssets[info.asset];
+  if (asset) {
+    const mb = (asset.size / (1024 * 1024)).toFixed(0);
+    meta.textContent = `${mb} MB · ${releaseSummary}`;
+  } else {
+    meta.textContent = "Always points to the latest nightly build.";
+  }
+}
+
+function selectExample(key) {
+  const ex = EXAMPLES[key] || EXAMPLES.dom;
+  document.querySelectorAll("#ex-tabs .tab").forEach(b => b.classList.toggle("active", b.dataset.ex === key));
+  document.getElementById("ex-desc").textContent = ex.desc;
+  const doc = document.getElementById("ex-doc");
+  doc.href = ex.doc;
+  doc.textContent = ex.docLabel;
+  document.getElementById("ex-code").textContent = ex.code;
+}
+
+document.getElementById("os-tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-os]");
+  if (b) selectOS(b.dataset.os);
+});
+document.getElementById("ex-tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-ex]");
+  if (b) selectExample(b.dataset.ex);
+});
+document.querySelectorAll(".copy-btn").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const target = document.getElementById(btn.dataset.copyTarget);
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target.textContent);
+      const prev = btn.textContent;
+      btn.textContent = "Copied";
+      setTimeout(() => { btn.textContent = prev; }, 1200);
+    } catch {}
+  });
+});
+
+const initialOS = detectOS();
+selectOS(initialOS);
+selectExample("dom");
+
+(async function loadNightly() {
+  try {
+    const res = await fetch("https://api.github.com/repos/wlejon/bro/releases/tags/nightly", { cache: "no-cache" });
+    if (!res.ok) return;
+    const rel = await res.json();
+    const date = (rel.published_at || "").slice(0, 10);
+    const shaMatch = (rel.body || "").match(/`([0-9a-f]{7,})`/);
+    const sha = shaMatch ? shaMatch[1] : "";
+    releaseSummary = [date ? "built " + date : "", sha ? "commit " + sha : ""].filter(Boolean).join(" · ");
+    for (const a of (rel.assets || [])) releaseAssets[a.name] = a;
+    if (releaseSummary) {
+      document.getElementById("nightly-badge").textContent = "nightly · " + releaseSummary;
+    }
+    const active = document.querySelector("#os-tabs .tab.active");
+    selectOS(active ? active.dataset.os : initialOS);
+  } catch {}
+})();
+
+(async function loadCatalog() {
+  try {
+    const res = await fetch("catalog.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error(res.status);
+    const cat = await res.json();
+
+    const skelEl = document.getElementById("skeleton-grid");
+    if (skelEl && Array.isArray(cat.skeletons)) {
+      skelEl.innerHTML = cat.skeletons.map(s =>
+        `<div class="tile">
+          <div class="tname">${escapeHtml(s.name)}</div>
+          <div class="tdesc">${escapeHtml(s.description || s.title)}</div>
+          <div class="tcmd">bro --init my-app -t ${escapeHtml(s.name)}</div>
+        </div>`
+      ).join("");
+    }
+
+    const ecoEl = document.getElementById("ecosystem-groups");
+    if (ecoEl && Array.isArray(cat.repos)) {
+      const buckets = [
+        ["Runtime & compilers", r => r.group === "runtime" || r.group === "compiler"],
+        ["Engine & AI libraries", r => r.group === "engine"],
+        ["Terminal & desktop substrate", r => r.group === "terminal" || r.group === "desktop"],
+        ["Apps & tools", r => r.group === "app" || r.group === "tool"],
+      ];
+      ecoEl.innerHTML = buckets.map(([label, pred]) => {
+        const list = cat.repos.filter(pred);
+        return `<div class="repo-group">
+          <h3>${label} (${list.length})</h3>
+          <div class="repos">${list.map(r =>
+            `<a class="repo" href="${escapeHtml(r.url)}">
+              <div class="n">${escapeHtml(r.name)}</div>
+              <div class="d">${escapeHtml(r.role)}</div>
+            </a>`
+          ).join("")}</div>
+        </div>`;
+      }).join("");
+    }
+  } catch {
+    const ecoEl = document.getElementById("ecosystem-groups");
+    if (ecoEl) ecoEl.innerHTML = `<p style="font-size:14px;color:var(--muted);">See the full <a href="reference.html#ecosystem.md">ecosystem map</a>.</p>`;
+  }
+})();
+
 (async function loadParity() {
   const el = document.getElementById("parity-stats");
   if (!el) return;
@@ -418,7 +680,7 @@ footer { padding: 40px 0 56px; }
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     const platforms = Object.entries(data.platforms || {}).sort(([a], [b]) => a.localeCompare(b));
-    if (!platforms.length) { el.innerHTML = `<div class="perr">No platforms published yet.</div>`; return; }
+    if (!platforms.length) { el.innerHTML = `<div class="pstat"><div class="meta">No parity runs published yet.</div></div>`; return; }
     el.innerHTML = platforms.map(([slug, p]) => {
       const layout = ((p.overall?.layoutScore ?? 0) * 100).toFixed(1);
       const pixel = ((p.overall?.pixelScore ?? 0) * 100).toFixed(1);
@@ -426,15 +688,18 @@ footer { padding: 40px 0 56px; }
       const osLabel = p.system?.os || slug;
       return `<div class="pstat">
         <div class="v">${layout}<small>% layout</small></div>
-        <div class="os">${osLabel}</div>
-        <div class="sub">${pixel}% pixels · ${cases} cases</div>
+        <div class="os">${escapeHtml(osLabel)}</div>
+        <div class="meta">${pixel}% pixels · ${cases} cases</div>
       </div>`;
     }).join("");
-  } catch (e) {
-    el.innerHTML = `<div class="perr">Couldn't load live parity numbers. See the <a href="https://wlejon.github.io/broparity/">parity site</a> for current data.</div>`;
+  } catch {
+    el.innerHTML = `<div class="pstat"><div class="meta">See live numbers at <a href="https://wlejon.github.io/broparity/">wlejon.github.io/broparity</a>.</div></div>`;
   }
 })();
-</script>
 
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+</script>
 </body>
 </html>

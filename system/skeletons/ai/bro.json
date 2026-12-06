@@ -1,5 +1,6 @@
 {
     "title": "AI Chat",
+    "description": "GPU backend probe and local GGUF chat (bro.gpu + bro.lm)",
     "width": 900,
     "height": 640
 }

@@ -63,6 +63,7 @@ add_library(bro_engine STATIC
     app_loader.cpp
     app_exe.cpp
     app_exe_win.cpp
+    app_init.cpp
     app_install.cpp
     app_manifest.cpp
     app_runtime.cpp

@@ -53,4 +53,8 @@ int runAppCommand(const std::vector<std::string>& args, const std::string& defau
 /// (grant_store.h). runAppCommand hands these over; `args[0]` is the command.
 int runPermissionsCommand(const std::vector<std::string>& args);
 
+/// `bro --init <dir> [--template <name>]`, `--list-templates`, `--version`:
+/// fast CLI scaffolding from system/skeletons/ (app_init.cpp).
+int runInitCommand(const std::vector<std::string>& args);
+
 } // namespace bro::engine

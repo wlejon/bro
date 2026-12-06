@@ -1,5 +1,6 @@
 {
     "title": "Headless Tool",
+    "description": "Scripted CLI/automation starter for bro-headless",
     "width": 800,
     "height": 600
 }

@@ -1,0 +1,28 @@
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #14171f;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+#stage {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+#hud {
+    position: fixed;
+    left: 14px;
+    bottom: 12px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    background: rgba(20, 23, 31, 0.78);
+    border: 1px solid #2b3242;
+    color: #b7c0d0;
+    font-size: 12px;
+    pointer-events: none;
+}

@@ -1,5 +1,6 @@
 {
     "title": "Scene 3D",
+    "description": "3D PBR scene with lights and camera (bro.scene)",
     "width": 960,
     "height": 640
 }
