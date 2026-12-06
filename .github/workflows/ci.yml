@@ -53,10 +53,6 @@ jobs:
       # commits its cmake/bro_lock.cmake locks instead.
       - uses: actions/checkout@v7
 
-      - name: Verify docs catalog is in sync
-        if: runner.os == 'Linux'
-        run: python3 scripts/gen-docs-catalog.py --check
-
       # SDL3 builds from the pinned source. Linux gets the Vulkan headers and
       # loader, Lavapipe (mesa-vulkan-drivers: the software Vulkan device the
       # headless tests run on, no Xvfb) and the Khronos validation layer, which
@@ -218,6 +214,10 @@ jobs:
         # Bounded jobs: a bare --parallel passes unlimited -j to make and OOM-kills
         # the runner (exit 143).
         run: cmake --build build --config Release --parallel 4
+
+      - name: Verify docs catalog is in sync
+        if: runner.os == 'Linux'
+        run: ./build/bronze run scripts/gen-docs-catalog.js -- --check
 
       # run_tests.sh runs the tests/**/test_*.js suite (its default; there is
       # no BRO_TEST_JS gate here on purpose) and, alongside it, the

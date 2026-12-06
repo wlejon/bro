@@ -324,8 +324,9 @@ EOF
 cp -a system "$OUT_DIR/"
 
 # --- docs/ (offline API references, guides, catalog.json) ----------------
-if command -v python3 >/dev/null 2>&1 && [[ -f scripts/gen-docs-catalog.py ]]; then
-    python3 scripts/gen-docs-catalog.py >/dev/null
+BRONZE_CLI="${BRONZE_BIN:-$(bin_path bronze)}"
+if [[ -x "$BRONZE_CLI" && -f scripts/gen-docs-catalog.js ]]; then
+    "$BRONZE_CLI" run scripts/gen-docs-catalog.js >/dev/null
 fi
 cp -a docs "$OUT_DIR/"
 

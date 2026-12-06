@@ -69,12 +69,17 @@ mkdir -p "$WORK"
 
 wants() { case ",$ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 now_ms() {
-  local v
+  local v bronze_bin
   v="$(date +%s%3N 2>/dev/null || true)"
   if [[ "$v" =~ ^[0-9]+$ ]]; then
     echo "$v"
   else
-    python3 -c 'import time; print(int(time.time() * 1000))'
+    bronze_bin="$(dirname "$BIN")/bronze$EXE"
+    if [[ -x "$bronze_bin" ]]; then
+      "$bronze_bin" eval "console.log(Date.now())"
+    else
+      echo $(( $(date +%s) * 1000 ))
+    fi
   fi
 }
 
