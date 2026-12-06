@@ -3,6 +3,7 @@
 #include <bromath/vec.h>
 #include <bromath/quat.h>
 #include <bromath/mat.h>
+#include <bromath/aabb.h>
 
 #include <cstdint>
 #include <string>
@@ -140,6 +141,23 @@ public:
     /// into the sun's moving cascades until it holds still (shadow_casters.h).
     uint64_t editGeneration() const { return editGeneration_; }
     void bumpEditGeneration() { ++editGeneration_; }
+    /// Where the edits since the shadows last took them changed what it
+    /// casts (world space): only the cached pages those touch are redrawn,
+    /// and edits so bounded every frame are not a move. Past kMaxEditBoxes
+    /// they are merged into one. editBoxes() is empty when none was given
+    /// (an edit redraws all its pages); the shadows clear them each frame.
+    static constexpr size_t kMaxEditBoxes = 256;
+    void addEditBox(const bromath::AABB3& box) {
+        if (editBoxes_.size() >= kMaxEditBoxes) {
+            bromath::AABB3 all = box;
+            for (const auto& b : editBoxes_) all = bromath::amerge(all, b);
+            editBoxes_.assign(1, all);
+        } else {
+            editBoxes_.push_back(box);
+        }
+    }
+    const std::vector<bromath::AABB3>& editBoxes() const { return editBoxes_; }
+    void clearEditBoxes() { editBoxes_.clear(); }
 
     // --- Hierarchy ---
     SceneNode* parent() const { return parent_; }
@@ -216,6 +234,7 @@ private:
     uint8_t drawOrder_ = 10;
     uint64_t changeGeneration_ = 1;
     uint64_t editGeneration_ = 0;
+    std::vector<bromath::AABB3> editBoxes_;
 
     // Visibility-range gate (see setVisibilityRange). rangeGateOpen_ is the
     // hysteresis state updated once per frame; true whenever no range is set.

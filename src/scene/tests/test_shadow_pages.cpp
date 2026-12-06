@@ -768,6 +768,36 @@ void testCasters() {
     }
     check(moved, "edits every frame are a move");
     for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 1 && casters.moving(5); ++i) step(2, false);
+    for (int i = 0; i < 4; ++i) step(2, false);
+    // Edits that say where they changed it redraw only the pages there, and
+    // every frame are not a move.
+    {
+        const bromath::AABB3 far{{50.0f, 0.0f, 50.0f}, {51.0f, 1.0f, 51.0f}};
+        const auto boxedStep = [&](const bromath::AABB3& at) {
+            ++edits;
+            p.beginFrame(eye);
+            p.setSun(downSun());
+            p.endLights();
+            casters.begin();
+            const bool mv = casters.caster(5, 2, edits, box, false, p, false, std::span<const bromath::AABB3>(&at, 1));
+            casters.end(p);
+            p.request(p.serial(), bitsOf(p, {e}));
+            p.plan(plan);
+            std::vector<uint64_t> keys;
+            for (const ShadowPageWant& x : p.wants()) keys.push_back(x.key);
+            p.grant(keys);
+            return mv;
+        };
+        check(!casters.moving(5) && !p.entry(e).dirty, "(at rest, its pages drawn)");
+        bool anyMove = false, anyDirty = false;
+        for (int i = 0; i < 2 * ShadowCasters::kEditRun; ++i) {
+            anyMove |= boxedStep(far);
+            anyDirty |= p.entry(e).dirty;
+        }
+        check(!anyMove && !anyDirty, "edits bounded away from a page leave it, and every frame are not a move");
+        check(!boxedStep(box) && p.entry(e).dirty, "an edit bounded over a page redraws it");
+    }
+    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 1 && casters.moving(5); ++i) step(2, false);
     check(!casters.moving(5), "and it rests again when they stop");
     check(step(2, true), "a caster told to move moves");
     // Gone: a still caster's pages are redrawn without it.

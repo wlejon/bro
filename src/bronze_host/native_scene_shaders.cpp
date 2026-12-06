@@ -660,6 +660,20 @@ Value nodeSetCullBounds(Value self, std::span<const Value> args) {
     return self;
 }
 
+// editBoxes(boxes): where an edit (a binding set again) changed what the node
+// casts, six numbers a box (min x, y, z, max x, y, z; world space).
+Value nodeEditBoxes(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    std::vector<double> v;
+    if (!n || args.empty() || !readSceneDoubles(args[0], v)) return self;
+    for (size_t k = 0; k + 6 <= v.size(); k += 6) {
+        const auto f = [&](size_t i) { return static_cast<float>(v[k + i]); };
+        n->addEditBox(bromath::AABB3{{std::min(f(0), f(3)), std::min(f(1), f(4)), std::min(f(2), f(5))},
+                                     {std::max(f(0), f(3)), std::max(f(1), f(4)), std::max(f(2), f(5))}});
+    }
+    return self;
+}
+
 }  // namespace
 
 void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
@@ -701,6 +715,7 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setInstanceCullSpheres", 2, nodeSetInstanceCullSpheres);
     sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
     sn.rawMethod("setCullBounds", 2, nodeSetCullBounds);
+    sn.rawMethod("editBoxes", 1, nodeEditBoxes);
 }
 
 }  // namespace bro::bronze_host

@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -54,8 +55,13 @@ public:
     /// One that holds still but `sways` (vegetation in a wind) is out of the
     /// cached depth of the sway level and finer and in the swaying map, so a
     /// turn of the wind to or from a calm redraws the pages it touches.
+    /// `editBoxes`, where the edits since the last frame changed what it
+    /// casts (world space; SceneNode::addEditBoxes): an edit so bounded
+    /// redraws the pages those touch, not all of its bounds', and edits so
+    /// bounded every frame are not a move (a city's buildings taken down a
+    /// few at a time redrew the whole city's pages at each).
     bool caster(uint32_t id, uint64_t generation, uint64_t edits, const bromath::AABB3& bounds, bool alwaysMoving,
-                ShadowPages& pages, bool sways = false) {
+                ShadowPages& pages, bool sways = false, std::span<const bromath::AABB3> editBoxes = {}) {
         auto [it, added] = states_.try_emplace(id);
         State& s = it->second;
         bool redrew = false;
@@ -64,8 +70,9 @@ public:
             redrew = true;
         };
         const bool edited = !added && edits != s.edits;
-        s.editRun = edited ? (s.editFrame + 1 == frame_ ? s.editRun + 1 : 1) : 0;
-        if (edited) s.editFrame = frame_;
+        const bool boxed = edited && !editBoxes.empty();
+        s.editRun = edited && !boxed ? (s.editFrame + 1 == frame_ ? s.editRun + 1 : 1) : 0;
+        if (edited && !boxed) s.editFrame = frame_;
         if (added) {
             s.moving = alwaysMoving;
             if (!alwaysMoving) redraw(bounds);
@@ -92,6 +99,9 @@ public:
             s.settlingSeen = false;
         } else if (s.moving && edited) {
             s.still = 0;
+        } else if (boxed) {
+            // In place, where it says it changed.
+            for (const bromath::AABB3& b : editBoxes) redraw(b);
         } else if (edited) {
             // In place: the pages it touched and touches, with it in them.
             redraw(s.bounds);

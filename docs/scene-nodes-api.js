@@ -1289,6 +1289,24 @@ class SceneNode {
   setCullBounds(min, max) {}
 
   /**
+   * Mesh / InstancedMesh: where the edits since the last frame (a still
+   * hook's buffer or uniform bound again, cull spheres set again) changed
+   * what the node casts, in world space, six numbers a box (min x, y, z,
+   * max x, y, z). Only the cached shadow pages those boxes touch are redrawn,
+   * not every page of the node's bounds, and edits bounded so every frame
+   * stay in the cached depth instead of moving it to the moving cascades.
+   * Boxes given with no edit that frame are dropped; past 256 a frame they
+   * are merged into one.
+   * @param {ArrayLike<number>} boxes
+   * @returns {SceneNode}
+   * @example
+   *   // a building taken down: the city's walls redraw its shadow alone
+   *   walls.editBoxes([x - r, y0, z - r, x + r, y1, z + r]);
+   *   walls.setShaderBuffer('masses', records);
+   */
+  editBoxes(boxes) {}
+
+  /**
    * InstancedMesh: GPU foliage scatter. The node's mesh (a leaf card: +Z tip,
    * +Y card normal, +X side) is drawn once per leaf, each leaf placed along
    * its branch segment in the vertex shader — up bias, tilt / roll / scale
