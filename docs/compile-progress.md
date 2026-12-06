@@ -73,3 +73,32 @@ the stretch a window system judges (Windows calls a window hung after 5 s):
 ```
 first frame 3120 ms after start (page loaded at 2950 ms); longest stretch without pumping events 41 ms, ending 1880 ms after the window
 ```
+
+## What is building
+
+Once the script runs, what the process still builds off the page thread is
+`bro.building()`: one line a kind of work, with how many are under way, and
+`[]` when nothing is.
+
+| Line | What |
+|---|---|
+| `compiling shaders N` | scene shader stages: the scene's own and nodes' hooks (`setShader`, `setShaderAsync`) |
+| `building pipelines N` | graphics and compute pipelines built off the frame thread |
+| `compiling kernels N` | `bro.kernel.compile` / `compileAsync` modules |
+| `building CPU kernels N` | kernels' CPU builds (a module's `@cpu` kernels, `cpuReady`) |
+| `building native code N` | the code cache's native modules of the page's scripts, for the next launch (docs/code-cache.md) |
+
+A page's loading screen shows these and holds its view back until the list
+is empty and its own loading is done:
+
+```js
+const tick = () => {
+  const lines = bro.building();
+  work.textContent = lines.join('\n');
+  if (lines.length || !loaded) requestAnimationFrame(tick); else loading.hidden = true;
+};
+requestAnimationFrame(tick);
+```
+
+The splash's work line and the corner status panel show the same lines
+(docs/system-panels.md "Background work").

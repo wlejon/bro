@@ -295,6 +295,12 @@ Capture*& current() {
     return c;
 }
 int inFlight() { return s_inFlight.load(std::memory_order_relaxed); }
+namespace {
+std::atomic<int> s_stagesInFlight{0};
+}
+int stagesInFlight() { return s_stagesInFlight.load(std::memory_order_relaxed); }
+void stageQueued() { s_stagesInFlight.fetch_add(1, std::memory_order_relaxed); }
+void stageDone() { s_stagesInFlight.fetch_sub(1, std::memory_order_relaxed); }
 void noteSkip() { s_skips.fetch_add(1, std::memory_order_relaxed); }
 int takeSkips() { return s_skips.exchange(0, std::memory_order_relaxed); }
 int skips() { return s_skips.load(std::memory_order_relaxed); }

@@ -52,6 +52,11 @@ struct Capture {
 Capture*& current();
 /// Pipelines being built off the frame thread now (pendingWork).
 int inFlight();
+/// Shader stages (a scene stage, a node's hook) compiling off the frame
+/// thread now: queued for it with stageQueued, out of it with stageDone.
+int stagesInFlight();
+void stageQueued();
+void stageDone();
 /// Something was not drawn or baked this frame because its pipeline is not
 /// in yet (PipelineVariants::get, AsyncComputePipeline::get say it): the
 /// settle state counts the frame's

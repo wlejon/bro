@@ -1,8 +1,8 @@
 // The splash and the corner status panel (splash_status.h).
 //
-// The pipeline count is the scene's pipeline_async::inFlight() (graphics
-// pipelines built off the frame thread), the same that scene.pendingWork()
-// reports.
+// What is building is bronze_host::buildingWork (scene shader stages and
+// pipelines, kernels and their CPU builds, the code cache's native modules),
+// the same lines bro.building() gives a page.
 
 #include "engine/splash_status.h"
 #include "engine/engine.h"
@@ -13,31 +13,22 @@
 
 #include <cmath>
 #include <string>
-
-// (Declared in scene_vk_target_format.h, which needs the scene's Vulkan
-// function table; this is the one function the engine reads from it.)
-namespace bro::scene::vk::pipeline_async {
-int inFlight();
-}
+#include <vector>
 
 namespace bro::engine {
 
 namespace {
 
-int pipelinesBuilding() {
-    return scene::vk::pipeline_async::inFlight();
-}
-
 std::string workText(bool compiling, double compileProgress) {
-    const int building = pipelinesBuilding();
+    std::vector<std::string> lines;
+    if (compiling && compileProgress >= 0.0)
+        lines.push_back("compiling scripts " + std::to_string(static_cast<int>(std::lround(compileProgress * 100.0))) + "%");
+    bronze_host::buildingWork(lines);
     std::string out;
-    auto add = [&](const std::string& s) {
+    for (const std::string& s : lines) {
         if (!out.empty()) out += "   ";
         out += s;
-    };
-    if (compiling && compileProgress >= 0.0)
-        add("compiling scripts " + std::to_string(static_cast<int>(std::lround(compileProgress * 100.0))) + "%");
-    if (building > 0) add("building pipelines " + std::to_string(building));
+    }
     return out;
 }
 
@@ -80,7 +71,9 @@ void SplashStatus::dismissSplash() {
 }
 
 bool SplashStatus::backgroundWorkPending() {
-    return pipelinesBuilding() > 0;
+    std::vector<std::string> lines;
+    bronze_host::buildingWork(lines);
+    return !lines.empty();
 }
 
 void SplashStatus::tick(double nowMs) {

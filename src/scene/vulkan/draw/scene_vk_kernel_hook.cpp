@@ -337,7 +337,13 @@ StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult(
     }
     auto promise = std::make_shared<std::promise<StageResult>>();
     StageFuture f = promise->get_future().share();
-    enqueueCompileTask([run, promise] { promise->set_value(run()); });
+    pipeline_async::stageQueued();
+    enqueueCompileTask([run, promise] {
+        struct Done {
+            ~Done() { pipeline_async::stageDone(); }
+        } done;
+        promise->set_value(run());
+    });
     s_stages.emplace(std::move(key), f);
     return f;
 }

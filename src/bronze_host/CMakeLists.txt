@@ -209,6 +209,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_vision_generative.cpp
     host_vision_annotators.cpp
     host_kernel_gpu.cpp
+    host_building.cpp
     host_kernel_es_loader.cpp
     host_tiles.cpp
     host_tiles_ops.cpp

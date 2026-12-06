@@ -30,20 +30,22 @@ Both scans match panels by relative path (`menu.html`, `settings/graphics.html`,
 
 ### Background work: the splash's line and the status panel
 
-A cold start compiles the page's script and builds the scene's pipelines
-(docs/code-cache.md "Pipelines built off the frame thread"). That work is
-shown, for every app, with no code of its own (`SplashStatus`, `src/engine/splash_status.h`):
+A cold start compiles the page's script, its shaders and kernels, builds the
+scene's pipelines (docs/code-cache.md "Pipelines built off the frame thread")
+and the kernels' CPU builds, and builds the scripts' native code for the next
+launch. That work is shown, for every app, with no code of its own
+(`SplashStatus`, `src/engine/splash_status.h`):
 
 - **The splash** shows a line under its dots of what is still being made:
   `compiling scripts 42%` while the page's script compiles (the same estimate
-  as `--bro-compile-progress`, docs/compile-progress.md), `building pipelines
-  3` while graphics pipelines are built off the frame thread. The engine
-  writes it into the panel's `#bro-work` element each frame; it is empty when
-  nothing is pending.
+  as `--bro-compile-progress`, docs/compile-progress.md), then what
+  `bro.building()` lists (`compiling shaders 2`, `building pipelines 3`,
+  `building CPU kernels 1`, ...; docs/compile-progress.md "What is
+  building"). The engine writes it into the panel's `#bro-work` element each
+  frame; it is empty when nothing is pending.
 - **Dismissal** waits, past the splash's minimum (1.8 s) and the page's compile,
-  for the pipelines its first frames asked for. It waits at most 4 s for them
-  and dismisses then regardless.
-- **After the splash**, while pipelines are still building for
+  for that work. It waits at most 4 s for it and dismisses then regardless.
+- **After the splash**, while anything is still building for
   more than a moment (250 ms), the status panel shows the same line in a small
   box in the bottom-right corner (`pointer-events: none`). The engine sets
   `bro-busy` on its `<html>` while there is work; without it the box fades out
@@ -52,10 +54,10 @@ shown, for every app, with no code of its own (`SplashStatus`, `src/engine/splas
   `bro --drm`) and, like the splash, not in headless unless `--splash` is
   passed, so headless screenshots stay clean by default.
 
-The count is the scene's `scene::vk::pipeline_async::inFlight()`, the same
-number `scene.pendingWork()` reports as `pipelines: N building`
-(docs/scene-api.js). An app without a 3D scene asks
-for none, so its splash and its window are unchanged. An app overriding
+The lines are `bronze_host::buildingWork` (`src/bronze_host/host_building.cpp`);
+the pipeline count is the same number `scene.pendingWork()` reports as
+`pipelines: N building` (docs/scene-api.js). An app that builds nothing
+has an empty line, so its splash and its window are unchanged. An app overriding
 `system/splash.html` or `system/status.html` gets the line in its own
 `#bro-work` element, if it has one.
 

@@ -330,6 +330,7 @@ void installSiblingApis(engine::Engine& engine) {
     installKernelGpu(engine);
     brokernel::api::installKernel();
     installKernelBackground();
+    installBuilding();
     installKernelTensorInterop();
     installTiles(engine);
     installVoxelDag(engine);

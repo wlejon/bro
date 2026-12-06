@@ -1,8 +1,8 @@
 #pragma once
 // The splash (system/splash.html) and the corner status panel
 // (system/status.html): when the splash shows and goes, and the line of
-// background work both show (the page's script compile, the scene's pipelines
-// building), which after the splash appears in the corner while the work lasts
+// background work both show (the page's script compile, and what
+// bronze_host::buildingWork lists: shaders, pipelines, kernels, native code), which after the splash appears in the corner while the work lasts
 // and fades when it is done (docs/system-panels.md, docs/compile-progress.md).
 
 #include <string>
@@ -35,7 +35,7 @@ public:
     void setAppCompiling(bool compiling) { appCompiling_ = compiling; }
     void setCompileProgress(double progress) { compileProgress_ = progress; }  // -1: none
 
-    // The scene has pipelines building off the frame thread.
+    // Something is building off the frame thread (bronze_host::buildingWork).
     static bool backgroundWorkPending();
 
     // Once a frame, before the system panels lay out: the work line, the

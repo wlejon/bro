@@ -90,6 +90,13 @@ void clearHostDocument(dom::Document* doc);
 void clearHostElementsForDocument(dom::Document* doc);
 void clearHostTimersForDocument(dom::Document* doc);
 void clearHostAnimationFramesForDocument(dom::Document* doc);
+/// What the process is building now, one line a kind with its count
+/// ("compiling shaders 2", "building CPU kernels 1", ...): scene shader
+/// stages, pipelines, kernel modules, kernels' CPU builds, the code cache's
+/// native modules (host_building.cpp). Nothing when nothing is.
+void buildingWork(std::vector<std::string>& out);
+/// bro.building(): buildingWork's lines, for a page's loading screen.
+void installBuilding();
 /// The compartment of a sub-document is torn down with it: what its code
 /// holds open is revoked and its realm goes (host_compartment.h).
 void destroyCompartmentForDocument(const dom::Document* doc);
