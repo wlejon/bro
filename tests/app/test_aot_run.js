@@ -71,12 +71,6 @@ function main() {
 
     // At install: nothing to build, and nothing is.
     const installed = run([app, '--aot-build', aot]);
-    if (installed.status !== 0 && process.platform === 'darwin') {
-        // App executables (and so AOT directories) are not built on macOS yet
-        // (docs/apps.md); the module writer handles Mach-O, so this says why.
-        skipTest('--aot-build failed on macOS: ' + installed.out.slice(-400));
-        return;
-    }
     assert(installed.status === 0, 'the AOT build succeeds: ' + installed.out.slice(-400));
     assert(units(aot).length === 1 && units(aot)[0].includes('waiting for its profile'),
         'the unit waits for its profile: ' + units(aot));

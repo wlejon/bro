@@ -113,6 +113,10 @@ public:
     bool samplerMirrorClampToEdge() const { return samplerMirrorClampToEdge_; }
     /// VK_KHR_external_memory_win32 is enabled (Windows, when the device has it).
     bool hasExternalMemoryWin32() const { return externalMemoryWin32_; }
+    /// External memory handle export (OPAQUE_FD on Linux, OPAQUE_WIN32 on Windows).
+    bool hasExternalMemory() const { return externalMemory_; }
+    /// Physical device UUID (VkPhysicalDeviceIDProperties::deviceUUID).
+    const uint8_t* deviceUUID() const { return deviceUUID_; }
     /// Line widths other than 1 (enabled whenever the device has them;
     /// MoltenVK does not).
     bool wideLines() const { return deviceFeatures_.wideLines == VK_TRUE; }
@@ -293,6 +297,8 @@ private:
     bool synchronization2_ = false;
     bool samplerMirrorClampToEdge_ = false;
     bool externalMemoryWin32_ = false;
+    bool externalMemory_ = false;
+    uint8_t deviceUUID_[16]{};
     bool vertexAttributeDivisor_ = false;
     bool listRestart_ = false;
     bool imageView2DOn3D_ = true;

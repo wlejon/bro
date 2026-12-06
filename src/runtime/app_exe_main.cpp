@@ -35,6 +35,9 @@
 #else
 #include <climits>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace {
@@ -49,6 +52,18 @@ std::string selfPath() {
     DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
     if (n == 0 || n >= std::size(buf)) return {};
     const std::u8string u = fs::path(std::wstring(buf, n)).u8string();
+    return std::string(u.begin(), u.end());
+#elif defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    if (size == 0) return {};
+    std::string buf(size, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+    buf.resize(std::strlen(buf.c_str()));
+    std::error_code ec;
+    const fs::path canon = fs::weakly_canonical(u8path(buf), ec);
+    if (ec) return buf;
+    const std::u8string u = canon.u8string();
     return std::string(u.begin(), u.end());
 #else
     char buf[PATH_MAX];
@@ -119,7 +134,7 @@ extern "C" BRO_API int bro_run_app(int argc, char** argv, const char* identity, 
     else if (id.hash != appContentHash(id.app, manifest)) stale = "the app's bro.json or icon changed";
 
     if (!stale) {
-        bro::runtime::AppExeLaunch launch{id.app, self};
+        bro::runtime::AppExeLaunch launch{id.app, self, id.aot};
         return bro::runtime::runWindowed(argc, argv, &launch);
     }
 

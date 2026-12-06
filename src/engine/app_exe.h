@@ -54,6 +54,7 @@ struct AppExeIdentity {
     std::string hash;      // appContentHash() it was built from
     std::string libbro;    // the engine library the stub loads
     std::string bro;       // the stock bro, for when the library cannot be used
+    std::string aot;       // optional external AOT dir override (macOS .app bundles)
 };
 
 /// The block in the stub: kAppExeMarkerSize bytes of marker, then the
@@ -116,7 +117,8 @@ AppExeState appExeState(const std::string& exePath, const std::string& appDir, A
 /// this one's: how a test makes an executable "built against another
 /// engine" without building one (`bro --build-exe --stamp-engine <v>`).
 bool buildAppExe(const std::string& appDir, const AppDescriptor& manifest, const std::string& exePath,
-                 bool force, bool* rebuilt, std::string& err, const std::string& stampEngine = {});
+                 bool force, bool* rebuilt, std::string& err, const std::string& stampEngine = {},
+                 const std::string& aotOverride = {});
 
 /// The directory an executable's ahead-of-time compiled page scripts live in
 /// (bronze_host/app_aot.h): `<exe without extension>.aot` beside it.
@@ -155,6 +157,18 @@ bool writeStartMenuShortcut(const std::string& id, const std::string& name, cons
                             const std::string& exePath, bool system, std::string& err);
 void removeStartMenuShortcut(const std::string& name, bool system);
 std::string startMenuShortcutPath(const std::string& name, bool system);
+
+/// macOS: ad-hoc codesign a stamped Mach-O executable or `.app` bundle
+/// (`codesign --force --sign -`). A no-op returning true elsewhere.
+bool codesignMacPath(const std::string& path, std::string& err);
+
+/// macOS: create/update `<Applications>/<Name>.app` containing Info.plist,
+/// icon.icns, and a stamped executable whose `aot=` points to external
+/// `appExeAotDir(binExe)` so the signed bundle never mutates at run time.
+bool writeMacAppBundle(const std::string& appDir, const AppDescriptor& manifest, const std::string& id,
+                       const std::string& binExe, bool system, std::string& err);
+void removeMacAppBundle(const std::string& name, bool system);
+std::string macAppBundlePath(const std::string& name, bool system);
 
 /// Windows: stamp the icon (from `iconPath`, any format loadIconPixels reads;
 /// "" for none) and a version resource naming the app into `exePath`.

@@ -78,7 +78,7 @@ void SystemPanels::init() {
     std::string globalSystemDir = engine_.assetMounts().resolve("/system");
     std::error_code ec;
     if (globalSystemDir.empty())
-        globalSystemDir = fs::is_directory("system", ec) ? "system" : util::resourceDir() + "/system";
+        globalSystemDir = fs::is_directory("system", ec) ? "system" : util::engineResourceDir() + "/system";
     loadDir(globalSystemDir);
 
     // Move the splash panel to the end so it renders on top of everything

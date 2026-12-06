@@ -1,5 +1,7 @@
 #include "bronze_host/host_kernel_tensor.h"
+#include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 
 #include "embed/embed.h"
 #include "embed/embed_object_builder.h"
@@ -156,7 +158,7 @@ private:
         brotensor::Tensor* t = tensorPtr();
         if (!t) return nullptr;
         const auto v = brotensor::interop::view(*t);
-        return v.is_gpu() ? nullptr : v.host_ptr;
+        return !v.is_gpu() ? v.host_ptr : v.uma_host_ptr;
     }
 
     ev::Persistent jsTensor_;
@@ -247,13 +249,6 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
     }
 
     const size_t nbytes = t->bytes();
-    std::vector<uint8_t> staging(nbytes);
-    if (nbytes > 0) {
-        std::string err;
-        if (!brotensor::interop::copy_bytes_from_tensor(*t, staging.data(), nbytes, &err)) {
-            return ev::throwError("bro.kernel.fromTensor: " + err);
-        }
-    }
 
     ev::Persistent kernelObj(getKernelRoot("bro.kernel.fromTensor"));
     if (!hasExplicitResidency) {
@@ -276,8 +271,19 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
     if (nbytes > 0) {
         auto kb = brokernel::api::bufferOf(bufHold.get());
         std::string err;
-        if (!kb || !kb->write(0, staging.data(), nbytes, &err)) {
-            return ev::throwError("bro.kernel.fromTensor: " + (err.empty() ? "write failed" : err));
+        uint64_t dstOff = 0;
+        if (auto cb = computeBufferWithOffset(kb, dstOff)) {
+            if (!copyTensorToComputeBuffer(engineVulkanContext(), *t, *cb, static_cast<size_t>(dstOff), nbytes, &err)) {
+                return ev::throwError("bro.kernel.fromTensor: " + (err.empty() ? "GPU copy failed" : err));
+            }
+        } else {
+            std::vector<uint8_t> staging(nbytes);
+            if (!brotensor::interop::copy_bytes_from_tensor(*t, staging.data(), nbytes, &err)) {
+                return ev::throwError("bro.kernel.fromTensor: " + err);
+            }
+            if (!kb || !kb->write(0, staging.data(), nbytes, &err)) {
+                return ev::throwError("bro.kernel.fromTensor: " + (err.empty() ? "write failed" : err));
+            }
         }
     }
     return bufHold.get();
@@ -344,8 +350,16 @@ Value js_kernelToTensor(Value, std::span<const Value> args) {
         if (needBytes == 0) {
             return brotensor::api::createGpuTensorValue(brotensor::Tensor::empty_on(dev, rows, cols, dt));
         }
-        std::vector<uint8_t> raw(needBytes);
         std::string err;
+        uint64_t srcOff = 0;
+        if (auto cb = computeBufferWithOffset(kb, srcOff)) {
+            brotensor::Tensor t = brotensor::Tensor::empty_on(dev, rows, cols, dt);
+            if (!copyComputeBufferToTensor(engineVulkanContext(), *cb, static_cast<size_t>(srcOff), t, needBytes, &err)) {
+                return ev::throwError("bro.kernel.toTensor: " + err);
+            }
+            return brotensor::api::createGpuTensorValue(std::move(t));
+        }
+        std::vector<uint8_t> raw(needBytes);
         if (!kb->read(0, raw.data(), needBytes, &err)) {
             return ev::throwError("bro.kernel.toTensor: " + err);
         }
@@ -365,13 +379,20 @@ Value js_kernelCopyToTensor(Value, std::span<const Value> args) {
         return ev::throwRangeError("bro.kernel.copyToTensor: KernelBuffer is smaller than tensor");
     }
     if (nbytes > 0 && !sameTensorBacking(*kb, *t)) {
-        std::vector<uint8_t> staging(nbytes);
         std::string err;
-        if (!kb->read(0, staging.data(), nbytes, &err)) {
-            return ev::throwError("bro.kernel.copyToTensor: " + err);
-        }
-        if (!brotensor::interop::copy_bytes_to_tensor(staging.data(), nbytes, *t, &err)) {
-            return ev::throwError("bro.kernel.copyToTensor: " + err);
+        uint64_t srcOff = 0;
+        if (auto cb = computeBufferWithOffset(kb, srcOff)) {
+            if (!copyComputeBufferToTensor(engineVulkanContext(), *cb, static_cast<size_t>(srcOff), *t, nbytes, &err)) {
+                return ev::throwError("bro.kernel.copyToTensor: " + err);
+            }
+        } else {
+            std::vector<uint8_t> staging(nbytes);
+            if (!kb->read(0, staging.data(), nbytes, &err)) {
+                return ev::throwError("bro.kernel.copyToTensor: " + err);
+            }
+            if (!brotensor::interop::copy_bytes_to_tensor(staging.data(), nbytes, *t, &err)) {
+                return ev::throwError("bro.kernel.copyToTensor: " + err);
+            }
         }
     }
     return args[1];
@@ -386,13 +407,20 @@ Value js_kernelCopyFromTensor(Value, std::span<const Value> args) {
         return ev::throwRangeError("bro.kernel.copyFromTensor: KernelBuffer is smaller than tensor");
     }
     if (nbytes > 0 && !sameTensorBacking(*kb, *t)) {
-        std::vector<uint8_t> staging(nbytes);
         std::string err;
-        if (!brotensor::interop::copy_bytes_from_tensor(*t, staging.data(), nbytes, &err)) {
-            return ev::throwError("bro.kernel.copyFromTensor: " + err);
-        }
-        if (!kb->write(0, staging.data(), nbytes, &err)) {
-            return ev::throwError("bro.kernel.copyFromTensor: " + err);
+        uint64_t dstOff = 0;
+        if (auto cb = computeBufferWithOffset(kb, dstOff)) {
+            if (!copyTensorToComputeBuffer(engineVulkanContext(), *t, *cb, static_cast<size_t>(dstOff), nbytes, &err)) {
+                return ev::throwError("bro.kernel.copyFromTensor: " + err);
+            }
+        } else {
+            std::vector<uint8_t> staging(nbytes);
+            if (!brotensor::interop::copy_bytes_from_tensor(*t, staging.data(), nbytes, &err)) {
+                return ev::throwError("bro.kernel.copyFromTensor: " + err);
+            }
+            if (!kb->write(0, staging.data(), nbytes, &err)) {
+                return ev::throwError("bro.kernel.copyFromTensor: " + err);
+            }
         }
     }
     return args[1];

@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "checkJs": false
+  },
+  "include": [
+    "**/*.js",
+    "bro.d.ts",
+    "../../../docs/bro.d.ts"
+  ]
+}

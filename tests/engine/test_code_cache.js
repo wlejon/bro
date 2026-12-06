@@ -82,5 +82,31 @@ assert(r.status === 'hit', 'the damaged entry was replaced: ' + r.status);
 r = boot({ BRO_CODE_CACHE: '0' });
 assert(r.status === 'none' && r.value === 25, 'BRO_CODE_CACHE=0 compiles without the cache: ' + r.status);
 
+// Native machine-code caching (`<key>.mod.{so,dylib,dll}` beside `<key>.bzc`).
+const nativeCacheDir = path.join(root, 'native-cache');
+const modExt = process.platform === 'win32' ? '.mod.dll'
+             : process.platform === 'darwin' ? '.mod.dylib' : '.mod.so';
+function bootNative(extraEnv) {
+    const env = Object.assign({}, process.env, {
+        BRO_CODE_CACHE_DIR: nativeCacheDir,
+        BRONZE_CODE_CACHE_NATIVE: '1',
+        BRONZE_CODE_CACHE_NATIVE_WAIT: '1',
+    }, extraEnv || {});
+    const inner = "console.log('CCVALUE=' + globalThis.__ccValue);";
+    const run = cp.spawnSync(process.execPath, [app, '-e', inner], { encoding: 'utf8', env });
+    const out = String(run.stdout) + String(run.stderr);
+    assert(run.status === 0, 'native cache run exited cleanly: ' + run.status + ' ' + out.slice(-400));
+    const value = /CCVALUE=(\S+)/.exec(out);
+    assert(value, 'native cache run printed its value: ' + out.slice(-400));
+    return { value: Number(value[1]), out };
+}
+let nr = bootNative();
+assert(nr.value === 25, 'native cache first boot runs: ' + nr.value);
+const modFiles = fs.existsSync(nativeCacheDir)
+    ? fs.readdirSync(nativeCacheDir).filter((f) => f.endsWith(modExt)) : [];
+assert(modFiles.length >= 1, 'native code-cache emitted ' + modExt + ': ' + JSON.stringify(fs.readdirSync(nativeCacheDir)));
+nr = bootNative();
+assert(nr.value === 25, 'native code-cache hit runs identically: ' + nr.value);
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log('code cache OK');

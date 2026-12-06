@@ -120,6 +120,31 @@ std::string resourceDir() {
     return dir;
 }
 
+std::string engineResourceDir() {
+    const std::string ed = engineDir();
+    std::error_code ec;
+    auto hasData = [&](const std::filesystem::path& p) {
+        return std::filesystem::exists(p / "system", ec) ||
+               std::filesystem::exists(p / "vulkan" / "icd.d" / "MoltenVK_icd.json", ec);
+    };
+    const std::filesystem::path base(std::u8string(ed.begin(), ed.end()));
+    if (hasData(base)) return ed;
+#ifdef __APPLE__
+    const std::filesystem::path bundleRes = (base / ".." / "Resources").lexically_normal();
+    if (hasData(bundleRes)) {
+        const std::u8string u = bundleRes.u8string();
+        return std::string(u.begin(), u.end());
+    }
+#elif !defined(_WIN32)
+    const std::filesystem::path shareRes = (base / ".." / "share" / "bro").lexically_normal();
+    if (hasData(shareRes)) {
+        const std::u8string u = shareRes.u8string();
+        return std::string(u.begin(), u.end());
+    }
+#endif
+    return resourceDir();
+}
+
 std::string defaultSettingsPath() {
     if (inAppBundle()) {
         std::error_code ec;

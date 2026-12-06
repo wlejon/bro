@@ -1,0 +1,542 @@
+bronze-type-feedback 9
+harvest	d66cb01c92e6bfb0	412
+slowsites	8076	02604187c18018350c307c7d7f81061f0008f06061f00060106001f810600000600061f0606001f8f061f1f1f81061f0f81068f1f061f06161f068f061f061f161f061f1f81068f011f8106818f068f000606060c1f811f8c018383f706018f08381f781060f8f818381061f17070600810600838106060081061f1f81061f7f067f81061f81067f0081061f81061f8181061f1f83818106818181061f81061f818302838f81068106818302061f81815c1c1bdc183e3e0fdc18063c001818187060f8f8302c0a0f11707067f8f8183fc187d838306810280e06060d067f8360040a060604187e066004320c7e0c7c0a1818181060081810c02045c1c180207881028181818141878f81818f81818f813c00181818301b8f18001a060fdc1806dc18063c00181818040bdfdc1bdfdc1bfe07dc19fe07dc0ade07dc183c08187d30183e0c08180207f8f8102067f81e0c60f8f81061f8106021707060f81f7810181818183810281083dfd8383028f0680f8f8f060f8f8306f78f170706f702068f060f8f830cf7830283f7067f8f067f02068302067f8f8305060083020602836830283020647e068f061f830600c7d0f7060f8f8306067f1f0f831707060f83fc18018302ff8f06187e060c187e0419181060081e0c19fc67f81f7818381028781f71f1f8181f70f1f8181f7067f81f1f7067f81f781f71f81f781f71f1f8181f71f1f8181f706711f1f811f811f818181818183021f1f81838181838181028f028183818183818f061f0f061f0f0611811f818102021f160f06001f060f1f8781060f8f818f8109fe070c1707060ffc001818181a0e041e041a060fdc1806363c00181818183e3fdc1bdfdc1bdc180e060419fe06040bd60606060604187dfe0e0e3e060606060c1e06060fdc183e3818160e0c1a0408519818181818181816008360c323e3e3c102028f061f028f01061f818181067f81818381810600838f8181067f81067f838181838181061f7181838181067f818c18020d838381838e06040818020e063e06060e060e060608102060083e0c19f8381838183810683f706018f00060606040818020d8381816060606058181606020d830c8f8f066018023c187c0a3c180e04180204187c00fe0418020e04181a180a0e0c3204187d3c7e0c0a0c08183cf818183810600836e0e0418020d83067818181818181816004187c0018023c190a04187c0204180206063c180204187c360c323c0a04080a020681836060d818187c0a3c18020d830c3204187e0e063c181838106008360e3061f7f8f81067f860e060e0418020d83408098181060083e3e0e063e3d838386060e0e063e3e0630b8360606060606000183c0808180408202c2e0fdc5c1c18600060f02020601070b061f83f7170700000000000000170
+slow	12	1
+slow	23	1
+slow	31	1
+slow	39	1
+slow	46	1
+slow	53	1
+slow	122	1
+slow	134	1
+slow	149	1
+slow	158	1
+slow	166	1
+slow	213	1
+slow	220	1
+slow	227	1
+slow	229	1
+slow	246	1
+slow	278	1
+slow	293	1
+slow	302	1
+slow	317	1
+slow	325	1
+slow	334	1
+slow	340	1
+slow	347	1
+slow	349	1
+slow	357	1
+slow	365	1
+slow	374	1
+slow	381	1
+slow	390	1
+slow	397	1
+slow	406	1
+slow	430	1
+slow	453	1
+slow	462	1
+slow	469	1
+slow	478	1
+slow	494	1
+slow	501	1
+slow	510	1
+slow	526	1
+slow	549	1
+slow	558	1
+slow	565	1
+slow	574	1
+slow	590	1
+slow	620	1
+slow	627	1
+slow	629	1
+slow	636	1
+slow	643	1
+slow	645	1
+slow	652	1
+slow	659	1
+slow	661	1
+slow	670	1
+slow	766	600
+slow	767	1200
+slow	768	1
+slow	775	1
+slow	777	1
+slow	785	1
+slow	793	1
+slow	794	1
+slow	800	1
+slow	807	1
+slow	809	1
+slow	813	1
+slow	816	1
+slow	823	1
+slow	824	1
+slow	825	600
+slow	842	1
+slow	849	1
+slow	857	1
+slow	865	1
+slow	874	1
+slow	914	1
+slow	952	1
+slow	959	1
+slow	961	1
+slow	969	1
+slow	978	1
+slow	1001	1
+slow	1010	1
+slow	1016	1
+slow	1023	1
+slow	1029	1
+slow	1034	1
+slow	1064	1
+slow	1071	1
+slow	1072	600
+slow	1077	1
+slow	1081	1
+slow	1088	1
+slow	1095	1
+slow	1097	1
+slow	1106	1
+slow	1136	1
+slow	1143	1
+slow	1154	1
+slow	1193	1
+slow	1202	1
+slow	1208	1
+slow	1215	1
+slow	1217	1
+slow	1226	1
+slow	1256	1
+slow	1263	1
+slow	1264	1
+slow	1271	1
+slow	1272	1
+slow	1279	1
+slow	1280	1
+slow	1287	1
+slow	1289	1
+slow	1304	5
+slow	1305	600
+slow	1306	599
+slow	1311	1
+slow	1312	600
+slow	1313	600
+slow	1321	600
+slow	1336	1
+slow	1343	1
+slow	1344	1
+slow	1351	1
+slow	1352	1
+slow	1359	1
+slow	1361	1
+slow	1370	1
+slow	1377	600
+slow	1392	1
+slow	1399	1
+slow	1401	1
+slow	1408	3
+slow	1409	1803
+slow	1410	1
+slow	1411	3
+slow	1417	1
+slow	1419	1
+slow	1427	1
+slow	1435	1
+slow	1436	1
+slow	1443	1
+slow	1447	1
+slow	1452	1
+slow	1459	1
+slow	1467	1
+slow	1484	1
+slow	1492	1
+slow	1523	1
+slow	1524	1
+slow	1538	1
+slow	1539	600
+slow	1547	600
+slow	1554	1
+slow	1555	1
+slow	1557	1
+slow	1564	1
+slow	1565	1
+slow	1573	1
+slow	1581	1
+slow	1590	1
+slow	1708	1
+slow	1711	1
+slow	1720	1
+slow	1726	1
+slow	1727	1
+slow	2634	2
+slow	2636	2
+slow	2643	1
+slow	2646	1
+slow	2653	1
+slow	4716	2
+slow	4718	2
+slow	4725	1
+slow	4728	1
+slow	4735	1
+slow	5294	600
+slow	5296	600
+slow	5303	1
+slow	5304	600
+slow	5311	1
+slow	5312	600
+slow	5319	1
+slow	5320	600
+slow	5327	1
+slow	5328	600
+slow	5335	1
+slow	5336	600
+slow	5343	1
+slow	5344	600
+slow	5351	1
+slow	5352	600
+slow	5359	1
+slow	5360	600
+slow	5367	1
+slow	5368	1
+slow	5372	1
+slow	5386	1
+slow	5387	1
+slow	5394	1
+slow	5395	1
+slow	5404	1
+slow	5410	1
+slow	5411	1
+slow	5418	1
+slow	5420	1
+slow	5421	1
+slow	5438	1
+slow	5453	1
+slow	5461	1
+slow	5470	1
+slow	5485	1
+slow	5493	1
+slow	5500	1
+slow	5507	1
+slow	5511	1
+slow	5518	1
+slow	5532	1
+slow	5539	1
+slow	5540	1
+slow	5547	1
+slow	5550	1
+slow	5558	1
+slow	5564	1
+slow	5571	1
+slow	5572	1
+slow	5573	1
+slow	5589	1
+slow	5596	1
+slow	5603	1
+slow	5604	1
+slow	5611	1
+slow	5612	1
+slow	5613	1
+slow	5652	1
+slow	5659	1
+slow	5661	1
+slow	5670	1
+slow	5836	1
+slow	5843	1
+slow	5844	1
+slow	5845	1
+slow	5852	1
+slow	5853	1
+slow	6038	1
+slow	6039	2
+slow	6040	1
+slow	6041	1
+slow	6058	1
+slow	6065	1
+slow	6072	1
+slow	6079	1
+slow	6080	1
+slow	6081	1
+slow	6090	1
+slow	6096	1
+slow	6103	1
+slow	6104	1
+slow	6105	1
+slow	6112	1
+slow	6119	1
+slow	6120	1
+slow	6121	1
+slow	6128	1
+slow	6135	1
+slow	6136	1
+slow	6137	1
+slow	6154	1
+slow	6162	1
+slow	6193	1
+slow	6194	1
+slow	6208	1
+slow	6215	1
+slow	6216	1
+slow	6223	1
+slow	6224	1
+slow	6225	1
+slow	7592	2
+slow	7595	2
+slow	7603	2
+slow	7636	3
+slow	7638	3
+slow	7639	3
+slow	7646	3
+slow	7647	3
+slow	7654	3
+slow	7661	3
+slow	7662	3
+slow	7663	3
+slow	7670	3
+slow	7671	3
+slow	7678	3
+slow	7679	3
+slow	7686	3
+slow	7693	3
+slow	7694	3
+slow	7695	3
+slow	7702	3
+slow	7703	3
+slow	7710	3
+slow	7717	3
+slow	7718	3
+slow	7719	3
+slow	7726	3
+slow	7727	3
+slow	7734	3
+slow	7741	3
+slow	7742	3
+slow	7749	3
+slow	7750	3
+slow	7757	3
+slow	7758	3
+slow	7765	3
+slow	7766	3
+slow	7773	3
+slow	7774	3
+slow	7781	3
+slow	7782	3
+slow	7789	3
+slow	7790	3
+slow	7793	3
+slow	7799	1
+slow	7922	1200
+slow	7923	1200
+slow	7925	1200
+slow	7933	1200
+slow	7950	1
+slow	7965	1200
+slow	7973	1
+slow	7982	1
+last	774	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	806	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	822	Object{callback,targets,documentOf,queue}
+last	958	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1022	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1070	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1094	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+last	1142	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+last	1214	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+last	1262	Object{callback,targets,documentOf,queue}
+last	1270	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1278	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1286	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1342	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1350	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1358	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	1398	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+last	5302	MutationRecord#11{}
+last	5310	MutationRecord#11{type}
+last	5318	MutationRecord#11{type,target}
+last	5326	MutationRecord#11{type,target,addedNodes}
+last	5334	MutationRecord#11{type,target,addedNodes,removedNodes}
+last	5342	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling}
+last	5350	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling}
+last	5358	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName}
+last	5366	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName,attributeNamespace}
+last	6078	Object{callback,targets,documentOf,queue}
+last	6102	Object{callback,targets,documentOf,queue}
+last	6118	Object{callback,targets,documentOf,queue}
+last	6134	Object{callback,targets,documentOf,queue}
+last	6214	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+last	6222	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+last	7660	null#0{}
+last	7692	null#0{}
+last	7716	null#0{}
+last	7740	Window{}
+last	7748	Window{}
+last	7756	Window{}
+last	7764	Window{}
+last	7772	Window{}
+last	7780	Window{}
+last	7788	Window{}
+callee	1310	~3489@23c4f990
+callee	7798	~2324@1952139a
+ic	1	property	-
+way	1	own	HTMLDivElement{nodeType,tagName,nodeName}
+ic	3	property	-
+way	3	own	Object{attributes,childList,subtree}
+ic	5	property	-
+way	5	own	Object{attributes,childList,subtree}
+ic	11	property	-
+way	11	own	Object{attributes,childList,subtree}
+ic	12	property	-
+way	12	absent	Object{attributes,childList,subtree}
+ic	13	property	-
+way	13	absent	Object{attributes,childList,subtree}
+ic	14	property	-
+way	14	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	16	property	-
+way	16	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	17	property	-
+way	17	own	Object{callback,targets,documentOf,queue}
+ic	18	method	-
+way	18	direct	Map{}	intrinsic:Map.get
+ic	23	property	-
+way	23	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	25	property	-
+way	25	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	27	property	-
+way	27	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	28	property	-
+way	28	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	29	property	-
+way	29	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	33	property	-
+way	33	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	36	property	-
+way	36	own	Object{callback,targets,documentOf,queue}
+ic	37	method	-
+way	37	native	array	native:array
+ic	38	property	-
+way	38	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	39	property	-
+way	39	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	40	property	-
+way	40	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	42	property	-
+way	42	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	44	property	-
+way	44	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	45	property	-
+way	45	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	46	property	-
+way	46	own	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}
+ic	48	method	-
+way	48	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+ic	51	method	-
+way	51	direct	WeakMap{}	intrinsic:WeakMap.get
+ic	52	method	-
+way	52	native	function	native:function
+ic	60	method	-
+way	60	slot	*proto*	*other*
+ic	107	property	-
+way	107	accessor	Set{}	*other*	*other*
+ic	217	property	-
+way	217	accessor	Set{}	*other*	*other*
+ic	250	property	-
+way	250	own	MutationRecord#11{type}
+ic	251	property	-
+way	251	own	MutationRecord#11{type,target}
+ic	252	property	-
+way	252	own	MutationRecord#11{type,target,addedNodes}
+ic	253	property	-
+way	253	own	MutationRecord#11{type,target,addedNodes,removedNodes}
+ic	254	property	-
+way	254	own	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling}
+ic	255	property	-
+way	255	own	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling}
+ic	256	property	-
+way	256	own	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName}
+ic	257	property	-
+way	257	own	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName,attributeNamespace}
+ic	258	property	-
+way	258	own	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName,attributeNamespace,oldValue}
+ic	259	method	-
+way	259	direct	WeakMap{}	intrinsic:WeakMap.set
+ic	261	method	-
+way	261	direct	WeakMap{}	intrinsic:WeakMap.get
+ic	262	property	-
+way	262	own	HTMLDivElement{nodeType,tagName,nodeName}
+ic	264	property	-
+way	264	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	265	property	-
+way	265	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	266	property	-
+way	266	own	Object{callback,targets,documentOf,queue}
+ic	267	method	-
+way	267	direct	Map{}	intrinsic:Map.get
+ic	268	method	-
+way	268	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+ic	269	property	-
+way	269	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	270	property	-
+way	270	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	285	property	-
+way	285	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	289	property	-
+way	289	own	Object{callback,targets,documentOf,queue}
+ic	290	method	-
+way	290	direct	Map{}	intrinsic:Map.set
+ic	291	method	-
+way	291	direct	Set{}	intrinsic:Set.add
+ic	306	method	-
+way	306	direct	WeakMap{}	intrinsic:WeakMap.get
+ic	307	property	-
+way	307	own	Object{callback,targets,documentOf,queue}
+ic	308	method	-
+way	308	direct	Map{}	*other*
+ic	310	method	-
+way	310	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+ic	311	property	-
+way	311	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	312	property	-
+way	312	own	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}
+ic	313	property	-
+way	313	own	Object{callback,targets,documentOf,queue}
+ic	314	method	-
+way	314	direct	Map{}	*other*
+ic	315	property	-
+way	315	own	Object{callback,targets,documentOf,queue}
+ic	316	method	-
+way	316	direct	Map{}	*other*
+ic	317	property	-
+way	317	store	Object{callback,targets,documentOf,queue}
+ic	318	method	-
+way	318	direct	Set{}	*other*
+ic	322	method	-
+way	322	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+ic	398	method	-
+way	398	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+ic	399	method	-
+way	399	slot	Object{observeMutations,unobserveMutations,takeMutations,onMutation,onFrame,onReset}	*other*
+doubles	HTMLDivElement{nodeType,tagName,nodeName}	0
+mixed	observeMutations
+mixed	onFrame
+mixed	onMutation
+mixed	onReset
+mixed	takeMutations
+mixed	unobserveMutations
+objects	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName,attributeNamespace,oldValue}	1
+objects	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName,attributeNamespace}	1
+objects	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling,attributeName}	1
+objects	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling,nextSibling}	1
+objects	MutationRecord#11{type,target,addedNodes,removedNodes,previousSibling}	1
+objects	MutationRecord#11{type,target,addedNodes,removedNodes}	1
+objects	MutationRecord#11{type,target,addedNodes}	1
+objects	MutationRecord#11{type,target}	1
+objects	Object#7{childList,attributes,characterData,subtree,attributeOldValue,characterDataOldValue,attributeFilter,host}	7
+objects	Object{callback,targets,documentOf,queue}	1,2
+objects	Object{type,target,added,removed,previousSibling,nextSibling,attributeName,oldValue,nodes}	1
+nonobject	observeMutations
+nonobject	onFrame
+nonobject	onMutation
+nonobject	onReset
+nonobject	takeMutations
+nonobject	unobserveMutations

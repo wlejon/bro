@@ -45,9 +45,17 @@ function run() {
         const initBlank = runCli(['--init', helloDir]);
         assert(initBlank.status === 0, '--init blank exit 0: ' + initBlank.stderr);
         assert(fs.existsSync(path.join(helloDir, 'index.html')), 'blank index.html');
+        assert(fs.existsSync(path.join(helloDir, 'jsconfig.json')), 'blank jsconfig.json');
+        assert(fs.existsSync(path.join(helloDir, 'AGENTS.md')), 'blank AGENTS.md');
+        assert(fs.existsSync(path.join(helloDir, 'tests', 'verify.js')), 'blank tests/verify.js');
         const blankManifest = JSON.parse(fs.readFileSync(path.join(helloDir, 'bro.json'), 'utf8'));
         assert(blankManifest.name === 'my-hello', 'manifest name updated: ' + blankManifest.name);
         assert(blankManifest.title === 'my-hello', 'manifest title updated: ' + blankManifest.title);
+        const verifyBlank = cp.spawnSync(headless, [helloDir, path.join(helloDir, 'tests', 'verify.js')], {
+            cwd: scratch,
+            encoding: 'utf8',
+        });
+        assert(verifyBlank.status === 0, 'blank tests/verify.js failed:\n' + verifyBlank.stdout + '\n' + verifyBlank.stderr);
 
         // 4. Refuse non-empty directory
         const refuse = runCli(['--init', helloDir]);

@@ -62,6 +62,7 @@ add_library(bro_engine STATIC
     scrollbar.cpp
     app_loader.cpp
     app_exe.cpp
+    app_exe_mac.cpp
     app_exe_win.cpp
     app_init.cpp
     app_install.cpp

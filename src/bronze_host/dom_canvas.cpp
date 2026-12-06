@@ -26,8 +26,12 @@
 
 #include "scene/scene_graph.h"
 #include "bronze_host/host_kernel_gpu.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 #include "render/kernel_canvas.h"
 #include "render/vulkan_compute.h"
+#include <brokernel/api.h>
+#include <brotensor/api.h>
+#include <brotensor/tensor.h>
 
 namespace bro::bronze_host {
 
@@ -45,6 +49,9 @@ struct CanvasState {
     // getContext('2d')` gives one element both a WebGL drawing buffer and a
     // CanvasScene, and the compositor draws both.
     std::string contextType;
+    // Cached GPU ComputeBuffer used when KernelCanvasContext.present() receives
+    // a GpuTensor or host/shared KernelBuffer that needs upload into bro's Vulkan.
+    std::shared_ptr<render::ComputeBuffer> presentStageBuf;
 };
 
 // The drawing-buffer resize behind `canvas.width = w` / `canvas.height = h`
@@ -255,17 +262,18 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
         auto* eng = hostEngine();
         auto* display = cs && cs->el ? static_cast<render::KernelCanvas*>(cs->el->kernelCanvas()) : nullptr;
         if (!display || !eng) return ev::throwTypeError("KernelCanvasContext.present: the canvas has no display");
-        std::shared_ptr<render::ComputeBuffer> buffer = computeBufferOf(argAt(a, 0));
-        if (!buffer) return ev::throwTypeError("KernelCanvasContext.present: the buffer is not a KernelBuffer");
         render::KernelCanvas::Format format = render::KernelCanvas::Format::RGBA8;
+        bool formatExplicit = false;
         double offset = 0.0;
+        const Rooted srcVal(argAt(a, 0));
         const Rooted opts(argAt(a, 1));
         if (ev::isObject(opts)) {
             Value f = ev::getProperty(opts, "format");
             if (!ev::isUndefined(f)) {
                 const std::string name = ev::toUtf8(f);
-                if (name == "rgba32f") format = render::KernelCanvas::Format::RGBA32F;
-                else if (name != "rgba8")
+                if (name == "rgba32f") { format = render::KernelCanvas::Format::RGBA32F; formatExplicit = true; }
+                else if (name == "rgba8") { format = render::KernelCanvas::Format::RGBA8; formatExplicit = true; }
+                else
                     return ev::throwTypeError("KernelCanvasContext.present: format is 'rgba8' or 'rgba32f', not '" +
                                               name + "'");
             }
@@ -278,9 +286,62 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
         if (compute && compute->inBackground())
             return ev::throwTypeError("KernelCanvasContext.present: inside bro.kernel.background");
         const int w = canvasWidthOf(cs), h = canvasHeightOf(cs);
+        if (w <= 0 || h <= 0)
+            return ev::throwRangeError("KernelCanvasContext.present: the canvas has no pixels");
+
+        uint64_t byteOffset = static_cast<uint64_t>(offset);
+        std::shared_ptr<render::ComputeBuffer> buffer = computeBufferWithOffset(srcVal.get(), byteOffset);
+        if (!buffer) {
+            if (!compute) return ev::throwTypeError("KernelCanvasContext.present: no GPU compute context");
+            const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+            brotensor::Tensor* tensor = brotensor::api::getTensorFromHandle(srcVal.get());
+            if (tensor) {
+                if (!formatExplicit && tensor->dtype == brotensor::Dtype::FP32 && tensor->bytes() >= pixels * 16) {
+                    format = render::KernelCanvas::Format::RGBA32F;
+                }
+                const size_t needBytes = pixels * (format == render::KernelCanvas::Format::RGBA32F ? 16u : 4u);
+                if (tensor->bytes() < needBytes) {
+                    return ev::throwRangeError("KernelCanvasContext.present: GpuTensor is smaller than canvas frame");
+                }
+                std::string err;
+                if (!cs->presentStageBuf || static_cast<size_t>(cs->presentStageBuf->size()) < needBytes) {
+                    cs->presentStageBuf = compute->createBuffer(needBytes, &err);
+                    if (!cs->presentStageBuf) {
+                        return ev::throwError("KernelCanvasContext.present: " + (err.empty() ? "staging allocation failed" : err));
+                    }
+                }
+                if (!copyTensorToComputeBuffer(engineVulkanContext(), *tensor, *cs->presentStageBuf, 0, needBytes, &err)) {
+                    return ev::throwError("KernelCanvasContext.present: " + (err.empty() ? "GPU tensor copy failed" : err));
+                }
+                buffer = cs->presentStageBuf;
+                byteOffset = 0;
+            } else if (auto kb = brokernel::api::bufferOf(srcVal.get())) {
+                const size_t needBytes = pixels * (format == render::KernelCanvas::Format::RGBA32F ? 16u : 4u);
+                if (kb->bytes() < byteOffset + needBytes) {
+                    return ev::throwRangeError("KernelCanvasContext.present: buffer is smaller than canvas frame");
+                }
+                std::string err;
+                if (!cs->presentStageBuf || static_cast<size_t>(cs->presentStageBuf->size()) < needBytes) {
+                    cs->presentStageBuf = compute->createBuffer(needBytes, &err);
+                    if (!cs->presentStageBuf) {
+                        return ev::throwError("KernelCanvasContext.present: " + (err.empty() ? "staging allocation failed" : err));
+                    }
+                }
+                std::vector<uint8_t> staging(needBytes);
+                if (!kb->read(static_cast<size_t>(byteOffset), staging.data(), needBytes, &err)) {
+                    return ev::throwError("KernelCanvasContext.present: " + (err.empty() ? "buffer read failed" : err));
+                }
+                if (!compute->write(*cs->presentStageBuf, 0, staging.data(), needBytes)) {
+                    return ev::throwError("KernelCanvasContext.present: failed uploading pixels to canvas");
+                }
+                buffer = cs->presentStageBuf;
+                byteOffset = 0;
+            } else {
+                return ev::throwTypeError("KernelCanvasContext.present: the buffer is not a KernelBuffer or GpuTensor");
+            }
+        }
         std::string err;
-        if (w <= 0 || h <= 0 ||
-            !display->present(*buffer, static_cast<uint64_t>(offset), static_cast<uint32_t>(w),
+        if (!display->present(*buffer, byteOffset, static_cast<uint32_t>(w),
                               static_cast<uint32_t>(h), format, &err))
             return ev::throwRangeError("KernelCanvasContext.present: " + (err.empty() ? "the canvas has no pixels" : err));
         eng->requestPresent();

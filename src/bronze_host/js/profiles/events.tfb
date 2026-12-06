@@ -1,0 +1,230 @@
+bronze-type-feedback 9
+harvest	0adfdb3251d37dc8	201
+slowsites	3078	1802060606041801ff7061f418001800c187fdc187df7061dc187d1ff7061f7d18381837dc187c0360e060e060e060d860e060e06060e06060e06060606060e060e060e060e060e060e060e060e060e0838183818381836083818381838183818181838183818381187c0204187d8183060e060e060e060460e060e060d8183683818381836060e08381838183818381d581838183818381060e060d81836060183818381836060e0e060d81836060d804187e060e060e063818360604187c024187c0204187d818060d81836060e060f00061f6060e060e106008181818f061061f41803de0581806008181061f008106008181061f008181838181061f0081681e060e060d818318181818181818f0181818181818181818181818181818181818181818181818183061f0081068181818181818181818181818181818181868181818181818183f70cf7f7060f8f061f811707061f8187f7061ff783f7810c81061f008181fff18181061f8181830f818106818381838d8381838181810610000000000000020
+slow	2098	3
+slow	2100	3
+slow	2107	3
+slow	2110	3
+slow	2148	3
+slow	2155	3
+slow	2172	3
+slow	2179	3
+slow	2180	3
+slow	2187	3
+slow	2188	3
+slow	2195	3
+slow	2196	3
+slow	2203	3
+slow	2204	3
+slow	2211	3
+slow	2236	3
+slow	2243	3
+slow	2244	3
+slow	2251	3
+slow	2252	3
+slow	2259	3
+slow	2372	3
+slow	2379	3
+slow	2381	3
+slow	2388	3
+slow	2395	3
+slow	2405	3
+slow	2414	3
+slow	2444	3
+slow	2451	3
+slow	2452	3
+slow	2459	3
+slow	2460	3
+slow	2467	3
+slow	2468	3
+slow	2475	3
+slow	2476	3
+slow	2483	3
+slow	2484	3
+slow	2491	3
+slow	2492	3
+slow	2499	3
+slow	2500	3
+slow	2507	3
+slow	2508	3
+slow	2515	3
+slow	2516	3
+slow	2523	3
+slow	2524	3
+slow	2531	3
+slow	2532	3
+slow	2539	3
+slow	2540	3
+slow	2547	3
+slow	2548	3
+slow	2555	3
+slow	2556	3
+slow	2563	3
+slow	2564	3
+slow	2571	3
+slow	2572	3
+slow	2579	3
+slow	2580	3
+slow	2587	3
+slow	2588	3
+slow	2595	3
+slow	2596	3
+slow	2603	3
+slow	2604	3
+slow	2611	3
+slow	2612	3
+slow	2619	3
+slow	2621	3
+slow	2892	3
+slow	2899	3
+slow	2900	3
+slow	2907	3
+slow	2910	3
+slow	2917	3
+slow	2924	3
+slow	2931	3
+slow	2932	3
+slow	2939	3
+slow	2948	3
+slow	2949	3
+slow	2956	3
+slow	2963	3
+slow	2964	3
+slow	2965	3
+slow	2972	3
+slow	2979	3
+slow	2981	3
+slow	2988	3
+slow	2995	3
+slow	2996	3
+slow	3003	3
+slow	3006	3
+slow	3013	3
+slow	3020	3
+slow	3027	3
+slow	3028	3
+slow	3035	3
+slow	3044	3
+slow	3045	3
+slow	3052	3
+slow	3059	3
+slow	3060	3
+slow	3061	3
+slow	3068	3
+slow	3071	3
+slow	3077	3
+last	2106	null{}
+last	2154	UIEvent#62{constructor}
+last	2178	UIEvent#62{constructor}
+last	2186	Function#0{}
+last	2194	Function#0{DOM_KEY_LOCATION_STANDARD}
+last	2202	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT}
+last	2210	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT,DOM_KEY_LOCATION_RIGHT}
+last	2242	Function#0{}
+last	2250	Function#0{DOM_DELTA_PIXEL}
+last	2258	Function#0{DOM_DELTA_PIXEL,DOM_DELTA_LINE}
+last	2378	null{}
+last	2394	null#0{dict:INDEX_SIZE_ERR,DOMSTRING_SIZE_ERR,HIERARCHY_REQUEST_ERR,WRONG_DOCUMENT_ERR,INVALID_CHARACTER_ERR,NO_DATA_ALLOWED_ERR,NO_MODIFICATION_ALLOWED_ERR,NOT_FOUND_ERR,NOT_SUPPORTED_ERR,INUSE_ATTRIBUTE_ERR,INVALID_STATE_ERR,SYNTAX_ERR,INVALID_MODIFICATION_ERR,NAMESPACE_ERR,INVALID_ACCESS_ERR,VALIDATION_ERR,+9}
+last	2450	null{}
+last	2458	null{}
+last	2466	null{}
+last	2474	null{}
+last	2482	null{}
+last	2490	null{}
+last	2498	null{}
+last	2506	null{}
+last	2514	null{}
+last	2522	null{}
+last	2530	null{}
+last	2538	null{}
+last	2546	null{}
+last	2554	null{}
+last	2562	null{}
+last	2570	null{}
+last	2578	null{}
+last	2586	null{}
+last	2594	null{}
+last	2602	null{}
+last	2610	null{}
+last	2618	null{}
+last	2898	null{}
+last	2906	null#0{}
+last	2930	null{}
+last	2938	null#0{}
+last	2962	null{}
+last	2978	null{}
+last	2994	null{}
+last	3002	null#0{}
+last	3026	null{}
+last	3034	null#0{}
+last	3058	null{}
+callee	3076	~1642@4f266016
+ic	4	property	-
+way	4	own	*proto*:null{}
+other	4	3
+ic	50	property	-
+way	50	own	Function#0{DOM_KEY_LOCATION_STANDARD}
+other	50	3
+ic	51	property	-
+way	51	own	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT}
+other	51	3
+ic	52	property	-
+way	52	own	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT,DOM_KEY_LOCATION_RIGHT}
+other	52	3
+ic	53	property	-
+way	53	own	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT,DOM_KEY_LOCATION_RIGHT,DOM_KEY_LOCATION_NUMPAD}
+other	53	3
+ic	68	property	-
+way	68	own	Function#0{DOM_DELTA_PIXEL}
+other	68	3
+ic	69	property	-
+way	69	own	Function#0{DOM_DELTA_PIXEL,DOM_DELTA_LINE}
+other	69	3
+ic	70	property	-
+way	70	own	Function#0{DOM_DELTA_PIXEL,DOM_DELTA_LINE,DOM_DELTA_PAGE}
+other	70	3
+ic	127	property	-
+way	127	own	*proto*:null{}
+other	127	3
+ic	128	property	-
+way	128	own	null#0{dict:INDEX_SIZE_ERR,DOMSTRING_SIZE_ERR,HIERARCHY_REQUEST_ERR,WRONG_DOCUMENT_ERR,INVALID_CHARACTER_ERR,NO_DATA_ALLOWED_ERR,NO_MODIFICATION_ALLOWED_ERR,NOT_FOUND_ERR,NOT_SUPPORTED_ERR,INUSE_ATTRIBUTE_ERR,INVALID_STATE_ERR,SYNTAX_ERR,INVALID_MODIFICATION_ERR,NAMESPACE_ERR,INVALID_ACCESS_ERR,VALIDATION_ERR,+9}
+other	128	3
+ic	183	property	-
+way	183	own	*proto*:null{}
+other	183	3
+ic	184	property	-
+way	184	own	*proto*:null{}
+other	184	3
+ic	186	method	-
+way	186	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	187	property	-
+way	187	own	*proto*:null{}
+other	187	3
+ic	190	method	-
+way	190	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	191	property	-
+way	191	own	*proto*:null{}
+other	191	3
+ic	192	property	-
+way	192	own	*proto*:null{}
+other	192	3
+ic	193	property	-
+way	193	own	*proto*:null{}
+other	193	3
+ic	195	method	-
+way	195	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	196	property	-
+way	196	own	*proto*:null{}
+other	196	3
+ic	199	method	-
+way	199	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	200	property	-
+way	200	own	*proto*:null{}
+other	200	3
+doubles	Function#0{DOM_DELTA_PIXEL,DOM_DELTA_LINE,DOM_DELTA_PAGE}	0,1
+doubles	Function#0{DOM_DELTA_PIXEL,DOM_DELTA_LINE}	0,1
+doubles	Function#0{DOM_DELTA_PIXEL}	0
+doubles	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT,DOM_KEY_LOCATION_RIGHT,DOM_KEY_LOCATION_NUMPAD}	0,1
+doubles	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT,DOM_KEY_LOCATION_RIGHT}	0,1
+doubles	Function#0{DOM_KEY_LOCATION_STANDARD,DOM_KEY_LOCATION_LEFT}	0,1
+doubles	Function#0{DOM_KEY_LOCATION_STANDARD}	0

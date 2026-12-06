@@ -106,7 +106,7 @@ Value samSetImage(Value thisIn, std::span<const Value> args) {
     auto job = std::make_shared<SamSetImageJob>();
     job->w = w;
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("setImage: ") + err);
     }
     // The sibling records the geometry before the encode, so a segment()
@@ -249,7 +249,7 @@ Value samSegmentEverything(Value thisIn, std::span<const Value> args) {
     auto job = std::make_shared<SamEverythingJob>();
     job->w = w;
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("segmentEverything: ") + err);
     }
 

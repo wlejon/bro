@@ -36,6 +36,10 @@ namespace bro::render {
 class VulkanContext;
 }
 
+namespace bro::render {
+class ComputeBuffer;
+}
+
 namespace bro::scene {
 class SceneGraph;
 class SceneRenderer;
@@ -77,6 +81,9 @@ public:
     /// the render itself once a caller has asked in the previous frame, so a
     /// compositor reading every frame pays no extra submission.
     std::vector<uint8_t> readTonemapPixelsRGBA(int& outW, int& outH);
+    /// Copy the last render's tonemapped RGBA8 pixels directly into `dst` on the GPU
+    /// (falling back to CPU conversion only for HDR PQ-half targets).
+    bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);
     /// The last render's LDR output and reversed-Z depth buffer (and camera)
     /// read back on demand. Safe even when setInspect(false).
     bool readInspectSnapshot(std::vector<uint8_t>& outRgba,

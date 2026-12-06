@@ -88,6 +88,20 @@ std::string blockText(const std::string& bytes, size_t at) {
 
 std::string engineDir() { return util::engineDir(); }
 
+fs::path findEngineTool(const char* name) {
+    const fs::path base = u8path(engineDir());
+    std::error_code ec;
+    const fs::path cands[] = {
+        base / name,
+        base / ".." / "MacOS" / name,
+        base / ".." / ".." / ".." / name,
+    };
+    for (const fs::path& c : cands) {
+        if (fs::is_regular_file(c, ec)) return c.lexically_normal();
+    }
+    return base / name;
+}
+
 }  // namespace
 
 // ---- the identity block -------------------------------------------------------
@@ -113,6 +127,7 @@ std::string serializeAppExeIdentity(const AppExeIdentity& id) {
     line("hash", id.hash);
     line("libbro", id.libbro);
     line("bro", id.bro);
+    if (!id.aot.empty()) line("aot", id.aot);
     return out;
 }
 
@@ -137,7 +152,8 @@ bool parseAppExeIdentity(std::string_view text, AppExeIdentity& out) {
         else if (k == "hash") out.hash = v;
         else if (k == "libbro") out.libbro = v;
         else if (k == "bro") out.bro = v;
-        // Keys a later executable carries (aot=, snapshot=, ...) are skipped.
+        else if (k == "aot") out.aot = v;
+        // Keys a later executable carries (snapshot=, ...) are skipped.
     }
     return out.format == 1 && !out.app.empty();
 }
@@ -179,17 +195,17 @@ const std::string& engineVersion() {
 
 std::string stockBroPath() {
 #ifdef _WIN32
-    return u8str(u8path(engineDir()) / "bro.exe");
+    return u8str(findEngineTool("bro.exe"));
 #else
-    return u8str(u8path(engineDir()) / "bro");
+    return u8str(findEngineTool("bro"));
 #endif
 }
 
 std::string appExeStubPath() {
 #ifdef _WIN32
-    fs::path p = u8path(engineDir()) / "bro-app-stub.exe";
+    const fs::path p = findEngineTool("bro-app-stub.exe");
 #else
-    fs::path p = u8path(engineDir()) / "bro-app-stub";
+    const fs::path p = findEngineTool("bro-app-stub");
 #endif
     std::error_code ec;
     return fs::is_regular_file(p, ec) ? u8str(p) : std::string();
@@ -330,10 +346,13 @@ bool replaceFile(const fs::path& fresh, const fs::path& exe, std::string& err) {
 }  // namespace
 
 bool buildAppExe(const std::string& appDir, const AppDescriptor& manifest, const std::string& exePath,
-                 bool force, bool* rebuilt, std::string& err, const std::string& stampEngine) {
+                 bool force, bool* rebuilt, std::string& err, const std::string& stampEngine,
+                 const std::string& aotOverride) {
     if (rebuilt) *rebuilt = false;
     const std::string id = appIdFor(manifest, appDir);
-    if (!force && stampEngine.empty() && appExeState(exePath, appDir) == AppExeState::Current) return true;
+    if (!force && stampEngine.empty() && aotOverride.empty() && appExeState(exePath, appDir) == AppExeState::Current) {
+        return true;
+    }
 
     const std::string stub = appExeStubPath();
     if (stub.empty()) {
@@ -355,6 +374,7 @@ bool buildAppExe(const std::string& appDir, const AppDescriptor& manifest, const
     ident.hash = appContentHash(appDir, manifest);
     ident.libbro = engineImagePath();
     ident.bro = stockBroPath();
+    ident.aot = aotOverride;
     const std::string text = serializeAppExeIdentity(ident);
     if (text.size() + 1 > kAppExeIdentityCapacity - kAppExeMarkerSize) {
         err = "the app's identity does not fit the executable's block";
@@ -380,6 +400,10 @@ bool buildAppExe(const std::string& appDir, const AppDescriptor& manifest, const
 #endif
     const std::string icon = appIconPath(manifest, appDir);
     if (!stampWindowsResources(u8str(fresh), manifest, id, icon, err)) {
+        fs::remove(fresh, ec);
+        return false;
+    }
+    if (!codesignMacPath(u8str(fresh), err)) {
         fs::remove(fresh, ec);
         return false;
     }
@@ -467,9 +491,9 @@ private:
 bool buildAppExeAot(const std::string& appDir, const std::string& exePath, std::string& summary, std::string& err) {
     summary.clear();
 #ifdef _WIN32
-    const fs::path headless = u8path(engineDir()) / "bro-headless.exe";
+    const fs::path headless = findEngineTool("bro-headless.exe");
 #else
-    const fs::path headless = u8path(engineDir()) / "bro-headless";
+    const fs::path headless = findEngineTool("bro-headless");
 #endif
     std::error_code ec;
     if (!fs::is_regular_file(headless, ec)) {

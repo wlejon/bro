@@ -1,6 +1,7 @@
 #include "scene/vulkan/frame/scene_vk_bridge.h"
 
 #include "render/pixel_convert.h"
+#include "render/vulkan_compute.h"
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
@@ -512,6 +513,65 @@ std::vector<uint8_t> SceneVkBridge::readTonemapPixelsRGBA(int& outW, int& outH) 
     outW = static_cast<int>(ldr.width);
     outH = static_cast<int>(ldr.height);
     return pixels_;
+}
+
+bool SceneVkBridge::copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err) {
+    outW = outH = 0;
+    SceneVkImage& ldr = targets_.ldr;
+    if (renderSerial_ == 0 || !ldr.isValid() || ldr.width == 0 || ldr.height == 0) {
+        if (err) *err = "scene has no rendered frame";
+        return false;
+    }
+    const size_t needBytes = static_cast<size_t>(ldr.width) * ldr.height * 4;
+    if (dst.buffer() == VK_NULL_HANDLE || static_cast<size_t>(dst.size()) < needBytes) {
+        if (err) *err = "destination KernelBuffer is smaller than frame (" + std::to_string(needBytes) + " B)";
+        return false;
+    }
+
+    if (targets_.hdrOutput()) {
+        std::vector<uint8_t> px = readTonemapPixelsRGBA(outW, outH);
+        if (px.empty()) {
+            if (err) *err = "failed reading HDR tonemap output";
+            return false;
+        }
+        if (!device_.context().compute().write(dst, 0, px.data(), px.size())) {
+            if (err) *err = "failed uploading tonemap pixels to KernelBuffer";
+            return false;
+        }
+        return true;
+    }
+
+    device_.context().compute().flush();
+    VkCommandBuffer cmd = device_.frames().beginCommands();
+    if (cmd == VK_NULL_HANDLE) {
+        if (err) *err = "failed to begin Vulkan command buffer";
+        return false;
+    }
+    const VkImageLayout ldrWas = ldr.currentLayout;
+    SceneFrameGraph::transition(cmd, ldr, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    render::cmdBufferBarrier(cmd, dst.buffer(), 0, static_cast<VkDeviceSize>(needBytes),
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy region{};
+    region.bufferRowLength = ldr.width;
+    region.bufferImageHeight = ldr.height;
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {ldr.width, ldr.height, 1};
+    vkCmdCopyImageToBuffer(cmd, ldr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.buffer(), 1, &region);
+    render::cmdBufferBarrier(cmd, dst.buffer(), 0, static_cast<VkDeviceSize>(needBytes),
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    if (ldrWas != VK_IMAGE_LAYOUT_UNDEFINED) SceneFrameGraph::transition(cmd, ldr, ldrWas);
+    const uint64_t ticket = device_.frames().submit(cmd);
+    if (ticket == 0 || !device_.context().queue().wait(ticket)) {
+        if (err) *err = "waiting for GPU tonemap buffer copy failed";
+        return false;
+    }
+    outW = static_cast<int>(ldr.width);
+    outH = static_cast<int>(ldr.height);
+    return true;
 }
 
 std::vector<SceneNodeProbeResult> SceneVkBridge::probe(SceneGraph& graph, SceneRenderer& renderer, int x, int y) {

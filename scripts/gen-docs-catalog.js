@@ -5,6 +5,8 @@
 //   bronze run scripts/gen-docs-catalog.js             # write docs/catalog.json
 //   bronze run scripts/gen-docs-catalog.js -- --check  # exit 1 if out of sync or missing files
 
+import { generateBroDts } from './gen-bro-dts.js';
+
 function findRepoRoot() {
   let dir = Bronze.path.resolve(Bronze.cwd());
   for (let i = 0; i < 6; i++) {
@@ -349,12 +351,16 @@ function main() {
       console.error('ERROR: docs/catalog.json is out of date. Run: bronze run scripts/gen-docs-catalog.js');
       Bronze.exit(1);
     }
+    if (!generateBroDts({ root: ROOT, check: true })) {
+      Bronze.exit(1);
+    }
     console.log(`OK: docs/catalog.json in sync ${summary}`);
     return;
   }
 
   Bronze.fs.writeText(CATALOG_OUT, rendered);
   console.log(`Wrote ${CATALOG_OUT} ${summary}`);
+  generateBroDts({ root: ROOT, check: false });
 }
 
 main();

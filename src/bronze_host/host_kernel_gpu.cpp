@@ -12,6 +12,7 @@
 #include <brokernel/api.h>
 #include <brokernel/brokernel.h>
 #include "bronze_host/host_kernel_tensor.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 #include <brotensor/tensor.h>
 
 #include <cstring>
@@ -134,6 +135,9 @@ public:
     std::shared_ptr<brokernel::api::GpuReadback> readLater(size_t offset, size_t n, std::string* err) override {
         return buffer_->readLater(offset_ + offset, n, err);
     }
+
+    const std::shared_ptr<render::ComputeBuffer>& computeBuffer() const { return buffer_->computeBuffer(); }
+    size_t byteOffset() const { return offset_; }
 
 private:
     std::shared_ptr<Buffer> buffer_;
@@ -482,6 +486,25 @@ std::shared_ptr<render::ComputeBuffer> computeBufferOf(const std::shared_ptr<bro
                                                                                            : nullptr;
 }
 
+std::shared_ptr<render::ComputeBuffer> computeBufferWithOffset(bronze::Value v, uint64_t& ioByteOffset) {
+    return computeBufferWithOffset(brokernel::api::bufferOf(v), ioByteOffset);
+}
+
+std::shared_ptr<render::ComputeBuffer> computeBufferWithOffset(const std::shared_ptr<brokernel::api::GpuBuffer>& buffer,
+                                                               uint64_t& ioByteOffset) {
+    if (const auto* own = dynamic_cast<const Buffer*>(buffer.get())) {
+        return own->computeBuffer() && own->computeBuffer()->buffer() != VK_NULL_HANDLE ? own->computeBuffer()
+                                                                                        : nullptr;
+    }
+    if (const auto* view = dynamic_cast<const View*>(buffer.get())) {
+        if (view->computeBuffer() && view->computeBuffer()->buffer() != VK_NULL_HANDLE) {
+            ioByteOffset += static_cast<uint64_t>(view->byteOffset());
+            return view->computeBuffer();
+        }
+    }
+    return nullptr;
+}
+
 std::shared_ptr<brokernel::api::GpuBuffer> createEngineBuffer(size_t bytes, std::string* err) {
     if (!s_device || lost(*s_device, err)) return nullptr;
     auto buffer = s_device->context()->compute().createBuffer(bytes, err);
@@ -506,6 +529,10 @@ std::shared_ptr<render::ComputeReadback> engineReadLater(const std::shared_ptr<b
 
 render::VulkanCompute* engineCompute() {
     return s_device && s_device->context() ? &s_device->context()->compute() : nullptr;
+}
+
+render::VulkanContext* engineVulkanContext() {
+    return s_device ? s_device->context() : nullptr;
 }
 
 namespace {
@@ -600,6 +627,7 @@ void installKernelGpu(engine::Engine& engine) {
             }
         }
         device->programs.clear();
+        shutdownTensorGpuBridge();
         device->engine = nullptr;
         brokernel::api::setGpuDevice(nullptr);
     });

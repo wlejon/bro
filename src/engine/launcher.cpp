@@ -203,7 +203,7 @@ bool resolveLaunchTarget(const std::string& target, EngineConfig& config) {
     // folders and its registry, and launching projects) and ensures the
     // registry's parent directory exists.
     if (!config.appDir.empty()) {
-        const std::string builtInProjects = util::resourceDir() + "/system/projects";
+        const std::string builtInProjects = util::engineResourceDir() + "/system/projects";
         if (fileExists(builtInProjects + "/index.html") &&
             canonicalPath(config.appDir) == canonicalPath(builtInProjects)) {
             for (const char* cap : {"files", "spawn"}) {
@@ -213,6 +213,11 @@ bool resolveLaunchTarget(const std::string& target, EngineConfig& config) {
                 }
             }
             ensureProjectsUserDir();
+            const char* noAot = std::getenv("BRO_NO_AOT");
+            if (config.aotDir.empty() && config.aotBuildDir.empty() &&
+                !(noAot && std::strcmp(noAot, "1") == 0)) {
+                config.aotDir = appDirsFor("bro.projects").cache + "/aot";
+            }
         }
     }
 

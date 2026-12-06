@@ -1215,6 +1215,25 @@ class SceneGraph {
   captureFrame(width, height) {}
 
   /**
+   * Copy the rendered tonemapped RGBA8 frame directly into a `KernelBuffer`
+   * on the GPU (no CPU readback for LDR targets).
+   * @param {KernelBuffer} buffer
+   * @param {number} [width]
+   * @param {number} [height]
+   * @returns {{ width: number, height: number, byteLength: number }}
+   */
+  captureToBuffer(buffer, width, height) {}
+
+  /**
+   * Capture the rendered frame directly into a `GpuTensor` of shape
+   * `[width * height, 4]` (`dtype: 'u8'` uses GPU external-memory D2D when
+   * available; `dtype: 'f32'` returns normalized `[0, 1]` RGBA floats).
+   * @param {{ dtype?: 'u8' | 'f32', device?: 'auto' | 'vulkan' | 'cuda' | 'metal' | 'cpu', width?: number, height?: number }} [opts]
+   * @returns {{ tensor: GpuTensor, width: number, height: number, dtype: string }}
+   */
+  captureTensor(opts) {}
+
+  /**
    * Bake what the scene draws into an impostor: the subject seen from a
    * `grid` x `grid` set of directions over the upper hemisphere, each view an
    * orthographic capture of the surfaces as their hooks leave them (the debug

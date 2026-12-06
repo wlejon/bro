@@ -1,0 +1,44 @@
+bronze-type-feedback 9
+harvest	d38d9b0fbfc8abc4	192
+slowsites	5680	f8f0663c7c7c180161f83020f8f061f081808187dfe3c1b0c187c183e3c187c1c7c183e3c187c3e3c183e3c320c083e387c1bdc187dfe3fde3c1a0fde0fdc001c187c19fe3fdc183c19fe3fdc187c1bd83e3e060fdc001bde3c1a060fdc5c1c1c183e3fdc187c1bdfdc187c3e3fdc187e04081bdc0819fe3e0fdc5c1c183e3e087e0c187c1819fe387c181818020c081bdc183e3c1a0408187c3e3fdc187e3c1c1c08187c3e3fdc1e0418000a0e0fdc5fdc5c1c183e3c18787c3e3fdc187e3e0c5c1c183e3c1a0418187c180819fe3fd60fdc5c1c183e3c04187c3e3fdc1802020c0bfc18187e3e0c087e0c08187fdc0c0a0c0a047e0c0a0c0a0c08187e0c0a087e3e0c087e0c0a0e0c7e0e0c0a0c081c7e0c08187e0c0a387e0c0a0c7e0c0a00e060606050060c0f0641a0c0a0c081a87c3c19061f83020e0c08187e0c081812e0c08198302064761f8f06818383810706018f0006060606061f061f8f1f1ff6018f0006060606018f0006060606f701067ff7811ff706060606811f1f1ff78f1ff706018f00060706018f000606061183020683021f1fff830206818302068c1803dd0683021f1c0a3c187c18187e00e058f061f8347e0302068181818160eb0681838183020c887e0e3c00187c181a0c18000a0c0a0c1e3c1800081818000c187c3e3c187c18360c083e3c7c183e3c1818000819fe3e09fe3c1a0fdc0818781802040808080818187c19fe3c187c100a0e0e06060c08163c0018181a0c183018081803dfdc180e04087c00187c180c08187e0c0bfe0fdc0a047e0e0c087e0024187e0c0a0c0a06040981026040902102606040981810202419fe060409818060409000600818187fde0408090202620607dc081802041f7810202607dc1808102067ff781061f061f0081067ff78108187e04187e05810606063c3030080881804080b8360c32c5c1c1800183c08002c5c1c2c187e0fd0600060f020601020000061f83f71707
+slow	5256	3
+slow	5258	3
+slow	5265	3
+slow	5268	3
+slow	5276	3
+slow	5282	3
+slow	5289	3
+slow	5291	3
+slow	5300	3
+slow	5307	3
+slow	5315	3
+slow	5323	3
+slow	5332	3
+slow	5340	3
+slow	5346	3
+slow	5347	3
+slow	5354	3
+slow	5361	3
+slow	5370	3
+slow	5377	3
+slow	5380	3
+slow	5386	3
+slow	5387	3
+slow	5394	3
+slow	5397	3
+slow	5403	3
+last	5264	Window{}
+last	5288	Object{NumberFormat,PluralRules,Collator,DateTimeFormat,ListFormat,RelativeTimeFormat,DisplayNames,getCanonicalLocales,!@@symbol}
+last	5360	null#0{}
+last	5376	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+callee	5402	~622@f174a972
+ic	125	property	-
+way	125	own	*proto*:Window{}
+other	125	3
+ic	126	property	-
+way	126	absent	Object{NumberFormat,PluralRules,Collator,DateTimeFormat,ListFormat,RelativeTimeFormat,DisplayNames,getCanonicalLocales,!@@symbol}
+ic	187	method	-
+way	187	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	189	property	-
+way	189	own	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+other	189	3

@@ -448,12 +448,20 @@ std::string broHeadlessBinary() {
     if (img.empty()) return {};
     const fs::path dir = u8path(img).parent_path();
 #ifdef _WIN32
-    const fs::path cand = dir / "bro-headless.exe";
+    const char* name = "bro-headless.exe";
 #else
-    const fs::path cand = dir / "bro-headless";
+    const char* name = "bro-headless";
 #endif
     std::error_code ec;
-    return fs::is_regular_file(cand, ec) ? u8str(cand) : std::string();
+    const fs::path cands[] = {
+        dir / name,
+        dir / ".." / "MacOS" / name,
+        dir / ".." / ".." / ".." / name,
+    };
+    for (const fs::path& c : cands) {
+        if (fs::is_regular_file(c, ec)) return u8str(c.lexically_normal());
+    }
+    return {};
 }
 
 void spawnAotRebuild(const std::string& appDir, const std::string& aotDir, const std::string& aotExe = {}) {

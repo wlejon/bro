@@ -119,22 +119,6 @@ void writeAxis(scene::SceneNode* n, VecPropKind kind, int axis, double val) {
     }
 }
 
-void bindAxisGroup(ev::ClassBinding<HostSceneNodeCell>& sn, const char* n0, const char* n1, const char* n2,
-                   VecPropKind kind) {
-    const char* names[3] = {n0, n1, n2};
-    for (int axis = 0; axis < 3; ++axis) {
-        sn.rawProp(names[axis],
-            [kind, axis](Value self, std::span<const Value>) -> Value {
-                return ev::fromDouble(readAxis(unwrapSceneNode(self), kind, axis));
-            },
-            [kind, axis](Value self, std::span<const Value> args) -> Value {
-                double v = args.empty() ? std::numeric_limits<double>::quiet_NaN() : ev::toDouble(args[0]);
-                writeAxis(unwrapSceneNode(self), kind, axis, v);
-                return ev::undefined();
-            });
-    }
-}
-
 Value setQuatOrEuler(scene::SceneNode* n, std::span<const Value> args) {
     if (!n || args.empty()) return ev::undefined();
     std::vector<double> v;
@@ -447,10 +431,7 @@ Value nodeSetInstanceCount(Value self, std::span<const Value> args) {
 }  // namespace
 
 void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
-    sn.rawProp("id", [](Value self, std::span<const Value>) -> Value {
-        auto* n = unwrapSceneNode(self);
-        return ev::fromDouble(n ? static_cast<int32_t>(n->id()) : 0);
-    });
+    sn.prop<&HostSceneNodeCell::getIdNum>("id");
     sn.rawProp("name",
         [](Value self, std::span<const Value>) -> Value {
             auto* n = unwrapSceneNode(self);
@@ -462,20 +443,20 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             if (auto* n = unwrapSceneNode(self)) n->setName(ev::toUtf8(args[0]));
             return ev::undefined();
         });
-    sn.rawProp("visible",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* n = unwrapSceneNode(self);
-            return ev::fromBool(n ? n->visible() : false);
-        },
-        [](Value self, std::span<const Value> args) -> Value {
-            if (auto* n = unwrapSceneNode(self)) n->setVisible(!args.empty() && ev::toBool(args[0]));
-            return ev::undefined();
-        });
+    sn.prop<&HostSceneNodeCell::getVisible, &HostSceneNodeCell::setVisibleProp>("visible");
 
-    bindAxisGroup(sn, "x", "y", "z", VecPropKind::Pos);
-    bindAxisGroup(sn, "rotationX", "rotationY", "rotationZ", VecPropKind::Rot);
-    bindAxisGroup(sn, "rx", "ry", "rz", VecPropKind::Rot);
-    bindAxisGroup(sn, "scaleX", "scaleY", "scaleZ", VecPropKind::Scale);
+    sn.prop<&HostSceneNodeCell::getX, &HostSceneNodeCell::setX>("x");
+    sn.prop<&HostSceneNodeCell::getY, &HostSceneNodeCell::setY>("y");
+    sn.prop<&HostSceneNodeCell::getZ, &HostSceneNodeCell::setZ>("z");
+    sn.prop<&HostSceneNodeCell::getRotX, &HostSceneNodeCell::setRotX>("rotationX");
+    sn.prop<&HostSceneNodeCell::getRotY, &HostSceneNodeCell::setRotY>("rotationY");
+    sn.prop<&HostSceneNodeCell::getRotZ, &HostSceneNodeCell::setRotZ>("rotationZ");
+    sn.prop<&HostSceneNodeCell::getRotX, &HostSceneNodeCell::setRotX>("rx");
+    sn.prop<&HostSceneNodeCell::getRotY, &HostSceneNodeCell::setRotY>("ry");
+    sn.prop<&HostSceneNodeCell::getRotZ, &HostSceneNodeCell::setRotZ>("rz");
+    sn.prop<&HostSceneNodeCell::getScaleX, &HostSceneNodeCell::setScaleX>("scaleX");
+    sn.prop<&HostSceneNodeCell::getScaleY, &HostSceneNodeCell::setScaleY>("scaleY");
+    sn.prop<&HostSceneNodeCell::getScaleZ, &HostSceneNodeCell::setScaleZ>("scaleZ");
 
     sn.rawProp("position",
         [](Value self, std::span<const Value>) -> Value {
@@ -576,10 +557,7 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return wrapSceneNodeValue(list[i], g);
         });
     });
-    sn.rawProp("childCount", [](Value self, std::span<const Value>) -> Value {
-        auto* n = unwrapSceneNode(self);
-        return ev::fromDouble(n ? static_cast<int32_t>(n->children().size()) : 0);
-    });
+    sn.prop<&HostSceneNodeCell::getChildCountNum>("childCount");
     sn.rawProp("type", [](Value self, std::span<const Value>) -> Value {
         const char* t = nodeTypeName(unwrapSceneNode(self));
         return t ? ev::fromUtf8(t) : ev::undefined();

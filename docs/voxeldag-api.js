@@ -126,19 +126,17 @@
  *       plant: { root: [x, 0, z], height: rec[3] * k, trunk: rec[15], scale: k } });
  */
 
-const bro = {
-    voxeldag: {
-        /**
-         * The world for a SceneGraph; its node is in the scene.
-         * @param {SceneGraph} scene
-         * @returns {VoxelWorld}
-         */
-        createWorld(scene) {},
+bro.voxeldag = {
+    /**
+     * The world for a SceneGraph; its node is in the scene.
+     * @param {SceneGraph} scene
+     * @returns {VoxelWorld}
+     */
+    createWorld(scene) {},
 
-        /** The `voxeldag` brokernel module's source (`import voxeldag;` in a
-         *  kernel or hook reads a world's `buffers()`). */
-        module: '',
-    },
+    /** The `voxeldag` brokernel module's source (`import voxeldag;` in a
+     *  kernel or hook reads a world's `buffers()`). */
+    module: '',
 };
 
 class VoxelWorld {

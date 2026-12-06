@@ -186,8 +186,10 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_extras.cpp
     native_scene_attach.cpp
     native_scene_core.cpp
+    native_scene_lighting.cpp
     native_scene_camera.cpp
     native_scene_env.cpp
+    native_scene_capture.cpp
     native_scene_factories.cpp
     native_scene_particles.cpp
     native_scene_terrain.cpp
@@ -210,6 +212,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_tiles.cpp
     host_tiles_ops.cpp
     host_kernel_tensor.cpp
+    host_tensor_gpu_bridge.cpp
     host_voxeldag.cpp
     host_voxeldag_archetypes.cpp
 )
@@ -407,6 +410,14 @@ else()
     # PGO profile, so a change to any of them recompiles it.
     set(BRO_JS_HARVEST_DIR "" CACHE PATH "Optional directory to harvest .tfb profiles from bro_bronze_js")
     set(BRO_JS_PROFILE_DIR "" CACHE PATH "Optional directory of <module>.tfb harvest profiles for bro_bronze_js")
+    set(_bro_effective_profile_dir "${BRO_JS_PROFILE_DIR}")
+    if(NOT BRO_JS_HARVEST_DIR AND NOT _bro_effective_profile_dir AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+        file(GLOB _bro_checked_in_tfbs "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles/*.tfb")
+        if(_bro_checked_in_tfbs)
+            set(_bro_effective_profile_dir "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+            message(STATUS "bro: using checked-in PGO profiles for bro_bronze_js from ${_bro_effective_profile_dir}")
+        endif()
+    endif()
     if(BRO_JS_HARVEST_DIR)
         file(MAKE_DIRECTORY "${BRO_JS_HARVEST_DIR}")
     endif()
@@ -417,9 +428,9 @@ else()
         set(EXTRA_DEPS "")
         if(BRO_JS_HARVEST_DIR)
             list(APPEND EXTRA_ARGS --harvest-out "${BRO_JS_HARVEST_DIR}/${JS_FILE}.tfb")
-        elseif(BRO_JS_PROFILE_DIR AND EXISTS "${BRO_JS_PROFILE_DIR}/${JS_FILE}.tfb")
-            list(APPEND EXTRA_ARGS --feedback-in "${BRO_JS_PROFILE_DIR}/${JS_FILE}.tfb")
-            list(APPEND EXTRA_DEPS "${BRO_JS_PROFILE_DIR}/${JS_FILE}.tfb")
+        elseif(_bro_effective_profile_dir AND EXISTS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_ARGS --feedback-in "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_DEPS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
         endif()
         add_custom_command(
             OUTPUT  "${OUTPUT}"

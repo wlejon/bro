@@ -505,7 +505,7 @@ Exec=/home/j/.local/share/bro/bin/org-example-Notes --new-window
 
 `StartupWMClass` is the id, which is also the window's app_id, so a launcher
 matches running windows to their entry. With `--no-exe`, or where no
-executable can be built (macOS, or a bro without `bro-app-stub`),
+executable can be built (a bro without `bro-app-stub`),
 `Exec=` runs the folder under bro instead: `Exec=/usr/bin/bro
 /home/j/.local/share/bro/apps/org.example.Notes %F`. `--exec` names that bro;
 the default is the bro running the command. `--desktop-entry` prints this
@@ -683,8 +683,11 @@ paths the page had at build time, and the record checks them. An AOT
 directory therefore belongs with an app folder at the path it was built for
 (the installed copy, which is what `--install` builds against).
 
-macOS has no app executables (apps are bundles there), and so no AOT
-directories.
+On macOS, `--install` writes both the stamped executable in `bin/<slug>`
+(with its external `<slug>.aot` directory beside it) and an ad-hoc signed
+`~/Applications/<Name>.app` bundle (`/Applications/<Name>.app` under
+`--system`) whose inner binary points `aot=` at that external `.aot` directory
+so the signed bundle never mutates at run time.
 
 **Servers.** `bro-server --aot <dir> <app> [script]` gives a dedicated
 server the same cycle: its script is the app's one unit (the page is not

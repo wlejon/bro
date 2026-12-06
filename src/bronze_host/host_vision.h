@@ -97,6 +97,11 @@ using VisionReleaseFn = std::function<void()>;
 Value runVisionOp(Value onDone, Value selfRef, VisionComputeFn compute,
                   VisionBuildFn build, VisionReleaseFn release);
 
+// Read an image input into RGBA8 pixels: accepts ImageBitmap, GpuTensor
+// ({ tensor, width, height } or square GpuTensor), ImageData, or typed array
+// formats handled by brovisionml::api::readImageInput.
+bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, std::string& err);
+
 // `opts.onDone`, or undefined for a non-object / absent option bag.
 Value visionOnDone(Value opts);
 

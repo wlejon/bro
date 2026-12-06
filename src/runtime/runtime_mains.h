@@ -21,6 +21,7 @@ namespace bro::runtime {
 struct AppExeLaunch {
     std::string appDir;   // the app folder, absolute
     std::string exePath;  // the executable itself, absolute
+    std::string aotDir;   // optional override for AOT dir (macOS .app bundles keep AOT outside bundle)
 };
 
 struct WindowedHooks {

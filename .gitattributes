@@ -11,6 +11,11 @@ Dockerfile* text eol=lf
 # platform, so the embedded bytes are the same on every checkout.
 src/scene/vulkan/shaders/** text eol=lf
 
+# Built-in Bronze JS modules and PGO harvest profiles must stay LF on every
+# platform so Bronze's icLayoutDigest matches across Linux, macOS, and Windows.
+src/bronze_host/js/** text eol=lf
+*.tfb                 text eol=lf
+
 # Patches apply to upstream sources byte for byte: a CRLF checkout turns a
 # blank context line into "\r" and git apply calls the patch corrupt (the
 # libvpx overlay port broke every Windows nightly that way).

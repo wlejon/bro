@@ -1,0 +1,61 @@
+bronze-type-feedback 9
+harvest	120adaebb5a14c2f	154
+slowsites	5460	7e0c7c7c7c7c7c0d0c7c7c7c7c7c7c7cde0fdfdfdc7e0c7e3e0fdc7fdc7fdc7f5fdc7fde0fdfdc187c7fdfdc7fdfdc7cdc7c7fdfdc7fdfdcc4307c7fdfdc7fdfdfe04187e0e0d83041800187dfe04187c7e0418007c7e06003f7060ff763c7c703060f1f1f831f1f061f0f1f1f831f1f4187f1f061f431ff2063c180604187e0e041802043e04180c183c3e0418020432063c187c3c187c3c7c18187e0604180408183e3c7e3c7c7fdfdc00000206060fdfdc7c7fdfdc7c787e0e0e0e0c307c7c183fdfde0c5c1c187fdc5c1c183c1a0c1c183c5c1c183c1ffc7c7c7c7c7c7c5c7c7c7c7c183c187c1c183fdc7c7c7c7fdc7c7fdfdc5c1c5fdfdc7fdfdc7c7fdc7c7c7fdfdc7c7c7c7fdc7fdc7c7fdfdfdc7fdc7c7c7fdc7c7fdc7c7c7fdc7c7fdc7c7c7fdc7c7fde3c7fdfdc187c7fdffc7fdfdfdfdc183e0c7c187e0e0c5c1e0c7c7ffe0c7c7ffc7c7c7ffc7c7c7ffc18007ffc7c7ffc7fdffc7fdc187ffc7ffc7fdffc7fdffc7fdffc7e0fdffc7fdffc7fdffc7fdffc7c7c7c7c7c7c7c7c7c7fdffe0c7c7e0fdffe0c7c7fdffe0c7c1ffc7fdc7c183e3e0c187e0fdfdfdc583fdc7c7c7c183c7c5c1c183ffc5c1c1c1c183c7c7c183c783e0c7c183e0c7c5c7c183c7e0c7c7c183c5c1c7c183e0c7c5c1c183c7c7c7c1c7e0c7c183c7e0c7c7c183e0c7c7c183c7c7c7c183c7e0c7c7fdfdc5c1c183fdc7fdfdffc7fdfdffc7fdc183fdc7fdffc7ffe0c7fdc7ffe0c7c7c7fdffe0c7fdc7ffc7c7c7fdc7fffffdc7c7c18007fffffdc7c7fffdc7c7c7c7fffdc7c7fffdc0ffc7fdc1803ffde0c7e0c7e0c7c7c0c7c7e0e0c7c7c7c783e3ffc7c7c7c7fdffc5c1fffdc7c7c10320c1bdfdfdffffc7c007c7c7e0c083e3e3c7c7c7e3c7c7c087c7c7e0c081878020e0c7c7c7c7e00f1f060f8f0681c11f1f1f8381170706206010202e0dff83717070600060f020000000000000b83f
+slow	506	1
+slow	510	1
+slow	516	1
+slow	517	1
+slow	5190	1
+slow	5191	257
+slow	5192	1
+slow	5199	1
+slow	5202	1
+slow	5208	1
+slow	5209	1
+slow	5217	1
+slow	5225	1
+slow	5226	1
+slow	5233	1
+slow	5236	1
+slow	5241	1
+slow	5242	1
+slow	5243	1
+slow	5249	1
+slow	5250	1
+slow	5257	1
+slow	5265	1
+slow	5272	1
+slow	5279	1
+slow	5281	1
+slow	5287	1
+slow	5289	1
+slow	5290	1
+slow	5291	1
+slow	5292	1
+slow	5297	1
+slow	5298	1
+slow	5299	1
+slow	5300	1
+slow	5305	1
+slow	5306	1
+slow	5307	1
+slow	5308	1
+slow	5312	1
+slow	5313	245
+slow	5319	1
+slow	5322	256
+slow	5328	1
+slow	5331	1
+slow	5337	1
+last	5198	Window{}
+last	5278	null#0{}
+callee	5286	~748@f7ae722a
+callee	5318	intrinsic:Math.pow
+callee	5336	~604@7c0c0f33
+ic	29	property	-
+way	29	own	*proto*:Window{}
+other	29	1
+ic	30	method	-
+way	30	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	31	method	-
+way	31	slot	Object{dict:abs,floor,ceil,trunc,round,sign,sqrt,cbrt,exp,expm1,log,log1p,log2,log10,sin,cos,+30}	intrinsic:Math.pow

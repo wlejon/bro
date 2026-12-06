@@ -37,7 +37,7 @@ void useBundledMoltenVK() {
     if (std::getenv("VK_DRIVER_FILES") || std::getenv("VK_ICD_FILENAMES") ||
         std::getenv("VK_ADD_DRIVER_FILES"))
         return;
-    const std::string icd = util::resourceDir() + "/vulkan/icd.d/MoltenVK_icd.json";
+    const std::string icd = util::engineResourceDir() + "/vulkan/icd.d/MoltenVK_icd.json";
     struct stat st{};
     if (stat(icd.c_str(), &st) == 0) setenv("VK_DRIVER_FILES", icd.c_str(), 0);
 }
@@ -742,6 +742,8 @@ bool VulkanContext::createLogicalDevice() {
     };
     enableDeviceIfAvailable(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME);
     enableDeviceIfAvailable(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    externalMemory_ = hasExtension(availExts, VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME) &&
+                      hasExtension(availExts, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     enableDeviceIfAvailable(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
     enableDeviceIfAvailable(VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
     enableDeviceIfAvailable(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME);
@@ -750,9 +752,13 @@ bool VulkanContext::createLogicalDevice() {
     // D3D11 textures imported as images: a remote viewer's decoded pictures
     // (render/remote_picture.h). Named by string so no platform header is
     // needed here.
+    if (hasExtension(availExts, "VK_KHR_external_memory")) {
+        enabledExtensions.push_back("VK_KHR_external_memory");
+    }
     if (hasExtension(availExts, "VK_KHR_external_memory_win32")) {
         enabledExtensions.push_back("VK_KHR_external_memory_win32");
         externalMemoryWin32_ = true;
+        externalMemory_ = hasExtension(availExts, "VK_KHR_external_memory");
     }
 #endif
 
@@ -806,12 +812,16 @@ bool VulkanContext::createLogicalDevice() {
     compute.shaderInt64 = deviceFeatures_.shaderInt64 == VK_TRUE;
     compute.shaderInt16 = deviceFeatures_.shaderInt16 == VK_TRUE;
     {
+        VkPhysicalDeviceIDProperties idProps{};
+        idProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
         VkPhysicalDeviceSubgroupProperties subgroup{};
         subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        subgroup.pNext = &idProps;
         VkPhysicalDeviceProperties2 props{};
         props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
         props.pNext = &subgroup;
         vkGetPhysicalDeviceProperties2(physicalDevice_, &props);
+        std::memcpy(deviceUUID_, idProps.deviceUUID, sizeof(deviceUUID_));
         const bool inCompute = (subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
         compute.subgroupBasic = inCompute && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT);
         compute.subgroupShuffle = inCompute && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);

@@ -2,10 +2,11 @@
 # Two-stage PGO driver for bro's bronze-compiled built-in JS modules
 # (src/bronze_host/CMakeLists.txt: bro_bronze_js).
 #
-# Stage 1 compiles bro_bronze_js with -DBRO_JS_HARVEST_DIR=<out_dir> so each
+# Stage 1 compiles bro_bronze_js with -DBRO_JS_HARVEST_DIR=<tmp_dir> so each
 # built-in module records inline-cache & counter evidence, then runs training
-# workloads through bro-headless so writeInlineCacheHarvests() flushes exact
-# .tfb profiles (matching each module's icLayoutDigest).
+# workloads through bro-headless and merges every run's <module>.tfb via
+# `bronze merge-feedback` into <out_dir> (default: src/bronze_host/js/profiles)
+# so sequential runs accumulate instead of overwriting one another.
 # Stage 2 reconfigures with -DBRO_JS_HARVEST_DIR="" -DBRO_JS_PROFILE_DIR=<out_dir>
 # and rebuilds bro_bronze_js with --feedback-in.
 #
@@ -15,7 +16,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
-OUT_DIR="${OUT_DIR:-$BUILD_DIR/js-profiles}"
+OUT_DIR="${OUT_DIR:-$ROOT/src/bronze_host/js/profiles}"
 SMOKE_ONLY=0
 
 for arg in "$@"; do
@@ -31,11 +32,20 @@ done
 
 mkdir -p "$OUT_DIR"
 
-if [[ "$SMOKE_ONLY" == "1" ]]; then
-    BRONZE="${BRONZE:-}"
-    for cand in "$BUILD_DIR/bronze" "$ROOT/../bronze/build/bronze"; do
-        if [[ -x "$cand" ]]; then BRONZE="$cand"; break; fi
+find_bronze() {
+    if [[ -n "${BRONZE:-}" && -x "${BRONZE}" ]]; then echo "$BRONZE"; return; fi
+    for cand in \
+        "$BUILD_DIR/bronze" \
+        "$BUILD_DIR/_deps/bronze-build/src/cli/bronze" \
+        "$ROOT/../bronze/build/src/cli/bronze" \
+        "$ROOT/../bronze/build/bronze"; do
+        if [[ -x "$cand" ]]; then echo "$cand"; return; fi
     done
+    command -v bronze || true
+}
+
+if [[ "$SMOKE_ONLY" == "1" ]]; then
+    BRONZE="$(find_bronze)"
     if [[ -z "$BRONZE" || ! -x "$BRONZE" ]]; then
         echo "harvest-builtin-js: bronze binary not found" >&2
         exit 1
@@ -52,14 +62,90 @@ if [[ "$SMOKE_ONLY" == "1" ]]; then
     exit 0
 fi
 
-echo "==> Stage 1: building bro-headless with BRO_JS_HARVEST_DIR=$OUT_DIR"
-cmake -S "$ROOT" -B "$BUILD_DIR" -DBRO_JS_HARVEST_DIR="$OUT_DIR" -DBRO_JS_PROFILE_DIR=""
-cmake --build "$BUILD_DIR" --target bro-headless -j 4
+HARVEST_TMP="$(mktemp -d /tmp/bro_js_harvest_XXXXXX)"
+trap 'rm -rf "$HARVEST_TMP"' EXIT
 
-echo "==> Training built-in JS modules to harvest .tfb profiles"
-"$ROOT/tests/run_tests.sh" dom scene net workers || true
+echo "==> Stage 1: building bro-headless and bronze-cli with BRO_JS_HARVEST_DIR=$HARVEST_TMP"
+cmake -S "$ROOT" -B "$BUILD_DIR" -DBRO_JS_HARVEST_DIR="$HARVEST_TMP" -DBRO_JS_PROFILE_DIR=""
+cmake --build "$BUILD_DIR" --target bro-headless bronze-cli -j 4
+
+BRONZE="$(find_bronze)"
+if [[ -z "$BRONZE" || ! -x "$BRONZE" ]]; then
+    echo "harvest-builtin-js: bronze binary not found after build" >&2
+    exit 1
+fi
+HEADLESS="$BUILD_DIR/bro-headless"
+if [[ ! -x "$HEADLESS" ]]; then
+    echo "harvest-builtin-js: $HEADLESS not found" >&2
+    exit 1
+fi
+
+merge_harvests() {
+    shopt -s nullglob
+    for tfb in "$HARVEST_TMP"/*.tfb; do
+        local base
+        base="$(basename "$tfb")"
+        if [[ -f "$OUT_DIR/$base" ]]; then
+            if "$BRONZE" merge-feedback "$OUT_DIR/$base.merged" "$OUT_DIR/$base" "$tfb" >/dev/null 2>&1; then
+                mv "$OUT_DIR/$base.merged" "$OUT_DIR/$base"
+            else
+                rm -f "$OUT_DIR/$base.merged"
+                cp "$tfb" "$OUT_DIR/$base"
+            fi
+        else
+            cp "$tfb" "$OUT_DIR/$base"
+        fi
+        rm -f "$tfb"
+    done
+    shopt -u nullglob
+}
+
+rm -f "$OUT_DIR"/*.tfb
+
+echo "==> Training built-in JS modules and merging per-run .tfb profiles into $OUT_DIR"
+TRAIN_SCRIPTS=(
+    "tests/dom/test_dom_events.js"
+    "tests/dom/test_mutation_observer.js"
+    "tests/dom/test_geometry.js"
+    "tests/dom/test_cssom.js"
+    "tests/dom/test_intl.js"
+    "tests/dom/test_clipboard.js"
+    "tests/scene/test_scene_basic.js"
+    "tests/workers/test_worker_basic.js"
+    "tests/net/test_fetch.js"
+)
+APP="$ROOT/system/skeletons/blank"
+for rel in "${TRAIN_SCRIPTS[@]}"; do
+    script="$ROOT/$rel"
+    [[ -f "$script" ]] || continue
+    echo "  training: $rel"
+    "$HEADLESS" "$APP" --test "$script" >/dev/null 2>&1 || true
+    merge_harvests
+done
+
+# Fallback synthetic exercise covering geometry, observers, cssom, events, intl, attributes.
+"$HEADLESS" --no-gpu "$APP" -e '
+const d = document.createElement("div");
+d.setAttribute("data-k", "v");
+d.style.width = "120px";
+d.style.height = "64px";
+document.body.appendChild(d);
+const mo = new MutationObserver(() => {});
+mo.observe(d, { attributes: true, childList: true, subtree: true });
+for (let i = 0; i < 600; i++) {
+    d.setAttribute("data-i", String(i));
+    const r = new DOMRect(i, i + 1, 10, 20);
+    const m = new DOMMatrix().translate(r.x, r.y).scale(1.5);
+    const p = new DOMPoint(1, 2).matrixTransform(m);
+    if (p.x < -1e9) throw new Error("unreachable");
+    const ev = new CustomEvent("tick", { detail: i, bubbles: true });
+    d.dispatchEvent(ev);
+}
+mo.disconnect();
+' >/dev/null 2>&1 || true
+merge_harvests
 
 echo "==> Stage 2: rebuilding bro_bronze_js with BRO_JS_PROFILE_DIR=$OUT_DIR"
 cmake -S "$ROOT" -B "$BUILD_DIR" -DBRO_JS_HARVEST_DIR="" -DBRO_JS_PROFILE_DIR="$OUT_DIR"
 cmake --build "$BUILD_DIR" --target bro_bronze_js -j 4
-echo "Done: harvested profiles in $OUT_DIR"
+echo "Done: merged $(ls -1 "$OUT_DIR"/*.tfb 2>/dev/null | wc -l) PGO profile(s) in $OUT_DIR"

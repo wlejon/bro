@@ -23,7 +23,12 @@
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_builder.h"  // ObjectBuilder
+#include "bronze_host/host_vision_ops_internal.h"
 #include "engine/engine.h"
+
+#include <brotensor/api.h>
+#include <brotensor/kernel_interop.h>
+#include <brotensor/tensor.h>
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +130,82 @@ void settle(VisionJob& job) {
 Value visionOnDone(Value opts) {
     if (!ev::isObject(opts)) return ev::undefined();
     return ev::getProperty(opts, "onDone");
+}
+
+bool readVisionImageInput(Value v, std::vector<uint8_t>& rgba, int& w, int& h, std::string& err) {
+    // 1. Engine ImageBitmap (straight-alpha RGBA8).
+    if (const HostImageBitmap* bmp = hostImageBitmapOf(v)) {
+        const uint8_t* px = bmp->rgba();
+        if (!px || bmp->closed || bmp->width <= 0 || bmp->height <= 0) {
+            err = "ImageBitmap is closed or empty";
+            return false;
+        }
+        w = bmp->width;
+        h = bmp->height;
+        rgba.assign(px, px + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        return true;
+    }
+
+    // 2. GpuTensor directly or { tensor, width, height } (e.g. scene.captureTensor()).
+    brotensor::Tensor* tensor = brotensor::api::getTensorFromHandle(v);
+    int hintW = 0, hintH = 0;
+    if (!tensor && ev::isObject(v)) {
+        ev::Persistent objP(v);
+        Value tv = ev::getProperty(objP.get(), "tensor");
+        tensor = brotensor::api::getTensorFromHandle(tv);
+        if (tensor) {
+            Value wv = ev::getProperty(objP.get(), "width");
+            Value hv = ev::getProperty(objP.get(), "height");
+            if (ev::isNumber(wv)) hintW = static_cast<int>(ev::toDouble(wv));
+            if (ev::isNumber(hv)) hintH = static_cast<int>(ev::toDouble(hv));
+        }
+    }
+    if (tensor) {
+        if (tensor->cols != 4 || tensor->rows <= 0) {
+            err = "GpuTensor image input must have shape [width*height, 4]";
+            return false;
+        }
+        const int npix = tensor->rows;
+        if (hintW > 0 && hintH > 0) {
+            if (hintW * hintH != npix) {
+                err = "GpuTensor pixel count does not match width*height";
+                return false;
+            }
+            w = hintW;
+            h = hintH;
+        } else {
+            const int side = static_cast<int>(std::lround(std::sqrt(static_cast<double>(npix))));
+            if (side <= 0 || side * side != npix) {
+                err = "GpuTensor image input requires { tensor, width, height } for non-square frames";
+                return false;
+            }
+            w = h = side;
+        }
+        if (tensor->dtype == brotensor::Dtype::INT8) {
+            rgba.resize(static_cast<size_t>(npix) * 4);
+            if (!brotensor::interop::copy_bytes_from_tensor(*tensor, rgba.data(), rgba.size(), &err)) {
+                return false;
+            }
+            return true;
+        }
+        if (tensor->dtype == brotensor::Dtype::FP32) {
+            std::vector<float> fp(static_cast<size_t>(npix) * 4);
+            if (!brotensor::interop::copy_bytes_from_tensor(*tensor, fp.data(), fp.size() * sizeof(float), &err)) {
+                return false;
+            }
+            rgba.resize(fp.size());
+            for (size_t i = 0; i < fp.size(); ++i) {
+                const float clamped = std::clamp(fp[i], 0.0f, 1.0f);
+                rgba[i] = static_cast<uint8_t>(std::lround(clamped * 255.0f));
+            }
+            return true;
+        }
+        err = "GpuTensor image input must use dtype 'u8' (INT8) or 'f32' (FP32)";
+        return false;
+    }
+
+    // 3. brovisionml's standard ImageData / typed-array / object reader.
+    return brovisionml::api::readImageInput(v, rgba, w, h, err);
 }
 
 bool visionMarkBusy(const void* model) {

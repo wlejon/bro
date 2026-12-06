@@ -2,6 +2,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "embed/embed_bind.h"
 
 #include <bromath/aabb.h>
 #include <bromath/angle.h>
@@ -28,6 +29,32 @@ Value getRngConstructor();
 Value getSmootherConstructor();
 
 namespace {
+
+static double mathLinearToSrgb(double c) noexcept { return bromath::clinearToSrgb(static_cast<float>(c)); }
+static double mathSrgbToLinear(double c) noexcept { return bromath::csrgbToLinear(static_cast<float>(c)); }
+static double mathLerp(double p0, double p1, double t) noexcept {
+    return bromath::lerp(static_cast<float>(p0), static_cast<float>(p1), static_cast<float>(t));
+}
+static double mathSaturate(double x) noexcept { return bromath::saturate(static_cast<float>(x)); }
+static double mathInvLerp(double p0, double p1, double x) noexcept {
+    return bromath::invLerp(static_cast<float>(p0), static_cast<float>(p1), static_cast<float>(x));
+}
+static double mathSmoothstep(double e0, double e1, double x) noexcept {
+    return bromath::smoothstep(static_cast<float>(e0), static_cast<float>(e1), static_cast<float>(x));
+}
+static double mathSmootherstep(double e0, double e1, double x) noexcept {
+    return bromath::smootherstep(static_cast<float>(e0), static_cast<float>(e1), static_cast<float>(x));
+}
+static double mathDeg2Rad(double d) noexcept { return bromath::deg2rad(static_cast<float>(d)); }
+static double mathRad2Deg(double r) noexcept { return bromath::rad2deg(static_cast<float>(r)); }
+static double mathWrapAngle(double a) noexcept { return bromath::wrapAngle(static_cast<float>(a)); }
+static double mathWrapAngle2Pi(double a) noexcept { return bromath::wrapAngle2Pi(static_cast<float>(a)); }
+static double mathAngleDelta(double from, double to) noexcept {
+    return bromath::angleDelta(static_cast<float>(from), static_cast<float>(to));
+}
+static double mathAngleLerp(double from, double to, double t) noexcept {
+    return bromath::angleLerp(static_cast<float>(from), static_cast<float>(to), static_cast<float>(t));
+}
 
 static double propNum(Value obj, const char* key) {
     Value v = ev::getProperty(obj, key);
@@ -208,41 +235,30 @@ Value makeBroMathValue() {
         return o.get();
     });
 
-    m.def("linearToSrgb", 1, [](Value, std::span<const Value> a) -> Value {
-        float c = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::clinearToSrgb(c));
-    });
-
-    m.def("srgbToLinear", 1, [](Value, std::span<const Value> a) -> Value {
-        float c = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::csrgbToLinear(c));
-    });
-
-    // Scalar / angle
-    m.def("lerp", 3, [](Value, std::span<const Value> a) -> Value {
-        float p0 = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float p1 = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float t  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        return ev::fromDouble(bromath::lerp(p0, p1, t));
-    });
+    // Scalar / angle (fast-call leaf bindings via bindNamespace)
+    ev::bindNamespace(m.get(), "bro.math")
+        .fn<&mathLinearToSrgb>("linearToSrgb")
+        .fn<&mathSrgbToLinear>("srgbToLinear")
+        .fn<&mathLerp>("lerp")
+        .fn<&mathSaturate>("saturate")
+        .fn<&mathInvLerp>("invLerp")
+        .fn<&mathSmoothstep>("smoothstep")
+        .fn<&mathSmootherstep>("smootherstep")
+        .fn<&mathDeg2Rad>("deg2rad")
+        .fn<&mathDeg2Rad>("degToRad")
+        .fn<&mathRad2Deg>("rad2deg")
+        .fn<&mathRad2Deg>("radToDeg")
+        .fn<&mathWrapAngle>("wrapAngle")
+        .fn<&mathWrapAngle2Pi>("wrapAngle2Pi")
+        .fn<&mathAngleDelta>("angleDelta")
+        .fn<&mathAngleDelta>("angleDiff")
+        .fn<&mathAngleLerp>("angleLerp");
 
     m.def("clamp", 3, [](Value, std::span<const Value> a) -> Value {
         float x  = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
         float lo = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
         float hi = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
         return ev::fromDouble(bromath::clamp(x, lo, hi));
-    });
-
-    m.def("saturate", 1, [](Value, std::span<const Value> a) -> Value {
-        float x = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::saturate(x));
-    });
-
-    m.def("invLerp", 3, [](Value, std::span<const Value> a) -> Value {
-        float p0 = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float p1 = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float x  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        return ev::fromDouble(bromath::invLerp(p0, p1, x));
     });
 
     m.def("remap", 5, [](Value, std::span<const Value> a) -> Value {
@@ -252,59 +268,6 @@ Value makeBroMathValue() {
         float outMin = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
         float outMax = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 1.0f;
         return ev::fromDouble(bromath::remap(x, inMin, inMax, outMin, outMax));
-    });
-
-    m.def("smoothstep", 3, [](Value, std::span<const Value> a) -> Value {
-        float e0 = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float e1 = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 1.0f;
-        float x  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        return ev::fromDouble(bromath::smoothstep(e0, e1, x));
-    });
-
-    m.def("smootherstep", 3, [](Value, std::span<const Value> a) -> Value {
-        float e0 = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float e1 = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 1.0f;
-        float x  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        return ev::fromDouble(bromath::smootherstep(e0, e1, x));
-    });
-
-    auto deg2radFn = [](Value, std::span<const Value> a) -> Value {
-        float d = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::deg2rad(d));
-    };
-    m.def("deg2rad", 1, deg2radFn);
-    m.def("degToRad", 1, deg2radFn);
-
-    auto rad2degFn = [](Value, std::span<const Value> a) -> Value {
-        float r = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::rad2deg(r));
-    };
-    m.def("rad2deg", 1, rad2degFn);
-    m.def("radToDeg", 1, rad2degFn);
-
-    m.def("wrapAngle", 1, [](Value, std::span<const Value> a) -> Value {
-        float ang = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::wrapAngle(ang));
-    });
-
-    m.def("wrapAngle2Pi", 1, [](Value, std::span<const Value> a) -> Value {
-        float ang = !a.empty() ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        return ev::fromDouble(bromath::wrapAngle2Pi(ang));
-    });
-
-    auto angleDeltaFn = [](Value, std::span<const Value> a) -> Value {
-        float from = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float to   = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        return ev::fromDouble(bromath::angleDelta(from, to));
-    };
-    m.def("angleDelta", 2, angleDeltaFn);
-    m.def("angleDiff", 2, angleDeltaFn);
-
-    m.def("angleLerp", 3, [](Value, std::span<const Value> a) -> Value {
-        float from = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float to   = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float t    = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        return ev::fromDouble(bromath::angleLerp(from, to, t));
     });
 
     // Ray intersection queries

@@ -406,7 +406,12 @@ if (bro.kernel.gpu) {
 // The canvas keeps showing it until the next present.
 //
 //   ctx.canvas
-//   ctx.present(buffer, { format = 'rgba8', byteOffset = 0 })
+//   ctx.present(bufferOrTensor, { format = 'rgba8', byteOffset = 0 })
+//
+// `bufferOrTensor` accepts a KernelBuffer, KernelBufferView, or GpuTensor
+// (`[w*h, 4]` FP32 auto-selects `'rgba32f'`, `[w*h, 4]` INT8/u8 selects `'rgba8'`).
+// GPU-resident GpuTensors copy via external-memory D2D (Vulkan/CUDA) or UMA
+// without a CPU round-trip when supported.
 //
 // The buffer holds canvas.width × canvas.height texels from byteOffset (a
 // multiple of the texel's size), rows top to bottom, packed tight (a grid
@@ -597,10 +602,10 @@ if (bro.kernel.gpu) {
 // 13. Tensor Interop (`bro.tensor` <-> `bro.kernel`)
 // ============================================================================
 //
-//   const buf = bro.kernel.fromTensor(gpuTensor); // zero-copy Vulkan BDA / CPU host wrap (pass { copy: true } or { residency } to stage)
-//   const ten = bro.kernel.toTensor(buf, [rows, cols], { dtype: 'f32', device: 'vulkan' });
-//   bro.kernel.copyToTensor(buf, gpuTensor);
-//   bro.kernel.copyFromTensor(gpuTensor, buf);
+//   const buf = bro.kernel.fromTensor(gpuTensor); // zero-copy Vulkan BDA / CPU host wrap (pass { copy: true } or { residency } to stage via D2D/UMA)
+//   const ten = bro.kernel.toTensor(buf, [rows, cols], { dtype: 'f32', device: 'vulkan' }); // D2D external-memory or UMA copy from GPU KernelBuffer
+//   bro.kernel.copyToTensor(buf, gpuTensor);      // in-place GPU-resident D2D / UMA copy
+//   bro.kernel.copyFromTensor(gpuTensor, buf);    // in-place GPU-resident D2D / UMA copy
 //
 // Zero-copy dispatch directly over GpuTensor storage (no staging copies),
 // including automatic parameter spilling past 128B into BDA parameter buffers:

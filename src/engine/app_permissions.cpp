@@ -313,7 +313,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     }
     if (!setup.appDir.empty()) {
         const std::string target = canonicalPath(setup.appDir);
-        const fs::path res = u8path(util::resourceDir());
+        const fs::path res = u8path(util::engineResourceDir());
         bool isBuiltInProjects = false;
         for (const fs::path& base : {res, res.parent_path(), res.parent_path().parent_path()}) {
             std::error_code ec;
@@ -345,7 +345,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
         addRoot(writeRoots_, d);
     readRoots_ = writeRoots_;
     addRoot(readRoots_, setup.appDir);
-    addRoot(readRoots_, util::resourceDir());
+    addRoot(readRoots_, util::engineResourceDir());
     addRoot(readRoots_, util::engineDir());
     for (const std::string& r : setup.readRoots) addRoot(readRoots_, r);
     // bro's own state: what decides every app's powers, and the code other
@@ -362,7 +362,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
         addRoot(protected_, u8str(u8path(root).parent_path() / "bin"));
     }
     addRoot(protected_, util::engineDir());
-    addRoot(protected_, util::resourceDir());
+    addRoot(protected_, util::engineResourceDir());
 #ifdef __linux__
     procSelf_ = "/proc/" + std::to_string(static_cast<long long>(getpid()));
 #endif

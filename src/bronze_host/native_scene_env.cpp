@@ -7,7 +7,6 @@
 #include "bronze_host/host_values.h"
 #include "engine/engine.h"
 #include "scene/debug_views.h"
-#include "scene/vulkan/frame/scene_inspect_record.h"
 #include "engine/scene_audio_sync.h"
 #include "util/asset_path.h"
 #include <bromesh/analysis/raycast.h>
@@ -112,42 +111,6 @@ std::vector<std::string> ownObjectKeys(Value objIn) {
         keys.push_back(ev::toUtf8(ev::getElement(arr.get(), k)));
     }
     return keys;
-}
-
-constexpr const char* kInspectStatNames[] = {
-    "width", "height", "compared", "same", "rose", "sank", "appeared", "vanished",
-    "newView", "sky", "normalDeg", "normalMoved", "luma", "lumaMoved", "skyLuma",
-    "turnDeg", "rollDeg", "travel", "medianDist", "nearDist", "lumaSpread"
-};
-constexpr size_t kInspectBaseCount = std::size(kInspectStatNames);
-constexpr size_t kInspectStatStride = kInspectBaseCount + 12;
-
-Value buildInspectStats(const std::vector<double>& s, size_t at) {
-    ev::ObjectBuilder out;
-    for (size_t i = 0; i < kInspectBaseCount; ++i) {
-        if (i == 2) out.set(kInspectStatNames[i], ev::fromBool(s[at + i] != 0.0));
-        else out.set(kInspectStatNames[i], ev::fromDouble(s[at + i]));
-    }
-    ev::ArrayBuilder bands;
-    for (size_t i = at + kInspectBaseCount; i + 2 < at + kInspectStatStride; i += 3) {
-        ev::ObjectBuilder band;
-        band.set("moved", ev::fromDouble(s[i]));
-        band.set("normalMoved", ev::fromDouble(s[i + 1]));
-        band.set("lumaMoved", ev::fromDouble(s[i + 2]));
-        bands.push(band.get());
-    }
-    out.set("bands", bands.get());
-    return out.get();
-}
-
-int inspectImageKindOf(Value opts) {
-    if (!ev::isObject(opts)) return 0;
-    Value imgV = ev::getProperty(opts, "image");
-    if (!ev::isString(imgV)) return 0;
-    std::string img = ev::toUtf8(imgV);
-    if (img == "change") return 1;
-    if (img == "normals") return 2;
-    return 0;
 }
 
 // ---- 'ready' event listener watch -------------------------------------------
@@ -794,90 +757,6 @@ Value sgProjectLocal(Value self, std::span<const Value> a) {
     return res.get();
 }
 
-Value sgInspectFrame(Value self, std::span<const Value> a) {
-    int image = (!a.empty()) ? inspectImageKindOf(a[0]) : 0;
-    if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
-    std::vector<double> stats;
-    std::vector<uint8_t> px;
-    if (auto* g = unwrapSceneGraph(self)) g->renderer().inspectFrame(image, stats, px);
-    if (stats.size() < kInspectStatStride) return ev::null();
-
-    ev::Persistent outP(buildInspectStats(stats, 0));
-    if (image != 0) {
-        Value imgVal = px.empty() ? ev::null() : makeUint8Array(px);
-        outP.set(ev::setProperty(outP.get(), "image", imgVal));
-    }
-    return outP.get();
-}
-
-Value sgInspectRecording(Value, std::span<const Value> a) {
-    const ev::Persistent optsP(a.size() >= 2 ? a[1] : ev::undefined());
-    std::string path = a.empty() ? "undefined" : ev::toUtf8(a[0]);
-    int image = inspectImageKindOf(optsP.get());
-    std::vector<uint32_t> wanted;
-    if (image != 0 && ev::isObject(optsP.get())) {
-        std::vector<double> framesV;
-        if (readSceneDoubles(ev::getProperty(optsP.get(), "frames"), framesV)) {
-            for (double f : framesV) {
-                if (f >= 0.0) wanted.push_back(static_cast<uint32_t>(f));
-            }
-        }
-    }
-    const auto kind = image == 2 ? scene::vk::ViewInspector::Image::Normals
-                    : image == 1 ? scene::vk::ViewInspector::Image::Change
-                                 : scene::vk::ViewInspector::Image::None;
-    std::vector<double> stats;
-    std::vector<std::vector<uint8_t>> images;
-    uint32_t w = 0, h = 0;
-    std::string err;
-    scene::vk::inspectRecording(path, kind, wanted, stats, images, w, h, err);
-    if (!err.empty()) return ev::throwError("inspectRecording: " + err);
-
-    ev::ArrayBuilder framesArr;
-    for (size_t at = 0; at + kInspectStatStride <= stats.size(); at += kInspectStatStride) {
-        framesArr.push(buildInspectStats(stats, at));
-    }
-    ev::ObjectBuilder out;
-    out.set("frames", framesArr.get());
-    if (image != 0) {
-        ev::ArrayBuilder imgsArr;
-        for (size_t k = 0; k < wanted.size(); ++k) {
-            if (k < images.size() && !images[k].empty()) {
-                imgsArr.push(makeUint8Array(images[k]));
-            } else {
-                imgsArr.push(ev::null());
-            }
-        }
-        out.set("images", imgsArr.get());
-    }
-    return out.get();
-}
-
-Value sgCaptureFrame(Value self, std::span<const Value> a) {
-    const ev::Persistent selfP(self);
-    auto* g = unwrapSceneGraph(selfP.get());
-    if (!g || g->parked()) {
-        return ev::throwError("captureFrame: the scene is detached; attachTo a canvas of the document first");
-    }
-    if (a.size() >= 2 && !ev::isUndefined(a[0]) && !ev::isUndefined(a[1])) {
-        const ev::Persistent hP(a[1]);
-        double w = ev::toDouble(a[0]);
-        double h = ev::toDouble(hP.get());
-        g = unwrapSceneGraph(selfP.get());
-        if (!g || g->parked()) {
-            return ev::throwError("captureFrame: the scene is detached; attachTo a canvas of the document first");
-        }
-        g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
-    }
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
-    g->renderForRead();
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
-    int w = 0, h = 0;
-    std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-    if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
-    return makeImageDataValue(w, h, pixels.data());
-}
-
 }  // namespace
 
 void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
@@ -1016,46 +895,6 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
         b.accessor("valid", [scn](Value, std::span<const Value>) -> Value { return ev::fromBool(unwrapSceneGraph(scn->get()) != nullptr); });
         return b.get();
     });
-    sg.rawMethod("toImageData", 0, [](Value self, std::span<const Value>) -> Value {
-        auto* g = unwrapSceneGraph(self);
-        if (!g) return ev::null();
-        if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
-        int w = 0, h = 0;
-        std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-        return (pixels.empty() || w <= 0 || h <= 0) ? ev::null() : makeImageDataValue(w, h, pixels.data());
-    });
-    sg.rawMethod("setInspect", 1, [](Value self, std::span<const Value> a) -> Value {
-        if (auto* g = unwrapSceneGraph(self)) g->renderer().setInspect(!a.empty() && ev::toBool(a[0]));
-        return ev::undefined();
-    });
-    sg.rawMethod("inspectFrame", 1, sgInspectFrame);
-    sg.rawMethod("recordInspect", 2, [](Value self, std::span<const Value> a) -> Value {
-        const ev::Persistent selfP(self), optsP(a.size() >= 2 ? a[1] : ev::undefined());
-        std::string path = a.empty() ? "undefined" : ev::toUtf8(a[0]);
-        int32_t scale = 2;
-        if (ev::isObject(optsP.get())) {
-            Value sV = ev::getProperty(optsP.get(), "scale");
-            if (!ev::isUndefined(sV)) scale = satCast<int32_t>(ev::toDouble(sV));
-        }
-        auto* g = unwrapSceneGraph(selfP.get());
-        if (!g) return ev::undefined();
-        if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
-        std::string err;
-        g->renderer().recordInspect(path, scale, err);
-        if (!err.empty()) return ev::throwError("recordInspect: " + err);
-        return ev::undefined();
-    });
-    sg.rawMethod("keepInspect", 0, [](Value self, std::span<const Value>) -> Value {
-        if (auto* eng = hostEngine()) eng->renderPendingScenes(/*forRead=*/true);
-        auto* g = unwrapSceneGraph(self);
-        return ev::fromBool(g && g->renderer().keepInspect());
-    });
-    sg.rawMethod("stopInspectRecording", 0, [](Value self, std::span<const Value>) -> Value {
-        auto* g = unwrapSceneGraph(self);
-        return ev::fromDouble(g ? static_cast<double>(g->renderer().stopInspectRecording()) : 0.0);
-    });
-    sg.rawMethod("inspectRecording", 2, sgInspectRecording);
-    sg.rawMethod("captureFrame", 2, sgCaptureFrame);
 }
 
 }  // namespace bro::bronze_host

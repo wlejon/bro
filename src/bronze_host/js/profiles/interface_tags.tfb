@@ -1,0 +1,252 @@
+bronze-type-feedback 9
+harvest	05b7895c7dd53086	38
+slowsites	1112	1a0604187c18187d0e0e0c30187c7e0c381838f061f4187e818181a0c1a3e078c1bdfdc18063c0018063c001818181bf87c1808187e0fdc1e04187c00187e0c1c187c187e0604187c00181818187e060c1bdfdc1bdc180634187c00187e0fdfd4187e04187c1802087c1a0604187c1a0e0604187e06060c14187dfe04187e060e0e0e0c7e0c0a0e00000000000835fe0
+slow	0	951
+slow	4	3
+slow	12	3
+slow	20	3
+slow	27	3
+slow	36	3
+slow	42	951
+slow	49	3
+slow	50	3
+slow	57	3
+slow	59	3
+slow	66	825
+slow	67	825
+slow	75	3
+slow	83	3
+slow	91	3
+slow	92	3
+slow	100	825
+slow	106	825
+slow	107	825
+slow	115	951
+slow	121	3
+slow	131	3
+slow	139	3
+slow	140	3
+slow	196	3
+slow	197	2409
+slow	198	3
+slow	205	3
+slow	206	3
+slow	207	3
+slow	215	3
+slow	222	3
+slow	223	3
+slow	231	3
+slow	247	3
+slow	255	3
+slow	271	3
+slow	287	3
+slow	288	3
+slow	295	3
+slow	299	3
+slow	302	6
+slow	312	3
+slow	318	6
+slow	327	3
+slow	343	3
+slow	351	3
+slow	367	3
+slow	383	3
+slow	384	3
+slow	391	3
+slow	395	3
+slow	398	807
+slow	399	2367
+slow	407	3
+slow	415	3
+slow	416	3
+slow	423	2232
+slow	431	3
+slow	439	3
+slow	447	3
+slow	448	3
+slow	454	1419
+slow	455	1419
+slow	464	3
+slow	472	3
+slow	487	3
+slow	495	3
+slow	496	3
+slow	502	3
+slow	509	3
+slow	511	3
+slow	519	3
+slow	520	3
+slow	526	3
+slow	533	3
+slow	534	684
+slow	541	75
+slow	544	3
+slow	552	3
+slow	559	3
+slow	568	3
+slow	575	933
+slow	581	3
+slow	582	3
+slow	589	3
+slow	592	3
+slow	599	3
+slow	615	3
+slow	623	3
+slow	639	3
+slow	655	3
+slow	656	3
+slow	663	3
+slow	667	3
+slow	671	3
+slow	679	3
+slow	683	3
+slow	687	3
+slow	691	3
+slow	718	27
+slow	719	27
+slow	727	3
+slow	728	3
+slow	735	3
+slow	736	3
+slow	751	3
+slow	759	3
+slow	760	3
+slow	766	3
+slow	773	3
+slow	783	3
+slow	784	3
+slow	791	3
+slow	792	3
+slow	799	3
+slow	800	3
+slow	806	3
+slow	813	3
+slow	815	3
+slow	816	3
+slow	823	3
+slow	824	3
+slow	830	3
+slow	837	3
+slow	839	3
+slow	847	3
+slow	855	3
+slow	856	3
+slow	862	24
+slow	869	3
+slow	870	3
+slow	877	3
+slow	879	3
+slow	887	3
+slow	895	3
+slow	896	3
+slow	903	15
+slow	909	3
+slow	910	3
+slow	917	3
+slow	918	3
+slow	925	3
+slow	928	3
+slow	935	3
+slow	942	3
+slow	949	3
+slow	950	3
+slow	957	3
+slow	959	3
+slow	965	3
+slow	966	3
+slow	973	3
+slow	976	3
+slow	983	3
+slow	990	3
+slow	997	3
+slow	999	3
+slow	1007	3
+slow	1016	3
+slow	1039	2232
+slow	1055	3
+slow	1063	3
+slow	1069	3
+slow	1079	24
+slow	1085	3
+slow	1094	12
+slow	1099	3
+slow	1102	3
+slow	1105	3
+slow	1111	1
+last	48	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}
+last	56	null{dict:__defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf,&__proto__,constructor}
+last	204	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+last	508	Object{value,writable,enumerable,configurable}
+last	532	Object{value,writable,enumerable,configurable}
+last	540	null#0{}
+last	588	Window{}
+last	772	Object{value,writable,enumerable,configurable}
+last	812	Object{get,set,enumerable,configurable}
+last	836	Object{get,set,enumerable,configurable}
+last	868	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}
+last	876	null{dict:__defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf,&__proto__,constructor}
+last	916	Window{}
+last	924	HTMLDocument{dict}
+last	948	Window{}
+last	956	HTMLDocument{dict}
+last	972	Window{}
+last	996	Window{}
+callee	120	*other*
+callee	580	~1694@cc73a0a0
+callee	908	~1694@cc73a0a0
+callee	964	~1694@cc73a0a0
+callee	1068	*other*
+callee	1084	*other*
+callee	1110	~880@3d6c406e
+ic	1	property	-
+way	1	own	*proto*:null{dict:__defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf,&__proto__,constructor}
+other	1	3
+ic	3	method	-
+way	3	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	4	method	-
+way	4	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	5	property	-
+way	5	own	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+other	5	3
+ic	9	method	-
+way	9	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	11	method	-
+way	11	direct	Set{}	intrinsic:Set.has
+ic	13	method	-
+way	13	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	14	property	-
+way	14	own	Object{value,writable,enumerable,configurable}
+ic	15	property	-
+way	15	own	Object{value,writable,enumerable,configurable}
+ic	20	method	-
+way	20	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	21	property	-
+way	21	own	Object{value,writable,enumerable,configurable}
+ic	22	property	-
+way	22	own	Object{get,set,enumerable,configurable}
+ic	23	property	-
+way	23	own	Object{get,set,enumerable,configurable}
+ic	26	property	-
+way	26	own	*proto*:null{dict:__defineGetter__,__defineSetter__,__lookupGetter__,__lookupSetter__,hasOwnProperty,isPrototypeOf,propertyIsEnumerable,toLocaleString,toString,valueOf,&__proto__,constructor}
+other	26	3
+ic	28	property	-
+way	28	own	*proto*:Window{}
+other	28	3
+ic	29	property	-
+way	29	own	*proto*:Window{}
+other	29	3
+ic	30	property	-
+way	30	own	HTMLDocument{dict}
+other	30	3
+ic	31	property	-
+way	31	own	*proto*:Window{}
+other	31	3
+ic	32	property	-
+way	32	own	HTMLDocument{dict}
+other	32	3
+ic	33	property	-
+way	33	own	*proto*:Window{}
+other	33	3
+ic	34	property	-
+way	34	own	*proto*:Window{}
+other	34	3

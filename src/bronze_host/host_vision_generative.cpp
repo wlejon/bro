@@ -58,7 +58,7 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
     auto job = std::make_shared<BirefnetJob>();
     job->w = w;
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("removeBackground: ") + err);
     }
     job->modelSize = w->modelSize;
@@ -319,7 +319,7 @@ Value sgInvert(Value thisIn, std::span<const Value> args) {
     auto job = std::make_shared<Sg3Job>();
     job->w = w;
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("invert: ") + err);
     }
     if (job->inW != w->imgResolution || job->inH != w->imgResolution) {

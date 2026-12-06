@@ -25,8 +25,6 @@ const stub = path.join(binDir, isWin ? 'bro-app-stub.exe' : 'bro-app-stub');
 
 if (!fs.existsSync(windowed) || !fs.existsSync(stub)) {
     skipTest('no windowed bro / bro-app-stub beside ' + headless);
-} else if (isMac) {
-    skipTest('macOS apps are bundles; app executables are not built there yet');
 } else {
     run();
 }

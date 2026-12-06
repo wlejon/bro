@@ -453,6 +453,13 @@ std::vector<uint8_t> SceneRenderer::readTonemapPixelsRGBA(int& outW, int& outH) 
     return {};
 }
 
+bool SceneRenderer::copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err) {
+    if (vkBridge_) return vkBridge_->copyTonemapToBuffer(dst, outW, outH, err);
+    outW = outH = 0;
+    if (err) *err = "scene renderer has no Vulkan bridge";
+    return false;
+}
+
 bool SceneRenderer::compileVolumeModule(const std::string& module, const std::string& file,
                                         const std::vector<std::pair<std::string, std::string>>& modules,
                                         std::string& errOut,

@@ -470,6 +470,16 @@ document.getElementById('new-create').addEventListener('click', () => {
 
     try {
         copyDirRecursive(src, dest);
+        for (const dts of [
+            path.join(EXE_DIR, 'docs', 'bro.d.ts'),
+            path.resolve(EXE_DIR, '..', 'docs', 'bro.d.ts'),
+            path.resolve(APP_DIR, '..', '..', 'docs', 'bro.d.ts'),
+        ]) {
+            if (fs.existsSync(dts)) {
+                fs.copyFileSync(dts, path.join(dest, 'bro.d.ts'));
+                break;
+            }
+        }
     } catch (e) {
         newError.textContent = 'Copy failed: ' + e.message;
         return;

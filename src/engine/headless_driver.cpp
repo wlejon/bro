@@ -310,7 +310,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
         config.displayMode = bro::engine::DisplayMode::Headless;
         config.realAudio = realAudio;
-        config.noGpu = noGpu;
+        config.noGpu = noGpu || !aotBuildDir.empty();
         config.graphics.width = width;
         config.graphics.height = height;
         config.deviceScaleFactor = deviceScale;

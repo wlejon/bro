@@ -7,7 +7,7 @@
 #include <string>
 
 namespace bro::engine { class Engine; }
-namespace bro::render { class ComputeBuffer; class ComputeReadback; class VulkanCompute; }
+namespace bro::render { class ComputeBuffer; class ComputeReadback; class VulkanCompute; class VulkanContext; }
 namespace brokernel::api { class GpuBuffer; }
 
 namespace bro::bronze_host {
@@ -18,6 +18,11 @@ namespace bro::bronze_host {
 std::shared_ptr<render::ComputeBuffer> computeBufferOf(bronze::Value v);
 /// The same for a buffer createEngineBuffer made (null for a view).
 std::shared_ptr<render::ComputeBuffer> computeBufferOf(const std::shared_ptr<brokernel::api::GpuBuffer>& buffer);
+/// Like computeBufferOf, but also unwraps a KernelBufferView and adds its
+/// byte offset into `ioByteOffset`.
+std::shared_ptr<render::ComputeBuffer> computeBufferWithOffset(bronze::Value v, uint64_t& ioByteOffset);
+std::shared_ptr<render::ComputeBuffer> computeBufferWithOffset(const std::shared_ptr<brokernel::api::GpuBuffer>& buffer,
+                                                               uint64_t& ioByteOffset);
 
 /// A KernelBuffer's storage made by the engine (brokernel::api::bufferValue
 /// gives the script one), reading zero; null (and `err`) without a device.
@@ -39,6 +44,9 @@ std::shared_ptr<render::ComputeReadback> engineReadLater(const std::shared_ptr<b
 /// The engine's compute stream that bro.kernel dispatches into; null without
 /// a device.
 render::VulkanCompute* engineCompute();
+
+/// The engine's VulkanContext backing bro.kernel; null without a device.
+render::VulkanContext* engineVulkanContext();
 
 /// bro.kernel's GPU half: kernels dispatched on the engine's own Vulkan
 /// device, in its graphics stream (render::VulkanCompute), into buffers the

@@ -61,7 +61,7 @@ Value sam2SetImage(Value thisIn, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("setImage(image, opts?): image is required");
     auto job = std::make_shared<SetImageJob>();
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->w, job->h, err))
+    if (!readVisionImageInput(args[0], job->rgba, job->w, job->h, err))
         return ev::throwTypeError("setImage: " + err);
     if (!(w->loaded && w->sam)) return ev::throwError("Sam2.setImage: model is not loaded");
     job->sam = w->sam;
@@ -204,7 +204,7 @@ Value trkAddFrame(Value thisIn, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("addFrame(image, opts?): image is required");
     auto job = trackerJob(t);
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->w, job->h, err))
+    if (!readVisionImageInput(args[0], job->rgba, job->w, job->h, err))
         return ev::throwTypeError("addFrame: " + err);
     return runTrackerOp("addFrame", thisVal, args.size() > 1 ? args[1] : ev::undefined(), job,
                         [](TrackerJob& j) {

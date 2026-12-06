@@ -1,6 +1,6 @@
 # Code cache
 
-Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL and skips parsing, type inference and lowering. Machine code is not cached.
+Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`) — and for persistent page/worker units, the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on the prior run — skipping parsing, type inference, lowering, and JIT compilation.
 
 ## When an entry misses
 
@@ -19,12 +19,14 @@ An installed app's unit on its first run (no ahead-of-time module yet; [apps.md]
 
 ## Location and knobs
 
-`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 512 MB of disk space (whole 4 KiB units, warm lists `.bzw` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with its warm list, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
+`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 512 MB of disk space (whole 4 KiB units, warm lists `.bzw` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with its warm list and native module, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
 
 | Variable | Effect |
 |---|---|
 | `BRO_CODE_CACHE=0` | no cache |
 | `BRO_CODE_CACHE_DIR=<dir>` | another directory |
+| `BRONZE_CODE_CACHE_NATIVE=0` | disable native `.mod` caching (IL `.bzc` only) |
+| `BRONZE_CODE_CACHE_NATIVE_WAIT=1` | build `.mod` synchronously on cache miss (deterministic for tests) |
 
 ## Kernel cache
 

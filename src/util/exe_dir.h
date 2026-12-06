@@ -28,6 +28,12 @@ std::string executableDir();
 /// everywhere else, bro-headless beside the bundle included.
 std::string resourceDir();
 
+/// Where the ENGINE's own read-only data lives (`system/`, `docs/`, bundled
+/// MoltenVK ICD): derived from engineDir() (`libbro`'s directory) so an
+/// installed standalone app executable or `<Name>.app` bundle still finds
+/// `Bro.app/Contents/Resources` or bro's install share directory.
+std::string engineResourceDir();
+
 /// True when the executable runs from a macOS app bundle's Contents/MacOS.
 bool inAppBundle();
 

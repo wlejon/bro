@@ -89,6 +89,33 @@ struct HostSceneNodeCell {
         cachedDestroyGen = t->destroyGeneration;
         return cachedNode;
     }
+
+    // Typed C-ABI fast-call scalar accessors for hot transform/visibility loops.
+    double getIdNum() const noexcept { auto* n = node(); return n ? static_cast<double>(n->id()) : 0.0; }
+    bool getVisible() const noexcept { auto* n = node(); return n && n->visible(); }
+    void setVisibleProp(bool v) noexcept { if (auto* n = node()) n->setVisible(v); }
+    double getChildCountNum() const noexcept { auto* n = node(); return n ? static_cast<double>(n->children().size()) : 0.0; }
+
+    double getX() const noexcept { auto* n = node(); return n ? n->position().x : 0.0; }
+    double getY() const noexcept { auto* n = node(); return n ? n->position().y : 0.0; }
+    double getZ() const noexcept { auto* n = node(); return n ? n->position().z : 0.0; }
+    void setX(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto p = n->position(); p.x = static_cast<float>(v); n->setPosition(p); } }
+    void setY(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto p = n->position(); p.y = static_cast<float>(v); n->setPosition(p); } }
+    void setZ(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto p = n->position(); p.z = static_cast<float>(v); n->setPosition(p); } }
+
+    double getRotX() const noexcept { auto* n = node(); return n ? n->rotationEuler().x : 0.0; }
+    double getRotY() const noexcept { auto* n = node(); return n ? n->rotationEuler().y : 0.0; }
+    double getRotZ() const noexcept { auto* n = node(); return n ? n->rotationEuler().z : 0.0; }
+    void setRotX(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto e = n->rotationEuler(); n->setRotationEuler(static_cast<float>(v), e.y, e.z); } }
+    void setRotY(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto e = n->rotationEuler(); n->setRotationEuler(e.x, static_cast<float>(v), e.z); } }
+    void setRotZ(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto e = n->rotationEuler(); n->setRotationEuler(e.x, e.y, static_cast<float>(v)); } }
+
+    double getScaleX() const noexcept { auto* n = node(); return n ? n->scale().x : 1.0; }
+    double getScaleY() const noexcept { auto* n = node(); return n ? n->scale().y : 1.0; }
+    double getScaleZ() const noexcept { auto* n = node(); return n ? n->scale().z : 1.0; }
+    void setScaleX(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.x = static_cast<float>(v); n->setScale(s); } }
+    void setScaleY(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.y = static_cast<float>(v); n->setScale(s); } }
+    void setScaleZ(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.z = static_cast<float>(v); n->setScale(s); } }
 };
 
 struct HostTerrainCell {
@@ -458,6 +485,8 @@ void installTileWorldOpsMethods(ev::ClassBinding<HostTileWorldCell>& cls);
 void installSceneAttachMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
 void installSceneCameraMethods(ev::ClassBinding<HostSceneGraphCell>& sg, ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
+void installSceneCaptureMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
+void installSceneLightingMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
 void installSceneFactoryMethods(ev::ClassBinding<HostSceneGraphCell>& sg);
 void installSceneParticleMethods(ev::ClassBinding<HostSceneGraphCell>& sg, ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn);

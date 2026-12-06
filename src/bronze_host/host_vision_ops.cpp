@@ -55,7 +55,7 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
     job->invert = visionBoolOpt(args.size() > 1 ? args[1] : ev::undefined(), "invert", false);
 
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("DepthEstimator.estimate: ") + err);
     }
 
@@ -160,7 +160,7 @@ Value normalEstimate(Value thisIn, std::span<const Value> args) {
     }
 
     std::string err;
-    if (!bvm::readImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
+    if (!readVisionImageInput(args[0], job->rgba, job->inW, job->inH, err)) {
         return ev::throwTypeError(std::string("NormalEstimator.estimate: ") + err);
     }
 

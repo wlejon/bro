@@ -103,13 +103,34 @@ struct TemplateEntry {
 };
 
 fs::path skeletonsRoot() {
-    fs::path p = u8path(util::resourceDir()) / "system" / "skeletons";
     std::error_code ec;
-    if (fs::is_directory(p, ec)) return p;
-    // Fallback when running from a build dir without mirrored system/.
-    fs::path parent = u8path(util::resourceDir()).parent_path() / "system" / "skeletons";
-    if (fs::is_directory(parent, ec)) return parent;
-    return p;
+    const std::string resDirs[2] = {util::engineResourceDir(), util::resourceDir()};
+    for (const std::string& base : resDirs) {
+        if (base.empty()) continue;
+        fs::path p = u8path(base) / "system" / "skeletons";
+        if (fs::is_directory(p, ec)) return p;
+        fs::path parent = u8path(base).parent_path() / "system" / "skeletons";
+        if (fs::is_directory(parent, ec)) return parent;
+    }
+    return u8path(util::engineResourceDir()) / "system" / "skeletons";
+}
+
+fs::path findBroDts() {
+    std::error_code ec;
+    const std::string resDirs[2] = {util::engineResourceDir(), util::resourceDir()};
+    for (const std::string& base : resDirs) {
+        if (base.empty()) continue;
+        const fs::path root = u8path(base);
+        const fs::path candidates[3] = {
+            root / "docs" / "bro.d.ts",
+            root.parent_path() / "docs" / "bro.d.ts",
+            root / "bro.d.ts",
+        };
+        for (const fs::path& c : candidates) {
+            if (fs::is_regular_file(c, ec)) return c;
+        }
+    }
+    return {};
 }
 
 std::vector<TemplateEntry> discoverTemplates() {
@@ -275,9 +296,13 @@ int runInitCommand(const std::vector<std::string>& args) {
     if (fs::exists(manifestPath, ec) && !appName.empty() && appName != "." && appName != "..") {
         updateManifestName(manifestPath, appName);
     }
+    if (const fs::path dts = findBroDts(); !dts.empty()) {
+        fs::copy_file(dts, dest / "bro.d.ts", fs::copy_options::overwrite_existing, ec);
+    }
 
     std::printf("created %s (template: %s)\n", targetDir.c_str(), templateName.c_str());
     std::printf("  run:      bro %s\n", targetDir.c_str());
+    std::printf("  verify:   bro-headless %s %s/tests/verify.js\n", targetDir.c_str(), targetDir.c_str());
     std::printf("  headless: bro-headless %s -e \"console.log(document.title)\"\n", targetDir.c_str());
     std::printf("  install:  bro --install %s\n", targetDir.c_str());
     return 0;

@@ -1,0 +1,228 @@
+bronze-type-feedback 9
+harvest	d008dd3f52646e66	193
+slowsites	4648	1838163e3e041a051061f8181061f81887e0e0e3c187e0d8e0c187e0c08181811a0d7f838360c0a008187e0e0c0818180c081a0e0c187e0c61f83061f834187e383818181060006087e063c1801068389fe0408187dfe041604187c0a041a0416041a060604187e0c187e0e041a041a0c187e0e0e0e060e30060e0e0e0c0a0e0028102061f7f81060e0c180819838306187c181800187e0e660e0c187e0c080830f8f83061f060208383020660d830287c180819068383830e0c187c3e3e0c181061f8360c0a0c32c18020d838f0c838830c0660c08187e06816058158f60c31281061f81061f0f03028302061f8106081a04187c3c1a058c0a0c08187e04180181061f816058160068181061f815818060d0600838381810e0c1a0604187e0618018160418018160604187e055556041f40a0606060547e7f8181061f7f810681061f7f8181061f68163d5fd5fd7f81c0a041a058f838308141803dc7e0e0e01061f60c7c19fd02302810681060006868383061f83028387c0a05028140a0502061f8340a04081810681028181061f0818181a07838302880a07dc18063c0010e0d41a0e0c18181f8302060683f75fe61f83020683830614090260c090240902028302060283502c0018020d061f83081c0a0c187dfc1878181061f8181061f818f81818181818181061f8181061f810c838f81818381811f81838383838383068181068181810683f706018f00060610202e0d0683028370600060f0202060804080b0b83f7170c1c1800183c08081c5c1c2c187e0fdc5f7060f02060102020000001707061f83
+slow	1702	3
+slow	1706	3
+slow	1714	3
+slow	1720	3
+slow	1721	3
+slow	1728	27
+slow	1732	27
+slow	1738	27
+slow	1739	27
+slow	3592	6
+slow	3766	3
+slow	3767	9
+slow	3768	3
+slow	3775	1
+slow	3778	3
+slow	3785	3
+slow	3792	3
+slow	3799	1
+slow	3800	3
+slow	3807	1
+slow	3810	3
+slow	3818	3
+slow	3824	3
+slow	3831	1
+slow	3832	3
+slow	3839	1
+slow	3840	3
+slow	3847	1
+slow	3848	3
+slow	3855	1
+slow	3856	3
+slow	3863	1
+slow	3864	3
+slow	3871	1
+slow	3872	3
+slow	3879	1
+slow	3880	3
+slow	3887	1
+slow	3888	3
+slow	3889	3
+slow	3896	3
+slow	3903	1
+slow	3904	3
+slow	3911	1
+slow	3914	3
+slow	3921	3
+slow	3928	3
+slow	3935	1
+slow	3936	3
+slow	3943	1
+slow	3946	3
+slow	3953	3
+slow	3968	3
+slow	3975	1
+slow	3976	3
+slow	3983	1
+slow	3984	3
+slow	3985	3
+slow	3992	3
+slow	3999	1
+slow	4000	3
+slow	4007	1
+slow	4008	3
+slow	4009	3
+slow	4017	3
+slow	4023	1
+slow	4026	3
+slow	4032	3
+slow	4033	3
+slow	4041	3
+slow	4047	1
+slow	4049	3
+slow	4055	1
+slow	4057	3
+slow	4063	1
+slow	4065	3
+slow	4071	1
+slow	4073	3
+slow	4079	1
+slow	4080	3
+slow	4087	1
+slow	4090	3
+slow	4097	3
+slow	4104	3
+slow	4111	1
+slow	4112	3
+slow	4119	1
+slow	4120	3
+slow	4127	1
+slow	4129	3
+slow	4136	3
+slow	4143	1
+slow	4144	3
+slow	4151	1
+slow	4161	3
+slow	4169	3
+slow	4185	3
+slow	4201	3
+slow	4202	3
+slow	4209	3
+slow	4213	3
+slow	4217	6
+slow	4223	1
+slow	4225	6
+slow	4231	1
+slow	4233	3
+slow	4249	3
+slow	4256	3
+slow	4259	3
+slow	4265	3
+slow	4388	3
+slow	4389	9
+slow	4391	3
+slow	4399	3
+slow	4416	3
+slow	4431	3
+slow	4439	3
+slow	4447	3
+slow	4448	3
+slow	4463	3
+slow	4471	3
+slow	4479	3
+slow	4487	3
+slow	4491	3
+slow	4495	6
+slow	4501	3
+slow	4504	3
+slow	4511	3
+slow	4521	3
+slow	4527	3
+slow	4535	3
+last	3774	Window{}
+last	3798	Window{}
+last	3806	null#0{}
+last	3830	Node{}
+last	3838	Node{}
+last	3846	Node{}
+last	3854	Node{}
+last	3862	Node{}
+last	3870	Node{}
+last	3878	Node{}
+last	3886	Node{}
+last	3902	null#0{}
+last	3910	Window{}
+last	3934	Window{}
+last	3942	Function#0{dict}
+last	3974	Window{}
+last	3982	Function#0{dict}
+last	3998	null#0{}
+last	4006	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+last	4086	Window{}
+last	4110	Window{}
+last	4118	null#0{}
+last	4126	Window{}
+last	4142	Window{}
+last	4150	Window{}
+callee	4022	~9654@7e701a0a
+callee	4046	~10357@31061f92
+callee	4054	~10357@31061f92
+callee	4062	~10357@31061f92
+callee	4070	~10357@31061f92
+callee	4078	~10357@31061f92
+callee	4222	~10357@31061f92
+callee	4230	~10357@31061f92
+callee	4264	~624@243861d7
+callee	4500	~11236@5fe09a3f
+ic	72	method	-
+way	72	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	75	method	-
+way	75	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	76	property	-
+way	76	own	*proto*:Window{}
+other	76	3
+ic	77	property	-
+way	77	own	*proto*:Window{}
+other	77	3
+ic	79	property	-
+way	79	own	*proto*:Node{}
+other	79	3
+ic	80	property	-
+way	80	own	*proto*:Node{}
+other	80	3
+ic	81	property	-
+way	81	own	*proto*:Node{}
+other	81	3
+ic	82	property	-
+way	82	own	*proto*:Node{}
+other	82	3
+ic	83	property	-
+way	83	own	*proto*:Node{}
+other	83	3
+ic	84	property	-
+way	84	own	*proto*:Node{}
+other	84	3
+ic	85	property	-
+way	85	own	*proto*:Node{}
+other	85	3
+ic	86	property	-
+way	86	own	*proto*:Node{}
+other	86	3
+ic	136	property	-
+way	136	own	*proto*:Window{}
+other	136	3
+ic	137	property	-
+way	137	own	*proto*:Window{}
+other	137	3
+ic	139	method	-
+way	139	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	141	property	-
+way	141	own	*proto*:Window{}
+other	141	3
+ic	168	property	-
+way	168	own	null#0{dict:for,keyFor,iterator,asyncIterator,toStringTag,toPrimitive,hasInstance,species,isConcatSpreadable,match,matchAll,replace,search,split,unscopables,metadata,+2}
+other	168	3
+ic	179	method	-
+way	179	slot	null#0{dict:keys,values,entries,assign,fromEntries,defineProperty,getOwnPropertyDescriptor,defineProperties,freeze,isFrozen,seal,isSealed,preventExtensions,isExtensible,create,getPrototypeOf,+7}	*other*
+ic	181	property	-
+way	181	own	*proto*:Window{}
+other	181	3
+ic	182	property	-
+way	182	own	*proto*:Window{}
+other	182	3
+ic	184	property	-
+way	184	own	*proto*:Window{}
+other	184	3

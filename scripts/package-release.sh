@@ -110,6 +110,13 @@ BRO_SERVER_EXE="$(bin_path bro-server)"
 BRO_APP_STUB_EXE="$(bin_path bro-app-stub)"
 BRO_CTL_EXE="$(bin_path bro-ctl)"
 BROMUX_EXE="$(bin_path bromux)"
+BRONZE_EXE=""
+for cand in \
+    "$(bin_path bronze)" \
+    "$BUILD_DIR/_deps/bronze-build/src/cli/bronze$EXE" \
+    "$BUILD_DIR/_deps/bronze-build/src/cli/$CONFIG/bronze$EXE"; do
+    if [[ -x "$cand" ]]; then BRONZE_EXE="$cand"; break; fi
+done
 
 if [[ ! -x "$BRO_EXE" ]]; then
     echo "error: $BRO_EXE not found. Build first:" >&2
@@ -125,10 +132,10 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 # --- Executables -----------------------------------------------------------
-for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE" "$BRO_CTL_EXE" "$BROMUX_EXE"; do
-    if [[ -x "$src" ]]; then
+for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE" "$BRO_CTL_EXE" "$BROMUX_EXE" "$BRONZE_EXE"; do
+    if [[ -n "$src" && -x "$src" ]]; then
         cp "$src" "$OUT_DIR/"
-    else
+    elif [[ -n "$src" ]]; then
         echo "warning: $src not found, skipping" >&2
     fi
 done
@@ -159,7 +166,7 @@ shopt -u nullglob
 if [[ "$PLATFORM" != "win" ]]; then
     STRIP_FLAGS=()
     [[ "$PLATFORM" == "macos" ]] && STRIP_FLAGS=(-x)
-    for t in bro bro-headless bro-server bro-app-stub bro-ctl bromux; do
+    for t in bro bro-headless bro-server bro-app-stub bro-ctl bromux bronze; do
         if [[ -f "$OUT_DIR/$t" ]]; then
             strip "${STRIP_FLAGS[@]}" "$OUT_DIR/$t" 2>/dev/null \
                 || echo "warning: strip failed for $t, shipping unstripped" >&2

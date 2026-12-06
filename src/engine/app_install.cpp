@@ -337,12 +337,6 @@ void buildExeAot(const std::string& appDir, const std::string& exe, bool quiet) 
 // Build the app's executable for an install; "" (with a note) when this
 // platform or build makes none, so the install still registers the folder.
 std::string installExe(const std::string& appDir, const AppDescriptor& m, bool system, bool quiet) {
-#if defined(__APPLE__)
-    // A macOS app is a bundle (Contents/MacOS + Info.plist, re-signed after
-    // stamping); until bro builds one, the folder runs under bro.
-    (void)appDir; (void)m; (void)system; (void)quiet;
-    return {};
-#else
     const std::string exe = appExePath(appIdFor(m, appDir), system);
     bool rebuilt = false;
     std::string err;
@@ -354,7 +348,6 @@ std::string installExe(const std::string& appDir, const AppDescriptor& m, bool s
     if (!quiet) std::printf("executable %s%s\n", exe.c_str(), rebuilt ? "" : " (up to date)");
     buildExeAot(appDir, exe, quiet);
     return exe;
-#endif
 }
 
 }  // namespace
@@ -427,7 +420,9 @@ int runAppCommand(const std::vector<std::string>& args, const std::string& defau
             if (fs::exists(dir, ec)) readManifest(u8str(dir), installed, ignored);
             const std::string exe = appExePath(target, system);
             if (fs::exists(u8path(exe), ec)) { removeAppExe(exe); any = true; }
-            removeStartMenuShortcut(installed.name.empty() ? target : installed.name, system);
+            const std::string displayName = installed.name.empty() ? target : installed.name;
+            removeStartMenuShortcut(displayName, system);
+            removeMacAppBundle(displayName, system);
         }
         if (fs::exists(fs::symlink_status(dir, ec))) { removeAll(dir); any = true; }
         removeInstallRecord(u8str(dir));
@@ -524,6 +519,14 @@ int runAppCommand(const std::vector<std::string>& args, const std::string& defau
             std::printf("start menu %s\n", startMenuShortcutPath(name, system).c_str());
         else
             std::fprintf(stderr, "bro: no Start menu shortcut: %s\n", err.c_str());
+    }
+#elif defined(__APPLE__)
+    if (!appExe.empty()) {
+        const std::string name = m.name.empty() ? id : m.name;
+        if (writeMacAppBundle(u8str(dest), m, id, appExe, system, err))
+            std::printf("app bundle %s\n", macAppBundlePath(name, system).c_str());
+        else
+            std::fprintf(stderr, "bro: no .app bundle: %s\n", err.c_str());
     }
 #endif
     return 0;

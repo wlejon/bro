@@ -72,7 +72,7 @@ void fillAnnotatorInput(AnnotatorInput<WrapperT>& in, WrapperT* w, std::span<con
         ev::throwTypeError(std::string(name) + ".detect: image argument required");
     }
     std::string err;
-    if (!bvm::readImageInput(args[0], in.rgba, in.inW, in.inH, err)) {
+    if (!readVisionImageInput(args[0], in.rgba, in.inW, in.inH, err)) {
         ev::throwTypeError(std::string(name) + ".detect: " + err);
     }
 }

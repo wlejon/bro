@@ -207,7 +207,9 @@ jobs:
             $GEN_ARGS
 
       - name: Build
-        run: cmake --build build --config Release --parallel ${{ matrix.jobs }}
+        run: |
+          cmake --build build --config Release --parallel ${{ matrix.jobs }}
+          cmake --build build --config Release --target bronze-cli --parallel ${{ matrix.jobs }}
 
       # Prove the shipped binary launches on this runner and — critically — that
       # the GPU tensor backend was actually COMPILED IN. Single-config generators
@@ -316,30 +318,22 @@ jobs:
           console.log("APP ok=" + (c.width * c.height));
           JS
           cd "$PKG"
-          # bro-headless needs a Vulkan device (Lavapipe on the Linux runner);
-          # a runner with none skips the check, saying so. Where the AOT build
-          # cannot run (macOS has no app executables, docs/apps.md), the page
-          # still runs from the packaged tree, compiled in process.
-          if ! RUN="$(./bro-headless smokeapp -e 'advanceTime(64)' 2>&1)"; then
-            echo "::notice::no Vulkan device on this runner; packaged smoke test not run"
-            echo "$RUN" | grep -iE "Vulkan|Fatal" | head -5
+          # Run the packaged AOT smoke test with --no-gpu so Linux, Windows, and
+          # macOS runners all verify --aot-build + --aot even without a GPU.
+          RUN="$(./bro-headless --no-gpu smokeapp -e 'advanceTime(64)' 2>&1)"
+          grep -q 'APP ok=4096' <<<"$RUN"
+          if ./bro-headless --no-gpu smokeapp --aot-build smokeaot >/dev/null 2>&1; then
+            FIRST="$(./bro-headless --no-gpu --aot smokeaot smokeapp -e 'advanceTime(64)' 2>&1)"
+            grep -q 'APP ok=4096' <<<"$FIRST"
+            ./bro-headless --no-gpu smokeapp --aot-build smokeaot
+            OUT="$(./bro-headless --no-gpu --aot smokeaot smokeapp -e 'advanceTime(64)' 2>&1)"
+            grep -E 'APP |aot:' <<<"$OUT"
+            grep -q 'APP ok=4096' <<<"$OUT"
+            grep -q 'runs its ahead-of-time module' <<<"$OUT"
           else
-            grep -q 'APP ok=4096' <<<"$RUN"
-            if ./bro-headless smokeapp --aot-build smokeaot >/dev/null 2>&1; then
-              FIRST="$(./bro-headless --aot smokeaot smokeapp -e 'advanceTime(64)' 2>&1)"
-              grep -q 'APP ok=4096' <<<"$FIRST"
-              ./bro-headless smokeapp --aot-build smokeaot
-              OUT="$(./bro-headless --aot smokeaot smokeapp -e 'advanceTime(64)' 2>&1)"
-              grep -E 'APP |aot:' <<<"$OUT"
-              grep -q 'APP ok=4096' <<<"$OUT"
-              grep -q 'runs its ahead-of-time module' <<<"$OUT"
-            elif [ "$RUNNER_OS" = "macOS" ]; then
-              echo "::notice::no AOT directories on macOS; the packaged page ran compiled in process"
-            else
-              echo "::error::--aot-build failed from the packaged tree"
-              ./bro-headless smokeapp --aot-build smokeaot 2>&1 | tail -20
-              exit 1
-            fi
+            echo "::error::--aot-build failed from the packaged tree"
+            ./bro-headless --no-gpu smokeapp --aot-build smokeaot 2>&1 | tail -20
+            exit 1
           fi
           # Leave nothing behind: the zip is cut from this directory.
           rm -rf "$PKG/smokeapp" "$PKG/smokeaot"

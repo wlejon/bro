@@ -195,6 +195,9 @@ public:
     /// Read RGBA8 pixels of the LDR output (top-down row order).
     std::vector<uint8_t> readTonemapPixelsRGBA(int& outW, int& outH);
 
+    /// Copy the LDR output directly into a Vulkan ComputeBuffer on the GPU.
+    bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);
+
     /// Inspection (scene/vulkan/frame/scene_view_inspect.h): every render
     /// from the next reads its depth and result back, and inspectFrame
     /// compares the last render with the one inspected before it. `image` 0

@@ -223,6 +223,10 @@ public:
         return renderer_.readTonemapPixelsRGBA(outW, outH);
     }
 
+    bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr) {
+        return renderer_.copyTonemapToBuffer(dst, outW, outH, err);
+    }
+
     /// Shared liveness token for scene-as-texture consumers (a mesh in
     /// another scene sampling this scene's output). A consumer keeps a
     /// weak_ptr to this token and resolves it at draw time: a failed lock()
