@@ -9,9 +9,12 @@
  *
  * In a window every one of them blocks until the user answers (the frames
  * stop behind it); the `*Async` file dialogs below do not. Headless never
- * blocks: the file dialogs answer with the paths queued by `setPickedFiles()`
- * (none queued is a cancelled pick), and alert/confirm/prompt follow
- * `setDialogAnswer()` (see docs/headless.md).
+ * blocks: the file dialogs answer with the paths queued by `setPickedFiles()`,
+ * and alert/confirm/prompt follow `setDialogAnswer()` (see docs/headless.md).
+ * With nothing queued, an open or folder dialog is a cancelled pick, while a
+ * save dialog accepts its `defaultName` (relative to the working directory, or
+ * `untitled` when none is given), as `confirm` accepts; after
+ * `setDialogAnswer(false)` it is cancelled (null) instead.
  *
  * @example
  *   const files = showOpenFileDialog('Audio Files|wav;flac;mp3;ogg;opus');
