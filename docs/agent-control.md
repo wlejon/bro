@@ -153,6 +153,15 @@ first match's centre).
 Coordinates are window CSS px; a selector's point is its element's centre
 in the window (below a menu bar, if the app shows one).
 
+While a blocking native dialog is open (a script's `showSaveFileDialog`,
+`showOpenFileDialog`, `showOpenFolderDialog`, an alert or confirm), the page
+is parked in it and runs nothing, so every command fails at once with `a
+native save dialog is open in this window…` instead of waiting for it to
+close. `pick` before the press answers the next file, folder or save dialog
+instead. A SIGTERM or Ctrl+C with a file, folder or save dialog open answers
+it as a cancel and stops the process as usual; a message box holds until it
+is closed.
+
 The agent inbox's commands (`agents`, `ask`, `inbox serve|status|result|cancel|log`),
 through which agents running in the session take requests from other agents
 (here or over `--remote`), are in [agent-inbox.md](agent-inbox.md).

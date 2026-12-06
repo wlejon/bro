@@ -1,6 +1,7 @@
 #include "platform/control_socket.h"
 
 #include "platform/control_protocol.h"
+#include "platform/dialogs.h"
 #include "util/main_loop_wake.h"
 
 #include <brolink/loop.h>
@@ -72,6 +73,20 @@ struct ControlSocket::Impl final : brolink::LoopHandler {
             if (m.type != control::kRequest || !control::decodeRequest(m.payload, req.id, req.argv, req.outArg))
                 req.parseError = "bad request (message type " + std::to_string(m.type) + ")";
             got.push_back(std::move(req));
+        }
+        // **Parked in a native dialog, the main thread takes nothing** until a
+        // person closes it, so a request queued now waited for ever and bro-ctl
+        // with it. Answered here, on this thread, saying what is open.
+        if (!got.empty()) {
+            if (const char* kind = Dialogs::blockedOn()) {
+                const std::string why = std::string("a native ") + kind +
+                    " dialog is open in this window, and the app is waiting on it: close it "
+                    "there (an agent answers the next file, folder or save dialog with "
+                    "`bro-ctl pick` before the press that opens it)";
+                for (const Request& r : got)
+                    loop->write(id, control::encodeReply(r.id, false, why, {}));
+                got.clear();
+            }
         }
         if (!got.empty()) {
             {

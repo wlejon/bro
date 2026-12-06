@@ -79,6 +79,11 @@ public:
     /// an agent driving a window cannot operate the system's own dialog.
     static void answerNextFileDialog(std::vector<std::string> paths);
     static bool hasAgentAnswer();
+    /// What a blocking dialog of this window has the main thread parked in —
+    /// "file", "folder", "save" or "message" — or null when none is up. Any
+    /// thread: the control socket answers with it rather than queueing work
+    /// for a main thread that will not take it until the dialog is closed.
+    static const char* blockedOn();
     /// What alert/confirm/prompt do when there is no user: `accept` decides
     /// confirm's answer and whether prompt returns its default (true) or
     /// nullopt (false). Defaults to accepting, so a script driving an app walks

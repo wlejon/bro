@@ -5,6 +5,7 @@
 #include "platform/window_system.h"
 #include "util/log.h"
 
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <utility>
@@ -112,14 +113,32 @@ std::vector<std::string> takeQueuedPicks() {
     return picked;
 }
 
+// What the main thread is parked in, for Dialogs::blockedOn(). Set for the
+// length of a blocking native dialog and cleared however it returns.
+std::atomic<const char*> s_blockedOn{nullptr};
+
+struct Blocked {
+    explicit Blocked(const char* kind) { s_blockedOn.store(kind, std::memory_order_release); }
+    ~Blocked() { s_blockedOn.store(nullptr, std::memory_order_release); }
+    Blocked(const Blocked&) = delete;
+    Blocked& operator=(const Blocked&) = delete;
+};
+
+std::optional<bool> blockingMessageBox(const std::string& message, bool withCancel) {
+    Blocked b("message");
+    return windowSystem().dialogs().messageBox(s_window, message, withCancel);
+}
+
 bool showMessageBox(const std::string& message, bool withCancel) {
-    const std::optional<bool> ok = windowSystem().dialogs().messageBox(s_window, message, withCancel);
+    const std::optional<bool> ok = blockingMessageBox(message, withCancel);
     // No message box at all: an alert has been "seen", a question declined.
     return ok ? *ok : !withCancel;
 }
 
 bool showFileDialog(const DialogBackend::FileDialogRequest& request,
                     std::vector<std::string>& picked, std::string& refusal) {
+    Blocked b(request.kind == DialogBackend::FileDialogKind::OpenFolder ? "folder"
+              : request.kind == DialogBackend::FileDialogKind::SaveFile ? "save" : "file");
     return windowSystem().dialogs().fileDialog(s_window, request, picked, refusal);
 }
 
@@ -200,8 +219,10 @@ std::optional<bool> Dialogs::askPermission(const std::string& message) {
         if (!s_autoAnswerChosen) return std::nullopt;
         return s_autoAccept;
     }
-    return windowSystem().dialogs().messageBox(s_window, message, /*withCancel=*/true);
+    return blockingMessageBox(message, /*withCancel=*/true);
 }
+
+const char* Dialogs::blockedOn() { return s_blockedOn.load(std::memory_order_acquire); }
 
 void Dialogs::showAlert(const std::string& message) {
     if (!s_interactive) {

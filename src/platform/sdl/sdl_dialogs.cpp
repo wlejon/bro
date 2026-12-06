@@ -2,6 +2,7 @@
 #include "platform/dialogs.h"
 #include "platform/sdl/sdl_backend.h"
 #include "platform/sdl/sdl_window.h"
+#include "util/interrupt.h"
 #include "util/log.h"
 
 #include <SDL3/SDL.h>
@@ -192,6 +193,19 @@ public:
         const std::unique_ptr<PendingFileDialog> pending = openFileDialog(parent, request);
         bool ok = false;
         while (!pending->poll(ok, picked, refusal)) {
+            // **An interrupt is an answer: a cancel.** SIGTERM or Ctrl+C with a
+            // dialog up used to set the flag and wait on, the dialog open and the
+            // process with it, until a second signal forced an exit with no
+            // teardown. The page gets a cancel and the frame loop then stops as it
+            // would have; SDL's late answer lands in the result left behind.
+            // SDL turns SIGTERM into a quit event, which the frame loop reads and
+            // nothing reads while this waits, so the queue is looked at too and
+            // the event left there for the frame loop to stop on.
+            if (util::interrupted() || SDL_HasEvent(SDL_EVENT_QUIT)) {
+                LOG_INFO("dialog: given up as a cancel — the process is stopping");
+                picked.clear();
+                return true;
+            }
             SDL_PumpEvents();
             SDL_Delay(8);
         }
