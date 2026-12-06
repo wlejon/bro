@@ -72,13 +72,14 @@ void SystemPanels::init() {
     loadDir(appSystemDir);
 
     // Load global system panels, skipping any already provided by the app:
-    // the project's /system mount, else ./system (a source checkout), else the
-    // one shipped with bro (beside the executable, or in a macOS bundle's
-    // Contents/Resources).
+    // the project's /system mount, else the one shipped with bro (beside the
+    // executable, as the build tree mirrors it too, or in a macOS bundle's
+    // Contents/Resources). Never the working directory's: an app launched from
+    // a shell standing in bro's checkout, or in any folder with a system/ in
+    // it, loaded those panels — a packaged ffmpeg-bro compiled bro's nine for
+    // 5.4 s before its first frame.
     std::string globalSystemDir = engine_.assetMounts().resolve("/system");
-    std::error_code ec;
-    if (globalSystemDir.empty())
-        globalSystemDir = fs::is_directory("system", ec) ? "system" : util::engineResourceDir() + "/system";
+    if (globalSystemDir.empty()) globalSystemDir = util::engineResourceDir() + "/system";
     loadDir(globalSystemDir);
 
     // Move the splash panel to the end so it renders on top of everything
