@@ -804,7 +804,11 @@ localStorage.clear();
 localStorage.key(index);
 localStorage.length;
 
-// localStorage persists to `<appDir>/.storage.json`: one JSON object of string
+// localStorage persists to `.storage.json`: in `bro.app.dataDir` for an app whose
+// manifest declares an `id` (read once from `<appDir>/.storage.json` when that is
+// where the app kept it before), in `<BRO_APP_HOME>/data/` under a scratch profile,
+// else beside the app as `<appDir>/.storage.json`. A document in a subfolder of
+// the app keeps its own file at the same relative path. One JSON object of string
 // values, rewritten whole (atomically, via a .tmp rename) on every setItem. It is
 // a key/value store for small state — a save file belongs in its own file under
 // bro.app.dataDir, written with fs (see app-api.js).

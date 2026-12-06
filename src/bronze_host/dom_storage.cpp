@@ -11,6 +11,7 @@
 
 #include "dom/document.h"
 #include "engine/app_manifest.h"
+#include "engine/app_runtime.h"
 #include "engine/engine.h"
 #include "util/storage_file.h"
 
@@ -37,6 +38,7 @@ struct StorageState {
 };
 
 static std::map<std::string, StorageState> g_storages;
+static void scheduleSaveStorage(StorageState& st);
 static std::map<std::string, StorageState> g_sessionStorages;
 
 static std::string normalizePath(std::string p) {
@@ -70,14 +72,33 @@ static std::string stripTrailingSlash(std::string s) {
     return s;
 }
 
+// The file beside the document: where an anonymous app keeps its storage, and
+// where an app that has since declared an id kept it before.
+static std::string legacyStoragePathFor(const std::string& rawBasePath) {
+    return normalizePath(rawBasePath.empty() ? std::string(".") : rawBasePath) + "/.storage.json";
+}
+
+// Where the app's state lives when it is not beside the app: the scratch
+// profile's data (BRO_APP_HOME), else the data directory of an app that
+// declares an id (bro.app.dataDir). "" for an anonymous app, whose storage
+// stays beside its document: an app directory is often read-only, shared by
+// every user and every test run, so state an app owns does not belong in it.
+static std::string storageDataRoot() {
+    const std::string scratchHome = engine::scratchProfileHome();
+    if (!scratchHome.empty()) return (std::filesystem::path(scratchHome) / "data").string();
+    const auto& app = engine::currentApp();
+    if (!app.manifest.id.empty() && !app.dirs.data.empty()) return app.dirs.data;
+    return {};
+}
+
 static std::string storageFilePathFor(const std::string& rawBasePath) {
     const std::string bp = rawBasePath.empty() ? "." : rawBasePath;
-    const std::string scratchHome = engine::scratchProfileHome();
-    if (scratchHome.empty()) {
-        return normalizePath(bp) + "/.storage.json";
+    const std::string root = storageDataRoot();
+    if (root.empty()) {
+        return legacyStoragePathFor(bp);
     }
     namespace fs = std::filesystem;
-    const fs::path dataRoot = fs::path(scratchHome) / "data";
+    const fs::path dataRoot = fs::path(root);
     if (auto* eng = hostEngine(); eng && !eng->appDir().empty()) {
         std::error_code ec;
         fs::path appAbs = fs::weakly_canonical(fs::path(eng->appDir()), ec);
@@ -101,7 +122,19 @@ static StorageState& currentStorage() {
     if (!st.loaded) {
         st.path = path;
         st.loaded = true;
+        std::error_code existsEc;
+        const bool present = std::filesystem::exists(std::filesystem::path(st.path), existsEc);
         util::readStorageFile(st.path, st.items);
+        if (!present) {
+            // An app that has just declared an id keeps what it stored beside
+            // itself until now: read once from there, written from now on to
+            // its data directory. Never under a scratch profile, whose whole
+            // point is not to see the app's real state.
+            const std::string legacy = legacyStoragePathFor(currentStorageBasePath());
+            if (engine::scratchProfileHome().empty() && legacy != path &&
+                util::readStorageFile(legacy, st.items) && !st.items.empty())
+                scheduleSaveStorage(st);
+        }
     }
     return st;
 }
