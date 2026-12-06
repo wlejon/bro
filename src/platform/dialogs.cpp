@@ -22,11 +22,23 @@ bool s_autoAnswerChosen = false;
 std::vector<std::string> s_queuedPicks;
 std::string s_lastFileFilter;
 Dialogs::PickHook s_pickHook;
+// The answer an agent gave for the next file, folder or save dialog of a
+// window (bro-ctl pick): empty paths are a cancel. Consumed by that dialog.
+std::optional<std::vector<std::string>> s_agentAnswer;
 
 // Every file dialog's answer passes here on its way to the caller: what the
 // user picked is the app's to use (the powerbox, engine/app_permissions.h).
 void notePicked(const std::vector<std::string>& picked) {
     if (s_pickHook && !picked.empty()) s_pickHook(picked);
+}
+
+// The agent's answer, if one is waiting, in place of opening the dialog.
+bool takeAgentAnswer(std::vector<std::string>& picked) {
+    if (!s_agentAnswer) return false;
+    picked = std::move(*s_agentAnswer);
+    s_agentAnswer.reset();
+    LOG_INFO("[dialog] answered by the agent: %zu path(s)", picked.size());
+    return true;
 }
 
 std::string normalizeSeparators(std::string s) {
@@ -164,6 +176,12 @@ void Dialogs::setPickedFiles(std::vector<std::string> paths) {
     s_queuedPicks = std::move(paths);
 }
 
+void Dialogs::answerNextFileDialog(std::vector<std::string> paths) {
+    s_agentAnswer = std::move(paths);
+}
+
+bool Dialogs::hasAgentAnswer() { return s_agentAnswer.has_value(); }
+
 void Dialogs::setAutoDialogAnswer(bool accept) {
     s_autoAccept = accept;
     s_autoAnswerChosen = true;
@@ -228,6 +246,10 @@ bool Dialogs::showOpenFileDialog(const std::string& filter, bool allowMultiple,
     request.allowMultiple = allowMultiple;
     if (refusedFilters(request.filters, refusal)) return false;
 
+    if (takeAgentAnswer(picked)) {
+        notePicked(picked);
+        return true;
+    }
     if (!s_interactive) {
         picked = takeQueuedPicks();
         notePicked(picked);
@@ -240,6 +262,10 @@ bool Dialogs::showOpenFileDialog(const std::string& filter, bool allowMultiple,
 
 bool Dialogs::showOpenFolderDialog(const std::string& defaultLocation, bool allowMultiple,
                                    std::vector<std::string>& picked, std::string& refusal) {
+    if (takeAgentAnswer(picked)) {
+        notePicked(picked);
+        return true;
+    }
     if (!s_interactive) {
         picked = takeQueuedPicks();
         notePicked(picked);
@@ -264,6 +290,15 @@ bool Dialogs::showSaveFileDialog(const std::string& filter, const std::string& d
     if (refusedFilters(request.filters, refusal)) return false;
 
     request.defaultLocation = normalizeSeparators(defaultName);
+    if (std::vector<std::string> agent; takeAgentAnswer(agent)) {
+        if (agent.empty()) {
+            saved = std::nullopt;
+        } else {
+            saved = agent[0];
+            notePicked({*saved});
+        }
+        return true;
+    }
     if (!s_interactive) {
         if (!s_autoAccept) {
             saved = std::nullopt;
@@ -329,11 +364,15 @@ void Dialogs::openFileDialogAsync(const std::string& filter, bool allowMultiple,
     request.allowMultiple = allowMultiple;
     std::string refusal;
     if (refusedFilters(request.filters, refusal)) return answerLater(std::move(done), false, {}, refusal);
+    if (std::vector<std::string> agent; takeAgentAnswer(agent))
+        return answerLater(std::move(done), true, std::move(agent), {});
     if (!s_interactive) return answerLater(std::move(done), true, takeQueuedPicks(), {});
     openAsync(request, std::move(done));
 }
 
 void Dialogs::openFolderDialogAsync(const std::string& defaultLocation, bool allowMultiple, FileDialogDone done) {
+    if (std::vector<std::string> agent; takeAgentAnswer(agent))
+        return answerLater(std::move(done), true, std::move(agent), {});
     if (!s_interactive) return answerLater(std::move(done), true, takeQueuedPicks(), {});
     DialogBackend::FileDialogRequest request;
     request.kind = DialogBackend::FileDialogKind::OpenFolder;
@@ -343,7 +382,7 @@ void Dialogs::openFolderDialogAsync(const std::string& defaultLocation, bool all
 }
 
 void Dialogs::saveFileDialogAsync(const std::string& filter, const std::string& defaultName, FileDialogDone done) {
-    if (!s_interactive) {
+    if (!s_interactive || s_agentAnswer) {
         // The blocking dialog's headless answer, taken now (the queue is
         // consumed in call order) and delivered at the next pump.
         std::optional<std::string> saved;

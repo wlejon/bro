@@ -131,6 +131,7 @@ first match's centre).
 | `record [secs=3] [dir] [--scale=0.5] [--max-mb=3072] [--no-video]` | every presented frame for a while (DRM or windowed): see below |
 | `trace [secs=5] [--since=ms] [--until=ms] [--json] [--frames] [--worst=N]` | the flight recorder's pacing summary, or (`--frames`) every frame record |
 | `mark <label>` | a labelled mark in the trace; `now` prints the trace's clock |
+| `pick <path>... \| --cancel` | answer the next file, folder or save dialog with these absolute paths (or a cancel) instead of opening it: a window's dialogs are the system's own, which an agent cannot operate. Once; the paths are granted to the app as a user's pick would be |
 | `animations [--all]` | running animations and transitions: element, properties, time |
 | `move <target> [--ms=0]` | move the pointer, gliding over `--ms` |
 | `click [target] [--button=] [--count=] [--hold=] [--ms=]` | move there and click |

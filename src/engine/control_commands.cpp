@@ -16,6 +16,7 @@
 #include "dom/element_geometry.h"
 #include "platform/control_socket.h"
 #include "platform/desktop_session.h"
+#include "platform/dialogs.h"
 #include "render/vulkan_presenter.h"
 #include "util/json_out.h"
 #include "util/time.h"
@@ -526,6 +527,23 @@ void registerEngineControlCommands(ControlServer& s) {
                       [&s](const ControlCallPtr& c) {
                           s.engine().frameTrace().mark(util::currentTimeMs(), c->arg(0, "mark"));
                           c->ok();
+                      });
+    // A window's file dialogs are the system's own and an agent cannot operate
+    // them, so it answers the next one before it opens.
+    s.registerCommand("pick",
+                      "<path>... | --cancel  answer the next file, folder or save dialog with these (absolute) "
+                      "paths, or with a cancel, instead of opening it",
+                      [](const ControlCallPtr& c) {
+                          std::vector<std::string> paths = c->positional();
+                          if (paths.empty() && !c->flag("cancel")) {
+                              c->fail("pick: name the paths the next dialog answers with, or --cancel");
+                              return;
+                          }
+                          if (c->flag("cancel")) paths.clear();
+                          const size_t n = paths.size();
+                          platform::Dialogs::answerNextFileDialog(std::move(paths));
+                          c->ok(n ? "the next file dialog answers with " + std::to_string(n) + " path(s)"
+                                  : "the next file dialog answers with a cancel");
                       });
     s.registerCommand("trace",
                       "[seconds=5] [--since=ms] [--until=ms] [--json] [--frames] [--worst=N]  frame pacing over "

@@ -74,6 +74,11 @@ public:
     /// pick) returns when there is no user to ask. Headless exposes this as
     /// `setPickedFiles()`.
     static void setPickedFiles(std::vector<std::string> paths);
+    /// Answer the next file, folder or save dialog — a window's too — with
+    /// `paths` instead of opening it (none is a cancel), once. `bro-ctl pick`:
+    /// an agent driving a window cannot operate the system's own dialog.
+    static void answerNextFileDialog(std::vector<std::string> paths);
+    static bool hasAgentAnswer();
     /// What alert/confirm/prompt do when there is no user: `accept` decides
     /// confirm's answer and whether prompt returns its default (true) or
     /// nullopt (false). Defaults to accepting, so a script driving an app walks
