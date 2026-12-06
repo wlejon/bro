@@ -19,6 +19,7 @@
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
 #include "dom/node.h"
+#include "dom/text_node.h"
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +30,66 @@ namespace bro::layout {
 DrawTraversal::PaintBox DrawTraversal::paintBoxOf(dom::Element* elem) {
     return PaintBox{elem->computedStyle(), elem->layoutBox(), elem, elem};
 }
+
+namespace {
+
+// The text runs an inline element's lines are made of: its own text and that of
+// inline descendants, in the same space as layoutBox().contentRect. Atomic
+// inlines (inline-block, replaced) are left out — they are boxes of their own.
+void collectInlineRuns(const dom::Element* el, std::vector<htmlayout::layout::Rect>& out) {
+    for (const dom::Node* child : el->childNodes()) {
+        if (child->nodeType() == dom::NodeType::Text) {
+            for (const auto& r : static_cast<const dom::TextNode*>(child)->layoutBox().textRuns)
+                if (r.width > 0 && r.height > 0) out.push_back({r.x, r.y, r.width, r.height});
+        } else if (child->nodeType() == dom::NodeType::Element) {
+            auto* ce = static_cast<const dom::Element*>(child);
+            auto& cs = ce->computedStyle();
+            auto d = cs.find("display");
+            if (d == cs.end() || d->second == "inline") collectInlineRuns(ce, out);
+        }
+    }
+}
+
+// A `display: inline` element's border-box fragments, one per line it sits on
+// (box-decoration-break: slice): each line's text extent, widened by the
+// element's vertical padding + border on every fragment and its inline-start /
+// inline-end padding + border on the first / last. The same construction as
+// `inlineFragmentRects` (selection_geometry.cpp), which getClientRects uses,
+// read off the placed runs so painting needs no text metrics. Fewer than two
+// fragments means the element's one box is already right.
+std::vector<htmlayout::layout::Rect> inlinePaintFragments(const dom::Element* el) {
+    std::vector<htmlayout::layout::Rect> runs, lines;
+    collectInlineRuns(el, runs);
+    for (const auto& b : runs) {
+        const float mid = b.y + b.height * 0.5f;
+        bool merged = false;
+        for (auto& l : lines) {
+            if (mid >= l.y && mid <= l.y + l.height) {
+                const float x0 = std::min(l.x, b.x), y0 = std::min(l.y, b.y);
+                const float x1 = std::max(l.x + l.width, b.x + b.width);
+                const float y1 = std::max(l.y + l.height, b.y + b.height);
+                l = {x0, y0, x1 - x0, y1 - y0};
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) lines.push_back(b);
+    }
+    if (lines.size() < 2) return {};
+    std::sort(lines.begin(), lines.end(),
+              [](const auto& a, const auto& b) { return a.y < b.y; });
+    const auto& box = el->layoutBox();
+    const float top = box.padding.top + box.border.top;
+    const float bottom = box.padding.bottom + box.border.bottom;
+    for (auto& l : lines) { l.y -= top; l.height += top + bottom; }
+    const float start = box.padding.left + box.border.left;
+    lines.front().x -= start;
+    lines.front().width += start;
+    lines.back().width += box.padding.right + box.border.right;
+    return lines;
+}
+
+} // namespace
 
 void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, float bw, float bh) {
     auto& style = pb.style;
@@ -298,7 +359,22 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     }
 
     if (visible) {
-        paintBoxDecorations(paintBoxOf(elem), bx, by, bw, bh);
+        // A `display: inline` element that wraps is a box per line, not one
+        // box around all of them: painted as its union, a wrapped badge's
+        // background covered whole lines of the text beside it.
+        std::vector<htmlayout::layout::Rect> frags;
+        {
+            auto dIt = style.find("display");
+            if (dIt != style.end() && dIt->second == "inline")
+                frags = inlinePaintFragments(elem);
+        }
+        if (frags.empty()) {
+            paintBoxDecorations(paintBoxOf(elem), bx, by, bw, bh);
+        } else {
+            const PaintBox pbx = paintBoxOf(elem);
+            for (const auto& f : frags)
+                paintBoxDecorations(pbx, f.x + offsetX, f.y + offsetY, f.width, f.height);
+        }
 
         // Column rules for multicol containers: one rule centered in each
         // column gap, spanning the content height. Geometry mirrors the
