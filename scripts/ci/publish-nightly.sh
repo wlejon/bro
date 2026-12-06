@@ -57,6 +57,22 @@ if [[ -n "${NIGHTLY_NOTES:-}" ]]; then
     notes+=$'\n\n'"$NIGHTLY_NOTES"
 fi
 
+# **Refuse before the delete, not after it.** The job's GITHUB_TOKEN has no
+# `workflows` permission, and GitHub will not let such a token create a tag at
+# a commit whose .github/workflows differ from main's: the create answers
+# "HTTP 403: Resource not accessible by integration". A run that started on a
+# commit and outlived a push that changed a workflow (2026-12-06: dispatched on
+# 441a39de, 64a62524 changed nightly.yml during its two hours) deleted the
+# night before's release and then could not make this one, leaving no nightly
+# for install.sh to fetch. Stopping here keeps the old one up; the next run,
+# at main's head, publishes.
+git fetch --quiet --depth=1 origin main
+if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows; then
+    echo "publish-nightly: main's .github/workflows changed since ${GITHUB_SHA::7} was built;" \
+         "a GITHUB_TOKEN cannot tag it, so the current nightly is left in place" >&2
+    exit 1
+fi
+
 gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
 gh release create nightly \
     --target "$GITHUB_SHA" \
