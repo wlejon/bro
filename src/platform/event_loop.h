@@ -19,6 +19,10 @@ public:
     // (logout, Ctrl+C on a console app). The backend also calls
     // util::requestInterrupt() and sets shouldQuit().
     std::function<void()> onQuit;
+    // Asked before a quit that a person asked for (the last window's close,
+    // Cmd+Q, the OS) goes ahead: false leaves the app running, with nothing
+    // interrupted. Not asked for signals, which never come through here.
+    std::function<bool()> onQuitRequested;
     // The window manager asked for `windowId` to be closed (title-bar close,
     // Alt+F4). Nothing is destroyed; the app decides. When the request is for
     // the LAST remaining window the backend follows it with onQuit — the

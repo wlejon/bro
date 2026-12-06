@@ -244,6 +244,10 @@ void SdlEventLoop::dispatch(const SDL_Event& event) {
     {
         switch (event.type) {
             case SDL_EVENT_QUIT:
+                // A page with work to save may refuse (its beforeunload); the
+                // signals bro handles never arrive as SDL_EVENT_QUIT (bro's
+                // handlers are installed before SDL's, which then stays out).
+                if (onQuitRequested && !onQuitRequested()) break;
                 // Treat the window close button like Ctrl+C: tell JS to bail
                 // out immediately. A second close request hard-exits via the
                 // same path Ctrl+C uses.

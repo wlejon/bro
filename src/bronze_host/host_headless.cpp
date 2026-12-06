@@ -445,6 +445,16 @@ void installHeadlessGlobals(engine::Engine& engine) {
             return ev::fromUtf8(platform::Dialogs::lastFileFilter());
         }, 0, "lastFileDialogFilter"));
 
+    // 6f. requestClose(): what a click on the window's close button asks —
+    // fires the cancelable `beforeunload` — and whether the page let it close.
+    // Headless never closes on it; a test reads the answer.
+    regBoth("requestClose", ev::makeFunction(
+        [&engine](Value, std::span<const Value>) -> Value {
+            const bool allowed = engine.pageAllowsClose();
+            drainMicrotasksAndLocalFetches();
+            return ev::fromBool(allowed);
+        }, 0, "requestClose"));
+
     // 7. setDialogAnswer(accept)
     regBoth("setDialogAnswer", ev::makeFunction(
         [](Value, std::span<const Value> a) {

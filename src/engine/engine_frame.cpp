@@ -159,6 +159,7 @@ void Engine::installWindowEventHandlers() {
         return h ? h->id : 0;
     };
     eventLoop_->onQuit = [this]() { running_ = false; };
+    eventLoop_->onQuitRequested = [this]() { return pageAllowsClose(); };
     eventLoop_->onCloseRequested = [this](uint32_t id) { handleWindowCloseRequested(id); };
     eventLoop_->onResize = [this, mainWin](uint32_t id, uint32_t w, uint32_t h) {
         if (appReloading_) return;

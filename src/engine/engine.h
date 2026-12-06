@@ -212,6 +212,11 @@ public:
     const WindowHosts& windowHosts() const { return *windowHosts_; }
     // A close request on the main window or a host's.
     void handleWindowCloseRequested(uint32_t sdlWindowId);
+    // Ask the page whether the app may close: fires a cancelable
+    // `beforeunload` at the main window and answers false when a listener
+    // called preventDefault() (the app has work to save and will quit itself,
+    // with bro.quit(), once it is). True with no document or once quitting.
+    bool pageAllowsClose();
     bool documentPageVisible(const dom::Document* doc) const;
     // BRO_CAPTURE_PRESENTS=1: windowed presenters read back each frame they
     // present from the start (agent control turns that on only while it

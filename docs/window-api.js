@@ -11,6 +11,24 @@
  * reads back the flags and limits its bro.json declared. (`window.close()`
  * closes a secondary window from inside; `bro.quit()` quits the whole app.)
  *
+ * **Keeping the app open: `beforeunload`.** A close the person asks for — the
+ * main window's close button, Cmd+Q, the OS quitting the app — first fires a
+ * cancelable, trusted `beforeunload` at the main realm's `window`. A listener
+ * that calls `preventDefault()` keeps the app running and nothing is shown:
+ * the app asks its own question and calls `bro.quit()` once it is answered
+ * (`bro.quit()` does not fire `beforeunload` again). This is Electron's rule,
+ * not the browser's (which shows its own "leave site?" prompt). No listener,
+ * or none that cancels, closes as before. SIGINT/SIGTERM and a second Ctrl+C
+ * are not asked. Headless: `requestClose()` fires it and answers whether the
+ * window would have closed (docs/headless.md).
+ *
+ * @example
+ *   window.addEventListener('beforeunload', (e) => {
+ *     if (!unsaved) return;
+ *     e.preventDefault();
+ *     askToSave().then((ok) => { if (ok) bro.quit(); });
+ *   });
+ *
  * @example
  *   bro.window.borderless = true;
  *   bro.window.alwaysOnTop = true;

@@ -234,7 +234,7 @@ void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
             if (!w) return;
             const bool last = c_.windowCount() == 1;
             if (onCloseRequested) onCloseRequested(w->windowId());
-            if (last) quit();
+            if (last && (!onQuitRequested || onQuitRequested())) quit();
         } else if constexpr (std::is_same_v<T, browl::PointerEnterEvent>) {
             WaylandWindow* w = win(e.surface_id);
             c_.pointerSurface = e.surface_id;

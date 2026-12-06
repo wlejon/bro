@@ -337,6 +337,7 @@ void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
         // no QUIT (the main window isn't the last one), so the close request
         // itself must run the quit path.
         if (windowHosts_->anyLive()) {
+            if (!pageAllowsClose()) return;
             ::bro::util::requestInterrupt();
             if (eventLoop_) eventLoop_->requestQuit();
             running_ = false;
@@ -349,6 +350,23 @@ void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
         // next drain.
         windowHosts_->close(host->id);
     }
+}
+
+bool Engine::pageAllowsClose() {
+    // Already on the way out (bro.quit(), a signal, a close the page let
+    // through): nothing is asked twice, so a second close still hard-exits.
+    if (::bro::util::interrupted() || !document_) return true;
+    // Electron's rule rather than the browser's: a listener that cancels it
+    // cancels the close, and nothing is shown — the app asks its own question
+    // (save / don't save / cancel) and quits with bro.quit() when it is
+    // answered. No listener, or none that cancels, closes as it always has.
+    dom::Event evt("beforeunload", /*bubbles=*/false, /*cancelable=*/true);
+    evt.setIsTrusted(true);
+    dom::dispatchWindowEvent(document_.get(), evt);
+    if (!evt.defaultPrevented()) return true;
+    LOG_INFO("Close refused by the page's beforeunload: it quits itself once its work is saved");
+    requestPresent();  // the page probably put its question up
+    return false;
 }
 
 void WindowHosts::resized(uint32_t sdlId, int w, int h) {
