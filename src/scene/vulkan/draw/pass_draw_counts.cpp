@@ -418,6 +418,20 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     u.o[0] = static_cast<float>(gpu.targets.width());
     u.o[1] = static_cast<float>(gpu.targets.height());
     u.o[2] = frame.view.perspective ? 1.0f : 0.0f;
+    // A shadow page view skips what is narrower than its texel
+    // (instance_cull.bk's too_small): its texel and depth row in place of the
+    // camera's, which only the camera's late cull reads.
+    if (rg.view >= 1 && rg.view != InstanceCullViews::kLate) {
+        const ShadowViewPlan& view = frame.renderer.shadowPlan().views[rg.view - 1];
+        const float texel = view.ortho ? view.texel : view.texelPerMetre;
+        if (view.kind == ShadowViewKind::Pages && texel > 0.0f) {
+            for (int c = 0; c < 4; ++c) u.viewProj[3][c] = view.relViewProj.at(3, c);
+            u.o[0] = texel;
+            u.o[1] = 0.0f;
+            u.o[2] = view.ortho ? 0.0f : 1.0f;
+            u.b[3] = 1;
+        }
+    }
     const render::ComputeBuffer* spheres = d.cullSpheres;
     const uint32_t rows = static_cast<uint32_t>(std::min<VkDeviceSize>(d.instanceCount, spheres->size() / 16));
     const bool counted = d.countBuffer && d.countBuffer->buffer() &&

@@ -33,9 +33,9 @@ struct CullUBO {
     v1: vec4<f32>,
     v2: vec4<f32>,
     v3: vec4<f32>,
-    o: vec4<f32>,    // the depth target's width and height, 1 a perspective view, 0
+    o: vec4<f32>,    // the depth target's width and height, 1 a perspective view, 0 (a shadow page view: its texel, 0, 1 perspective, 0)
     a: vec4<u32>,    // count word (NONE: none), rows, rows' first word, the region's rows' first word
-    b: vec4<u32>,    // the region's indices' first word, commands word, seen's first word (NONE: none), 0
+    b: vec4<u32>,    // the region's indices' first word, commands word, seen's first word (NONE: none), 1: a shadow page view (too_small)
     c: vec4<u32>,    // the pyramid's first level's width and height, its levels, 0
 }
 
@@ -155,11 +155,33 @@ fn in_sight(c: vec3<f32>, r: f32) -> bool {
     return depth >= far;
 }
 
+// A shadow page view's region (b.w != 0): whether the sphere is narrower
+// than MIN_TEXELS of the view's texels, where it would cast a speck the
+// shadow's filter loses. `o.x` the view's texel (m), or for a perspective
+// view (o.z) its texel a metre from the light, scaled by the sphere's depth
+// (v3: the view's last row, relative to the eye). A city's rubble, a few
+// hundred thousand pieces, was drawn into every coarse page of a light that
+// cast it.
+pub const MIN_TEXELS: f32 = 1.0;
+
+fn too_small(c: vec3<f32>, r: f32) -> bool {
+    var texel = u.o.x;
+    if (u.o.z > 0.5) {
+        let w = dot(u.v3.xyz, c) + u.v3.w;
+        if (w <= r) { return false; }
+        texel = texel * (w - r);
+    }
+    return 2.0 * r < MIN_TEXELS * texel;
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn instance_cull() {
     let k = global_id().x;
     let s = in_view(k);
     if (s.w < 0.0) {
+        return;
+    }
+    if (u.b.w != 0u && too_small(s.xyz, s.w)) {
         return;
     }
     if (u.b.z != NONE && seen[(u.b.z as i32) + k] == 0u) {
