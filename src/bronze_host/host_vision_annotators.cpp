@@ -29,9 +29,9 @@ std::vector<uint8_t> toBytes(const std::vector<float>& unit) {
     return out;
 }
 
-// { width, height, <oldKey>: Float32Array, <newKey>: Uint8Array, image }
+// { width, height, <oldKey>: Float32Array, <newKey>: Uint8Array, image, [tensor] }
 Value scalarPlaneResult(int w, int h, const std::vector<float>& plane, const char* oldKey,
-                        const char* newKey) {
+                        const char* newKey, brotensor::Tensor* extraTensor = nullptr) {
     const std::vector<uint8_t> bytes = toBytes(plane);
     ev::Persistent bmp(visionBitmapGrayUnit(plane, w, h, /*invert=*/false));
     ObjectBuilder res;
@@ -46,6 +46,19 @@ Value scalarPlaneResult(int w, int h, const std::vector<float>& plane, const cha
         res.set(newKey, b.get());
     }
     res.set("image", bmp.get());
+    if (extraTensor && !extraTensor->empty()) {
+        ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(*extraTensor)));
+        res.set("tensor", tv.get());
+    }
+    return res.get();
+}
+
+Value tensorOnlyPlaneResult(int w, int h, brotensor::Tensor tensor) {
+    ObjectBuilder res;
+    res.set("width", ev::fromDouble(w));
+    res.set("height", ev::fromDouble(h));
+    ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(tensor)));
+    res.set("tensor", tv.get());
     return res.get();
 }
 
@@ -82,7 +95,12 @@ Value fillAnnotatorInput(AnnotatorInput<WrapperT>& in, WrapperT* w, std::span<co
 // ---------------------------------------------------------------------------
 
 struct HedJob : AnnotatorInput<bvm::HedWrapper> {
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::hed::EdgeMap em;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 // Each detect roots its receiver first: reading the image and the options
@@ -97,15 +115,33 @@ Value hedDetect(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->em = job->w->detector->detect(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->em = job->w->detector->detect(job->input);
+            return;
+        }
+        job->outTensor = job->w->detector->detect_tensor(job->input);
+        job->outH = job->outTensor.rows;
+        job->outW = job->outTensor.cols;
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->em.width = job->outW;
+            job->em.height = job->outH;
+            job->em.edge = job->outTensor.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
     auto build = [job]() -> Value {
-        return scalarPlaneResult(job->em.width, job->em.height, job->em.edge, "edge", "edges");
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            return tensorOnlyPlaneResult(job->outW, job->outH, std::move(job->outTensor));
+        }
+        return scalarPlaneResult(job->em.width, job->em.height, job->em.edge, "edge", "edges",
+                                 job->outMode == bvm::VisionOutputMode::Both ? &job->outTensor : nullptr);
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
@@ -117,7 +153,12 @@ Value hedDetect(Value thisIn, std::span<const Value> args) {
 // ---------------------------------------------------------------------------
 
 struct LineartJob : AnnotatorInput<bvm::LineartWrapper> {
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::lineart::LineMap lm;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 Value lineartDetect(Value thisIn, std::span<const Value> args) {
@@ -132,15 +173,33 @@ Value lineartDetect(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->lm = job->w->detector->detect(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->lm = job->w->detector->detect(job->input);
+            return;
+        }
+        job->outTensor = job->w->detector->detect_tensor(job->input);
+        job->outH = job->outTensor.rows;
+        job->outW = job->outTensor.cols;
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->lm.width = job->outW;
+            job->lm.height = job->outH;
+            job->lm.line = job->outTensor.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
     auto build = [job]() -> Value {
-        return scalarPlaneResult(job->lm.width, job->lm.height, job->lm.line, "line", "lines");
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            return tensorOnlyPlaneResult(job->outW, job->outH, std::move(job->outTensor));
+        }
+        return scalarPlaneResult(job->lm.width, job->lm.height, job->lm.line, "line", "lines",
+                                 job->outMode == bvm::VisionOutputMode::Both ? &job->outTensor : nullptr);
     };
     auto release = [w]() { visionClearBusy(w); };
     return runVisionOp(onDone, thisVal, std::move(compute), std::move(build),
@@ -284,7 +343,12 @@ Value openposeDetect(Value thisIn, std::span<const Value> args) {
 // ---------------------------------------------------------------------------
 
 struct SegformerJob : AnnotatorInput<bvm::SegformerWrapper> {
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::segformer::SegMap sm;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 Value segformerDetect(Value thisIn, std::span<const Value> args) {
@@ -299,14 +363,43 @@ Value segformerDetect(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "detect")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->sm = job->w->detector->detect(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->sm = job->w->detector->detect(job->input);
+            return;
+        }
+        job->outTensor = job->w->detector->detect_tensor(job->input);
+        job->outH = job->outTensor.rows;
+        job->outW = job->outTensor.cols;
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            brotensor::Tensor host = (job->outTensor.device == brotensor::Device::CPU)
+                                         ? job->outTensor
+                                         : job->outTensor.to(brotensor::Device::CPU);
+            const int32_t* ip = static_cast<const int32_t*>(host.host_raw());
+            const std::size_t hw = static_cast<std::size_t>(job->outW) * static_cast<std::size_t>(job->outH);
+            job->sm.width = job->outW;
+            job->sm.height = job->outH;
+            job->sm.classes.resize(hw);
+            for (std::size_t i = 0; i < hw; ++i) job->sm.classes[i] = static_cast<uint8_t>(ip[i]);
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            ObjectBuilder res;
+            res.set("width", ev::fromDouble(job->outW));
+            res.set("height", ev::fromDouble(job->outH));
+            res.set("numClasses", ev::fromDouble(150));
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+            return res.get();
+        }
         const auto& sm = job->sm;
         ev::Persistent bmp(ev::null());
         if (sm.width > 0 && sm.height > 0 && !sm.classes.empty()) {
@@ -331,6 +424,10 @@ Value segformerDetect(Value thisIn, std::span<const Value> args) {
             res.set("segments", s.get());
         }
         res.set("image", bmp.get());
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+        }
         return res.get();
     };
     auto release = [w]() { visionClearBusy(w); };

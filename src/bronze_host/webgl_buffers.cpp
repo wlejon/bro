@@ -55,6 +55,23 @@ void WebGLContextCell::bindBuffer(double target, Value buf) noexcept {
     if (auto* cl = client(context)) cl->bindBuffer(t, webgl::WebGLBuffer{idOf(buf, WebGLCell::Buffer)});
 }
 
+void WebGLContextCell::bufferSubData(double target, double dstOffset, ev::BufferView data,
+                                     double srcOffset, double length) noexcept {
+    if (!data) return;
+    const size_t elemSize = data.bytesPerElement ? data.bytesPerElement : 1;
+    const size_t elemCount = data.byteLength / elemSize;
+    size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    if (off > elemCount) off = elemCount;
+    size_t count = elemCount - off;
+    if (!std::isnan(length)) {
+        size_t l = static_cast<size_t>(webglU32(length));
+        if (l < count) count = l;
+    }
+    if (auto* cl = client(context))
+        cl->bufferSubData(webglU32(target), static_cast<GLintptr>(webglI64(dstOffset)),
+                          static_cast<GLsizeiptr>(count * elemSize), data.data + off * elemSize);
+}
+
 void WebGLContextCell::copyBufferSubData(double readTarget, double writeTarget, double readOffset,
                                          double writeOffset, double size) noexcept {
     if (auto* cl = client(context))
@@ -110,6 +127,48 @@ void WebGLContextCell::vertexAttribDivisor(double index, double divisor) noexcep
 void WebGLContextCell::vertexAttribI4i(double index, double x, double y, double z, double w) noexcept {
     if (auto* cl = client(context))
         cl->vertexAttribI4i(webglU32(index), webglI32(x), webglI32(y), webglI32(z), webglI32(w));
+}
+
+void WebGLContextCell::vertexAttribI4iv(double index, ev::Int32List data) noexcept {
+    if (!data || data.count < 4) return;
+    if (auto* cl = client(context)) cl->vertexAttribI4iv(webglU32(index), data.data, 4);
+}
+
+void WebGLContextCell::vertexAttribI4uiv(double index, ev::Uint32List data) noexcept {
+    if (!data || data.count < 4) return;
+    if (auto* cl = client(context)) cl->vertexAttribI4uiv(webglU32(index), data.data, 4);
+}
+
+namespace {
+
+template <typename Fn>
+inline void dispatchAttribFv(webgl::WebGL2RenderingContext* context, double index, ev::Float32List data,
+                             double srcOffset, double srcLength, size_t comps, Fn fn) noexcept {
+    if (!data) return;
+    size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    if (off > data.count) return;
+    size_t count = data.count - off;
+    if (!std::isnan(srcLength)) {
+        size_t l = static_cast<size_t>(webglU32(srcLength));
+        if (l > 0 && l < count) count = l;
+    }
+    auto* cl = client(context);
+    if (cl && count >= comps) (cl->*fn)(webglU32(index), data.data + off, comps);
+}
+
+}  // namespace
+
+void WebGLContextCell::vertexAttrib1fv(double index, ev::Float32List d, double o, double l) noexcept {
+    dispatchAttribFv(context, index, d, o, l, 1, &webgl::WebGLClient::vertexAttrib1fv);
+}
+void WebGLContextCell::vertexAttrib2fv(double index, ev::Float32List d, double o, double l) noexcept {
+    dispatchAttribFv(context, index, d, o, l, 2, &webgl::WebGLClient::vertexAttrib2fv);
+}
+void WebGLContextCell::vertexAttrib3fv(double index, ev::Float32List d, double o, double l) noexcept {
+    dispatchAttribFv(context, index, d, o, l, 3, &webgl::WebGLClient::vertexAttrib3fv);
+}
+void WebGLContextCell::vertexAttrib4fv(double index, ev::Float32List d, double o, double l) noexcept {
+    dispatchAttribFv(context, index, d, o, l, 4, &webgl::WebGLClient::vertexAttrib4fv);
 }
 
 void WebGLContextCell::vertexAttribI4ui(double index, double x, double y, double z, double w) noexcept {
@@ -189,26 +248,7 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
         return ev::undefined();
     });
 
-    b.raw("bufferSubData", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        GLenum target = u32At(a, 0);
-        GLintptr dstOffset = static_cast<GLintptr>(i64At(a, 1));
-        const uint8_t* data = nullptr;
-        size_t len = 0, elemSize = 1;
-        if (bufferBytes(argAt(a, 2), &data, &len, &elemSize)) {
-            size_t elemCount = len / elemSize;
-            size_t srcOffset = static_cast<size_t>(u32At(a, 3));
-            if (srcOffset > elemCount) srcOffset = elemCount;
-            size_t count = elemCount - srcOffset;
-            if (a.size() >= 5 && !ev::isUndefined(a[4])) {
-                size_t l = static_cast<size_t>(u32At(a, 4));
-                if (l < count) count = l;
-            }
-            if (auto* cl = client(c))
-                cl->bufferSubData(target, dstOffset, static_cast<GLsizeiptr>(count * elemSize),
-                                  data + srcOffset * elemSize);
-        }
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::bufferSubData>("bufferSubData", 3);
 
     b.template method<&WebGLContextCell::copyBufferSubData>("copyBufferSubData");
 
@@ -313,55 +353,17 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
     b.template method<&WebGLContextCell::vertexAttribDivisor>("vertexAttribDivisor");
     b.template method<&WebGLContextCell::vertexAttribI4i>("vertexAttribI4i");
     b.template method<&WebGLContextCell::vertexAttribI4ui>("vertexAttribI4ui");
-    b.raw("vertexAttribI4iv", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<int32_t, 16> storage;
-        const int32_t* data = nullptr;
-        size_t count = 0;
-        if (int32Data(argAt(a, 1), storage, &data, &count) && count >= 4) {
-            if (auto* cl = client(c)) cl->vertexAttribI4iv(u32At(a, 0), data, 4);
-        }
-        return ev::undefined();
-    });
-    b.raw("vertexAttribI4uiv", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<uint32_t, 16> storage;
-        const uint32_t* data = nullptr;
-        size_t count = 0;
-        if (uint32Data(argAt(a, 1), storage, &data, &count) && count >= 4) {
-            if (auto* cl = client(c)) cl->vertexAttribI4uiv(u32At(a, 0), data, 4);
-        }
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::vertexAttribI4iv>("vertexAttribI4iv", 2);
+    b.template method<&WebGLContextCell::vertexAttribI4uiv>("vertexAttribI4uiv", 2);
 
     b.template method<&WebGLContextCell::vertexAttrib1f>("vertexAttrib1f");
     b.template method<&WebGLContextCell::vertexAttrib2f>("vertexAttrib2f");
     b.template method<&WebGLContextCell::vertexAttrib3f>("vertexAttrib3f");
     b.template method<&WebGLContextCell::vertexAttrib4f>("vertexAttrib4f");
-
-    auto defAttribFv = [&](const char* name, size_t comps,
-                           void (webgl::WebGLClient::*fn)(GLuint, const GLfloat*, size_t)) {
-        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-            SmallBuffer<float, 16> storage;
-            const float* p = nullptr;
-            size_t n = 0;
-            if (floatData(argAt(a, 1), storage, &p, &n)) {
-                size_t srcOffset = hasArg(a, 2) ? static_cast<size_t>(u32At(a, 2)) : 0;
-                if (srcOffset <= n) {
-                    size_t count = n - srcOffset;
-                    if (hasArg(a, 3)) {
-                        size_t l = static_cast<size_t>(u32At(a, 3));
-                        if (l > 0 && l < count) count = l;
-                    }
-                    auto* cl = client(c);
-                    if (cl && count >= comps) (cl->*fn)(u32At(a, 0), p + srcOffset, comps);
-                }
-            }
-            return ev::undefined();
-        });
-    };
-    defAttribFv("vertexAttrib1fv", 1, &webgl::WebGLClient::vertexAttrib1fv);
-    defAttribFv("vertexAttrib2fv", 2, &webgl::WebGLClient::vertexAttrib2fv);
-    defAttribFv("vertexAttrib3fv", 3, &webgl::WebGLClient::vertexAttrib3fv);
-    defAttribFv("vertexAttrib4fv", 4, &webgl::WebGLClient::vertexAttrib4fv);
+    b.template method<&WebGLContextCell::vertexAttrib1fv>("vertexAttrib1fv", 2);
+    b.template method<&WebGLContextCell::vertexAttrib2fv>("vertexAttrib2fv", 2);
+    b.template method<&WebGLContextCell::vertexAttrib3fv>("vertexAttrib3fv", 2);
+    b.template method<&WebGLContextCell::vertexAttrib4fv>("vertexAttrib4fv", 2);
 }
 
 template void installWebGLBuffers<&g_webgl2RenderingContextClass>(WebGLProtoBinder<&g_webgl2RenderingContextClass>&);

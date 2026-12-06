@@ -116,6 +116,12 @@ void HostCanvas2DCell::reset() noexcept {
     if (auto* cs = scene()) cs->reset();
 }
 
+void HostCanvas2DCell::polyline(ev::Float32List pts) noexcept {
+    auto* cs = scene();
+    if (!cs || !pts || pts.count < 2) return;
+    cs->polyline(pts.data, static_cast<int>(pts.count / 2));
+}
+
 void HostCanvas2DCell::fillRect(double x, double y, double w, double h) noexcept {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) return;
     if (auto* cs = scene()) {
@@ -290,32 +296,7 @@ void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
     cls.method<&HostCanvas2DCell::bezierCurveTo>("bezierCurveTo");
     cls.method<&HostCanvas2DCell::quadraticCurveTo>("quadraticCurveTo");
     cls.method<&HostCanvas2DCell::ellipse>("ellipse");
-
-    cls.rawMethod("polyline", 1, [](Value self, std::span<const Value> a) -> Value {
-        auto* cell = unwrapCanvas2D(self);
-        if (!cell) return ev::throwTypeError("Illegal invocation");
-        auto* cs = cell->scene();
-        if (!cs || a.empty()) return ev::undefined();
-        auto tinfo = ev::typedArrayInfo(a[0]);
-        if (tinfo.data && tinfo.byteLength >= sizeof(float) * 2) {
-            int numPoints = static_cast<int>(tinfo.byteLength / (sizeof(float) * 2));
-            cs->polyline(reinterpret_cast<const float*>(tinfo.data), numPoints);
-            return ev::undefined();
-        }
-        if (ev::isObject(a[0])) {
-            uint32_t len = 0;
-            if (lengthWithin(ev::toDouble(ev::getProperty(a[0], "length")), kMaxHostListLength, len) &&
-                len >= 2) {
-                std::vector<float> pts;
-                pts.reserve(len);
-                for (uint32_t i = 0; i < len; ++i) {
-                    pts.push_back(static_cast<float>(ev::toDouble(ev::getElement(a[0], i))));
-                }
-                cs->polyline(pts.data(), static_cast<int>(pts.size() / 2));
-            }
-        }
-        return ev::undefined();
-    });
+    cls.method<&HostCanvas2DCell::polyline>("polyline", 1);
 }
 
 }  // namespace bro::bronze_host

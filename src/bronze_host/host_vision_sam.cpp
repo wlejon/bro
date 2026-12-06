@@ -143,7 +143,10 @@ struct SamSegmentJob {
     std::vector<int> labels;
     std::vector<std::array<float, 4>> boxes;
     bool multimask = true;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::sam::Segmentation seg;
+    brovisionml::sam::DeviceSegmentation dseg;
 };
 
 Value samSegment(Value thisIn, std::span<const Value> args) {
@@ -181,14 +184,48 @@ Value samSegment(Value thisIn, std::span<const Value> args) {
     }
 
     BRO_VISION_BEGIN(w, "segment")
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
+    job->isAsync = ev::isFunction(onDone);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->seg = job->w->sam->segment(job->points, job->labels, job->boxes, job->multimask);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->seg = job->w->sam->segment(job->points, job->labels, job->boxes, job->multimask);
+            return;
+        }
+        job->dseg = job->w->sam->segment_tensor(job->points, job->labels, job->boxes, job->multimask);
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->seg.num = job->dseg.num;
+            job->seg.width = job->dseg.width;
+            job->seg.height = job->dseg.height;
+            job->seg.iou = job->dseg.iou;
+            job->seg.logits = job->dseg.logits.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
 
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            const auto& dseg = job->dseg;
+            ObjectBuilder res;
+            res.set("num", ev::fromDouble(dseg.num));
+            res.set("width", ev::fromDouble(dseg.width));
+            res.set("height", ev::fromDouble(dseg.height));
+            res.set("best", ev::fromDouble(dseg.num > 0 ? dseg.best() : 0));
+            {
+                ev::Persistent ious(hostArrayOf(dseg.iou.size(), [&dseg](std::size_t i) {
+                    return ev::fromDouble(dseg.iou[i]);
+                }));
+                res.set("iou", ious.get());
+                res.set("iouScores", ious.get());
+            }
+            {
+                ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->dseg.logits)));
+                res.set("tensor", tv.get());
+            }
+            return res.get();
+        }
         const auto& seg = job->seg;
         const std::size_t plane =
             static_cast<std::size_t>(seg.width) * static_cast<std::size_t>(seg.height);
@@ -218,6 +255,10 @@ Value samSegment(Value thisIn, std::span<const Value> args) {
         res.set("height", ev::fromDouble(seg.height));
         res.set("best", ev::fromDouble(seg.num > 0 ? seg.best() : 0));
         res.set("masks", masks.get());
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->dseg.logits)));
+            res.set("tensor", tv.get());
+        }
         return res.get();
     };
 

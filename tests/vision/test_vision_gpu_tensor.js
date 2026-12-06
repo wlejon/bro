@@ -111,9 +111,61 @@ if (!bro.vision || bro.vision.available === false) {
             if (d > maxDiff) maxDiff = d;
         }
         assert(maxDiff < 1e-3, 'sync and async GPU tensor depth match (maxDiff=' + maxDiff + ')');
+
+        // 2b. Full zero-copy GPU closed loop:
+        //     scene.captureTensor() -> depth.estimate({ output: 'tensor' }) (sync + async)
+        //     -> bro.kernel.dispatchTensors() consuming output GpuTensor directly on GPU
+        const tSync = depth.estimate({ tensor: capF32.tensor, width: W, height: H }, { output: 'tensor' });
+        assert(tSync && tSync.width === W && tSync.height === H, 'sync output:tensor dims');
+        assert(tSync.depth === undefined && tSync.image === undefined && tSync.gray === undefined,
+               'sync output:tensor performs zero host array/bitmap creation');
+        assert(tSync.tensor && tSync.tensor.rows === H && tSync.tensor.cols === W,
+               'sync output:tensor GpuTensor shape: ' + (tSync.tensor && tSync.tensor.rows + 'x' + tSync.tensor.cols));
+
+        const tBoth = depth.estimate({ tensor: capF32.tensor, width: W, height: H }, { output: 'both' });
+        assert(tBoth && tBoth.depth instanceof Float32Array && tBoth.depth.length === W * H &&
+               tBoth.image instanceof ImageBitmap && tBoth.tensor &&
+               tBoth.tensor.rows === H && tBoth.tensor.cols === W,
+               'sync output:both returns depth, image, and GpuTensor');
+
+        let tAsyncRes = null, tAsyncInfo = null;
+        depth.estimate({ tensor: capF32.tensor, width: W, height: H }, {
+            output: 'tensor',
+            onDone(res, info) {
+                tAsyncRes = res;
+                tAsyncInfo = info;
+            },
+        });
+        pump(() => tAsyncInfo !== null, 120000, 'async output:tensor depth.estimate');
+        assert(!tAsyncInfo.error && !tAsyncInfo.cancelled,
+               'async output:tensor succeeded: ' + JSON.stringify(tAsyncInfo));
+        assert(tAsyncRes && tAsyncRes.tensor && tAsyncRes.depth === undefined && tAsyncRes.image === undefined &&
+               tAsyncRes.tensor.rows === H && tAsyncRes.tensor.cols === W,
+               'async output:tensor returned GpuTensor without host readback');
+
+        // Dispatch a 2D Brass compute kernel directly over the async worker's GPU depth tensor
+        const closedLoopMod = bro.kernel.compile(`
+            @kernel @grid(2)
+            fn k_scale_depth(g: grid<2>, out: rw_store<f32, 2>, inp: store<f32, 2>, scale: f32, bias: f32) {
+                let x = g.x();
+                let y = g.y();
+                out[x, y] = inp[x, y] * scale + bias;
+            }
+        `, { file: 'vision_depth_closed_loop.bk' });
+        const outGpu = bro.tensor.createTensor(H, W);
+        bro.kernel.dispatchTensors(closedLoopMod.kernel('k_scale_depth'), [W, H], outGpu, tAsyncRes.tensor, 2.0, 0.25);
+        const outHost = outGpu.download();
+        let closedMaxDiff = 0;
+        for (let i = 0; i < rF32.depth.length; i++) {
+            const want = rF32.depth[i] * 2.0 + 0.25;
+            const d = Math.abs(outHost[i] - want);
+            if (d > closedMaxDiff) closedMaxDiff = d;
+        }
+        assert(closedMaxDiff < 1e-3, 'zero-copy GPU closed loop matches host depth (maxDiff=' + closedMaxDiff + ')');
+
         if (depth.dispose) depth.dispose();
 
-        // 3. Optional DINOv3 check: ImageBitmap forwarding + GPU tensor input
+        // 3. Optional DINOv3 check: ImageBitmap forwarding + GPU tensor input & output:'tensor'
         const dinoPath = DIR + '/dinov3/model.safetensors';
         if (fs.existsSync(dinoPath)) {
             const dino = bro.vision.loadDinov3(dinoPath);
@@ -121,6 +173,10 @@ if (!bro.vision || bro.vision.available === false) {
             assert(eTensor && eTensor.features instanceof Float32Array && eTensor.features.length > 0 &&
                    eTensor.tokens > 0 && eTensor.dim > 0,
                    'dinov3 GPU tensor encode returned features');
+            const eGpu = dino.encode({ tensor: capF32.tensor, width: W, height: H }, { output: 'tensor' });
+            assert(eGpu && eGpu.features === undefined && eGpu.tensor &&
+                   eGpu.tensor.rows === eGpu.tokens && eGpu.tensor.cols === eGpu.dim,
+                   'dinov3 output:tensor returned GpuTensor directly');
             const eBmp = dino.encode(rF32.image);
             assert(eBmp && eBmp.features instanceof Float32Array &&
                    eBmp.features.length === eTensor.features.length,

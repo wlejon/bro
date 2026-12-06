@@ -82,6 +82,7 @@ struct HostCanvas2DCell {
     void rotate(double angle) noexcept;
     void transform(double a, double b, double c, double d, double e, double f) noexcept;
     void resetTransform() noexcept;
+    void polyline(bronze::embed::Float32List pts) noexcept;
 };
 
 extern HostClass g_canvas2DContextClass;

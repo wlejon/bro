@@ -18,6 +18,9 @@
 // the HostClass handles, readImageInput and the make*Array helpers.
 #include "host_vision_internal.h"
 
+#include <brotensor/api.h>
+#include <brotensor/runtime.h>
+
 #include <cstdint>
 #include <span>
 #include <string>
@@ -79,6 +82,15 @@ inline bool visionFloatsOpt(Value opts, const char* key, std::vector<float>& out
 // The two-line guard every wrapped op opens with: refuse a second op while
 // one is in flight on the same model. The worker reads the model's own workspace, so overlapping calls on
 // one model are two threads in one brotensor arena.
+// Flushes a background VisionJob worker's GPU stream before handing a newly
+// produced device-resident Tensor back to the JS thread for wrapping and
+// downstream kernel consumption.
+inline void syncVisionOutputFromWorker(bool isAsync, brotensor::Device dev) {
+    if (isAsync && dev.is_gpu()) {
+        brotensor::sync(dev);
+    }
+}
+
 #define BRO_VISION_BEGIN(modelPtr, opName)                                     \
     if (!visionMarkBusy(modelPtr)) {                                           \
         return ev::throwError(opName                                           \

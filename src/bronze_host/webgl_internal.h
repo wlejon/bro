@@ -206,6 +206,8 @@ struct WebGLContextCell {
 
     // Buffers, VAOs, vertex attributes (webgl_buffers.cpp)
     void bindBuffer(double target, Value buf) noexcept;
+    void bufferSubData(double target, double dstOffset, ev::BufferView data, double srcOffset,
+                       double length) noexcept;
     void copyBufferSubData(double readTarget, double writeTarget, double readOffset, double writeOffset,
                            double size) noexcept;
     void bindBufferBase(double target, double index, Value buf) noexcept;
@@ -219,12 +221,18 @@ struct WebGLContextCell {
     void vertexAttribDivisor(double index, double divisor) noexcept;
     void vertexAttribI4i(double index, double x, double y, double z, double w) noexcept;
     void vertexAttribI4ui(double index, double x, double y, double z, double w) noexcept;
+    void vertexAttribI4iv(double index, ev::Int32List data) noexcept;
+    void vertexAttribI4uiv(double index, ev::Uint32List data) noexcept;
     void vertexAttrib1f(double index, double x) noexcept;
     void vertexAttrib2f(double index, double x, double y) noexcept;
     void vertexAttrib3f(double index, double x, double y, double z) noexcept;
     void vertexAttrib4f(double index, double x, double y, double z, double w) noexcept;
+    void vertexAttrib1fv(double index, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void vertexAttrib2fv(double index, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void vertexAttrib3fv(double index, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void vertexAttrib4fv(double index, ev::Float32List data, double srcOffset, double srcLength) noexcept;
 
-    // Shaders, programs, scalar uniforms (webgl_shaders.cpp)
+    // Shaders, programs, scalar/vector/matrix uniforms (webgl_shaders.cpp)
     void useProgram(Value prog) noexcept;
     void uniformBlockBinding(Value prog, double blockIndex, double blockBinding) noexcept;
     void uniform1f(Value loc, double x) noexcept;
@@ -239,6 +247,27 @@ struct WebGLContextCell {
     void uniform2ui(Value loc, double x, double y) noexcept;
     void uniform3ui(Value loc, double x, double y, double z) noexcept;
     void uniform4ui(Value loc, double x, double y, double z, double w) noexcept;
+    void uniform1fv(Value loc, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniform2fv(Value loc, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniform3fv(Value loc, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniform4fv(Value loc, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniform1iv(Value loc, ev::Int32List data, double srcOffset, double srcLength) noexcept;
+    void uniform2iv(Value loc, ev::Int32List data, double srcOffset, double srcLength) noexcept;
+    void uniform3iv(Value loc, ev::Int32List data, double srcOffset, double srcLength) noexcept;
+    void uniform4iv(Value loc, ev::Int32List data, double srcOffset, double srcLength) noexcept;
+    void uniform1uiv(Value loc, ev::Uint32List data, double srcOffset, double srcLength) noexcept;
+    void uniform2uiv(Value loc, ev::Uint32List data, double srcOffset, double srcLength) noexcept;
+    void uniform3uiv(Value loc, ev::Uint32List data, double srcOffset, double srcLength) noexcept;
+    void uniform4uiv(Value loc, ev::Uint32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix2fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix3fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix4fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix2x3fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix3x2fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix2x4fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix4x2fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix3x4fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
+    void uniformMatrix4x3fv(Value loc, bool transpose, ev::Float32List data, double srcOffset, double srcLength) noexcept;
 
     // Textures & samplers (webgl_textures.cpp)
     void activeTexture(double texture) noexcept;
@@ -265,9 +294,16 @@ struct WebGLContextCell {
     void framebufferTextureLayer(double target, double attachment, Value tex, double level, double layer) noexcept;
     void framebufferRenderbuffer(double target, double attachment, double rbTarget, Value rb) noexcept;
     void readBuffer(double src) noexcept;
+    void drawBuffers(ev::Uint32List buffers) noexcept;
+    void clearBufferfv(double buffer, double drawbuffer, ev::Float32List values, double srcOffset) noexcept;
+    void clearBufferiv(double buffer, double drawbuffer, ev::Int32List values, double srcOffset) noexcept;
+    void clearBufferuiv(double buffer, double drawbuffer, ev::Uint32List values, double srcOffset) noexcept;
     void clearBufferfi(double buffer, double drawbuffer, double depth, double stencil) noexcept;
     void blitFramebuffer(double srcX0, double srcY0, double srcX1, double srcY1, double dstX0, double dstY0,
                          double dstX1, double dstY1, double mask, double filter) noexcept;
+    void invalidateFramebuffer(double target, ev::Uint32List attachments) noexcept;
+    void invalidateSubFramebuffer(double target, ev::Uint32List attachments, double x, double y,
+                                  double width, double height) noexcept;
     void bindRenderbuffer(double target, Value rb) noexcept;
     void renderbufferStorage(double target, double internalformat, double width, double height) noexcept;
     void renderbufferStorageMultisample(double target, double samples, double internalformat, double width,
@@ -333,9 +369,9 @@ struct WebGLProtoBinder {
     bool webgl1 = false;
 
     template <auto MethodPtr>
-    void method(const char* name) {
+    void method(const char* name, int32_t jsLengthOverride = -1) {
         if (webgl1 && isWebGL2OnlyName(name)) return;
-        cls.template method<MethodPtr>(name);
+        cls.template method<MethodPtr>(name, jsLengthOverride);
     }
 
     template <auto GetPtr>

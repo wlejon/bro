@@ -28,7 +28,12 @@ struct DepthJob {
     bvm::DepthEstimatorWrapper* w = nullptr;
     brovisionml::ImageInput input;
     bool invert = false;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::depth::DepthMap dm;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 // Each op roots its receiver first: reading the image and the options
@@ -62,15 +67,37 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "estimate")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->dm = job->w->estimator->estimate(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->dm = job->w->estimator->estimate(job->input);
+            return;
+        }
+        job->outTensor = job->w->estimator->estimate_tensor(job->input);
+        job->outH = job->outTensor.rows;
+        job->outW = job->outTensor.cols;
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->dm.width = job->outW;
+            job->dm.height = job->outH;
+            job->dm.depth = job->outTensor.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
 
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            ObjectBuilder res;
+            res.set("width", ev::fromDouble(job->outW));
+            res.set("height", ev::fromDouble(job->outH));
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+            return res.get();
+        }
         const auto& dm = job->dm;
         float lo = 0.0f;
         float hi = 1.0f;
@@ -101,6 +128,10 @@ Value depthEstimate(Value thisIn, std::span<const Value> args) {
         res.set("min", ev::fromDouble(lo));
         res.set("max", ev::fromDouble(hi));
         res.set("image", bmp.get());
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+        }
         return res.get();
     };
 
@@ -122,7 +153,12 @@ struct NormalJob {
     float fy = 0.0f;
     float cx = 0.0f;
     float cy = 0.0f;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::dsine::NormalMap nm;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 Value normalEstimate(Value thisIn, std::span<const Value> args) {
@@ -167,17 +203,43 @@ Value normalEstimate(Value thisIn, std::span<const Value> args) {
     ev::Persistent inputKeep(inputKeepRaw);
 
     BRO_VISION_BEGIN(w, "estimate")
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->w->device);
-        job->nm = job->hasIntrinsics
-                      ? job->w->estimator->estimate(job->input, job->fx, job->fy, job->cx, job->cy)
-                      : job->w->estimator->estimate(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->nm = job->hasIntrinsics
+                          ? job->w->estimator->estimate(job->input, job->fx, job->fy, job->cx, job->cy)
+                          : job->w->estimator->estimate(job->input);
+            return;
+        }
+        job->outW = job->input.width;
+        job->outH = job->input.height;
+        job->outTensor = job->hasIntrinsics
+                             ? job->w->estimator->estimate_tensor(job->input, job->fx, job->fy, job->cx, job->cy)
+                             : job->w->estimator->estimate_tensor(job->input);
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->nm.width = job->outW;
+            job->nm.height = job->outH;
+            job->nm.normals = job->outTensor.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
 
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            ObjectBuilder res;
+            res.set("width", ev::fromDouble(job->outW));
+            res.set("height", ev::fromDouble(job->outH));
+            res.set("channels", ev::fromDouble(3));
+            res.set("layout", ev::fromUtf8("nchw"));
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+            return res.get();
+        }
         const auto& nm = job->nm;
         ev::Persistent bmp(visionBitmapNormals(nm.normals, nm.width, nm.height));
         ObjectBuilder res;
@@ -191,6 +253,10 @@ Value normalEstimate(Value thisIn, std::span<const Value> args) {
             res.set("normal", n.get());
         }
         res.set("image", bmp.get());
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+        }
         return res.get();
     };
 

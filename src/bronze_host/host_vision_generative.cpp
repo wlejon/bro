@@ -36,7 +36,12 @@ struct BirefnetJob {
     brovisionml::ImageInput input;
     int modelSize = 1024;
     bool live = false;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     brovisionml::birefnet::Matte matte;
+    brotensor::Tensor outTensor;
+    int outW = 0;
+    int outH = 0;
 };
 
 // Each op roots its receiver first: reading the inputs and the options
@@ -68,22 +73,52 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
     job->live = w->loaded && w->net;
 
     BRO_VISION_BEGIN(w, "removeBackground")
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
-    if (ev::isFunction(onDone)) syncVisionInputForWorker(job->input);
+    job->isAsync = ev::isFunction(onDone);
+    if (job->isAsync) syncVisionInputForWorker(job->input);
 
     auto compute = [job](const std::atomic<bool>&) {
         job->matte.width = job->input.width;
         job->matte.height = job->input.height;
+        job->outW = job->input.width;
+        job->outH = job->input.height;
         if (!job->live) {
-            job->matte.alpha.assign(
-                static_cast<std::size_t>(job->input.width) * job->input.height, 0.0f);
+            if (job->outMode != bvm::VisionOutputMode::Tensor) {
+                job->matte.alpha.assign(
+                    static_cast<std::size_t>(job->input.width) * job->input.height, 0.0f);
+            }
+            if (job->outMode != bvm::VisionOutputMode::Host) {
+                job->outTensor = brotensor::Tensor::zeros_on(job->w->device, job->input.height, job->input.width);
+                syncVisionOutputFromWorker(job->isAsync, job->w->device);
+            }
             return;
         }
         brotensor::DeviceScope scope(job->w->device);
-        job->matte = job->w->net->removeBackground(job->input, job->modelSize);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->matte = job->w->net->removeBackground(job->input, job->modelSize);
+            return;
+        }
+        job->outTensor = job->w->net->removeBackgroundTensor(job->input, job->modelSize);
+        job->outH = job->outTensor.rows;
+        job->outW = job->outTensor.cols;
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->matte.width = job->outW;
+            job->matte.height = job->outH;
+            job->matte.alpha = job->outTensor.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->w->device);
     };
 
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            ObjectBuilder res;
+            res.set("width", ev::fromDouble(job->outW));
+            res.set("height", ev::fromDouble(job->outH));
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+            return res.get();
+        }
         const auto& m = job->matte;
         std::vector<uint8_t> bytes(m.alpha.size());
         for (std::size_t i = 0; i < m.alpha.size(); ++i) {
@@ -116,6 +151,10 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
         }
         res.set("matte", matteBmp.get());
         res.set("image", cutBmp.get());
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->outTensor)));
+            res.set("tensor", tv.get());
+        }
         return res.get();
     };
 
@@ -132,6 +171,8 @@ Value birefnetRemoveBackground(Value thisIn, std::span<const Value> args) {
 // lossCurve], image } — the sibling's sg3Result with the bitmap put back.
 struct Sg3Out {
     sg3::Image img;
+    brotensor::Tensor tensor;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
     int64_t seed = -1;
     std::vector<float> ws;
     bool hasLoss = false;
@@ -139,7 +180,28 @@ struct Sg3Out {
     std::vector<float> lossCurve;
 };
 
-Value sg3Result(const bvm::StyleGAN3Wrapper& w, const Sg3Out& out) {
+Value sg3Result(const bvm::StyleGAN3Wrapper& w, Sg3Out& out) {
+    if (out.outMode == bvm::VisionOutputMode::Tensor) {
+        out.tensor.rows = w.imgChannels;
+        out.tensor.cols = w.imgResolution * w.imgResolution;
+        ObjectBuilder res;
+        res.set("width", ev::fromDouble(w.imgResolution));
+        res.set("height", ev::fromDouble(w.imgResolution));
+        res.set("channels", ev::fromDouble(w.imgChannels));
+        res.set("layout", ev::fromUtf8("nchw"));
+        if (out.seed >= 0) res.set("seed", ev::fromDouble(static_cast<double>(out.seed)));
+        if (!out.ws.empty()) {
+            {
+                ev::Persistent wv(bvm::makeFloat32Array(out.ws.data(), out.ws.size()));
+                res.set("w", wv.get());
+            }
+            res.set("numWs", ev::fromDouble(w.numWs));
+            res.set("wDim", ev::fromDouble(w.wDim));
+        }
+        ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(out.tensor)));
+        res.set("tensor", tv.get());
+        return res.get();
+    }
     ev::Persistent bmp(visionBitmapRGB(out.img.rgb.data(), out.img.width, out.img.height));
     ObjectBuilder res;
     {
@@ -164,6 +226,12 @@ Value sg3Result(const bvm::StyleGAN3Wrapper& w, const Sg3Out& out) {
         res.set("lossCurve", lc.get());
     }
     res.set("image", bmp.get());
+    if (out.outMode == bvm::VisionOutputMode::Both && !out.tensor.empty()) {
+        out.tensor.rows = w.imgChannels;
+        out.tensor.cols = w.imgResolution * w.imgResolution;
+        ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(out.tensor)));
+        res.set("tensor", tv.get());
+    }
     return res.get();
 }
 
@@ -179,6 +247,7 @@ struct Sg3Job {
     float psi = 1.0f;
     int cutoff = -1;
     bool returnLatents = false;
+    bool isAsync = false;
     // invert
     brovisionml::ImageInput input;
     int steps = 350;
@@ -224,7 +293,9 @@ Value sgGenerate(Value thisIn, std::span<const Value> args) {
     }
 
     BRO_VISION_BEGIN(w, "generate")
+    job->out.outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
+    job->isAsync = ev::isFunction(onDone);
 
     auto compute = [job](const std::atomic<bool>&) {
         auto* g = job->w;
@@ -233,12 +304,20 @@ Value sgGenerate(Value thisIn, std::span<const Value> args) {
         for (int i = 0; i < g->zDim; ++i) zt[i] = job->z[static_cast<std::size_t>(i)];
         if (g->device != brotensor::Device::CPU) zt = zt.to(g->device);
         brotensor::Tensor ws = g->generator->map(zt, job->psi, job->cutoff);
-        job->out.img = g->generator->render(ws);
         job->out.seed = job->seed;
         if (job->returnLatents) {
             brotensor::Tensor wc = ws.to(brotensor::Device::CPU);
             const float* p = wc.host_f32();
             job->out.ws.assign(p, p + static_cast<std::size_t>(g->numWs) * g->wDim);
+        }
+        if (job->out.outMode == bvm::VisionOutputMode::Host) {
+            job->out.img = g->generator->render(ws);
+        } else {
+            job->out.tensor = g->generator->synthesize(ws);
+            if (job->out.outMode == bvm::VisionOutputMode::Both) {
+                job->out.img = g->generator->to_image(job->out.tensor);
+            }
+            syncVisionOutputFromWorker(job->isAsync, g->device);
         }
     };
     auto build = [job]() -> Value { return sg3Result(*job->w, job->out); };
@@ -277,7 +356,9 @@ Value sgSynthesize(Value thisIn, std::span<const Value> args) {
 
     BRO_VISION_BEGIN(w, "synthesize")
     ev::Persistent optsRoot(args.size() > 1 ? args[1] : ev::undefined());
+    job->out.outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
+    job->isAsync = ev::isFunction(onDone);
 
     auto compute = [job](const std::atomic<bool>&) {
         auto* g = job->w;
@@ -291,8 +372,16 @@ Value sgSynthesize(Value thisIn, std::span<const Value> args) {
             }
         }
         if (g->device != brotensor::Device::CPU) ws = ws.to(g->device);
-        job->out.img = g->generator->render(ws);
         job->out.seed = -1;
+        if (job->out.outMode == bvm::VisionOutputMode::Host) {
+            job->out.img = g->generator->render(ws);
+        } else {
+            job->out.tensor = g->generator->synthesize(ws);
+            if (job->out.outMode == bvm::VisionOutputMode::Both) {
+                job->out.img = g->generator->to_image(job->out.tensor);
+            }
+            syncVisionOutputFromWorker(job->isAsync, g->device);
+        }
     };
     auto build = [job]() -> Value { return sg3Result(*job->w, job->out); };
     auto release = [w]() { visionClearBusy(w); };

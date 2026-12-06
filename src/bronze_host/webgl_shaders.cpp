@@ -89,6 +89,112 @@ void WebGLContextCell::uniformBlockBinding(Value prog, double blockIndex, double
                                 webglU32(blockIndex), webglU32(blockBinding));
 }
 
+namespace {
+
+template <typename ElemT, typename ListT, typename Fn>
+inline void dispatchUniformVec(webgl::WebGL2RenderingContext* context, Value loc, ListT data,
+                               double srcOffset, double srcLength, size_t comps, Fn fn) noexcept {
+    if (!data) return;
+    size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    if (off > data.count) off = data.count;
+    size_t count = data.count - off;
+    if (!std::isnan(srcLength)) {
+        size_t l = static_cast<size_t>(webglU32(srcLength));
+        if (l > 0 && l < count) count = l;
+    }
+    auto* cl = client(context);
+    const size_t uniforms = count / comps;
+    if (cl && uniforms > 0)
+        (cl->*fn)(locOf(loc), static_cast<GLsizei>(uniforms),
+                  reinterpret_cast<const ElemT*>(data.data + off), uniforms * comps);
+}
+
+template <typename Fn>
+inline void dispatchUniformMat(webgl::WebGL2RenderingContext* context, Value loc, bool transpose,
+                               ev::Float32List data, double srcOffset, double srcLength,
+                               size_t comps, Fn fn) noexcept {
+    if (!data) return;
+    size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    if (off > data.count) off = data.count;
+    size_t count = data.count - off;
+    if (!std::isnan(srcLength)) {
+        size_t l = static_cast<size_t>(webglU32(srcLength));
+        if (l > 0 && l < count) count = l;
+    }
+    auto* cl = client(context);
+    const size_t uniforms = count / comps;
+    if (cl && uniforms > 0)
+        (cl->*fn)(locOf(loc), static_cast<GLsizei>(uniforms),
+                  static_cast<GLboolean>(transpose ? GL_TRUE : GL_FALSE), data.data + off,
+                  uniforms * comps);
+}
+
+}  // namespace
+
+void WebGLContextCell::uniform1fv(Value loc, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLfloat>(context, loc, d, o, l, 1, &webgl::WebGLClient::uniform1fv);
+}
+void WebGLContextCell::uniform2fv(Value loc, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLfloat>(context, loc, d, o, l, 2, &webgl::WebGLClient::uniform2fv);
+}
+void WebGLContextCell::uniform3fv(Value loc, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLfloat>(context, loc, d, o, l, 3, &webgl::WebGLClient::uniform3fv);
+}
+void WebGLContextCell::uniform4fv(Value loc, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLfloat>(context, loc, d, o, l, 4, &webgl::WebGLClient::uniform4fv);
+}
+void WebGLContextCell::uniform1iv(Value loc, ev::Int32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLint>(context, loc, d, o, l, 1, &webgl::WebGLClient::uniform1iv);
+}
+void WebGLContextCell::uniform2iv(Value loc, ev::Int32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLint>(context, loc, d, o, l, 2, &webgl::WebGLClient::uniform2iv);
+}
+void WebGLContextCell::uniform3iv(Value loc, ev::Int32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLint>(context, loc, d, o, l, 3, &webgl::WebGLClient::uniform3iv);
+}
+void WebGLContextCell::uniform4iv(Value loc, ev::Int32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLint>(context, loc, d, o, l, 4, &webgl::WebGLClient::uniform4iv);
+}
+void WebGLContextCell::uniform1uiv(Value loc, ev::Uint32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLuint>(context, loc, d, o, l, 1, &webgl::WebGLClient::uniform1uiv);
+}
+void WebGLContextCell::uniform2uiv(Value loc, ev::Uint32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLuint>(context, loc, d, o, l, 2, &webgl::WebGLClient::uniform2uiv);
+}
+void WebGLContextCell::uniform3uiv(Value loc, ev::Uint32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLuint>(context, loc, d, o, l, 3, &webgl::WebGLClient::uniform3uiv);
+}
+void WebGLContextCell::uniform4uiv(Value loc, ev::Uint32List d, double o, double l) noexcept {
+    dispatchUniformVec<GLuint>(context, loc, d, o, l, 4, &webgl::WebGLClient::uniform4uiv);
+}
+void WebGLContextCell::uniformMatrix2fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 4, &webgl::WebGLClient::uniformMatrix2fv);
+}
+void WebGLContextCell::uniformMatrix3fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 9, &webgl::WebGLClient::uniformMatrix3fv);
+}
+void WebGLContextCell::uniformMatrix4fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 16, &webgl::WebGLClient::uniformMatrix4fv);
+}
+void WebGLContextCell::uniformMatrix2x3fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 6, &webgl::WebGLClient::uniformMatrix2x3fv);
+}
+void WebGLContextCell::uniformMatrix3x2fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 6, &webgl::WebGLClient::uniformMatrix3x2fv);
+}
+void WebGLContextCell::uniformMatrix2x4fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 8, &webgl::WebGLClient::uniformMatrix2x4fv);
+}
+void WebGLContextCell::uniformMatrix4x2fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 8, &webgl::WebGLClient::uniformMatrix4x2fv);
+}
+void WebGLContextCell::uniformMatrix3x4fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 12, &webgl::WebGLClient::uniformMatrix3x4fv);
+}
+void WebGLContextCell::uniformMatrix4x3fv(Value loc, bool t, ev::Float32List d, double o, double l) noexcept {
+    dispatchUniformMat(context, loc, t, d, o, l, 12, &webgl::WebGLClient::uniformMatrix4x3fv);
+}
+
 void WebGLContextCell::uniform1f(Value loc, double x) noexcept {
     if (auto* cl = client(context)) cl->uniform1f(locOf(loc), webglF32(x));
 }
@@ -526,127 +632,30 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
     b.template method<&WebGLContextCell::uniform3ui>("uniform3ui");
     b.template method<&WebGLContextCell::uniform4ui>("uniform4ui");
 
-    // --- Vector uniforms. One shape per element type; the component count
-    //     divides the data length into the uniform `count`.
-    //     Registration below stays a fixed def() sequence. ---
-    using Ctx = webgl::WebGLClient;
-    auto defFv = [&](const char* name, int comps,
-                     void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLfloat*, size_t)) {
-        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-            SmallBuffer<float, 64> storage;
-            const float* p = nullptr;
-            size_t n = 0;
-            if (floatData(argAt(a, 1), storage, &p, &n)) {
-                size_t srcOffset = hasArg(a, 2) ? static_cast<size_t>(u32At(a, 2)) : 0;
-                if (srcOffset > n) srcOffset = n;
-                size_t count = n - srcOffset;
-                if (hasArg(a, 3)) {
-                    size_t l = static_cast<size_t>(u32At(a, 3));
-                    if (l > 0 && l < count) count = l;
-                }
-                auto* cl = client(c);
-                const size_t uniforms = count / static_cast<size_t>(comps);
-                if (cl && uniforms > 0)
-                    (cl->*fn)(locOf(argAt(a, 0)), static_cast<GLsizei>(uniforms), p + srcOffset,
-                              uniforms * static_cast<size_t>(comps));
-            }
-            return ev::undefined();
-        });
-    };
-    auto defIv = [&](const char* name, int comps,
-                     void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLint*, size_t)) {
-        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-            SmallBuffer<int32_t, 64> storage;
-            const int32_t* p = nullptr;
-            size_t n = 0;
-            if (int32Data(argAt(a, 1), storage, &p, &n)) {
-                size_t srcOffset = hasArg(a, 2) ? static_cast<size_t>(u32At(a, 2)) : 0;
-                if (srcOffset > n) srcOffset = n;
-                size_t count = n - srcOffset;
-                if (hasArg(a, 3)) {
-                    size_t l = static_cast<size_t>(u32At(a, 3));
-                    if (l > 0 && l < count) count = l;
-                }
-                auto* cl = client(c);
-                const size_t uniforms = count / static_cast<size_t>(comps);
-                if (cl && uniforms > 0)
-                    (cl->*fn)(locOf(argAt(a, 0)), static_cast<GLsizei>(uniforms), p + srcOffset,
-                              uniforms * static_cast<size_t>(comps));
-            }
-            return ev::undefined();
-        });
-    };
-    auto defUiv = [&](const char* name, int comps,
-                      void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, const GLuint*, size_t)) {
-        b.raw(name, 2, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-            SmallBuffer<uint32_t, 64> storage;
-            const uint32_t* p = nullptr;
-            size_t n = 0;
-            if (uint32Data(argAt(a, 1), storage, &p, &n)) {
-                size_t srcOffset = hasArg(a, 2) ? static_cast<size_t>(u32At(a, 2)) : 0;
-                if (srcOffset > n) srcOffset = n;
-                size_t count = n - srcOffset;
-                if (hasArg(a, 3)) {
-                    size_t l = static_cast<size_t>(u32At(a, 3));
-                    if (l > 0 && l < count) count = l;
-                }
-                auto* cl = client(c);
-                const size_t uniforms = count / static_cast<size_t>(comps);
-                if (cl && uniforms > 0)
-                    (cl->*fn)(locOf(argAt(a, 0)), static_cast<GLsizei>(uniforms), p + srcOffset,
-                              uniforms * static_cast<size_t>(comps));
-            }
-            return ev::undefined();
-        });
-    };
-    defFv("uniform1fv", 1, &Ctx::uniform1fv);
-    defFv("uniform2fv", 2, &Ctx::uniform2fv);
-    defFv("uniform3fv", 3, &Ctx::uniform3fv);
-    defFv("uniform4fv", 4, &Ctx::uniform4fv);
-    defIv("uniform1iv", 1, &Ctx::uniform1iv);
-    defIv("uniform2iv", 2, &Ctx::uniform2iv);
-    defIv("uniform3iv", 3, &Ctx::uniform3iv);
-    defIv("uniform4iv", 4, &Ctx::uniform4iv);
-    defUiv("uniform1uiv", 1, &Ctx::uniform1uiv);
-    defUiv("uniform2uiv", 2, &Ctx::uniform2uiv);
-    defUiv("uniform3uiv", 3, &Ctx::uniform3uiv);
-    defUiv("uniform4uiv", 4, &Ctx::uniform4uiv);
+    // --- Vector uniforms (fast-call TypedArray leaf methods, jsLen = 2) ---
+    b.template method<&WebGLContextCell::uniform1fv>("uniform1fv", 2);
+    b.template method<&WebGLContextCell::uniform2fv>("uniform2fv", 2);
+    b.template method<&WebGLContextCell::uniform3fv>("uniform3fv", 2);
+    b.template method<&WebGLContextCell::uniform4fv>("uniform4fv", 2);
+    b.template method<&WebGLContextCell::uniform1iv>("uniform1iv", 2);
+    b.template method<&WebGLContextCell::uniform2iv>("uniform2iv", 2);
+    b.template method<&WebGLContextCell::uniform3iv>("uniform3iv", 2);
+    b.template method<&WebGLContextCell::uniform4iv>("uniform4iv", 2);
+    b.template method<&WebGLContextCell::uniform1uiv>("uniform1uiv", 2);
+    b.template method<&WebGLContextCell::uniform2uiv>("uniform2uiv", 2);
+    b.template method<&WebGLContextCell::uniform3uiv>("uniform3uiv", 2);
+    b.template method<&WebGLContextCell::uniform4uiv>("uniform4uiv", 2);
 
-    // --- Matrix uniforms: uniformMatrix{N}fv / {C}x{R}fv(loc, transpose, data). ---
-    auto defMat = [&](const char* name, int comps,
-                      void (Ctx::*fn)(webgl::WebGLUniformLocation, GLsizei, GLboolean,
-                                      const GLfloat*, size_t)) {
-        b.raw(name, 3, [comps, fn](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-            SmallBuffer<float, 64> storage;
-            const float* p = nullptr;
-            size_t n = 0;
-            if (floatData(argAt(a, 2), storage, &p, &n)) {
-                size_t srcOffset = hasArg(a, 3) ? static_cast<size_t>(u32At(a, 3)) : 0;
-                if (srcOffset > n) srcOffset = n;
-                size_t count = n - srcOffset;
-                if (hasArg(a, 4)) {
-                    size_t l = static_cast<size_t>(u32At(a, 4));
-                    if (l > 0 && l < count) count = l;
-                }
-                auto* cl = client(c);
-                const size_t uniforms = count / static_cast<size_t>(comps);
-                if (cl && uniforms > 0)
-                    (cl->*fn)(locOf(argAt(a, 0)), static_cast<GLsizei>(uniforms),
-                              static_cast<GLboolean>(boolAt(a, 1) ? GL_TRUE : GL_FALSE), p + srcOffset,
-                              uniforms * static_cast<size_t>(comps));
-            }
-            return ev::undefined();
-        });
-    };
-    defMat("uniformMatrix2fv", 4, &Ctx::uniformMatrix2fv);
-    defMat("uniformMatrix3fv", 9, &Ctx::uniformMatrix3fv);
-    defMat("uniformMatrix4fv", 16, &Ctx::uniformMatrix4fv);
-    defMat("uniformMatrix2x3fv", 6, &Ctx::uniformMatrix2x3fv);
-    defMat("uniformMatrix3x2fv", 6, &Ctx::uniformMatrix3x2fv);
-    defMat("uniformMatrix2x4fv", 8, &Ctx::uniformMatrix2x4fv);
-    defMat("uniformMatrix4x2fv", 8, &Ctx::uniformMatrix4x2fv);
-    defMat("uniformMatrix3x4fv", 12, &Ctx::uniformMatrix3x4fv);
-    defMat("uniformMatrix4x3fv", 12, &Ctx::uniformMatrix4x3fv);
+    // --- Matrix uniforms (fast-call TypedArray leaf methods, jsLen = 3) ---
+    b.template method<&WebGLContextCell::uniformMatrix2fv>("uniformMatrix2fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix3fv>("uniformMatrix3fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix4fv>("uniformMatrix4fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix2x3fv>("uniformMatrix2x3fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix3x2fv>("uniformMatrix3x2fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix2x4fv>("uniformMatrix2x4fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix4x2fv>("uniformMatrix4x2fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix3x4fv>("uniformMatrix3x4fv", 3);
+    b.template method<&WebGLContextCell::uniformMatrix4x3fv>("uniformMatrix4x3fv", 3);
 }
 
 template void installWebGLShaders<&g_webgl2RenderingContextClass>(WebGLProtoBinder<&g_webgl2RenderingContextClass>&);

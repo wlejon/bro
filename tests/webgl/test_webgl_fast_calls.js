@@ -177,6 +177,129 @@ if (!gl2 || !gl1) {
                'gl1 rendered green pixel: ' + Array.from(px1).join(','));
         assert(gl1.getError() === gl1.NO_ERROR, 'gl1 NO_ERROR after hot loop');
     }
+
+    // --- TypedArray & BufferView C-ABI fast-call hot loop + JS Array / Float64Array / ArrayBuffer fallback ---
+    {
+        assert(gl2.uniformMatrix4fv.length === 3, 'uniformMatrix4fv.length === 3');
+        assert(gl2.uniform4fv.length === 2, 'uniform4fv.length === 2');
+        assert(gl2.uniform4iv.length === 2, 'uniform4iv.length === 2');
+        assert(gl2.uniform4uiv.length === 2, 'uniform4uiv.length === 2');
+        assert(gl2.bufferSubData.length === 3, 'bufferSubData.length === 3');
+        assert(gl2.vertexAttrib4fv.length === 2, 'vertexAttrib4fv.length === 2');
+        assert(gl2.drawBuffers.length === 1, 'drawBuffers.length === 1');
+        assert(gl2.clearBufferfv.length === 3, 'clearBufferfv.length === 3');
+        assert(gl2.invalidateFramebuffer.length === 2, 'invalidateFramebuffer.length === 2');
+        assert(gl2.invalidateSubFramebuffer.length === 6, 'invalidateSubFramebuffer.length === 6');
+
+        const prog = gl2.createProgram();
+        gl2.attachShader(prog, compile(gl2, gl2.VERTEX_SHADER,
+            '#version 300 es\n' +
+            'in vec2 aPos;\n' +
+            'in vec4 aTint;\n' +
+            'uniform mat4 uMvp;\n' +
+            'out vec4 vTint;\n' +
+            'void main(){ vTint = aTint; gl_Position = uMvp * vec4(aPos, 0.0, 1.0); }'));
+        gl2.attachShader(prog, compile(gl2, gl2.FRAGMENT_SHADER,
+            '#version 300 es\nprecision highp float;\n' +
+            'in vec4 vTint;\n' +
+            'uniform vec4 uF4;\nuniform ivec4 uI4;\nuniform uvec4 uU4;\n' +
+            'out vec4 o;\n' +
+            'void main(){\n' +
+            '  float r = uF4.x * vTint.x;\n' +
+            '  float g = float(uI4.y) / 255.0;\n' +
+            '  float b = float(uU4.z) / 255.0;\n' +
+            '  o = vec4(r, g, b, 1.0);\n' +
+            '}'));
+        gl2.linkProgram(prog);
+        assert(gl2.getProgramParameter(prog, gl2.LINK_STATUS), 'gl2 ta link: ' + gl2.getProgramInfoLog(prog));
+
+        const vao = gl2.createVertexArray();
+        const vbo = gl2.createBuffer();
+        gl2.bindVertexArray(vao);
+        gl2.bindBuffer(gl2.ARRAY_BUFFER, vbo);
+        const triVerts = new Float32Array([-1, -1, 3, -1, -1, 3]);
+        gl2.bufferData(gl2.ARRAY_BUFFER, triVerts.byteLength, gl2.DYNAMIC_DRAW);
+
+        const posLoc = gl2.getAttribLocation(prog, 'aPos');
+        const tintLoc = gl2.getAttribLocation(prog, 'aTint');
+        const uMvp = gl2.getUniformLocation(prog, 'uMvp');
+        const uF4 = gl2.getUniformLocation(prog, 'uF4');
+        const uI4 = gl2.getUniformLocation(prog, 'uI4');
+        const uU4 = gl2.getUniformLocation(prog, 'uU4');
+
+        const fbo = gl2.createFramebuffer();
+        const fboTex = gl2.createTexture();
+        gl2.bindTexture(gl2.TEXTURE_2D, fboTex);
+        gl2.texStorage2D(gl2.TEXTURE_2D, 1, gl2.RGBA8, 16, 16);
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, fbo);
+        gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, fboTex, 0);
+
+        const matId = new Float32Array([
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 1, 0,
+            0, 0, 0, 1,
+        ]);
+        const matPadded = new Float32Array(20);
+        matPadded.set(matId, 4);
+        const f4 = new Float32Array([0.5, 0.0, 0.0, 1.0]);
+        const i4 = new Int32Array([0, 128, 0, 1]);
+        const u4 = new Uint32Array([0, 0, 192, 1]);
+        const tint = new Float32Array([1.0, 1.0, 1.0, 1.0]);
+        const clearVal = new Float32Array([0.1, 0.2, 0.3, 1.0]);
+        const drawBufs = new Uint32Array([gl2.COLOR_ATTACHMENT0]);
+
+        function hotTypedArrayWebGL2(iters) {
+            gl2.useProgram(prog);
+            gl2.bindVertexArray(vao);
+            gl2.bindBuffer(gl2.ARRAY_BUFFER, vbo);
+            gl2.enableVertexAttribArray(posLoc);
+            gl2.vertexAttribPointer(posLoc, 2, gl2.FLOAT, false, 0, 0);
+            gl2.disableVertexAttribArray(tintLoc);
+            for (let i = 0; i < iters; i++) {
+                gl2.drawBuffers(drawBufs);
+                gl2.clearBufferfv(gl2.COLOR, 0, clearVal);
+                gl2.bufferSubData(gl2.ARRAY_BUFFER, 0, triVerts, 0, 6);
+                gl2.vertexAttrib4fv(tintLoc, tint);
+                gl2.uniformMatrix4fv(uMvp, false, matPadded, 4, 16);
+                gl2.uniform4fv(uF4, f4);
+                gl2.uniform4iv(uI4, i4);
+                gl2.uniform4uiv(uU4, u4);
+                if (i === iters - 1) {
+                    gl2.drawArrays(gl2.TRIANGLES, 0, 3);
+                }
+            }
+        }
+
+        hotTypedArrayWebGL2(2600);
+        const pxTa = new Uint8Array(4);
+        gl2.readPixels(8, 8, 1, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, pxTa);
+        assert(Math.abs(pxTa[0] - 128) <= 3 && Math.abs(pxTa[1] - 128) <= 3 &&
+               Math.abs(pxTa[2] - 192) <= 3 && pxTa[3] === 255,
+               'TypedArray fast-call pixel: ' + Array.from(pxTa).join(','));
+
+        // Fallback paths after Tier-2 compilation: plain JS Array, Float64Array, bare ArrayBuffer, length=0
+        gl2.bufferSubData(gl2.ARRAY_BUFFER, 0, triVerts.buffer);
+        gl2.bufferSubData(gl2.ARRAY_BUFFER, 0, triVerts, 0, 0); // explicit 0 length -> no-op
+        gl2.uniformMatrix4fv(uMvp, false, Array.from(matId));
+        gl2.uniform4fv(uF4, new Float64Array([1.0, 0.0, 0.0, 1.0]));
+        gl2.uniform4iv(uI4, [0, 64, 0, 1]);
+        gl2.uniform4uiv(uU4, [0, 0, 255, 1]);
+        gl2.vertexAttrib4fv(tintLoc, [0.5, 1.0, 1.0, 1.0]);
+        gl2.drawBuffers([gl2.COLOR_ATTACHMENT0]);
+        gl2.clearBufferfv(gl2.COLOR, 0, [0, 0, 0, 1]);
+        gl2.drawArrays(gl2.TRIANGLES, 0, 3);
+
+        const pxFb = new Uint8Array(4);
+        gl2.readPixels(8, 8, 1, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, pxFb);
+        assert(Math.abs(pxFb[0] - 128) <= 3 && Math.abs(pxFb[1] - 64) <= 3 &&
+               pxFb[2] >= 250 && pxFb[3] === 255,
+               'TypedArray fallback pixel: ' + Array.from(pxFb).join(','));
+
+        gl2.invalidateFramebuffer(gl2.FRAMEBUFFER, drawBufs);
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+        assert(gl2.getError() === gl2.NO_ERROR, 'gl2 NO_ERROR after TypedArray fast-call + fallback');
+    }
 }
 
 console.log('PASS: test_webgl_fast_calls');

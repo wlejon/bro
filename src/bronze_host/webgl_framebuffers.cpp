@@ -47,6 +47,64 @@ void WebGLContextCell::readBuffer(double src) noexcept {
     if (auto* cl = client(context)) cl->readBuffer(webglU32(src));
 }
 
+void WebGLContextCell::drawBuffers(ev::Uint32List buffers) noexcept {
+    if (!buffers || buffers.count == 0) return;
+    if (auto* cl = client(context))
+        cl->drawBuffers(static_cast<GLsizei>(buffers.count),
+                        reinterpret_cast<const GLenum*>(buffers.data), buffers.count);
+}
+
+void WebGLContextCell::clearBufferfv(double buffer, double drawbuffer, ev::Float32List values,
+                                     double srcOffset) noexcept {
+    if (!values) return;
+    const GLenum buf = webglU32(buffer);
+    const size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    const size_t need = buf == GL_COLOR ? 4 : 1;
+    if (auto* cl = client(context)) {
+        if (values.count < off + need) cl->syntheticError(GL_INVALID_VALUE);
+        else cl->clearBufferfv(buf, webglI32(drawbuffer), values.data + off, need);
+    }
+}
+
+void WebGLContextCell::clearBufferiv(double buffer, double drawbuffer, ev::Int32List values,
+                                     double srcOffset) noexcept {
+    if (!values) return;
+    const GLenum buf = webglU32(buffer);
+    const size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    const size_t need = buf == GL_COLOR ? 4 : 1;
+    if (auto* cl = client(context)) {
+        if (values.count < off + need) cl->syntheticError(GL_INVALID_VALUE);
+        else cl->clearBufferiv(buf, webglI32(drawbuffer), values.data + off, need);
+    }
+}
+
+void WebGLContextCell::clearBufferuiv(double buffer, double drawbuffer, ev::Uint32List values,
+                                      double srcOffset) noexcept {
+    if (!values) return;
+    const GLenum buf = webglU32(buffer);
+    const size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
+    const size_t need = buf == GL_COLOR ? 4 : 1;
+    if (auto* cl = client(context)) {
+        if (values.count < off + need) cl->syntheticError(GL_INVALID_VALUE);
+        else cl->clearBufferuiv(buf, webglI32(drawbuffer), values.data + off, need);
+    }
+}
+
+void WebGLContextCell::invalidateFramebuffer(double target, ev::Uint32List attachments) noexcept {
+    const GLenum* p = attachments ? reinterpret_cast<const GLenum*>(attachments.data) : nullptr;
+    const size_t n = attachments ? attachments.count : 0;
+    if (auto* cl = client(context)) cl->invalidateFramebuffer(webglU32(target), p, n);
+}
+
+void WebGLContextCell::invalidateSubFramebuffer(double target, ev::Uint32List attachments, double x,
+                                                double y, double width, double height) noexcept {
+    const GLenum* p = attachments ? reinterpret_cast<const GLenum*>(attachments.data) : nullptr;
+    const size_t n = attachments ? attachments.count : 0;
+    if (auto* cl = client(context))
+        cl->invalidateSubFramebuffer(webglU32(target), p, n, webglI32(x), webglI32(y),
+                                     webglI32(width), webglI32(height));
+}
+
 void WebGLContextCell::clearBufferfi(double buffer, double drawbuffer, double depth, double stencil) noexcept {
     if (auto* cl = client(context))
         cl->clearBufferfi(webglU32(buffer), webglI32(drawbuffer), webglF32(depth), webglI32(stencil));
@@ -135,83 +193,14 @@ void installWebGLFramebuffers(WebGLProtoBinder<HcPtr>& b) {
     });
 
     b.template method<&WebGLContextCell::readBuffer>("readBuffer");
-
-    b.raw("drawBuffers", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<uint32_t, 16> storage;
-        const uint32_t* p = nullptr;
-        size_t n = 0;
-        if (uint32Data(argAt(a, 0), storage, &p, &n) && n > 0) {
-            if (auto* cl = client(c)) cl->drawBuffers(static_cast<GLsizei>(n), reinterpret_cast<const GLenum*>(p), n);
-        }
-        return ev::undefined();
-    });
-
-    b.raw("clearBufferfv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<float, 16> storage;
-        const float* p = nullptr;
-        size_t n = 0;
-        const GLenum buffer = u32At(a, 0);
-        const size_t off = a.size() > 3 ? static_cast<size_t>(u32At(a, 3)) : 0;
-        const size_t need = buffer == GL_COLOR ? 4 : 1;
-        if (floatData(argAt(a, 2), storage, &p, &n)) {
-            if (auto* cl = client(c)) {
-                if (n < off + need) cl->syntheticError(GL_INVALID_VALUE);
-                else cl->clearBufferfv(buffer, i32At(a, 1), p + off, need);
-            }
-        }
-        return ev::undefined();
-    });
-    b.raw("clearBufferiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<int32_t, 16> storage;
-        const int32_t* p = nullptr;
-        size_t n = 0;
-        const GLenum buffer = u32At(a, 0);
-        const size_t off = a.size() > 3 ? static_cast<size_t>(u32At(a, 3)) : 0;
-        const size_t need = buffer == GL_COLOR ? 4 : 1;
-        if (int32Data(argAt(a, 2), storage, &p, &n)) {
-            if (auto* cl = client(c)) {
-                if (n < off + need) cl->syntheticError(GL_INVALID_VALUE);
-                else cl->clearBufferiv(buffer, i32At(a, 1), p + off, need);
-            }
-        }
-        return ev::undefined();
-    });
-    b.raw("clearBufferuiv", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<uint32_t, 16> storage;
-        const uint32_t* p = nullptr;
-        size_t n = 0;
-        const GLenum buffer = u32At(a, 0);
-        const size_t off = a.size() > 3 ? static_cast<size_t>(u32At(a, 3)) : 0;
-        const size_t need = buffer == GL_COLOR ? 4 : 1;
-        if (uint32Data(argAt(a, 2), storage, &p, &n)) {
-            if (auto* cl = client(c)) {
-                if (n < off + need) cl->syntheticError(GL_INVALID_VALUE);
-                else cl->clearBufferuiv(buffer, i32At(a, 1), p + off, need);
-            }
-        }
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::drawBuffers>("drawBuffers", 1);
+    b.template method<&WebGLContextCell::clearBufferfv>("clearBufferfv", 3);
+    b.template method<&WebGLContextCell::clearBufferiv>("clearBufferiv", 3);
+    b.template method<&WebGLContextCell::clearBufferuiv>("clearBufferuiv", 3);
     b.template method<&WebGLContextCell::clearBufferfi>("clearBufferfi");
     b.template method<&WebGLContextCell::blitFramebuffer>("blitFramebuffer");
-
-    b.raw("invalidateFramebuffer", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<uint32_t, 16> storage;
-        const uint32_t* p = nullptr;
-        size_t n = 0;
-        if (!uint32Data(argAt(a, 1), storage, &p, &n)) p = nullptr, n = 0;
-        if (auto* cl = client(c)) cl->invalidateFramebuffer(u32At(a, 0), reinterpret_cast<const GLenum*>(p), n);
-        return ev::undefined();
-    });
-    b.raw("invalidateSubFramebuffer", 6, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
-        SmallBuffer<uint32_t, 16> storage;
-        const uint32_t* p = nullptr;
-        size_t n = 0;
-        if (!uint32Data(argAt(a, 1), storage, &p, &n)) p = nullptr, n = 0;
-        if (auto* cl = client(c))
-            cl->invalidateSubFramebuffer(u32At(a, 0), reinterpret_cast<const GLenum*>(p), n, i32At(a, 2), i32At(a, 3),
-                                         i32At(a, 4), i32At(a, 5));
-        return ev::undefined();
-    });
+    b.template method<&WebGLContextCell::invalidateFramebuffer>("invalidateFramebuffer", 2);
+    b.template method<&WebGLContextCell::invalidateSubFramebuffer>("invalidateSubFramebuffer", 6);
 
     // --- Renderbuffers ---
     b.raw("createRenderbuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {

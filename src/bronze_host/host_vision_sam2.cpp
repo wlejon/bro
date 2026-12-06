@@ -90,8 +90,11 @@ struct SegmentJob {
     brotensor::Device device = brotensor::Device::CPU;
     brovisionml::Sam2Prompt prompt;
     bool multimask = true;
+    bvm::VisionOutputMode outMode = bvm::VisionOutputMode::Host;
+    bool isAsync = false;
     std::vector<float> maskInput;
     brovisionml::Sam2Segmentation seg;
+    brovisionml::Sam2DeviceSegmentation dseg;
     std::vector<float> lowRes;
 };
 
@@ -113,13 +116,62 @@ Value sam2Segment(Value thisIn, std::span<const Value> args) {
 
     const void* key = busyKey(w->sam);
     BRO_VISION_BEGIN(key, "segment")
+    job->outMode = bvm::parseVisionOutputMode(optsRoot.get());
     Value onDone = visionOnDone(optsRoot.get());
+    job->isAsync = ev::isFunction(onDone);
     auto compute = [job](const std::atomic<bool>&) {
         brotensor::DeviceScope scope(job->device);
-        job->seg = bvm::sam2Segment(*job->sam, job->prompt, job->multimask,
-                                    job->maskInput.empty() ? nullptr : &job->maskInput, job->lowRes);
+        if (job->outMode == bvm::VisionOutputMode::Host) {
+            job->seg = bvm::sam2Segment(*job->sam, job->prompt, job->multimask,
+                                        job->maskInput.empty() ? nullptr : &job->maskInput, job->lowRes);
+            return;
+        }
+        brotensor::Tensor mi;
+        if (!job->maskInput.empty()) {
+            const int ms = job->sam->config().mask_size();
+            if (static_cast<int>(job->maskInput.size()) != ms * ms)
+                throw std::runtime_error("maskInput must hold 256*256 low-res logits");
+            mi = brotensor::Tensor::from_host(job->maskInput.data(), 1, ms * ms).to(job->sam->device());
+        }
+        job->dseg = job->sam->segment_tensor(job->prompt, job->multimask,
+                                             job->maskInput.empty() ? nullptr : &mi);
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            job->seg.num = job->dseg.num;
+            job->seg.width = job->dseg.width;
+            job->seg.height = job->dseg.height;
+            job->seg.iou = job->dseg.iou;
+            job->seg.object_score = job->dseg.object_score;
+            job->seg.logits = job->dseg.logits.to_host_vector();
+            job->lowRes = job->dseg.low_res.to_host_vector();
+        }
+        syncVisionOutputFromWorker(job->isAsync, job->device);
     };
     auto build = [job]() -> Value {
+        if (job->outMode == bvm::VisionOutputMode::Tensor) {
+            const auto& dseg = job->dseg;
+            ObjectBuilder res;
+            res.set("num", ev::fromDouble(dseg.num));
+            res.set("width", ev::fromDouble(dseg.width));
+            res.set("height", ev::fromDouble(dseg.height));
+            res.set("best", ev::fromDouble(dseg.num > 0 ? dseg.best() : 0));
+            res.set("objectScore", ev::fromDouble(dseg.object_score));
+            {
+                ev::Persistent ious(hostArrayOf(dseg.iou.size(), [&dseg](std::size_t i) {
+                    return ev::fromDouble(dseg.iou[i]);
+                }));
+                res.set("iou", ious.get());
+                res.set("iouScores", ious.get());
+            }
+            {
+                ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->dseg.logits)));
+                res.set("tensor", tv.get());
+            }
+            {
+                ev::Persistent lv(brotensor::api::createGpuTensorValue(std::move(job->dseg.low_res)));
+                res.set("lowResTensor", lv.get());
+            }
+            return res.get();
+        }
         const auto& seg = job->seg;
         ev::Persistent res(bvm::buildSam2Segmentation(seg, job->lowRes));
         ev::Persistent masks(ev::getProperty(res.get(), "masks"));
@@ -129,6 +181,12 @@ Value sam2Segment(Value thisIn, std::span<const Value> args) {
                                           seg.width, seg.height));
             ev::Persistent mo(ev::getElement(masks.get(), static_cast<uint32_t>(m)));
             ev::setProperty(mo.get(), "image", bmp.get());
+        }
+        if (job->outMode == bvm::VisionOutputMode::Both) {
+            ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(job->dseg.logits)));
+            ev::setProperty(res.get(), "tensor", tv.get());
+            ev::Persistent lv(brotensor::api::createGpuTensorValue(std::move(job->dseg.low_res)));
+            ev::setProperty(res.get(), "lowResTensor", lv.get());
         }
         return res.get();
     };
