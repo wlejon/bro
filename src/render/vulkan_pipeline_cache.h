@@ -2,7 +2,10 @@
 
 #include <vulkan/vulkan.h>
 #include <cstddef>
+#include <atomic>
 #include <cstdint>
+#include <future>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -31,13 +34,14 @@ public:
     VulkanPipelineCache& operator=(const VulkanPipelineCache&) = delete;
 
     /// Create the cache for `device`, seeded from disk when a matching file
-    /// exists. A cache that cannot be created at all leaves handle() null,
-    /// which every vkCreate*Pipelines accepts.
+    /// exists, on a thread of its own: handle() waits for it. A cache that
+    /// cannot be created at all leaves handle() null, which every
+    /// vkCreate*Pipelines accepts.
     void init(VkDevice device, const VkPhysicalDeviceProperties& props);
     /// Write the cache back (if it grew) and destroy it. Before vkDestroyDevice.
     void shutdown();
 
-    VkPipelineCache handle() const { return cache_; }
+    VkPipelineCache handle() const { wait(); return cache_; }
 
     /// The cache of the VulkanContext that owns `device`, for code that builds
     /// pipelines from a bare VkDevice (the scene's pipeline builder). Null for
@@ -47,14 +51,20 @@ public:
     /// The file this device's cache persists to ("" when persistence is off).
     const std::string& path() const { return path_; }
     /// Bytes seeded from that file at init (0 for a cold start).
-    size_t loadedBytes() const { return loadedSize_; }
+    size_t loadedBytes() const { wait(); return loadedSize_; }
 
 private:
+    void load();
+    void wait() const;
+
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties props_{};
     VkPipelineCache cache_ = VK_NULL_HANDLE;
     std::string path_;
     size_t loadedSize_ = 0;
+    mutable std::future<void> pending_;
+    mutable std::mutex waitMutex_;
+    mutable std::atomic<bool> ready_{true};
 };
 
 /// BRO_VK_PIPELINE_STATS=1: the driver's statistics of every pipeline built

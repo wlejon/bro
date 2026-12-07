@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -32,7 +33,7 @@ namespace {
 constexpr size_t kMaxPersistedBytes = 32u << 20;
 
 std::mutex s_registryMutex;
-std::vector<std::pair<VkDevice, VkPipelineCache>> s_registry;
+std::vector<std::pair<VkDevice, const VulkanPipelineCache*>> s_registry;
 
 std::string cacheDirectory() {
     if (const char* off = std::getenv("BRO_PIPELINE_CACHE"); off && std::strcmp(off, "0") == 0)
@@ -74,6 +75,26 @@ void VulkanPipelineCache::init(VkDevice device, const VkPhysicalDeviceProperties
     props_ = props;
     const std::string dir = cacheDirectory();
     if (!dir.empty()) path_ = dir + "/" + cacheFileName(props);
+    ready_.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(s_registryMutex);
+        s_registry.emplace_back(device_, this);
+    }
+    // The read and the driver's parse of it (15 MB, ~20 ms on MoltenVK) on a
+    // thread of their own: device creation goes on, and the first pipeline
+    // built (the first frame's) waits for what is left. vkCreatePipelineCache
+    // needs no external synchronisation on the device.
+    pending_ = std::async(std::launch::async, [this] { load(); });
+}
+
+void VulkanPipelineCache::wait() const {
+    if (ready_.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(waitMutex_);
+    if (pending_.valid()) pending_.get();
+    ready_.store(true, std::memory_order_release);
+}
+
+void VulkanPipelineCache::load() {
 
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<char> seed;
@@ -92,7 +113,7 @@ void VulkanPipelineCache::init(VkDevice device, const VkPhysicalDeviceProperties
                 seed.resize(static_cast<size_t>(fileSize));
                 if (!in.read(seed.data(), fileSize)) {
                     seed.clear();
-                } else if (!headerMatches(seed, props)) {
+                } else if (!headerMatches(seed, props_)) {
                     LOG_WARN("Vulkan: ignoring pipeline cache %s (not this device/driver's)",
                              path_.c_str());
                     seed.clear();
@@ -124,19 +145,17 @@ void VulkanPipelineCache::init(VkDevice device, const VkPhysicalDeviceProperties
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     LOG_INFO("Vulkan: pipeline cache %s (%zu bytes loaded in %.1f ms)",
              path_.empty() ? "in memory only" : path_.c_str(), loadedSize_, loadMs);
-
-    std::lock_guard<std::mutex> lock(s_registryMutex);
-    s_registry.emplace_back(device_, cache_);
 }
 
 void VulkanPipelineCache::shutdown() {
-    if (cache_ == VK_NULL_HANDLE) return;
+    wait();
     {
         std::lock_guard<std::mutex> lock(s_registryMutex);
         s_registry.erase(std::remove_if(s_registry.begin(), s_registry.end(),
-                                        [&](const auto& e) { return e.first == device_; }),
+                                        [&](const auto& e) { return e.second == this; }),
                          s_registry.end());
     }
+    if (cache_ == VK_NULL_HANDLE) return;
 
     size_t size = 0;
     if (!path_.empty() && vkGetPipelineCacheData(device_, cache_, &size, nullptr) == VK_SUCCESS) {
@@ -299,10 +318,13 @@ void logPipelineStats(VkDevice device, VkPipeline pipeline, const std::string& l
 }
 
 VkPipelineCache VulkanPipelineCache::forDevice(VkDevice device) {
-    std::lock_guard<std::mutex> lock(s_registryMutex);
-    for (const auto& [dev, cache] : s_registry)
-        if (dev == device) return cache;
-    return VK_NULL_HANDLE;
+    const VulkanPipelineCache* found = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(s_registryMutex);
+        for (const auto& [dev, cache] : s_registry)
+            if (dev == device) found = cache;
+    }
+    return found ? found->handle() : VK_NULL_HANDLE;
 }
 
 } // namespace bro::render
