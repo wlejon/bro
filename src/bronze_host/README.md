@@ -107,7 +107,7 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   first. Workers use `installWorkerSiblingApis`.
 - Install order (`installBroRoots`, `host_bro_root.cpp`): roots → sibling
   APIs → bro's hand-built values (math, text, gpu, table, ...) →
-  compiled-out stubs and permission gates → the `embed_bind` namespaces and
+  platform/host-unavailable stubs and permission gates → the `embed_bind` namespaces and
   the JS modules over them.
 - A class an app can `instanceof` goes through canonical `bronze::embed::HostClass`
   (`host_class.h` / `host_builder.h`).
@@ -137,9 +137,11 @@ A `Worker` is its own thread and realm with brokit, `ImageBitmap`,
 `waitAsync` shared across main and Worker threads), and a cut-down `bro`
 (`installWorkerBroRoot`): `bro.net` +
 `bro.net.sync`, `bro.server`, `bro.motion`, `bro.math`, `bro.gpu`,
-`bro.media`, and the sibling compute APIs (ear, `SynthGraph`, gameagent, mesh,
-rigging, tensor, lm, soundml compute, diffusion, vision, flora, image, themes,
-keys, search). No
+`bro.media`, `bro.dynamics`, `bro.eye` (non-DOM mode), `bro.solve*`,
+`bro.kernel` (+ tensor interop), `bro.table` (+ tensor extension), and the
+sibling compute APIs (ear, `SynthGraph`, gameagent, mesh, rigging, tensor,
+lm, soundml compute, diffusion, vision + `vision.wildlife`, flora, image,
+themes, search). No
 `bro.time`, `bro.window`, `bro.settings`, scene, `AudioContext` or
 `bro.mic`, and `document` is a `ReferenceError`.
 

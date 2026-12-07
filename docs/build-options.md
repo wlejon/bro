@@ -26,7 +26,8 @@ Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal
 | `BRO_COMPILER_CACHE` | **ON** | Compiles through `ccache` (else `sccache`) when found on `PATH` under Ninja and Makefiles. Ignored by Visual Studio generators; an explicit `-DCMAKE_CXX_COMPILER_LAUNCHER` is preserved. `ccache` uses `base_dir` set to the projects parent root so sibling build trees share hits. |
 | `BRO_COMPILE_JOBS` | `4` (Ninja) | Bounds parallel Ninja compile jobs to prevent OOM on memory-constrained systems. |
 | `BRO_LINK_JOBS` | `2` (Ninja) | Bounds parallel Ninja link jobs to prevent OOM on memory-constrained systems. |
-| `BRO_FAST_LINK` | **ON** locally, **OFF** in CI (MSVC) | MSVC Release links use `/DEBUG:FASTLINK` and skip `/OPT:REF` / `/OPT:ICF` for fast local iteration; CI/packaging builds full pruned PDBs. Not `/INCREMENTAL` (which breaks bronze module stack maps). |
+| `BRO_DEPS_OFFLINE` | **OFF** | Reuse cached dependency commits without querying GitHub (equivalent to `FETCHCONTENT_FULLY_DISCONNECTED`). |
+| `BRO_FAST_LINK` | **ON** locally, **OFF** in CI (MSVC) | MSVC Release links use `/DEBUG:FASTLINK` and `/OPT:NOREF` for fast local iteration; `OFF` builds full `/OPT:REF` pruned PDBs. Both keep `/OPT:NOICF` (bronze interns natives by code pointer) and avoid `/INCREMENTAL` (which breaks bronze stack maps). |
 | `BRO_FETCH_SKIA` | **ON** | Auto-downloads Skia (`chrome/m147`) headers, source bundle, and prebuilt Release library on first configure. Set `OFF` to use manually built local Skia artifacts. |
 
 ## Built-in JS PGO (`BRO_JS_HARVEST_DIR` / `BRO_JS_PROFILE_DIR`)
@@ -46,6 +47,6 @@ bro's built-in JS modules (`bro_bronze_js`):
 ## Skia & text shaping
 
 Skia is core (DOM, Canvas2D, SVG, and 2D rendering depend on it);
-`third_party/skia/{src,include,lib}` are gitignored and managed by
+`third_party/skia/{src,lib}` are gitignored and managed by
 `third_party/skia/skia.cmake`. HarfBuzz, ICU bidi subset, and libwebp decode are
 always compiled from the Skia source bundle (`third_party/skia/skia_modules.cmake`).

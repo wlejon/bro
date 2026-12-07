@@ -1,8 +1,10 @@
 # Embedding bro in your own executable
 
-Link `bro_engine`, add your own subsystems, media backends and UI controllers,
-and ship one binary. [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) is the
-worked example: it links GPL libav\* without ffmpeg entering bro's MIT tree.
+Link `bro::libbro` (Linux/macOS shared engine) or bro's static engine libraries
+(`bro_engine`, `bro_bronze_host`, `bro_bronze_js`, and `bro_bronze_stage_runtime`),
+add your own subsystems, media backends and UI controllers, and ship your
+binary. [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) is the worked
+example: it links GPL libav\* without ffmpeg entering bro's MIT tree.
 
 ## The CMake side
 
@@ -15,8 +17,9 @@ include(cmake/bro_deps.cmake)
 bro_dependency(bro GITHUB wlejon/bro TARGET bro_engine)
 
 add_executable(myapp WIN32 src/main.cpp)
-target_link_libraries(myapp PRIVATE bro_engine)
+target_link_libraries(myapp PRIVATE bro_engine bro_bronze_host bro_bronze_js)
 target_include_directories(myapp PRIVATE "${bro_SOURCE_DIR}/src")
+bro_bronze_stage_runtime(myapp)
 
 if(MSVC)
     # Set stack size to 8 MB. Same reason bro.exe needs it.

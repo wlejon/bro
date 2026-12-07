@@ -48,9 +48,20 @@ if(CMAKE_SCRIPT_MODE_FILE AND DEFINED BRO_DEPS_RESOLVE_OUT)
     if(BRO_DEPS_RESOLVE_REF)
         set(pattern "${BRO_DEPS_RESOLVE_REF}")
     endif()
-    execute_process(
-        COMMAND "${BRO_DEPS_GIT}" ls-remote "https://github.com/${BRO_DEPS_RESOLVE_REPO}.git" "${pattern}"
-        RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+    set(rc 1)
+    set(out "")
+    foreach(_attempt RANGE 1 3)
+        execute_process(
+            COMMAND "${BRO_DEPS_GIT}" ls-remote "https://github.com/${BRO_DEPS_RESOLVE_REPO}.git" "${pattern}"
+            RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+        if(rc EQUAL 0)
+            break()
+        endif()
+        if(_attempt LESS 3)
+            math(EXPR _wait "${_attempt} * 3")
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep "${_wait}")
+        endif()
+    endforeach()
     set(sha "")
     if(rc EQUAL 0)
         string(REPLACE "\n" ";" lines "${out}")

@@ -7,7 +7,8 @@ animation stuttered: screenshots, short full-rate recordings with the vblank
 each frame landed on, a frame-timing flight recorder, and a native profile.
 
 `bro-ctl` is the client. It is built beside `bro` (target `bro-ctl`; it links
-brolink and nothing of bro's) on Linux, macOS and Windows.
+`brolink` everywhere plus `broremote` on Linux and Windows, and nothing of
+`libbro`) on Linux, macOS and Windows.
 
 ```bash
 bro-ctl info                                  # what is running
@@ -27,7 +28,7 @@ printf 'key super+s\nsleep 1\nkey escape\n' | ssh box bro-ctl batch
 
 ## Remote: a session's engine over broremote
 
-`--remote HOST` sends the same commands to the engine of a remote session
+`--remote HOST` (Linux and Windows) sends the same commands to the engine of a remote session
 (helm under `helm --drm --remote`, or any bro hosting with `bro.remote.host`)
 through broremote's text lane (protocol 1.6), not a shell on that machine.
 The replies are the same text, and the remote engine's dispatcher runs every

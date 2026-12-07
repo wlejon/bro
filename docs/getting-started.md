@@ -90,18 +90,17 @@ my-app/
   app.js          # runs natively via Bronze + Brass JIT
 ```
 
-Example `bro.json` with live reload enabled while developing:
+Example `bro.json`:
 
 ```json
 {
   "name": "My App",
   "width": 960,
-  "height": 640,
-  "watch": true
+  "height": 640
 }
 ```
 
-With `"watch": true`, saving any file in the app folder reloads the page automatically (you can also press `F5`). See [hot-reload.md](hot-reload.md) and [apps.md](apps.md) for all manifest fields and capability permissions.
+Folder apps hot-reload automatically on file save in windowed `bro` (you can also press `F5`, or set `"watch": false` to disable watching). See [hot-reload.md](hot-reload.md) and [apps.md](apps.md) for all manifest fields and capability permissions.
 
 ---
 

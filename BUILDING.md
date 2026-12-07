@@ -12,7 +12,8 @@ cmake --build build --config Release      # Windows (Visual Studio multi-config)
 
 That's it. **Skia downloads itself** (prebuilt, from the repo's GitHub releases),
 **vcpkg** provides the external C/C++ ports (`gamenetworkingsockets`, `libvpx`,
-`libwebm`, `opus`, `dav1d`, `protobuf`, `recastnavigation`), and the build
+`libwebm`, `opus`, `dav1d`, `recastnavigation`, and `libjpeg-turbo` on Windows,
+plus transitives such as `protobuf`), and the build
 includes the full runtime and on-device AI tower (pure-C++ CUDA + Vulkan JIT on
 Linux/Windows, Metal on macOS).
 
@@ -76,7 +77,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - **Vulkan SDK** (LunarG, 1.3+) for the headers and `vulkan-1.lib`; its
   installer sets `VULKAN_SDK`, which CMake finds. The `vulkan-1.dll` loader
   ships with every GPU driver.
-- **vcpkg** (networking + video + AVIF). Set `VCPKG_ROOT`, or pass
+- **vcpkg** (networking, video, AVIF, navmesh, JPEG on Windows). Set `VCPKG_ROOT`, or pass
   `-DCMAKE_TOOLCHAIN_FILE=…`, or install it at a common location (`../vcpkg`,
   `%HOME%/vcpkg`) where CMake auto-detects it.
 
@@ -85,7 +86,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - **CMake** 3.24+ and **Ninja** (`-G Ninja`, or install `ninja-build`)
 - System packages (Skia + runtime):
   `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev`
-- **vcpkg** (networking + video + AVIF). The video dep
+- **vcpkg** (networking, video, AVIF, navmesh). The video dep
   (libvpx) assembles with **`nasm`**, so `sudo apt-get install nasm` (vcpkg
   auto-acquires it on Windows/macOS, but refuses to on Linux).
 - **Vulkan 1.3** headers and loader: `sudo apt-get install libvulkan-dev`
@@ -175,8 +176,8 @@ PowerShell for VS 2022 (x64). It checks out the pinned commit
 (`abbe599fb3c0ef2fa82bfadbb0ddcd321f22faf0`, the `chrome/m147` commit the source
 bundle was cut from), syncs deps, builds Ganesh for Vulkan only with MSVC and the
 dynamic CRT, merges in pathops, and installs `skia.lib` into
-`third_party/skia/lib/{Debug,Release}/`. The hosted Windows lib predates it and
-was built with both GL and Vulkan; bro uses only the Vulkan half.
+`third_party/skia/lib/{Debug,Release}/`. The hosted Windows lib includes both
+GL and Vulkan; bro uses only Vulkan.
 
 Both build scripts build the Vulkan backend too (`skia_use_vulkan=true`,
 `skia_use_gl=false`; on macOS it runs on MoltenVK). `SKIA_SRC=/path/to/checkout`
@@ -184,7 +185,7 @@ points them at a full checkout, since `third_party/skia/src` holds the trimmed
 source bundle, which is not buildable.
 
 Whichever route you take, the Skia **source** tree must carry the shaping
-modules: `modules/skshaper`, `modules/skunicode`, and the bundled HarfBuzz and
+modules: `modules/skshaper`, `modules/skunicode`, `libwebp` decode/demux, and the bundled HarfBuzz and
 ICU sources. bro compiles those itself (`third_party/skia/skia_modules.cmake`)
 rather than taking them from the pre-built lib: all text is
 shaped. Configure stops, naming the missing files, on a hand-built or older
@@ -213,9 +214,9 @@ cmake --build build-release
 ```
 
 The build produces the engine library, `libbro` (`libbro.so`, `libbro.dll`,
-`libbro.dylib`), and the executables that run it: `bro` (windowed),
-`bro-headless` (JS scripting/testing), `bro-server`, and `bro-app-stub` (the
-template installed apps' own executables are made from). On Windows they land
+`libbro.dylib`), the executables that run it (`bro`, `bro-headless`,
+`bro-server`, and `bro-app-stub`, the template installed apps' own executables
+are made from), plus `bro-ctl`, `bromux`, and `bronze`. On Windows they land
 in `build/Debug/` and `build/Release/`; on Linux/macOS directly in the build
 dir. They belong together: copy or package the directory, not one file of it.
 
@@ -257,7 +258,7 @@ directly. libbro is built from them, not instead of them.
 
 **bronze's runtime** is already its own shared library
 (`bronze::runtime_shared`: `bronze_runtime_shared.dll`,
-`libbronze_runtime_shared.so`), and stays one. libbro links it, and an
+`libbronze_runtime_shared.so`, `libbronze_runtime_shared.dylib`), and stays one. libbro links it, and an
 installed app's ahead-of-time modules (its AOT directory, docs/apps.md
 "Ahead-of-time scripts") link it too and nothing of libbro's: a module reaches
 the host's globals at run time through the realm, not through link-time
@@ -289,20 +290,16 @@ for the app (`helm.calculator` → `helm-calculator`) and stamps it:
   and the icon and window class belong to the desktop entry, which `--install`
   writes with `Exec=` the executable and `StartupWMClass=` the app's id.
 
+- On macOS, `--install` writes `bin/<slug>` (plus `<slug>.aot`) and an ad-hoc
+  signed `<Applications>/<Name>.app` bundle (`Info.plist`, `.icns` icon, and
+  `Contents/MacOS/<slug>`).
+
 The stub loads libbro at run time from the path in its block (`dlopen` /
 `LoadLibraryEx`) rather than linking it, so the copy can live anywhere (with
 the app, not beside bro) and still map the one engine every bro process
 maps; and when libbro is missing or speaks another entry ABI, the stub runs
 the app as a folder under the stock bro instead of failing. Nothing about it
 depends on a toolchain being present on the machine the app is installed on.
-Alternatives considered: generating a linker script or object and invoking
-the system linker (needs a toolchain, which a user's machine does not have);
-rewriting ELF dynamic sections or PE import tables (format surgery with many
-edge cases, for no gain over a run-time load); a shell script or `.lnk` that
-runs `bro <dir>` (the process is still named `bro`, and Windows groups and
-labels by executable). macOS needs an app bundle (Info.plist, re-signing
-after stamping); until bro builds one, a macOS install runs the folder under
-bro.
 
 **The engine version** (`bro_engine_version()`, `engineVersion()` in
 `src/engine/app_exe.h`) is bro's version plus the entry ABI plus the size and
@@ -322,11 +319,11 @@ git clone https://github.com/wlejon/broworkshop
 cd bro
 
 # Windows
-./build/Release/bro.exe ../broworkshop                  # opens the project manager / launcher
+./build/Release/bro.exe ../broworkshop                  # opens the Workshop launcher
 ./build/Release/bro.exe ../broworkshop/games/snake
 
 # Linux / macOS
-./build-release/bro ../broworkshop
+./build-release/bro ../broworkshop                      # opens the Workshop launcher
 ./build-release/bro ../broworkshop/games/snake
 ```
 

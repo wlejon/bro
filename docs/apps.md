@@ -47,7 +47,7 @@ is [app-api.js](app-api.js) (`bro.app`).
 
 | Key | Meaning |
 |---|---|
-| `id` | Reverse-DNS (`org.example.Notes`) or a slug (`notes`): `[A-Za-z0-9._-]`, no leading/trailing `.`, no `..`. It becomes the window's Wayland `app_id` / X11 `WM_CLASS` / Windows AppUserModelID, the desktop entry's name (`<id>.desktop`), the single-instance channel and the key of the app's directories. Without one, the folder's name is the id, and the app keeps the old anonymous behaviour (bro.log in the working directory, settings beside the executable). |
+| `id` | Reverse-DNS (`org.example.Notes`) or a slug (`notes`): `[A-Za-z0-9._-]`, no leading/trailing `.`, no `..`. It becomes the window's Wayland `app_id` / X11 `WM_CLASS` / Windows AppUserModelID, the desktop entry's name (`<id>.desktop`), the single-instance channel and the key of the app's directories. Without one, the folder's name is the id, `bro.log` is written in the working directory, and settings live beside the executable. |
 | `name`, `version`, `description` | Shown by launchers (desktop entry `Name`, `Comment`). `name` is also the window's title until the page has one (below). |
 | `icon` | Path relative to the app folder: an SVG or any bitmap bro decodes. It is the window icon (title bar and taskbar on Windows, `_NET_WM_ICON` on X11, `xdg-toplevel-icon` where a Wayland compositor offers it), and the desktop entry names its absolute path, which is how a Wayland shell finds it through the window's `app_id`. |
 | `categories`, `keywords` | FreeDesktop menu categories and search keywords. |
@@ -111,7 +111,7 @@ bro [bro flags] <app-dir | app-id> [app arguments...]
 Everything after the app directory is the app's: `bro.app.argv`. bro takes
 out only its own flags (`--no-splash`, `--splash`, `--drm`,
 `--new-instance`, `--notification <args>`, `--notification-activated`,
-`--grant <caps>`), and only before a `--`. The `--` itself is passed through,
+`--scheduled <name>`, `--grant <caps>`), and only before a `--`. The `--` itself is passed through,
 so `bro ~/apps/term -- vim notes.txt` gives the app `["--", "vim",
 "notes.txt"]`. `bro.app.cwd` is the directory the app was started from.
 
@@ -482,6 +482,9 @@ registers it with the system:
   under the app's AppUserModelID (the id). The running window carries the
   same id, so the shortcut, a pinned taskbar button and the window are one
   taskbar group, with the app's icon.
+- **macOS:** an ad-hoc signed `~/Applications/<Name>.app` bundle (`--system`:
+  `/Applications/<Name>.app`) carrying `Contents/Info.plist`, `.icns` icon,
+  and `Contents/MacOS/<slug>`, alongside `bin/<slug>` and `<slug>.aot`.
 
 The entry looks like this:
 
@@ -606,8 +609,8 @@ build of one text: after an edit or a new engine whose compile no longer
 matches it, the stale one is dropped (`stale profile dropped`) before
 anything is compiled, and the cycle starts over.
 
-The module image is written by brass's own PE / ELF writer: **no compiler or
-linker is needed on the machine**, on Windows or Linux. A unit whose module is
+The module image is written by brass's own PE / ELF / Mach-O writer: **no compiler or
+linker is needed on the machine**, on Windows, Linux, or macOS. A unit whose module is
 still current is kept, unless another engine build wrote it: a new engine
 compiles every unit again, so a compiler's fixes and improvements reach an
 installed app with the engine that carries them. The build's own log is

@@ -50,7 +50,7 @@ std::vector<std::string> currentDirs() {
 // A job runs until it settles; one every caller cancelled is asked to stop.
 // Settled jobs are destroyed (joined, which is then immediate) on the JS
 // thread; one still stopping waits in the registry, never joined from a poll.
-// The registry is a cold control path: a mutex is fine (CLAUDE.md threading).
+// The registry is a cold control path: a mutex is fine (AGENTS.md threading).
 
 using bro::util::ModelFetchJob;
 

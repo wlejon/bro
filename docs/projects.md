@@ -31,6 +31,7 @@ Found at `system/skeletons/<name>/`. Each is a complete, runnable bro app the ne
 |---|---|
 | `blank` | HTML + CSS + JS only. Input + add button + dynamic list. |
 | `canvas2d` | `<canvas>` + `requestAnimationFrame` loop. Draggable circle with a fading trail. |
+| `physics` | Interactive rigid-body physics sandbox (`bro.dynamics`). |
 | `scene3d` | `bro.scene` minimal: camera, lights, rotating cube on a ground plane. |
 | `ai` | Local LLM chat via `bro.lm` (`bro.lm` text generation + model picker). |
 | `headless-tool` | CLI script meant to be driven by `bro-headless . run.js`. |

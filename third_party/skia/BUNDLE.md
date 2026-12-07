@@ -19,7 +19,7 @@ enabling text shaping needed no Skia rebuild: the shaping code was never in the
 ## What the bundle must contain
 
 Everything already there (`include/`, `src/`, `modules/`, expat) **plus** the
-four trees below. Text shaping (every build) does not build without them, and `skia_modules.cmake` hard-fails at configure
+five trees below. Text shaping and WebP decoding (every build) do not build without them, and `skia_modules.cmake` hard-fails at configure
 time naming the missing files.
 
 | Path (relative to the tarball root) | Why |

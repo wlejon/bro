@@ -34,14 +34,14 @@ bromath         engine    dep        public   win,linux,mac    -
 brokit          engine    dep        public   win,linux,mac    bromath,broimage,bronze,brass
 box3d           engine    dep        public   win,linux,mac    -
 htmlayout       engine    dep        public   win,linux,mac    -
-broaudio        engine    dep        public   win,linux,mac    bromath,bronze,brass
+broaudio        engine    dep        public   win,linux,mac    bromath,brokernel,bronze,brass
 bromesh         engine    dep        public   win,linux,mac    bromath,bronze,brass
 broflora        engine    dep        public   win,linux,mac    bromath,bromesh,bronze,brass
 brotensor       engine    dep        public   win,linux,mac    bronze,brass
 brogameagent    engine    dep        public   win,linux,mac    bromath,brotensor,bronze,brass
 brolm           engine    dep        public   win,linux,mac    bromath,brotensor,broimage,bronze,brass
 brodiffusion    engine    dep        public   win,linux,mac    bromath,brotensor,brolm,broimage,brovisionml,bronze,brass
-broimage        engine    dep        public   win,linux,mac    bromath,brotensor,bronze,brass
+broimage        engine    dep        public   win,linux,mac    bromath,brotensor,brokernel,bronze,brass
 brosoundml      engine    dep        public   win,linux,mac    bromath,brotensor,broimage,brolm,broaudio,bronze,brass
 brovisionml     engine    dep        public   win,linux,mac    bromath,brotensor,broimage,bronze,brass
 bropty          terminal  dep        public   win,linux,mac    brosearch

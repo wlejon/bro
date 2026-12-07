@@ -53,8 +53,8 @@ These are the test harness, the developer driving the app, not the app's own act
 | `flush()` | Force layout recalculation (called automatically after `advanceTime`). Image decodes run off the page thread ([image-api.js](image-api.js)) as in a window: a flush settles the loads whose decodes have finished (natural size, `complete`, the `load` event queued as a task) and a frame paints the gap for the rest, so after `img.src = p` wait for `load`, `waitForImages()` or `perf.settle()` (its `images` kind) before using the image. A capture (`screenshot`, `getPixel`, `frameImage`) waits for the pictures it paints. `advanceTime`'s own per-step flushes leave the 3D scenes' render pending: it is drawn when the clock moves on (the next step), by a capture, or before a read of what a render drew (`perf.gpuFrameMs()`, `plantStats()`, `grassStats()`), so `advanceTime(50); frameImage()` draws the scene once, for the frame captured, not four times. A `flush()` you call draws them at once: after `advanceTime` it is a second render of the same frame, so leave it out of a loop that captures. |
 | `waitForImages(timeoutMs?)` | Wait (at most `timeoutMs`, default 10 s) for the image decodes in flight and settle them as the frame after they finish does: natural size, `complete`, the `load` / `error` event queued as a task, `decode()` and `createImageBitmap` promises; then lay out. Returns true when none is left decoding. The clock does not move. |
 | `assert(condition, message?)` | Throw if condition is falsy. Failed assertions produce a nonzero exit code. |
-| `skipTest(reason)` | This environment cannot test the script's subject (weights absent, feature compiled out): the run exits 77, which `tests/run_tests.sh` reports as SKIP — never as a pass. Something that also failed still fails the run. The script keeps running, so do nothing further after it. |
-| `missingGpuContext(kind)` | Call when `getContext('webgl2')` / `getContext('scene')` / `getContext('kernel')` returned null (or `bro.kernel.gpu` is false). With the feature compiled out it skips like `skipTest`; otherwise a null context is a bug, and it fails the run. |
+| `skipTest(reason)` | This environment cannot test the script's subject (weights absent, platform-specific subsystem unavailable): the run exits 77, which `tests/run_tests.sh` reports as SKIP — never as a pass. Something that also failed still fails the run. The script keeps running, so do nothing further after it. |
+| `missingGpuContext(kind)` | Call when `getContext('webgl2')` / `getContext('scene')` / `getContext('kernel')` returned null (or `bro.kernel.gpu` is false): records a test failure and logs the missing context. |
 | `writeFile(path, data)` | Write `data` to `path` and return the byte count. A string is written as UTF-8; an `ArrayBuffer` or TypedArray is written verbatim (a view writes only its own range, not the whole buffer). Missing parent directories are created, like `screenshot()`. Throws on anything else object-shaped, and on an open/write failure, naming the path. Headless-only, so a bake/export tool can drop an asset next to its test; a shipped app gets no filesystem write from this. |
 
 ### Screenshots
@@ -77,7 +77,7 @@ These are the test harness, the developer driving the app, not the app's own act
 
 All input functions go through the full engine pipeline (hit testing, focus management, event dispatch, bubbling). After each call, `flush()` is called automatically to process pending JS jobs.
 
-Mouse coordinates are **viewport-relative**, matching `getBoundingClientRect()` / `clientX` / `clientY`. The engine reserves a top inset for the menu bar (~28px); these helpers add it internally so `click(rect.x, rect.y)` Just Works without offset math.
+Mouse coordinates are **viewport-relative**, matching `getBoundingClientRect()` / `clientX` / `clientY`. When the menu bar is shown (`bro.menu.show()`, hidden by default), the engine reserves a 28 px top inset and these helpers add it internally so `click(rect.x, rect.y)` works without offset math.
 
 **Targeting a secondary window.** Every input helper below takes an optional
 trailing `windowId`. Omitted (or `0`) means the main window, so existing
@@ -579,7 +579,7 @@ screenshot('after.png');
 bro-headless ../broworkshop/demos/dom-lab test.js
 ```
 
-Exit code is 0 on success, 1 if any assertion fails or an uncaught exception occurs, and 77 if the script called `skipTest()` (or `missingGpuContext()` without a GPU) and nothing failed.
+Exit code is 0 on success, 1 if any assertion fails or an uncaught exception occurs, and 77 if the script called `skipTest()` and nothing failed.
 
 ## Integration tests
 
@@ -919,60 +919,24 @@ draws its contents as of the last upload.
 
 ### No Vulkan device
 
-Headless renders on the GPU only: a boot that finds no usable Vulkan device fails (`Fatal: Headless Vulkan initialization failed`).
+Unless `--no-gpu` is passed (CPU `RasterRenderer`, no 3D/WebGL), headless renders on Vulkan; missing Vulkan fails with `Fatal: Headless Vulkan initialization failed`.
 
 ### Virtual time
 
-Time does not advance automatically in headless mode. Use `advanceTime(ms)` to advance the virtual clock, which:
+Time does not advance automatically in headless mode. `advanceTime(ms)` steps in 16 ms (~60 fps) increments, ticking `setTimeout`/`setInterval`, `requestAnimationFrame`, JS microtasks, `brokit` fetch requests, worker threads, dirty DOM layout, periodic GC (~1 s virtual), and the audio DSP pipeline. Virtual time initializes from the wall clock at engine startup.
 
-- Advances in 16ms steps (matching ~60fps frame cadence)
-- Ticks `setTimeout` / `setInterval` callbacks
-- Fires `requestAnimationFrame` callbacks
-- Runs pending JS microtasks (promises)
-- Pumps fetch requests (brokit HTTP)
-- Ticks worker threads
-- Re-layouts the DOM if dirty
-- Runs periodic GC (~every 1s of virtual time)
-- Pumps the audio DSP pipeline (headless audio frames matching the time step)
-
-Virtual time starts from the wall clock at engine initialization. The timer subsystem is seeded with this time at startup so that `setTimeout`/`setInterval` registered during script execution fire correctly relative to `advanceTime()` calls.
-
-For a frame that comes out the same on every run, a script or page may replace `Math.random` and `Date.now` (`Math.random = seededGenerator; Date.now = () => t;`). The JavaScript builtins are otherwise frozen (bronze's lockdown: `Math.floor = f` is refused), and these two are the exception. A replacement is per realm: it changes them only for the page, frame or test script that assigned it.
+For deterministic frames, a script or page may override `Math.random` and `Date.now` per realm (`Math.random = seededGenerator; Date.now = () => t;`); all other JS builtins remain frozen by Bronze lockdown.
 
 ### Waiting in scripts: await, or pump
 
-A script file with a top-level `await` runs as an ES module, with the same
-globals as a classic script, `require` included. A script file (and an
-`-e` expression) is a unit of its own either way, not a classic script as
-the page's are: its top-level declarations are its own bindings while it
-runs, so they survive a `location.reload()` the script makes, and its `var`
-and `function` declarations reach the global object only once it has run;
-assign `window.x` to give the page a value at once. Node modules are
-`require('fs')`, never bare globals; `import ... from 'node:fs'` is rejected
-at compile time (see docs/brokit-api.js).
+A script file with top-level `await` runs as an ES module with the same globals (`require` included). Script files and `-e` expressions run in their own top-level lexical scope (surviving `location.reload()`; assign `window.x` to expose values immediately to the page). Use `require('fs')`, never `import ... from 'node:fs'` (see `docs/brokit-api.js`).
 
-While a top-level `await` is pending the runner pumps frames: timers, rAF,
-host tasks, worker messages and the microtask checkpoint, one 60 Hz frame
-of virtual time at a time and never faster than the wall clock, so a worker
-or another thread gets the real time its reply takes. So
-`await new Promise(r => setTimeout(r, 100))` resolves after 100 ms of
-virtual time. A script whose await never settles fails the run after 30 s
-(`BRO_SCRIPT_SETTLE_MS` changes the limit): a test whose remainder never ran
-has not passed.
+While a top-level `await` is pending, the runner pumps timers, rAF, host tasks, worker messages, and microtasks at 60 Hz virtual time (paced no faster than wall clock so worker/network threads complete). Unsettled top-level awaits time out after 30 s (`BRO_SCRIPT_SETTLE_MS`). A script's `import "/app/main.js"` shares the page's module instance and waits for any pending page top-level `await` first.
 
-A script's `import "/app/main.js"` binds the page's instance of the module,
-not a second one. A page module still at a top-level `await` when the script
-starts (an app that awaits its assets at its top) has not finished, so the
-script waits for it first, pumping frames the same way, before it compiles;
-a page module that never finishes fails the run after the same limit.
-
-A synchronous pump loop is still the way to wait while measuring or
-interleaving steps, since you choose each frame's step and can time it:
+For manual pacing or benchmarking, use a synchronous pump loop:
 
 ```js
-// advanceTime() drains the event queues and fires callbacks;
-// wallSleep() gives real threads (network, child process, mic) wall-clock
-// time to produce work. Neither alone is enough.
+// advanceTime() drives JS/timers/rAF; wallSleep() gives worker/IO threads real time.
 function pumpUntil(desc, fn, iters) {
     for (let i = 0; i < iters; i++) {
         advanceTime(16);
@@ -983,42 +947,18 @@ function pumpUntil(desc, fn, iters) {
 }
 ```
 
-A long-lived headless server (e.g. a `bro.net.host` process) should end with
-`for (;;) { advanceTime(16); wallSleep(16); }` and exit via `process.exit()`
-from a callback.
+A long-lived headless server (`bro.net.host`) should loop `for (;;) { advanceTime(16); wallSleep(16); }` and exit via `process.exit()`.
 
 ### location.reload() and the app realm
 
-`location.reload()` works in headless mode, but its two contexts commit at
-different points:
+`location.reload()` is deferred (coalescing within a frame, tearing down timers/listeners, and re-running in a fresh realm):
 
-- **Inside an `<iframe>` sub-document** it queues a rebuild of that iframe
-  (same deferred path as the host calling `frame.reload()`), and the queue is
-  drained at the engine's safe point, which `flush()` reaches. A driving
-  script can therefore observe it in-process: `advanceTime()` until the
-  sub-doc calls reload, `flush()`, and the host sees another `load` event.
-
-- **In the top-level document** it tears down the whole app document and its
-  JS realm, then re-parses and re-runs the app in the same engine. In headless
-  mode the driving script (`-e` expression or script file) runs
-  *inside* that realm, so the reload can never commit while the script is
-  still on the stack. It is drained **between evaluation units**: after engine
-  construction (an app that reloads itself during its first run), after each
-  `-e` expression, and after a script file finishes. A
-  single script file cannot observe its own top-level reload, the realm that
-  would do the asserting is the one being replaced. To test it, let the app
-  reload itself and pass a *second* script that runs in the fresh realm, or
-  spawn a child `bro-headless` (see `tests/engine/test_location_reload_toplevel.js`).
-
-Both contexts share the web semantics: the call is deferred (the calling
-script runs to completion), multiple requests in one frame coalesce, scripts
-re-execute fresh in a new realm, and the old realm's timers and listeners do
-not survive the swap.
+- **In an `<iframe>`**: queues an iframe rebuild drained at the engine safe point (`flush()`), observable within the same script.
+- **In the top-level document**: tears down and rebuilds the app realm between evaluation units (after boot, after each `-e`, or after a script file finishes). Test top-level reloads with a second script argument or a child `bro-headless` process (`tests/engine/test_location_reload_toplevel.js`).
 
 ## Notes
 
-- `[INFO]` and `[console.log]` lines go to stderr; `-e` print results go to stdout. Separate them with `2>/dev/null`.
-- Screenshots are PNG format.
-- `bro.app.schedule` records launches and reaches no OS scheduler (as `bro.app.open` starts nothing); `BRO_SCHEDULE_OS=1` makes it create the real entry, whose launch then runs `bro-headless` on the app. `--scheduled <name>` marks a run as that launch (docs/apps.md "Scheduled launches").
-- The default viewport is 1920x1080. Override with `--width` and `--height`. These are applied *after* the app config loads, so an appdir's `bro.json` `width`/`height` has no effect in headless: every headless run is 1920x1080 on every machine unless the flags are passed. Derive test expectations from `window.innerWidth`/`innerHeight` rather than from the manifest.
-- Audio engine runs in headless mode; by default no audio device is opened (pass `--audio` to open the real device + mic). `advanceTime()` pumps the audio DSP pipeline, so voices, effects, sequencer, metering, recording, and FFT analysis all work. The pump carries the fractional frame between calls, so thirty `advanceTime(1000 / 30)` calls render exactly one second of audio; capture a soundtrack for a video rendered at a fixed frame rate with `startRecording({ channels: 2, seconds })` and `exportRecordingToWav()`. Use `getBusPeakL/R()`, `getBusRmsL/R()`, `getSpectrum()`, and `stopRecording()` to inspect audio output numerically.
+- `[INFO]` and `[console.log]` go to stderr; `-e` results go to stdout (`2>/dev/null` separates them). Screenshots are PNG.
+- `bro.app.schedule` records launches without touching the OS scheduler unless `BRO_SCHEDULE_OS=1`; `--scheduled <name>` marks a scheduled launch (`docs/apps.md`).
+- Default viewport is 1920x1080 (`--width`/`--height` override `bro.json`); derive test expectations from `window.innerWidth`/`innerHeight`.
+- Audio DSP runs in headless mode without opening a device (pass `--audio` for hardware device + mic); `advanceTime()` pumps audio with fractional-frame carry, and `startRecording()`/`exportRecordingToWav()`/`getBusPeakL/R()`/`getBusRmsL/R()`/`getSpectrum()` inspect or export audio.

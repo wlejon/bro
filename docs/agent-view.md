@@ -157,7 +157,7 @@ So a heartbeat costs one line while the desktop holds still.
 ## Acting
 
 Actions name a handle; the plain forms (`click 120,300`, `type text`, `key
-ctrl+l`) still drive the pointer and keyboard as before.
+ctrl+l`) still drive the pointer and keyboard directly.
 
 ```
 click 3.4                       move to its visible centre and click (--button --count --hold)

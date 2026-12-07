@@ -2730,6 +2730,7 @@ declare class SceneNode {
   consumeRootMotion(...args: any[]): any;
   destroy(...args: any[]): any;
   detachAudioEmitter(...args: any[]): any;
+  editBoxes(...args: any[]): any;
   getBoneWorldMatrix(...args: any[]): any;
   localToWorld(...args: any[]): any;
   lookAt(...args: any[]): any;

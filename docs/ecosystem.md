@@ -62,7 +62,7 @@ All of them build and test on Windows, Linux and macOS.
 | [bropty](https://github.com/wlejon/bropty) | Headless terminal: VT/xterm emulation, scrollback, reflow, inline images, Kitty keyboard protocol, PTY and ConPTY plumbing | brosearch | Windows, Linux, macOS |
 | [brosearch](https://github.com/wlejon/brosearch) | Search: fzf-compatible fuzzy matching, rg-compatible file walking with gitignore rules, a linear-time Unicode regex engine for grep | bronze, brass | Windows, Linux, macOS |
 | [brothemes](https://github.com/wlejon/brothemes) | Colour schemes: import/export of terminal and editor theme formats, Oklab/Oklch, WCAG and APCA contrast. bro uses it for the terminal's minimum contrast | bronze, brass | Windows, Linux, macOS |
-| [bromux](https://github.com/wlejon/bromux) | Terminal multiplexer as a library: a server owns PTY sessions and their emulators, clients attach locally or over ssh. Backs persistent terminal sessions; optional in bro | bropty, brosearch, brolink, broimage (optional), bromath (optional) | Windows, Linux, macOS |
+| [bromux](https://github.com/wlejon/bromux) | Terminal multiplexer as a library: a server owns PTY sessions and their emulators, clients attach locally or over ssh. Backs persistent terminal sessions in bro | bropty, brosearch, brolink, broimage (optional), bromath (optional) | Windows, Linux, macOS |
 | [brolink](https://github.com/wlejon/brolink) | Local IPC and ssh transport (platform APIs only): framed wire helpers, peer-credential sockets/named pipes, stdio/`--pty` relay, and token-joined lanes. Backs bromux, broremote, and `bro-ctl` | none | Windows, Linux, macOS |
 
 ## Desktop-environment libraries

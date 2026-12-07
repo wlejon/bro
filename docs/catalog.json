@@ -784,7 +784,7 @@
       "name": "bromux",
       "group": "terminal",
       "platforms": "win,linux,mac",
-      "role": "Terminal multiplexer as a library: a server owns PTY sessions and their emulators, clients attach locally or over ssh. Backs persistent terminal sessions; optional in bro",
+      "role": "Terminal multiplexer as a library: a server owns PTY sessions and their emulators, clients attach locally or over ssh. Backs persistent terminal sessions in bro",
       "url": "https://github.com/wlejon/bromux"
     },
     {

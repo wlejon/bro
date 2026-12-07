@@ -186,4 +186,4 @@ splitting the codebase exploration into chunks makes coding agents work better f
 
 [MIT](LICENSE)
 
-Third-party dependencies are under their own permissive licenses (MIT, BSD-3-Clause, zlib, Apache-2.0). See each library's LICENSE file in `third_party/` or its respective repository.
+Third-party dependencies are under their own permissive licenses (MIT, BSD-3-Clause, zlib, Apache-2.0). See each library's LICENSE file in its respective repository or vcpkg port.

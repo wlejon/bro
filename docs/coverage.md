@@ -29,6 +29,6 @@ pwsh scripts/coverage.ps1 -Filter dom        # only tests whose path contains "d
 pwsh scripts/coverage.ps1 -Output build/cov  # custom output dir
 ```
 
-bro's report covers only engine code the JS suite exercises: the native C++ tests under `src/*/tests/` are not run by it.
+bro's report covers only engine code the JS suite exercises: the native C++ tests under `src/*/tests/` and `tests/` are not run by it.
 
 

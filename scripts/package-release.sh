@@ -262,6 +262,7 @@ Quick start:
   Bro.app/Contents/MacOS/bro --init hello       # scaffold a new app
   Bro.app/Contents/MacOS/bro hello              # run your app
   Bro.app/Contents/MacOS/bro --list-templates   # list starter templates
+  Bro.app/Contents/MacOS/bro --install hello    # package as a standalone macOS app bundle
   ./bro-headless path/to/app script.js          # headless runner & testing
 
 Offline API docs & guides:
@@ -320,7 +321,7 @@ This folder is a self-contained bro runtime (${PLATFORM}-${ARCH}) with matching 
 - Runnable patterns: \`workshop/lib/kit/\`, \`workshop/lib/arcade/\`, \`workshop/games/\`, \`workshop/tools/\`, \`workshop/demos/\`.
 
 ## Fast Edit Loop
-Set \`"watch": true\` in \`bro.json\` for automatic hot reload on file save, and use \`bro-headless\` with \`advanceTime(ms)\` + \`screenshot(path)\` to verify changes deterministically.
+Folder apps hot-reload automatically on file save in \`bro <dir>\` (set \`"watch": false\` in \`bro.json\` to disable). Use \`bro-headless\` with \`advanceTime(ms)\` + \`screenshot(path)\` (or \`bro.eye.audit()\`) to verify changes deterministically.
 EOF
 
 # --- system/ (global UI: splash, menu, nav, perf, settings, project manager,
