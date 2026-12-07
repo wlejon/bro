@@ -414,6 +414,17 @@ v.pause();
 v.currentTime = 2.5;                    // seek, synchronous
 console.log(v.currentTime, '/', v.duration);
 
+// v.fastSeek(t), the approximate seek: to the keyframe at or before t, one
+//                          picture decoded rather than every one from that
+//                          keyframe to t. Synchronous like the setter, the
+//                          same seeking → seeked → timeupdate; currentTime
+//                          reads back where it landed. For a jump nobody is
+//                          counting frames on (resuming a long file where it
+//                          was left), where an exact seek deep in a long-GOP
+//                          file decodes the GOP first.
+
+v.fastSeek(2.55);                       // keyframes every second: lands on 2.0
+
 // Seeking shows the frame the instant falls INSIDE — the last picture at or
 // before the target — so currentTime reads back snapped to that frame's own
 // timestamp, not the value you assigned.

@@ -501,6 +501,7 @@ void Engine::construct(const EngineConfig& config) {
     // (initAppRealm) takes the program. Windowed, the device below comes up
     // on this thread meanwhile; headless, it is already coming up on its own.
     if (displayMode_ == DisplayMode::Headless || displayMode_ == DisplayMode::Windowed) beginPageCompile();
+    beginAudioWarmup();
 
     if (displayMode_ == DisplayMode::Headless) {
         if (!config.noGpu) {
@@ -844,6 +845,28 @@ void Engine::beginPageCompile() {
     if (units.empty()) return;
     bronze_host::startAppScriptCompile(*this, units[0].code, units[0].name, units[0].moduleFile,
                                        bronze_host::pageUnitGoal(units[0].classicScripts));
+}
+
+// A page that plays sound opens the audio device on its first <video> or
+// <audio>, as ensureReplacedElements meets it before the script runs: about
+// 90 ms on macOS (CoreAudio), and every millisecond of it before the first
+// frame of a player opened with a file. So a windowed page whose markup has
+// one opens the device on a thread here, while the GPU comes up on this one,
+// and audioEngine() takes what it made. After the window, so SDL's video and
+// events are up and the audio subsystem's init has nothing on this thread to
+// race. A page that makes its media from script opens the device when it
+// first asks, as before; a page with none never opens it.
+void Engine::beginAudioWarmup() {
+    if (displayMode_ != DisplayMode::Windowed || audioEngine_ || audioWarm_.valid()) return;
+    if (!appHtmlOverride_.empty() || manifest_.htmlPath.empty()) return;
+    std::string html = AppLoader::loadFile(manifest_.htmlPath);
+    for (char& c : html) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (html.find("<video") == std::string::npos && html.find("<audio") == std::string::npos) return;
+    audioWarm_ = std::async(std::launch::async, [cfg = audioDeviceConfig()] {
+        auto engine = std::make_unique<broaudio::Engine>();
+        if (!engine->init(cfg)) engine->initHeadless();
+        return engine;
+    });
 }
 
 // Each <link rel=stylesheet> of the page fires `load`, or `error` when its

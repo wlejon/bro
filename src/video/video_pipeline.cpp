@@ -229,7 +229,9 @@ void VideoPipeline::setClock(std::unique_ptr<MediaClock> clock) {
     clock_ = std::move(clock);
 }
 
-void VideoPipeline::seekTo(TimeNs pts) {
+void VideoPipeline::seekTo(TimeNs pts) { postSeek(pts, false); }
+
+void VideoPipeline::postSeek(TimeNs pts, bool near) {
     if (!source_) return;
     pendingTarget_ = pts;
     // Stored rather than raised: a seek is a new position and a backward one
@@ -275,10 +277,31 @@ void VideoPipeline::seekTo(TimeNs pts) {
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        pendingSeekNear_ = near;
         pendingSeekPts_ = pts;
     }
     cvWorker_.notify_one();
     if (clock_) clock_->seekTo(pts);
+}
+
+TimeNs VideoPipeline::seekNear(TimeNs pts) {
+    if (!source_) return pts;
+    if (!vdec_) {
+        seekTo(pts);
+        return pts;
+    }
+    postSeek(pts, true);
+    // The first picture there is: the keyframe the source landed on.
+    drainThrough(-1, kWaitCeiling);
+    TimeNs landing = pts;
+    if (!staged_.empty() && staged_.front().pts <= pts) landing = staged_.front().pts;
+    // From here it is an ordinary seek that has arrived: the clock, the
+    // decode licence and the picture are all at the landing.
+    pendingTarget_ = landing;
+    decodeCeiling_.store(static_cast<int64_t>(landing) + leadNs(), std::memory_order_relaxed);
+    if (clock_) clock_->seekTo(landing);
+    presentNext(landing);
+    return landing;
 }
 
 /// Wait until the worker has handed over a picture at or past `pts`, staging
@@ -621,7 +644,7 @@ void VideoPipeline::refreshRgba() {
                cur_.w, cw, cw, cur_.w, cur_.h, rgba_.data(), cur_.w * 4);
 }
 
-void VideoPipeline::performWorkerSeek(TimeNs target) {
+void VideoPipeline::performWorkerSeek(TimeNs target, bool near) {
     if (!source_ || !vdec_) return;
 
     workerSeeking_ = true;
@@ -647,7 +670,9 @@ void VideoPipeline::performWorkerSeek(TimeNs target) {
     decodedThroughNs_.store(-1, std::memory_order_relaxed);
 
     const TimeNs targetUpper = target + 100 * 1000000LL;
-    const TimeNs pruneBeforePts = target > 200 * 1000000LL ? target - 200 * 1000000LL : 0;
+    // A near seek keeps everything from the keyframe on: its first picture is
+    // where it lands.
+    const TimeNs pruneBeforePts = near ? 0 : target > 200 * 1000000LL ? target - 200 * 1000000LL : 0;
 
     bool reachedTarget = false;
     while (!stopWorker_.load(std::memory_order_relaxed)) {
@@ -674,6 +699,7 @@ void VideoPipeline::performWorkerSeek(TimeNs target) {
                 workerStaged_.push_front(std::move(p));
                 break;
             }
+            if (near) reachedTarget = true;
         }
 
         if (reachedTarget) break;
@@ -747,9 +773,17 @@ void VideoPipeline::workerLoop() {
         }
 
         workerSeeking_.store(true, std::memory_order_release);
-        int64_t seekTarget = pendingSeekPts_.exchange(-1);
+        // The target and whether it is a near seek are posted together under
+        // the lock, so they are taken together under it.
+        bool seekNearTarget = false;
+        int64_t seekTarget = -1;
+        if (pendingSeekPts_.load(std::memory_order_relaxed) >= 0) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            seekTarget = pendingSeekPts_.exchange(-1);
+            seekNearTarget = pendingSeekNear_.exchange(false);
+        }
         if (seekTarget >= 0) {
-            performWorkerSeek(static_cast<TimeNs>(seekTarget));
+            performWorkerSeek(static_cast<TimeNs>(seekTarget), seekNearTarget);
             cvCaller_.notify_all();
             continue;
         }

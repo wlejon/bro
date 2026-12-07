@@ -543,6 +543,20 @@ void decorateVideoProto(ObjectBuilder& b) {
             return ev::undefined();
         });
 
+    // fastSeek(t): HTMLMediaElement's approximate seek, to the keyframe at or
+    // before `t` (bro's currentTime setter is exact, decoding on from there).
+    b.def("fastSeek", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* el = getElement(self);
+        if (!el || a.empty()) return ev::undefined();
+        auto* v = el->videoControl();
+        if (!v) return ev::undefined();
+        fireMediaEvent(el, "seeking");
+        v->fastSeek(ev::toDouble(a[0]));
+        fireMediaEvent(el, "seeked");
+        fireMediaEvent(el, "timeupdate");
+        return ev::undefined();
+    });
+
     b.def("stepFrame", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* el = getElement(self);
         if (!el) return ev::fromDouble(0);

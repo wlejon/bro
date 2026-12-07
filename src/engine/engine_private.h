@@ -208,6 +208,8 @@
     // and the page's first script compiling on its own thread, for
     // initAppRealm's run of it to take.
     void beginPageCompile();
+    void beginAudioWarmup();
+    broaudio::AudioDeviceConfig audioDeviceConfig() const;
     void performAppReload();
     /// The page's last word while its realm still runs: `pagehide` on the
     /// window (and the microtasks its handlers queued). Before a reload and
@@ -474,6 +476,9 @@ private:
     std::unique_ptr<OverlayManager> overlayMgr_;
     std::unique_ptr<Settings> settings_;
     std::unique_ptr<broaudio::Engine> audioEngine_;
+    // The device opened on a thread at launch (beginAudioWarmup), taken by the
+    // first audioEngine().
+    std::future<std::unique_ptr<broaudio::Engine>> audioWarm_;
     std::unique_ptr<AudioInference> audioInference_;
     // What audioEngine() opens the device with, kept from the config.
     struct AudioStartup {

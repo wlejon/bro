@@ -665,16 +665,18 @@ void Engine::ensureReplacedElements(dom::Element* elem) {
 
 broaudio::Engine* Engine::audioEngine() {
     if (!audioEngine_ && !shutdownDone_) {
-        audioEngine_ = std::make_unique<broaudio::Engine>();
-        if (displayMode_ == DisplayMode::Windowed || audioStartup_.realAudio) {
-            // The app's identity names its streams in the system mixer (the
-            // PipeWire node, SDL's app name), as it names the window.
-            broaudio::AudioDeviceConfig audioCfg;
-            audioCfg.appId = audioStartup_.appId;
-            audioCfg.appName = audioStartup_.appName;
-            if (!audioEngine_->init(audioCfg)) audioEngine_->initHeadless();
+        if (audioWarm_.valid()) {
+            // Opened on a thread while the GPU came up (beginAudioWarmup).
+            audioEngine_ = audioWarm_.get();
         } else {
-            audioEngine_->initHeadless();
+            audioEngine_ = std::make_unique<broaudio::Engine>();
+            if (displayMode_ == DisplayMode::Windowed || audioStartup_.realAudio) {
+                // The app's identity names its streams in the system mixer (the
+                // PipeWire node, SDL's app name), as it names the window.
+                if (!audioEngine_->init(audioDeviceConfig())) audioEngine_->initHeadless();
+            } else {
+                audioEngine_->initHeadless();
+            }
         }
         SceneAudioSync::install(audioEngine_.get());
         if (settings_) {
@@ -684,6 +686,13 @@ broaudio::Engine* Engine::audioEngine() {
         if (clock_.paused()) audioEngine_->setMasterPaused(true);
     }
     return audioEngine_.get();
+}
+
+broaudio::AudioDeviceConfig Engine::audioDeviceConfig() const {
+    broaudio::AudioDeviceConfig cfg;
+    cfg.appId = audioStartup_.appId;
+    cfg.appName = audioStartup_.appName;
+    return cfg;
 }
 
 AudioEngineSource Engine::audioEngineSource() {

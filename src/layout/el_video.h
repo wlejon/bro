@@ -7,7 +7,7 @@
 #include <string>
 
 namespace bro::dom { class Element; }
-namespace bro::video { class VideoPipeline; class MediaSource; class AudioDecoder; }
+namespace bro::video { class VideoPipeline; class MediaSource; class AudioDecoder; struct MediaBackend; }
 namespace broaudio { class Engine; }
 
 namespace bro::layout {
@@ -58,6 +58,9 @@ public:
     void pause();
     bool isPlaying() const;
     void seekTo(double seconds);
+    /// `HTMLMediaElement.fastSeek`: the keyframe at or before `seconds`, one
+    /// picture decoded instead of a GOP. Returns where it landed.
+    double fastSeek(double seconds);
 
     /// Move `frames` pictures forward (positive) or back (negative), landing
     /// on real decoded frames rather than on a computed time. Returns how many
@@ -200,7 +203,14 @@ private:
     // negative when it is not waiting. See `armAudio`.
     double audioGateAt_ = -1.0;
 
-    bool openStreamingAudio(const std::string& resolvedPath);
+    // A source opened by whichever media backend takes the path; null when
+    // none does. What `load` opens on a thread while the pipeline opens.
+    struct OpenedSource {
+        std::unique_ptr<bro::video::MediaSource> source;
+        const bro::video::MediaBackend* backend = nullptr;
+    };
+    static OpenedSource openSource(const std::string& resolvedPath);
+    bool openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);
     void closeStreamingAudio();
     void pumpStreamingAudio();
     void restartStreamingAudio(double fromSeconds);

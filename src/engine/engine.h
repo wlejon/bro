@@ -43,6 +43,7 @@
 #include <climits>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <string>

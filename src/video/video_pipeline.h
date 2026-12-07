@@ -52,6 +52,12 @@ public:
     // Non-blocking on caller thread.
     void seekTo(TimeNs pts);
 
+    // Seek to the keyframe at or before `pts` and settle there, without
+    // decoding on to `pts` itself: one picture decoded rather than a GOP.
+    // Blocks until that picture is staged and returns where it landed (`pts`
+    // itself with no video track). What `HTMLMediaElement.fastSeek` is.
+    TimeNs seekNear(TimeNs pts);
+
     // Move exactly one picture forward (direction > 0) or back (direction < 0).
     // Blocks/synchronizes until exact frame step is complete.
     bool stepFrame(int direction);
@@ -160,7 +166,8 @@ private:
 
     bool pumpOneWorker(bool* changed);
     bool collectFramesWorker();
-    void performWorkerSeek(TimeNs target);
+    void performWorkerSeek(TimeNs target, bool near);
+    void postSeek(TimeNs pts, bool near);
     void drainThrough(TimeNs pts, std::chrono::milliseconds budget);
     void allowDecodeThrough(TimeNs from);
     bool presentNext(TimeNs at);
@@ -225,6 +232,9 @@ private:
     std::atomic<bool> workerRunning_{false};
     std::atomic<bool> stopWorker_{false};
     std::atomic<int64_t> pendingSeekPts_{-1};
+    // The pending seek is a `seekNear`: the first picture after the source's
+    // keyframe seek is the landing, and nothing before the target is pruned.
+    std::atomic<bool> pendingSeekNear_{false};
     std::atomic<bool> workerSeeking_{false};
     std::atomic<bool> flushRequested_{false};
     std::atomic<bool> workerIdle_{false};

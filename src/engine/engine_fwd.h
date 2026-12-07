@@ -14,7 +14,7 @@ namespace bro::render {
     class Renderer;
 }
 namespace bro::webgl { class WebGL2RenderingContext; class WebGLThread; }
-namespace broaudio { class Engine; }
+namespace broaudio { class Engine; struct AudioDeviceConfig; }
 namespace bro::net { class NetService; }
 namespace bro::steam { class SteamService; }
 namespace bro::scene { class SceneGraph; class HtmlNode; struct CullStats; }

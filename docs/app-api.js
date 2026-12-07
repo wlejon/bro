@@ -269,6 +269,11 @@ bro.app.logFile;
  * the compile times are the module's load) and `overlapMs` (how much of
  * that work ran before `readyAtMs`). Every field is -1 (and `codeCache` '')
  * when nothing compiled ahead: a page with no script.
+ *
+ * A windowed page whose markup has a `<video>` or `<audio>` also opens the
+ * audio device on a thread meanwhile (about 90 ms on macOS), which its first
+ * media element would otherwise open before the page's script ran. A page
+ * that makes its media from script opens the device when it first asks.
  * @readonly @type {{loadedMs: number, firstFrameMs: number,
  *                   graphics: {windowMs: number, gpuMs: number, totalMs: number,
  *                              startAtMs: number, readyAtMs: number},

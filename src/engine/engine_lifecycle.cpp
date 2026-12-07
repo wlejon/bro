@@ -209,6 +209,8 @@ void Engine::teardown() {
     bro::bronze_host::hostCollectGarbage();
     if (a11yBridge_) a11yBridge_.reset();
     document_.reset();
+    // A device opened at launch that nothing asked for: joined, then closed.
+    if (audioWarm_.valid()) audioWarm_.get().reset();
     audioEngine_.reset();
     renderer_.reset();
 

@@ -3,6 +3,7 @@
 #include "render/renderer.h"
 
 #include <cmath>
+#include <future>
 
 #include "broaudio/engine.h"
 #include "broaudio/dsp/resampler.h"
@@ -88,8 +89,15 @@ bool ElVideo::load(const std::string& path) {
         pendingError_ = true;
         return false;
     }
+    // The sound's own source opens on a thread while the pipeline opens the
+    // picture's: each reads the container's index, which for a long .mov is
+    // 30-40 ms, and the two need nothing from each other. Taken below if the
+    // file has sound to stream, dropped (on this thread, after the join) if not.
+    std::future<OpenedSource> audioOpen;
+    if (audioEngine_) audioOpen = std::async(std::launch::async, [resolved] { return openSource(resolved); });
     auto* p = new bro::video::VideoPipeline();
     if (!p->open(resolved)) {
+        if (audioOpen.valid()) audioOpen.get();
         delete p;
         errorCode_ = 4;  // MEDIA_ERR_SRC_NOT_SUPPORTED
         errorMessage_ = "MEDIA_ELEMENT_ERROR: cannot open '" + path +
@@ -128,25 +136,32 @@ bool ElVideo::load(const std::string& path) {
     // Audio runs on its own demuxer: VideoPipeline's source pumps video only
     // and drops audio packets, so the file is opened a second time. Prefer
     // streaming; fall back to predecoding when the decoder can't resample.
+    OpenedSource opened = audioOpen.valid() ? audioOpen.get() : OpenedSource{};
     if (audioEngine_ && pipeline_->audioDecoder()) {
-        if (!openStreamingAudio(resolved)) openAudioTrack(resolved);
+        if (!openStreamingAudio(resolved, std::move(opened))) openAudioTrack(resolved);
     }
     return true;
 }
 
+ElVideo::OpenedSource ElVideo::openSource(const std::string& resolvedPath) {
+    OpenedSource out;
+    for (const auto& be : bro::video::mediaBackends()) {
+        if (!be.open) continue;
+        out.source = be.open(resolvedPath);
+        if (out.source) { out.backend = &be; break; }
+    }
+    return out;
+}
+
 // ── Streaming audio ────────────────────────────────────────────────────────
 
-bool ElVideo::openStreamingAudio(const std::string& resolvedPath) {
+bool ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource opened) {
     closeStreamingAudio();
     if (!audioEngine_) return false;
 
-    std::unique_ptr<bro::video::MediaSource> source;
-    const bro::video::MediaBackend* backend = nullptr;
-    for (const auto& be : bro::video::mediaBackends()) {
-        if (!be.open) continue;
-        source = be.open(resolvedPath);
-        if (source) { backend = &be; break; }
-    }
+    if (!opened.source) opened = openSource(resolvedPath);
+    std::unique_ptr<bro::video::MediaSource> source = std::move(opened.source);
+    const bro::video::MediaBackend* backend = opened.backend;
     if (!source || !backend || !backend->makeAudioDecoder) return false;
 
     const uint32_t engineRate = static_cast<uint32_t>(audioEngine_->sampleRate());
@@ -486,6 +501,16 @@ void ElVideo::seekTo(double seconds) {
     pipeline_->seekTo(ns);
     pipeline_->settleAt(ns);
     reanchorAudio(seconds, deferAudio);
+}
+
+double ElVideo::fastSeek(double seconds) {
+    if (!pipeline_ || !std::isfinite(seconds)) return currentTime();
+    if (seconds < 0.0) seconds = 0.0;
+    const bool deferAudio = !pipeline_->isPlaying();
+    const auto landed = pipeline_->seekNear(static_cast<bro::video::TimeNs>(seconds * 1e9));
+    const double at = landed / 1e9;
+    reanchorAudio(at, deferAudio);
+    return at;
 }
 
 int ElVideo::stepFrame(int frames) {
