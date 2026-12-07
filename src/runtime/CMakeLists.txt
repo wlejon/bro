@@ -79,8 +79,25 @@ else()
     endforeach()
     # One option, so CMake neither splits nor de-duplicates the bracket.
     string(JOIN "," _bro_whole_csv ${_bro_whole})
+    # Keep third-party static libraries private inside libbro.so so an embedder
+    # linking system shared libraries (e.g. libavcodec -> libopus/libvpx/libdav1d
+    # or OpenSSL libcrypto) never suffers ELF symbol interposition across ABI
+    # versions, while bro and its ecosystem siblings stay exported.
+    set(_bro_hidden_third_party_libs
+        libopus.a libvpx.a libdav1d.a libwebm.a libwebp_decode.a
+        libssl.a libcrypto.a libcurl.a libsqlite3.a
+        libprotobuf.a libutf8_validity.a libGameNetworkingSockets_s.a
+        libSDL3.a libskia.a libskia_harfbuzz.a libskia_icu_bidi.a libskia_shaper.a
+        libglslang.a libglslang-default-resource-limits.a
+        libgumbo.a libminiz.a libllhttp.a liblibremidi.a
+        libdraco.a libmeshoptimizer.a libosqpstatic.a
+        libRecast.a libDetour.a libDetourTileCache.a
+        libstb_image.a libbasisu_transcoder.a
+        libpar_shapes.a libtinygltf.a libvhacd.a libxatlas.a libmanifold_lib.a libopenfbx.a)
+    string(JOIN ":" _bro_exclude_libs ${_bro_hidden_third_party_libs})
     target_link_options(libbro PRIVATE
         "LINKER:--whole-archive,${_bro_whole_csv},--no-whole-archive"
+        "LINKER:--exclude-libs=${_bro_exclude_libs}"
         # Calls inside the library bind inside it: no PLT hop for the
         # engine's own functions, and far fewer symbol lookups at load.
         "LINKER:-Bsymbolic-functions")
