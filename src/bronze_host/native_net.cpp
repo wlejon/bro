@@ -10,6 +10,7 @@
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
+#include "bronze_host/packs/pack_net_internal.h"
 #include "engine/engine.h"
 #include "net/net_service.h"
 #include "runtime/typed_array.h"
@@ -127,14 +128,15 @@ void dispatchNetEvent(ev::Persistent* handler,
 net::NetSubscriber* getNetSubscriber() {
     NetState& st = netState();
     auto* eng = hostEngine();
-    if (!eng || !eng->netService()) {
+    net::NetService* svc = eng ? netServiceFor(*eng) : nullptr;
+    if (!svc) {
         st.subscriber = nullptr;
         return nullptr;
     }
     if (!st.subscriber) {
         // The callbacks fire from poll() on this same thread, so each reads
         // the state back through netState() rather than capturing it.
-        st.subscriber = eng->netService()->createSubscriber();
+        st.subscriber = svc->createSubscriber();
         st.subscriber->onHostResult = [](bool success) {
             netState().hosting = success;
         };
@@ -606,23 +608,23 @@ Value netRemoveEventListenerFn(Value /*self*/, std::span<const Value> args) {
 
 }  // namespace
 
-void pollNet() {
+void pollNetPackImpl() {
     if (!t_net || !t_net->subscriber) return;
     auto* eng = hostEngine();
-    if (!eng || !eng->netService()) {
+    if (!eng || !netServiceFor(*eng)) {
         t_net->subscriber = nullptr;
         return;
     }
     t_net->subscriber->poll();
 }
 
-void releaseNetState() {
+void releaseNetStatePackImpl() {
     NetState* st = t_net;
     if (!st) return;
     t_net = nullptr;
     auto* eng = hostEngine();
-    if (st->subscriber && eng && eng->netService()) {
-        eng->netService()->destroySubscriber(st->subscriber);
+    if (st->subscriber && eng) {
+        if (auto* svc = netServiceFor(*eng)) svc->destroySubscriber(st->subscriber);
     }
     delete st->onConnect;
     delete st->onDisconnect;

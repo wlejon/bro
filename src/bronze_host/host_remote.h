@@ -12,9 +12,14 @@ class Engine;
 
 namespace bro::bronze_host {
 
-// Mounts bro.remote on this realm, and the first time also sets the hooks,
-// the frame pump and the shutdown hook. installSiblingApis is the only
-// caller (one call per realm).
+// Attaches broremote's host/viewer hooks, frame pump, and shutdown hook once
+// per Engine without touching `bro.remote`.
+void attachRemoteHost(engine::Engine& engine);
+
+// Mounts bro.remote onto the current realm's `bro` object.
+void installRemoteRealmJs();
+
+// Mounts bro.remote on this realm and attaches engine hooks if not yet set.
 void installRemoteHost(engine::Engine& engine);
 
 }  // namespace bro::bronze_host

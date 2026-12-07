@@ -49,6 +49,11 @@ struct HeadlessHooks {
     /// grants its UI what the windowed shell does. Empty for bro-headless.
     std::vector<std::string> hostGrants;
 
+    /// Optional allowlist of runtime capability packs (forwarded to
+    /// EngineConfig::enabledPacks). Empty enables all installed packs unless
+    /// bro.json specifies `"packs"`.
+    std::vector<std::string> enabledPacks;
+
     /// Name used in usage text and diagnostics.
     std::string programName = "bro-headless";
 

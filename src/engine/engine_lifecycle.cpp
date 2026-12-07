@@ -41,8 +41,6 @@
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
 #include "audio_inference/audio_inference.h"
-#include "net/net_service.h"
-#include "steam/steam_service.h"
 #include "webgl/webgl2_context.h"
 #include "webgl/client/webgl_thread.h"
 #include "platform/desktop_hotkeys.h"
@@ -67,8 +65,9 @@ namespace bro::engine {
 
 void Engine::stopBackgroundServices() {
     bro::bronze_host::terminateAllWorkers();
-    netService_.reset();
-    steamService_.reset();
+    auto hooks = std::move(backgroundStopHooks_);
+    backgroundStopHooks_.clear();
+    for (auto& hook : hooks) hook();
 }
 
 void Engine::shutdown() {

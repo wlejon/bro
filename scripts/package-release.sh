@@ -175,17 +175,19 @@ if [[ "$PLATFORM" != "win" ]]; then
             fi
         fi
     done
-    # The engine library: its exported (dynamic) symbols stay, the static
-    # symbol table and debug info go.
-    for t in libbro.so libbro.dylib; do
-        if [[ -f "$OUT_DIR/$t" ]]; then
-            if [[ "$PLATFORM" == "macos" ]]; then strip -x "$OUT_DIR/$t" 2>/dev/null; else strip --strip-unneeded "$OUT_DIR/$t" 2>/dev/null; fi \
-                || echo "warning: strip failed for $t, shipping unstripped" >&2
-            if [[ "$PLATFORM" == "linux" && "$t" == "libbro.so" ]] && command -v patchelf >/dev/null 2>&1; then
-                patchelf --set-rpath '$ORIGIN' "$OUT_DIR/$t" 2>/dev/null || true
+    # The engine library and modular sidecar packs: exported (dynamic) symbols
+    # stay, the static symbol table and debug info go.
+    shopt -s nullglob
+    for t in "$OUT_DIR"/libbro.so "$OUT_DIR"/libbro.dylib "$OUT_DIR"/libbro_ext_*.so "$OUT_DIR"/libbro_ext_*.dylib; do
+        if [[ -f "$t" ]]; then
+            if [[ "$PLATFORM" == "macos" ]]; then strip -x "$t" 2>/dev/null; else strip --strip-unneeded "$t" 2>/dev/null; fi \
+                || echo "warning: strip failed for $(basename "$t"), shipping unstripped" >&2
+            if [[ "$PLATFORM" == "linux" ]] && command -v patchelf >/dev/null 2>&1; then
+                patchelf --set-rpath '$ORIGIN' "$t" 2>/dev/null || true
             fi
         fi
     done
+    shopt -u nullglob
 fi
 
 # --- Vulkan runtime (macOS) -------------------------------------------------
@@ -234,17 +236,22 @@ if [[ "$PLATFORM" == "macos" ]]; then
     }
 }
 ICD
-    for t in libbro.dylib libbronze_runtime_shared.dylib bro bro-headless bro-server bro-app-stub; do
-        [[ -f "$OUT_DIR/$t" ]] || continue
+    shopt -s nullglob
+    MAC_SIGN_TARGETS=("$OUT_DIR/libbro.dylib" "$OUT_DIR/libbronze_runtime_shared.dylib"
+                      "$OUT_DIR"/libbro_ext_*.dylib
+                      "$OUT_DIR/bro" "$OUT_DIR/bro-headless" "$OUT_DIR/bro-server" "$OUT_DIR/bro-app-stub")
+    shopt -u nullglob
+    for t in "${MAC_SIGN_TARGETS[@]}"; do
+        [[ -f "$t" ]] || continue
         # @loader_path: the loader beside libbro, here and in Bro.app's Frameworks.
-        install_name_tool -change "$VK_REF" "@loader_path/libvulkan.1.dylib" "$OUT_DIR/$t" 2>/dev/null
+        install_name_tool -change "$VK_REF" "@loader_path/libvulkan.1.dylib" "$t" 2>/dev/null
         # Drop the build tree's absolute rpaths: a shipped binary resolves
         # its dylibs beside itself (@loader_path) or, in Bro.app, in Frameworks.
-        otool -l "$OUT_DIR/$t" | awk '/cmd LC_RPATH/ {r=1} r && $1=="path" {if ($2 ~ /^\//) print $2; r=0}' |
+        otool -l "$t" | awk '/cmd LC_RPATH/ {r=1} r && $1=="path" {if ($2 ~ /^\//) print $2; r=0}' |
             while read -r rp; do
-                install_name_tool -delete_rpath "$rp" "$OUT_DIR/$t" 2>/dev/null || true
+                install_name_tool -delete_rpath "$rp" "$t" 2>/dev/null || true
             done
-        codesign --force --sign - "$OUT_DIR/$t"
+        codesign --force --sign - "$t"
     done
 fi
 

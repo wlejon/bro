@@ -22,7 +22,7 @@
 #include "scene/scene_graph.h"
 #include "scene/gpu_upload_stats.h"
 
-#include "bronze_host/host_vision.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/native_window.h"
 
 #include <atomic>
@@ -111,143 +111,18 @@ dom::EventCallback makeLoggingListener(std::string tag, ListenerBehaviour behavi
     };
 }
 
-// __host.visionProbe(width, height, opts?) — bro.vision's job machine
-// (runVisionOp / tickVisionJobs) and its rasterizers, driven by a synthetic
-// compute instead of a model, because every real vision op needs a
-// checkpoint on disk and the machine is bro's own code either way.
-//
-// The probe is ONE model, busy-keyed like a real one, so the one-op-at-a-time
-// rule is observable. The compute writes the ramp plane[i] = i / (n - 1) and
-// honours:
-//   opts.holdMs   spin (checking cancel) for up to this long first
-//   opts.fail     throw this message from the worker
-//   opts.kind     which rasterizer builds `image`: "gray" (default,
-//                 min/max-normalized), "unit", "rgba", "rgb", "mask",
-//                 "normals", "segments"
-//   opts.invert   the gray rasterizers' invert flag
-//   opts.onDone   the async form, exactly as the real ops take it
-// Result: { width, height, plane: Float32Array, min, max, onWorker, image }.
-struct VisionProbeJob {
-    int w = 0;
-    int h = 0;
-    double holdMs = 0.0;
-    std::string fail;
-    std::string kind = "gray";
-    bool invert = false;
-    std::thread::id caller;
-    bool onWorker = false;
-    std::vector<float> plane;
-};
-
-int g_visionProbeKey = 0;
-
-Value visionProbeBitmap(const VisionProbeJob& j, float& lo, float& hi) {
-    const std::size_t n = static_cast<std::size_t>(j.w) * j.h;
-    lo = 0.0f;
-    hi = 1.0f;
-    if (j.kind == "unit") return visionBitmapGrayUnit(j.plane, j.w, j.h, j.invert);
-    if (j.kind == "rgba" || j.kind == "rgb") {
-        const int ch = j.kind == "rgba" ? 4 : 3;
-        std::vector<uint8_t> px(n * ch);
-        for (std::size_t i = 0; i < n; ++i) {
-            const auto g = static_cast<uint8_t>(std::lround(j.plane[i] * 255.0f));
-            for (int c = 0; c < ch; ++c) px[i * ch + c] = g;
-            if (ch == 4) px[i * 4 + 3] = 128;
-        }
-        return ch == 4 ? visionBitmapRGBA(px.data(), j.w, j.h)
-                       : visionBitmapRGB(px.data(), j.w, j.h);
-    }
-    if (j.kind == "mask") {
-        std::vector<uint8_t> m(n);
-        for (std::size_t i = 0; i < n; ++i) m[i] = j.plane[i] >= 0.5f ? 1 : 0;
-        return visionBitmapMask(m.data(), j.w, j.h, 30, 144, 255);
-    }
-    if (j.kind == "normals") {
-        std::vector<float> nchw(n * 3, 0.0f);
-        for (std::size_t i = 0; i < n; ++i) nchw[2 * n + i] = 1.0f;  // +Z everywhere
-        return visionBitmapNormals(nchw, j.w, j.h);
-    }
-    if (j.kind == "segments") {
-        // One diagonal, corner to corner.
-        return visionBitmapSegments({0.0f}, {0.0f}, {static_cast<float>(j.w - 1)},
-                                    {static_cast<float>(j.h - 1)}, j.w, j.h);
-    }
-    return visionBitmapGrayNormalized(j.plane, j.w, j.h, j.invert, lo, hi);
-}
-
-Value visionProbe(Value, std::span<const Value> a) {
-    if (a.size() < 2 || !ev::isNumber(a[0]) || !ev::isNumber(a[1])) {
-        return ev::throwTypeError("__host.visionProbe(width, height, opts?)");
-    }
-    auto job = std::make_shared<VisionProbeJob>();
-    job->w = satCast<int>(ev::toDouble(a[0]));
-    job->h = satCast<int>(ev::toDouble(a[1]));
-    if (job->w <= 0 || job->h <= 0) return ev::throwTypeError("__host.visionProbe: empty size");
-    job->caller = std::this_thread::get_id();
-
-    ev::Persistent opts(a.size() > 2 ? a[2] : ev::undefined());
-    if (ev::isObject(opts.get())) {
-        Value v = ev::getProperty(opts.get(), "holdMs");
-        if (ev::isNumber(v)) job->holdMs = ev::toDouble(v);
-        v = ev::getProperty(opts.get(), "fail");
-        if (ev::isString(v)) job->fail = ev::toUtf8(v);
-        v = ev::getProperty(opts.get(), "kind");
-        if (ev::isString(v)) job->kind = ev::toUtf8(v);
-        v = ev::getProperty(opts.get(), "invert");
-        job->invert = !ev::isUndefined(v) && ev::toBool(v);
-    }
-
-    if (!visionMarkBusy(&g_visionProbeKey)) {
-        return ev::throwError("visionProbe: an operation is already in flight on this model");
-    }
-    Value onDone = visionOnDone(opts.get());
-
-    auto compute = [job](const std::atomic<bool>& cancel) {
-        job->onWorker = std::this_thread::get_id() != job->caller;
-        const auto until = std::chrono::steady_clock::now() +
-                           std::chrono::microseconds(static_cast<int64_t>(job->holdMs * 1000.0));
-        while (job->holdMs > 0.0 && std::chrono::steady_clock::now() < until &&
-               !cancel.load(std::memory_order_acquire)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        if (!job->fail.empty()) throw std::runtime_error(job->fail);
-        const std::size_t n = static_cast<std::size_t>(job->w) * job->h;
-        job->plane.resize(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            job->plane[i] = n > 1 ? static_cast<float>(i) / static_cast<float>(n - 1) : 0.0f;
-        }
-    };
-    auto build = [job]() -> Value {
-        float lo = 0.0f, hi = 1.0f;
-        ev::Persistent bmp(visionProbeBitmap(*job, lo, hi));
-        ObjectBuilder res;
-        res.set("width", ev::fromDouble(job->w));
-        res.set("height", ev::fromDouble(job->h));
-        {
-            ev::Persistent p(ev::createTypedArray(ev::elements::Float32,
-                                                  static_cast<uint32_t>(job->plane.size())));
-            ev::fillTypedArray(p.get(),
-                               {reinterpret_cast<const uint8_t*>(job->plane.data()),
-                                job->plane.size() * sizeof(float)});
-            res.set("plane", p.get());
-        }
-        res.set("min", ev::fromDouble(lo));
-        res.set("max", ev::fromDouble(hi));
-        res.set("onWorker", ev::fromBool(job->onWorker));
-        res.set("image", bmp.get());
-        return res.get();
-    };
-    auto release = []() { visionClearBusy(&g_visionProbeKey); };
-    return runVisionOp(onDone, ev::undefined(), std::move(compute), std::move(build),
-                       std::move(release));
-}
+// __host.visionProbe is implemented in the optional `vision` pack and
+// forwarded through host_extensions so bro_bronze_host does not link
+// brovisionml or host_vision_*.cpp.
 
 } // namespace
 
 void installHeadlessTestHooks(engine::Engine& engine) {
     ObjectBuilder host;
 
-    host.def("visionProbe", 3, visionProbe);
+    host.def("visionProbe", 3, [](Value self, std::span<const Value> a) -> Value {
+        return invokeVisionProbe(self, a);
+    });
 
     host.def("engineResolvedAtInstall", 0, [](Value, std::span<const Value>) {
         return ev::fromBool(true);

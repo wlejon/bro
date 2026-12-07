@@ -332,6 +332,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         }
         config.hostGrants = hooks.hostGrants;
         config.hostGrants.insert(config.hostGrants.end(), hostGrants.begin(), hostGrants.end());
+        if (!hooks.enabledPacks.empty()) config.enabledPacks = hooks.enabledPacks;
         if (!aotBuildDir.empty()) config.showSplash = false;
 
         if (hooks.beforeEngine) hooks.beforeEngine();

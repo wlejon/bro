@@ -25,9 +25,10 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
-#include "net/bronze_api/net_rollback_api.h"
+#include "bronze_host/host_permissions.h"
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/webgl_internal.h"
 #include "embed/embed.h"
@@ -196,12 +197,6 @@ void installVisionWildlifeModule() {
     bronze::embed::runEntry(bro_vision_wildlife_bursts_main);
     adoptGlobalProperty("__bro_vision_wildlife");
     mountOnNamespace("vision", "wildlife", "__bro_vision_wildlife");
-}
-
-void installNetModule() {
-    ev::Persistent broRoot(ev::globalValue("bro").value);
-    installNetApi(broRoot.get());
-    installNetRollbackExtensions();
 }
 
 void installTerrainModule() {
@@ -449,8 +444,10 @@ std::string loadedModuleGroups() {
 
 void installDeferredModules() {
     const ev::Persistent bro(ev::globalValue("bro").value);
+    engine::Engine* eng = activeExtensionEngine();
 
-    // Optional sibling JS APIs (gameai, flora, search, tensor, lm, diffusion, vision, soundml).
+    // Core sibling JS APIs (gameai, search, tensor) and optional packs
+    // (flora, lm, diffusion, vision, soundml, net, wl, remote).
     {
         ModuleGroup& g = newGroup("gameai", &installGameAiJsApi);
         for (const char* name : {"AI", "AINavGrid", "AINavMesh", "AIAgent", "AIAgentBinding",
@@ -460,8 +457,8 @@ void installDeferredModules() {
         }
         deferMember(g, bro.get(), "ai");
     }
-    {
-        ModuleGroup& g = newGroup("flora", &installFloraJsApi);
+    if (isPackAvailable(eng, "flora")) {
+        ModuleGroup& g = newGroup("flora", [] { installPackRealm("flora"); });
         deferGlobal(g, "FloraWorld");
         deferGlobal(g, "__bro_flora_native");
         deferMember(g, bro.get(), "flora");
@@ -478,8 +475,8 @@ void installDeferredModules() {
         deferGlobal(g, "GpuTensor");
         deferMember(g, bro.get(), "tensor");
     }
-    {
-        ModuleGroup& g = newGroup("lm", &installLmJsApi);
+    if (isPackAvailable(eng, "lm")) {
+        ModuleGroup& g = newGroup("lm", [] { installPackRealm("lm"); });
         for (const char* name : {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
                                  "Llama3Tokenizer", "LMModel", "Qwen35Model", "Qwen3VLModel", "NllbModel",
                                  "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar"}) {
@@ -487,22 +484,23 @@ void installDeferredModules() {
         }
         deferMember(g, bro.get(), "lm");
     }
-    {
-        ModuleGroup& g = newGroup("diffusion", &installDiffusionJsApi);
+    if (isPackAvailable(eng, "diffusion")) {
+        ModuleGroup& g = newGroup("diffusion", [] { installPackRealm("diffusion"); });
         for (const char* name : {"TripoSplatPipeline", "Pipeline", "PipelineState", "VAE", "TerrainWorld"}) {
             deferGlobal(g, name);
         }
         deferMember(g, bro.get(), "diffusion");
         deferMember(g, bro.get(), "triposplat");
+        deferMember(g, bro.get(), "motion");
     }
-    {
+    if (isPackAvailable(eng, "vision")) {
         ModuleGroup& wg = newGroup("vision.wildlife", [] {
             if (ModuleGroup* vg = findGroup("vision")) runGroup(*vg);
             installVisionWildlifeModule();
         });
         deferGlobal(wg, "__bro_vision_wildlife");
 
-        ModuleGroup& g = newGroup("vision", &installVisionJsApi);
+        ModuleGroup& g = newGroup("vision", [] { installPackRealm("vision"); });
         for (const char* name : {"DepthEstimator", "Sam", "NormalEstimator", "Hed", "Lineart",
                                  "Mlsd", "Openpose", "Segformer", "Birefnet", "StyleGAN3",
                                  "Dinov2", "Dinov3", "VisionModel", "Sam2", "Sam2Tracker", "Owlv2"}) {
@@ -510,8 +508,8 @@ void installDeferredModules() {
         }
         deferMember(g, bro.get(), "vision");
     }
-    {
-        ModuleGroup& g = newGroup("soundml", &installSoundMlJsApi);
+    if (isPackAvailable(eng, "soundml")) {
+        ModuleGroup& g = newGroup("soundml", [] { installPackRealm("soundml"); });
         for (const char* name : {"GestureStreamView", "YuE2Endless", "ListenStream",
                                  "SupertonicVoice", "SupertonicModel", "SenseStreamView",
                                  "Sortformer", "SortformerSession", "ClusterDiarizer",
@@ -549,13 +547,8 @@ void installDeferredModules() {
             deferMember(g, bro.get(), ns);
         }
     }
-    // The sync factory before js/net.js, which mounts `bro.net.sync` from
-    // `globalThis.__bro_net_sync` at its own load.
-    {
-        ModuleGroup& g = newGroup("net", [] {
-            installNetSyncModule();
-            installNetModule();
-        });
+    if (isPackAvailable(eng, "net")) {
+        ModuleGroup& g = newGroup("net", [] { installPackRealm("net"); });
         deferGlobal(g, "__bro_net_sync");
         deferMember(g, bro.get(), "net");
     }
@@ -595,15 +588,17 @@ void installDeferredModules() {
         ModuleGroup& g = newGroup("compositor", &startCompositorBackend);
         deferMember(g, bro.get(), "compositor");
     }
-    {
-        ModuleGroup& g = newGroup("steam", [] {
-            ev::GlobalValue broG = ev::globalValue("bro");
-            if (!broG.found || !ev::isObject(broG.value)) return;
-            ev::Persistent b(broG.value);
-            ev::Persistent steam(makeBroSteamValue());
-            ev::setProperty(b.get(), "steam", steam.get());
-        });
+    if (isPackAvailable(eng, "net")) {
+        ModuleGroup& g = newGroup("steam", [] { installPackSecondary("net"); });
         deferMember(g, bro.get(), "steam");
+    }
+    if (isPackAvailable(eng, "wl") && !isGatedNamespace("wl")) {
+        ModuleGroup& g = newGroup("wl", [] { installPackRealm("wl"); });
+        deferMember(g, bro.get(), "wl");
+    }
+    if (isPackAvailable(eng, "remote") && !isGatedNamespace("remote")) {
+        ModuleGroup& g = newGroup("remote", [] { installPackRealm("remote"); });
+        deferMember(g, bro.get(), "remote");
     }
     {
         ModuleGroup& g = newGroup("audio", &installAudioJsApi);

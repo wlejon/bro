@@ -48,6 +48,25 @@ the same rule for bro's own C++ unit tests and smoke tools (`bro_tile_test`,
 the `bro_video*` and `bro_media*` executables): they test bro, not your
 application, and stay out of your build unless you ask for them.
 
+### Selecting capability packs (`BRO_PACKS` & `enabledPacks`)
+
+Embedders only pay for the optional packs they use (`flora`, `lm`, `soundml`,
+`vision`, `diffusion`, `net`, `remote`, `wl`, `lua`; see
+[build-options.md](build-options.md)):
+
+- **Subproject / static builds**: pass `OPTIONS BRO_PACKS=soundml\;lm BRO_SHARED_PACKS=OFF`
+  to `bro_dependency(bro ...)` so unused packs (and dependencies like
+  `GameNetworkingSockets` when `net` is omitted) are neither fetched nor compiled.
+- **Prebuilt `libbro` (`-Dbro_DIR=<bro build>`)**: `bro-config.cmake` exports
+  `bro::libbro` (lean core) plus sidecar targets (`brolm::brolm` → `bro::ext_lm`,
+  `brosoundml::brosoundml` → `bro::ext_soundml`). Link only the packs your C++
+  calls directly.
+- **Runtime allowlist**: set `EngineConfig::enabledPacks = {"soundml", "lm"}`
+  (and `HeadlessHooks::enabledPacks` in headless drivers, or `"packs"` in
+  `bro.json`) so disabled packs are never `dlopen`ed even when their sidecars
+  sit beside `libbro`, and their `bro.<ns>` entries mount as `{ available: false }`
+  stubs. Pass `{"none"}` to disable all optional packs.
+
 ## Finding your UI and starting the engine
 
 `engine/launcher.h` holds the launch plumbing all three bro binaries share, so

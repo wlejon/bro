@@ -16,6 +16,7 @@
 #include "bronze_host/host_proxy.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_eye.h"
 #include "bronze_host/host_media.h"
 #include "bronze_host/host_builder.h"
@@ -86,15 +87,15 @@ void installBroRoots(engine::Engine& engine) {
                                              "scene", "terrain", "tile_world", "animation", "lm",
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                                             "flora", "tensor", "ai", "search", "profiler", "models", "dynamics"}));
+                                             "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
+                                             "wl", "remote"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     publish("bro", *bro);
     publish("__bro", *dunder);
 
-    // Every sibling's JS API, once (host_sibling_apis.cpp), onto the roots
-    // just published.
-    installSiblingApis(engine);
+    // Core sibling JS APIs (packs/core_*.cpp), onto the roots just published.
+    installCoreApis(engine);
     {
         ev::Persistent math(makeBroMathValue());
         ev::setProperty(bro->get(), "math", math.get());
@@ -148,11 +149,8 @@ void installBroRoots(engine::Engine& engine) {
 
 #ifndef __linux__
     setUnavailable("seat", "only available on Linux");
-    setUnavailable("wl", "only available on Linux");
 #endif
-#ifdef __APPLE__
-    setUnavailable("remote", "only available on Linux and Windows");
-#endif
+    mountUnavailablePackNamespaces(engine, bro->get());
     // Host-extension root APIs (helm desktop runtime): mounted before permission
     // gating and before unavailable-stub fallback for unmounted extensions.
     if (engine.installHostRootApis()) {
@@ -187,7 +185,6 @@ void installBroRoots(engine::Engine& engine) {
     installPathsApi(bro->get());
     installServerApi(bro->get());
     installProfilerApi(bro->get());
-    installMotionApi(bro->get());
     installModelsApi(bro->get());
     installSettingsObserver(engine);
     installWindowApi(bro->get());
@@ -246,13 +243,12 @@ void markAvailableNamespaces() {
 // constructors and prototypes are per realm). The engine-bound namespaces
 // (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
-    auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics"}));
+    auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics", "flora", "lm",
+                                             "stt", "tts", "diar", "rave", "music",
+                                             "vision", "diffusion", "triposplat"}));
     publish("bro", *bro);
 
-    installWorkerSiblingApis();
-    // Onto the worker's own bro.vision; paths come from the caller here
-    // (no bro.models in a worker).
-    installVisionWildlifeModule();
+    installWorkerCoreAndPackApis();
     {
         ev::Persistent math(makeBroMathValue());
         ev::setProperty(bro->get(), "math", math.get());
@@ -276,10 +272,8 @@ void installWorkerBroRoot() {
         ev::setProperty(bro->get(), name, stub.get());
     };
     installServerApi(bro->get());
-    installMotionApi(bro->get());
-    installNetSyncModule();
-    installNetModule();
     installDynamicsApi(bro->get());
+    mountUnavailableWorkerPackNamespaces(bro->get());
     static constexpr const char* kDesktopExtWorker[] = {
         "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",
         "mpris", "pulse", "conf", "decor", "keys", "ime",

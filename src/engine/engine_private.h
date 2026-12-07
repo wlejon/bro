@@ -491,12 +491,14 @@ private:
 
     std::vector<std::function<void()>> framePumps_;
     std::vector<std::function<void()>> shutdownHooks_;
+    std::vector<std::function<void()>> backgroundStopHooks_;
+    std::vector<std::pair<std::string, bool>> activePackSubsystems_;
+    std::vector<std::string> enabledPacks_;
+    bool packsRestricted_ = false;
     std::vector<std::pair<uint64_t, PendingWorkSource>> pendingWorkSources_;
     uint64_t nextPendingWorkSource_ = 1;
     std::vector<std::function<void(double)>> frameCallbacks_;
     void fireFrameCallbacks(double dtMs);
-    std::unique_ptr<net::NetService> netService_;
-    std::unique_ptr<steam::SteamService> steamService_;
     std::vector<SceneGraphEntry> sceneGraphs_;
 
     dom::Element* liveElementOf(const SceneGraphEntry& entry) const;

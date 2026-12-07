@@ -18,7 +18,6 @@
 #include "render/command_buffer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
-#include "net/net_service.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"

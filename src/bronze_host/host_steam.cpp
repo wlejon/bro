@@ -3,6 +3,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/packs/pack_net_internal.h"
 #include "engine/engine.h"
 #include "steam/steam_service.h"
 #include "util/log.h"
@@ -59,7 +60,7 @@ static SteamCtxState* getSteamState() {
     if (s && !s->bound) {
         s->bound = true;
         auto* eng = hostEngine();
-        s->service = eng ? eng->steamService() : nullptr;
+        s->service = eng ? steamServiceFor(*eng) : nullptr;
         s->subscriber = s->service ? s->service->createSubscriber() : nullptr;
         initSubscriberCallbacks(s);
     }
@@ -320,13 +321,13 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
 
 } // namespace
 
-void drainSteamEvents() {
+void drainSteamEventsPackImpl() {
     if (s_steamState && s_steamState->subscriber) {
         s_steamState->subscriber->poll();
     }
 }
 
-void cleanupSteamBindings() {
+void cleanupSteamBindingsPackImpl() {
     if (!s_steamState) return;
     if (s_steamState->service && s_steamState->subscriber) {
         s_steamState->service->destroySubscriber(s_steamState->subscriber);

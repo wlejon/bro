@@ -21,7 +21,6 @@
 #include "layout/box.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/skia_text_metrics.h"
-#include "net/net_service.h"
 #include "audio_inference/audio_inference.h"
 #include "platform/desktop_platform.h"
 #include "platform/event_loop.h"

@@ -9,9 +9,7 @@
 #include "bronze_host/host_appview.h"
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_element_terminal.h"
-#if !defined(__APPLE__)
-#include "bronze_host/host_remote_view.h"
-#endif
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_globals_internal.h"
@@ -38,6 +36,16 @@ void installNodeTree(ObjectBuilder& b);
 Value constructCustomElementBase(Value newObject);
 
 namespace {
+
+void (*g_remoteViewProtoDecorator)(ObjectBuilder&) = nullptr;
+thread_local bool g_remoteViewProtoDecorated = false;
+
+void applyRemoteViewDecorator(ObjectBuilder& b) {
+    if (g_remoteViewProtoDecorator) {
+        g_remoteViewProtoDecorator(b);
+        g_remoteViewProtoDecorated = true;
+    }
+}
 
 HostClass g_nodeClass;
 HostClass g_documentClass;
@@ -423,11 +431,7 @@ void installHtmlInterfaces() {
         {g_htmlTemplateElementClass, "HTMLTemplateElement", decorateTemplateProto},
         {g_htmlDialogElementClass, "HTMLDialogElement", decorateDialogProto},
         {g_htmlTerminalElementClass, "HTMLTerminalElement", decorateTerminalProto},
-#if !defined(__APPLE__)
-        {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement", decorateRemoteViewProto},
-#else
-        {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement"},
-#endif
+        {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement", applyRemoteViewDecorator},
         {g_htmlHtmlElementClass, "HTMLHtmlElement"},
         {g_htmlBodyElementClass, "HTMLBodyElement"},
     };
@@ -551,7 +555,10 @@ const HostClass& elementInterfaceClass(const dom::Element* el) {
     if (tag == "template") return g_htmlTemplateElementClass;
     if (tag == "dialog") return g_htmlDialogElementClass;
     if (tag == "terminal") return g_htmlTerminalElementClass;
-    if (tag == "remoteview") return g_htmlRemoteViewElementClass;
+    if (tag == "remoteview") {
+        ensurePackLoaded("remote", /*attachEngine=*/true);
+        return g_htmlRemoteViewElementClass;
+    }
     if (tag == "html") return g_htmlHtmlElementClass;
     if (tag == "body") return g_htmlBodyElementClass;
     if (tag == "video") return g_htmlVideoElementClass;
@@ -566,6 +573,17 @@ const HostClass& elementInterfaceClass(const dom::Element* el) {
 
 Value elementInterfaceProto(const dom::Element* el) {
     return elementInterfaceClass(el).prototype();
+}
+
+void setRemoteViewProtoDecorator(void (*decorator)(ObjectBuilder&)) {
+    g_remoteViewProtoDecorator = decorator;
+    if (!decorator || g_remoteViewProtoDecorated) return;
+    Value proto = g_htmlRemoteViewElementClass.prototype();
+    if (ev::isObject(proto)) {
+        ObjectBuilder b(proto);
+        decorator(b);
+        g_remoteViewProtoDecorated = true;
+    }
 }
 
 }  // namespace bro::bronze_host

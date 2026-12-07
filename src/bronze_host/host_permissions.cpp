@@ -26,6 +26,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_permission_prompts.h"
 #include "bronze_host/host_permissions.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_proxy.h"
 #include "engine/app_permissions.h"
 #include "engine/capabilities.h"
@@ -67,11 +68,30 @@ Value throwingFunction(const std::string& message) {
 // bro.sys.processes is the sys object's "processes").
 struct Gate {
     std::string path;   // "wl", "sys.processes": also its capability's name
+    std::string lazyPack;
+    bool loaded = false;
     std::shared_ptr<ev::Persistent> live;
     // Functions read off the live namespace, wrapped once each: a wrapper
     // asks again at every call, so one kept from before a revocation is
     // refused after it.
     std::map<std::string, std::shared_ptr<ev::Persistent>> wrapped;
+
+    void ensureLive() {
+        if (lazyPack.empty() || loaded) return;
+        loaded = true;
+        ev::GlobalValue broG = ev::globalValue("bro");
+        if (broG.found && ev::isObject(broG.value)) {
+            ev::Persistent broObj(broG.value);
+            ev::Persistent savedProxy(ev::getProperty(broObj.get(), path));
+            broObj.set(ev::setProperty(broObj.get(), path, live->get()));
+            installPackRealm(lazyPack);
+            Value installed = ev::getProperty(broObj.get(), path);
+            if (ev::isObject(installed)) live->set(installed);
+            broObj.set(ev::setProperty(broObj.get(), path, savedProxy.get()));
+        } else {
+            installPackRealm(lazyPack);
+        }
+    }
 };
 
 // `fn` (read off the live namespace as `key`) called with the live namespace
@@ -104,9 +124,10 @@ Value liveKeys(Value obj) {
 // ask again when called); undecided, the touch asks the user first; denied
 // or revoked, it is the unavailable stub (available false, reason why, every
 // function throwing it).
-Value makeGatedNamespace(const std::string& cap, Value live) {
+Value makeGatedNamespace(const std::string& cap, Value live, const std::string& lazyPack = {}) {
     auto g = std::make_shared<Gate>();
     g->path = cap;
+    g->lazyPack = lazyPack;
     g->live = std::make_shared<ev::Persistent>(live);
     HostProxyTraps traps;
     traps.get = [g](const std::string& key, Value& out) -> bool {
@@ -117,6 +138,7 @@ Value makeGatedNamespace(const std::string& cap, Value live) {
         const std::string refused =
             appPermissions().use(g->path, aboutNs ? std::string() : "bro." + g->path + "." + key);
         if (refused.empty()) {
+            g->ensureLive();
             Value v = ev::getProperty(g->live->get(), key);
             if (key == "available" && ev::isUndefined(v)) {
                 out = ev::fromBool(true);
@@ -141,12 +163,14 @@ Value makeGatedNamespace(const std::string& cap, Value live) {
         // A handler assigned (bro.clip.onchange = f) lands on the live
         // namespace only while granted; refused, it is dropped.
         if (!appPermissions().use(g->path, "bro." + g->path + "." + key, /*mayAsk=*/false).empty()) return;
+        g->ensureLive();
         ev::Persistent value(v);
         ev::setProperty(g->live->get(), key, value.get());
     };
     traps.has = [g](const std::string& key) -> bool {
         if (key == "available" || key == "reason") return true;
         if (!appPermissions().granted(g->path)) return false;
+        g->ensureLive();
         return !ev::isUndefined(ev::getProperty(g->live->get(), key));
     };
     traps.ownKeys = [g]() -> std::vector<std::string> {
@@ -155,6 +179,7 @@ Value makeGatedNamespace(const std::string& cap, Value live) {
             keys.push_back("reason");
             return keys;
         }
+        g->ensureLive();
         ev::Persistent arr(liveKeys(g->live->get()));
         const Value lenV = ev::getProperty(arr.get(), "length");
         const uint32_t n = ev::isNumber(lenV) ? static_cast<uint32_t>(ev::toDouble(lenV)) : 0;
@@ -169,11 +194,12 @@ Value makeGatedNamespace(const std::string& cap, Value live) {
 
 // holder[key] for capability `cap`: left live when the host grants it (no
 // store, prompt or dev mode can take that back), the gated proxy otherwise.
-void gateMember(const std::shared_ptr<ev::Persistent>& holder, const std::string& key, const std::string& cap) {
+void gateMember(const std::shared_ptr<ev::Persistent>& holder, const std::string& key,
+                const std::string& cap, const std::string& lazyPack = {}) {
     ev::Persistent live(ev::getProperty(holder->get(), key));
     if (!ev::isObject(live.get())) return;
     if (appPermissions().hostGranted(cap)) return;
-    ev::Persistent gated(makeGatedNamespace(cap, live.get()));
+    ev::Persistent gated(makeGatedNamespace(cap, live.get(), lazyPack));
     holder->set(ev::setProperty(holder->get(), key, gated.get()));
 }
 
@@ -525,7 +551,9 @@ void installGatedNamespaces(Value broIn) {
         const std::string ns = engine::capabilityForNamespace(c.name);
         if (ns.empty() || ns == "permissions" || ns.rfind("sys.", 0) == 0) continue;
         if (compiledOut(ev::getProperty(bro->get(), ns))) continue;
-        gateMember(bro, ns, ns);
+        std::string lazyPack;
+        if (ns == "wl" || ns == "remote") lazyPack = ns;
+        gateMember(bro, ns, ns, lazyPack);
     }
     gateSys(bro);
     // bro.permissions exists only for the shell: no one asks for it.

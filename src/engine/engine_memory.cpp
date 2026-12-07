@@ -389,8 +389,9 @@ std::string Engine::memoryReport(bool detail) {
     out += "subsystems";
     out += std::string(" audio:") + on(audioEngine_ != nullptr);
     out += std::string(" audio-inference:") + on(audioInference_ != nullptr);
-    out += std::string(" net:") + on(netService_ != nullptr);
-    out += std::string(" steam:") + on(steamService_ != nullptr);
+    for (const auto& [name, active] : activePackSubsystems_) {
+        out += " " + name + ":" + on(active);
+    }
     out += " scenes:" + std::to_string(sceneGraphs_.size());
     out += "\n";
     // The wrapper modules entered when a program first touches them.

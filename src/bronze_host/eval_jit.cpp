@@ -5,6 +5,7 @@
 #include "bronze_host/host_kernel_es_loader.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_headless.h"
@@ -25,7 +26,6 @@
 #include "eval/eval.h"
 #include "embed/embed.h"
 #include "modules/modules.h"
-#include "brasslua/bronze_bridge.h"
 
 #include <algorithm>
 #include <atomic>
@@ -533,12 +533,10 @@ bool evalScriptJit(engine::Engine& engine, const std::string& code, const std::s
         if (!isWebHostGlobalsInstalled()) {
             installWebHostGlobals(engine);
         }
-        brasslua::ExecutionOptions luaOpts;
-        luaOpts.source_name = filename;
-        auto luaRes = brasslua::bronze_bridge::evalLuaInBronzeRealm(code, luaOpts);
-        if (!luaRes.success) {
+        std::string luaErr;
+        if (!evalLuaCodeThroughPack(code, filename, luaErr)) {
             LOG_ERROR("evalScriptJit (Lua): uncaught %s (in %s)",
-                      luaRes.error_message.c_str(), filename.c_str());
+                      luaErr.c_str(), filename.c_str());
             setTestFailure(true);
             engine.setTestFailure(true);
             return false;
@@ -586,12 +584,10 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     brokit::api::RequireDirGuard requireDir(absPath.parent_path());
 
     if (absPath.extension() == ".lua") {
-        brasslua::ExecutionOptions luaOpts;
-        luaOpts.source_name = absPath.string();
-        auto luaRes = brasslua::bronze_bridge::evalLuaFileInBronzeRealm(absPath.string(), {}, luaOpts);
-        if (!luaRes.success) {
+        std::string luaErr;
+        if (!evalLuaFileThroughPack(absPath.string(), luaErr)) {
             LOG_ERROR("evalScriptFileJit (Lua): uncaught %s (in %s)",
-                      luaRes.error_message.c_str(), absPath.string().c_str());
+                      luaErr.c_str(), absPath.string().c_str());
             setTestFailure(true);
             engine.setTestFailure(true);
             return false;

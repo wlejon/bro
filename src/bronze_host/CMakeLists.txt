@@ -136,8 +136,11 @@ set(BRO_BRONZE_HOST_SOURCES
     host_bro_root.cpp
     host_permissions.cpp
     host_permission_prompts.cpp
-    host_sibling_apis.cpp
-    host_sibling_apis_worker.cpp
+    host_extensions.cpp
+    packs/core_media.cpp
+    packs/core_compute.cpp
+    packs/core_world.cpp
+    packs/core_desktop.cpp
     native_time.cpp
     native_paths.cpp
     native_models.cpp
@@ -145,8 +148,6 @@ set(BRO_BRONZE_HOST_SOURCES
     native_window_desktop.cpp
     native_settings.cpp
     native_dunder_bro.cpp
-    native_net.cpp
-    native_motion.cpp
     native_profiler.cpp
     native_server.cpp
     host_scene_agent.cpp
@@ -175,7 +176,6 @@ set(BRO_BRONZE_HOST_SOURCES
     host_element_terminal_view.cpp
     host_media.cpp
     host_table_tensor.cpp
-    host_steam.cpp
     native_dynamics.cpp
     native_dynamics_bodies.cpp
     native_dynamics_struct.cpp
@@ -202,12 +202,6 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_gizmo.cpp
     native_scene_sdf.cpp
     native_scene_node_anim.cpp
-    host_vision_jobs.cpp
-    host_vision_ops.cpp
-    host_vision_sam.cpp
-    host_vision_sam2.cpp
-    host_vision_generative.cpp
-    host_vision_annotators.cpp
     host_kernel_gpu.cpp
     host_building.cpp
     host_kernel_es_loader.cpp
@@ -279,6 +273,10 @@ function(bro_bronze_stage_runtime target)
             "runtime is staged (${CMAKE_RUNTIME_OUTPUT_DIRECTORY}); it would not start.")
     endif()
     add_dependencies(${target} bro_bronze_runtime_staged)
+    if(BRO_SHARED_PACKS AND TARGET bro_pack_sidecars
+       AND NOT target STREQUAL "libbro" AND NOT target MATCHES "^bro_ext_")
+        add_dependencies(${target} bro_pack_sidecars)
+    endif()
     # ELF and Mach-O need to be TOLD that "beside the executable" is a place to
     # look; only the PE loader searches there by itself. Without this the copy
     # above is enough in the build tree (CMake adds the library's build
@@ -314,7 +312,7 @@ endfunction()
 # only through an engine's symbol table, so no link order is load-bearing.
 find_package(Vulkan REQUIRED)
 target_link_libraries(bro_bronze_host
-    PUBLIC bro_engine bro_eye bro_webgl brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli brasslua::bronze Vulkan::Vulkan
+    PUBLIC bro_engine bro_eye bro_webgl brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli Vulkan::Vulkan
 )
 
 # brokit_api supplies the Node half (require(), fs, path, os, child_process,
@@ -322,33 +320,33 @@ target_link_libraries(bro_bronze_host
 # WebSocket, streams, crypto, indexedDB, ...) of the realm; host_brokit.cpp
 # installs both and says which installers it skips in favour of bro's own.
 target_link_libraries(bro_bronze_host PUBLIC
-    brokit_api broimage_api brogameagent brogameagent_api broaudio_api broflora_api
-    brokernel brokernel_api brotable_api bro_tilecache brotensor_api brolm_api brosoundml_api
-    brodiffusion_api brovisionml_api bromesh_api brothemes brothemes_api
+    brokit_api broimage_api brogameagent brogameagent_api broaudio_api
+    brokernel brokernel_api brotable_api bro_tilecache brotensor_api
+    bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
     broa11y broa11y_api bro_webp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api browl browl_api)
+    target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api)
 endif()
 
-# bro.remote: broremote's binding, and the host side it reaches through its
-# hooks (host_remote.cpp: frames from the presenter, input into the engine).
-if(NOT APPLE)
-    target_sources(bro_bronze_host PRIVATE host_remote.cpp host_remote_view.cpp)
-    target_link_libraries(bro_bronze_host PUBLIC broremote broremote_api)
-    if(WIN32)
-        target_link_libraries(bro_bronze_host PRIVATE d3d11 dxgi)
-    endif()
-    if(BRO_BUILD_TESTS)
-        # The viewer end of a hosted session: spawns the bro-headless beside
-        # it on tests/remote (a native test in tests/run_tests.sh).
-        add_executable(bro_remote_host_test tests/test_remote_host.cpp)
-        target_link_libraries(bro_remote_host_test PRIVATE broremote)
-        target_compile_definitions(bro_remote_host_test PRIVATE
-            BRO_REMOTE_TEST_DIR="${bro_SOURCE_DIR}/tests/remote")
-    endif()
+# In static pack mode (Windows, or embedders linking bro_bronze_host directly),
+# build the enabled bro_ext_<pack> targets as STATIC libraries and link them
+# into bro_bronze_host here. In shared pack mode (Linux/macOS shared libbro),
+# src/runtime/CMakeLists.txt includes packs/packs.cmake right after libbro so
+# each pack builds as a lazy-loaded sidecar libbro_ext_<pack>.{so,dylib}.
+if(NOT BRO_SHARED_PACKS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/packs/packs.cmake")
+endif()
+
+if(NOT APPLE AND "remote" IN_LIST BRO_ENABLED_PACKS AND BRO_BUILD_TESTS)
+    # The viewer end of a hosted session: spawns the bro-headless beside
+    # it on tests/remote (a native test in tests/run_tests.sh).
+    add_executable(bro_remote_host_test tests/test_remote_host.cpp)
+    target_link_libraries(bro_remote_host_test PRIVATE broremote)
+    target_compile_definitions(bro_remote_host_test PRIVATE
+        BRO_REMOTE_TEST_DIR="${bro_SOURCE_DIR}/tests/remote")
 endif()
 
 if(BRO_BUILD_TESTS)

@@ -19,7 +19,8 @@ Linux/Windows, Metal on macOS).
 
 On Linux/macOS (single-config generators) drop `--config` and set the build type
 at configure time. See [Build commands](#build-commands) below and
-[docs/build-options.md](docs/build-options.md) for operational CMake options
+[docs/build-options.md](docs/build-options.md) for modular capability packs
+(`BRO_PACKS`, `BRO_SHARED_PACKS`) and operational CMake options
 (`BRO_BUILD_EXECUTABLES`, `BRO_BUILD_TESTS`, `BRO_COMPILER_CACHE`,
 `BRO_COMPILE_JOBS`, `BRO_LINK_JOBS`, `BRO_FAST_LINK`, `BRO_FETCH_SKIA`).
 

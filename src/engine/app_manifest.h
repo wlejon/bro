@@ -52,6 +52,11 @@ struct AppDescriptor {
     /// The capabilities the app may ask for (`permissions`, capabilities.h).
     /// Declaring grants nothing: app_permissions.h decides what is granted.
     std::vector<std::string> permissions;
+    /// Optional runtime capability packs enabled for this app (`packs`:
+    /// ["soundml", "lm"]). When `packsSpecified` is false, all installed packs
+    /// are enabled; an empty list disables all optional packs.
+    std::vector<std::string> packs;
+    bool packsSpecified = false;
     /// More virtual path prefixes (`mounts`: {"tats": "../../../tats"}): each
     /// name mounted at `/<name>` over its directory, relative to the app's
     /// own (or absolute), like `/lib`. Name -> path as declared.

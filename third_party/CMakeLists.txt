@@ -47,8 +47,10 @@ bro_dependency(bronze TARGET bronze_runtime_shared
 set(BRONZE_DIR "${bronze_SOURCE_DIR}" CACHE PATH "bronze source tree (chosen by bro_dependency)" FORCE)
 
 # --- brasslua (Lua 5.4 compiler/runtime on brass and its bronze::embed bridge) ---
-bro_dependency(brasslua TARGET brasslua_bronze
-               OPTIONS BRASSLUA_ENABLE_BRONZE=ON BRASSLUA_BUILD_TESTS=OFF)
+if("lua" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(brasslua TARGET brasslua_bronze
+                   OPTIONS BRASSLUA_ENABLE_BRONZE=ON BRASSLUA_BUILD_TESTS=OFF)
+endif()
 
 # --- brotensor (tensor + ops, the AI-tower base) ---
 # bro is the FIRST loader of brotensor, so its backend is the one the cache
@@ -157,18 +159,28 @@ endif()
 bro_dependency(bromesh)
 
 # --- broflora (ecosystem simulation: Makowski et al. "Synthetic Silviculture") ---
-bro_dependency(broflora)
+if("flora" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(broflora)
+endif()
 
 # --- brogameagent (game AI: navmesh, pathfinding, steering, behavior trees) ---
 bro_dependency(brogameagent)
 
-# --- The AI tower ---
+# --- The AI tower (optional capability packs) ---
 # brolm before brosoundml (a brosoundml tokenizer links a brolm one) and before
 # brodiffusion, which also needs brovisionml (TripoSplat).
-bro_dependency(brolm)
-bro_dependency(brosoundml)
-bro_dependency(brovisionml)
-bro_dependency(brodiffusion)
+if("lm" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(brolm)
+endif()
+if("soundml" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(brosoundml)
+endif()
+if("vision" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(brovisionml)
+endif()
+if("diffusion" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(brodiffusion)
+endif()
 
 # --- Desktop substrate ---
 # brodbus: the shared sd-bus layer of broseat on Linux (libsystemd).
@@ -203,7 +215,7 @@ endif()
 if(WIN32 AND TARGET brocompositor_win AND EXISTS "${CMAKE_BINARY_DIR}/cppwinrt")
     target_include_directories(brocompositor_win PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND "wl" IN_LIST BRO_ENABLED_PACKS)
     bro_dependency(browl OPTIONS BROWL_BUILD_TESTS=OFF)
 endif()
 bro_dependency(broa11y OPTIONS BROA11Y_BUILD_TESTS=OFF)
@@ -217,8 +229,10 @@ endif()
 # from above. broremote's own tools, viewer and tests build in its own tree.
 if(NOT APPLE)
     bro_dependency(brovideo OPTIONS BROVIDEO_BUILD_TESTS=OFF)
-    bro_dependency(broremote OPTIONS BROREMOTE_BUILD_TESTS=OFF BROREMOTE_BUILD_TOOLS=OFF
-                                     BROREMOTE_BUILD_VIEWER=OFF)
+    if("remote" IN_LIST BRO_ENABLED_PACKS)
+        bro_dependency(broremote OPTIONS BROREMOTE_BUILD_TESTS=OFF BROREMOTE_BUILD_TOOLS=OFF
+                                         BROREMOTE_BUILD_VIEWER=OFF)
+    endif()
 endif()
 
 # --- Box3D ---
@@ -228,9 +242,11 @@ if(NOT TARGET box3d)
     bro_dependency(box3d TARGET box3d)
 endif()
 
-# --- GameNetworkingSockets (via vcpkg) ---
-find_package(Protobuf CONFIG REQUIRED)
-find_package(GameNetworkingSockets CONFIG REQUIRED)
+# --- GameNetworkingSockets (via vcpkg; only required for the `net` pack) ---
+if("net" IN_LIST BRO_ENABLED_PACKS)
+    find_package(Protobuf CONFIG REQUIRED)
+    find_package(GameNetworkingSockets CONFIG REQUIRED)
+endif()
 
 # --- Skia (pre-built, optional) ---
 include(skia/skia.cmake)

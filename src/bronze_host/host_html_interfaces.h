@@ -41,5 +41,8 @@ void decorateDocumentProto(ObjectBuilder& b);
 void installHtmlInterfaces();
 // Node.prototype inherits EventTarget.prototype (bronze's builtin).
 void chainNodeOntoEventTarget();
+// Registers HTMLRemoteViewElement's prototype decorator (supplied by the
+// optional `remote` pack) and applies it immediately to the current realm.
+void setRemoteViewProtoDecorator(void (*decorator)(ObjectBuilder&));
 
 }  // namespace bro::bronze_host

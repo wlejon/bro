@@ -163,6 +163,25 @@ bool parseAppManifest(const std::string& path, AppDescriptor& out, std::string* 
             addUnique(out.permissions, p);
         }
     }
+    if (const JsonValue* pv = root.find("packs")) {
+        if (!(pv->isArray() || pv->isString())) {
+            f.warn("packs", "a list of pack names");
+        } else {
+            out.packsSpecified = true;
+            std::vector<std::string> packs;
+            f.strings("packs", packs);
+            for (const auto& p : packs) {
+                if (p == "flora" || p == "lm" || p == "soundml" || p == "vision" ||
+                    p == "diffusion" || p == "net" || p == "remote" || p == "wl" || p == "lua") {
+                    addUnique(out.packs, p);
+                } else if (p == "none" || p == "NONE") {
+                    // Explicitly disables optional packs.
+                } else {
+                    LOG_WARN("%s: \"packs\" names unknown pack \"%s\"; ignored", path.c_str(), p.c_str());
+                }
+            }
+        }
+    }
 
     if (const JsonValue* mt = root.find("mounts")) {
         if (!mt->isObject()) f.warn("mounts", "an object of {name: directory}");

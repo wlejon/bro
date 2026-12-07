@@ -22,9 +22,7 @@
 #include "render/recording_renderer.h"
 #include "render/skia_backend.h"
 
-#include "net/net_service.h"
 #include "audio_inference/audio_inference.h"
-#include "steam/steam_service.h"
 #include "engine/scene_audio_sync.h"
 #include "scene/scene_graph.h"
 #include <broaudio/engine.h>
@@ -710,20 +708,23 @@ AudioInference* Engine::audioInference() {
     return audioInference_.get();
 }
 
-steam::SteamService* Engine::steamService() {
-    if (!steamService_ && !shutdownDone_) steamService_ = std::make_unique<steam::SteamService>();
-    return steamService_.get();
+void Engine::setSubsystemActive(std::string name, bool active) {
+    for (auto& [k, v] : activePackSubsystems_) {
+        if (k == name) {
+            v = active;
+            return;
+        }
+    }
+    activePackSubsystems_.emplace_back(std::move(name), active);
 }
 
-net::NetService* Engine::netService() {
-    if (!netService_ && !shutdownDone_) netService_ = std::make_unique<net::NetService>();
-    return netService_.get();
+bool Engine::isPackEnabled(std::string_view pack) const {
+    if (!packsRestricted_) return true;
+    for (const auto& p : enabledPacks_) {
+        if (p == pack) return true;
+    }
+    return false;
 }
-
-const net::NetService* Engine::netService() const {
-    return netService_.get();
-}
-
 
 void Engine::fireFrameCallbacks(double dtMs) {
     auto cbs = frameCallbacks_;

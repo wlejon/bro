@@ -59,7 +59,13 @@ bro_move_aside_before_link(libbro)
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
     bro_canvas bro_glsl bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
-foreach(_t bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene bro_net bro_steam bro_video bro_eye bro_webp bro_avif broimage brosoundml brolm brodbus brotensor_core)
+set(_bro_optional_core_archives
+    bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
+    bro_video bro_eye bro_webp bro_avif broimage brodbus brotensor_core bromesh brass)
+if(NOT BRO_SHARED_PACKS)
+    list(APPEND _bro_optional_core_archives bro_net bro_steam brosoundml brolm)
+endif()
+foreach(_t IN LISTS _bro_optional_core_archives)
     if(TARGET ${_t})
         list(APPEND _bro_engine_archives ${_t})
     endif()
@@ -94,10 +100,27 @@ else()
         libRecast.a libDetour.a libDetourTileCache.a
         libstb_image.a libbasisu_transcoder.a
         libpar_shapes.a libtinygltf.a libvhacd.a libxatlas.a libmanifold_lib.a libopenfbx.a)
+    if(BRO_SHARED_PACKS AND TARGET brokit_runtime)
+        # brokit_runtime hides all of libbrass.a via --exclude-libs so plain-C
+        # brass_* coroutine/EH ABI symbols never interpose over
+        # libbronze_runtime_shared.so. For libbro.so we instead hide plain-C
+        # brass_* via a version script so sidecar libbro_ext_*.so packs can
+        # resolve C++ brass::* from libbro.so instead of duplicating libbrass.a
+        # (and its initial-exec STATIC_TLS block).
+        get_target_property(_bk_link_opts brokit_runtime INTERFACE_LINK_OPTIONS)
+        if(_bk_link_opts)
+            list(FILTER _bk_link_opts EXCLUDE REGEX "exclude-libs.*brass")
+            set_target_properties(brokit_runtime PROPERTIES INTERFACE_LINK_OPTIONS "${_bk_link_opts}")
+        endif()
+    endif()
+    set(_bro_ver_file "${CMAKE_CURRENT_BINARY_DIR}/libbro_hide_brass_rt.ver")
+    file(GENERATE OUTPUT "${_bro_ver_file}" CONTENT "{\n  global:\n    *;\n  local:\n    brass_*;\n};\n")
+    set_property(TARGET libbro APPEND PROPERTY LINK_DEPENDS "${_bro_ver_file}")
     string(JOIN ":" _bro_exclude_libs ${_bro_hidden_third_party_libs})
     target_link_options(libbro PRIVATE
         "LINKER:--whole-archive,${_bro_whole_csv},--no-whole-archive"
         "LINKER:--exclude-libs=${_bro_exclude_libs}"
+        "LINKER:--version-script,${_bro_ver_file}"
         # Calls inside the library bind inside it: no PLT hop for the
         # engine's own functions, and far fewer symbol lookups at load.
         "LINKER:-Bsymbolic-functions")
@@ -145,6 +168,13 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
 endif()
 add_library(bro::libbro ALIAS bro_libbro)
 
+# Sidecar capability pack shared libraries (`libbro_ext_<pack>.{so,dylib}`):
+# built right after libbro when BRO_SHARED_PACKS=ON so they link libbro cleanly
+# and are discovered lazily from util::engineDir() at runtime.
+if(BRO_SHARED_PACKS)
+    include("${bro_SOURCE_DIR}/src/bronze_host/packs/packs.cmake")
+endif()
+
 # bro-config.cmake in the build tree: the same target for an embedder built
 # OUTSIDE this tree (helm with -Dbro_DIR=<this build>), so it maps the very
 # libbro.so the apps of this build map. Include directories and definitions
@@ -186,6 +216,69 @@ if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET
 elseif(DEFINED VCPKG_TARGET_TRIPLET
        AND EXISTS "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}")
     set(_bro_vcpkg_installed "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}")
+endif()
+set(_bro_export_packs "")
+if(TARGET brolm)
+    if(BRO_SHARED_PACKS AND TARGET bro_ext_lm)
+        string(APPEND _bro_export_packs "if(NOT TARGET bro::ext_lm)
+    add_library(bro::ext_lm SHARED IMPORTED)
+    set_target_properties(bro::ext_lm PROPERTIES
+        IMPORTED_LOCATION \"$<TARGET_FILE:bro_ext_lm>\"
+        IMPORTED_IMPLIB \"$<TARGET_LINKER_FILE:bro_ext_lm>\")
+endif()
+if(NOT TARGET brolm)
+    add_library(brolm INTERFACE IMPORTED)
+    set_target_properties(brolm PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES [==[${brolm_SOURCE_DIR}/include]==]
+        INTERFACE_LINK_LIBRARIES \"bro::ext_lm;bro::libbro;brotensor::brotensor\")
+endif()
+")
+    else()
+        string(APPEND _bro_export_packs "if(NOT TARGET brolm)
+    add_library(brolm INTERFACE IMPORTED)
+    set_target_properties(brolm PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES [==[${brolm_SOURCE_DIR}/include]==]
+        INTERFACE_LINK_LIBRARIES \"bro::libbro;brotensor::brotensor\")
+endif()
+")
+    endif()
+    string(APPEND _bro_export_packs "if(NOT TARGET brolm::brolm)
+    add_library(brolm::brolm INTERFACE IMPORTED)
+    set_target_properties(brolm::brolm PROPERTIES INTERFACE_LINK_LIBRARIES \"brolm\")
+endif()
+set(BRO_BROLM_SOURCE_DIR \"${brolm_SOURCE_DIR}\")
+")
+endif()
+if(TARGET brosoundml)
+    if(BRO_SHARED_PACKS AND TARGET bro_ext_soundml)
+        string(APPEND _bro_export_packs "if(NOT TARGET bro::ext_soundml)
+    add_library(bro::ext_soundml SHARED IMPORTED)
+    set_target_properties(bro::ext_soundml PROPERTIES
+        IMPORTED_LOCATION \"$<TARGET_FILE:bro_ext_soundml>\"
+        IMPORTED_IMPLIB \"$<TARGET_LINKER_FILE:bro_ext_soundml>\")
+endif()
+if(NOT TARGET brosoundml)
+    add_library(brosoundml INTERFACE IMPORTED)
+    set_target_properties(brosoundml PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES [==[${brosoundml_SOURCE_DIR}/include]==]
+        INTERFACE_LINK_LIBRARIES \"bro::ext_soundml;brolm::brolm;bro::libbro;brotensor::brotensor\")
+endif()
+")
+    else()
+        string(APPEND _bro_export_packs "if(NOT TARGET brosoundml)
+    add_library(brosoundml INTERFACE IMPORTED)
+    set_target_properties(brosoundml PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES [==[${brosoundml_SOURCE_DIR}/include]==]
+        INTERFACE_LINK_LIBRARIES \"bro::libbro;brotensor::brotensor\")
+endif()
+")
+    endif()
+    string(APPEND _bro_export_packs "if(NOT TARGET brosoundml::brosoundml)
+    add_library(brosoundml::brosoundml INTERFACE IMPORTED)
+    set_target_properties(brosoundml::brosoundml PROPERTIES INTERFACE_LINK_LIBRARIES \"brosoundml\")
+endif()
+set(BRO_BROSOUNDML_SOURCE_DIR \"${brosoundml_SOURCE_DIR}\")
+")
 endif()
 set(_bro_export_brodbus "")
 if(TARGET brodbus)
@@ -277,38 +370,18 @@ if(NOT TARGET brotensor::brotensor)
     add_library(brotensor::brotensor INTERFACE IMPORTED)
     set_target_properties(brotensor::brotensor PROPERTIES INTERFACE_LINK_LIBRARIES \"brotensor\")
 endif()
-if(NOT TARGET brosoundml)
-    add_library(brosoundml INTERFACE IMPORTED)
-    set_target_properties(brosoundml PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES [==[${brosoundml_SOURCE_DIR}/include]==]
-        INTERFACE_LINK_LIBRARIES \"bro::libbro;brotensor::brotensor\")
-endif()
-if(NOT TARGET brosoundml::brosoundml)
-    add_library(brosoundml::brosoundml INTERFACE IMPORTED)
-    set_target_properties(brosoundml::brosoundml PROPERTIES INTERFACE_LINK_LIBRARIES \"brosoundml\")
-endif()
-if(NOT TARGET brolm)
-    add_library(brolm INTERFACE IMPORTED)
-    set_target_properties(brolm PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES [==[${brolm_SOURCE_DIR}/include]==]
-        INTERFACE_LINK_LIBRARIES \"bro::libbro;brotensor::brotensor\")
-endif()
-if(NOT TARGET brolm::brolm)
-    add_library(brolm::brolm INTERFACE IMPORTED)
-    set_target_properties(brolm::brolm PROPERTIES INTERFACE_LINK_LIBRARIES \"brolm\")
-endif()
-${_bro_export_brodbus}set(BRO_SOURCE_DIR \"${bro_SOURCE_DIR}\")
+${_bro_export_packs}${_bro_export_brodbus}set(BRO_SOURCE_DIR \"${bro_SOURCE_DIR}\")
 set(BRO_BINARY_DIR \"${CMAKE_BINARY_DIR}\")
 set(BRO_RUNTIME_DIR \"$<TARGET_FILE_DIR:libbro>\")
 set(BRO_VERSION \"${PROJECT_VERSION}\")
 set(BRO_BRASS_HOST_BACKEND ${_bro_brass_backend})
+set(BRO_ENABLED_PACKS \"${BRO_ENABLED_PACKS}\")
+set(BRO_SHARED_PACKS ${BRO_SHARED_PACKS})
 set(BRO_BRONZE_SOURCE_DIR \"${bronze_SOURCE_DIR}\")
 set(BRO_BRASS_SOURCE_DIR \"${BRASS_ROOT}\")
 set(BRO_BROMATH_SOURCE_DIR \"${bromath_SOURCE_DIR}\")
 set(BRO_BROIMAGE_SOURCE_DIR \"${broimage_SOURCE_DIR}\")
 set(BRO_BROTENSOR_SOURCE_DIR \"${brotensor_SOURCE_DIR}\")
-set(BRO_BROSOUNDML_SOURCE_DIR \"${brosoundml_SOURCE_DIR}\")
-set(BRO_BROLM_SOURCE_DIR \"${brolm_SOURCE_DIR}\")
 set(BRO_VCPKG_INSTALLED_DIR \"${_bro_vcpkg_installed}\")")
 file(GENERATE OUTPUT "${_bro_cfg_file}" CONTENT "${_bro_cfg_content}" TARGET libbro)
 if(CMAKE_CONFIGURATION_TYPES)

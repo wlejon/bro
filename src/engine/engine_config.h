@@ -136,8 +136,12 @@ struct EngineConfig {
     std::function<void()> installWorkerHostBindings;
     // Called when a child compartment (iframe / appview) is destroyed.
     std::function<void(uint64_t)> onDropCompartment;
-    // Called during app hot-reload beside shutdownSiblingApisForReload().
+    // Called during app hot-reload beside shutdownPackApisForReload().
     std::function<void()> onShutdownForReload;
+    // Optional allowlist of runtime capability packs (e.g. {"soundml", "lm"}).
+    // Empty means all installed packs are enabled unless `manifest.packsSpecified`
+    // is set; pass {"none"} to disable all optional packs explicitly.
+    std::vector<std::string> enabledPacks;
 };
 
 } // namespace bro::engine

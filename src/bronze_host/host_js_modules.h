@@ -78,7 +78,6 @@ void installVisionWildlifeModule();
 // The sibling libraries' own APIs (bro.mesh, bro.lm,
 // bro.stt, ...) are NOT here: installSiblingApis (host_natives.h) installs
 // each exactly once per realm.
-void installNetModule();
 void installTerrainModule();
 void installTileWorldModule();
 void installAnimationModule();
@@ -103,15 +102,10 @@ void ensureAudioApi();
 void deferVisionWildlifeMember();
 void deferEarLoadClapMember();
 
-// Lazy sibling JS installers (registered eagerly for hooks/pumps in host_sibling_apis.cpp).
+// Lazy core sibling JS installers (implemented in packs/core_*.cpp).
 void installGameAiJsApi();
-void installFloraJsApi();
 void installSearchJsApi();
 void installTensorJsApi();
-void installLmJsApi();
-void installDiffusionJsApi();
-void installVisionJsApi();
-void installSoundMlJsApi();
 void installMeshJsApi();
 void installThemesJsApi();
 void installA11yJsApi();

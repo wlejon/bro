@@ -407,6 +407,19 @@ public:
     void addShutdownHook(std::function<void()> hook) {
         shutdownHooks_.push_back(std::move(hook));
     }
+    /// Runs inside stopBackgroundServices(), before shutdown(), to stop pack-owned
+    /// background services (such as networking and Steam callbacks).
+    void addBackgroundStopHook(std::function<void()> hook) {
+        backgroundStopHooks_.push_back(std::move(hook));
+    }
+    /// Record an optional pack subsystem's active state for `bro-ctl mem`.
+    void setSubsystemActive(std::string name, bool active);
+    /// Whether an optional runtime capability pack (e.g. "flora", "soundml", "lm")
+    /// is enabled for this Engine. Returns true when no allowlist was configured.
+    bool isPackEnabled(std::string_view pack) const;
+    /// Snapshot of the pack allowlist (empty when all installed packs are enabled).
+    const std::vector<std::string>& enabledPacks() const { return enabledPacks_; }
+    bool packsRestricted() const { return packsRestricted_; }
 
     // Optional subsystems are made on first use (engine.cpp): the non-const
     // accessors make one, the const ones and existing*() only report it.
@@ -418,8 +431,6 @@ public:
     AudioInference* audioInference();
     const AudioInference* audioInference() const { return audioInference_.get(); }
     AudioInference* existingAudioInference() const { return audioInference_.get(); }
-    steam::SteamService* steamService();
-    const steam::SteamService* steamService() const { return steamService_.get(); }
     /// What this process costs and who holds it (engine_memory.cpp, `bro-ctl
     /// mem`): private/shared memory by kind of mapping, threads by name, the C
     /// heap, GPU memory, the JS heap, Skia's caches, the subsystems running.
@@ -455,8 +466,6 @@ public:
     /// The system panels (system_panels.h).
     SystemPanels& systemPanels() { return *systemPanels_; }
     const SystemPanels& systemPanels() const { return *systemPanels_; }
-    net::NetService* netService();
-    const net::NetService* netService() const;
     Settings* settings() const { return settings_.get(); }
     OverlayManager& overlays() { return *overlayMgr_; }
 

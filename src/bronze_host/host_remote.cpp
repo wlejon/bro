@@ -465,7 +465,7 @@ void serverChanged(broremote::Server* server, const broremote::ServerConfig& con
 
 }  // namespace
 
-void installRemoteHost(engine::Engine& engine) {
+void attachRemoteHost(engine::Engine& engine) {
     static engine::Engine* s_hookedEngine = nullptr;
     g_host.engine = &engine;
     if (s_hookedEngine != &engine) {
@@ -492,7 +492,15 @@ void installRemoteHost(engine::Engine& engine) {
         // The viewer side: <remoteview> and bro.remote.connect()'s sessions.
         installRemoteViewHost(engine);
     }
+}
+
+void installRemoteRealmJs() {
     broremote::api::installRemote();
+}
+
+void installRemoteHost(engine::Engine& engine) {
+    attachRemoteHost(engine);
+    installRemoteRealmJs();
 }
 
 }  // namespace bro::bronze_host

@@ -177,7 +177,7 @@ done
 # The engine is libbro beside the executable, and an engine-only change relinks
 # just the library, so the newer of the two is what the sources must predate.
 BUILT_STAMP="$BRO"
-for LIB in "$(dirname "$BRO")"/libbro.{dll,so,dylib}; do
+for LIB in "$(dirname "$BRO")"/libbro.{dll,so,dylib} "$(dirname "$BRO")"/libbro_ext_*.{so,dylib}; do
     [[ -f "$LIB" && "$LIB" -nt "$BUILT_STAMP" ]] && BUILT_STAMP="$LIB"
 done
 

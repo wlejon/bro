@@ -2,7 +2,23 @@
 
 Operational CMake knobs and platform subsystem availability. Quickstart: [BUILDING.md](../BUILDING.md).
 
-All rendering, audio, terminal, desktop-substrate, service (`vcpkg`), and AI subsystems are always built into `bro`. Only OS-specific subsystems and operational build knobs remain.
+Core rendering, DOM/CSS, audio, terminal, desktop-substrate, 3D scene/dynamics/game-AI, video, and base tensor/kernel/table/image subsystems always build into `libbro`. Nine optional capability packs can be selected at configure time (`BRO_PACKS`) and built either as lazy-loaded sidecar shared libraries (`BRO_SHARED_PACKS=ON`, default on Linux/macOS) or static pack archives (`BRO_SHARED_PACKS=OFF`, automatic on Windows and static embedders).
+
+## Modular capability packs (`BRO_PACKS` / `BRO_SHARED_PACKS`)
+
+| Pack | Libraries / namespaces | Prerequisites | Platforms |
+|---|---|---|---|
+| `flora` | `broflora`, `bro.flora`, `FloraWorld` | — | All |
+| `lm` | `brolm`, `bro.lm`, tokenizer & LLM classes | — | All |
+| `soundml` | `brosoundml`, `bro.{stt,tts,diar,rave,music,wake,kws,sense,gesture,listen}`, `bro.ear.loadClap` | `lm` | All |
+| `vision` | `brovisionml`, `bro.vision`, `bro.vision.wildlife`, `__host.visionProbe` | — | All |
+| `diffusion` | `brodiffusion`, `bro.diffusion`, `bro.triposplat`, `bro.motion` | `lm`, `vision` | All |
+| `net` | `bro_net` (`GameNetworkingSockets`), `bro_steam`, `bro.net`, `bro.steam` | — | All |
+| `remote` | `broremote`, `bro.remote`, `<remoteview>` | — | Linux & Windows |
+| `wl` | `browl`, `bro.wl` | — | Linux only |
+| `lua` | `brasslua`, `.lua` / `<script type="text/lua">` execution | — | All |
+
+Prerequisites expand automatically (`-DBRO_PACKS="soundml"` enables `soundml;lm`; `-DBRO_PACKS="diffusion"` enables `diffusion;lm;vision`). Pass `-DBRO_PACKS=NONE` to build only the lean core engine. Disabled or missing packs expose `{ available: false }` stubs on `bro.<ns>` and never link or `dlopen` their backing libraries (for example, omitting `net` skips `GameNetworkingSockets`, `protobuf`, and `abseil`).
 
 ## Platform subsystem availability
 
@@ -21,6 +37,8 @@ Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal
 
 | Option | Default | What it does |
 |---|:--:|---|
+| `BRO_PACKS` | `ALL` | Capability packs to fetch and build: `ALL`, `NONE`, or a semicolon-separated subset of `flora;lm;soundml;vision;diffusion;net;remote;wl;lua`. Prerequisites expand automatically. |
+| `BRO_SHARED_PACKS` | **ON** on Linux/macOS, **OFF** on Windows / `HELM_STATIC_ENGINE` | Build enabled optional packs as lazy-loaded sidecar shared libraries (`libbro_ext_<pack>.{so,dylib}`) beside `libbro`, or statically into `bro_bronze_host` when `OFF`. |
 | `BRO_BUILD_EXECUTABLES` | ON top-level, **OFF** under `add_subdirectory` | Builds `bro` / `bro-headless` / `bro-server` / `bro-app-stub`. An embedder linking `bro_engine` / `libbro` with its own `main` wants the libraries, not extra executables. See [embedding.md](embedding.md). |
 | `BRO_BUILD_TESTS` | ON top-level, **OFF** under `add_subdirectory` | Builds bro's own C++ tests and smoke tools (`bro_*_test`, `bro_videoinspect`, `bro_videoencodetest`, `bro_mediabackendtest`, `bro_mediaclocktest`, ...). The JS suite under `tests/` runs separately on `bro-headless`. |
 | `BRO_COMPILER_CACHE` | **ON** | Compiles through `ccache` (else `sccache`) when found on `PATH` under Ninja and Makefiles. Ignored by Visual Studio generators; an explicit `-DCMAKE_CXX_COMPILER_LAUNCHER` is preserved. `ccache` uses `base_dir` set to the projects parent root so sibling build trees share hits. |

@@ -59,8 +59,6 @@
 #include "engine/touch_input.h"
 #include "engine/frame_composite.h"
 #include "audio_inference/audio_inference.h"
-#include "net/net_service.h"
-#include "steam/steam_service.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
 #include <broaudio/engine.h>
@@ -310,8 +308,34 @@ void Engine::construct(const EngineConfig& config) {
 
     clock_.startAt(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
 
-    // Networking, Steam, audio and audio inference are made on
-    // first use (engine.cpp: netService(), ...).
+    // Resolve optional runtime capability pack allowlist: host EngineConfig
+    // overrides bro.json `packs`; auto-include prerequisite packs (`soundml` ->
+    // `lm`, `diffusion` -> `lm` + `vision`).
+    {
+        auto addPackUnique = [&](const std::string& p) {
+            if (p.empty() || p == "none" || p == "NONE") return;
+            for (const auto& x : enabledPacks_) if (x == p) return;
+            enabledPacks_.push_back(p);
+        };
+        if (!config.enabledPacks.empty()) {
+            packsRestricted_ = true;
+            for (const auto& p : config.enabledPacks) addPackUnique(p);
+        } else if (config.manifest.packsSpecified) {
+            packsRestricted_ = true;
+            for (const auto& p : config.manifest.packs) addPackUnique(p);
+        }
+        if (packsRestricted_) {
+            bool hasSoundml = false, hasDiffusion = false;
+            for (const auto& p : enabledPacks_) {
+                if (p == "soundml") hasSoundml = true;
+                if (p == "diffusion") hasDiffusion = true;
+            }
+            if (hasSoundml || hasDiffusion) addPackUnique("lm");
+            if (hasDiffusion) addPackUnique("vision");
+        }
+    }
+
+    // Audio and audio inference are made on first use (engine.cpp).
     audioStartup_.appId = config.appId;
     audioStartup_.appName = config.manifest.name.empty() ? config.appId : config.manifest.name;
     audioStartup_.realAudio = config.realAudio;

@@ -101,14 +101,21 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   `bro.*` members like any app; a new bare root such a module reads goes in
   `js/module.globals`. Headless-only test hooks go on `__host`
   (`host_headless_test_hooks.cpp`, e.g. `__host.window`).
-- Sibling libraries: `installSiblingApis` (`host_sibling_apis.cpp`) is the only
-  caller of any sibling `install*()`, once per realm. A second install
-  `fatal()`s (brotensor) or makes classes that fail `instanceof` against the
-  first. Workers use `installWorkerSiblingApis`.
-- Install order (`installBroRoots`, `host_bro_root.cpp`): roots → sibling
+- Sibling libraries & modular packs: core siblings install **once per realm**
+  through `installCoreApis` (`host_extensions.cpp`, delegating to
+  `packs/core_{media,compute,world,desktop}.cpp`). The 9 optional capability
+  packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`,
+  `wl`, `lua`) live in `packs/pack_*.cpp` (`packs/packs.cmake`) and register
+  via `PackExtension` (`host_extensions.h`): on Linux/macOS they build as
+  lazy-loaded sidecar shared libraries (`libbro_ext_<pack>.{so,dylib}`) probed
+  via `stat()` and `dlopen`ed on first JS touch; on Windows and static
+  embedders they compile as static archives controlled by `BRO_PACKS`. A second
+  install `fatal()`s (brotensor) or makes classes that fail `instanceof`
+  against the first. Workers use `installWorkerCoreAndPackApis`.
+- Install order (`installBroRoots`, `host_bro_root.cpp`): roots → core sibling
   APIs → bro's hand-built values (math, text, gpu, table, ...) →
-  platform/host-unavailable stubs and permission gates → the `embed_bind` namespaces and
-  the JS modules over them.
+  platform/pack-unavailable stubs and permission gates → the `embed_bind`
+  namespaces and deferred JS/pack modules (`host_js_modules.cpp`).
 - A class an app can `instanceof` goes through canonical `bronze::embed::HostClass`
   (`host_class.h` / `host_builder.h`).
 - **Register a host global in every build.** Reading an unregistered manifest
