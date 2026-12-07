@@ -1,4 +1,5 @@
 #include "platform/sdl/sdl_runtime.h"
+#include "util/interrupt.h"
 #include "util/log.h"
 
 #include <SDL3/SDL.h>
@@ -42,6 +43,15 @@ bool SdlRuntime::offscreenFallback() { return s_offscreenFallback; }
 
 bool SdlRuntime::acquire() {
     if (s_refCount == 0) {
+        // bro's SIGINT/SIGTERM handler before SDL starts, in every process and
+        // not only bro's own mains: SDL installs its own wherever the default
+        // action is still in place, and SDL's turns the signal into
+        // SDL_EVENT_QUIT — a quit the page is asked about (beforeunload). An
+        // app that embeds the engine and never installed bro's (ffmpeg-bro's
+        // own executable) then kept running on a SIGTERM while its document
+        // had unsaved work, showing its save question to nobody. A signal is
+        // not asked; installing twice is a no-op.
+        ::bro::util::installSignalHandler();
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             LOG_ERROR("Failed to initialize SDL: %s", SDL_GetError());
             return false;
