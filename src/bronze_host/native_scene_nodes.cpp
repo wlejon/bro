@@ -411,19 +411,7 @@ Value nodeSetInstanceCount(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     int32_t count = satCast<int32_t>(ev::toDouble(args[0]));
     if (n && n->type() == scene::SceneNode::Type::InstancedMesh && count >= 0) {
-        auto* im = static_cast<scene::InstancedMeshNode*>(n);
-        size_t newCount = static_cast<size_t>(count);
-        std::vector<float> data(newCount * 16, 0.0f);
-        for (size_t i = 0; i < newCount; ++i) {
-            float rows[12];
-            if (im->instanceRows(i, rows)) {
-                for (int k = 0; k < 12; ++k) data[i * 16 + k] = rows[k];
-            } else {
-                data[i * 16 + 0] = data[i * 16 + 5] = data[i * 16 + 10] = 1.0f;
-            }
-            data[i * 16 + 12] = data[i * 16 + 13] = data[i * 16 + 14] = data[i * 16 + 15] = 1.0f;
-        }
-        im->setInstances(data.data(), newCount);
+        static_cast<scene::InstancedMeshNode*>(n)->setInstanceCount(static_cast<size_t>(count));
     }
     return ev::undefined();
 }

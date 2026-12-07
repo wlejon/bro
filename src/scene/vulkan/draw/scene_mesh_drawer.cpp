@@ -630,7 +630,8 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     static constexpr float kIdentityRow[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1};
     const size_t rowCount = batched ? 1 : count;
     const GpuInstances* held = batched ? nullptr
-        : frame.gpu.resources.instances(node.id(), node.instanceGeneration(), node.instanceData().data(), rowCount);
+        : frame.gpu.resources.instances(node.id(), node.instanceGeneration(), node.instanceData().data(), rowCount,
+                                           node.instanceData().size() / 16);
     render::UploadSlice rows{};
     if (held) {
         rows.buffer = held->rows.buffer;

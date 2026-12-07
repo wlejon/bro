@@ -1200,6 +1200,12 @@ class SceneNode {
   setInstanceColor(index, color) {}
 
   /**
+   * InstancedMesh: draw the first `count` rows. Rows past the count keep
+   * what they held, so a count grown back within them shows them again
+   * with nothing sent to the GPU (a count that changes every few frames
+   * over a node built to its capacity costs nothing); rows never held are
+   * identity, white.
+   *
    * @param {number} count
    */
   setInstanceCount(count) {}

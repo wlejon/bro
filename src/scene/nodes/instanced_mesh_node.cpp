@@ -74,6 +74,24 @@ void InstancedMeshNode::setInstances(const float* data, size_t count) {
     instancesChanged();
 }
 
+void InstancedMeshNode::setInstanceCount(size_t count) {
+    if (count == instanceCount_) return;
+    const size_t held = instanceData_.size() / 16;
+    if (count > held) {
+        static constexpr float kDefault[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1};
+        instanceData_.resize(count * 16);
+        for (size_t i = held; i < count; ++i) std::memcpy(instanceData_.data() + i * 16, kDefault, sizeof kDefault);
+        instanceCount_ = count;
+        instancesChanged();
+        return;
+    }
+    // (Within the rows held: none of them changes, and the GPU's copy of them still serves.)
+    instanceCount_ = count;
+    batchDirty_ = true;
+    instanceBoundsDirty_ = true;
+    bumpChangeGeneration();
+}
+
 void InstancedMeshNode::setInstancesFromPosQuatScale(const float* data, size_t count) {
     instanceData_.resize(count * 16);
     instanceCount_ = count;

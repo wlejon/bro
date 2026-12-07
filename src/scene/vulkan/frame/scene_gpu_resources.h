@@ -115,12 +115,13 @@ public:
     /// Drop the copies of shared geometry nothing holds any more.
     void pruneShared();
 
-    /// Node `id`'s instance rows (`count` of them, 16 floats each) held on
-    /// the GPU once they have stayed at `generation` for kInstancesStable
-    /// renders, uploaded once and drawn from there until they change; null
-    /// while they are changing (the draw copies them into the frame's upload
-    /// memory instead, as rows that move every frame should be).
-    const GpuInstances* instances(uint32_t id, uint64_t generation, const float* rows, size_t count);
+    /// Node `id`'s instance rows held on the GPU once they have stayed at
+    /// `generation` for kInstancesStable renders: all `held` rows the node
+    /// holds (16 floats each) uploaded once, and drawn from there, the first
+    /// `count` of them, until they change (a count within what is held is no
+    /// change). Null while they are changing (the draw copies them into the
+    /// frame's upload memory instead, as rows that move every frame should be).
+    const GpuInstances* instances(uint32_t id, uint64_t generation, const float* rows, size_t count, size_t held);
     static constexpr uint32_t kInstancesStable = 3;
 
     /// A node's RGBA8 image as a mipmapped, repeating texture; null when empty.

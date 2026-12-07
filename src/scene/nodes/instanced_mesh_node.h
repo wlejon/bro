@@ -57,6 +57,11 @@ public:
     /// can be overridden per-instance later via updateInstance().
     void setInstancesFromPosQuatScale(const float* data, size_t count);
 
+    /// Draw the first `count` rows. Rows past the count keep what they held
+    /// (a count grown back within them shows them again, nothing re-sent to
+    /// the GPU); rows never held are identity, white.
+    void setInstanceCount(size_t count);
+
     /// Replace one instance's 16-float record in place.
     void updateInstance(size_t i, const float* data16);
 

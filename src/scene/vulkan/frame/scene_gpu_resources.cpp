@@ -573,11 +573,13 @@ void SceneGpuResources::retainShadeMaps(const std::vector<const uint8_t*>& live)
     }
 }
 
-const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generation, const float* rows, size_t count) {
+const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generation, const float* rows, size_t count,
+                                                 size_t held) {
     GpuInstances& e = instances_[id];
     if (e.seen != generation) { e.seen = generation; e.stableRenders = 0; }
-    if (e.generation == generation && e.count == count && e.rows.buffer != VK_NULL_HANDLE) return &e;
+    if (e.generation == generation && e.count >= count && e.rows.buffer != VK_NULL_HANDLE) return &e;
     if (++e.stableRenders < kInstancesStable || count == 0) return nullptr;
+    count = std::max(count, held);
     allocator_.destroyBuffer(e.rows);
     allocator_.destroyBuffer(e.ids);
     e.generation = 0;
