@@ -370,7 +370,9 @@ class QwenAsrModel {
 
   /**
    * Blocks and returns the ids; with `opts.onDone`, a background decode
-   * returning an AsyncHandle.
+   * returning an AsyncHandle. Audio at any rate is accepted and resampled to
+   * 16 kHz as Parakeet's is (so is `encode`'s); a bare Float32Array is taken
+   * to be 16 kHz.
    * @param {(Float32Array|SttAudioBuffer)} audio
    * @param {QwenAsrTranscribeOptions} [opts]
    * @returns {(Int32Array|AsyncHandle)}
@@ -379,10 +381,16 @@ class QwenAsrModel {
 
   /**
    * The audio encoder + projector alone, synchronously (one encoder pass).
+   * With `layer`, the encoder's residual stream after that many of its
+   * transformer layers instead (0 to its layer count, 18 for 0.6B): no final
+   * norm and no projector, `latentDim` the encoder's width. The projector is
+   * shaped toward the decoder's text; a layer inside the stack still carries
+   * how a thing was said.
    * @param {(Float32Array|SttAudioBuffer)} audio
+   * @param {{layer?: number}} [opts]
    * @returns {QwenAsrEncodeResult}
    */
-  encode(audio) {}
+  encode(audio, opts) {}
 
   /**
    * @returns {QwenAsrSession}
