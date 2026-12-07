@@ -417,6 +417,9 @@ private:
     std::string resolvedCursor_ = "default";
 
     AppManifest manifest_;
+    // manifest_ was read during construct and nothing has run since that could
+    // change it: the next initAppRealm takes it instead of reading again.
+    bool manifestFresh_ = false;
     std::string appDir_;
     std::string titleOverride_;
     std::string fallbackTitle_ = "Bro";   // the window's title while the page has none

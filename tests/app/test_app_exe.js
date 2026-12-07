@@ -224,6 +224,12 @@ function run() {
             assert(bi['win.shortcut.AppUserModelID'] === 'org.bro.test.ExeApp',
                 'the shortcut carries the AppUserModelID: ' + JSON.stringify(bi));
             assert(norm(bi['win.shortcut.target']) === norm(built), 'and starts the executable: ' + bi['win.shortcut.target']);
+        } else if (isMac) {
+            // macOS writes no desktop entry: a .app bundle under Applications that
+            // the Dock and Spotlight list, named for the app, carrying its id.
+            const plist = fs.readFileSync(path.join(baseEnv.BRO_APP_HOME, 'Applications', 'Exe App.app', 'Contents', 'Info.plist'), 'utf8');
+            assert(plist.includes('<key>CFBundleIdentifier</key><string>org.bro.test.ExeApp</string>'),
+                'the .app bundle carries the id');
         } else {
             const de = fs.readFileSync(path.join(baseEnv.BRO_APP_HOME, 'applications', 'org.bro.test.ExeApp.desktop'), 'utf8');
             const lines = de.split(/\r?\n/);
@@ -237,6 +243,8 @@ function run() {
         assert(!fs.existsSync(aotDirOf(built)), 'and its AOT directory');
         if (isWin) {
             assert(!fs.existsSync(path.join(shortcutDir, 'Exe App.lnk')), 'and the shortcut');
+        } else if (isMac) {
+            assert(!fs.existsSync(path.join(baseEnv.BRO_APP_HOME, 'Applications', 'Exe App.app')), 'and the .app bundle');
         }
     }
 

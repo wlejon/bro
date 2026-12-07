@@ -636,7 +636,11 @@ void Engine::construct(const EngineConfig& config) {
     // app's boot script reaches must already know there is no one to ask.
     platform::Dialogs::setWindow(window_.get());
     platform::Dialogs::setInteractive(displayMode_ == DisplayMode::Windowed);
-    manifest_ = loadPageManifest();
+    // Read once for the launch: beginPageCompile read it already (when there is
+    // a page to compile), and initAppRealm, just below, takes it too. Each read
+    // walks the page for its scripts and sheets, ~12 ms for a large one.
+    if (!manifestFresh_) manifest_ = loadPageManifest();
+    manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
     drawTraversal_->setViewport(viewportWidth_, viewportHeight_, 0);
 
@@ -669,7 +673,9 @@ void Engine::construct(const EngineConfig& config) {
 }
 
 void Engine::initAppRealm() {
-    manifest_ = loadPageManifest();
+    // Read again on every reload and navigation; at launch, construct's read.
+    if (!manifestFresh_) manifest_ = loadPageManifest();
+    manifestFresh_ = false;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
     std::string html;
     if (!appHtmlOverride_.empty()) {
@@ -839,7 +845,11 @@ void Engine::beginPageCompile() {
     // app's `net` like every later load rather than fetched unasked.
     bronze_host::installAccessPolicy();
     manifest_ = loadPageManifest();
+    manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
+    // Before the script's globals and compile: the device takes ~90 ms, and
+    // the page's first <video> asks for it as soon as the GPU is up.
+    beginAudioWarmup();
     if (!aotBuildDir_.empty()) return;
     const std::vector<PageScriptUnit> units = pageScriptUnits();
     if (units.empty()) return;
@@ -851,7 +861,8 @@ void Engine::beginPageCompile() {
 // <audio>, as ensureReplacedElements meets it before the script runs: about
 // 90 ms on macOS (CoreAudio), and every millisecond of it before the first
 // frame of a player opened with a file. So a windowed page whose markup has
-// one opens the device on a thread here, while the GPU comes up on this one,
+// one opens the device on a thread as soon as the page is known (beginPageCompile),
+// while the script's globals are installed and the GPU comes up,
 // and audioEngine() takes what it made. After the window, so SDL's video and
 // events are up and the audio subsystem's init has nothing on this thread to
 // race. A page that makes its media from script opens the device when it
