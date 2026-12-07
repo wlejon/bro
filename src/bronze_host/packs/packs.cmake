@@ -41,6 +41,14 @@ function(bro_define_pack pack)
         )
         if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
             target_link_libraries(${_target} PRIVATE "$<COMPILE_ONLY:bro_runtime_usage>")
+        else()
+            # No COMPILE_ONLY before 3.27 (the minimum is 3.24): the engine's
+            # headers and definitions read off its targets, as bro-config does,
+            # or a pack's sources miss htmlayout's css/cascade.h and the rest.
+            target_include_directories(${_target} PRIVATE
+                "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>")
+            target_compile_definitions(${_target} PRIVATE
+                "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>")
         endif()
         if(APPLE)
             set(_rpath "@loader_path")
