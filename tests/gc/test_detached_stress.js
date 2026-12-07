@@ -50,8 +50,8 @@ function round(n) {
 const CARDS = 100;
 const ROUNDS = 40;
 
-// ── warm-up: every cache, pool and code path has run once ─────────────────
-for (let r = 0; r < 5; r++) { round(CARDS); advanceTime(300); }
+// ── warm-up: every cache, JIT tier and old-gen pool reaches steady state ───
+for (let r = 0; r < 20; r++) { round(CARDS); advanceTime(300); }
 settle();
 const d0 = dom();
 const b0 = bytes();
