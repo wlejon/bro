@@ -32,8 +32,11 @@
  * binding answers from a stand-in window manager with no windows, except on Windows, where a
  * windowed bro manages the session's other top-level windows through brocompositor's shell
  * backend (DWM; WinEvent hooks and the shell hook track them, the process's own windows never
- * included). A call whose command the backend refuses returns false (the macOS shell backend
- * refuses window states).
+ * included), and on macOS, where it does so through brocompositor's macOS shell backend. That
+ * one starts on the page's first touch of `bro.compositor`, not at launch: it lists and
+ * watches every window of every app, about 90 ms, which an app that never reads the namespace
+ * does not pay. A call whose command the backend refuses returns false (the macOS shell
+ * backend refuses window states).
  *
  * The Windows desktop shell (a bro started with EngineConfig::desktopShell: helm as the
  * Winlogon shell in place of Explorer): its window is registered as the session's shell window

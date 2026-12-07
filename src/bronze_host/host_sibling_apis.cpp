@@ -267,6 +267,48 @@ void installAudioJsApi() {
     deferEarLoadClapMember();
 }
 
+#if defined(__APPLE__)
+namespace {
+std::unique_ptr<brocompositor::mac::ShellBackend> s_macShellBackend;
+}  // namespace
+#endif
+
+// **The window manager's view of the system starts when a page asks for it.**
+// On macOS the shell backend behind `bro.compositor` lists every window of
+// every app at creation (report_existing) and watches them: about 90 ms, which
+// every windowed app paid before its first frame for a namespace only a desktop
+// shell uses. `bro.compositor` is a deferred member (installDeferredModules),
+// and its first touch starts this, once per process.
+void startCompositorBackend() {
+#if defined(__APPLE__)
+    static bool s_tried = false;
+    engine::Engine* eng = g_activeSiblingEngine;
+    if (s_tried || !eng || eng->displayMode() == engine::DisplayMode::Headless) return;
+    s_tried = true;
+    std::string sErr;
+    brocompositor::mac::ShellConfig sCfg; sCfg.recover = true; sCfg.report_existing = true;
+    s_macShellBackend = brocompositor::mac::ShellBackend::create(sCfg, &sErr);
+    if (!s_macShellBackend) {
+        LOG_WARN("brocompositor: mac::ShellBackend::create failed: %s", sErr.c_str());
+        return;
+    }
+    brocompositor::api::setEventQueue(std::shared_ptr<brocompositor::EventQueue>(
+        &s_macShellBackend->events(), [](brocompositor::EventQueue*) {}));
+    brocompositor::api::setCommandSink([](const std::vector<brocompositor::Command>& cmds) -> size_t {
+        return s_macShellBackend ? s_macShellBackend->execute(cmds) : cmds.size();
+    });
+    if (eng->isDesktopShell()) {
+        brocompositor::api::ShellRole role;
+        role.is_desktop_shell = [] { return s_macShellBackend != nullptr; };
+        role.reserve_edge = [](brocompositor::MonitorId m, brocompositor::Edge e, int32_t t) {
+            return s_macShellBackend ? s_macShellBackend->reserve_edge(m, e, t) : brocompositor::kNoReservation;
+        };
+        role.release_edge = [](brocompositor::ReservationId id) { return s_macShellBackend && s_macShellBackend->release_edge(id); };
+        brocompositor::api::setShellRole(std::move(role));
+    }
+#endif
+}
+
 void installSiblingApis(engine::Engine& engine) {
     const bool installHooks = (g_activeSiblingEngine != &engine);
     if (!g_activeSiblingEngine) g_activeSiblingEngine = &engine;
@@ -408,31 +450,6 @@ void installSiblingApis(engine::Engine& engine) {
                         return s_winShellBackend ? s_winShellBackend->reserve_edge(m, e, t) : brocompositor::kNoReservation;
                     };
                     role.release_edge = [](brocompositor::ReservationId id) { return s_winShellBackend && s_winShellBackend->release_edge(id); };
-                    brocompositor::api::setShellRole(std::move(role));
-                }
-            }
-        }
-#elif defined(__APPLE__)
-        static std::unique_ptr<brocompositor::mac::ShellBackend> s_macShellBackend;
-        if (engine.displayMode() != engine::DisplayMode::Headless) {
-            std::string sErr;
-            brocompositor::mac::ShellConfig sCfg; sCfg.recover = true; sCfg.report_existing = true;
-            s_macShellBackend = brocompositor::mac::ShellBackend::create(sCfg, &sErr);
-            if (!s_macShellBackend) {
-                LOG_WARN("brocompositor: mac::ShellBackend::create failed: %s", sErr.c_str());
-            } else {
-                brocompositor::api::setEventQueue(std::shared_ptr<brocompositor::EventQueue>(
-                    &s_macShellBackend->events(), [](brocompositor::EventQueue*) {}));
-                brocompositor::api::setCommandSink([](const std::vector<brocompositor::Command>& cmds) -> size_t {
-                    return s_macShellBackend ? s_macShellBackend->execute(cmds) : cmds.size();
-                });
-                if (engine.isDesktopShell()) {
-                    brocompositor::api::ShellRole role;
-                    role.is_desktop_shell = [] { return s_macShellBackend != nullptr; };
-                    role.reserve_edge = [](brocompositor::MonitorId m, brocompositor::Edge e, int32_t t) {
-                        return s_macShellBackend ? s_macShellBackend->reserve_edge(m, e, t) : brocompositor::kNoReservation;
-                    };
-                    role.release_edge = [](brocompositor::ReservationId id) { return s_macShellBackend && s_macShellBackend->release_edge(id); };
                     brocompositor::api::setShellRole(std::move(role));
                 }
             }

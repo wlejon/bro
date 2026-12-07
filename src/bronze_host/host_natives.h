@@ -89,6 +89,9 @@ void markAvailableNamespaces();
 // place in bro that calls a sibling's install*(); none of them survives a
 // second call on the same thread.
 void installSiblingApis(engine::Engine& engine);
+// Start the platform backend behind `bro.compositor` (macOS: the shell backend
+// watching every window), on the namespace's first touch.
+void startCompositorBackend();
 
 // The Worker realm's share of that list: the siblings whose state is per
 // thread (their HostClass constructors and install guards), installed on the calling worker's thread over its own roots.

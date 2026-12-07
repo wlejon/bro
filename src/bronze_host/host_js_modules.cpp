@@ -590,6 +590,12 @@ void installDeferredModules() {
         deferMember(g, bro.get(), "a11y");
     }
     {
+        // Already mounted (installSiblingApis); what waits for the first touch
+        // is the platform backend behind it (startCompositorBackend).
+        ModuleGroup& g = newGroup("compositor", &startCompositorBackend);
+        deferMember(g, bro.get(), "compositor");
+    }
+    {
         ModuleGroup& g = newGroup("steam", [] {
             ev::GlobalValue broG = ev::globalValue("bro");
             if (!broG.found || !ev::isObject(broG.value)) return;
