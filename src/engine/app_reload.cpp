@@ -24,6 +24,7 @@
 #include "bronze_host/app_aot.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_gc.h"
+#include "bronze_host/host_headless.h"
 #include "bronze_host/host_js_modules.h"
 #include "embed/embed.h"
 #include <brocompositor/api.h>
@@ -342,9 +343,14 @@ void Engine::performAppReload() {
     }
 
     // The failure flag reports this reload's own scripts; a failure already
-    // latched (a headless test's) is put back afterwards.
+    // latched (a headless test's) is put back afterwards. Both flags: the
+    // script host keeps its own, and the page's scripts are judged failed when
+    // either is set, so one reload that threw (a syntax error mid-edit) left
+    // every reload after it reporting a throw that nothing logged.
     const bool failedBefore = hasTestFailure();
+    const bool hostFailedBefore = bro::bronze_host::hasTestFailure();
     clearTestFailure();
+    bro::bronze_host::clearTestFailure();
     std::string failure;
     try {
         initAppRealm();
@@ -361,6 +367,7 @@ void Engine::performAppReload() {
     }
     if (!failure.empty()) showAppReloadFailure(failure);
     if (failedBefore) setTestFailure(true);
+    if (hostFailedBefore) bro::bronze_host::setTestFailure(true);
 
     // The terminal sessions the old page parked in its pagehide wait for
     // this page's adopt() from now: their grace period counts from the boot
