@@ -153,8 +153,13 @@ void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphan
     surfWidth_ = w;
     surfHeight_ = h;
     const bool useRaster = !gpu() || preferRaster_ || forceRaster || (checkOrphaned && isOrphaned());
+    gpuRefused_ = false;
     if (!useRaster) surface_ = gpu()->makeSurface(w, h);
-    else surface_ = render::LayerSurface(
+    // Refused on the GPU (past the device's image size: a 23232 px wide strip
+    // of a mix on a 16384 px Apple GPU): the canvas draws in memory instead,
+    // as a browser's oversize canvas does, rather than drawing nothing.
+    if (!useRaster && !surface_) gpuRefused_ = true;
+    if (useRaster || gpuRefused_) surface_ = render::LayerSurface(
         SkSurfaces::Raster(SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType)), nullptr);
 
     // Clear to transparent (canvas default)

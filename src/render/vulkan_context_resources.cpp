@@ -8,6 +8,33 @@
 
 namespace bro::render {
 
+namespace {
+
+// An image past the device's limits is invalid usage, and not every driver
+// answers it with an error: MoltenVK aborts the process (a 23232 px wide
+// <canvas> on a 16384 px Apple GPU). Refused here instead, as a failed create,
+// which every caller already handles.
+bool withinImageLimits(const VkImageCreateInfo& info, const VkPhysicalDeviceLimits& lim) {
+    uint32_t maxDim = lim.maxImageDimension2D;
+    if (info.imageType == VK_IMAGE_TYPE_1D) maxDim = lim.maxImageDimension1D;
+    else if (info.imageType == VK_IMAGE_TYPE_3D) maxDim = lim.maxImageDimension3D;
+    else if (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) maxDim = lim.maxImageDimensionCube;
+    const VkExtent3D& e = info.extent;
+    if (maxDim && (e.width > maxDim || e.height > maxDim || e.depth > maxDim)) {
+        LOG_ERROR("VulkanContext: a %ux%ux%u image is past this device's %u px limit",
+                  e.width, e.height, e.depth, maxDim);
+        return false;
+    }
+    if (lim.maxImageArrayLayers && info.arrayLayers > lim.maxImageArrayLayers) {
+        LOG_ERROR("VulkanContext: %u array layers is past this device's %u", info.arrayLayers,
+                  lim.maxImageArrayLayers);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 VkCommandBuffer VulkanContext::beginSingleTimeCommands() const {
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -170,6 +197,7 @@ bool VulkanContext::createImage(const VkImageCreateInfo& imageInfo, VkMemoryProp
                                 VkImage& image, VkDeviceMemory& memory, VkDeviceSize& outOffset,
                                 uint64_t& outAllocId) {
     std::lock_guard<std::mutex> lock(resourceMutex_);
+    if (!withinImageLimits(imageInfo, deviceProperties_.limits)) return false;
     if (vkCreateImage(device_, &imageInfo, nullptr, &image) != VK_SUCCESS) {
         LOG_ERROR("VulkanContext: Failed to create image (%ux%ux%u)", imageInfo.extent.width,
                   imageInfo.extent.height, imageInfo.extent.depth);
@@ -283,6 +311,7 @@ bool VulkanContext::createImage(uint32_t width, uint32_t height, VkFormat format
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
+    if (!withinImageLimits(imageInfo, deviceProperties_.limits)) return false;
     if (vkCreateImage(device_, &imageInfo, nullptr, &image) != VK_SUCCESS) {
         return false;
     }

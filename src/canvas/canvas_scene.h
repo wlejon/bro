@@ -579,6 +579,9 @@ private:
     int surfWidth_ = 0, surfHeight_ = 0;
     bool unfinished_ = false;
     bool preferRaster_ = false;
+    // The GPU refused a surface of this size (past the device's image limit):
+    // the canvas stays in memory at it rather than asking again every frame.
+    bool gpuRefused_ = false;
     // An ImageBitmap the canvas shows as it is, in place of surface_
     // (putImage, adoptImage): the texture once uploaded, else the raster.
     sk_sp<SkImage> adopted_;

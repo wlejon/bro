@@ -440,7 +440,8 @@ void CanvasScene::rasterize(bool mayDefer) {
     }
     // A canvas drawn while detached kept a raster surface; once attached to
     // the DOM for compositing, upgrade it to a GPU surface in-place.
-    if (!orphaned && surface_ && !surface_.isGpu() && gpu()) {
+    if (!orphaned && surface_ && !surface_.isGpu() && gpu() &&
+        !(gpuRefused_ && surfWidth_ == canvasW && surfHeight_ == canvasH)) {
         std::lock_guard<std::recursive_mutex> sl(sceneMu_);
         auto lock = lockGpu();
         sk_sp<SkImage> prev = surface_.surface->makeImageSnapshot();
