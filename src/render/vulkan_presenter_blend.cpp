@@ -52,8 +52,8 @@ bool VulkanPresenter::initBlendResources() {
         return false;
     }
 
-    // present.bk's PresentPush: the draw's transfer.
-    const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4 * sizeof(int32_t)};
+    // present.bk's PresentPush: the draw's transfer, and the part of the layer drawn.
+    const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8 * sizeof(int32_t)};
     VkPipelineLayoutCreateInfo pipeLayoutInfo{};
     pipeLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeLayoutInfo.setLayoutCount = 1;
@@ -351,10 +351,30 @@ void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target
         if (d.scissor.extent.width == 0 || d.scissor.extent.height == 0) continue;
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blendPipelineLayout_, 0, 1, &d.set,
                                 0, nullptr);
-        vkCmdSetViewport(cmd, 0, 1, &d.dst);
+        // The viewport is the destination cut to the scissor, and the shader
+        // samples the matching part of the layer: a destination can be wider
+        // than the device's largest viewport (a <canvas> box stretched to
+        // 23000 px, 16384 on Apple GPUs), which is invalid and drew nothing.
+        // Every fragment drawn lies in the scissor, so the cut changes none.
+        VkViewport vp = d.dst;
+        float uv[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+        if (d.dst.width > 0.0f && d.dst.height > 0.0f) {
+            vp.x = static_cast<float>(d.scissor.offset.x);
+            vp.y = static_cast<float>(d.scissor.offset.y);
+            vp.width = static_cast<float>(d.scissor.extent.width);
+            vp.height = static_cast<float>(d.scissor.extent.height);
+            uv[0] = (vp.x - d.dst.x) / d.dst.width;
+            uv[1] = (vp.y - d.dst.y) / d.dst.height;
+            uv[2] = vp.width / d.dst.width;
+            uv[3] = vp.height / d.dst.height;
+        }
+        vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &d.scissor);
-        const int32_t push[4] = {d.transfer, 0, 0, 0};
-        vkCmdPushConstants(cmd, blendPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), push);
+        struct {
+            int32_t transfer, pad[3];
+            float uvRect[4];
+        } push{d.transfer, {0, 0, 0}, {uv[0], uv[1], uv[2], uv[3]}};
+        vkCmdPushConstants(cmd, blendPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
     vkCmdEndRendering(cmd);

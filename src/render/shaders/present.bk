@@ -17,6 +17,11 @@ struct PresentPush {
     pad0: i32,
     pad1: i32,
     pad2: i32,
+    // The part of the layer's UV square the viewport covers (offset xy, size
+    // zw): the viewport is the layer's destination cut to what is drawn, since
+    // a destination past the device's viewport limit (a 23000 px wide canvas
+    // box) is invalid.
+    uv_rect: vec4<f32>,
 }
 
 @binding(0, 0) var overlay: sampler2d<vec4<f32>>;
@@ -76,7 +81,7 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn present_overlay_frag(@location(0) uv: vec2<f32>, u: PresentPush) {
-    let s = overlay.sample(uv);
+    let s = overlay.sample(u.uv_rect.xy + uv * u.uv_rect.zw);
     if (u.transfer == 0 || s.w <= 0.0) {
         set_frag_output(0, s);
         return;
