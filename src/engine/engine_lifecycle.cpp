@@ -16,6 +16,7 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/script_pump.h"
 #include "bronze_host/host_gc.h"
+#include "bronze_host/host_storage.h"
 #include "embed/embed.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
@@ -79,6 +80,11 @@ void Engine::shutdown() {
     if (displayMode_ != DisplayMode::Server) firePageHide();
     else writeAotHarvests();
     shutdownDone_ = true;
+    bronze_host::flushHostStorage();
+    if (displayMode_ == DisplayMode::Windowed && window_ && !window_->isHidden()) {
+        window_->hide();
+        window_->sync();
+    }
     // Terminal sessions parked for a next page that will not come (the
     // pagehide just fired may have parked some) end now, as their elements'
     // would, while everything a TermSession's teardown reaches is still up.
