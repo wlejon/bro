@@ -131,7 +131,7 @@ first match's centre).
 | `record [secs=3] [dir] [--scale=0.5] [--max-mb=3072] [--no-video]` | every presented frame for a while (DRM or windowed): see below |
 | `trace [secs=5] [--since=ms] [--until=ms] [--json] [--frames] [--worst=N]` | the flight recorder's pacing summary, or (`--frames`) every frame record |
 | `mark <label>` | a labelled mark in the trace; `now` prints the trace's clock |
-| `pick <path>... \| --cancel` | answer the next file, folder or save dialog with these absolute paths (or a cancel) instead of opening it: a window's dialogs are the system's own, which an agent cannot operate. Once; the paths are granted to the app as a user's pick would be |
+| `pick <path>... \| --cancel` | answer the next file, folder or save dialog with these absolute paths (or a cancel) instead of opening it: a window's dialogs are the system's own, which an agent cannot operate. Once; the paths are granted to the app as a user's pick would be. `--cancel` sent while a blocking dialog is open cancels that one |
 | `animations [--all]` | running animations and transitions: element, properties, time |
 | `move <target> [--ms=0]` | move the pointer, gliding over `--ms` |
 | `click [target] [--button=] [--count=] [--hold=] [--ms=]` | move there and click |
@@ -157,10 +157,14 @@ While a blocking native dialog is open (a script's `showSaveFileDialog`,
 `showOpenFileDialog`, `showOpenFolderDialog`, an alert or confirm), the page
 is parked in it and runs nothing, so every command fails at once with `a
 native save dialog is open in this window…` instead of waiting for it to
-close. `pick` before the press answers the next file, folder or save dialog
-instead. A SIGTERM or Ctrl+C with a file, folder or save dialog open answers
-it as a cancel and stops the process as usual; a message box holds until it
-is closed.
+close, save `pick --cancel`, which cancels it: the page's call answers as a
+Cancel (no paths, `confirm` false) and the page runs again. On macOS the panel
+or alert sheet is closed as its Cancel button would; elsewhere a file dialog
+stops being waited on (the system's window may stay until it is closed, its
+answer dropped) and a message box holds until it is closed. `pick` before the
+press answers the next file, folder or save dialog instead. A SIGTERM or
+Ctrl+C with a file, folder or save dialog open answers it as a cancel and
+stops the process as usual; a message box holds until it is closed.
 
 The agent inbox's commands (`agents`, `ask`, `inbox serve|status|result|cancel|log`),
 through which agents running in the session take requests from other agents

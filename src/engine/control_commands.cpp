@@ -532,7 +532,7 @@ void registerEngineControlCommands(ControlServer& s) {
     // them, so it answers the next one before it opens.
     s.registerCommand("pick",
                       "<path>... | --cancel  answer the next file, folder or save dialog with these (absolute) "
-                      "paths, or with a cancel, instead of opening it",
+                      "paths, or with a cancel, instead of opening it (--cancel with one open: cancel it)",
                       [](const ControlCallPtr& c) {
                           std::vector<std::string> paths = c->positional();
                           if (paths.empty() && !c->flag("cancel")) {

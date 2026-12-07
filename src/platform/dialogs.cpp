@@ -116,9 +116,15 @@ std::vector<std::string> takeQueuedPicks() {
 // What the main thread is parked in, for Dialogs::blockedOn(). Set for the
 // length of a blocking native dialog and cleared however it returns.
 std::atomic<const char*> s_blockedOn{nullptr};
+// Dialogs::cancelBlocking() asked for the dialog now up. Cleared as each one
+// opens, so a cancel never reaches past the dialog it was sent at.
+std::atomic<bool> s_cancelBlocking{false};
 
 struct Blocked {
-    explicit Blocked(const char* kind) { s_blockedOn.store(kind, std::memory_order_release); }
+    explicit Blocked(const char* kind) {
+        s_cancelBlocking.store(false, std::memory_order_release);
+        s_blockedOn.store(kind, std::memory_order_release);
+    }
     ~Blocked() { s_blockedOn.store(nullptr, std::memory_order_release); }
     Blocked(const Blocked&) = delete;
     Blocked& operator=(const Blocked&) = delete;
@@ -223,6 +229,15 @@ std::optional<bool> Dialogs::askPermission(const std::string& message) {
 }
 
 const char* Dialogs::blockedOn() { return s_blockedOn.load(std::memory_order_acquire); }
+
+bool Dialogs::cancelBlocking() {
+    if (!s_blockedOn.load(std::memory_order_acquire)) return false;
+    s_cancelBlocking.store(true, std::memory_order_release);
+    windowSystem().dialogs().cancelOpen(s_window);
+    return true;
+}
+
+bool Dialogs::blockingCancelRequested() { return s_cancelBlocking.load(std::memory_order_acquire); }
 
 void Dialogs::showAlert(const std::string& message) {
     if (!s_interactive) {

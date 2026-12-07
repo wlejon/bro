@@ -62,6 +62,9 @@ elseif(APPLE)
     # Click-through: a global pointer monitor and ignoresMouseEvents.
     target_sources(bro_platform PRIVATE sdl/sdl_click_through_mac.mm)
     set_source_files_properties(sdl/sdl_click_through_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # Cancelling an open file panel or message box (Dialogs::cancelBlocking).
+    target_sources(bro_platform PRIVATE sdl/sdl_dialogs_mac.mm)
+    set_source_files_properties(sdl/sdl_dialogs_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     # UNUserNotificationCenter (notifications from a bundled bro).
     target_sources(bro_platform PRIVATE desktop_notifications_mac.mm)
     set_source_files_properties(desktop_notifications_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

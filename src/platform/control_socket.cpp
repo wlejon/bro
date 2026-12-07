@@ -9,6 +9,7 @@
 #include <brolink/peer.h>
 #include <brolink/wire.h>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -81,10 +82,20 @@ struct ControlSocket::Impl final : brolink::LoopHandler {
             if (const char* kind = Dialogs::blockedOn()) {
                 const std::string why = std::string("a native ") + kind +
                     " dialog is open in this window, and the app is waiting on it: close it "
-                    "there (an agent answers the next file, folder or save dialog with "
-                    "`bro-ctl pick` before the press that opens it)";
-                for (const Request& r : got)
+                    "there, or with `bro-ctl pick --cancel` (an agent answers the next file, "
+                    "folder or save dialog with `bro-ctl pick` before the press that opens it)";
+                for (const Request& r : got) {
+                    // `pick --cancel` is the one request a parked main thread
+                    // can be given: the dialog is cancelled from here.
+                    const bool cancel = !r.argv.empty() && r.argv[0] == "pick" &&
+                        std::find(r.argv.begin(), r.argv.end(), "--cancel") != r.argv.end();
+                    if (cancel && Dialogs::cancelBlocking()) {
+                        loop->write(id, control::encodeReply(
+                            r.id, true, std::string("the open ") + kind + " dialog answers with a cancel", {}));
+                        continue;
+                    }
                     loop->write(id, control::encodeReply(r.id, false, why, {}));
+                }
                 got.clear();
             }
         }

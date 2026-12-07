@@ -53,6 +53,11 @@ public:
     /// with the reason in `refusal`.
     virtual bool fileDialog(Window* parent, const FileDialogRequest& request,
                             std::vector<std::string>& picked, std::string& refusal) = 0;
+
+    /// Close the native dialog now up over `parent`, as its Cancel would, from
+    /// any thread (Dialogs::cancelBlocking). A backend that cannot leaves it
+    /// up; the blocking wait still answers with a cancel.
+    virtual void cancelOpen(Window* parent) { (void)parent; }
 };
 
 /// Native dialogs as engine operations, with no scripting runtime in sight.
@@ -84,6 +89,17 @@ public:
     /// thread: the control socket answers with it rather than queueing work
     /// for a main thread that will not take it until the dialog is closed.
     static const char* blockedOn();
+    /// Cancel the blocking dialog the main thread is parked in, from any
+    /// thread — `bro-ctl pick --cancel` sent while one is up. The page's call
+    /// answers with a cancel (no paths; a message box as Cancel). On macOS the
+    /// panel or alert itself is closed; elsewhere a file dialog stops being
+    /// waited on (the system's window may stay up until it is closed, its
+    /// late answer dropped) and a message box holds until it is closed. False
+    /// when no blocking dialog is up.
+    static bool cancelBlocking();
+    /// Whether `cancelBlocking` was asked for the dialog now up: the backend's
+    /// wait loop answers with a cancel when it was.
+    static bool blockingCancelRequested();
     /// What alert/confirm/prompt do when there is no user: `accept` decides
     /// confirm's answer and whether prompt returns its default (true) or
     /// nullopt (false). Defaults to accepting, so a script driving an app walks

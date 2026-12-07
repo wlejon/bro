@@ -20,6 +20,10 @@
 
 namespace bro::platform {
 
+#ifdef __APPLE__
+void sdlMacCancelDialog(SDL_Window* window);  // sdl_dialogs_mac.mm
+#endif
+
 namespace {
 
 #ifdef _WIN32
@@ -178,7 +182,10 @@ public:
             return std::nullopt;
         }
         int pressed = kBtnCancel;
-        if (!SDL_ShowMessageBox(&data, &pressed)) {
+        const bool shown = SDL_ShowMessageBox(&data, &pressed);
+        // Closed by Dialogs::cancelBlocking: a Cancel, whatever SDL made of it.
+        if (Dialogs::blockingCancelRequested()) return false;
+        if (!shown) {
             LOG_WARN("[dialog] message box unavailable: %s", SDL_GetError());
             return std::nullopt;
         }
@@ -206,10 +213,26 @@ public:
                 picked.clear();
                 return true;
             }
+            // `bro-ctl pick --cancel` with it up (Dialogs::cancelBlocking): a
+            // cancel. On macOS the panel was closed too; elsewhere the system's
+            // window may stay until it is closed, and its answer is dropped.
+            if (Dialogs::blockingCancelRequested()) {
+                LOG_INFO("dialog: cancelled by the control socket");
+                picked.clear();
+                return true;
+            }
             SDL_PumpEvents();
             SDL_Delay(8);
         }
         return ok;
+    }
+
+    void cancelOpen(Window* parent) override {
+#ifdef __APPLE__
+        sdlMacCancelDialog(sdlWindowOf(parent));
+#else
+        (void)parent;
+#endif
     }
 
     std::unique_ptr<PendingFileDialog> openFileDialog(Window* parent, const FileDialogRequest& request) override {
