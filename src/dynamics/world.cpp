@@ -675,22 +675,60 @@ RayHitD World::raycastD(const double origin[3], const double dir[3], double maxD
     b3QueryFilter f = b3DefaultQueryFilter();
     f.maskBits = mask;
     const double castMax = std::min(maxDistance, 1.0e7);
-    const b3RayResult r = b3World_CastRayClosest(
-        impl_->world, b3Pos{origin[0], origin[1], origin[2]},
-        b3Vec3{static_cast<float>(u[0] * castMax), static_cast<float>(u[1] * castMax),
-               static_cast<float>(u[2] * castMax)},
-        f);
-    if (r.hit && impl_->bodyOf(r.shapeId, out.body)) {
-        out.hit = true;
-        out.instance = -1;
-        out.point[0] = r.point.x;
-        out.point[1] = r.point.y;
-        out.point[2] = r.point.z;
-        put(out.normal, r.normal);
-        out.distance = static_cast<double>(r.fraction) * castMax;
-    }
-
-    if (!impl_->fields.empty() || !impl_->instanceTables.empty()) {
+    const bool hasBridges = !impl_->fields.empty() || !impl_->instanceTables.empty();
+    if (!hasBridges) {
+        const b3RayResult r = b3World_CastRayClosest(
+            impl_->world, b3Pos{origin[0], origin[1], origin[2]},
+            b3Vec3{static_cast<float>(u[0] * castMax), static_cast<float>(u[1] * castMax),
+                   static_cast<float>(u[2] * castMax)},
+            f);
+        if (r.hit && impl_->bodyOf(r.shapeId, out.body)) {
+            out.hit = true;
+            out.instance = -1;
+            out.point[0] = r.point.x;
+            out.point[1] = r.point.y;
+            out.point[2] = r.point.z;
+            put(out.normal, r.normal);
+            out.distance = static_cast<double>(r.fraction) * castMax;
+        }
+    } else {
+        // Skip cached proxy bodies belonging to virtual KernelField / InstanceTable slots
+        // so analytical field raymarching and double-precision BVH tables always return
+        // exact surfaces and instance indices without proxy shadowing.
+        struct RayCtx {
+            const World::Impl* impl;
+            RayHitD* out;
+            double castMax;
+        } ctx{impl_.get(), &out, castMax};
+        auto fcn = [](b3ShapeId shapeId, b3Pos point, b3Vec3 normal, float fraction,
+                      std::uint64_t, int, int, void* context) -> float {
+            if (fraction <= 0.0f && (normal.x == 0.0f && normal.y == 0.0f && normal.z == 0.0f)) {
+                return -1.0f;
+            }
+            auto* c = static_cast<RayCtx*>(context);
+            std::uint32_t slot = 0;
+            if (!c->impl->bodyOf(shapeId, slot) || slot >= c->impl->bodies.size() ||
+                !b3Body_IsValid(c->impl->bodies[slot].id)) {
+                return -1.0f;
+            }
+            const double dist = static_cast<double>(fraction) * c->castMax;
+            if (dist < c->out->distance) {
+                c->out->hit = true;
+                c->out->body = slot;
+                c->out->instance = -1;
+                c->out->point[0] = point.x;
+                c->out->point[1] = point.y;
+                c->out->point[2] = point.z;
+                put(c->out->normal, normal);
+                c->out->distance = dist;
+            }
+            return fraction;
+        };
+        b3World_CastRay(
+            impl_->world, b3Pos{origin[0], origin[1], origin[2]},
+            b3Vec3{static_cast<float>(u[0] * castMax), static_cast<float>(u[1] * castMax),
+                   static_cast<float>(u[2] * castMax)},
+            f, fcn, &ctx);
         impl_->raycastBridges(origin, u, mask, out);
     }
     if (!out.hit) out.distance = 0.0;
