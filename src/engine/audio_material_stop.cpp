@@ -136,6 +136,15 @@ float AudioMaterialLibrary::stopMakeup(uint16_t materialId, float sizeMetres, fl
     return std::exp(lg);
 }
 
+void AudioMaterialLibrary::prepareStops(uint16_t id) const {
+    if (id >= materials_.size() || stopLevelsReady_[id] || pendingStopLevels_[id].valid()) return;
+    if (materials_[id].stopWeight > 0.0f) startStopLevels(id);
+}
+
+void AudioMaterialLibrary::prepareStops() const {
+    for (size_t i = 0; i < materials_.size(); ++i) prepareStops(static_cast<uint16_t>(i));
+}
+
 float AudioMaterialLibrary::stopMakeupDirect(uint16_t id, float sizeMetres, float massKg) const {
     const float size = std::max(1e-3f, sizeMetres);
     const auto qs = static_cast<int32_t>(std::lround(4.0f * std::log2(size)));

@@ -105,6 +105,7 @@ uint32_t WorldAudio::createEmitter(const EmitterDesc& desc) {
     e.contactKey = contactKey;
     if (desc.autoPrune) contactEmitters_[contactKey] = id;
     e.massKg = std::max(0.0f, desc.massKg);
+    if (materials_.hearsStop(materialId, e.shape, e.massKg)) materials_.prepareStops(materialId);
     for (int i = 0; i < 3; ++i) {
         e.pos[i] = desc.position[i];
         e.vel[i] = desc.velocity[i];
@@ -390,7 +391,7 @@ int WorldAudio::spawnArchetypeVoice(broaudio::Engine* audio, AudioMaterialArchet
     audio->setPlaybackSpatialRefDistance(pb, 2.0f);
     audio->setPlaybackSpatialMaxDistance(pb, budget_.maxAudibleDistanceM);
     audio->setPlaybackSpatialRolloff(pb, 1.0f);
-    audio->setPlaybackSpatialAirAbsorption(pb, true);
+    audio->setPlaybackSpatialAirAbsorption(pb, true, /*waitForTable=*/false);
     audio->setPlaybackSpatialPropagationDelay(pb, true);
     return pb;
 }
@@ -585,7 +586,7 @@ void WorldAudio::updateClusters(broaudio::Engine* audio, float dtSec) {
                 if (c.playbackId > 0) {
                     audio->setPlaybackSpatialRefDistance(c.playbackId, 6.0f);
                     audio->setPlaybackSpatialMaxDistance(c.playbackId, budget_.maxAudibleDistanceM);
-                    audio->setPlaybackSpatialAirAbsorption(c.playbackId, true);
+                    audio->setPlaybackSpatialAirAbsorption(c.playbackId, true, /*waitForTable=*/false);
                     audio->setPlaybackSpatialPropagationDelay(c.playbackId, true);
                 }
             }
@@ -616,6 +617,9 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
 
     if (audio) {
         ensureBuses(audio);
+        // The air table is fitted on a thread (voices are heard without air until it
+        // is published), so no frame waits for it.
+        audio->prepareAirTable();
         // Immediately silence any pooled voice slots orphaned by destroyEmitter()
         // or setEmitterMaterial() so destroyed sliding/rolling bodies never keep roaring.
         for (VoiceSlot& sl : voicePool_) {

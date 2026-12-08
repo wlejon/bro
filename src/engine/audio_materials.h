@@ -111,6 +111,10 @@ public:
         bool valid = false;
     };
     float stopMakeup(uint16_t materialId, float sizeMetres, float massKg) const;
+    // Start measuring a material's StopLevels (all materials with a stop, when
+    // materialId is omitted) ahead of its first stop.
+    void prepareStops(uint16_t materialId) const;
+    void prepareStops() const;
 
     // Build cluster texture trigger from material, rate (events/s), mean size, and spread.
     broaudio::SynthTrigger buildClusterTrigger(uint16_t materialId,
