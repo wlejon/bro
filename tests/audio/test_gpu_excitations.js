@@ -1,4 +1,4 @@
-// Stage 3.2 verification: GPU excitation reporting (`import std::audio;`),
+// GPU excitation reporting (`import std::audio;`),
 // dual top-K + 128-bucket regional cluster compaction, persistent body
 // inheritance (`inheritBody`), and `simLead` AV-sync under async readback.
 

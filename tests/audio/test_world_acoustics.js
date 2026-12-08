@@ -1,4 +1,4 @@
-// Stage 5.2 verification: World acoustics — graded multi-ray occlusion across
+// World acoustics — graded multi-ray occlusion across
 // dynamics worlds + 3D occupancy grid, image-source early reflections in a
 // street canyon vs open space, and open / street_canyon / interior reverb sends.
 

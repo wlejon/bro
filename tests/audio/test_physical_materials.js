@@ -1,4 +1,4 @@
-// Physical audio system Stage 2 verification:
+// Physical audio materials and emitters:
 // 1. Built-in 9 materials + registerMaterial
 // 2. Size scaling laws (0.4 m vs 4.0 m steel slab via bro.ear.measure)
 // 3. Pairwise contact hardness (steel-on-steel vs plastic-on-steel in Box3D World)

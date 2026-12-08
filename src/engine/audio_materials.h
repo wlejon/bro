@@ -8,7 +8,9 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <future>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::engine {
@@ -61,9 +63,13 @@ class AudioMaterialLibrary {
 public:
     AudioMaterialLibrary();
 
-    // Register or override a material by name; returns its stable uint16_t id.
+    // Register or override a material by name; returns its stable uint16_t id. Its loudness
+    // calibration starts on a thread of its own, so the first strike need not wait for it.
     uint16_t registerMaterial(const AudioMaterialDesc& desc);
+    // The id of `name`; an unknown name is material 0 (concrete), warned of once.
     uint16_t findOrDefault(std::string_view name) const;
+    // Bumped each time the material is registered again (a voice set from it is stale).
+    uint32_t revision(uint16_t id) const noexcept { return id < revision_.size() ? revision_[id] : 0; }
     const AudioMaterialDesc& get(uint16_t id) const;
     size_t count() const noexcept { return materials_.size(); }
     std::vector<std::string> names() const;
@@ -101,6 +107,7 @@ public:
 private:
     void initBuiltins();
     void ensureCalibrated(uint16_t id) const;
+    void startCalibration(uint16_t id);
 
     std::array<std::shared_ptr<const broaudio::SynthGraph>,
                static_cast<size_t>(AudioMaterialArchetype::Count)> bodyGraphs_;
@@ -108,7 +115,10 @@ private:
     std::vector<AudioMaterialDesc> materials_;
     mutable std::vector<float> refGain_;
     mutable std::vector<uint8_t> calibrated_;
+    std::vector<std::shared_future<float>> pendingGain_;
+    std::vector<uint32_t> revision_;
     std::unordered_map<std::string, uint16_t> byName_;
+    mutable std::unordered_set<std::string> warnedUnknown_;
 };
 
 } // namespace bro::engine

@@ -445,6 +445,7 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
     const float h = hardness >= 0.0f ? hardness : materials_.get(e.materialId).hardness;
     const bool needsReconfig =
         slot.configuredMat != e.materialId ||
+        slot.configuredRev != materials_.revision(e.materialId) ||
         slot.configuredShape != e.shape ||
         std::fabs(slot.configuredSize - e.sizeMetres) > 0.04f * std::max(0.2f, slot.configuredSize) ||
         std::fabs(slot.configuredHardness - h) > 0.08f;
@@ -455,6 +456,7 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
         slot.configuredShape = e.shape;
         slot.configuredSize = e.sizeMetres;
         slot.configuredHardness = h;
+        slot.configuredRev = materials_.revision(e.materialId);
     }
     audio->setPlaybackSpatialPosition(slot.playbackId, e.pos[0], e.pos[1], e.pos[2]);
     audio->setPlaybackSpatialVelocity(slot.playbackId, e.vel[0], e.vel[1], e.vel[2]);
@@ -672,6 +674,14 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
             if (e.virtualEnergy < 1e-4f) e.virtualEnergy = 0.0f;
         }
         const float totalE = e.virtualEnergy + e.continuousSlide * 0.7f + e.continuousRoll * 0.7f;
+        if (e.voiceSlot < 0) {
+            // A slide or roll set to 0 is already in continuousSlide / continuousRoll; queued
+            // for an emitter with no voice it would only take one to play silence.
+            std::erase_if(e.pending, [](const PendingExcite& p) {
+                return (p.kind == AudioExciteKind::Slide || p.kind == AudioExciteKind::Roll) &&
+                       !(p.magnitude > 0.0f);
+            });
+        }
         const bool hasPending = !e.pending.empty();
         if (totalE < 1e-4f && !hasPending) {
             releaseVoice(audio, e);
@@ -723,6 +733,11 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     for (size_t i = 0; i < voiceCut; ++i) {
         Emitter& e = emitters_[active[i].id];
         const float d = active[i].dist;
+        // Its material was registered again as another archetype: that voice cannot play it.
+        if (e.voiceSlot >= 0 &&
+            voicePool_[static_cast<size_t>(e.voiceSlot)].archetype != materials_.get(e.materialId).archetype) {
+            releaseVoice(audio, e);
+        }
         // Far small excitations automatically fold into regional clusters once beyond clusterDistanceM
         // when the scene already has many active voices.
         if (active.size() > static_cast<size_t>(allowedVoices / 2) &&

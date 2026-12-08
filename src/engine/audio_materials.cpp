@@ -1,5 +1,6 @@
 #include "engine/audio_materials.h"
 
+#include "util/log.h"
 #include <broaudio/ear/ear.h>
 
 #include <algorithm>
@@ -472,22 +473,30 @@ uint16_t AudioMaterialLibrary::registerMaterial(const AudioMaterialDesc& desc) {
     auto it = byName_.find(desc.name);
     if (it != byName_.end()) {
         materials_[it->second] = desc;
-        calibrated_[it->second] = 0;
-        refGain_[it->second] = 1.0f;
+        ++revision_[it->second];
+        startCalibration(it->second);
         return it->second;
     }
     const uint16_t id = static_cast<uint16_t>(materials_.size());
     materials_.push_back(desc);
     refGain_.push_back(1.0f);
     calibrated_.push_back(0);
+    revision_.push_back(0);
+    pendingGain_.emplace_back();
     byName_[desc.name] = id;
+    startCalibration(id);
     return id;
 }
 
 uint16_t AudioMaterialLibrary::findOrDefault(std::string_view name) const {
     if (name.empty()) return 0;
-    auto it = byName_.find(std::string(name));
-    return it != byName_.end() ? it->second : 0;
+    std::string key(name);
+    auto it = byName_.find(key);
+    if (it != byName_.end()) return it->second;
+    if (warnedUnknown_.insert(key).second) {
+        LOG_WARN("bro.audio: unknown material '%s' sounds as '%s'", key.c_str(), materials_[0].name.c_str());
+    }
+    return 0;
 }
 
 const AudioMaterialDesc& AudioMaterialLibrary::get(uint16_t id) const {
@@ -501,19 +510,21 @@ std::vector<std::string> AudioMaterialLibrary::names() const {
     return out;
 }
 
-void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
-    if (id >= materials_.size() || calibrated_[id]) return;
-    calibrated_[id] = 1;
-    const auto& graph = bodyGraphForMaterial(id);
-    if (!graph) return;
+namespace {
+
+// The gain that brings a 1 m box of the material, struck once, to -18 LUFS plus its
+// loudnessDb at 1 m, held under the master limiter. Reads nothing shared but `graph`.
+float measureReferenceGain(std::shared_ptr<const broaudio::SynthGraph> graph,
+                           broaudio::SynthTrigger trigger, float loudnessDb) {
+    if (!graph) return 1.0f;
     broaudio::SynthRenderOptions ro;
     ro.sampleRate = 48000;
     ro.maxSeconds = 0.45;
     ro.compiled = false;
-    ro.trigger = buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1);
+    ro.trigger = std::move(trigger);
     ro.excitations = {{0.005, 0, broaudio::SynthExciteMode::Impulse, 1.0f}};
     const std::vector<float> pcm = broaudio::renderSynth(graph, ro);
-    if (pcm.empty()) return;
+    if (pcm.empty()) return 1.0f;
     broaudio::ear::Clip clip;
     clip.samples = pcm;
     clip.sampleRate = 48000;
@@ -522,7 +533,7 @@ void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
     const float refDb = std::isfinite(meas.loudness)
                             ? static_cast<float>(meas.loudness)
                             : (meas.rmsDb > -90.0 ? static_cast<float>(meas.rmsDb) : -24.0f);
-    const float targetDb = -18.0f + materials_[id].loudnessDb;
+    const float targetDb = -18.0f + loudnessDb;
     const float diffDb = std::clamp(targetDb - refDb, -24.0f, 24.0f);
     float gain = std::pow(10.0f, diffDb / 20.0f);
     // Preserve headroom below the -6 dBFS (0.5012) master safety limiter so clean
@@ -533,7 +544,30 @@ void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
         const float maxGain = 0.42f / peak;
         if (gain > maxGain) gain = maxGain;
     }
-    refGain_[id] = gain;
+    return gain;
+}
+
+} // namespace
+
+void AudioMaterialLibrary::startCalibration(uint16_t id) {
+    calibrated_[id] = 0;
+    refGain_[id] = 1.0f;
+    pendingGain_[id] = std::async(std::launch::async, measureReferenceGain, bodyGraphForMaterial(id),
+                                  buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1),
+                                  materials_[id].loudnessDb)
+                           .share();
+}
+
+void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
+    if (id >= materials_.size() || calibrated_[id]) return;
+    calibrated_[id] = 1;
+    if (pendingGain_[id].valid()) {
+        refGain_[id] = pendingGain_[id].get(); // done long since, unless struck as registered
+        return;
+    }
+    refGain_[id] = measureReferenceGain(bodyGraphForMaterial(id),
+                                        buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1),
+                                        materials_[id].loudnessDb);
 }
 
 float AudioMaterialLibrary::referenceGain(uint16_t materialId) const {

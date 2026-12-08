@@ -399,8 +399,6 @@ struct GpuAudioStream {
                 const int32_t matIdx = std::max(0, packed >> 8);
                 if (!(mag > 0.0f) || !std::isfinite(mag)) continue;
 
-                const float pos[3] = {px, py, pz};
-                const float vel[3] = {0.0f, 0.0f, 0.0f};
                 uint32_t eid = 0;
 
                 if (bodyId >= 0) {
@@ -420,9 +418,10 @@ struct GpuAudioStream {
                         desc.clockId = clockId;
                         desc.position[0] = px; desc.position[1] = py; desc.position[2] = pz;
                         bm.emitterId = wa.createEmitter(desc);
-                    } else {
-                        wa.setEmitterPose(bm.emitterId, pos, vel);
                     }
+                    // No setEmitterPose here: the excitation's point below moves the emitter
+                    // only while it is silent, so a ringing body does not jump between contact
+                    // points (a jump the propagation delay line hears as a pitch sweep).
                     eid = bm.emitterId;
                 } else {
                     engine::EmitterDesc desc;

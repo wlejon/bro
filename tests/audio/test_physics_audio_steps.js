@@ -158,4 +158,16 @@ function impacts(cap) {
     world.destroy();
 }
 
+// 6. A slide stopped on an emitter with no voice takes none to play the silence.
+{
+    for (let f = 0; f < 180 && bro.audio.stats().activeVoices > 0; f++) advanceTime(16.67);
+    assert(bro.audio.stats().activeVoices === 0, 'what rang before has fallen quiet');
+    const em = bro.audio.createEmitter({ material: 'wood', size: 0.5, position: [0, 1, 0] });
+    em.excite('slide', 0);
+    advanceTime(16.67);
+    const st = bro.audio.stats();
+    assert(st.activeVoices === 0, 'a stop takes no voice, got ' + st.activeVoices);
+    em.destroy();
+}
+
 console.log('test_physics_audio_steps: ok');

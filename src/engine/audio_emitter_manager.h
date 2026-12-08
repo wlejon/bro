@@ -118,7 +118,7 @@ public:
     void setSpatialHrtf(bool enabled, broaudio::Engine* audio);
     bool spatialHrtf() const noexcept { return hrtfEnabled_; }
 
-    // Voiced emitters snapshot (used by Stage 5 acoustics raycaster).
+    // The emitters that hold a voice now (WorldAcoustics casts its rays for these).
     struct VoicedTarget {
         uint32_t emitterId = 0;
         int playbackId = -1;
@@ -180,6 +180,7 @@ private:
         dynamics::BodyShape configuredShape = dynamics::BodyShape::Box;
         float configuredSize = -1.0f;
         float configuredHardness = -2.0f;
+        uint32_t configuredRev = 0;
         bool farTier = false;
         bool muted = true;
     };

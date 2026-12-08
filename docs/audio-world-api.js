@@ -27,6 +27,8 @@ class AudioEmitter {
   /**
    * Inject a sample-timed physical excitation into this emitter's persistent voice.
    * Without `opts.simTime` it is stamped with the time the emitter's clock draws now.
+   * `'slide'`/`'scrape'` and `'roll'` set a level that holds until set again: send
+   * magnitude 0 to stop one. The other kinds are single strikes.
    * @param {'impact'|'slide'|'scrape'|'roll'|'fracture'|'break'|'blast'|number} kind
    * @param {number} magnitude  Excitation intensity (>= 0).
    * @param {{simTime?: number, contactHardness?: number, strikerMaterial?: string, point?: number[]}} [opts]
