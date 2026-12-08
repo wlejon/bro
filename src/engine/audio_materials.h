@@ -101,8 +101,8 @@ public:
     // body (sphere, box, capsule) with mass, of a material with stopWeight > 0.
     bool hearsStop(uint16_t materialId, dynamics::BodyShape shape, float massKg) const;
 
-    // A stop voice's level against its static voice: measured at registration over
-    // sizes and masses (StopLevels), so a body heard stopping is as loud as the same
+    // A stop voice's level against its static voice: measured from the material's first
+    // stop over sizes and masses (StopLevels), so a body heard stopping is as loud as the same
     // body static, whatever its mass. buildBodyTrigger applies it unless !levelled.
     struct StopLevels {
         static constexpr int kSizes = 8;   // 0.05 m, doubling to 6.4 m
@@ -139,8 +139,9 @@ private:
     std::vector<std::shared_future<float>> pendingGain_;
     mutable std::vector<StopLevels> stopLevels_;
     mutable std::vector<uint8_t> stopLevelsReady_;
-    std::vector<std::shared_future<StopLevels>> pendingStopLevels_;
-    void startStopLevels(uint16_t id);
+    mutable std::vector<std::shared_future<StopLevels>> pendingStopLevels_;
+    void resetStopLevels(uint16_t id);
+    void startStopLevels(uint16_t id) const; // on the material's first stop
     // A make-up measured for one (size, mass) cell while the table is still being
     // measured, keyed by material and quarter-octave size and quarter-decade mass.
     mutable std::unordered_map<uint64_t, float> stopDirect_;

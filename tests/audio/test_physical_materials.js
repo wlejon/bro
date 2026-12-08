@@ -224,7 +224,7 @@ for (const [material, refMaterial, limit] of [['steel', 'steel', 100], ['glass',
 }
 
 // A body heard stopping is levelled to its static voice (the make-up measured over sizes
-// and masses at registration): never peaking more than 3 dB over it, nor falling far
+// and masses from the material's first stop): never peaking more than 3 dB over it, nor falling far
 // under it in loudness. Unlevelled, a moving compact body hit 25-80 dB under (peak).
 // (Steel and glass stops, peakier than their ringing, sit up to 14 dB under in LUFS
 // at the static peak.)

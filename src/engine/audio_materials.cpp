@@ -623,7 +623,7 @@ void AudioMaterialLibrary::startCalibration(uint16_t id) {
                                   buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1),
                                   materials_[id].loudnessDb)
                            .share();
-    startStopLevels(id);
+    resetStopLevels(id);
 }
 
 void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {

@@ -291,8 +291,9 @@ const bro_audio = {
    * `transientCutoffHz` is then the click's corner for a 1 ms contact. A static
    * body (mass 0), a slab, rod or mesh, or any body of a material with `stopWeight`
    * 0 has no stop. Among the built-ins `'stone'`, `'steel'`, `'glass'` and `'wood'`
-   * have one. A stop voice is levelled to the same body's static voice: measured at
-   * registration over sizes 0.05-6.4 m and masses 0.001-10x the solid's, its loudness
+   * have one. A stop voice is levelled to the same body's static voice: measured on a
+   * thread from the material's first stop, over sizes 0.05-6.4 m and masses 0.001-10x
+   * the solid's (each hit before that measures its own size and mass), its loudness
    * is brought to the static's but its peak never above it, so `stopWeight` sets the
    * stop's share of the hit, not its level.
    * @param {string} name

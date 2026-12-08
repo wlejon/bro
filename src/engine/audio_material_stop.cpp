@@ -66,13 +66,18 @@ bool AudioMaterialLibrary::hearsStop(uint16_t materialId, dynamics::BodyShape sh
     return compact && massKg > 0.0f && get(materialId).stopWeight > 0.0f;
 }
 
-// Each cell: the static box of that size struck, and the same box of that mass heard
-// stopping, unlevelled; the make-up brings the stop's loudness to the static's, but never
-// its peak above the static's (the calibration's headroom holds).
-void AudioMaterialLibrary::startStopLevels(uint16_t id) {
+void AudioMaterialLibrary::resetStopLevels(uint16_t id) {
     stopLevelsReady_[id] = 0;
     stopLevels_[id] = StopLevels{};
     pendingStopLevels_[id] = {};
+    stopDirect_.clear();
+}
+
+// Each cell: the static box of that size struck, and the same box of that mass heard
+// stopping, unlevelled; the make-up brings the stop's loudness to the static's, but never
+// its peak above the static's (the calibration's headroom holds). Measured on a thread
+// from the material's first stop, so an app that never stops a body pays nothing.
+void AudioMaterialLibrary::startStopLevels(uint16_t id) const {
     const AudioMaterialDesc& m = materials_[id];
     if (m.stopWeight <= 0.0f) return;
     std::vector<broaudio::SynthTrigger> statics, stops;
@@ -104,10 +109,11 @@ void AudioMaterialLibrary::startStopLevels(uint16_t id) {
 float AudioMaterialLibrary::stopMakeup(uint16_t materialId, float sizeMetres, float massKg) const {
     const uint16_t id = materialId < materials_.size() ? materialId : 0;
     if (!stopLevelsReady_[id]) {
-        if (!pendingStopLevels_[id].valid()) return 1.0f;
+        if (!pendingStopLevels_[id].valid()) startStopLevels(id);
         // Struck while the table is still being measured: measure this cell alone
         // (two strikes) rather than hold the hit until all 48 are done.
-        if (pendingStopLevels_[id].wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        if (!pendingStopLevels_[id].valid() ||
+            pendingStopLevels_[id].wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             return stopMakeupDirect(id, sizeMetres, massKg);
         }
         stopLevels_[id] = pendingStopLevels_[id].get();
