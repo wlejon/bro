@@ -319,6 +319,25 @@ public:
     std::shared_ptr<brokernel::api::GpuProgram> createProgram(const brokernel::CompiledKernel& kernel,
                                                               std::string* err) override {
         if (lost(*device_, err)) return nullptr;
+        bool hasDescriptorBinding = !kernel.block_bindings.empty();
+        if (!hasDescriptorBinding) {
+            for (const auto& p : kernel.params) {
+                if (brokernel::is_bound_param(p.role) &&
+                    p.role != brokernel::ParamRole::Grid &&
+                    p.role != brokernel::ParamRole::Shared) {
+                    hasDescriptorBinding = true;
+                    break;
+                }
+            }
+        }
+        if (hasDescriptorBinding) {
+            if (err) {
+                *err = "kernel '" + kernel.name +
+                       "' declares @binding(...) descriptor resources, which are bound by scene.shaders "
+                       "material hooks rather than bro.kernel GPU compute dispatches (use store/stencil parameters)";
+            }
+            return nullptr;
+        }
         render::VulkanContext& ctx = *device_->context();
         const brass::target::SpirvKernel& spirv = kernel.spirv;
         if (std::string missing = capsOf(ctx).missing_for(spirv); !missing.empty()) {

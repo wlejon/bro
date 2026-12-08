@@ -27,8 +27,6 @@ constexpr uint32_t kMaxDispatchesPerSubmit = 64;
 // most: MoltenVK backs a pool with a Metal counter sample buffer of 32 KB at
 // most, and a larger pool falls back to emulated stamps that time nothing.
 constexpr uint32_t kTimedQueries = 4096;
-// And for spans, two a span.
-constexpr uint32_t kSpanQueries = 256;
 // And for background submissions, two a submission.
 constexpr uint32_t kBackgroundQueries = 128;
 
@@ -556,29 +554,6 @@ void VulkanCompute::finishBackground() {
     if (backgroundStream_.lastTicket) queueFor(true).wait(backgroundStream_.lastTicket);
 }
 
-double VulkanCompute::takeBackgroundMs() {
-    if (context_) collectBackgroundStamps();
-    return std::exchange(backgroundMs_, 0.0);
-}
-
-double VulkanCompute::lastBackgroundMs() {
-    if (context_) collectBackgroundStamps();
-    return lastBackgroundMs_;
-}
-
-void VulkanCompute::collectBackgroundStamps() {
-    while (!backgroundStamps_.empty() && queueFor(true).isComplete(backgroundStamps_.front().ticket)) {
-        uint64_t stamps[2] = {0, 0};
-        if (vkGetQueryPoolResults(context_->device(), backgroundPool_, backgroundStamps_.front().query, 2,
-                                  sizeof(stamps), stamps, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            lastBackgroundMs_ =
-                static_cast<double>((stamps[1] - stamps[0]) & owner_->timestampMask) * owner_->timestampNs * 1e-6;
-            backgroundMs_ += lastBackgroundMs_;
-        }
-        backgroundStamps_.pop_front();
-    }
-}
-
 void VulkanCompute::acquireBackground(uint64_t serial) {
     if (!context_) return;
     // Wanted before the frame's end released it: it goes now.
@@ -624,15 +599,20 @@ bool VulkanCompute::uploadSpilledParams(std::span<const uint8_t> params, uint64_
     if (!context_ || params.empty()) return false;
     Stream& s = current();
     const VkDeviceSize padded = std::max<VkDeviceSize>(16, (params.size() + 15) & ~VkDeviceSize(15));
-    const VkDeviceSize wantCap = std::max<VkDeviceSize>(65536, padded * 2);
-    if (!s.paramRing || s.paramRing->size() < wantCap) {
-        std::string unused;
-        s.paramRing = createBuffer(wantCap, &unused);
-        s.paramOffset = 0;
-        if (!s.paramRing) return false;
-    }
     VkDeviceSize off = (s.paramOffset + 15) & ~VkDeviceSize(15);
-    if (off + padded > s.paramRing->size()) off = 0;
+    if (!s.paramRing || off + padded > s.paramRing->size()) {
+        const VkDeviceSize prevSize = s.paramRing ? s.paramRing->size() : VkDeviceSize{0};
+        const VkDeviceSize nextCap = std::max<VkDeviceSize>(
+            prevSize ? std::min<VkDeviceSize>(prevSize * 2, VkDeviceSize{4} << 20) : VkDeviceSize{65536},
+            std::max<VkDeviceSize>(65536, padded * 16));
+        std::string unused;
+        auto fresh = createBuffer(nextCap, &unused);
+        if (!fresh) return false;
+        // Replacing s.paramRing retires the previous buffer via ~ComputeBuffer() -> releaseDeferred(),
+        // preventing in-flight dispatches from being overwritten when the chunk fills.
+        s.paramRing = std::move(fresh);
+        off = 0;
+    }
     if (!write(*s.paramRing, off, params.data(), params.size())) return false;
     s.paramOffset = off + padded;
     outAddress = s.paramRing->address() + off;
@@ -705,111 +685,6 @@ bool VulkanCompute::dispatch(const ComputePipeline& pipeline, std::span<const ui
         s.prevBatchTicket = ticket;
     }
     return true;
-}
-
-bool VulkanCompute::timestamps() {
-    if (!context_) return false;
-    if (owner_->timestampNs == 0.0) {
-        owner_->timestampNs = -1.0;
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(context_->physicalDevice(), &props);
-        uint32_t familyCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(context_->physicalDevice(), &familyCount, nullptr);
-        std::vector<VkQueueFamilyProperties> families(familyCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(context_->physicalDevice(), &familyCount, families.data());
-        // The graphics family's, and the async compute family's where the
-        // background stream runs: both must stamp, at the fewer bits.
-        auto bitsOf = [&](int family) {
-            return family >= 0 && static_cast<uint32_t>(family) < familyCount ? families[family].timestampValidBits : 0u;
-        };
-        uint32_t bits = bitsOf(context_->queueFamilies().graphicsFamily);
-        if (async()) bits = std::min(bits, bitsOf(context_->queueFamilies().computeFamily));
-        if (bits != 0 && props.limits.timestampPeriod > 0.0f) {
-            owner_->timestampMask = bits >= 64 ? ~0ull : ((1ull << bits) - 1);
-            owner_->timestampNs = props.limits.timestampPeriod;
-        }
-    }
-    return owner_->timestampNs > 0.0;
-}
-
-std::shared_ptr<ComputeSpan> VulkanCompute::beginSpan() {
-    if (!timestamps()) return nullptr;
-    if (owner_->spanPool == VK_NULL_HANDLE) {
-        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        info.queryCount = kSpanQueries;
-        if (vkCreateQueryPool(context_->device(), &info, nullptr, &owner_->spanPool) != VK_SUCCESS) {
-            owner_->spanPool = VK_NULL_HANDLE;
-            owner_->timestampNs = -1.0;
-            return nullptr;
-        }
-        for (uint32_t q = kSpanQueries; q >= 2; q -= 2) owner_->freeSpans.push_back(q - 2);
-    }
-    if (owner_->freeSpans.empty()) return nullptr;
-    std::shared_ptr<ComputeSpan> span(new ComputeSpan());
-    span->owner_ = owner_;
-    span->query_ = owner_->freeSpans.back();
-    span->background_ = recordingBackground();
-    span->frame_ = context_->frames().frameSerial();
-    owner_->freeSpans.pop_back();
-    VkCommandBuffer cmd = commands({});
-    if (cmd == VK_NULL_HANDLE) {
-        owner_->freeSpans.push_back(span->query_);
-        span->owner_.reset();
-        return nullptr;
-    }
-    vkCmdResetQueryPool(cmd, owner_->spanPool, span->query_, 2);
-    // At the bottom: once everything before it is done, so the span holds
-    // only its own work.
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, owner_->spanPool, span->query_);
-    return span;
-}
-
-void VulkanCompute::endSpan(ComputeSpan& span) {
-    if (!context_ || span.owner_ != owner_ || span.ticket_) return;
-    VkCommandBuffer cmd = commands({});
-    if (cmd == VK_NULL_HANDLE) return;
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, owner_->spanPool, span.query_ + 1);
-    span.crossed_ = context_->frames().frameSerial() != span.frame_;
-    span.ticket_ = span.background_ ? markBackground() : flush();
-}
-
-void VulkanCompute::setTiming(bool on) {
-    if (on && timePool_ == VK_NULL_HANDLE && context_) {
-        if (!timestamps()) return;
-        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        info.queryCount = kTimedQueries;
-        if (vkCreateQueryPool(context_->device(), &info, nullptr, &timePool_) != VK_SUCCESS) {
-            timePool_ = VK_NULL_HANDLE;
-            return;
-        }
-    }
-    timing_ = on && timePool_ != VK_NULL_HANDLE;
-}
-
-void VulkanCompute::collectTimes() {
-    while (!timed_.empty() && timed_.front().ticket && queueFor(timed_.front().background).isComplete(timed_.front().ticket)) {
-        const TimedDispatch& t = timed_.front();
-        uint64_t stamps[2] = {0, 0};
-        if (vkGetQueryPoolResults(context_->device(), timePool_, t.query, 2, sizeof(stamps), stamps, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            const double ms =
-                static_cast<double>((stamps[1] - stamps[0]) & owner_->timestampMask) * owner_->timestampNs * 1e-6;
-            auto it = std::find_if(times_.begin(), times_.end(), [&](const ComputeTime& c) {
-                return c.label == *t.label && c.background == t.background;
-            });
-            if (it == times_.end()) it = times_.insert(times_.end(), ComputeTime{*t.label, 0.0, 0, t.background});
-            it->ms += ms;
-            ++it->dispatches;
-        }
-        timed_.pop_front();
-    }
-}
-
-std::vector<ComputeTime> VulkanCompute::takeTimes() {
-    if (context_) collectTimes();
-    return std::exchange(times_, {});
 }
 
 bool VulkanCompute::read(const ComputeBuffer& buffer, VkDeviceSize offset, void* out, VkDeviceSize size) {
@@ -932,7 +807,6 @@ uint64_t VulkanCompute::flushStream(Stream& s, bool isBackground) {
     s.reads.clear();
     s.writes.clear();
     s.openDispatches = 0;
-    s.paramOffset = 0;
     std::vector<SemaphoreWait> waits;
     uint64_t ticket = 0;
     if (isBackground) {

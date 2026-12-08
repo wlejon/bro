@@ -6,28 +6,20 @@
 #include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
 
-#include <json.hpp>
-
 #include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-extern "C" {
-const char* bro_scene_SceneNode_prepareShaderModule(void* self, const char* module, const char* file,
-                                                    const char* modulesJson, uint64_t callback);
-}
-
 namespace bro::bronze_host {
 namespace {
-
-using json = nlohmann::json;
 
 struct ParsedShaderArgs {
     std::string source;
     std::string file;
-    std::string payload;
+    std::vector<std::pair<std::string, std::string>> modules;
+    std::vector<std::pair<std::string, double>> knobs;
     std::vector<std::pair<std::string, std::vector<double>>> uniforms;
 };
 
@@ -40,14 +32,6 @@ Value makeJsError(const char* ctorName, const std::string& msg) {
         if (!res.thrown) return res.value;
     }
     return msgVal.get();
-}
-
-ev::CallResult stringifyJson(Value vIn) {
-    const ev::Persistent v(vIn);
-    const ev::Persistent jsonVal(ev::globalValue("JSON").value);
-    Value stringifyFn = ev::getProperty(jsonVal.get(), "stringify");
-    const Value arg = v.get();
-    return ev::call(stringifyFn, jsonVal.get(), std::span<const Value>(&arg, 1));
 }
 
 Value objectKeys(Value obj) {
@@ -169,23 +153,38 @@ bool parseShaderModuleArgs(std::span<const Value> args, ParsedShaderArgs& out, s
         }
     }
 
-    out.payload.clear();
-    if (hasModules || hasKnobs) {
-        ev::Persistent payloadObj(ev::createObject());
-        if (hasModules) {
-            const ev::Persistent keysArr(objectKeys(modulesV.get()));
-            uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
-            for (uint32_t i = 0; i < klen; ++i) {
-                std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
-                ev::Persistent valP(ev::getProperty(modulesV.get(), k));
-                payloadObj.set(ev::setProperty(payloadObj.get(), k, valP.get()));
+    out.modules.clear();
+    out.knobs.clear();
+    if (hasModules) {
+        const ev::Persistent keysArr(objectKeys(modulesV.get()));
+        uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
+        out.modules.reserve(klen);
+        for (uint32_t i = 0; i < klen; ++i) {
+            std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
+            Value v = ev::getProperty(modulesV.get(), k);
+            if (!ev::isString(v)) {
+                err = "module '" + k + "' must be a string";
+                return false;
+            }
+            out.modules.emplace_back(std::move(k), ev::toUtf8(v));
+        }
+    }
+    if (hasKnobs) {
+        const ev::Persistent keysArr(objectKeys(knobsV.get()));
+        uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
+        out.knobs.reserve(klen);
+        for (uint32_t i = 0; i < klen; ++i) {
+            std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
+            Value v = ev::getProperty(knobsV.get(), k);
+            if (ev::isNumber(v)) {
+                out.knobs.emplace_back(std::move(k), ev::toDouble(v));
+            } else if (ev::isBool(v)) {
+                out.knobs.emplace_back(std::move(k), ev::toBool(v) ? 1.0 : 0.0);
+            } else {
+                err = "knob '" + k + "' must be a number or boolean";
+                return false;
             }
         }
-        if (hasKnobs) {
-            payloadObj.set(ev::setProperty(payloadObj.get(), "__knobs__", knobsV.get()));
-        }
-        ev::CallResult js = stringifyJson(payloadObj.get());
-        if (!js.thrown && ev::isString(js.value)) out.payload = ev::toUtf8(js.value);
     }
     return true;
 }
@@ -199,10 +198,14 @@ bool applyShaderModuleImpl(HostSceneNodeCell* cell, const ParsedShaderArgs& pars
     }
     ShaderModuleArgs args;
     std::string err;
-    if (!readShaderModuleArgs(n, parsed.source.c_str(), parsed.file.c_str(), parsed.payload.c_str(), args, err)) {
+    if (!resolveShaderModuleTarget(n, args, err)) {
         outErr = "setShaderModule: " + err;
         return false;
     }
+    args.source = parsed.source;
+    args.file = parsed.file.empty() ? "hook.bk" : parsed.file;
+    args.modules = parsed.modules;
+    args.knobs = parsed.knobs;
     bool hasVertex = false;
     if (!g->compileShaderModule(args.target, args.source, args.file, args.modules, hasVertex, err, args.knobs)) {
         outErr = err.empty() ? "module compilation failed" : err;
@@ -266,9 +269,13 @@ Value nodeSetShaderAsync(Value self, std::span<const Value> args) {
         0, ""));
 
     auto* cell = unwrapSceneNodeCell(self);
-    const char* prepErr = bro_scene_SceneNode_prepareShaderModule(
-        cell, parsed.source.c_str(), parsed.file.c_str(), parsed.payload.c_str(), ev::toBits(cbFn.get()));
-    if (prepErr && prepErr[0] != '\0') {
+    ShaderModuleArgs sargs;
+    sargs.source = parsed.source;
+    sargs.file = parsed.file.empty() ? "hook.bk" : parsed.file;
+    sargs.modules = parsed.modules;
+    sargs.knobs = parsed.knobs;
+    std::string prepErr;
+    if (!prepareShaderModuleDirect(cell, sargs, cbFn.get(), prepErr)) {
         ev::Persistent errVal(makeJsError("Error", prepErr));
         ev::rejectPromise(promise.get(), errVal.get());
     }
@@ -279,9 +286,24 @@ Value nodeSetShaderKnobs(Value self, std::span<const Value> args) {
     if (args.empty() || ev::isNull(args[0]) || !ev::isObject(args[0])) {
         return ev::throwTypeError("setShaderKnobs expects an object mapping knob names to numbers or booleans");
     }
-    ev::CallResult js = stringifyJson(args[0]);
-    if (js.thrown) return ev::undefined();
-    std::string knobsJson = ev::isString(js.value) ? ev::toUtf8(js.value) : std::string{};
+    const ev::Persistent knobsObj(args[0]);
+    std::vector<std::pair<std::string, double>> overrides;
+    {
+        const ev::Persistent keysArr(objectKeys(knobsObj.get()));
+        uint32_t klen = satCast<uint32_t>(ev::toDouble(ev::getProperty(keysArr.get(), "length")));
+        overrides.reserve(klen);
+        for (uint32_t i = 0; i < klen; ++i) {
+            std::string k = ev::toUtf8(ev::getElement(keysArr.get(), i));
+            Value v = ev::getProperty(knobsObj.get(), k);
+            if (ev::isNumber(v)) {
+                overrides.emplace_back(std::move(k), ev::toDouble(v));
+            } else if (ev::isBool(v)) {
+                overrides.emplace_back(std::move(k), ev::toBool(v) ? 1.0 : 0.0);
+            } else {
+                return ev::throwError("setShaderKnobs: knob '" + k + "' must be a number or boolean");
+            }
+        }
+    }
 
     auto* cell = unwrapSceneNodeCell(self);
     auto* n = cell ? cell->node() : nullptr;
@@ -303,23 +325,6 @@ Value nodeSetShaderKnobs(Value self, std::span<const Value> args) {
     }
     if (!cs || !cs->isModule()) {
         return ev::throwError("setShaderKnobs: node has no custom shader module");
-    }
-
-    std::vector<std::pair<std::string, double>> overrides;
-    if (!knobsJson.empty()) {
-        auto j = json::parse(knobsJson, nullptr, false);
-        if (j.is_discarded() || !j.is_object()) {
-            return ev::throwError("setShaderKnobs: expected an object mapping knob names to numbers/booleans");
-        }
-        for (auto it = j.begin(); it != j.end(); ++it) {
-            if (it.value().is_number()) {
-                overrides.emplace_back(it.key(), it.value().get<double>());
-            } else if (it.value().is_boolean()) {
-                overrides.emplace_back(it.key(), it.value().get<bool>() ? 1.0 : 0.0);
-            } else {
-                return ev::throwError("setShaderKnobs: knob '" + it.key() + "' must be a number or boolean");
-            }
-        }
     }
 
     std::vector<std::pair<std::string, double>> merged = cs->knobs;
@@ -351,46 +356,60 @@ Value nodeShaderStats(Value self, std::span<const Value>) {
     scene::NodeShaderStats stats;
     if (!g->shaderStats(n->id(), stats)) return ev::null();
 
-    auto stageToJson = [](const scene::ShaderStageStats& s) {
-        json j = json::object();
-        j["spirvBytes"] = s.spirvBytes;
-        j["instructions"] = s.instructions;
-        j["arithmetic"] = s.arithmetic;
-        j["samples"] = s.samples;
-        j["loads"] = s.loads;
-        j["stores"] = s.stores;
-        j["branches"] = s.branches;
-        j["loops"] = s.loops;
-        json fns = json::array();
+    auto stageToValue = [](const scene::ShaderStageStats& s) -> Value {
+        ev::ArrayBuilder fns(s.functionCosts.size());
         const double whole = s.functionCosts.empty() ? 0.0 : double(s.functionCosts.front().total);
-        for (const auto& c : s.functionCosts) {
-            fns.push_back({{"name", c.name}, {"self", c.self}, {"total", c.total},
-                           {"share", whole > 0.0 ? c.total / whole : 0.0}});
+        for (size_t i = 0; i < s.functionCosts.size(); ++i) {
+            const auto& c = s.functionCosts[i];
+            ev::ObjectBuilder fb;
+            fb.set("name", c.name);
+            fb.set("self", static_cast<double>(c.self));
+            fb.set("total", static_cast<double>(c.total));
+            fb.set("share", whole > 0.0 ? c.total / whole : 0.0);
+            fns.set(static_cast<uint32_t>(i), fb.get());
         }
-        j["functions"] = std::move(fns);
-        j["sgprs"] = s.sgprs;
-        j["vgprs"] = s.vgprs;
-        j["scratchBytes"] = s.scratchBytes;
-        json execs = json::array();
-        for (const auto& ex : s.executables) {
-            json ej = json::object();
-            ej["name"] = ex.name;
-            ej["description"] = ex.description;
-            if (ex.isBool) ej["value"] = (ex.uval != 0);
-            else if (ex.isFloat) ej["value"] = ex.fval;
-            else if (ex.ival < 0) ej["value"] = ex.ival;
-            else ej["value"] = ex.uval;
-            execs.push_back(std::move(ej));
+        ev::ArrayBuilder execs(s.executables.size());
+        for (size_t i = 0; i < s.executables.size(); ++i) {
+            const auto& ex = s.executables[i];
+            ev::ObjectBuilder eb;
+            eb.set("name", ex.name);
+            eb.set("description", ex.description);
+            if (ex.isBool) eb.set("value", ex.uval != 0);
+            else if (ex.isFloat) eb.set("value", ex.fval);
+            else if (ex.ival < 0) eb.set("value", static_cast<double>(ex.ival));
+            else eb.set("value", static_cast<double>(ex.uval));
+            execs.set(static_cast<uint32_t>(i), eb.get());
         }
-        j["executables"] = std::move(execs);
-        return j;
+        ev::ObjectBuilder sb;
+        sb.set("spirvBytes", static_cast<double>(s.spirvBytes));
+        sb.set("instructions", static_cast<double>(s.instructions));
+        sb.set("arithmetic", static_cast<double>(s.arithmetic));
+        sb.set("samples", static_cast<double>(s.samples));
+        sb.set("loads", static_cast<double>(s.loads));
+        sb.set("stores", static_cast<double>(s.stores));
+        sb.set("branches", static_cast<double>(s.branches));
+        sb.set("loops", static_cast<double>(s.loops));
+        sb.set("functions", fns.get());
+        sb.set("sgprs", static_cast<double>(s.sgprs));
+        sb.set("vgprs", static_cast<double>(s.vgprs));
+        sb.set("scratchBytes", static_cast<double>(s.scratchBytes));
+        sb.set("executables", execs.get());
+        return sb.get();
     };
-    json out = json::object();
-    if (stats.fragment.present) out["fragment"] = stageToJson(stats.fragment);
-    if (stats.vertex.present) out["vertex"] = stageToJson(stats.vertex);
-    if (stats.nearStage.present) out["near"] = stageToJson(stats.nearStage);
-    ev::CallResult parsed = ev::parseJson(out.dump());
-    return parsed.thrown ? ev::null() : parsed.value;
+    ev::ObjectBuilder out;
+    if (stats.fragment.present) {
+        ev::Persistent fv(stageToValue(stats.fragment));
+        out.set("fragment", fv.get());
+    }
+    if (stats.vertex.present) {
+        ev::Persistent vv(stageToValue(stats.vertex));
+        out.set("vertex", vv.get());
+    }
+    if (stats.nearStage.present) {
+        ev::Persistent nv(stageToValue(stats.nearStage));
+        out.set("near", nv.get());
+    }
+    return out.get();
 }
 
 int32_t textureFormatCode(Value formatVal) {

@@ -136,6 +136,7 @@ add_library(bro_scene STATIC
     vulkan/world/pass_world_service.cpp
     vulkan/draw/scene_vk_custom_shader.cpp
     vulkan/draw/scene_vk_kernel_hook.cpp
+    vulkan/draw/scene_vk_kernel_hook_stages.cpp
     vulkan/draw/scene_vk_kernel_hook_varyings.cpp
     vulkan/draw/scene_mesh_drawer.cpp
     vulkan/draw/scene_mesh_drawer_pipelines.cpp

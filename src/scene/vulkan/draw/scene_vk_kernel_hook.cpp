@@ -1,13 +1,9 @@
-#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
-#include "scene/vulkan/frame/scene_shader_sets.h"
-#include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "scene/vulkan/draw/scene_vk_kernel_hook_internal.h"
 #include "scene/debug_views.h"
 #include "scene/kernel_source_scan.h"
 #include "tilecache/tiles_module.h"
 #include "util/log.h"
 #include "util/page_pump.h"
-
-#include <brokernel/brokernel.h>
 
 #include <atomic>
 #include <chrono>
@@ -72,7 +68,6 @@ const std::string& shaderSourceDir() {
 }
 
 std::string shaderSource(const char* fileName, const char* embedded) {
-    // Set B's: a file given by name, else its tree, else set A's.
     const bool setB = shader_sets::compilingSetB();
     if (setB) {
         const auto& given = shader_sets::setBSources();
@@ -92,15 +87,15 @@ std::string shaderSource(const char* fileName, const char* embedded) {
     return embedded ? std::string(embedded) : std::string();
 }
 
-namespace {
+namespace detail {
 
 std::string engineSource(const char* file, const char* embedded) {
     return shaderSource(file, embedded);
 }
 
 constexpr const char* kEngineModules[] = {
-    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "gbuffer", "layers", "custom", "volume", "near",
-    "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
+    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "gbuffer", "layers", "custom",
+    "volume", "near", "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
 };
 
 bool checkModuleNames(const std::string& file, const KernelHookModules& modules, std::string& err) {
@@ -115,6 +110,9 @@ bool checkModuleNames(const std::string& file, const KernelHookModules& modules,
 }
 
 std::atomic<uint64_t> s_reloadGeneration{0};
+
+uint64_t reloadGeneration() { return s_reloadGeneration.load(std::memory_order_relaxed); }
+void bumpReloadGeneration() { s_reloadGeneration.fetch_add(1, std::memory_order_relaxed); }
 
 void applyCompileOptions(brokernel::CompileOptions& opts, const KernelHookKnobs& knobs, HookInstrument instrument) {
     for (const auto& [name, val] : knobs) {
@@ -143,6 +141,11 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));
     compiler.set_module_resolver([](std::string_view name) { return brokernel::ModuleRegistry::resolve_default(name); });
+}
+
+void registerMeshAuxModules(brokernel::Compiler& compiler) {
+    compiler.register_module("vegetation", engineSource("common/vegetation.bk", kBkVegetationSrc));
+    compiler.register_module("procedural", engineSource("common/procedural.bk", kBkProceduralSrc));
 }
 
 KernelHookModules resolveHookModulesNow(const std::string& hook, const KernelHookModules& modules,
@@ -177,20 +180,6 @@ KernelHookModules resolveHookModulesNow(const std::string& hook, const KernelHoo
     return out;
 }
 
-// A mesh hook's text as its stages compile it (expandMeshHookVaryings) and
-// what it defines, remembered per source: the expansion parses the whole hook,
-// and every stage a draw first takes (a mesh program, its shadow caster, each
-// fragment variant) asked it again on the render thread.
-struct ExpandedHook {
-    bool ok = false;
-    std::string hook;
-    std::string err;
-    bool hasVertex = false;
-    bool hasVertexPos = false;
-    bool hasFragment = false;
-    bool hasLight = false;
-};
-
 std::shared_ptr<const ExpandedHook> expandedHook(const std::string& hook0, const std::string& file) {
     std::string key = file;
     key += '\x1f';
@@ -210,20 +199,14 @@ std::shared_ptr<const ExpandedHook> expandedHook(const std::string& hook0, const
         e->hasLight = kernelSourceDefinesFn(e->hook, "light");
     }
     std::lock_guard<std::mutex> lock(mu);
-    if (seen.size() >= 256) seen.clear();      // edits under hot reload are new sources
+    if (seen.size() >= 256) seen.clear();
     seen.emplace(std::move(key), e);
     return e;
 }
 
-// resolveHookModulesNow, remembered per hook and module set: each stage a draw
-// first takes asks it again on the render thread, and lexing a large hook and
-// its modules each time cost the frame milliseconds. What it took from the
-// registry (bro.kernel.registerModule) is looked up again on each use, and the
-// imports it could not find, so a module registered or replaced since resolves
-// anew.
 struct ResolvedHookModules {
     KernelHookModules out;
-    size_t given = 0;                       // out's first `given` are the caller's
+    size_t given = 0;
     std::vector<std::string> unresolved;
 };
 
@@ -257,26 +240,16 @@ KernelHookModules resolveHookModules(const std::string& hook, const KernelHookMo
     r->given = modules.size();
     r->out = resolveHookModulesNow(hook, modules, &r->unresolved);
     std::lock_guard<std::mutex> lock(mu);
-    if (seen.size() >= 256) seen.clear();      // edits under hot reload are new sources
+    if (seen.size() >= 256) seen.clear();
     seen[std::move(key)] = r;
     return r->out;
 }
 
-// Every hook stage compiled, by all it is compiled from (the stage's file and
-// entry, the hook, the app's modules, a volume's near module): a module set
-// on a node compiles each stage once, on a thread of its own, and a draw
-// that first takes a stage finds it built when warmMeshHook started it, or
-// the module's check when it was set compiled it; the engine's own mesh and
-// shadow stages are started at launch (prewarmEngineStages). A compile
-// thread touches only its own stage's future; the map is locked. Not cached
-// while the engine's shaders are read from the source tree (they change
-// under the key) or set B compiles.
-using StageResult = std::shared_ptr<const brokernel::CompileResult>;
-using StageFuture = std::shared_future<StageResult>;
 constexpr size_t kMaxStages = 256;
 
 std::string stageKey(const char* stageFile, const char* entry, const std::string& near, const std::string& hook,
-                     const KernelHookModules& modules, const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                     const KernelHookModules& modules, const KernelHookKnobs& knobs = {},
+                     HookInstrument instrument = HookInstrument::None) {
     std::string key = stageFile;
     for (const char* s : {entry, near.c_str(), hook.c_str()}) {
         key += '\x1f';
@@ -307,8 +280,6 @@ std::mutex s_stageMu;
 std::unordered_map<std::string, StageFuture> s_stages;
 
 StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult()> compile) {
-    // A slow compile names itself: the stage file, its entry, and the first
-    // line of its hook (a hook module's opening comment names it).
     std::string tag = key.substr(0, key.find('\x1e'));
     for (char& ch : tag)
         if (ch == '\x1f') ch = ' ';
@@ -351,7 +322,8 @@ StageFuture stageFuture(std::string key, std::function<brokernel::CompileResult(
 brokernel::CompileResult buildVolumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                                           const std::string& near, const std::string& hook,
                                           const KernelHookModules& modules,
-                                          const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                                          const KernelHookKnobs& knobs = {},
+                                          HookInstrument instrument = HookInstrument::None) {
     brokernel::Compiler compiler;
     registerCommonModules(compiler, modules);
     compiler.register_module("volume", engineSource("draw/volume.bk", kBkVolumeSrc));
@@ -366,7 +338,7 @@ brokernel::CompileResult buildVolumeStage(const char* stageFile, const char* sta
 
 StageFuture volumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                         const std::string& near, const std::string& hook, const KernelHookModules& modules,
-                        const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                        const KernelHookKnobs& knobs, HookInstrument instrument) {
     const KernelHookModules resolved = resolveHookModules(hook, modules);
     return stageFuture(stageKey(stageFile, entry, near, hook, resolved, knobs, instrument),
                        [=] { return buildVolumeStage(stageFile, stageEmbedded, entry, near, hook, resolved, knobs, instrument); });
@@ -375,14 +347,16 @@ StageFuture volumeStage(const char* stageFile, const char* stageEmbedded, const 
 brokernel::CompileResult compileVolumeStage(const char* stageFile, const char* stageEmbedded, const char* entry,
                                             const std::string& near, const std::string& hook,
                                             const KernelHookModules& modules,
-                                            const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                                            const KernelHookKnobs& knobs, HookInstrument instrument) {
     const StageFuture f = volumeStage(stageFile, stageEmbedded, entry, near, hook, modules, knobs, instrument);
     return *util::waitPumping(f);
 }
 
-brokernel::CompileResult buildMeshOrShadowEntry(const char* stageFile, const char* stageEmbedded, const char* entry,
-                                                const std::string& hook, const KernelHookModules& modules,
-                                                const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+brokernel::CompileResult buildMeshOrShadowEntries(const char* stageFile, const char* stageEmbedded,
+                                                  const std::vector<std::string>& entries,
+                                                  const std::string& hook, const KernelHookModules& modules,
+                                                  const KernelHookKnobs& knobs = {},
+                                                  HookInstrument instrument = HookInstrument::None) {
     brokernel::Compiler compiler;
     registerCommonModules(compiler, modules);
     compiler.register_module("vegetation", engineSource("common/vegetation.bk", kBkVegetationSrc));
@@ -391,7 +365,8 @@ brokernel::CompileResult buildMeshOrShadowEntry(const char* stageFile, const cha
     compiler.register_module("mesh", engineSource("draw/mesh.bk", kBkMeshSrc));
     compiler.register_module("hook", hook);
     brokernel::CompileOptions opts;
-    opts.entry_name = entry;
+    if (entries.size() == 1) opts.entry_name = entries[0];
+    else opts.entry_names = entries;
     opts.compile_cpu = false;
     applyCompileOptions(opts, knobs, instrument);
     return compiler.compile_source(engineSource(stageFile, stageEmbedded), stageFile, opts);
@@ -401,36 +376,107 @@ StageFuture meshOrShadowStage(const char* stageFile, const char* stageEmbedded, 
                               const std::string& hook, const KernelHookModules& modules,
                               const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
     const KernelHookModules resolved = resolveHookModules(hook, modules);
+    std::vector<std::string> one{entry};
     return stageFuture(stageKey(stageFile, entry, std::string(), hook, resolved, knobs, instrument),
-                       [=] { return buildMeshOrShadowEntry(stageFile, stageEmbedded, entry, hook, resolved, knobs, instrument); });
+                       [=] { return buildMeshOrShadowEntries(stageFile, stageEmbedded, one, hook, resolved, knobs, instrument); });
+}
+
+std::vector<StageFuture> meshOrShadowStagesBatch(const char* stageFile, const char* stageEmbedded,
+                                                 std::span<const char* const> entries,
+                                                 const std::string& hook, const KernelHookModules& modules,
+                                                 const KernelHookKnobs& knobs = {},
+                                                 HookInstrument instrument = HookInstrument::None) {
+    std::vector<StageFuture> out;
+    if (entries.empty()) return out;
+    if (entries.size() == 1 || !shaderSourceDir().empty() || shader_sets::compilingSetB()) {
+        out.reserve(entries.size());
+        for (const char* e : entries) {
+            out.push_back(meshOrShadowStage(stageFile, stageEmbedded, e, hook, modules, knobs, instrument));
+        }
+        return out;
+    }
+    const KernelHookModules resolved = resolveHookModules(hook, modules);
+    std::vector<std::string> missingEntries;
+    std::vector<std::shared_ptr<std::promise<StageResult>>> missingPromises;
+    out.reserve(entries.size());
+    {
+        std::lock_guard<std::mutex> lock(s_stageMu);
+        if (s_stages.size() >= kMaxStages) {
+            for (auto it = s_stages.begin(); it != s_stages.end();) {
+                const bool done = it->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                it = done ? s_stages.erase(it) : std::next(it);
+            }
+        }
+        for (const char* entry : entries) {
+            std::string key = stageKey(stageFile, entry, std::string(), hook, resolved, knobs, instrument);
+            if (auto it = s_stages.find(key); it != s_stages.end()) {
+                out.push_back(it->second);
+                continue;
+            }
+            auto promise = std::make_shared<std::promise<StageResult>>();
+            StageFuture f = promise->get_future().share();
+            s_stages.emplace(std::move(key), f);
+            out.push_back(std::move(f));
+            missingEntries.emplace_back(entry);
+            missingPromises.push_back(std::move(promise));
+        }
+    }
+    if (!missingEntries.empty()) {
+        std::string tag = std::string(stageFile) + " [" + std::to_string(missingEntries.size()) + " entries]";
+        pipeline_async::stageQueued();
+        enqueueCompileTask([stageFile, stageEmbedded, missingEntries = std::move(missingEntries),
+                            missingPromises = std::move(missingPromises), hook, resolved, knobs, instrument, tag] {
+            struct Done {
+                ~Done() { pipeline_async::stageDone(); }
+            } done;
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = std::make_shared<const brokernel::CompileResult>(
+                buildMeshOrShadowEntries(stageFile, stageEmbedded, missingEntries, hook, resolved, knobs, instrument));
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            pipeline_async::noteStageCompiled(ms);
+            if (ms >= 500.0) LOG_INFO("scene batch compiled in %.0f ms: %s", ms, tag.c_str());
+            for (auto& p : missingPromises) p->set_value(r);
+        });
+    }
+    return out;
 }
 
 StageFuture meshStage(const char* entry, const std::string& hook, const KernelHookModules& modules,
-                      const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                      const KernelHookKnobs& knobs, HookInstrument instrument) {
     return meshOrShadowStage("draw/mesh_main.bk", kBkMeshMainSrc, entry, hook, modules, knobs, instrument);
 }
 
 StageFuture shadowStage(const char* entry, const std::string& hook, const KernelHookModules& modules,
-                        const KernelHookKnobs& knobs = {}) {
+                        const KernelHookKnobs& knobs) {
     return meshOrShadowStage("shadow/shadow.bk", kBkShadowSrc, entry, hook, modules, knobs, HookInstrument::None);
+}
+
+std::vector<StageFuture> meshStagesBatch(std::span<const char* const> entries, const std::string& hook,
+                                         const KernelHookModules& modules, const KernelHookKnobs& knobs,
+                                         HookInstrument instrument) {
+    return meshOrShadowStagesBatch("draw/mesh_main.bk", kBkMeshMainSrc, entries, hook, modules, knobs, instrument);
+}
+
+std::vector<StageFuture> shadowStagesBatch(std::span<const char* const> entries, const std::string& hook,
+                                           const KernelHookModules& modules, const KernelHookKnobs& knobs) {
+    return meshOrShadowStagesBatch("shadow/shadow.bk", kBkShadowSrc, entries, hook, modules, knobs,
+                                   HookInstrument::None);
 }
 
 brokernel::CompileResult compileMeshEntry(const char* entry, const std::string& hook,
                                           const KernelHookModules& modules,
-                                          const KernelHookKnobs& knobs = {}, HookInstrument instrument = HookInstrument::None) {
+                                          const KernelHookKnobs& knobs, HookInstrument instrument) {
     const StageFuture f = meshStage(entry, hook, modules, knobs, instrument);
     return *util::waitPumping(f);
 }
 
 brokernel::CompileResult compileShadowEntry(const char* entry, const std::string& hook,
                                             const KernelHookModules& modules,
-                                            const KernelHookKnobs& knobs = {}) {
+                                            const KernelHookKnobs& knobs) {
     const StageFuture f = shadowStage(entry, hook, modules, knobs);
     return *util::waitPumping(f);
 }
 
-// BRO_KERNEL_SPIRV_DUMP=<dir> writes each stage's SPIR-V there as
-// <entry>.<hash of the words>.spv, for spirv-dis.
 void dumpStage(const KernelHookStage& stage) {
     static const std::string s_dir = [] {
         const char* v = std::getenv("BRO_KERNEL_SPIRV_DUMP");
@@ -499,12 +545,6 @@ void noteStageRecipe(std::string name, const std::vector<uint32_t>& words,
     shader_sets::noteSpirv(std::move(r));
 }
 
-// A hook's text and modules as set B's compiles take them: its own file, or
-// a module given to it, replaced where set B gives a source of that name.
-struct HookInputs {
-    std::string module;
-    KernelHookModules modules;
-};
 HookInputs hookInputs(const std::string& file, const std::string& module, const KernelHookModules& modules) {
     HookInputs in{module, modules};
     const auto& given = shader_sets::setBSources();
@@ -514,16 +554,10 @@ HookInputs hookInputs(const std::string& file, const std::string& module, const 
             if (auto it = given.find(name); it != given.end()) text = it->second;
         }
     }
-    // SCENE_DEBUG(name) works in the modules given to a hook as in its own
-    // file (the hook's own file is expanded by each compile); a module using
-    // it imports scene, as the hook does.
     for (auto& [name, text] : in.modules) text = debug_views::expand(text, "scene::debug_view()");
     return in;
 }
 
-// A hook stage's recipe: the hook compiled again (as set B's compiles take
-// it), that stage's SPIR-V.
-using HookStageCompile = std::function<bool(std::vector<uint32_t>& words, std::string& err)>;
 void noteHookRecipe(const std::string& file, const char* stage, const std::vector<uint32_t>& words,
                     HookStageCompile compile) {
     noteStageRecipe(file + ":" + stage, words, [compile](std::string* errOut) {
@@ -537,411 +571,7 @@ void noteHookRecipe(const std::string& file, const char* stage, const std::vecto
     });
 }
 
-} // namespace
-
-bool compileKernelMeshStage(const char* entry, KernelHookStage& out, std::string& err) {
-    static std::mutex s_mu;
-    static std::unordered_map<std::string, KernelHookStage> s_cache;
-    const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
-        std::lock_guard<std::mutex> lock(s_mu);
-        auto it = s_cache.find(entry);
-        if (it != s_cache.end()) {
-            out = it->second;
-            return true;
-        }
-    }
-    const brokernel::CompileResult res = compileMeshEntry(entry, "module hook;\n", {});
-    if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
-        {
-            std::lock_guard<std::mutex> lock(s_mu);
-            s_cache.emplace(entry, out);
-        }
-        std::string e(entry);
-        noteStageRecipe("draw/mesh_main.bk:" + e, out.spirv, [e](std::string* errOut) {
-            KernelHookStage st;
-            std::string localErr;
-            if (!compileKernelMeshStage(e.c_str(), st, localErr)) {
-                if (errOut) *errOut = std::move(localErr);
-                return std::vector<uint32_t>{};
-            }
-            return st.spirv;
-        });
-    }
-    return true;
-}
-
-bool compileKernelShadowStage(const char* entry, KernelHookStage& out, std::string& err) {
-    static std::mutex s_mu;
-    static std::unordered_map<std::string, KernelHookStage> s_cache;
-    const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
-        std::lock_guard<std::mutex> lock(s_mu);
-        auto it = s_cache.find(entry);
-        if (it != s_cache.end()) {
-            out = it->second;
-            return true;
-        }
-    }
-    const brokernel::CompileResult res = compileShadowEntry(entry, "module hook;\n", {});
-    if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
-        {
-            std::lock_guard<std::mutex> lock(s_mu);
-            s_cache.emplace(entry, out);
-        }
-        std::string e(entry);
-        noteStageRecipe("shadow/shadow.bk:" + e, out.spirv, [e](std::string* errOut) {
-            KernelHookStage st;
-            std::string localErr;
-            if (!compileKernelShadowStage(e.c_str(), st, localErr)) {
-                if (errOut) *errOut = std::move(localErr);
-                return std::vector<uint32_t>{};
-            }
-            return st.spirv;
-        });
-    }
-    return true;
-}
-
-void prewarmKernelMeshStages(std::span<const char* const> entries) {
-    if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) return;
-    for (const char* e : entries) meshStage(e, "module hook;\n", {});
-}
-
-void prewarmKernelShadowStages(std::span<const char* const> entries) {
-    if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) return;
-    for (const char* e : entries) shadowStage(e, "module hook;\n", {});
-}
-
-bool compileKernelStage(const char* file, const char* embedded, const char* entry, KernelHookStage& out,
-                        std::string& err) {
-    static std::mutex s_mu;
-    static std::unordered_map<std::string, KernelHookStage> s_cache;
-    const std::string key = std::string(file) + ":" + entry;
-    const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
-        std::lock_guard<std::mutex> lock(s_mu);
-        auto it = s_cache.find(key);
-        if (it != s_cache.end()) {
-            out = it->second;
-            return true;
-        }
-    }
-    brokernel::Compiler compiler;
-    registerCommonModules(compiler, {});
-    compiler.register_module("vegetation", engineSource("common/vegetation.bk", kBkVegetationSrc));
-    compiler.register_module("procedural", engineSource("common/procedural.bk", kBkProceduralSrc));
-    brokernel::CompileOptions opts;
-    opts.entry_name = entry;
-    opts.compile_cpu = false;
-    const brokernel::CompileResult res = compiler.compile_source(engineSource(file, embedded), file, opts);
-    if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
-        {
-            std::lock_guard<std::mutex> lock(s_mu);
-            s_cache.emplace(key, out);
-        }
-        std::string f(file);
-        std::string emb(embedded ? embedded : "");
-        std::string e(entry);
-        noteStageRecipe(key, out.spirv, [f, emb, e](std::string* errOut) {
-            KernelHookStage st;
-            std::string localErr;
-            if (!compileKernelStage(f.c_str(), emb.c_str(), e.c_str(), st, localErr)) {
-                if (errOut) *errOut = std::move(localErr);
-                return std::vector<uint32_t>{};
-            }
-            return st.spirv;
-        });
-    }
-    return true;
-}
-
-VkShaderModule createKernelStageModule(VkDevice dev, const char* file, const char* embedded, const char* entry) {
-    KernelHookStage stage;
-    std::string err;
-    if (!compileKernelStage(file, embedded, entry, stage, err)) {
-        LOG_ERROR("createKernelStageModule(%s:%s): %s", file, entry, err.c_str());
-        return VK_NULL_HANDLE;
-    }
-    return SceneVkShaderModule::create(dev, stage.spirv);
-}
-
-std::string voxelDagModuleSource() {
-    return engineSource("common/voxeldag.bk", kBkVoxelDagSrc);
-}
-
-bool compileKernelVoxelDagStage(const char* entry, KernelHookStage& out, std::string& err) {
-    return compileKernelStage("draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, entry, out, err);
-}
-
-uint64_t kernelHookReloadGeneration() {
-    return s_reloadGeneration.load(std::memory_order_relaxed);
-}
-
-void bumpKernelHookReloadGeneration() {
-    s_reloadGeneration.fetch_add(1, std::memory_order_relaxed);
-}
-
-bool compileKernelVolumeHook(const std::string& module0, const std::string& file, const KernelHookModules& modules0,
-                             KernelVolumeHook& out, std::string& err,
-                             const KernelHookKnobs& knobs, HookInstrument instrument) {
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string& module = in.module;
-    const KernelHookModules& modules = in.modules;
-    if (!checkModuleNames(file, modules, err)) return false;
-    const auto noteRecipes = [&] {
-        if (shader_sets::compilingSetB() || instrument != HookInstrument::None) return;
-        for (const bool nearPass : {false, true}) {
-            if (nearPass && !out.medium) continue;
-            const std::vector<uint32_t>& words = nearPass ? out.nearPass.spirv : out.main.spirv;
-            if (words.empty()) continue;
-            noteHookRecipe(file, nearPass ? "volume_near" : "volume_main", words,
-                           [module0, file, modules0, knobs, nearPass](std::vector<uint32_t>& w, std::string& e) {
-                               KernelVolumeHook h;
-                               if (!compileKernelVolumeHook(module0, file, modules0, h, e, knobs, HookInstrument::None)) return false;
-                               w = nearPass ? h.nearPass.spirv : h.main.spirv;
-                               return true;
-                           });
-        }
-    };
-    const std::string hook = debug_views::expand(module, "scene::debug_view()");
-    out.medium = kernelSourceDefinesFn(hook, "medium");
-    const std::string near = out.medium ? engineSource("draw/near_grid.bk", kBkNearGridSrc)
-                                        : engineSource("draw/near_none.bk", kBkNearNoneSrc);
-    const auto fail = [&] {
-        err = file + ": " + err;
-        return false;
-    };
-    const brokernel::CompileResult main =
-        compileVolumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, modules, knobs, instrument);
-    if (!takeStage(main, "volume_main", out.main, err)) return fail();
-    out.probes.clear();
-    for (const auto& p : main.probes) {
-        out.probes.push_back({p.name, p.index, p.type.is_vector() ? p.type.dimension : 1u});
-    }
-    if (out.medium) {
-        const brokernel::CompileResult nearPass =
-            compileVolumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, modules, knobs, HookInstrument::None);
-        if (!takeStage(nearPass, "volume_near", out.nearPass, err)) return fail();
-        if (!out.iface.fromKernel({&main, &nearPass}, err)) return fail();
-        noteRecipes();
-        return true;
-    }
-    if (!out.iface.fromKernel({&main}, err)) return fail();
-    noteRecipes();
-    return true;
-}
-
-bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module0,
-                           const std::string& file, const KernelHookModules& modules0,
-                           KernelMeshHook& out, std::string& err,
-                           const KernelHookKnobs& knobs, HookInstrument instrument) {
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string& module = in.module;
-    const KernelHookModules& modules = in.modules;
-    if (!checkModuleNames(file, modules, err)) return false;
-    const std::string hook0 = debug_views::expand(module, "scene::debug_view()");
-    const auto fail = [&] {
-        err = file + ": " + err;
-        return false;
-    };
-    const auto expanded = expandedHook(hook0, file);
-    if (!expanded->ok) {
-        err = expanded->err;
-        return fail();
-    }
-    const std::string& hook = expanded->hook;
-    out.hasVertex = expanded->hasVertex;
-    out.hasVertexPos = expanded->hasVertexPos;
-    out.hasFragment = expanded->hasFragment;
-    out.hasLight = expanded->hasLight;
-    if (!out.hasVertex && !out.hasFragment) {
-        err = "mesh module must define fn vertex and/or fn fragment";
-        return fail();
-    }
-    if (out.hasLight && !out.hasFragment) {
-        err = "mesh module's fn light requires fn fragment";
-        return fail();
-    }
-    brokernel::CompileResult vsRes;
-    brokernel::CompileResult fsRes;
-    if (out.hasVertex) {
-        const char* vsEntry = vertexEntryForTarget(target);
-        vsRes = compileMeshEntry(vsEntry, hook, modules, knobs, HookInstrument::None);
-        if (!takeStage(vsRes, vsEntry, out.vs, err)) return fail();
-    }
-    out.probes.clear();
-    if (out.hasFragment) {
-        // (The G-buffer's: what the opaque scope draws with.)
-        const char* fsEntry = fragmentEntry(out.hasLight, true, false);
-        fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
-        if (!takeStage(fsRes, fsEntry, out.fs, err)) return fail();
-        for (const auto& p : fsRes.probes) {
-            out.probes.push_back({p.name, p.index, p.type.is_vector() ? p.type.dimension : 1u});
-        }
-    }
-    if (out.hasVertex && out.hasFragment) {
-        if (!out.iface.fromKernel({&vsRes, &fsRes}, err)) return fail();
-    } else if (out.hasVertex) {
-        if (!out.iface.fromKernel({&vsRes}, err)) return fail();
-    } else {
-        if (!out.iface.fromKernel({&fsRes}, err)) return fail();
-    }
-    if (!shader_sets::compilingSetB() && instrument == HookInstrument::None) {
-        for (const bool vertex : {true, false}) {
-            if (vertex ? !out.hasVertex : !out.hasFragment) continue;
-            noteHookRecipe(file, vertex ? "vertex" : "fragment", vertex ? out.vs.spirv : out.fs.spirv,
-                           [target, module0, file, modules0, knobs, vertex](std::vector<uint32_t>& w, std::string& e) {
-                               KernelMeshHook h;
-                               if (!compileKernelMeshHook(target, module0, file, modules0, h, e, knobs, HookInstrument::None))
-                                   return false;
-                               w = vertex ? h.vs.spirv : h.fs.spirv;
-                               return true;
-                           });
-        }
-    }
-    return true;
-}
-
-bool compileKernelMeshHookFragment(const std::string& module0, const std::string& file,
-                                   const KernelHookModules& modules0, bool hasLight, bool gbuffer, bool cuts,
-                                   KernelHookStage& out, std::string& err,
-                                   const KernelHookKnobs& knobs, HookInstrument instrument) {
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string& module = in.module;
-    const KernelHookModules& modules = in.modules;
-    const std::string hook0 = debug_views::expand(module, "scene::debug_view()");
-    const auto expanded = expandedHook(hook0, file);
-    if (!expanded->ok) {
-        err = file + ": " + expanded->err;
-        return false;
-    }
-    const std::string& hook = expanded->hook;
-    const char* fsEntry = fragmentEntry(hasLight, gbuffer, cuts);
-    const brokernel::CompileResult fsRes = compileMeshEntry(fsEntry, hook, modules, knobs, instrument);
-    if (!takeStage(fsRes, fsEntry, out, err)) {
-        err = file + ": " + err;
-        return false;
-    }
-    if (!shader_sets::compilingSetB() && instrument == HookInstrument::None) {
-        noteHookRecipe(file, fsEntry, out.spirv,
-                       [module0, file, modules0, hasLight, gbuffer, cuts, knobs](std::vector<uint32_t>& w,
-                                                                                std::string& e) {
-                           KernelHookStage st;
-                           if (!compileKernelMeshHookFragment(module0, file, modules0, hasLight, gbuffer, cuts, st, e,
-                                                              knobs, HookInstrument::None))
-                               return false;
-                           w = st.spirv;
-                           return true;
-                       });
-    }
-    return true;
-}
-
-bool compileKernelShadowHook(ShadowCaster caster, bool cutout, const std::string& module0,
-                             const std::string& file, const KernelHookModules& modules0,
-                             KernelHookStage& out, std::string& err,
-                             const KernelHookKnobs& knobs) {
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string& module = in.module;
-    const KernelHookModules& modules = in.modules;
-    const std::string hook0 = debug_views::expand(module, "scene::debug_view()");
-    const auto expanded = expandedHook(hook0, file);
-    if (!expanded->ok) {
-        err = file + ": " + expanded->err;
-        return false;
-    }
-    const std::string& hook = expanded->hook;
-    const char* vsEntry = shadowEntry(caster, cutout);
-    const brokernel::CompileResult vsRes = compileShadowEntry(vsEntry, hook, modules, knobs);
-    if (!takeStage(vsRes, vsEntry, out, err)) {
-        err = file + ": " + err;
-        return false;
-    }
-    if (!shader_sets::compilingSetB()) {
-        noteHookRecipe(file, vsEntry, out.spirv,
-                       [caster, cutout, module0, file, modules0, knobs](std::vector<uint32_t>& w, std::string& e) {
-                           KernelHookStage st;
-                           if (!compileKernelShadowHook(caster, cutout, module0, file, modules0, st, e, knobs))
-                               return false;
-                           w = st.spirv;
-                           return true;
-                       });
-    }
-    return true;
-}
-
-namespace {
-
-KernelHookReady readyWhenAll(std::vector<StageFuture> stages) {
-    return [stages = std::move(stages)] {
-        for (const StageFuture& f : stages) {
-            if (f.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
-        }
-        return true;
-    };
-}
-
-}  // namespace
-
-KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module0,
-                                      const std::string& file, const KernelHookModules& modules0,
-                                      const KernelHookKnobs& knobs) {
-    // Set B and the source tree compile each stage where it is taken.
-    if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) return [] { return true; };
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string hook0 = debug_views::expand(in.module, "scene::debug_view()");
-    const auto expanded = expandedHook(hook0, file);
-    // A hook that does not expand fails when it is set; nothing to wait for.
-    if (!expanded->ok) return [] { return true; };
-    const std::string& hook = expanded->hook;
-    const KernelHookModules& modules = in.modules;
-    const bool hasVertex = expanded->hasVertex;
-    const bool hasVertexPos = expanded->hasVertexPos;
-    const bool hasLight = expanded->hasLight;
-    std::vector<StageFuture> stages;
-    if (hasVertex) {
-        stages.push_back(meshStage(vertexEntryForTarget(target), hook, modules, knobs, HookInstrument::None));
-        const ShadowCaster caster = target == SceneRenderer::CustomShaderTarget::Skinned     ? ShadowCaster::Skinned
-                                  : target == SceneRenderer::CustomShaderTarget::Instanced ? ShadowCaster::Instanced
-                                                                                           : ShadowCaster::Static;
-        if (hasVertexPos) stages.push_back(shadowStage(shadowEntry(caster, false), hook, modules, knobs));
-        stages.push_back(shadowStage(shadowEntry(caster, true), hook, modules, knobs));
-    }
-    if (expanded->hasFragment) {
-        // The G-buffer's two the opaque scope draws with; a lit stage
-        // (blended or probe draws only) compiles where it is first drawn.
-        for (const bool cuts : {false, true})
-            stages.push_back(meshStage(fragmentEntry(hasLight, true, cuts), hook, modules, knobs, HookInstrument::None));
-    }
-    return readyWhenAll(std::move(stages));
-}
-
-KernelHookReady prepareKernelVolumeHook(const std::string& module0, const std::string& file,
-                                        const KernelHookModules& modules0, const KernelHookKnobs& knobs) {
-    if (!shaderSourceDir().empty() || shader_sets::compilingSetB()) return [] { return true; };
-    const HookInputs in = hookInputs(file, module0, modules0);
-    const std::string hook = debug_views::expand(in.module, "scene::debug_view()");
-    const bool medium = kernelSourceDefinesFn(hook, "medium");
-    const std::string near = medium ? engineSource("draw/near_grid.bk", kBkNearGridSrc)
-                                    : engineSource("draw/near_none.bk", kBkNearNoneSrc);
-    std::vector<StageFuture> stages;
-    stages.push_back(volumeStage("draw/volume_main.bk", kBkVolumeMainSrc, "volume_main", near, hook, in.modules, knobs, HookInstrument::None));
-    if (medium) {
-        stages.push_back(volumeStage("draw/volume_near.bk", kBkVolumeNearSrc, "volume_near", near, hook, in.modules, knobs, HookInstrument::None));
-    }
-    return readyWhenAll(std::move(stages));
-}
-
-void warmMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module, const std::string& file,
-                  const KernelHookModules& modules, const KernelHookKnobs& knobs) {
-    prepareKernelMeshHook(target, module, file, modules, knobs);
-}
-
-void waitForKernelStageCompiles() {
+void waitAllStages() {
     std::vector<StageFuture> pending;
     {
         std::lock_guard<std::mutex> lock(s_stageMu);
@@ -952,5 +582,14 @@ void waitForKernelStageCompiles() {
     }
     for (const StageFuture& f : pending) f.wait();
 }
+
+const char* embeddedVoxelDagSrc() { return kBkVoxelDagSrc; }
+const char* embeddedVoxelDagPassSrc() { return kBkVoxelDagPassSrc; }
+const char* embeddedNearGridSrc() { return kBkNearGridSrc; }
+const char* embeddedNearNoneSrc() { return kBkNearNoneSrc; }
+const char* embeddedVolumeMainSrc() { return kBkVolumeMainSrc; }
+const char* embeddedVolumeNearSrc() { return kBkVolumeNearSrc; }
+
+} // namespace detail
 
 } // namespace bro::scene::vk

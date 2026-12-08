@@ -376,6 +376,9 @@ struct ShaderModuleArgs {
 };
 bool readShaderModuleArgs(bro::scene::SceneNode* n, const char* module, const char* file, const char* modulesJson,
                           ShaderModuleArgs& out, std::string& err);
+bool resolveShaderModuleTarget(bro::scene::SceneNode* n, ShaderModuleArgs& out, std::string& err);
+bool prepareShaderModuleDirect(HostSceneNodeCell* cell, const ShaderModuleArgs& args, Value callback,
+                               std::string& err);
 
 // native_scene_sdf.cpp: GPU SDF sphere-tracing, cone-traced soft shadows,
 // ambient occlusion, and SPIR-V compilation + formal verification.

@@ -20,8 +20,7 @@ namespace bro::bronze_host {
 
 using json = nlohmann::json;
 
-bool readShaderModuleArgs(scene::SceneNode* n, const char* module, const char* file, const char* modulesJson,
-                          ShaderModuleArgs& out, std::string& err) {
+bool resolveShaderModuleTarget(scene::SceneNode* n, ShaderModuleArgs& out, std::string& err) {
     using Target = scene::SceneRenderer::CustomShaderTarget;
     out.target = Target::Static;
     out.isSkinned = false;
@@ -39,6 +38,12 @@ bool readShaderModuleArgs(scene::SceneNode* n, const char* module, const char* f
         err = "node is not a MeshNode or InstancedMeshNode";
         return false;
     }
+    return true;
+}
+
+bool readShaderModuleArgs(scene::SceneNode* n, const char* module, const char* file, const char* modulesJson,
+                          ShaderModuleArgs& out, std::string& err) {
+    if (!resolveShaderModuleTarget(n, out, err)) return false;
     out.source = module ? module : "";
     out.file = file && *file ? file : "hook.bk";
     if (out.source.empty()) {
@@ -165,6 +170,35 @@ void installSettle() {
 }
 
 }  // namespace
+
+bool prepareShaderModuleDirect(HostSceneNodeCell* cell, const ShaderModuleArgs& args, Value callback,
+                               std::string& err) {
+    auto* n = cell ? cell->node() : nullptr;
+    if (!n || !cell || !cell->graph()) {
+        err = "setShaderAsync: node or scene destroyed";
+        return false;
+    }
+    ShaderModuleArgs resolved = args;
+    if (!resolveShaderModuleTarget(n, resolved, err)) {
+        err = "setShaderAsync: " + err;
+        return false;
+    }
+    if (resolved.file.empty()) resolved.file = "hook.bk";
+    installSettle();
+    auto p = std::make_shared<PendingShader>();
+    using Target = scene::SceneRenderer::CustomShaderTarget;
+    p->ready.push_back(scene::SceneRenderer::prepareShaderModule(
+        resolved.target, resolved.source, resolved.file, resolved.modules, resolved.knobs));
+    if (resolved.isSkinned) {
+        p->ready.push_back(scene::SceneRenderer::prepareShaderModule(
+            Target::Static, resolved.source, resolved.file, resolved.modules, resolved.knobs));
+    }
+    p->callback = std::make_unique<ev::Persistent>(callback);
+    p->realm = ev::currentRealm();
+    deadShaderRealms().erase(p->realm);
+    pendingShaders().push_back(std::move(p));
+    return true;
+}
 
 }  // namespace bro::bronze_host
 

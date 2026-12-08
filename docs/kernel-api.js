@@ -38,7 +38,7 @@ console.log('brokernel', bro.kernel.version);
 //
 // Every kernel of the source is compiled, synchronously. An import resolves
 // against the standard library (`std::math`, `std::noise`, `std::filter`,
-// `std::sphere`, `std::color`), the `modules` map given (`{ name: source }`),
+// `std::sphere`, `std::color`, `std::quat`, `std::hash`), the `modules` map given (`{ name: source }`),
 // any modules registered via `bro.kernel.registerModule(name, source)`, and
 // the app's module resolver installed via `bro.kernel.resolve(fn)` (which is
 // also shared with scene shader hooks in `createMesh` / `createVolume` /
@@ -495,6 +495,7 @@ if (bro.kernel.gpu) {
 //
 // Compile with `{ runtimeKnobs: true }` to update `@knob` values without
 // recompiling SPIR-V or CPU machine code (`kernel.codeHash` stays unchanged):
+//   mod.setKnobs({ KNOB: value, ... })      // mutates all kernels in module in place; returns mod
 //   kernel.setKnobs({ KNOB: value, ... })   // mutates in place; returns kernel
 //   kernel.knobs({ KNOB: value, ... })      // updates in place when runtimeKnobs is true
 //
@@ -579,6 +580,8 @@ if (bro.kernel.gpu) {
 //   kernel.setTelemetry(float32ArrayOrKernelBufferOrNull)
 //
 // Additional built-in domain stdlib modules:
+//   import std::quat;    // DualQuat, q_id, q_conj, q_mul, q_rot, q_slerp, q_from_axis_angle, q_from_mat3_rows, dq_from_pose, dq_transform
+//   import std::hash;    // pcg, mix32, hash11, hash21, hash31, hash33, hash34
 //   import std::dsp;     // db_to_lin, lin_to_db, one_pole, soft_clip, tanh_sat, phasor_step, biquad_*, adsr_envelope
 //   import std::image;   // srgb_to_linear[3], linear_to_srgb[3], luma709, premultiply, unpremultiply, aces_tonemap, box_blur_3x3, sobel_mag_3x3
 //   import std::sim;     // body_state, symplectic_euler_step, verlet_step, spring_force, sdf_circle, sdf_aabb, collide_circle_boundary
@@ -586,6 +589,12 @@ if (bro.kernel.gpu) {
 //                        // hard comparison), gt_ratio, lt_ratio (in log units), between, both, either, invert,
 //                        // pick (soft if), sigmoid, logit, bce. A rule written with them has knob gradients
 //                        // everywhere, so its thresholds and widths fit to labels through knobGradGrid:
+//
+// Helper function references & vector ergonomics:
+//   - Pass-by-reference on helper functions (zero-copy `alloca` aliasing for large structs/arrays):
+//       fn update(p: &mut Pose, k: &Key) { p.q[k.idx] = k.val; }
+//       update(&mut pose, &key);
+//   - Dynamic vector indexing (`v[i]` read and `v[i] = x` write) and vector cast constructors (`vec3<f32>(vi)`).
 //
 //     @knob const PUSH: f32 = 1.0;
 //     @knob const W: f32 = 0.0;           // 0: the exact hard rule

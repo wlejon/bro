@@ -125,11 +125,28 @@ Value js_update(Value self, std::span<const Value> args) {
         // report: a slot's last tile's must not stand in for it. Skip wiping
         // during a selective layer refresh so existing height ranges stay intact.
         if (!selective) {
-            const float none[2] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
-            if (c->rangePool)
-                for (const tilecache::Production& p : batch) c->rangePool->write(size_t{8} * p.slot, none, sizeof(none), &err);
-            if (c->detailPool)
-                for (const tilecache::Production& p : batch) c->detailPool->write(size_t{4} * p.slot, none, sizeof(float), &err);
+            std::vector<uint32_t> slots;
+            slots.reserve(batch.size());
+            for (const tilecache::Production& p : batch) slots.push_back(p.slot);
+            std::sort(slots.begin(), slots.end());
+            slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+            auto wipePool = [&](const std::shared_ptr<brokernel::api::GpuBuffer>& pool, size_t floatsPerSlot) {
+                if (!pool || slots.empty()) return;
+                const float nan = std::numeric_limits<float>::quiet_NaN();
+                std::vector<float> nans;
+                size_t i = 0;
+                while (i < slots.size()) {
+                    size_t j = i + 1;
+                    while (j < slots.size() && slots[j] == slots[j - 1] + 1) ++j;
+                    const size_t runSlots = j - i;
+                    nans.assign(runSlots * floatsPerSlot, nan);
+                    pool->write(static_cast<size_t>(slots[i]) * floatsPerSlot * sizeof(float),
+                                nans.data(), nans.size() * sizeof(float), &err);
+                    i = j;
+                }
+            };
+            wipePool(c->rangePool, 2);
+            wipePool(c->detailPool, 1);
         }
         // The batch on the GPU, for kernels that produce it in one dispatch.
         const tilecache::Domain& d = c->tree.config().domain;
