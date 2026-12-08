@@ -719,9 +719,11 @@ bro.ear.check = function(clip, reference, opts) {};
  * mild EQ, quieter other impacts and a noise bed, a limiter or clipping,
  * 44.1/48 kHz, 16-bit), so a drop recorded from bro's live mix reads as a
  * drop, with wider intervals where the chain hides what it says. It knows
- * one drop at a time: a looped bed, a tone or a designed sound unlike any
- * drop reads with a high misfitPercentile, and then the quantities mean
- * little. The first call loads the reader file; later calls with the same
+ * one drop at a time. Noise bursts and white or pink noise read with a high
+ * misfitPercentile; steady tones, brown noise and sweeps often read in the
+ * 60s to 90s (a low, lightly damped mode in a reverberant room is nearly a
+ * steady tone), so a middling misfit does not make a clip a drop. Where the
+ * misfit is high the quantities mean little. The first call loads the reader file; later calls with the same
  * file reuse it.
  * @param {EarClip} clip
  * @param {EarReadImpactOptions} [opts]
