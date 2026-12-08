@@ -108,6 +108,7 @@
  * @property {string} [style] - "[Tags]" text
  * @property {string|null} [score] - ABC; none = cot off. Under a score its Q: is the tempo and changes bridge
  * @property {string|null} [vocalise] - Optional wordless vocalise sheet (empty/null = instrumental)
+ * @property {Float32Array|null} [tagEmbeds] - Optional continuous [Tags] embedding block (K * 2048 floats) injected before layer 0
  * @property {YuE2Knobs} [knobs] - Clamped (music-api.js)
  * @property {string} [tag] - Your label, echoed in events, rows and stats
  * @property {number} [at] - Program seconds: on the path, from the first chunk boundary at or after it. Left out = now

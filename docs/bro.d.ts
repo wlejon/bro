@@ -3523,6 +3523,8 @@ declare class YuE2 {
   constructor(...args: any[]);
   detokenize(...args: any[]): any;
   dispose(...args: any[]): any;
+  embedCodecs(...args: any[]): any;
+  embedTags(...args: any[]): any;
   endless(...args: any[]): any;
   generate(...args: any[]): any;
   inpaint(...args: any[]): any;

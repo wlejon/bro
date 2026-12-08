@@ -245,7 +245,8 @@
 /**
  * Options for generate / plan / semantic / synthesize.
  * @typedef {Object} YuE2Options
- * @property {string} [style] - The "[Tags]" text: genre, instruments, voice, tempo...
+ * @property {string} [style] - The "[Tags]" text: genre, instruments, voice, tempo... (ignored when tagEmbeds is set)
+ * @property {Float32Array} [tagEmbeds] - Continuous [Tags] embedding block (K * 2048 floats, 1 <= K <= 64) injected directly before layer 0 on the conditional branch
  * @property {string} [lyrics] - The "[Lyrics]" text, with section tags like [verse] / [chorus]
  * @property {'full'|'melody'|'off'} [cot='full'] - What the plan stage writes: a full ABC score, a melody only, or nothing
  * @property {string} [abc] - Use this ABC score and skip planning
@@ -712,6 +713,24 @@ class YuE2 {
 
   /** @param {Int32Array} ids @returns {string} */
   detokenize(ids) {}
+
+  /**
+   * Encode text into continuous [Tags] embedding rows (slots * 2048 floats)
+   * from model.embed_tokens.weight, linearly resampled with RMS matching.
+   * @param {string} text
+   * @param {number} [slots=12] - 0 = natural token length, 1..64 = resampled fixed slot count
+   * @returns {Float32Array}
+   */
+  embedTags(text, slots) {}
+
+  /**
+   * Evenly subsample codec ids (0..32767) into continuous [Tags] embedding rows
+   * (slots * 2048 floats), RMS-matched to real tag token embeddings.
+   * @param {Int32Array} codecIds
+   * @param {number} [slots=12]
+   * @returns {Float32Array}
+   */
+  embedCodecs(codecIds, slots) {}
 }
 
 /**
@@ -804,6 +823,13 @@ bro.music.loadVae = function(vaeDir, opts) {};
  *   bro.music.knobRanges.percussion;   // { min: -6, max: 6 }
  */
 bro.music.knobRanges;
+
+/**
+ * Unsupervised PCA basis of YuE2-3B's model.embed_tokens.weight (mean + 8 unit
+ * principal components of 2048 floats + targetRms) for continuous tagEmbeds control.
+ * @readonly @type {{hidden: number, defaultSlots: number, targetRms: number, mean: Float32Array, pcs: Float32Array[]}}
+ */
+bro.music.embedBasis;
 
 /**
  * The energy knob's latent direction (64 floats). A stream decodes each
