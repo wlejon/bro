@@ -378,11 +378,8 @@ void AudioMaterialLibrary::initBuiltins() {
     stone.scrapeCutoffHz = 1700.0f;
     stone.fractureCutoffHz = 2800.0f;
     stone.crackleRateHz = 110.0f;
-    // Granite: a moving stone is heard stopping (fit to bro.ear.reference drops of 0.16
-    // and 0.68 m spheres onto concrete).
-    stone.youngPa = 5.0e10f;
+    stone.youngPa = 5.0e10f; // granite
     stone.yieldPa = 1.2e8f;
-    stone.stopWeight = 0.2f;
     stone.modeDecays = {0.055f, 0.040f, 0.028f, 0.020f, 0.015f, 0.012f, 0.009f, 0.007f};
     registerMaterial(stone);
 
@@ -406,16 +403,12 @@ void AudioMaterialLibrary::initBuiltins() {
     steel.modeRatios = {1.00f, 2.756f, 4.18f, 5.404f, 6.92f, 8.93f, 11.2f, 13.8f};
     steel.modeDecays = {0.95f, 0.72f, 0.54f, 0.40f, 0.28f, 0.19f, 0.13f, 0.09f};
     steel.modeGains  = {0.72f, 0.56f, 0.44f, 0.32f, 0.22f, 0.15f, 0.10f, 0.07f};
-    // A solid steel body is heard stopping (fit to bro.ear.reference steel spheres of
-    // 0.2 and 0.6 m; the floor's concrete yields first).
     steel.youngPa = 2.0e11f;
-    steel.stopWeight = 0.09f;
     registerMaterial(steel);
 
     // 3: sheet_metal (Sheet — dense Chladni plate + nonlinear buckling shimmer)
     AudioMaterialDesc sheet = steel;
     sheet.name = "sheet_metal";
-    sheet.stopWeight = 0.0f; // hollow: its panels ring, it does not stop as a solid
     sheet.archetype = AudioMaterialArchetype::Sheet;
     sheet.hardness = 0.88f;
     sheet.density = 7800.0f;
@@ -451,9 +444,7 @@ void AudioMaterialLibrary::initBuiltins() {
     glass.modeRatios = {1.00f, 2.32f, 3.85f, 5.42f, 7.15f, 9.20f, 11.4f, 13.8f};
     glass.modeDecays = {0.58f, 0.42f, 0.30f, 0.22f, 0.15f, 0.10f, 0.07f, 0.05f};
     glass.modeGains  = {0.68f, 0.54f, 0.40f, 0.30f, 0.20f, 0.14f, 0.09f, 0.06f};
-    // A solid glass body is heard stopping (fit to reference glass spheres, 0.2 and 0.6 m).
     glass.youngPa = 7.0e10f;
-    glass.stopWeight = 0.6f;
     registerMaterial(glass);
 
     // 5: wood (Modal — warm hollow resonant knock)
@@ -476,11 +467,8 @@ void AudioMaterialLibrary::initBuiltins() {
     wood.modeRatios = {1.00f, 1.62f, 2.48f, 3.41f, 4.55f, 5.80f, 7.15f, 8.60f};
     wood.modeDecays = {0.16f, 0.11f, 0.07f, 0.045f, 0.028f, 0.018f, 0.012f, 0.008f};
     wood.modeGains  = {0.72f, 0.48f, 0.30f, 0.18f, 0.10f, 0.06f, 0.035f, 0.02f};
-    // A solid block of oak is heard stopping, crushing past 30 MPa (fit to reference oak
-    // spheres, 0.2 and 0.6 m).
-    wood.youngPa = 1.25e10f;
+    wood.youngPa = 1.25e10f; // oak, crushing past 30 MPa
     wood.yieldPa = 3.0e7f;
-    wood.stopWeight = 0.12f;
     registerMaterial(wood);
 
     // 6: asphalt (Masonry — dark gravelly thud)

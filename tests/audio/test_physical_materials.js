@@ -178,11 +178,16 @@ assert(sheetHard.centroidHz > sheetSoft.centroidHz * 1.12,
     'sheet_metal hard strike must fold/brighten vs soft (' +
     sheetHard.centroidHz.toFixed(0) + ' vs ' + sheetSoft.centroidHz.toFixed(0) + ')');
 
-// A moving stone is heard stopping: dropped as 14 kg and 1.2 kg spheres, it stays near
-// bro.ear.reference's physical drops (the summed severity of bro.ear.check's findings
-// was 46 and 99 before the stop; 27 and 29-38 with it), nearer than the same stone heard
-// as a static body (mass 0, no stop).
-function stoneDrop(size, mass, material = 'stone') {
+// A stone given a stop (stopWeight 0.2; no built-in has one) is heard stopping: dropped
+// as 14 kg and 1.2 kg spheres, it stays near bro.ear.reference's physical drops in shape
+// (the summed severity of bro.ear.check's findings, which weighs levels against the
+// event's own: 46 and 99 without the stop, 27 and 29-38 with it), nearer than the same
+// stone heard as a static body (mass 0, no stop). Its level is not checked.
+for (const [name, base, stopWeight] of [['stone_stop', 'stone', 0.2], ['steel_stop', 'steel', 0.09],
+    ['glass_stop', 'glass', 0.6], ['wood_stop', 'wood', 0.12]]) {
+    bro.audio.registerMaterial(name, { base, stopWeight });
+}
+function stoneDrop(size, mass, material = 'stone_stop') {
     bro.audio.startCapture();
     const em = bro.audio.createEmitter({ material, size, mass, shape: 'sphere', position: [0, 1.5, 0] });
     em.excite('impact', 1.0, { simTime: 0.05 });
@@ -208,9 +213,9 @@ for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0
         total.toFixed(1) + ' vs ' + asStatic.toFixed(1) + ')');
 }
 
-// Solid steel, glass and oak spheres stop too (summed severity of 0.2 and 0.6 m drops,
-// as shipped before the stop / with it: steel 235 / 75, glass 217 / 53, wood 156 / 80).
-for (const [material, refMaterial, limit] of [['steel', 'steel', 100], ['glass', 'glass', 75], ['wood', 'oak', 105]]) {
+// Solid steel, glass and oak spheres given stops (summed severity of 0.2 and 0.6 m drops,
+// without the stop / with it: steel 235 / 75, glass 217 / 53, wood 156 / 80).
+for (const [material, refMaterial, limit] of [['steel_stop', 'steel', 100], ['glass_stop', 'glass', 75], ['wood_stop', 'oak', 105]]) {
     let total = 0, asStatic = 0;
     for (const [r, h] of [[0.1, 1.0], [0.3, 1.5]]) {
         const ref = bro.ear.reference({ material: refMaterial, floor: 'concrete', radius: r, dropHeight: h, maxImpacts: 1, duration: 1.0 });
