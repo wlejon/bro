@@ -16,8 +16,8 @@
  *                                         overall and per component; lower = closer
  *   bro.ear.spectrogram(clipOrClips, opts?)  an RGBA image with labelled axes,
  *                                         several clips on one time and dB scale
- *   bro.ear.reference(spec)               what physics says a sphere dropped on a floor
- *                                         sounds like, with the contact, modes and notes
+ *   bro.ear.reference(spec)               what physics says a sphere or box dropped on a
+ *                                         floor sounds like, with the contact, modes and notes
  *   bro.ear.check(clip, reference, opts?) how a clip differs from a reference, event
  *                                         against event, scaled by audibility
  *   bro.ear.cues(clip, opts?)             material (loss factor), modes vs formants,
@@ -388,45 +388,63 @@
 
 /**
  * @typedef {Object} EarReferenceSpec
- * @property {'sphere'} [shape='sphere']
+ * @property {'sphere'|'box'} [shape='sphere']  'box': a rectangular solid (block, beam, slab, pane)
  * @property {EarMaterial} material
  * @property {EarMaterial} [floor='concrete']
- * @property {number} radius                 m
+ * @property {number} [radius]               m; required for a sphere, a TypeError for a box
+ * @property {number[]} [size]               [lx, ly, lz] m; required for a box, a TypeError for a sphere
  * @property {number} [mass]                 kg; default density x volume. A scene's mass may differ: give it,
  *                                           and the result notes the mismatch
- * @property {number} [speed]                impact speed, m/s
- * @property {number} [dropHeight]           fall of the lowest point before contact, m (instead of speed)
+ * @property {number} [speed]                impact speed, m/s (a box: the centre's downward speed)
+ * @property {number} [dropHeight]           fall before contact, m (instead of speed)
  * @property {number} [restitution]          0..1 adds a damping term so the contact ends at that restitution;
  *                                           left out, the restitution is whatever the contact law gives
- * @property {number} [maxImpacts=1]         bounces simulated
- * @property {{distance?: number, elevationDeg?: number}} [observer]  from the contact point; default 1 m at 45°
- * @property {boolean} [floorMirror=true]    the floor reflects (false: the sphere alone in free air)
+ * @property {number} [maxImpacts]           bounces simulated; default 1 for a sphere, 20 for a box (a box
+ *                                           also stops once it has too little energy left to bounce 5 cm/s)
+ * @property {{distance?: number, elevationDeg?: number, azimuthDeg?: number}} [observer]  from the contact
+ *                                           point (a box: the floor point under its centre); default 1 m
+ *                                           at 45°; azimuthDeg (box only) about the vertical from world x
+ * @property {boolean} [floorMirror=true]    the floor reflects (false: the body alone in free air)
  * @property {number} [duration=2]           s
  * @property {number} [sampleRate=48000]
  * @property {number} [maxModeHz=22000]
- * @property {number} [maxModes=0]            > 0: only the lowest this many modes (a soft or large
- *                                            sphere has hundreds, and each costs time)
+ * @property {number} [maxModes]              a sphere: 0 = every mode below maxModeHz, > 0 only the lowest
+ *                                            this many (a soft or large sphere has hundreds, and each costs
+ *                                            time); a box: the lowest this many, 1..400, default 40
+ * @property {number[]} [orientation]        box: unit quaternion [w, x, y, z], body to world, at first touch;
+ *                                           the default (identity) lands flat on the box's -z face
+ * @property {number[]} [rotationDeg]        box, instead of orientation: [rx, ry, rz], degrees about the world
+ *                                           x, then y, then z axes
+ * @property {number[]} [angularVelocity]    box: [x, y, z] rad/s, world frame, at first touch
+ * @property {number} [edgeRadius=0.003]     box: radius of curvature of its corners and edges, m: each contact
+ *                                           cap's Hertz radius
+ * @property {number} [edgeSpacing=0.02]     box: between contact caps along an edge, m (the corners always
+ *                                           have one); 0 = corners only. A flat landing bears on the caps
+ *                                           along the face's rim, so its stiffness grows with their number
+ * @property {number} [maxContactTime=0.3]   box: s of touching in all, past which it is taken to have settled
  */
 
 /**
  * @typedef {Object} EarReferenceContact
  * @property {number} time            first touch, s
- * @property {number} duration        s
- * @property {number} approachSpeed   m/s
- * @property {number} reboundSpeed    m/s
- * @property {number} restitution
- * @property {number} peakForce       N
- * @property {number} maxIndent       m
+ * @property {number} duration        s (a box: until 0.2 ms pass with no contact cap pushing)
+ * @property {number} approachSpeed   m/s (a box: its centre's downward speed at touch; negative if rising)
+ * @property {number} reboundSpeed    m/s (a box: its centre's upward speed at separation, 0 if still falling)
+ * @property {number} restitution     a box: sqrt(rigid kinetic energy after / before), rotation included
+ * @property {number} peakForce       N (a box: the total floor force)
+ * @property {number} maxIndent       m (a box: its most indented cap)
  * @property {number} contactRadius   m, at the peak
  * @property {number} meanPressure    Pa
  * @property {boolean} yielded        went past the limiting contact pressure
  * @property {number} plasticWork     J lost in the contact
- * @property {number} modalEnergy     J left ringing in the sphere when it separates
+ * @property {number} modalEnergy     J left ringing in the body when it separates
  * @property {number} forceBandHz     where the force pulse's spectrum falls 20 dB under its DC value (first contact only)
  */
 
 /**
  * @typedef {Object} EarReference
+ * @property {'sphere'|'box'} shape
+ * @property {number[]} [size]           a box's [lx, ly, lz], m
  * @property {{samples: Float32Array, sampleRate: number, channels: number}} pressure
  *   sound pressure in pascals at the observer (so 0 dBFS in measure() reads 94 dB SPL)
  * @property {{samples: Float32Array, sampleRate: number, channels: number}} rigid  the sphere's sudden stop
@@ -445,7 +463,9 @@
  * @property {{degree: number, overtone: number, freqHz: number, modalMass: number, t60: number,
  *             energy: number, radiatedPeakPa: number, radiatedEnergyShare: number}[]} modes
  *   the sphere's axisymmetric spheroidal modes, lowest first; energy after the first contact; the
- *   radiated figures are each mode's free ring after the contacts
+ *   radiated figures are each mode's free ring after the contacts. For a box: degree is the mode's
+ *   parity class (bit 0 set = odd under the x = 0 mirror, bit 1 y, bit 2 z), overtone its rank in
+ *   that class, modalMass for its shape scaled to unit largest surface displacement
  * @property {{hertzDuration: number, hertzPeakForce: number, hertzMeanPressure: number,
  *             yieldSpeed: number, effectiveModulus: number, materialMass: number, massRatio: number,
  *             lowestModeHz: number, contactToModePeriod: number}} predictions
@@ -562,15 +582,33 @@ bro.ear.spectrogram = function(clipOrClips, opts) {};
  * stops and as each mode rings, with the floor as a rigid mirror. Left out:
  * the floor's own vibration, friction, fracture and crushing noise, rolling.
  * Takes well under a second for a 2 s result.
+ *
+ * With shape 'box' it is a rectangular solid (block, beam, slab, pane) that
+ * can land flat, on an edge or on a corner, bounce and rock: a rigid body in
+ * 6 DOF with its free-free elastic modes from finite elements (27-node
+ * bricks; the lowest maxModes), touching the floor through Thornton caps of
+ * radius edgeRadius at its corners and every edgeSpacing along its edges (a
+ * face lying flat bears on its rim; no friction). Its sound blends two
+ * limits: below ka 0.5 (a = half its largest side) the compact monopole and
+ * dipole (the air it carries along from potential flow), above ka 2 each
+ * face that faces the observer as a baffled piston (Rayleigh); narrow faces
+ * (a beam's sides, a pane's edges) come out louder than a free body's there,
+ * most below the coincidence frequency. About a second for a 40-mode slab and
+ * a 1 s result with several bounces.
  * @param {EarReferenceSpec} spec
  * @returns {EarReference}
- * @throws {TypeError} for a missing radius or material, or an unknown material name
- * @throws {RangeError} for a spec the simulation rejects (radius, speed, observer inside the sphere, ...)
+ * @throws {TypeError} for a missing radius (sphere) or size (box) or material, an unknown material
+ *   name, or a field of the other shape
+ * @throws {RangeError} for a spec the simulation rejects (radius, speed, observer inside the body, ...)
  *
  * @example
  *   const ref = bro.ear.reference({ material: 'stone', floor: 'concrete', radius: 0.34, mass: 14, dropHeight: 2.1 });
  *   console.log(ref.text);   // contacts, the loudest modes, notes such as "the contact is plastic"
  *   console.log(bro.ear.check(myStoneClip, ref).text);
+ * @example
+ *   // a granite slab landing on one corner
+ *   const slab = bro.ear.reference({ shape: 'box', material: 'granite', size: [0.4, 0.3, 0.03],
+ *                                    rotationDeg: [10, -12, 0], dropHeight: 0.5 });
  */
 bro.ear.reference = function(spec) {};
 
