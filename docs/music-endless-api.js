@@ -107,6 +107,7 @@
  * @typedef {Object} YuE2EndlessTarget
  * @property {string} [style] - "[Tags]" text
  * @property {string|null} [score] - ABC; none = cot off. Under a score its Q: is the tempo and changes bridge
+ * @property {string|null} [vocalise] - Optional wordless vocalise sheet (empty/null = instrumental)
  * @property {YuE2Knobs} [knobs] - Clamped (music-api.js)
  * @property {string} [tag] - Your label, echoed in events, rows and stats
  * @property {number} [at] - Program seconds: on the path, from the first chunk boundary at or after it. Left out = now
@@ -142,6 +143,7 @@
  * @property {boolean} [retarget=true] - A target set now may re-sample the newest chunk
  * @property {number} [maxBranches=2] - 0..3
  * @property {number} [branchFadeSeconds=1] - A commit past its fork crossfades this long (0.1..4)
+ * @property {number} [keepSeconds=0] - Rolling audio retained behind the playhead for saveClip / getRecentAudio (0..600 s)
  * @property {boolean} [chunkData=false] - Tokens on 'sampled' and latents on 'built' events
  */
 
@@ -185,6 +187,7 @@
  *                  value = the fade (0 = seamless)
  *   'discarded'    a branch dropped: text = why
  *   'knobs'        setKnobs: text = which moved ('energy/texture'); energy from sample, the rest from chunk
+ *   'saved'        saveClip: text = path (or error), seconds = duration, value = 1 (ok) or -1 (failed)
  *   'error'        text = the message (the stream stops)
  *   'done'         unpaced: maxChunks played out
  * @typedef {Object} YuE2EndlessEvent
@@ -279,6 +282,16 @@ class YuE2Endless {
   commitBranch(id) {}
   /** Drop branch `id`; 'discarded' follows. @param {number} id */
   discardBranch(id) {}
+  /**
+   * Write up to the last `seconds` of retained program audio to `path` (16/24/32-bit WAV).
+   * Requires opts.keepSeconds > 0. A 'saved' event follows.
+   * @param {number} seconds
+   * @param {string} path
+   * @param {{bits?: 16|24|32}} [opts]
+   */
+  saveClip(seconds, path, opts) {}
+  /** In-memory copy of up to the last `seconds` of retained program audio, or null. @param {number} seconds @returns {YuE2Audio|null} */
+  getRecentAudio(seconds) {}
   /** End the stream; onDone follows. */
   stop() {}
   /** @readonly @type {YuE2EndlessStats} */ stats;

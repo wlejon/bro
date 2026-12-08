@@ -628,6 +628,7 @@ declare namespace bro {
     loadSeparator: any;
     loadVae: any;
     loadYuE2: any;
+    writeWav: any;
     [key: string]: any;
   };
   export const net: {
@@ -3521,6 +3522,8 @@ declare class YuE2Endless {
   branch(...args: any[]): any;
   commitBranch(...args: any[]): any;
   discardBranch(...args: any[]): any;
+  getRecentAudio(...args: any[]): any;
+  saveClip(...args: any[]): any;
   setKnobs(...args: any[]): any;
   setPath(...args: any[]): any;
   setPlayhead(...args: any[]): any;
@@ -3533,14 +3536,22 @@ declare class YuE2Stream {
   constructor(...args: any[]);
   drop(...args: any[]): any;
   enqueue(...args: any[]): any;
+  enqueueNext(...args: any[]): any;
+  flushQueue(...args: any[]): any;
+  getAudio(...args: any[]): any;
+  getTake(...args: any[]): any;
   makeFull(...args: any[]): any;
   saveSong(...args: any[]): any;
+  setAheadSongs(...args: any[]): any;
   setAutoFull(...args: any[]): any;
   setKnobs(...args: any[]): any;
+  setLiveEnergy(...args: any[]): any;
   setNextPlan(...args: any[]): any;
   setPlan(...args: any[]): any;
   setPlayhead(...args: any[]): any;
+  setPreviewSeconds(...args: any[]): any;
   skip(...args: any[]): any;
+  skipTo(...args: any[]): any;
   stop(...args: any[]): any;
   [key: string]: any;
 }

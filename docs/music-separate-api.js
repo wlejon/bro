@@ -71,6 +71,9 @@
  * @typedef {Object} SeparateOptions
  * @property {string|string[]} [stems] - the stems to produce, by name, in this order; default every loaded stem in source order
  * @property {number} [sampleRate=48000] - the input's rate when `audio` does not say (a bare Float32Array); overrides audio.sampleRate when given
+ * @property {number} [shifts=0] - time-shift equivariant averaging passes (0 = fast single pass; 2..4 = studio quality with cleaner transients and reduced bleed)
+ * @property {number} [overlap=0] - segment overlap fraction in (0, 0.85] (0 = model default 0.25; 0.5 = smoother blends)
+ * @property {number} [maxShiftSeconds=0.5] - max shift window in seconds when shifts > 0
  * @property {function({done: number, total: number})} [onProgress] - async only: after each network forward (one per stem per batch of two segments)
  * @property {function(?SeparationResult, {cancelled: boolean, error?: string})} [onDone] - run on a work thread; separate() then returns an AsyncHandle
  */

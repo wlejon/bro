@@ -386,6 +386,7 @@
  * @typedef {Object} YuE2Song
  * @property {Int32Array} [semantic] - Codec ids (0..32767) to render instead of sampling (offline renders, tests)
  * @property {string} [tag] - Your label, echoed in events and stats
+ * @property {YuE2Knobs} [knobs] - Optional per-song knob overrides (else the stream's current knobs)
  */
 
 /**
@@ -421,6 +422,7 @@
  * @property {number} [aheadSongs=1] - Songs kept built after the playing one (1..8), one built at a time
  * @property {number} [wantGraceSeconds=10] - Radio: how long a want waits for enqueue() before the radio fills it
  * @property {number} [previewSeconds=0] - 10..600: build each song as a preview of this length (makeFull continues it); 0 = whole songs
+ * @property {number} [previewOdeSteps=0] - 1..64: ODE steps while a song is still a preview (0 = use song.odeSteps; after makeFull, full continuation uses song.odeSteps)
  * @property {boolean} [autoFull=false] - Previews: each song is made full as it goes on air
  * @property {number} [keepPlayed=3] - Played songs whose audio is kept for saveSong (0..16; ~70 MB a 3-minute song)
  * @property {number} [airMarginSeconds=20] - The playing song builds first only until its audio is this far past the playhead; then the songs ahead. 0 = the playing song always first
@@ -516,6 +518,8 @@
 class YuE2Stream {
   /** @param {YuE2Song} song */
   enqueue(song) {}
+  /** Insert right after the playing song (or at the front if idle). @param {YuE2Song} song */
+  enqueueNext(song) {}
   /** Program samples the player has played; paces the stream. @param {number} samples */
   setPlayhead(samples) {}
   /**
@@ -525,8 +529,17 @@ class YuE2Stream {
    * @returns {YuE2Knobs} the knobs now, clamped
    */
   setKnobs(knobs) {}
+  /**
+   * Adjust energy live on the playing song's unemitted audio (~1 s, 0.5 s
+   * ramp) and update the stream's energy knob.
+   * @param {number} energy
+   * @returns {number} the clamped energy
+   */
+  setLiveEnergy(energy) {}
   /** To the next song (built, or as soon as it is), over skipFadeSeconds. */
   skip() {}
+  /** Jump directly to a queued song by index (promotes it to next if needed). @param {number} song */
+  skipTo(song) {}
   /** The next song's score (from its 'plan' event, edited); it is rebuilt from the plan on. @param {string} abc */
   setNextPlan(abc) {}
   /**
@@ -542,6 +555,8 @@ class YuE2Stream {
    * @param {number} song - its index
    */
   drop(song) {}
+  /** Drop every queued song not on air (built or not), firing 'dropped' and 'want'. */
+  flushQueue() {}
   /**
    * Continue a preview into the whole song (see Previews above); a 'full'
    * event follows. A song not on air yet is built whole when its turn comes.
@@ -550,17 +565,23 @@ class YuE2Stream {
   makeFull(song) {}
   /** Previews: make each song full as it goes on air (true), or not. @param {boolean} on */
   setAutoFull(on) {}
+  /** Adjust how many songs are kept built ahead (1..8). @param {number} n */
+  setAheadSongs(n) {}
+  /** Adjust preview length (0 = whole songs, or 10..600 s) for songs queued from now. @param {number} seconds */
+  setPreviewSeconds(seconds) {}
   /**
-   * Write a song's own audio (no crossfade into its neighbours) to a 16-bit
-   * stereo 48 kHz WAV once it is whole: a song still building is written when
-   * its latents are complete (the rest of it decoded for the save; a preview
-   * is its preview, so makeFull first to save the whole song), one that plays
-   * out first as it played; the last keepPlayed played songs too. A 'saved'
-   * event follows, carrying the song's take (its plan, tokens and latents).
+   * Write a song's own audio (no crossfade into its neighbours) to a 48 kHz
+   * stereo WAV once it is whole. A 'saved' event follows, carrying the song's
+   * take (its plan, tokens and latents).
    * @param {number} song - its index
    * @param {string} path
+   * @param {{bits?: 16|24|32}} [opts] - 16/24-bit PCM or 32-bit float (default 16)
    */
-  saveSong(song, path) {}
+  saveSong(song, path, opts) {}
+  /** In-memory decoded stereo audio for a held song (playing, built, or in keepPlayed), or null. @param {number} song @returns {YuE2Audio|null} */
+  getAudio(song) {}
+  /** In-memory take snapshot (plan, semantic, latents, energy) for a held song, or null. @param {number} song @returns {YuE2StreamTake|null} */
+  getTake(song) {}
   /** End the stream; onDone follows. */
   stop() {}
   /** @readonly @type {YuE2StreamStats} */ stats;
@@ -789,6 +810,15 @@ bro.music.knobRanges;
  * @readonly @type {Float32Array}
  */
 bro.music.energyDirection;
+
+/**
+ * Write planar stereo or mono audio to a 16-bit PCM, 24-bit PCM, or 32-bit
+ * IEEE float WAV file. Asks write access for `path` first.
+ * @param {string} path
+ * @param {YuE2Audio|Float32Array|{samples: Float32Array, channels?: number, sampleRate?: number}} audio
+ * @param {{bits?: 16|24|32, sampleRate?: number}} [opts] - default bits = 24
+ */
+bro.music.writeWav = function(path, audio, opts) {};
 
 /** @type {Function} */
 bro.music.YuE2 = YuE2;
