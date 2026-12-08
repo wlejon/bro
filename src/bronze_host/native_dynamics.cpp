@@ -182,8 +182,14 @@ bool readQuat(ev::Value v, float out[4]) {
     return true;
 }
 
-uint32_t parseLayers(ev::Value obj) { return static_cast<uint32_t>(readIntProp(obj, "layers", 1)); }
-uint32_t parseMask(ev::Value obj) { return static_cast<uint32_t>(readIntProp(obj, "mask", -1)); }
+uint32_t parseLayers(ev::Value obj) {
+    ev::Value v = ev::getProperty(obj, "layers");
+    return ev::isUndefined(v) ? 1u : static_cast<uint32_t>(static_cast<int64_t>(ev::toDouble(v)));
+}
+uint32_t parseMask(ev::Value obj) {
+    ev::Value v = ev::getProperty(obj, "mask");
+    return ev::isUndefined(v) ? 0xFFFFFFFFu : static_cast<uint32_t>(static_cast<int64_t>(ev::toDouble(v)));
+}
 
 int32_t parseFlags(ev::Value obj) {
     ev::Persistent op(obj);
@@ -500,6 +506,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::join>("join")
         .prop<&W::steppingGet>("stepping")
         .method<&W::pose>("pose")
+        .method<&W::poseD>("poseD")
         .method<&W::setPose>("setPose")
         .method<&W::velocity>("velocity")
         .method<&W::setVelocity>("setVelocity")
@@ -515,6 +522,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::touched>("touched")
         .method<&W::hits>("hits")
         .method<&W::raycast>("raycast")
+        .method<&W::raycastBatch>("raycastBatch")
         .method<&W::moveCapsule>("moveCapsule")
         .method<&W::collideCapsule>("collideCapsule")
         .method<&W::addKernelField>("addKernelField")

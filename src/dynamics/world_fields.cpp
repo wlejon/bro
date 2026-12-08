@@ -13,42 +13,6 @@ using namespace world_detail;
 
 namespace {
 
-struct PatchKey {
-    std::int32_t face = 0;
-    std::int32_t ix = 0;
-    std::int32_t iz = 0;
-    bool operator==(const PatchKey& o) const noexcept {
-        return face == o.face && ix == o.ix && iz == o.iz;
-    }
-};
-
-struct PatchKeyHash {
-    std::size_t operator()(const PatchKey& k) const noexcept {
-        std::uint64_t h = static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.ix));
-        h = (h * 0x9e3779b97f4a7c15ull) ^ static_cast<std::uint32_t>(k.iz);
-        h = (h * 0x9e3779b97f4a7c15ull) ^ static_cast<std::uint32_t>(k.face);
-        return static_cast<std::size_t>(h ^ (h >> 32));
-    }
-};
-
-struct FieldPatch {
-    b3BodyId bodyId = b3_nullBodyId;
-    b3HeightFieldData* heightField = nullptr;
-    b3MeshData* mesh = nullptr;
-    double min[3] = {0, 0, 0};
-    double max[3] = {0, 0, 0};
-    std::uint64_t lastUsed = 0;
-};
-
-void destroyPatch(FieldPatch& p) {
-    if (b3Body_IsValid(p.bodyId)) b3DestroyBody(p.bodyId);
-    if (p.heightField) b3DestroyHeightField(p.heightField);
-    if (p.mesh) b3DestroyMesh(p.mesh);
-    p.bodyId = b3_nullBodyId;
-    p.heightField = nullptr;
-    p.mesh = nullptr;
-}
-
 inline void cubeFaceBasis(int face, double n[3], double u[3], double v[3]) noexcept {
     static constexpr double kN[6][3] = {
         {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
@@ -122,35 +86,9 @@ inline bool aabbOverlap3(const double aMin[3], const double aMax[3],
            aMin[2] <= bMax[2] && aMax[2] >= bMin[2];
 }
 
-}  // namespace
-
-struct FieldState {
-    std::uint32_t bodySlot = kWorld;
-    FieldDesc desc;
-    std::shared_ptr<const FieldSampler> sampler;
-    std::unordered_map<PatchKey, FieldPatch, PatchKeyHash> patches;
-
-    ~FieldState() { clearPatches(); }
-
-    void clearPatches() {
-        for (auto& [k, p] : patches) destroyPatch(p);
-        patches.clear();
-    }
-
-    void evictIfFull() {
-        const std::size_t limit = static_cast<std::size_t>(std::max(8, desc.maxPatches));
-        while (patches.size() > limit) {
-            auto oldest = patches.begin();
-            for (auto it = patches.begin(); it != patches.end(); ++it) {
-                if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
-            }
-            destroyPatch(oldest->second);
-            patches.erase(oldest);
-        }
-    }
-};
-
-namespace {
+inline double evalPlane(const FieldState& f, double wx, double wz) noexcept {
+    return f.desc.origin[1] + f.sampler->eval2(wx - f.desc.origin[0], wz - f.desc.origin[2]);
+}
 
 void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
                      std::int32_t ix, std::int32_t iz, std::uint64_t tick) {
@@ -168,10 +106,10 @@ void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     const std::size_t total = static_cast<std::size_t>(n) * static_cast<std::size_t>(n);
     std::vector<double> coords(total * 2), heightsD(total);
     for (int j = 0; j < n; ++j) {
-        const double z = z0 + static_cast<double>(j) * cell;
+        const double z = (z0 + static_cast<double>(j) * cell) - f.desc.origin[2];
         for (int i = 0; i < n; ++i) {
             const std::size_t k = static_cast<std::size_t>(j * n + i);
-            coords[2 * k] = x0 + static_cast<double>(i) * cell;
+            coords[2 * k] = (x0 + static_cast<double>(i) * cell) - f.desc.origin[0];
             coords[2 * k + 1] = z;
         }
     }
@@ -181,7 +119,8 @@ void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     float minH = std::numeric_limits<float>::max();
     float maxH = std::numeric_limits<float>::lowest();
     for (std::size_t k = 0; k < total; ++k) {
-        const float h = std::isfinite(heightsD[k]) ? static_cast<float>(heightsD[k]) : 0.0f;
+        const double hd = std::isfinite(heightsD[k]) ? (heightsD[k] + f.desc.origin[1]) : f.desc.origin[1];
+        const float h = static_cast<float>(hd);
         heightsF[k] = h;
         if (h < minH) minH = h;
         if (h > maxH) maxH = h;
@@ -298,6 +237,10 @@ void buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
 
 void raycastOneField(const FieldState& f, const double o[3], const double d[3], RayHitD& best) {
     if (!f.sampler) return;
+    if (f.desc.domain == FieldDomain::Sdf) {
+        raycastSdfField(f, o, d, best);
+        return;
+    }
     const double cell = static_cast<double>(std::max(0.25f, f.desc.cell));
     if (f.desc.domain == FieldDomain::Plane) {
         const double loY = static_cast<double>(f.desc.minHeight) - 2.0;
@@ -314,7 +257,7 @@ void raycastOneField(const FieldState& f, const double o[3], const double d[3], 
             return;
         }
         double tPrev = t0;
-        double gPrev = (o[1] + d[1] * t0) - f.sampler->eval2(o[0] + d[0] * t0, o[2] + d[2] * t0);
+        double gPrev = (o[1] + d[1] * t0) - evalPlane(f, o[0] + d[0] * t0, o[2] + d[2] * t0);
         if (gPrev <= 0.0) return;
 
         double t = t0;
@@ -323,22 +266,22 @@ void raycastOneField(const FieldState& f, const double o[3], const double d[3], 
         for (int iter = 0; iter < 4096 && t < t1; ++iter) {
             const double step = std::clamp(0.45 * std::fabs(gPrev), minStep, maxStep);
             const double tNext = std::min(t1, t + step);
-            const double g = (o[1] + d[1] * tNext) - f.sampler->eval2(o[0] + d[0] * tNext, o[2] + d[2] * tNext);
+            const double g = (o[1] + d[1] * tNext) - evalPlane(f, o[0] + d[0] * tNext, o[2] + d[2] * tNext);
             if (g <= 0.0) {
                 double a = tPrev, b = tNext;
                 for (int r = 0; r < 10; ++r) {
                     const double m = 0.5 * (a + b);
-                    if ((o[1] + d[1] * m) - f.sampler->eval2(o[0] + d[0] * m, o[2] + d[2] * m) > 0.0) a = m;
+                    if ((o[1] + d[1] * m) - evalPlane(f, o[0] + d[0] * m, o[2] + d[2] * m) > 0.0) a = m;
                     else b = m;
                 }
                 const double th = 0.5 * (a + b);
                 if (th < best.distance) {
                     const double hx = o[0] + d[0] * th;
                     const double hz = o[2] + d[2] * th;
-                    const double hy = f.sampler->eval2(hx, hz);
+                    const double hy = evalPlane(f, hx, hz);
                     const double eps = std::max(0.25, 0.5 * cell);
-                    const double gx = f.sampler->eval2(hx + eps, hz) - f.sampler->eval2(hx - eps, hz);
-                    const double gz = f.sampler->eval2(hx, hz + eps) - f.sampler->eval2(hx, hz - eps);
+                    const double gx = evalPlane(f, hx + eps, hz) - evalPlane(f, hx - eps, hz);
+                    const double gz = evalPlane(f, hx, hz + eps) - evalPlane(f, hx, hz - eps);
                     double n[3] = {-gx, 2.0 * eps, -gz};
                     normalize3(n, n);
                     best.hit = true;
@@ -457,6 +400,10 @@ void World::Impl::ensureFieldsForAABB(const double min[3], const double max[3],
         sdDesc.events = false;
         const b3ShapeDef sd = self.shape(sdDesc, 0.0f);
 
+        if (f.desc.domain == FieldDomain::Sdf) {
+            ensureSdfPatchesForAABB(self.world, sd, f, min, max, tick);
+            continue;
+        }
         if (f.desc.domain == FieldDomain::Plane) {
             if (min[1] > static_cast<double>(f.desc.maxHeight) + 2.0 ||
                 max[1] < static_cast<double>(f.desc.minHeight) - 2.0) continue;
@@ -529,7 +476,8 @@ std::uint32_t World::addField(const FieldDesc& d, std::shared_ptr<const FieldSam
     if (d.domain == FieldDomain::Sphere && !(d.radius > 1.0)) return kWorld;
     auto state = std::make_shared<FieldState>();
     state->desc = d;
-    state->desc.patchCells = std::clamp(d.patchCells, 4, 64);
+    const int maxCells = (d.domain == FieldDomain::Sdf) ? 24 : 64;
+    state->desc.patchCells = std::clamp(d.patchCells, 4, maxCells);
     state->desc.maxPatches = std::clamp(d.maxPatches, 8, 1024);
     state->sampler = std::move(sampler);
     const std::uint32_t slot = impl_->allocVirtualStaticSlot(
@@ -540,14 +488,22 @@ std::uint32_t World::addField(const FieldDesc& d, std::shared_ptr<const FieldSam
 }
 
 void World::updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> sampler,
-                        const double* invalidateCenter, double invalidateRadius) {
+                        const double* invalidateCenter, double invalidateRadius,
+                        const double* newOrigin) {
     FieldState* f = nullptr;
     for (const auto& fp : impl_->fields) {
         if (fp && fp->bodySlot == body) { f = fp.get(); break; }
     }
     if (!f) return;
     if (sampler) f->sampler = std::move(sampler);
-    if (!invalidateCenter || !(invalidateRadius > 0.0)) {
+    bool originChanged = false;
+    if (newOrigin) {
+        for (int k = 0; k < 3; ++k) {
+            if (std::fabs(f->desc.origin[k] - newOrigin[k]) > 1e-9) originChanged = true;
+            f->desc.origin[k] = newOrigin[k];
+        }
+    }
+    if (originChanged || !invalidateCenter || !(invalidateRadius > 0.0)) {
         f->clearPatches();
         for (const BodyRec& r : impl_->bodies) {
             if (r.alive && !r.fixed && b3Body_IsValid(r.id)) b3Body_SetAwake(r.id, true);
@@ -585,7 +541,8 @@ double World::sampleField(std::uint32_t body, const double coords[3]) const {
         if (fp && fp->bodySlot == body) { f = fp.get(); break; }
     }
     if (!f || !f->sampler) return 0.0;
-    if (f->desc.domain == FieldDomain::Plane) return f->sampler->eval2(coords[0], coords[2]);
+    if (f->desc.domain == FieldDomain::Sdf) return sampleSdfField(*f, coords);
+    if (f->desc.domain == FieldDomain::Plane) return evalPlane(*f, coords[0], coords[2]);
     double dir[3];
     normalize3(coords, dir);
     return f->sampler->eval3(dir[0], dir[1], dir[2]);
@@ -598,10 +555,14 @@ void World::sampleFieldNormal(std::uint32_t body, const double coords[3], double
         if (fp && fp->bodySlot == body) { f = fp.get(); break; }
     }
     if (!f || !f->sampler) return;
+    if (f->desc.domain == FieldDomain::Sdf) {
+        sampleSdfFieldNormal(*f, coords, step, outNormal);
+        return;
+    }
     const double eps = step > 1e-4 ? step : 0.5;
     if (f->desc.domain == FieldDomain::Plane) {
-        const double gx = f->sampler->eval2(coords[0] + eps, coords[2]) - f->sampler->eval2(coords[0] - eps, coords[2]);
-        const double gz = f->sampler->eval2(coords[0], coords[2] + eps) - f->sampler->eval2(coords[0], coords[2] - eps);
+        const double gx = evalPlane(*f, coords[0] + eps, coords[2]) - evalPlane(*f, coords[0] - eps, coords[2]);
+        const double gz = evalPlane(*f, coords[0], coords[2] + eps) - evalPlane(*f, coords[0], coords[2] - eps);
         double n[3] = {-gx, 2.0 * eps, -gz};
         normalize3(n, n);
         outNormal[0] = static_cast<float>(n[0]); outNormal[1] = static_cast<float>(n[1]); outNormal[2] = static_cast<float>(n[2]);
@@ -636,8 +597,24 @@ void World::sampleFieldBatch(std::uint32_t body, const double* coords, std::size
         if (fp && fp->bodySlot == body) { f = fp.get(); break; }
     }
     if (!f || !f->sampler) { std::fill(out, out + count, 0.0); return; }
+    if (f->desc.domain == FieldDomain::Sdf) {
+        sampleSdfFieldBatch(*f, coords, count, out);
+        return;
+    }
     if (f->desc.domain == FieldDomain::Plane) {
-        f->sampler->evalBatch2(coords, count, out);
+        if (f->desc.origin[0] == 0.0 && f->desc.origin[2] == 0.0) {
+            f->sampler->evalBatch2(coords, count, out);
+        } else {
+            std::vector<double> shifted(count * 2);
+            for (std::size_t i = 0; i < count; ++i) {
+                shifted[2 * i] = coords[2 * i] - f->desc.origin[0];
+                shifted[2 * i + 1] = coords[2 * i + 1] - f->desc.origin[2];
+            }
+            f->sampler->evalBatch2(shifted.data(), count, out);
+        }
+        if (f->desc.origin[1] != 0.0) {
+            for (std::size_t i = 0; i < count; ++i) out[i] += f->desc.origin[1];
+        }
         return;
     }
     std::vector<double> dirs(count * 3);

@@ -149,8 +149,9 @@ struct MoveResultD {
 };
 
 enum class FieldDomain : std::uint8_t {
-    Plane = 0,   // y = f(x, z)
+    Plane = 0,   // y = origin[1] + f(x - origin[0], z - origin[2])
     Sphere = 1,  // r = radius + f(dx, dy, dz) for unit direction (dx, dy, dz)
+    Sdf = 2,     // signed distance d = f(x - origin[0], y - origin[1], z - origin[2]) - iso (< 0 solid, > 0 air)
 };
 
 class FieldSampler {
@@ -171,6 +172,11 @@ struct FieldDesc {
     int maxPatches = 192;
     float minHeight = -1000.0f;
     float maxHeight = 20000.0f;
+    double origin[3] = {0.0, 0.0, 0.0};
+    double iso = 0.0;
+    bool hasBounds = false;
+    double boundsMin[3] = {-1e9, -1e9, -1e9};
+    double boundsMax[3] = {1e9, 1e9, 1e9};
 };
 
 enum class InstanceShape : std::uint8_t {
@@ -389,6 +395,12 @@ public:
     // The nearest body on the layers of mask along a ray; dir need not be unit.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const;
     RayHitD raycastD(const double origin[3], const double dir[3], double maxDistance, std::uint32_t mask) const;
+    // Casts `count` rays in one native pass. Writes 9 doubles per ray into `outHits`:
+    //   [distance (-1 if miss), px, py, pz, nx, ny, nz, body, instance]
+    // Returns the number of rays that hit.
+    std::size_t raycastBatchD(const double* origins, const double* dirs,
+                              const double* maxDistances, std::size_t maxDistStride,
+                              std::size_t count, std::uint32_t mask, double* outHits) const;
 
     // A kinematic capsule moved by `translation` from `position` among the bodies on the layers
     // of mask: it slides along what it meets rather than entering it, and is pushed out of
@@ -403,10 +415,11 @@ public:
     std::vector<MoverPlane> collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const;
     std::vector<MoverPlaneD> collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const;
 
-    // Procedural @cpu field collider (Plane heightfield or Sphere radial elevation).
+    // Procedural @cpu field collider (Plane heightfield, Sphere radial elevation, or 3D Sdf).
     std::uint32_t addField(const FieldDesc& d, std::shared_ptr<const FieldSampler> sampler);
     void updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> sampler,
-                     const double* invalidateCenter = nullptr, double invalidateRadius = -1.0);
+                     const double* invalidateCenter = nullptr, double invalidateRadius = -1.0,
+                     const double* newOrigin = nullptr);
     double sampleField(std::uint32_t body, const double coords[3]) const;
     void sampleFieldNormal(std::uint32_t body, const double coords[3], double step, float outNormal[3]) const;
     void sampleFieldBatch(std::uint32_t body, const double* coords, std::size_t count, double* out) const;

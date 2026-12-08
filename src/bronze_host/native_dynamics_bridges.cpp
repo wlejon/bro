@@ -73,10 +73,13 @@ std::shared_ptr<const FieldSampler> parseFieldSampler(ev::Value obj, const char*
     if (!sampler) {
         ev::throwTypeError(std::string("bro.dynamics: ") + what + ": " + err);
     }
-    const uint32_t wantArity = (domain == FieldDomain::Sphere) ? 3u : 2u;
+    const uint32_t wantArity = (domain == FieldDomain::Plane) ? 2u : 3u;
     if (sampler->arity() != wantArity) {
+        const char* domName = (domain == FieldDomain::Sphere) ? "sphere"
+                            : (domain == FieldDomain::Sdf)    ? "sdf"
+                                                              : "plane";
         ev::throwRangeError(std::string("bro.dynamics: ") + what + ": domain '" +
-                            (domain == FieldDomain::Sphere ? "sphere" : "plane") + "' expects " +
+                            domName + "' expects " +
                             std::to_string(wantArity) + " unbound coordinate(s), got " +
                             std::to_string(sampler->arity()));
     }
@@ -85,7 +88,11 @@ std::shared_ptr<const FieldSampler> parseFieldSampler(ev::Value obj, const char*
 
 FieldDomain parseDomain(ev::Value obj) {
     ev::Value v = ev::getProperty(obj, "domain");
-    if (ev::isString(v) && ev::toUtf8(v) == "sphere") return FieldDomain::Sphere;
+    if (ev::isString(v)) {
+        const std::string s = ev::toUtf8(v);
+        if (s == "sphere") return FieldDomain::Sphere;
+        if (s == "sdf") return FieldDomain::Sdf;
+    }
     return FieldDomain::Plane;
 }
 
@@ -167,6 +174,166 @@ scene::InstancedMeshNode* unwrapInstancedMesh(ev::Value target) {
     return static_cast<scene::InstancedMeshNode*>(n);
 }
 
+void quatFromBasisD(const double rx[3], const double ry[3], const double rz[3], double q[4]) noexcept {
+    const double m00 = rx[0], m01 = ry[0], m02 = rz[0];
+    const double m10 = rx[1], m11 = ry[1], m12 = rz[1];
+    const double m20 = rx[2], m21 = ry[2], m22 = rz[2];
+    const double tr = m00 + m11 + m22;
+    if (tr > 0.0) {
+        const double s = std::sqrt(std::max(1e-12, tr + 1.0)) * 2.0;
+        q[3] = 0.25 * s;
+        q[0] = (m21 - m12) / s;
+        q[1] = (m02 - m20) / s;
+        q[2] = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const double s = std::sqrt(std::max(1e-12, 1.0 + m00 - m11 - m22)) * 2.0;
+        q[3] = (m21 - m12) / s;
+        q[0] = 0.25 * s;
+        q[1] = (m01 + m10) / s;
+        q[2] = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const double s = std::sqrt(std::max(1e-12, 1.0 + m11 - m00 - m22)) * 2.0;
+        q[3] = (m02 - m20) / s;
+        q[0] = (m01 + m10) / s;
+        q[1] = 0.25 * s;
+        q[2] = (m12 + m21) / s;
+    } else {
+        const double s = std::sqrt(std::max(1e-12, 1.0 + m22 - m00 - m11)) * 2.0;
+        q[3] = (m10 - m01) / s;
+        q[0] = (m02 + m20) / s;
+        q[1] = (m12 + m21) / s;
+        q[2] = 0.25 * s;
+    }
+    const double l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (l > 1e-12 && std::isfinite(l)) {
+        q[0] /= l; q[1] /= l; q[2] /= l; q[3] /= l;
+    } else {
+        q[0] = 0.0; q[1] = 0.0; q[2] = 0.0; q[3] = 1.0;
+    }
+}
+
+std::vector<double> extractInstancedMeshRows(const scene::InstancedMeshNode* im, ev::Value opts,
+                                             InstanceShape shape, std::size_t stride,
+                                             std::size_t& ioCount) {
+    const std::size_t avail = std::min(im->instanceCount(), im->instanceData().size() / 16);
+    const std::size_t n = (ioCount == 0 || ioCount > avail) ? avail : ioCount;
+    ioCount = n;
+    std::vector<double> out(n * stride, 0.0);
+    if (n == 0) return out;
+
+    double origin[3] = {0.0, 0.0, 0.0};
+    readVec3d(ev::getProperty(opts, "origin"), origin);
+
+    double localCenter[3] = {0.0, 0.0, 0.0};
+    double localHalf[3] = {0.5, 0.5, 0.5};
+    float halfOverride[3] = {0.0f, 0.0f, 0.0f};
+    const bool hasHalf = readVec3(ev::getProperty(opts, "half"), halfOverride);
+    if (hasHalf) {
+        localHalf[0] = std::max(1e-4, static_cast<double>(std::fabs(halfOverride[0])));
+        localHalf[1] = std::max(1e-4, static_cast<double>(std::fabs(halfOverride[1])));
+        localHalf[2] = std::max(1e-4, static_cast<double>(std::fabs(halfOverride[2])));
+    } else {
+        const bromath::AABB3& b = im->localBounds();
+        if (!bromath::aisEmpty(b)) {
+            const bromath::Vec3 c = bromath::acenter(b);
+            const bromath::Vec3 h = bromath::ahalfExtent(b);
+            localCenter[0] = c.x; localCenter[1] = c.y; localCenter[2] = c.z;
+            localHalf[0] = std::max(1e-4, static_cast<double>(h.x));
+            localHalf[1] = std::max(1e-4, static_cast<double>(h.y));
+            localHalf[2] = std::max(1e-4, static_cast<double>(h.z));
+        }
+    }
+    readVec3d(ev::getProperty(opts, "center"), localCenter);
+    const double radOverride = readNumProp(opts, "radius", -1.0);
+
+    const float* src = im->instanceData().data();
+    for (std::size_t i = 0; i < n; ++i) {
+        const float* r = src + i * 16;
+        const double m00 = r[0], m01 = r[1], m02 = r[2], tx = r[3];
+        const double m10 = r[4], m11 = r[5], m12 = r[6], ty = r[7];
+        const double m20 = r[8], m21 = r[9], m22 = r[10], tz = r[11];
+
+        double sx = std::sqrt(m00 * m00 + m10 * m10 + m20 * m20);
+        double sy = std::sqrt(m01 * m01 + m11 * m11 + m21 * m21);
+        double sz = std::sqrt(m02 * m02 + m12 * m12 + m22 * m22);
+        const double invX = sx > 1e-9 ? 1.0 / sx : 0.0;
+        const double invY = sy > 1e-9 ? 1.0 / sy : 0.0;
+        const double invZ = sz > 1e-9 ? 1.0 / sz : 0.0;
+        double rx[3] = {sx > 1e-9 ? m00 * invX : 1.0, sx > 1e-9 ? m10 * invX : 0.0, sx > 1e-9 ? m20 * invX : 0.0};
+        double ry[3] = {sy > 1e-9 ? m01 * invY : 0.0, sy > 1e-9 ? m11 * invY : 1.0, sy > 1e-9 ? m21 * invY : 0.0};
+        double rz[3] = {sz > 1e-9 ? m02 * invZ : 0.0, sz > 1e-9 ? m12 * invZ : 0.0, sz > 1e-9 ? m22 * invZ : 1.0};
+        const double cx = rx[1] * ry[2] - rx[2] * ry[1];
+        const double cy = rx[2] * ry[0] - rx[0] * ry[2];
+        const double cz = rx[0] * ry[1] - rx[1] * ry[0];
+        if (cx * rz[0] + cy * rz[1] + cz * rz[2] < 0.0) {
+            rz[0] = -rz[0]; rz[1] = -rz[1]; rz[2] = -rz[2];
+        }
+
+        const double px = origin[0] + tx + m00 * localCenter[0] + m01 * localCenter[1] + m02 * localCenter[2];
+        const double py = origin[1] + ty + m10 * localCenter[0] + m11 * localCenter[1] + m12 * localCenter[2];
+        const double pz = origin[2] + tz + m20 * localCenter[0] + m21 * localCenter[1] + m22 * localCenter[2];
+        const double hx = std::max(1e-4, localHalf[0] * std::max(1e-4, sx));
+        const double hy = std::max(1e-4, localHalf[1] * std::max(1e-4, sy));
+        const double hz = std::max(1e-4, localHalf[2] * std::max(1e-4, sz));
+
+        double* dst = out.data() + i * stride;
+        if (shape == InstanceShape::Box) {
+            double q[4];
+            quatFromBasisD(rx, ry, rz, q);
+            dst[0] = px; dst[1] = py; dst[2] = pz;
+            dst[3] = q[0]; dst[4] = q[1]; dst[5] = q[2]; dst[6] = q[3];
+            dst[7] = hx; dst[8] = hy; dst[9] = hz;
+        } else if (shape == InstanceShape::YawBox) {
+            const double yaw = std::atan2(-rx[2], rx[0]);
+            dst[0] = px; dst[1] = py; dst[2] = pz;
+            dst[3] = yaw;
+            dst[4] = hx; dst[5] = hy; dst[6] = hz;
+        } else if (shape == InstanceShape::Sphere) {
+            const double maxS = std::max(sx, std::max(sy, sz));
+            const double rad = radOverride > 0.0 ? radOverride * std::max(1e-4, maxS)
+                                                 : std::max(hx, std::max(hy, hz));
+            dst[0] = px; dst[1] = py; dst[2] = pz; dst[3] = std::max(1e-4, rad);
+        } else {
+            const double rad = radOverride > 0.0 ? radOverride * std::max(1e-4, std::max(sx, sz))
+                                                 : std::max(hx, hz);
+            const double hh = std::max(0.0, hy - rad);
+            dst[0] = px - ry[0] * hh; dst[1] = py - ry[1] * hh; dst[2] = pz - ry[2] * hh;
+            dst[3] = px + ry[0] * hh; dst[4] = py + ry[1] * hh; dst[5] = pz + ry[2] * hh;
+            dst[6] = std::max(1e-4, rad);
+        }
+    }
+    return out;
+}
+
+std::vector<double> readDoubleList(ev::Value v, const char* what) {
+    std::vector<double> out;
+    if (ev::isTypedArray(v)) {
+        const auto info = ev::typedArrayInfo(v);
+        if (!info.data && info.elementCount > 0) {
+            ev::throwTypeError(std::string("bro.dynamics: ") + what + ": invalid TypedArray");
+        }
+        out.resize(info.elementCount);
+        if (info.elementKind == ev::elements::Float64) {
+            std::memcpy(out.data(), info.data, info.elementCount * sizeof(double));
+        } else if (info.elementKind == ev::elements::Float32) {
+            const auto* src = reinterpret_cast<const float*>(info.data);
+            for (std::size_t i = 0; i < info.elementCount; ++i) out[i] = static_cast<double>(src[i]);
+        } else {
+            ev::throwTypeError(std::string("bro.dynamics: ") + what + ": expected Float64Array or Float32Array");
+        }
+        return out;
+    }
+    if (ev::isObject(v)) {
+        ev::Persistent vp(v);
+        const std::size_t len = static_cast<std::size_t>(std::max(0.0, ev::toDouble(ev::getProperty(vp.get(), "length"))));
+        out.resize(len);
+        for (std::size_t i = 0; i < len; ++i) out[i] = ev::toDouble(ev::getElement(vp.get(), static_cast<uint32_t>(i)));
+        return out;
+    }
+    ev::throwTypeError(std::string("bro.dynamics: ") + what + ": expected TypedArray or Array");
+    return out;
+}
+
 }  // namespace
 
 int32_t HostDynamicsWorld::addKernelField(ev::Value o) {
@@ -180,11 +347,30 @@ int32_t HostDynamicsWorld::addKernelField(ev::Value o) {
     FieldDesc d;
     d.domain = parseDomain(op.get());
     d.radius = readNumProp(op.get(), "radius", 0.0);
-    d.cell = static_cast<float>(readNumProp(op.get(), "cell", 2.0));
-    d.patchCells = readIntProp(op.get(), "patchCells", 16);
+    d.cell = static_cast<float>(readNumProp(op.get(), "cell", d.domain == FieldDomain::Sdf ? 1.0 : 2.0));
+    d.patchCells = readIntProp(op.get(), "patchCells", d.domain == FieldDomain::Sdf ? 12 : 16);
     d.maxPatches = readIntProp(op.get(), "maxPatches", 192);
     d.minHeight = static_cast<float>(readNumProp(op.get(), "minHeight", -1000.0));
     d.maxHeight = static_cast<float>(readNumProp(op.get(), "maxHeight", 20000.0));
+    readVec3d(ev::getProperty(op.get(), "origin"), d.origin);
+    d.iso = readNumProp(op.get(), "iso", 0.0);
+    ev::Value boundsV = ev::getProperty(op.get(), "bounds");
+    if (!ev::isUndefined(boundsV) && !ev::isNull(boundsV) && ev::isObject(boundsV)) {
+        ev::Persistent bp(boundsV);
+        if (readVec3d(ev::getProperty(bp.get(), "min"), d.boundsMin) &&
+            readVec3d(ev::getProperty(bp.get(), "max"), d.boundsMax)) {
+            d.hasBounds = true;
+        } else {
+            const uint32_t blen = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(bp.get(), "length"))));
+            if (blen >= 6) {
+                for (int k = 0; k < 3; ++k) {
+                    d.boundsMin[k] = ev::toDouble(ev::getElement(bp.get(), static_cast<uint32_t>(k)));
+                    d.boundsMax[k] = ev::toDouble(ev::getElement(bp.get(), static_cast<uint32_t>(k + 3)));
+                }
+                d.hasBounds = true;
+            }
+        }
+    }
     d.body.mass = 0.0f;
     d.body.friction = static_cast<float>(readNumProp(op.get(), "friction", 0.6));
     d.body.restitution = static_cast<float>(readNumProp(op.get(), "restitution", 0.0));
@@ -237,8 +423,11 @@ void HostDynamicsWorld::updateKernelField(int32_t body, ev::Value o) {
 
     double center[3] = {0, 0, 0};
     const bool hasCenter = readVec3d(ev::getProperty(op.get(), "center"), center);
+    double origin[3] = {0, 0, 0};
+    const bool hasOrigin = readVec3d(ev::getProperty(op.get(), "origin"), origin);
     const double rad = readNumProp(op.get(), "radius", -1.0);
-    w->updateField(rawId(body), std::move(sampler), hasCenter ? center : nullptr, rad);
+    w->updateField(rawId(body), std::move(sampler), hasCenter ? center : nullptr, rad,
+                   hasOrigin ? origin : nullptr);
 }
 
 double HostDynamicsWorld::sampleField(int32_t body, ev::Value a, std::optional<double> b) {
@@ -341,7 +530,13 @@ int32_t HostDynamicsWorld::addInstanceTable(ev::Value o) {
     std::size_t stride = 10;
     const InstanceShape shape = parseInstanceShape(op.get(), "addInstanceTable", stride);
     std::size_t count = static_cast<std::size_t>(std::max(0, readIntProp(op.get(), "count", 0)));
-    const std::vector<double> rows = readDoubleRows(ev::getProperty(op.get(), "data"), stride, count, "addInstanceTable");
+    ev::Value dataVal = ev::getProperty(op.get(), "data");
+    std::vector<double> rows;
+    if (auto* im = unwrapInstancedMesh(dataVal)) {
+        rows = extractInstancedMeshRows(im, op.get(), shape, stride, count);
+    } else {
+        rows = readDoubleRows(dataVal, stride, count, "addInstanceTable");
+    }
 
     bro::dynamics::BodyDesc bd;
     bd.mass = 0.0f;
@@ -364,8 +559,150 @@ void HostDynamicsWorld::updateInstanceTable(int32_t body, ev::Value o) {
     std::size_t stride = 10;
     const InstanceShape shape = parseInstanceShape(op.get(), "updateInstanceTable", stride);
     std::size_t count = static_cast<std::size_t>(std::max(0, readIntProp(op.get(), "count", 0)));
-    const std::vector<double> rows = readDoubleRows(ev::getProperty(op.get(), "data"), stride, count, "updateInstanceTable");
+    ev::Value dataVal = ev::getProperty(op.get(), "data");
+    std::vector<double> rows;
+    if (auto* im = unwrapInstancedMesh(dataVal)) {
+        rows = extractInstancedMeshRows(im, op.get(), shape, stride, count);
+    } else {
+        rows = readDoubleRows(dataVal, stride, count, "updateInstanceTable");
+    }
     w->updateInstanceTable(rawId(body), shape, rows.data(), count);
+}
+
+ev::Value HostDynamicsWorld::poseD(int32_t body, std::optional<ev::Value> outVal) {
+    bro::dynamics::PoseD p;
+    if (World* w = worldOf(worldId)) {
+        p = w->poseD(rawId(body));
+    }
+    if (outVal.has_value() && !ev::isUndefined(*outVal) && !ev::isNull(*outVal)) {
+        ev::Persistent outP(*outVal);
+        if (!ev::isTypedArray(outP.get())) {
+            ev::throwTypeError("bro.dynamics: poseD: out must be Float64Array");
+        }
+        const auto oi = ev::typedArrayInfo(outP.get());
+        if (!oi.data || oi.elementKind != ev::elements::Float64 || oi.elementCount < 7) {
+            ev::throwRangeError("bro.dynamics: poseD: out must be Float64Array of length >= 7");
+        }
+        auto* dst = reinterpret_cast<double*>(oi.data);
+        dst[0] = p.p[0]; dst[1] = p.p[1]; dst[2] = p.p[2];
+        dst[3] = p.q[0]; dst[4] = p.q[1]; dst[5] = p.q[2]; dst[6] = p.q[3];
+        return outP.get();
+    }
+    ev::Value arr = ev::createTypedArray(ev::elements::Float64, 7);
+    const auto oi = ev::typedArrayInfo(arr);
+    if (oi.data) {
+        auto* dst = reinterpret_cast<double*>(oi.data);
+        dst[0] = p.p[0]; dst[1] = p.p[1]; dst[2] = p.p[2];
+        dst[3] = p.q[0]; dst[4] = p.q[1]; dst[5] = p.q[2]; dst[6] = p.q[3];
+    }
+    return arr;
+}
+
+ev::Value HostDynamicsWorld::raycastBatch(ev::Value originsVal, ev::Value dirsVal,
+                                          ev::Value maxDistVal,
+                                          std::optional<ev::Value> outVal,
+                                          std::optional<int32_t> maskVal) {
+    World* w = worldOf(worldId);
+    if (!w) return ev::Value::fromDouble(0.0);
+    ev::Persistent op(originsVal), dp(dirsVal), mp(maxDistVal);
+
+    std::vector<double> originsTmp, dirsTmp;
+    const double* originsPtr = nullptr;
+    const double* dirsPtr = nullptr;
+    std::size_t count = 0;
+
+    if (ev::isTypedArray(op.get())) {
+        const auto info = ev::typedArrayInfo(op.get());
+        if (info.elementKind == ev::elements::Float64 && info.data) {
+            originsPtr = reinterpret_cast<const double*>(info.data);
+            count = info.elementCount / 3;
+        }
+    }
+    if (!originsPtr) {
+        originsTmp = readDoubleList(op.get(), "raycastBatch.origins");
+        originsPtr = originsTmp.data();
+        count = originsTmp.size() / 3;
+    }
+
+    std::size_t dirCount = 0;
+    if (ev::isTypedArray(dp.get())) {
+        const auto info = ev::typedArrayInfo(dp.get());
+        if (info.elementKind == ev::elements::Float64 && info.data) {
+            dirsPtr = reinterpret_cast<const double*>(info.data);
+            dirCount = info.elementCount / 3;
+        }
+    }
+    if (!dirsPtr) {
+        dirsTmp = readDoubleList(dp.get(), "raycastBatch.directions");
+        dirsPtr = dirsTmp.data();
+        dirCount = dirsTmp.size() / 3;
+    }
+    count = std::min(count, dirCount);
+
+    double singleMaxDist = 1000.0;
+    std::vector<double> maxDistsTmp;
+    const double* maxDistPtr = &singleMaxDist;
+    std::size_t maxDistStride = 0;
+    if (ev::isNumber(mp.get())) {
+        singleMaxDist = ev::toDouble(mp.get());
+    } else if (ev::isTypedArray(mp.get())) {
+        const auto info = ev::typedArrayInfo(mp.get());
+        if (info.elementKind == ev::elements::Float64 && info.data) {
+            maxDistPtr = reinterpret_cast<const double*>(info.data);
+            count = std::min<std::size_t>(count, info.elementCount);
+            maxDistStride = 1;
+        } else {
+            maxDistsTmp = readDoubleList(mp.get(), "raycastBatch.maxDistance");
+            count = std::min(count, maxDistsTmp.size());
+            maxDistPtr = maxDistsTmp.data();
+            maxDistStride = 1;
+        }
+    } else if (!ev::isUndefined(mp.get()) && !ev::isNull(mp.get())) {
+        maxDistsTmp = readDoubleList(mp.get(), "raycastBatch.maxDistance");
+        count = std::min(count, maxDistsTmp.size());
+        maxDistPtr = maxDistsTmp.data();
+        maxDistStride = 1;
+    }
+
+    const std::uint32_t mask = static_cast<std::uint32_t>(maskVal.value_or(-1));
+    const bool hasOut = outVal.has_value() && !ev::isUndefined(*outVal) && !ev::isNull(*outVal);
+
+    if (!hasOut) {
+        ev::Value arr = ev::createTypedArray(ev::elements::Float64, static_cast<uint32_t>(count * 9));
+        const auto oi = ev::typedArrayInfo(arr);
+        if (count > 0 && oi.data) {
+            w->raycastBatchD(originsPtr, dirsPtr, maxDistPtr, maxDistStride, count, mask,
+                             reinterpret_cast<double*>(oi.data));
+        }
+        return arr;
+    }
+
+    ev::Persistent outP(*outVal);
+    if (!ev::isTypedArray(outP.get())) {
+        ev::throwTypeError("bro.dynamics: raycastBatch: out must be Float64Array or Float32Array");
+    }
+    const auto oi = ev::typedArrayInfo(outP.get());
+    if (!oi.data && count > 0) {
+        ev::throwTypeError("bro.dynamics: raycastBatch: invalid out TypedArray");
+    }
+    count = std::min<std::size_t>(count, oi.elementCount / 9);
+    if (count == 0) return ev::Value::fromDouble(0.0);
+
+    if (oi.elementKind == ev::elements::Float64) {
+        const std::size_t hits = w->raycastBatchD(originsPtr, dirsPtr, maxDistPtr, maxDistStride,
+                                                  count, mask, reinterpret_cast<double*>(oi.data));
+        return ev::Value::fromDouble(static_cast<double>(hits));
+    }
+    if (oi.elementKind == ev::elements::Float32) {
+        std::vector<double> tmp(count * 9);
+        const std::size_t hits = w->raycastBatchD(originsPtr, dirsPtr, maxDistPtr, maxDistStride,
+                                                  count, mask, tmp.data());
+        auto* dst = reinterpret_cast<float*>(oi.data);
+        for (std::size_t i = 0; i < count * 9; ++i) dst[i] = static_cast<float>(tmp[i]);
+        return ev::Value::fromDouble(static_cast<double>(hits));
+    }
+    ev::throwTypeError("bro.dynamics: raycastBatch: out must be Float64Array or Float32Array");
+    return ev::Value::fromDouble(0.0);
 }
 
 void HostDynamicsWorld::setInstanceActive(int32_t body, int32_t index, bool active) noexcept {

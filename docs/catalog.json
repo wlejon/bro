@@ -284,6 +284,10 @@
           "desc": "bro.dynamics: rigid bodies over Box3D, joints, touches and hits, raycasts"
         },
         {
+          "file": "dynamics-bridges-api.js",
+          "desc": "bro.dynamics bridges: @cpu kernel fields (plane/sphere/sdf), bulk instance tables, batch raycasts, scene/kernel sync"
+        },
+        {
           "file": "audio-api.js",
           "desc": "AudioContext, Web Audio nodes, synth, sequencing, spatial"
         },

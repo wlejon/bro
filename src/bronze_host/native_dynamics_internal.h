@@ -137,6 +137,7 @@ struct HostDynamicsWorld {
     void join() noexcept;
     bool steppingGet() noexcept;
     bronze::embed::Value pose(int32_t body);
+    bronze::embed::Value poseD(int32_t body, std::optional<bronze::embed::Value> out);
     void setPose(int32_t body, bronze::embed::Value poseVal);
     bronze::embed::Value velocity(int32_t body);
     void setVelocity(int32_t body, bronze::embed::Value linear,
@@ -154,6 +155,10 @@ struct HostDynamicsWorld {
     bronze::embed::Value hits();
     bronze::embed::Value raycast(bronze::embed::Value origin, bronze::embed::Value direction,
                                  std::optional<double> maxDistance, std::optional<int32_t> mask);
+    bronze::embed::Value raycastBatch(bronze::embed::Value origins, bronze::embed::Value directions,
+                                      bronze::embed::Value maxDistance,
+                                      std::optional<bronze::embed::Value> out,
+                                      std::optional<int32_t> mask);
     bronze::embed::Value moveCapsule(bronze::embed::Value position, bronze::embed::Value capsule,
                                      bronze::embed::Value translation,
                                      std::optional<bronze::embed::Value> velocity, std::optional<int32_t> mask);

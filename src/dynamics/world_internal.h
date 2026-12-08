@@ -133,7 +133,76 @@ inline void putPos(float* out, const b3Pos& p) {
 
 }  // namespace world_detail
 
-struct FieldState;
+struct PatchKey {
+    std::int32_t face = 0;
+    std::int32_t ix = 0;
+    std::int32_t iz = 0;
+    bool operator==(const PatchKey& o) const noexcept {
+        return face == o.face && ix == o.ix && iz == o.iz;
+    }
+};
+
+struct PatchKeyHash {
+    std::size_t operator()(const PatchKey& k) const noexcept {
+        std::uint64_t h = static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.ix));
+        h = (h * 0x9e3779b97f4a7c15ull) ^ static_cast<std::uint32_t>(k.iz);
+        h = (h * 0x9e3779b97f4a7c15ull) ^ static_cast<std::uint32_t>(k.face);
+        return static_cast<std::size_t>(h ^ (h >> 32));
+    }
+};
+
+struct FieldPatch {
+    b3BodyId bodyId = b3_nullBodyId;
+    b3HeightFieldData* heightField = nullptr;
+    b3MeshData* mesh = nullptr;
+    double min[3] = {0, 0, 0};
+    double max[3] = {0, 0, 0};
+    std::uint64_t lastUsed = 0;
+};
+
+inline void destroyPatch(FieldPatch& p) {
+    if (b3Body_IsValid(p.bodyId)) b3DestroyBody(p.bodyId);
+    if (p.heightField) b3DestroyHeightField(p.heightField);
+    if (p.mesh) b3DestroyMesh(p.mesh);
+    p.bodyId = b3_nullBodyId;
+    p.heightField = nullptr;
+    p.mesh = nullptr;
+}
+
+struct FieldState {
+    std::uint32_t bodySlot = kWorld;
+    FieldDesc desc;
+    std::shared_ptr<const FieldSampler> sampler;
+    std::unordered_map<PatchKey, FieldPatch, PatchKeyHash> patches;
+
+    ~FieldState() { clearPatches(); }
+
+    void clearPatches() {
+        for (auto& [k, p] : patches) destroyPatch(p);
+        patches.clear();
+    }
+
+    void evictIfFull() {
+        const std::size_t limit = static_cast<std::size_t>(std::max(8, desc.maxPatches));
+        while (patches.size() > limit) {
+            auto oldest = patches.begin();
+            for (auto it = patches.begin(); it != patches.end(); ++it) {
+                if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
+            }
+            destroyPatch(oldest->second);
+            patches.erase(oldest);
+        }
+    }
+};
+
+// Implemented in world_sdf.cpp:
+void ensureSdfPatchesForAABB(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
+                             const double min[3], const double max[3], std::uint64_t tick);
+void raycastSdfField(const FieldState& f, const double origin[3], const double dirUnit[3], RayHitD& best);
+double sampleSdfField(const FieldState& f, const double coords[3]);
+void sampleSdfFieldNormal(const FieldState& f, const double coords[3], double step, float outNormal[3]);
+void sampleSdfFieldBatch(const FieldState& f, const double* coords, std::size_t count, double* out);
+
 struct InstanceTableState;
 
 struct World::Impl {

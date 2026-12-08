@@ -108,6 +108,7 @@ const API_GROUPS = [
   ]],
   ['Physics & audio', [
     ['dynamics-api.js', 'bro.dynamics: rigid bodies over Box3D, joints, touches and hits, raycasts'],
+    ['dynamics-bridges-api.js', 'bro.dynamics bridges: @cpu kernel fields (plane/sphere/sdf), bulk instance tables, batch raycasts, scene/kernel sync'],
     ['audio-api.js', 'AudioContext, Web Audio nodes, synth, sequencing, spatial'],
     ['audio-engine-api.js', 'AudioContext engine API: id-addressed voices, clips, buses, effects'],
     ['audio-synth-graph-api.js', 'SynthGraph: procedural sound voices from declarative graphs'],
