@@ -64,12 +64,14 @@ class World {
      *   layers      bit set of the layers it is on (default 1)
      *   mask        bit set of the layers it touches (default all): two bodies
      *               touch when each one's mask holds a layer of the other
+     *   material    optional physical audio material name (e.g. 'concrete', 'steel', 'wood')
+     *               used automatically when the world is bound via `bro.audio.bindWorld(w)`
      *
      * @param {{half: number[], position?: number[], rotation?: number[], mass?: number,
      *          friction?: number, restitution?: number, velocity?: number[], angular?: number[],
      *          linearDamping?: number, angularDamping?: number, gravityScale?: number,
      *          kinematic?: boolean, bullet?: boolean, planar?: boolean,
-     *          layers?: number, mask?: number}} o
+     *          layers?: number, mask?: number, material?: string}} o
      * @returns {number} the body
      */
     addBox(o) {}

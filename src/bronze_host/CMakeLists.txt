@@ -177,6 +177,10 @@ set(BRO_BRONZE_HOST_SOURCES
     host_element_terminal_view.cpp
     host_media.cpp
     host_table_tensor.cpp
+    native_audio.cpp
+    native_audio_world.cpp
+    native_audio_gpu.cpp
+    native_audio_acoustics.cpp
     native_dynamics.cpp
     native_dynamics_bodies.cpp
     native_dynamics_struct.cpp

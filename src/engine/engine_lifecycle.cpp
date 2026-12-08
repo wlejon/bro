@@ -1,4 +1,6 @@
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"  // ~Engine destroys audioTimeline_
+#include "engine/audio_emitter_manager.h"  // ~Engine destroys worldAudio_
 #include "engine/control.h"
 #include "engine/frame_trace.h"
 #include "engine/engine_drm.h"
@@ -204,6 +206,7 @@ void Engine::teardown() {
     clearSceneGraphs();
 
     audioInference_.reset();
+    if (worldAudio_) worldAudio_->shutdown(audioEngine_.get());
     SceneAudioSync::shutdown();
     bro::bronze_host::hostCollectGarbage();
     if (a11yBridge_) a11yBridge_.reset();

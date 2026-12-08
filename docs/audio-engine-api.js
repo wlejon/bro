@@ -1524,4 +1524,44 @@ class AudioContext {
    */
   loadPreset(path) {}
 
+  // ── Playout Clock, Limiter Telemetry & Early Reflections ───────────────
+
+  /**
+   * Total playout latency in seconds (device output clock + limiter lookahead + user offset).
+   * @returns {number}
+   */
+  getOutputLatencySeconds() {}
+
+  /**
+   * Torn-free playout clock correlation snapshot published by the audio thread.
+   * @returns {{samplePos: number, sampleRate: number, steadyTimeMs: number,
+   *            totalLatencySeconds: number, realtime: boolean}}
+   */
+  getPlayoutClock() {}
+
+  /**
+   * Set user AV-sync calibration offset in seconds (`audio.outputLatencyOffsetMs`).
+   * @param {number} seconds
+   */
+  setOutputLatencyOffsetSeconds(seconds) {}
+
+  /** @returns {number} */
+  getOutputLatencyOffsetSeconds() {}
+
+  /**
+   * Master brickwall limiter activity & headroom telemetry.
+   * @returns {{totalFrames: number, activeFrames: number, activeRatio: number,
+   *            peakReductionDb: number, lastReductionDb: number, lookAheadSeconds: number}}
+   */
+  getLimiterStats() {}
+
+  /**
+   * Configure up to 4 image-source early-reflection delay taps on a spatialized
+   * playback (reading from its propagation delay line). Pass `null` or `[]` to clear.
+   * @param {number} instanceId
+   * @param {Array<{delaySeconds?: number, delayFrames?: number, gainL?: number,
+   *                gainR?: number, gain?: number, lpCoeff?: number}>|null} taps
+   */
+  setPlaybackEarlyReflections(instanceId, taps) {}
+
 }

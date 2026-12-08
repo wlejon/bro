@@ -2,6 +2,7 @@
 
 #include "bronze_host/host_extensions.h"
 
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_natives.h"
 #include "engine/engine.h"
@@ -19,6 +20,7 @@ namespace bro::bronze_host {
 void installAudioJsApi() {
     broaudio::api::installAudio();
     broaudio::api::installEar();
+    installWorldAudioApi();
     deferEarLoadClapMember();
 }
 

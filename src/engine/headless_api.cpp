@@ -1,4 +1,6 @@
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"
+#include "engine/audio_emitter_manager.h"
 #include "engine/app_runtime.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
@@ -243,6 +245,10 @@ void Engine::advanceTime(double ms) {
         beginGpuFrame();
 
         const double scaledStep = clock_.step(step);
+        if (audioTimeline_) {
+            audioTimeline_->beginFrame(frameNumber_, clock_.virtualNow(), clock_.virtualNow(),
+                                       clock_.now() * 1e-3, /*steppedHeadless=*/true, step > 0.5 ? step : 16.0);
+        }
 
         drainWheelSmoothing(static_cast<float>(step) / 1000.0f);
 
@@ -302,6 +308,9 @@ void Engine::advanceTime(double ms) {
                 sg.graph->tickAnimations(aiDt);
             }
             SceneAudioSync::sync(aiDt);
+            if (worldAudio_) {
+                worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, aiDt);
+            }
         }
 
         const double tFlush = util::currentTimeMs();

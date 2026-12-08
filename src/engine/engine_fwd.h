@@ -27,6 +27,8 @@ class Engine;
 class LayoutPipeline;
 struct LayoutPassSnapshot;
 class AudioInference;
+class AudioTimeline;
+class WorldAudio;
 class TerminalLayers;
 class FrameTrace;
 class ControlServer;

@@ -426,6 +426,13 @@ public:
     broaudio::Engine* audioEngine();
     const broaudio::Engine* audioEngine() const { return audioEngine_.get(); }
     broaudio::Engine* existingAudioEngine() const { return audioEngine_.get(); }
+    AudioTimeline& audioTimeline();
+    const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }
+    WorldAudio& worldAudio();
+    WorldAudio* existingWorldAudio() const { return worldAudio_.get(); }
+    /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
+    /// for real-paced AV-sync tests.
+    void configureHeadlessRealtimeAudio(double simulatedLatencyMs);
     /// audioEngine() as a callable, for a consumer that may never need it.
     AudioEngineSource audioEngineSource();
     AudioInference* audioInference();
@@ -501,7 +508,14 @@ public:
         int held = 0;        // held unchanged (not presented)
         double wallMs = 0.0;
     };
+    struct PipelineRunOptions {
+        double stepMs = 0.0;
+        bool realAudio = false;
+        double audioLatencyMs = 0.0;
+        double gpuLatencyMs = -1.0;  // >= 0 overrides AudioTimeline injected GPU latency
+    };
     PipelineRun runPipelineFrames(int frames, double stepMs);
+    PipelineRun runPipelineFrames(int frames, const PipelineRunOptions& opts);
     std::string eval(const std::string& code);
     bool hasTestFailure() const { return testFailure_; }
     void setTestFailure(bool f = true) { testFailure_ = f; }

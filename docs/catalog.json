@@ -296,6 +296,10 @@
           "desc": "SynthGraph: procedural sound voices from declarative graphs"
         },
         {
+          "file": "audio-world-api.js",
+          "desc": "bro.audio: physical materials, emitters, AV-sync timeline, GPU streams, world acoustics, replay"
+        },
+        {
           "file": "ear-api.js",
           "desc": "bro.ear: offline audio analysis, spectrograms, comparison, fitting"
         },

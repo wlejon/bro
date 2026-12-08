@@ -1,4 +1,6 @@
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"
+#include "engine/audio_emitter_manager.h"
 #include "engine/frame_composite.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
@@ -39,6 +41,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -356,6 +360,21 @@ void Engine::windowedFrame(bool modal) {
         // The record spans the wait: it is this frame's pacing.
         traceFrameBegin(frameWaitStart);
         frameTrace_->current().pacingWaitMs = frameStart - frameWaitStart;
+        if (audioTimeline_) {
+            const double refresh = frameTrace_->refreshPeriodMs() > 0.5
+                ? frameTrace_->refreshPeriodMs() : (1000.0 / 60.0);
+            const double predDisplayMs = clockAt > frameStart ? clockAt : (frameStart + refresh);
+            audioTimeline_->beginFrame(frameNumber_, frameStart, predDisplayMs,
+                                       clock_.now() * 1e-3, stepped, refresh);
+        }
+        // Stepped headless pipeline frames have no realtime audio device thread;
+        // pump renderBlock inline by wallFrameDtMs (same as Engine::advanceTime).
+        if (stepped && audioEngine_ && std::strcmp(audioEngine_->audioBackendName(), "none") == 0) {
+            audioFrameCarry_ += wallFrameDtMs * audioEngine_->sampleRate() / 1000.0;
+            const int audioFrames = static_cast<int>(std::floor(audioFrameCarry_ + 1e-9));
+            audioFrameCarry_ -= audioFrames;
+            if (audioFrames > 0) audioEngine_->renderBlock(audioFrames);
+        }
 
         FrameRecord& rec = frameTrace_->current();
         double tPhase = util::currentTimeMs();
@@ -440,6 +459,9 @@ void Engine::windowedFrame(bool modal) {
                 sg.graph->tickAnimations(frameDt);
             }
             SceneAudioSync::sync(frameDt);
+            if (worldAudio_) {
+                worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, frameDt);
+            }
             float wheelDt = wallFrameDtMs > 0.0
                 ? static_cast<float>(wallFrameDtMs / 1000.0)
                 : 1.0f / 60.0f;

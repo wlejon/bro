@@ -9,9 +9,12 @@ namespace broaudio { class Engine; }
 
 namespace bro::engine {
 
+class WorldAudio;
+
 class SceneAudioSync {
 public:
     static void install(broaudio::Engine* engine);
+    static void setWorldAudio(WorldAudio* worldAudio);
     static void shutdown();
     static void sync(float dtSec);
 
@@ -20,6 +23,9 @@ public:
     static void detachAudioEmitter(uint32_t nodeId);
     static void bindAudioListenerToCamera(std::weak_ptr<bro::scene::SceneGraph::LivenessToken> token,
                                          bro::scene::SceneGraph* graph, bool enable);
+    static void setAcousticsScene(std::weak_ptr<bro::scene::SceneGraph::LivenessToken> token);
+    static void clearAcousticsScene();
+    static bro::scene::SceneGraph* activeSceneGraph();
 };
 
 } // namespace bro::engine

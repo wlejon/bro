@@ -1,0 +1,462 @@
+// `bro.audio` world-audio bindings: physical materials, emitters, dynamics
+// bridge (World & Solid), budgeting/stats, and deterministic capture & replay.
+
+#include "bronze_host/host_builder.h"
+#include "bronze_host/host_runtime.h"
+#include "bronze_host/native_dynamics_internal.h"
+#include "embed/embed_typed_array.h"
+#include "engine/audio_dynamics_bridge.h"
+#include "engine/audio_emitter_manager.h"
+#include "engine/audio_materials.h"
+#include "engine/audio_replay.h"
+#include "engine/audio_timeline.h"
+#include "engine/engine.h"
+
+#include <broaudio/engine.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace bro::bronze_host {
+
+namespace {
+
+engine::Engine* requireEngine() { return hostEngine(); }
+
+dynamics::BodyShape parseBodyShape(Value v) {
+    if (ev::isString(v)) {
+        const std::string s = ev::toUtf8(v);
+        if (s == "slab") return dynamics::BodyShape::Slab;
+        if (s == "rod") return dynamics::BodyShape::Rod;
+        if (s == "sphere") return dynamics::BodyShape::Sphere;
+        if (s == "capsule") return dynamics::BodyShape::Capsule;
+        if (s == "mesh") return dynamics::BodyShape::Mesh;
+    }
+    return dynamics::BodyShape::Box;
+}
+
+std::string bodyShapeName(dynamics::BodyShape s) {
+    switch (s) {
+    case dynamics::BodyShape::Slab: return "slab";
+    case dynamics::BodyShape::Rod: return "rod";
+    case dynamics::BodyShape::Sphere: return "sphere";
+    case dynamics::BodyShape::Capsule: return "capsule";
+    case dynamics::BodyShape::Mesh: return "mesh";
+    default: return "box";
+    }
+}
+
+engine::AudioExciteKind parseExciteKind(Value v) {
+    if (ev::isString(v)) {
+        const std::string s = ev::toUtf8(v);
+        if (s == "slide" || s == "scrape") return engine::AudioExciteKind::Slide;
+        if (s == "roll") return engine::AudioExciteKind::Roll;
+        if (s == "fracture" || s == "break") return engine::AudioExciteKind::Fracture;
+        if (s == "blast") return engine::AudioExciteKind::Blast;
+        return engine::AudioExciteKind::Impact;
+    }
+    if (ev::isNumber(v)) {
+        const int k = std::clamp(static_cast<int>(ev::toDouble(v)), 0, 4);
+        return static_cast<engine::AudioExciteKind>(k);
+    }
+    return engine::AudioExciteKind::Impact;
+}
+
+std::string exciteKindName(engine::AudioExciteKind k) {
+    switch (k) {
+    case engine::AudioExciteKind::Slide: return "slide";
+    case engine::AudioExciteKind::Roll: return "roll";
+    case engine::AudioExciteKind::Fracture: return "fracture";
+    case engine::AudioExciteKind::Blast: return "blast";
+    default: return "impact";
+    }
+}
+
+bool readVec3Opt(Value v, float out[3]) {
+    if (!ev::isObject(v)) return false;
+    ev::Persistent vp(v);
+    out[0] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 0)));
+    out[1] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 1)));
+    out[2] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 2)));
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+Value makeVec3Array(const float v[3]) {
+    ev::Persistent arr(ev::makeArray(3));
+    for (uint32_t i = 0; i < 3; ++i) {
+        arr.set(ev::setElement(arr.get(), i, ev::fromDouble(static_cast<double>(v[i]))));
+    }
+    return arr.get();
+}
+
+Value makeEmitterHandle(uint32_t emitterId) {
+    ObjectBuilder o;
+    o.set("id", ev::fromDouble(static_cast<double>(emitterId)));
+    o.def("excite", 3, [emitterId](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.size() < 2) return ev::undefined();
+        engine::EmitterExciteInput in;
+        in.kind = parseExciteKind(a[0]);
+        in.magnitude = static_cast<float>(ev::toDouble(a[1]));
+        if (a.size() >= 3 && ev::isObject(a[2])) {
+            ev::Persistent opts(a[2]);
+            Value vt = ev::getProperty(opts.get(), "simTime");
+            if (ev::isNumber(vt)) in.simTime = ev::toDouble(vt);
+            Value vh = ev::getProperty(opts.get(), "contactHardness");
+            if (ev::isNumber(vh)) in.contactHardness = static_cast<float>(ev::toDouble(vh));
+            Value vm = ev::getProperty(opts.get(), "strikerMaterial");
+            if (ev::isString(vm)) {
+                auto& mats = eng->worldAudio().materials();
+                const uint16_t sm = mats.findOrDefault(ev::toUtf8(vm));
+                // Compute pairwise hardness if emitter material is known via contactHardness.
+                in.contactHardness = mats.get(sm).hardness;
+            }
+            Value vp = ev::getProperty(opts.get(), "point");
+            if (readVec3Opt(vp, in.point)) in.hasPoint = true;
+        }
+        eng->worldAudio().exciteEmitter(emitterId, in);
+        return ev::undefined();
+    });
+    o.def("setPose", 2, [emitterId](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::undefined();
+        float pos[3] = {0, 0, 0}, vel[3] = {0, 0, 0};
+        if (readVec3Opt(a[0], pos)) {
+            if (a.size() >= 2) readVec3Opt(a[1], vel);
+            eng->worldAudio().setEmitterPose(emitterId, pos, vel);
+        }
+        return ev::undefined();
+    });
+    o.def("setMaterial", 1, [emitterId](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (eng && !a.empty() && ev::isString(a[0])) {
+            eng->worldAudio().setEmitterMaterial(emitterId, ev::toUtf8(a[0]));
+        }
+        return ev::undefined();
+    });
+    o.def("setGeometry", 3, [emitterId](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::undefined();
+        const float sz = static_cast<float>(ev::toDouble(a[0]));
+        const auto sh = a.size() >= 2 ? parseBodyShape(a[1]) : dynamics::BodyShape::Box;
+        const float mass = a.size() >= 3 && ev::isNumber(a[2]) ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
+        eng->worldAudio().setEmitterGeometry(emitterId, sz, sh, mass);
+        return ev::undefined();
+    });
+    o.def("occlusion", 0, [emitterId](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        return ev::fromDouble(eng ? static_cast<double>(eng->worldAudio().emitterOcclusion(emitterId)) : 0.0);
+    });
+    o.def("reverbSend", 0, [emitterId](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        return ev::fromDouble(eng ? static_cast<double>(eng->worldAudio().emitterReverbSend(emitterId)) : 0.0);
+    });
+    o.def("destroy", 0, [emitterId](Value, std::span<const Value>) -> Value {
+        if (auto* eng = requireEngine()) eng->worldAudio().destroyEmitter(emitterId);
+        return ev::undefined();
+    });
+    return o.get();
+}
+
+} // namespace
+
+void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
+    audioObj.def("registerMaterial", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.size() < 2 || !ev::isString(a[0]) || !ev::isObject(a[1])) return ev::fromDouble(-1);
+        const std::string name = ev::toUtf8(a[0]);
+        ev::Persistent obj(a[1]);
+        auto& lib = eng->worldAudio().materials();
+        engine::AudioMaterialDesc desc = lib.get(0);
+        Value vBase = ev::getProperty(obj.get(), "base");
+        if (ev::isString(vBase)) desc = lib.get(lib.findOrDefault(ev::toUtf8(vBase)));
+        desc.name = name;
+        auto num = [&](const char* k, float& dst) {
+            Value v = ev::getProperty(obj.get(), k);
+            if (ev::isNumber(v) && std::isfinite(ev::toDouble(v))) dst = static_cast<float>(ev::toDouble(v));
+        };
+        num("hardness", desc.hardness);
+        num("density", desc.density);
+        num("baseFreqHz", desc.baseFreqHz);
+        num("damping", desc.damping);
+        num("loudnessDb", desc.loudnessDb);
+        num("modalWeight", desc.modalWeight);
+        num("transientWeight", desc.transientWeight);
+        num("transientCutoffHz", desc.transientCutoffHz);
+        num("scrapeCutoffHz", desc.scrapeCutoffHz);
+        num("scrapeQ", desc.scrapeQ);
+        num("rollCutoffHz", desc.rollCutoffHz);
+        num("fractureCutoffHz", desc.fractureCutoffHz);
+        const uint16_t id = lib.registerMaterial(desc);
+        return ev::fromDouble(static_cast<double>(id));
+    });
+
+    audioObj.def("materials", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        if (!eng) return ev::makeArray(0);
+        const auto names = eng->worldAudio().materials().names();
+        ev::Persistent arr(ev::makeArray(static_cast<uint32_t>(names.size())));
+        for (uint32_t i = 0; i < names.size(); ++i) {
+            arr.set(ev::setElement(arr.get(), i, ev::fromUtf8(names[i])));
+        }
+        return arr.get();
+    });
+
+    audioObj.def("createEmitter", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng) return ev::null();
+        engine::EmitterDesc desc;
+        if (!a.empty() && ev::isObject(a[0])) {
+            ev::Persistent opts(a[0]);
+            Value vm = ev::getProperty(opts.get(), "material");
+            if (ev::isString(vm)) desc.material = ev::toUtf8(vm);
+            Value vsz = ev::getProperty(opts.get(), "size");
+            if (ev::isNumber(vsz)) desc.sizeMetres = static_cast<float>(ev::toDouble(vsz));
+            Value vmass = ev::getProperty(opts.get(), "mass");
+            if (ev::isNumber(vmass)) desc.massKg = static_cast<float>(ev::toDouble(vmass));
+            desc.shape = parseBodyShape(ev::getProperty(opts.get(), "shape"));
+            readVec3Opt(ev::getProperty(opts.get(), "position"), desc.position);
+            readVec3Opt(ev::getProperty(opts.get(), "velocity"), desc.velocity);
+            Value vc = ev::getProperty(opts.get(), "clock");
+            if (ev::isNumber(vc)) desc.clockId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(vc)));
+        }
+        const uint32_t id = eng->worldAudio().createEmitter(desc);
+        return makeEmitterHandle(id);
+    });
+
+    audioObj.def("bindWorld", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::fromBool(false);
+        auto* w = dynamics_detail::worldOfValue(a[0]);
+        if (!w) return ev::fromBool(false);
+        uint32_t clockId = engine::AudioTimeline::kEngineClockId;
+        if (a.size() >= 2 && ev::isObject(a[1])) {
+            Value vc = ev::getProperty(a[1], "clock");
+            if (ev::isNumber(vc)) clockId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(vc)));
+        }
+        eng->worldAudio().dynamicsBridge().bindWorld(w, clockId);
+        return ev::fromBool(true);
+    });
+
+    audioObj.def("unbindWorld", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (eng && !a.empty()) {
+            if (auto* w = dynamics_detail::worldOfValue(a[0])) {
+                auto& wa = eng->worldAudio();
+                wa.dynamicsBridge().unbindWorld(&wa, w);
+            }
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("bindSolid", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::fromBool(false);
+        auto* s = dynamics_detail::solidOfValue(a[0]);
+        if (!s) return ev::fromBool(false);
+        uint32_t clockId = engine::AudioTimeline::kEngineClockId;
+        if (a.size() >= 2 && ev::isObject(a[1])) {
+            Value vc = ev::getProperty(a[1], "clock");
+            if (ev::isNumber(vc)) clockId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(vc)));
+        }
+        eng->worldAudio().dynamicsBridge().bindSolid(s, clockId);
+        return ev::fromBool(true);
+    });
+
+    audioObj.def("unbindSolid", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (eng && !a.empty()) {
+            if (auto* s = dynamics_detail::solidOfValue(a[0])) {
+                auto& wa = eng->worldAudio();
+                wa.dynamicsBridge().unbindSolid(&wa, s);
+            }
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("setBodyMaterial", 3, [](Value, std::span<const Value> a) -> Value {
+        if (a.size() < 3 || !ev::isString(a[2])) return ev::undefined();
+        const uint32_t bodyId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[1])));
+        const std::string mat = ev::toUtf8(a[2]);
+        if (auto* w = dynamics_detail::worldOfValue(a[0])) {
+            w->setBodyMaterial(bodyId, mat);
+        } else if (auto* s = dynamics_detail::solidOfValue(a[0])) {
+            s->setBodyMaterial(bodyId, mat);
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("setStructureMaterial", 2, [](Value, std::span<const Value> a) -> Value {
+        if (a.size() < 2 || !ev::isString(a[1])) return ev::undefined();
+        if (auto* st = dynamics_detail::structureOfValue(a[0])) {
+            st->setMaterial(ev::toUtf8(a[1]));
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("setBudget", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty() || !ev::isObject(a[0])) return ev::undefined();
+        ev::Persistent opts(a[0]);
+        auto cfg = eng->worldAudio().budget();
+        Value v;
+        v = ev::getProperty(opts.get(), "maxVoices");
+        if (ev::isNumber(v)) cfg.maxRealVoices = static_cast<int>(ev::toDouble(v));
+        v = ev::getProperty(opts.get(), "maxClusters");
+        if (ev::isNumber(v)) cfg.maxClusterVoices = static_cast<int>(ev::toDouble(v));
+        v = ev::getProperty(opts.get(), "cpuShare");
+        if (ev::isNumber(v)) cfg.cpuBudgetShare = static_cast<float>(ev::toDouble(v));
+        v = ev::getProperty(opts.get(), "clusterCellSize");
+        if (ev::isNumber(v)) cfg.clusterCellSize = static_cast<float>(ev::toDouble(v));
+        v = ev::getProperty(opts.get(), "clusterDistance");
+        if (ev::isNumber(v)) cfg.clusterDistanceM = static_cast<float>(ev::toDouble(v));
+        v = ev::getProperty(opts.get(), "maxDistance");
+        if (ev::isNumber(v)) cfg.maxAudibleDistanceM = static_cast<float>(ev::toDouble(v));
+        eng->worldAudio().setBudget(cfg);
+        return ev::undefined();
+    });
+
+    audioObj.def("setListener", 4, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::undefined();
+        float pos[3] = {0, 0, 0}, fwd[3] = {0, 0, -1}, up[3] = {0, 1, 0}, vel[3] = {0, 0, 0};
+        if (!readVec3Opt(a[0], pos)) return ev::undefined();
+        if (a.size() >= 2) readVec3Opt(a[1], fwd);
+        if (a.size() >= 3) readVec3Opt(a[2], up);
+        if (a.size() >= 4) readVec3Opt(a[3], vel);
+        eng->worldAudio().setListenerPose(pos, fwd, up, vel);
+        if (auto* ae = eng->audioEngine()) {
+            ae->setListenerPosition(pos[0], pos[1], pos[2]);
+            ae->setListenerOrientation(fwd[0], fwd[1], fwd[2], up[0], up[1], up[2]);
+            ae->setListenerVelocity(vel[0], vel[1], vel[2]);
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("stats", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        ObjectBuilder o;
+        if (eng) {
+            const auto s = eng->worldAudio().stats();
+            o.set("activeVoices", ev::fromDouble(static_cast<double>(s.activeVoices)));
+            o.set("virtualEmitters", ev::fromDouble(static_cast<double>(s.virtualEmitters)));
+            o.set("clusteredVoices", ev::fromDouble(static_cast<double>(s.clusteredVoices)));
+            o.set("totalEmitters", ev::fromDouble(static_cast<double>(s.totalEmitters)));
+            o.set("droppedExcitations", ev::fromDouble(static_cast<double>(s.droppedExcitations)));
+            o.set("pooledSlots", ev::fromDouble(static_cast<double>(s.pooledSlots)));
+            o.set("promotedFromVirtual", ev::fromDouble(static_cast<double>(s.promotedFromVirtual)));
+            o.set("estimatedCpuLoad", ev::fromDouble(s.estimatedCpuLoad));
+            ObjectBuilder buses;
+            buses.set("impacts", ev::fromDouble(static_cast<double>(s.busImpacts)));
+            buses.set("continuous", ev::fromDouble(static_cast<double>(s.busContinuous)));
+            buses.set("fracture", ev::fromDouble(static_cast<double>(s.busFracture)));
+            buses.set("clusters", ev::fromDouble(static_cast<double>(s.busClusters)));
+            buses.set("reverb", ev::fromDouble(static_cast<double>(s.busReverb)));
+            o.set("buses", buses.get());
+        }
+        return o.get();
+    });
+
+    audioObj.def("startCapture", 0, [](Value, std::span<const Value>) -> Value {
+        if (auto* eng = requireEngine()) {
+            eng->worldAudio().startCapture(eng->clock().now() * 1e-3);
+        }
+        return ev::undefined();
+    });
+
+    audioObj.def("stopCapture", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        ObjectBuilder o;
+        if (!eng) return o.get();
+        const auto cap = eng->worldAudio().stopCapture();
+        const auto& mats = eng->worldAudio().materials();
+        o.set("startSimTime", ev::fromDouble(cap.startSimTime));
+        o.set("listener", makeVec3Array(cap.listenerPos));
+        ev::Persistent evs(ev::makeArray(static_cast<uint32_t>(cap.events.size())));
+        for (uint32_t i = 0; i < cap.events.size(); ++i) {
+            const auto& e = cap.events[i];
+            ObjectBuilder eo;
+            eo.set("simTime", ev::fromDouble(e.simTime));
+            eo.set("emitterId", ev::fromDouble(static_cast<double>(e.emitterId)));
+            eo.set("material", ev::fromUtf8(mats.get(e.materialId).name));
+            eo.set("shape", ev::fromUtf8(bodyShapeName(e.shape)));
+            eo.set("kind", ev::fromUtf8(exciteKindName(e.kind)));
+            eo.set("size", ev::fromDouble(static_cast<double>(e.sizeMetres)));
+            eo.set("magnitude", ev::fromDouble(static_cast<double>(e.magnitude)));
+            eo.set("contactHardness", ev::fromDouble(static_cast<double>(e.contactHardness)));
+            eo.set("position", makeVec3Array(e.position));
+            evs.set(ev::setElement(evs.get(), i, eo.get()));
+        }
+        o.set("events", evs.get());
+        return o.get();
+    });
+
+    audioObj.def("renderReplay", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty() || !ev::isObject(a[0])) return ev::null();
+        ev::Persistent capObj(a[0]);
+        auto& lib = eng->worldAudio().materials();
+        engine::ReplayCapture cap;
+        Value vStart = ev::getProperty(capObj.get(), "startSimTime");
+        if (ev::isNumber(vStart)) cap.startSimTime = ev::toDouble(vStart);
+        readVec3Opt(ev::getProperty(capObj.get(), "listener"), cap.listenerPos);
+        Value vEvs = ev::getProperty(capObj.get(), "events");
+        if (ev::isObject(vEvs)) {
+            ev::Persistent evArr(vEvs);
+            const uint32_t n = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(evArr.get(), "length"))));
+            cap.events.reserve(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                ev::Persistent item(ev::getElement(evArr.get(), i));
+                if (!ev::isObject(item.get())) continue;
+                engine::RecordedExcitation r;
+                r.simTime = ev::toDouble(ev::getProperty(item.get(), "simTime"));
+                r.emitterId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(item.get(), "emitterId"))));
+                Value vm = ev::getProperty(item.get(), "material");
+                if (ev::isString(vm)) r.materialId = lib.findOrDefault(ev::toUtf8(vm));
+                r.shape = parseBodyShape(ev::getProperty(item.get(), "shape"));
+                r.kind = parseExciteKind(ev::getProperty(item.get(), "kind"));
+                Value vsz = ev::getProperty(item.get(), "size");
+                if (ev::isNumber(vsz)) r.sizeMetres = static_cast<float>(ev::toDouble(vsz));
+                r.magnitude = static_cast<float>(ev::toDouble(ev::getProperty(item.get(), "magnitude")));
+                Value vh = ev::getProperty(item.get(), "contactHardness");
+                if (ev::isNumber(vh)) r.contactHardness = static_cast<float>(ev::toDouble(vh));
+                readVec3Opt(ev::getProperty(item.get(), "position"), r.position);
+                cap.events.push_back(r);
+            }
+        }
+        engine::ReplayRenderOptions ro;
+        if (a.size() >= 2 && ev::isObject(a[1])) {
+            ev::Persistent opts(a[1]);
+            Value v = ev::getProperty(opts.get(), "duration");
+            if (ev::isNumber(v)) ro.durationSec = ev::toDouble(v);
+            v = ev::getProperty(opts.get(), "sampleRate");
+            if (ev::isNumber(v)) ro.sampleRate = static_cast<int>(ev::toDouble(v));
+            v = ev::getProperty(opts.get(), "speedOfSound");
+            if (ev::isNumber(v)) ro.speedOfSound = static_cast<float>(ev::toDouble(v));
+            v = ev::getProperty(opts.get(), "refDistance");
+            if (ev::isNumber(v)) ro.refDistance = static_cast<float>(ev::toDouble(v));
+            v = ev::getProperty(opts.get(), "compiled");
+            if (ev::isBool(v)) ro.compiled = ev::toBool(v);
+            if (readVec3Opt(ev::getProperty(opts.get(), "listener"), ro.listenerPos)) {
+                ro.useListenerOverride = true;
+            }
+        }
+        const std::vector<float> pcm = engine::renderExcitationReplay(lib, cap, ro);
+        ev::Persistent samples(ev::createTypedArray(ev::elements::Float32, static_cast<uint32_t>(pcm.size())));
+        if (!pcm.empty()) {
+            ev::fillTypedArray(samples.get(), {reinterpret_cast<const uint8_t*>(pcm.data()),
+                                               pcm.size() * sizeof(float)});
+        }
+        ObjectBuilder out;
+        out.set("samples", samples.get());
+        out.set("sampleRate", ev::fromDouble(static_cast<double>(ro.sampleRate)));
+        out.set("channels", ev::fromDouble(1.0));
+        return out.get();
+    });
+}
+
+} // namespace bro::bronze_host

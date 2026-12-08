@@ -1,0 +1,123 @@
+// Physical audio system Stage 2 verification:
+// 1. Built-in 9 materials + registerMaterial
+// 2. Size scaling laws (0.4 m vs 4.0 m steel slab via bro.ear.measure)
+// 3. Pairwise contact hardness (steel-on-steel vs plastic-on-steel in Box3D World)
+// 4. Multi-knock single-voice superposition + budget / virtualization / clustering
+// 5. Deterministic bit-identical offline renderReplay
+
+const ctx = new AudioContext();
+ctx.masterGain = 1.0;
+
+// 1. Material library
+const mats = bro.audio.materials();
+for (const m of ['concrete', 'stone', 'steel', 'sheet_metal', 'glass', 'wood', 'asphalt', 'earth', 'plastic']) {
+    assert(mats.includes(m), 'built-in material present: ' + m);
+}
+const customId = bro.audio.registerMaterial('bronze_bell', {
+    base: 'steel', baseFreqHz: 620, damping: 0.12, hardness: 0.92,
+});
+assert(customId >= 9, 'registered custom material');
+assert(bro.audio.materials().includes('bronze_bell'), 'custom material listed');
+
+// 2. Size scaling laws via capture + renderReplay + bro.ear.measure
+bro.audio.setListener([0, 1.5, 4], [0, 0, -1], [0, 1, 0]);
+
+function measureSizeHit(material, size) {
+    bro.audio.startCapture();
+    const em = bro.audio.createEmitter({ material, size, shape: 'slab', position: [0, 1.5, 0] });
+    em.excite('impact', 1.0, { simTime: 0.05 });
+    const cap = bro.audio.stopCapture();
+    em.destroy();
+    const clip = bro.audio.renderReplay(cap, { duration: 1.5, sampleRate: 48000 });
+    return { clip, cap, m: bro.ear.measure(clip) };
+}
+
+const smallSteel = measureSizeHit('steel', 0.4);
+const largeSteel = measureSizeHit('steel', 4.0);
+console.log('small steel centroid:', smallSteel.m.centroidHz.toFixed(1), 'tail:', smallSteel.m.tailTime.toFixed(3));
+console.log('large steel centroid:', largeSteel.m.centroidHz.toFixed(1), 'tail:', largeSteel.m.tailTime.toFixed(3));
+assert(smallSteel.m.centroidHz > largeSteel.m.centroidHz * 2.5,
+    '0.4m steel centroid must be >2.5x 4.0m steel (' + smallSteel.m.centroidHz + ' vs ' + largeSteel.m.centroidHz + ')');
+assert(largeSteel.m.tailTime > smallSteel.m.tailTime * 1.8,
+    '4.0m steel tailTime must be >1.8x 0.4m steel (' + largeSteel.m.tailTime + ' vs ' + smallSteel.m.tailTime + ')');
+
+// 3. Pairwise contact hardness in Box3D World (no app sound-event code!)
+function runDrop(strikerMat) {
+    const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
+    world.hitSpeed = 0.2;
+    bro.audio.bindWorld(world);
+    // Fixed steel slab floor
+    world.addBox({ position: [0, 0, 0], half: [2.0, 0.08, 2.0], mass: 0, material: 'steel' });
+    // Falling striker sphere
+    world.addSphere({ position: [0, 1.6, 0], radius: 0.18, mass: 2.0, restitution: 0.2, material: strikerMat });
+
+    bro.audio.startCapture();
+    for (let i = 0; i < 45; i++) {
+        world.step(1 / 60, 4);
+        advanceTime(16.67);
+    }
+    const cap = bro.audio.stopCapture();
+    bro.audio.unbindWorld(world);
+    world.destroy();
+    assert(cap.events.length > 0, strikerMat + ' drop produced physics excitations: ' + cap.events.length);
+    const clip = bro.audio.renderReplay(cap, { duration: 1.0, sampleRate: 48000 });
+    return { cap, clip, m: bro.ear.measure(clip) };
+}
+
+const steelOnSteel = runDrop('steel');
+const plasticOnSteel = runDrop('plastic');
+console.log('steel-on-steel centroid:', steelOnSteel.m.centroidHz.toFixed(1),
+    'plastic-on-steel centroid:', plasticOnSteel.m.centroidHz.toFixed(1));
+assert(steelOnSteel.m.centroidHz > plasticOnSteel.m.centroidHz * 1.35,
+    'steel-on-steel must be brighter than plastic-on-steel (' +
+    steelOnSteel.m.centroidHz + ' vs ' + plasticOnSteel.m.centroidHz + ')');
+
+// 4. Multi-knock single-voice superposition
+const slab = bro.audio.createEmitter({ material: 'steel', size: 1.5, shape: 'slab', position: [0, 1.5, -2] });
+slab.excite('impact', 0.9);
+advanceTime(16.67);
+slab.excite('impact', 0.9);
+advanceTime(16.67);
+slab.excite('impact', 0.9);
+advanceTime(16.67);
+const stOne = bro.audio.stats();
+console.log('single slab 3 knocks stats:', JSON.stringify(stOne));
+assert(stOne.activeVoices === 1, '3 knocks on 1 slab stay on 1 persistent voice, got ' + stOne.activeVoices);
+slab.destroy();
+advanceTime(50);
+
+// 5. Budget cap, virtualization & regional clustering under 120 simultaneous excitations
+bro.audio.setBudget({ maxVoices: 8, maxClusters: 4, clusterDistance: 15 });
+const rubble = [];
+for (let i = 0; i < 120; i++) {
+    const dist = 3 + (i % 40) * 1.5;
+    const em = bro.audio.createEmitter({
+        material: i % 2 === 0 ? 'concrete' : 'stone',
+        size: 0.35,
+        shape: 'box',
+        position: [(i % 10) - 5, 1.0, -dist],
+    });
+    em.excite('impact', 0.6 + (i % 5) * 0.1);
+    rubble.push(em);
+}
+advanceTime(16.67);
+const stMany = bro.audio.stats();
+console.log('120 rubble stats:', JSON.stringify(stMany));
+assert(stMany.activeVoices <= 8, 'activeVoices capped by budget (<=8), got ' + stMany.activeVoices);
+assert(stMany.virtualEmitters > 0, 'overflow emitters virtualized, got ' + stMany.virtualEmitters);
+assert(stMany.clusteredVoices > 0 && stMany.clusteredVoices <= 4,
+    'overflow rubble folded into regional cluster voices (1..4), got ' + stMany.clusteredVoices);
+for (const em of rubble) em.destroy();
+
+// 6. Deterministic bit-identical renderReplay
+const replayA = bro.audio.renderReplay(steelOnSteel.cap, { duration: 0.6, sampleRate: 48000 });
+const replayB = bro.audio.renderReplay(steelOnSteel.cap, { duration: 0.6, sampleRate: 48000 });
+assert(replayA.samples.length === replayB.samples.length && replayA.samples.length > 0, 'replay lengths match');
+let maxDiff = 0;
+for (let i = 0; i < replayA.samples.length; i++) {
+    const d = Math.abs(replayA.samples[i] - replayB.samples[i]);
+    if (d > maxDiff) maxDiff = d;
+}
+assert(maxDiff === 0, 'renderReplay is bit-identical across runs, maxDiff=' + maxDiff);
+
+console.log('PASS: test_physical_materials');

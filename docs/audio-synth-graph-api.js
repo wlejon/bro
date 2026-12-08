@@ -444,10 +444,47 @@ class AudioContext {
    *                                      releaseFade}: a looping voice, playing
    *                                      render({loop})'s period until releaseSynth
    *                                      (LOOPS above); rendered here, on this thread
+   * @param {boolean} [opts.persistent=false]  keep an excitation-driven voice alive across
+   *                                      silence gaps (sleeps when quiet, wakes on exciteSynth)
    * @returns {number}  playback id
    * @throws {TypeError|RangeError}
    */
   playSynth(graph, opts) {}
+
+  /**
+   * Queue a sample-timed excitation onto a live synth playback (lock-free SPSC).
+   * @param {number} id        from playSynth
+   * @param {object} event     `{ channel?: 'impact'|'slide'|'roll'|'fracture'|number,
+   *                             mode?: 'impulse'|'continuous'|'seed',
+   *                             amplitude: number, when?: number, sample?: number }`
+   * @returns {boolean}
+   */
+  exciteSynth(id, event) {}
+
+  /**
+   * Inject mid-ring excitation energy onto a persistent synth voice (used when
+   * promoting a virtualized emitter without starting from silence).
+   * @param {number} id
+   * @param {'impact'|'slide'|'roll'|'fracture'|number} channel
+   * @param {number} energy
+   * @returns {boolean}
+   */
+  seedSynthEnergy(id, channel, energy) {}
+
+  /**
+   * Hot-update parameter overrides on a live persistent synth voice without
+   * resetting resonator or filter state.
+   * @param {number} id
+   * @param {Object<string, number>} params
+   * @returns {boolean}
+   */
+  reconfigureSynth(id, params) {}
+
+  /**
+   * Measured per-shape CPU cost across compiled SynthGraph layer shapes.
+   * @returns {Array<{key: string, nsPer128Frames: number, blocks: number, compiled: boolean}>}
+   */
+  getSynthShapeStats() {}
 
   /**
    * Note-off: every held envelope of the voice (an ADSR's sustain, a segment

@@ -1,4 +1,5 @@
 #include "engine/scene_audio_sync.h"
+#include "engine/audio_emitter_manager.h"
 
 #include <broaudio/engine.h>
 #include "scene/nodes/mesh_node.h"
@@ -30,8 +31,10 @@ struct ListenerEntry {
 };
 
 broaudio::Engine* s_engine = nullptr;
+WorldAudio* s_worldAudio = nullptr;
 std::vector<EmitterEntry> s_emitters;
 std::vector<ListenerEntry> s_listeners;
+std::weak_ptr<scene::SceneGraph::LivenessToken> s_acousticsScene;
 
 void pushPosition(const EmitterEntry& e, const bromath::Vec3& p) {
     if (e.isVoice) s_engine->setVoiceSpatialPosition(e.handle, p.x, p.y, p.z);
@@ -103,12 +106,19 @@ void SceneAudioSync::install(broaudio::Engine* engine) {
     s_engine = engine;
     s_emitters.clear();
     s_listeners.clear();
+    s_acousticsScene.reset();
+}
+
+void SceneAudioSync::setWorldAudio(WorldAudio* worldAudio) {
+    s_worldAudio = worldAudio;
 }
 
 void SceneAudioSync::shutdown() {
     s_engine = nullptr;
+    s_worldAudio = nullptr;
     s_emitters.clear();
     s_listeners.clear();
+    s_acousticsScene.reset();
 }
 
 void SceneAudioSync::sync(float dtSec) {
@@ -132,15 +142,23 @@ void SceneAudioSync::sync(float dtSec) {
         bromath::Vec3 eye = g->cameraEye();
         s_engine->setListenerPosition(eye.x, eye.y, eye.z);
         s_engine->setListenerOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+        float vel[3] = {0, 0, 0};
         if (dtSec > 1e-6f) {
             if (l.hasPrev) {
                 float inv = 1.0f / dtSec;
-                s_engine->setListenerVelocity((eye.x - l.prevEye.x) * inv,
-                                              (eye.y - l.prevEye.y) * inv,
-                                              (eye.z - l.prevEye.z) * inv);
+                vel[0] = (eye.x - l.prevEye.x) * inv;
+                vel[1] = (eye.y - l.prevEye.y) * inv;
+                vel[2] = (eye.z - l.prevEye.z) * inv;
+                s_engine->setListenerVelocity(vel[0], vel[1], vel[2]);
             }
             l.prevEye = eye;
             l.hasPrev = true;
+        }
+        if (s_worldAudio) {
+            const float ep[3] = {eye.x, eye.y, eye.z};
+            const float fp[3] = {fwd.x, fwd.y, fwd.z};
+            const float upv[3] = {up.x, up.y, up.z};
+            s_worldAudio->setListenerPose(ep, fp, upv, vel);
         }
         if (!hasActiveListener) {
             activeGraph = g;
@@ -234,6 +252,22 @@ void SceneAudioSync::bindAudioListenerToCamera(std::weak_ptr<scene::SceneGraph::
         l.token = token;
         s_listeners.push_back(l);
     }
+}
+
+void SceneAudioSync::setAcousticsScene(std::weak_ptr<scene::SceneGraph::LivenessToken> token) {
+    s_acousticsScene = std::move(token);
+}
+
+void SceneAudioSync::clearAcousticsScene() {
+    s_acousticsScene.reset();
+}
+
+scene::SceneGraph* SceneAudioSync::activeSceneGraph() {
+    if (auto t = s_acousticsScene.lock(); t && t->graph) return t->graph;
+    for (const auto& l : s_listeners) {
+        if (auto t = l.token.lock(); t && t->graph) return t->graph;
+    }
+    return nullptr;
 }
 
 } // namespace bro::engine

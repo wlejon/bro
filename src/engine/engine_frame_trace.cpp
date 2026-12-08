@@ -5,6 +5,7 @@
 // close the record with the flip it presented on.
 
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"
 #include "engine/app_runtime.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
@@ -41,9 +42,19 @@ void Engine::traceFrameBegin(double frameStart) {
     // presentation-time) fills in their vblanks after the fact, and is told
     // which frame the coming present belongs to.
     if (displayMode_ == DisplayMode::Windowed && window_) {
-        for (const platform::PresentedFrame& p : window_->takePresentedFrames())
-            if (p.presented) frameTrace_->notePresentation(p.tag, p.presentedMs, p.sequence, p.refreshMs);
-        if (vulkanSwapchain_) vulkanSwapchain_->setPresentTag(frameNumber_);
+        for (const platform::PresentedFrame& p : window_->takePresentedFrames()) {
+            if (p.presented) {
+                frameTrace_->notePresentation(p.tag, p.presentedMs, p.sequence, p.refreshMs);
+                if (audioTimeline_) audioTimeline_->notePresentation(p.tag, p.presentedMs);
+            }
+        }
+        if (vulkanSwapchain_) {
+            for (const auto& cp : vulkanSwapchain_->takeCompletedPresents()) {
+                frameTrace_->notePresentation(cp.tag, cp.completedMs, cp.presentId, 0.0);
+                if (audioTimeline_) audioTimeline_->notePresentation(cp.tag, cp.completedMs);
+            }
+            vulkanSwapchain_->setPresentTag(frameNumber_);
+        }
     }
 #ifdef __linux__
     if (auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr) {

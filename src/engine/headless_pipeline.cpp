@@ -9,6 +9,7 @@
 // loops on, presenting to the headless presenter's offscreen target.
 
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"
 #include "engine/frame_composite.h"
 #include "engine/app_runtime.h"
 #include "engine/frame_presenter.h"
@@ -35,8 +36,22 @@ constexpr double kHeadlessRefreshMs = 1000.0 / 60.0;
 }  // namespace
 
 Engine::PipelineRun Engine::runPipelineFrames(int frames, double stepMs) {
+    PipelineRunOptions opts;
+    opts.stepMs = stepMs;
+    return runPipelineFrames(frames, opts);
+}
+
+Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptions& opts) {
     PipelineRun run;
     if (displayMode_ != DisplayMode::Headless || frames <= 0) return run;
+
+    if (opts.realAudio || opts.audioLatencyMs > 0.0) {
+        configureHeadlessRealtimeAudio(opts.audioLatencyMs);
+    }
+    if (opts.gpuLatencyMs >= 0.0) {
+        audioTimeline().setInjectedGpuLatencyMs(opts.gpuLatencyMs);
+    }
+    const double stepMs = opts.stepMs;
 
     const bool startedHere = !headlessPipelineStarted_;
     if (startedHere) {
@@ -125,6 +140,13 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
             pipelineVblankMs_ = next;
         } else {
             pipelineVblankMs_ = now;
+        }
+        ++pipelineVblankSeq_;
+        if (frameTrace_) {
+            frameTrace_->notePresentation(frameNumber_, pipelineVblankMs_, pipelineVblankSeq_, kHeadlessRefreshMs);
+        }
+        if (audioTimeline_) {
+            audioTimeline_->notePresentation(frameNumber_, pipelineVblankMs_);
         }
     }
     return presented;

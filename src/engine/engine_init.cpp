@@ -1,5 +1,7 @@
 #include "engine/engine.h"
 #include "engine/app_runtime.h"
+#include "engine/audio_timeline.h"
+#include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
 #include "engine/dom_undo.h"
 #include "engine/frame_trace.h"
@@ -627,6 +629,7 @@ void Engine::construct(const EngineConfig& config) {
             auto& a = settings_->audio();
             float vol = a.muted ? 0.0f : a.masterVolume;
             audioEngine_->setMasterGain(vol);
+            audioEngine_->setOutputLatencyOffsetSeconds(a.outputLatencyOffsetMs * 1e-3);
         }
         if (category == "input" || category == "*") {
             auto& inpSettings = settings_->input();

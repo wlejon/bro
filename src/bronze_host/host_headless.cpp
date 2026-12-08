@@ -251,17 +251,23 @@ void installHeadlessGlobals(engine::Engine& engine) {
     regBoth("runFrames", ev::makeFunction(
         [&engine](Value, std::span<const Value> a) -> Value {
             const int n = a.empty() ? 1 : satCast<int>(ev::toDouble(a[0]));
-            double stepMs = 0.0;
+            engine::Engine::PipelineRunOptions opts;
             if (a.size() > 1 && ev::isObject(a[1])) {
                 const Value s = ev::getProperty(a[1], "stepMs");
-                if (!ev::isUndefined(s)) stepMs = ev::toDouble(s);
+                if (!ev::isUndefined(s)) opts.stepMs = ev::toDouble(s);
+                const Value ra = ev::getProperty(a[1], "realAudio");
+                if (!ev::isUndefined(ra)) opts.realAudio = ev::toBool(ra);
+                const Value al = ev::getProperty(a[1], "audioLatencyMs");
+                if (!ev::isUndefined(al)) opts.audioLatencyMs = ev::toDouble(al);
+                const Value gl = ev::getProperty(a[1], "gpuLatencyMs");
+                if (!ev::isUndefined(gl)) opts.gpuLatencyMs = ev::toDouble(gl);
             }
             engine::Engine::PipelineRun run;
             {
                 // The frames collect as a window's do (idle and pressure
                 // GC), not as frames under a host eval, which never do.
                 HostEvalSuspend frames;
-                run = engine.runPipelineFrames(n, stepMs);
+                run = engine.runPipelineFrames(n, opts);
             }
             drainMicrotasksAndLocalFetches();
             ev::Persistent o(ev::createObject());

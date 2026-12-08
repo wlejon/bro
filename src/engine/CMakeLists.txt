@@ -14,6 +14,12 @@ add_library(bro_engine STATIC
     agent_view.cpp
     view_document.cpp
     engine.cpp
+    audio_timeline.cpp
+    audio_materials.cpp
+    audio_emitter_manager.cpp
+    audio_acoustics.cpp
+    audio_dynamics_bridge.cpp
+    audio_replay.cpp
     scene_audio_sync.cpp
     engine_compositor.cpp
     engine_frame_composite.cpp

@@ -479,6 +479,8 @@ private:
     std::unique_ptr<OverlayManager> overlayMgr_;
     std::unique_ptr<Settings> settings_;
     std::unique_ptr<broaudio::Engine> audioEngine_;
+    std::unique_ptr<AudioTimeline> audioTimeline_;
+    std::unique_ptr<WorldAudio> worldAudio_;
     // The device opened on a thread at launch (beginAudioWarmup), taken by the
     // first audioEngine().
     std::future<std::unique_ptr<broaudio::Engine>> audioWarm_;
@@ -773,6 +775,7 @@ private:
     bool headlessPipelineStarted_ = false;  // its threads are up
     double pipelineStepMs_ = 0.0;           // > 0: stepped clock
     double pipelineVblankMs_ = 0.0;         // the last emulated vblank
+    uint64_t pipelineVblankSeq_ = 0;
     PipelineRun pipelineRun_;
     void installMainLoopWaker();
     void removeMainLoopWaker();

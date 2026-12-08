@@ -1,0 +1,382 @@
+/**
+ * @fileoverview bro.audio — Physical world audio: AV-sync timeline, physical
+ * material library & size laws, persistent excitation-driven emitters, Box3D /
+ * Solid physics bridge, GPU excitation streams (`std::audio`), world acoustics
+ * (graded occlusion, image-source early reflections, environment reverb), and
+ * deterministic offline capture & replay.
+ *
+ * Apps declare what objects are made of (`material: 'concrete' | 'steel' | ...`)
+ * and bind physics worlds or GPU excitation streams; the engine owns voice
+ * budgeting, virtualization, regional clustering, timing, and loudness.
+ *
+ * @example
+ * const ctx = new AudioContext();
+ * const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
+ * bro.audio.bindWorld(world);
+ * world.addBox({ position: [0, -0.5, 0], half: [10, 0.5, 10], mass: 0, material: 'concrete' });
+ * world.addBox({ position: [0, 3, 0], half: [0.4, 0.4, 0.4], mass: 4, material: 'steel' });
+ */
+
+/**
+ * Persistent physical sound emitter handle returned by `bro.audio.createEmitter`.
+ */
+class AudioEmitter {
+  /** @type {number} */
+  id = 0;
+
+  /**
+   * Inject a sample-timed physical excitation into this emitter's persistent voice.
+   * @param {'impact'|'slide'|'scrape'|'roll'|'fracture'|'break'|'blast'|number} kind
+   * @param {number} magnitude  Excitation intensity (>= 0).
+   * @param {{simTime?: number, contactHardness?: number, strikerMaterial?: string, point?: number[]}} [opts]
+   */
+  excite(kind, magnitude, opts) {}
+
+  /**
+   * Update emitter world position `[x, y, z]` and optional linear velocity `[vx, vy, vz]`.
+   * @param {number[]} position
+   * @param {number[]} [velocity]
+   */
+  setPose(position, velocity) {}
+
+  /**
+   * Change emitter material by name (updates resonant parameters live without resetting state).
+   * @param {string} material
+   */
+  setMaterial(material) {}
+
+  /**
+   * Update characteristic size (metres), shape class, and mass (kg).
+   * @param {number} size
+   * @param {'box'|'slab'|'rod'|'sphere'|'capsule'|'mesh'} [shape='box']
+   * @param {number} [mass=1]
+   */
+  setGeometry(size, shape, mass) {}
+
+  /**
+   * Current graded acoustic occlusion in `[0..1]` computed by world acoustics.
+   * @returns {number}
+   */
+  occlusion() {}
+
+  /**
+   * Current environment reverb send amount in `[0..1]`.
+   * @returns {number}
+   */
+  reverbSend() {}
+
+  /** Destroy this emitter and release its pooled voice slot. */
+  destroy() {}
+}
+
+/**
+ * One multi-buffered slot returned by `GpuAudioStream.beginSlot()`.
+ */
+class GpuAudioSlot {
+  /** @type {number} */
+  index = 0;
+  /** Device buffer for discrete excitation records (`rw_store<f32, 1>`). @type {object} */
+  ex = null;
+  /** Device buffer for header + 128 fixed-point cluster buckets (`rw_store<i32, 1>`). @type {object} */
+  exc = null;
+
+  /**
+   * Dispatch `k_audio_reset` on the active compute stream (main or inside
+   * `bro.kernel.background(...)`) to clear counters/clusters and upload the
+   * current listener position.
+   * @returns {boolean}
+   */
+  reset() {}
+}
+
+/**
+ * GPU simulation excitation stream created by `bro.audio.createGpuStream`.
+ * Runs dual top-K + 128-bucket cluster compaction on Vulkan and harvests
+ * asynchronously via `readLater` without stalling the frame.
+ */
+class GpuAudioStream {
+  /** @type {number} */
+  clock = 0;
+  /** @type {number} */
+  maxDiscrete = 2048;
+  /** @type {number} */
+  topK = 256;
+
+  /**
+   * Acquire a free slot from the 4-slot ring (`null` if all 4 are in flight).
+   * @returns {GpuAudioSlot|null}
+   */
+  beginSlot() {}
+
+  /**
+   * Compact `slot` (top-K discrete + fold runners-up into clusters) and queue
+   * an async host readback.
+   * @param {number|GpuAudioSlot} slot
+   * @returns {boolean}
+   */
+  submitSlot(slot) {}
+
+  /**
+   * Harvest any completed async readbacks into `WorldAudio` (also runs automatically each frame).
+   * @returns {number} Number of batches harvested.
+   */
+  poll() {}
+
+  /**
+   * Register persistent physical metadata for a GPU simulation body ID.
+   * @param {number} bodyId
+   * @param {{material?: string, size?: number, mass?: number, shape?: string}} info
+   */
+  setBodyInfo(bodyId, info) {}
+
+  /**
+   * Inherit material and metadata from `parentId` onto a newly fractured `childId`.
+   * @param {number} childId
+   * @param {number} parentId
+   * @param {{material?: string, size?: number, mass?: number, shape?: string}} [overrides]
+   * @returns {boolean} True when `parentId` was registered.
+   */
+  inheritBody(childId, parentId, overrides) {}
+
+  /**
+   * Stream throughput & energy-conservation telemetry.
+   * @returns {{submittedBatches: number, harvestedBatches: number, totalSubmittedGpu: number,
+   *            totalDiscreteHarvested: number, totalClusterEvents: number,
+   *            totalClusterBucketsUsed: number, totalClusterEnergy: number, trackedBodies: number}}
+   */
+  stats() {}
+
+  /** Release GPU buffers and owned emitters. */
+  destroy() {}
+}
+
+/**
+ * Engine-owned physical audio namespace (`bro.audio`).
+ */
+const bro_audio = {
+  // ── AV-Sync Timeline ───────────────────────────────────────────────────
+
+  /**
+   * Register a simulation draw clock with optional `simLead` (seconds) to cover
+   * async GPU readback latency.
+   * @param {string} name
+   * @param {{simLead?: number}|number} [opts]
+   * @returns {number} Clock ID.
+   */
+  registerClock(name, opts) {},
+
+  /** @param {number} clockId */
+  unregisterClock(clockId) {},
+
+  /**
+   * Publish the simulation time currently being drawn for `clockId`.
+   * @param {number} clockId
+   * @param {number} simTimeSeconds
+   */
+  setClockTime(clockId, simTimeSeconds) {},
+
+  /**
+   * Update the lead window (seconds) for `clockId`.
+   * @param {number} clockId
+   * @param {number} simLeadSeconds
+   */
+  setClockLead(clockId, simLeadSeconds) {},
+
+  /**
+   * List registered simulation draw clocks.
+   * @returns {Array<{id: number, name: string, simTime: number, simLead: number}>}
+   */
+  clocks() {},
+
+  /**
+   * Compute the exact engine audio sample to emit a sound stamped at `simTime`.
+   * @param {{clock?: number, simTime: number, distance?: number, speedOfSound?: number}} opts
+   * @returns {{emitSample: number, idealEmitSample: number, emitTime: number,
+   *            predictedDisplayMs: number, lateMs: number, hardwareFloorMs: number,
+   *            pipelineLateMs: number, eventId: number}|null}
+   */
+  scheduleTime(opts) {},
+
+  /**
+   * Recent AV-sync trace entries (up to `maxEntries`, default 256).
+   * @param {number} [maxEntries=256]
+   * @returns {Array<{eventId: number, clockId: number, targetFrame: number, simTime: number,
+   *                  predictedDisplayMs: number, actualDisplayMs: number, distanceM: number,
+   *                  propagationDelayMs: number, idealEmitSample: number, actualEmitSample: number,
+   *                  earOffsetMs: number, hardwareFloorMs: number, lateMs: number, pipelineLateMs: number}>}
+   */
+  syncTrace(maxEntries) {},
+
+  /** Clear recorded AV-sync trace entries and latency histograms. */
+  clearSyncTrace() {},
+
+  /**
+   * Aggregate AV-sync telemetry & lateness histograms.
+   * @returns {{totalScheduled: number, lateEvents: number, pipelineLateEvents: number,
+   *            lastDisplayLeadMs: number, lastTotalAudioLatencyMs: number,
+   *            injectedGpuLatencyMs: number, lateHist: object, pipelineLateHist: object}}
+   */
+  timelineStats() {},
+
+  // ── Physical Materials & Emitters ──────────────────────────────────────
+
+  /**
+   * Register or override a physical acoustic material (optionally inheriting from `base`).
+   * Built-ins: `'concrete'`, `'stone'`, `'steel'`, `'sheet_metal'`, `'glass'`,
+   * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`.
+   * @param {string} name
+   * @param {{base?: string, hardness?: number, density?: number, baseFreqHz?: number,
+   *          damping?: number, loudnessDb?: number, modalWeight?: number,
+   *          transientWeight?: number, transientCutoffHz?: number,
+   *          scrapeCutoffHz?: number, scrapeQ?: number, rollCutoffHz?: number,
+   *          fractureCutoffHz?: number}} desc
+   * @returns {number} Material ID.
+   */
+  registerMaterial(name, desc) {},
+
+  /** @returns {string[]} Registered material names. */
+  materials() {},
+
+  /**
+   * Create a persistent physical sound emitter.
+   * @param {{material?: string, size?: number, mass?: number,
+   *          shape?: 'box'|'slab'|'rod'|'sphere'|'capsule'|'mesh',
+   *          position?: number[], velocity?: number[], clock?: number}} [opts]
+   * @returns {AudioEmitter|null}
+   */
+  createEmitter(opts) {},
+
+  // ── Physics & GPU Simulation Bridges ───────────────────────────────────
+
+  /**
+   * Automatically map Box3D contacts (impacts, sliding, rolling) and Structure
+   * fractures from `world` into physical audio excitations.
+   * @param {object} world  `bro.dynamics.World`
+   * @param {{clock?: number}} [opts]
+   * @returns {boolean}
+   */
+  bindWorld(world, opts) {},
+
+  /** @param {object} world */
+  unbindWorld(world) {},
+
+  /**
+   * Automatically map `bro.dynamics.Solid` contacts and joint fractures into audio.
+   * @param {object} solid  `bro.dynamics.Solid`
+   * @param {{clock?: number}} [opts]
+   * @returns {boolean}
+   */
+  bindSolid(solid, opts) {},
+
+  /** @param {object} solid */
+  unbindSolid(solid) {},
+
+  /**
+   * Assign or change the physical material of a body in a `World` or `Solid`.
+   * @param {object} worldOrSolid
+   * @param {number} bodyId
+   * @param {string} material
+   */
+  setBodyMaterial(worldOrSolid, bodyId, material) {},
+
+  /**
+   * Assign or change the physical material of a `bro.dynamics.Structure`.
+   * @param {object} structure
+   * @param {string} material
+   */
+  setStructureMaterial(structure, material) {},
+
+  /**
+   * Create a GPU excitation stream for `brokernel` simulations importing `std::audio`.
+   * @param {{clock?: number, maxDiscrete?: number, topK?: number,
+   *          clusterCellSize?: number, minAudible?: number,
+   *          smallClusterThreshold?: number}} [opts]
+   * @returns {GpuAudioStream|null}
+   */
+  createGpuStream(opts) {},
+
+  // ── World Acoustics ────────────────────────────────────────────────────
+
+  /**
+   * Bind a `SceneGraph` for graded BVH occlusion, image-source early reflections,
+   * and environment reverb probing.
+   * @param {object} scene
+   * @returns {boolean}
+   */
+  bindScene(scene) {},
+
+  /** Unbind the explicitly bound acoustics scene. */
+  unbindScene() {},
+
+  /**
+   * Provide (or clear with `null`) a coarse 3D occupancy grid (e.g. from a GPU sim)
+   * for occlusion and reflection rays.
+   * @param {{origin: number[], cellSize: number, dims: number[], data: Uint8Array|number[]}|null} grid
+   * @returns {boolean}
+   */
+  setOccupancyGrid(grid) {},
+
+  /**
+   * Configure world acoustics ray budget and reflection/reverb scaling.
+   * @param {{enabled?: boolean, rayBudget?: number, reflectionGain?: number,
+   *          reverbGain?: number, maxReflectionDistance?: number}} opts
+   */
+  setAcoustics(opts) {},
+
+  /**
+   * Current world acoustics state and per-frame raycast telemetry.
+   * @returns {{enabled: boolean, environment: 'open'|'street_canyon'|'interior',
+   *            reverbSend: number, raysCastLastFrame: number,
+   *            activeReflectionTaps: number, meanOcclusion: number}}
+   */
+  acousticsStats() {},
+
+  // ── Budgeting, Listener & Deterministic Replay ─────────────────────────
+
+  /**
+   * Configure engine-owned voice, CPU, and clustering budgets.
+   * @param {{maxVoices?: number, maxClusters?: number, cpuShare?: number,
+   *          clusterCellSize?: number, clusterDistance?: number, maxDistance?: number}} opts
+   */
+  setBudget(opts) {},
+
+  /**
+   * Set listener pose `[x, y, z]`, forward, up, and optional velocity.
+   * @param {number[]} position
+   * @param {number[]} [forward]
+   * @param {number[]} [up]
+   * @param {number[]} [velocity]
+   */
+  setListener(position, forward, up, velocity) {},
+
+  /**
+   * Live emitter manager & voice budget telemetry.
+   * @returns {{activeVoices: number, virtualEmitters: number, clusteredVoices: number,
+   *            totalEmitters: number, droppedExcitations: number, pooledSlots: number,
+   *            promotedFromVirtual: number, estimatedCpuLoad: number,
+   *            buses: {impacts: number, continuous: number, fracture: number, clusters: number, reverb: number}}}
+   */
+  stats() {},
+
+  /** Begin recording all physical excitations into a deterministic replay capture. */
+  startCapture() {},
+
+  /**
+   * Stop recording and return the captured excitation stream.
+   * @returns {{startSimTime: number, listener: number[], events: Array<object>}}
+   */
+  stopCapture() {},
+
+  /**
+   * Deterministically render a captured excitation stream offline to mono PCM
+   * (directly scorable by `bro.ear.measure` / CLAP).
+   * @param {{startSimTime: number, listener: number[], events: Array<object>}} capture
+   * @param {{duration?: number, sampleRate?: number, speedOfSound?: number,
+   *          refDistance?: number, compiled?: boolean, listener?: number[]}} [opts]
+   * @returns {{samples: Float32Array, sampleRate: number, channels: number}|null}
+   */
+  renderReplay(capture, opts) {},
+};
+
+/** @namespace bro */
+bro.audio = bro_audio;

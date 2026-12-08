@@ -1,4 +1,6 @@
 #include "engine/engine.h"
+#include "engine/audio_timeline.h"
+#include "engine/audio_emitter_manager.h"
 #include "engine/inspector.h"
 #include "engine/inspector_highlight.h"
 #include "engine/key_mapping.h"
@@ -680,10 +682,45 @@ broaudio::Engine* Engine::audioEngine() {
         if (settings_) {
             const auto& audio = settings_->audio();
             audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
+            audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
         }
         if (clock_.paused()) audioEngine_->setMasterPaused(true);
     }
     return audioEngine_.get();
+}
+
+AudioTimeline& Engine::audioTimeline() {
+    if (!audioTimeline_) audioTimeline_ = std::make_unique<AudioTimeline>();
+    return *audioTimeline_;
+}
+
+WorldAudio& Engine::worldAudio() {
+    if (!worldAudio_) worldAudio_ = std::make_unique<WorldAudio>();
+    SceneAudioSync::setWorldAudio(worldAudio_.get());
+    return *worldAudio_;
+}
+
+void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
+    if (displayMode_ != DisplayMode::Headless) return;
+    if (audioEngine_) {
+        audioEngine_->shutdown();
+        audioEngine_.reset();
+    }
+    audioEngine_ = std::make_unique<broaudio::Engine>();
+    broaudio::AudioDeviceConfig cfg = audioDeviceConfig();
+    cfg.backend = broaudio::AudioBackendKind::Null;
+    cfg.periodFrames = 128;
+    cfg.simulatedLatencySeconds = simulatedLatencyMs > 0.0 ? simulatedLatencyMs * 1e-3 : 0.0;
+    if (!audioEngine_->init(cfg)) {
+        audioEngine_->initHeadless();
+    }
+    SceneAudioSync::install(audioEngine_.get());
+    if (settings_) {
+        const auto& audio = settings_->audio();
+        audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
+        audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
+    }
+    if (clock_.paused()) audioEngine_->setMasterPaused(true);
 }
 
 broaudio::AudioDeviceConfig Engine::audioDeviceConfig() const {

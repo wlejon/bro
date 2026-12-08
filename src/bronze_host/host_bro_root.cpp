@@ -209,7 +209,7 @@ void markAvailableNamespaces() {
         "tile_world", "animation", "mic", "conf", "themes", "keys", "search",
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
-        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics",
+        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;
