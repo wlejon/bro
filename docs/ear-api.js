@@ -20,6 +20,8 @@
  *                                         sounds like, with the contact, modes and notes
  *   bro.ear.check(clip, reference, opts?) how a clip differs from a reference, event
  *                                         against event, scaled by audibility
+ *   bro.ear.cues(clip, opts?)             material (loss factor), modes vs formants,
+ *                                         pitch glide, bounce timing vs levels
  *   bro.ear.loudness(clip, opts?)         loudness in sone / phon (ISO 532-1, stationary
  *                                         and time-varying) and sharpness in acum (DIN 45692)
  *   bro.ear.cochleagram(clipOrClips, opts?)  a picture shaped like hearing: specific
@@ -591,6 +593,62 @@ bro.ear.reference = function(spec) {};
  *   if (c.audible) console.log(c.text);  // e.g. "[5.4] 63 Hz octave -3 dB vs -24 dB of the event: 22 dB too strong"
  */
 bro.ear.check = function(clip, reference, opts) {};
+
+/**
+ * @typedef {Object} EarCuesPartial
+ * @property {number} freqHz
+ * @property {number} t60          seconds to fall 60 dB
+ * @property {number} lossFactor   2.2 / (freqHz · t60)
+ * @property {number} levelDb      its peak, dB under the event's strongest partial
+ */
+
+/**
+ * @typedef {Object} EarCuesBounce
+ * @property {number} time              its onset, s
+ * @property {number} peakDb            its peak, dBFS
+ * @property {number} gapBefore         since the previous hit's onset, s (0 for the first)
+ * @property {number} impliedSpeed      m/s into this hit by gravity (g · gap / 2); 0 for the first
+ * @property {number} impliedHeight     m, the rebound height that flight means
+ * @property {number} levelChangeDb     its peak against the previous hit's
+ * @property {number} expectedChangeDb  20·log10 of the speed ratio (0 before the third hit)
+ */
+
+/**
+ * @typedef {Object} EarCues
+ * @property {EarCuesPartial[]} partials  ringing partials of the loudest event within 40 dB of its strongest
+ * @property {number} lossFactor          their level-weighted median; 0 when nothing rings long enough
+ * @property {string} material            'metal or glass' (< 0.002), 'stone or ceramic' (< 0.01), 'wood' (< 0.03), 'plastic or rubber', or ''
+ * @property {number} resonantShare       0..1: the body's energy (5–150 ms after onset) in bins 10 dB over the third-octave median
+ * @property {number} resonanceBands      separate narrow peaks 15 dB over that median, within 30 dB of the strongest
+ * @property {number[]} resonanceHz       their frequencies, strongest first
+ * @property {{freqHz:number, prominenceDb:number}[]} formants  broad peaks of the third-octave envelope 4 dB or more over its two-octave trend, most prominent first
+ * @property {number} glideOctaves        the dominant frequency's drift over the first 80 ms (while within 20 dB of the loudest frame)
+ * @property {number} glideStartHz
+ * @property {number} glideEndHz
+ * @property {EarCuesBounce[]} bounces    every event, in time order
+ * @property {number} impliedRestitution  median ratio of successive gaps (0 with fewer than three hits)
+ * @property {number} bounceMismatchDb    rms of levelChangeDb − expectedChangeDb from the third hit on (0 if too few)
+ * @property {string} text                a few lines in words
+ */
+
+/**
+ * Cues listeners use to tell what made an impact, read straight off the
+ * clip with no physical model: the loss factor of each ringing partial
+ * (material), narrow modes against broad formants against a smooth
+ * spectrum (something ringing, a hollow or cupped colour, a solid stop),
+ * a pitch glide in the first 80 ms, and for several hits, the speeds and
+ * restitution their timing implies under gravity against how their
+ * levels fall.
+ * @param {EarClip} clip
+ * @param {{sampleRate?: number}} [opts]  the rate of a bare sample array
+ * @returns {EarCues}
+ *
+ * @example
+ *   console.log(bro.ear.cues('sfx/stone_drop.wav').text);
+ *   // material: loss factor 0.0036 over 5 ringing partials, like stone or ceramic
+ *   // resonances: 11% of the body in narrow peaks, 4 separate bands (...): no narrow modes
+ */
+bro.ear.cues = function(clip, opts) {};
 
 // ── bro.ear.loudness / cochleagram — hearing models ─────────────────────────
 //
