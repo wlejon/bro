@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 
 namespace bro::engine {
 
@@ -27,7 +28,18 @@ const char* kModalBodyGraphJson = R"({
             { "node": "imp",   "weight": 0.35 }
         ] },
         "impShp":   { "type": "shaper", "mode": "tanh", "input": "impMix", "drive": 1.35 },
-        "res": { "type": "resonator", "input": "impShp", "freq": 420, "modes": [
+        "hit":      { "type": "excite", "channel": "impact", "attack": 0.00002, "decay": 0.0002 },
+        "hitLp":    { "type": "filter", "mode": "lowpass", "input": "hit", "cutoff": 3000, "q": 0.85 },
+        "resIn":    { "type": "mix", "inputs": [
+            { "node": "hitLp",  "weight": 0.3 },
+            { "node": "impShp", "weight": 0.1 },
+            { "node": "imp",    "weight": 0.4 }
+        ] },
+        "impTr":    { "type": "mix", "inputs": [
+            { "node": "hitLp",  "weight": 0.3 },
+            { "node": "impLp",  "weight": 0.6 }
+        ] },
+        "res": { "type": "resonator", "input": "resIn", "freq": 420, "modes": [
             { "ratio": 1.00, "decay": 0.22, "gain": 0.65 },
             { "ratio": 1.58, "decay": 0.16, "gain": 0.48 },
             { "ratio": 2.31, "decay": 0.11, "gain": 0.34 },
@@ -50,7 +62,7 @@ const char* kModalBodyGraphJson = R"({
         "frBp":  { "type": "filter", "mode": "bandpass", "input": "frSrc", "cutoff": 2400, "q": 1.3 },
         "out": { "type": "mix", "inputs": [
             { "node": "res",   "weight": 0.75 },
-            { "node": "impLp", "weight": 0.45 },
+            { "node": "impTr", "weight": 0.45 },
             { "node": "slBp",  "weight": 0.55 },
             { "node": "rlLp",  "weight": 0.55 },
             { "node": "frBp",  "weight": 0.70 }
@@ -78,11 +90,17 @@ const char* kMasonryBodyGraphJson = R"({
         ] },
         "impBurst": { "type": "mul", "a": "impTex", "b": "imp" },
         "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 2400, "q": 0.7 },
-        "subSrc":   { "type": "mul", "a": "nb", "b": "imp" },
+        "hit":      { "type": "excite", "channel": "impact", "attack": 0.00002, "decay": 0.0002 },
+        "hitLp":    { "type": "filter", "mode": "lowpass", "input": "hit", "cutoff": 2400, "q": 0.7 },
+        "resIn":    { "type": "mix", "inputs": [
+            { "node": "hitLp", "weight": 0.3 },
+            { "node": "impLp", "weight": 0.1 }
+        ] },
+        "subSrc":   { "type": "mix", "inputs": [ { "node": "hit", "weight": 0.5 } ] },
         "subLp":    { "type": "filter", "mode": "lowpass", "input": "subSrc", "cutoff": 160, "q": 0.8 },
         "subShp":   { "type": "shaper", "mode": "tanh", "input": "subLp", "drive": 2.2 },
         "subHp":    { "type": "filter", "mode": "highpass", "input": "subShp", "cutoff": 32, "q": 0.707 },
-        "res": { "type": "resonator", "input": "impLp", "freq": 280, "modes": [
+        "res": { "type": "resonator", "input": "resIn", "freq": 280, "modes": [
             { "ratio": 1.00, "decay": 0.045, "gain": 0.50 },
             { "ratio": 1.48, "decay": 0.032, "gain": 0.38 },
             { "ratio": 2.13, "decay": 0.024, "gain": 0.28 },
@@ -127,8 +145,11 @@ const char* kSheetBodyGraphJson = R"({
         "np":  { "type": "noise", "color": "pink" },
         "impBurst": { "type": "mul", "a": "nw", "b": "imp" },
         "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 6500, "q": 0.9 },
+        "hit":      { "type": "excite", "channel": "impact", "attack": 0.00002, "decay": 0.0002 },
+        "hitLp":    { "type": "filter", "mode": "lowpass", "input": "hit", "cutoff": 6500, "q": 0.9 },
         "resIn":    { "type": "mix", "inputs": [
-            { "node": "impLp", "weight": 0.85 },
+            { "node": "hitLp", "weight": 0.3 },
+            { "node": "impLp", "weight": 0.1 },
             { "node": "imp",   "weight": 0.45 }
         ] },
         "res": { "type": "resonator", "input": "resIn", "freq": 310, "gain": 0.08, "modes": [
@@ -176,8 +197,11 @@ const char* kBrittleBodyGraphJson = R"({
         "np":  { "type": "noise", "color": "pink" },
         "impBurst": { "type": "mul", "a": "nw", "b": "imp" },
         "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 11000, "q": 0.9 },
+        "hit":      { "type": "excite", "channel": "impact", "attack": 0.00002, "decay": 0.0002 },
+        "hitLp":    { "type": "filter", "mode": "lowpass", "input": "hit", "cutoff": 11000, "q": 0.9 },
         "resIn":    { "type": "mix", "inputs": [
-            { "node": "impLp", "weight": 0.85 },
+            { "node": "hitLp", "weight": 0.3 },
+            { "node": "impLp", "weight": 0.1 },
             { "node": "imp",   "weight": 0.35 }
         ] },
         "res": { "type": "resonator", "input": "resIn", "freq": 1150, "modes": [
@@ -234,6 +258,18 @@ const char* kCanonicalClusterGraphJson = R"({
     },
     "output": "out"
 })";
+
+// The synth's pink noise (Paul Kellet's filter on uniform noise, times 0.11) against
+// its white noise, in amplitude at `hz` (48 kHz).
+float pinkGain(float hz) {
+    const double w = 2.0 * 3.14159265358979 * hz / 48000.0;
+    const std::complex<double> zi = std::polar(1.0, -w);  // z^-1
+    const double a[6] = {0.99886, 0.99332, 0.96900, 0.86650, 0.55000, -0.7616};
+    const double b[6] = {0.0555179, 0.0750759, 0.1538520, 0.3104856, 0.5329522, -0.0168980};
+    std::complex<double> h = 0.5362 + 0.115926 * zi;
+    for (int i = 0; i < 6; ++i) h += b[i] / (1.0 - a[i] * zi);
+    return static_cast<float>(0.11 * std::abs(h));
+}
 
 std::array<float, kMaterialModeCount> shapeRatioMultipliers(dynamics::BodyShape shape) {
     switch (shape) {
@@ -636,6 +672,45 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     pushParam(g, t, "impLp.cutoff", transientCut);
     pushParam(g, t, "res.freq", freq);
 
+    // The modes ring from the contact force: a pulse, the same on every hit, through
+    // the transient's lowpass (its own corner an octave above it). A noise burst of
+    // the impact's length (weight 0.85, uniform noise of sd 0.577) gave each mode
+    // this energy on average, but as a draw with two degrees of freedom: one seed's
+    // hit came out 10 dB louder than another's. The pulse carries that average
+    // energy (matched below its corner at 48 kHz: A tau sr = 0.49 sqrt(sr D / 2));
+    // a quieter burst stays for texture.
+    const float hitTau = std::clamp(1.0f / (6.2831853f * 2.0f * transientCut), 0.00002f, 0.001f);
+    pushParam(g, t, "hit.decay", hitTau);
+    // Masonry's burst was pink noise and sheet's modes feed a fold that multiplies
+    // their highs, so the pulse that replaces their bursts is darker there.
+    const bool darkHit = m.archetype == AudioMaterialArchetype::Masonry || m.archetype == AudioMaterialArchetype::Sheet;
+    pushParam(g, t, "hitLp.cutoff", (darkHit ? 0.4f : 0.7f) * transientCut);
+    // (Sheet's fold grows faster than its drive, so its pulse is matched lower.)
+    float hitArea = (m.archetype == AudioMaterialArchetype::Sheet ? 0.25f : 0.49f) *
+                    std::sqrt(impDecay / (2.0f * 48000.0f));
+    if (m.archetype == AudioMaterialArchetype::Masonry) {
+        // Masonry's burst was pink noise (weight 0.85) plus crackle grains (weight
+        // 0.65, rate lambda, amplitude 1 - 0.75 u so mean square 0.4375, each a decay
+        // of time constant L = 4.5 ms / 6.9): their mean energy at the lowest mode.
+        const float pink = 0.49f * pinkGain(freq);
+        const float lambda = std::clamp(m.crackleRateHz * 1.4f, 40.0f, 260.0f);
+        const float L = 0.0045f / 6.9078f;
+        const float wL = 6.2831853f * freq * L;
+        const float grains = 0.65f * 0.65f * lambda * 0.4375f * L * L / (1.0f + wL * wL);
+        hitArea = std::sqrt(impDecay / 2.0f * (pink * pink / 48000.0f + grains));
+    }
+    pushParam(g, t, "resIn.inputs.0.weight", hitArea / hitTau);
+    // The modal graph's directly heard click: 64% of the burst's energy as the pulse,
+    // 36% left as noise (burst sd 0.577, weight 0.6).
+    pushParam(g, t, "impTr.inputs.0.weight", 0.8f * 0.577f * std::sqrt(impDecay / (2.0f * 48000.0f)) / hitTau);
+    // Masonry's thump is the same pulse through its own lowpass, at the energy the
+    // brown-noise burst it replaces passed through it (that noise's value at the
+    // moment of the hit was a random offset, so the thump was a draw too). The
+    // noise (sd 0.46, corner 15 Hz) lies almost wholly under the lowpass, spread
+    // over about 1.1 fc: A tau = 0.46 sqrt(D / (4.4 fc)).
+    const float subCut = std::clamp(freq * 0.62f, 70.0f, 320.0f);
+    pushParam(g, t, "subSrc.inputs.0.weight", 0.46f * std::sqrt(impDecay / (4.4f * subCut)) / hitTau);
+
     const auto shapeMul = shapeRatioMultipliers(shape);
     for (int i = 0; i < kMaterialModeCount; ++i) {
         const float ratio = m.modeRatios[static_cast<size_t>(i)] * shapeMul[static_cast<size_t>(i)];
@@ -665,7 +740,7 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
         pushParam(g, t, "slImp.rate", std::clamp(45.0f + 55.0f * H, 20.0f, 140.0f));
         break;
     case AudioMaterialArchetype::Masonry:
-        pushParam(g, t, "subLp.cutoff", std::clamp(freq * 0.62f, 70.0f, 320.0f));
+        pushParam(g, t, "subLp.cutoff", subCut);
         pushParam(g, t, "subShp.drive", 1.2f + 2.4f * nl);
         pushParam(g, t, "impImp.rate", std::clamp(m.crackleRateHz * 1.4f, 40.0f, 260.0f));
         pushParam(g, t, "frImp.rate", std::clamp(m.crackleRateHz / std::pow(sz, 0.2f), 30.0f, 220.0f));

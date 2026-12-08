@@ -50,6 +50,16 @@ console.log('steel peak', steelHit1m.m.peakDb.toFixed(1), 'hushed peak', hushedH
 assert(hushedHit1m.m.peakDb < steelHit1m.m.peakDb - 50,
     'loudnessDb -60 must take more than 50 dB off steel (' + steelHit1m.m.peakDb + ' vs ' + hushedHit1m.m.peakDb + ')');
 
+// The same strike on fresh emitters (each voice seeded by its emitter id) comes out at
+// the same level: the modes ring from a fixed contact pulse, not a noise draw.
+for (const material of ['stone', 'concrete', 'steel', 'sheet_metal', 'wood', 'glass', 'plastic']) {
+    const levels = [];
+    for (let k = 0; k < 8; ++k) levels.push(measureSizeHit(material, 0.68).m.loudness);
+    const span = Math.max(...levels) - Math.min(...levels);
+    console.log(material + ' level span over 8 seeds: ' + span.toFixed(2) + ' dB');
+    assert(span < 2.5, material + ': identical strikes on fresh emitters must agree within 2.5 dB (span ' + span.toFixed(2) + ')');
+}
+
 // 3. Pairwise contact hardness in Box3D World (no app sound-event code!)
 function runDrop(strikerMat) {
     const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
