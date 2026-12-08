@@ -533,8 +533,9 @@ float measureReferenceGain(std::shared_ptr<const broaudio::SynthGraph> graph,
     const float refDb = std::isfinite(meas.loudness)
                             ? static_cast<float>(meas.loudness)
                             : (meas.rmsDb > -90.0 ? static_cast<float>(meas.rmsDb) : -24.0f);
-    const float targetDb = -18.0f + loudnessDb;
-    const float diffDb = std::clamp(targetDb - refDb, -24.0f, 24.0f);
+    // The measured correction is bounded (a graph measured far off is not trusted past
+    // 24 dB); the material's own offset applies whole, so a very low one silences it.
+    const float diffDb = std::clamp(-18.0f - refDb, -24.0f, 24.0f) + loudnessDb;
     float gain = std::pow(10.0f, diffDb / 20.0f);
     // Preserve headroom below the -6 dBFS (0.5012) master safety limiter so clean
     // impacts stay uncrushed and the limiter acts strictly as an extreme safety net.

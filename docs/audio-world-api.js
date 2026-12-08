@@ -276,7 +276,8 @@ const bro_audio = {
   /**
    * Register or override a physical acoustic material (optionally inheriting from `base`).
    * Built-ins: `'concrete'`, `'stone'`, `'steel'`, `'sheet_metal'`, `'glass'`,
-   * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`.
+   * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`. `loudnessDb` is the material's
+   * level at 1 m against the others, applied whole: -120 silences its bodies.
    * @param {string} name
    * @param {{base?: string, archetype?: 'modal'|'masonry'|'sheet'|'brittle',
    *          hardness?: number, density?: number, baseFreqHz?: number,

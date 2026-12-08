@@ -41,6 +41,15 @@ assert(smallSteel.m.centroidHz > largeSteel.m.centroidHz * 2.5,
 assert(largeSteel.m.tailTime > smallSteel.m.tailTime * 1.8,
     '4.0m steel tailTime must be >1.8x 0.4m steel (' + largeSteel.m.tailTime + ' vs ' + smallSteel.m.tailTime + ')');
 
+// loudnessDb applies whole, past the calibration's +/-24 dB bound: 62 dB under steel
+// (whose own is +2) leaves the same hit more than 50 dB quieter.
+bro.audio.registerMaterial('steel_hushed', { base: 'steel', loudnessDb: -60 });
+const steelHit1m = measureSizeHit('steel', 1.0);
+const hushedHit1m = measureSizeHit('steel_hushed', 1.0);
+console.log('steel peak', steelHit1m.m.peakDb.toFixed(1), 'hushed peak', hushedHit1m.m.peakDb.toFixed(1));
+assert(hushedHit1m.m.peakDb < steelHit1m.m.peakDb - 50,
+    'loudnessDb -60 must take more than 50 dB off steel (' + steelHit1m.m.peakDb + ' vs ' + hushedHit1m.m.peakDb + ')');
+
 // 3. Pairwise contact hardness in Box3D World (no app sound-event code!)
 function runDrop(strikerMat) {
     const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
