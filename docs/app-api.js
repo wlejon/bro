@@ -310,6 +310,43 @@ bro.app.removeEventListener = function(type, listener) {};
 /** One handler, alongside the listeners. @type {?function(AppInstanceEvent): void} */
 bro.app.oninstance;
 
+/**
+ * Give the instance channel up: later launches stop coming here and open a
+ * window of their own (the first of them takes the channel). For an app that
+ * lets a person keep one window to itself. singleInstance reads false after.
+ * @example
+ *   lock.onclick = () => locked ? bro.app.claimInstance() : bro.app.releaseInstance();
+ */
+bro.app.releaseInstance = function() {};
+
+/**
+ * Take the instance channel back, handing nothing to anybody. True when this
+ * process now holds it (or already did); false when another instance does —
+ * one launched while this one had let go — and in a process that had no
+ * channel at launch (an app that is not single-instance; headless without
+ * --single-instance). Asking again later (on focus, say) takes it once that
+ * instance has gone.
+ * @returns {boolean}
+ */
+bro.app.claimInstance = function() {};
+
+// ── Files ────────────────────────────────────────────────────────────────────
+
+/**
+ * Show a file where it lives: the system's file browser opened on its folder
+ * with the file selected — Finder on macOS, Explorer on Windows, the
+ * freedesktop FileManager1 browser on Linux (else `xdg-open` on the folder). A
+ * folder is shown itself. Needs the `files` capability. False when the path
+ * does not exist or nothing could be started; headless starts nothing and
+ * records the path (`revealedPaths()`, docs/headless.md). To open a file with
+ * its default application instead, `window.open` a `file://` URL.
+ * @param {string} path
+ * @returns {boolean}
+ * @example
+ *   bro.app.revealPath('/home/me/renders/cut.mp4');
+ */
+bro.app.revealPath = function(path) {};
+
 // ── Permissions ──────────────────────────────────────────────────────────────
 
 /**

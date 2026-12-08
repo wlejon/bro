@@ -48,6 +48,11 @@ Value makeBroAppValue();
 // What bro.app.open was asked to start, oldest first (headless openedApps()).
 Value appOpenRecordsValue();
 void clearAppOpenRecords();
+// bro.app.releaseInstance / claimInstance / revealPath (host_app_instance.cpp),
+// installed on bro.app by makeBroAppValue; revealPath's headless record.
+void installAppInstanceDefs(bronze::embed::ObjectBuilder& o);
+Value revealRecordsValue();
+void clearRevealRecords();
 
 // Stubs for unavailable / compiled-out subsystems (host_bro_root.cpp)
 Value makeUnavailableNamespace(const std::string& name, const std::string& flag);

@@ -22,11 +22,14 @@ declare namespace bro {
   };
   export const app: {
     addEventListener: any;
+    claimInstance: any;
     find: any;
     open: any;
+    releaseInstance: any;
     reloadModule: any;
     removeEventListener: any;
     requestPermission: any;
+    revealPath: any;
     schedule: any;
     scheduled: any;
     spawn: any;

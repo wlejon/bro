@@ -1,3 +1,4 @@
+| `revealedPaths([{ clear }])` | The paths `bro.app.revealPath` was asked to show, oldest first; headless opens no file browser. `{ clear: true }` also forgets them. |
 # bro-headless
 
 Headless mode for bro runs the full engine pipeline (GPU rendering, real fonts, WebGL) without a visible window. Driven entirely by JavaScript: write test scripts, automate screenshots, and manipulate the DOM using the same language your apps are written in.

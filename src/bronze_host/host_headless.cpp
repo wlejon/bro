@@ -350,6 +350,21 @@ void installHeadlessGlobals(engine::Engine& engine) {
             return v;
         }, 1, "openedApps"));
 
+    // 6c2. revealedPaths(): the paths bro.app.revealPath was asked to show
+    // (headless opens no file browser), oldest first. revealedPaths({ clear:
+    // true }) also forgets them.
+    regBoth("revealedPaths", ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value {
+            const bool clear = !a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "clear"));
+            Value v = revealRecordsValue();
+            if (clear) {
+                ev::Persistent keep(v);
+                clearRevealRecords();
+                return keep.get();
+            }
+            return v;
+        }, 1, "revealedPaths"));
+
     // 6d. notifications(): the desktop notifications the page posted
     // (Notification, bro.window.notify), which headless records and does not
     // show: [{ id, title, body, icon, silent, timeout, replacesId, appId,

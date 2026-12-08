@@ -64,6 +64,11 @@ InstanceClaim claimSingleInstance(const EngineConfig& config, const std::string&
 /// launch becomes the primary. A no-op when nothing holds a channel.
 void releaseSingleInstance();
 
+/// Take the channel again after `releaseSingleInstance`, without handing
+/// anything to an owner: true when this process now holds it (or already did),
+/// false when another instance does. bro.app.claimInstance.
+bool reclaimSingleInstance();
+
 /// Where a handed-off launch goes. Called on the main thread from the frame
 /// loop's desktop pump; launches that arrive before a handler is set are
 /// queued and delivered when it is. Pass nullptr to queue again.

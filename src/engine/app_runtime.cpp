@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -152,7 +154,33 @@ void setCurrentAppLogFile(const std::string& path) { info().logFile = path; }
 
 void setCurrentAppExecutable(const std::string& path) { info().executable = path; }
 
+namespace {
+bool& claimedAtLaunch() {
+    static bool claimed = false;
+    return claimed;
+}
+}  // namespace
+
+namespace {
+// The app's channel. **Under a scratch profile (BRO_APP_HOME) it is that
+// profile's own**: a profile is a separate world for an app — its settings,
+// data and installed apps — and a test or a second copy run under one handed
+// its launch to the person's real window and exited.
+std::string instanceChannel(const std::string& appId) {
+    std::string channel = "app-" + (appId.empty() ? std::string("app") : appId);
+    if (const char* home = std::getenv("BRO_APP_HOME"); home && *home) {
+        uint64_t h = 1469598103934665603ull;  // FNV-1a: short, stable, a name
+        for (const unsigned char c : std::string(home)) h = (h ^ c) * 1099511628211ull;
+        char buf[24];
+        std::snprintf(buf, sizeof buf, "-%016llx", static_cast<unsigned long long>(h));
+        channel += buf;
+    }
+    return channel;
+}
+}  // namespace
+
 InstanceClaim claimSingleInstance(const EngineConfig& config, const std::string& launchNotification) {
+    claimedAtLaunch() = true;
     std::vector<std::string> msg;
     msg.reserve(config.appArgs.size() + 4);
     msg.emplace_back(kInstanceTag);
@@ -161,11 +189,23 @@ InstanceClaim claimSingleInstance(const EngineConfig& config, const std::string&
     msg.push_back(launchNotification);
     msg.insert(msg.end(), config.appArgs.begin(), config.appArgs.end());
 
-    const std::string channel = "app-" + (config.appId.empty() ? std::string("app") : config.appId);
+    const std::string channel = instanceChannel(config.appId);
     const bool primary = platform::desktop::requestSingleInstance(channel, msg, onWire);
     if (!primary) return InstanceClaim::HandedOff;
     info().singleInstance = true;
     return InstanceClaim::Primary;
+}
+
+bool reclaimSingleInstance() {
+    if (info().singleInstance) return true;
+    // Only a process that had a channel at launch has one to take back: an app
+    // that is not single-instance, or headless without --single-instance, has
+    // none, and parallel test runs must not start holding one.
+    if (!claimedAtLaunch()) return false;
+    const bool primary = platform::desktop::requestSingleInstance(
+        instanceChannel(info().id), {}, onWire, /*forward=*/false);
+    info().singleInstance = primary;
+    return primary;
 }
 
 void releaseSingleInstance() {

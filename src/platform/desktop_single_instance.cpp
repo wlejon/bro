@@ -286,7 +286,8 @@ void serverLoopWin(std::wstring pipeName, HANDLE first) {
 bool requestSingleInstance(
     const std::string& name,
     const std::vector<std::string>& currentArgs,
-    std::function<void(const std::vector<std::string>& args)> onInstanceCallback
+    std::function<void(const std::vector<std::string>& args)> onInstanceCallback,
+    bool forward
 ) {
     shutdownSingleInstance();
 
@@ -315,6 +316,7 @@ bool requestSingleInstance(
     const bool exists = owner && GetLastError() == ERROR_ALREADY_EXISTS;
     if (exists) {
         CloseHandle(owner);
+        if (!forward) return false;
         // Someone owns the name: hand the arguments over, waiting up to a few
         // seconds for its server (it may still be starting).
         for (int attempt = 0; attempt < 60; ++attempt) {
@@ -342,6 +344,7 @@ bool requestSingleInstance(
     int lockFd = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lockFd >= 0 && flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
         close(lockFd);
+        if (!forward) return false;
         for (int attempt = 0; attempt < 60; ++attempt) {
             if (sendTo(sockPath, currentArgs)) return false;
             usleep(50 * 1000);

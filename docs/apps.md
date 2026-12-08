@@ -210,6 +210,16 @@ the page listens are held and delivered to the first listener.
 skips the hand-off and opens a second instance. That is how an app does
 "New Window".
 
+A running instance can let go of the channel and take it back:
+`bro.app.releaseInstance()` and `bro.app.claimInstance()`. After a release the
+next launch finds no owner and opens its own window, taking the channel; a
+claim while another instance holds it answers false and leaves it alone. That
+is how an app lets a person keep one window to itself.
+
+Under a scratch profile (`BRO_APP_HOME`) the channel is that profile's own, so a
+launch under one never hands off to an instance running under another, or
+under none.
+
 One app opens another by id with `bro.app.open(id, args)`, on every
 platform: the id is found beside the calling app in its project first, else
 as `bro <id>` finds it (the install roots), and the stock bro starts it. The

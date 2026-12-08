@@ -14,6 +14,7 @@
 //   bro.app.find(id)                        where open(id) would find it
 //   bro.app.schedule(id, when, {args,wake}) the OS starts the app then (engine/app_schedule.h)
 //   bro.app.unschedule(id) / scheduled() / scheduledLaunch
+//   bro.app.releaseInstance / claimInstance / revealPath   host_app_instance.cpp
 //   instance events                         oninstance, addEventListener / removeEventListener
 //
 // Everything here is the same for a page compiled at boot and one run from
@@ -844,6 +845,7 @@ Value makeBroAppValue() {
         }
         return ev::undefined();
     });
+    installAppInstanceDefs(o);
     // A test's stand-in for a second launch: delivered as a real one is.
     o.def("_simulateInstance", 2, [](Value, std::span<const Value> a) -> Value {
         std::vector<std::string> argv = hasArg(a, 0) ? readStrings(a[0]) : std::vector<std::string>{};

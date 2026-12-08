@@ -132,6 +132,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_url_reflect.cpp
     host_js_modules.cpp
     host_app.cpp
+    host_app_instance.cpp
     host_notification.cpp
     host_bro_root.cpp
     host_permissions.cpp

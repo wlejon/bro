@@ -21,7 +21,8 @@ add_library(bro_platform STATIC
     # desktop integration
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
-    desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp)
+    desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
+    reveal_path.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
 if(TARGET SDL3::SDL3)
     target_link_libraries(bro_platform PRIVATE SDL3::SDL3)
