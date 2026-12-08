@@ -279,15 +279,19 @@ const bro_audio = {
    * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`. `loudnessDb` is the material's
    * level at 1 m against the others, applied whole: -120 silences its bodies.
    *
-   * A material with `stopWeight` > 0 makes a body with mass heard stopping, as a
-   * stone is: the contact time follows from the body's size and mass, `youngPa`
-   * (Young's modulus, against a concrete floor at 3 m/s) and `yieldPa` (the contact
-   * pressure past which it crushes, which lengthens the contact; 0 stays elastic).
-   * The stop is the body's velocity change radiated as a sphere on a rigid floor; its
-   * modes and click are weighed by the contact force's spectrum at their frequencies,
-   * so a long contact barely rings them; `transientCutoffHz` is then the click's corner
-   * for a 1 ms contact. A static body (mass 0), or any body of a material with
-   * `stopWeight` 0, has no stop. Only `'stone'` has one among the built-ins.
+   * A material with `stopWeight` > 0 makes a compact body ('sphere', 'box' or
+   * 'capsule') with mass heard stopping, as a solid stone is: the contact time follows
+   * from the body's size and mass, `youngPa` (Young's modulus, against a concrete
+   * floor at 3 m/s) and the pressure past which the contact crushes (`yieldPa`, or
+   * the concrete floor's 120 MPa if lower), which lengthens it. The stop is the
+   * body's velocity change radiated as a sphere on a rigid floor; the body's lowest
+   * mode is a solid's (0.845 of its shear wave speed, from `youngPa` and `density`,
+   * over its size), and its modes and click are weighed by the contact force's
+   * spectrum at their frequencies, so a long contact barely rings them;
+   * `transientCutoffHz` is then the click's corner for a 1 ms contact. A static
+   * body (mass 0), a slab, rod or mesh, or any body of a material with `stopWeight`
+   * 0 has no stop. Among the built-ins `'stone'`, `'steel'`, `'glass'` and `'wood'`
+   * have one.
    * @param {string} name
    * @param {{base?: string, archetype?: 'modal'|'masonry'|'sheet'|'brittle',
    *          hardness?: number, density?: number, baseFreqHz?: number,

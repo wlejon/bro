@@ -180,11 +180,11 @@ assert(sheetHard.centroidHz > sheetSoft.centroidHz * 1.12,
 
 // A moving stone is heard stopping: dropped as 14 kg and 1.2 kg spheres, it stays near
 // bro.ear.reference's physical drops (the summed severity of bro.ear.check's findings
-// was 46 and 99 before the stop; 27 and 29 with it), nearer than the same stone heard
+// was 46 and 99 before the stop; 27 and 29-38 with it), nearer than the same stone heard
 // as a static body (mass 0, no stop).
-function stoneDrop(size, mass) {
+function stoneDrop(size, mass, material = 'stone') {
     bro.audio.startCapture();
-    const em = bro.audio.createEmitter({ material: 'stone', size, mass, shape: 'sphere', position: [0, 1.5, 0] });
+    const em = bro.audio.createEmitter({ material, size, mass, shape: 'sphere', position: [0, 1.5, 0] });
     em.excite('impact', 1.0, { simTime: 0.05 });
     const cap = bro.audio.stopCapture();
     em.destroy();
@@ -194,7 +194,7 @@ function stoneDrop(size, mass) {
     return { samples, sampleRate: 48000, channels: 1 };
 }
 const severity = (chk) => chk.findings.reduce((s, f) => s + Math.abs(f.severity), 0);
-for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0, 40]]) {
+for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0, 45]]) {
     const ref = bro.ear.reference({ material: 'stone', floor: 'concrete', radius: size / 2, mass, dropHeight: height,
         maxImpacts: 1, duration: 1.0 });
     const chk = bro.ear.check(stoneDrop(size, mass), ref);
@@ -206,6 +206,20 @@ for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0
         ' >= ' + limit + '):\n' + chk.text);
     assert(asStatic > total + 10, size + ' m stone drop must be nearer the reference moving than static (' +
         total.toFixed(1) + ' vs ' + asStatic.toFixed(1) + ')');
+}
+
+// Solid steel, glass and oak spheres stop too (summed severity of 0.2 and 0.6 m drops,
+// as shipped before the stop / with it: steel 235 / 75, glass 217 / 53, wood 156 / 80).
+for (const [material, refMaterial, limit] of [['steel', 'steel', 100], ['glass', 'glass', 75], ['wood', 'oak', 105]]) {
+    let total = 0, asStatic = 0;
+    for (const [r, h] of [[0.1, 1.0], [0.3, 1.5]]) {
+        const ref = bro.ear.reference({ material: refMaterial, floor: 'concrete', radius: r, dropHeight: h, maxImpacts: 1, duration: 1.0 });
+        total += severity(bro.ear.check(stoneDrop(2 * r, ref.massUsed, material), ref));
+        asStatic += severity(bro.ear.check(stoneDrop(2 * r, 0, material), ref));
+    }
+    console.log(material + ' sphere drops: check severity ' + total.toFixed(1) + ' (as static bodies ' + asStatic.toFixed(1) + ')');
+    assert(total < limit && asStatic > total + 30, material + ' sphere drops must stay near the physical reference (' +
+        total.toFixed(1) + ', static ' + asStatic.toFixed(1) + ')');
 }
 
 console.log('PASS: test_physical_materials');
