@@ -397,6 +397,8 @@
  * @property {number} [duration=2]           s
  * @property {number} [sampleRate=48000]
  * @property {number} [maxModeHz=22000]
+ * @property {number} [maxModes=0]            > 0: only the lowest this many modes (a soft or large
+ *                                            sphere has hundreds, and each costs time)
  */
 
 /**
