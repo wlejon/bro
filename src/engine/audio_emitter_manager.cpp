@@ -20,6 +20,29 @@ uint64_t clusterCellKey(uint16_t matId, int32_t cx, int32_t cy, int32_t cz) {
     return (m << 54) | (x << 36) | (y << 18) | z;
 }
 
+uint64_t mix64(uint64_t h, uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+// Material, clock, shape, half-octave of size, and kContactCellM cell of a contact point.
+uint64_t contactCellKey(uint16_t materialId, uint32_t clockId, dynamics::BodyShape shape,
+                        float sizeMetres, const float pos[3]) {
+    const auto cell = [](float v) {
+        return static_cast<int64_t>(std::floor(v / WorldAudio::kContactCellM));
+    };
+    const auto sizeBucket = static_cast<int64_t>(std::lround(std::log2(sizeMetres) * 2.0f));
+    uint64_t h = 0x51ED270B27C3A9F1ull;
+    h = mix64(h, materialId);
+    h = mix64(h, clockId);
+    h = mix64(h, static_cast<uint64_t>(shape));
+    h = mix64(h, static_cast<uint64_t>(sizeBucket));
+    h = mix64(h, static_cast<uint64_t>(cell(pos[0])));
+    h = mix64(h, static_cast<uint64_t>(cell(pos[1])));
+    h = mix64(h, static_cast<uint64_t>(cell(pos[2])));
+    return h;
+}
+
 float dist3(const float a[3], const float b[3]) {
     const float dx = a[0] - b[0];
     const float dy = a[1] - b[1];
@@ -58,12 +81,29 @@ void WorldAudio::listenerPose(float pos[3], float fwd[3], float up[3]) const noe
 }
 
 uint32_t WorldAudio::createEmitter(const EmitterDesc& desc) {
+    const uint16_t materialId = materials_.findOrDefault(desc.material);
+    const float sizeMetres = std::clamp(desc.sizeMetres, 0.05f, 32.0f);
+    uint64_t contactKey = 0;
+    if (desc.autoPrune) {
+        contactKey = contactCellKey(materialId, desc.clockId, desc.shape, sizeMetres, desc.position);
+        auto hit = contactEmitters_.find(contactKey);
+        if (hit != contactEmitters_.end()) {
+            auto eit = emitters_.find(hit->second);
+            if (eit != emitters_.end() && eit->second.materialId == materialId &&
+                eit->second.clockId == desc.clockId && eit->second.shape == desc.shape) {
+                eit->second.lastActiveSec = lastSimTime_;
+                return eit->second.id;
+            }
+        }
+    }
     const uint32_t id = nextEmitterId_++;
     Emitter e;
     e.id = id;
-    e.materialId = materials_.findOrDefault(desc.material);
+    e.materialId = materialId;
     e.shape = desc.shape;
-    e.sizeMetres = std::clamp(desc.sizeMetres, 0.05f, 32.0f);
+    e.sizeMetres = sizeMetres;
+    e.contactKey = contactKey;
+    if (desc.autoPrune) contactEmitters_[contactKey] = id;
     e.massKg = std::max(0.0f, desc.massKg);
     for (int i = 0; i < 3; ++i) {
         e.pos[i] = desc.position[i];
@@ -81,6 +121,14 @@ void WorldAudio::destroyEmitter(uint32_t emitterId) {
     if (it == emitters_.end()) return;
     if (it->second.voiceSlot >= 0 && static_cast<size_t>(it->second.voiceSlot) < voicePool_.size()) {
         voicePool_[static_cast<size_t>(it->second.voiceSlot)].ownerEmitterId = 0;
+    }
+    eraseEmitter(it);
+}
+
+void WorldAudio::eraseEmitter(std::unordered_map<uint32_t, Emitter>::iterator it) {
+    if (it->second.autoPrune) {
+        auto c = contactEmitters_.find(it->second.contactKey);
+        if (c != contactEmitters_.end() && c->second == it->first) contactEmitters_.erase(c);
     }
     emitters_.erase(it);
 }
@@ -159,7 +207,17 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
     if (e.pending.size() < 16) {
         e.pending.push_back({input.kind, input.magnitude, t, input.contactHardness});
     } else {
-        ++stats_.droppedExcitations;
+        // Full (a shared contact point struck many times in a frame): an impulse joins the
+        // latest queued one of its kind, as two strikes that close together sum.
+        bool merged = false;
+        const bool continuous = input.kind == AudioExciteKind::Slide || input.kind == AudioExciteKind::Roll;
+        for (auto p = e.pending.rbegin(); !continuous && p != e.pending.rend(); ++p) {
+            if (p->kind != input.kind) continue;
+            p->magnitude = std::min(4.0f, p->magnitude + input.magnitude);
+            merged = true;
+            break;
+        }
+        if (!merged) ++stats_.droppedExcitations;
     }
     if (input.kind == AudioExciteKind::Slide) {
         e.continuousSlide = input.magnitude;
@@ -608,8 +666,8 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     std::vector<uint32_t> toPrune;
 
     for (auto& [id, e] : emitters_) {
-        const float decaySec = materials_.characteristicDecaySec(e.materialId, e.sizeMetres);
         if (dt > 0.0f && e.virtualEnergy > 0.0f) {
+            const float decaySec = materials_.characteristicDecaySec(e.materialId, e.sizeMetres);
             e.virtualEnergy *= std::exp(-dt / std::max(0.02f, decaySec));
             if (e.virtualEnergy < 1e-4f) e.virtualEnergy = 0.0f;
         }
@@ -638,7 +696,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         const float score = std::max(totalE, 0.001f) * falloff * occFactor * matLoud * hysteresis;
         active.push_back({id, score, d, hasPending});
     }
-    for (uint32_t pid : toPrune) emitters_.erase(pid);
+    for (uint32_t pid : toPrune) eraseEmitter(emitters_.find(pid));
 
     std::sort(active.begin(), active.end(), [](const Candidate& a, const Candidate& b) {
         return a.score > b.score;
@@ -781,6 +839,7 @@ void WorldAudio::shutdown(broaudio::Engine* audio) {
     clusters_.clear();
     freeClusterPbs_.clear();
     emitters_.clear();
+    contactEmitters_.clear();
     if (acoustics_) acoustics_->reset();
     busesInit_ = false;
 }

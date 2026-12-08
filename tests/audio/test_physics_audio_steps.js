@@ -130,4 +130,32 @@ function impacts(cap) {
     bro.audio.setBudget({ maxVoices: 48, maxDistance: 400 });
 }
 
+// 5. A burst of hits on a large floor shares contact-point emitters (one a metre cell),
+// rather than making one a hit.
+{
+    const world = bro.dynamics.createWorld({ gravity: [0, -9.81, 0] });
+    world.hitSpeed = 0.3;
+    bro.audio.bindWorld(world);
+    world.addBox({ position: [0, -0.5, 0], half: [20, 0.5, 20], mass: 0, material: 'concrete' });
+    const n = 64;
+    for (let i = 0; i < n; i++) {
+        world.addSphere({ position: [(i % 8) * 0.25 - 1, 0.5 + Math.floor(i / 8) * 0.3, 0.3 * (i % 3)],
+                          radius: 0.08, mass: 0.5, restitution: 0.5, material: 'stone' });
+    }
+    const before = bro.audio.stats().totalEmitters;
+    let jsHits = 0;
+    for (let f = 0; f < 90; f++) {
+        world.step(1 / 60, 4);
+        jsHits += world.hits().length / 9;
+        advanceTime(16.67);
+    }
+    const made = bro.audio.stats().totalEmitters - before;
+    console.log('floor burst: hits', jsHits, 'emitters made', made);
+    assert(jsHits > n, 'the spheres struck the floor more than once each: ' + jsHits);
+    // One a sphere, plus the floor's contact points: the burst covers a few cells.
+    assert(made <= n + 24, 'floor hits share contact-point emitters: ' + made + ' made for ' + jsHits + ' hits');
+    bro.audio.unbindWorld(world);
+    world.destroy();
+}
+
 console.log('test_physics_audio_steps: ok');

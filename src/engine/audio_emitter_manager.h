@@ -53,6 +53,9 @@ struct EmitterDesc {
     float position[3] = {0.0f, 0.0f, 0.0f};
     float velocity[3] = {0.0f, 0.0f, 0.0f};
     uint32_t clockId = AudioTimeline::kEngineClockId;
+    // A contact point heard briefly (a hit on a floor, a fracture, a GPU record without a
+    // body): removed 5 s after it falls quiet, and shared, so a burst of them is a few
+    // emitters, not one an event (see createEmitter).
     bool autoPrune = false;
 };
 
@@ -88,7 +91,10 @@ public:
     void listenerPosition(float out[3]) const noexcept;
     void listenerPose(float pos[3], float fwd[3], float up[3]) const noexcept;
 
-    // Emitters
+    // Emitters. An autoPrune desc returns the autoPrune emitter already made for the same
+    // material, clock, shape and half-octave of size whose position lies in the same
+    // kContactCellM cell, if there is one, rather than making another.
+    static constexpr float kContactCellM = 1.0f;
     uint32_t createEmitter(const EmitterDesc& desc);
     void destroyEmitter(uint32_t emitterId);
     bool hasEmitter(uint32_t emitterId) const;
@@ -161,6 +167,7 @@ private:
         int voiceSlot = -1;
         uint32_t clockId = AudioTimeline::kEngineClockId;
         bool autoPrune = false;
+        uint64_t contactKey = 0; // its key in contactEmitters_ (autoPrune only)
         double lastActiveSec = 0.0;
         std::vector<PendingExcite> pending;
     };
@@ -211,6 +218,10 @@ private:
 
     uint32_t nextEmitterId_ = 1;
     std::unordered_map<uint32_t, Emitter> emitters_;
+    // autoPrune emitters by contactKey, a hash of material, clock, shape, size and cell
+    // (a hit is checked against the emitter's own material, clock and shape).
+    std::unordered_map<uint64_t, uint32_t> contactEmitters_;
+    void eraseEmitter(std::unordered_map<uint32_t, Emitter>::iterator it);
     std::vector<VoiceSlot> voicePool_;
     std::unordered_map<uint64_t, ClusterCell> clusters_;
     std::vector<int> freeClusterPbs_;
