@@ -401,6 +401,9 @@
  * @property {number} [arrangement=0] - Semantic steer after layer 21, [-2, 1]: a real arrangement change
  * @property {number} [density=0] - Semantic style steer after layer 24, [-1.5, 1]: full band (+) or sparse (-)
  * @property {number} [timbre=0] - Semantic style steer after layer 24, [-1.5, 1]: bright (+) or warm and dark (-)
+ * @property {number} [groove=0] - Semantic style steer after layer 21, [-1.5, 1]: tight rhythmic groove (+) or floating beatless drift (-)
+ * @property {number} [valence=0] - Semantic style steer after layer 24, [-1.5, 1]: uplifting major (+) or melancholic minor (-)
+ * @property {number} [electronic=0] - Semantic style steer after layer 21, [-1.5, 1.5]: electronic/synth (+) or acoustic/organic (-)
  * The style axes are yue2-research's paired-contrast directions (exp2c,
  * exp3): both are clean to -1 and lose one clip in four at -2; at +1 the
  * spectrum flattens about 6x, as arrangement's does at its cap. A tempo-feel
