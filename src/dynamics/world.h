@@ -178,6 +178,7 @@ struct Press {
 };
 
 class Structure;
+struct WorldEvents;
 struct StructureDesc;
 struct StructurePlan;
 
@@ -303,6 +304,13 @@ public:
     BodyShapeInfo bodyShapeInfo(std::uint32_t body) const;
     std::uint64_t stepCount() const;
     float lastStepDt() const;
+    // The sum of every step's dt.
+    double simTime() const;
+    // Keep every step's hits and structure fractures, each with the simTime() its step ended
+    // at, until takeEvents (dynamics/event_tap.h). Off until turned on; off drops what is kept.
+    void setEventTap(bool on);
+    // Moves what the tap kept into out (out's old contents go). Call between steps.
+    void takeEvents(WorldEvents& out);
     std::uint32_t structureCount() const;
     // A structure's side of it: a blow one of its members took (and spent as a dent), a hit
     // of this step like any other.

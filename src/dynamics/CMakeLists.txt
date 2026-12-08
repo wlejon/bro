@@ -7,6 +7,7 @@ add_library(bro_dynamics STATIC
     structure_fracture.cpp
     solid.cpp
     solid_collide.cpp
+    event_tap.cpp
 )
 
 target_include_directories(bro_dynamics PUBLIC ${bro_SOURCE_DIR}/src)

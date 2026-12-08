@@ -433,6 +433,7 @@ void World::stepNow(float dt, int substeps) {
     impl_->afterMs = Ms(t3 - t2).count();
     impl_->stepMs = Ms(t3 - t0).count();
     impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
+    impl_->tapStep(dt);
     impl_->steps++;
 }
 

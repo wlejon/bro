@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dynamics/world.h"
+#include "dynamics/event_tap.h"
 #include "dynamics/structure.h"
 
 #include "box3d/box3d.h"
@@ -149,6 +150,10 @@ struct World::Impl {
     double stepMs = 0, beforeMs = 0, solveMs = 0, afterMs = 0;
     std::uint64_t steps = 0;
     float lastDt = 1.0f / 60.0f;
+    double simTime = 0.0;
+    WorldTap tap;
+    // The end of a step: simTime moved on, and what the step made kept for the tap.
+    void tapStep(float dt);
 
     // World::stepAsync's thread, started by the first such step: it takes the step asked
     // for (dt, substeps), runs it, and clears inFlight.

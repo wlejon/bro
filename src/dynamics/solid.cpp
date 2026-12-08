@@ -758,6 +758,7 @@ void Solid::step(float dt) {
             }
         }
     }
+    I.tapStep(dt);
     I.steps++;
     for (const Island& isl : I.islands) {
         // A sleeper wakes for the next step when a joint to it gave, or what it is joined to

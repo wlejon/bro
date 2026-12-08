@@ -26,6 +26,7 @@ class AudioEmitter {
 
   /**
    * Inject a sample-timed physical excitation into this emitter's persistent voice.
+   * Without `opts.simTime` it is stamped with the time the emitter's clock draws now.
    * @param {'impact'|'slide'|'scrape'|'roll'|'fracture'|'break'|'blast'|number} kind
    * @param {number} magnitude  Excitation intensity (>= 0).
    * @param {{simTime?: number, contactHardness?: number, strikerMaterial?: string, point?: number[]}} [opts]
@@ -311,7 +312,10 @@ const bro_audio = {
 
   /**
    * Automatically map Box3D contacts (impacts, sliding, rolling) and Structure
-   * fractures from `world` into physical audio excitations.
+   * fractures from `world` into physical audio excitations. The hits and
+   * fractures of every step since the last frame are heard, each stamped on
+   * `opts.clock`: the clock's drawn time less how long before the world's newest
+   * step its step ended.
    * @param {object} world  `bro.dynamics.World`
    * @param {{clock?: number}} [opts]
    * @returns {boolean}
@@ -323,6 +327,8 @@ const bro_audio = {
 
   /**
    * Automatically map `bro.dynamics.Solid` contacts and joint fractures into audio.
+   * Impacts and breaks of every step since the last frame are heard, stamped on
+   * `opts.clock` as for `bindWorld`; a body's slide stops when it stops sliding.
    * @param {object} solid  `bro.dynamics.Solid`
    * @param {{clock?: number}} [opts]
    * @returns {boolean}

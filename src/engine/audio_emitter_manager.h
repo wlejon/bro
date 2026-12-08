@@ -126,6 +126,10 @@ public:
     ReplayCapture stopCapture();
     bool capturing() const noexcept { return capturing_; }
 
+    // The sim time `clockId` draws now: a registered clock's published time, else the
+    // engine clock's (as of the last tick). Excitations without a simTime take it.
+    double clockNow(uint32_t clockId) const;
+
     // Per-frame engine tick (called from Engine::frame and headless pump).
     void tick(broaudio::Engine* audio, AudioTimeline& timeline, double simTimeSec, float dtSec);
 
@@ -191,6 +195,8 @@ private:
     void configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot, const Emitter& e,
                                  float hardness, bool snapState);
     void updateClusters(broaudio::Engine* audio, float dtSec);
+    // Fade out and give back `e`'s voice slot, if it holds one.
+    void releaseVoice(broaudio::Engine* audio, Emitter& e);
 
     AudioMaterialLibrary materials_;
     std::unique_ptr<DynamicsAudioBridge> dynamics_;
@@ -214,6 +220,7 @@ private:
     bool capturing_ = false;
     ReplayCapture capture_;
     double lastSimTime_ = 0.0;
+    const AudioTimeline* timeline_ = nullptr; // the engine's, from the first tick
 };
 
 } // namespace bro::engine

@@ -155,7 +155,7 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
         e.pos[1] = input.point[1];
         e.pos[2] = input.point[2];
     }
-    const double t = input.simTime >= 0.0 ? input.simTime : lastSimTime_;
+    const double t = input.simTime >= 0.0 ? input.simTime : clockNow(e.clockId);
     if (e.pending.size() < 16) {
         e.pending.push_back({input.kind, input.magnitude, t, input.contactHardness});
     } else {
@@ -187,6 +187,13 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
         }
         capture_.events.push_back(rec);
     }
+}
+
+double WorldAudio::clockNow(uint32_t clockId) const {
+    if (timeline_ && clockId != AudioTimeline::kEngineClockId) {
+        if (const DrawClockInfo* clk = timeline_->findClock(clockId)) return clk->simTimeSec;
+    }
+    return lastSimTime_;
 }
 
 void WorldAudio::submitClusterEnergy(uint16_t materialId, const float pos[3],
@@ -408,6 +415,20 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
     }
 }
 
+void WorldAudio::releaseVoice(broaudio::Engine* audio, Emitter& e) {
+    if (e.voiceSlot < 0) return;
+    VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
+    if (audio && sl.playbackId > 0) {
+        audio->setPlaybackGain(sl.playbackId, 0.0f, 0.015f);
+        audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
+        audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
+        audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
+    }
+    sl.ownerEmitterId = 0;
+    sl.muted = true;
+    e.voiceSlot = -1;
+}
+
 void WorldAudio::updateClusters(broaudio::Engine* audio, float dtSec) {
     if (!audio || budget_.maxClusterVoices <= 0) {
         clusters_.clear();
@@ -527,6 +548,7 @@ void WorldAudio::updateClusters(broaudio::Engine* audio, float dtSec) {
 
 void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double simTimeSec, float dtSec) {
     lastSimTime_ = simTimeSec;
+    timeline_ = &timeline;
     const float dt = std::clamp(dtSec, 0.0f, 0.25f);
 
     if (audio) {
@@ -545,7 +567,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     }
 
     // Pull fresh excitations from bound dynamics::World / dynamics::Solid instances.
-    dynamics_->tick(*this, simTimeSec, dt);
+    dynamics_->tick(*this);
 
     // Compute dynamic voice allowance from measured per-shape CPU cost.
     int allowedVoices = budget_.maxRealVoices;
@@ -594,18 +616,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         const float totalE = e.virtualEnergy + e.continuousSlide * 0.7f + e.continuousRoll * 0.7f;
         const bool hasPending = !e.pending.empty();
         if (totalE < 1e-4f && !hasPending) {
-            if (e.voiceSlot >= 0) {
-                VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
-                if (audio && sl.playbackId > 0) {
-                    audio->setPlaybackGain(sl.playbackId, 0.0f, 0.015f);
-                    audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
-                    audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
-                    audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
-                }
-                sl.ownerEmitterId = 0;
-                sl.muted = true;
-                e.voiceSlot = -1;
-            }
+            releaseVoice(audio, e);
             if (e.autoPrune && (simTimeSec - e.lastActiveSec) > 5.0) {
                 toPrune.push_back(id);
             }
@@ -613,7 +624,11 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         }
 
         const float d = dist3(e.pos, listenerPos_);
-        if (d > budget_.maxAudibleDistanceM && !hasPending) continue;
+        if (d > budget_.maxAudibleDistanceM && !hasPending) {
+            // Out of earshot: give its voice back rather than hold it, frozen where it left.
+            releaseVoice(audio, e);
+            continue;
+        }
         const float falloff = 2.0f / (2.0f + std::max(0.0f, d - 2.0f));
         const float occFactor = 1.0f - 0.7f * e.occlusion;
         const float matLoud = std::pow(10.0f, materials_.get(e.materialId).loudnessDb / 20.0f);
@@ -635,18 +650,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     // First evict any voice slots held by emitters outside top `voiceCut`.
     for (size_t i = voiceCut; i < active.size(); ++i) {
         Emitter& e = emitters_[active[i].id];
-        if (e.voiceSlot >= 0) {
-            VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
-            if (audio && sl.playbackId > 0) {
-                audio->setPlaybackGain(sl.playbackId, 0.0f, 0.015f);
-                audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
-                audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
-                audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
-            }
-            sl.ownerEmitterId = 0;
-            sl.muted = true;
-            e.voiceSlot = -1;
-        }
+        releaseVoice(audio, e);
         // Fold overflow excitations into regional clusters so meteor-scale rubble keeps its texture!
         for (const PendingExcite& p : e.pending) {
             if (p.magnitude > 0.005f) {

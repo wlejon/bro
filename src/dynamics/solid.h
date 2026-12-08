@@ -99,6 +99,8 @@ struct SolidGroundDesc {
     const float* heights = nullptr;
 };
 
+struct SolidEvents;
+
 class Solid {
 public:
     explicit Solid(const SolidDesc& desc);
@@ -137,6 +139,12 @@ public:
     const std::string& bodyMaterial(std::uint32_t body) const;
     BodyShapeInfo bodyShapeInfo(std::uint32_t body) const;
     std::uint64_t stepCount() const;
+    // The sum of every step's dt.
+    double simTime() const;
+    // Keep every step's contact and break events, each with the simTime() its step ended at,
+    // until takeEvents (dynamics/event_tap.h). Off until turned on; off drops what is kept.
+    void setEventTap(bool on);
+    void takeEvents(SolidEvents& out);
     SolidCounts counts() const;
 
     struct Impl;

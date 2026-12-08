@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dynamics/event_tap.h"
 #include "dynamics/solid.h"
 
 #include <bromath/quat.h>
@@ -190,6 +191,10 @@ struct Solid::Impl {
     std::vector<std::uint32_t> brokenNow;
     std::vector<SolidContactEvent> contactEvents;
     std::vector<SolidBreakEvent> breakEvents;
+    double simTime = 0.0;
+    SolidTap tap;
+    // The end of a step: simTime moved on, and what the step made kept for the tap.
+    void tapStep(float dt);
     std::uint64_t steps = 0;
     SolidCounts counts{};
     int awakeNow = 0, brokenAll = 0;
