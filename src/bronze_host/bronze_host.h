@@ -125,6 +125,12 @@ void clearHostMediaQueries();
 /// Clear persistent menu callbacks on app reload.
 void clearMenuHandlers();
 
+/// Forget the page's bro.app `instance` listeners (and `oninstance`) on app
+/// reload: they are the old realm's functions, and a launch handed over after
+/// the reload called into it. A launch arriving before the new page listens is
+/// held for it, as at startup.
+void clearAppInstanceListeners();
+
 /// Cancel and drain in-flight async sibling jobs and per-realm listeners on app reload.
 void shutdownSiblingApisForReload();
 

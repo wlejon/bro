@@ -320,6 +320,7 @@ void Engine::performAppReload() {
     bro::bronze_host::clearParsedDocuments();
     bro::bronze_host::clearDynamicModules();
     bro::bronze_host::clearMenuHandlers();
+    bro::bronze_host::clearAppInstanceListeners();
     bro::bronze_host::shutdownSiblingApisForReload();
     if (onShutdownForReload_) onShutdownForReload_();
     // The compositor outlives the page (a shell host reloading its shell):

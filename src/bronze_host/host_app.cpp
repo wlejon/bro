@@ -863,4 +863,13 @@ Value appOpenRecordsValue() {
 
 void clearAppOpenRecords() { appOpens().clear(); }
 
+void clearAppInstanceListeners() {
+    for (ev::Persistent* p : g_instanceListeners) delete p;
+    g_instanceListeners.clear();
+    delete g_onInstanceHandler;
+    g_onInstanceHandler = nullptr;
+    delete g_appObject;
+    g_appObject = nullptr;
+}
+
 }  // namespace bro::bronze_host
