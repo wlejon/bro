@@ -9,10 +9,17 @@
  *   bro.ear.measure(clip, opts?)          a report: timing, loudness, spectrum,
  *                                         tonality, and the pure partials that
  *                                         ring (the "sounds synthetic" signature)
+ *   bro.ear.transcribe(clip, opts?)       the clip event by event: each hit's leading
+ *                                         edge, attack click, octave levels and decays,
+ *                                         and a one-line text per event
  *   bro.ear.compare(clip, reference, opts?)  distance from a reference recording,
  *                                         overall and per component; lower = closer
  *   bro.ear.spectrogram(clipOrClips, opts?)  an RGBA image with labelled axes,
  *                                         several clips on one time and dB scale
+ *   bro.ear.reference(spec)               what physics says a sphere dropped on a floor
+ *                                         sounds like, with the contact, modes and notes
+ *   bro.ear.check(clip, reference, opts?) how a clip differs from a reference, event
+ *                                         against event, scaled by audibility
  *   bro.ear.fit(graph, opts)              search a SynthGraph's parameters until
  *                                         its render meets a target (a reference,
  *                                         measurements, a scorer, CLAP prompts)
@@ -22,8 +29,9 @@
  *                                         spectral- or energy-flux comb (ML builds
  *                                         only; bro.music.beat, music-endless-api.js)
  *
- * measure / compare / spectrogram / fit live in broaudio
- * (include/broaudio/ear/ear.h and ear/fit.h hold the C++ contract) and are
+ * measure / transcribe / compare / spectrogram / reference / check / fit live
+ * in broaudio (include/broaudio/ear/ear.h, ear/check.h, ear/fit.h and
+ * reference/impact.h hold the C++ contract) and are
  * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
  * input gives the same numbers and the same pixels, so a loop of "generate a
@@ -193,6 +201,80 @@
  */
 
 /**
+ * @typedef {Object} EarTranscribeOptions
+ * @property {number} [sampleRate]       rate of a bare Float32Array clip
+ * @property {number} [minGapSec=0.03]   onsets closer than this merge into one event
+ * @property {number} [thresholdDb=-40]  an onset must reach within this of the clip's peak
+ * @property {number} [maxEvents=32]
+ */
+
+/**
+ * One octave band of an event. The event's span is split into octaves at
+ * 63, 125, 250, 500, 1k, 2k, 4k, 8k and 16k Hz by a zero-phase partition of
+ * its spectrum (raised-cosine crossovers from one centre to the next; the
+ * lowest band reaches down to DC, the highest up to Nyquist), so a band's
+ * time resolution is what an octave allows: ~30 ms at 63–125 Hz, under 1 ms
+ * from 2 kHz. A band above the clip's Nyquist reads levelDb -120, t60 null.
+ * @typedef {Object} EarBandDecay
+ * @property {number} centerHz
+ * @property {number} levelDb    the band's share of the event's energy, dB (the bands sum to 0 dB)
+ * @property {number} attackDb   the band's share of the attack window's energy, dB
+ * @property {number|null} t60   Schroeder decay of the band from its loudest 10 ms, fitted from
+ *                               -5 to -25 dB (or as far as the band falls above its floor, when
+ *                               that spans >= 10 dB); the floor is the band's quietest 10 ms after
+ *                               its peak, no lower than 80 dB under the loudest band. null when the
+ *                               band's peak is within 20 dB of that floor
+ * @property {number} decayRate  dB/s, the fitted slope (0 without a fit)
+ */
+
+/**
+ * One event (an impact, a note, a swell). Events start where a ripple-free
+ * envelope (the largest |sample| per 0.5 ms, held over 20 ms) reaches
+ * thresholdDb of the clip's peak and stands 10 dB above the lowest it fell
+ * to since the previous event's peak; a ring that does not rise again 10 dB
+ * is one event. An event spans from 0.5 ms before its onset to 0.5 ms before
+ * the next event's onset (or the clip's end). The attack window is onset
+ * - 0.5 ms .. onset + 5 ms; its spectrum (and the body's) is of the window
+ * with 2 ms half-cosine tapers outside it, so cutting through a low swing
+ * does not fake high-frequency energy.
+ * @typedef {Object} EarEvent
+ * @property {number} onsetTime         first sample at 10% of the event's peak amplitude (or twice
+ *                                      the level the previous event had decayed to, if higher)
+ * @property {number} peakTime          the event's largest |sample|
+ * @property {number} riseTime          10% -> 90% of the peak, seconds: the leading edge's sharpness
+ *                                      (a rock on concrete is well under 1 ms)
+ * @property {number} peakDb            sample peak, dBFS
+ * @property {number} energyDb          10·log10(Σx² / sampleRate): dBFS RMS over a 1 s equivalent
+ * @property {number} duration          onset to where the event falls 60 dB below its peak (or its end)
+ * @property {number} attackCentroidHz  spectral centroid of the attack window
+ * @property {number} bodyCentroidHz    spectral centroid of onset + 5 ms .. onset + 100 ms (or the
+ *                                      event's end); 0 when that is empty
+ * @property {number} attackHighDb      energy above 2 kHz in the attack window / the event's
+ *                                      energy, dB: the click (a bright crack reads ~-10, none < -40)
+ * @property {number} lowShareDb        energy below 200 Hz / the event's energy, dB
+ * @property {number} tonality          tonal share of the event's energy (0..1)
+ * @property {EarBandDecay[]} bands     9 octave bands, 63 Hz .. 16 kHz
+ * @property {EarPartial[]} partials    tracked partials inside the event (clip times; energyShare of
+ *                                      the event), strongest first, at most 6
+ * @property {string} text              one line: see EarTranscript.text
+ */
+
+/**
+ * @typedef {Object} EarTranscript
+ * @property {number} sampleRate
+ * @property {number} duration
+ * @property {EarEvent[]} events  in time order
+ * @property {string} text        a header line ("transcript 48000 Hz 0.500 s 1 event") and one line
+ *                                per event, e.g.
+ *   t=0.100s peak -4.4dBFS rise 0.08ms dur 0.040s attack 3.0kHz body 3.0kHz hi(>2k) -1dB
+ *   lo(<200) -24dB tonal 0.00 | bands 63:-27 125:-27 ... 4k:-2 8k:-29 16k:-53 | t60 2k:0.041
+ *   4k:0.041 | partials none
+ *                                (on one line). bands lists the bands below Nyquist as label:levelDb;
+ *                                t60 lists the bands that have one and a levelDb of at least -30 dB;
+ *                                partials lists freq(t60), "-" for one that does not decay
+ */
+
+/**
  * @typedef {Object} EarCompareOptions
  * @property {number} [sampleRate]    rate of bare Float32Array clips
  * @property {boolean} [align=true]   align the onsets before comparing
@@ -286,6 +368,113 @@
  * @property {string} [path]            present when a PNG was written
  */
 
+/**
+ * An isotropic elastic material for bro.ear.reference: a name (granite, alias
+ * stone; concrete; steel, alias sheet_metal; glass; oak, alias wood;
+ * aluminium; brick; marble; rubber) or the constants, a `name` filling the
+ * ones left out.
+ * @typedef {string|{name?: string, youngPa?: number, poisson?: number, density?: number,
+ *                   lossFactor?: number, yieldPa?: number}} EarMaterial
+ *   lossFactor: structural loss factor eta (a mode at f rings t60 = 2.2 / (eta f) s).
+ *   yieldPa: the limiting (peak) contact pressure past which the contact flows or crushes; 0 = never.
+ */
+
+/**
+ * @typedef {Object} EarReferenceSpec
+ * @property {'sphere'} [shape='sphere']
+ * @property {EarMaterial} material
+ * @property {EarMaterial} [floor='concrete']
+ * @property {number} radius                 m
+ * @property {number} [mass]                 kg; default density x volume. A scene's mass may differ: give it,
+ *                                           and the result notes the mismatch
+ * @property {number} [speed]                impact speed, m/s
+ * @property {number} [dropHeight]           fall of the lowest point before contact, m (instead of speed)
+ * @property {number} [restitution]          0..1 adds a damping term so the contact ends at that restitution;
+ *                                           left out, the restitution is whatever the contact law gives
+ * @property {number} [maxImpacts=1]         bounces simulated
+ * @property {{distance?: number, elevationDeg?: number}} [observer]  from the contact point; default 1 m at 45°
+ * @property {boolean} [floorMirror=true]    the floor reflects (false: the sphere alone in free air)
+ * @property {number} [duration=2]           s
+ * @property {number} [sampleRate=48000]
+ * @property {number} [maxModeHz=22000]
+ */
+
+/**
+ * @typedef {Object} EarReferenceContact
+ * @property {number} time            first touch, s
+ * @property {number} duration        s
+ * @property {number} approachSpeed   m/s
+ * @property {number} reboundSpeed    m/s
+ * @property {number} restitution
+ * @property {number} peakForce       N
+ * @property {number} maxIndent       m
+ * @property {number} contactRadius   m, at the peak
+ * @property {number} meanPressure    Pa
+ * @property {boolean} yielded        went past the limiting contact pressure
+ * @property {number} plasticWork     J lost in the contact
+ * @property {number} modalEnergy     J left ringing in the sphere when it separates
+ * @property {number} forceBandHz     where the force pulse's spectrum falls 20 dB under its DC value (first contact only)
+ */
+
+/**
+ * @typedef {Object} EarReference
+ * @property {{samples: Float32Array, sampleRate: number, channels: number}} pressure
+ *   sound pressure in pascals at the observer (so 0 dBFS in measure() reads 94 dB SPL)
+ * @property {{samples: Float32Array, sampleRate: number, channels: number}} rigid  the sphere's sudden stop
+ * @property {{samples: Float32Array, sampleRate: number, channels: number}} modal  its vibration modes
+ * @property {{samples: Float32Array, sampleRate: number, channels: number}} force
+ *   the first contact's force in newtons, touch to separation, at 8 x sampleRate
+ * @property {number} sampleRate
+ * @property {number} peakPa
+ * @property {number} peakSplDb
+ * @property {number} rigidEnergyShare   of the pressure energy
+ * @property {number} massUsed
+ * @property {number} speedUsed
+ * @property {EarMaterial} material      the constants used
+ * @property {EarMaterial} floor
+ * @property {EarReferenceContact[]} contacts
+ * @property {{degree: number, overtone: number, freqHz: number, modalMass: number, t60: number,
+ *             energy: number, radiatedPeakPa: number, radiatedEnergyShare: number}[]} modes
+ *   the sphere's axisymmetric spheroidal modes, lowest first; energy after the first contact; the
+ *   radiated figures are each mode's free ring after the contacts
+ * @property {{hertzDuration: number, hertzPeakForce: number, hertzMeanPressure: number,
+ *             yieldSpeed: number, effectiveModulus: number, materialMass: number, massRatio: number,
+ *             lowestModeHz: number, contactToModePeriod: number}} predictions
+ *   closed forms before simulating; contactToModePeriod = first contact duration x lowest mode
+ *   frequency (well above 1: the modes barely ring)
+ * @property {string[]} notes            what was assumed or looks off (mass vs size, yield, what is left out)
+ * @property {string} text               all of the above as a short report
+ */
+
+/**
+ * @typedef {Object} EarCheckOptions
+ * @property {number} [clipEvent]        which event of the clip to compare (default the loudest)
+ * @property {number} [referenceEvent]   which event of the reference (default the loudest)
+ * @property {number} [sampleRate]       for bare Float32Array clips
+ */
+
+/**
+ * @typedef {Object} EarFinding
+ * @property {string} feature    rise, attackCentroid, bodyCentroid, attackHigh, lowShare, band<Hz>,
+ *                               t60_<Hz>, duration, tonality or events
+ * @property {number|null} clip
+ * @property {number|null} reference
+ * @property {number|null} difference  octaves for frequencies, log2 ratio for times, dB for levels
+ * @property {number|null} severity    difference / its audibility threshold
+ * @property {boolean} audible         |severity| >= 1
+ * @property {string} message
+ */
+
+/**
+ * @typedef {Object} EarCheck
+ * @property {EarFinding[]} findings     every compared feature, worst first
+ * @property {number} audible            how many are audible
+ * @property {string} text               the audible findings, one line each with its severity, then a
+ *                                       reference() result's notes
+ * @property {string} clipTranscript     transcribe(clip).text
+ * @property {string} referenceTranscript
+ */
+
 // ── Namespaces ───────────────────────────────────────────────────────────────
 
 /**
@@ -302,6 +491,26 @@
  *   for (const p of m.partials) console.log(p.freqHz.toFixed(1), p.ringTime.toFixed(2), p.ratio);
  */
 bro.ear.measure = function(clip, opts) {};
+
+/**
+ * The clip event by event, in the terms a listener judges a hit by: how
+ * sharp each leading edge is, whether its first milliseconds carry a
+ * high-frequency click, where its energy sits by octave and how long each
+ * octave rings. measure() summarises the whole clip (one centroid, one
+ * T60), which hides the ~10 ms where a material's identity lives.
+ * @param {EarClip} clip
+ * @param {EarTranscribeOptions} [opts]
+ * @returns {EarTranscript}
+ * @throws {TypeError} for a value that is not a clip, or a bare Float32Array without opts.sampleRate
+ * @throws {Error} when a path does not decode
+ *
+ * @example
+ *   const t = bro.ear.transcribe('out/stone_on_concrete.wav');
+ *   console.log(t.text);
+ *   for (const e of t.events)
+ *     if (e.riseTime > 0.002 || e.attackHighDb < -30) console.log('no crack at', e.onsetTime);
+ */
+bro.ear.transcribe = function(clip, opts) {};
 
 /**
  * How far `clip` is from `reference`. Lower is closer; the components say
@@ -332,6 +541,49 @@ bro.ear.compare = function(clip, reference, opts) {};
  *   // or draw it: ctx.putImageData(new ImageData(img.data, img.width, img.height), 0, 0);
  */
 bro.ear.spectrogram = function(clipOrClips, opts) {};
+
+/**
+ * What physics says a solid sphere dropped onto a floor sounds like: a
+ * reference to judge a designed or realtime sound against, computed rather
+ * than recorded, with every stage kept so the result says why. The contact
+ * is elastic-plastic (Hertz up to the softer material's limiting contact
+ * pressure, Thornton's model past it, so the restitution is predicted),
+ * integrated with the sphere's rigid motion and its exact spheroidal
+ * vibration modes; the sound is the exact pressure the sphere radiates as it
+ * stops and as each mode rings, with the floor as a rigid mirror. Left out:
+ * the floor's own vibration, friction, fracture and crushing noise, rolling.
+ * Takes well under a second for a 2 s result.
+ * @param {EarReferenceSpec} spec
+ * @returns {EarReference}
+ * @throws {TypeError} for a missing radius or material, or an unknown material name
+ * @throws {RangeError} for a spec the simulation rejects (radius, speed, observer inside the sphere, ...)
+ *
+ * @example
+ *   const ref = bro.ear.reference({ material: 'stone', floor: 'concrete', radius: 0.34, mass: 14, dropHeight: 2.1 });
+ *   console.log(ref.text);   // contacts, the loudest modes, notes such as "the contact is plastic"
+ *   console.log(bro.ear.check(myStoneClip, ref).text);
+ */
+bro.ear.reference = function(spec) {};
+
+/**
+ * How `clip` differs from `reference`, one event of each (the loudest by
+ * default) compared feature by feature from their transcripts: leading
+ * edge, attack and body centroids, the attack's energy above 2 kHz, the
+ * share below 200 Hz, each octave's level and decay, length and tonality.
+ * Each finding is scaled by a rough audibility threshold (a factor of 2 in
+ * rise time, a fifth of an octave, 3–4 dB, 30 % in decay, 0.15 tonal
+ * share). Loudness is not compared. `reference` may be a reference() result,
+ * whose pressure is used and whose notes are appended to the text.
+ * @param {EarClip} clip
+ * @param {EarClip|EarReference} reference
+ * @param {EarCheckOptions} [opts]
+ * @returns {EarCheck}
+ *
+ * @example
+ *   const c = bro.ear.check(bro.audio.renderReplay(capture), bro.ear.reference(spec));
+ *   if (c.audible) console.log(c.text);  // e.g. "[5.4] 63 Hz octave -3 dB vs -24 dB of the event: 22 dB too strong"
+ */
+bro.ear.check = function(clip, reference, opts) {};
 
 // ── bro.ear.fit — search a SynthGraph's parameters against a target ─────────
 //

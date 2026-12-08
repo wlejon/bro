@@ -59,6 +59,7 @@ declare namespace bro {
   };
   export const audio: {
     bindWorld: any;
+    renderReplay: any;
     [key: string]: any;
   };
   export const clip: {
@@ -203,11 +204,14 @@ declare namespace bro {
   export const ear: {
     ClapModel: any;
     beat: any;
+    check: any;
     compare: any;
     fit: any;
     loadClap: any;
     measure: any;
+    reference: any;
     spectrogram: any;
+    transcribe: any;
     [key: string]: any;
   };
   export const eye: {
