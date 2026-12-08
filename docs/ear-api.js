@@ -511,7 +511,7 @@
 
 /**
  * @typedef {Object} EarReadImpactOptions
- * @property {string} [weights]          a reader file; default the reader in data/impact_reader.bin of the
+ * @property {string} [weights]          a reader file, resolved like a clip path; default the reader in data/impact_reader.bin of the
  *   broaudio tree bro was built from (pass a path where that tree is not present)
  * @property {boolean} [levelTrusted]    the clip is sound pressure in pascals at 1 m, as reference()'s
  *   pressure is, so its absolute level means something: adds speed and energy (default false)
