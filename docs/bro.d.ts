@@ -205,9 +205,11 @@ declare namespace bro {
     ClapModel: any;
     beat: any;
     check: any;
+    cochleagram: any;
     compare: any;
     fit: any;
     loadClap: any;
+    loudness: any;
     measure: any;
     reference: any;
     spectrogram: any;

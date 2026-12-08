@@ -20,6 +20,10 @@
  *                                         sounds like, with the contact, modes and notes
  *   bro.ear.check(clip, reference, opts?) how a clip differs from a reference, event
  *                                         against event, scaled by audibility
+ *   bro.ear.loudness(clip, opts?)         loudness in sone / phon (ISO 532-1, stationary
+ *                                         and time-varying) and sharpness in acum (DIN 45692)
+ *   bro.ear.cochleagram(clipOrClips, opts?)  a picture shaped like hearing: specific
+ *                                         loudness over Bark and time, N(t) under it
  *   bro.ear.fit(graph, opts)              search a SynthGraph's parameters until
  *                                         its render meets a target (a reference,
  *                                         measurements, a scorer, CLAP prompts)
@@ -29,9 +33,10 @@
  *                                         spectral- or energy-flux comb (ML builds
  *                                         only; bro.music.beat, music-endless-api.js)
  *
- * measure / transcribe / compare / spectrogram / reference / check / fit live
- * in broaudio (include/broaudio/ear/ear.h, ear/check.h, ear/fit.h and
- * reference/impact.h hold the C++ contract) and are
+ * measure / transcribe / compare / spectrogram / reference / check / fit /
+ * loudness / cochleagram live in broaudio (include/broaudio/ear/ear.h,
+ * ear/check.h, ear/fit.h, ear/hearing.h and reference/impact.h hold the C++
+ * contract) and are
  * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
  * input gives the same numbers and the same pixels, so a loop of "generate a
@@ -586,6 +591,194 @@ bro.ear.reference = function(spec) {};
  *   if (c.audible) console.log(c.text);  // e.g. "[5.4] 63 Hz octave -3 dB vs -24 dB of the event: 22 dB too strong"
  */
 bro.ear.check = function(clip, reference, opts) {};
+
+// ── bro.ear.loudness / cochleagram — hearing models ─────────────────────────
+//
+// Perceptual measurements on standardised scales, from broaudio
+// (include/broaudio/ear/hearing.h):
+//   - loudness in sone and loudness level in phon by Zwicker's model as
+//     ISO 532-1:2017 specifies it, both methods: stationary (N, LN, the
+//     specific loudness N'(z) over 0.1 .. 24 Bark) and time-varying (the
+//     loudness envelope N(t) every 2 ms, Nmax, N5, each event's peak). It is
+//     a port of the standard's Annex A.4 program and agrees with it to float
+//     precision on all 25 Annex B test signals;
+//   - sharpness in acum per DIN 45692, from the specific loudness;
+//   - the cochleagram: N'(z, t) as a picture, critical-band rate against
+//     time, the envelope N(t) under it.
+// Loudness in sone is not measure().loudness (that is LUFS, a level meter);
+// sone doubles when a sound is heard as twice as loud (1 sone = a 1 kHz
+// tone at 40 dB SPL; +10 phon = twice the sone).
+//
+// LEVEL. The model needs sound pressure. `fullScaleDbSpl` declares what the
+// samples mean: the SPL a sample RMS of 1.0 stands for. The default, 94,
+// reads samples as pascals (1.0 = 1 Pa; 94 dB is the calibrator convention
+// for 1 Pa), so a full-scale sine is ~91 dB SPL. Game or synth output has no
+// SPL of its own: pass the playback level it is assumed to have (e.g. 80
+// for "full scale plays at 80 dB SPL") and report it with the numbers, since
+// sone depend on level non-linearly. Both functions resample to 48 kHz (the
+// standard's filter bank rate).
+
+/**
+ * @typedef {Object} EarLoudnessOptions
+ * @property {number} [sampleRate]         the rate of a bare Float32Array clip
+ * @property {number} [fullScaleDbSpl=94]  SPL (dB re 20 uPa) of a sample RMS of 1.0
+ * @property {'free'|'diffuse'} [field='free']  sound field (ISO 532-1's two)
+ * @property {number} [timeSkip=0]         stationary method: seconds left out at the start
+ *                                         (the Annex A.4 program's time skip, e.g. 0.2 for a
+ *                                         steady sound)
+ * @property {boolean} [events=true]       find events (transcribe()'s onsets) and report each one's peak
+ * @property {boolean} [specific=false]    also return N'(z, t) for every 2 ms frame (`specificTime`)
+ */
+
+/**
+ * One event: transcribe()'s onset to the next onset (or the clip's end).
+ * The rise and fall are read in half-loudness terms (half of Nmax = 10 phon
+ * down) on N(t), linear between 2 ms frames, null when the level is not
+ * reached within the event. The model's temporal weighting (3.5 ms and 70 ms
+ * low-passes on total loudness) sets floors: riseTime ~6 ms for a tone
+ * switched on dead, fallTime ~30 ms for one stopped dead, decayTime ~0.13 s
+ * for a sustained sound stopped dead (a click too short to charge the 70 ms
+ * low-pass reads less, ~70 ms for a ball hitting concrete). A swell reads a
+ * riseTime over 0.1 s; a ring a fallTime and decayTime well above the floors.
+ * @typedef {Object} EarLoudnessEvent
+ * @property {number} onsetTime   s
+ * @property {number} endTime     s
+ * @property {number} peakTime    where N(t) peaks within the event, s
+ * @property {number} Nmax        that peak, sone
+ * @property {number} LNmax       its loudness level, phon
+ * @property {number|null} sharpness  DIN 45692 sharpness at the peak, acum
+ * @property {number|null} riseTime   N(t) from 10% to 50% of Nmax, s
+ * @property {number|null} fallTime   from the peak down to 50% of Nmax, s
+ * @property {number|null} decayTime  from the peak down to 10% of Nmax, s
+ */
+
+/**
+ * loudness() result. Specific loudness arrays hold 240 values, bin i at
+ * z = (i + 1) * 0.1 Bark. A value that does not exist is null (sharpness
+ * of a pattern under 0.1 sone, everything of an empty clip).
+ * @typedef {Object} EarLoudness
+ * @property {number} fullScaleDbSpl    the level the samples were read at
+ * @property {'free'|'diffuse'} field
+ * @property {number} duration          s
+ * @property {number|null} N            stationary loudness, sone: from the clip's mean square per
+ *                                      third-octave band (after timeSkip). Meant for steady sounds;
+ *                                      for one impact it spreads the impact's energy over the
+ *                                      clip's length (trailing silence lowers it), so use Nmax
+ * @property {number|null} LN           its loudness level, phon (40 + 10 log2 N from 1 sone;
+ *                                      40 (N + 0.0005)^0.35 below, at least 3)
+ * @property {number|null} sharpness    DIN 45692 sharpness of the stationary N'(z), acum:
+ *                                      0.11 * sum(N' g(z) z dz) / sum(N' dz), g = 1 up to 15.8 Bark,
+ *                                      0.15 e^(0.42 (z - 15.8)) + 0.85 above; 1 acum = narrow-band
+ *                                      noise one critical band wide at 1 kHz, 60 dB
+ * @property {Float32Array} specific    stationary N'(z), sone/Bark
+ * @property {number[]} thirdOctaveDb   the 28 third-octave band levels it used, dB SPL,
+ *                                      bands centred 25 Hz .. 12.5 kHz
+ * @property {number} timeStep          0.002 (s per envelope frame)
+ * @property {number} frames            envelope length
+ * @property {Float32Array} envelope    time-varying loudness N(t), sone; frame k at k * timeStep
+ * @property {number|null} Nmax         its largest value, sone
+ * @property {number|null} NmaxTime     where, s
+ * @property {number|null} LNmax        phon
+ * @property {number|null} N5          loudness exceeded 5% of the time, sone, over every frame as the
+ *                                      Annex A.4 program computes it (silence around the sound counts)
+ * @property {number|null} LN5          phon
+ * @property {number|null} sharpnessAtNmax  acum, of N'(z) at NmaxTime
+ * @property {Float32Array} specificAtNmax  N'(z) at NmaxTime
+ * @property {Float32Array} [specificTime]  with opts.specific: N'(z, t), frames x 240, frame-major
+ *                                      (after the model's nonlinear decay; the temporal weighting applies
+ *                                      to N(t) only, so a frame's Bark integral is not exactly envelope[k])
+ * @property {EarLoudnessEvent[]} events
+ * @property {string} text              one line for the clip and one per event, e.g.
+ *   "loudness free field, 1.0 = 94 dB SPL: N 28.72 sone (88.4 phon), S 1.38 acum; Nmax 35.30 sone
+ *    (91.4 phon) at 0.016s, N5 9.59 sone, S(Nmax) 1.24 acum" (on one line), then
+ *   "event t=0.008s Nmax 35.30 sone (91.4 phon) at 0.016s rise 2ms fall 11ms decay 73ms S 1.24 acum"
+ */
+
+/**
+ * @typedef {Object} EarCochleagramOptions
+ * @property {number} [sampleRate]          the rate of bare Float32Array clips
+ * @property {number} [fullScaleDbSpl=94]   as loudness()
+ * @property {'free'|'diffuse'} [field='free']
+ * @property {number} [width=800]           plot area of each panel, pixels
+ * @property {number} [height=240]          the Bark axis (240 = one row per 0.1 Bark)
+ * @property {number} [envelopeHeight=72]   the N(t) strip under each panel (0 = none)
+ * @property {'stack'|'side'} [layout='stack']
+ * @property {'linear'|'log'} [timeScale='linear']  a log axis spreads out the first
+ *                                          milliseconds of impacts
+ * @property {number} [logStart=0.005]      a log axis's left edge, s
+ * @property {number} [maxSpecific]         top of the colour scale, sone/Bark (default: the largest
+ *                                          N'(z, t) of all clips)
+ * @property {number} [maxLoudness]         top of the N(t) strips, sone (default: the largest Nmax)
+ * @property {number} [fontScale=2]         pixel size of the 5x7 label font (1..4)
+ * @property {string[]} [labels]            a title per clip (default: a path's file name, else "clip N")
+ * @property {string} [path]                also write a PNG here, as spectrogram's path
+ */
+
+/**
+ * cochleagram() result: ImageData-shaped, plus where each panel and strip
+ * is, the shared scales and each clip's numbers.
+ * @typedef {Object} EarCochleagram
+ * @property {number} width
+ * @property {number} height
+ * @property {Uint8ClampedArray} data   RGBA, row-major, top row first
+ * @property {number} duration          the shared time axis's end, s
+ * @property {number} maxSpecific       the colour scale's top, sone/Bark
+ * @property {number} maxLoudness       the N(t) strips' top, sone
+ * @property {number} fullScaleDbSpl
+ * @property {'free'|'diffuse'} field
+ * @property {{label: string, x: number, y: number, width: number, height: number,
+ *             envelopeY: number, envelopeHeight: number, duration: number,
+ *             Nmax: number|null, NmaxTime: number|null, N5: number|null, LNmax: number|null,
+ *             sharpnessAtNmax: number|null}[]} panels
+ * @property {string} [path]            present when a PNG was written
+ */
+
+/**
+ * Loudness (ISO 532-1, Zwicker; stationary and time-varying) and sharpness
+ * (DIN 45692) of a clip at a declared level.
+ * @param {EarClip} clip
+ * @param {EarLoudnessOptions} [opts]
+ * @returns {EarLoudness}
+ * @throws {TypeError} for a bad clip or a `field` other than 'free' / 'diffuse'
+ *
+ * @example
+ *   // Game output, assumed to play at 85 dB SPL at full scale.
+ *   const l = bro.ear.loudness('sfx/door_slam.wav', { fullScaleDbSpl: 85 });
+ *   console.log(l.text);
+ *   for (const e of l.events)
+ *     console.log(e.onsetTime.toFixed(3), e.Nmax.toFixed(1), 'sone',
+ *                 e.riseTime > 0.1 ? 'swells in' : 'starts hard',
+ *                 e.sharpness > 2 ? 'sharp' : 'dull');
+ */
+bro.ear.loudness = function(clip, opts) {};
+
+/**
+ * A picture shaped like hearing: each clip's time-varying specific loudness
+ * N'(z, t), critical-band rate (Bark) up the side, time across, with the
+ * loudness envelope N(t) as a strip under it, so what stands out to the eye
+ * stands out to the ear. Panels share the time axis (the longest clip; a
+ * shorter clip is hatched past its end), the Bark axis and the scales.
+ * Reading it:
+ *   - left axis: frequency in Hz (50, 100, ..., 10k) at its place on the
+ *     model's Bark axis; right axis: Bark 0 .. 24; time in seconds below;
+ *   - colour: specific loudness, linear in sone/Bark (magma: black = 0,
+ *     pale yellow = the top, shown on the colour bar), so quiet tails are
+ *     faint as they are faint to the ear. The model spreads a tone over the
+ *     whole critical band it falls in, plus a slope upwards (upward
+ *     masking), so a pure tone is a band ~1 Bark tall, not a line;
+ *   - the strip: N(t) in sone, with a dashed line at N5;
+ *   - each title: the label and duration, Nmax (phon) and when, N5 and the
+ *     sharpness at Nmax.
+ * @param {EarClip|EarClip[]} clipOrClips
+ * @param {EarCochleagramOptions} [opts]
+ * @returns {EarCochleagram}
+ * @throws {TypeError} for a bad clip, layout, timeScale or field
+ *
+ * @example
+ *   bro.ear.cochleagram([variant, 'refs/knock.wav'], { labels: ['variant', 'recording'],
+ *                                                      timeScale: 'log', path: 'out/cochlea.png' });
+ */
+bro.ear.cochleagram = function(clipOrClips, opts) {};
 
 // ── bro.ear.fit — search a SynthGraph's parameters against a target ─────────
 //
