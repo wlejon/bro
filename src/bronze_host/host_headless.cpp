@@ -261,6 +261,10 @@ void installHeadlessGlobals(engine::Engine& engine) {
                 if (!ev::isUndefined(al)) opts.audioLatencyMs = ev::toDouble(al);
                 const Value gl = ev::getProperty(a[1], "gpuLatencyMs");
                 if (!ev::isUndefined(gl)) opts.gpuLatencyMs = ev::toDouble(gl);
+                const Value rd = ev::getProperty(a[1], "recordDir");
+                if (!ev::isUndefined(rd) && !ev::isNull(rd)) opts.recordDir = ev::toUtf8(rd);
+                const Value rs = ev::getProperty(a[1], "recordScale");
+                if (!ev::isUndefined(rs)) opts.recordScale = ev::toDouble(rs);
             }
             engine::Engine::PipelineRun run;
             {

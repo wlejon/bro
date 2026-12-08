@@ -147,7 +147,10 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
     if (it == emitters_.end()) return;
     if (!(input.magnitude >= 0.0f) || !std::isfinite(input.magnitude)) return;
     Emitter& e = it->second;
-    if (input.hasPoint) {
+    // Only adopt a contact point before the emitter is actively ringing: yanking
+    // an already-voiced emitter across contact corners causes Mach-speed Doppler
+    // pitch warping in PropagationDelayBuffer.
+    if (input.hasPoint && e.voiceSlot < 0 && e.virtualEnergy < 1e-4f) {
         e.pos[0] = input.point[0];
         e.pos[1] = input.point[1];
         e.pos[2] = input.point[2];
@@ -373,7 +376,7 @@ int WorldAudio::acquireVoiceSlot(broaudio::Engine* audio, AudioMaterialArchetype
 }
 
 void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot,
-                                         const Emitter& e, float hardness) {
+                                         const Emitter& e, float hardness, bool snapState) {
     const float h = hardness >= 0.0f ? hardness : materials_.get(e.materialId).hardness;
     const bool needsReconfig =
         slot.configuredMat != e.materialId ||
@@ -388,13 +391,20 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
         slot.configuredSize = e.sizeMetres;
         slot.configuredHardness = h;
     }
-    const float refGain = materials_.referenceGain(e.materialId);
-    audio->setPlaybackGain(slot.playbackId, refGain, 0.008f);
     audio->setPlaybackSpatialPosition(slot.playbackId, e.pos[0], e.pos[1], e.pos[2]);
     audio->setPlaybackSpatialVelocity(slot.playbackId, e.vel[0], e.vel[1], e.vel[2]);
     audio->setPlaybackSpatialOcclusion(slot.playbackId, e.occlusion);
+    if (snapState) {
+        // Freshly assigned pooled voice slot: clear stale delay-line / air / HRTF /
+        // resonator state and snap gain immediately (0.0 s) so sub-ms impact transients
+        // neither slew from a prior emitter's distance nor get muted by an 8 ms fade-in.
+        audio->resetPlaybackSpatialState(slot.playbackId, /*clearSynthState=*/true);
+    }
+    const float refGain = materials_.referenceGain(e.materialId);
+    audio->setPlaybackGain(slot.playbackId, refGain, snapState ? 0.0f : 0.008f);
+    slot.muted = false;
     if (stats_.busReverb > 0) {
-        audio->setPlaybackSend(slot.playbackId, stats_.busReverb, e.reverbSend, 0.04f);
+        audio->setPlaybackSend(slot.playbackId, stats_.busReverb, e.reverbSend, snapState ? 0.0f : 0.04f);
     }
 }
 
@@ -519,7 +529,20 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     lastSimTime_ = simTimeSec;
     const float dt = std::clamp(dtSec, 0.0f, 0.25f);
 
-    if (audio) ensureBuses(audio);
+    if (audio) {
+        ensureBuses(audio);
+        // Immediately silence any pooled voice slots orphaned by destroyEmitter()
+        // or setEmitterMaterial() so destroyed sliding/rolling bodies never keep roaring.
+        for (VoiceSlot& sl : voicePool_) {
+            if (sl.ownerEmitterId == 0 && !sl.muted && sl.playbackId > 0) {
+                audio->setPlaybackGain(sl.playbackId, 0.0f, 0.010f);
+                audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
+                audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
+                audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
+                sl.muted = true;
+            }
+        }
+    }
 
     // Pull fresh excitations from bound dynamics::World / dynamics::Solid instances.
     dynamics_->tick(*this, simTimeSec, dt);
@@ -575,8 +598,12 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
                 VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
                 if (audio && sl.playbackId > 0) {
                     audio->setPlaybackGain(sl.playbackId, 0.0f, 0.015f);
+                    audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
+                    audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
+                    audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
                 }
                 sl.ownerEmitterId = 0;
+                sl.muted = true;
                 e.voiceSlot = -1;
             }
             if (e.autoPrune && (simTimeSec - e.lastActiveSec) > 5.0) {
@@ -590,7 +617,10 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         const float falloff = 2.0f / (2.0f + std::max(0.0f, d - 2.0f));
         const float occFactor = 1.0f - 0.7f * e.occlusion;
         const float matLoud = std::pow(10.0f, materials_.get(e.materialId).loudnessDb / 20.0f);
-        const float score = std::max(totalE, 0.001f) * falloff * occFactor * matLoud;
+        // Hysteresis bonus (1.25x) for already-voiced emitters prevents two
+        // equal-loudness bodies from ping-pong evicting each other every frame.
+        const float hysteresis = e.voiceSlot >= 0 ? 1.25f : 1.0f;
+        const float score = std::max(totalE, 0.001f) * falloff * occFactor * matLoud * hysteresis;
         active.push_back({id, score, d, hasPending});
     }
     for (uint32_t pid : toPrune) emitters_.erase(pid);
@@ -611,8 +641,10 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
                 audio->setPlaybackGain(sl.playbackId, 0.0f, 0.015f);
                 audio->exciteSynth(sl.playbackId, {0, 1, broaudio::SynthExciteMode::Continuous, 0.0f});
                 audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, 0.0f});
+                audio->setPlaybackEarlyReflections(sl.playbackId, nullptr, 0);
             }
             sl.ownerEmitterId = 0;
+            sl.muted = true;
             e.voiceSlot = -1;
         }
         // Fold overflow excitations into regional clusters so meteor-scale rubble keeps its texture!
@@ -645,6 +677,12 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
             continue;
         }
 
+        // Determine latest contact hardness from pending events before configuring slot.
+        float batchHardness = e.lastContactHardness;
+        for (const PendingExcite& p : e.pending) {
+            if (p.contactHardness >= 0.0f) batchHardness = p.contactHardness;
+        }
+
         const bool wasVirtual = (e.voiceSlot < 0);
         if (wasVirtual) {
             const bool wantFar = d > 180.0f;
@@ -660,7 +698,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
             VoiceSlot& sl = voicePool_[static_cast<size_t>(slotIdx)];
             sl.ownerEmitterId = e.id;
             e.voiceSlot = slotIdx;
-            configureSlotForEmitter(audio, sl, e, e.lastContactHardness);
+            configureSlotForEmitter(audio, sl, e, batchHardness, /*snapState=*/true);
             // Mid-ring promotion: if this emitter was already ringing analytically while virtual,
             // seed its persistent voice so it enters mid-ring instead of from silence!
             if (e.virtualEnergy > 0.01f && e.pending.empty()) {
@@ -673,15 +711,12 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
             if (e.continuousRoll > 1e-4f) {
                 audio->exciteSynth(sl.playbackId, {0, 2, broaudio::SynthExciteMode::Continuous, e.continuousRoll});
             }
+        } else {
+            VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
+            configureSlotForEmitter(audio, sl, e, batchHardness, /*snapState=*/false);
         }
 
         VoiceSlot& sl = voicePool_[static_cast<size_t>(e.voiceSlot)];
-        // Determine latest contact hardness from pending events before flushing.
-        float batchHardness = e.lastContactHardness;
-        for (const PendingExcite& p : e.pending) {
-            if (p.contactHardness >= 0.0f) batchHardness = p.contactHardness;
-        }
-        configureSlotForEmitter(audio, sl, e, batchHardness);
 
         // Route to category bus according to dominant excitation kind.
         int targetBus = stats_.busImpacts;

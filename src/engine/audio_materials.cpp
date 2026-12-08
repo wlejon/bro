@@ -80,6 +80,7 @@ const char* kMasonryBodyGraphJson = R"({
         "subSrc":   { "type": "mul", "a": "nb", "b": "imp" },
         "subLp":    { "type": "filter", "mode": "lowpass", "input": "subSrc", "cutoff": 160, "q": 0.8 },
         "subShp":   { "type": "shaper", "mode": "tanh", "input": "subLp", "drive": 2.2 },
+        "subHp":    { "type": "filter", "mode": "highpass", "input": "subShp", "cutoff": 32, "q": 0.707 },
         "res": { "type": "resonator", "input": "impLp", "freq": 280, "modes": [
             { "ratio": 1.00, "decay": 0.045, "gain": 0.50 },
             { "ratio": 1.48, "decay": 0.032, "gain": 0.38 },
@@ -106,7 +107,7 @@ const char* kMasonryBodyGraphJson = R"({
             { "node": "slBp",   "weight": 0.60 },
             { "node": "rlLp",   "weight": 0.65 },
             { "node": "frBp",   "weight": 1.15 },
-            { "node": "subShp", "weight": 0.85 },
+            { "node": "subHp",  "weight": 0.85 },
             { "node": "frLow",  "weight": 0.70 }
         ] }
     },
@@ -139,9 +140,10 @@ const char* kSheetBodyGraphJson = R"({
             { "ratio": 4.18, "decay": 0.18, "gain": 0.24 },
             { "ratio": 5.26, "decay": 0.14, "gain": 0.18 }
         ] },
-        "resSq":  { "type": "mul", "a": "res", "b": "res" },
-        "shFold": { "type": "shaper", "mode": "fold", "input": "res", "drive": 2.2 },
-        "shMod":  { "type": "mul", "a": "shFold", "b": "resSq" },
+        "resGate": { "type": "shaper", "mode": "tanh", "input": "res", "drive": 1.1 },
+        "resSq":   { "type": "mul", "a": "resGate", "b": "resGate" },
+        "shFold":  { "type": "shaper", "mode": "fold", "input": "res", "drive": 2.2 },
+        "shMod":   { "type": "mul", "a": "shFold", "b": "resSq" },
         "shHp":   { "type": "filter", "mode": "highpass", "input": "shMod", "cutoff": 1400, "q": 0.75 },
         "slSrc":  { "type": "mul", "a": "np", "b": "sl" },
         "slBp":   { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 2600, "q": 3.2 },
@@ -522,7 +524,16 @@ void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
                             : (meas.rmsDb > -90.0 ? static_cast<float>(meas.rmsDb) : -24.0f);
     const float targetDb = -18.0f + materials_[id].loudnessDb;
     const float diffDb = std::clamp(targetDb - refDb, -24.0f, 24.0f);
-    refGain_[id] = std::pow(10.0f, diffDb / 20.0f);
+    float gain = std::pow(10.0f, diffDb / 20.0f);
+    // Preserve headroom below the -6 dBFS (0.5012) master safety limiter so clean
+    // impacts stay uncrushed and the limiter acts strictly as an extreme safety net.
+    float peak = 0.0f;
+    for (float s : pcm) peak = std::max(peak, std::fabs(s));
+    if (peak > 1e-4f) {
+        const float maxGain = 0.42f / peak;
+        if (gain > maxGain) gain = maxGain;
+    }
+    refGain_[id] = gain;
 }
 
 float AudioMaterialLibrary::referenceGain(uint16_t materialId) const {

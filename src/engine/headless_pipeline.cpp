@@ -10,6 +10,7 @@
 
 #include "engine/engine.h"
 #include "engine/audio_timeline.h"
+#include "engine/control.h"
 #include "engine/frame_composite.h"
 #include "engine/app_runtime.h"
 #include "engine/frame_presenter.h"
@@ -86,6 +87,10 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
     headlessPipeline_ = true;
     running_ = true;
 
+    const bool recordingInline =
+        !opts.recordDir.empty() &&
+        beginInlineAvRecording(*this, opts.recordDir, opts.recordScale, pipelineStepMs_ > 0.0);
+
     const double t0 = util::currentTimeMs();
     int n = 0;
     while (n < frames && running_ && !bro::util::interrupted()) {
@@ -107,6 +112,10 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
     if (framePresenter_) {
         while (framePresenter_->isRasterBusyOrRequested()) framePresenter_->waitForRaster(100.0);
         if (framePresenter_->consumeIfReady()) traceRasterConsumed();
+    }
+
+    if (recordingInline) {
+        finishInlineAvRecording(*this, pipelineStepMs_ > 0.0 ? pipelineStepMs_ : kHeadlessRefreshMs);
     }
 
     headlessPipeline_ = false;
@@ -148,6 +157,9 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
         if (audioTimeline_) {
             audioTimeline_->notePresentation(frameNumber_, pipelineVblankMs_);
         }
+        if (presented) captureInlineAvFrame(*this, pipelineVblankMs_);
+    } else if (presented) {
+        captureInlineAvFrame(*this, clock_.virtualNow());
     }
     return presented;
 }

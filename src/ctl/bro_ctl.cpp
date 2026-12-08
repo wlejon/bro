@@ -241,9 +241,13 @@ std::string shellArg(const std::string& s) {
 // needed and the command is the same on every shell but for the quoting.
 std::string ffmpegCommand(const std::string& dir) {
     const std::filesystem::path d(dir);
-    std::string cmd = "ffmpeg -loglevel error -y -f concat -safe 0 -i " + shellArg((d / "frames.ffconcat").string()) +
-                      " -fps_mode cfr -r 60 -pix_fmt yuv420p -c:v libx264 -preset veryfast " +
-                      shellArg((d / "video.mp4").string());
+    const std::filesystem::path wav = d / "audio.wav";
+    const bool hasAudio = std::filesystem::exists(wav);
+    std::string cmd = "ffmpeg -loglevel error -y -f concat -safe 0 -i " + shellArg((d / "frames.ffconcat").string());
+    if (hasAudio) cmd += " -i " + shellArg(wav.string());
+    cmd += " -fps_mode cfr -r 60 -pix_fmt yuv420p -c:v libx264 -preset veryfast";
+    if (hasAudio) cmd += " -c:a aac -b:a 192k -shortest";
+    cmd += " " + shellArg((d / "video.mp4").string());
 #if defined(_WIN32)
     // cmd /c strips the outer quotes of a line that starts with one; wrapping
     // the whole line keeps the inner ones.

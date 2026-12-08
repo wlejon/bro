@@ -250,16 +250,26 @@ window draws only when its content changes, so an idle app records few
 frames. Either way it is written out:
 
 - `frames/NNNNN.png` and `frames.ffconcat` (true per-frame durations);
-  `video.mp4` when ffmpeg is on the path (bro-ctl runs it, through cmd.exe
-  on Windows and sh elsewhere; `--no-video` skips)
-- `contact.png`: a sheet of up to 48 frames around the motion, cropped to
-  where the picture changed, each labelled with its time; a frame shown
-  after a missed vblank is outlined amber, a stall (a frame identical to the
-  one before it, between frames that moved) red
+  `audio.wav` (ear-arrival-aligned stereo PCM where `t = 0` is what reaches
+  the listener's ear at `frames[0].vblankMs`, whenever audio is active);
+  `video.mp4` when ffmpeg is on the path (bro-ctl runs it, muxing `audio.wav`
+  when present, through cmd.exe on Windows and sh elsewhere; `--no-video` skips)
+- `contact.png`: a sheet of up to 48 frames around the motion and audio onsets,
+  cropped to where the picture changed, each labelled with its time; when audio
+  is captured, a synchronized ear-arrival stereo oscilloscope strip (L cyan, R
+  amber, RMS envelope, magenta `^+T.Tms` onset cursors, and red/yellow
+  distortion indicators for clipping, DC blowups, heavy limiter crush, or tail
+  discontinuities) is drawn directly beneath each frame thumbnail. A frame
+  shown after a missed vblank is outlined amber, a stall (a frame identical to
+  the one before it, between frames that moved) red
 - `timeline.json`: per frame its vblank time and sequence, the gap since the
-  last (in refresh periods), the fraction of pixels that changed and where;
-  the flight recorder's summary and frame records for the same window
-- `summary.txt`: the same, short
+  last (in refresh periods), the fraction of pixels that changed and where,
+  plus per-frame `audioRms`, `audioPeak`, `audioDc`, and `audioOnsetsMs`;
+  top-level `audio` (playout latency, `quality` distortion diagnostics, and
+  detected ear-arrival `onsets[]`), `avSyncTrace` (AudioTimeline entries for
+  the window), and the flight recorder's summary and frame records
+- `summary.txt`: the same, short, including `audio & av-sync:` and
+  `signal quality & distortion:` digests
 
 Recording costs a blit per frame on the GPU and a PNG encode per frame on
 worker threads, so it does not itself disturb the pacing it measures.

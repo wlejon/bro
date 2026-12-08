@@ -439,6 +439,7 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         struct CandTap {
             broaudio::EarlyReflectionTap tap;
             float energy = 0.0f;
+            int dirIdx = 0;
         };
         CandTap cands[6];
         int candN = 0;
@@ -487,12 +488,17 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             tap.gainL = atten * std::cos(theta);
             tap.gainR = atten * std::sin(theta);
             tap.lpCoeff = std::clamp(0.38f + 0.008f * dRefl, 0.35f, 0.78f);
-            cands[candN++] = {tap, atten};
+            cands[candN++] = {tap, atten, p};
         }
         std::sort(cands, cands + candN, [](const CandTap& a, const CandTap& b) {
             return a.energy > b.energy;
         });
         const int keepN = std::min(candN, broaudio::kMaxEarlyReflections);
+        // Stabilize slot assignment by cardinal reflector direction so walls/floor
+        // do not swap tap slots mid-ring when two reflections have similar energy.
+        std::sort(cands, cands + keepN, [](const CandTap& a, const CandTap& b) {
+            return a.dirIdx < b.dirIdx;
+        });
         broaudio::EarlyReflectionTap outTaps[broaudio::kMaxEarlyReflections];
         for (int k = 0; k < keepN; ++k) outTaps[k] = cands[k].tap;
         audio->setPlaybackEarlyReflections(t.playbackId, keepN > 0 ? outTaps : nullptr, keepN);

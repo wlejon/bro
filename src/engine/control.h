@@ -173,6 +173,10 @@ void registerEngineControlCommands(ControlServer& server);
 void registerControlInputCommands(ControlServer& server);
 void registerControlRecordCommands(ControlServer& server);
 void clearActiveControlRecording();
+/// Inline headless-pipeline AV recording hooks (for runFrames(..., { recordDir })).
+bool beginInlineAvRecording(Engine& engine, const std::string& dir, double scale, bool steppedHeadless);
+void captureInlineAvFrame(Engine& engine, double vblankMs);
+bool finishInlineAvRecording(Engine& engine, double refreshMs);
 /// The agent view (control_view.cpp, docs/agent-view.md): view, windows,
 /// shot, the handle forms of the input commands. Registered after the input
 /// commands, which it wraps.

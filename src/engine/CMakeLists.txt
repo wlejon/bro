@@ -8,6 +8,7 @@ add_library(bro_engine STATIC
     control_commands.cpp
     control_input.cpp
     control_record.cpp
+    control_record_audio.cpp
     control_view.cpp
     control_inbox.cpp
     agent_inbox.cpp

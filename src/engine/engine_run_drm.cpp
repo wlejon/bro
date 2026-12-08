@@ -4,6 +4,8 @@
 // signals layout and renders. Input routing lives in engine_drm_input.cpp.
 #include "engine/engine.h"
 #include "engine/app_runtime.h"
+#include "engine/audio_emitter_manager.h"
+#include "engine/audio_timeline.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
 #include "engine/engine_drm.h"
@@ -97,6 +99,12 @@ void Engine::drmFrame() {
     const double wallFrameDtMs = clock_.wallSince(clockAt);
     const double scaledFrameDtMs = clock_.step(wallFrameDtMs);
     traceFrameBegin(frameStart);
+    if (audioTimeline_) {
+        auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
+        const double period = (kms && kms->refreshPeriodMs() > 0.5) ? kms->refreshPeriodMs() : (1000.0 / 60.0);
+        audioTimeline_->beginFrame(frameNumber_, frameStart, clockAt, clock_.now() * 1e-3,
+                                   /*steppedHeadless=*/false, period);
+    }
     FrameRecord& rec = frameTrace_->current();
 
     double t = util::currentTimeMs();
@@ -272,6 +280,9 @@ void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     const double period = kms ? kms->refreshPeriodMs() : 0.0;
     frameTrace_->notePresentation(drmFlipFrame_, vblankMs, sequence, period);
+    if (audioTimeline_) {
+        audioTimeline_->notePresentation(drmFlipFrame_, vblankMs);
+    }
     if (drmCtx_ && drmCtx_->compositor) {
         auto* comp = drmCtx_->compositor.get();
         // Whatever was scanned out directly has left the screen now — unless
@@ -320,18 +331,19 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     pruneDetachedSceneGraphs();
     gpuCanvases_->prune();
 
+    float worldFrameDt = 1.0f / 60.0f;
     {
         double nowMs = clock_.now();
         float frameDt = (lastFrameTimeMs_ > 0.0) ? static_cast<float>((nowMs - lastFrameTimeMs_) / 1000.0)
                                                  : 1.0f / 60.0f;
         frameDt = std::clamp(frameDt, 0.0f, 0.1f);
         lastFrameTimeMs_ = nowMs;
+        worldFrameDt = frameDt;
         bro::engine::pumpNavMeshObstacles(frameDt);
         for (auto& sg : sceneGraphs_) {
             sg.graph->syncAgents(frameDt);
             sg.graph->tickAnimations(frameDt);
         }
-        SceneAudioSync::sync(frameDt);
         drainWheelSmoothing(frameDt);
     }
 
@@ -349,6 +361,11 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
         for (auto& pump : pumps) pump();
     }
     frameTrace_->current().jsMs = util::currentTimeMs() - tJs;
+
+    SceneAudioSync::sync(worldFrameDt);
+    if (worldAudio_) {
+        worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
+    }
 
     awaitTerminalEcho(now);
     if (layoutPipeline_ && layoutPipeline_->isIdle() && hoverRecheckDue()) recheckHover();

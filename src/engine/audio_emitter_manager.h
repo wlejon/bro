@@ -170,6 +170,7 @@ private:
         float configuredSize = -1.0f;
         float configuredHardness = -2.0f;
         bool farTier = false;
+        bool muted = true;
     };
 
     struct ClusterCell {
@@ -187,7 +188,8 @@ private:
     void ensureBuses(broaudio::Engine* audio);
     int spawnArchetypeVoice(broaudio::Engine* audio, AudioMaterialArchetype arch, uint32_t seed);
     int acquireVoiceSlot(broaudio::Engine* audio, AudioMaterialArchetype arch, bool wantFar);
-    void configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot, const Emitter& e, float hardness);
+    void configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot, const Emitter& e,
+                                 float hardness, bool snapState);
     void updateClusters(broaudio::Engine* audio, float dtSec);
 
     AudioMaterialLibrary materials_;

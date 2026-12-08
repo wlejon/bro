@@ -503,6 +503,7 @@ presenter's offscreen target instead of a swapchain:
 |------|-------|
 | `runFrames(600)` | Real time: the frame clock is the wall clock, a frame with nothing new is held and the loop waits for work as a window's does (input, a wake, the next timer, at most 16 ms), and a presented frame is paced like a 60 Hz FIFO swapchain. 600 frames take about 10 s. |
 | `runFrames(3000, { stepMs: 16 })` | Stepped: the clock moves 16 ms a frame and nothing waits on the wall clock, so thousands of frames run in seconds. Held frames are still held; they just do not wait. Each frame's layout and raster land before the next frame starts, so what a run records and rasters is the same on a fast machine and a slow one. |
+| `runFrames(90, { realAudio: true, audioLatencyMs: 12, recordDir: '/tmp/av' })` | Real-time with the Null realtime audio thread at a chosen simulated playout latency and inline AV recording (`frames/`, ear-aligned `audio.wav`, oscilloscope `contact.png`, `timeline.json`, `summary.txt`). Optional `recordScale` (default `0.5`) and `gpuLatencyMs`. |
 
 It returns `{ frames, presented, held, wallMs }`: how many frames ran, were
 presented, and were held unchanged. The first call starts the pipeline (the

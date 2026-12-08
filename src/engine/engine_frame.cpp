@@ -445,6 +445,7 @@ void Engine::windowedFrame(bool modal) {
         pruneDetachedSceneGraphs();
         gpuCanvases_->prune();
 
+        float worldFrameDt = 1.0f / 60.0f;
         {
             double nowMs = clock_.now();
             float frameDt = (lastFrameTimeMs_ > 0.0)
@@ -453,14 +454,11 @@ void Engine::windowedFrame(bool modal) {
             if (frameDt < 0.0f) frameDt = 0.0f;
             if (frameDt > 0.1f) frameDt = 0.1f;
             lastFrameTimeMs_ = nowMs;
+            worldFrameDt = frameDt;
             bro::engine::pumpNavMeshObstacles(frameDt);
             for (auto& sg : sceneGraphs_) {
                 sg.graph->syncAgents(frameDt);
                 sg.graph->tickAnimations(frameDt);
-            }
-            SceneAudioSync::sync(frameDt);
-            if (worldAudio_) {
-                worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, frameDt);
             }
             float wheelDt = wallFrameDtMs > 0.0
                 ? static_cast<float>(wallFrameDtMs / 1000.0)
@@ -486,6 +484,14 @@ void Engine::windowedFrame(bool modal) {
         {
             auto pumps = framePumps_;
             for (auto& pump : pumps) pump();
+        }
+
+        // Sync scene listener/emitters and harvest Box3D + GPU audio excitations
+        // AFTER rAF (physics step) and framePumps_ (GPU readback poll), so contacts
+        // rendered on Frame N are scheduled for Frame N's display vblank, not N+1.
+        SceneAudioSync::sync(worldFrameDt);
+        if (worldAudio_) {
+            worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
         }
 
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {

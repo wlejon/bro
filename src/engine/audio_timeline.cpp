@@ -135,16 +135,24 @@ ScheduledExcitationTime AudioTimeline::scheduleForSimTime(broaudio::Engine* audi
 
     int sampleRate = 44100;
     double audioNowSec = 0.0;
+    double minEmitSec = 0.0;
     double totalAudioLatSec = 0.0;
     if (audio) {
         const broaudio::PlayoutClockSnapshot snap = audio->playoutClockSnapshot();
         sampleRate = snap.sampleRate > 0 ? snap.sampleRate : audio->sampleRate();
         if (snap.realtime && !steppedHeadless_) {
-            const double elapsedSec = std::max(0.0, (nowWallMs - snap.steadyTimeMs) * 1e-3);
-            audioNowSec = static_cast<double>(snap.samplePos) / static_cast<double>(sampleRate) + elapsedSec;
+            // Interpolate the audio timeline on the exact same monotonic clock that
+            // stamped snap.steadyTimeMs. Crucially, the earliest sample the audio
+            // thread has not yet rendered is snap.samplePos (minEmitSec), NOT
+            // audioNowSec (snap.samplePos + elapsedSec): clamping to audioNowSec
+            // inserted up to a full callback period of dead-air silence on immediate events.
+            const double elapsedSec = std::max(0.0, (broaudio::steadyClockMs() - snap.steadyTimeMs) * 1e-3);
+            minEmitSec = static_cast<double>(snap.samplePos) / static_cast<double>(sampleRate);
+            audioNowSec = minEmitSec + elapsedSec;
             totalAudioLatSec = snap.totalLatencySeconds;
         } else {
             audioNowSec = audio->currentTime();
+            minEmitSec = audioNowSec;
             // In stepped offline headless mode, there is no OS device buffer; only internal limiter lookahead + offset.
             totalAudioLatSec = audio->totalPlayoutLatencySeconds();
         }
@@ -156,7 +164,7 @@ ScheduledExcitationTime AudioTimeline::scheduleForSimTime(broaudio::Engine* audi
     // Emission time rule (propagation delay line adds distance / c downstream):
     //   ideal_emit = audio_now + (display_time - wall_now) - total_playout_latency
     const double idealEmitSec = audioNowSec + (displayLeadMs - totalAudioLatMs) * 1e-3;
-    const double actualEmitSec = std::max(audioNowSec, idealEmitSec);
+    const double actualEmitSec = std::max(minEmitSec, idealEmitSec);
 
     const uint64_t idealSample = idealEmitSec > 0.0
         ? static_cast<uint64_t>(std::llround(idealEmitSec * static_cast<double>(sampleRate)))
@@ -165,7 +173,7 @@ ScheduledExcitationTime AudioTimeline::scheduleForSimTime(broaudio::Engine* audi
         ? static_cast<uint64_t>(std::llround(actualEmitSec * static_cast<double>(sampleRate)))
         : 0;
 
-    const double lateMs = std::max(0.0, (audioNowSec - idealEmitSec) * 1000.0);
+    const double lateMs = std::max(0.0, (actualEmitSec - idealEmitSec) * 1000.0);
     // Hardware floor: irreducible excess when OS audio buffer + limiter exceeds the current frame's display lead.
     const double hwFloorLeadMs = std::max(0.0, frameDisplayMs_ - nowWallMs);
     const double hardwareFloorMs = std::max(0.0, totalAudioLatMs - hwFloorLeadMs);

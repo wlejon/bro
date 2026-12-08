@@ -513,6 +513,8 @@ public:
         bool realAudio = false;
         double audioLatencyMs = 0.0;
         double gpuLatencyMs = -1.0;  // >= 0 overrides AudioTimeline injected GPU latency
+        std::string recordDir;       // non-empty: capture AV recording bundle (frames, audio.wav, contact.png, timeline.json)
+        double recordScale = 0.5;
     };
     PipelineRun runPipelineFrames(int frames, double stepMs);
     PipelineRun runPipelineFrames(int frames, const PipelineRunOptions& opts);

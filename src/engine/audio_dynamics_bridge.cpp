@@ -162,21 +162,41 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw, double si
         const uint16_t matB = audio.materials().findOrDefault(w.bodyMaterial(h.b));
         const auto pair = audio.materials().contactPair(matA, matB);
 
-        const uint32_t eidA = ensureWorldEmitter(audio, bw, h.a);
-        const uint32_t eidB = ensureWorldEmitter(audio, bw, h.b);
+        // Large static world surfaces (e.g. an 84 m floor slab) emit localized
+        // stationary contact-point voices instead of teleporting one shared emitter
+        // across the map; dynamic bodies and compact static props keep their smooth
+        // body pose (no Mach-speed contact-corner Doppler pitch warping).
+        auto exciteHitBody = [&](uint32_t body, const dynamics::BodyShapeInfo& info,
+                                 const dynamics::BodyShapeInfo& otherInfo, float share) {
+            const float hitMag = mag * (0.4f + 0.85f * share);
+            const bool largeStatic = (info.mass <= 0.0f && info.extentSize > 4.0f);
+            uint32_t eid = 0;
+            if (largeStatic) {
+                EmitterDesc desc;
+                const std::string& mat = w.bodyMaterial(body);
+                desc.material = mat.empty() ? "concrete" : mat;
+                desc.sizeMetres = std::clamp(otherInfo.extentSize * 1.25f, 0.4f, 2.5f);
+                desc.shape = dynamics::BodyShape::Slab;
+                desc.clockId = bw.clockId;
+                desc.autoPrune = true;
+                desc.position[0] = h.point[0];
+                desc.position[1] = h.point[1];
+                desc.position[2] = h.point[2];
+                eid = audio.createEmitter(desc);
+            } else {
+                eid = ensureWorldEmitter(audio, bw, body);
+            }
+            EmitterExciteInput ex;
+            ex.kind = AudioExciteKind::Impact;
+            ex.magnitude = hitMag;
+            ex.simTime = simTimeSec;
+            ex.contactHardness = pair.effectiveHardness;
+            ex.hasPoint = false;
+            audio.exciteEmitter(eid, ex);
+        };
 
-        EmitterExciteInput exA;
-        exA.kind = AudioExciteKind::Impact;
-        exA.magnitude = mag * (0.4f + 0.85f * pair.energyShareA);
-        exA.simTime = simTimeSec;
-        exA.contactHardness = pair.effectiveHardness;
-        exA.hasPoint = true;
-        exA.point[0] = h.point[0]; exA.point[1] = h.point[1]; exA.point[2] = h.point[2];
-        audio.exciteEmitter(eidA, exA);
-
-        EmitterExciteInput exB = exA;
-        exB.magnitude = mag * (0.4f + 0.85f * pair.energyShareB);
-        audio.exciteEmitter(eidB, exB);
+        exciteHitBody(h.a, infoA, infoB, pair.energyShareA);
+        exciteHitBody(h.b, infoB, infoA, pair.energyShareB);
     }
 
     // 3. Continuous sliding & rolling from activeContacts().
@@ -202,8 +222,7 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw, double si
             ex.magnitude = slideMag;
             ex.simTime = simTimeSec;
             ex.contactHardness = pair.effectiveHardness;
-            ex.hasPoint = true;
-            ex.point[0] = c.point[0]; ex.point[1] = c.point[1]; ex.point[2] = c.point[2];
+            ex.hasPoint = false;
             audio.exciteEmitter(eid, ex);
         }
         if (rollMag >= 0.005f) {
@@ -212,8 +231,7 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw, double si
             ex.magnitude = rollMag;
             ex.simTime = simTimeSec;
             ex.contactHardness = pair.effectiveHardness;
-            ex.hasPoint = true;
-            ex.point[0] = c.point[0]; ex.point[1] = c.point[1]; ex.point[2] = c.point[2];
+            ex.hasPoint = false;
             audio.exciteEmitter(eid, ex);
         }
     }

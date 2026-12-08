@@ -22,8 +22,11 @@
 // window system's compositor, not bro, decides the vblank there, so gaps are
 // measured against the refresh period rather than counted.
 
+#include "broaudio/engine.h"
+#include "engine/audio_timeline.h"
 #include "engine/control.h"
 #include "engine/control_helpers.h"
+#include "engine/control_record_audio.h"
 #include "engine/engine.h"
 #include "engine/frame_trace.h"
 #include "platform/window.h"
@@ -81,13 +84,48 @@ struct Recording {
     std::vector<CapturedFrame> frames;
     ControlCallPtr call;
     bool overflow = false;
-    uint64_t lastSerial = 0;  // windowed: the presenter's last read-back present
+    uint64_t lastSerial = 0;  // windowed/headless: the presenter's last read-back present
+    double lastVblankMs = 0;
+    bool audioStarted = false;
+    bool steppedHeadless = false;
+    double steppedEpochWallMs = 0;
+    double steppedEpochAudioSec = 0;
+    broaudio::MonitorCapture audioCap;
+    broaudio::LimiterStats limiterDelta;
+    std::string audioBackend;
+    double totalPlayoutLatencyMs = 0;
+    double limiterLookaheadMs = 0;
+    std::vector<AvSyncTraceEntry> syncTrace;
 #ifdef __linux__
     std::unique_ptr<render::ScanoutCapture> capture;
 #endif
 };
 
 std::shared_ptr<Recording> g_active;
+std::shared_ptr<Recording> g_inline;
+
+void startAudioCapture(Engine& e, Recording& r, double maxSeconds) {
+    if (r.audioStarted) return;
+    if (broaudio::Engine* a = e.existingAudioEngine()) {
+        a->resetLimiterStats();
+        a->startMonitorTap(std::max(2.0, maxSeconds + 2.0));
+        r.audioStarted = true;
+        r.steppedEpochAudioSec = a->currentTime();
+    }
+}
+
+void stopAudioCapture(Engine& e, Recording& r) {
+    if (broaudio::Engine* a = e.existingAudioEngine()) {
+        if (r.audioStarted) a->stopMonitorTap(r.audioCap);
+        r.limiterDelta = a->limiterStats();
+        r.audioBackend = a->audioBackendName() ? a->audioBackendName() : "";
+        r.totalPlayoutLatencyMs = a->totalPlayoutLatencySeconds() * 1000.0;
+        r.limiterLookaheadMs = a->limiterLookaheadSeconds() * 1000.0;
+    }
+    if (const AudioTimeline* tl = e.existingAudioTimeline()) {
+        r.syncTrace = tl->recentTrace(256);
+    }
+}
 
 // Visible change between two frames, on a 4-px grid.
 void measureChange(const CapturedFrame& prev, CapturedFrame& cur, uint32_t w, uint32_t h) {
@@ -133,14 +171,19 @@ bool isStall(const std::vector<CapturedFrame>& F, size_t i) {
 }
 
 // The contact sheet: up to `count` frames from `first`, 6 to a row, each
-// cropped to `crop` (the region that moved).
-bool writeContactSheet(const Recording& r, size_t first, size_t count, SkIRect crop, const std::string& path) {
+// cropped to `crop` (the region that moved), with a synchronized ear-arrival
+// stereo oscilloscope strip directly underneath each frame when audio was captured.
+bool writeContactSheet(const Recording& r, const RecordAudioAnalysis& audio, double refreshMs,
+                       size_t first, size_t count, SkIRect crop, const std::string& path) {
     const int cols = 6;
     const int tw = 300;
     const int th = static_cast<int>(std::lround(tw * double(crop.height()) / crop.width()));
     const int label = 18;
+    const int waveH = audio.present ? 44 : 0;
+    const int waveGap = audio.present ? 2 : 0;
+    const int tileH = label + th + waveGap + waveH;
     const int rows = static_cast<int>((count + cols - 1) / cols);
-    const int W = cols * (tw + 6) + 6, H = rows * (th + label + 6) + 6;
+    const int W = cols * (tw + 6) + 6, H = rows * (tileH + 6) + 6;
     sk_sp<SkSurface> surf = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(W, H));
     if (!surf) return false;
     SkCanvas* c = surf->getCanvas();
@@ -148,13 +191,16 @@ bool writeContactSheet(const Recording& r, size_t first, size_t count, SkIRect c
     sk_sp<SkTypeface> tf;
     if (SkFontMgr* mgr = render::systemFontMgr()) tf = mgr->matchFamilyStyle("monospace", SkFontStyle());
     SkFont font(tf, 13);
+    SkFont waveFont(tf, 11);
     SkPaint text;
     text.setColor(SK_ColorWHITE);
     text.setAntiAlias(true);
+    const double effRefresh = refreshMs > 0.5 ? refreshMs : (1000.0 / 60.0);
     for (size_t k = 0; k < count; ++k) {
-        const CapturedFrame& f = r.frames[first + k];
+        const size_t idx = first + k;
+        const CapturedFrame& f = r.frames[idx];
         const int col = static_cast<int>(k % cols), row = static_cast<int>(k / cols);
-        const float x = 6 + col * (tw + 6.0f), y = 6 + row * (th + label + 6.0f);
+        const float x = 6 + col * (tw + 6.0f), y = 6 + row * (tileH + 6.0f);
         SkImageInfo info = SkImageInfo::Make(r.width, r.height, kRGBA_8888_SkColorType, kOpaque_SkAlphaType);
         SkPixmap pm(info, f.rgba.data(), r.width * 4);
         sk_sp<SkImage> img = SkImages::RasterFromPixmapCopy(pm);
@@ -162,7 +208,7 @@ bool writeContactSheet(const Recording& r, size_t first, size_t count, SkIRect c
             c->drawImageRect(img, SkRect::Make(crop), SkRect::MakeXYWH(x, y + label, tw, th),
                              SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), nullptr,
                              SkCanvas::kStrict_SrcRectConstraint);
-        const bool repeat = isStall(r.frames, first + k);
+        const bool repeat = isStall(r.frames, idx);
         const bool late = f.gap > 1;
         if (repeat || late) {
             SkPaint border;
@@ -172,10 +218,17 @@ bool writeContactSheet(const Recording& r, size_t first, size_t count, SkIRect c
             c->drawRect(SkRect::MakeXYWH(x + 1.5f, y + label + 1.5f, tw - 3, th - 3), border);
         }
         char buf[96];
-        const double t = f.vblankMs - r.frames[first].vblankMs;
-        std::snprintf(buf, sizeof(buf), "#%zu +%.1fms%s%s", first + k, t,
+        const double t = f.vblankMs - r.frames[0].vblankMs;
+        std::snprintf(buf, sizeof(buf), "#%zu +%.1fms%s%s", idx, t,
                       late ? (std::string(" gap ") + std::to_string(f.gap)).c_str() : "", repeat ? " STALL" : "");
         c->drawString(buf, x, y + 13, font, text);
+        if (audio.present) {
+            const double segStart = f.vblankMs;
+            const double segEnd = (idx + 1 < r.frames.size()) ? r.frames[idx + 1].vblankMs : (segStart + effRefresh);
+            const RecordFrameAudio* fa = idx < audio.perFrame.size() ? &audio.perFrame[idx] : nullptr;
+            drawFrameWaveformStrip(c, x, y + label + th + waveGap, static_cast<float>(tw), static_cast<float>(waveH),
+                                   audio, fa, segStart, segEnd, waveFont);
+        }
     }
     SkPixmap out;
     if (!surf->peekPixels(&out)) return false;
@@ -204,16 +257,30 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(fs::path(r->dir) / "frames", ec);
-    if (ec) return r->call->fail("cannot create " + r->dir + ": " + ec.message());
+    if (ec) {
+        if (r->call) r->call->fail("cannot create " + r->dir + ": " + ec.message());
+        return;
+    }
 
     const uint32_t w = r->width, h = r->height;
     auto& F = r->frames;
+    std::vector<double> vblanks;
+    vblanks.reserve(F.size());
     for (size_t i = 0; i < F.size(); ++i) {
+        vblanks.push_back(F[i].vblankMs);
         if (i > 0) {
             measureChange(F[i - 1], F[i], w, h);
             if (F[i].seq && F[i - 1].seq) F[i].gap = static_cast<int>(F[i].seq - F[i - 1].seq);
             else if (refreshMs > 0) F[i].gap = static_cast<int>(std::lround((F[i].vblankMs - F[i - 1].vblankMs) / refreshMs));
         }
+    }
+
+    const RecordAudioAnalysis audio = analyzeRecordedAudio(
+        r->audioCap, r->steppedHeadless, r->steppedEpochWallMs, r->steppedEpochAudioSec,
+        r->audioBackend, r->totalPlayoutLatencyMs, r->limiterLookaheadMs, r->limiterDelta,
+        vblanks, refreshMs, r->syncTrace);
+    if (audio.present) {
+        writeStereoWav16((fs::path(r->dir) / "audio.wav").string(), audio.alignedStereo, audio.sampleRate);
     }
 
     // PNGs, in parallel.
@@ -255,15 +322,22 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
         }
     }
 
-    // The contact sheet: from just before the first change, up to 48 frames,
-    // cropped to the region that changed (with a margin), so the motion is
-    // big enough to see.
+    // The contact sheet: from just before the first visual change (or audio
+    // onset), up to 48 frames, cropped to the region that changed (with a
+    // margin), so the motion and oscilloscope waveform are both big enough to see.
     size_t first = 0;
+    bool haveFirst = false;
     for (size_t i = 1; i < F.size(); ++i)
         if (F[i].changed > 0) {
             first = i > 2 ? i - 2 : 0;
+            haveFirst = true;
             break;
         }
+    if (!audio.onsets.empty() && audio.onsets.front().frameIndex >= 0) {
+        const size_t af = static_cast<size_t>(audio.onsets.front().frameIndex);
+        const size_t cand = af > 2 ? af - 2 : 0;
+        if (!haveFirst || cand < first) first = cand;
+    }
     const size_t count = std::min<size_t>(48, F.size() - first);
     SkIRect crop = SkIRect::MakeEmpty();
     for (size_t i = first; i < first + count; ++i)
@@ -279,7 +353,7 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
         if (!crop.intersect(SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h))))
             crop = SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h));
     }
-    if (count) writeContactSheet(*r, first, count, crop, (fs::path(r->dir) / "contact.png").string());
+    if (count) writeContactSheet(*r, audio, refreshMs, first, count, crop, (fs::path(r->dir) / "contact.png").string());
 
     // timeline.json + summary.txt
     size_t repeats = 0, late = 0, missed = 0, moving = 0;
@@ -309,6 +383,20 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
                 j.key("changeBox").beginArray().integer(f.bx0).integer(f.by0).integer(f.bx1 - f.bx0);
                 j.integer(f.by1 - f.by0).endArray();
             }
+            if (audio.present && i < audio.perFrame.size()) {
+                const auto& fa = audio.perFrame[i];
+                j.key("audioRms").number(fa.rms, 5);
+                j.key("audioPeak").number(fa.peak, 5);
+                j.key("audioDc").number(fa.dc, 5);
+                if (fa.glitches > 0) j.key("audioGlitches").integer(fa.glitches);
+                if (fa.clipped) j.key("audioClipped").boolean(true);
+                if (fa.limiting) j.key("audioLimiting").boolean(true);
+                if (!fa.onsetRelMs.empty()) {
+                    j.key("audioOnsetsMs").beginArray();
+                    for (double om : fa.onsetRelMs) j.number(om, 2);
+                    j.endArray();
+                }
+            }
             j.endObject();
             if (i > 0) {
                 if (f.gap > 1) {
@@ -322,6 +410,7 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
             }
         }
         j.endArray();
+        appendAudioJson(j, audio);
         j.key("trace").raw(traceSummary.empty() ? "null" : traceSummary);
         j.key("records").raw(traceFrames.empty() ? "null" : traceFrames);
         j.endObject();
@@ -334,21 +423,28 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
                   "presents after a missed vblank: %zu (%zu vblanks missed)%s\n\n",
                   F.size(), F.empty() ? 0.0 : F.back().vblankMs - F.front().vblankMs, w, h, refreshMs, moving,
                   repeats, late, missed, r->overflow ? "\n(stopped early: memory cap)" : "");
-    std::string summary = std::string(head) + "flight recorder for the same window:\n" + traceText;
+    std::string summary =
+        std::string(head) + "flight recorder for the same window:\n" + traceText + formatAudioSummary(audio);
     std::ofstream(fs::path(r->dir) / "summary.txt") << summary;
 
-    util::JsonOut j;
-    j.beginObject();
-    j.key("dir").string(r->dir);
-    j.key("frames").integer(static_cast<int64_t>(F.size()));
-    j.key("changed").integer(static_cast<int64_t>(moving));
-    j.key("stalls").integer(static_cast<int64_t>(repeats));
-    j.key("latePresents").integer(static_cast<int64_t>(late));
-    j.key("missedVblanks").integer(static_cast<int64_t>(missed));
-    j.key("width").integer(w).key("height").integer(h);
-    j.key("contactSheet").string((fs::path(r->dir) / "contact.png").string());
-    j.endObject();
-    r->call->ok(j.take());
+    if (r->call) {
+        util::JsonOut j;
+        j.beginObject();
+        j.key("dir").string(r->dir);
+        j.key("frames").integer(static_cast<int64_t>(F.size()));
+        j.key("changed").integer(static_cast<int64_t>(moving));
+        j.key("stalls").integer(static_cast<int64_t>(repeats));
+        j.key("latePresents").integer(static_cast<int64_t>(late));
+        j.key("missedVblanks").integer(static_cast<int64_t>(missed));
+        j.key("width").integer(w).key("height").integer(h);
+        j.key("contactSheet").string((fs::path(r->dir) / "contact.png").string());
+        j.key("audio").boolean(audio.present);
+        j.key("audioClean").boolean(audio.quality.clean);
+        j.key("audioOnsets").integer(static_cast<int64_t>(audio.onsets.size()));
+        if (audio.present) j.key("wav").string((fs::path(r->dir) / "audio.wav").string());
+        j.endObject();
+        r->call->ok(j.take());
+    }
 }
 
 #ifdef __linux__
@@ -357,6 +453,7 @@ void finish(Engine& e, std::shared_ptr<Recording> r) {
     if (kms) kms->setFrameTap(nullptr);
     r->capture.reset();
     g_active.reset();
+    stopAudioCapture(e, *r);
     const double from = r->startMs, to = util::currentTimeMs();
     FrameTrace& tr = e.frameTrace();
     std::thread(writeRecording, r, tr.refreshPeriodMs(), tr.summaryJson(from, to), tr.summaryText(from, to),
@@ -380,13 +477,13 @@ double windowedRefreshMs(Engine& e, const Recording& r, double traced) {
     return std::max(1.0, d[d.size() / 2]);
 }
 
-// Windowed: each present the presenter read back, scaled into the
-// recording's size (BGRA, as the scanout tap delivers it).
+// Windowed or headless pipeline: each present the presenter read back, scaled
+// into the recording's size (BGRA, as the scanout tap delivers it).
 void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, double secs, std::string dir,
                     double scale) {
     render::VulkanPresenter* presenter = e.vulkanPresenter();
-    if (!presenter || presenter->isHeadless() || e.displayMode() != DisplayMode::Windowed)
-        return call->fail("record needs a windowed bro or bro --drm");
+    if (!presenter)
+        return call->fail("record needs a Vulkan presenter (windowed, headless pipeline, or --drm)");
     // Read back every present for the recording's length only.
     const bool captureWas = presenter->capturePresents();
     presenter->setCapturePresents(true);
@@ -408,8 +505,11 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
     // What was on screen before the recording is not part of it.
     r->lastSerial = presenter->readbackSerial();
     r->startMs = util::currentTimeMs();
+    r->steppedEpochWallMs = r->startMs;
+    startAudioCapture(e, *r, secs);
     g_active = r;
-    s.addTicker([&e, r, captureWas]() {
+    s.addTicker([&e, r, captureWas, secs]() {
+        startAudioCapture(e, *r, secs);
         render::VulkanPresenter* p = e.vulkanPresenter();
         const uint64_t serial = p ? p->readbackSerial() : 0;
         if (p && serial != 0 && serial != r->lastSerial && r->frames.size() < r->maxFrames) {
@@ -426,7 +526,11 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
                                                      kBGRA_8888_SkColorType, kUnpremul_SkAlphaType),
                                    f.rgba.data(), static_cast<size_t>(r->width) * 4);
                 if (src.scalePixels(dst, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))) {
-                    f.vblankMs = util::currentTimeMs();
+                    const double presMs = e.frameTrace().lastPresentationMs();
+                    f.vblankMs = (presMs > r->lastVblankMs && presMs >= r->startMs - 50.0)
+                                     ? presMs
+                                     : util::currentTimeMs();
+                    r->lastVblankMs = f.vblankMs;
                     f.frame = e.frameNumber();
                     r->frames.push_back(std::move(f));
                 }
@@ -437,6 +541,7 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
         if (util::currentTimeMs() - r->startMs < r->durationMs && !r->overflow) return false;
         g_active.reset();
         if (p) p->setCapturePresents(captureWas);
+        stopAudioCapture(e, *r);
         const double from = r->startMs, to = util::currentTimeMs();
         FrameTrace& tr = e.frameTrace();
         std::thread(writeRecording, r, windowedRefreshMs(e, *r, tr.refreshPeriodMs()), tr.summaryJson(from, to),
@@ -495,9 +600,12 @@ void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
         });
     if (!r->capture->valid()) return call->fail("could not allocate the capture image/buffer");
     r->startMs = util::currentTimeMs();
+    r->steppedEpochWallMs = r->startMs;
+    startAudioCapture(e, *r, secs);
     kms->setFrameTap(r->capture.get());
     g_active = r;
-    s.addTicker([&e, r]() {
+    s.addTicker([&e, r, secs]() {
+        startAudioCapture(e, *r, secs);
         if (util::currentTimeMs() - r->startMs < r->durationMs && !r->overflow) return false;
         finish(e, r);
         return true;
@@ -511,14 +619,75 @@ void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
 
 void registerControlRecordCommands(ControlServer& s) {
     s.registerCommand("record",
-                      "[seconds=3] [dir] [--scale=0.5] [--max-mb=3072]  every presented frame for a while, with "
-                      "its vblank (DRM) or present time (windowed): frames/, contact.png, timeline.json, "
+                      "[seconds=3] [dir] [--scale=0.5] [--max-mb=3072]  every presented frame + ear-aligned stereo "
+                      "audio for a while: frames/, audio.wav, contact.png (with waveform strips), timeline.json, "
                       "summary.txt, frames.ffconcat",
                       [&s](const ControlCallPtr& c) { cmdRecord(s, c); });
 }
 
 void clearActiveControlRecording() {
     g_active.reset();
+    g_inline.reset();
+}
+
+bool beginInlineAvRecording(Engine& e, const std::string& dir, double scale, bool steppedHeadless) {
+    if (dir.empty() || g_inline) return false;
+    render::VulkanPresenter* presenter = e.vulkanPresenter();
+    if (!presenter) return false;
+
+    auto r = std::make_shared<Recording>();
+    r->dir = dir;
+    r->scale = std::clamp(scale, 0.1, 1.0);
+    r->steppedHeadless = steppedHeadless;
+    const uint32_t fw = static_cast<uint32_t>(std::max(1, e.framePixelWidth()));
+    const uint32_t fh = static_cast<uint32_t>(std::max(1, e.framePixelHeight()));
+    r->width = std::max(16u, static_cast<uint32_t>(std::lround(fw * r->scale)) & ~1u);
+    r->height = std::max(16u, static_cast<uint32_t>(std::lround(fh * r->scale)) & ~1u);
+    const size_t frameBytes = static_cast<size_t>(r->width) * r->height * 4;
+    r->maxFrames = std::max<size_t>(1, (size_t(512) << 20) / frameBytes);
+    r->lastSerial = presenter->readbackSerial();
+    r->startMs = steppedHeadless ? e.clock().virtualNow() : util::currentTimeMs();
+    r->steppedEpochWallMs = r->startMs;
+    startAudioCapture(e, *r, 60.0);
+    g_inline = r;
+    return true;
+}
+
+void captureInlineAvFrame(Engine& e, double vblankMs) {
+    auto r = g_inline;
+    if (!r) return;
+    startAudioCapture(e, *r, 60.0);
+    render::VulkanPresenter* p = e.vulkanPresenter();
+    if (!p || r->frames.size() >= r->maxFrames) {
+        if (r->frames.size() >= r->maxFrames) r->overflow = true;
+        return;
+    }
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    if (!p->readbackPixels(rgba, w, h) || !w || !h) return;
+    CapturedFrame f;
+    f.rgba.resize(static_cast<size_t>(r->width) * r->height * 4);
+    const SkPixmap src(SkImageInfo::Make(static_cast<int>(w), static_cast<int>(h), kRGBA_8888_SkColorType,
+                                         kUnpremul_SkAlphaType),
+                       rgba.data(), static_cast<size_t>(w) * 4);
+    const SkPixmap dst(SkImageInfo::Make(static_cast<int>(r->width), static_cast<int>(r->height),
+                                         kBGRA_8888_SkColorType, kUnpremul_SkAlphaType),
+                       f.rgba.data(), static_cast<size_t>(r->width) * 4);
+    if (!src.scalePixels(dst, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))) return;
+    f.vblankMs = vblankMs;
+    f.frame = e.frameNumber();
+    r->frames.push_back(std::move(f));
+}
+
+bool finishInlineAvRecording(Engine& e, double refreshMs) {
+    auto r = std::move(g_inline);
+    if (!r) return false;
+    stopAudioCapture(e, *r);
+    const double from = r->startMs, to = r->steppedHeadless ? e.clock().virtualNow() : util::currentTimeMs();
+    FrameTrace& tr = e.frameTrace();
+    writeRecording(r, refreshMs > 0.5 ? refreshMs : windowedRefreshMs(e, *r, tr.refreshPeriodMs()),
+                   tr.summaryJson(from, to), tr.summaryText(from, to), tr.toJson(from, to));
+    return true;
 }
 
 }  // namespace bro::engine
