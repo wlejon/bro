@@ -6,6 +6,7 @@
 #include <broaudio/ear/ear.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -48,6 +49,13 @@ Level strike(const std::shared_ptr<const broaudio::SynthGraph>& graph, broaudio:
     return out;
 }
 
+// The make-up that brings `lv` to `ref`'s loudness, its peak never above ref's.
+float makeupFor(const Level& ref, const Level& lv) {
+    float g = std::pow(10.0f, (ref.lufs - lv.lufs) / 20.0f);
+    if (lv.peak > 1e-9f && ref.peak > 0.0f) g = std::min(g, ref.peak / lv.peak);
+    return std::clamp(g, 1e-3f, 1e5f);
+}
+
 } // namespace
 
 bool AudioMaterialLibrary::hearsStop(uint16_t materialId, dynamics::BodyShape shape, float massKg) const {
@@ -83,10 +91,7 @@ void AudioMaterialLibrary::startStopLevels(uint16_t id) {
             const Level ref = strike(graph, std::move(st[static_cast<size_t>(i)]));
             for (int j = 0; j < StopLevels::kMasses; ++j) {
                 const size_t k = static_cast<size_t>(i * StopLevels::kMasses + j);
-                const Level lv = strike(graph, std::move(sp[k]));
-                float g = std::pow(10.0f, (ref.lufs - lv.lufs) / 20.0f);
-                if (lv.peak > 1e-9f && ref.peak > 0.0f) g = std::min(g, ref.peak / lv.peak);
-                out.gain[k] = std::clamp(g, 1e-3f, 1e5f);
+                out.gain[k] = makeupFor(ref, strike(graph, std::move(sp[k])));
             }
         }
         out.valid = true;
@@ -100,8 +105,14 @@ float AudioMaterialLibrary::stopMakeup(uint16_t materialId, float sizeMetres, fl
     const uint16_t id = materialId < materials_.size() ? materialId : 0;
     if (!stopLevelsReady_[id]) {
         if (!pendingStopLevels_[id].valid()) return 1.0f;
-        stopLevels_[id] = pendingStopLevels_[id].get(); // done long since, unless struck as registered
+        // Struck while the table is still being measured: measure this cell alone
+        // (two strikes) rather than hold the hit until all 48 are done.
+        if (pendingStopLevels_[id].wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return stopMakeupDirect(id, sizeMetres, massKg);
+        }
+        stopLevels_[id] = pendingStopLevels_[id].get();
         stopLevelsReady_[id] = 1;
+        stopDirect_.clear();
     }
     const StopLevels& L = stopLevels_[id];
     if (!L.valid) return 1.0f;
@@ -117,6 +128,22 @@ float AudioMaterialLibrary::stopMakeup(uint16_t materialId, float sizeMetres, fl
     const float lg = (1 - fx) * ((1 - fy) * at(x0, y0) + fy * at(x0, y0 + 1)) +
                      fx * ((1 - fy) * at(x0 + 1, y0) + fy * at(x0 + 1, y0 + 1));
     return std::exp(lg);
+}
+
+float AudioMaterialLibrary::stopMakeupDirect(uint16_t id, float sizeMetres, float massKg) const {
+    const float size = std::max(1e-3f, sizeMetres);
+    const auto qs = static_cast<int32_t>(std::lround(4.0f * std::log2(size)));
+    const auto qm = static_cast<int32_t>(std::lround(4.0f * std::log10(std::max(1e-9f, massKg))));
+    const uint64_t key = (static_cast<uint64_t>(id) << 48) | (static_cast<uint64_t>(static_cast<uint16_t>(qs)) << 16) |
+                         static_cast<uint64_t>(static_cast<uint16_t>(qm));
+    if (auto it = stopDirect_.find(key); it != stopDirect_.end()) return it->second;
+    const AudioMaterialDesc& m = materials_[id];
+    const auto graph = bodyGraphForMaterial(id);
+    const Level ref = strike(graph, buildBodyTrigger(id, size, kStopShape, m.hardness, 1));
+    const Level lv = strike(graph, buildBodyTrigger(id, size, kStopShape, m.hardness, 1, massKg, /*levelled=*/false));
+    const float g = makeupFor(ref, lv);
+    stopDirect_.emplace(key, g);
+    return g;
 }
 
 } // namespace bro::engine

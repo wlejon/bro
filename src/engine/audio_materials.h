@@ -141,6 +141,10 @@ private:
     mutable std::vector<uint8_t> stopLevelsReady_;
     std::vector<std::shared_future<StopLevels>> pendingStopLevels_;
     void startStopLevels(uint16_t id);
+    // A make-up measured for one (size, mass) cell while the table is still being
+    // measured, keyed by material and quarter-octave size and quarter-decade mass.
+    mutable std::unordered_map<uint64_t, float> stopDirect_;
+    float stopMakeupDirect(uint16_t id, float sizeMetres, float massKg) const;
     std::vector<uint32_t> revision_;
     std::unordered_map<std::string, uint16_t> byName_;
     mutable std::unordered_set<std::string> warnedUnknown_;
