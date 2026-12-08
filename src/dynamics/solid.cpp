@@ -146,6 +146,7 @@ std::uint32_t Solid::addBox(const SolidBoxDesc& d) {
         b.invInertia = Vec3{12.0f / (d.mass * (y2 + z2)), 12.0f / (d.mass * (x2 + z2)), 12.0f / (d.mass * (x2 + y2))};
     }
     b.asleep = d.asleep && d.mass > 0;
+    b.material = d.material;
     const auto id = static_cast<std::uint32_t>(impl_->bodies.size());
     impl_->bodies.push_back(b);
     impl_->jointsOf.emplace_back();
@@ -329,6 +330,7 @@ void Solid::Impl::solveContact(Contact& c, float h2, float pushed) {
     if (!(d > 0)) return;
     const float lamN = correct(c.a, c.b, raW, rbW, c.n * -d, 0.0f, h2, std::numeric_limits<float>::max(), nullptr);
     c.lambdaN = lamN;
+    if (lamN > c.maxLambdaN) c.maxLambdaN = lamN;
     // Friction: what the two points slid past each other this substep, undone as far as the
     // friction of what pressed them together holds.
     raW = qrotate(A.q, c.ra);
@@ -654,6 +656,8 @@ void Solid::step(float dt) {
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
     I.brokenNow.clear();
+    I.contactEvents.clear();
+    I.breakEvents.clear();
     I.stepTag++;
     for (std::uint32_t i : I.wakeList) {
         if (!I.bodies[i].wakeNext) continue;
@@ -663,6 +667,15 @@ void Solid::step(float dt) {
     I.wakeList.clear();
     if (!(dt > 0)) return;
     I.collide(dt);
+    for (Contact& c : I.contacts) {
+        const Body& A = I.bodies[c.a];
+        const Body& B = I.bodies[c.b];
+        const Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
+        const Vec3 va = A.v + vcross(A.w, raW);
+        const Vec3 vb = B.v + vcross(B.w, rbW);
+        c.approachSpeed = std::max(0.0f, vdot(va - vb, c.n));
+        c.maxLambdaN = 0.0f;
+    }
     const auto tc = clock::now();
     I.buildIslands();
     const auto t1 = clock::now();
@@ -693,11 +706,59 @@ void Solid::step(float dt) {
             I.afterBreak(ji);
             broke = true;
         }
-    if (broke)
+    if (broke) {
         for (const std::uint32_t ji : I.brokenNow) {
-            I.wakeUnheld(I.joints[ji].a);
-            I.wakeUnheld(I.joints[ji].b);
+            const Joint& j = I.joints[ji];
+            SolidBreakEvent be;
+            be.a = j.a;
+            be.b = j.b;
+            const Vec3 wp = I.bodies[j.a].p.f() + qrotate(I.bodies[j.a].q, j.ra);
+            be.point[0] = wp.x; be.point[1] = wp.y; be.point[2] = wp.z;
+            be.force = j.force;
+            be.energy = 0.5f * (j.force * std::max(0.005f, j.give) + j.moment * std::max(0.005f, j.bend));
+            I.breakEvents.push_back(be);
+            I.wakeUnheld(j.a);
+            I.wakeUnheld(j.b);
         }
+    }
+    // Summarize solved contacts per body pair for audio excitation.
+    {
+        const float h = dt / static_cast<float>(I.desc.substeps);
+        const float invH2 = 1.0f / std::max(1e-10f, h * h);
+        std::unordered_map<std::uint64_t, std::size_t> pairIdx;
+        for (const Contact& c : I.contacts) {
+            if (!(c.maxLambdaN > 0.0f)) continue;
+            const std::uint32_t lo = std::min(c.a, c.b), hi = std::max(c.a, c.b);
+            const std::uint64_t key = (static_cast<std::uint64_t>(lo) << 32) | hi;
+            const Body& A = I.bodies[c.a];
+            const Body& B = I.bodies[c.b];
+            const Vec3 raW = qrotate(A.q, c.ra), rbW = qrotate(B.q, c.rb);
+            const Vec3 wp = A.p.f() + raW;
+            const Vec3 va = A.v + vcross(A.w, raW), vb = B.v + vcross(B.w, rbW);
+            const Vec3 vr = va - vb;
+            const Vec3 vt = vr - c.n * vdot(vr, c.n);
+            const float slide = vlen(vt);
+            const float force = c.maxLambdaN * invH2;
+            auto it = pairIdx.find(key);
+            if (it == pairIdx.end()) {
+                SolidContactEvent ev;
+                ev.a = c.a; ev.b = c.b;
+                ev.point[0] = wp.x; ev.point[1] = wp.y; ev.point[2] = wp.z;
+                ev.normal[0] = c.n.x; ev.normal[1] = c.n.y; ev.normal[2] = c.n.z;
+                ev.approachSpeed = c.approachSpeed;
+                ev.normalForce = force;
+                ev.slideSpeed = slide;
+                pairIdx[key] = I.contactEvents.size();
+                I.contactEvents.push_back(ev);
+            } else {
+                SolidContactEvent& ev = I.contactEvents[it->second];
+                ev.normalForce += force;
+                ev.approachSpeed = std::max(ev.approachSpeed, c.approachSpeed);
+                ev.slideSpeed = std::max(ev.slideSpeed, slide);
+            }
+        }
+    }
+    I.steps++;
     for (const Island& isl : I.islands) {
         // A sleeper wakes for the next step when a joint to it gave, or what it is joined to
         // is moving fast: what it carries (an awake neighbour's weight on it, or a slow one
@@ -874,6 +935,48 @@ SolidJointState Solid::joint(std::uint32_t ji) const {
 }
 
 const std::vector<std::uint32_t>& Solid::broken() const { return impl_->brokenNow; }
+const std::vector<SolidContactEvent>& Solid::contactEvents() const { return impl_->contactEvents; }
+const std::vector<SolidBreakEvent>& Solid::breakEvents() const { return impl_->breakEvents; }
+
+void Solid::setBodyMaterial(std::uint32_t body, std::string material) {
+    if (body < impl_->bodies.size()) impl_->bodies[body].material = std::move(material);
+}
+
+const std::string& Solid::bodyMaterial(std::uint32_t body) const {
+    static const std::string kEmpty;
+    return body < impl_->bodies.size() ? impl_->bodies[body].material : kEmpty;
+}
+
+BodyShapeInfo Solid::bodyShapeInfo(std::uint32_t body) const {
+    BodyShapeInfo info;
+    if (body >= impl_->bodies.size()) return info;
+    const Body& b = impl_->bodies[body];
+    if (body == kGround) {
+        info.shape = BodyShape::Slab;
+        info.extentSize = 20.0f;
+        info.mass = 0.0f;
+        return info;
+    }
+    float h[3] = {b.half.x, b.half.y, b.half.z};
+    if (h[0] > h[1]) std::swap(h[0], h[1]);
+    if (h[1] > h[2]) std::swap(h[1], h[2]);
+    if (h[0] > h[1]) std::swap(h[0], h[1]);
+    const float mid = std::max(1e-4f, h[1]);
+    if (h[0] / mid < 0.25f) {
+        info.shape = BodyShape::Slab;
+        info.extentSize = 2.0f * std::sqrt(std::max(1e-6f, h[1] * h[2]));
+    } else if (h[2] / mid > 3.0f) {
+        info.shape = BodyShape::Rod;
+        info.extentSize = 2.0f * h[2];
+    } else {
+        info.shape = BodyShape::Box;
+        info.extentSize = 2.0f * std::cbrt(std::max(1e-9f, h[0] * h[1] * h[2]));
+    }
+    info.mass = b.invMass > 0.0f ? (1.0f / b.invMass) : 0.0f;
+    return info;
+}
+
+std::uint64_t Solid::stepCount() const { return impl_->steps; }
 
 SolidCounts Solid::counts() const {
     const auto& I = *impl_;

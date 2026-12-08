@@ -73,6 +73,8 @@ bro::dynamics::BodyDesc parseBodyDesc(const char* what, ev::Value obj, const flo
     d.planar = (flags & 4) != 0;
     d.layers = parseLayers(op.get());
     d.mask = parseMask(op.get());
+    ev::Value matV = ev::getProperty(op.get(), "material");
+    if (ev::isString(matV)) d.material = ev::toUtf8(matV);
     return d;
 }
 

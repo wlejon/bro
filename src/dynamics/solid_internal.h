@@ -117,6 +117,7 @@ struct Body {
     DVec3 stillAt{};     // where it was, and how it was turned, when it came still
     Quat stillQ{0, 0, 0, 1};
     bool wakeNext = false;
+    std::string material;
 };
 
 struct GroundTile {
@@ -174,6 +175,8 @@ struct Contact {
     Vec3 n{};            // world, a to b
     float depth0 = 0;    // how far they were into each other when it was found
     float lambdaN = 0;   // this substep's
+    float maxLambdaN = 0;
+    float approachSpeed = 0;
 };
 
 }  // namespace solid
@@ -185,6 +188,9 @@ struct Solid::Impl {
     std::vector<std::vector<std::uint32_t>> jointsOf;   // each body's joints (two joined by one that holds do not collide)
     std::vector<solid::Contact> contacts;
     std::vector<std::uint32_t> brokenNow;
+    std::vector<SolidContactEvent> contactEvents;
+    std::vector<SolidBreakEvent> breakEvents;
+    std::uint64_t steps = 0;
     SolidCounts counts{};
     int awakeNow = 0, brokenAll = 0;
     // The awake bodies, kept as they wake and sleep (for those reading them: a step finds its

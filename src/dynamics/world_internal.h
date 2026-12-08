@@ -92,9 +92,30 @@ struct BodyRec {
     b3HeightFieldData* heightField = nullptr;
     std::uint32_t layers = 1;
     std::uint32_t structure = kWorld;  // the structure it is a body of
+    BodyShape shape = BodyShape::Box;
+    float extentSize = 1.0f;
+    std::string material;
     bool fixed = false;
     bool alive = false;
 };
+
+inline void classifyBoxShape(const float half[3], BodyShape& shapeOut, float& sizeOut) {
+    float h[3] = {std::fabs(half[0]), std::fabs(half[1]), std::fabs(half[2])};
+    if (h[0] > h[1]) std::swap(h[0], h[1]);
+    if (h[1] > h[2]) std::swap(h[1], h[2]);
+    if (h[0] > h[1]) std::swap(h[0], h[1]);
+    const float mid = std::max(1e-4f, h[1]);
+    if (h[0] / mid < 0.25f) {
+        shapeOut = BodyShape::Slab;
+        sizeOut = 2.0f * std::sqrt(std::max(1e-6f, h[1] * h[2]));
+    } else if (h[2] / mid > 3.0f) {
+        shapeOut = BodyShape::Rod;
+        sizeOut = 2.0f * h[2];
+    } else {
+        shapeOut = BodyShape::Box;
+        sizeOut = 2.0f * std::cbrt(std::max(1e-9f, h[0] * h[1] * h[2]));
+    }
+}
 
 inline void put(float* out, b3Vec3 v) {
     out[0] = v.x;
@@ -126,6 +147,8 @@ struct World::Impl {
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
     double stepMs = 0, beforeMs = 0, solveMs = 0, afterMs = 0;
+    std::uint64_t steps = 0;
+    float lastDt = 1.0f / 60.0f;
 
     // World::stepAsync's thread, started by the first such step: it takes the step asked
     // for (dt, substeps), runs it, and clears inFlight.
@@ -192,6 +215,9 @@ struct World::Impl {
         bodies[slot].fixed = fixed;
         bodies[slot].layers = d.layers;
         bodies[slot].structure = d.structure;
+        bodies[slot].shape = BodyShape::Box;
+        bodies[slot].extentSize = 1.0f;
+        bodies[slot].material = d.material;
         bodies[slot].mesh = nullptr;
         bodies[slot].heightField = nullptr;
         bodies[slot].joints.clear();

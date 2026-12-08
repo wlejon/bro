@@ -4,7 +4,11 @@
 
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_runtime.h"
 #include "bronze_host/native_dynamics_internal.h"
+#include "engine/audio_dynamics_bridge.h"
+#include "engine/audio_emitter_manager.h"
+#include "engine/engine.h"
 #include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
 
@@ -65,6 +69,16 @@ bro::dynamics::World* worldOf(int32_t id) noexcept {
 bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) noexcept {
     World* w = worldOf(worldId);
     return w ? w->structure(rawId(structureId)) : nullptr;
+}
+
+bro::dynamics::World* worldOfValue(ev::Value v) noexcept {
+    auto* hw = static_cast<HostDynamicsWorld*>(g_dynamicsWorldClass.unwrap(v));
+    return hw ? worldOf(hw->worldId) : nullptr;
+}
+
+bro::dynamics::Structure* structureOfValue(ev::Value v) noexcept {
+    auto* hs = static_cast<HostDynamicsStructure*>(g_dynamicsStructureClass.unwrap(v));
+    return hs ? structureOf(hs->worldId, hs->structureId) : nullptr;
 }
 
 ev::Value makeF32Array(const std::vector<float>& v) {
@@ -196,7 +210,14 @@ HostDynamicsWorld::HostDynamicsWorld(std::optional<ev::Value> options) {
 void HostDynamicsWorld::destroy() noexcept {
     if (worldId < 0 || !t_worlds) return;
     auto& t = *t_worlds;
-    if (static_cast<std::size_t>(worldId) < t.size()) t[static_cast<std::size_t>(worldId)].reset();
+    if (static_cast<std::size_t>(worldId) < t.size()) {
+        if (World* w = t[static_cast<std::size_t>(worldId)].get()) {
+            if (auto* eng = hostEngine()) {
+                if (auto* wa = eng->existingWorldAudio()) wa->dynamicsBridge().unbindWorld(wa, w);
+            }
+        }
+        t[static_cast<std::size_t>(worldId)].reset();
+    }
     worldId = -1;
 }
 

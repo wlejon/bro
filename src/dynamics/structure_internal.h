@@ -187,6 +187,7 @@ struct StructurePlan {
     float chunk = 1.2f, safety = 2.0f, friction = 0.7f, restitution = 0.0f;
     int maxPieces = 0;
     std::uint32_t layers = 1, mask = 0xffffffffu;
+    std::string material;
     structure_detail::V3 up{0, 1, 0};
     float g = 9.81f;
 
@@ -277,6 +278,12 @@ struct Structure::Impl : StructurePlan {
     std::vector<std::uint32_t> gone;  // the cells the last step crushed
     std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
     std::vector<CellFaces> faces;     // and what is bare of each now
+    std::vector<FractureInfo> fractures;
+    // Per-step fracture accumulators fed by let(Joint& e) and flushed in after()/strike().
+    float stepFracArea = 0.0f;
+    float stepFracEnergy = 0.0f;
+    structure_detail::V3 stepFracPos{};
+    int stepFracCount = 0;
     std::vector<std::uint32_t> none;
     int tick = 0;
     int pieceCount = 0;
@@ -353,7 +360,28 @@ struct Structure::Impl : StructurePlan {
         d.restitution = restitution;
         d.layers = layers;
         d.mask = mask;
+        d.material = material;
         return d;
+    }
+
+    void flushFractures(bool crushed = false) {
+        if (stepFracCount > 0 && stepFracArea > 1e-6f) {
+            FractureInfo fi;
+            fi.body = kWorld;
+            const float inv = 1.0f / stepFracArea;
+            fi.point[0] = stepFracPos.x * inv;
+            fi.point[1] = stepFracPos.y * inv;
+            fi.point[2] = stepFracPos.z * inv;
+            fi.area = stepFracArea;
+            fi.energy = stepFracEnergy;
+            fi.size = std::max(0.2f, chunk);
+            fi.crushed = crushed;
+            fractures.push_back(fi);
+        }
+        stepFracArea = 0.0f;
+        stepFracEnergy = 0.0f;
+        stepFracPos = {};
+        stepFracCount = 0;
     }
 
     void unhold(structure_detail::Member& m);

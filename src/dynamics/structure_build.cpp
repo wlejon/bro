@@ -6,7 +6,8 @@ using namespace structure_detail;
 
 StructurePlan::StructurePlan(const StructureDesc& d, const float gravity[3])
     : chunk(d.chunk > 0.05f ? d.chunk : 0.05f), safety(d.safety > 1.0f ? d.safety : 1.0f), friction(d.friction),
-      restitution(d.restitution), maxPieces(d.maxPieces > 0 ? d.maxPieces : 0), layers(d.layers), mask(d.mask) {
+      restitution(d.restitution), maxPieces(d.maxPieces > 0 ? d.maxPieces : 0), layers(d.layers), mask(d.mask),
+      material(d.material) {
     setGravity(gravity);
     build(d);
 }

@@ -35,6 +35,10 @@ void Structure::Impl::let(Joint& e) {
     e.held = false;
     e.rate = 0;
     jointsHeld--;
+    stepFracArea += e.area;
+    stepFracEnergy += e.energy;
+    stepFracPos = stepFracPos + (at(e.a) + at(e.b)) * (0.5f * e.area);
+    stepFracCount++;
     for (int side = 0; side < 2; side++) {
         const std::uint32_t c = side ? e.b : e.a, o = side ? e.a : e.b;
         Cell& cell = cells[c];

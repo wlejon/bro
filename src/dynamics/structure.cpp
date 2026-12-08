@@ -21,6 +21,17 @@ void Structure::state(std::vector<std::int32_t>& out) const {
 const std::vector<CellMove>& Structure::moved() const { return impl_->moved; }
 const std::vector<std::uint32_t>& Structure::crushed() const { return impl_->gone; }
 const std::vector<CellFaces>& Structure::bared() const { return impl_->faces; }
+const std::vector<FractureInfo>& Structure::fractures() const { return impl_->fractures; }
+void Structure::setMaterial(std::string material) {
+    impl_->material = std::move(material);
+    for (const Member& m : impl_->members) {
+        if (m.body != kWorld) impl_->world.setBodyMaterial(m.body, impl_->material);
+    }
+    for (const Piece& p : impl_->pieces) {
+        if (p.alive && p.body != kWorld) impl_->world.setBodyMaterial(p.body, impl_->material);
+    }
+}
+const std::string& Structure::material() const { return impl_->material; }
 
 void Structure::pieces(std::vector<PieceInfo>& out) const {
     out.clear();
@@ -127,6 +138,7 @@ float Structure::strike(const float point[3], const float velocity[3], float mas
         sent.speed = speed;
         s.release(&sent);
         s.unsettled = true;
+        s.flushFractures(false);
     }
     return depth;
 }
@@ -416,13 +428,22 @@ bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[
 void Structure::after(float dt) {
     Impl& s = *impl_;
     s.gone.clear();
+    s.fractures.clear();
+    s.stepFracArea = 0.0f;
+    s.stepFracEnergy = 0.0f;
+    s.stepFracPos = {};
+    s.stepFracCount = 0;
     s.strikes(dt);
+    s.flushFractures(false);
     s.landings();
+    s.flushFractures(false);
     s.pressing(dt);
     s.flow(dt);
+    s.flushFractures(false);
     s.pressedOver += dt;
     if (s.pressedOver >= kSettle) {
         s.squeeze(s.pressedOver);
+        s.flushFractures(!s.gone.empty());
         if (s.unsettled) {
             s.unsettled = s.weigh(false);
         } else {

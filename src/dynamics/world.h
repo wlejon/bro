@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace bro::dynamics {
@@ -27,6 +28,31 @@ enum class JointKind : std::uint8_t {
 struct Pose {
     float p[3] = {0, 0, 0};
     float q[4] = {0, 0, 0, 1};  // x y z w
+};
+
+enum class BodyShape : std::uint8_t {
+    Box = 0,
+    Slab = 1,
+    Rod = 2,
+    Sphere = 3,
+    Capsule = 4,
+    Mesh = 5,
+};
+
+struct BodyShapeInfo {
+    BodyShape shape = BodyShape::Box;
+    float extentSize = 1.0f;   // characteristic size (metres) for modal scaling
+    float mass = 0.0f;         // kg (0 = fixed)
+};
+
+// Active contact pair state for continuous sliding / rolling audio excitations.
+struct ContactState {
+    std::uint32_t a = 0, b = 0;
+    float point[3] = {0, 0, 0};
+    float normal[3] = {0, 0, 0};   // from a to b
+    float normalForce = 0.0f;      // N
+    float slideSpeed = 0.0f;       // m/s tangential slip speed
+    float rollSpeed = 0.0f;        // m/s rolling surface speed
 };
 
 struct BodyDesc {
@@ -49,6 +75,7 @@ struct BodyDesc {
     // The structure whose body this is (set by the structure): it is shown what meets the
     // body before the step solves it.
     std::uint32_t structure = kWorld;
+    std::string material;                // optional acoustic material tag (e.g. "steel", "concrete")
 };
 
 // Two bodies that began to touch in a step.
@@ -268,6 +295,15 @@ public:
     const std::vector<std::uint32_t>& broken() const;
     const std::vector<Touch>& touched() const;
     const std::vector<Hit>& hits() const;
+    // Active contact pairs for awake bodies (normal force, tangential slide and rolling speed).
+    void activeContacts(std::vector<ContactState>& out) const;
+    // Per-body acoustic material tag and geometric shape info.
+    void setBodyMaterial(std::uint32_t body, std::string material);
+    const std::string& bodyMaterial(std::uint32_t body) const;
+    BodyShapeInfo bodyShapeInfo(std::uint32_t body) const;
+    std::uint64_t stepCount() const;
+    float lastStepDt() const;
+    std::uint32_t structureCount() const;
     // A structure's side of it: a blow one of its members took (and spent as a dent), a hit
     // of this step like any other.
     void reportHit(const Hit& hit);

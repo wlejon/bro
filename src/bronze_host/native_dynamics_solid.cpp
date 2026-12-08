@@ -1,8 +1,12 @@
 // `bro.dynamics.createSolid` (docs/dynamics-api.js): a Solid (src/dynamics/solid.h), the
 // world of boxes and the joints that bend, stay bent and break.
 
+#include "bronze_host/host_runtime.h"
 #include "bronze_host/native_dynamics_internal.h"
 #include "dynamics/solid.h"
+#include "engine/audio_dynamics_bridge.h"
+#include "engine/audio_emitter_manager.h"
+#include "engine/engine.h"
 #include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
 
@@ -53,7 +57,16 @@ struct HostSolid {
         return *solid;
     }
 
-    void destroy() noexcept { solid.reset(); }
+    ~HostSolid() { destroy(); }
+
+    void destroy() noexcept {
+        if (solid) {
+            if (auto* eng = hostEngine()) {
+                if (auto* wa = eng->existingWorldAudio()) wa->dynamicsBridge().unbindSolid(wa, solid.get());
+            }
+            solid.reset();
+        }
+    }
 
     int32_t groundGet() noexcept { return static_cast<int32_t>(Solid::kGround); }
 
@@ -70,6 +83,8 @@ struct HostSolid {
         d.friction = static_cast<float>(num(o, "friction", 0.6));
         const ev::Value asleep = ev::getProperty(o, "asleep");
         d.asleep = ev::isBool(asleep) && ev::toBool(asleep);
+        const ev::Value matV = ev::getProperty(o, "material");
+        if (ev::isString(matV)) d.material = ev::toUtf8(matV);
         finite("addBox", {d.p[0], d.p[1], d.p[2], d.q[0], d.q[1], d.q[2], d.q[3], d.half[0], d.half[1], d.half[2],
                           d.v[0], d.v[1], d.v[2], d.w[0], d.w[1], d.w[2], d.mass, d.friction});
         if (d.mass < 0) ev::throwRangeError("Solid.addBox: mass must be 0 (fixed) or more");
@@ -112,6 +127,8 @@ struct HostSolid {
         if (options && ev::isObject(*options)) {
             const ev::Value asleep = ev::getProperty(*options, "asleep");
             d.asleep = ev::isBool(asleep) && ev::toBool(asleep);
+            const ev::Value matV = ev::getProperty(*options, "material");
+            if (ev::isString(matV)) d.material = ev::toUtf8(matV);
         }
         for (std::size_t i = 0; i < n * 11; i++)
             if (!std::isfinite(r[i])) ev::throwTypeError("Solid.addBoxes: every number must be finite");
@@ -296,6 +313,11 @@ std::unique_ptr<HostSolid> createSolidFn(std::optional<ev::Value> options) {
 }
 
 }  // namespace
+
+bro::dynamics::Solid* solidOfValue(ev::Value v) noexcept {
+    auto* hs = static_cast<HostSolid*>(g_dynamicsSolidClass.unwrap(v));
+    return hs ? hs->solid.get() : nullptr;
+}
 
 void installSolidClass(ev::Value dynamics) {
     ev::Persistent dyn(dynamics);

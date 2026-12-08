@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_numeric.h"
+#include "dynamics/solid.h"
 #include "dynamics/structure.h"
 #include "dynamics/world.h"
 #include "embed/embed_bind.h"
@@ -29,6 +30,9 @@ bro::dynamics::World* worldOf(int32_t id) noexcept;
 // The same without waiting: only for asking whether it is stepping.
 bro::dynamics::World* worldInFlightOf(int32_t id) noexcept;
 bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) noexcept;
+bro::dynamics::World* worldOfValue(bronze::embed::Value v) noexcept;
+bro::dynamics::Structure* structureOfValue(bronze::embed::Value v) noexcept;
+bro::dynamics::Solid* solidOfValue(bronze::embed::Value v) noexcept;
 
 bronze::embed::Value makeF32Array(const std::vector<float>& v);
 bronze::embed::Value makeI32Array(const std::vector<int32_t>& v);

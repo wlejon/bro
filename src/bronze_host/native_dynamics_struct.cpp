@@ -49,6 +49,8 @@ bro::dynamics::StructureDesc parseStructureDesc(ev::Value o, const std::string& 
     }
 
     bro::dynamics::StructureDesc d;
+    ev::Value matV = ev::getProperty(op.get(), "material");
+    if (ev::isString(matV)) d.material = ev::toUtf8(matV);
 
     ev::Value framesV = ev::getProperty(op.get(), "frames");
     uint32_t frLen = 0;

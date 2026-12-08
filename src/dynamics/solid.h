@@ -16,8 +16,11 @@
 // bodies are solved in islands (those joined or touching), the islands at once on `workers`
 // threads.
 
+#include "dynamics/world.h"
+
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace bro::dynamics {
@@ -38,6 +41,23 @@ struct SolidBoxDesc {
     float w[3] = {0, 0, 0};
     float friction = 0.6f;
     bool asleep = false;
+    std::string material;
+};
+
+struct SolidContactEvent {
+    std::uint32_t a = 0, b = 0;
+    float point[3] = {0, 0, 0};
+    float normal[3] = {0, 0, 0};
+    float approachSpeed = 0.0f;
+    float normalForce = 0.0f;
+    float slideSpeed = 0.0f;
+};
+
+struct SolidBreakEvent {
+    std::uint32_t a = 0, b = 0;
+    float point[3] = {0, 0, 0};
+    float energy = 0.0f;
+    float force = 0.0f;
 };
 
 // A joint's axis runs from a's centre through the joint, along whichever of a's own axes is
@@ -111,6 +131,12 @@ public:
     SolidJointState joint(std::uint32_t joint) const;
     // The joints the last step broke.
     const std::vector<std::uint32_t>& broken() const;
+    const std::vector<SolidContactEvent>& contactEvents() const;
+    const std::vector<SolidBreakEvent>& breakEvents() const;
+    void setBodyMaterial(std::uint32_t body, std::string material);
+    const std::string& bodyMaterial(std::uint32_t body) const;
+    BodyShapeInfo bodyShapeInfo(std::uint32_t body) const;
+    std::uint64_t stepCount() const;
     SolidCounts counts() const;
 
     struct Impl;

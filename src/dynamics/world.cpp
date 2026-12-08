@@ -49,6 +49,8 @@ std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeigh
     const b3ShapeDef sd = impl_->shape(d, volume);
     const b3Capsule c{b3Vec3{0, -halfHeight, 0}, b3Vec3{0, halfHeight, 0}, radius};
     b3CreateCapsuleShape(id, &sd, &c);
+    impl_->bodies[slot].shape = BodyShape::Capsule;
+    impl_->bodies[slot].extentSize = 2.0f * (radius + halfHeight);
     return slot;
 }
 
@@ -62,6 +64,15 @@ std::uint32_t World::addHull(const BodyDesc& d, const float* xyz, int points) {
     const std::uint32_t slot = impl_->add(d, id);
     const b3ShapeDef sd = impl_->shape(d, hull->volume);
     b3CreateHullShape(id, &sd, hull);
+    float mn[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mx[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < points; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            mn[k] = std::min(mn[k], xyz[3 * i + k]);
+            mx[k] = std::max(mx[k], xyz[3 * i + k]);
+        }
+    }
+    const float half[3] = {0.5f * (mx[0] - mn[0]), 0.5f * (mx[1] - mn[1]), 0.5f * (mx[2] - mn[2])};
+    classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
     b3DestroyHull(hull);
     return slot;
 }
@@ -88,6 +99,16 @@ std::uint32_t World::addMesh(const BodyDesc& d, const float* xyz, int vertices, 
     const b3ShapeDef sd = impl_->shape(d, 0.0f);
     b3CreateMeshShape(id, &sd, mesh, b3Vec3{1, 1, 1});
     impl_->bodies[slot].mesh = mesh;
+    impl_->bodies[slot].shape = BodyShape::Mesh;
+    float mn[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mx[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < vertices; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            mn[k] = std::min(mn[k], xyz[3 * i + k]);
+            mx[k] = std::max(mx[k], xyz[3 * i + k]);
+        }
+    }
+    impl_->bodies[slot].extentSize = std::max(0.25f, std::cbrt(std::max(1e-6f,
+        (mx[0] - mn[0]) * (mx[1] - mn[1]) * (mx[2] - mn[2]))));
     return slot;
 }
 
@@ -117,6 +138,9 @@ std::uint32_t World::addHeightField(const BodyDesc& d, const float* heights, int
     const b3ShapeDef sd = impl_->shape(sdDesc, 0.0f);
     b3CreateHeightFieldShape(id, &sd, hf);
     impl_->bodies[slot].heightField = hf;
+    impl_->bodies[slot].shape = BodyShape::Mesh;
+    impl_->bodies[slot].extentSize = std::max(4.0f, std::sqrt(static_cast<float>(countX) * scale[0] *
+                                                              static_cast<float>(countZ) * scale[2]));
     return slot;
 }
 
@@ -126,6 +150,7 @@ std::uint32_t World::addBox(const BodyDesc& d, const float half[3]) {
     const b3ShapeDef sd = impl_->shape(d, 8.0f * half[0] * half[1] * half[2]);
     const b3BoxHull hull = b3MakeBoxHull(half[0], half[1], half[2]);
     b3CreateHullShape(id, &sd, &hull.base);
+    classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
     return slot;
 }
 
@@ -150,6 +175,11 @@ std::uint32_t World::addBoxes(const BodyDesc& d, const Part* parts, int count) {
         b3CreateHullShape(id, &sd, &hull.base);
     }
     b3Body_ApplyMassFromShapes(id);
+    const b3AABB box = b3Body_ComputeAABB(id);
+    const float half[3] = {0.5f * (box.upperBound.x - box.lowerBound.x),
+                           0.5f * (box.upperBound.y - box.lowerBound.y),
+                           0.5f * (box.upperBound.z - box.lowerBound.z)};
+    classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
     return slot;
 }
 
@@ -271,6 +301,8 @@ std::uint32_t World::addSphere(const BodyDesc& d, float radius) {
     const b3ShapeDef sd = impl_->shape(d, 4.18879020f * radius * radius * radius);
     const b3Sphere s{b3Vec3{0, 0, 0}, radius};
     b3CreateSphereShape(id, &sd, &s);
+    impl_->bodies[slot].shape = BodyShape::Sphere;
+    impl_->bodies[slot].extentSize = 2.0f * radius;
     return slot;
 }
 
@@ -400,6 +432,8 @@ void World::stepNow(float dt, int substeps) {
     impl_->solveMs = Ms(t2 - t1).count();
     impl_->afterMs = Ms(t3 - t2).count();
     impl_->stepMs = Ms(t3 - t0).count();
+    impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
+    impl_->steps++;
 }
 
 Pose World::pose(std::uint32_t body) const {
@@ -476,6 +510,111 @@ const std::vector<Moved>& World::moved() const { return impl_->moved; }
 const std::vector<std::uint32_t>& World::broken() const { return impl_->broken; }
 const std::vector<Touch>& World::touched() const { return impl_->touched; }
 const std::vector<Hit>& World::hits() const { return impl_->hits; }
+
+void World::setBodyMaterial(std::uint32_t body, std::string material) {
+    if (hasBody(body)) impl_->bodies[body].material = std::move(material);
+}
+
+const std::string& World::bodyMaterial(std::uint32_t body) const {
+    static const std::string kEmpty;
+    return hasBody(body) ? impl_->bodies[body].material : kEmpty;
+}
+
+BodyShapeInfo World::bodyShapeInfo(std::uint32_t body) const {
+    BodyShapeInfo info;
+    if (!hasBody(body)) return info;
+    const BodyRec& r = impl_->bodies[body];
+    info.shape = r.shape;
+    info.extentSize = r.extentSize;
+    info.mass = r.fixed ? 0.0f : b3Body_GetMass(r.id);
+    return info;
+}
+
+std::uint64_t World::stepCount() const { return impl_->steps; }
+float World::lastStepDt() const { return impl_->lastDt; }
+std::uint32_t World::structureCount() const { return static_cast<std::uint32_t>(impl_->structures.size()); }
+
+void World::activeContacts(std::vector<ContactState>& out) const {
+    out.clear();
+    const float invDt = 1.0f / std::max(1e-4f, impl_->lastDt);
+    std::vector<std::uint64_t> seenPairs;
+    seenPairs.reserve(impl_->moved.size() * 2);
+    for (const Moved& mv : impl_->moved) {
+        const std::uint32_t body = mv.body;
+        if (!hasBody(body) || impl_->bodies[body].fixed) continue;
+        const b3BodyId id = impl_->bodies[body].id;
+        const int cap = b3Body_GetContactCapacity(id);
+        if (cap < 1) continue;
+        if (static_cast<int>(impl_->contactScratch.size()) < cap) {
+            impl_->contactScratch.resize(static_cast<std::size_t>(cap));
+        }
+        const int n = b3Body_GetContactData(id, impl_->contactScratch.data(), cap);
+        for (int i = 0; i < n; ++i) {
+            const b3ContactData& c = impl_->contactScratch[static_cast<std::size_t>(i)];
+            std::uint32_t a, b;
+            if (!impl_->bodyOf(c.shapeIdA, a) || !impl_->bodyOf(c.shapeIdB, b)) continue;
+            const std::uint32_t lo = std::min(a, b), hi = std::max(a, b);
+            const std::uint64_t key = (static_cast<std::uint64_t>(lo) << 32) | hi;
+            if (std::find(seenPairs.begin(), seenPairs.end(), key) != seenPairs.end()) continue;
+            seenPairs.push_back(key);
+
+            float totalImp = 0.0f;
+            float pt[3] = {0, 0, 0};
+            float norm[3] = {0, 1, 0};
+            int ptCount = 0;
+            const b3Pos originA = b3Body_GetWorldCenter(b3Shape_GetBody(c.shapeIdA));
+            for (int m = 0; m < c.manifoldCount; ++m) {
+                const b3Manifold& mf = c.manifolds[m];
+                for (int k = 0; k < mf.pointCount; ++k) {
+                    const float imp = mf.points[k].totalNormalImpulse;
+                    if (!(imp > 0.0f)) continue;
+                    totalImp += imp;
+                    float wp[3];
+                    putPos(wp, b3OffsetPos(originA, mf.points[k].anchorA));
+                    pt[0] += wp[0]; pt[1] += wp[1]; pt[2] += wp[2];
+                    norm[0] = mf.normal.x; norm[1] = mf.normal.y; norm[2] = mf.normal.z;
+                    ++ptCount;
+                }
+            }
+            if (ptCount == 0 || !(totalImp > 1e-5f)) continue;
+            const float invPts = 1.0f / static_cast<float>(ptCount);
+            pt[0] *= invPts; pt[1] *= invPts; pt[2] *= invPts;
+
+            float va[3], vb[3];
+            velocityAt(a, pt, va);
+            velocityAt(b, pt, vb);
+            const float vr[3] = {va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]};
+            const float vn = vr[0] * norm[0] + vr[1] * norm[1] + vr[2] * norm[2];
+            const float vt[3] = {vr[0] - norm[0] * vn, vr[1] - norm[1] * vn, vr[2] - norm[2] * vn};
+            const float slide = std::sqrt(vt[0] * vt[0] + vt[1] * vt[1] + vt[2] * vt[2]);
+
+            // Rolling speed estimate from relative angular speed times radius to contact.
+            float la[3], wa[3], lb[3], wb[3], ca[3], cb[3];
+            velocity(a, la, wa);
+            velocity(b, lb, wb);
+            center(a, ca);
+            center(b, cb);
+            const float ra[3] = {pt[0] - ca[0], pt[1] - ca[1], pt[2] - ca[2]};
+            const float rb[3] = {pt[0] - cb[0], pt[1] - cb[1], pt[2] - cb[2]};
+            const float waMag = std::sqrt(wa[0] * wa[0] + wa[1] * wa[1] + wa[2] * wa[2]);
+            const float wbMag = std::sqrt(wb[0] * wb[0] + wb[1] * wb[1] + wb[2] * wb[2]);
+            const float rA = std::sqrt(ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2]);
+            const float rB = std::sqrt(rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2]);
+            const float spinSurf = std::max(waMag * rA, wbMag * rB);
+            const float roll = spinSurf > 0.05f ? std::max(0.0f, spinSurf - 0.5f * slide) : 0.0f;
+
+            ContactState cs;
+            cs.a = a;
+            cs.b = b;
+            cs.point[0] = pt[0]; cs.point[1] = pt[1]; cs.point[2] = pt[2];
+            cs.normal[0] = norm[0]; cs.normal[1] = norm[1]; cs.normal[2] = norm[2];
+            cs.normalForce = totalImp * invDt;
+            cs.slideSpeed = slide;
+            cs.rollSpeed = roll;
+            out.push_back(cs);
+        }
+    }
+}
 
 void World::reportHit(const Hit& hit) { impl_->hits.push_back(hit); }
 

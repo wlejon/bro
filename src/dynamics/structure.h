@@ -43,6 +43,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace bro::dynamics {
@@ -73,6 +74,17 @@ struct StructureDesc {
     int maxPieces = 0;     // 0: unlimited loose bodies
     std::uint32_t layers = 1;
     std::uint32_t mask = 0xffffffffu;
+    std::string material;  // acoustic material inherited by held walls and broken pieces
+};
+
+// Aggregated fracture event emitted when joints part or cells crush in a step.
+struct FractureInfo {
+    std::uint32_t body = kWorld;
+    float point[3] = {0, 0, 0};
+    float area = 0.0f;     // total broken face area (m^2)
+    float energy = 0.0f;   // total fracture energy (J)
+    float size = 1.0f;     // characteristic chunk size (m)
+    bool crushed = false;
 };
 
 // A cell as built.
@@ -170,6 +182,10 @@ public:
     // The cells, standing or loose, a neighbour parted from in the last step, with all that
     // is bare of each now: what a picture of them draws broken.
     const std::vector<CellFaces>& bared() const;
+    // Aggregated fracture events from the last step or strike().
+    const std::vector<FractureInfo>& fractures() const;
+    void setMaterial(std::string material);
+    const std::string& material() const;
     void pieces(std::vector<PieceInfo>& out) const;
     // Every dent it has taken, in the order it took them.
     void dents(std::vector<DentInfo>& out) const;
