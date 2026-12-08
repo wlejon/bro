@@ -614,7 +614,8 @@ bro.ear.check = function(clip, reference, opts) {};
 // reads samples as pascals (1.0 = 1 Pa; 94 dB is the calibrator convention
 // for 1 Pa), so a full-scale sine is ~91 dB SPL. Game or synth output has no
 // SPL of its own: pass the playback level it is assumed to have (e.g. 80
-// for "full scale plays at 80 dB SPL") and report it with the numbers, since
+// for "a signal of RMS 1.0 plays at 80 dB SPL", which puts a full-scale sine
+// at 77 dB) and report it with the numbers, since
 // sone depend on level non-linearly. Both functions resample to 48 kHz (the
 // standard's filter bank rate).
 
@@ -742,7 +743,7 @@ bro.ear.check = function(clip, reference, opts) {};
  * @throws {TypeError} for a bad clip or a `field` other than 'free' / 'diffuse'
  *
  * @example
- *   // Game output, assumed to play at 85 dB SPL at full scale.
+ *   // Game output, assuming a signal of RMS 1.0 plays at 85 dB SPL.
  *   const l = bro.ear.loudness('sfx/door_slam.wav', { fullScaleDbSpl: 85 });
  *   console.log(l.text);
  *   for (const e of l.events)
