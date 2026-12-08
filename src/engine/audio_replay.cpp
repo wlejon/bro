@@ -50,11 +50,18 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
     for (const auto& [id, _] : byEmitter) order.push_back(id);
     std::sort(order.begin(), order.end());
 
-    const auto& graph = materials.bodyGraph();
-    if (opts.compiled) graph->precompile();
+    if (opts.compiled) {
+        for (uint8_t a = 0; a < static_cast<uint8_t>(AudioMaterialArchetype::Count); ++a) {
+            if (const auto& g = materials.bodyGraph(static_cast<AudioMaterialArchetype>(a))) {
+                g->precompile();
+            }
+        }
+    }
 
     for (uint32_t id : order) {
         EmitterGroup& grp = byEmitter[id];
+        const auto& graph = materials.bodyGraphForMaterial(grp.materialId);
+        if (!graph) continue;
         std::stable_sort(grp.evs.begin(), grp.evs.end(), [](const RecordedExcitation* a, const RecordedExcitation* b) {
             return a->simTime < b->simTime;
         });

@@ -155,5 +155,69 @@ assert(stOpen.reverbSend < stCanyon.reverbSend && stCanyon.reverbSend < stInteri
 assert(stCanyon.activeReflectionTaps >= 2,
        'street canyon discovered image-source early reflection taps, got ' + stCanyon.activeReflectionTaps);
 
+// --- 3. Kurze-Anderson / Fresnel corner edge diffraction ---
+{
+    const wDiff = bro.dynamics.createWorld({ gravity: [0, 0, 0] });
+    bro.audio.bindWorld(wDiff);
+    // Solid wall whose left edge is at x = -1.0 (blocks all 4 direct rays of emitter at x=0,
+    // while leaving a clear bypass corner at x = -1.2 m).
+    wDiff.addBox({ position: [2.2, 2, -5], half: [3.2, 4.0, 0.25], mass: 0, material: 'concrete' });
+    for (let i = 0; i < 24; i++) {
+        em.excite('impact', 0.4);
+        runFrames(1);
+    }
+    const occCorner = em.occlusion();
+    const stDiff = bro.audio.acousticsStats();
+    console.log('corner diffraction:', JSON.stringify({ occCorner, occFull, stDiff }));
+    assert(stDiff.diffractedEmitters >= 1 && stDiff.meanDiffractionDeltaM > 0,
+           'corner wall triggered wedge edge diffraction, got ' + JSON.stringify(stDiff));
+    assert(occCorner < occFull - 0.12,
+           `diffraction around corner (${occCorner.toFixed(3)}) must attenuate less than full wall (${occFull.toFixed(3)})`);
+    bro.audio.unbindWorld(wDiff);
+    wDiff.destroy();
+}
+
+// --- 4. Direct GPU occupancy scanner (when Vulkan compute is active) ---
+if (bro.kernel && bro.kernel.gpu) {
+    for (let i = 0; i < 20; i++) { em.excite('impact', 0.2); runFrames(1); }
+    const scanner = bro.audio.createGpuOccupancyScanner({
+        origin: [-4, 0, -8],
+        cellSize: 1.0,
+        dims: [8, 8, 8],
+    });
+    assert(scanner !== null, 'createGpuOccupancyScanner returned valid handle');
+    // Build a dense wall of spheres at z = -4.5 covering x in [-3.5..3.5], y in [0.5..5.5].
+    const spheres = [];
+    for (let y = 0.5; y <= 5.5; y += 1.0) {
+        for (let x = -3.5; x <= 3.5; x += 1.0) {
+            spheres.push(x, y, -4.5, 0.75);
+        }
+    }
+    const posRad = bro.kernel.createBuffer(new Float32Array(spheres));
+    assert(scanner.scanSpheres(posRad, spheres.length / 4), 'scanner.scanSpheres submitted');
+    for (let f = 0; f < 10; f++) {
+        runFrames(1);
+        if (scanner.stats().harvestedScans >= 1) break;
+    }
+    for (let i = 0; i < 22; i++) { em.excite('impact', 0.35); runFrames(1); }
+    const scStats = scanner.stats();
+    const occGpuGrid = em.occlusion();
+    console.log('gpu occupancy scanner:', JSON.stringify({ scStats, occGpuGrid }));
+    assert(scStats.harvestedScans >= 1 && scStats.occupiedCells > 0,
+           'GPU occupancy scanner harvested occupied voxels: ' + JSON.stringify(scStats));
+    assert(occGpuGrid > 0.45, 'GPU-scanned occupancy grid occluded emitter, got ' + occGpuGrid);
+    scanner.destroy();
+    posRad.destroy();
+}
+
+// --- 5. Binaural HRTF spatial mode & lateral ITD verification ---
+assert(bro.audio.getSpatialMode() === 'hrtf', 'WorldAudio defaults to HRTF spatial mode');
+bro.audio.setSpatialMode('head_shadow');
+assert(bro.audio.getSpatialMode() === 'head_shadow' && ctx.getSpatialPanningModel() === 'equalpower',
+       'setSpatialMode(head_shadow) disables HRTF');
+bro.audio.setSpatialMode('hrtf');
+assert(bro.audio.getSpatialMode() === 'hrtf' && ctx.getSpatialPanningModel() === 'HRTF',
+       'setSpatialMode(hrtf) enables HRTF');
+
 em.destroy();
 console.log('PASS: test_world_acoustics');

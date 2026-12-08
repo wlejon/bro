@@ -101,7 +101,15 @@ void WorldAudio::setEmitterPose(uint32_t emitterId, const float pos[3], const fl
 void WorldAudio::setEmitterMaterial(uint32_t emitterId, std::string_view materialName) {
     auto it = emitters_.find(emitterId);
     if (it == emitters_.end()) return;
-    it->second.materialId = materials_.findOrDefault(materialName);
+    const uint16_t newMat = materials_.findOrDefault(materialName);
+    it->second.materialId = newMat;
+    if (it->second.voiceSlot >= 0 && static_cast<size_t>(it->second.voiceSlot) < voicePool_.size()) {
+        VoiceSlot& sl = voicePool_[static_cast<size_t>(it->second.voiceSlot)];
+        if (sl.archetype != materials_.get(newMat).archetype) {
+            sl.ownerEmitterId = 0;
+            it->second.voiceSlot = -1;
+        }
+    }
 }
 
 void WorldAudio::setEmitterGeometry(uint32_t emitterId, float sizeMetres, dynamics::BodyShape shape, float massKg) {
@@ -280,43 +288,88 @@ void WorldAudio::ensureBuses(broaudio::Engine* audio) {
     audio->setBusReverbMix(stats_.busReverb, 1.0f);
     audio->setBusGain(stats_.busReverb, 0.65f);
 
-    // Ensure engine spatial defaults support physical distance propagation.
+    // Ensure engine spatial defaults support physical distance propagation and HRTF.
     audio->setSpatialMetresPerUnit(1.0f);
     audio->setSpatialMaxPropagationDelay(1.5f);
+    audio->setSpatialPanningModel(hrtfEnabled_);
 }
 
-int WorldAudio::acquireVoiceSlot(broaudio::Engine* audio, bool wantFar) {
-    // Prefer an unowned slot matching the requested tier.
-    for (size_t i = 0; i < voicePool_.size(); ++i) {
-        if (voicePool_[i].ownerEmitterId == 0 && voicePool_[i].farTier == wantFar) {
-            return static_cast<int>(i);
+void WorldAudio::setSpatialHrtf(bool enabled, broaudio::Engine* audio) {
+    hrtfEnabled_ = enabled;
+    if (audio) audio->setSpatialPanningModel(enabled);
+}
+
+int WorldAudio::spawnArchetypeVoice(broaudio::Engine* audio, AudioMaterialArchetype arch, uint32_t seed) {
+    const auto& graph = materials_.bodyGraph(arch);
+    if (!graph) return -1;
+    // Pick any built-in material matching `arch` for initial default trigger params.
+    uint16_t initMat = 0;
+    for (size_t i = 0; i < materials_.count(); ++i) {
+        if (materials_.get(static_cast<uint16_t>(i)).archetype == arch) {
+            initMat = static_cast<uint16_t>(i);
+            break;
         }
     }
-    for (size_t i = 0; i < voicePool_.size(); ++i) {
-        if (voicePool_[i].ownerEmitterId == 0) return static_cast<int>(i);
-    }
-    if (static_cast<int>(voicePool_.size()) >= budget_.maxRealVoices) return -1;
-
     broaudio::Engine::SynthPlayOptions po;
     po.persistent = true;
     po.spatial = true;
     po.gain = 0.0f;
     po.busId = stats_.busImpacts;
-    po.trigger = materials_.buildBodyTrigger(0, 1.0f, dynamics::BodyShape::Box, -1.0f,
-                                             static_cast<uint32_t>(voicePool_.size() + 1));
-    const int pb = audio->playSynth(materials_.bodyGraph(), po);
+    po.trigger = materials_.buildBodyTrigger(initMat, 1.0f, dynamics::BodyShape::Box, -1.0f, seed);
+    const int pb = audio->playSynth(graph, po);
     if (pb <= 0) return -1;
     audio->setPlaybackSpatialRefDistance(pb, 2.0f);
     audio->setPlaybackSpatialMaxDistance(pb, budget_.maxAudibleDistanceM);
     audio->setPlaybackSpatialRolloff(pb, 1.0f);
     audio->setPlaybackSpatialAirAbsorption(pb, true);
     audio->setPlaybackSpatialPropagationDelay(pb, true);
+    return pb;
+}
 
-    VoiceSlot slot;
-    slot.playbackId = pb;
-    slot.farTier = wantFar;
-    voicePool_.push_back(slot);
-    return static_cast<int>(voicePool_.size() - 1);
+int WorldAudio::acquireVoiceSlot(broaudio::Engine* audio, AudioMaterialArchetype arch, bool wantFar) {
+    // 1. Prefer an unowned slot matching both archetype and distance tier.
+    for (size_t i = 0; i < voicePool_.size(); ++i) {
+        if (voicePool_[i].ownerEmitterId == 0 &&
+            voicePool_[i].archetype == arch &&
+            voicePool_[i].farTier == wantFar) {
+            return static_cast<int>(i);
+        }
+    }
+    // 2. Any unowned slot matching the archetype (keeps SIMD batching intact).
+    for (size_t i = 0; i < voicePool_.size(); ++i) {
+        if (voicePool_[i].ownerEmitterId == 0 && voicePool_[i].archetype == arch) {
+            return static_cast<int>(i);
+        }
+    }
+    // 3. Grow the pool if below maxRealVoices.
+    if (static_cast<int>(voicePool_.size()) < budget_.maxRealVoices) {
+        const int pb = spawnArchetypeVoice(audio, arch, static_cast<uint32_t>(voicePool_.size() + 1));
+        if (pb <= 0) return -1;
+        VoiceSlot slot;
+        slot.playbackId = pb;
+        slot.archetype = arch;
+        slot.farTier = wantFar;
+        voicePool_.push_back(slot);
+        return static_cast<int>(voicePool_.size() - 1);
+    }
+    // 4. Pool is full: repurpose an unowned slot of another archetype in-place.
+    for (size_t i = 0; i < voicePool_.size(); ++i) {
+        if (voicePool_[i].ownerEmitterId == 0) {
+            if (voicePool_[i].playbackId > 0) audio->stopPlayback(voicePool_[i].playbackId);
+            const int pb = spawnArchetypeVoice(audio, arch, static_cast<uint32_t>(i + 1));
+            if (pb <= 0) {
+                voicePool_[i].playbackId = -1;
+                return -1;
+            }
+            VoiceSlot fresh;
+            fresh.playbackId = pb;
+            fresh.archetype = arch;
+            fresh.farTier = wantFar;
+            voicePool_[i] = fresh;
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
 }
 
 void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot,
@@ -476,15 +529,19 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     double nsPerVoice128 = 1500.0; // conservative initial estimate (1.5 us / 128 frames)
     if (audio) {
         const auto shapeStats = audio->synthShapeStats();
-        if (materials_.bodyGraph() && materials_.bodyGraph()->layerCount() > 0) {
-            const std::string bodyKey = materials_.bodyGraph()->layerShapeKey(0);
+        double maxMeasuredNs = 0.0;
+        for (uint8_t a = 0; a < static_cast<uint8_t>(AudioMaterialArchetype::Count); ++a) {
+            const auto& g = materials_.bodyGraph(static_cast<AudioMaterialArchetype>(a));
+            if (!g || g->layerCount() <= 0) continue;
+            const std::string bodyKey = g->layerShapeKey(0);
             for (const auto& sc : shapeStats) {
                 if (sc.key == bodyKey && sc.nsPer128Frames > 100.0) {
-                    nsPerVoice128 = sc.nsPer128Frames;
+                    maxMeasuredNs = std::max(maxMeasuredNs, sc.nsPer128Frames);
                     break;
                 }
             }
         }
+        if (maxMeasuredNs > 100.0) nsPerVoice128 = maxMeasuredNs;
         const double sr = static_cast<double>(audio->sampleRate() > 0 ? audio->sampleRate() : 48000);
         const double blockPeriodNs = (128.0 / sr) * 1e9;
         const double budgetNs = blockPeriodNs * static_cast<double>(budget_.cpuBudgetShare);
@@ -591,7 +648,8 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         const bool wasVirtual = (e.voiceSlot < 0);
         if (wasVirtual) {
             const bool wantFar = d > 180.0f;
-            const int slotIdx = acquireVoiceSlot(audio, wantFar);
+            const auto arch = materials_.get(e.materialId).archetype;
+            const int slotIdx = acquireVoiceSlot(audio, arch, wantFar);
             if (slotIdx < 0) {
                 for (const PendingExcite& p : e.pending) {
                     submitClusterEnergy(e.materialId, e.pos, p.magnitude, 1.0f, e.sizeMetres);

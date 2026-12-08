@@ -287,6 +287,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         stats_.raysCastLastFrame = raysUsed;
         stats_.activeReflectionTaps = 0;
         stats_.meanOcclusion = 0.0f;
+        stats_.diffractedEmitters = 0;
+        stats_.meanDiffractionDeltaM = 0.0f;
         return;
     }
 
@@ -322,16 +324,18 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
 
         auto& st = emitterState_[t.emitterId];
 
-        // --- 1. Graded 4-ray aperture occlusion ---
+        // --- 1. Graded 4-ray aperture occlusion + Kurze-Anderson wedge diffraction ---
         float toEmit[3] = {t.pos[0] - lPos[0], t.pos[1] - lPos[1], t.pos[2] - lPos[2]};
         const float dist = norm3(toEmit);
         float targetOcc = 0.0f;
+        st.diffracted = false;
+        st.diffractionDeltaM = 0.0f;
         if (dist > 0.25f) {
             float refUp[3] = {0.0f, 1.0f, 0.0f};
             if (std::fabs(dot3(toEmit, refUp)) > 0.92f) { refUp[0] = 1.0f; refUp[1] = 0.0f; }
             float tangU[3], tangV[3];
             cross3(toEmit, refUp, tangU); norm3(tangU);
-            cross3(toEmit, tangU, tangV); norm3(tangV);
+            cross3(tangU, toEmit, tangV); norm3(tangV);
 
             const float ap = std::clamp(0.45f * t.sizeMetres, 0.15f, 1.8f);
             const float offsets[4][2] = {
@@ -341,6 +345,7 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 {-0.5f * ap, -0.866f * ap},
             };
             int blocked = 0;
+            float minHitDist = dist;
             const float margin = std::clamp(0.35f * t.sizeMetres + 0.08f, 0.08f, std::min(1.5f, dist * 0.35f));
             for (int r = 0; r < 4; ++r) {
                 float aim[3] = {
@@ -353,12 +358,70 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 if (checkMax > 0.05f) {
                     const auto hit = raycast(worldAudio, lPos, aim, checkMax);
                     ++raysUsed;
-                    if (hit.hit) ++blocked;
+                    if (hit.hit) {
+                        ++blocked;
+                        if (hit.distance < minHitDist) minHitDist = hit.distance;
+                    }
                 }
             }
             if (blocked > 0) {
                 const float frac = static_cast<float>(blocked) * 0.25f;
                 targetOcc = 0.90f * std::pow(frac, 0.85f);
+            }
+            // Probe bypass paths around the blocker's corner / top edge when >=2 rays hit.
+            if (blocked >= 2 && minHitDist > 0.2f && minHitDist < dist - 0.1f && raysUsed + 10 <= rayBudget) {
+                const float standOff = std::max(0.10f, minHitDist - 0.18f);
+                const float hitCenter[3] = {
+                    lPos[0] + toEmit[0] * standOff,
+                    lPos[1] + toEmit[1] * standOff,
+                    lPos[2] + toEmit[2] * standOff,
+                };
+                // 8 apex probes: ±1.2m U/V, ±3.6m U, +3.6m V (overhead), +2.4m world +Y.
+                const float probes[8][3] = {
+                    {hitCenter[0] + tangU[0] *  1.2f, hitCenter[1] + tangU[1] *  1.2f, hitCenter[2] + tangU[2] *  1.2f},
+                    {hitCenter[0] + tangU[0] * -1.2f, hitCenter[1] + tangU[1] * -1.2f, hitCenter[2] + tangU[2] * -1.2f},
+                    {hitCenter[0] + tangV[0] *  1.2f, hitCenter[1] + tangV[1] *  1.2f, hitCenter[2] + tangV[2] *  1.2f},
+                    {hitCenter[0] + tangV[0] * -1.2f, hitCenter[1] + tangV[1] * -1.2f, hitCenter[2] + tangV[2] * -1.2f},
+                    {hitCenter[0] + tangU[0] *  3.6f, hitCenter[1] + tangU[1] *  3.6f, hitCenter[2] + tangU[2] *  3.6f},
+                    {hitCenter[0] + tangU[0] * -3.6f, hitCenter[1] + tangU[1] * -3.6f, hitCenter[2] + tangU[2] * -3.6f},
+                    {hitCenter[0] + tangV[0] *  3.6f, hitCenter[1] + tangV[1] *  3.6f, hitCenter[2] + tangV[2] *  3.6f},
+                    {hitCenter[0],                    hitCenter[1] + 2.4f,             hitCenter[2]},
+                };
+                bool foundBypass = false;
+                float bestDelta = std::numeric_limits<float>::infinity();
+                for (int pi = 0; pi < 8 && raysUsed + 8 <= rayBudget; ++pi) {
+                    const float* apex = probes[pi];
+                    float d1[3] = {apex[0] - lPos[0], apex[1] - lPos[1], apex[2] - lPos[2]};
+                    const float dLA = norm3(d1);
+                    if (dLA <= 0.15f) continue;
+                    const auto h1 = raycast(worldAudio, lPos, d1, dLA);
+                    ++raysUsed;
+                    if (h1.hit) continue;
+
+                    float d2[3] = {t.pos[0] - apex[0], t.pos[1] - apex[1], t.pos[2] - apex[2]};
+                    const float dAS = norm3(d2);
+                    if (dAS <= margin + 0.08f) continue;
+                    const auto h2 = raycast(worldAudio, apex, d2, dAS - margin);
+                    ++raysUsed;
+                    if (h2.hit) continue;
+
+                    const float delta = std::max(0.0f, (dLA + dAS) - dist);
+                    if (delta < bestDelta) {
+                        bestDelta = delta;
+                        foundBypass = true;
+                    }
+                }
+                if (foundBypass) {
+                    // 1 kHz Fresnel number (lambda = 0.343 m) + Kurze-Anderson barrier attenuation.
+                    const float fresnelN = (2.0f * bestDelta) / 0.343f;
+                    const float diffOcc = std::clamp(0.18f + 0.42f * std::log10(1.0f + 6.0f * fresnelN),
+                                                     0.18f, 0.88f);
+                    if (diffOcc < targetOcc) {
+                        targetOcc = diffOcc;
+                        st.diffracted = true;
+                        st.diffractionDeltaM = bestDelta;
+                    }
+                }
             }
         }
         const float effDt = dtSec > 1e-4f ? dtSec : (1.0f / 60.0f);
@@ -439,6 +502,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     // Apply current environment reverb send across all voiced targets & collect stats.
     int totalTaps = 0;
     float occSum = 0.0f;
+    int diffCount = 0;
+    float diffDeltaSum = 0.0f;
     for (const auto& t : targets) {
         worldAudio.setEmitterReverbSend(t.emitterId, smoothedReverbSend_);
         if (busReverb > 0) {
@@ -448,11 +513,17 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         if (it != emitterState_.end()) {
             totalTaps += it->second.tapCount;
             occSum += it->second.occlusion;
+            if (it->second.diffracted) {
+                ++diffCount;
+                diffDeltaSum += it->second.diffractionDeltaM;
+            }
         }
     }
     stats_.raysCastLastFrame = raysUsed;
     stats_.activeReflectionTaps = totalTaps;
     stats_.meanOcclusion = occSum / static_cast<float>(nTargets);
+    stats_.diffractedEmitters = diffCount;
+    stats_.meanDiffractionDeltaM = diffCount > 0 ? (diffDeltaSum / static_cast<float>(diffCount)) : 0.0f;
 }
 
 } // namespace bro::engine

@@ -9,29 +9,39 @@ namespace bro::engine {
 
 namespace {
 
-const char* kCanonicalBodyGraphJson = R"({
+// Archetype 0: Modal (steel, wood, plastic, bells) — 8 inharmonic modes +
+// Hertzian strike nonlinearity + stick-slip chattering slide + roll + fracture.
+const char* kModalBodyGraphJson = R"({
     "nodes": {
-        "imp": { "type": "excite", "channel": "impact", "attack": 0.0005, "decay": 0.004 },
+        "imp": { "type": "excite", "channel": "impact", "attack": 0.0004, "decay": 0.0035 },
         "sl":  { "type": "excite", "channel": "slide",  "attack": 0.015,  "decay": 0.05 },
         "rl":  { "type": "excite", "channel": "roll",   "attack": 0.025,  "decay": 0.08 },
-        "fr":  { "type": "excite", "channel": "fracture", "attack": 0.0003, "decay": 0.03 },
+        "fr":  { "type": "excite", "channel": "fracture", "attack": 0.0003, "decay": 0.05 },
         "nw":  { "type": "noise", "color": "white" },
         "np":  { "type": "noise", "color": "pink" },
         "impBurst": { "type": "mul", "a": "nw", "b": "imp" },
         "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 3000, "q": 0.85 },
-        "resIn":    { "type": "mix", "inputs": [
+        "impMix":   { "type": "mix", "inputs": [
             { "node": "impLp", "weight": 0.85 },
             { "node": "imp",   "weight": 0.35 }
         ] },
-        "res": { "type": "resonator", "input": "resIn", "freq": 420, "modes": [
+        "impShp":   { "type": "shaper", "mode": "tanh", "input": "impMix", "drive": 1.35 },
+        "res": { "type": "resonator", "input": "impShp", "freq": 420, "modes": [
             { "ratio": 1.00, "decay": 0.22, "gain": 0.65 },
             { "ratio": 1.58, "decay": 0.16, "gain": 0.48 },
             { "ratio": 2.31, "decay": 0.11, "gain": 0.34 },
             { "ratio": 3.12, "decay": 0.08, "gain": 0.24 },
             { "ratio": 4.08, "decay": 0.055, "gain": 0.16 },
-            { "ratio": 5.21, "decay": 0.035, "gain": 0.10 }
+            { "ratio": 5.21, "decay": 0.035, "gain": 0.10 },
+            { "ratio": 6.48, "decay": 0.024, "gain": 0.07 },
+            { "ratio": 7.85, "decay": 0.016, "gain": 0.045 }
         ] },
-        "slSrc": { "type": "mul", "a": "np", "b": "sl" },
+        "slImp": { "type": "impulses", "shape": "decay", "rate": 65, "jitter": 0.85, "length": 0.004, "ampJitter": 0.7 },
+        "slTex": { "type": "mix", "inputs": [
+            { "node": "np",    "weight": 0.72 },
+            { "node": "slImp", "weight": 0.45 }
+        ] },
+        "slSrc": { "type": "mul", "a": "slTex", "b": "sl" },
         "slBp":  { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 1400, "q": 2.0 },
         "rlSrc": { "type": "mul", "a": "np", "b": "rl" },
         "rlLp":  { "type": "filter", "mode": "lowpass", "input": "rlSrc", "cutoff": 240, "q": 1.1 },
@@ -43,6 +53,165 @@ const char* kCanonicalBodyGraphJson = R"({
             { "node": "slBp",  "weight": 0.55 },
             { "node": "rlLp",  "weight": 0.55 },
             { "node": "frBp",  "weight": 0.70 }
+        ] }
+    },
+    "output": "out"
+})";
+
+// Archetype 1: Masonry (concrete, stone, asphalt, earth) — granular noise crunch
+// + nonlinear sub-bass thump + heavily damped modes (zero drum ring!) + multi-stage
+// stochastic crackle spray on fracture.
+const char* kMasonryBodyGraphJson = R"({
+    "nodes": {
+        "imp": { "type": "excite", "channel": "impact", "attack": 0.0004, "decay": 0.012 },
+        "sl":  { "type": "excite", "channel": "slide",  "attack": 0.018,  "decay": 0.055 },
+        "rl":  { "type": "excite", "channel": "roll",   "attack": 0.025,  "decay": 0.09 },
+        "fr":  { "type": "excite", "channel": "fracture", "attack": 0.0005, "decay": 0.18 },
+        "nw":  { "type": "noise", "color": "white" },
+        "np":  { "type": "noise", "color": "pink" },
+        "nb":  { "type": "noise", "color": "brown" },
+        "impImp":   { "type": "impulses", "shape": "decay", "rate": 150, "jitter": 0.9, "length": 0.0045, "ampJitter": 0.75 },
+        "impTex":   { "type": "mix", "inputs": [
+            { "node": "np",     "weight": 0.85 },
+            { "node": "impImp", "weight": 0.65 }
+        ] },
+        "impBurst": { "type": "mul", "a": "impTex", "b": "imp" },
+        "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 2400, "q": 0.7 },
+        "subSrc":   { "type": "mul", "a": "nb", "b": "imp" },
+        "subLp":    { "type": "filter", "mode": "lowpass", "input": "subSrc", "cutoff": 160, "q": 0.8 },
+        "subShp":   { "type": "shaper", "mode": "tanh", "input": "subLp", "drive": 2.2 },
+        "res": { "type": "resonator", "input": "impLp", "freq": 280, "modes": [
+            { "ratio": 1.00, "decay": 0.045, "gain": 0.50 },
+            { "ratio": 1.48, "decay": 0.032, "gain": 0.38 },
+            { "ratio": 2.13, "decay": 0.024, "gain": 0.28 },
+            { "ratio": 2.89, "decay": 0.018, "gain": 0.20 },
+            { "ratio": 3.74, "decay": 0.014, "gain": 0.14 },
+            { "ratio": 4.82, "decay": 0.011, "gain": 0.10 },
+            { "ratio": 5.95, "decay": 0.009, "gain": 0.07 },
+            { "ratio": 7.20, "decay": 0.007, "gain": 0.05 }
+        ] },
+        "frImp":  { "type": "impulses", "shape": "decay", "rate": 90, "jitter": 0.92, "length": 0.006, "ampJitter": 0.8 },
+        "frGate": { "type": "mul", "a": "fr", "b": "frImp" },
+        "frRaw":  { "type": "mul", "a": "nw", "b": "frGate" },
+        "frBp":   { "type": "filter", "mode": "bandpass", "input": "frRaw", "cutoff": 1900, "q": 0.95 },
+        "frSub":  { "type": "mul", "a": "nb", "b": "fr" },
+        "frLow":  { "type": "filter", "mode": "lowpass", "input": "frSub", "cutoff": 220, "q": 0.8 },
+        "slSrc":  { "type": "mul", "a": "np", "b": "sl" },
+        "slBp":   { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 1200, "q": 1.2 },
+        "rlSrc":  { "type": "mul", "a": "nb", "b": "rl" },
+        "rlLp":   { "type": "filter", "mode": "lowpass", "input": "rlSrc", "cutoff": 190, "q": 0.9 },
+        "out": { "type": "mix", "inputs": [
+            { "node": "res",    "weight": 0.18 },
+            { "node": "impLp",  "weight": 0.90 },
+            { "node": "slBp",   "weight": 0.60 },
+            { "node": "rlLp",   "weight": 0.65 },
+            { "node": "frBp",   "weight": 1.15 },
+            { "node": "subShp", "weight": 0.85 },
+            { "node": "frLow",  "weight": 0.70 }
+        ] }
+    },
+    "output": "out"
+})";
+
+// Archetype 2: Sheet (sheet_metal) — 8 dense close Chladni plate modes + nonlinear
+// wave-folding buckling shimmer that brightens strongly on hard strikes.
+const char* kSheetBodyGraphJson = R"({
+    "nodes": {
+        "imp": { "type": "excite", "channel": "impact", "attack": 0.0003, "decay": 0.004 },
+        "sl":  { "type": "excite", "channel": "slide",  "attack": 0.012,  "decay": 0.045 },
+        "rl":  { "type": "excite", "channel": "roll",   "attack": 0.020,  "decay": 0.07 },
+        "fr":  { "type": "excite", "channel": "fracture", "attack": 0.0003, "decay": 0.08 },
+        "nw":  { "type": "noise", "color": "white" },
+        "np":  { "type": "noise", "color": "pink" },
+        "impBurst": { "type": "mul", "a": "nw", "b": "imp" },
+        "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 6500, "q": 0.9 },
+        "resIn":    { "type": "mix", "inputs": [
+            { "node": "impLp", "weight": 0.85 },
+            { "node": "imp",   "weight": 0.45 }
+        ] },
+        "res": { "type": "resonator", "input": "resIn", "freq": 310, "gain": 0.08, "modes": [
+            { "ratio": 1.00, "decay": 0.52, "gain": 0.72 },
+            { "ratio": 1.24, "decay": 0.46, "gain": 0.64 },
+            { "ratio": 1.59, "decay": 0.40, "gain": 0.56 },
+            { "ratio": 2.04, "decay": 0.34, "gain": 0.48 },
+            { "ratio": 2.61, "decay": 0.28, "gain": 0.40 },
+            { "ratio": 3.32, "decay": 0.23, "gain": 0.32 },
+            { "ratio": 4.18, "decay": 0.18, "gain": 0.24 },
+            { "ratio": 5.26, "decay": 0.14, "gain": 0.18 }
+        ] },
+        "resSq":  { "type": "mul", "a": "res", "b": "res" },
+        "shFold": { "type": "shaper", "mode": "fold", "input": "res", "drive": 2.2 },
+        "shMod":  { "type": "mul", "a": "shFold", "b": "resSq" },
+        "shHp":   { "type": "filter", "mode": "highpass", "input": "shMod", "cutoff": 1400, "q": 0.75 },
+        "slSrc":  { "type": "mul", "a": "np", "b": "sl" },
+        "slBp":   { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 2600, "q": 3.2 },
+        "rlSrc":  { "type": "mul", "a": "np", "b": "rl" },
+        "rlLp":   { "type": "filter", "mode": "lowpass", "input": "rlSrc", "cutoff": 340, "q": 1.2 },
+        "frSrc":  { "type": "mul", "a": "nw", "b": "fr" },
+        "frBp":   { "type": "filter", "mode": "bandpass", "input": "frSrc", "cutoff": 3800, "q": 1.6 },
+        "out": { "type": "mix", "inputs": [
+            { "node": "res",   "weight": 0.65 },
+            { "node": "impLp", "weight": 0.12 },
+            { "node": "slBp",  "weight": 0.55 },
+            { "node": "rlLp",  "weight": 0.45 },
+            { "node": "frBp",  "weight": 0.80 },
+            { "node": "shHp",  "weight": 3.20 }
+        ] }
+    },
+    "output": "out"
+})";
+
+// Archetype 3: Brittle (glass) — 8 high-Q crystalline modes + dedicated 4-mode
+// high-frequency shard cascade resonator excited by decaying fracture impulses.
+const char* kBrittleBodyGraphJson = R"({
+    "nodes": {
+        "imp": { "type": "excite", "channel": "impact", "attack": 0.00018, "decay": 0.0022 },
+        "sl":  { "type": "excite", "channel": "slide",  "attack": 0.010,   "decay": 0.04 },
+        "rl":  { "type": "excite", "channel": "roll",   "attack": 0.020,   "decay": 0.06 },
+        "fr":  { "type": "excite", "channel": "fracture", "attack": 0.0002, "decay": 0.26 },
+        "nw":  { "type": "noise", "color": "white" },
+        "np":  { "type": "noise", "color": "pink" },
+        "impBurst": { "type": "mul", "a": "nw", "b": "imp" },
+        "impLp":    { "type": "filter", "mode": "lowpass", "input": "impBurst", "cutoff": 11000, "q": 0.9 },
+        "resIn":    { "type": "mix", "inputs": [
+            { "node": "impLp", "weight": 0.85 },
+            { "node": "imp",   "weight": 0.35 }
+        ] },
+        "res": { "type": "resonator", "input": "resIn", "freq": 1150, "modes": [
+            { "ratio": 1.00, "decay": 0.58, "gain": 0.68 },
+            { "ratio": 2.32, "decay": 0.42, "gain": 0.54 },
+            { "ratio": 3.85, "decay": 0.30, "gain": 0.40 },
+            { "ratio": 5.42, "decay": 0.22, "gain": 0.30 },
+            { "ratio": 7.15, "decay": 0.15, "gain": 0.20 },
+            { "ratio": 9.20, "decay": 0.10, "gain": 0.14 },
+            { "ratio": 11.4, "decay": 0.07, "gain": 0.09 },
+            { "ratio": 13.8, "decay": 0.05, "gain": 0.06 }
+        ] },
+        "frImp":    { "type": "impulses", "shape": "decay", "rate": 135, "jitter": 0.9, "length": 0.0025, "ampJitter": 0.8 },
+        "frGate":   { "type": "mul", "a": "fr", "b": "frImp" },
+        "frBurst":  { "type": "mul", "a": "nw", "b": "frGate" },
+        "shardIn":  { "type": "mix", "inputs": [
+            { "node": "frBurst", "weight": 0.75 },
+            { "node": "frGate",  "weight": 0.55 }
+        ] },
+        "shardRes": { "type": "resonator", "input": "shardIn", "freq": 2900, "modes": [
+            { "ratio": 1.00, "decay": 0.085, "gain": 0.65 },
+            { "ratio": 1.47, "decay": 0.062, "gain": 0.55 },
+            { "ratio": 2.18, "decay": 0.045, "gain": 0.44 },
+            { "ratio": 2.94, "decay": 0.032, "gain": 0.34 }
+        ] },
+        "frBp":     { "type": "filter", "mode": "bandpass", "input": "frBurst", "cutoff": 6400, "q": 1.4 },
+        "slSrc":    { "type": "mul", "a": "np", "b": "sl" },
+        "slBp":     { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 4500, "q": 4.0 },
+        "rlSrc":    { "type": "mul", "a": "np", "b": "rl" },
+        "rlLp":     { "type": "filter", "mode": "lowpass", "input": "rlSrc", "cutoff": 650, "q": 1.2 },
+        "out": { "type": "mix", "inputs": [
+            { "node": "res",      "weight": 0.88 },
+            { "node": "impLp",    "weight": 0.45 },
+            { "node": "slBp",     "weight": 0.50 },
+            { "node": "rlLp",     "weight": 0.40 },
+            { "node": "frBp",     "weight": 0.45 },
+            { "node": "shardRes", "weight": 0.95 }
         ] }
     },
     "output": "out"
@@ -66,21 +235,18 @@ const char* kCanonicalClusterGraphJson = R"({
 std::array<float, kMaterialModeCount> shapeRatioMultipliers(dynamics::BodyShape shape) {
     switch (shape) {
     case dynamics::BodyShape::Slab:
-        // Thin plate Chladni-like modes: denser mid/high partials.
-        return {0.88f, 1.32f, 1.85f, 2.52f, 3.24f, 4.18f};
+        return {0.88f, 1.32f, 1.85f, 2.52f, 3.24f, 4.18f, 5.10f, 6.12f};
     case dynamics::BodyShape::Rod:
-        // Free-free Euler-Bernoulli bar modes: 1, 2.756, 5.404, ...
-        return {1.00f, 1.74f, 2.34f, 2.86f, 3.35f, 3.85f};
+        return {1.00f, 1.74f, 2.34f, 2.86f, 3.35f, 3.85f, 4.42f, 5.05f};
     case dynamics::BodyShape::Sphere:
-        // Compact sphere: higher fundamental and wider harmonic spacing.
-        return {1.18f, 1.56f, 2.12f, 2.68f, 3.32f, 4.05f};
+        return {1.18f, 1.56f, 2.12f, 2.68f, 3.32f, 4.05f, 4.86f, 5.75f};
     case dynamics::BodyShape::Capsule:
-        return {1.05f, 1.62f, 2.24f, 2.95f, 3.62f, 4.35f};
+        return {1.05f, 1.62f, 2.24f, 2.95f, 3.62f, 4.35f, 5.15f, 6.02f};
     case dynamics::BodyShape::Mesh:
-        return {0.92f, 1.44f, 2.02f, 2.76f, 3.55f, 4.42f};
+        return {0.92f, 1.44f, 2.02f, 2.76f, 3.55f, 4.42f, 5.34f, 6.32f};
     case dynamics::BodyShape::Box:
     default:
-        return {1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f};
+        return {1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f};
     }
 }
 
@@ -94,103 +260,138 @@ void pushParam(const broaudio::SynthGraph& g, broaudio::SynthTrigger& t, const c
 } // namespace
 
 AudioMaterialLibrary::AudioMaterialLibrary() {
-    bodyGraph_ = broaudio::SynthGraph::fromJson(kCanonicalBodyGraphJson);
+    bodyGraphs_[static_cast<size_t>(AudioMaterialArchetype::Modal)] =
+        broaudio::SynthGraph::fromJson(kModalBodyGraphJson);
+    bodyGraphs_[static_cast<size_t>(AudioMaterialArchetype::Masonry)] =
+        broaudio::SynthGraph::fromJson(kMasonryBodyGraphJson);
+    bodyGraphs_[static_cast<size_t>(AudioMaterialArchetype::Sheet)] =
+        broaudio::SynthGraph::fromJson(kSheetBodyGraphJson);
+    bodyGraphs_[static_cast<size_t>(AudioMaterialArchetype::Brittle)] =
+        broaudio::SynthGraph::fromJson(kBrittleBodyGraphJson);
     clusterGraph_ = broaudio::SynthGraph::fromJson(kCanonicalClusterGraphJson);
-    if (bodyGraph_) bodyGraph_->requestKernels();
+    for (auto& g : bodyGraphs_) {
+        if (g) g->requestKernels();
+    }
     if (clusterGraph_) clusterGraph_->requestKernels();
     initBuiltins();
 }
 
+const std::shared_ptr<const broaudio::SynthGraph>&
+AudioMaterialLibrary::bodyGraph(AudioMaterialArchetype arch) const noexcept {
+    const size_t idx = static_cast<size_t>(arch);
+    return idx < bodyGraphs_.size() ? bodyGraphs_[idx] : bodyGraphs_[0];
+}
+
+const std::shared_ptr<const broaudio::SynthGraph>&
+AudioMaterialLibrary::bodyGraphForMaterial(uint16_t materialId) const noexcept {
+    return bodyGraph(get(materialId).archetype);
+}
+
 void AudioMaterialLibrary::initBuiltins() {
-    // 0: concrete (default)
+    // 0: concrete (Masonry — dry granular crunch + heavy low thud + crackle fracture)
     AudioMaterialDesc concrete;
     concrete.name = "concrete";
+    concrete.archetype = AudioMaterialArchetype::Masonry;
     concrete.hardness = 0.78f;
     concrete.density = 2400.0f;
-    concrete.baseFreqHz = 280.0f;
-    concrete.damping = 0.78f;
+    concrete.baseFreqHz = 260.0f;
+    concrete.damping = 0.84f;
     concrete.loudnessDb = 0.0f;
-    concrete.modalWeight = 0.55f;
-    concrete.transientWeight = 0.65f;
+    concrete.modalWeight = 0.16f;
+    concrete.transientWeight = 0.92f;
     concrete.transientCutoffHz = 2600.0f;
     concrete.scrapeCutoffHz = 1250.0f;
-    concrete.scrapeQ = 1.6f;
-    concrete.rollCutoffHz = 210.0f;
+    concrete.scrapeQ = 1.4f;
+    concrete.rollCutoffHz = 195.0f;
     concrete.fractureCutoffHz = 2100.0f;
-    concrete.modeRatios = {1.00f, 1.48f, 2.13f, 2.89f, 3.74f, 4.82f};
-    concrete.modeDecays = {0.13f, 0.09f, 0.065f, 0.045f, 0.03f, 0.02f};
-    concrete.modeGains  = {0.62f, 0.44f, 0.30f, 0.20f, 0.13f, 0.08f};
+    concrete.nonlinearity = 0.45f;
+    concrete.crackleRateHz = 95.0f;
+    concrete.modeRatios = {1.00f, 1.48f, 2.13f, 2.89f, 3.74f, 4.82f, 5.95f, 7.20f};
+    concrete.modeDecays = {0.045f, 0.032f, 0.024f, 0.018f, 0.014f, 0.011f, 0.009f, 0.007f};
+    concrete.modeGains  = {0.50f, 0.38f, 0.28f, 0.20f, 0.14f, 0.10f, 0.07f, 0.05f};
     registerMaterial(concrete);
 
-    // 1: stone
+    // 1: stone (Masonry — harder, crisper granite crack + dry crunch)
     AudioMaterialDesc stone = concrete;
     stone.name = "stone";
     stone.hardness = 0.86f;
     stone.density = 2700.0f;
-    stone.baseFreqHz = 360.0f;
-    stone.damping = 0.68f;
+    stone.baseFreqHz = 340.0f;
+    stone.damping = 0.76f;
+    stone.modalWeight = 0.22f;
     stone.transientCutoffHz = 3600.0f;
     stone.scrapeCutoffHz = 1700.0f;
     stone.fractureCutoffHz = 2800.0f;
-    stone.modeDecays = {0.17f, 0.12f, 0.085f, 0.06f, 0.04f, 0.025f};
+    stone.crackleRateHz = 110.0f;
+    stone.modeDecays = {0.055f, 0.040f, 0.028f, 0.020f, 0.015f, 0.012f, 0.009f, 0.007f};
     registerMaterial(stone);
 
-    // 2: steel (long ringing inharmonic modes)
+    // 2: steel (Modal — long ringing inharmonic bar/slab modes)
     AudioMaterialDesc steel;
     steel.name = "steel";
+    steel.archetype = AudioMaterialArchetype::Modal;
     steel.hardness = 0.96f;
     steel.density = 7850.0f;
     steel.baseFreqHz = 540.0f;
     steel.damping = 0.16f;
     steel.loudnessDb = 2.0f;
     steel.modalWeight = 0.95f;
-    steel.transientWeight = 0.45f;
+    steel.transientWeight = 0.42f;
     steel.transientCutoffHz = 8200.0f;
     steel.scrapeCutoffHz = 3200.0f;
     steel.scrapeQ = 3.2f;
     steel.rollCutoffHz = 380.0f;
     steel.fractureCutoffHz = 4200.0f;
-    steel.modeRatios = {1.00f, 2.756f, 4.18f, 5.404f, 6.92f, 8.93f};
-    steel.modeDecays = {0.95f, 0.72f, 0.54f, 0.40f, 0.28f, 0.19f};
-    steel.modeGains  = {0.72f, 0.56f, 0.44f, 0.32f, 0.22f, 0.15f};
+    steel.nonlinearity = 0.28f;
+    steel.modeRatios = {1.00f, 2.756f, 4.18f, 5.404f, 6.92f, 8.93f, 11.2f, 13.8f};
+    steel.modeDecays = {0.95f, 0.72f, 0.54f, 0.40f, 0.28f, 0.19f, 0.13f, 0.09f};
+    steel.modeGains  = {0.72f, 0.56f, 0.44f, 0.32f, 0.22f, 0.15f, 0.10f, 0.07f};
     registerMaterial(steel);
 
-    // 3: sheet_metal (bright dense metallic rattle)
+    // 3: sheet_metal (Sheet — dense Chladni plate + nonlinear buckling shimmer)
     AudioMaterialDesc sheet = steel;
     sheet.name = "sheet_metal";
+    sheet.archetype = AudioMaterialArchetype::Sheet;
     sheet.hardness = 0.88f;
     sheet.density = 7800.0f;
     sheet.baseFreqHz = 310.0f;
     sheet.damping = 0.34f;
+    sheet.modalWeight = 0.65f;
+    sheet.transientWeight = 0.12f;
     sheet.transientCutoffHz = 6800.0f;
     sheet.scrapeCutoffHz = 2600.0f;
-    sheet.modeRatios = {1.00f, 1.41f, 2.08f, 2.88f, 3.92f, 5.34f};
-    sheet.modeDecays = {0.52f, 0.41f, 0.32f, 0.24f, 0.17f, 0.12f};
+    sheet.nonlinearity = 0.85f;
+    sheet.modeRatios = {1.00f, 1.24f, 1.59f, 2.04f, 2.61f, 3.32f, 4.18f, 5.26f};
+    sheet.modeDecays = {0.52f, 0.46f, 0.40f, 0.34f, 0.28f, 0.23f, 0.18f, 0.14f};
+    sheet.modeGains  = {0.72f, 0.64f, 0.56f, 0.48f, 0.40f, 0.32f, 0.24f, 0.18f};
     registerMaterial(sheet);
 
-    // 4: glass (very bright, crisp crystalline modes & shatter)
+    // 4: glass (Brittle — high-Q crystal modes + shard cascade on fracture)
     AudioMaterialDesc glass;
     glass.name = "glass";
+    glass.archetype = AudioMaterialArchetype::Brittle;
     glass.hardness = 0.94f;
     glass.density = 2500.0f;
     glass.baseFreqHz = 1150.0f;
     glass.damping = 0.24f;
     glass.loudnessDb = 1.0f;
-    glass.modalWeight = 0.90f;
-    glass.transientWeight = 0.50f;
+    glass.modalWeight = 0.88f;
+    glass.transientWeight = 0.45f;
     glass.transientCutoffHz = 11000.0f;
     glass.scrapeCutoffHz = 4500.0f;
     glass.scrapeQ = 4.0f;
     glass.rollCutoffHz = 650.0f;
     glass.fractureCutoffHz = 6400.0f;
-    glass.modeRatios = {1.00f, 2.32f, 3.85f, 5.42f, 7.15f, 9.20f};
-    glass.modeDecays = {0.58f, 0.42f, 0.30f, 0.22f, 0.15f, 0.10f};
-    glass.modeGains  = {0.68f, 0.54f, 0.40f, 0.30f, 0.20f, 0.14f};
+    glass.crackleRateHz = 135.0f;
+    glass.modeRatios = {1.00f, 2.32f, 3.85f, 5.42f, 7.15f, 9.20f, 11.4f, 13.8f};
+    glass.modeDecays = {0.58f, 0.42f, 0.30f, 0.22f, 0.15f, 0.10f, 0.07f, 0.05f};
+    glass.modeGains  = {0.68f, 0.54f, 0.40f, 0.30f, 0.20f, 0.14f, 0.09f, 0.06f};
     registerMaterial(glass);
 
-    // 5: wood (warm hollow resonant knock)
+    // 5: wood (Modal — warm hollow resonant knock)
     AudioMaterialDesc wood;
     wood.name = "wood";
+    wood.archetype = AudioMaterialArchetype::Modal;
     wood.hardness = 0.45f;
     wood.density = 700.0f;
     wood.baseFreqHz = 320.0f;
@@ -203,46 +404,48 @@ void AudioMaterialLibrary::initBuiltins() {
     wood.scrapeQ = 1.8f;
     wood.rollCutoffHz = 190.0f;
     wood.fractureCutoffHz = 1800.0f;
-    wood.modeRatios = {1.00f, 1.62f, 2.48f, 3.41f, 4.55f, 5.80f};
-    wood.modeDecays = {0.16f, 0.11f, 0.07f, 0.045f, 0.028f, 0.018f};
-    wood.modeGains  = {0.72f, 0.48f, 0.30f, 0.18f, 0.10f, 0.06f};
+    wood.nonlinearity = 0.20f;
+    wood.modeRatios = {1.00f, 1.62f, 2.48f, 3.41f, 4.55f, 5.80f, 7.15f, 8.60f};
+    wood.modeDecays = {0.16f, 0.11f, 0.07f, 0.045f, 0.028f, 0.018f, 0.012f, 0.008f};
+    wood.modeGains  = {0.72f, 0.48f, 0.30f, 0.18f, 0.10f, 0.06f, 0.035f, 0.02f};
     registerMaterial(wood);
 
-    // 6: asphalt
+    // 6: asphalt (Masonry — dark gravelly thud)
     AudioMaterialDesc asphalt = concrete;
     asphalt.name = "asphalt";
     asphalt.hardness = 0.68f;
     asphalt.density = 2300.0f;
     asphalt.baseFreqHz = 210.0f;
-    asphalt.damping = 0.85f;
+    asphalt.damping = 0.88f;
+    asphalt.modalWeight = 0.10f;
     asphalt.transientCutoffHz = 1900.0f;
     asphalt.scrapeCutoffHz = 1050.0f;
-    asphalt.modeDecays = {0.09f, 0.065f, 0.045f, 0.03f, 0.02f, 0.014f};
+    asphalt.modeDecays = {0.032f, 0.022f, 0.016f, 0.012f, 0.009f, 0.007f, 0.006f, 0.005f};
     registerMaterial(asphalt);
 
-    // 7: earth (heavily damped low thud + granular noise)
-    AudioMaterialDesc earth;
+    // 7: earth (Masonry — heavily damped low thud + granular dirt)
+    AudioMaterialDesc earth = concrete;
     earth.name = "earth";
     earth.hardness = 0.18f;
     earth.density = 1600.0f;
     earth.baseFreqHz = 115.0f;
-    earth.damping = 0.94f;
+    earth.damping = 0.95f;
     earth.loudnessDb = -3.0f;
-    earth.modalWeight = 0.30f;
-    earth.transientWeight = 0.85f;
+    earth.modalWeight = 0.05f;
+    earth.transientWeight = 0.95f;
     earth.transientCutoffHz = 620.0f;
     earth.scrapeCutoffHz = 540.0f;
     earth.scrapeQ = 0.9f;
     earth.rollCutoffHz = 130.0f;
     earth.fractureCutoffHz = 750.0f;
-    earth.modeRatios = {1.00f, 1.38f, 1.88f, 2.45f, 3.12f, 3.90f};
-    earth.modeDecays = {0.07f, 0.045f, 0.03f, 0.02f, 0.015f, 0.01f};
-    earth.modeGains  = {0.65f, 0.35f, 0.20f, 0.12f, 0.07f, 0.04f};
+    earth.crackleRateHz = 65.0f;
+    earth.modeDecays = {0.024f, 0.016f, 0.012f, 0.009f, 0.007f, 0.006f, 0.005f, 0.004f};
     registerMaterial(earth);
 
-    // 8: plastic (soft contact, hollow damped thwack)
+    // 8: plastic (Modal — soft contact, hollow damped thwack)
     AudioMaterialDesc plastic;
     plastic.name = "plastic";
+    plastic.archetype = AudioMaterialArchetype::Modal;
     plastic.hardness = 0.22f;
     plastic.density = 1050.0f;
     plastic.baseFreqHz = 480.0f;
@@ -255,9 +458,10 @@ void AudioMaterialLibrary::initBuiltins() {
     plastic.scrapeQ = 1.5f;
     plastic.rollCutoffHz = 220.0f;
     plastic.fractureCutoffHz = 2200.0f;
-    plastic.modeRatios = {1.00f, 1.72f, 2.65f, 3.68f, 4.90f, 6.10f};
-    plastic.modeDecays = {0.11f, 0.075f, 0.05f, 0.032f, 0.02f, 0.014f};
-    plastic.modeGains  = {0.68f, 0.44f, 0.28f, 0.18f, 0.11f, 0.07f};
+    plastic.nonlinearity = 0.15f;
+    plastic.modeRatios = {1.00f, 1.72f, 2.65f, 3.68f, 4.90f, 6.10f, 7.45f, 8.90f};
+    plastic.modeDecays = {0.11f, 0.075f, 0.05f, 0.032f, 0.02f, 0.014f, 0.010f, 0.007f};
+    plastic.modeGains  = {0.68f, 0.44f, 0.28f, 0.18f, 0.11f, 0.07f, 0.045f, 0.03f};
     registerMaterial(plastic);
 }
 
@@ -298,14 +502,15 @@ std::vector<std::string> AudioMaterialLibrary::names() const {
 void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
     if (id >= materials_.size() || calibrated_[id]) return;
     calibrated_[id] = 1;
-    if (!bodyGraph_) return;
+    const auto& graph = bodyGraphForMaterial(id);
+    if (!graph) return;
     broaudio::SynthRenderOptions ro;
     ro.sampleRate = 48000;
     ro.maxSeconds = 0.45;
     ro.compiled = false;
     ro.trigger = buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1);
     ro.excitations = {{0.005, 0, broaudio::SynthExciteMode::Impulse, 1.0f}};
-    const std::vector<float> pcm = broaudio::renderSynth(bodyGraph_, ro);
+    const std::vector<float> pcm = broaudio::renderSynth(graph, ro);
     if (pcm.empty()) return;
     broaudio::ear::Clip clip;
     clip.samples = pcm;
@@ -315,7 +520,6 @@ void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
     const float refDb = std::isfinite(meas.loudness)
                             ? static_cast<float>(meas.loudness)
                             : (meas.rmsDb > -90.0 ? static_cast<float>(meas.rmsDb) : -24.0f);
-    // Normalize reference 1.0 m hit at magnitude 1.0 toward -18 LUFS + material loudnessDb.
     const float targetDb = -18.0f + materials_[id].loudnessDb;
     const float diffDb = std::clamp(targetDb - refDb, -24.0f, 24.0f);
     refGain_[id] = std::pow(10.0f, diffDb / 20.0f);
@@ -334,13 +538,11 @@ ContactPairAcoustics AudioMaterialLibrary::contactPair(uint16_t matA, uint16_t m
     const float hA = std::clamp(A.hardness, 0.02f, 1.0f);
     const float hB = std::clamp(B.hardness, 0.02f, 1.0f);
     out.effectiveHardness = (2.0f * hA * hB) / (hA + hB);
-    // Acoustic impedance proxy Z ~ sqrt(density * hardness); softer / lighter body absorbs more motion.
     const float zA = std::sqrt(std::max(10.0f, A.density) * hA);
     const float zB = std::sqrt(std::max(10.0f, B.density) * hB);
     const float invZ = 1.0f / std::max(1e-3f, (1.0f / zA) + (1.0f / zB));
     out.energyShareA = std::clamp((1.0f / zA) * invZ, 0.15f, 0.85f);
     out.energyShareB = 1.0f - out.energyShareA;
-    // Contact duration lengthens sharply for soft impacts (Hertzian contact law).
     out.impactAttackSec = std::clamp(0.00015f + 0.0045f * std::pow(1.0f - out.effectiveHardness, 2.0f), 0.00015f, 0.008f);
     const float baseCut = std::min(A.transientCutoffHz, B.transientCutoffHz);
     out.transientCutoffHz = std::clamp(baseCut * (0.22f + 1.15f * out.effectiveHardness * out.effectiveHardness),
@@ -352,7 +554,10 @@ float AudioMaterialLibrary::characteristicDecaySec(uint16_t materialId, float si
     const AudioMaterialDesc& m = get(materialId);
     const float sz = std::clamp(sizeMetres, 0.05f, 16.0f);
     const float decayScale = std::pow(sz, 0.75f);
-    return std::clamp(m.modeDecays[0] * decayScale, 0.02f, 6.0f);
+    float base = m.modeDecays[0] * decayScale;
+    if (m.archetype == AudioMaterialArchetype::Masonry) base = std::max(base, 0.18f);
+    if (m.archetype == AudioMaterialArchetype::Brittle) base = std::max(base, 0.28f);
+    return std::clamp(base, 0.02f, 6.0f);
 }
 
 broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialId,
@@ -363,22 +568,23 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     broaudio::SynthTrigger t;
     t.seed = seed;
     t.jitter = false;
-    if (!bodyGraph_) return t;
+    const auto& graph = bodyGraphForMaterial(materialId);
+    if (!graph) return t;
 
     const AudioMaterialDesc& m = get(materialId);
     const float sz = std::clamp(sizeMetres, 0.05f, 16.0f);
-    // Size laws: f ~ 1 / L^0.95, decay ~ L^0.75.
     const float freq = std::clamp(m.baseFreqHz / std::pow(sz, 0.95f), 28.0f, 9500.0f);
     const float decayScale = std::pow(sz, 0.75f);
     const float H = contactHardness >= 0.0f ? std::clamp(contactHardness, 0.02f, 1.0f)
                                             : std::clamp(m.hardness, 0.02f, 1.0f);
 
     const float impAttack = std::clamp(0.00015f + 0.0045f * std::pow(1.0f - H, 2.0f), 0.00015f, 0.008f);
-    const float impDecay = std::clamp(0.0018f + 0.012f * (1.0f - H) * std::sqrt(sz), 0.0015f, 0.035f);
+    const float baseImpDecay = m.archetype == AudioMaterialArchetype::Masonry ? 0.010f : 0.0018f;
+    const float impDecay = std::clamp(baseImpDecay + 0.012f * (1.0f - H) * std::sqrt(sz), 0.0015f, 0.045f);
     const float transientCut = std::clamp(m.transientCutoffHz * (0.20f + 1.15f * H * H) / std::pow(sz, 0.35f),
                                           220.0f, 14000.0f);
 
-    const auto& g = *bodyGraph_;
+    const auto& g = *graph;
     pushParam(g, t, "imp.attack", impAttack);
     pushParam(g, t, "imp.decay", impDecay);
     pushParam(g, t, "impLp.cutoff", transientCut);
@@ -387,9 +593,8 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     const auto shapeMul = shapeRatioMultipliers(shape);
     for (int i = 0; i < kMaterialModeCount; ++i) {
         const float ratio = m.modeRatios[static_cast<size_t>(i)] * shapeMul[static_cast<size_t>(i)];
-        // High modes are excited less strongly by soft strikers.
         const float modeBright = i == 0 ? 1.0f : std::pow(0.35f + 0.65f * H, static_cast<float>(i) * 0.55f);
-        const float decay = std::clamp(m.modeDecays[static_cast<size_t>(i)] * decayScale, 0.006f, 8.0f);
+        const float decay = std::clamp(m.modeDecays[static_cast<size_t>(i)] * decayScale, 0.004f, 8.0f);
         const float gain = m.modeGains[static_cast<size_t>(i)] * modeBright;
 
         const std::string pfx = "res.modes." + std::to_string(i);
@@ -405,6 +610,32 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
 
     pushParam(g, t, "out.inputs.0.weight", m.modalWeight);
     pushParam(g, t, "out.inputs.1.weight", m.transientWeight);
+
+    // Archetype-specific synthesis controls (ignored cleanly where not present).
+    const float nl = std::clamp(m.nonlinearity, 0.0f, 4.0f);
+    switch (m.archetype) {
+    case AudioMaterialArchetype::Modal:
+        pushParam(g, t, "impShp.drive", 1.0f + 1.8f * nl * (0.4f + 0.6f * H));
+        pushParam(g, t, "slImp.rate", std::clamp(45.0f + 55.0f * H, 20.0f, 140.0f));
+        break;
+    case AudioMaterialArchetype::Masonry:
+        pushParam(g, t, "subLp.cutoff", std::clamp(freq * 0.62f, 70.0f, 320.0f));
+        pushParam(g, t, "subShp.drive", 1.2f + 2.4f * nl);
+        pushParam(g, t, "impImp.rate", std::clamp(m.crackleRateHz * 1.4f, 40.0f, 260.0f));
+        pushParam(g, t, "frImp.rate", std::clamp(m.crackleRateHz / std::pow(sz, 0.2f), 30.0f, 220.0f));
+        pushParam(g, t, "fr.decay", std::clamp(0.14f + 0.08f * std::sqrt(sz), 0.08f, 0.45f));
+        break;
+    case AudioMaterialArchetype::Sheet:
+        pushParam(g, t, "shFold.drive", 0.8f + 1.8f * nl);
+        pushParam(g, t, "shHp.cutoff", std::clamp(freq * 4.2f, 650.0f, 3400.0f));
+        break;
+    case AudioMaterialArchetype::Brittle:
+        pushParam(g, t, "frImp.rate", std::clamp(m.crackleRateHz / std::pow(sz, 0.15f), 50.0f, 260.0f));
+        pushParam(g, t, "shardRes.freq", std::clamp(2900.0f / std::pow(sz, 0.3f), 1800.0f, 5200.0f));
+        break;
+    default:
+        break;
+    }
     return t;
 }
 

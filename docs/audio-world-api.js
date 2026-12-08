@@ -151,6 +151,56 @@ class GpuAudioStream {
 }
 
 /**
+ * Direct GPU-to-acoustics occupancy voxel scanner created by
+ * `bro.audio.createGpuOccupancyScanner`. Dispatches Vulkan clear/splat compute
+ * kernels into a 2-slot ring and harvests asynchronously via `readLater` into
+ * `WorldAcoustics`.
+ */
+class GpuOccupancyScanner {
+  /**
+   * Clear a free occupancy voxel buffer slot (`OCC: rw_store<i32, 1>`) for custom GPU splatting.
+   * @returns {{OCC: object, index: number}|null}
+   */
+  begin() {}
+
+  /**
+   * Splat an array of `[x, y, z, radius]` float spheres from `posRadBuffer` into the active slot.
+   * @param {object} posRadBuffer  `bro.kernel` `KernelBuffer` of `4 * count` floats
+   * @param {number} count
+   * @returns {boolean}
+   */
+  splatSpheres(posRadBuffer, count) {}
+
+  /**
+   * Queue a non-blocking async host readback for the active occupancy slot.
+   * @returns {boolean}
+   */
+  submit() {}
+
+  /**
+   * Convenience one-liner: `begin()` -> `splatSpheres(posRadBuffer, count)` -> `submit()`.
+   * @param {object} posRadBuffer
+   * @param {number} count
+   * @returns {boolean}
+   */
+  scanSpheres(posRadBuffer, count) {}
+
+  /**
+   * Harvest any completed readbacks into `WorldAcoustics` (also runs automatically each frame).
+   * @returns {number}
+   */
+  poll() {}
+
+  /**
+   * @returns {{submittedScans: number, harvestedScans: number, occupiedCells: number, totalCells: number}}
+   */
+  stats() {}
+
+  /** Release GPU voxel buffers and clear the acoustics occupancy grid. */
+  destroy() {}
+}
+
+/**
  * Engine-owned physical audio namespace (`bro.audio`).
  */
 const bro_audio = {
@@ -225,14 +275,25 @@ const bro_audio = {
    * Built-ins: `'concrete'`, `'stone'`, `'steel'`, `'sheet_metal'`, `'glass'`,
    * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`.
    * @param {string} name
-   * @param {{base?: string, hardness?: number, density?: number, baseFreqHz?: number,
+   * @param {{base?: string, archetype?: 'modal'|'masonry'|'sheet'|'brittle',
+   *          hardness?: number, density?: number, baseFreqHz?: number,
    *          damping?: number, loudnessDb?: number, modalWeight?: number,
    *          transientWeight?: number, transientCutoffHz?: number,
    *          scrapeCutoffHz?: number, scrapeQ?: number, rollCutoffHz?: number,
-   *          fractureCutoffHz?: number}} desc
+   *          fractureCutoffHz?: number, nonlinearity?: number, crackleRateHz?: number}} desc
    * @returns {number} Material ID.
    */
   registerMaterial(name, desc) {},
+
+  /**
+   * Switch world spatialization between binaural HRTF (`'hrtf'`, default) and
+   * head-shadow equal-power (`'head_shadow'`).
+   * @param {'hrtf'|'head_shadow'} mode
+   */
+  setSpatialMode(mode) {},
+
+  /** @returns {'hrtf'|'head_shadow'} */
+  getSpatialMode() {},
 
   /** @returns {string[]} Registered material names. */
   materials() {},
@@ -317,6 +378,15 @@ const bro_audio = {
   setOccupancyGrid(grid) {},
 
   /**
+   * Create a direct GPU-to-acoustics occupancy voxel scanner that splats GPU
+   * simulation bodies into a 3D occupancy grid and syncs asynchronously into
+   * `WorldAcoustics` without blocking the frame.
+   * @param {{origin?: number[], cellSize?: number, dims?: number[]}} [opts]
+   * @returns {GpuOccupancyScanner|null}
+   */
+  createGpuOccupancyScanner(opts) {},
+
+  /**
    * Configure world acoustics ray budget and reflection/reverb scaling.
    * @param {{enabled?: boolean, rayBudget?: number, reflectionGain?: number,
    *          reverbGain?: number, maxReflectionDistance?: number}} opts
@@ -324,10 +394,11 @@ const bro_audio = {
   setAcoustics(opts) {},
 
   /**
-   * Current world acoustics state and per-frame raycast telemetry.
+   * Current world acoustics state and per-frame raycast & diffraction telemetry.
    * @returns {{enabled: boolean, environment: 'open'|'street_canyon'|'interior',
    *            reverbSend: number, raysCastLastFrame: number,
-   *            activeReflectionTaps: number, meanOcclusion: number}}
+   *            activeReflectionTaps: number, meanOcclusion: number,
+   *            diffractedEmitters: number, meanDiffractionDeltaM: number}}
    */
   acousticsStats() {},
 

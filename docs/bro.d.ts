@@ -1296,6 +1296,7 @@ declare class AudioContext {
   getPlaybackPosition(...args: any[]): any;
   getPlaybackPositionSeconds(...args: any[]): any;
   getPlayoutClock(...args: any[]): any;
+  getSpatialPanningModel(...args: any[]): any;
   getSpectrum(...args: any[]): any;
   getStreamDuration(...args: any[]): any;
   getStreamStats(...args: any[]): any;
@@ -1422,6 +1423,7 @@ declare class AudioContext {
   setPlaybackSpatialAirAbsorption(...args: any[]): any;
   setPlaybackSpatialDistanceModel(...args: any[]): any;
   setPlaybackSpatialEnabled(...args: any[]): any;
+  setPlaybackSpatialHrtf(...args: any[]): any;
   setPlaybackSpatialMaxDistance(...args: any[]): any;
   setPlaybackSpatialOcclusion(...args: any[]): any;
   setPlaybackSpatialPosition(...args: any[]): any;
@@ -1437,6 +1439,7 @@ declare class AudioContext {
   setSpatialAirConditions(...args: any[]): any;
   setSpatialMaxPropagationDelay(...args: any[]): any;
   setSpatialMetresPerUnit(...args: any[]): any;
+  setSpatialPanningModel(...args: any[]): any;
   setSpatialSpeedOfSound(...args: any[]): any;
   setVoiceAttack(...args: any[]): any;
   setVoiceAttackTime(...args: any[]): any;
@@ -1843,36 +1846,50 @@ declare class GpuAudioSlot {
 }
 declare class GpuAudioStream {
   constructor(...args: any[]);
-  acousticsStats(...args: any[]): any;
   beginSlot(...args: any[]): any;
+  destroy(...args: any[]): any;
+  inheritBody(...args: any[]): any;
+  poll(...args: any[]): any;
+  setBodyInfo(...args: any[]): any;
+  stats(...args: any[]): any;
+  submitSlot(...args: any[]): any;
+  [key: string]: any;
+}
+declare class GpuOccupancyScanner {
+  constructor(...args: any[]);
+  acousticsStats(...args: any[]): any;
+  begin(...args: any[]): any;
   bindScene(...args: any[]): any;
   bindSolid(...args: any[]): any;
   bindWorld(...args: any[]): any;
   clearSyncTrace(...args: any[]): any;
   clocks(...args: any[]): any;
   createEmitter(...args: any[]): any;
+  createGpuOccupancyScanner(...args: any[]): any;
   createGpuStream(...args: any[]): any;
   destroy(...args: any[]): any;
-  inheritBody(...args: any[]): any;
+  getSpatialMode(...args: any[]): any;
   materials(...args: any[]): any;
   poll(...args: any[]): any;
   registerClock(...args: any[]): any;
   registerMaterial(...args: any[]): any;
   renderReplay(...args: any[]): any;
+  scanSpheres(...args: any[]): any;
   scheduleTime(...args: any[]): any;
   setAcoustics(...args: any[]): any;
-  setBodyInfo(...args: any[]): any;
   setBodyMaterial(...args: any[]): any;
   setBudget(...args: any[]): any;
   setClockLead(...args: any[]): any;
   setClockTime(...args: any[]): any;
   setListener(...args: any[]): any;
   setOccupancyGrid(...args: any[]): any;
+  setSpatialMode(...args: any[]): any;
   setStructureMaterial(...args: any[]): any;
+  splatSpheres(...args: any[]): any;
   startCapture(...args: any[]): any;
   stats(...args: any[]): any;
   stopCapture(...args: any[]): any;
-  submitSlot(...args: any[]): any;
+  submit(...args: any[]): any;
   syncTrace(...args: any[]): any;
   timelineStats(...args: any[]): any;
   unbindScene(...args: any[]): any;

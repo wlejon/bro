@@ -120,4 +120,43 @@ for (let i = 0; i < replayA.samples.length; i++) {
 }
 assert(maxDiff === 0, 'renderReplay is bit-identical across runs, maxDiff=' + maxDiff);
 
+// 7. Multi-archetype perceptual verification via bro.ear.measure:
+//    - Masonry (concrete) has dry rocky crunch (ringScore < 0.42) vs Modal steel (ringScore > 0.50)
+//    - Brittle (glass) fracture produces sparkling high-freq shard cascade (centroidHz > 2200)
+//    - Sheet (sheet_metal) wave-folding brightens on hard vs soft strikes
+function measureExcite(material, kind, mag, size = 1.0) {
+    bro.audio.startCapture();
+    const em = bro.audio.createEmitter({ material, size, shape: 'slab', position: [0, 1.5, 0] });
+    em.excite(kind, mag, { simTime: 0.05 });
+    const cap = bro.audio.stopCapture();
+    em.destroy();
+    const clip = bro.audio.renderReplay(cap, { duration: 1.0, sampleRate: 48000 });
+    return bro.ear.measure(clip);
+}
+
+const concreteHit = measureExcite('concrete', 'impact', 1.0, 1.0);
+const steelHit = measureExcite('steel', 'impact', 1.0, 1.0);
+const glassFrac = measureExcite('glass', 'fracture', 1.0, 0.8);
+const concreteFrac = measureExcite('concrete', 'fracture', 1.0, 0.8);
+const sheetSoft = measureExcite('sheet_metal', 'impact', 0.12, 1.0);
+const sheetHard = measureExcite('sheet_metal', 'impact', 1.4, 1.0);
+
+console.log('archetypes ear:', JSON.stringify({
+    concreteRing: concreteHit.ringing.ringScore,
+    steelRing: steelHit.ringing.ringScore,
+    glassFracCentroid: glassFrac.centroidHz,
+    concreteFracCentroid: concreteFrac.centroidHz,
+    sheetSoftCentroid: sheetSoft.centroidHz,
+    sheetHardCentroid: sheetHard.centroidHz,
+}));
+
+assert(concreteHit.ringing.ringScore < 0.42, 'concrete masonry impact must stay dry/non-ringing, ringScore=' + concreteHit.ringing.ringScore);
+assert(steelHit.ringing.ringScore > 0.50, 'steel modal impact must ring cleanly, ringScore=' + steelHit.ringing.ringScore);
+assert(glassFrac.centroidHz > 2200 && glassFrac.centroidHz > concreteFrac.centroidHz * 1.4,
+    'glass fracture shard cascade must have high spectral centroid (' +
+    glassFrac.centroidHz.toFixed(0) + ' vs concrete ' + concreteFrac.centroidHz.toFixed(0) + ')');
+assert(sheetHard.centroidHz > sheetSoft.centroidHz * 1.12,
+    'sheet_metal hard strike must fold/brighten vs soft (' +
+    sheetHard.centroidHz.toFixed(0) + ' vs ' + sheetSoft.centroidHz.toFixed(0) + ')');
+
 console.log('PASS: test_physical_materials');

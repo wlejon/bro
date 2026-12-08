@@ -191,8 +191,33 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
         num("scrapeQ", desc.scrapeQ);
         num("rollCutoffHz", desc.rollCutoffHz);
         num("fractureCutoffHz", desc.fractureCutoffHz);
+        num("nonlinearity", desc.nonlinearity);
+        num("crackleRateHz", desc.crackleRateHz);
+        Value vArch = ev::getProperty(obj.get(), "archetype");
+        if (ev::isString(vArch)) {
+            const std::string as = ev::toUtf8(vArch);
+            if (as == "masonry") desc.archetype = engine::AudioMaterialArchetype::Masonry;
+            else if (as == "sheet") desc.archetype = engine::AudioMaterialArchetype::Sheet;
+            else if (as == "brittle") desc.archetype = engine::AudioMaterialArchetype::Brittle;
+            else if (as == "modal") desc.archetype = engine::AudioMaterialArchetype::Modal;
+        }
         const uint16_t id = lib.registerMaterial(desc);
         return ev::fromDouble(static_cast<double>(id));
+    });
+
+    audioObj.def("setSpatialMode", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty() || !ev::isString(a[0])) return ev::undefined();
+        const std::string m = ev::toUtf8(a[0]);
+        const bool hrtf = (m == "hrtf" || m == "HRTF");
+        eng->worldAudio().setSpatialHrtf(hrtf, eng->audioEngine());
+        return ev::undefined();
+    });
+
+    audioObj.def("getSpatialMode", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = requireEngine();
+        const bool hrtf = eng ? eng->worldAudio().spatialHrtf() : true;
+        return ev::fromUtf8(hrtf ? "hrtf" : "head_shadow");
     });
 
     audioObj.def("materials", 0, [](Value, std::span<const Value>) -> Value {

@@ -1564,4 +1564,22 @@ class AudioContext {
    */
   setPlaybackEarlyReflections(instanceId, taps) {}
 
+  /**
+   * Select engine-wide spatial panning model (`'HRTF'` for binaural Woodworth
+   * ITD + pinna elevation notch + concha front/back presence, or `'equalpower'`).
+   * @param {'HRTF'|'equalpower'} model
+   */
+  setSpatialPanningModel(model) {}
+
+  /** @returns {'HRTF'|'equalpower'} */
+  getSpatialPanningModel() {}
+
+  /**
+   * Override binaural HRTF on one playback (`true`, `false`, or `'auto'` / `null`
+   * to inherit the engine panning model).
+   * @param {number} instanceId
+   * @param {boolean|'auto'|null} mode
+   */
+  setPlaybackSpatialHrtf(instanceId, mode) {}
+
 }

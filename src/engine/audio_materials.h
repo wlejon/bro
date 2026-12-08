@@ -13,13 +13,22 @@
 
 namespace bro::engine {
 
-constexpr int kMaterialModeCount = 6;
+constexpr int kMaterialModeCount = 8;
+
+enum class AudioMaterialArchetype : uint8_t {
+    Modal = 0,   // steel, wood, plastic: 8-mode resonator + strike nonlinearity + stick-slip
+    Masonry = 1, // concrete, stone, asphalt, earth: granular crunch + sub thump + crackle fracture
+    Sheet = 2,   // sheet_metal: dense Chladni modes + nonlinear fold shimmer
+    Brittle = 3, // glass: high-Q crystalline modes + shard cascade fracture resonator
+    Count = 4,
+};
 
 // Physical acoustic description of a material. Every built-in and registered
-// material maps onto the canonical excitation-driven SynthGraph shape so one
-// compiled kernel (and Stage 4 SIMD batching) serves all bodies.
+// material maps onto one of 4 branchless SynthGraph archetypes so all voices
+// of an archetype share a compiled 8-wide SIMD kernel.
 struct AudioMaterialDesc {
     std::string name;
+    AudioMaterialArchetype archetype = AudioMaterialArchetype::Modal;
     float hardness = 0.6f;          // 0..1: shapes contact attack & transient brightness
     float density = 2400.0f;        // kg/m^3: sets mechanical impedance (admittance split)
     float baseFreqHz = 420.0f;      // fundamental resonance at 1.0 m characteristic size
@@ -32,9 +41,11 @@ struct AudioMaterialDesc {
     float scrapeQ = 2.0f;
     float rollCutoffHz = 240.0f;
     float fractureCutoffHz = 2400.0f;
-    std::array<float, kMaterialModeCount> modeRatios = {1.0f, 1.58f, 2.31f, 3.12f, 4.08f, 5.21f};
-    std::array<float, kMaterialModeCount> modeDecays = {0.22f, 0.16f, 0.11f, 0.08f, 0.055f, 0.035f};
-    std::array<float, kMaterialModeCount> modeGains  = {0.65f, 0.48f, 0.34f, 0.24f, 0.16f, 0.10f};
+    float nonlinearity = 0.25f;     // strike saturation / sheet fold drive
+    float crackleRateHz = 85.0f;    // fracture micro-event impulse rate (Hz)
+    std::array<float, kMaterialModeCount> modeRatios = {1.0f, 1.58f, 2.31f, 3.12f, 4.08f, 5.21f, 6.48f, 7.85f};
+    std::array<float, kMaterialModeCount> modeDecays = {0.22f, 0.16f, 0.11f, 0.08f, 0.055f, 0.035f, 0.024f, 0.016f};
+    std::array<float, kMaterialModeCount> modeGains  = {0.65f, 0.48f, 0.34f, 0.24f, 0.16f, 0.10f, 0.07f, 0.045f};
 };
 
 // Pairwise physical contact solution between materials A and B.
@@ -57,8 +68,10 @@ public:
     size_t count() const noexcept { return materials_.size(); }
     std::vector<std::string> names() const;
 
-    // Canonical shared graphs (precompiled once per process).
-    const std::shared_ptr<const broaudio::SynthGraph>& bodyGraph() const noexcept { return bodyGraph_; }
+    // Canonical shared graphs per archetype (precompiled once per process).
+    const std::shared_ptr<const broaudio::SynthGraph>& bodyGraph() const noexcept { return bodyGraphs_[0]; }
+    const std::shared_ptr<const broaudio::SynthGraph>& bodyGraph(AudioMaterialArchetype arch) const noexcept;
+    const std::shared_ptr<const broaudio::SynthGraph>& bodyGraphForMaterial(uint16_t materialId) const noexcept;
     const std::shared_ptr<const broaudio::SynthGraph>& clusterGraph() const noexcept { return clusterGraph_; }
 
     // Reference LUFS gain correction so calibrated materials hit consistent loudness at 1 m.
@@ -89,7 +102,8 @@ private:
     void initBuiltins();
     void ensureCalibrated(uint16_t id) const;
 
-    std::shared_ptr<const broaudio::SynthGraph> bodyGraph_;
+    std::array<std::shared_ptr<const broaudio::SynthGraph>,
+               static_cast<size_t>(AudioMaterialArchetype::Count)> bodyGraphs_;
     std::shared_ptr<const broaudio::SynthGraph> clusterGraph_;
     std::vector<AudioMaterialDesc> materials_;
     mutable std::vector<float> refGain_;

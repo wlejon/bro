@@ -32,6 +32,8 @@ struct AcousticsStats {
     int raysCastLastFrame = 0;
     int activeReflectionTaps = 0;
     float meanOcclusion = 0.0f;
+    int diffractedEmitters = 0;
+    float meanDiffractionDeltaM = 0.0f;
 };
 
 struct AcousticRayHit {
@@ -82,6 +84,8 @@ private:
         float occlusion = 0.0f;
         bool initialized = false;
         int tapCount = 0;
+        bool diffracted = false;
+        float diffractionDeltaM = 0.0f;
     };
 
     AcousticRayHit raycastOccupancy(const float origin[3], const float dir[3], float maxDist) const;

@@ -109,6 +109,8 @@ public:
     void setBudget(const AudioBudgetConfig& cfg);
     const AudioBudgetConfig& budget() const noexcept { return budget_; }
     WorldAudioStats stats() const noexcept { return stats_; }
+    void setSpatialHrtf(bool enabled, broaudio::Engine* audio);
+    bool spatialHrtf() const noexcept { return hrtfEnabled_; }
 
     // Voiced emitters snapshot (used by Stage 5 acoustics raycaster).
     struct VoicedTarget {
@@ -162,6 +164,7 @@ private:
     struct VoiceSlot {
         int playbackId = -1;
         uint32_t ownerEmitterId = 0;
+        AudioMaterialArchetype archetype = AudioMaterialArchetype::Modal;
         uint16_t configuredMat = 0xFFFFu;
         dynamics::BodyShape configuredShape = dynamics::BodyShape::Box;
         float configuredSize = -1.0f;
@@ -182,7 +185,8 @@ private:
     };
 
     void ensureBuses(broaudio::Engine* audio);
-    int acquireVoiceSlot(broaudio::Engine* audio, bool wantFar);
+    int spawnArchetypeVoice(broaudio::Engine* audio, AudioMaterialArchetype arch, uint32_t seed);
+    int acquireVoiceSlot(broaudio::Engine* audio, AudioMaterialArchetype arch, bool wantFar);
     void configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slot, const Emitter& e, float hardness);
     void updateClusters(broaudio::Engine* audio, float dtSec);
 
@@ -204,6 +208,7 @@ private:
     std::vector<int> freeClusterPbs_;
 
     bool busesInit_ = false;
+    bool hrtfEnabled_ = true;
     bool capturing_ = false;
     ReplayCapture capture_;
     double lastSimTime_ = 0.0;
