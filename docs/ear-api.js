@@ -707,6 +707,10 @@ bro.ear.check = function(clip, reference, opts) {};
  * @property {'linear'|'log'} [timeScale='linear']  a log axis spreads out the first
  *                                          milliseconds of impacts
  * @property {number} [logStart=0.005]      a log axis's left edge, s
+ * @property {number} [fromOnset]           cut each clip to start this many s before its first
+ *                                          event's onset, so hits at different times line up
+ *                                          (and a log axis reads time since the hit); left out,
+ *                                          each clip runs from its start
  * @property {number} [maxSpecific]         top of the colour scale, sone/Bark (default: the largest
  *                                          N'(z, t) of all clips)
  * @property {number} [maxLoudness]         top of the N(t) strips, sone (default: the largest Nmax)
