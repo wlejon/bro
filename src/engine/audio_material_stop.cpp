@@ -5,6 +5,23 @@
 
 #include <broaudio/ear/ear.h>
 
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <sys/qos.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -49,6 +66,18 @@ Level strike(const std::shared_ptr<const broaudio::SynthGraph>& graph, broaudio:
     return out;
 }
 
+// A measuring thread yields to the audio thread, the frame and the GPU driver: on a
+// machine with few cores it otherwise slows them all.
+void lowerThreadPriority() {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#elif defined(__linux__)
+    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
+#elif defined(_WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+}
+
 // The make-up that brings `lv` to `ref`'s loudness, its peak never above ref's.
 float makeupFor(const Level& ref, const Level& lv) {
     float g = std::pow(10.0f, (ref.lufs - lv.lufs) / 20.0f);
@@ -91,6 +120,7 @@ void AudioMaterialLibrary::startStopLevels(uint16_t id) const {
     }
     auto measure = [](std::shared_ptr<const broaudio::SynthGraph> graph, std::vector<broaudio::SynthTrigger> st,
                       std::vector<broaudio::SynthTrigger> sp) {
+        lowerThreadPriority();
         StopLevels out;
         for (int i = 0; i < StopLevels::kSizes; ++i) {
             const Level ref = strike(graph, std::move(st[static_cast<size_t>(i)]));
@@ -139,10 +169,6 @@ float AudioMaterialLibrary::stopMakeup(uint16_t materialId, float sizeMetres, fl
 void AudioMaterialLibrary::prepareStops(uint16_t id) const {
     if (id >= materials_.size() || stopLevelsReady_[id] || pendingStopLevels_[id].valid()) return;
     if (materials_[id].stopWeight > 0.0f) startStopLevels(id);
-}
-
-void AudioMaterialLibrary::prepareStops() const {
-    for (size_t i = 0; i < materials_.size(); ++i) prepareStops(static_cast<uint16_t>(i));
 }
 
 float AudioMaterialLibrary::stopMakeupDirect(uint16_t id, float sizeMetres, float massKg) const {

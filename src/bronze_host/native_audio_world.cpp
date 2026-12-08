@@ -267,9 +267,6 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             if (ev::isNumber(vc)) clockId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(vc)));
         }
         eng->worldAudio().dynamicsBridge().bindWorld(w, clockId);
-        // A world's bodies may stop: their materials' levels are measured from now,
-        // off the frame, rather than on the first stop.
-        eng->worldAudio().materials().prepareStops();
         return ev::fromBool(true);
     });
 
