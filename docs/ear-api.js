@@ -20,6 +20,9 @@
  *                                         floor sounds like, with the contact, modes and notes
  *   bro.ear.check(clip, reference, opts?) how a clip differs from a reference, event
  *                                         against event, scaled by audibility
+ *   bro.ear.readImpact(clip, opts?)       the physics an impact sounds like: stiffness,
+ *                                         size, contact time, ringing, with 80% intervals
+ *                                         and a misfit score
  *   bro.ear.cues(clip, opts?)             material (loss factor), modes vs formants,
  *                                         pitch glide, bounce timing vs levels
  *   bro.ear.loudness(clip, opts?)         loudness in sone / phon (ISO 532-1, stationary
@@ -35,9 +38,9 @@
  *                                         spectral- or energy-flux comb (ML builds
  *                                         only; bro.music.beat, music-endless-api.js)
  *
- * measure / transcribe / compare / spectrogram / reference / check / fit /
- * loudness / cochleagram live in broaudio (include/broaudio/ear/ear.h,
- * ear/check.h, ear/fit.h, ear/hearing.h and reference/impact.h hold the C++
+ * measure / transcribe / compare / spectrogram / reference / check / readImpact /
+ * fit / loudness / cochleagram live in broaudio (include/broaudio/ear/ear.h,
+ * ear/check.h, ear/fit.h, ear/hearing.h, reference/impact.h and reference/reader.h hold the C++
  * contract) and are
  * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
@@ -506,6 +509,65 @@
  * @property {string} referenceTranscript
  */
 
+/**
+ * @typedef {Object} EarReadImpactOptions
+ * @property {string} [weights]          a reader file; default the reader in data/impact_reader.bin of the
+ *   broaudio tree bro was built from (pass a path where that tree is not present)
+ * @property {boolean} [levelTrusted]    the clip is sound pressure in pascals at 1 m, as reference()'s
+ *   pressure is, so its absolute level means something: adds speed and energy (default false)
+ * @property {number} [sampleRate]       for bare Float32Array clips
+ */
+
+/**
+ * One quantity in natural units: the reader's central value and its 80% interval.
+ * @typedef {Object} EarImpactQuantity
+ * @property {number} value   the median (exp of the mean for a quantity read in logs)
+ * @property {number} low
+ * @property {number} high
+ */
+
+/**
+ * @typedef {Object} EarImpactQuantities
+ * @property {EarImpactQuantity} lowestModeHz  the sphere's slowest vibration mode
+ * @property {EarImpactQuantity} contactTime   s, the first contact's duration
+ * @property {EarImpactQuantity} radius        m
+ * @property {EarImpactQuantity} waveSpeed     m/s, sqrt(Young's modulus / density)
+ * @property {EarImpactQuantity} lossFactor    the material's structural loss factor (t60 = 2.2 / (eta f))
+ * @property {EarImpactQuantity} youngPa       Young's modulus, Pa (stiffness)
+ * @property {EarImpactQuantity} mass          kg
+ * @property {EarImpactQuantity} restitution   rebound speed / impact speed
+ * @property {EarImpactQuantity} ringingShare  share of the sound energy in the modes' ringing (vs the
+ *   contact's click)
+ * @property {EarImpactQuantity} [speed]       m/s at impact; only with levelTrusted
+ * @property {EarImpactQuantity} [energy]      J at impact; only with levelTrusted
+ */
+
+/**
+ * @typedef {Object} EarImpactLabel
+ * @property {string} label      the reader's label: logLowestMode, logContact, logRadius, logWaveSpeed,
+ *   logLoss, logYoung, logMass, restitution, modalShare, logSpeed, logEnergy (logs natural, SI units)
+ * @property {number} mean       in the label's units; for restitution and modalShare the median
+ * @property {number} sd         in the units the network models (logit units for restitution and modalShare)
+ * @property {number} low        the 80% interval, in the label's units
+ * @property {number} high
+ * @property {boolean} reported  false for speed and energy without a trusted level
+ */
+
+/**
+ * @typedef {Object} EarImpactReading
+ * @property {boolean} ok                false for a silent clip (no quantities, no labels)
+ * @property {number} misfitPercentile   0..100: where the clip falls among held-out drops for its
+ *   distance from the training drops (the larger of two: the network's last hidden layer under
+ *   their Mahalanobis distance, and the grid's residual outside the training grids' principal
+ *   components); about 50 for a typical drop, 99+ when no drop the reader was trained on sounds
+ *   like the clip and the quantities are extrapolation
+ * @property {boolean} levelUsed
+ * @property {number|null} levelDb       the clip's energy, 10 log10(sum p^2 / rate)
+ * @property {EarImpactQuantities} quantities
+ * @property {EarImpactLabel[]} labels   the raw estimates, in the reader's order
+ * @property {string} text               the misfit and the quantities, one line each with the interval
+ */
+
 // ── Namespaces ───────────────────────────────────────────────────────────────
 
 /**
@@ -637,6 +699,39 @@ bro.ear.reference = function(spec) {};
  *   if (c.audible) console.log(c.text);  // e.g. "[5.4] 63 Hz octave -3 dB vs -24 dB of the event: 22 dB too strong"
  */
 bro.ear.check = function(clip, reference, opts) {};
+
+/**
+ * What sphere drop an impact sound is: a small trained network that reads
+ * the clip's onset-aligned band-energy grid (24 critical bands by 16
+ * log-spaced frames over the first 450 ms) as the physics of a solid sphere
+ * dropped on concrete, the reference() model, and says how sure it is. Use
+ * it as a sensor: is this hit stiff stone or soft rubber, how big, how long
+ * the contact, how much of it rings. Each quantity comes with an 80%
+ * interval (calibrated on held-out drops); the quantities sounds pin down
+ * are the lowest mode, contact time, radius, wave speed, loss factor,
+ * stiffness, mass, restitution and ringing share. Density, Poisson's ratio
+ * and hollowness are not read: drops that sound alike disagree on them.
+ * Speed and energy need the absolute level, so they are only read with
+ * `levelTrusted`. The reader was trained with the grid perturbed the way
+ * game audio perturbs it (level offsets, spectral tilt, a noise floor, the
+ * onset found up to a couple of milliseconds off), but it knows single
+ * drops only: several hits in one clip, a looped bed or a tone read with a
+ * high misfitPercentile, and then the quantities mean little. The first
+ * call loads the reader file; later calls with the same file reuse it.
+ * @param {EarClip} clip
+ * @param {EarReadImpactOptions} [opts]
+ * @returns {EarImpactReading}
+ * @throws {TypeError} for a missing clip or a weights option that is not a string
+ * @throws {RangeError} when the reader file cannot be read
+ *
+ * @example
+ *   const r = bro.ear.readImpact('sfx/stone_drop.wav');
+ *   console.log(r.text);
+ *   if (r.misfitPercentile < 95 && r.quantities.youngPa.value < 1e8) console.log('reads as soft');
+ *   const ref = bro.ear.reference({ material: 'rubber', radius: 0.05, speed: 2 });
+ *   bro.ear.readImpact(ref.pressure, { levelTrusted: true }).quantities.speed;  // {value, low, high} in m/s
+ */
+bro.ear.readImpact = function(clip, opts) {};
 
 /**
  * @typedef {Object} EarCuesPartial

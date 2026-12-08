@@ -212,6 +212,7 @@ declare namespace bro {
     loadClap: any;
     loudness: any;
     measure: any;
+    readImpact: any;
     reference: any;
     spectrogram: any;
     transcribe: any;
