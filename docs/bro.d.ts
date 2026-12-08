@@ -409,6 +409,7 @@ declare namespace bro {
     dispatchTensorsVerified: any;
     fromTensor: any;
     gpu: any;
+    record: any;
     registerConstants: any;
     registerModule: any;
     reload: any;

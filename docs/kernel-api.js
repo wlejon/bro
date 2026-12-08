@@ -669,3 +669,35 @@ if (bro.kernel.gpu) {
 // Gather the first `maxSamples` invocations where `cond` is true:
 //   const hits = kernel.probeIf([W, H], outBuf, { gpu: false, maxSamples: 32 });
 //   // [{ coord: [x, y, z], label, value }]
+//
+// ============================================================================
+// 17. Recorded GPU Command Graphs (bro.kernel.record) & SIMD Point Batching
+// ============================================================================
+//
+// Record a sequence of void GPU `dispatch()`, `dispatchCounted()`, and
+// `KernelBuffer.write()` calls into a reusable `KernelGraph` with pre-validated
+// buffers, pre-computed Vulkan hazard accesses, and pre-packed push constants:
+//
+//   const graph = bro.kernel.record((rec) => {
+//     const dt = rec.scalar('dt', 1 / 240);      // named dynamic scalar parameter
+//     const step = rec.scalar('step', 0);
+//     countsBuf.write(zeroU32);
+//     kList.dispatch([N], stateBuf, listBuf, countsBuf);
+//     kWork.dispatchCounted(groupsBuf, 0, [N], stateBuf, listBuf, dt, step);
+//   });
+//   graph.commandCount                           // number of recorded commands
+//   graph.scalars                                // ['dt', 'step']
+//   graph.set('dt', 1 / 360).set('step', 1);     // zero-alloc scalar patch (chainable)
+//   graph.run();                                 // replay on main compute stream
+//   graph.run({ dt: 1 / 240, step: 2 });         // patch & replay in one call
+//   const job = bro.kernel.background(graph);    // replay on async background queue (0 JS calls)
+//   const job2 = bro.kernel.background(graph, { dt: 1 / 240 });
+//   graph.destroy();
+//
+// Bound @cpu point kernels (2 or 3 unbound scalar coordinates) automatically
+// JIT-compile multi-lane SIMD batch evaluators (8-wide f32/df32 or 4-wide f64
+// on AVX2; 4-wide on AArch64 NEON) used by `bro.dynamics` `addKernelField` /
+// `sampleBatch` and directly from JS via `.evalBatch(coords, out?)`:
+//
+//   const bound = kHeight.bind(undefined, undefined, table, gain);
+//   const out = bound.evalBatch(coordsF64OrF32, optionalOutF64OrF32);

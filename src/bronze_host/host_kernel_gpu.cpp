@@ -106,12 +106,15 @@ public:
         return nullptr;
     }
     void destroy() override {
+        destroyed_ = true;
         if (buffer_) buffer_->releaseDeferred();
     }
+    bool isDestroyed() const override { return destroyed_; }
 
 private:
     std::shared_ptr<Device> device_;
     std::shared_ptr<render::ComputeBuffer> buffer_;
+    bool destroyed_ = false;
 
 public:
     const std::shared_ptr<render::ComputeBuffer>& computeBuffer() const { return buffer_; }
@@ -135,6 +138,7 @@ public:
     std::shared_ptr<brokernel::api::GpuReadback> readLater(size_t offset, size_t n, std::string* err) override {
         return buffer_->readLater(offset_ + offset, n, err);
     }
+    bool isDestroyed() const override { return buffer_->isDestroyed(); }
 
     const std::shared_ptr<render::ComputeBuffer>& computeBuffer() const { return buffer_->computeBuffer(); }
     size_t byteOffset() const { return offset_; }
@@ -379,6 +383,185 @@ public:
         return run(program, kernel, launch, buffer->computeBuffer().get(), offset, err);
     }
 
+    std::shared_ptr<brokernel::api::GpuCompiledGraph> compileGraph(
+        std::span<const brokernel::api::GpuGraphStep> steps, std::string* err) override {
+        if (lost(*device_, err)) return nullptr;
+
+        struct PreStep {
+            brokernel::api::GpuGraphStep::Kind kind = brokernel::api::GpuGraphStep::Kind::Dispatch;
+            std::shared_ptr<Program> program;
+            std::shared_ptr<const brokernel::CompiledKernel> kernel;
+            uint32_t groups[3]{1, 1, 1};
+            std::vector<brass::gpu::VulkanArg> args;
+            std::vector<uint8_t> pushBlock;
+            bool dirtyPush = false;
+            std::vector<render::ComputeAccess> accesses;
+            bool accessKnown = false;
+            std::shared_ptr<render::ComputeBuffer> buf;
+            size_t byteOffset = 0;
+            std::vector<uint8_t> writeBytes;
+        };
+
+        std::vector<PreStep> compiled;
+        compiled.reserve(steps.size());
+        for (const auto& s : steps) {
+            PreStep ps;
+            ps.kind = s.kind;
+            if (s.kind == brokernel::api::GpuGraphStep::Kind::Write) {
+                uint64_t off = s.byteOffset;
+                auto cb = computeBufferWithOffset(s.targetBuffer, off);
+                if (!cb) return nullptr; // fall back for SharedGpuBuffer etc.
+                ps.buf = std::move(cb);
+                ps.byteOffset = static_cast<size_t>(off);
+                ps.writeBytes = s.writeBytes;
+                compiled.push_back(std::move(ps));
+                continue;
+            }
+            if (!s.program || !s.kernel || !s.launch) return nullptr;
+            if (s.kernel->spirv.spilled_params) return nullptr;
+            // Fall back if any store argument points to a zero-copy bro.tensor Vulkan device.
+            for (const brokernel::KernelParamInfo& kp : s.kernel->params) {
+                if (kp.role != brokernel::ParamRole::Store && kp.role != brokernel::ParamRole::Stencil) continue;
+                if (kp.mir_param_index >= s.launch->args.size()) continue;
+                const auto& a = s.launch->args[kp.mir_param_index];
+                if (a.kind() == brass::gpu::VulkanArg::Kind::U64 && a.bits() != 0) {
+                    brotensor::Device td;
+                    if (lookupBrotensorVulkanAddress(a.bits(), td)) return nullptr;
+                }
+            }
+            auto prog = std::dynamic_pointer_cast<Program>(s.program);
+            if (!prog) return nullptr;
+            ps.program = std::move(prog);
+            ps.kernel = s.kernel;
+            for (int i = 0; i < 3; ++i) ps.groups[i] = s.launch->groups[i];
+            ps.args = s.launch->args;
+            if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.args, ps.pushBlock); !bad.empty()) {
+                if (err) *err = bad;
+                return nullptr;
+            }
+            ps.accessKnown = launchAccesses(*ps.kernel, *s.launch, ps.accesses);
+            if (s.kind == brokernel::api::GpuGraphStep::Kind::DispatchCounted) {
+                uint64_t off = s.byteOffset;
+                auto cb = computeBufferWithOffset(s.targetBuffer, off);
+                if (!cb) return nullptr;
+                ps.buf = std::move(cb);
+                ps.byteOffset = static_cast<size_t>(off);
+                if (ps.accessKnown) {
+                    ps.accesses.push_back(render::ComputeAccess{ps.buf->address() + ps.byteOffset, 12, false});
+                }
+            }
+            compiled.push_back(std::move(ps));
+        }
+
+        class VulkanCompiledGraph final : public brokernel::api::GpuCompiledGraph {
+        public:
+            VulkanCompiledGraph(KernelGpu* gpu, std::shared_ptr<Device> dev, std::vector<PreStep> st)
+                : gpu_(gpu), device_(std::move(dev)), steps_(std::move(st)) {}
+
+            void patchScalar(uint32_t stepIndex, uint32_t launchArgIndex, uint8_t argKind, uint64_t rawBits) override {
+                if (stepIndex >= steps_.size()) return;
+                PreStep& ps = steps_[stepIndex];
+                if (launchArgIndex >= ps.args.size()) return;
+                switch (static_cast<brass::gpu::VulkanArg::Kind>(argKind)) {
+                    case brass::gpu::VulkanArg::Kind::U64:
+                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(rawBits);
+                        break;
+                    case brass::gpu::VulkanArg::Kind::U32:
+                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(static_cast<uint32_t>(rawBits));
+                        break;
+                    case brass::gpu::VulkanArg::Kind::F32: {
+                        float f = 0.0f;
+                        uint32_t u = static_cast<uint32_t>(rawBits);
+                        std::memcpy(&f, &u, 4);
+                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(f);
+                        break;
+                    }
+                    case brass::gpu::VulkanArg::Kind::F64: {
+                        double d = 0.0;
+                        std::memcpy(&d, &rawBits, 8);
+                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(d);
+                        break;
+                    }
+                }
+                ps.dirtyPush = true;
+            }
+
+            bool execute(bool flushBatch, std::string* err) override {
+                if (lost(*device_, err)) return false;
+                for (auto& ps : steps_) {
+                    if (ps.kind == brokernel::api::GpuGraphStep::Kind::Write) continue;
+                    Program& p = *ps.program;
+                    if (p.build.valid()) {
+                        auto buildFut = std::move(p.build);
+                        auto built = util::waitPumping(buildFut, util::PumpReason::GpuWait);
+                        if (lost(*device_, err)) return false;
+                        p.pipeline = device_->context()->compute().adoptPipeline(std::move(built), &p.error);
+                    }
+                    if (!p.pipeline) {
+                        if (err) *err = p.error;
+                        return false;
+                    }
+                    if (ps.dirtyPush) {
+                        if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.args, ps.pushBlock);
+                            !bad.empty()) {
+                            if (err) *err = bad;
+                            return false;
+                        }
+                        ps.dirtyPush = false;
+                    }
+                }
+
+                render::VulkanCompute& compute = device_->context()->compute();
+                if (flushBatch) gpu_->beginBatch();
+                bool ok = true;
+                for (const auto& ps : steps_) {
+                    if (ps.kind == brokernel::api::GpuGraphStep::Kind::Write) {
+                        if (!compute.write(*ps.buf, ps.byteOffset, ps.writeBytes.data(), ps.writeBytes.size())) {
+                            if (err) {
+                                *err = isDeviceLost(*device_->context()) ? kDeviceLostError
+                                                                         : "the GPU buffer write failed";
+                            }
+                            ok = false;
+                            break;
+                        }
+                        continue;
+                    }
+                    const auto access = ps.accessKnown
+                                            ? std::span<const render::ComputeAccess>(ps.accesses)
+                                            : std::span<const render::ComputeAccess>(render::kAnyAccess);
+                    const bool ran = (ps.kind == brokernel::api::GpuGraphStep::Kind::DispatchCounted)
+                                         ? compute.dispatchCounted(*ps.program->pipeline, ps.pushBlock, *ps.buf,
+                                                                   ps.byteOffset, access)
+                                         : compute.dispatch(*ps.program->pipeline, ps.pushBlock, ps.groups, access);
+                    if (!ran) {
+                        if (err) {
+                            *err = isDeviceLost(*device_->context())
+                                       ? kDeviceLostError
+                                       : ("the GPU dispatch of '" + ps.kernel->name + "' failed");
+                        }
+                        ok = false;
+                        break;
+                    }
+                }
+                if (flushBatch) {
+                    std::string endErr;
+                    if (!gpu_->endBatch(&endErr) && ok) {
+                        ok = false;
+                        if (err) *err = std::move(endErr);
+                    }
+                }
+                return ok;
+            }
+
+        private:
+            KernelGpu* gpu_;
+            std::shared_ptr<Device> device_;
+            std::vector<PreStep> steps_;
+        };
+
+        return std::make_shared<VulkanCompiledGraph>(this, device_, std::move(compiled));
+    }
+
 private:
     // One dispatch; `counts` (may be null): where the GPU reads its
     // workgroup counts, at `offset`.
@@ -581,17 +764,30 @@ bronze::Value js_jobDone(bronze::Value self, std::span<const bronze::Value>) {
     return ev::fromBool(job->done);
 }
 
-// bro.kernel.background(fn): fn() called with every dispatch, write and
-// buffer creation it makes recorded into the background stream (render::
-// VulkanCompute::beginBackground), submitted when it returns; a job whose
-// `done` turns true once the GPU has done it.
+// bro.kernel.background(fnOrGraph, params?): records every dispatch, write and
+// buffer creation into the background stream (render::VulkanCompute::
+// beginBackground), submitted when it returns; accepts either a JS callback or
+// a KernelGraph (zero JS callback overhead).
 bronze::Value js_background(bronze::Value, std::span<const bronze::Value> args) {
-    if (args.empty() || !ev::isFunction(args[0]))
-        return ev::throwTypeError("bro.kernel.background: `fn` is a function");
+    if (args.empty()) return ev::throwTypeError("bro.kernel.background: expected a function or KernelGraph");
+    const bool isGraph = brokernel::api::isKernelGraph(args[0]);
+    if (!isGraph && !ev::isFunction(args[0]))
+        return ev::throwTypeError("bro.kernel.background: expected a function or KernelGraph");
     render::VulkanCompute* compute = engineCompute();
     if (!compute) return ev::throwTypeError("bro.kernel.background: no GPU device");
     if (compute->inBackground()) return ev::throwTypeError("bro.kernel.background: already inside a background job");
     compute->beginBackground();
+    if (isGraph) {
+        std::optional<bronze::Value> params;
+        if (args.size() > 1 && !ev::isUndefined(args[1])) params = args[1];
+        std::string err;
+        const bool ok = brokernel::api::runKernelGraph(args[0], params, /*flushBatch=*/false, &err);
+        const uint64_t ticket = compute->endBackground();
+        if (!ok) return ev::throwError("bro.kernel.background: " + err);
+        auto job = std::make_unique<BackgroundJob>();
+        job->ticket = ticket;
+        return g_jobClass.createInstance(std::move(job));
+    }
     const ev::CallResult r = ev::call(args[0], ev::undefined(), std::span<const bronze::Value>());
     const uint64_t ticket = compute->endBackground();
     if (r.thrown) return ev::throwValue(r.value);
