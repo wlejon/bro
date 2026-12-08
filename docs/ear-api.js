@@ -416,8 +416,9 @@
  * @property {number[]} [rotationDeg]        box, instead of orientation: [rx, ry, rz], degrees about the world
  *                                           x, then y, then z axes
  * @property {number[]} [angularVelocity]    box: [x, y, z] rad/s, world frame, at first touch
- * @property {number} [edgeRadius=0.003]     box: radius of curvature of its corners and edges, m: each contact
- *                                           cap's Hertz radius
+ * @property {number} [edgeRadius]           box: radius of curvature of its corners and edges, m: each contact
+ *                                           cap's Hertz radius; default 3 mm, or a quarter of the smallest
+ *                                           dimension if less (a pane)
  * @property {number} [edgeSpacing=0.02]     box: between contact caps along an edge, m (the corners always
  *                                           have one); 0 = corners only. A flat landing bears on the caps
  *                                           along the face's rim, so its stiffness grows with their number
@@ -431,6 +432,7 @@
  * @property {number} approachSpeed   m/s (a box: its centre's downward speed at touch; negative if rising)
  * @property {number} reboundSpeed    m/s (a box: its centre's upward speed at separation, 0 if still falling)
  * @property {number} restitution     a box: sqrt(rigid kinetic energy after / before), rotation included
+ *                                    (above 1 when gravity does work through a long rocking contact)
  * @property {number} peakForce       N (a box: the total floor force)
  * @property {number} maxIndent       m (a box: its most indented cap)
  * @property {number} contactRadius   m, at the peak
@@ -593,8 +595,12 @@ bro.ear.spectrogram = function(clipOrClips, opts) {};
  * dipole (the air it carries along from potential flow), above ka 2 each
  * face that faces the observer as a baffled piston (Rayleigh); narrow faces
  * (a beam's sides, a pane's edges) come out louder than a free body's there,
- * most below the coincidence frequency. About a second for a 40-mode slab and
- * a 1 s result with several bounces.
+ * most below the coincidence frequency; a face turned to the floor nearly
+ * cancels the opposite one through the floor's mirror at low frequency, so a
+ * slab lying flat rings about 10 dB under its free-field level. A
+ * 40-mode stone slab with the defaults (2 s, up to 20 contacts) takes 2 to 3 s; a
+ * pane or thin sheet tumbling through its contacts up to about 8 s. A note
+ * says when maxImpacts stopped a body still moving.
  * @param {EarReferenceSpec} spec
  * @returns {EarReference}
  * @throws {TypeError} for a missing radius (sphere) or size (box) or material, an unknown material
