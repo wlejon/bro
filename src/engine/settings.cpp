@@ -256,6 +256,10 @@ std::string Settings::getString(const std::string& key) const {
         return buf;
     }
     if (key == "audio.muted") return a.muted ? "true" : "false";
+    if (key == "audio.outputLatencyOffsetMs") {
+        char buf[64]; snprintf(buf, sizeof(buf), "%g", a.outputLatencyOffsetMs);
+        return buf;
+    }
 
     if (key == "input.scrollSpeed") {
         char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(i.scrollSpeed));
@@ -476,11 +480,15 @@ void Settings::resolveAudio() {
     if (appPresence_.count("audio.musicVolume")) r.musicVolume = appOverrides_.audio.musicVolume;
     if (appPresence_.count("audio.sfxVolume")) r.sfxVolume = appOverrides_.audio.sfxVolume;
     if (appPresence_.count("audio.muted")) r.muted = appOverrides_.audio.muted;
+    if (appPresence_.count("audio.outputLatencyOffsetMs"))
+        r.outputLatencyOffsetMs = appOverrides_.audio.outputLatencyOffsetMs;
 
     if (userPresence_.count("audio.masterVolume")) r.masterVolume = userOverrides_.audio.masterVolume;
     if (userPresence_.count("audio.musicVolume")) r.musicVolume = userOverrides_.audio.musicVolume;
     if (userPresence_.count("audio.sfxVolume")) r.sfxVolume = userOverrides_.audio.sfxVolume;
     if (userPresence_.count("audio.muted")) r.muted = userOverrides_.audio.muted;
+    if (userPresence_.count("audio.outputLatencyOffsetMs"))
+        r.outputLatencyOffsetMs = userOverrides_.audio.outputLatencyOffsetMs;
 }
 
 void Settings::resolveInput() {
@@ -563,6 +571,7 @@ void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
     if (key == "audio.musicVolume") { data.audio.musicVolume = std::stof(value); return; }
     if (key == "audio.sfxVolume") { data.audio.sfxVolume = std::stof(value); return; }
     if (key == "audio.muted") { data.audio.muted = (value == "true"); return; }
+    if (key == "audio.outputLatencyOffsetMs") { data.audio.outputLatencyOffsetMs = std::stod(value); return; }
 
     // Input
     if (key == "input.scrollSpeed") { data.input.scrollSpeed = std::stof(value); return; }

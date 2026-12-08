@@ -152,6 +152,7 @@ ev::Value buildAudio(const engine::AudioSettings& a) {
     o.set("musicVolume", static_cast<double>(a.musicVolume));
     o.set("sfxVolume", static_cast<double>(a.sfxVolume));
     o.set("muted", a.muted);
+    o.set("outputLatencyOffsetMs", a.outputLatencyOffsetMs);
     return o.build();
 }
 

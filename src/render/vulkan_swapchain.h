@@ -73,6 +73,15 @@ public:
     /// The tag the next present hands Window::beforePresent (the engine's
     /// frame number), for matching presentation reports to frames.
     void setPresentTag(uint64_t tag) { presentTag_ = tag; }
+    /// Completed presents observed via VK_KHR_present_wait (non-blocking poll).
+    struct CompletedPresent {
+        uint64_t tag = 0;
+        uint64_t presentId = 0;
+        double completedMs = 0.0;
+    };
+    std::vector<CompletedPresent> takeCompletedPresents();
+    /// Number of presented frames still awaiting completion (estimated swapchain depth).
+    uint32_t pendingPresentDepth() const { return static_cast<uint32_t>(pendingPresents_.size()); }
 
     VkSurfaceKHR surface() const { return surface_; }
     VkSwapchainKHR swapchain() const { return swapchain_; }
@@ -140,6 +149,16 @@ private:
     // How long acquire() waits for an image before skipping the frame.
     static constexpr uint64_t kAcquireTimeoutNs = 1'000'000'000ull;
     uint32_t acquireTimeouts_ = 0;  // in a row, for logging the first
+
+    // VK_KHR_present_id / present_wait tracking (when window doesn't natively report presentation).
+    struct PendingPresent {
+        uint64_t presentId = 0;
+        uint64_t tag = 0;
+    };
+    uint64_t nextPresentId_ = 1;
+    std::vector<PendingPresent> pendingPresents_;
+    std::vector<CompletedPresent> completedPresents_;
+    void pollCompletedPresents();
 };
 
 } // namespace bro::render

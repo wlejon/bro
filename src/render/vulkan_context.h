@@ -138,6 +138,8 @@ public:
     /// Depth-compare samplers (false only on portability-subset devices
     /// without mutableComparisonSamplers).
     bool comparisonSamplers() const { return mutableComparisonSamplers_; }
+    bool presentWaitSupported() const { return presentWait_; }
+    PFN_vkWaitForPresentKHR waitForPresentFn() const { return vkWaitForPresentKHR_; }
     /// The device's sampler for `info` (VulkanSamplerCache): shared by every
     /// caller asking for the same state, alive until the device goes. Never
     /// destroy it; there is no other way bro makes a VkSampler.
@@ -303,6 +305,8 @@ private:
     bool listRestart_ = false;
     bool imageView2DOn3D_ = true;
     bool mutableComparisonSamplers_ = true;
+    bool presentWait_ = false;
+    PFN_vkWaitForPresentKHR vkWaitForPresentKHR_ = nullptr;
     VulkanComputeFeatures computeFeatures_;
 
     mutable VulkanSamplerCache samplers_;

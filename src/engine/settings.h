@@ -32,6 +32,7 @@ struct AudioSettings {
     float musicVolume = 1.0f;
     float sfxVolume = 1.0f;
     bool muted = false;
+    double outputLatencyOffsetMs = 0.0;
 };
 
 struct AppearanceSettings {

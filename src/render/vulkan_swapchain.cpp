@@ -2,6 +2,7 @@
 #include "render/vulkan_context.h"
 #include "platform/window.h"
 #include "util/log.h"
+#include "util/time.h"
 
 #include <algorithm>
 #include <limits>
@@ -104,6 +105,7 @@ void VulkanSwapchain::retireSwapchainObjects() {
     presentSemaphores_.clear();
     images_.clear();
     swapchain_ = VK_NULL_HANDLE;
+    pendingPresents_.clear();
     if (!sems.empty() && device != VK_NULL_HANDLE) {
         context_.queue().waitPresentIdle();
     }
@@ -367,6 +369,7 @@ SwapchainResult VulkanSwapchain::acquire(uint32_t& outImageIndex) {
     // The swapchain is the host's again once the last present on it is made
     // (presents run on the queue's thread).
     context_.queue().waitPresented();
+    pollCompletedPresents();
     if (presentStale_.exchange(false, std::memory_order_relaxed)) needsRecreate_ = true;
     uint32_t winW = 0, winH = 0;
     if (!windowPixelSize(winW, winH)) return SwapchainResult::Minimized;
@@ -424,6 +427,19 @@ SwapchainResult VulkanSwapchain::present(uint32_t imageIndex, uint64_t ticket) {
     presentInfo.pSwapchains = &swapchain_;
     presentInfo.pImageIndices = &imageIndex;
 
+#ifdef VK_KHR_PRESENT_ID_EXTENSION_NAME
+    uint64_t pid = 0;
+    VkPresentIdKHR presentIdInfo{};
+    const bool trackPresentId = context_.presentWaitSupported() && (!window_ || !window_->reportsPresentation());
+    if (trackPresentId) {
+        pid = nextPresentId_++;
+        presentIdInfo.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
+        presentIdInfo.swapchainCount = 1;
+        presentIdInfo.pPresentIds = &pid;
+        presentInfo.pNext = &presentIdInfo;
+    }
+#endif
+
     // A window system that reports presentation (Wayland presentation-time)
     // asks about the commit this present makes.
     if (window_) window_->beforePresent(presentTag_);
@@ -439,7 +455,37 @@ SwapchainResult VulkanSwapchain::present(uint32_t imageIndex, uint64_t ticket) {
         LOG_ERROR("VulkanSwapchain: vkQueuePresentKHR returned %d", result);
         return SwapchainResult::Error;
     }
+#ifdef VK_KHR_PRESENT_ID_EXTENSION_NAME
+    if (trackPresentId && pid != 0) {
+        if (pendingPresents_.size() > 16) pendingPresents_.erase(pendingPresents_.begin());
+        pendingPresents_.push_back({pid, presentTag_});
+    }
+#endif
     return SwapchainResult::Success;
+}
+
+void VulkanSwapchain::pollCompletedPresents() {
+    if (pendingPresents_.empty() || swapchain_ == VK_NULL_HANDLE || !context_.presentWaitSupported()) return;
+    auto waitFn = context_.waitForPresentFn();
+    if (!waitFn) return;
+    const double nowMs = util::currentTimeMs();
+    while (!pendingPresents_.empty()) {
+        const PendingPresent& front = pendingPresents_.front();
+        VkResult r = waitFn(context_.device(), swapchain_, front.presentId, 0);
+        if (r == VK_SUCCESS) {
+            completedPresents_.push_back({front.tag, front.presentId, nowMs});
+            pendingPresents_.erase(pendingPresents_.begin());
+        } else {
+            break;
+        }
+    }
+}
+
+std::vector<VulkanSwapchain::CompletedPresent> VulkanSwapchain::takeCompletedPresents() {
+    pollCompletedPresents();
+    std::vector<CompletedPresent> out;
+    out.swap(completedPresents_);
+    return out;
 }
 
 } // namespace bro::render
