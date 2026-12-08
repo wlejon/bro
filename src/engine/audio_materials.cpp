@@ -120,6 +120,9 @@ const char* kMasonryBodyGraphJson = R"({
         "slBp":   { "type": "filter", "mode": "bandpass", "input": "slSrc", "cutoff": 1200, "q": 1.2 },
         "rlSrc":  { "type": "mul", "a": "nb", "b": "rl" },
         "rlLp":   { "type": "filter", "mode": "lowpass", "input": "rlSrc", "cutoff": 190, "q": 0.9 },
+        "stopV":  { "type": "excite", "channel": "impact", "attack": 0.0005, "decay": 0.01 },
+        "stopLp": { "type": "filter", "mode": "lowpass", "input": "stopV", "cutoff": 2000, "q": 0.5 },
+        "stopHp": { "type": "filter", "mode": "highpass", "input": "stopLp", "cutoff": 160, "q": 0.6 },
         "out": { "type": "mix", "inputs": [
             { "node": "res",    "weight": 0.18 },
             { "node": "impLp",  "weight": 0.90 },
@@ -127,7 +130,8 @@ const char* kMasonryBodyGraphJson = R"({
             { "node": "rlLp",   "weight": 0.65 },
             { "node": "frBp",   "weight": 1.15 },
             { "node": "subHp",  "weight": 0.85 },
-            { "node": "frLow",  "weight": 0.70 }
+            { "node": "frLow",  "weight": 0.70 },
+            { "node": "stopHp", "weight": 0.0 }
         ] }
     },
     "output": "out"
@@ -355,13 +359,18 @@ void AudioMaterialLibrary::initBuiltins() {
     stone.name = "stone";
     stone.hardness = 0.86f;
     stone.density = 2700.0f;
-    stone.baseFreqHz = 340.0f;
+    stone.baseFreqHz = 2300.0f; // a granite sphere's lowest mode times its diameter
     stone.damping = 0.76f;
     stone.modalWeight = 0.22f;
     stone.transientCutoffHz = 3600.0f;
     stone.scrapeCutoffHz = 1700.0f;
     stone.fractureCutoffHz = 2800.0f;
     stone.crackleRateHz = 110.0f;
+    // Granite: a moving stone is heard stopping (fit to bro.ear.reference drops of 0.16
+    // and 0.68 m spheres onto concrete).
+    stone.youngPa = 5.0e10f;
+    stone.yieldPa = 1.2e8f;
+    stone.stopWeight = 0.2f;
     stone.modeDecays = {0.055f, 0.040f, 0.028f, 0.020f, 0.015f, 0.012f, 0.009f, 0.007f};
     registerMaterial(stone);
 
@@ -646,7 +655,8 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
                                                               float sizeMetres,
                                                               dynamics::BodyShape shape,
                                                               float contactHardness,
-                                                              uint32_t seed) const {
+                                                              uint32_t seed,
+                                                              float massKg) const {
     broaudio::SynthTrigger t;
     t.seed = seed;
     t.jitter = false;
@@ -655,16 +665,40 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
 
     const AudioMaterialDesc& m = get(materialId);
     const float sz = std::clamp(sizeMetres, 0.05f, 16.0f);
-    const float freq = std::clamp(m.baseFreqHz / std::pow(sz, 0.95f), 28.0f, 9500.0f);
     const float decayScale = std::pow(sz, 0.75f);
     const float H = contactHardness >= 0.0f ? std::clamp(contactHardness, 0.02f, 1.0f)
                                             : std::clamp(m.hardness, 0.02f, 1.0f);
 
+    // A moving body that strikes is heard mostly stopping (stopWeight > 0 and a mass):
+    // then the contact time sets its click's length and brightness, and its modes may
+    // ring up to 16 kHz (a pebble's lowest mode is that high). The contact is a sphere
+    // of this size and mass meeting concrete (30 GPa) at 3 m/s: Hertz's while it stays
+    // elastic; past yieldPa it loads as a linear spring of stiffness pi * yieldPa * R
+    // (Thornton) for a quarter period, and unloads elastically.
+    const bool stopHeard = massKg > 0.0f && m.stopWeight > 0.0f;
+    float contact = 0.0f;
+    if (stopHeard) {
+        const float R = 0.5f * sz;
+        const float es = 1.0f / ((1.0f - 0.25f * 0.25f) / std::max(1e6f, m.youngPa) + (1.0f - 0.2f * 0.2f) / 3.0e10f);
+        contact = 2.868f * std::pow(massKg * massKg / (R * es * es * 3.0f), 0.2f);
+        if (m.yieldPa > 0.0f) {
+            const float plastic = 1.5707963f * std::sqrt(massKg / (3.1415927f * m.yieldPa * R));
+            contact = std::max(contact, plastic + 0.4f * contact);
+        }
+        contact = std::clamp(contact, 0.0001f, 0.05f);
+    }
+    const float freq = std::clamp(m.baseFreqHz / std::pow(sz, 0.95f), 28.0f, stopHeard ? 16000.0f : 9500.0f);
+
     const float impAttack = std::clamp(0.00015f + 0.0045f * std::pow(1.0f - H, 2.0f), 0.00015f, 0.008f);
     const float baseImpDecay = m.archetype == AudioMaterialArchetype::Masonry ? 0.010f : 0.0018f;
-    const float impDecay = std::clamp(baseImpDecay + 0.012f * (1.0f - H) * std::sqrt(sz), 0.0015f, 0.045f);
-    const float transientCut = std::clamp(m.transientCutoffHz * (0.20f + 1.15f * H * H) / std::pow(sz, 0.35f),
-                                          220.0f, 14000.0f);
+    // A heard stop's click lasts a few contacts and is as bright as the contact is short
+    // (transientCutoffHz is then its corner for a 1 ms contact).
+    const float impDecay = stopHeard
+        ? std::clamp(8.0f * contact, 0.0015f, 0.045f)
+        : std::clamp(baseImpDecay + 0.012f * (1.0f - H) * std::sqrt(sz), 0.0015f, 0.045f);
+    const float transientCut = stopHeard
+        ? std::clamp(m.transientCutoffHz * 0.001f / contact, 220.0f, 14000.0f)
+        : std::clamp(m.transientCutoffHz * (0.20f + 1.15f * H * H) / std::pow(sz, 0.35f), 220.0f, 14000.0f);
 
     const auto& g = *graph;
     pushParam(g, t, "imp.attack", impAttack);
@@ -709,7 +743,31 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     // noise (sd 0.46, corner 15 Hz) lies almost wholly under the lowpass, spread
     // over about 1.1 fc: A tau = 0.46 sqrt(D / (4.4 fc)).
     const float subCut = std::clamp(freq * 0.62f, 70.0f, 320.0f);
-    pushParam(g, t, "subSrc.inputs.0.weight", 0.46f * std::sqrt(impDecay / (4.4f * subCut)) / hitTau);
+    // The masonry sub-thump stands in for a body's weight landing; a body whose stopping is
+    // heard has that sound from its own mass and size instead.
+    pushParam(g, t, "subSrc.inputs.0.weight",
+              stopHeard ? 0.0f : 0.46f * std::sqrt(impDecay / (4.4f * subCut)) / hitTau);
+
+    // The stop: the body's velocity reverses over the contact time, and a sphere
+    // radiates that velocity change as a dipole: in proportion to the velocity above
+    // ka = 1 (c / (2 pi R)), falling away 12 dB an octave below it (a second-order
+    // highpass there). On a rigid floor its image moves the other way, so below about
+    // c / (2 pi 1.4 R) the pair is a quadrupole and falls 6 dB an octave more: the
+    // excite node's own decay, a one-pole highpass of the step, at that corner. The
+    // step rises as an S over the contact: the node's smoothing and a critically damped
+    // lowpass, each of time constant a fifth of the contact.
+    if (stopHeard) {
+        constexpr float k60 = 6.9078f; // an excite node's times are to -60 dB
+        constexpr float twoPi = 6.2831853f;
+        const float R = 0.5f * sz;
+        const float kaHz = std::clamp(343.0f / (twoPi * R), 20.0f, 4000.0f);
+        const float rise = 0.2f * contact;
+        pushParam(g, t, "stopV.attack", k60 * rise);
+        pushParam(g, t, "stopV.decay", k60 * (1.4f * R / 343.0f));
+        pushParam(g, t, "stopLp.cutoff", std::min(20000.0f, 1.0f / (twoPi * rise)));
+        pushParam(g, t, "stopHp.cutoff", kaHz);
+        pushParam(g, t, "out.inputs.7.weight", m.stopWeight);
+    }
 
     const auto shapeMul = shapeRatioMultipliers(shape);
     for (int i = 0; i < kMaterialModeCount; ++i) {
@@ -729,8 +787,13 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     pushParam(g, t, "rlLp.cutoff", std::clamp(m.rollCutoffHz / std::pow(sz, 0.35f), 60.0f, 2000.0f));
     pushParam(g, t, "frBp.cutoff", std::clamp(m.fractureCutoffHz / std::pow(sz, 0.25f), 300.0f, 11000.0f));
 
-    pushParam(g, t, "out.inputs.0.weight", m.modalWeight);
-    pushParam(g, t, "out.inputs.1.weight", m.transientWeight);
+    // A contact lasting T excites a mode at f as its force's spectrum there, about
+    // 1 / (1 + (2 f T)^2): a stone's modes, many periods within its contact, barely ring.
+    // The click is weighed the same way at its own corner.
+    const float fT = stopHeard ? 2.0f * freq * contact : 0.0f;
+    const float cT = stopHeard ? 2.0f * transientCut * contact : 0.0f;
+    pushParam(g, t, "out.inputs.0.weight", m.modalWeight / (1.0f + fT * fT));
+    pushParam(g, t, "out.inputs.1.weight", m.transientWeight / (1.0f + cT * cT));
 
     // Archetype-specific synthesis controls (ignored cleanly where not present).
     const float nl = std::clamp(m.nonlinearity, 0.0f, 4.0f);

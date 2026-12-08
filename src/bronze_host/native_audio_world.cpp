@@ -193,6 +193,9 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
         num("fractureCutoffHz", desc.fractureCutoffHz);
         num("nonlinearity", desc.nonlinearity);
         num("crackleRateHz", desc.crackleRateHz);
+        num("youngPa", desc.youngPa);
+        num("stopWeight", desc.stopWeight);
+        num("yieldPa", desc.yieldPa);
         Value vArch = ev::getProperty(obj.get(), "archetype");
         if (ev::isString(vArch)) {
             const std::string as = ev::toUtf8(vArch);
@@ -411,6 +414,7 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             eo.set("shape", ev::fromUtf8(bodyShapeName(e.shape)));
             eo.set("kind", ev::fromUtf8(exciteKindName(e.kind)));
             eo.set("size", ev::fromDouble(static_cast<double>(e.sizeMetres)));
+            eo.set("mass", ev::fromDouble(static_cast<double>(e.massKg)));
             eo.set("magnitude", ev::fromDouble(static_cast<double>(e.magnitude)));
             eo.set("contactHardness", ev::fromDouble(static_cast<double>(e.contactHardness)));
             eo.set("position", makeVec3Array(e.position));
@@ -446,6 +450,8 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
                 r.kind = parseExciteKind(ev::getProperty(item.get(), "kind"));
                 Value vsz = ev::getProperty(item.get(), "size");
                 if (ev::isNumber(vsz)) r.sizeMetres = static_cast<float>(ev::toDouble(vsz));
+                Value vmass = ev::getProperty(item.get(), "mass");
+                if (ev::isNumber(vmass)) r.massKg = static_cast<float>(ev::toDouble(vmass));
                 r.magnitude = static_cast<float>(ev::toDouble(ev::getProperty(item.get(), "magnitude")));
                 Value vh = ev::getProperty(item.get(), "contactHardness");
                 if (ev::isNumber(vh)) r.contactHardness = static_cast<float>(ev::toDouble(vh));

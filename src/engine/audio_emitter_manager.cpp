@@ -237,6 +237,7 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
         rec.shape = e.shape;
         rec.kind = input.kind;
         rec.sizeMetres = e.sizeMetres;
+        rec.massKg = e.massKg;
         rec.magnitude = input.magnitude;
         rec.contactHardness = input.contactHardness;
         for (int i = 0; i < 3; ++i) {
@@ -448,9 +449,11 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
         slot.configuredRev != materials_.revision(e.materialId) ||
         slot.configuredShape != e.shape ||
         std::fabs(slot.configuredSize - e.sizeMetres) > 0.04f * std::max(0.2f, slot.configuredSize) ||
-        std::fabs(slot.configuredHardness - h) > 0.08f;
+        std::fabs(slot.configuredHardness - h) > 0.08f ||
+        std::fabs(slot.configuredMass - e.massKg) > 0.1f * std::max(0.1f, slot.configuredMass);
     if (needsReconfig) {
-        const auto trig = materials_.buildBodyTrigger(e.materialId, e.sizeMetres, e.shape, h, e.id + 1u);
+        const auto trig = materials_.buildBodyTrigger(e.materialId, e.sizeMetres, e.shape, h, e.id + 1u, e.massKg);
+        slot.configuredMass = e.massKg;
         audio->reconfigureSynth(slot.playbackId, trig);
         slot.configuredMat = e.materialId;
         slot.configuredShape = e.shape;

@@ -24,6 +24,7 @@ struct RecordedExcitation {
     dynamics::BodyShape shape = dynamics::BodyShape::Box;
     AudioExciteKind kind = AudioExciteKind::Impact;
     float sizeMetres = 1.0f;
+    float massKg = 0.0f;
     float magnitude = 0.0f;
     float contactHardness = -1.0f;
     float position[3] = {0.0f, 0.0f, 0.0f};

@@ -28,6 +28,7 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
         uint16_t materialId = 0;
         dynamics::BodyShape shape = dynamics::BodyShape::Box;
         float sizeMetres = 1.0f;
+        float massKg = 0.0f;
         float contactHardness = -1.0f;
         std::vector<const RecordedExcitation*> evs;
     };
@@ -39,6 +40,7 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
             g.materialId = e.materialId;
             g.shape = e.shape;
             g.sizeMetres = e.sizeMetres;
+            g.massKg = e.massKg;
             g.contactHardness = e.contactHardness;
         }
         if (e.contactHardness >= 0.0f) g.contactHardness = e.contactHardness;
@@ -82,7 +84,7 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
         ro.compiled = opts.compiled;
         ro.persistent = true;
         ro.trigger = materials.buildBodyTrigger(grp.materialId, grp.sizeMetres, grp.shape,
-                                                grp.contactHardness, id + 1u);
+                                                grp.contactHardness, id + 1u, grp.massKg);
         ro.excitations.reserve(grp.evs.size());
         for (const RecordedExcitation* e : grp.evs) {
             broaudio::SynthOfflineExcitation oe;

@@ -278,13 +278,24 @@ const bro_audio = {
    * Built-ins: `'concrete'`, `'stone'`, `'steel'`, `'sheet_metal'`, `'glass'`,
    * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`. `loudnessDb` is the material's
    * level at 1 m against the others, applied whole: -120 silences its bodies.
+   *
+   * A material with `stopWeight` > 0 makes a body with mass heard stopping, as a
+   * stone is: the contact time follows from the body's size and mass, `youngPa`
+   * (Young's modulus, against a concrete floor at 3 m/s) and `yieldPa` (the contact
+   * pressure past which it crushes, which lengthens the contact; 0 stays elastic).
+   * The stop is the body's velocity change radiated as a sphere on a rigid floor; its
+   * modes and click are weighed by the contact force's spectrum at their frequencies,
+   * so a long contact barely rings them; `transientCutoffHz` is then the click's corner
+   * for a 1 ms contact. A static body (mass 0), or any body of a material with
+   * `stopWeight` 0, has no stop. Only `'stone'` has one among the built-ins.
    * @param {string} name
    * @param {{base?: string, archetype?: 'modal'|'masonry'|'sheet'|'brittle',
    *          hardness?: number, density?: number, baseFreqHz?: number,
    *          damping?: number, loudnessDb?: number, modalWeight?: number,
    *          transientWeight?: number, transientCutoffHz?: number,
    *          scrapeCutoffHz?: number, scrapeQ?: number, rollCutoffHz?: number,
-   *          fractureCutoffHz?: number, nonlinearity?: number, crackleRateHz?: number}} desc
+   *          fractureCutoffHz?: number, nonlinearity?: number, crackleRateHz?: number,
+   *          youngPa?: number, yieldPa?: number, stopWeight?: number}} desc
    * @returns {number} Material ID.
    */
   registerMaterial(name, desc) {},
@@ -303,7 +314,9 @@ const bro_audio = {
   materials() {},
 
   /**
-   * Create a persistent physical sound emitter.
+   * Create a persistent physical sound emitter. `mass` (kg, default 1; 0 for a
+   * static body) sets how long its strikes' contacts last where its material has a
+   * stop (see `registerMaterial`).
    * @param {{material?: string, size?: number, mass?: number,
    *          shape?: 'box'|'slab'|'rod'|'sphere'|'capsule'|'mesh',
    *          position?: number[], velocity?: number[], clock?: number}} [opts]

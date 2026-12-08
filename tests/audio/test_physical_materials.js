@@ -178,4 +178,34 @@ assert(sheetHard.centroidHz > sheetSoft.centroidHz * 1.12,
     'sheet_metal hard strike must fold/brighten vs soft (' +
     sheetHard.centroidHz.toFixed(0) + ' vs ' + sheetSoft.centroidHz.toFixed(0) + ')');
 
+// A moving stone is heard stopping: dropped as 14 kg and 1.2 kg spheres, it stays near
+// bro.ear.reference's physical drops (the summed severity of bro.ear.check's findings
+// was 46 and 99 before the stop; 27 and 29 with it), nearer than the same stone heard
+// as a static body (mass 0, no stop).
+function stoneDrop(size, mass) {
+    bro.audio.startCapture();
+    const em = bro.audio.createEmitter({ material: 'stone', size, mass, shape: 'sphere', position: [0, 1.5, 0] });
+    em.excite('impact', 1.0, { simTime: 0.05 });
+    const cap = bro.audio.stopCapture();
+    em.destroy();
+    const raw = bro.audio.renderReplay(cap, { duration: 1.0, sampleRate: 48000 });
+    const samples = new Float32Array(raw.samples.length + 480); // the reference's silence before its hit
+    samples.set(raw.samples, 480);
+    return { samples, sampleRate: 48000, channels: 1 };
+}
+const severity = (chk) => chk.findings.reduce((s, f) => s + Math.abs(f.severity), 0);
+for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0, 40]]) {
+    const ref = bro.ear.reference({ material: 'stone', floor: 'concrete', radius: size / 2, mass, dropHeight: height,
+        maxImpacts: 1, duration: 1.0 });
+    const chk = bro.ear.check(stoneDrop(size, mass), ref);
+    const total = severity(chk);
+    const asStatic = severity(bro.ear.check(stoneDrop(size, 0), ref));
+    console.log('stone drop ' + size + ' m, ' + mass + ' kg: check severity ' + total.toFixed(1) +
+        ' (as a static body ' + asStatic.toFixed(1) + ')');
+    assert(total < limit, size + ' m stone drop must stay near the physical reference (severity ' + total.toFixed(1) +
+        ' >= ' + limit + '):\n' + chk.text);
+    assert(asStatic > total + 10, size + ' m stone drop must be nearer the reference moving than static (' +
+        total.toFixed(1) + ' vs ' + asStatic.toFixed(1) + ')');
+}
+
 console.log('PASS: test_physical_materials');

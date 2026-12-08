@@ -45,6 +45,9 @@ struct AudioMaterialDesc {
     float fractureCutoffHz = 2400.0f;
     float nonlinearity = 0.25f;     // strike saturation / sheet fold drive
     float crackleRateHz = 85.0f;    // fracture micro-event impulse rate (Hz)
+    float youngPa = 3.0e10f;        // Young's modulus: with a body's mass and size, how long a strike's contact lasts
+    float yieldPa = 0.0f;           // contact pressure past which the material crushes or flows (0 = stays elastic)
+    float stopWeight = 0.0f;        // share of the sound a moving body makes by stopping (the contact force's change)
     std::array<float, kMaterialModeCount> modeRatios = {1.0f, 1.58f, 2.31f, 3.12f, 4.08f, 5.21f, 6.48f, 7.85f};
     std::array<float, kMaterialModeCount> modeDecays = {0.22f, 0.16f, 0.11f, 0.08f, 0.055f, 0.035f, 0.024f, 0.016f};
     std::array<float, kMaterialModeCount> modeGains  = {0.65f, 0.48f, 0.34f, 0.24f, 0.16f, 0.10f, 0.07f, 0.045f};
@@ -84,12 +87,14 @@ public:
     float referenceGain(uint16_t materialId) const;
 
     // Build per-emitter SynthTrigger overrides applying size laws, shape class modal
-    // ratios, and optional pairwise contact hardness.
+    // ratios, and optional pairwise contact hardness. `massKg` is the body's mass, 0
+    // for a static body (which makes no stopping sound).
     broaudio::SynthTrigger buildBodyTrigger(uint16_t materialId,
                                             float sizeMetres,
                                             dynamics::BodyShape shape,
                                             float contactHardness = -1.0f,
-                                            uint32_t seed = 1) const;
+                                            uint32_t seed = 1,
+                                            float massKg = 0.0f) const;
 
     // Build cluster texture trigger from material, rate (events/s), mean size, and spread.
     broaudio::SynthTrigger buildClusterTrigger(uint16_t materialId,

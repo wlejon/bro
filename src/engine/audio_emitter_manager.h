@@ -184,6 +184,7 @@ private:
         dynamics::BodyShape configuredShape = dynamics::BodyShape::Box;
         float configuredSize = -1.0f;
         float configuredHardness = -2.0f;
+        float configuredMass = -1.0f;
         uint32_t configuredRev = 0;
         bool farTier = false;
         bool muted = true;
