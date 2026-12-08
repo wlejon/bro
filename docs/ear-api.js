@@ -712,12 +712,17 @@ bro.ear.check = function(clip, reference, opts) {};
  * stiffness, mass, restitution and ringing share. Density, Poisson's ratio
  * and hollowness are not read: drops that sound alike disagree on them.
  * Speed and energy need the absolute level, so they are only read with
- * `levelTrusted`. The reader was trained with the grid perturbed the way
- * game audio perturbs it (level offsets, spectral tilt, a noise floor, the
- * onset found up to a couple of milliseconds off), but it knows single
- * drops only: several hits in one clip, a looped bed or a tone read with a
- * high misfitPercentile, and then the quantities mean little. The first
- * call loads the reader file; later calls with the same file reuse it.
+ * `levelTrusted`. The reader was trained on clean drops and on the same
+ * drops heard the way a recording of a game's mix hears them: rendered as
+ * audio through random listening chains (1-15 m with air absorption, early
+ * reflections and a reverb tail, pan, head shadow or HRTF mixed to mono,
+ * mild EQ, quieter other impacts and a noise bed, a limiter or clipping,
+ * 44.1/48 kHz, 16-bit), so a drop recorded from bro's live mix reads as a
+ * drop, with wider intervals where the chain hides what it says. It knows
+ * one drop at a time: a looped bed, a tone or a designed sound unlike any
+ * drop reads with a high misfitPercentile, and then the quantities mean
+ * little. The first call loads the reader file; later calls with the same
+ * file reuse it.
  * @param {EarClip} clip
  * @param {EarReadImpactOptions} [opts]
  * @returns {EarImpactReading}
