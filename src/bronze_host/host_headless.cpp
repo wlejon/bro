@@ -266,6 +266,14 @@ void installHeadlessGlobals(engine::Engine& engine) {
                 const Value rs = ev::getProperty(a[1], "recordScale");
                 if (!ev::isUndefined(rs)) opts.recordScale = ev::toDouble(rs);
             }
+            if (opts.realAudio || opts.audioLatencyMs > 0.0) {
+                // Open the realtime device here so the Web Audio binding
+                // forgets the engine it cached: script audio made after this
+                // lands on the new one. (Nodes made before still belong to
+                // the old engine; switch realAudio on before making them.)
+                engine.configureHeadlessRealtimeAudio(opts.audioLatencyMs);
+                broaudio::api::setAudioEngine(engine.audioEngine());
+            }
             engine::Engine::PipelineRun run;
             {
                 // The frames collect as a window's do (idle and pressure

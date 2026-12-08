@@ -773,6 +773,9 @@ private:
     bool presentHeadlessPipelineFrame(const render::PresentFrame& frame);
     bool headlessPipeline_ = false;         // inside runPipelineFrames
     bool headlessPipelineStarted_ = false;  // its threads are up
+    // The simulated latency the realtime Null audio device was opened with;
+    // < 0 until one is opened (configureHeadlessRealtimeAudio).
+    double headlessRealtimeAudioLatencyMs_ = -1.0;
     double pipelineStepMs_ = 0.0;           // > 0: stepped clock
     double pipelineVblankMs_ = 0.0;         // the last emulated vblank
     uint64_t pipelineVblankSeq_ = 0;

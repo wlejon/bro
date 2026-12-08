@@ -702,6 +702,13 @@ WorldAudio& Engine::worldAudio() {
 
 void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     if (displayMode_ != DisplayMode::Headless) return;
+    // Opened once and kept while the latency stays the same: a new engine
+    // closes every stream the page opened and frees the buffers its analysers
+    // read, so each runFrames({ realAudio }) reopening it cut the audio and
+    // left an analyser reading freed memory.
+    const double latencyMs = std::max(0.0, simulatedLatencyMs);
+    if (audioEngine_ && headlessRealtimeAudioLatencyMs_ == latencyMs) return;
+    headlessRealtimeAudioLatencyMs_ = latencyMs;
     if (audioEngine_) {
         audioEngine_->shutdown();
         audioEngine_.reset();
