@@ -94,7 +94,23 @@ public:
                                             dynamics::BodyShape shape,
                                             float contactHardness = -1.0f,
                                             uint32_t seed = 1,
-                                            float massKg = 0.0f) const;
+                                            float massKg = 0.0f,
+                                            bool levelled = true) const;
+
+    // Whether a body of this material, shape and mass is heard stopping: a compact
+    // body (sphere, box, capsule) with mass, of a material with stopWeight > 0.
+    bool hearsStop(uint16_t materialId, dynamics::BodyShape shape, float massKg) const;
+
+    // A stop voice's level against its static voice: measured at registration over
+    // sizes and masses (StopLevels), so a body heard stopping is as loud as the same
+    // body static, whatever its mass. buildBodyTrigger applies it unless !levelled.
+    struct StopLevels {
+        static constexpr int kSizes = 8;   // 0.05 m, doubling to 6.4 m
+        static constexpr int kMasses = 5;  // 0.001 .. 10x the solid's mass, by decades
+        std::array<float, kSizes * kMasses> gain{};
+        bool valid = false;
+    };
+    float stopMakeup(uint16_t materialId, float sizeMetres, float massKg) const;
 
     // Build cluster texture trigger from material, rate (events/s), mean size, and spread.
     broaudio::SynthTrigger buildClusterTrigger(uint16_t materialId,
@@ -121,6 +137,10 @@ private:
     mutable std::vector<float> refGain_;
     mutable std::vector<uint8_t> calibrated_;
     std::vector<std::shared_future<float>> pendingGain_;
+    mutable std::vector<StopLevels> stopLevels_;
+    mutable std::vector<uint8_t> stopLevelsReady_;
+    std::vector<std::shared_future<StopLevels>> pendingStopLevels_;
+    void startStopLevels(uint16_t id);
     std::vector<uint32_t> revision_;
     std::unordered_map<std::string, uint16_t> byName_;
     mutable std::unordered_set<std::string> warnedUnknown_;

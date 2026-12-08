@@ -178,16 +178,12 @@ assert(sheetHard.centroidHz > sheetSoft.centroidHz * 1.12,
     'sheet_metal hard strike must fold/brighten vs soft (' +
     sheetHard.centroidHz.toFixed(0) + ' vs ' + sheetSoft.centroidHz.toFixed(0) + ')');
 
-// A stone given a stop (stopWeight 0.2; no built-in has one) is heard stopping: dropped
-// as 14 kg and 1.2 kg spheres, it stays near bro.ear.reference's physical drops in shape
-// (the summed severity of bro.ear.check's findings, which weighs levels against the
-// event's own: 46 and 99 without the stop, 27 and 29-38 with it), nearer than the same
-// stone heard as a static body (mass 0, no stop). Its level is not checked.
-for (const [name, base, stopWeight] of [['stone_stop', 'stone', 0.2], ['steel_stop', 'steel', 0.09],
-    ['glass_stop', 'glass', 0.6], ['wood_stop', 'wood', 0.12]]) {
-    bro.audio.registerMaterial(name, { base, stopWeight });
-}
-function stoneDrop(size, mass, material = 'stone_stop') {
+// A moving stone is heard stopping: dropped as 14 kg and 1.2 kg spheres, it stays near
+// bro.ear.reference's physical drops in shape (the summed severity of bro.ear.check's
+// findings, which weighs levels against the event's own: 46 and 99 without the stop,
+// 27 and 29-38 with it), nearer than the same stone heard as a static body (mass 0, no
+// stop). Its level is checked below.
+function stoneDrop(size, mass, material = 'stone') {
     bro.audio.startCapture();
     const em = bro.audio.createEmitter({ material, size, mass, shape: 'sphere', position: [0, 1.5, 0] });
     em.excite('impact', 1.0, { simTime: 0.05 });
@@ -213,9 +209,9 @@ for (const [size, mass, height, limit] of [[0.68, 14, 2.11, 36], [0.16, 1.2, 1.0
         total.toFixed(1) + ' vs ' + asStatic.toFixed(1) + ')');
 }
 
-// Solid steel, glass and oak spheres given stops (summed severity of 0.2 and 0.6 m drops,
+// Solid steel, glass and oak spheres stop too (summed severity of 0.2 and 0.6 m drops,
 // without the stop / with it: steel 235 / 75, glass 217 / 53, wood 156 / 80).
-for (const [material, refMaterial, limit] of [['steel_stop', 'steel', 100], ['glass_stop', 'glass', 75], ['wood_stop', 'oak', 105]]) {
+for (const [material, refMaterial, limit] of [['steel', 'steel', 100], ['glass', 'glass', 75], ['wood', 'oak', 105]]) {
     let total = 0, asStatic = 0;
     for (const [r, h] of [[0.1, 1.0], [0.3, 1.5]]) {
         const ref = bro.ear.reference({ material: refMaterial, floor: 'concrete', radius: r, dropHeight: h, maxImpacts: 1, duration: 1.0 });
@@ -225,6 +221,35 @@ for (const [material, refMaterial, limit] of [['steel_stop', 'steel', 100], ['gl
     console.log(material + ' sphere drops: check severity ' + total.toFixed(1) + ' (as static bodies ' + asStatic.toFixed(1) + ')');
     assert(total < limit && asStatic > total + 30, material + ' sphere drops must stay near the physical reference (' +
         total.toFixed(1) + ', static ' + asStatic.toFixed(1) + ')');
+}
+
+// A body heard stopping is levelled to its static voice (the make-up measured over sizes
+// and masses at registration): never peaking more than 3 dB over it, nor falling far
+// under it in loudness. Unlevelled, a moving compact body hit 25-80 dB under (peak).
+// (Steel and glass stops, peakier than their ringing, sit up to 14 dB under in LUFS
+// at the static peak.)
+function boxHit(material, size, mass) {
+    bro.audio.startCapture();
+    const em = bro.audio.createEmitter({ material, size, mass, shape: 'box', position: [0, 1.5, 0] });
+    em.excite('impact', 1.0, { simTime: 0.05 });
+    const cap = bro.audio.stopCapture();
+    em.destroy();
+    const c = bro.audio.renderReplay(cap, { duration: 1.0, sampleRate: 48000 });
+    let pk = 0;
+    for (const s of c.samples) pk = Math.max(pk, Math.abs(s));
+    const m = bro.ear.measure(c);
+    return { lufs: m.loudness == null ? -99 : m.loudness, peak: 20 * Math.log10(pk + 1e-12) };
+}
+for (const [material, density] of [['stone', 2700], ['steel', 7850], ['glass', 2500], ['wood', 700]]) {
+    for (const size of [0.1, 1.0]) {
+        const st = boxHit(material, size, 0);
+        for (const factor of [0.03, 1]) {
+            const mv = boxHit(material, size, factor * density * size * size * size);
+            const dL = mv.lufs - st.lufs, dP = mv.peak - st.peak;
+            assert(dP < 3 && dP > -9 && dL > -17, material + ' ' + size + ' m box at ' + factor + 'x solid mass must sound ' +
+                'about as loud moving as static (dLUFS ' + dL.toFixed(1) + ', dPeak ' + dP.toFixed(1) + ')');
+        }
+    }
 }
 
 console.log('PASS: test_physical_materials');

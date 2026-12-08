@@ -290,10 +290,11 @@ const bro_audio = {
    * spectrum at their frequencies, so a long contact barely rings them;
    * `transientCutoffHz` is then the click's corner for a 1 ms contact. A static
    * body (mass 0), a slab, rod or mesh, or any body of a material with `stopWeight`
-   * 0 has no stop. No built-in has one (stone, steel, glass and wood carry their
-   * `youngPa` and `yieldPa`). A stop voice's level is not calibrated: the material's
-   * loudness calibration is of a static body, and the longer a contact, the less its
-   * modes and click sound, so a heavy body's hit comes out tens of dB quieter.
+   * 0 has no stop. Among the built-ins `'stone'`, `'steel'`, `'glass'` and `'wood'`
+   * have one. A stop voice is levelled to the same body's static voice: measured at
+   * registration over sizes 0.05-6.4 m and masses 0.001-10x the solid's, its loudness
+   * is brought to the static's but its peak never above it, so `stopWeight` sets the
+   * stop's share of the hit, not its level.
    * @param {string} name
    * @param {{base?: string, archetype?: 'modal'|'masonry'|'sheet'|'brittle',
    *          hardness?: number, density?: number, baseFreqHz?: number,

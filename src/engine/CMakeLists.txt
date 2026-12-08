@@ -17,6 +17,7 @@ add_library(bro_engine STATIC
     engine.cpp
     audio_timeline.cpp
     audio_materials.cpp
+    audio_material_stop.cpp
     audio_emitter_manager.cpp
     audio_acoustics.cpp
     audio_dynamics_bridge.cpp

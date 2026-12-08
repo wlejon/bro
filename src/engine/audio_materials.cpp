@@ -380,6 +380,7 @@ void AudioMaterialLibrary::initBuiltins() {
     stone.crackleRateHz = 110.0f;
     stone.youngPa = 5.0e10f; // granite
     stone.yieldPa = 1.2e8f;
+    stone.stopWeight = 0.2f; // fit to bro.ear.reference granite spheres of 0.16 and 0.68 m
     stone.modeDecays = {0.055f, 0.040f, 0.028f, 0.020f, 0.015f, 0.012f, 0.009f, 0.007f};
     registerMaterial(stone);
 
@@ -404,10 +405,12 @@ void AudioMaterialLibrary::initBuiltins() {
     steel.modeDecays = {0.95f, 0.72f, 0.54f, 0.40f, 0.28f, 0.19f, 0.13f, 0.09f};
     steel.modeGains  = {0.72f, 0.56f, 0.44f, 0.32f, 0.22f, 0.15f, 0.10f, 0.07f};
     steel.youngPa = 2.0e11f;
+    steel.stopWeight = 0.09f; // fit to reference steel spheres of 0.2 and 0.6 m
     registerMaterial(steel);
 
     // 3: sheet_metal (Sheet — dense Chladni plate + nonlinear buckling shimmer)
     AudioMaterialDesc sheet = steel;
+    sheet.stopWeight = 0.0f; // hollow: its panels ring, it does not stop as a solid
     sheet.name = "sheet_metal";
     sheet.archetype = AudioMaterialArchetype::Sheet;
     sheet.hardness = 0.88f;
@@ -445,6 +448,7 @@ void AudioMaterialLibrary::initBuiltins() {
     glass.modeDecays = {0.58f, 0.42f, 0.30f, 0.22f, 0.15f, 0.10f, 0.07f, 0.05f};
     glass.modeGains  = {0.68f, 0.54f, 0.40f, 0.30f, 0.20f, 0.14f, 0.09f, 0.06f};
     glass.youngPa = 7.0e10f;
+    glass.stopWeight = 0.6f; // fit to reference glass spheres of 0.2 and 0.6 m
     registerMaterial(glass);
 
     // 5: wood (Modal — warm hollow resonant knock)
@@ -469,6 +473,7 @@ void AudioMaterialLibrary::initBuiltins() {
     wood.modeGains  = {0.72f, 0.48f, 0.30f, 0.18f, 0.10f, 0.06f, 0.035f, 0.02f};
     wood.youngPa = 1.25e10f; // oak, crushing past 30 MPa
     wood.yieldPa = 3.0e7f;
+    wood.stopWeight = 0.12f; // fit to reference oak spheres of 0.2 and 0.6 m
     registerMaterial(wood);
 
     // 6: asphalt (Masonry — dark gravelly thud)
@@ -541,6 +546,9 @@ uint16_t AudioMaterialLibrary::registerMaterial(const AudioMaterialDesc& desc) {
     calibrated_.push_back(0);
     revision_.push_back(0);
     pendingGain_.emplace_back();
+    stopLevels_.emplace_back();
+    stopLevelsReady_.push_back(0);
+    pendingStopLevels_.emplace_back();
     byName_[desc.name] = id;
     startCalibration(id);
     return id;
@@ -615,6 +623,7 @@ void AudioMaterialLibrary::startCalibration(uint16_t id) {
                                   buildBodyTrigger(id, 1.0f, dynamics::BodyShape::Box, materials_[id].hardness, 1),
                                   materials_[id].loudnessDb)
                            .share();
+    startStopLevels(id);
 }
 
 void AudioMaterialLibrary::ensureCalibrated(uint16_t id) const {
@@ -669,7 +678,8 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
                                                               dynamics::BodyShape shape,
                                                               float contactHardness,
                                                               uint32_t seed,
-                                                              float massKg) const {
+                                                              float massKg,
+                                                              bool levelled) const {
     broaudio::SynthTrigger t;
     t.seed = seed;
     t.jitter = false;
@@ -689,11 +699,9 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     // elastic; past the yield pressure (yieldPa, or the floor's 120 MPa if lower) it
     // loads as a linear spring of stiffness pi * py * R (Thornton) for a quarter period,
     // and unloads elastically.
-    // Only a compact body (sphere, box, capsule) meets the floor with its whole mass behind
-    // the contact; a slab, rod or mesh strikes with an edge or a span that rings.
-    const bool compact = shape == dynamics::BodyShape::Sphere || shape == dynamics::BodyShape::Box ||
-                         shape == dynamics::BodyShape::Capsule;
-    const bool stopHeard = massKg > 0.0f && m.stopWeight > 0.0f && compact;
+    const bool stopHeard = hearsStop(materialId, shape, massKg);
+    // Its impact outputs (modes, click, stop) are scaled together to the static voice's level.
+    const float makeup = stopHeard && levelled ? stopMakeup(materialId, sizeMetres, massKg) : 1.0f;
     float contact = 0.0f;
     if (stopHeard) {
         const float R = 0.5f * sz;
@@ -794,7 +802,7 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
         const char* stopIn = m.archetype == AudioMaterialArchetype::Masonry ? "out.inputs.7.weight"
                            : m.archetype == AudioMaterialArchetype::Modal   ? "out.inputs.5.weight"
                                                                              : "out.inputs.6.weight";
-        pushParam(g, t, stopIn, m.stopWeight);
+        pushParam(g, t, stopIn, m.stopWeight * makeup);
     }
 
     const auto shapeMul = shapeRatioMultipliers(shape);
@@ -820,8 +828,8 @@ broaudio::SynthTrigger AudioMaterialLibrary::buildBodyTrigger(uint16_t materialI
     // The click is weighed the same way at its own corner.
     const float fT = stopHeard ? 2.0f * freq * contact : 0.0f;
     const float cT = stopHeard ? 2.0f * transientCut * contact : 0.0f;
-    pushParam(g, t, "out.inputs.0.weight", m.modalWeight / (1.0f + fT * fT));
-    pushParam(g, t, "out.inputs.1.weight", m.transientWeight / (1.0f + cT * cT));
+    pushParam(g, t, "out.inputs.0.weight", makeup * m.modalWeight / (1.0f + fT * fT));
+    pushParam(g, t, "out.inputs.1.weight", makeup * m.transientWeight / (1.0f + cT * cT));
 
     // Archetype-specific synthesis controls (ignored cleanly where not present).
     const float nl = std::clamp(m.nonlinearity, 0.0f, 4.0f);
