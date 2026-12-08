@@ -160,6 +160,15 @@ bool readVec3(ev::Value v, float out[3]) {
     return true;
 }
 
+bool readVec3d(ev::Value v, double out[3]) {
+    if (!ev::toBool(v) || !ev::isObject(v)) return false;
+    ev::Persistent vp(v);
+    out[0] = ev::toDouble(ev::getElement(vp.get(), 0));
+    out[1] = ev::toDouble(ev::getElement(vp.get(), 1));
+    out[2] = ev::toDouble(ev::getElement(vp.get(), 2));
+    return true;
+}
+
 bool readQuat(ev::Value v, float out[4]) {
     if (!ev::toBool(v) || !ev::isObject(v)) {
         out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
@@ -283,12 +292,14 @@ ev::Value HostDynamicsWorld::pose(int32_t body) {
 
 void HostDynamicsWorld::setPose(int32_t body, ev::Value poseVal) {
     World* w = worldOf(worldId);
-    const std::vector<float> pv = readF32List(poseVal, "setPose");
-    if (!w || pv.size() < 7) return;
-    bro::dynamics::Pose p;
-    for (int i = 0; i < 3; ++i) p.p[i] = pv[i];
-    for (int i = 0; i < 4; ++i) p.q[i] = pv[3 + i];
-    w->setPose(rawId(body), p);
+    if (!w || !ev::isObject(poseVal)) return;
+    ev::Persistent vp(poseVal);
+    const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(vp.get(), "length"))));
+    if (len < 7) return;
+    bro::dynamics::PoseD p;
+    for (int i = 0; i < 3; ++i) p.p[i] = ev::toDouble(ev::getElement(vp.get(), i));
+    for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 3 + i)));
+    w->setPoseD(rawId(body), p);
 }
 
 ev::Value HostDynamicsWorld::velocity(int32_t body) {
@@ -506,6 +517,15 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::raycast>("raycast")
         .method<&W::moveCapsule>("moveCapsule")
         .method<&W::collideCapsule>("collideCapsule")
+        .method<&W::addKernelField>("addKernelField")
+        .method<&W::updateKernelField>("updateKernelField")
+        .method<&W::sampleField>("sampleField")
+        .method<&W::sampleFieldNormal>("sampleFieldNormal")
+        .method<&W::sampleFieldBatch>("sampleFieldBatch")
+        .method<&W::addInstanceTable>("addInstanceTable")
+        .method<&W::updateInstanceTable>("updateInstanceTable")
+        .method<&W::setInstanceActive>("setInstanceActive")
+        .method<&W::syncInstances>("syncInstances")
         .prop<&W::countsGet>("counts")
         .method<&W::addStructure>("addStructure")
         .install()

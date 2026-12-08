@@ -312,6 +312,7 @@ if("remote" IN_LIST BRO_ENABLED_PACKS)
 endif()
 set(BROAUDIO_WITH_BROKERNEL  ON CACHE BOOL "Enable brokernel DSP support in broaudio" FORCE)
 set(BROIMAGE_WITH_BROKERNEL  ON CACHE BOOL "Enable brokernel filter support in broimage" FORCE)
+set(BOX3D_DOUBLE_PRECISION   ON CACHE BOOL "Enable double precision for large worlds in Box3D" FORCE)
 
 add_subdirectory(third_party)
 

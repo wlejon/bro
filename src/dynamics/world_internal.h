@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::dynamics {
@@ -132,6 +133,9 @@ inline void putPos(float* out, const b3Pos& p) {
 
 }  // namespace world_detail
 
+struct FieldState;
+struct InstanceTableState;
+
 struct World::Impl {
     b3WorldId world = b3_nullWorldId;
     b3BodyId ground = b3_nullBodyId;  // what a joint to the world itself is made to
@@ -140,6 +144,9 @@ struct World::Impl {
     std::vector<std::uint32_t> freeBodies, freeJoints;
     std::vector<std::uint32_t> fresh;  // the moving bodies made since the last step
     std::vector<std::unique_ptr<Structure>> structures;
+    std::vector<std::shared_ptr<FieldState>> fields;
+    std::vector<std::shared_ptr<InstanceTableState>> instanceTables;
+    mutable std::uint64_t bridgeTick = 0;
     std::vector<Moved> moved;
     std::vector<std::uint32_t> broken;
     std::vector<Touch> touched;
@@ -196,7 +203,8 @@ struct World::Impl {
         b3BodyDef bd = b3DefaultBodyDef();
         fixed = fixed || (!d.kinematic && !(d.mass > 0.0f));
         bd.type = fixed ? b3_staticBody : d.kinematic ? b3_kinematicBody : b3_dynamicBody;
-        bd.position = b3Pos{d.pose.p[0], d.pose.p[1], d.pose.p[2]};
+        bd.position = d.hasPosD ? b3Pos{d.posD[0], d.posD[1], d.posD[2]}
+                                : b3Pos{d.pose.p[0], d.pose.p[1], d.pose.p[2]};
         bd.rotation = world_detail::quat(d.pose.q);
         bd.linearVelocity = world_detail::v3(d.velocity);
         bd.angularVelocity = world_detail::v3(d.angular);
@@ -271,6 +279,58 @@ struct World::Impl {
         r.id = b3_nullJointId;
         freeJoints.push_back(j);
         jointCount--;
+    }
+
+    std::uint32_t allocVirtualStaticSlot(const BodyDesc& d, float extentSize) {
+        std::uint32_t slot;
+        if (!freeBodies.empty()) {
+            slot = freeBodies.back();
+            freeBodies.pop_back();
+        } else {
+            slot = static_cast<std::uint32_t>(bodies.size());
+            bodies.emplace_back();
+        }
+        world_detail::BodyRec& r = bodies[slot];
+        r.id = b3_nullBodyId;
+        r.alive = true;
+        r.fixed = true;
+        r.layers = d.layers;
+        r.structure = kWorld;
+        r.shape = BodyShape::Mesh;
+        r.extentSize = extentSize;
+        r.material = d.material;
+        r.mesh = nullptr;
+        r.heightField = nullptr;
+        r.joints.clear();
+        bodyCount++;
+        return slot;
+    }
+
+    void destroyFields();
+    void destroyInstanceTables();
+    void destroyBridges() {
+        destroyFields();
+        destroyInstanceTables();
+    }
+    void removeFieldForBody(std::uint32_t body);
+    void removeTableForBody(std::uint32_t body);
+    void removeBridgeForBody(std::uint32_t body) {
+        removeFieldForBody(body);
+        removeTableForBody(body);
+    }
+    void ensureFieldsForAABB(const double min[3], const double max[3], std::uint32_t mask, std::uint64_t tick) const;
+    void ensureTablesForAABB(const double min[3], const double max[3], std::uint32_t mask, std::uint64_t tick) const;
+    void ensureBridgesForAABB(const double min[3], const double max[3], std::uint32_t mask) const {
+        const std::uint64_t tick = ++bridgeTick;
+        if (!fields.empty()) ensureFieldsForAABB(min, max, mask, tick);
+        if (!instanceTables.empty()) ensureTablesForAABB(min, max, mask, tick);
+    }
+    void ensureBridgesForAwakeBodies(float dt);
+    void raycastFields(const double origin[3], const double dirUnit[3], std::uint32_t mask, RayHitD& best) const;
+    void raycastTables(const double origin[3], const double dirUnit[3], std::uint32_t mask, RayHitD& best) const;
+    void raycastBridges(const double origin[3], const double dirUnit[3], std::uint32_t mask, RayHitD& best) const {
+        if (!instanceTables.empty()) raycastTables(origin, dirUnit, mask, best);
+        if (!fields.empty()) raycastFields(origin, dirUnit, mask, best);
     }
 };
 

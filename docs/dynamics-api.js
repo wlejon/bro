@@ -351,7 +351,7 @@ class World {
      * @param {number[]} direction
      * @param {number} [maxDistance=1000]
      * @param {number} [mask]
-     * @returns {{body: number, point: number[], normal: number[], distance: number}|null}
+     * @returns {{body: number, instance: number, point: number[], normal: number[], distance: number}|null}
      */
     raycast(origin, direction, maxDistance, mask) {}
 
@@ -395,6 +395,77 @@ class World {
      * @returns {{normal: number[], point: number[], body: number}[]}
      */
     collideCapsule(position, capsule, mask) {}
+
+    /**
+     * Registers a procedural `@cpu` `bro.kernel` field collider (`domain: 'plane'` for
+     * `y = f(x, z)`, or `'sphere'` for `r = radius + f(dx, dy, dz)`). Materializes local
+     * static Box3D patches lazily around awake bodies and capsule movers, and marches
+     * rays analytically in C++ without JS crossings.
+     * @param {{kernel: object|Function, args?: any[], domain?: 'plane'|'sphere', radius?: number,
+     *          cell?: number, patchCells?: number, maxPatches?: number, minHeight?: number,
+     *          maxHeight?: number, friction?: number, restitution?: number, layers?: number,
+     *          mask?: number, material?: string}} o
+     * @returns {number} the field body id
+     */
+    addKernelField(o) {}
+
+    /**
+     * Replaces a kernel field's sampler and/or invalidates cached patches (globally, or
+     * within `radius` metres of `center`), waking nearby dynamic bodies.
+     * @param {number} body
+     * @param {{kernel?: object|Function, args?: any[], center?: number[], radius?: number}} o
+     */
+    updateKernelField(body, o) {}
+
+    /**
+     * Evaluates a registered kernel field directly in C++ (`(body, x, z)` or `(body, [x, y, z])`).
+     * @returns {number}
+     */
+    sampleField(body, a, b) {}
+
+    /**
+     * Outward unit surface normal of a registered kernel field at `at` (`[x, z]` or `[x, y, z]`).
+     * @returns {number[]}
+     */
+    sampleFieldNormal(body, at, step) {}
+
+    /**
+     * Evaluates `out.length` coordinates (`2 * N` for `'plane'`, `3 * N` for `'sphere'`) in one C++ batch.
+     * @param {number} body
+     * @param {Float64Array|Float32Array} coords
+     * @param {Float64Array|Float32Array} out
+     * @returns {Float64Array|Float32Array}
+     */
+    sampleFieldBatch(body, coords, out) {}
+
+    /**
+     * Registers bulk static colliders backed by a native double-precision AABB BVH and
+     * lazy Box3D body cache (`shape`: `'box'` 10/row, `'yawBox'` 7/row, `'sphere'` 4/row,
+     * `'capsule'` 7/row). Raycasts return `{ body, instance, ... }`.
+     * @param {{shape?: 'box'|'yawBox'|'sphere'|'capsule', data: Float32Array|Float64Array|object,
+     *          count?: number, layers?: number, mask?: number, friction?: number,
+     *          restitution?: number, material?: string, maxCached?: number}} o
+     * @returns {number} the table body id
+     */
+    addInstanceTable(o) {}
+
+    /** Replaces an instance table's rows and rebuilds its BVH. */
+    updateInstanceTable(body, o) {}
+
+    /** Enables or disables one instance in an instance table in O(1). */
+    setInstanceActive(body, index, active) {}
+
+    /**
+     * Writes `bodies`' poses directly in C++ into a `bro.scene` `InstancedMesh`, a
+     * `KernelBuffer`, or a `Float32Array` (`format`: `'instance16'` | `'pose8'` | `'pose7'`),
+     * subtracting optional double-precision `origin` before float32 conversion.
+     * @param {Int32Array|number[]} bodies
+     * @param {object|Float32Array} target
+     * @param {{format?: 'instance16'|'pose8'|'pose7', origin?: number[], scale?: number|number[],
+     *          scales?: Float32Array|number[], colors?: Float32Array|number[], byteOffset?: number}} [options]
+     * @returns {number} count written
+     */
+    syncInstances(bodies, target, options) {}
 
     /**
      * Its bodies and joints, the bodies awake, and the last step's wall time

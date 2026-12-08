@@ -30,6 +30,11 @@ struct Pose {
     float q[4] = {0, 0, 0, 1};  // x y z w
 };
 
+struct PoseD {
+    double p[3] = {0, 0, 0};
+    float q[4] = {0, 0, 0, 1};  // x y z w
+};
+
 enum class BodyShape : std::uint8_t {
     Box = 0,
     Slab = 1,
@@ -57,6 +62,8 @@ struct ContactState {
 
 struct BodyDesc {
     Pose pose;
+    double posD[3] = {0, 0, 0};
+    bool hasPosD = false;      // when true, double-precision posD overrides pose.p
     float mass = 1.0f;         // 0: fixed in place
     float friction = 0.6f;
     float restitution = 0.0f;
@@ -94,15 +101,31 @@ struct Hit {
 struct RayHit {
     bool hit = false;
     std::uint32_t body = 0;
+    std::int32_t instance = -1;  // instance index for InstanceTable hits, else -1
     float point[3] = {0, 0, 0};
     float normal[3] = {0, 0, 0};
     float distance = 0;
+};
+
+struct RayHitD {
+    bool hit = false;
+    std::uint32_t body = 0;
+    std::int32_t instance = -1;
+    double point[3] = {0, 0, 0};
+    float normal[3] = {0, 0, 0};
+    double distance = 0;
 };
 
 // A surface a capsule mover touches: its outward normal, the nearest point of it, and whose.
 struct MoverPlane {
     float normal[3] = {0, 0, 0};
     float point[3] = {0, 0, 0};
+    std::uint32_t body = 0;
+};
+
+struct MoverPlaneD {
+    float normal[3] = {0, 0, 0};
+    double point[3] = {0, 0, 0};
     std::uint32_t body = 0;
 };
 
@@ -117,6 +140,50 @@ struct MoveResult {
     float position[3] = {0, 0, 0};
     float velocity[3] = {0, 0, 0};       // the velocity given, less what goes into what it touches
     std::vector<MoverPlane> planes;      // what it touches where it ends (within 2 cm)
+};
+
+struct MoveResultD {
+    double position[3] = {0, 0, 0};
+    float velocity[3] = {0, 0, 0};
+    std::vector<MoverPlaneD> planes;
+};
+
+enum class FieldDomain : std::uint8_t {
+    Plane = 0,   // y = f(x, z)
+    Sphere = 1,  // r = radius + f(dx, dy, dz) for unit direction (dx, dy, dz)
+};
+
+class FieldSampler {
+public:
+    virtual ~FieldSampler() = default;
+    virtual double eval2(double x, double z) const noexcept = 0;
+    virtual double eval3(double x, double y, double z) const noexcept = 0;
+    virtual void evalBatch2(const double* xz, std::size_t count, double* out) const noexcept = 0;
+    virtual void evalBatch3(const double* xyz, std::size_t count, double* out) const noexcept = 0;
+};
+
+struct FieldDesc {
+    BodyDesc body;
+    FieldDomain domain = FieldDomain::Plane;
+    double radius = 0.0;
+    float cell = 2.0f;
+    int patchCells = 16;
+    int maxPatches = 192;
+    float minHeight = -1000.0f;
+    float maxHeight = 20000.0f;
+};
+
+enum class InstanceShape : std::uint8_t {
+    Box = 0,     // 10 values: px, py, pz, qx, qy, qz, qw, hx, hy, hz
+    YawBox = 1,  // 7 values:  px, py, pz, yaw, hx, hy, hz
+    Sphere = 2,  // 4 values:  px, py, pz, radius
+    Capsule = 3, // 7 values:  ax, ay, az, bx, by, bz, radius
+};
+
+enum class InstanceFormat : std::uint8_t {
+    Instance16 = 0,  // 3x4 row-major affine + RGBA tint (InstancedMeshNode canonical)
+    Pose8 = 1,       // px, py, pz, awake(1/0), qx, qy, qz, qw
+    Pose7 = 2,       // px, py, pz, qx, qy, qz, qw
 };
 
 struct Bounds {
@@ -255,7 +322,9 @@ public:
     bool stepping() const;
 
     Pose pose(std::uint32_t body) const;
+    PoseD poseD(std::uint32_t body) const;
     void setPose(std::uint32_t body, const Pose& pose);
+    void setPoseD(std::uint32_t body, const PoseD& pose);
     void velocity(std::uint32_t body, float linear[3], float angular[3]) const;
     void setVelocity(std::uint32_t body, const float linear[3], const float angular[3]);
     void applyImpulse(std::uint32_t body, const float impulse[3], const float at[3]);
@@ -264,6 +333,7 @@ public:
     float mass(std::uint32_t body) const;
     // A kinematic body, given the velocity that has it at the pose a step of dt from now.
     void moveTo(std::uint32_t body, const Pose& pose, float dt);
+    void moveToD(std::uint32_t body, const PoseD& pose, float dt);
     void wake(std::uint32_t body);
     // The layers a body is on and the layers it touches, from now (every shape of it).
     void setFilter(std::uint32_t body, std::uint32_t layers, std::uint32_t mask);
@@ -318,6 +388,7 @@ public:
 
     // The nearest body on the layers of mask along a ray; dir need not be unit.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const;
+    RayHitD raycastD(const double origin[3], const double dir[3], double maxDistance, std::uint32_t mask) const;
 
     // A kinematic capsule moved by `translation` from `position` among the bodies on the layers
     // of mask: it slides along what it meets rather than entering it, and is pushed out of
@@ -326,8 +397,30 @@ public:
     // a wall. No up is assumed: the capsule may lie at any tilt.
     MoveResult moveCapsule(const float position[3], const Capsule& c, const float translation[3],
                            const float velocity[3], std::uint32_t mask, int iterations = 5) const;
+    MoveResultD moveCapsuleD(const double position[3], const Capsule& c, const double translation[3],
+                             const float velocity[3], std::uint32_t mask, int iterations = 5) const;
     // What a capsule at `position` touches (the surfaces within 2 cm of it), without moving it.
     std::vector<MoverPlane> collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const;
+    std::vector<MoverPlaneD> collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const;
+
+    // Procedural @cpu field collider (Plane heightfield or Sphere radial elevation).
+    std::uint32_t addField(const FieldDesc& d, std::shared_ptr<const FieldSampler> sampler);
+    void updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> sampler,
+                     const double* invalidateCenter = nullptr, double invalidateRadius = -1.0);
+    double sampleField(std::uint32_t body, const double coords[3]) const;
+    void sampleFieldNormal(std::uint32_t body, const double coords[3], double step, float outNormal[3]) const;
+    void sampleFieldBatch(std::uint32_t body, const double* coords, std::size_t count, double* out) const;
+
+    // Bulk static instance collider table backed by a native double-precision BVH and LRU Box3D cache.
+    std::uint32_t addInstanceTable(const BodyDesc& d, InstanceShape shape, const double* rows,
+                                   std::size_t count, int maxCachedBodies = 512);
+    void updateInstanceTable(std::uint32_t body, InstanceShape shape, const double* rows, std::size_t count);
+    void setInstanceActive(std::uint32_t body, std::uint32_t index, bool active);
+
+    // Bulk pose exporter into InstancedMesh / KernelBuffer / Float32Array staging memory.
+    std::size_t writeInstances(const std::uint32_t* bodies, std::size_t count, InstanceFormat fmt,
+                               const double origin[3], const float* scales, std::size_t scaleStride,
+                               const float* colors, std::size_t colorStride, float* out) const;
 
     // The fixed bodies on the layers of mask: their boxes, hulls and meshes as triangles
     // in the world (appended; indices into xyz / 3), and each one's bounds.

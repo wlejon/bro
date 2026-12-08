@@ -27,7 +27,7 @@ for (let i = 1; i <= 600; i++) {
 }
 w.destroy();
 
-assert(at[100] === '238d0f71', 'the wall at step 100: ' + at[100]);
-assert(at[300] === '1a5778b', 'the wall at step 300: ' + at[300]);
-assert(at[600] === '3b215e90', 'the wall at step 600: ' + at[600]);
+assert(at[100] === '562c4942', 'the wall at step 100: ' + at[100]);
+assert(at[300] === '77eca5d4', 'the wall at step 300: ' + at[300]);
+assert(at[600] === '5df7b192', 'the wall at step 600: ' + at[600]);
 console.log('test_same_everywhere: PASS ' + at[600]);

@@ -41,6 +41,7 @@ std::vector<int32_t> readI32List(bronze::embed::Value v, const char* what);
 double readNumProp(bronze::embed::Value obj, const char* key, double fallback);
 int32_t readIntProp(bronze::embed::Value obj, const char* key, int32_t fallback);
 bool readVec3(bronze::embed::Value v, float out[3]);
+bool readVec3d(bronze::embed::Value v, double out[3]);
 bool readQuat(bronze::embed::Value v, float out[4]);
 uint32_t parseLayers(bronze::embed::Value obj);
 uint32_t parseMask(bronze::embed::Value obj);
@@ -158,6 +159,16 @@ struct HostDynamicsWorld {
                                      std::optional<bronze::embed::Value> velocity, std::optional<int32_t> mask);
     bronze::embed::Value collideCapsule(bronze::embed::Value position, bronze::embed::Value capsule,
                                         std::optional<int32_t> mask);
+    int32_t addKernelField(bronze::embed::Value o);
+    void updateKernelField(int32_t body, bronze::embed::Value o);
+    double sampleField(int32_t body, bronze::embed::Value a, std::optional<double> b);
+    bronze::embed::Value sampleFieldNormal(int32_t body, bronze::embed::Value at, std::optional<double> step);
+    bronze::embed::Value sampleFieldBatch(int32_t body, bronze::embed::Value coords, bronze::embed::Value out);
+    int32_t addInstanceTable(bronze::embed::Value o);
+    void updateInstanceTable(int32_t body, bronze::embed::Value o);
+    void setInstanceActive(int32_t body, int32_t index, bool active) noexcept;
+    int32_t syncInstances(bronze::embed::Value bodies, bronze::embed::Value target,
+                          std::optional<bronze::embed::Value> options);
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
 };

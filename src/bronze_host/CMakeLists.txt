@@ -183,6 +183,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_audio_acoustics.cpp
     native_dynamics.cpp
     native_dynamics_bodies.cpp
+    native_dynamics_bridges.cpp
     native_dynamics_struct.cpp
     native_dynamics_solid.cpp
     native_scene_nodes.cpp

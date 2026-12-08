@@ -3480,7 +3480,9 @@ declare class World {
   addCylinder(...args: any[]): any;
   addHeightField(...args: any[]): any;
   addHull(...args: any[]): any;
+  addInstanceTable(...args: any[]): any;
   addJoint(...args: any[]): any;
+  addKernelField(...args: any[]): any;
   addMesh(...args: any[]): any;
   addSphere(...args: any[]): any;
   addStructure(...args: any[]): any;
@@ -3505,8 +3507,12 @@ declare class World {
   raycast(...args: any[]): any;
   removeBody(...args: any[]): any;
   removeJoint(...args: any[]): any;
+  sampleField(...args: any[]): any;
+  sampleFieldBatch(...args: any[]): any;
+  sampleFieldNormal(...args: any[]): any;
   setFilter(...args: any[]): any;
   setGravity(...args: any[]): any;
+  setInstanceActive(...args: any[]): any;
   setJointLimits(...args: any[]): any;
   setJointMotor(...args: any[]): any;
   setJointRotation(...args: any[]): any;
@@ -3517,7 +3523,10 @@ declare class World {
   step(...args: any[]): any;
   stepAsync(...args: any[]): any;
   stepping(...args: any[]): any;
+  syncInstances(...args: any[]): any;
   touched(...args: any[]): any;
+  updateInstanceTable(...args: any[]): any;
+  updateKernelField(...args: any[]): any;
   velocity(...args: any[]): any;
   wake(...args: any[]): any;
   [key: string]: any;

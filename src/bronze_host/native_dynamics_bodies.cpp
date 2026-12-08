@@ -34,7 +34,12 @@ bro::dynamics::BodyDesc parseBodyDesc(const char* what, ev::Value obj, const flo
 
     bro::dynamics::BodyDesc d;
     d.pose.p[0] = 0.0f; d.pose.p[1] = 0.0f; d.pose.p[2] = 0.0f;
-    readVec3(ev::getProperty(op.get(), "position"), d.pose.p);
+    if (readVec3d(ev::getProperty(op.get(), "position"), d.posD)) {
+        d.hasPosD = true;
+        d.pose.p[0] = static_cast<float>(d.posD[0]);
+        d.pose.p[1] = static_cast<float>(d.posD[1]);
+        d.pose.p[2] = static_cast<float>(d.posD[2]);
+    }
     readQuat(ev::getProperty(op.get(), "rotation"), d.pose.q);
     d.velocity[0] = 0.0f; d.velocity[1] = 0.0f; d.velocity[2] = 0.0f;
     readVec3(ev::getProperty(op.get(), "velocity"), d.velocity);
@@ -92,12 +97,18 @@ ev::Value vec3Value(const float v[3]) {
     return a.build();
 }
 
-ev::Value planesValue(const std::vector<bro::dynamics::MoverPlane>& planes) {
+ev::Value vec3dValue(const double v[3]) {
+    ev::ArrayBuilder a;
+    for (int i = 0; i < 3; ++i) a.push(v[i]);
+    return a.build();
+}
+
+ev::Value planesValue(const std::vector<bro::dynamics::MoverPlaneD>& planes) {
     ev::ArrayBuilder arr;
     for (const auto& p : planes) {
         ev::ObjectBuilder o;
         o.set("normal", vec3Value(p.normal));
-        o.set("point", vec3Value(p.point));
+        o.set("point", vec3dValue(p.point));
         o.set("body", p.body == 0xFFFFFFFFu ? -1.0 : static_cast<double>(p.body));
         arr.push(o.build());
     }
@@ -430,41 +441,43 @@ ev::Value HostDynamicsWorld::jointState(int32_t joint) {
 ev::Value HostDynamicsWorld::raycast(ev::Value origin, ev::Value direction,
                                      std::optional<double> maxDistance, std::optional<int32_t> mask) {
     ev::Persistent orgP(origin), dirP(direction);
-    float ray[6] = {0, 0, 0, 0, 0, 0};
-    readVec3(orgP.get(), ray);
-    readVec3(dirP.get(), ray + 3);
+    double o[3] = {0, 0, 0}, d[3] = {0, 0, 0};
+    readVec3d(orgP.get(), o);
+    readVec3d(dirP.get(), d);
     World* w = worldOf(worldId);
     if (!w) return ev::null();
-    const bro::dynamics::RayHit h = w->raycast(
-        ray, ray + 3, static_cast<float>(maxDistance.value_or(1000.0)),
+    const bro::dynamics::RayHitD h = w->raycastD(
+        o, d, maxDistance.value_or(1000.0),
         static_cast<std::uint32_t>(mask.value_or(-1)));
     if (!h.hit) return ev::null();
     ev::ArrayBuilder pt, norm;
     for (int i = 0; i < 3; ++i) {
-        pt.push(static_cast<double>(h.point[i]));
+        pt.push(h.point[i]);
         norm.push(static_cast<double>(h.normal[i]));
     }
-    ev::ObjectBuilder o;
-    o.set("body", static_cast<double>(static_cast<float>(h.body)));
-    o.set("point", pt.build());
-    o.set("normal", norm.build());
-    o.set("distance", static_cast<double>(h.distance));
-    return o.build();
+    ev::ObjectBuilder out;
+    out.set("body", static_cast<double>(h.body));
+    out.set("instance", static_cast<double>(h.instance));
+    out.set("point", pt.build());
+    out.set("normal", norm.build());
+    out.set("distance", h.distance);
+    return out.build();
 }
 
 ev::Value HostDynamicsWorld::moveCapsule(ev::Value position, ev::Value capsule, ev::Value translation,
                                          std::optional<ev::Value> velocity, std::optional<int32_t> mask) {
     ev::Persistent posP(position), capP(capsule), trP(translation);
-    float p[3] = {0, 0, 0}, t[3] = {0, 0, 0}, v[3] = {0, 0, 0};
-    readVec3(posP.get(), p);
-    readVec3(trP.get(), t);
+    double p[3] = {0, 0, 0}, t[3] = {0, 0, 0};
+    float v[3] = {0, 0, 0};
+    readVec3d(posP.get(), p);
+    readVec3d(trP.get(), t);
     if (velocity) readVec3(*velocity, v);
     const bro::dynamics::Capsule cap = readCapsule(capP.get());
     World* w = worldOf(worldId);
     if (!w) return ev::null();
-    const bro::dynamics::MoveResult r = w->moveCapsule(p, cap, t, v, static_cast<std::uint32_t>(mask.value_or(-1)));
+    const bro::dynamics::MoveResultD r = w->moveCapsuleD(p, cap, t, v, static_cast<std::uint32_t>(mask.value_or(-1)));
     ev::ObjectBuilder o;
-    o.set("position", vec3Value(r.position));
+    o.set("position", vec3dValue(r.position));
     o.set("velocity", vec3Value(r.velocity));
     o.set("planes", planesValue(r.planes));
     return o.build();
@@ -472,12 +485,12 @@ ev::Value HostDynamicsWorld::moveCapsule(ev::Value position, ev::Value capsule, 
 
 ev::Value HostDynamicsWorld::collideCapsule(ev::Value position, ev::Value capsule, std::optional<int32_t> mask) {
     ev::Persistent posP(position), capP(capsule);
-    float p[3] = {0, 0, 0};
-    readVec3(posP.get(), p);
+    double p[3] = {0, 0, 0};
+    readVec3d(posP.get(), p);
     const bro::dynamics::Capsule cap = readCapsule(capP.get());
     World* w = worldOf(worldId);
     if (!w) return ev::null();
-    return planesValue(w->collideCapsule(p, cap, static_cast<std::uint32_t>(mask.value_or(-1))));
+    return planesValue(w->collideCapsuleD(p, cap, static_cast<std::uint32_t>(mask.value_or(-1))));
 }
 
 }  // namespace bro::bronze_host::dynamics_detail
