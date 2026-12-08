@@ -956,7 +956,9 @@ A long-lived headless server (`bro.net.host`) should loop `for (;;) { advanceTim
 `location.reload()` is deferred (coalescing within a frame, tearing down timers/listeners, and re-running in a fresh realm):
 
 - **In an `<iframe>`**: queues an iframe rebuild drained at the engine safe point (`flush()`), observable within the same script.
-- **In the top-level document**: tears down and rebuilds the app realm between evaluation units (after boot, after each `-e`, or after a script file finishes). Test top-level reloads with a second script argument or a child `bro-headless` process (`tests/engine/test_location_reload_toplevel.js`).
+- **In the top-level document**: tears down and rebuilds the app realm between evaluation units (after boot, after the `-e` expressions, which run as one unit joined in order, or after a script file finishes). Test top-level reloads with a second script argument or a child `bro-headless` process (`tests/engine/test_location_reload_toplevel.js`).
+
+Under `runFrames` the source watcher runs as a window's does ([hot-reload.md](hot-reload.md)). A reload it asks for lands inside the frames of `-e` expressions, but while a script file runs it waits for the script to return, since it would unload the app modules the script imported while the script still runs them (`tests/app/test_reload_under_script.js`).
 
 ## Notes
 

@@ -378,6 +378,11 @@ public:
     /// a source change the watcher saw, or the `system_reload_app` action (F5).
     void requestAppReload();
     bool processPendingAppReload();
+    /// Headless: the driver is running a script file. Its frames (runFrames)
+    /// leave a requested reload pending for the driver to take when the
+    /// script returns, since the script's imports of the app's modules would
+    /// be unloaded under it.
+    void setDriverScriptRunning(bool on) { driverScriptRunning_ = on; }
     std::vector<uint8_t> captureIframe(dom::Element* el, int& outW, int& outH);
 
     void onFrame(std::function<void(double dtMs)> cb) {

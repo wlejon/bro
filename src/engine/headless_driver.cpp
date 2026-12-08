@@ -426,7 +426,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 bro::bronze_host::installWebHostGlobals(*engine);
             }
             bro::bronze_host::hostStartGcHelpers();
+            engine->setDriverScriptRunning(true);
             bool ok = bro::bronze_host::evalScriptFile(*engine, scriptPath);
+            engine->setDriverScriptRunning(false);
             drainAppReloads();
             if (!ok || bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) {
                 exitCode = 1;

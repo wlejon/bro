@@ -540,6 +540,7 @@ private:
     bool handleGlobalHotkey(int keycode, int mod, bool repeat);
 
     bool pendingAppReload_ = false;
+    bool driverScriptRunning_ = false;   // setDriverScriptRunning
     bool watchSources_ = true;
     std::unique_ptr<SourceWatcher> sourceWatcher_;  // the edit loop's (source_watcher.h)
     // A page initAppRealm parses instead of index.html, with no scripts or

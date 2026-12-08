@@ -387,7 +387,10 @@ void Engine::windowedFrame(bool modal) {
         }
 
         pollAppWatcher(util::currentTimeMs());
-        if (pendingAppReload_) {
+        // Inside a headless script file's runFrames the reload waits for the
+        // script to return: it would unload the app modules the script
+        // imported while the script still runs them (setDriverScriptRunning).
+        if (pendingAppReload_ && !driverScriptRunning_) {
             // The reload tears down what the raster worker reads, so it runs
             // against a quiescent worker. Waiting for it here, rather than
             // only reloading on a frame that happens to find it idle, is what
