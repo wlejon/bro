@@ -712,6 +712,8 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     if (audioEngine_) {
         audioEngine_->shutdown();
         audioEngine_.reset();
+        // Its voices and buses went with it.
+        if (worldAudio_) worldAudio_->audioEngineReplaced();
     }
     audioEngine_ = std::make_unique<broaudio::Engine>();
     broaudio::AudioDeviceConfig cfg = audioDeviceConfig();

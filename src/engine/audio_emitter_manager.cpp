@@ -838,6 +838,16 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     }
 }
 
+void WorldAudio::audioEngineReplaced() {
+    voicePool_.clear();
+    clusters_.clear();
+    freeClusterPbs_.clear();
+    for (auto& [id, e] : emitters_) e.voiceSlot = -1;
+    if (acoustics_) acoustics_->reset();
+    busesInit_ = false;
+    stats_.busImpacts = stats_.busContinuous = stats_.busFracture = stats_.busClusters = stats_.busReverb = 0;
+}
+
 void WorldAudio::shutdown(broaudio::Engine* audio) {
     if (audio) {
         for (const VoiceSlot& s : voicePool_) {

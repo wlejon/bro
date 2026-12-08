@@ -139,6 +139,10 @@ public:
     // Per-frame engine tick (called from Engine::frame and headless pump).
     void tick(broaudio::Engine* audio, AudioTimeline& timeline, double simTimeSec, float dtSec);
 
+    // The audio engine was replaced (headless runFrames({ realAudio })): every playback and
+    // bus id held is the old engine's. Forget them; emitters stay and take new voices.
+    void audioEngineReplaced();
+
     // Release all audio playbacks on engine teardown.
     void shutdown(broaudio::Engine* audio);
 
