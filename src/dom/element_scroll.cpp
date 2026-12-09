@@ -24,6 +24,13 @@ bool spills(const std::string& ov) {
     return ov == "visible" || ov == "clip" || ov == "initial";
 }
 
+// Overflow under half a pixel is none, as scrollWidth and scrollHeight round
+// it: three 1fr columns can sum a hair past their container, and that must
+// not give it a scrollbar.
+float scrollRange(float overflow) {
+    return overflow < 0.5f ? 0.0f : overflow;
+}
+
 }  // namespace
 
 std::string usedOverflow(const htmlayout::css::ComputedStyle& style, bool horizontal) {
@@ -45,7 +52,7 @@ float maxScrollTopOf(const Element* el) {
     if (auto* ta = el->textareaControl()) {
         contentH = std::max(contentH, ta->contentScrollHeight());
     }
-    return std::max(0.0f, contentH - box.contentRect.height);
+    return scrollRange(contentH - box.contentRect.height);
 }
 
 float maxScrollLeftOf(const Element* el) {
@@ -54,7 +61,7 @@ float maxScrollLeftOf(const Element* el) {
     if (auto* inp = el->inputControl()) {
         return std::max(0.0f, inp->contentScrollWidth() - box.contentRect.width + 1.0f);
     }
-    const float overflow = box.naturalWidth - box.contentRect.width;
+    const float overflow = scrollRange(box.naturalWidth - box.contentRect.width);
     if (overflow <= 0.0f) return 0.0f;
     // Only a scroll container scrolls. Content spilling out of an
     // overflow-x:visible box (or a clip box, which forbids even programmatic

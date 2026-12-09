@@ -157,6 +157,20 @@ root.innerHTML =
     assert(ypaired.scrollLeft === 200, `overflow-y:auto alone scrolls horizontally too (got ${ypaired.scrollLeft})`);
 }
 
+// ---- overflow under half a pixel is none: no scrollbar, no scroll range --------
+for (const [extra, bar] of [[0.3, false], [4, true]]) {
+    root.innerHTML =
+        '<div id="scroller" style="position:absolute;left:20px;top:20px;width:300px;height:100px;' +
+        `background:#0000ff;overflow:auto;"><div style="width:${300 + extra}px;height:40px;"></div></div>`;
+    flush();
+    const scroller = document.getElementById('scroller');
+    let painted = false;
+    for (let y = 100; y < 120; y++) if (!isBlue(getPixel(170, y))) painted = true;
+    assert(painted === bar, `${extra}px over: scrollbar ${bar ? 'drawn' : 'not drawn'}`);
+    scroller.scrollLeft = 50;
+    assert((scroller.scrollLeft > 0) === bar, `${extra}px over: scrollLeft ${scroller.scrollLeft}`);
+}
+
 // ---- scrollIntoView brings a cell into view horizontally ----------------------
 root.innerHTML =
     '<div id="scroller" style="position:absolute;left:20px;top:20px;width:300px;height:100px;' +
