@@ -66,9 +66,13 @@ slot0.reset();
 kStorm.dispatch(12000, slot0.ex, slot0.exc, stormSimT, 12000);
 assert(stream.submitSlot(slot0.index), 'submitSlot succeeded');
 
-// Pump frames until the async readback harvests (no blocking GPU read!).
-for (let f = 0; f < 8; f++) {
-    bro.audio.setClockTime(simClock, (f + 1) * (1 / 60));
+// Pump frames until the async readback harvests (no blocking GPU read!). A
+// software Vulkan (Lavapipe) can take longer than a handful of frames to run
+// the storm, so the bound is wall time, not a frame count; the sim clock stops
+// at frame 8 so a slow GPU does not leave the excitations further behind it.
+const harvestDeadline = Date.now() + 5000;
+for (let f = 0; Date.now() < harvestDeadline; f++) {
+    bro.audio.setClockTime(simClock, Math.min(f + 1, 8) * (1 / 60));
     runFrames(1);
     if (stream.stats().harvestedBatches >= 1) break;
 }
