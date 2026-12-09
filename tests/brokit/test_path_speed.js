@@ -20,6 +20,9 @@ function costUs(fn) {
     return best;
 }
 
+// A throwaway pass first: the harness's own loop tiers up during the first
+// measurement, which read join ~1.5x its cost (2-3x on a CI runner's VM).
+costUs((n) => path.join(dir, n));
 const join = costUs((n) => path.join(dir, n));
 const normalize = costUs((n) => path.normalize(dir + '/./sub/../' + n));
 const resolve = costUs((n) => path.resolve(dir, '..', n));
