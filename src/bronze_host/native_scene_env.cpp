@@ -620,6 +620,7 @@ Value sgRaycast(Value self, std::span<const Value> a) {
 
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
+    g->rebaseOrigins();
 
     bromath::Vec3 o{static_cast<float>(originV[0]), static_cast<float>(originV[1]), static_cast<float>(originV[2])};
     bromath::Vec3 d{static_cast<float>(dirV[0]), static_cast<float>(dirV[1]), static_cast<float>(dirV[2])};

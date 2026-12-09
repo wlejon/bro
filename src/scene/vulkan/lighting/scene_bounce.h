@@ -66,8 +66,8 @@ public:
     const SceneVkBuffer& voxels() const { return voxels_; }
     const SceneVkBuffer& probes() const { return probes_; }
 
-    /// The windows a frame about `eye` gathers into, voxels `voxel` m.
-    static void windowsFor(const bromath::Vec3& eye, float voxel, Window out[kLevels]);
+    /// The windows a frame about `absEye` (f64 world or frame-local position) gathers into, voxels `voxel` m.
+    static void windowsFor(const double absEye[3], float voxel, Window out[kLevels]);
     /// The windows the probes were last updated in (none yet: false).
     bool published() const { return published_; }
     const Window* publishedWindows() const { return windows_; }
@@ -90,8 +90,8 @@ public:
     static constexpr int kCatchUp = 4;
 
     /// The lighting block's bounce members: the probes as last updated,
-    /// `intensity` (0: none).
-    void fillLighting(SceneLightingUniforms& light, const bromath::Vec3& eye, float intensity) const;
+    /// `intensity` (0: none), about `absEye` (f64).
+    void fillLighting(SceneLightingUniforms& light, const double absEye[3], float intensity) const;
 
 private:
     SceneVkBuffer voxels_;

@@ -80,6 +80,7 @@
 #include <bromath/mat.h>
 #include <bromath/vec.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -113,13 +114,23 @@ struct ShadowSun {
     float reach = 0.0f;                   // how far from the eye it shadows (m; 0 none)
 };
 
+/// A world-space f64 bounding box, invariant to shifts in `SceneGraph::cameraOrigin`.
+struct ShadowWorldBox {
+    double min[3] = {0.0, 0.0, 0.0};
+    double max[3] = {0.0, 0.0, 0.0};
+    bool empty = true;
+};
+
 /// A local light this frame: a spot (one face) or a point light (six).
 struct ShadowLocal {
     uint32_t lightId = 0;
     int lightIndex = 0;
     int faces = 1;
-    bromath::Mat4 viewProj[6];            // absolute -> clip (bromath's), each face
+    bromath::Mat4 viewProj[6];            // scene-space -> clip (bromath's), each face
     bromath::Mat4 relViewProj[6];         // relative to the frame's eye
+    bromath::Mat4 rotProj[6];             // translation-free proj * lookAt(0, dir, up), for cameraOrigin-invariant cache checks
+    double worldPos[3] = {0.0, 0.0, 0.0}; // absolute f64 world position
+    bool hasWorldPos = false;
     float texelPerMetre = 0.0f;           // the finest mip's texel a metre from the light
     float zNear = 0.1f, zFar = 1.0f;
     float bias = 0.0f, normalBias = 0.0f;
@@ -152,8 +163,8 @@ public:
     void configure(const ShadowPagesConfig& config);
     const ShadowPagesConfig& config() const { return config_; }
 
-    /// A frame begins about `eye`: its plan's serial is the next.
-    void beginFrame(const bromath::Vec3& eye);
+    /// A frame begins about `eye` at world origin `origin`: its plan's serial is the next.
+    void beginFrame(const bromath::Vec3& eye, const std::array<double, 3>& origin = {0.0, 0.0, 0.0});
     /// This frame's shadowed lights: at most one sun, then local lights
     /// while the maps hold them (SP_MAX_MAPS less the sun's levels); false
     /// for a light there is no room for (it casts no shadow).
@@ -162,10 +173,14 @@ public:
     /// The lights are set: a light not set this frame gives its pages back.
     void endLights();
 
-    /// A caster changed inside `box`: the pages it touches are stale (from
-    /// endLights() on, when the frame's maps are set: met before, it waits
-    /// for them).
+    /// Convert between scene-relative f32 AABB3 and absolute f64 world bounds.
+    ShadowWorldBox toWorldBox(const bromath::AABB3& box) const;
+    bromath::AABB3 toSceneBox(const ShadowWorldBox& box) const;
+    /// A caster changed inside `box` (scene-relative or absolute f64 world): the pages
+    /// it touches are stale (from endLights() on, when the frame's maps are set: met
+    /// before, it waits for them).
     void invalidate(const bromath::AABB3& box);
+    void invalidateWorld(const ShadowWorldBox& box);
     void invalidateAll();
     /// The pages this frame's plan drew lack a caster (its pipeline was not
     /// in): redrawLacking() makes them stale.
@@ -285,6 +300,9 @@ private:
         uint32_t lightId = 0;
         int face = 0;
         bromath::Mat4 viewProj;
+        bromath::Mat4 rotProj;
+        double worldPos[3] = {0.0, 0.0, 0.0};
+        bool hasWorldPos = false;
     };
     static constexpr int kLocalSlots = SP_MAX_MAPS - SP_MAX_LEVELS;
     static constexpr double kBasePages = 4.0;   // the sun's base level spans what is seen in this many pages
@@ -338,8 +356,8 @@ private:
     /// The pages (x0, x1, y0, y1) of clipmap level map `m` the plane rect
     /// (padded by the border) touches; false when it misses the window.
     bool levelRect(const Map& m, const double rect[4], int64_t r[4]) const;
-    /// `sun`'s plane rect (a0, a1, b0, b1) of `box`.
-    static void planeRect(const Sun& sun, const bromath::AABB3& box, double rect[4]);
+    /// `sun`'s plane rect (a0, a1, b0, b1) of `box` (scene-relative, shifted by `origin_`).
+    void planeRect(const Sun& sun, const bromath::AABB3& box, double rect[4]) const;
     /// Calls f(entry) for each page of clipmap level map `m` the plane rect
     /// (padded by the border) touches.
     template <class F> void forLevelRect(const Map& m, const double rect[4], F&& f);
@@ -375,7 +393,7 @@ private:
     std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
     std::vector<int32_t> touched_;    // entries flagged fresh since beginFrame
-    std::vector<bromath::AABB3> invalid_;   // invalidate()s met before endLights(), applied there
+    std::vector<ShadowWorldBox> invalid_;   // invalidate()s met before endLights(), applied there
     std::vector<int32_t> drawnNow_;   // the entries the last plan drew
     std::vector<int32_t> lacking_;    // drawn lacking a caster (drewLacking)
     /// A plants page's units: its texels.
@@ -390,6 +408,7 @@ private:
     int biasHeld_ = 0;
     uint64_t newestRequest_ = 0;      // the newest plan serial requests came back for
     bromath::Vec3 eye_{0.0f, 0.0f, 0.0f};
+    std::array<double, 3> origin_{0.0, 0.0, 0.0};
     std::vector<uint64_t> granted_;
     std::vector<ShadowPageWant> wants_;
     ShadowPagesStats stats_;

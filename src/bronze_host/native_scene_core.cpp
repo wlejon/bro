@@ -130,7 +130,7 @@ void readOptClamped(Value opts, const char* k, float& dst, float lo, float hi) {
     if (std::isfinite(d)) dst = std::clamp(static_cast<float>(d), lo, hi);
 }
 
-void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn) {
+void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph* g = nullptr) {
     if (!node || !ev::isObject(optsIn)) return;
     const ev::Persistent opts(optsIn);
 
@@ -170,6 +170,12 @@ void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn) {
     if (!ev::isUndefined(v)) node->setVisible(ev::toBool(v));
 
     std::vector<double> wa;
+    if (readSceneDoubles(ev::getProperty(opts.get(), "origin"), wa) && wa.size() >= 3 &&
+        std::isfinite(wa[0]) && std::isfinite(wa[1]) && std::isfinite(wa[2])) {
+        node->setOrigin(wa[0], wa[1], wa[2]);
+        if (g) node->rebaseOrigin(g->cameraOrigin());
+    }
+    wa.clear();
     if (readSceneDoubles(ev::getProperty(opts.get(), "worldAnchor"), wa) && wa.size() >= 3) {
         node->setWorldAnchor({static_cast<float>(wa[0]), static_cast<float>(wa[1]), static_cast<float>(wa[2])});
     }
@@ -217,6 +223,12 @@ Value sgCreateNode(Value self, std::span<const Value> a) {
         Value v = ev::getProperty(opts.get(), "name");
         if (!ev::isUndefined(v)) node->setName(ev::toUtf8(v));
         std::vector<double> vec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "origin"), vec) && vec.size() >= 3 &&
+            std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
+            node->setOrigin(vec[0], vec[1], vec[2]);
+            node->rebaseOrigin(g->cameraOrigin());
+        }
+        vec.clear();
         if (readSceneDoubles(ev::getProperty(opts.get(), "position"), vec) && vec.size() >= 3) {
             node->setPosition(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
         }
@@ -251,7 +263,7 @@ Value sgCreateHtmlNode(Value self, std::span<const Value> a) {
 
         Value htmlV = ev::getProperty(optsP.get(), "html");
         if (!ev::isUndefined(htmlV)) node->setHtml(ev::toUtf8(htmlV));
-        applyCommonNodeOpts(node, optsP.get());
+        applyCommonNodeOpts(node, optsP.get(), g);
     } else {
         node->setLayoutSize(w, h);
     }
@@ -305,7 +317,7 @@ Value sgCreateLight(Value self, std::span<const Value> a) {
         readOptF("shadowBias", [&](float x) { node->setShadowBias(x); });
         readOptF("shadowNormalBias", [&](float x) { node->setShadowNormalBias(x); });
         readOptF("shadowDistance", [&](float x) { node->setShadowDistance(x); });
-        applyCommonNodeOpts(node, optsP.get());
+        applyCommonNodeOpts(node, optsP.get(), g);
     }
     return wrapSceneNodeValue(node, g);
 }
@@ -351,7 +363,7 @@ Value sgCreateDecal(Value self, std::span<const Value> a) {
         Value rpV = ev::getProperty(optsP.get(), "renderPriority");
         if (!ev::isUndefined(rpV)) node->setRenderPriority(satCast<int>(ev::toDouble(rpV)));
 
-        applyCommonNodeOpts(node, optsP.get());
+        applyCommonNodeOpts(node, optsP.get(), g);
         Value szV = ev::getProperty(optsP.get(), "size");
         if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
     }
@@ -382,7 +394,7 @@ Value sgCreateReflectionProbe(Value self, std::span<const Value> a) {
         if (!ev::isUndefined(v)) node->setInterior(static_cast<float>(ev::toDouble(v)));
         v = ev::getProperty(optsP.get(), "priority");
         if (!ev::isUndefined(v)) node->setPriority(satCast<int>(ev::toDouble(v)));
-        applyCommonNodeOpts(node, optsP.get());
+        applyCommonNodeOpts(node, optsP.get(), g);
         Value szV = ev::getProperty(optsP.get(), "size");
         if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
     }
@@ -416,7 +428,7 @@ Value sgCreateInteriorVolume(Value self, std::span<const Value> a) {
         if (!ev::isUndefined(pV)) node->setPriority(satCast<int>(ev::toDouble(pV)));
         Value aeV = ev::getProperty(optsP.get(), "affectExposure");
         if (!ev::isUndefined(aeV)) node->setAffectExposure(ev::toBool(aeV));
-        applyCommonNodeOpts(node, optsP.get());
+        applyCommonNodeOpts(node, optsP.get(), g);
         Value szV = ev::getProperty(optsP.get(), "size");
         if (!ev::isUndefined(szV)) applyNodeScale(node, szV);
     }

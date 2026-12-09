@@ -80,12 +80,11 @@ bool SceneBounce::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t h
     return true;
 }
 
-void SceneBounce::windowsFor(const bromath::Vec3& eye, float voxel, Window out[kLevels]) {
-    const double e[3] = {eye.x, eye.y, eye.z};
+void SceneBounce::windowsFor(const double absEye[3], float voxel, Window out[kLevels]) {
     for (int l = 0; l < kLevels; ++l) {
         out[l].size = static_cast<double>(voxel) * static_cast<double>(1 << l);
         for (int a = 0; a < 3; ++a) {
-            const int64_t cell = static_cast<int64_t>(std::floor(e[a] / out[l].size));
+            const int64_t cell = static_cast<int64_t>(std::floor(absEye[a] / out[l].size));
             // (Centred on the eye, in steps of 4 voxels: a probe's block.)
             out[l].origin[a] = floorDiv(cell - kVoxels / 2, 4) * 4;
         }
@@ -110,7 +109,7 @@ void SceneBounce::follow(const SceneLightingUniforms& light) {
     level_ = level;
 }
 
-void SceneBounce::fillLighting(SceneLightingUniforms& light, const bromath::Vec3& eye, float intensity) const {
+void SceneBounce::fillLighting(SceneLightingUniforms& light, const double absEye[3], float intensity) const {
     std::memset(light.bounce, 0, sizeof(light.bounce));
     std::memset(light.bounceLevels, 0, sizeof(light.bounceLevels));
     // (Nothing held, or the sun and sky just changed sharply: the probes hold
@@ -119,11 +118,10 @@ void SceneBounce::fillLighting(SceneLightingUniforms& light, const bromath::Vec3
     if (!published_ || intensity <= 0.0f || catchUp_ == kCatchUp) return;
     light.bounce[0] = intensity;
     light.bounce[1] = static_cast<float>(kLevels);
-    const double e[3] = {eye.x, eye.y, eye.z};
     for (int l = 0; l < kLevels; ++l) {
         const Window& w = windows_[l];
         for (int a = 0; a < 3; ++a) {
-            light.bounceLevels[2 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - e[a]);
+            light.bounceLevels[2 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - absEye[a]);
             light.bounceLevels[2 * l + 1][a] = static_cast<float>(mod(floorDiv(w.origin[a], 4), kProbes));
         }
         light.bounceLevels[2 * l][3] = static_cast<float>(4.0 * w.size);
@@ -214,8 +212,11 @@ void PassBounce::record(SceneFrame& frame) {
         voxel_ = voxel;
     }
 
+    const double absEye[3] = {view.origin[0] + static_cast<double>(view.eye.x),
+                              view.origin[1] + static_cast<double>(view.eye.y),
+                              view.origin[2] + static_cast<double>(view.eye.z)};
     SceneBounce::Window windows[SceneBounce::kLevels];
-    SceneBounce::windowsFor(view.eye, voxel, windows);
+    SceneBounce::windowsFor(absEye, voxel, windows);
     BounceBlockGpu u{};
     std::memcpy(u.viewProj, view.relViewProj.data, sizeof(u.viewProj));
     const bromath::Mat4 inv = bromath::minverse(view.relViewProj);
@@ -224,12 +225,11 @@ void PassBounce::record(SceneFrame& frame) {
     u.params[1] = static_cast<float>(frame.gpu.targets.height());
     u.params[2] = static_cast<float>(view.frameIndex);
     u.params[3] = static_cast<float>(SceneBounce::kLevels);
-    const double e[3] = {view.eye.x, view.eye.y, view.eye.z};
     const bool held = bounce.published();
     for (int l = 0; l < SceneBounce::kLevels; ++l) {
         const SceneBounce::Window& w = windows[l];
         for (int a = 0; a < 3; ++a) {
-            u.levels[3 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - e[a]);
+            u.levels[3 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - absEye[a]);
             u.levels[3 * l + 1][a] = static_cast<float>(mod(w.origin[a], SceneBounce::kVoxels));
             u.levels[3 * l + 2][a] =
                 held ? static_cast<float>(w.origin[a] - bounce.publishedWindows()[l].origin[a]) : 0.0f;

@@ -388,6 +388,7 @@ void SceneRenderer::render3D() {
         }
     }
 
+    graph_.rebaseOrigins();
     cullStats_ = CullStats{};
     cullingActive_ = frustumCullingEnabled_;
     if (cullingActive_)
@@ -624,6 +625,7 @@ bool SceneRenderer::prepareInspectFrame() {
             return false;
         }
     }
+    graph_.rebaseOrigins();
     cullStats_ = CullStats{};
     cullingActive_ = frustumCullingEnabled_;
     if (cullingActive_)

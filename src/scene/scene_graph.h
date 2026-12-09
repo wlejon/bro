@@ -321,8 +321,11 @@ public:
     /// keeps over frames (the volumes' history) follows the camera's true
     /// motion: the eye's motion between renders is its own plus the
     /// origin's. Nothing else reads it.
-    void setCameraOrigin(const std::array<double, 3>& origin) { cameraOrigin_ = origin; }
+    void setCameraOrigin(const std::array<double, 3>& origin);
     const std::array<double, 3>& cameraOrigin() const { return cameraOrigin_; }
+    /// Rebase all f64-anchored nodes (`node->hasOrigin()`) against `cameraOrigin_`
+    /// without bumping their `changeGeneration()`.
+    void rebaseOrigins() const;
 
     /// False for an orthographic camera. Anything deriving world-units-per-
     /// pixel has to branch on this: under perspective that quantity depends on

@@ -124,10 +124,17 @@ void applyNodeColor(scene::SceneNode* n, Value v) {
     }
 }
 
-void applyNodeOpts(scene::SceneNode* node, Value optsIn) {
+void applyNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph* g = nullptr) {
     if (!node || !ev::isObject(optsIn)) return;
     const Rooted opts(optsIn);
     if (Value v = ev::getProperty(opts, "name"); !ev::isUndefined(v)) node->setName(hostDomString(v));
+
+    std::vector<double> origVec;
+    if (readSceneDoubles(ev::getProperty(opts, "origin"), origVec) && origVec.size() >= 3 &&
+        std::isfinite(origVec[0]) && std::isfinite(origVec[1]) && std::isfinite(origVec[2])) {
+        node->setOrigin(origVec[0], origVec[1], origVec[2]);
+        if (g) node->rebaseOrigin(g->cameraOrigin());
+    }
 
     auto pos = node->position();
     bool posDirty = false;
@@ -416,7 +423,7 @@ Value createMesh(Value self, std::span<const Value> args) {
             if (geometry) {
                 node->setGeometry(std::move(geometry));
                 applyMeshMaterialOpts(node, opts);
-                applyNodeOpts(node, opts);
+                applyNodeOpts(node, opts, g);
                 return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
             }
             LOG_WARN("createMesh: its geometry was released (drawing a box)");
@@ -425,7 +432,7 @@ Value createMesh(Value self, std::span<const Value> args) {
         if (meshData.normals.empty() && !meshData.positions.empty()) bromesh::computeNormals(meshData);
         node->setMesh(std::move(meshData));
         applyMeshMaterialOpts(node, opts);
-        applyNodeOpts(node, opts);
+        applyNodeOpts(node, opts, g);
     } else {
         meshData = bromesh::box(0.5f, 0.5f, 0.5f);
         if (meshData.normals.empty()) bromesh::computeNormals(meshData);
@@ -479,7 +486,7 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
         }
     }
     applyMeshMaterialOpts(node, opts);
-    applyNodeOpts(node, opts);
+    applyNodeOpts(node, opts, g);
     if (Value nameVal = ev::getProperty(opts, "name"); ev::isString(nameVal)) node->setName(ev::toUtf8(nameVal));
     return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
@@ -495,7 +502,7 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
             if (const auto* srcMesh = bromesh::api::meshDataOf(meshProp)) node->setMesh(*srcMesh);
         }
         applyInstancedOpts(node, opts);
-        applyNodeOpts(node, opts);
+        applyNodeOpts(node, opts, g);
         if (Value instV = ev::getProperty(opts, "instances"); ev::toBool(instV)) {
             std::vector<float> f32;
             readSceneFloats(instV, f32);
@@ -561,7 +568,7 @@ Value createShape(Value self, std::span<const Value> args) {
         }
     }
     g->root()->addChild(node);
-    applyNodeOpts(node, opts);
+    applyNodeOpts(node, opts, g);
     return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
@@ -621,7 +628,7 @@ Value createSprite(Value self, std::span<const Value> args) {
         if (Value v = ev::getProperty(opts, "play"); ev::isString(v)) node->play(ev::toUtf8(v));
     }
     g->root()->addChild(node);
-    applyNodeOpts(node, opts);
+    applyNodeOpts(node, opts, g);
     return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
@@ -705,7 +712,7 @@ Value createParticles3D(Value self, std::span<const Value> args) {
         Value ap = ev::getProperty(opts, "autoplay");
         if (!ev::isBool(ap) || ev::toBool(ap)) node->play();
 
-        applyNodeOpts(node, opts);
+        applyNodeOpts(node, opts, g);
         if (ev::isObject(texV)) withRgbaTexture(texV, [&](int w, int h, const uint8_t* p) { node->setTexturePixels(w, h, p); });
         if (Value fin = ev::getProperty(opts, "onFinished"); ev::isFunction(fin)) {
             auto fnRef = std::make_shared<ev::Persistent>(fin);
@@ -758,7 +765,7 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
             }
             node->setCloud(std::move(cloud));
         }
-        applyNodeOpts(node, opts);
+        applyNodeOpts(node, opts, g);
     }
     return wrapSceneNodeValue(node, g);
 }

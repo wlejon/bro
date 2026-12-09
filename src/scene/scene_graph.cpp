@@ -220,8 +220,20 @@ CameraNode* SceneGraph::activeCamera() const {
     return static_cast<CameraNode*>(n);
 }
 
+void SceneGraph::setCameraOrigin(const std::array<double, 3>& origin) {
+    cameraOrigin_ = origin;
+    rebaseOrigins();
+}
+
+void SceneGraph::rebaseOrigins() const {
+    for (const auto& [id, node] : nodes_) {
+        if (node && node->hasOrigin()) node->rebaseOrigin(cameraOrigin_);
+    }
+}
+
 void SceneGraph::applyActiveCamera() {
     if (!activeCameraId_) return;
+    rebaseOrigins();
     SceneNode* n = findById(activeCameraId_);
     if (!n || n->type() != SceneNode::Type::Camera) {
         // Active node destroyed: keep the last derived view (frozen frame
@@ -263,6 +275,7 @@ void SceneGraph::applyActiveCamera() {
 }
 
 void SceneGraph::updateVisibilityGates() {
+    rebaseOrigins();
     for (auto& [id, node] : nodes_) {
         SceneNode* n = node.get();
         MeshNode* lodMesh = nullptr;
@@ -707,6 +720,7 @@ bool SceneGraph::unprojectLocal(float localX, float localY,
 
 bool SceneGraph::projectLocal(const Vec3& world,
                               float& outX, float& outY, float& outDepth) const {
+    rebaseOrigins();
     if (canvasWidth_ <= 0 || canvasHeight_ <= 0) return false;
     const auto& P = projectionMatrix_;
     const auto& V = viewMatrix_;

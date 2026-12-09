@@ -158,7 +158,10 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
     gpu.environment.fillLighting(light, renderer);
     gpu.atmosphere.fill(light.atm, eye);
     gpu.bounce.follow(light);
-    gpu.bounce.fillLighting(light, eye, renderer.bounceIntensity());
+    const double absEye[3] = {view.origin[0] + static_cast<double>(eye.x),
+                              view.origin[1] + static_cast<double>(eye.y),
+                              view.origin[2] + static_cast<double>(eye.z)};
+    gpu.bounce.fillLighting(light, absEye, renderer.bounceIntensity());
     return light;
 }
 

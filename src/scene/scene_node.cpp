@@ -37,6 +37,115 @@ void SceneNode::setPosition(const Vec3& pos) {
     markDirty();
 }
 
+void SceneNode::setOrigin(double x, double y, double z) {
+    if (hasOrigin_ && origin_[0] == x && origin_[1] == y && origin_[2] == z) return;
+    const std::array<double, 3> prev = origin_;
+    const bool had = hasOrigin_;
+    hasOrigin_ = true;
+    origin_ = {x, y, z};
+    if (had) {
+        // Preserve the existing sceneOrigin delta until rebaseOrigin() is called.
+        const double sceneOx = prev[0] - static_cast<double>(originOffset_.x);
+        const double sceneOy = prev[1] - static_cast<double>(originOffset_.y);
+        const double sceneOz = prev[2] - static_cast<double>(originOffset_.z);
+        originOffset_ = {
+            static_cast<float>(x - sceneOx),
+            static_cast<float>(y - sceneOy),
+            static_cast<float>(z - sceneOz),
+        };
+    } else {
+        originOffset_ = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+    }
+    localDirty_ = true;
+    markDirty();
+}
+
+void SceneNode::clearOrigin() {
+    if (!hasOrigin_) return;
+    hasOrigin_ = false;
+    origin_ = {0.0, 0.0, 0.0};
+    originOffset_ = {0.0f, 0.0f, 0.0f};
+    localDirty_ = true;
+    markDirty();
+}
+
+void SceneNode::rebaseOrigin(const std::array<double, 3>& sceneOrigin) const {
+    if (!hasOrigin_) return;
+    const Vec3 next{
+        static_cast<float>(origin_[0] - sceneOrigin[0]),
+        static_cast<float>(origin_[1] - sceneOrigin[1]),
+        static_cast<float>(origin_[2] - sceneOrigin[2]),
+    };
+    if (next.x == originOffset_.x && next.y == originOffset_.y && next.z == originOffset_.z) return;
+    originOffset_ = next;
+    localDirty_ = true;
+    markMatrixDirtyOnly();
+}
+
+void SceneNode::markMatrixDirtyOnly() const {
+    if (dirty_) return;
+    dirty_ = true;
+    for (auto* child : children_) {
+        child->markMatrixDirtyOnly();
+    }
+}
+
+void SceneNode::worldTransformD(const std::array<double, 3>& sceneOrigin,
+                                double outPos[3], float outBasis[3][3]) const {
+    if (!parent_) {
+        const Mat4& L = localMatrix();
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) outBasis[r][c] = L.at(r, c);
+        if (hasOrigin_) {
+            outPos[0] = origin_[0] + static_cast<double>(position_.x);
+            outPos[1] = origin_[1] + static_cast<double>(position_.y);
+            outPos[2] = origin_[2] + static_cast<double>(position_.z);
+        } else {
+            outPos[0] = sceneOrigin[0] + static_cast<double>(position_.x);
+            outPos[1] = sceneOrigin[1] + static_cast<double>(position_.y);
+            outPos[2] = sceneOrigin[2] + static_cast<double>(position_.z);
+        }
+        return;
+    }
+    double pPos[3];
+    float pBasis[3][3];
+    parent_->worldTransformD(sceneOrigin, pPos, pBasis);
+    const Mat4& L = localMatrix();
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            outBasis[r][c] = pBasis[r][0] * L.at(0, c) + pBasis[r][1] * L.at(1, c) + pBasis[r][2] * L.at(2, c);
+        }
+    }
+    if (hasOrigin_) {
+        const double lx = origin_[0] - sceneOrigin[0] + static_cast<double>(position_.x);
+        const double ly = origin_[1] - sceneOrigin[1] + static_cast<double>(position_.y);
+        const double lz = origin_[2] - sceneOrigin[2] + static_cast<double>(position_.z);
+        // Anchored child of an unrotated/identity root preserves exact f64 world coordinates.
+        const bool parentIsIdentityOrigin =
+            !parent_->parent_ && !parent_->hasOrigin_ &&
+            parent_->position_.x == 0.0f && parent_->position_.y == 0.0f && parent_->position_.z == 0.0f &&
+            pBasis[0][0] == 1.0f && pBasis[1][1] == 1.0f && pBasis[2][2] == 1.0f &&
+            pBasis[0][1] == 0.0f && pBasis[0][2] == 0.0f && pBasis[1][0] == 0.0f &&
+            pBasis[1][2] == 0.0f && pBasis[2][0] == 0.0f && pBasis[2][1] == 0.0f;
+        if (parentIsIdentityOrigin) {
+            outPos[0] = origin_[0] + static_cast<double>(position_.x);
+            outPos[1] = origin_[1] + static_cast<double>(position_.y);
+            outPos[2] = origin_[2] + static_cast<double>(position_.z);
+            return;
+        }
+        for (int r = 0; r < 3; ++r) {
+            outPos[r] = pPos[r] + pBasis[r][0] * lx + pBasis[r][1] * ly + pBasis[r][2] * lz;
+        }
+        return;
+    }
+    const double lx = static_cast<double>(position_.x);
+    const double ly = static_cast<double>(position_.y);
+    const double lz = static_cast<double>(position_.z);
+    for (int r = 0; r < 3; ++r) {
+        outPos[r] = pPos[r] + pBasis[r][0] * lx + pBasis[r][1] * ly + pBasis[r][2] * lz;
+    }
+}
+
 void SceneNode::setRotation(const Quat& q) {
     rotation_ = q;
     eulerValid_ = false;
@@ -222,7 +331,8 @@ void SceneNode::markDirty() {
 }
 
 void SceneNode::updateLocalMatrix() const {
-    localMatrix_ = bromath::mfromTRS(position_, rotation_, scale_);
+    const Vec3 pos = hasOrigin_ ? (position_ + originOffset_) : position_;
+    localMatrix_ = bromath::mfromTRS(pos, rotation_, scale_);
     localDirty_ = false;
 }
 

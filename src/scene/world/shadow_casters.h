@@ -69,6 +69,10 @@ public:
             pages.invalidate(box);
             redrew = true;
         };
+        const auto redrawWorld = [&](const ShadowWorldBox& box) {
+            pages.invalidateWorld(box);
+            redrew = true;
+        };
         const bool edited = !added && edits != s.edits;
         const bool boxed = edited && !editBoxes.empty();
         s.editRun = edited && !boxed ? (s.editFrame + 1 == frame_ ? s.editRun + 1 : 1) : 0;
@@ -78,7 +82,7 @@ public:
             if (!alwaysMoving) redraw(bounds);
         } else if (alwaysMoving || generation != s.generation || s.editRun >= kEditRun) {
             if (!s.moving) {
-                redraw(s.bounds);
+                redrawWorld(s.bounds);
                 // Moved again soon after it came to rest (instances a worker
                 // sends when it can, a pause between steps): it waits twice
                 // as long to rest next time, or its pages are redrawn into
@@ -104,14 +108,14 @@ public:
             for (const bromath::AABB3& b : editBoxes) redraw(b);
         } else if (edited) {
             // In place: the pages it touched and touches, with it in them.
-            redraw(s.bounds);
+            redrawWorld(s.bounds);
             redraw(bounds);
         }
         if (!added && !s.moving && sways != s.sways) redraw(bounds);
         if (redrew) redrawn_.push_back(id);
         s.generation = generation;
         s.edits = edits;
-        s.bounds = bounds;
+        s.bounds = pages.toWorldBox(bounds);
         s.sways = sways;
         s.frame = frame_;
         if (s.moving) pages.addDynamic(bounds);
@@ -145,11 +149,11 @@ public:
         } else if (generation != s.generation && changes && changes(s.generation, boxes)) {
             for (const bromath::AABB3& b : boxes) pages.invalidate(b);
         } else if (generation != s.generation) {
-            pages.invalidate(s.bounds);
+            pages.invalidateWorld(s.bounds);
             pages.invalidate(bounds);
         }
         s.generation = generation;
-        s.bounds = bounds;
+        s.bounds = pages.toWorldBox(bounds);
         s.moving = false;
         s.frame = frame_;
     }
@@ -166,7 +170,7 @@ public:
                 continue;
             }
             if (!s.moving) {
-                pages.invalidate(s.bounds);
+                pages.invalidateWorld(s.bounds);
                 redrawn_.push_back(it->first);
             }
             it = states_.erase(it);
@@ -190,7 +194,7 @@ public:
 private:
     struct State {
         uint64_t generation = 0;
-        bromath::AABB3 bounds;
+        ShadowWorldBox bounds;
         bool moving = false;
         bool sways = false;
         bool settling = false;       // come to rest, its pages not all redrawn with it yet

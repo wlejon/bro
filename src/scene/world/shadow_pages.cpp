@@ -23,6 +23,14 @@ void corners(const bromath::AABB3& box, double out[8][3]) {
     }
 }
 
+void worldCorners(const bromath::AABB3& box, const std::array<double, 3>& origin, double out[8][3]) {
+    for (int c = 0; c < 8; ++c) {
+        out[c][0] = origin[0] + static_cast<double>((c & 1) ? box.max.x : box.min.x);
+        out[c][1] = origin[1] + static_cast<double>((c & 2) ? box.max.y : box.min.y);
+        out[c][2] = origin[2] + static_cast<double>((c & 4) ? box.max.z : box.min.z);
+    }
+}
+
 int mipFirst(int m) { return SP_LOCAL_MIP_FIRST(m); }
 
 // `m` (column-major) times (p, 1).
@@ -80,7 +88,9 @@ void ShadowPages::sunPlane(const Sun& sun, const double p[3], double& a, double&
 }
 
 void ShadowPages::sunCoordinates(const bromath::Vec3& p, double& a, double& b, double& c, bool next) const {
-    const double q[3] = {p.x, p.y, p.z};
+    const double q[3] = {origin_[0] + static_cast<double>(p.x),
+                         origin_[1] + static_cast<double>(p.y),
+                         origin_[2] + static_cast<double>(p.z)};
     sunPlane(sunOf(next), q, a, b, c);
 }
 
@@ -133,9 +143,10 @@ int ShadowPages::mapOfEntry(int index, int& mip) const {
 
 // --- A frame's lights ---
 
-void ShadowPages::beginFrame(const bromath::Vec3& eye) {
+void ShadowPages::beginFrame(const bromath::Vec3& eye, const std::array<double, 3>& origin) {
     ++serial_;
     eye_ = eye;
+    origin_ = origin;
     maps_.clear();
     dynamic_.clear();
     settling_.clear();
@@ -171,7 +182,9 @@ void ShadowPages::releaseMap(int first, int count) {
 }
 
 void ShadowPages::moveWindows(Sun& sun, int first) {
-    const double eye[3] = {eye_.x, eye_.y, eye_.z};
+    const double eye[3] = {origin_[0] + static_cast<double>(eye_.x),
+                           origin_[1] + static_cast<double>(eye_.y),
+                           origin_[2] + static_cast<double>(eye_.z)};
     double ea, eb, ec;
     sunPlane(sun, eye, ea, eb, ec);
     for (int level = 0; level < config_.levels; ++level) {
@@ -207,7 +220,9 @@ void ShadowPages::beginBasis(Sun& sun, const double d[3], const Sun* from) const
     const double sl = std::sqrt(dot3(s, s));
     for (double& v : s) v /= sl;
     const double u[3] = {s[1] * d[2] - s[2] * d[1], s[2] * d[0] - s[0] * d[2], s[0] * d[1] - s[1] * d[0]};
-    const double eye[3] = {eye_.x, eye_.y, eye_.z};
+    const double eye[3] = {origin_[0] + static_cast<double>(eye_.x),
+                           origin_[1] + static_cast<double>(eye_.y),
+                           origin_[2] + static_cast<double>(eye_.z)};
     double offset[3] = {0.0, 0.0, 0.0};
     if (from) sunPlane(*from, eye, offset[0], offset[1], offset[2]);
     std::memcpy(sun.s, s, sizeof(s));
@@ -230,7 +245,7 @@ bool ShadowPages::fitRange(Sun& sun, const bromath::AABB3& box, const bromath::A
     bool grew = false;
     if (!bromath::aisEmpty(box)) {
         double cs[8][3];
-        corners(box, cs);
+        worldCorners(box, origin_, cs);
         for (auto& p : cs) {
             double a, b, c;
             sunPlane(sun, p, a, b, c);
@@ -239,7 +254,7 @@ bool ShadowPages::fitRange(Sun& sun, const bromath::AABB3& box, const bromath::A
             sun.casterRect[2] = std::min(sun.casterRect[2], b);
             sun.casterRect[3] = std::max(sun.casterRect[3], b);
         }
-        corners(bromath::aisEmpty(depthBox) ? box : depthBox, cs);
+        worldCorners(bromath::aisEmpty(depthBox) ? box : depthBox, origin_, cs);
         double lo = 1e300, hi = -1e300;
         for (auto& p : cs) {
             double a, b, c;
@@ -287,7 +302,9 @@ void ShadowPages::show() {
 
 void ShadowPages::addLevelMaps(const Sun& sun, bool next) {
     // A level's map: an ortho window over its pages, relative to the eye.
-    const double eye[3] = {eye_.x, eye_.y, eye_.z};
+    const double eye[3] = {origin_[0] + static_cast<double>(eye_.x),
+                           origin_[1] + static_cast<double>(eye_.y),
+                           origin_[2] + static_cast<double>(eye_.z)};
     double ea, eb, ec;
     sunPlane(sun, eye, ea, eb, ec);
     bromath::Mat4 rot = bromath::midentity();
@@ -406,6 +423,9 @@ bool ShadowPages::addLocal(const ShadowLocal& local) {
             slot.lightId = local.lightId;
             slot.face = f;
             slot.viewProj = local.viewProj[f];
+            slot.rotProj = local.rotProj[f];
+            slot.hasWorldPos = local.hasWorldPos;
+            for (int k = 0; k < 3; ++k) slot.worldPos[k] = local.worldPos[k];
             for (int j = 0; j < SP_LOCAL_ENTRIES; ++j) {
                 Entry& e = entries_[static_cast<size_t>(first + j)];
                 const int mip = j >= 84 ? 3 : j >= 80 ? 2 : j >= 64 ? 1 : 0;
@@ -414,11 +434,27 @@ bool ShadowPages::addLocal(const ShadowLocal& local) {
                 e.y = k / n;
                 e.occupied = true;
             }
-        } else if (std::memcmp(slot.viewProj.data, local.viewProj[f].data, sizeof(slot.viewProj.data)) != 0) {
-            // The light moved: its pages wait to be redrawn.
+        } else {
+            bool moved = false;
+            if (local.hasWorldPos && slot.hasWorldPos) {
+                const bool posMoved = std::fabs(slot.worldPos[0] - local.worldPos[0]) > 1e-4 ||
+                                      std::fabs(slot.worldPos[1] - local.worldPos[1]) > 1e-4 ||
+                                      std::fabs(slot.worldPos[2] - local.worldPos[2]) > 1e-4;
+                const bool rotMoved =
+                    std::memcmp(slot.rotProj.data, local.rotProj[f].data, sizeof(slot.rotProj.data)) != 0;
+                moved = posMoved || rotMoved;
+            } else {
+                moved = std::memcmp(slot.viewProj.data, local.viewProj[f].data, sizeof(slot.viewProj.data)) != 0;
+            }
             slot.viewProj = local.viewProj[f];
-            for (int j = 0; j < SP_LOCAL_ENTRIES; ++j)
-                if (entries_[static_cast<size_t>(first + j)].drawn) entries_[static_cast<size_t>(first + j)].dirty = true;
+            slot.rotProj = local.rotProj[f];
+            slot.hasWorldPos = local.hasWorldPos;
+            for (int k = 0; k < 3; ++k) slot.worldPos[k] = local.worldPos[k];
+            if (moved) {
+                // The light moved: its pages wait to be redrawn.
+                for (int j = 0; j < SP_LOCAL_ENTRIES; ++j)
+                    if (entries_[static_cast<size_t>(first + j)].drawn) entries_[static_cast<size_t>(first + j)].dirty = true;
+            }
         }
         slot.seen = true;
         Map m;
@@ -451,7 +487,7 @@ void ShadowPages::endLights() {
     if (sun_.on && building_) addLevelMaps(next_, true);
     // The casters' changes met before the maps were set.
     lightsSet_ = true;
-    for (const bromath::AABB3& box : invalid_) invalidate(box);
+    for (const ShadowWorldBox& box : invalid_) invalidateWorld(box);
     invalid_.clear();
     History& h = history_[serial_ % 8];
     h.serial = serial_;
@@ -470,9 +506,9 @@ void ShadowPages::endLights() {
 
 // --- Casters ---
 
-void ShadowPages::planeRect(const Sun& sun, const bromath::AABB3& box, double rect[4]) {
+void ShadowPages::planeRect(const Sun& sun, const bromath::AABB3& box, double rect[4]) const {
     double cs[8][3];
-    corners(box, cs);
+    worldCorners(box, origin_, cs);
     rect[0] = rect[2] = 1e300;
     rect[1] = rect[3] = -1e300;
     for (auto& p : cs) {
@@ -581,12 +617,42 @@ void ShadowPages::forPages(const bromath::AABB3& box, int minLevel, int maxLevel
     });
 }
 
+ShadowWorldBox ShadowPages::toWorldBox(const bromath::AABB3& box) const {
+    ShadowWorldBox out;
+    if (bromath::aisEmpty(box)) return out;
+    out.empty = false;
+    out.min[0] = origin_[0] + static_cast<double>(box.min.x);
+    out.min[1] = origin_[1] + static_cast<double>(box.min.y);
+    out.min[2] = origin_[2] + static_cast<double>(box.min.z);
+    out.max[0] = origin_[0] + static_cast<double>(box.max.x);
+    out.max[1] = origin_[1] + static_cast<double>(box.max.y);
+    out.max[2] = origin_[2] + static_cast<double>(box.max.z);
+    return out;
+}
+
+bromath::AABB3 ShadowPages::toSceneBox(const ShadowWorldBox& box) const {
+    if (box.empty) return bromath::aempty3();
+    return bromath::AABB3{
+        {static_cast<float>(box.min[0] - origin_[0]),
+         static_cast<float>(box.min[1] - origin_[1]),
+         static_cast<float>(box.min[2] - origin_[2])},
+        {static_cast<float>(box.max[0] - origin_[0]),
+         static_cast<float>(box.max[1] - origin_[1]),
+         static_cast<float>(box.max[2] - origin_[2])},
+    };
+}
+
 void ShadowPages::invalidate(const bromath::AABB3& box) {
+    invalidateWorld(toWorldBox(box));
+}
+
+void ShadowPages::invalidateWorld(const ShadowWorldBox& box) {
+    if (box.empty) return;
     if (!lightsSet_) {
         invalid_.push_back(box);
         return;
     }
-    forPages(box, 0, SP_MAX_LEVELS, true, [this](int i) {
+    forPages(toSceneBox(box), 0, SP_MAX_LEVELS, true, [this](int i) {
         Entry& e = entries_[static_cast<size_t>(i)];
         if (e.drawn) e.dirty = true;
     });
@@ -647,7 +713,9 @@ void ShadowPages::planMoving(ShadowPlan& out) {
     for (ShadowMovingMap& mm : out.moving) mm = {};
     if (!sun_.on || !sun_.haveWindows) return;
     const int n = config_.movingSize;
-    const double eye[3] = {eye_.x, eye_.y, eye_.z};
+    const double eye[3] = {origin_[0] + static_cast<double>(eye_.x),
+                           origin_[1] + static_cast<double>(eye_.y),
+                           origin_[2] + static_cast<double>(eye_.z)};
     double ea, eb, ec;
     sunPlane(sun_, eye, ea, eb, ec);
     const int s = swayLevel();

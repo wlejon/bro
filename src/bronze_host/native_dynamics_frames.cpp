@@ -205,11 +205,11 @@ GravityZoneDesc parseGravityZone(ev::Value obj) {
     return d;
 }
 
-scene::SceneNode* unwrapAnySceneNode(ev::Value target) {
+HostSceneNodeCell* unwrapAnySceneNodeCell(ev::Value target) {
     if (!ev::isObject(target)) return nullptr;
     auto* cell = static_cast<HostSceneNodeCell*>(ev::handleData(target));
     if (!cell || cell->tag != kHostSceneNodeTag) return nullptr;
-    return cell->node();
+    return cell;
 }
 
 }  // namespace
@@ -280,18 +280,31 @@ struct HostDynamicsFrame {
     }
 
     void syncSceneNode(ev::Value nodeVal, std::optional<ev::Value> cameraOriginVal) {
-        scene::SceneNode* n = unwrapAnySceneNode(nodeVal);
+        HostSceneNodeCell* cell = unwrapAnySceneNodeCell(nodeVal);
+        scene::SceneNode* n = cell ? cell->node() : nullptr;
         if (!n) ev::throwTypeError("bro.dynamics: Frame.syncSceneNode expects a bro.scene SceneNode");
         const FrameStateD rs = frame->rootState();
-        double camOrig[3] = {0.0, 0.0, 0.0};
         if (cameraOriginVal && !ev::isUndefined(*cameraOriginVal) && !ev::isNull(*cameraOriginVal)) {
+            double camOrig[3] = {0.0, 0.0, 0.0};
             readVec3d(*cameraOriginVal, camOrig);
+            n->clearOrigin();
+            n->setPosition(static_cast<float>(rs.p[0] - camOrig[0]),
+                           static_cast<float>(rs.p[1] - camOrig[1]),
+                           static_cast<float>(rs.p[2] - camOrig[2]));
+        } else {
+            n->setOrigin(rs.p[0], rs.p[1], rs.p[2]);
+            const auto& pos = n->position();
+            if (pos.x != 0.0f || pos.y != 0.0f || pos.z != 0.0f) {
+                n->setPosition(0.0f, 0.0f, 0.0f);
+            }
+            if (auto* g = cell->graph()) n->rebaseOrigin(g->cameraOrigin());
         }
-        n->setPosition(static_cast<float>(rs.p[0] - camOrig[0]),
-                       static_cast<float>(rs.p[1] - camOrig[1]),
-                       static_cast<float>(rs.p[2] - camOrig[2]));
-        n->setRotation(bromath::Quat{static_cast<float>(rs.q[0]), static_cast<float>(rs.q[1]),
-                                     static_cast<float>(rs.q[2]), static_cast<float>(rs.q[3])});
+        const bromath::Quat nextQ{static_cast<float>(rs.q[0]), static_cast<float>(rs.q[1]),
+                                  static_cast<float>(rs.q[2]), static_cast<float>(rs.q[3])};
+        const auto& curQ = n->rotation();
+        if (curQ.x != nextQ.x || curQ.y != nextQ.y || curQ.z != nextQ.z || curQ.w != nextQ.w) {
+            n->setRotation(nextQ);
+        }
     }
 
     ev::Value poseD(std::optional<ev::Value> outVal) {

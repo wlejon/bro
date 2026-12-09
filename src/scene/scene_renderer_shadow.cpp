@@ -153,8 +153,9 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     plan.pixelAngle = graph_.cameraIsPerspective_ ? 2.0f * std::tan(graph_.cameraFovY_ * 0.5f) / rows : 0.0f;
     plan.orthoPixel = graph_.cameraIsPerspective_ ? 0.0f : (graph_.cameraOrthoT_ - graph_.cameraOrthoB_) / rows;
     shadowMotion_.clear();
+    graph_.rebaseOrigins();
     const Vec3 eye = graph_.cameraEye_;
-    pages.beginFrame(eye);
+    pages.beginFrame(eye, graph_.cameraOrigin_);
 
     bool anyLight = false;
     for (auto* L : lights) anyLight = anyLight || (L && L->castsShadow());
@@ -205,6 +206,9 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
         ShadowLocal local;
         local.lightId = L->id();
         local.lightIndex = i;
+        float basisUnused[3][3];
+        L->worldTransformD(graph_.cameraOrigin_, local.worldPos, basisUnused);
+        local.hasWorldPos = true;
         local.bias = L->shadowBias();
         local.normalBias = L->shadowNormalBias();
         local.zFar = far;
@@ -219,6 +223,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
             local.faces = 1;
             local.viewProj[0] = bromath::mmul(proj, bromath::mlookAt(pos, pos + d, up));
             local.relViewProj[0] = bromath::mmul(proj, bromath::mlookAt(rel, rel + d, up));
+            local.rotProj[0] = bromath::mmul(proj, bromath::mlookAt({0.0f, 0.0f, 0.0f}, d, up));
             local.texelPerMetre = 2.0f * std::tan(fov * 0.5f) / kSide;
         } else {
             // Six cube faces (the D3D / GL order), a little over 90 degrees
@@ -231,6 +236,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
             for (int f = 0; f < 6; ++f) {
                 local.viewProj[f] = bromath::mmul(proj, bromath::mlookAt(pos, pos + kForward[f], kUp[f]));
                 local.relViewProj[f] = bromath::mmul(proj, bromath::mlookAt(rel, rel + kForward[f], kUp[f]));
+                local.rotProj[f] = bromath::mmul(proj, bromath::mlookAt({0.0f, 0.0f, 0.0f}, kForward[f], kUp[f]));
             }
             local.texelPerMetre = 2.0f / kSide;
         }

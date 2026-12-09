@@ -37,6 +37,10 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
     float farP = 1000.0f;
     bromath::Vec3 eye{0.0f, 5.0f, -10.0f};
     bromath::Vec3 target{0.0f, 0.0f, 0.0f};
+    double eyeD[3] = {0.0, 5.0, -10.0};
+    double targetD[3] = {0.0, 0.0, 0.0};
+    bool hasEye = false;
+    bool hasTarget = false;
     bromath::Vec3 up{0.0f, 1.0f, 0.0f};
     float aspect = 0.0f;
     bool hasQuat = false;
@@ -52,12 +56,13 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
             dst = static_cast<float>(ev::toDouble(v));
             return true;
         };
-        auto readVec3 = [&](const char* key, const char* altKey, bromath::Vec3& dst) -> bool {
+        auto readVec3 = [&](const char* key, const char* altKey, bromath::Vec3& dst, double* dstD = nullptr) -> bool {
             Value v = ev::getProperty(opts.get(), key);
             if (ev::isUndefined(v) && altKey) v = ev::getProperty(opts.get(), altKey);
             std::vector<double> tmp;
             if (!readSceneDoubles(v, tmp) || tmp.size() < 3) return false;
             dst = {static_cast<float>(tmp[0]), static_cast<float>(tmp[1]), static_cast<float>(tmp[2])};
+            if (dstD) { dstD[0] = tmp[0]; dstD[1] = tmp[1]; dstD[2] = tmp[2]; }
             return true;
         };
 
@@ -73,8 +78,8 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
         if (readFlt("fov", fovDeg)) fov = static_cast<float>(static_cast<double>(fovDeg) * kDegToRad);
         readFlt("near", nearP);
         readFlt("far", farP);
-        readVec3("eye", "position", eye);
-        readVec3("target", "lookAt", target);
+        hasEye = readVec3("eye", "position", eye, eyeD);
+        hasTarget = readVec3("target", "lookAt", target, targetD);
         readVec3("up", nullptr, up);
         readFlt("aspect", aspect);
 
@@ -99,6 +104,20 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
         aspect = (cw > 0 && ch > 0) ? static_cast<float>(cw) / static_cast<float>(ch) : (4.0f / 3.0f);
     }
     g->setCameraAspectFollowsCanvas(aspectFollowsCanvas);
+
+    if (!hasQuat && (hasEye || hasTarget)) {
+        const double dx = targetD[0] - eyeD[0];
+        const double dy = targetD[1] - eyeD[1];
+        const double dz = targetD[2] - eyeD[2];
+        const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (len > 1e-12) {
+            target = {
+                eye.x + static_cast<float>(dx / len),
+                eye.y + static_cast<float>(dy / len),
+                eye.z + static_cast<float>(dz / len),
+            };
+        }
+    }
 
     if (hasQuat) {
         g->setCameraQuat(fov, aspect, nearP, farP, eye, bromath::qnorm(quat));
@@ -142,6 +161,13 @@ Value sgCreateCamera(Value self, std::span<const Value> a) {
         Value modeV = ev::getProperty(opts.get(), "mode");
         if (ev::isUndefined(modeV)) modeV = ev::getProperty(opts.get(), "projection");
         if (!ev::isUndefined(modeV)) cam->setPerspective(!isOrthoMode(ev::toUtf8(modeV)));
+
+        std::vector<double> origVec;
+        if (readSceneDoubles(ev::getProperty(opts.get(), "origin"), origVec) && origVec.size() >= 3 &&
+            std::isfinite(origVec[0]) && std::isfinite(origVec[1]) && std::isfinite(origVec[2])) {
+            cam->setOrigin(origVec[0], origVec[1], origVec[2]);
+            cam->rebaseOrigin(g->cameraOrigin());
+        }
 
         Value eyeV = ev::getProperty(opts.get(), "eye");
         if (ev::isUndefined(eyeV)) eyeV = ev::getProperty(opts.get(), "position");
@@ -281,6 +307,26 @@ void installSceneCameraMethods(ev::ClassBinding<HostSceneGraphCell>& sg,
         const auto& e = g->cameraEye();
         return makeSceneNumArray({e.x, e.y, e.z});
     });
+
+    sg.rawProp("cameraOrigin",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            if (!g || !g->root()) return ev::null();
+            const auto& o = g->cameraOrigin();
+            return makeSceneNumArray({o[0], o[1], o[2]});
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::undefined();
+            const ev::Persistent selfP(self);
+            std::vector<double> v;
+            if (readSceneDoubles(a[0], v) && v.size() >= 3 &&
+                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+                if (auto* g = unwrapSceneGraph(selfP.get())) {
+                    g->setCameraOrigin({v[0], v[1], v[2]});
+                }
+            }
+            return ev::undefined();
+        });
 
     sg.rawMethod("setCamera", 1, sgSetCamera);
     sg.rawMethod("createCamera", 1, sgCreateCamera);

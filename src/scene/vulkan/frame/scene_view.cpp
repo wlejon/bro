@@ -70,9 +70,12 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
     std::memcpy(cam.viewProj, relViewProj.data, sizeof(cam.viewProj));
     std::memcpy(cam.invView, invRelView.data, sizeof(cam.invView));
     std::memcpy(cam.invProj, invProj.data, sizeof(cam.invProj));
-    cam.eyeWorld[0] = eye.x;
-    cam.eyeWorld[1] = eye.y;
-    cam.eyeWorld[2] = eye.z;
+    const double absEyeX = origin[0] + static_cast<double>(eye.x);
+    const double absEyeY = origin[1] + static_cast<double>(eye.y);
+    const double absEyeZ = origin[2] + static_cast<double>(eye.z);
+    cam.eyeWorld[0] = static_cast<float>(absEyeX);
+    cam.eyeWorld[1] = static_cast<float>(absEyeY);
+    cam.eyeWorld[2] = static_cast<float>(absEyeZ);
     cam.viewport[0] = static_cast<float>(width);
     cam.viewport[1] = static_cast<float>(height);
     cam.viewport[2] = nearZ;
@@ -97,7 +100,7 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
         cam.windParams[1] = fog->windFrequency();
         // The eye's share of the sway phase (wind_delta in common/scene.bk),
         // reduced in double so a far eye does not round the phase away.
-        const double phase = 0.3 * static_cast<double>(eye.x) + 0.5 * static_cast<double>(eye.z);
+        const double phase = 0.3 * absEyeX + 0.5 * absEyeZ;
         cam.windParams[2] = static_cast<float>(std::fmod(phase, 2.0 * 3.14159265358979323846));
         cam.windParams[3] = fog->windClock();
         const WindFieldState wf = fog->windField();

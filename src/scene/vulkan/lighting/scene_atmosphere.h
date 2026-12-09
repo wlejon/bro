@@ -144,6 +144,7 @@ private:
     AtmosphereGpu block_{};
     float froxelInv_[16] = {};
     bromath::Vec3 eye_{0.0f, 0.0f, 0.0f};
+    std::array<double, 3> origin_{0.0, 0.0, 0.0};
     double seaLevel_ = 0.0;
     double center_[3] = {0.0, 0.0, 0.0};
     bool centered_ = false;

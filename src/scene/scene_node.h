@@ -5,6 +5,7 @@
 #include <bromath/mat.h>
 #include <bromath/aabb.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -44,6 +45,20 @@ public:
 
     void setPosition(float x, float y, float z = 0);
     void setPosition(const bromath::Vec3& pos);
+    /// Optional f64 world-space floating-origin anchor. When set, the node's
+    /// local translation is `position + float(origin - scene.cameraOrigin)`.
+    /// Shifting `scene.cameraOrigin` rebases `originOffset_` via `rebaseOrigin`
+    /// without bumping `changeGeneration()`, keeping static shadow pages warm.
+    bool hasOrigin() const { return hasOrigin_; }
+    const std::array<double, 3>& origin() const { return origin_; }
+    void setOrigin(double x, double y, double z);
+    void clearOrigin();
+    void rebaseOrigin(const std::array<double, 3>& sceneOrigin) const;
+    void markMatrixDirtyOnly() const;
+    /// Exact f64 world position and 3x3 linear basis (rotation+scale) relative to
+    /// absolute world origin (0,0,0), preserving f64 precision through anchored parents.
+    void worldTransformD(const std::array<double, 3>& sceneOrigin,
+                         double outPos[3], float outBasis[3][3]) const;
     void setRotation(const bromath::Quat& q);
     /// Convenience: set rotation from Euler angles (radians).
     void setRotationEuler(float rx, float ry, float rz);
@@ -226,6 +241,9 @@ private:
     std::string name_;
 
     bromath::Vec3 position_;
+    bool hasOrigin_ = false;
+    std::array<double, 3> origin_{0.0, 0.0, 0.0};
+    mutable bromath::Vec3 originOffset_{0.0f, 0.0f, 0.0f};
     bromath::Quat rotation_;
     mutable bromath::Vec3 euler_{0, 0, 0};
     mutable bool eulerValid_ = true;

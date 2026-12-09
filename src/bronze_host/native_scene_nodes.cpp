@@ -511,6 +511,30 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::undefined();
         });
 
+    sn.rawProp("origin",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || !n->hasOrigin()) return ev::null();
+            const auto& o = n->origin();
+            return makeSceneNumArray({o[0], o[1], o[2]});
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* c = unwrapSceneNodeCell(self);
+            auto* n = c ? c->node() : nullptr;
+            if (!n) return ev::undefined();
+            if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
+                n->clearOrigin();
+                return ev::undefined();
+            }
+            std::vector<double> v;
+            if (readSceneDoubles(args[0], v) && v.size() >= 3 &&
+                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+                n->setOrigin(v[0], v[1], v[2]);
+                if (auto* g = c->graph()) n->rebaseOrigin(g->cameraOrigin());
+            }
+            return ev::undefined();
+        });
+
     sn.rawProp("worldPosition", [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
         if (!n) return makeEmptyArray();

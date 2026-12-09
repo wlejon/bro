@@ -169,6 +169,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     SceneFrame frame(cmd, gpu_, graph, renderer);
     frame.stats = stats;
     frame.timer = &timer_;
+    graph.rebaseOrigins();
     frame.view = SceneView::fromCamera(graph, width, height);
     frame.view.frameIndex = static_cast<uint32_t>(renderSerial_);
     shadows_.beginFrame(gpu_, renderer);
@@ -197,9 +198,9 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     lastCamera_.invProj = frame.view.invProj;
     lastCamera_.relView = frame.view.relView;
     lastCamera_.relViewProj = frame.view.relViewProj;
-    lastCamera_.eye[0] = frame.view.eye.x;
-    lastCamera_.eye[1] = frame.view.eye.y;
-    lastCamera_.eye[2] = frame.view.eye.z;
+    lastCamera_.eye[0] = frame.view.origin[0] + static_cast<double>(frame.view.eye.x);
+    lastCamera_.eye[1] = frame.view.origin[1] + static_cast<double>(frame.view.eye.y);
+    lastCamera_.eye[2] = frame.view.origin[2] + static_cast<double>(frame.view.eye.z);
 
     // Inspection copies the render's result and depth out with it, with its
     // camera.
