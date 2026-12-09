@@ -53,6 +53,51 @@ const bromesh::MeshBVH& InstancedMeshNode::bvh() const {
     return bvh_;
 }
 
+void InstancedMeshNode::setLodMeshes(std::vector<LodLevel>&& lods) {
+    lods_ = std::move(lods);
+    bromath::AABB3 u = bromath::aempty3();
+    bool anyMesh = false;
+    bool anyColors = mesh_.hasColors();
+    for (auto& lod : lods_) {
+        ensureTangents(lod.mesh);
+        if (!lod.mesh.empty()) {
+            lod.bounds = bromesh::computeBBox(lod.mesh);
+            u = bromath::amerge(u, lod.bounds);
+            anyMesh = true;
+            anyColors = anyColors || lod.mesh.hasColors();
+        } else {
+            lod.bounds = bromath::AABB3{};
+        }
+        lod.geometryGeneration = nextResourceGeneration();
+        lod.bvhDirty = true;
+    }
+    lodUnionBounds_ = anyMesh ? u : bromath::AABB3{};
+    lodUnionGeneration_ = nextResourceGeneration();
+    hasVertexColors_ = anyColors;
+    instanceBoundsDirty_ = true;
+    bumpChangeGeneration();
+}
+
+void InstancedMeshNode::clearLodMeshes() {
+    if (lods_.empty()) return;
+    lods_.clear();
+    lodUnionBounds_ = bromath::AABB3{};
+    lodUnionGeneration_ = nextResourceGeneration();
+    hasVertexColors_ = mesh_.hasColors();
+    instanceBoundsDirty_ = true;
+    bumpChangeGeneration();
+}
+
+const bromesh::MeshBVH& InstancedMeshNode::lod0Bvh() const {
+    if (lods_.empty()) return bvh();
+    const LodLevel& l0 = lods_[0];
+    if (l0.bvhDirty) {
+        l0.bvh = bromesh::MeshBVH::build(l0.mesh);
+        l0.bvhDirty = false;
+    }
+    return l0.bvh;
+}
+
 void InstancedMeshNode::setStaticBatch(bool b) {
     if (staticBatch_ == b) return;
     staticBatch_ = b;
@@ -351,14 +396,15 @@ bool InstancedMeshNode::computeWorldInstanceBounds(float outMin[3], float outMax
         outMax[0] = wb.max.x; outMax[1] = wb.max.y; outMax[2] = wb.max.z;
         return true;
     }
-    if (mesh_.empty() || instanceCount_ == 0) return false;
+    if ((mesh_.empty() && lods_.empty()) || instanceCount_ == 0) return false;
 
     // Node-space union of all instance-transformed mesh bounds. O(instances),
     // so it's cached and only rebuilt when the mesh or instance buffer
     // changes — frustum culling queries this every frame.
     if (instanceBoundsDirty_) {
-        const float lx0 = bounds_.min.x, ly0 = bounds_.min.y, lz0 = bounds_.min.z;
-        const float lx1 = bounds_.max.x, ly1 = bounds_.max.y, lz1 = bounds_.max.z;
+        const bromath::AABB3& lb = effectiveLocalBounds();
+        const float lx0 = lb.min.x, ly0 = lb.min.y, lz0 = lb.min.z;
+        const float lx1 = lb.max.x, ly1 = lb.max.y, lz1 = lb.max.z;
         bromath::AABB3 nb = bromath::aempty3();
         for (size_t i = 0; i < instanceCount_; ++i) {
             const float* o = instanceData_.data() + i * 16;

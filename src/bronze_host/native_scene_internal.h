@@ -497,6 +497,7 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 Value applySceneNodeExtras(Value nodeVal, Value opts);
+Value applyInstancedLodMeshes(Value self, Value lodsVal, bool* outFailed = nullptr);
 void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 
 inline Value ensureBroSubNamespace(Value broRoot, const char* name) {

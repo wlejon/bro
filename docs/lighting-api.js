@@ -321,6 +321,10 @@
  * @property {number} [voxel=0.5]  The finest level's voxel size, world units.
  *   Each level reaches 32 of its voxels out from the camera: 16, 32, 64 and
  *   128 m at the default. Changing it starts the gathering again.
+ * @property {SceneNode|null} [frame=null]  Optional anchor `SceneNode` (e.g. a moving
+ *   or rotating 6-DOF vessel root). When set, the bounce voxel grid translates and rotates
+ *   with that node's orthonormal world frame so interior GI stays locked to the ship
+ *   without smearing or voxel popping. Pass `null` to return to world-aligned GI.
  */
 
 /**

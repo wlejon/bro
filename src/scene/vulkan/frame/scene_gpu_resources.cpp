@@ -602,6 +602,47 @@ const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generatio
     return &e;
 }
 
+const SceneVkBuffer* SceneGpuResources::autoInstanceSpheres(uint32_t id, uint64_t instanceGen, uint64_t boundsGen,
+                                                            const bromath::AABB3& localBounds, const float* rows,
+                                                            size_t count) {
+    if (!rows || count == 0) return nullptr;
+    AutoSpheres& e = autoSpheres_[id];
+    if (e.buffer.buffer != VK_NULL_HANDLE && e.instanceGen == instanceGen && e.boundsGen == boundsGen &&
+        e.count >= count) {
+        return &e.buffer;
+    }
+    allocator_.destroyBuffer(e.buffer);
+    e.count = 0;
+    e.instanceGen = 0;
+    e.boundsGen = 0;
+    const bromath::Vec3 lc = (localBounds.min + localBounds.max) * 0.5f;
+    const bromath::Vec3 lh = (localBounds.max - localBounds.min) * 0.5f;
+    const float lr = std::sqrt(lh.x * lh.x + lh.y * lh.y + lh.z * lh.z);
+    const VkDeviceSize bytes = count * 4 * sizeof(float);
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (!allocator_.createBuffer(bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, e.buffer) ||
+        !allocator_.stageAndUploadBuffer(e.buffer.buffer, bytes, 0, [rows, count, lc, lr](uint8_t* dst) {
+            auto* out = reinterpret_cast<float*>(dst);
+            for (size_t i = 0; i < count; ++i) {
+                const float* o = rows + i * 16;
+                out[i * 4 + 0] = o[0] * lc.x + o[1] * lc.y + o[2] * lc.z + o[3];
+                out[i * 4 + 1] = o[4] * lc.x + o[5] * lc.y + o[6] * lc.z + o[7];
+                out[i * 4 + 2] = o[8] * lc.x + o[9] * lc.y + o[10] * lc.z + o[11];
+                const float sx = std::sqrt(o[0] * o[0] + o[4] * o[4] + o[8] * o[8]);
+                const float sy = std::sqrt(o[1] * o[1] + o[5] * o[5] + o[9] * o[9]);
+                const float sz = std::sqrt(o[2] * o[2] + o[6] * o[6] + o[10] * o[10]);
+                out[i * 4 + 3] = lr * std::max({sx, sy, sz});
+            }
+        })) {
+        allocator_.destroyBuffer(e.buffer);
+        return nullptr;
+    }
+    e.count = count;
+    e.instanceGen = instanceGen;
+    e.boundsGen = boundsGen;
+    return &e.buffer;
+}
+
 void SceneGpuResources::releaseNodes(std::span<const uint32_t> ids) {
     // (Shared geometry the nodes were the last to hold goes with them.)
     pruneShared();
@@ -610,6 +651,10 @@ void SceneGpuResources::releaseNodes(std::span<const uint32_t> ids) {
             allocator_.destroyBuffer(it->second.rows);
             allocator_.destroyBuffer(it->second.ids);
             instances_.erase(it);
+        }
+        if (auto it = autoSpheres_.find(id); it != autoSpheres_.end()) {
+            allocator_.destroyBuffer(it->second.buffer);
+            autoSpheres_.erase(it);
         }
         eraseNode(meshes_, id, [&](GpuMesh& m) { destroy(m); });
         eraseNode(textures_, id, [&](Texture& t) { allocator_.destroyImage(t.image); });
@@ -635,6 +680,8 @@ void SceneGpuResources::cleanup() {
     skins_.clear();
     for (auto& [k, g] : instances_) { allocator_.destroyBuffer(g.rows); allocator_.destroyBuffer(g.ids); }
     instances_.clear();
+    for (auto& [k, s] : autoSpheres_) allocator_.destroyBuffer(s.buffer);
+    autoSpheres_.clear();
     for (auto& [id, slots] : userTextures_) {
         for (auto& [name, t] : slots) allocator_.destroyImage(t.image);
     }

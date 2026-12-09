@@ -216,6 +216,7 @@ struct NodeShaderStats {
     ShaderStageStats fragment;
     ShaderStageStats vertex;
     ShaderStageStats nearStage;
+    std::vector<NodeShaderStats> lods;
 };
 
 struct SceneProbeValue {

@@ -101,6 +101,21 @@ void buildDrawLists(SceneFrame& frame) {
             } else {
                 stats.instancedDrawn++;
             }
+            if (inst->hasLods()) {
+                thread_local std::vector<MeshDraw> lodDraws;
+                lodDraws.clear();
+                drawer.prepareLods(frame, *inst, lodDraws);
+                for (MeshDraw& ld : lodDraws) {
+                    ld.cameraCulled = culled;
+                    ld.order = node->drawOrder();
+                    placeDraw(frame, node, bounds, ld);
+                    const auto index = static_cast<uint32_t>(lists.meshes.size());
+                    lists.meshes.push_back(ld);
+                    if (culled || ld.shadowOnly) continue;
+                    (ld.translucent ? lists.translucent : lists.opaque).push_back(index);
+                }
+                continue;
+            }
             if (!drawer.prepare(frame, *inst, draw)) continue;
         }
 

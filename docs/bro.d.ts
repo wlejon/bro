@@ -196,6 +196,7 @@ declare namespace bro {
   };
   export const dynamics: {
     available: any;
+    createFrame: any;
     createSolid: any;
     createWorld: any;
     planStructure: any;
@@ -1790,6 +1791,31 @@ declare class FloraWorld {
 }
 declare class FocusEvent {
   constructor(...args: any[]);
+  [key: string]: any;
+}
+declare class Frame {
+  constructor(...args: any[]);
+  localToParentPoint(...args: any[]): any;
+  localToParentPose(...args: any[]): any;
+  localToParentRay(...args: any[]): any;
+  localToParentVelocity(...args: any[]): any;
+  localToRootPoint(...args: any[]): any;
+  parentToLocalPoint(...args: any[]): any;
+  parentToLocalPose(...args: any[]): any;
+  parentToLocalRay(...args: any[]): any;
+  parentToLocalVelocity(...args: any[]): any;
+  poseD(...args: any[]): any;
+  rootPoseD(...args: any[]): any;
+  rootToLocalPoint(...args: any[]): any;
+  rootVelocity(...args: any[]): any;
+  setMotion(...args: any[]): any;
+  setParent(...args: any[]): any;
+  syncFromBody(...args: any[]): any;
+  syncSceneNode(...args: any[]): any;
+  syncToBody(...args: any[]): any;
+  transformPoseTo(...args: any[]): any;
+  transformVelocityTo(...args: any[]): any;
+  velocity(...args: any[]): any;
   [key: string]: any;
 }
 declare class GainNode {
@@ -3479,6 +3505,7 @@ declare class World {
   addCapsule(...args: any[]): any;
   addCompound(...args: any[]): any;
   addCylinder(...args: any[]): any;
+  addGravityZone(...args: any[]): any;
   addHeightField(...args: any[]): any;
   addHull(...args: any[]): any;
   addInstanceTable(...args: any[]): any;
@@ -3488,7 +3515,9 @@ declare class World {
   addSphere(...args: any[]): any;
   addStructure(...args: any[]): any;
   applyForce(...args: any[]): any;
+  applyForceD(...args: any[]): any;
   applyImpulse(...args: any[]): any;
+  applyImpulseD(...args: any[]): any;
   applyTorque(...args: any[]): any;
   broken(...args: any[]): any;
   collideCapsule(...args: any[]): any;
@@ -3503,17 +3532,21 @@ declare class World {
   mass(...args: any[]): any;
   moveCapsule(...args: any[]): any;
   moveTo(...args: any[]): any;
+  moveToD(...args: any[]): any;
   moved(...args: any[]): any;
   pose(...args: any[]): any;
   poseD(...args: any[]): any;
   raycast(...args: any[]): any;
   raycastBatch(...args: any[]): any;
   removeBody(...args: any[]): any;
+  removeGravityZone(...args: any[]): any;
   removeJoint(...args: any[]): any;
   sampleField(...args: any[]): any;
   sampleFieldBatch(...args: any[]): any;
   sampleFieldNormal(...args: any[]): any;
+  sampleGravity(...args: any[]): any;
   setFilter(...args: any[]): any;
+  setFrame(...args: any[]): any;
   setGravity(...args: any[]): any;
   setInstanceActive(...args: any[]): any;
   setJointLimits(...args: any[]): any;
@@ -3528,6 +3561,8 @@ declare class World {
   stepping(...args: any[]): any;
   syncInstances(...args: any[]): any;
   touched(...args: any[]): any;
+  transferBody(...args: any[]): any;
+  updateGravityZone(...args: any[]): any;
   updateInstanceTable(...args: any[]): any;
   updateKernelField(...args: any[]): any;
   velocity(...args: any[]): any;

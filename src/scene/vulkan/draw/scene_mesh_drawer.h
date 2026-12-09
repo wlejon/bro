@@ -158,13 +158,30 @@ struct MeshDraw {
     /// view's survivors' for a culled view.
     VkBuffer instanceIds = VK_NULL_HANDLE;
     VkDeviceSize instanceIdOffset = 0;
-    /// The node's instance spheres (setInstanceCullSpheres), and the views
+    /// The node's instance spheres (setInstanceCullSpheres), or auto-computed
+    /// node-space spheres for multi-LOD instanced nodes, and the views
     /// PassDrawCounts culled them for this frame (null: none yet).
     const render::ComputeBuffer* cullSpheres = nullptr;
+    VkBuffer cullSpheresBuffer = VK_NULL_HANDLE;
+    VkDeviceSize cullSpheresSize = 0;
     float cullMaxDistance = 0.0f;   // and their maxDistance (0: none) and fade
     float cullFade = 0.0f;
     float cullMinDistance = 0.0f;   // and minDistance (0: none)
+    bool hasLodBands = false;       // shadow views ignore camera LOD bands
+    float shadowMaxDistance = 0.0f; // shadow-view distance cap when hasLodBands
     const InstanceCullViews* cullViews = nullptr;
+
+    VkBuffer effectiveCullSpheresBuffer() const {
+        if (cullSpheres && cullSpheres->buffer()) return cullSpheres->buffer();
+        return cullSpheresBuffer;
+    }
+    VkDeviceSize effectiveCullSpheresSize() const {
+        if (cullSpheres && cullSpheres->buffer()) return cullSpheres->size();
+        return cullSpheresSize;
+    }
+    bool hasCullSpheres() const {
+        return effectiveCullSpheresBuffer() != VK_NULL_HANDLE && effectiveCullSpheresSize() >= 16;
+    }
 
     /// This draw as view `view` (InstanceCullViews) draws it.
     MeshDraw inView(int view) const {
@@ -246,6 +263,9 @@ public:
     /// Fill `out` for this frame. False when the node has nothing to draw.
     bool prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out);
     bool prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDraw& out);
+    /// Multi-LOD instanced node: appends one MeshDraw per non-empty LOD band,
+    /// sharing the uploaded instance buffer and cull spheres.
+    void prepareLods(SceneFrame& frame, InstancedMeshNode& node, std::vector<MeshDraw>& out);
 
     /// A pass's view for a chunked draw (MeshDraw::chunks): its frustum
     /// (absolute world) and the origin its draws' push.model is relative to
@@ -362,6 +382,9 @@ private:
     /// kShadeMap when the node's shade map resolves this frame (into out.shade).
     template <typename Node>
     static uint32_t resolveShade(const Node& node, MeshDraw& out);
+    /// Shared material, flags, and material-set builder for InstancedMeshNode draws.
+    void fillInstancedMaterialAndSet(SceneFrame& frame, const InstancedMeshNode& node, bool hasTangents,
+                                     bool useVertexColor, bool allowUnlit, MeshDraw& out);
     CustomProgram* program(const CustomShaderState& cs, MeshKind kind);
     /// A volume's: `fs` its volume_main build (draw/volume_main.bk), `vs` unset (vsVolume_).
     CustomProgram* volumeProgram(const CustomShaderState& cs);

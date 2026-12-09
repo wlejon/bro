@@ -139,6 +139,7 @@ add_library(bro_scene STATIC
     vulkan/draw/scene_vk_kernel_hook_stages.cpp
     vulkan/draw/scene_vk_kernel_hook_varyings.cpp
     vulkan/draw/scene_mesh_drawer.cpp
+    vulkan/draw/scene_mesh_drawer_instanced.cpp
     vulkan/draw/scene_mesh_drawer_pipelines.cpp
     vulkan/draw/scene_mesh_drawer_inspect.cpp
     vulkan/draw/scene_draw_list.cpp

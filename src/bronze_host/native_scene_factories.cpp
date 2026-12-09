@@ -520,7 +520,19 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
             }
         }
     }
-    return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
+    const Rooted wrapped(applySceneNodeExtras(wrapSceneNodeValue(node, g), opts));
+    if (ev::isObject(opts)) {
+        Value lodsV = ev::getProperty(opts, "lods");
+        if (!ev::isUndefined(lodsV)) {
+            bool failed = false;
+            Value res = applyInstancedLodMeshes(wrapped, lodsV, &failed);
+            if (failed) {
+                g->destroyNode(node);
+                return res;
+            }
+        }
+    }
+    return wrapped.get();
 }
 
 Value createShape(Value self, std::span<const Value> args) {

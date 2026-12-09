@@ -44,6 +44,37 @@ public:
     const bromesh::MeshData& mesh() const { return mesh_; }
     const bromath::AABB3& localBounds() const { return bounds_; }
 
+    // --- Per-LOD meshes & specialized shaders ---
+    // Each LOD level owns its own mesh, distance band [minDistance, maxDistance],
+    // optional crossfade share, shadow flags, and optional per-LOD CustomShaderState
+    // (either a distinct .bk module or the node's module specialized with different
+    // @knob values). When lods_ is non-empty, SceneMeshDrawer::prepareLods emits one
+    // MeshDraw per LOD sharing the node's instance buffer and (user or auto-computed)
+    // GPU cull spheres.
+    struct LodLevel {
+        bromesh::MeshData mesh;
+        bromath::AABB3 bounds;
+        uint64_t geometryGeneration = 0;
+        float minDistance = 0.0f;
+        float maxDistance = 0.0f;   // 0 = unbounded far distance
+        float fade = 0.0f;          // 0..1 optional fade share
+        bool castsShadow = true;
+        bool shadowOnly = false;
+        std::unique_ptr<CustomShaderState> customShader;
+        mutable bromesh::MeshBVH bvh;
+        mutable bool bvhDirty = true;
+    };
+
+    void setLodMeshes(std::vector<LodLevel>&& lods);
+    void clearLodMeshes();
+    bool hasLods() const { return !lods_.empty(); }
+    size_t lodCount() const { return lods_.size(); }
+    const std::vector<LodLevel>& lods() const { return lods_; }
+    std::vector<LodLevel>& lodsMut() { return lods_; }
+    const bromath::AABB3& effectiveLocalBounds() const { return hasLods() ? lodUnionBounds_ : bounds_; }
+    uint64_t lodUnionGeneration() const { return lodUnionGeneration_; }
+    const bromesh::MeshBVH& lod0Bvh() const;
+
     // --- Instances ---
 
     /// Set the per-instance buffer directly. `data` must point at exactly
@@ -394,10 +425,18 @@ public:
     /// editGeneration(): the node stays in the cached depth.)
     void setCustomShaderUniform(const std::string& name, int comps,
                                 const float* vals) {
+        bool bumpEdit = false;
         if (customShader_ && customShader_->setUniform(name, comps, vals) && customShader_->hasVertexPos &&
             customShader_->vertexReads(name)) {
-            bumpEditGeneration();
+            bumpEdit = true;
         }
+        for (auto& lod : lods_) {
+            if (lod.customShader && lod.customShader->setUniform(name, comps, vals) &&
+                lod.customShader->hasVertexPos && lod.customShader->vertexReads(name)) {
+                bumpEdit = true;
+            }
+        }
+        if (bumpEdit) bumpEditGeneration();
     }
     /// A vertex hook that places its vertices from its bound state alone
     /// (uniforms, buffers, textures, the vertex and instance index: no clock,
@@ -569,6 +608,9 @@ private:
     void instancesChanged();
 
     bromesh::MeshData mesh_;
+    std::vector<LodLevel> lods_;
+    bromath::AABB3 lodUnionBounds_;
+    uint64_t lodUnionGeneration_ = nextResourceGeneration();
     std::vector<float> vegetation_;
     float vegetationHeight_ = 0.0f;
     uint64_t geometryGeneration_ = nextResourceGeneration();

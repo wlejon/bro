@@ -280,8 +280,14 @@ class World {
     /** An impulse (N s) at a point of the world; wakes the body. */
     applyImpulse(body, impulse, at) {}
 
+    /** Double-precision `applyImpulse` for planetary/orbital coordinates (`at` in f64). */
+    applyImpulseD(body, impulse, at) {}
+
     /** A force (N) at a point of the world, for the next step; wakes the body. */
     applyForce(body, force, at) {}
+
+    /** Double-precision `applyForce` for planetary/orbital coordinates (`at` in f64). */
+    applyForceD(body, force, at) {}
 
     /** A torque (N m, world axes) for the next step; wakes the body. */
     applyTorque(body, torque) {}
@@ -305,6 +311,54 @@ class World {
      * @param {number} [dt=1/60]
      */
     moveTo(body, pose, dt) {}
+
+    /**
+     * Double-precision `moveTo` (`pose` position in f64 `[x, y, z, qx, qy, qz, qw]`).
+     * @param {number} [dt=1/60]
+     */
+    moveToD(body, pose, dt) {}
+
+    /**
+     * Binds this world to a moving/rotating f64 `Frame` (or `null` for inertial world space)
+     * with optional non-inertial coupling (`{ linear?, coriolis?, centrifugal?, euler?,
+     * linearThreshold?, maxLinearAccel?, maxAngularAccel? }`). Accelerations below the
+     * threshold do not wake sleeping bodies inside vessels.
+     * @param {Frame|null} frame
+     * @param {{linear?: boolean, coriolis?: boolean, centrifugal?: boolean, euler?: boolean,
+     *          linearThreshold?: number, maxLinearAccel?: number, maxAngularAccel?: number}} [coupling]
+     */
+    setFrame(frame, coupling) {}
+
+    /**
+     * Adds a spatial gravity zone (`kind`: `'directional' | 'radial' | 'spin' | 'zero'`,
+     * `shape`: `'box' | 'sphere' | 'cylinder' | 'global'`, `priority`, `blend`, `exclusive`).
+     * @param {{kind?: 'directional'|'radial'|'spin'|'zero', shape?: 'box'|'sphere'|'cylinder'|'global',
+     *          center?: number[], rotation?: number[], half?: number[], radius?: number, halfHeight?: number,
+     *          gravity?: number[], axis?: number[], mu?: number, minRadius?: number, omega?: number,
+     *          priority?: number, blend?: number, exclusive?: boolean}} opts
+     * @returns {number} zone id
+     */
+    addGravityZone(opts) {}
+
+    /** Updates an existing gravity zone in place. @param {number} zone @param {Object} opts */
+    updateGravityZone(zone, opts) {}
+
+    /** Removes a gravity zone by id. @param {number} zone */
+    removeGravityZone(zone) {}
+
+    /** Evaluates net gravitational acceleration `[gx, gy, gz]` at `point` (m/s^2). @param {number[]} point @returns {Float32Array} */
+    sampleGravity(point) {}
+
+    /**
+     * Moves a body (geometry, mass, material, filter, pose and velocity) cleanly into
+     * `targetWorld`, converting pose and velocity across their bound `Frame`s (or explicit
+     * `{ fromFrame, toFrame }`). Returns the new body id in `targetWorld` (or `-1`).
+     * @param {number} body
+     * @param {World} targetWorld
+     * @param {{fromFrame?: Frame, toFrame?: Frame}} [options]
+     * @returns {number}
+     */
+    transferBody(body, targetWorld, options) {}
 
     /** Wakes a body at rest. */
     wake(body) {}
@@ -770,8 +824,9 @@ class Structure {
  * collide; two boxes each still held by a joint meet 5 cm inside their faces (so a struck
  * box's neighbours across an edge do not shove it back out).
  *
- * @param {{gravity?: number[], ground?: number, substeps?: number, workers?: number}} [options]
- *   gravity [0, -9.81, 0]; the ground plane's height, 0; substeps a step, 12; workers, the
+ * @param {{gravity?: number[], ground?: number|null, substeps?: number, workers?: number}} [options]
+ *   gravity [0, -9.81, 0]; the ground plane's height (0; pass `null` for orbital / no ground plane,
+ *   leaving `solid.ground === -1`); substeps a step, 12; workers, the
  *   threads (the caller's among them), 0: one fewer than the machine's, at most 8
  * @returns {Solid}
  *

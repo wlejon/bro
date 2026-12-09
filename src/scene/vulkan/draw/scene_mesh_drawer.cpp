@@ -609,6 +609,26 @@ bool SceneMeshDrawer::prepareProcedural(SceneFrame& frame, InstancedMeshNode& no
     return true;
 }
 
+void SceneMeshDrawer::fillInstancedMaterialAndSet(SceneFrame& frame, const InstancedMeshNode& node, bool hasTangents,
+                                                  bool useVertexColor, bool allowUnlit, MeshDraw& out) {
+    fillMaterial(frame, node, out);
+    out.twoSided = node.doubleSided();
+    out.push.extra[3] = static_cast<float>(std::clamp(node.effectiveAtlasCols(), 1, 255)) +
+                        256.0f * static_cast<float>(std::clamp(node.effectiveAtlasRows(), 1, 255));
+
+    uint32_t flags = mesh_flags::vertexColor(useVertexColor ? 1 : 0);
+    if (frame.ssr && !out.translucent) flags |= mesh_flags::kReflectance;
+    if (out.translucent) flags |= mesh_flags::kTranslucent;
+    flags |= resolveShade(node, out);
+    if (node.receivesShadow()) flags |= mesh_flags::kReceivesShadow;
+    if (out.twoSided) flags |= mesh_flags::kTwoSided;
+    if (out.coverage) flags |= mesh_flags::kCoverage;
+    if (hasTangents) flags |= mesh_flags::kHasTangents;
+    if (allowUnlit && node.unlit()) flags |= mesh_flags::kUnlit;
+    out.materialSet = materialSet(frame, *defaults_, materialImages(frame.gpu.resources, node), flags);
+    out.push.pbrParams[3] = static_cast<float>(flags);
+}
+
 bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDraw& out) {
     // Scatter and tube draws build their own geometry (and ignore a custom
     // shader, as the GL renderer did).

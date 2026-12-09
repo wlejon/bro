@@ -194,3 +194,83 @@ class World {
      */
     syncInstances(bodies, target, options) {}
 }
+
+/**
+ * Creates a hierarchical f64 `Frame` (orbital ship, rotating deck, or local physics volume)
+ * that can be bound to a `World` (`world.setFrame(frame)`) and synced to a `bro.scene`
+ * `SceneNode` (`frame.syncSceneNode(node)`).
+ * @param {{position?: number[], rotation?: number[], velocity?: number[], angular?: number[],
+ *          linearAccel?: number[], angularAccel?: number[], extGravity?: number[], parent?: Frame}} [options]
+ * @returns {Frame}
+ */
+bro.dynamics.createFrame = function (options) {};
+
+/**
+ * Double-precision (`f64`) nested 6-DOF reference frame for large-scale moving vessels
+ * and orbital/planetary coordinates.
+ */
+class Frame {
+    /** Re-parents this frame under `parent` (or `null` for root). Rejects cycles. @param {Frame|null} parent @returns {boolean} */
+    setParent(parent) {}
+
+    /**
+     * Updates the frame's pose/velocity state in parent space. When `dt > 0` and accelerations
+     * are not given explicitly, derives linear/angular accelerations for non-inertial coupling.
+     * @param {{position?: number[], rotation?: number[], velocity?: number[], angular?: number[],
+     *          linearAccel?: number[], angularAccel?: number[], extGravity?: number[]}} opts
+     * @param {number} [dt]
+     */
+    setMotion(opts, dt) {}
+
+    /** Copies pose, velocity, and sampled external gravity from a rigid body in `world`. @param {World} world @param {number} body @param {number} [dt] */
+    syncFromBody(world, body, dt) {}
+
+    /** Drives a kinematic body in `world` to this frame's pose via `moveToD`. @param {World} world @param {number} body @param {number} [dt=1/60] */
+    syncToBody(world, body, dt) {}
+
+    /**
+     * Syncs this frame's root-space f64 pose onto a `bro.scene` `SceneNode`. Without
+     * `cameraOrigin`, writes `node.origin` in f64 (keeping shadow pages warm when the
+     * camera origin shifts); with `cameraOrigin`, writes relative `node.position`.
+     * @param {SceneNode} node
+     * @param {number[]|Float64Array|null} [cameraOrigin]
+     */
+    syncSceneNode(node, cameraOrigin) {}
+
+    /** Local pose in parent space as f64 `[x, y, z, qx, qy, qz, qw]`. @param {Float64Array} [out] @returns {Float64Array} */
+    poseD(out) {}
+
+    /** Composed pose in root space as f64 `[x, y, z, qx, qy, qz, qw]`. @param {Float64Array} [out] @returns {Float64Array} */
+    rootPoseD(out) {}
+
+    /** Local `{ linear: Float32Array, angular: Float32Array }`. @returns {{linear: Float32Array, angular: Float32Array}} */
+    velocity() {}
+
+    /** Composed root-space `{ linear: Float32Array, angular: Float32Array }`. @returns {{linear: Float32Array, angular: Float32Array}} */
+    rootVelocity() {}
+
+    /** @param {number[]} pt @param {Float64Array} [out] @returns {Float64Array} */
+    localToParentPoint(pt, out) {}
+    /** @param {number[]} pt @param {Float64Array} [out] @returns {Float64Array} */
+    parentToLocalPoint(pt, out) {}
+    /** @param {number[]} pt @param {Float64Array} [out] @returns {Float64Array} */
+    localToRootPoint(pt, out) {}
+    /** @param {number[]} pt @param {Float64Array} [out] @returns {Float64Array} */
+    rootToLocalPoint(pt, out) {}
+    /** @param {number[]} pose @param {Float64Array} [out] @returns {Float64Array} */
+    localToParentPose(pose, out) {}
+    /** @param {number[]} pose @param {Float64Array} [out] @returns {Float64Array} */
+    parentToLocalPose(pose, out) {}
+    /** @param {{linear: number[], angular: number[]}} vel @param {number[]} [atLocal] @returns {{linear: Float32Array, angular: Float32Array}} */
+    localToParentVelocity(vel, atLocal) {}
+    /** @param {{linear: number[], angular: number[]}} vel @param {number[]} [atParent] @returns {{linear: Float32Array, angular: Float32Array}} */
+    parentToLocalVelocity(vel, atParent) {}
+    /** @param {number[]} origin @param {number[]} dir @returns {{origin: Float64Array, dir: Float64Array}} */
+    parentToLocalRay(origin, dir) {}
+    /** @param {number[]} origin @param {number[]} dir @returns {{origin: Float64Array, dir: Float64Array}} */
+    localToParentRay(origin, dir) {}
+    /** @param {Frame} other @param {number[]} pose @param {Float64Array} [out] @returns {Float64Array} */
+    transformPoseTo(other, pose, out) {}
+    /** @param {Frame} other @param {{linear: number[], angular: number[]}} vel @param {number[]} [atLocal] @returns {{linear: Float32Array, angular: Float32Array}} */
+    transformVelocityTo(other, vel, atLocal) {}
+}

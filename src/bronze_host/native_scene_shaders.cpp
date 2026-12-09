@@ -396,6 +396,22 @@ Value nodeShaderStats(Value self, std::span<const Value>) {
         sb.set("executables", execs.get());
         return sb.get();
     };
+    auto statsToValue = [&](const scene::NodeShaderStats& st) -> Value {
+        ev::ObjectBuilder o;
+        if (st.fragment.present) {
+            ev::Persistent fv(stageToValue(st.fragment));
+            o.set("fragment", fv.get());
+        }
+        if (st.vertex.present) {
+            ev::Persistent vv(stageToValue(st.vertex));
+            o.set("vertex", vv.get());
+        }
+        if (st.nearStage.present) {
+            ev::Persistent nv(stageToValue(st.nearStage));
+            o.set("near", nv.get());
+        }
+        return o.get();
+    };
     ev::ObjectBuilder out;
     if (stats.fragment.present) {
         ev::Persistent fv(stageToValue(stats.fragment));
@@ -408,6 +424,15 @@ Value nodeShaderStats(Value self, std::span<const Value>) {
     if (stats.nearStage.present) {
         ev::Persistent nv(stageToValue(stats.nearStage));
         out.set("near", nv.get());
+    }
+    if (!stats.lods.empty()) {
+        ev::ArrayBuilder lodsArr(stats.lods.size());
+        for (size_t i = 0; i < stats.lods.size(); ++i) {
+            ev::Persistent lv(statsToValue(stats.lods[i]));
+            lodsArr.set(static_cast<uint32_t>(i), lv.get());
+        }
+        ev::Persistent lodsVal(lodsArr.get());
+        out.set("lods", lodsVal.get());
     }
     return out.get();
 }

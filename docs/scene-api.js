@@ -19,6 +19,7 @@
  * @typedef {Object} SceneNodeOptions
  * @property {string} [name]
  * @property {Array<number>} [position]
+ * @property {Array<number>|Float64Array} [origin] - Optional f64 world-space anchor `[x, y, z]`; automatically rebased against `scene.cameraOrigin` every frame without invalidating cached shadow pages.
  * @property {Array<number>} [rotation]
  * @property {Array<number>} [scale]
  * @property {boolean} [visible]
@@ -1045,14 +1046,32 @@ class SceneGraph {
 
   /**
    * The bounce light (lighting-api.js, BounceConfig); on by default.
-   * `false` or no argument turns it off.
+   * `false` or no argument turns it off. Pass `frame: vesselNode` to lock
+   * the voxel GI clipmap to a moving/rotating 6-DOF node's local frame.
    *
    * @example
-   *   scene.setBounce({ intensity: 1.5, voxel: 0.25 });
+   *   scene.setBounce({ intensity: 1.5, voxel: 0.25, frame: shipRoot });
    *   scene.setBounce(false);                          // off
    * @param {BounceConfig|false} [opts]
    */
   setBounce(opts) {}
+
+  /**
+   * The active bounce GI anchor node set via `setBounce({ frame })`, or `null`
+   * when bounce GI is anchored in world space.
+   * @readonly
+   * @type {SceneNode|null}
+   */
+  bounceFrame;
+
+  /**
+   * Double-precision (`f64`) floating-origin anchor `[x, y, z]` of the scene
+   * camera (also set via `setCamera({ origin })`). Shifting `cameraOrigin`
+   * rebases every node with an f64 `node.origin` transparently without
+   * dirtying cached sun or local shadow pages.
+   * @type {Float64Array|Array<number>}
+   */
+  cameraOrigin;
 
   /**
    * @param {SSRConfig} [opts]

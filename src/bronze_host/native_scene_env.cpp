@@ -691,9 +691,11 @@ Value sgRaycast(Value self, std::span<const Value> a) {
             }
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
             auto* im = static_cast<scene::InstancedMeshNode*>(node);
-            const bromesh::MeshData& md = im->mesh();
+            const bool useLod0 = im->mesh().empty() && im->hasLods();
+            const bromesh::MeshData& md = useLod0 ? im->lods()[0].mesh : im->mesh();
+            const bromath::AABB3& lb = useLod0 ? im->lods()[0].bounds : im->localBounds();
             if (md.positions.empty() || md.indices.empty() || im->instanceCount() == 0) return;
-            auto bvhOf = [&]() -> const bromesh::MeshBVH& { return im->bvh(); };
+            auto bvhOf = [&]() -> const bromesh::MeshBVH& { return useLod0 ? im->lod0Bvh() : im->bvh(); };
             for (size_t i = 0; i < im->instanceCount(); ++i) {
                 float rows[12];
                 if (!im->instanceRows(i, rows)) continue;
@@ -702,7 +704,7 @@ Value sgRaycast(Value self, std::span<const Value> a) {
                 instLocal.at(1, 0) = rows[4]; instLocal.at(1, 1) = rows[5]; instLocal.at(1, 2) = rows[6]; instLocal.at(1, 3) = rows[7];
                 instLocal.at(2, 0) = rows[8]; instLocal.at(2, 1) = rows[9]; instLocal.at(2, 2) = rows[10]; instLocal.at(2, 3) = rows[11];
                 bromath::Mat4 instWorld = bromath::mmul(node->worldMatrix(), instLocal);
-                if (tryMesh(pickFrameOf(instWorld), md, im->localBounds(), bvhOf)) {
+                if (tryMesh(pickFrameOf(instWorld), md, lb, bvhOf)) {
                     closestNode = im;
                     closestInstance = static_cast<int32_t>(i);
                 }

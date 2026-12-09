@@ -143,6 +143,7 @@
  * @property {number} [atlasCols] - atlas grid columns (the other defaults to 1)
  * @property {number} [atlasRows] - atlas grid rows
  * @property {boolean} [staticBatch] - merge all instances into one draw
+ * @property {Array<{mesh: Mesh|string|{positions: ArrayLike<number>, indices: ArrayLike<number>, normals?: ArrayLike<number>, uvs?: ArrayLike<number>, colors?: ArrayLike<number>}, minDistance?: number, maxDistance?: number, fade?: number, castsShadow?: boolean, shadowOnly?: boolean, shader?: string|{module: string, file?: string, modules?: Object<string, string>, knobs?: Object<string, number|boolean>, uniforms?: Object<string, number|number[]>}, knobs?: Object<string, number|boolean>}>} [lods] - per-LOD meshes, GPU distance bands, and specialized `.bk` shaders / `@knob` overrides (see `SceneNode.setLodMeshes`)
  * @property {Float32Array} [vegetation] - wind-sway records, 16 floats per instance (see "Vegetation")
  * @property {Array<number>} [position]
  * @property {Array<number>} [rotation]
@@ -385,6 +386,8 @@
  * @property {number} [windowShare] - 0..1 (default 0)
  * @property {number} [priority] - higher overrides lower (default 0)
  * @property {boolean} [affectExposure] - couple to incident exposure meter (default true)
+ * @property {'box'|'cylinder'|'ellipsoid'} [shape='box'] - volume primitive shape (up to 256 active volumes per frame, frustum-culled)
+ * @property {Array<number>} [localUp] - deck-up unit vector in volume-local space (default `[0, 1, 0]`); rotated by the volume's 6-DOF world transform for floor/ceiling hemisphere fill and incident exposure metering
  */
 
 // ── SceneNode: per-type members ──────────────────────────────────────────────
@@ -398,6 +401,24 @@ class SceneNode {
   /** @type {number} */ rx;
   /** @type {number} */ ry;
   /** @type {number} */ rz;
+  /**
+   * Optional double-precision (`f64`) floating-origin world anchor `[x, y, z]`
+   * (or `null` to clear). Automatically rebased against `scene.cameraOrigin`
+   * each frame without invalidating cached shadow pages.
+   * @type {Float64Array|Array<number>|null}
+   */
+  origin;
+  /**
+   * InteriorVolume: volume shape (`'box' | 'cylinder' | 'ellipsoid'`).
+   * @type {'box'|'cylinder'|'ellipsoid'}
+   */
+  shape;
+  /**
+   * InteriorVolume: local deck-up unit vector `[x, y, z]` for 6-DOF interior
+   * hemisphere fill and exposure metering.
+   * @type {Array<number>}
+   */
+  localUp;
   /** @readonly @type {string} */ type;
   /** @readonly @type {string} */ kind;
   /** @readonly @type {number} */ childCount;
@@ -778,7 +799,7 @@ class SceneNode {
    * mesh's `fragment` is the stage its opaque draws use, which writes the
    * G-buffer the scene's deferred light then lights (lighting/deferred.bk).
    *
-   * @returns {{fragment?: Object, vertex?: Object, near?: Object}|null}
+   * @returns {{fragment?: Object, vertex?: Object, near?: Object, lods?: Array<{fragment?: Object, vertex?: Object, near?: Object}>}|null}
    */
   shaderStats() {}
 
@@ -906,13 +927,25 @@ class SceneNode {
   // ── Level of detail and distance gating ─────────────────────────────────
 
   /**
-   * Install a discrete LOD chain on a MeshNode (not skinned): each frame
-   * the level whose `maxDist` first exceeds the camera distance to the
-   * node's origin draws, in every pass; beyond the last the coarsest keeps
-   * drawing (pair with setVisibilityRange to cull). The base mesh stays the
-   * raycast source. An empty array clears the chain.
+   * Install a discrete LOD chain on a `MeshNode` (not skinned) or an
+   * `InstancedMeshNode`:
+   * - On a `MeshNode`, each frame the level whose `maxDist` first exceeds the
+   *   camera distance to the node's origin draws; the base mesh stays the
+   *   raycast source.
+   * - On an `InstancedMeshNode`, each entry specifies a `mesh` (a `Mesh`,
+   *   primitive name, or `{ positions, indices, ... }`), distance band
+   *   `[minDistance, maxDistance]` (`maxDistance = 0` unbounded), optional
+   *   `fade`, `castsShadow`, `shadowOnly`, and optional per-LOD `shader`
+   *   (source or `{ module, file?, modules?, knobs?, uniforms? }`) or `knobs`
+   *   (inheriting the node's `.bk` shader with specialized `@knob` values).
+   *   Instances share one uploaded buffer and GPU cull spheres (auto-computed
+   *   when `setInstanceCullSpheres` is not bound), crossfade pixel-for-pixel via
+   *   `band_dither`, cast shadows from one view-independent LOD so cached shadow
+   *   pages stay warm, and raycast against LOD 0 when the base mesh is empty.
    *
-   * @param {Array<{maxDist: number, mesh: {positions: ArrayLike<number>, normals?: ArrayLike<number>, indices: ArrayLike<number>}}>} lods
+   * An empty array (or `null`) clears the chain.
+   *
+   * @param {Array<{maxDist?: number, minDistance?: number, maxDistance?: number, fade?: number, castsShadow?: boolean, shadowOnly?: boolean, mesh: Mesh|string|{positions: ArrayLike<number>, normals?: ArrayLike<number>, indices: ArrayLike<number>}, shader?: string|Object, knobs?: Object<string, number|boolean>}>|null} lods
    * @returns {SceneNode}
    */
   setLodMeshes(lods) {}

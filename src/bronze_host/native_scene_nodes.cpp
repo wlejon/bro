@@ -278,7 +278,11 @@ Value nodeSetMaterial(Value self, std::span<const Value> args) {
 
 Value nodeSetLodMeshes(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::Mesh) return self;
+    if (!n) return self;
+    if (n->type() == scene::SceneNode::Type::InstancedMesh) {
+        return applyInstancedLodMeshes(self, args.empty() ? ev::undefined() : args[0]);
+    }
+    if (n->type() != scene::SceneNode::Type::Mesh) return self;
     std::vector<scene::MeshNode::LodLevel> levels;
     if (!args.empty() && ev::isObject(args[0])) {
         const ev::Persistent arr(args[0]);
@@ -689,8 +693,12 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("updateMesh", 2, nodeUpdateMesh);
     sn.rawProp("lodCount", [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
-        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::Mesh)
-                                  ? static_cast<scene::MeshNode*>(n)->lodCount() : 0);
+        if (!n) return ev::fromDouble(0);
+        if (n->type() == scene::SceneNode::Type::Mesh)
+            return ev::fromDouble(static_cast<scene::MeshNode*>(n)->lodCount());
+        if (n->type() == scene::SceneNode::Type::InstancedMesh)
+            return ev::fromDouble(static_cast<scene::InstancedMeshNode*>(n)->lodCount());
+        return ev::fromDouble(0);
     });
     sn.rawProp("lodLevel", [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);

@@ -607,11 +607,21 @@ void SceneRenderer::reloadShaders(const std::vector<std::pair<std::string, std::
             }
         } else if (n->type() == SceneNode::Type::InstancedMesh) {
             auto* imn = static_cast<InstancedMeshNode*>(n);
+            bool anyReloaded = false;
             if (CustomShaderState* cs = imn->customShaderMut()) {
                 reloadState(*cs);
-                imn->bumpChangeGeneration();
+                anyReloaded = true;
                 vk::warmMeshHook(CustomShaderTarget::Instanced, cs->module, cs->moduleFile, cs->modules, cs->knobs);
             }
+            for (auto& lod : imn->lodsMut()) {
+                if (lod.customShader) {
+                    reloadState(*lod.customShader);
+                    anyReloaded = true;
+                    vk::warmMeshHook(CustomShaderTarget::Instanced, lod.customShader->module,
+                                     lod.customShader->moduleFile, lod.customShader->modules, lod.customShader->knobs);
+                }
+            }
+            if (anyReloaded) imn->bumpChangeGeneration();
         }
     }
     invalidateShadowPages();
@@ -621,6 +631,7 @@ bool SceneRenderer::shaderStats(uint32_t nodeId, NodeShaderStats& out) {
     SceneNode* n = graph_.findById(nodeId);
     if (!n) return false;
     const CustomShaderState* cs = nullptr;
+    const InstancedMeshNode* instLods = nullptr;
     bool isVolume = false;
     vk::MeshKind kind = vk::MeshKind::Static;
     if (n->type() == SceneNode::Type::Mesh) {
@@ -634,15 +645,41 @@ bool SceneRenderer::shaderStats(uint32_t nodeId, NodeShaderStats& out) {
         auto* imn = static_cast<InstancedMeshNode*>(n);
         cs = imn->customShader();
         kind = vk::MeshKind::Instanced;
+        if (imn->hasLods()) instLods = imn;
     }
-    if (!cs || !cs->isModule()) return false;
+    bool anyLodShader = false;
+    if (instLods) {
+        for (const auto& lod : instLods->lods()) {
+            const CustomShaderState* lcs = lod.customShader ? lod.customShader.get() : cs;
+            if (lcs && lcs->isModule()) {
+                anyLodShader = true;
+                break;
+            }
+        }
+    }
+    if ((!cs || !cs->isModule()) && !anyLodShader) return false;
     if (!vkBridge_ && defaultVulkanContext_) {
         vkBridge_ = std::make_unique<vk::SceneVkBridge>(*defaultVulkanContext_);
         if (!vkBridge_->init()) vkBridge_.reset();
     }
-    if (vkBridge_) return vkBridge_->shaderStats(*cs, kind, isVolume, out);
     vk::SceneMeshDrawer fallbackDrawer;
-    return fallbackDrawer.shaderStats(*cs, kind, isVolume, out);
+    auto query = [&](const CustomShaderState& state, NodeShaderStats& dst) -> bool {
+        if (vkBridge_) return vkBridge_->shaderStats(state, kind, isVolume, dst);
+        return fallbackDrawer.shaderStats(state, kind, isVolume, dst);
+    };
+    bool ok = false;
+    if (cs && cs->isModule()) ok = query(*cs, out);
+    if (instLods && anyLodShader) {
+        out.lods.resize(instLods->lods().size());
+        for (size_t i = 0; i < instLods->lods().size(); ++i) {
+            const CustomShaderState* lcs =
+                instLods->lods()[i].customShader ? instLods->lods()[i].customShader.get() : cs;
+            if (lcs && lcs->isModule()) {
+                if (query(*lcs, out.lods[i])) ok = true;
+            }
+        }
+    }
+    return ok;
 }
 
 std::vector<SceneNodeProbeResult> SceneRenderer::probe(int x, int y) {

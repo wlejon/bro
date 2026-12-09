@@ -172,7 +172,7 @@ void PassDrawCounts::cleanup(SceneGpu& gpu) {
 bool PassDrawCounts::active(const SceneFrame& frame) const {
     if (!pipeline_ || !commands_.buffer) return false;
     for (const MeshDraw& d : frame.lists.meshes)
-        if (d.countBuffer || d.cullSpheres) return true;
+        if (d.countBuffer || d.hasCullSpheres()) return true;
     return false;
 }
 
@@ -249,7 +249,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
     if (occlude) {
         for (uint32_t i : frame.lists.opaque) {
             const MeshDraw& d = frame.lists.meshes[i];
-            if (!d.cullSpheres || d.kind != MeshKind::Instanced || !d.cullSpheres->buffer() || d.cameraCulled ||
+            if (!d.hasCullSpheres() || d.kind != MeshKind::Instanced || d.cameraCulled ||
                 d.shadowOnly)
                 continue;
             opaque[i] = 1;
@@ -280,7 +280,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
     for (size_t i = 0; i < frame.lists.meshes.size(); ++i) {
         MeshDraw& d = frame.lists.meshes[i];
         d.cullViews = nullptr;
-        if (!d.cullSpheres || d.kind != MeshKind::Instanced || !d.cullSpheres->buffer()) continue;
+        if (!d.hasCullSpheres() || d.kind != MeshKind::Instanced) continue;
         if (views_.size() >= kMaxRegions) break;
         InstanceCullViews& cv = views_.emplace_back();
         const auto add = [&](int view, const bromath::Frustum* f, uint32_t seen) {
@@ -422,6 +422,12 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     // (instance_cull.bk's too_small): its texel and depth row in place of the
     // camera's, which only the camera's late cull reads.
     if (rg.view >= 1 && rg.view != InstanceCullViews::kLate) {
+        if (d.hasLodBands) {
+            // Shadow views cast from one view-independent LOD; ignore camera LOD bands.
+            u.s[1] = d.shadowMaxDistance;
+            u.s[2] = 0.0f;
+            u.s[3] = 0.0f;
+        }
         const ShadowViewPlan& view = frame.renderer.shadowPlan().views[rg.view - 1];
         const float texel = view.ortho ? view.texel : view.texelPerMetre;
         if (view.kind == ShadowViewKind::Pages && texel > 0.0f) {
@@ -432,8 +438,9 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
             u.b[3] = 1;
         }
     }
-    const render::ComputeBuffer* spheres = d.cullSpheres;
-    const uint32_t rows = static_cast<uint32_t>(std::min<VkDeviceSize>(d.instanceCount, spheres->size() / 16));
+    const VkBuffer spheresBuf = d.effectiveCullSpheresBuffer();
+    const VkDeviceSize spheresSize = d.effectiveCullSpheresSize();
+    const uint32_t rows = static_cast<uint32_t>(std::min<VkDeviceSize>(d.instanceCount, spheresSize / 16));
     const bool counted = d.countBuffer && d.countBuffer->buffer() &&
                          (VkDeviceSize(d.countWord) + 1) * 4 <= d.countBuffer->size();
     u.a[0] = counted ? d.countWord : kNone;
@@ -455,8 +462,8 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     if (counted)
         w.writeBuffer(1, d.countBuffer->buffer(), d.countBuffer->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     else
-        w.writeBuffer(1, spheres->buffer(), spheres->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(2, spheres->buffer(), spheres->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(1, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(2, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(3, d.instances, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(4, cullOut_.buffer, outBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(5, cullCommands_.buffer, cmdBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
@@ -465,8 +472,8 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
         w.writeBuffer(6, seen_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.writeBuffer(7, pyramid_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     } else {
-        w.writeBuffer(6, spheres->buffer(), spheres->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        w.writeBuffer(7, spheres->buffer(), spheres->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(6, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(7, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     }
     w.updateSet(gpu.device.device(), set);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullLayout_, 0, 1, &set, 0, nullptr);

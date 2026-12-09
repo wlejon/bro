@@ -124,6 +124,13 @@ public:
     const GpuInstances* instances(uint32_t id, uint64_t generation, const float* rows, size_t count, size_t held);
     static constexpr uint32_t kInstancesStable = 3;
 
+    /// Node-space bounding spheres (`[cx, cy, cz, radius]` per instance)
+    /// auto-computed from `localBounds` and `rows` for multi-LOD instanced
+    /// nodes without explicit `setInstanceCullSpheres`. Rebuilt whenever
+    /// `instanceGen` or `boundsGen` changes, or `count` grows.
+    const SceneVkBuffer* autoInstanceSpheres(uint32_t id, uint64_t instanceGen, uint64_t boundsGen,
+                                             const bromath::AABB3& localBounds, const float* rows, size_t count);
+
     /// A node's RGBA8 image as a mipmapped, repeating texture; null when empty.
     const SceneVkImage* texture(uint32_t id, TextureSlot slot, const NodeTexture& tex);
 
@@ -169,6 +176,12 @@ private:
         size_t vertexCount = 0;
     };
 
+    struct AutoSpheres {
+        SceneVkBuffer buffer;
+        size_t count = 0;
+        uint64_t instanceGen = 0;
+        uint64_t boundsGen = 0;
+    };
     struct Shared {
         GpuMesh mesh;
         std::weak_ptr<const SharedGeometry> owner;
@@ -192,6 +205,7 @@ private:
     std::map<uint64_t, Texture> textures_;
     std::unordered_map<uint32_t, Skin> skins_;
     std::unordered_map<uint32_t, GpuInstances> instances_;
+    std::unordered_map<uint32_t, AutoSpheres> autoSpheres_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, UserTexture>> userTextures_;
     std::unordered_map<const uint8_t*, Texture> shadeMaps_;
 };

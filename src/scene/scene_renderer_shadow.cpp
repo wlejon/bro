@@ -95,11 +95,23 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
             }
         } else if (n->type() == SceneNode::Type::InstancedMesh) {
             auto* m = static_cast<InstancedMeshNode*>(n);
-            // Branch tubes, swaying scatter leaves, and instanced meshes.
+            // Branch tubes, swaying scatter leaves, and instanced meshes (single or multi-LOD).
             const bool procedural = (m->isTube() && m->tubeSegCount() > 0) ||
                                     (m->isScatter() && m->hasVegetation() && m->scatterSegCount() > 0);
-            const bool casts = m->castsShadow() &&
-                               (procedural || (!m->effectiveUnlit() && !m->mesh().empty() && m->instanceCount() > 0));
+            bool anyLodCasts = false;
+            if (m->hasLods()) {
+                for (const auto& lod : m->lods()) {
+                    const bool lodUnlit = m->unlit() && !lod.customShader && !m->customShader();
+                    if (!lod.mesh.empty() && lod.castsShadow && !lodUnlit) {
+                        anyLodCasts = true;
+                        break;
+                    }
+                }
+            }
+            const bool casts =
+                m->castsShadow() &&
+                (procedural || (m->instanceCount() > 0 &&
+                                ((!m->effectiveUnlit() && !m->mesh().empty()) || anyLodCasts)));
             if (casts) {
                 if (const auto wb = nodeWorldBounds(m); wb && m->shadowRange() == ShadowRange::Near) {
                     nearCaster(m->id(), *wb);
@@ -107,9 +119,18 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     depthBounds = bromath::amerge(depthBounds, *nodeWorldBounds(m, false));
                 } else if (wb) {
                     const CustomShaderState* cs = m->customShader();
+                    bool hasDisplacingHook = (cs && cs->hasVertexPos && !m->hookStill());
+                    if (!hasDisplacingHook && !m->hookStill() && m->hasLods()) {
+                        for (const auto& lod : m->lods()) {
+                            if (lod.customShader && lod.customShader->hasVertexPos) {
+                                hasDisplacingHook = true;
+                                break;
+                            }
+                        }
+                    }
                     // A custom vertex chunk displaces, and a GPU count changes
                     // what is drawn, with no generation signal.
-                    const bool chunk = (cs && cs->hasVertexPos && !m->hookStill()) || m->instanceCountBuffer();
+                    const bool chunk = hasDisplacingHook || m->instanceCountBuffer();
                     const bool sways = swaying && m->hasVegetation();
                     const bool moving =
                         shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb, chunk, pages, sways,
