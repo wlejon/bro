@@ -15,8 +15,8 @@ bro_dependency(libjpeg-turbo GITHUB libjpeg-turbo/libjpeg-turbo REF c85e6b905bf2
 # release has locked them (scripts/lock-deps.sh). Declaring them all here lets a
 # fresh configure resolve every head in one concurrent batch.
 bro_dependencies(
-    # The JavaScript, Lua and kernel toolchain.
-    bronze brass brasslua brokernel brotable
+    # The JavaScript and kernel toolchain.
+    bronze brass brokernel brotable
     # Engine libraries.
     bromath htmlayout brokit broimage broaudio bromesh broflora brotensor
     brogameagent brolm brovisionml brodiffusion brosoundml

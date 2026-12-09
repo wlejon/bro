@@ -1,8 +1,8 @@
 // Runtime extension and modular capability pack registry.
 //
 // Core subsystems (`core_media`, `core_compute`, `core_world`, `core_desktop`)
-// install directly. The 9 optional capability packs (`flora`, `lm`, `soundml`,
-// `vision`, `diffusion`, `net`, `remote`, `wl`, `lua`) are probed via stat()
+// install directly. The 8 optional capability packs (`flora`, `lm`, `soundml`,
+// `vision`, `diffusion`, `net`, `remote`, `wl`) are probed via stat()
 // when built as sidecar shared libraries (`BRO_SHARED_PACKS=ON`) and dlopen'd
 // lazily on first JS touch, or registered statically when built with
 // `BRO_SHARED_PACKS=OFF` (Windows and standalone static embedders).
@@ -57,9 +57,6 @@ extern "C" const bro::bronze_host::PackExtension* bro_pack_extension_remote();
 #ifdef BRO_STATIC_PACK_WL
 extern "C" const bro::bronze_host::PackExtension* bro_pack_extension_wl();
 #endif
-#ifdef BRO_STATIC_PACK_LUA
-extern "C" const bro::bronze_host::PackExtension* bro_pack_extension_lua();
-#endif
 
 namespace bro::bronze_host {
 
@@ -105,7 +102,6 @@ const std::vector<PackMeta>& packCatalog() {
          false, "only available on Linux"
 #endif
         },
-        {"lua", {}, {"lua"}, {"lua"}, true, true, nullptr},
     };
     return kCatalog;
 }
@@ -142,8 +138,6 @@ std::atomic<void (*)()> g_releaseNetFn{nullptr};
 std::atomic<void (*)()> g_drainSteamFn{nullptr};
 std::atomic<void (*)()> g_cleanupSteamFn{nullptr};
 std::atomic<VisionProbeFn> g_visionProbeFn{nullptr};
-std::mutex g_luaMu;
-LuaEvaluator g_luaEval;
 
 void ensureStaticPacksRegisteredLocked(PackRegistry& r) {
     if (r.staticRegistered) return;
@@ -176,9 +170,6 @@ void ensureStaticPacksRegisteredLocked(PackRegistry& r) {
 #endif
 #ifdef BRO_STATIC_PACK_WL
     reg(bro_pack_extension_wl());
-#endif
-#ifdef BRO_STATIC_PACK_LUA
-    reg(bro_pack_extension_lua());
 #endif
     (void)reg;
 }
@@ -509,39 +500,6 @@ bronze::Value invokeVisionProbe(bronze::Value self, std::span<const bronze::Valu
         return fn(self, args);
     }
     return ev::throwError("__host.visionProbe: 'vision' runtime pack is not available");
-}
-
-void setLuaEvaluator(LuaEvaluator eval) {
-    std::lock_guard<std::mutex> lock(g_luaMu);
-    g_luaEval = eval;
-}
-
-bool evalLuaCodeThroughPack(const std::string& code, const std::string& sourceName, std::string& errOut) {
-    ensurePackLoaded("lua", /*attachEngine=*/true);
-    LuaEvaluator evCopy;
-    {
-        std::lock_guard<std::mutex> lock(g_luaMu);
-        evCopy = g_luaEval;
-    }
-    if (!evCopy.evalCode) {
-        errOut = "Lua scripts require the 'lua' runtime pack";
-        return false;
-    }
-    return evCopy.evalCode(code, sourceName, errOut);
-}
-
-bool evalLuaFileThroughPack(const std::string& absPath, std::string& errOut) {
-    ensurePackLoaded("lua", /*attachEngine=*/true);
-    LuaEvaluator evCopy;
-    {
-        std::lock_guard<std::mutex> lock(g_luaMu);
-        evCopy = g_luaEval;
-    }
-    if (!evCopy.evalFile) {
-        errOut = "Lua scripts require the 'lua' runtime pack";
-        return false;
-    }
-    return evCopy.evalFile(absPath, errOut);
 }
 
 // Legacy names kept as thin forwarders so existing callers continue to compile cleanly.

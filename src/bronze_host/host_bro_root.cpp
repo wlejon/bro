@@ -88,7 +88,7 @@ void installBroRoots(engine::Engine& engine) {
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                                              "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
-                                             "wl", "remote", "lua", "cas"}));
+                                             "wl", "remote", "cas"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     publish("bro", *bro);
@@ -210,7 +210,7 @@ void markAvailableNamespaces() {
         "tile_world", "animation", "mic", "conf", "themes", "keys", "search",
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
-        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "lua", "cas",
+        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "cas",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;
@@ -246,7 +246,7 @@ void markAvailableNamespaces() {
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics", "flora", "lm",
                                              "stt", "tts", "diar", "rave", "music",
-                                             "vision", "diffusion", "triposplat", "lua", "cas"}));
+                                             "vision", "diffusion", "triposplat", "cas"}));
     publish("bro", *bro);
 
     installWorkerCoreAndPackApis();

@@ -172,7 +172,7 @@ bool parseAppManifest(const std::string& path, AppDescriptor& out, std::string* 
             f.strings("packs", packs);
             for (const auto& p : packs) {
                 if (p == "flora" || p == "lm" || p == "soundml" || p == "vision" ||
-                    p == "diffusion" || p == "net" || p == "remote" || p == "wl" || p == "lua") {
+                    p == "diffusion" || p == "net" || p == "remote" || p == "wl") {
                     addUnique(out.packs, p);
                 } else if (p == "none" || p == "NONE") {
                     // Explicitly disables optional packs.

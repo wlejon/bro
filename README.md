@@ -84,7 +84,7 @@ See [broworkshop](https://github.com/wlejon/broworkshop) for example application
 
 ## What you get
 
-**The app layer.** Write UI the way you already do: HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Animations, Web Workers, Fetch, `localStorage`, `indexedDB`, Node-style `brokit` APIs (`fs`, `crypto`, `sqlite`, `child_process`, `WebSocket`), native `<terminal>` and `<appview>` elements, optional Lua 5.4 scripts (`brasslua`), and real text inputs.
+**The app layer.** Write UI the way you already do: HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Animations, Web Workers, Fetch, `localStorage`, `indexedDB`, Node-style `brokit` APIs (`fs`, `crypto`, `sqlite`, `child_process`, `WebSocket`), native `<terminal>` and `<appview>` elements, and real text inputs.
 
 HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RTL come out right. `three.js` and jQuery just work, and your web knowledge (and your coding agent's) transfers directly.
 
@@ -124,7 +124,7 @@ Every `bro.*` namespace and host global has an annotated JSDoc reference in [`do
 
 C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass) — interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
-The core engine is one shared library, `libbro`, with optional capability packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`, `lua`) lazy-loaded as sidecar libraries (`libbro_ext_<pack>`) on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
+The core engine is one shared library, `libbro`, with optional capability packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`) lazy-loaded as sidecar libraries (`libbro_ext_<pack>`) on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
 
 ## Building
 

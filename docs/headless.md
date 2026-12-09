@@ -9,7 +9,7 @@ Headless mode for bro runs the full engine pipeline (GPU rendering, real fonts, 
 bro-headless [--width N] [--height N] <app-directory> [script.js | -e "expr" ...] [-- args...]
 ```
 
-- With `.js` file = **script mode** (runs file, then exits). A `.lua` file runs the same way, through brasslua in the page's realm (docs/apps.md, "How a page loads").
+- With `.js` file = **script mode** (runs file, then exits).
 - Everything after `--` reaches the script as the global `scriptArgs`, an array of strings (`bro-headless app probe.js -- 20000 300` → `scriptArgs[0] === "20000"`).
 - With `-e` flags = **inline mode** (evaluates expressions, prints the last one's value on stdout, then exits). Several `-e` run as one program joined by `;`. The value prints as `bro-ctl eval` replies: a string as itself, anything else as JSON (elements as `<tag#id.class>`), nothing for `undefined`; a promise is awaited on virtual time (16 s at most). A throw or rejection prints its stack on stderr and exits 1.
 - No script and no `-e` = the app boots, runs its own scripts, and exits

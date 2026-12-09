@@ -174,12 +174,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 
-bro_define_pack(lua
-    UPPER LUA
-    SOURCES "${_bro_pack_root}/packs/pack_lua.cpp"
-    LIBS brasslua::bronze
-)
-
 if(BRO_SHARED_PACKS)
     set(BRO_SHARED_PACK_TARGETS "${_bro_built_shared_packs}" CACHE INTERNAL "Built sidecar pack shared targets")
     if(NOT TARGET bro_pack_sidecars)

@@ -20,7 +20,7 @@ std::vector<std::string> Engine::classicScriptTexts() const {
     std::vector<std::string> texts;
     classicScriptFetch_.clear();
     for (const auto& script : manifest_.scripts) {
-        if (script.isModule || script.isLua) continue;
+        if (script.isModule) continue;
         if (script.isInline()) {
             texts.push_back(script.code);
             classicScriptFetch_.push_back(kScriptInline);
@@ -129,17 +129,15 @@ std::vector<Engine::PageScriptUnit> Engine::pageScriptUnits() const {
     }
     std::vector<std::string> moduleFiles;
     for (const auto& script : manifest_.scripts) {
-        if (!script.isModule && !script.isLua) continue;
+        if (!script.isModule) continue;
         if (!script.isInline()) {
             if (std::find(moduleFiles.begin(), moduleFiles.end(), script.path) != moduleFiles.end()) continue;
             moduleFiles.push_back(script.path);
         }
         std::string code = script.isInline() ? script.code : AppLoader::loadFile(script.path);
         if (code.empty()) continue;
-        std::string unitName = script.isInline()
-            ? (script.isLua ? (manifest_.htmlPath + ".lua") : manifest_.htmlPath)
-            : script.path;
-        units.push_back({std::move(code), std::move(unitName), !script.isInline() && !script.isLua});
+        std::string unitName = script.isInline() ? manifest_.htmlPath : script.path;
+        units.push_back({std::move(code), std::move(unitName), !script.isInline()});
     }
     return units;
 }

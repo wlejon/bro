@@ -51,7 +51,7 @@ application, and stay out of your build unless you ask for them.
 ### Selecting capability packs (`BRO_PACKS` & `enabledPacks`)
 
 Embedders only pay for the optional packs they use (`flora`, `lm`, `soundml`,
-`vision`, `diffusion`, `net`, `remote`, `wl`, `lua`; see
+`vision`, `diffusion`, `net`, `remote`, `wl`; see
 [build-options.md](build-options.md)):
 
 - **Subproject / static builds**: pass `OPTIONS BRO_PACKS=soundml\;lm BRO_SHARED_PACKS=OFF`

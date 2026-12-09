@@ -26,7 +26,7 @@ desktop libs  (bro)  brodisplays brocompositor broa11y broseat brodmabuf brodbus
 | [bro](https://github.com/wlejon/bro) | The app runtime: HTML/CSS/JS apps on a GPU (Vulkan 1.3) engine with 3D, physics, audio, a native terminal element and on-device AI | every engine, terminal and desktop library, bronze, brass | Windows, Linux, macOS |
 | [bronze](https://github.com/wlejon/bronze) | JavaScript compiler and shared runtime: AOT to native modules, plus in-process JIT. bro runs every app's script through it | brass | Windows x64, Linux x64, macOS arm64 |
 | [brass](https://github.com/wlejon/brass) | Code-generation backend, GPU compiler, formal verification & runtime: MIR, JIT/AOT for x86-64 and AArch64, SPIR-V / PTX / MSL GPU targets, bitvector SMT solver, moving GC | none | Windows, Linux, macOS |
-| [brasslua](https://github.com/wlejon/brasslua) | Lua 5.4 JIT/AOT compiler and runtime on `brass` with shared `brass::gc::Heap` and `bronze::embed` bridge (`brasslua_bronze`) | brass, bronze (optional) | Windows, Linux, macOS |
+| [brasslua](https://github.com/wlejon/brasslua) | Lua 5.4 JIT/AOT compiler and runtime on `brass`: a second front end that exercises brass's tiers, GC and fibers, and an example of building a language on brass. Not used by bro | brass | Windows, Linux, macOS |
 | [brokernel](https://github.com/wlejon/brokernel) | WGSL-like kernel language (modules, generics, `f64`, grids/stencils, `std::noise`) compiled via brass to SPIR-V (GPU) and native CPU; mounted as `bro.kernel` | brass, bronze for its JS binding | Windows, Linux, macOS |
 
 ## Engine libraries (linked by bro)

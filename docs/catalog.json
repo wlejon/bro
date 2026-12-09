@@ -483,10 +483,6 @@
           "desc": "<terminal> + bro.terminal: native terminal element over bropty"
         },
         {
-          "file": "lua-api.js",
-          "desc": "bro.lua: Lua 5.4 JIT & coroutines on the shared Brass GC heap (brasslua)"
-        },
-        {
           "file": "cas-api.js",
           "desc": "bro.cas: BLAKE3, FastCDC chunking, Merkle DAG store, GC, and resumable delta sync"
         },
@@ -660,7 +656,7 @@
       "name": "brasslua",
       "group": "compiler",
       "platforms": "win,linux,mac",
-      "role": "Lua 5.4 JIT/AOT compiler and runtime on `brass` with shared `brass::gc::Heap` and `bronze::embed` bridge (`brasslua_bronze`)",
+      "role": "Lua 5.4 JIT/AOT compiler and runtime on `brass`: a second front end that exercises brass's tiers, GC and fibers, and an example of building a language on brass. Not used by bro",
       "url": "https://github.com/wlejon/brasslua"
     },
     {

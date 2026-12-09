@@ -5,7 +5,6 @@
 #include "bronze_host/host_kernel_es_loader.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
-#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_headless.h"
@@ -383,10 +382,7 @@ std::string scriptExecCode(const std::string& code, const std::string& filename)
 
 bool startAppScriptCompile(engine::Engine& engine, const std::string& code, const std::string& filename,
                            bool moduleFile, ScriptGoal goal) {
-    if (s_ahead || code.empty() ||
-        std::filesystem::path(filename).extension() == ".lua") {
-        return false;
-    }
+    if (s_ahead || code.empty()) return false;
     {
         HostEvalScope evalScope;
         if (!isWebHostGlobalsInstalled()) {
@@ -529,23 +525,6 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
 bool evalScriptJit(engine::Engine& engine, const std::string& code, const std::string& filename,
                    bronze::embed::ModuleHandle* moduleHandleOut, bool moduleFile, ScriptGoal goal) {
     HostEvalScope evalScope;
-    if (std::filesystem::path(filename).extension() == ".lua") {
-        if (!isWebHostGlobalsInstalled()) {
-            installWebHostGlobals(engine);
-        }
-        std::string luaErr;
-        if (!evalLuaCodeThroughPack(code, filename, luaErr)) {
-            LOG_ERROR("evalScriptJit (Lua): uncaught %s (in %s)",
-                      luaErr.c_str(), filename.c_str());
-            setTestFailure(true);
-            engine.setTestFailure(true);
-            return false;
-        }
-        drainMicrotasksAndLocalFetches();
-        settleRejections();
-        std::fflush(stdout);
-        return !(hasTestFailure() || engine.hasTestFailure());
-    }
     auto res = evalScriptJitResult(engine, code, filename, moduleHandleOut, moduleFile, goal);
     if (!reportCallResult(engine, res, "evalScriptJit", filename)) {
         return false;
@@ -582,21 +561,6 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     // as brokit's own runner and Node have it (docs/brokit-api.js), not the
     // cwd: for the script's run and what it awaits to its end.
     brokit::api::RequireDirGuard requireDir(absPath.parent_path());
-
-    if (absPath.extension() == ".lua") {
-        std::string luaErr;
-        if (!evalLuaFileThroughPack(absPath.string(), luaErr)) {
-            LOG_ERROR("evalScriptFileJit (Lua): uncaught %s (in %s)",
-                      luaErr.c_str(), absPath.string().c_str());
-            setTestFailure(true);
-            engine.setTestFailure(true);
-            return false;
-        }
-        drainMicrotasksAndLocalFetches();
-        settleRejections();
-        std::fflush(stdout);
-        return !(hasTestFailure() || engine.hasTestFailure());
-    }
 
     std::string content;
     {

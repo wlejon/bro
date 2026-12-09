@@ -83,12 +83,11 @@ AppManifest Engine::loadPageManifest() const {
     // are written for a renderer the server does not have. The script is the
     // app's one unit, a module as a script entry is (AppLoader::loadApp), so
     // it compiles, is harvested and is built as a page unit is.
-    const bool isLua = std::filesystem::path(serverScript_).extension() == ".lua";
     manifest.htmlPath.clear();
     manifest.stylePaths.clear();
     manifest.importMap.clear();
     manifest.scripts.clear();
-    manifest.scripts.push_back({serverScript_, {}, /*isModule=*/!isLua, /*isLua=*/isLua});
+    manifest.scripts.push_back({serverScript_, {}, /*isModule=*/true});
     return manifest;
 }
 

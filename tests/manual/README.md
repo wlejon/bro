@@ -1,7 +1,7 @@
 # tests/manual — hand-run harnesses
 
 Scripts here are NOT discovered by `tests/run_tests.sh` (it only picks up
-`test_*.{js,ts,lua}`). They are kept for hand-driven investigation and depend on things
+`test_*.{js,ts}`). They are kept for hand-driven investigation and depend on things
 the automated suite must not: sibling-repo model weights and datasets
 (`../brosoundml/weights/...`, `../brosoundml-data/...`), the source tree
 layout, or a human judging the output.

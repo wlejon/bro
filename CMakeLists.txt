@@ -201,9 +201,9 @@ option(BRO_BUILD_TESTS "Build bro's C++ unit tests and smoke tools" ${_d_exes})
 # BRO_PACKS selects which optional capability packs are configured and built:
 #   ALL   - all platform-supported packs (default)
 #   NONE  - lean core engine only (DOM, CSS/layout, Canvas/WebGL, 3D scene, audio, terminal, desktop substrate, tensor/kernel/table/image)
-#   or a semicolon-separated subset of: flora;lm;soundml;vision;diffusion;net;remote;wl;lua
+#   or a semicolon-separated subset of: flora;lm;soundml;vision;diffusion;net;remote;wl
 # Prerequisites expand automatically (`soundml` -> `lm`, `diffusion` -> `lm;vision`).
-set(BRO_PACKS "ALL" CACHE STRING "Optional runtime capability packs to build (ALL, NONE, or semicolon-separated subset of: flora;lm;soundml;vision;diffusion;net;remote;wl;lua)")
+set(BRO_PACKS "ALL" CACHE STRING "Optional runtime capability packs to build (ALL, NONE, or semicolon-separated subset of: flora;lm;soundml;vision;diffusion;net;remote;wl)")
 if(WIN32 OR HELM_STATIC_ENGINE)
     set(_bro_default_shared_packs OFF)
 else()
@@ -215,7 +215,7 @@ if(WIN32 AND BRO_SHARED_PACKS)
     set(BRO_SHARED_PACKS OFF CACHE BOOL "" FORCE)
 endif()
 
-set(_bro_all_packs flora lm soundml vision diffusion net remote wl lua)
+set(_bro_all_packs flora lm soundml vision diffusion net remote wl)
 set(_bro_resolved_packs "")
 string(TOUPPER "${BRO_PACKS}" _bro_packs_upper)
 if(_bro_packs_upper STREQUAL "ALL")

@@ -16,7 +16,6 @@ Core rendering, DOM/CSS, audio, terminal, desktop-substrate, 3D scene/dynamics/g
 | `net` | `bro_net` (`GameNetworkingSockets`), `bro_steam`, `bro.net`, `bro.steam` | — | All |
 | `remote` | `broremote`, `bro.remote`, `<remoteview>` | — | Linux & Windows |
 | `wl` | `browl`, `bro.wl` | — | Linux only |
-| `lua` | `brasslua`, `.lua` / `<script type="text/lua">` execution | — | All |
 
 Prerequisites expand automatically (`-DBRO_PACKS="soundml"` enables `soundml;lm`; `-DBRO_PACKS="diffusion"` enables `diffusion;lm;vision`). Pass `-DBRO_PACKS=NONE` to build only the lean core engine. Disabled or missing packs expose `{ available: false }` stubs on `bro.<ns>` and never link or `dlopen` their backing libraries (for example, omitting `net` skips `GameNetworkingSockets`, `protobuf`, and `abseil`).
 
@@ -37,7 +36,7 @@ Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal
 
 | Option | Default | What it does |
 |---|:--:|---|
-| `BRO_PACKS` | `ALL` | Capability packs to fetch and build: `ALL`, `NONE`, or a semicolon-separated subset of `flora;lm;soundml;vision;diffusion;net;remote;wl;lua`. Prerequisites expand automatically. |
+| `BRO_PACKS` | `ALL` | Capability packs to fetch and build: `ALL`, `NONE`, or a semicolon-separated subset of `flora;lm;soundml;vision;diffusion;net;remote;wl`. Prerequisites expand automatically. |
 | `BRO_SHARED_PACKS` | **ON** on Linux/macOS, **OFF** on Windows / `HELM_STATIC_ENGINE` | Build enabled optional packs as lazy-loaded sidecar shared libraries (`libbro_ext_<pack>.{so,dylib}`) beside `libbro`, or statically into `bro_bronze_host` when `OFF`. |
 | `BRO_BUILD_EXECUTABLES` | ON top-level, **OFF** under `add_subdirectory` | Builds `bro` / `bro-headless` / `bro-server` / `bro-app-stub`. An embedder linking `bro_engine` / `libbro` with its own `main` wants the libraries, not extra executables. See [embedding.md](embedding.md). |
 | `BRO_BUILD_TESTS` | ON top-level, **OFF** under `add_subdirectory` | Builds bro's own C++ tests and smoke tools (`bro_*_test`, `bro_videoinspect`, `bro_videoencodetest`, `bro_mediabackendtest`, `bro_mediaclocktest`, ...). The JS suite under `tests/` runs separately on `bro-headless`. |

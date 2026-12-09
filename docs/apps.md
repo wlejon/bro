@@ -56,7 +56,7 @@ is [app-api.js](app-api.js) (`bro.app`).
 | `fileTypes` | What the app opens: the desktop entry's `MimeType=`, and `%F` in its `Exec=` so the opened files arrive as arguments. |
 | `actions` | Launcher actions: `[Desktop Action <id>]` entries that run the app with `args`. `id` is `[A-Za-z0-9-]`. |
 | `permissions` | The capabilities the app may ask for (below). Declaring one grants nothing. |
-| `packs` | Optional runtime capability pack allowlist (e.g. `["soundml", "lm"]` or `[]` for core only; known packs: `flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`, `lua`). Omitted enables all installed packs; prerequisites expand automatically (`soundml` → `lm`, `diffusion` → `lm`, `vision`). Disabled packs expose `{ available: false }` stubs and are never `dlopen`ed. |
+| `packs` | Optional runtime capability pack allowlist (e.g. `["soundml", "lm"]` or `[]` for core only; known packs: `flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`). Omitted enables all installed packs; prerequisites expand automatically (`soundml` → `lm`, `diffusion` → `lm`, `vision`). Disabled packs expose `{ available: false }` stubs and are never `dlopen`ed. |
 | `mounts` | More virtual path prefixes, like `/lib`: `{"tats": "../../../tats"}` mounts that folder (relative to the app's, or absolute) at `/tats`, so `import('/tats/js/x.js')`, `fetch` and `fs` reach it. A name is `[A-Za-z0-9_-]` and not `lib`, `system`, `std` or `app`; a folder that is not there is skipped with a warning (an import from it then fails, which the app can catch). `--install` does not copy a mounted folder. |
 
 The engine reads bro.json with a real JSON parser for these keys. A key of the
@@ -738,20 +738,6 @@ URL. `<base href>` is the base of the page's relative URLs (and
 scripts, static and dynamic imports alike: an exact key to a file, a key
 ending in `/` to a folder; a scope's entries apply page-wide unless they
 remap a top-level key, and a target on the network is skipped.
-
-A page may also be scripted in Lua 5.4: `<script type="text/lua">` (or
-`application/lua`, `application/x-lua`, `lua`) and any `<script src>` naming
-a `.lua` file run through [brasslua](https://github.com/wlejon/brasslua) in
-the page's own realm, with the module scripts, in document order. Lua sees the
-same globals JavaScript does (`document`, `window`, `bro`, `JSON`, `Promise`,
-...): methods are called `obj:method(...)`, JS `null` is the global `null`,
-a Lua function is a JS function (an event listener, a callback), a Lua
-sequence crosses as an Array and `totable(v)` turns a JS object or array into
-a table, 64-bit integers cross as BigInt, and `await(promise)` suspends the
-script until the promise settles. A global either language sets is the
-other's, and `eval(source)` runs JavaScript from Lua. A `.lua` file passed as
-the app (`bro app.lua`), as a headless script, or as `bro-server`'s
-`server.lua` / `main.lua` runs the same way.
 
 The page's URL is `bro://app/<path>` (the app folder's `index.html` is
 `bro://app/`, an iframe's page carries its `src`'s query and fragment).

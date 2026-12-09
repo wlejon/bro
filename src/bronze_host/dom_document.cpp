@@ -280,7 +280,7 @@ bool isCreateEventInterface(const std::string& lower) {
 
 // The page's classic <script>s, per document, as its classic scripts
 // started: a script element, HTML, whose type is classic JavaScript, with a
-// src (not a .lua file) or a body — the AppLoader manifest's classic scripts,
+// src or a body — the AppLoader manifest's classic scripts,
 // one for one, in document order.
 std::unordered_map<dom::Document*, std::vector<dom::Element*>>& classicScriptSnapshots() {
     static std::unordered_map<dom::Document*, std::vector<dom::Element*>> snapshots;
@@ -296,12 +296,7 @@ std::vector<dom::Element*> classicScriptElements(dom::Document* doc) {
         const size_t b = type.find_first_not_of(" \t\r\n");
         type = b == std::string::npos ? std::string() : type.substr(b, type.find_last_not_of(" \t\r\n") - b + 1);
         if (!engine::AppLoader::isClassicScriptType(type)) continue;
-        if (el->hasAttribute("src")) {
-            const std::string src = el->getAttribute("src");
-            if (src.size() >= 4 && src.compare(src.size() - 4, 4, ".lua") == 0) continue;
-        } else if (el->textContent().empty()) {
-            continue;
-        }
+        if (!el->hasAttribute("src") && el->textContent().empty()) continue;
         out.push_back(el);
     }
     return out;

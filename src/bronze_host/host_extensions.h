@@ -2,9 +2,9 @@
 // Runtime extension and modular capability pack registry.
 //
 // Core subsystems (`core_media`, `core_compute`, `core_world`, `core_desktop`)
-// are always compiled into `bro_bronze_host`. The 9 optional capability packs
-// (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`,
-// `lua`) are either lazy-loaded sidecar shared libraries (`libbro_ext_<pack>`,
+// are always compiled into `bro_bronze_host`. The 8 optional capability packs
+// (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`)
+// are either lazy-loaded sidecar shared libraries (`libbro_ext_<pack>`,
 // default on Linux/macOS) or statically linked into `bro_bronze_host` (Windows
 // and standalone static embedders) depending on `BRO_SHARED_PACKS` / `BRO_PACKS`.
 
@@ -112,7 +112,7 @@ void shutdownWorkerCoreAndPackApis();
 // Hot-reload cleanup for core + loaded packs (replaces shutdownSiblingApisForReload).
 void shutdownPackApisForReload();
 
-// Optional pack cross-boundary hooks (registered by `net`, `vision`, `lua`
+// Optional pack cross-boundary hooks (registered by the `net` and `vision`
 // packs when loaded; no-ops or clear errors when absent).
 void setNetPollHooks(void (*pollFn)(), void (*releaseFn)());
 void setSteamHooks(void (*drainFn)(), void (*cleanupFn)());
@@ -120,14 +120,6 @@ void setSteamHooks(void (*drainFn)(), void (*cleanupFn)());
 using VisionProbeFn = bronze::Value (*)(bronze::Value, std::span<const bronze::Value>);
 void setVisionProbeHook(VisionProbeFn fn);
 bronze::Value invokeVisionProbe(bronze::Value self, std::span<const bronze::Value> args);
-
-struct LuaEvaluator {
-    bool (*evalCode)(const std::string& code, const std::string& sourceName, std::string& errOut) = nullptr;
-    bool (*evalFile)(const std::string& absPath, std::string& errOut) = nullptr;
-};
-void setLuaEvaluator(LuaEvaluator eval);
-bool evalLuaCodeThroughPack(const std::string& code, const std::string& sourceName, std::string& errOut);
-bool evalLuaFileThroughPack(const std::string& absPath, std::string& errOut);
 
 // Core worker helpers implemented in `packs/core_*.cpp`.
 void installWorkerCoreMediaApis();

@@ -107,9 +107,9 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   (`host_headless_test_hooks.cpp`, e.g. `__host.window`).
 - Sibling libraries & modular packs: core siblings install **once per realm**
   through `installCoreApis` (`host_extensions.cpp`, delegating to
-  `packs/core_{media,compute,world,desktop}.cpp`). The 9 optional capability
+  `packs/core_{media,compute,world,desktop}.cpp`). The 8 optional capability
   packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`,
-  `wl`, `lua`) live in `packs/pack_*.cpp` (`packs/packs.cmake`) and register
+  `wl`) live in `packs/pack_*.cpp` (`packs/packs.cmake`) and register
   via `PackExtension` (`host_extensions.h`): on Linux/macOS they build as
   lazy-loaded sidecar shared libraries (`libbro_ext_<pack>.{so,dylib}`) probed
   via `stat()` and `dlopen`ed on first JS touch; on Windows and static
