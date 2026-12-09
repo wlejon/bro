@@ -182,13 +182,17 @@ struct FieldState {
         patches.clear();
     }
 
-    void evictIfFull() {
+    // Past maxPatches, the least recently used go; never one used at `tick`
+    // (asked for by this step's pass or this query): when those alone pass
+    // the limit, the cache holds more until they age.
+    void evictIfFull(std::uint64_t tick) {
         const std::size_t limit = static_cast<std::size_t>(std::max(8, desc.maxPatches));
         while (patches.size() > limit) {
             auto oldest = patches.begin();
             for (auto it = patches.begin(); it != patches.end(); ++it) {
                 if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
             }
+            if (oldest->second.lastUsed >= tick) return;
             destroyPatch(oldest->second);
             patches.erase(oldest);
         }
@@ -389,8 +393,14 @@ struct World::Impl {
     }
     void ensureFieldsForAABB(const double min[3], const double max[3], std::uint32_t mask, std::uint64_t tick) const;
     void ensureTablesForAABB(const double min[3], const double max[3], std::uint32_t mask, std::uint64_t tick) const;
+    // The patches and instance bodies about a box, made if they are not yet.
+    // `tick`: when they are used (one per step's pass over its bodies, one per
+    // query), so none used at it is evicted to make another.
     void ensureBridgesForAABB(const double min[3], const double max[3], std::uint32_t mask) const {
-        const std::uint64_t tick = ++bridgeTick;
+        ensureBridgesForAABB(min, max, mask, ++bridgeTick);
+    }
+    void ensureBridgesForAABB(const double min[3], const double max[3], std::uint32_t mask,
+                              std::uint64_t tick) const {
         if (!fields.empty()) ensureFieldsForAABB(min, max, mask, tick);
         if (!instanceTables.empty()) ensureTablesForAABB(min, max, mask, tick);
     }

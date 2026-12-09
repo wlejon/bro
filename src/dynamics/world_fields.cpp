@@ -90,11 +90,13 @@ inline double evalPlane(const FieldState& f, double wx, double wz) noexcept {
     return f.desc.origin[1] + f.sampler->eval2(wx - f.desc.origin[0], wz - f.desc.origin[2]);
 }
 
-void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
+// The patch at (ix, iz), made if it is not yet: true when it was made
+// (sampled) now. (So buildSpherePatch.)
+bool buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
                      std::int32_t ix, std::int32_t iz, std::uint64_t tick) {
     const PatchKey key{0, ix, iz};
     auto it = f.patches.find(key);
-    if (it != f.patches.end()) { it->second.lastUsed = tick; return; }
+    if (it != f.patches.end()) { it->second.lastUsed = tick; return false; }
 
     const int cells = std::max(2, f.desc.patchCells);
     const int n = cells + 1;
@@ -136,7 +138,7 @@ void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     hfd.globalMaximumHeight = maxH + 0.5f;
     hfd.clockwiseWinding = false;
     b3HeightFieldData* hf = b3CreateHeightField(&hfd);
-    if (!hf) return;
+    if (!hf) return true;
 
     b3BodyDef bd = b3DefaultBodyDef();
     bd.type = b3_staticBody;
@@ -152,15 +154,16 @@ void buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     patch.max[0] = x0 + span; patch.max[1] = maxH; patch.max[2] = z0 + span;
     patch.lastUsed = tick;
     f.patches.emplace(key, patch);
-    f.evictIfFull();
+    f.evictIfFull(tick);
+    return true;
 }
 
-void buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
+bool buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
                       int face, std::int32_t ix, std::int32_t iz,
                       int patchesPerAxis, std::uint64_t tick) {
     const PatchKey key{face, ix, iz};
     auto it = f.patches.find(key);
-    if (it != f.patches.end()) { it->second.lastUsed = tick; return; }
+    if (it != f.patches.end()) { it->second.lastUsed = tick; return false; }
 
     const int cells = std::max(2, f.desc.patchCells);
     const int n = cells + 1;
@@ -217,7 +220,7 @@ void buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     md.triangleCount = cells * cells * 2;
     md.identifyEdges = true;
     b3MeshData* mesh = b3CreateMesh(&md, nullptr, 0);
-    if (!mesh) return;
+    if (!mesh) return true;
 
     b3BodyDef bd = b3DefaultBodyDef();
     bd.type = b3_staticBody;
@@ -232,7 +235,8 @@ void buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     for (int k = 0; k < 3; ++k) { patch.min[k] = mn[k]; patch.max[k] = mx[k]; }
     patch.lastUsed = tick;
     f.patches.emplace(key, patch);
-    f.evictIfFull();
+    f.evictIfFull(tick);
+    return true;
 }
 
 void raycastOneField(const FieldState& f, const double o[3], const double d[3], RayHitD& best) {
@@ -412,11 +416,13 @@ void World::Impl::ensureFieldsForAABB(const double min[3], const double max[3],
             const std::int32_t ix1 = static_cast<std::int32_t>(std::floor(max[0] / span));
             const std::int32_t iz0 = static_cast<std::int32_t>(std::floor(min[2] / span));
             const std::int32_t iz1 = static_cast<std::int32_t>(std::floor(max[2] / span));
-            int created = 0;
-            for (std::int32_t iz = iz0; iz <= iz1 && created < 16; ++iz) {
-                for (std::int32_t ix = ix0; ix <= ix1 && created < 16; ++ix) {
-                    buildPlanePatch(self.world, sd, f, ix, iz, tick);
-                    ++created;
+            // (At most 16 patches made per call; one already made only has
+            // its use refreshed. At most 256 visited, for a box too large to
+            // be a body's.)
+            int built = 0, visited = 0;
+            for (std::int32_t iz = iz0; iz <= iz1 && built < 16 && visited < 256; ++iz) {
+                for (std::int32_t ix = ix0; ix <= ix1 && built < 16 && visited < 256; ++ix, ++visited) {
+                    if (buildPlanePatch(self.world, sd, f, ix, iz, tick)) ++built;
                 }
             }
             continue;
@@ -447,17 +453,16 @@ void World::Impl::ensureFieldsForAABB(const double min[3], const double max[3],
             uMin[face] = std::min(uMin[face], cu); uMax[face] = std::max(uMax[face], cu);
             vMin[face] = std::min(vMin[face], cv); vMax[face] = std::max(vMax[face], cv);
         }
-        int created = 0;
-        for (int face = 0; face < 6 && created < 16; ++face) {
+        int built = 0, visited = 0;
+        for (int face = 0; face < 6 && built < 16 && visited < 256; ++face) {
             if (!faceSeen[face]) continue;
             const std::int32_t ix0 = std::clamp(static_cast<std::int32_t>(std::floor((uMin[face] + 1.0) / patchU)), 0, patchesPerAxis - 1);
             const std::int32_t ix1 = std::clamp(static_cast<std::int32_t>(std::floor((uMax[face] + 1.0) / patchU)), 0, patchesPerAxis - 1);
             const std::int32_t iz0 = std::clamp(static_cast<std::int32_t>(std::floor((vMin[face] + 1.0) / patchU)), 0, patchesPerAxis - 1);
             const std::int32_t iz1 = std::clamp(static_cast<std::int32_t>(std::floor((vMax[face] + 1.0) / patchU)), 0, patchesPerAxis - 1);
-            for (std::int32_t iz = iz0; iz <= iz1 && created < 16; ++iz) {
-                for (std::int32_t ix = ix0; ix <= ix1 && created < 16; ++ix) {
-                    buildSpherePatch(self.world, sd, f, face, ix, iz, patchesPerAxis, tick);
-                    ++created;
+            for (std::int32_t iz = iz0; iz <= iz1 && built < 16 && visited < 256; ++iz) {
+                for (std::int32_t ix = ix0; ix <= ix1 && built < 16 && visited < 256; ++ix, ++visited) {
+                    if (buildSpherePatch(self.world, sd, f, face, ix, iz, patchesPerAxis, tick)) ++built;
                 }
             }
         }
@@ -516,11 +521,40 @@ void World::updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> 
     const double mx[3] = {invalidateCenter[0] + invalidateRadius,
                           invalidateCenter[1] + invalidateRadius,
                           invalidateCenter[2] + invalidateRadius};
+    // (A plane's region is a column, whatever the heights; a sphere's a cone
+    // from the centre, whatever the radius: the cap of directions within
+    // `radius` metres of `center` at its distance.)
+    const bool sphere = f->desc.domain == FieldDomain::Sphere;
+    double cDir[3] = {0.0, 1.0, 0.0};
+    double cAng = 0.0;
+    if (sphere) {
+        const double cl = std::sqrt(invalidateCenter[0] * invalidateCenter[0] + invalidateCenter[1] * invalidateCenter[1] +
+                                    invalidateCenter[2] * invalidateCenter[2]);
+        normalize3(invalidateCenter, cDir);
+        cAng = cl > 1e-9 ? invalidateRadius / cl : 4.0;
+    }
+    // Whether the directions within `ang` radians of `dir` meet the cap.
+    const auto inCap = [&](const double dir[3], double ang) {
+        const double d = std::clamp(dir[0] * cDir[0] + dir[1] * cDir[1] + dir[2] * cDir[2], -1.0, 1.0);
+        return std::acos(d) <= cAng + ang;
+    };
     for (auto it = f->patches.begin(); it != f->patches.end();) {
         const FieldPatch& p = it->second;
-        const bool hit = (f->desc.domain == FieldDomain::Plane)
-            ? (p.min[0] <= mx[0] && p.max[0] >= mn[0] && p.min[2] <= mx[2] && p.max[2] >= mn[2])
-            : aabbOverlap3(p.min, p.max, mn, mx);
+        bool hit = false;
+        if (f->desc.domain == FieldDomain::Plane) {
+            hit = p.min[0] <= mx[0] && p.max[0] >= mn[0] && p.min[2] <= mx[2] && p.max[2] >= mn[2];
+        } else if (sphere) {
+            const double mid[3] = {0.5 * (p.min[0] + p.max[0]), 0.5 * (p.min[1] + p.max[1]), 0.5 * (p.min[2] + p.max[2])};
+            const double ml = std::sqrt(mid[0] * mid[0] + mid[1] * mid[1] + mid[2] * mid[2]);
+            const double half = 0.5 * std::sqrt((p.max[0] - p.min[0]) * (p.max[0] - p.min[0]) +
+                                                (p.max[1] - p.min[1]) * (p.max[1] - p.min[1]) +
+                                                (p.max[2] - p.min[2]) * (p.max[2] - p.min[2]));
+            double mDir[3];
+            normalize3(mid, mDir);
+            hit = ml <= half || inCap(mDir, std::asin(std::min(1.0, half / ml)));
+        } else {
+            hit = aabbOverlap3(p.min, p.max, mn, mx);
+        }
         if (hit) { destroyPatch(it->second); it = f->patches.erase(it); }
         else ++it;
     }
@@ -528,10 +562,19 @@ void World::updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> 
     for (const BodyRec& r : impl_->bodies) {
         if (!r.alive || r.fixed || !b3Body_IsValid(r.id)) continue;
         const b3Pos p = b3Body_GetTransform(r.id).p;
-        const double dx = p.x - invalidateCenter[0];
-        const double dz = p.z - invalidateCenter[2];
-        const double dy = (f->desc.domain == FieldDomain::Plane) ? 0.0 : (p.y - invalidateCenter[1]);
-        if (dx * dx + dy * dy + dz * dz <= r2) b3Body_SetAwake(r.id, true);
+        bool wake = false;
+        if (sphere) {
+            const double pd[3] = {p.x, p.y, p.z};
+            double pDir[3];
+            normalize3(pd, pDir);
+            wake = inCap(pDir, 0.0);
+        } else {
+            const double dx = p.x - invalidateCenter[0];
+            const double dz = p.z - invalidateCenter[2];
+            const double dy = (f->desc.domain == FieldDomain::Plane) ? 0.0 : (p.y - invalidateCenter[1]);
+            wake = dx * dx + dy * dy + dz * dz <= r2;
+        }
+        if (wake) b3Body_SetAwake(r.id, true);
     }
 }
 

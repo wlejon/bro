@@ -20,6 +20,11 @@ const mod = bro.kernel.compile(`
         let i = idx[k];
         dst[i] = dst[i] * gain + bias;
     }
+    @kernel @grid(1) fn k_addi(g: grid<1>, dst: rw_store<i32, 1>, add: i32, on: bool, n: i32) {
+        let i = g.x();
+        if (i >= n) { return; }
+        if (on) { dst[i] = dst[i] + add; }
+    }
     @kernel @cpu fn k_height(x: f32, z: f32, amp: f32) -> f32 {
         return sin(x * 0.1) * amp + cos(z * 0.07) * amp * 0.5 + 1.5;
     }
@@ -92,6 +97,46 @@ let threw = false;
 try { graph.run(); } catch (e) { threw = true; }
 assert(threw, 'expected KernelGraph.run() to throw after a captured KernelBuffer is destroyed');
 graph.destroy();
+
+// i32 and bool scalars set on a graph reach the GPU (each scalar kind repacks the step).
+const kAddi = mod.kernel('k_addi');
+const NI = 64;
+const intBuf = bro.kernel.createBuffer(new Int32Array(NI));
+const intGraph = bro.kernel.record((rec) => {
+    kAddi.dispatch([NI], intBuf, rec.scalar('add', 1), rec.scalar('on', true), NI);
+});
+assert(intGraph.prepacked === true, 'a graph over device buffers is prepacked');
+intGraph.run();                       // +1
+intGraph.set('add', 5).run();         // +5
+intGraph.run({ add: 100, on: false }); // skipped
+intGraph.run({ on: true });           // +100 (add stays 100)
+const intOut = new Int32Array(NI);
+intBuf.read(intOut);
+for (let i = 0; i < NI; i++) {
+    assert(intOut[i] === 106, `i32/bool graph scalar mismatch at ${i}: got ${intOut[i]} want 106`);
+}
+intGraph.destroy();
+intBuf.destroy();
+
+// A write to a shared buffer between dispatches reaches the GPU before the next dispatch reads it
+// (shared buffers replay step by step).
+const shBuf = bro.kernel.createBuffer(NI * 4, { residency: 'shared' });
+const tens = new Int32Array(NI).fill(10);
+const shGraph = bro.kernel.record(() => {
+    shBuf.write(tens);
+    kAddi.dispatch([NI], shBuf, 3, true, NI);
+});
+assert(shGraph.prepacked === false, "a graph writing a shared buffer replays step by step");
+for (let run = 0; run < 2; run++) {
+    shGraph.run();
+    const shOut = new Int32Array(NI);
+    shBuf.read(shOut);
+    for (let i = 0; i < NI; i++) {
+        assert(shOut[i] === 13, `shared write+dispatch run ${run} mismatch at ${i}: got ${shOut[i]} want 13`);
+    }
+}
+shGraph.destroy();
+shBuf.destroy();
 dstBuf.destroy();
 idxBuf.destroy();
 cntBuf.destroy();

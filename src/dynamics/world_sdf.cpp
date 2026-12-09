@@ -62,14 +62,16 @@ inline void emitOrientedQuad(const std::vector<b3Vec3>& verts,
     }
 }
 
-void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
+// The chunk at (cx, cy, cz), made if it is not yet: true when it was made
+// (sampled) now.
+bool buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
                    std::int32_t cx, std::int32_t cy, std::int32_t cz,
                    std::uint64_t tick) {
     const PatchKey key{cy, cx, cz};
     auto it = f.patches.find(key);
     if (it != f.patches.end()) {
         it->second.lastUsed = tick;
-        return;
+        return false;
     }
 
     const int N = std::clamp(f.desc.patchCells, 4, 24);
@@ -93,8 +95,8 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     const double dMid = evalSdf(f, midX, midY, midZ);
     if (std::fabs(dMid) > halfDiag * 1.5 + 2.0 * cell) {
         f.patches.emplace(key, patch);
-        f.evictIfFull();
-        return;
+        f.evictIfFull(tick);
+        return true;
     }
 
     // Evaluate (N+2)^3 grid points covering cells 0..N (1-cell border on +X/+Y/+Z)
@@ -128,8 +130,8 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     }
     if (!hasNeg || !hasPos) {
         f.patches.emplace(key, patch);
-        f.evictIfFull();
-        return;
+        f.evictIfFull(tick);
+        return true;
     }
 
     const auto gAt = [M, &vals](int x, int y, int z) noexcept -> double {
@@ -194,8 +196,8 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
 
     if (verts.empty()) {
         f.patches.emplace(key, patch);
-        f.evictIfFull();
-        return;
+        f.evictIfFull(tick);
+        return true;
     }
 
     const auto cVert = [C, &cellVert](int x, int y, int z) noexcept -> std::int32_t {
@@ -261,8 +263,8 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
 
     if (indices.empty()) {
         f.patches.emplace(key, patch);
-        f.evictIfFull();
-        return;
+        f.evictIfFull(tick);
+        return true;
     }
 
     b3MeshDef md = {};
@@ -272,7 +274,7 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     md.triangleCount = static_cast<int>(indices.size() / 3);
     md.identifyEdges = true;
     b3MeshData* mesh = b3CreateMesh(&md, nullptr, 0);
-    if (!mesh) return;
+    if (!mesh) return true;
 
     b3BodyDef bd = b3DefaultBodyDef();
     bd.type = b3_staticBody;
@@ -284,7 +286,8 @@ void buildSdfPatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     patch.bodyId = bid;
     patch.mesh = mesh;
     f.patches.emplace(key, patch);
-    f.evictIfFull();
+    f.evictIfFull(tick);
+    return true;
 }
 
 }  // namespace
@@ -309,12 +312,14 @@ void ensureSdfPatchesForAABB(b3WorldId worldId, const b3ShapeDef& sd, FieldState
     const std::int32_t iz0 = static_cast<std::int32_t>(std::floor(qMin[2] / span));
     const std::int32_t iz1 = static_cast<std::int32_t>(std::floor(qMax[2] / span));
 
-    int touched = 0;
-    for (std::int32_t iz = iz0; iz <= iz1 && touched < 27; ++iz) {
-        for (std::int32_t iy = iy0; iy <= iy1 && touched < 27; ++iy) {
-            for (std::int32_t ix = ix0; ix <= ix1 && touched < 27; ++ix) {
-                buildSdfPatch(worldId, sd, f, ix, iy, iz, tick);
-                ++touched;
+    // (At most 27 chunks made per call: one already made only has its use
+    // refreshed, and does not count. At most 512 visited, for a box too
+    // large to be a body's.)
+    int built = 0, visited = 0;
+    for (std::int32_t iz = iz0; iz <= iz1 && built < 27 && visited < 512; ++iz) {
+        for (std::int32_t iy = iy0; iy <= iy1 && built < 27 && visited < 512; ++iy) {
+            for (std::int32_t ix = ix0; ix <= ix1 && built < 27 && visited < 512; ++ix, ++visited) {
+                if (buildSdfPatch(worldId, sd, f, ix, iy, iz, tick)) ++built;
             }
         }
     }

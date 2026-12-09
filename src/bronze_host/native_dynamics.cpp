@@ -62,7 +62,10 @@ bro::dynamics::World* worldInFlightOf(int32_t id) noexcept {
 
 bro::dynamics::World* worldOf(int32_t id) noexcept {
     World* w = worldInFlightOf(id);
-    if (w) w->join();
+    if (w) {
+        w->join();
+        followKernelFields(id, *w);
+    }
     return w;
 }
 
@@ -233,6 +236,7 @@ void HostDynamicsWorld::destroy() noexcept {
         }
         t[static_cast<std::size_t>(worldId)].reset();
     }
+    forgetKernelFields(worldId);
     worldId = -1;
 }
 
@@ -244,6 +248,7 @@ void HostDynamicsWorld::setGravity(ev::Value g) {
 
 void HostDynamicsWorld::removeBody(int32_t body) noexcept {
     if (World* w = worldOf(worldId)) w->removeBody(rawId(body));
+    forgetKernelField(worldId, rawId(body));
 }
 
 bool HostDynamicsWorld::hasBody(int32_t body) noexcept {
@@ -450,6 +455,7 @@ int32_t dynamicsWorldId(bronze::Value world) {
 }
 
 void releaseDynamicsWorlds() {
+    dynamics_detail::releaseKernelFields();
     if (!t_worlds) return;
     auto* table = t_worlds;
     t_worlds = nullptr;

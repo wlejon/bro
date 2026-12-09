@@ -29,63 +29,6 @@ using bro::dynamics::InstanceFormat;
 using bro::dynamics::InstanceShape;
 using bro::dynamics::World;
 
-class KernelFieldSamplerAdapter final : public FieldSampler {
-public:
-    explicit KernelFieldSamplerAdapter(std::shared_ptr<brokernel::api::CpuPointSampler> s)
-        : sampler_(std::move(s)) {}
-
-    double eval2(double x, double z) const noexcept override { return sampler_->eval2(x, z); }
-    double eval3(double x, double y, double z) const noexcept override { return sampler_->eval3(x, y, z); }
-    void evalBatch2(const double* xz, std::size_t count, double* out) const noexcept override {
-        sampler_->evalBatch2(xz, count, out);
-    }
-    void evalBatch3(const double* xyz, std::size_t count, double* out) const noexcept override {
-        sampler_->evalBatch3(xyz, count, out);
-    }
-
-private:
-    std::shared_ptr<brokernel::api::CpuPointSampler> sampler_;
-};
-
-std::shared_ptr<const FieldSampler> parseFieldSampler(ev::Value obj, const char* what,
-                                                      FieldDomain domain, bool required) {
-    ev::Persistent op(obj);
-    ev::Value kVal = ev::getProperty(op.get(), "kernel");
-    if (ev::isUndefined(kVal) || ev::isNull(kVal)) {
-        if (required) ev::throwTypeError(std::string("bro.dynamics: ") + what + ": kernel is required");
-        return nullptr;
-    }
-    std::vector<ev::Value> argsVec;
-    std::vector<ev::Persistent> argsPins;
-    ev::Value argsVal = ev::getProperty(op.get(), "args");
-    if (!ev::isUndefined(argsVal) && !ev::isNull(argsVal) && ev::isObject(argsVal)) {
-        ev::Persistent ap(argsVal);
-        const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(ap.get(), "length"))));
-        argsPins.reserve(len);
-        argsVec.reserve(len);
-        for (uint32_t i = 0; i < len; ++i) {
-            argsPins.emplace_back(ev::getElement(ap.get(), i));
-            argsVec.push_back(argsPins.back().get());
-        }
-    }
-    std::string err;
-    auto sampler = brokernel::api::pointSamplerOf(kVal, argsVec, &err);
-    if (!sampler) {
-        ev::throwTypeError(std::string("bro.dynamics: ") + what + ": " + err);
-    }
-    const uint32_t wantArity = (domain == FieldDomain::Plane) ? 2u : 3u;
-    if (sampler->arity() != wantArity) {
-        const char* domName = (domain == FieldDomain::Sphere) ? "sphere"
-                            : (domain == FieldDomain::Sdf)    ? "sdf"
-                                                              : "plane";
-        ev::throwRangeError(std::string("bro.dynamics: ") + what + ": domain '" +
-                            domName + "' expects " +
-                            std::to_string(wantArity) + " unbound coordinate(s), got " +
-                            std::to_string(sampler->arity()));
-    }
-    return std::make_shared<KernelFieldSamplerAdapter>(std::move(sampler));
-}
-
 FieldDomain parseDomain(ev::Value obj) {
     ev::Value v = ev::getProperty(obj, "domain");
     if (ev::isString(v)) {
@@ -386,11 +329,14 @@ int32_t HostDynamicsWorld::addKernelField(ev::Value o) {
         ev::throwRangeError("bro.dynamics: addKernelField: sphere domain requires radius > 1");
     }
 
-    auto sampler = parseFieldSampler(op.get(), "addKernelField", d.domain, true);
-    const std::uint32_t slot = w->addField(d, std::move(sampler));
+    ev::Value kVal = ev::getProperty(op.get(), "kernel");
+    if (ev::isUndefined(kVal) || ev::isNull(kVal)) ev::throwTypeError("bro.dynamics: addKernelField: kernel is required");
+    KernelField field = makeKernelField(kVal, ev::getProperty(op.get(), "args"), "addKernelField", d.domain);
+    const std::uint32_t slot = w->addField(d, std::move(field.sampler));
     if (slot == bro::dynamics::kWorld) {
         ev::throwError("bro.dynamics: addKernelField: failed to create field");
     }
+    rememberKernelField(worldId, slot, std::move(field.source));
     return namedId(slot);
 }
 
@@ -402,23 +348,10 @@ void HostDynamicsWorld::updateKernelField(int32_t body, ev::Value o) {
     std::shared_ptr<const FieldSampler> sampler;
     ev::Value kVal = ev::getProperty(op.get(), "kernel");
     if (!ev::isUndefined(kVal) && !ev::isNull(kVal)) {
-        std::vector<ev::Value> argsVec;
-        std::vector<ev::Persistent> argsPins;
-        ev::Value argsVal = ev::getProperty(op.get(), "args");
-        if (!ev::isUndefined(argsVal) && !ev::isNull(argsVal) && ev::isObject(argsVal)) {
-            ev::Persistent ap(argsVal);
-            const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(ap.get(), "length"))));
-            argsPins.reserve(len);
-            argsVec.reserve(len);
-            for (uint32_t i = 0; i < len; ++i) {
-                argsPins.emplace_back(ev::getElement(ap.get(), i));
-                argsVec.push_back(argsPins.back().get());
-            }
-        }
-        std::string err;
-        auto s = brokernel::api::pointSamplerOf(kVal, argsVec, &err);
-        if (!s) ev::throwTypeError("bro.dynamics: updateKernelField: " + err);
-        sampler = std::make_shared<KernelFieldSamplerAdapter>(std::move(s));
+        KernelField field = makeKernelField(kVal, ev::getProperty(op.get(), "args"), "updateKernelField",
+                                            kernelFieldDomain(worldId, rawId(body)));
+        sampler = std::move(field.sampler);
+        rememberKernelField(worldId, rawId(body), std::move(field.source));
     }
 
     double center[3] = {0, 0, 0};

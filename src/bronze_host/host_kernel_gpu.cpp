@@ -391,8 +391,9 @@ public:
             brokernel::api::GpuGraphStep::Kind kind = brokernel::api::GpuGraphStep::Kind::Dispatch;
             std::shared_ptr<Program> program;
             std::shared_ptr<const brokernel::CompiledKernel> kernel;
-            uint32_t groups[3]{1, 1, 1};
-            std::vector<brass::gpu::VulkanArg> args;
+            // The recorded launch, shared with the KernelGraph: a scalar it
+            // sets lands in launch->args, and invalidateStep repacks.
+            std::shared_ptr<brokernel::GpuLaunch> launch;
             std::vector<uint8_t> pushBlock;
             bool dirtyPush = false;
             std::vector<render::ComputeAccess> accesses;
@@ -433,9 +434,8 @@ public:
             if (!prog) return nullptr;
             ps.program = std::move(prog);
             ps.kernel = s.kernel;
-            for (int i = 0; i < 3; ++i) ps.groups[i] = s.launch->groups[i];
-            ps.args = s.launch->args;
-            if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.args, ps.pushBlock); !bad.empty()) {
+            ps.launch = s.launch;
+            if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.launch->args, ps.pushBlock); !bad.empty()) {
                 if (err) *err = bad;
                 return nullptr;
             }
@@ -458,32 +458,8 @@ public:
             VulkanCompiledGraph(KernelGpu* gpu, std::shared_ptr<Device> dev, std::vector<PreStep> st)
                 : gpu_(gpu), device_(std::move(dev)), steps_(std::move(st)) {}
 
-            void patchScalar(uint32_t stepIndex, uint32_t launchArgIndex, uint8_t argKind, uint64_t rawBits) override {
-                if (stepIndex >= steps_.size()) return;
-                PreStep& ps = steps_[stepIndex];
-                if (launchArgIndex >= ps.args.size()) return;
-                switch (static_cast<brass::gpu::VulkanArg::Kind>(argKind)) {
-                    case brass::gpu::VulkanArg::Kind::U64:
-                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(rawBits);
-                        break;
-                    case brass::gpu::VulkanArg::Kind::U32:
-                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(static_cast<uint32_t>(rawBits));
-                        break;
-                    case brass::gpu::VulkanArg::Kind::F32: {
-                        float f = 0.0f;
-                        uint32_t u = static_cast<uint32_t>(rawBits);
-                        std::memcpy(&f, &u, 4);
-                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(f);
-                        break;
-                    }
-                    case brass::gpu::VulkanArg::Kind::F64: {
-                        double d = 0.0;
-                        std::memcpy(&d, &rawBits, 8);
-                        ps.args[launchArgIndex] = brass::gpu::VulkanArg(d);
-                        break;
-                    }
-                }
-                ps.dirtyPush = true;
+            void invalidateStep(uint32_t stepIndex) override {
+                if (stepIndex < steps_.size()) steps_[stepIndex].dirtyPush = true;
             }
 
             bool execute(bool flushBatch, std::string* err) override {
@@ -502,7 +478,7 @@ public:
                         return false;
                     }
                     if (ps.dirtyPush) {
-                        if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.args, ps.pushBlock);
+                        if (std::string bad = brass::gpu::pack_push_constants(ps.kernel->spirv, ps.launch->args, ps.pushBlock);
                             !bad.empty()) {
                             if (err) *err = bad;
                             return false;
@@ -532,7 +508,7 @@ public:
                     const bool ran = (ps.kind == brokernel::api::GpuGraphStep::Kind::DispatchCounted)
                                          ? compute.dispatchCounted(*ps.program->pipeline, ps.pushBlock, *ps.buf,
                                                                    ps.byteOffset, access)
-                                         : compute.dispatch(*ps.program->pipeline, ps.pushBlock, ps.groups, access);
+                                         : compute.dispatch(*ps.program->pipeline, ps.pushBlock, ps.launch->groups, access);
                     if (!ran) {
                         if (err) {
                             *err = isDeviceLost(*device_->context())

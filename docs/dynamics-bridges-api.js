@@ -17,6 +17,23 @@ class World {
      *   Materializes watertight 3D Surface Nets static meshes lazily in double-precision chunks around
      *   awake bodies and capsule movers, and sphere-traces rays directly in C++.
      *
+     * The kernel's bound data: TypedArrays, `'shared'` KernelBuffers and tensor-backed buffers are
+     * copied when the field is made (or `updateKernelField` is given a kernel). A `'host'`
+     * KernelBuffer and runtime `@knob`s are read live: after changing them, `updateKernelField`
+     * with `center`/`radius` rebuilds the patches there (patches already built keep the old
+     * values until then). Change them only while no `stepAsync` step is in flight (`join()` first),
+     * since that step's thread evaluates the kernel. A field whose module `bro.kernel.reload()`
+     * replaces runs the new code from the world's next use from script (its patches are rebuilt).
+     *
+     * Two surfaces: bodies and capsule movers collide with the patches (triangles, or a heightfield,
+     * between samples `cell` metres apart), while `sampleField*` and rays against the field evaluate
+     * the function itself. Between samples the two differ by the function's curvature over a cell;
+     * a smaller `cell` brings them together.
+     *
+     * Patches are made around each awake body (its box swept over the step) and each capsule
+     * query: at most 16 (27 for `'sdf'`) new ones per box; past `maxPatches`, the least recently
+     * used go, never one this step or query uses.
+     *
      * @param {{
      *   kernel: object|Function,
      *   args?: any[],

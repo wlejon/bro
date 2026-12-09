@@ -34,6 +34,27 @@ bro::dynamics::World* worldOfValue(bronze::embed::Value v) noexcept;
 bro::dynamics::Structure* structureOfValue(bronze::embed::Value v) noexcept;
 bro::dynamics::Solid* solidOfValue(bronze::embed::Value v) noexcept;
 
+// Kernel fields (native_dynamics_field_sources.cpp). A field's `kernel` and
+// `args` are kept with its sampler so the field follows bro.kernel.reload():
+// a world's use from script (worldOf) makes again the samplers whose module
+// was reloaded, and rebuilds the field's patches.
+struct KernelFieldSource;
+struct KernelField {
+    std::shared_ptr<const bro::dynamics::FieldSampler> sampler;
+    std::shared_ptr<KernelFieldSource> source;
+};
+// The sampler of `kernel` bound with `args` (an array, or undefined) for a
+// field of `domain`; throws (naming `what`) for a kernel that cannot be one.
+KernelField makeKernelField(bronze::embed::Value kernel, bronze::embed::Value args, const char* what,
+                            bro::dynamics::FieldDomain domain);
+void rememberKernelField(int32_t worldId, std::uint32_t body, std::shared_ptr<KernelFieldSource> source);
+// The domain of the field `body` remembered (Plane when none is).
+bro::dynamics::FieldDomain kernelFieldDomain(int32_t worldId, std::uint32_t body) noexcept;
+void followKernelFields(int32_t worldId, bro::dynamics::World& w) noexcept;
+void forgetKernelField(int32_t worldId, std::uint32_t body) noexcept;
+void forgetKernelFields(int32_t worldId) noexcept;
+void releaseKernelFields() noexcept;
+
 bronze::embed::Value makeF32Array(const std::vector<float>& v);
 bronze::embed::Value makeI32Array(const std::vector<int32_t>& v);
 std::vector<float> readF32List(bronze::embed::Value v, const char* what);

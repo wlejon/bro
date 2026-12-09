@@ -288,13 +288,15 @@ struct InstanceTableState {
         cached.clear();
     }
 
-    void evictIfFull() {
+    // As FieldState::evictIfFull: never a body used at `tick`.
+    void evictIfFull(std::uint64_t tick) {
         const std::size_t limit = static_cast<std::size_t>(std::max(16, maxCached));
         while (cached.size() > limit) {
             auto oldest = cached.begin();
             for (auto it = cached.begin(); it != cached.end(); ++it) {
                 if (it->second.lastUsed < oldest->second.lastUsed) oldest = it;
             }
+            if (oldest->second.lastUsed >= tick) return;
             if (b3Body_IsValid(oldest->second.bodyId)) b3DestroyBody(oldest->second.bodyId);
             cached.erase(oldest);
         }
@@ -411,7 +413,7 @@ void materializeInstance(b3WorldId worldId, const b3ShapeDef& sd, InstanceTableS
     }
     if (b3Body_IsValid(bid)) {
         t.cached.emplace(idx, CachedInstanceBody{bid, tick});
-        t.evictIfFull();
+        t.evictIfFull(tick);
     }
 }
 
@@ -521,6 +523,7 @@ void World::Impl::ensureTablesForAABB(const double min[3], const double max[3],
 
 void World::Impl::ensureBridgesForAwakeBodies(float dt) {
     const double stepDt = std::max(0.0, static_cast<double>(dt));
+    const std::uint64_t tick = ++bridgeTick;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const BodyRec& r = bodies[i];
         if (!r.alive || r.fixed || !b3Body_IsValid(r.id)) continue;
@@ -539,7 +542,7 @@ void World::Impl::ensureBridgesForAwakeBodies(float dt) {
         const double dz = static_cast<double>(v.z) * stepDt;
         const double mn[3] = {p.x + std::min(0.0, dx) - hx, p.y + std::min(0.0, dy) - hy, p.z + std::min(0.0, dz) - hz};
         const double mx[3] = {p.x + std::max(0.0, dx) + hx, p.y + std::max(0.0, dy) + hy, p.z + std::max(0.0, dz) + hz};
-        ensureBridgesForAABB(mn, mx, 0xFFFFFFFFu);
+        ensureBridgesForAABB(mn, mx, 0xFFFFFFFFu, tick);
     }
 }
 

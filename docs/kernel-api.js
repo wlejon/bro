@@ -687,12 +687,20 @@ if (bro.kernel.gpu) {
 //   });
 //   graph.commandCount                           // number of recorded commands
 //   graph.scalars                                // ['dt', 'step']
-//   graph.set('dt', 1 / 360).set('step', 1);     // zero-alloc scalar patch (chainable)
+//   graph.prepacked                              // true: replays pre-packed; false: step by step
+//                                                // (a 'shared' buffer's write or counts, spilled
+//                                                // params, a bro.tensor's memory)
+//   graph.set('dt', 1 / 360).set('step', 1);     // zero-alloc scalar patch (chainable, sticky; any scalar type)
 //   graph.run();                                 // replay on main compute stream
 //   graph.run({ dt: 1 / 240, step: 2 });         // patch & replay in one call
 //   const job = bro.kernel.background(graph);    // replay on async background queue (0 JS calls)
 //   const job2 = bro.kernel.background(graph, { dt: 1 / 240 });
 //   graph.destroy();
+//
+// Each run takes the recorded kernels' current runtime `@knob` values, and a
+// kernel whose module `bro.kernel.reload()` replaced runs its new code; one
+// reloaded with different parameters (or local size) makes `run()` throw:
+// record the graph again.
 //
 // Bound @cpu point kernels (2 or 3 unbound scalar coordinates) automatically
 // JIT-compile multi-lane SIMD batch evaluators (8-wide f32/df32 or 4-wide f64
