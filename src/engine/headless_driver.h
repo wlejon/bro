@@ -32,7 +32,7 @@ struct HeadlessHooks {
     /// Called when a child compartment is destroyed.
     std::function<void(uint64_t)> onDropCompartment;
 
-    /// Called during hot-reload beside shutdownSiblingApisForReload().
+    /// Called during hot-reload beside shutdownPackApisForReload().
     std::function<void()> onShutdownForReload;
 
     /// Run after the Engine is destroyed and immediately before `_exit()`.

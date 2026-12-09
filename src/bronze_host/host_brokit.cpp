@@ -237,7 +237,7 @@ void installBrokitGlobals(engine::Engine& engine) {
     bk::installRequire();
     // Not bk::installImage(): broimage_api installs the same typed-array
     // kernels (and the codecs beside them) onto `bro.image`, from
-    // installSiblingApis, so brokit's copy would only be overwritten.
+    // installCoreApis, so brokit's copy would only be overwritten.
 
     // Where bro's virtual paths (`/app`, `/lib`, `/system`, ...) point, so
     // `fs.readFileSync('/app/data.json')` and `fetch('/app/data.json')` read

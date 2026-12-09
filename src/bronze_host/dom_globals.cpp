@@ -582,7 +582,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     installMathGlobals();
     // The `bro` / `__bro` roots, every sibling library's
     // API over them (bro.mesh, bro.lm, bro.stt, bro.tensor, AudioContext,
-    // AI, ... — host_sibling_apis.cpp, ONCE each), and bro's own namespaces
+    // AI, ... — installCoreApis, ONCE each), and bro's own namespaces
     // (host_bro_root.cpp). Nothing before this point
     // registers `bro`; a later `bro.*` namespace mounts onto the object this
     // creates, and nothing after this point may call a sibling's install*().

@@ -502,11 +502,4 @@ bronze::Value invokeVisionProbe(bronze::Value self, std::span<const bronze::Valu
     return ev::throwError("__host.visionProbe: 'vision' runtime pack is not available");
 }
 
-// Legacy names kept as thin forwarders so existing callers continue to compile cleanly.
-void installSiblingApis(engine::Engine& engine) { installCoreApis(engine); }
-void shutdownSiblingApisForReload() { shutdownPackApisForReload(); }
-void installWorkerSiblingApis() { installWorkerCoreAndPackApis(); }
-void tickWorkerSiblingApis() { tickWorkerCoreAndPackApis(); }
-void shutdownWorkerSiblingApis() { shutdownWorkerCoreAndPackApis(); }
-
 }  // namespace bro::bronze_host

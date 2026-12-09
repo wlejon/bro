@@ -1,8 +1,8 @@
 // A Worker realm carries the sibling compute APIs (bro.mesh / Mesh,
 // bro.math, bro.image, bro.flora, bro.ai.game, bro.tensor, bro.lm, ...) and
 // bro.server, built on the worker's own thread over the worker's own roots
-// (host_bro_root.cpp installWorkerBroRoot, host_sibling_apis.cpp
-// installWorkerSiblingApis). Two things are proved here: that the surface
+// (host_bro_root.cpp installWorkerBroRoot, host_extensions.cpp
+// installWorkerCoreAndPackApis). Two things are proved here: that the surface
 // is there and works, and that it is the WORKER's — a class or root the
 // main realm tags is not the one the worker sees, in either direction.
 

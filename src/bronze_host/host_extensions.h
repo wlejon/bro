@@ -92,7 +92,11 @@ std::string resolveHostAssetPath(const std::string& path);
 // and packs).
 engine::Engine* activeExtensionEngine();
 
-// Main-realm / child-compartment core installation (replaces installSiblingApis).
+// Every core sibling library's JS API, installed exactly once PER REALM onto
+// the roots installBroRoots has just published (main realm and each child
+// compartment). host_extensions.cpp and packs/core_*.cpp are the only places
+// in bro that call a sibling's install*(); none of them survives a second
+// call on the same thread.
 void installCoreApis(engine::Engine& engine);
 void installCoreMediaApis(engine::Engine& engine, bool installHooks);
 void installCoreComputeApis(engine::Engine& engine, bool installHooks);
@@ -104,13 +108,14 @@ void installCoreDesktopApis(engine::Engine& engine, bool installHooks);
 void mountUnavailablePackNamespaces(engine::Engine& engine, bronze::Value broRoot);
 void mountUnavailableWorkerPackNamespaces(bronze::Value broRoot);
 
-// Worker-realm core + enabled packs lifecycle (replaces *WorkerSiblingApis).
+// The Worker realm's share: the core siblings and enabled packs whose state
+// is per thread, installed on the calling worker's thread over its own roots
+// (from installWorkerBroRoot). The tick pumps the calling thread's async jobs
+// from the worker's loop; the shutdown, at worker exit before its realm goes,
+// stops the async jobs that need an explicit join (diffusion).
 void installWorkerCoreAndPackApis();
 void tickWorkerCoreAndPackApis();
 void shutdownWorkerCoreAndPackApis();
-
-// Hot-reload cleanup for core + loaded packs (replaces shutdownSiblingApisForReload).
-void shutdownPackApisForReload();
 
 // Optional pack cross-boundary hooks (registered by the `net` and `vision`
 // packs when loaded; no-ops or clear errors when absent).

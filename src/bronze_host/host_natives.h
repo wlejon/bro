@@ -1,6 +1,6 @@
 #pragma once
 
-// The roots' installers (host_bro_root.cpp, host_sibling_apis.cpp) and the
+// The roots' installers (host_bro_root.cpp, host_extensions.cpp) and the
 // cross-file entry points of bro's own namespaces (native_<ns>.cpp).
 //
 // `bro` and `__bro` are host globals holding one plain object per
@@ -82,26 +82,9 @@ void installWorkerBroRoot();
 // installWorkerBroRoot.
 void markAvailableNamespaces();
 
-// Every sibling library's JS API (broaudio, brogameagent, bromesh,
-// brotensor, brolm, brosoundml, brodiffusion, brovisionml, broflora,
-// broimage), each installed exactly once PER REALM, onto the roots
-// installBroRoots has just published. host_sibling_apis.cpp is the ONLY
-// place in bro that calls a sibling's install*(); none of them survives a
-// second call on the same thread.
-void installSiblingApis(engine::Engine& engine);
 // Start the platform backend behind `bro.compositor` (macOS: the shell backend
 // watching every window), on the namespace's first touch.
 void startCompositorBackend();
-
-// The Worker realm's share of that list: the siblings whose state is per
-// thread (their HostClass constructors and install guards), installed on the calling worker's thread over its own roots.
-// Called from installWorkerBroRoot; tickWorkerSiblingApis pumps the calling
-// thread's async jobs from the worker's loop.
-void installWorkerSiblingApis();
-void tickWorkerSiblingApis();
-// At worker exit, before its realm goes: stops the calling thread's sibling
-// async jobs that need an explicit join (diffusion).
-void shutdownWorkerSiblingApis();
 
 // The engine hook bro.settings.onChange listens through (native_settings.cpp).
 void installSettingsObserver(engine::Engine& engine);

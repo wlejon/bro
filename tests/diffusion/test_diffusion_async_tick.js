@@ -1,5 +1,5 @@
 // bro pumps brodiffusion's async jobs from the engine frame pump
-// (host_sibling_apis.cpp: tickDiffusionAsync each frame, shutdownDiffusionAsync
+// (packs/pack_diffusion.cpp: tickDiffusionAsync each frame, shutdownDiffusionAsync
 // at teardown). A background generate's onDone is delivered by the frames
 // alone. Nothing here calls bro.diffusion.tick(), pipe.tick() or handle.wait().
 //

@@ -321,7 +321,7 @@ void Engine::performAppReload() {
     bro::bronze_host::clearDynamicModules();
     bro::bronze_host::clearMenuHandlers();
     bro::bronze_host::clearAppInstanceListeners();
-    bro::bronze_host::shutdownSiblingApisForReload();
+    bro::bronze_host::shutdownPackApisForReload();
     if (onShutdownForReload_) onShutdownForReload_();
     // The compositor outlives the page (a shell host reloading its shell):
     // the old page's listeners and edge reservations go with it, or the new

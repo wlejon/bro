@@ -3,7 +3,7 @@
 // bro's half of `bro.vision`.
 //
 // brovisionml ships the whole model surface (brovisionml_api, installed once
-// per realm by host_sibling_apis.cpp), but two things `bro.vision` offers
+// per realm by installCoreApis), but two things `bro.vision` offers
 // cannot live in a standalone sibling, so they are built here, on top of the
 // sibling rather than instead of it:
 //
@@ -61,7 +61,7 @@ using Value = bronze::Value;
 // ---------------------------------------------------------------------------
 
 // Re-decorate brovisionml's prototypes with the ImageBitmap-carrying,
-// optionally-async bodies. Called from installSiblingApis AFTER
+// optionally-async bodies. Called from installCoreApis AFTER
 // brovisionml::api::installVision() has minted the classes, once per realm.
 // `engine` may be null (worker realms): it is only used to register the
 // per-frame drain and the shutdown hook, and only the first time.
@@ -70,7 +70,7 @@ void installVisionHostOps(engine::Engine* engine);
 // Finish the jobs launched from THIS thread whose worker has returned: join,
 // build the result, fire onDone. Cheap no-op when nothing is in flight.
 // Registered on the engine's frame pump for the main realm and called from
-// tickWorkerSiblingApis for a Worker.
+// tickWorkerCoreAndPackApis for a Worker.
 void tickVisionJobs();
 
 // Cancel and join every in-flight job on this thread, then run its

@@ -2,7 +2,7 @@
 // takes its obstacles from the bounds of the world's fixed bodies (projected
 // to XZ), filtered by layer mask (dynamicsMask) and Y band (dynamicsMinY /
 // dynamicsMaxY), leaving out a floor under the whole grid.
-// (dynamics::World::fixedBounds, host_sibling_apis.cpp collectNavObstacles.)
+// (dynamics::World::fixedBounds, packs/core_world.cpp collectNavObstacles.)
 
 const G = bro.ai.game;
 assert(typeof G.createNavGrid === 'function', 'createNavGrid exists');

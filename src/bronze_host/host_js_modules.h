@@ -76,7 +76,7 @@ void installVisionWildlifeModule();
 // gizmo, animation, scene):
 // each enters its module after installBroRoots and lifts the classes it defined.
 // The sibling libraries' own APIs (bro.mesh, bro.lm,
-// bro.stt, ...) are NOT here: installSiblingApis (host_natives.h) installs
+// bro.stt, ...) are NOT here: installCoreApis (host_extensions.h) installs
 // each exactly once per realm.
 void installTerrainModule();
 void installTileWorldModule();

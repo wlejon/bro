@@ -37,7 +37,7 @@ cd ../brolm    && ctest --test-dir build -C Release -R brolm_test_api           
 cd ../bronze && ./dev.cmd cmake --preset dev -DBRONZE_BUILD_TESTS=ON && ./dev.cmd cmake --build --preset dev && ./dev.cmd ctest --preset dev -LE pixi
 ```
 
-Every library except bromath, htmlayout, box3d, bropty, bromux, brolink, brovideo, brodmabuf and brodbus owns its JS binding, `<name>_api`, under its `src/api/`. bro mounts them only in `installSiblingApis` (`src/bronze_host/host_sibling_apis.cpp`).
+Every library except bromath, htmlayout, box3d, bropty, bromux, brolink, brovideo, brodmabuf and brodbus owns its JS binding, `<name>_api`, under its `src/api/`. bro mounts them only through `installCoreApis` (`src/bronze_host/host_extensions.cpp`, delegating to `packs/core_*.cpp`) and the optional packs (`packs/pack_*.cpp`).
 
 ## Pushing
 

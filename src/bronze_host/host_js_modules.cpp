@@ -16,7 +16,7 @@
 // in the binary.
 //
 // The sibling libraries' APIs (bro.mesh, bro.lm, bro.stt, bro.tensor, ...)
-// are not entered from here: host_sibling_apis.cpp installs each of them
+// are not entered from here: installCoreApis installs each of them
 // exactly once from installBroRoots. There is no per-subsystem shell for
 // them any more, because the shells were what called brosoundml's one
 // installer nine times.
@@ -583,7 +583,7 @@ void installDeferredModules() {
         deferMember(g, bro.get(), "a11y");
     }
     {
-        // Already mounted (installSiblingApis); what waits for the first touch
+        // Already mounted (installCoreApis); what waits for the first touch
         // is the platform backend behind it (startCompositorBackend).
         ModuleGroup& g = newGroup("compositor", &startCompositorBackend);
         deferMember(g, bro.get(), "compositor");

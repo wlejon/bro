@@ -8,7 +8,7 @@
 //
 // ORDER: roots first (a module's bare reads of `bro` / `__bro` must find
 // them registered when its entry runs), then the
-// sibling libraries' APIs, once each (host_sibling_apis.cpp), then bro's own
+// sibling libraries' APIs, once each (installCoreApis), then bro's own
 // hand-built values (math, text, gpu, ...), the platform stubs and
 // the permission-gated namespaces, then the embed_bind namespaces and the
 // wrapper modules over them.
@@ -239,7 +239,7 @@ void markAvailableNamespaces() {
 
 // The worker realm's roots, the same shape as the main realm's cut down to
 // what a worker owns: `bro` with the namespaces below, the sibling
-// libraries' compute APIs (installWorkerSiblingApis), then the namespaces and
+// libraries' compute APIs (installWorkerCoreAndPackApis), then the namespaces and
 // wrapper modules a worker carries, bound on THIS thread (HostClass
 // constructors and prototypes are per realm). The engine-bound namespaces
 // (time, window, settings, the scene, audio) are not here at all.

@@ -1,6 +1,7 @@
 #include "bronze_host/host_worker_internal.h"
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -610,7 +611,7 @@ void WorkerInstance::threadFunc() {
                 if (ev::isFunction(fsWatchTick.get())) ev::call(fsWatchTick.get(), ev::undefined(), {});
                 if (ev::isFunction(fsAsyncTick.get())) ev::call(fsAsyncTick.get(), ev::undefined(), {});
                 pollNet();
-                tickWorkerSiblingApis();
+                tickWorkerCoreAndPackApis();
                 // A grant taken back while the app runs: what this Worker holds open
                 // under it closes here (embed/embed_access.h).
                 bronze::embed::revalidateHeldAccess();
@@ -713,7 +714,7 @@ void WorkerInstance::threadFunc() {
         settleWorkerAot(workerAot_);
     }
 
-    shutdownWorkerSiblingApis();
+    shutdownWorkerCoreAndPackApis();
     brokit::api::uninstallFetch();
     brokit::api::uninstallWebSocket();
     brokit::api::uninstallNet();

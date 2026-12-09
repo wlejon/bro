@@ -439,7 +439,7 @@ void installVisionHostOps(engine::Engine* engine) {
     // The pump and the hook belong to the process, not to a realm: a reload
     // re-runs the installers for the new realm and must not stack a second
     // drain onto the engine. (A Worker realm passes no engine; its drain is
-    // tickWorkerSiblingApis.)
+    // tickWorkerCoreAndPackApis.)
     if (!engine) return;
     static engine::Engine* s_hookedEngine = nullptr;
     if (s_hookedEngine == engine) return;

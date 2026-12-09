@@ -131,8 +131,9 @@ void clearMenuHandlers();
 /// held for it, as at startup.
 void clearAppInstanceListeners();
 
-/// Cancel and drain in-flight async sibling jobs and per-realm listeners on app reload.
-void shutdownSiblingApisForReload();
+/// Cancel and drain in-flight async sibling jobs and per-realm listeners of
+/// the core and loaded packs on app reload (host_extensions.cpp).
+void shutdownPackApisForReload();
 
 /// Destroy every bro.dynamics World owned by the calling thread before thread or
 /// engine teardown so Box3D worker threads join outside the OS loader lock.
