@@ -511,8 +511,10 @@ void PassVoxelShadow::record(SceneFrame& frame) {
     info.pDepthAttachment = &depth;
     device.cmdBeginRendering(cmd, &info);
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-    const VkDescriptorSet frameSets[2] = {frame.cameraSet, frame.lightingSet};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dag_.layout_, 0, 2, frameSets, 0, nullptr);
+    // The camera set alone: the shadow passes run before PassFrameUniforms
+    // writes the frame's lighting set (null here, which MoltenVK dereferences
+    // at submit), and the shadow entry points read none of it.
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, dag_.layout_, 0, 1, &frame.cameraSet, 0, nullptr);
 
     std::vector<GpuVoxelRegion> inView;
     for (int v = 0; v < plan.viewCount; ++v) {
