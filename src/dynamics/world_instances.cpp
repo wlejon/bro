@@ -358,7 +358,7 @@ void World::Impl::ensureBridgesForAwakeBodies(float dt) {
         if (!b3Body_IsAwake(r.id)) continue;
         const b3Pos p = b3Body_GetTransform(r.id).p;
         const b3Vec3 v = b3Body_GetLinearVelocity(r.id);
-        const b3AABB box = b3Body_ComputeAABB(r.id);
+        const b3AABB& box = boundsOf(r);
         const double hx = std::max(0.5 * static_cast<double>(r.extentSize),
                                    0.5 * static_cast<double>(box.upperBound.x - box.lowerBound.x)) + 0.5;
         const double hy = std::max(0.5 * static_cast<double>(r.extentSize),
