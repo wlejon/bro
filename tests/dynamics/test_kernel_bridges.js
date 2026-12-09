@@ -54,6 +54,18 @@ const near = (a, b, eps, msg) => {
     near(out[0], 1.5, 1e-4, 'batch[0]');
     near(out[1], h0, 1e-4, 'batch[1]');
 
+    // The same field over a grid made natively (coords null): the points as the loop would make them.
+    {
+        const nx = 7, nz = 5, cell = 3.5, x0 = -11, z0 = 4;
+        const xz = new Float64Array(2 * nx * nz);
+        for (let j = 0, o = 0; j < nz; j++) for (let i = 0; i < nx; i++, o += 2) { xz[o] = x0 + i * cell; xz[o + 1] = z0 + j * cell; }
+        const byLoop = w.sampleFieldBatch(fb, xz, new Float32Array(nx * nz));
+        const byGrid = w.sampleFieldBatch(fb, null, new Float32Array(nx * nz), { grid: { origin: [x0, z0], cell, nx } });
+        let worst = 0;
+        for (let k = 0; k < nx * nz; k++) worst = Math.max(worst, Math.abs(byLoop[k] - byGrid[k]));
+        assert(worst < 1e-5, `grid sampling matches the coords it stands for (off by ${worst})`);
+    }
+
     // Raycast from 30 m above straight down onto (10, h0, 5)
     const hit = w.raycast([10, 30, 5], [0, -1, 0], 100, 1);
     assert(hit && hit.body === fb && hit.instance === -1, 'plane raycast hit field');

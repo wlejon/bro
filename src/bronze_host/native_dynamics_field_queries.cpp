@@ -102,21 +102,42 @@ ev::Value HostDynamicsWorld::sampleFieldBatch(int32_t body, ev::Value coordsVal,
                                               std::optional<ev::Value> opts) {
     World* w = worldOf(worldId);
     if (!w) return outVal;
-    if (!ev::isTypedArray(coordsVal) || !ev::isTypedArray(outVal)) {
-        ev::throwTypeError("bro.dynamics: sampleFieldBatch requires TypedArrays (coords, out)");
+    // { grid: { origin: [x0, z0], cell, nx } } with coords null: out.length points of a grid,
+    // nx along x a row, rows along z, made here rather than in a script's loop.
+    ev::Value gridVal = ev::undefined();
+    if (opts.has_value() && ev::isObject(*opts)) gridVal = ev::getProperty(*opts, "grid");
+    const bool gridded = (ev::isNull(coordsVal) || ev::isUndefined(coordsVal)) && ev::isObject(gridVal);
+    if ((!gridded && !ev::isTypedArray(coordsVal)) || !ev::isTypedArray(outVal)) {
+        ev::throwTypeError("bro.dynamics: sampleFieldBatch requires TypedArrays (coords, out), or coords null and opts.grid");
     }
-    const auto ci = ev::typedArrayInfo(coordsVal);
     const auto oi = ev::typedArrayInfo(outVal);
-    if (!ci.data || !oi.data || oi.elementCount == 0) return outVal;
+    if (!oi.data || oi.elementCount == 0) return outVal;
     const std::size_t count = oi.elementCount;
-    const std::size_t dims = ci.elementCount / count;
+
+    std::vector<double> coordsD;
+    const double* coordsPtr = nullptr;
+    if (gridded) {
+        const ev::Value org = ev::getProperty(gridVal, "origin");
+        const double x0 = ev::toDouble(ev::getElement(org, 0)), z0 = ev::toDouble(ev::getElement(org, 1));
+        const double cell = ev::toDouble(ev::getProperty(gridVal, "cell"));
+        const auto nx = static_cast<std::size_t>(ev::toDouble(ev::getProperty(gridVal, "nx")));
+        if (!(cell > 0) || nx == 0) ev::throwRangeError("bro.dynamics: sampleFieldBatch: grid needs cell > 0 and nx > 0");
+        coordsD.resize(count * 2);
+        for (std::size_t i = 0; i < count; ++i) {
+            coordsD[2 * i] = x0 + static_cast<double>(i % nx) * cell;
+            coordsD[2 * i + 1] = z0 + static_cast<double>(i / nx) * cell;
+        }
+        coordsPtr = coordsD.data();
+    }
+    const auto ci = ev::typedArrayInfo(coordsVal);   // (empty for a grid's null)
+    if (!gridded && !ci.data) return outVal;
+    const std::size_t dims = gridded ? 2 : ci.elementCount / count;
     if (dims != 2 && dims != 3) {
         ev::throwRangeError("bro.dynamics: sampleFieldBatch: coords length must be 2*out.length or 3*out.length");
     }
 
-    std::vector<double> coordsD;
-    const double* coordsPtr = nullptr;
-    if (ci.elementKind == ev::elements::Float64) {
+    if (gridded) {
+    } else if (ci.elementKind == ev::elements::Float64) {
         coordsPtr = reinterpret_cast<const double*>(ci.data);
     } else if (ci.elementKind == ev::elements::Float32) {
         coordsD.resize(count * dims);

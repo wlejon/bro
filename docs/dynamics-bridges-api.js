@@ -98,11 +98,21 @@ class World {
      * Evaluates `out.length` coordinates (`2 * N` for `'plane'`, `3 * N` for `'sphere'` or `'sdf'`)
      * in one native C++ batch: the function (SIMD), or with `{ surface: 'collision' }` the collision
      * surface, its normals into `normals` (a Float32Array of `3 * N`) when given.
+     *
+     * With `coords` null and `grid` (`{ origin: [x0, z0], cell, nx }`, a `'plane'` field), the
+     * points are a grid made natively: `out[j * nx + i]` is the field at
+     * `(x0 + i * cell, z0 + j * cell)`, `out.length / nx` rows.
      * @param {number} body
-     * @param {Float64Array|Float32Array} coords
+     * @param {Float64Array|Float32Array|null} coords
      * @param {Float64Array|Float32Array} out
-     * @param {{surface?: 'function'|'collision', normals?: Float32Array}} [opts]
+     * @param {{surface?: 'function'|'collision', normals?: Float32Array,
+     *          grid?: {origin: number[], cell: number, nx: number}}} [opts]
      * @returns {Float64Array|Float32Array}
+     *
+     * @example
+     * // The ground 1.5 km about a strike, every 12 m.
+     * const h = world.sampleFieldBatch(ground, null, new Float32Array(251 * 251),
+     *     { grid: { origin: [x - 1500, z - 1500], cell: 12, nx: 251 } });
      */
     sampleFieldBatch(body, coords, out, opts) {}
 
