@@ -232,9 +232,18 @@ Value sgCreateNode(Value self, std::span<const Value> a) {
         if (readSceneDoubles(ev::getProperty(opts.get(), "position"), vec) && vec.size() >= 3) {
             node->setPosition(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
         }
-        if (readSceneDoubles(ev::getProperty(opts.get(), "rotation"), vec) && vec.size() >= 4) {
-            node->setRotation(bromath::Quat(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
-                                            static_cast<float>(vec[2]), static_cast<float>(vec[3])));
+        if (Value rotV = ev::getProperty(opts.get(), "rotation"); ev::isNumber(rotV) && std::isfinite(ev::toDouble(rotV))) {
+            auto e = node->rotationEuler();
+            node->setRotationEuler(e.x, e.y, static_cast<float>(ev::toDouble(rotV)));
+        } else if (readSceneDoubles(rotV, vec)) {
+            if (vec.size() >= 4 && std::isfinite(vec[0]) && std::isfinite(vec[1]) &&
+                std::isfinite(vec[2]) && std::isfinite(vec[3])) {
+                node->setRotation(bromath::Quat(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
+                                                static_cast<float>(vec[2]), static_cast<float>(vec[3])));
+            } else if (vec.size() == 3 && std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
+                node->setRotationEuler(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
+                                       static_cast<float>(vec[2]));
+            }
         }
         if (readSceneDoubles(ev::getProperty(opts.get(), "scale"), vec) && vec.size() >= 3) {
             node->setScale(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
@@ -428,6 +437,18 @@ Value sgCreateInteriorVolume(Value self, std::span<const Value> a) {
         if (!ev::isUndefined(pV)) node->setPriority(satCast<int>(ev::toDouble(pV)));
         Value aeV = ev::getProperty(optsP.get(), "affectExposure");
         if (!ev::isUndefined(aeV)) node->setAffectExposure(ev::toBool(aeV));
+        Value shV = ev::getProperty(optsP.get(), "shape");
+        if (ev::isString(shV)) {
+            const std::string sh = ev::toUtf8(shV);
+            if (sh == "cylinder") node->setShape(scene::InteriorVolumeNode::Shape::Cylinder);
+            else if (sh == "ellipsoid" || sh == "sphere") node->setShape(scene::InteriorVolumeNode::Shape::Ellipsoid);
+            else node->setShape(scene::InteriorVolumeNode::Shape::Box);
+        }
+        std::vector<double> upVec;
+        if (readSceneDoubles(ev::getProperty(optsP.get(), "localUp"), upVec) && upVec.size() >= 3 &&
+            std::isfinite(upVec[0]) && std::isfinite(upVec[1]) && std::isfinite(upVec[2])) {
+            node->setLocalUp({static_cast<float>(upVec[0]), static_cast<float>(upVec[1]), static_cast<float>(upVec[2])});
+        }
         applyCommonNodeOpts(node, optsP.get(), g);
         Value szV = ev::getProperty(optsP.get(), "size");
         if (!ev::isUndefined(szV)) applyNodeScale(node, szV);

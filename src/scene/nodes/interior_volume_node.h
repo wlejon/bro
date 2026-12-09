@@ -17,9 +17,20 @@ namespace bro::scene {
 /// auto-exposure when `affectExposure` is true.
 class InteriorVolumeNode : public SceneNode {
 public:
+    enum class Shape : uint8_t { Box = 0, Cylinder = 1, Ellipsoid = 2 };
+
     explicit InteriorVolumeNode(const std::string& name = "");
 
     Type type() const override { return Type::InteriorVolume; }
+
+    Shape shape() const { return shape_; }
+    void setShape(Shape s) { shape_ = s; }
+
+    /// Local-space "up" direction for interior deck hemisphere lighting & exposure
+    /// (transformed to world space via the node's world rotation). Default +Y.
+    const bromath::Vec3& localUp() const { return localUp_; }
+    void setLocalUp(const bromath::Vec3& u);
+    bromath::Vec3 worldUp() const;
 
     float skyVisibility() const { return skyVisibility_; }
     void setSkyVisibility(float v);
@@ -63,12 +74,15 @@ private:
     float windowShare_ = 0.0f;
     int priority_ = 0;
     bool affectExposure_ = true;
+    Shape shape_ = Shape::Box;
+    bromath::Vec3 localUp_{0.0f, 1.0f, 0.0f};
 };
 
 struct InteriorEnclosureSample {
     float skyVisibility = 1.0f;
     float sunVisibility = 1.0f;
     bromath::Vec3 ambient{0.0f, 0.0f, 0.0f};
+    bromath::Vec3 up{0.0f, 1.0f, 0.0f};
     float weight = 0.0f;
 };
 

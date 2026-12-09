@@ -297,20 +297,37 @@ Value sgSetSSAO(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
-// setBounce({intensity, voxel}): the bounce light; no argument or
-// `false` turns it off.
+// setBounce({intensity, voxel, frame}): the bounce light; no argument or
+// `false` turns it off (and clears any anchored frame).
 Value sgSetBounce(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g) return ev::undefined();
     float intensity = 0.0f, voxel = g->bounceVoxel();
+    uint32_t frameId = g->bounceFrameNodeId();
+    bool hasFrameOpt = false;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
         intensity = 1.0f;
         readFloatOpt(opts.get(), "intensity", intensity);
         readFloatOpt(opts.get(), "voxel", voxel);
+        Value fv = ev::getProperty(opts.get(), "frame");
+        if (!ev::isUndefined(fv)) {
+            hasFrameOpt = true;
+            if (ev::isNull(fv)) {
+                frameId = 0;
+            } else if (auto* fn = unwrapSceneNode(fv)) {
+                frameId = g->findById(fn->id()) == fn ? fn->id() : 0;
+            }
+        }
+    } else {
+        hasFrameOpt = true;
+        frameId = 0;
     }
+    g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::undefined();
     g->setBounce(intensity, voxel);
+    if (hasFrameOpt) g->setBounceFrame(frameId);
     return ev::undefined();
 }
 
@@ -765,6 +782,11 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("setBloom", 1, sgSetBloom);
     sg.rawMethod("setSSAO", 1, sgSetSSAO);
     sg.rawMethod("setBounce", 1, sgSetBounce);
+    sg.rawProp("bounceFrame", [](Value self, std::span<const Value>) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        auto* fn = g ? g->bounceFrameNode() : nullptr;
+        return fn ? wrapSceneNodeValue(fn, g) : ev::null();
+    });
     sg.rawMethod("setSSR", 1, sgSetSSR);
     sg.rawMethod("setDepthOfField", 1, sgSetDepthOfField);
     sg.rawMethod("setColorLUT", 1, sgSetColorLUT);

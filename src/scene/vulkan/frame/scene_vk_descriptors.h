@@ -33,7 +33,7 @@ struct alignas(16) SceneCameraUniforms {
 constexpr int kSceneMaxLights = 32;
 constexpr int kSceneMaxShadowMaps = SP_MAX_MAPS;
 constexpr int kSceneMaxLocalLights = 1024;
-constexpr int kSceneMaxInteriorVolumes = 64;
+constexpr int kSceneMaxInteriorVolumes = 256;
 constexpr int kSceneLightTileSize = 16;
 constexpr int kSceneMaxLightsPerTile = 64;
 constexpr int kSceneLightTileStride = kSceneMaxLightsPerTile + 1;
@@ -47,7 +47,7 @@ struct alignas(16) SceneLocalLightGpu {
 };
 static_assert(sizeof(SceneLocalLightGpu) == 64);
 
-/// One interior enclosure volume in the set-1 storage buffer (96 bytes = 6 vec4s).
+/// One interior enclosure volume in the set-1 storage buffer (112 bytes = 7 vec4s).
 struct alignas(16) SceneInteriorVolumeGpu {
     alignas(16) float worldToLocalRow0[4];
     alignas(16) float worldToLocalRow1[4];
@@ -55,8 +55,9 @@ struct alignas(16) SceneInteriorVolumeGpu {
     alignas(16) float boxBlend[4];   // xyz = world axis sizes, w = blendDistance
     alignas(16) float vis[4];        // x = skyVisibility, y = sunVisibility, z = windowDepth, w = windowShare
     alignas(16) float ambient[4];    // rgb = linear ambientColor * ambientIntensity, a = 0
+    alignas(16) float upShape[4];    // xyz = unit worldUp, w = shape (0 Box, 1 Cylinder, 2 Ellipsoid)
 };
-static_assert(sizeof(SceneInteriorVolumeGpu) == 96);
+static_assert(sizeof(SceneInteriorVolumeGpu) == 112);
 
 /// One light — Light in shaders/common/lighting.bk.
 struct alignas(16) SceneLightUniform {
@@ -139,6 +140,7 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float localParams[4];   // x = localLightsCount, y = interiorVolumesCount, z = tilesX, w = tilesY
     alignas(16) float bounce[4];        // x = the bounce light's intensity (0: none), y = its levels (SceneBounce)
     alignas(16) float bounceLevels[8][4];   // by level: window corner + probe spacing; least probe's storage index
+    alignas(16) float bounceFrame[3][4];    // rows of R^T mapping world -> bounce frame (identity when world-anchored)
     AtmosphereGpu atm;                 // the atmosphere (sunDir[3] = 1 when on)
 };
 static_assert(sizeof(SceneLightUniform) == 80 && sizeof(SceneShadowMapUniform) == 112);

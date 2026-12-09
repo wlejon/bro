@@ -51,9 +51,10 @@ pub struct Lighting {
     // The bounce light's probes (lighting/scene_bounce.h): x its intensity
     // (0: none), y the levels held.
     bounce: vec4<f32>,
-    // By level, two: the probe window's least corner (camera-relative) and
-    // its probe spacing (m); its least probe's storage index on each axis.
     bounce_levels: array<vec4<f32>, 8>,
+    // Rows of R^T mapping camera-relative world vectors into the bounce clipmap's
+    // 6-DOF frame (identity when world-anchored).
+    bounce_frame: array<vec4<f32>, 3>,
     atm: atmosphere::Atmosphere,   // the atmosphere, atm.sun_dir.w on
 }
 
@@ -85,26 +86,24 @@ pub struct Lighting {
 pub const BOUNCE_PROBES: i32 = 16;       // a level's probes a side
 pub const BOUNCE_PROBE_WORDS: i32 = 4;
 
-// A probe's world cell modulo 256 an axis, packed: the window's least
-// probe's (`first`, packed alike) plus `cell` (lighting/bounce.bk's
-// probe_tag, which the probe keeps).
-fn bounce_tag(first: f32, cell: vec3<i32>) -> f32 {
-    let f = first as i32;
-    let x = ((f & 255) + cell.x) & 255;
-    let y = (((f >> 8) & 255) + cell.y) & 255;
-    let z = (((f >> 16) & 255) + cell.z) & 255;
-    return (x | (y << 8) | (z << 16)) as f32;
+pub fn world_to_bounce(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        dot(lighting.bounce_frame[0].xyz, v),
+        dot(lighting.bounce_frame[1].xyz, v),
+        dot(lighting.bounce_frame[2].xyz, v)
+    );
 }
 
-// The light that has bounced off what stands about `pos` onto a surface
-// facing `n`, as irradiance over pi, from the probes (rgb), and how much of
-// it the probes cover (a: 0 where none holds the point). The finest level
-// whose window holds the point is read, fading into the next over its last
-// two probes. Eight probes about the point are weighed by distance, by
-// whether they lie in front of the surface (one behind it sees the other
-// side of what the surface is on) and by their validity (one inside a solid
-// sees only its inside).
+pub fn bounce_to_world(v: vec3<f32>) -> vec3<f32> {
+    return lighting.bounce_frame[0].xyz * v.x +
+           lighting.bounce_frame[1].xyz * v.y +
+           lighting.bounce_frame[2].xyz * v.z;
+}
+
+// Bounce light irradiance over pi at camera-relative world `pos` facing `n`.
 pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let bpos = world_to_bounce(pos);
+    let bn = world_to_bounce(n);
     let levels = lighting.bounce.y as i32;
     var acc: vec3<f32> = vec3<f32>(0.0);
     var remain: f32 = 1.0;
@@ -112,13 +111,12 @@ pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         let o = lighting.bounce_levels[2 * lv];
         let first = lighting.bounce_levels[2 * lv + 1];
         let spacing = o.w;
-        let g = (pos + n * (0.4 * spacing) - o.xyz) / spacing - vec3<f32>(0.5);
+        let g = (bpos + bn * (0.4 * spacing) - o.xyz) / spacing - vec3<f32>(0.5);
         let top = (BOUNCE_PROBES - 1) as f32;
         let edge = min(min(min(g.x, g.y), g.z), min(min(top - g.x, top - g.y), top - g.z));
         if edge < 0.0 { continue; }
         let base = floor(g);
         let f = g - base;
-        var sum: vec4<f32> = vec4<f32>(0.0);
         var c0: vec3<f32> = vec3<f32>(0.0);
         var cx: vec3<f32> = vec3<f32>(0.0);
         var cy: vec3<f32> = vec3<f32>(0.0);
@@ -128,16 +126,15 @@ pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
             let corner = vec3<f32>((k & 1) as f32, ((k >> 1) & 1) as f32, ((k >> 2) & 1) as f32);
             let cell = vec3<i32>(base + corner);
             let tri = mix(vec3<f32>(1.0) - f, f, corner);
-            let to_probe = (base + corner + vec3<f32>(0.5)) * spacing + o.xyz - pos;
-            let facing = 0.5 * (dot(normalize(to_probe), n) + 1.0);
+            let to_probe = (base + corner + vec3<f32>(0.5)) * spacing + o.xyz - bpos;
+            let facing = 0.5 * (dot(normalize(to_probe), bn) + 1.0);
             let sx = (cell.x + (first.x as i32)) & (BOUNCE_PROBES - 1);
             let sy = (cell.y + (first.y as i32)) & (BOUNCE_PROBES - 1);
             let sz = (cell.z + (first.z as i32)) & (BOUNCE_PROBES - 1);
             let at = ((lv * BOUNCE_PROBES + sz) * BOUNCE_PROBES + sy) * BOUNCE_PROBES + sx;
             let p0 = bounce_probes[at * BOUNCE_PROBE_WORDS];
             let px = bounce_probes[at * BOUNCE_PROBE_WORDS + 1];
-            // (Not yet updated for this cell since the window moved: none.)
-            let current = select(px.w == bounce_tag(first.w, cell), 1.0, 0.0);
+            let current = select(px.w == lighting_helpers::bounce_tag(first.w, cell), 1.0, 0.0);
             let w = tri.x * tri.y * tri.z * (facing * facing + 0.05) * p0.w * current;
             c0 += p0.xyz * w;
             cx += px.xyz * w;
@@ -146,9 +143,8 @@ pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
             wsum += w;
         }
         if wsum <= 1e-5 { continue; }
-        // (L1: irradiance over pi of the radiance the coefficients hold.)
         let inv = 1.0 / wsum;
-        let e = max(0.282095 * c0 * inv + 0.325735 * (cx * n.x + cy * n.y + cz * n.z) * inv, vec3<f32>(0.0));
+        let e = max(0.282095 * c0 * inv + 0.325735 * (cx * bn.x + cy * bn.y + cz * bn.z) * inv, vec3<f32>(0.0));
         let fade = clamp(edge * 0.5, 0.0, 1.0);
         acc += e * (remain * fade);
         remain *= 1.0 - fade;
@@ -157,12 +153,8 @@ pub fn bounce_light(pos: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(acc * lighting.bounce.x, 1.0 - remain);
 }
 
-pub fn atmosphere_on() -> bool {
-    return lighting.atm.sun_dir.w > 0.5;
-}
+pub fn atmosphere_on() -> bool { return lighting.atm.sun_dir.w > 0.5; }
 
-// The sun's light at camera-relative `pos`, for a sun of 1 at the top of the
-// air: what the air and the planet's shadow leave of it.
 pub fn sun_transmittance(pos: vec3<f32>) -> vec3<f32> {
     let atm = lighting.atm;
     let p = atmosphere::origin(atm, pos);
@@ -170,117 +162,62 @@ pub fn sun_transmittance(pos: vec3<f32>) -> vec3<f32> {
     return atmosphere::sun_transmittance(atm, atm_transmittance, linear, r, dot(p, atm.sun_dir.xyz) / r);
 }
 
-// `d` turned about +Y by `a` radians: the environment's rotation.
-pub fn rotate_y(d: vec3<f32>, a: f32) -> vec3<f32> {
-    let c = cos(a);
-    let s = sin(a);
-    return vec3<f32>(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
-}
+pub fn rotate_y(d: vec3<f32>, a: f32) -> vec3<f32> { return lighting_helpers::rotate_y(d, a); }
 
-// The open sky's irradiance over pi on a surface at `pos` facing `n`, as if
-// nothing stood about it: the atmosphere's sky light, else the environment's
-// irradiance with the ground's bounce below (the light a level ground sends
-// back, seen by the lower (1 - n.y) / 2 of the surface's hemisphere), else
-// the flat ambient.
-pub fn open_sky_irradiance(pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+pub fn open_sky_irradiance_up(pos: vec3<f32>, n: vec3<f32>, up: vec3<f32>) -> vec3<f32> {
     if (atmosphere_on()) {
         return atmosphere::sh_irradiance(atmosphere::sky_light_sh(lighting.atm, atm_sky_light, linear, pos), n);
     }
     if (lighting.ibl_params.x > 0.5) {
-        // (Its level 0, explicitly: compute stages read it too.)
         let e = irradiance_map.sample_lod(linear, rotate_y(n, lighting.ibl_params.z), 0.0).xyz;
-        return (e + lighting.ground_bounce.xyz * (0.5 - 0.5 * n.y)) * lighting.ibl_params.y;
+        return (e + lighting.ground_bounce.xyz * (0.5 - 0.5 * dot(n, up))) * lighting.ibl_params.y;
     }
     return lighting.ambient_color.xyz;
 }
 
-// The sun: the atmosphere's while it is on, else the first directional
-// light; -1 with neither.
+pub fn open_sky_irradiance(pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    return open_sky_irradiance_up(pos, n, vec3<f32>(0.0, 1.0, 0.0));
+}
+
 pub fn sun_index() -> i32 {
-    if (atmosphere_on()) {
-        return lighting.atm.ground.w as i32;
-    }
+    if (atmosphere_on()) { return lighting.atm.ground.w as i32; }
     let count = min(lighting.params.x as i32, MAX_LIGHTS);
     for (var i: i32 = 0; i < count; i += 1) {
-        if (lighting.lights[i].position.w < 0.5) {
-            return i;
-        }
+        if (lighting.lights[i].position.w < 0.5) { return i; }
     }
     return -1;
 }
 
-// Unit, toward the sun (straight up the view's y with none).
 pub fn to_sun() -> vec3<f32> {
     let i = sun_index();
-    if (i < 0) {
-        return vec3<f32>(0.0, 1.0, 0.0);
-    }
-    return normalize(-lighting.lights[i].direction.xyz);
+    return select(i < 0, vec3<f32>(0.0, 1.0, 0.0), normalize(-lighting.lights[max(i, 0)].direction.xyz));
 }
 
-// The normal offset (m) the sun's shadow lookups take, under which a caster
-// is lost to them (deferred.bk's contact shadows reach past it); -1 with no
-// sun casting shadows.
 pub fn sun_normal_offset() -> f32 {
     let i = sun_index();
-    if (i < 0) {
-        return -1.0;
-    }
+    if (i < 0) { return -1.0; }
     let first = lighting.lights[i].shadow.z as i32;
-    if (first < 0) {
-        return -1.0;
-    }
-    return lighting.shadow_maps[first].bias.y;
+    return select(first < 0, -1.0, lighting.shadow_maps[max(first, 0)].bias.y);
 }
 
-// The sun's illuminance at camera-relative `pos` (its light's colour times
-// intensity): what the air and the planet's shadow leave of it when it is
-// the atmosphere's sun. Black without a sun.
 pub fn sun_light(pos: vec3<f32>) -> vec3<f32> {
     let i = sun_index();
-    if (i < 0) {
-        return vec3<f32>(0.0, 0.0, 0.0);
-    }
+    if (i < 0) { return vec3<f32>(0.0); }
     let c = lighting.lights[i].color;
-    if (atmosphere_on() && i == (lighting.atm.ground.w as i32)) {
-        return c.xyz * c.w * sun_transmittance(pos);
-    }
-    return c.xyz * c.w;
+    let base = c.xyz * c.w;
+    return select(atmosphere_on() && i == (lighting.atm.ground.w as i32), base * sun_transmittance(pos), base);
 }
 
-// Fog in [0, 1] for a point `cam_dist` from the eye at world height
-// `world_y`: exponential-squared height fog when the density is set, else
-// the linear start / end ramp, else none.
-fn fog_factor(cam_dist: f32, world_y: f32) -> f32 {
-    return lighting_helpers::fog_factor(cam_dist, world_y, camera.fog_params, camera.fog_color.w);
-}
+pub struct Air { transmittance: vec3<f32>, inscatter: vec3<f32>, fade: f32, }
 
-// The air between the eye and a point, as what survives of the point's
-// colour and what the air adds; `fade` is how far a surface's alpha fades
-// out (fog only).
-pub struct Air {
-    transmittance: vec3<f32>,
-    inscatter: vec3<f32>,
-    fade: f32,
-}
-
-fn atmosphere_air(pos: vec3<f32>) -> Air {
-    let a = lighting_helpers::atmosphere_air(
-        lighting.atm, atm_inscatter, atm_air_transmittance, atm_transmittance, atm_sky_view, linear, pos);
-    return Air { transmittance: a.transmittance, inscatter: a.inscatter, fade: 0.0 };
-}
-
-// The air between the eye and a point at camera-relative `pos`, `cam_dist`
-// away: the atmosphere's transmittance and in-scatter (aerial perspective,
-// integrated with the sky's own model, so distant ground fades into the sky
-// behind it) when it is on, else the fog. Aerial perspective supersedes fog;
-// both model the same air.
 pub fn air(pos: vec3<f32>, cam_dist: f32) -> Air {
     if (atmosphere_on()) {
-        return atmosphere_air(pos);
+        let a = lighting_helpers::atmosphere_air(
+            lighting.atm, atm_inscatter, atm_air_transmittance, atm_transmittance, atm_sky_view, linear, pos);
+        return Air { transmittance: a.transmittance, inscatter: a.inscatter, fade: 0.0 };
     }
-    let fog = fog_factor(cam_dist, pos.y + camera.eye_world.y);
-    return Air { transmittance: vec3<f32>(1.0 - fog, 1.0 - fog, 1.0 - fog), inscatter: camera.fog_color.xyz * fog, fade: fog };
+    let fog = lighting_helpers::fog_factor(cam_dist, pos.y + camera.eye_world.y, camera.fog_params, camera.fog_color.w);
+    return Air { transmittance: vec3<f32>(1.0 - fog), inscatter: camera.fog_color.xyz * fog, fade: fog };
 }
 
 // ---------------------------------------------------------------------------
@@ -301,12 +238,7 @@ const SUN_MOVING_REACH: f32 = 8.0;   // texels: how far a moving map's penumbra 
 pub const SP_KIND_CLIPMAP: i32 = 0;
 pub const SP_KIND_LOCAL: i32 = 1;
 
-pub fn sp_local_mip_first(m: i32) -> i32 {
-    if m == 0 { return 0; }
-    if m == 1 { return 64; }
-    if m == 2 { return 80; }
-    return 84;
-}
+pub fn sp_local_mip_first(m: i32) -> i32 { return lighting_helpers::sp_local_mip_first(m); }
 
 pub fn shadow_clipmap_entry(map: ShadowMap, page: vec2<i32>) -> i32 {
     let ox = map.info.z as i32;
@@ -318,15 +250,10 @@ pub fn shadow_clipmap_entry(map: ShadowMap, page: vec2<i32>) -> i32 {
 
 pub fn shadow_local_entry(map: ShadowMap, mip: i32, page: vec2<i32>) -> i32 {
     let n = SP_LOCAL >> mip;
-    return (map.info.x as i32) + sp_local_mip_first(mip) + page.y * n + page.x;
+    return (map.info.x as i32) + lighting_helpers::sp_local_mip_first(mip) + page.y * n + page.x;
 }
 
-pub fn shadow_cube_face(to_frag: vec3<f32>) -> i32 {
-    let a = abs(to_frag);
-    if a.x >= a.y && a.x >= a.z { return select(to_frag.x > 0.0, 0, 1); }
-    if a.y >= a.z { return select(to_frag.y > 0.0, 2, 3); }
-    return select(to_frag.z > 0.0, 4, 5);
-}
+pub fn shadow_cube_face(to_frag: vec3<f32>) -> i32 { return lighting_helpers::shadow_cube_face(to_frag); }
 
 struct ShadowHit {
     valid: bool,
@@ -338,14 +265,7 @@ struct ShadowHit {
 }
 
 fn no_shadow_hit() -> ShadowHit {
-    return ShadowHit {
-        valid: false,
-        in_page: vec2<f32>(0.0, 0.0),
-        page: 0u,
-        depth: 0.0,
-        z_eye: 1.0,
-        ref_z: 0.0,
-    };
+    return ShadowHit { valid: false, in_page: vec2<f32>(0.0), page: 0u, depth: 0.0, z_eye: 1.0, ref_z: 0.0 };
 }
 
 fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
@@ -372,95 +292,42 @@ fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
     };
 }
 
-fn shadow_filter_page(first: vec2<f32>, texel: vec2<f32>, inv: f32, ref_z: f32, spread: f32) -> f32 {
-    return lighting_helpers::filter_shadow(
-        shadow_pool, shadow_compare, lighting.params.y as i32, first, texel, inv, ref_z, spread);
-}
-
 fn shadow_probe(m: i32, mip: i32, texel_w: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> ShadowHit {
     let map = lighting.shadow_maps[m];
     let sin_t = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
-    let n_off = map.bias.y + texel_w * (0.5 + sin_t);
-    let b_world = texel_w * (0.3 + 0.5 * sin_t);
-    let h = shadow_locate(m, mip, pos + n * n_off);
+    let h = shadow_locate(m, mip, pos + n * (map.bias.y + texel_w * (0.5 + sin_t)));
     if !h.valid { return h; }
-    let span = max(map.depth.y - map.depth.x, 0.000001);
-    let b01 = select(map.depth.z > 0.5, b_world / span,
-                     b_world * map.depth.x * map.depth.y / (span * h.z_eye * h.z_eye));
-    let ref_z = min(h.depth - map.bias.x - b01, 1.0);
-    return ShadowHit {
-        valid: true,
-        in_page: h.in_page,
-        page: h.page,
-        depth: h.depth,
-        z_eye: h.z_eye,
-        ref_z: ref_z,
-    };
+    let ref_z = lighting_helpers::shadow_probe_ref_z(map.bias.x, map.depth, h.depth, h.z_eye, texel_w * (0.3 + 0.5 * sin_t));
+    return ShadowHit { valid: true, in_page: h.in_page, page: h.page, depth: h.depth, z_eye: h.z_eye, ref_z: ref_z };
 }
 
 fn shadow_page_first(hit: ShadowHit) -> vec2<f32> {
-    let phys = (hit.page & SP_PHYSICAL_MASK) as f32;
-    let row = floor((phys + 0.5) / lighting.params.w);
-    return vec2<f32>(phys - row * lighting.params.w, row) * (SP_STRIDE as f32) + (SP_BORDER as f32);
+    return lighting_helpers::shadow_page_first(hit.page, lighting.params.w);
 }
 
 fn shadow_page_at(hit: ShadowHit, ref_z: f32, spread: f32) -> f32 {
     let first = shadow_page_first(hit);
-    return shadow_filter_page(first, first + hit.in_page, lighting.params.z, ref_z, spread);
+    return lighting_helpers::filter_shadow(
+        shadow_pool, shadow_compare, lighting.params.y as i32, first, first + hit.in_page, lighting.params.z, ref_z, spread);
 }
 
-// A local map's stored depth as a distance along its axis (m): linear maps
-// store it as is, perspective ones as 1 - near/z scaled to the range.
-fn local_eye_depth(map: ShadowMap, z: f32) -> f32 {
-    let span = max(map.depth.y - map.depth.x, 0.000001);
-    if map.depth.z > 0.5 { return map.depth.x + z * span; }
-    return map.depth.x * map.depth.y / max(map.depth.y - z * span, 0.000001);
-}
-
-// A spot or point light's shadow at mip `mip` (its lookup `hit`) with the
-// penumbra its `radius` (m) gives: the casters over the point are searched
-// for in the one-page top mip (the light's size seen from the point, in its
-// texels), the penumbra is radius x (receiver - caster) / caster wide (along
-// the map's axis), and it is filtered with a disc at the mip where that is
-// 2 texels and the next finer (where it is up to 4, which a page's border
-// holds), the two blended. With no plane to compare across, a sloped
-// receiver is biased by the disc's reach.
 fn local_soft_at(m: i32, mip: i32, hit: ShadowHit, texel0: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32,
                  spread: f32, radius: f32) -> f32 {
     let hk = ((lighting.params.y as i32) - 1) / 2;
-    if radius <= 0.0 || spread <= 0.0 || hk <= 0 {
-        return shadow_page_at(hit, hit.ref_z, spread);
-    }
+    if radius <= 0.0 || spread <= 0.0 || hk <= 0 { return shadow_page_at(hit, hit.ref_z, spread); }
     let map = lighting.shadow_maps[m];
-    let span = max(map.depth.y - map.depth.x, 0.000001);
     let top = SP_LOCAL_MIPS - 1;
     let texel_top = texel0 * exp2(top as f32);
     let th = shadow_probe(m, top, texel_top, pos, n, n_dot_l);
-    if !th.valid || (th.page & SP_RESIDENT) == 0u {
-        return shadow_page_at(hit, hit.ref_z, spread);
-    }
-    let border = SP_BORDER as f32;
-    let tf = shadow_page_first(th);
-    let rz = th.ref_z + max(th.depth - 1.0, 0.0);
-    let b = lighting_helpers::sun_blockers(
-        shadow_pool, tf - border + 1.0, tf + (SP_PAGE as f32) + border - 1.0, tf + th.in_page, rz,
-        vec2<f32>(0.0), clamp(radius / texel_top, 1.0, 16.0), 0.0);
-    if b.y <= 0.0 {
-        return shadow_page_at(hit, hit.ref_z, spread);
-    }
-    let d_r = local_eye_depth(map, min(th.depth, 1.0));
-    let d_b = local_eye_depth(map, rz - b.x / b.y);
-    let r_world = radius * max(d_r - d_b, 0.0) / max(d_b, 0.000001);
-    let base = spread * (hk as f32);
+    if !th.valid || (th.page & SP_RESIDENT) == 0u { return shadow_page_at(hit, hit.ref_z, spread); }
+    let r_world = lighting_helpers::local_penumbra_radius(
+        shadow_pool, map.depth, shadow_page_first(th), th.in_page, th.depth, th.ref_z, radius, texel_top);
     let rt = r_world / (texel0 * exp2(mip as f32));
-    if rt <= base {
-        return shadow_page_at(hit, hit.ref_z, spread);
-    }
+    if r_world < 0.0 || rt <= spread * (hk as f32) { return shadow_page_at(hit, hit.ref_z, spread); }
     let lv = (mip as f32) + clamp(log2(rt / 2.0), 0.0, (top - mip) as f32);
     let l0 = min(floor(lv) as i32, top);
     let fr = lv - (l0 as f32);
-    let sin_t = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
-    let tan_t = min(sin_t / max(n_dot_l, 0.001), 3.0);
+    let tan_t = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 0.001), 3.0);
     var s: f32 = 1.0;
     var have = false;
     for (var k: i32 = 0; k < 2; k += 1) {
@@ -470,147 +337,55 @@ fn local_soft_at(m: i32, mip: i32, hit: ShadowHit, texel0: f32, pos: vec3<f32>, 
         var h = hit;
         if l != mip { h = shadow_probe(m, l, tw, pos, n, n_dot_l); }
         if !h.valid || (h.page & SP_RESIDENT) == 0u { continue; }
-        let r = min(r_world / tw, 4.0);
-        let lift = r * tw * tan_t;
-        let lift01 = select(map.depth.z > 0.5, lift / span,
-                            lift * map.depth.x * map.depth.y / (span * h.z_eye * h.z_eye));
-        let pf = shadow_page_first(h);
-        let v = lighting_helpers::sun_disc_filter(
-            shadow_pool, shadow_compare, lighting.params.z, pf - border + 1.0, pf + (SP_PAGE as f32) + border - 1.0,
-            pf + h.in_page, h.ref_z - lift01, vec2<f32>(0.0), r);
+        let v = lighting_helpers::local_disc_sample(
+            shadow_pool, shadow_compare, lighting.params.z, lighting.params.w, map.depth,
+            h.page, h.in_page, h.ref_z, h.z_eye, r_world, tw, tan_t);
         s = select(have, mix(s, v, fr), v);
         have = true;
     }
-    if !have { return shadow_page_at(hit, hit.ref_z, spread); }
-    return s;
+    return select(have, s, shadow_page_at(hit, hit.ref_z, spread));
 }
 
-
-// The point a sun lookup is for, in light space (level 0's window), and its
-// receiver plane: `g` the depth (m) the surface gains a metre across the
-// light (-(n.a, n.b) / n.c, at most 3: a grazing surface's), so each tap of
-// the filter compares against the plane's depth where it falls, not the
-// centre's. A planar receiver needs no more bias than its quantisation, so a
-// coarse level's shadow keeps every caster taller than a texel or so (a lift
-// of a texel or two would lose a house whole at the levels a city is seen
-// from), and the levels agree.
-struct SunProbe {
-    p: vec3<f32>,
-    n: vec3<f32>,
-    sin_t: f32,
-    g: vec2<f32>,
+fn sun_probe(first: i32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> lighting_helpers::SunProbe {
+    return lighting_helpers::make_sun_probe(lighting.shadow_maps[first].matrix, pos, n, n_dot_l);
 }
 
-fn sun_probe(first: i32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> SunProbe {
-    let m = lighting.shadow_maps[first].matrix;
-    let ln = scene::mul4(m, vec4<f32>(n, 0.0)).xyz;
-    let sxy = length(vec3<f32>(m[0].x, m[1].x, m[2].x));
-    let sz = length(vec3<f32>(m[0].z, m[1].z, m[2].z));
-    var g = vec2<f32>(0.0, 0.0);
-    if ln.z < -1e-6 * sz {
-        g = -(ln.xy / sxy) / (ln.z / sz);
-        let gl = length(g);
-        if gl > 3.0 { g *= 3.0 / gl; }
-    }
-    return SunProbe {
-        p: scene::mul4(m, vec4<f32>(pos, 1.0)).xyz,
-        n: ln,
-        sin_t: sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)),
-        g: g,
-    };
-}
-
-// The sun's texel a pixel wants (m), from `f`, the pixel's width across the
-// view at the receiver (the camera footprint). The pixel covers an ellipse
-// of the receiver plane (normal `n`; `v` towards the eye): `f` across the
-// view and f / |n.v| along it. Seen from the sun, through `m`'s light axes,
-// the ellipse is narrower one way when the sun grazes the receiver. The texel
-// is the narrow width, so a staircase of texels on a caster's edge is no
-// longer stretched over many pixels along the light. It is at most
-// SUN_ANISO times finer than the wide width, which bounds the pages a grazing
-// sun asks for. A receiver facing the eye and the sun keeps `f`.
-// (shadow/shadow_mark.bk's sun_texel_wanted is the same, for the pages.)
 pub const SUN_ANISO: f32 = 4.0;
-
 pub fn sun_texel_wanted(m: mat4f, n: vec3<f32>, v: vec3<f32>, f: f32) -> f32 {
-    let ax = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
-    let ay = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
-    var e1 = cross(n, v);
-    if dot(e1, e1) < 1e-8 { return f; }   // (seen straight on: a disc of f)
-    e1 = normalize(e1);
-    let e2 = cross(n, e1);
-    let b = f / max(abs(dot(n, v)), 0.05);
-    let m00 = dot(ax, e1) * f;
-    let m10 = dot(ay, e1) * f;
-    let m01 = dot(ax, e2) * b;
-    let m11 = dot(ay, e2) * b;
-    let tr = m00 * m00 + m10 * m10 + m01 * m01 + m11 * m11;
-    let det = abs(m00 * m11 - m01 * m10);
-    let wide = sqrt(max(0.5 * (tr + sqrt(max(tr * tr - 4.0 * det * det, 0.0))), 1e-12));
-    return min(max(det / wide, wide / SUN_ANISO), f);
+    return lighting_helpers::sun_texel_wanted(m, n, v, f);
 }
 
-// A sun page filtered on the receiver plane (lighting_helpers::sun_page_filter).
-fn sun_page_at(first: i32, level: i32, hit: ShadowHit, sp: SunProbe, spread: f32) -> f32 {
+fn sun_page_at(first: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, spread: f32) -> f32 {
     let map0 = lighting.shadow_maps[first];
-    let texel_w = map0.bias.z * exp2(level as f32);
-    let grad = sp.g * (texel_w / max(map0.depth.y - map0.depth.x, 0.000001));
-    let pf = shadow_page_first(hit);
-    return lighting_helpers::sun_page_filter(
-        shadow_pool, shadow_compare, lighting.params.y as i32, lighting.params.z,
-        pf, pf + hit.in_page, hit.ref_z, grad, spread);
+    return lighting_helpers::sun_page_or_disc(
+        shadow_pool, shadow_compare, lighting.params.y as i32, lighting.params.z, lighting.params.w,
+        map0.bias.z, map0.depth, level, hit.page, hit.in_page, hit.ref_z, sp.g, spread, false);
 }
 
-fn sun_locate(first: i32, level: i32, sp: SunProbe) -> ShadowHit {
+fn sun_disc_at(first: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, radius: f32) -> f32 {
+    let map0 = lighting.shadow_maps[first];
+    return lighting_helpers::sun_page_or_disc(
+        shadow_pool, shadow_compare, lighting.params.y as i32, lighting.params.z, lighting.params.w,
+        map0.bias.z, map0.depth, level, hit.page, hit.in_page, hit.ref_z, sp.g, radius, true);
+}
+
+fn sun_locate(first: i32, level: i32, sp: lighting_helpers::SunProbe) -> ShadowHit {
     let map0 = lighting.shadow_maps[first];
     let scale = exp2(-(level as f32));
     let texel_w = map0.bias.z / scale;
-    // A quarter texel off the surface and a fifth of one in depth: what the
-    // depth's rasterisation and precision take; the plane does the rest.
-    let n_off = map0.bias.y + texel_w * 0.25 * sp.sin_t;
-    let b_world = texel_w * 0.2;
-    let q = sp.p + sp.n * n_off;
+    let q = sp.p + sp.n * (map0.bias.y + texel_w * 0.25 * sp.sin_t);
     let map = lighting.shadow_maps[first + level];
     let pc = (q.xy * scale + (map.matrix[3].xy - scale * map0.matrix[3].xy)) * (SP_WINDOW as f32);
     if pc.x < 0.0 || pc.y < 0.0 || pc.x >= (SP_WINDOW as f32) || pc.y >= (SP_WINDOW as f32) {
         return no_shadow_hit();
     }
     let p = min(vec2<i32>(floor(pc)), vec2<i32>(SP_WINDOW - 1, SP_WINDOW - 1));
-    let e = shadow_clipmap_entry(map, p);
-    let ref_z = min(q.z - map0.bias.x - b_world / max(map0.depth.y - map0.depth.x, 0.000001), 1.0);
-    return ShadowHit {
-        valid: true,
-        in_page: (pc - vec2<f32>(p)) * (SP_PAGE as f32),
-        page: shadow_table[e],
-        depth: q.z,
-        z_eye: 1.0,
-        ref_z: ref_z,
-    };
+    let ref_z = min(q.z - map0.bias.x - (texel_w * 0.2) / max(map0.depth.y - map0.depth.x, 0.000001), 1.0);
+    return ShadowHit { valid: true, in_page: (pc - vec2<f32>(p)) * (SP_PAGE as f32),
+                       page: shadow_table[shadow_clipmap_entry(map, p)], depth: q.z, z_eye: 1.0, ref_z: ref_z };
 }
 
-// A sun page's 12-tap disc of `radius` texels about the hit, on its plane.
-fn sun_disc_at(first: i32, level: i32, hit: ShadowHit, sp: SunProbe, radius: f32) -> f32 {
-    let map0 = lighting.shadow_maps[first];
-    let texel_w = map0.bias.z * exp2(level as f32);
-    let grad = sp.g * (texel_w / max(map0.depth.y - map0.depth.x, 0.000001));
-    let pf = shadow_page_first(hit);
-    return lighting_helpers::sun_disc_filter(
-        shadow_pool, shadow_compare, lighting.params.z, pf - (SP_BORDER as f32) + 1.0,
-        pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0, pf + hit.in_page, hit.ref_z, grad, radius);
-}
-
-// The sun's shadow read at `level` (its hit `hit`), its penumbra as wide in
-// metres as the sun's disc makes it. The casters over the point are found
-// at the guard level (SP_GUARD_LEVELS coarser, which the marking always
-// asks for), within 3 of its texels: their mean height over the receiver
-// plane, times the sun's angular diameter, is the penumbra's width. It is
-// filtered with a disc of that radius at the level where the radius is 2
-// texels (no finer than `level`, no coarser than the guard), the two levels
-// either side of it blended (the finer's disc up to 4 of its texels, which
-// a page's border holds), so the width grows with the caster's height
-// without a step. A penumbra under the filter's own (`spread` texels a
-// tap) is filtered as before.
-fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe, spread: f32) -> f32 {
+fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, spread: f32) -> f32 {
     let disc = lighting.shadow_soft.x;
     let hk = ((lighting.params.y as i32) - 1) / 2;
     if disc <= 0.0 || spread <= 0.0 || hk <= 0 {
@@ -622,18 +397,9 @@ fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe,
     var r_world: f32 = 0.0;
     let gh = sun_locate(first, guard, sp);
     if gh.valid && (gh.page & SP_RESIDENT) != 0u {
-        let texel_g = map0.bias.z * exp2(guard as f32);
-        let pf = shadow_page_first(gh);
-        // (The receiver's own depth, not the compare's, which stops at the
-        // casters' far bound: a receiver past every caster (ground that
-        // casts nothing) is as far below them as it is.)
-        let rz = select(gh.ref_z >= 1.0, gh.depth, gh.ref_z);
-        let b = lighting_helpers::sun_blockers(
-            shadow_pool, pf - (SP_BORDER as f32) + 1.0, pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0,
-            pf + gh.in_page, rz, sp.g * (texel_g / span), (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
-        if b.y > 0.0 {
-            r_world = 0.5 * disc * (b.x / b.y) * span;
-        }
+        r_world = lighting_helpers::sun_penumbra_radius(
+            shadow_pool, shadow_page_first(gh), gh.in_page, gh.depth, gh.ref_z, sp.g,
+            map0.bias.z * exp2(guard as f32), span, disc);
     }
     let texel_l = map0.bias.z * exp2(level as f32);
     let base = spread * (hk as f32);
@@ -664,84 +430,25 @@ fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: SunProbe,
     return s;
 }
 
-// Where the sun lookup `sp` falls in moving map k: `inside` 1 within it,
-// falling to 0 across its edge band (-1: out of it, or the map unused); `t`
-// the atlas texel, its taps kept to [lo, hi]; the receiver's depth `z`
-// (ref_z, the compare's, stops at the casters' far bound) and its gradient
-// per texel. Its normal offset and bias are a lookup's of its level
-// (sun_locate's).
-struct MovingTap {
-    inside: f32,
-    t: vec2<f32>,
-    lo: vec2<f32>,
-    hi: vec2<f32>,
-    z: f32,
-    ref_z: f32,
-    grad: vec2<f32>,
-    texel_w: f32,
-    inv_atlas: f32,
-}
-
-fn sun_moving_tap(first: i32, k: i32, sp: SunProbe) -> MovingTap {
+fn sun_moving_tap(first: i32, k: i32, sp: lighting_helpers::SunProbe) -> lighting_helpers::MovingTap {
     let mm = lighting.shadow_moving[k];
-    let level = mm.x as i32;
-    var m = MovingTap { inside: -1.0, t: vec2<f32>(0.0), lo: vec2<f32>(0.0), hi: vec2<f32>(0.0), z: 0.0, ref_z: 0.0,
-                        grad: vec2<f32>(0.0), texel_w: 1.0, inv_atlas: 0.0 };
-    if level < 0 { return m; }
+    let level = max(mm.x as i32, 0);
     let map0 = lighting.shadow_maps[first];
-    let scale = exp2(-(level as f32));
-    m.texel_w = map0.bias.z / scale;
-    let span = max(map0.depth.y - map0.depth.x, 0.000001);
-    let q = sp.p + sp.n * (map0.bias.y + m.texel_w * 0.25 * sp.sin_t);
     let map = lighting.shadow_maps[first + level];
-    let t = (q.xy * scale + (map.matrix[3].xy - scale * map0.matrix[3].xy)) * ((SP_WINDOW * SP_PAGE) as f32);
-    let l = t - vec2<f32>(mm.y, mm.z);
-    let d = min(min(l.x, l.y), min(mm.w - l.x, mm.w - l.y));
-    if d < 2.0 { return m; }
-    let atlas = vec2<f32>((k & 1) as f32, (k >> 1) as f32) * mm.w;
-    m.inside = clamp((d - 8.0) / (mm.w * 0.125), 0.0, 1.0);
-    m.t = atlas + l;
-    m.lo = atlas + 1.0;
-    m.hi = atlas + mm.w - 1.0;
-    m.z = q.z - map0.bias.x - m.texel_w * 0.2 / span;
-    m.ref_z = min(m.z, 1.0);
-    m.grad = sp.g * (m.texel_w / span);
-    m.inv_atlas = 0.5 / mm.w;
-    return m;
+    return lighting_helpers::make_moving_tap(mm, k, map0.bias, map0.depth, map0.matrix[3].xy, map.matrix[3].xy, sp);
 }
 
-// The radius (m) of the sun disc's penumbra at `sp` from what moves, as
-// sun_soft_at's: blockers searched SUN_MOVING_REACH texels about the point
-// in moving map k (0: none found, or no disc).
-fn sun_moving_radius(first: i32, k: i32, sp: SunProbe) -> f32 {
-    let disc = lighting.shadow_soft.x;
-    if disc <= 0.0 { return 0.0; }
-    let m = sun_moving_tap(first, k, sp);
-    if m.inside < 0.0 { return 0.0; }
+fn sun_moving_radius(first: i32, k: i32, sp: lighting_helpers::SunProbe) -> f32 {
     let map0 = lighting.shadow_maps[first];
-    let span = max(map0.depth.y - map0.depth.x, 0.000001);
-    let b = lighting_helpers::sun_blockers(shadow_moving_map, m.lo, m.hi, m.t, m.z, m.grad,
-                                           SUN_MOVING_REACH, 2.0 * m.texel_w / span);
-    if b.y <= 0.0 { return 0.0; }
-    return 0.5 * disc * (b.x / b.y) * span;
+    return lighting_helpers::sun_moving_radius_eval(
+        shadow_moving_map, sun_moving_tap(first, k, sp), lighting.shadow_soft.x,
+        max(map0.depth.y - map0.depth.x, 0.000001), SUN_MOVING_REACH);
 }
 
-// Moving map k's shadow at `sp` (x), and how far inside it the point lies
-// (y: as MovingTap's inside; -1 out of it, x then 1): the disc filter over
-// `r_world` metres where that is wider than the filter, no wider than
-// SUN_MOVING_REACH texels.
-fn sun_moving_at(first: i32, k: i32, sp: SunProbe, spread: f32, r_world: f32) -> vec2<f32> {
-    let m = sun_moving_tap(first, k, sp);
-    if m.inside < 0.0 { return vec2<f32>(1.0, -1.0); }
-    let base = spread * (((lighting.params.y as i32) - 1) / 2) as f32;
-    let rt = min(r_world / m.texel_w, SUN_MOVING_REACH);
-    if base > 0.0 && rt > base {
-        return vec2<f32>(lighting_helpers::sun_disc_filter(
-            shadow_moving_map, shadow_compare, m.inv_atlas, m.lo, m.hi, m.t, m.ref_z, m.grad, rt), m.inside);
-    }
-    return vec2<f32>(lighting_helpers::sun_rect_filter(
-        shadow_moving_map, shadow_compare, lighting.params.y as i32, m.inv_atlas, m.lo, m.hi,
-        m.t, m.ref_z, m.grad, spread), m.inside);
+fn sun_moving_at(first: i32, k: i32, sp: lighting_helpers::SunProbe, spread: f32, r_world: f32) -> vec2<f32> {
+    return lighting_helpers::sun_moving_eval(
+        shadow_moving_map, shadow_compare, lighting.params.y as i32,
+        sun_moving_tap(first, k, sp), spread, r_world, SUN_MOVING_REACH);
 }
 
 // A shadow lookup and how it was made, for the debug views (`shadow`,
@@ -949,53 +656,48 @@ pub struct Surface {
     sun_diffuse: f32,
 }
 
-fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
-    let r1 = vec3<f32>(1.0 - roughness, 1.0 - roughness, 1.0 - roughness);
-    return f0 + (max(r1, f0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
-}
-
-// The enclosure a surface at `pos` facing `n` is in: taken 5 cm along its
-// normal, so a surface belongs to the side it faces. A roof facing up out of
-// a volume reaching to it is outdoors; the ceiling a centimetre under it,
-// facing down, is in.
 pub fn eval_enclosure_at(pos: vec3<f32>, n: vec3<f32>) -> local_lighting::Enclosure {
     return eval_enclosure(pos + n * 0.05);
 }
 
 fn eval_enclosure(pos: vec3<f32>) -> local_lighting::Enclosure {
+    let default_up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, pos)), vec3<f32>(0.0, 1.0, 0.0));
     let count = min(lighting.local_params.y as i32, local_lighting::MAX_INTERIOR_VOLUMES);
     if (count <= 0) {
         return local_lighting::Enclosure {
             sky_vis: 1.0,
             sun_vis: 1.0,
             ambient: vec3<f32>(0.0, 0.0, 0.0),
+            up: default_up,
         };
     }
     var sky_vis: f32 = 0.0;
     var sun_vis: f32 = 0.0;
     var amb: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    var enc_up: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     var remain: f32 = 1.0;
     let p4 = vec4<f32>(pos, 1.0);
     for (var i: i32 = 0; i < count; i += 1) {
-        let base = i * 6;
+        let base = i * 7;
         let r0 = interior_volumes[base];
         let r1 = interior_volumes[base + 1];
         let r2 = interior_volumes[base + 2];
         let lp = vec3<f32>(dot(r0, p4), dot(r1, p4), dot(r2, p4));
         let box_blend = interior_volumes[base + 3];
-        let w = local_lighting::box_weight(lp, box_blend);
+        let up_shape = interior_volumes[base + 6];
+        let shape = up_shape.w as i32;
+        let w = local_lighting::volume_weight(lp, box_blend, shape);
         if (w <= 0.0) { continue; }
         let vis = interior_volumes[base + 4];
         let col = interior_volumes[base + 5];
         let k = remain * w;
         sky_vis += vis.x * k;
         sun_vis += vis.y * k;
-        // Daylight through the sides' windows: (1 + share) of the fill at a
-        // side, falling to (1 - share) deep inside (vis.z m e-folding).
+        enc_up += up_shape.xyz * k;
         var through: f32 = 1.0;
         if vis.z > 0.0 {
-            let e = (vec3<f32>(0.5, 0.5, 0.5) - abs(lp)) * box_blend.xyz;
-            through = 1.0 + vis.w * (2.0 * exp(-max(min(e.x, e.z), 0.0) / vis.z) - 1.0);
+            let sd = local_lighting::volume_side_dist(lp, box_blend, shape);
+            through = 1.0 + vis.w * (2.0 * exp(-sd / vis.z) - 1.0);
         }
         amb += col.xyz * (k * through);
         remain -= k;
@@ -1003,10 +705,14 @@ fn eval_enclosure(pos: vec3<f32>) -> local_lighting::Enclosure {
     }
     sky_vis += remain;
     sun_vis += remain;
+    enc_up += default_up * remain;
+    let up_len = length(enc_up);
+    let final_up = select(up_len > 1e-4, enc_up / max(up_len, 1e-4), default_up);
     return local_lighting::Enclosure {
         sky_vis: sky_vis,
         sun_vis: sun_vis,
         ambient: amb,
+        up: final_up,
     };
 }
 
@@ -1019,14 +725,11 @@ fn eval_local_light(idx: i32, s: Surface, n_dot_v: f32, f0: vec3<f32>) -> vec3<f
 }
 
 pub fn multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
-    let a = 2.0404 * albedo - 0.3324;
-    let b = -4.7951 * albedo + 0.6417;
-    let c = 2.7552 * albedo + 0.6903;
-    return max(vec3<f32>(visibility, visibility, visibility), ((visibility * a + b) * visibility + c) * visibility);
+    return local_lighting::multi_bounce(visibility, albedo);
 }
 
 pub fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 {
-    return clamp(pow(n_dot_v + visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + visibility, 0.0, 1.0);
+    return local_lighting::specular_occlusion(n_dot_v, visibility, roughness);
 }
 
 pub fn direct_light(s: Surface) -> vec3<f32> {
@@ -1059,27 +762,13 @@ pub fn direct_light_split(s: Surface) -> Direct {
     for (var i: i32 = 0; i < count; i += 1) {
         let light = lighting.lights[i];
         let ltype = light.position.w as i32;
-        var l: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-        var atten: f32 = 1.0;
-        var light_dist: f32 = 0.0;
-        if ltype == 0 {
-            l = -light.direction.xyz;
-        } else {
-            let to_light = light.position.xyz - s.position;
-            let d = length(to_light);
-            if d < 0.0001 { continue; }
-            light_dist = d;
-            l = to_light / d;
-            atten = local_lighting::dist_attenuation(d, light.direction.w);
-            if ltype == 2 {
-                let c = dot(-l, light.direction.xyz);
-                let t = clamp((c - light.shadow.y) / max(light.shadow.x - light.shadow.y, 0.0001), 0.0, 1.0);
-                atten *= t * t * (3.0 - 2.0 * t);
-            }
-            if atten <= 0.0 { continue; }
-        }
+        let ld = local_lighting::eval_ubo_light_dir(
+            ltype, light.position.xyz, light.direction, light.shadow.xy, s.position);
+        if ld.atten <= 0.0 { continue; }
+        let l = ld.l;
+        let light_dist = ld.dist;
 
-        var radiance: vec3<f32> = light.color.xyz * light.color.w * atten;
+        var radiance: vec3<f32> = light.color.xyz * light.color.w * ld.atten;
         if atmosphere_on() && i == (lighting.atm.ground.w as i32) {
             radiance *= sun_transmittance(s.position);
         }
@@ -1097,11 +786,6 @@ pub fn direct_light_split(s: Surface) -> Direct {
                 continue;
             }
         }
-        var c: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-        if s.two_sided && s.subsurface > 0.0 && s.translucency <= 0.0 {
-            let wrap = max(0.0, dot(-n, l) + s.subsurface) * s.subsurface;
-            c += s.base_color * radiance * wrap * 0.6;
-        }
         let leafy = s.translucency > 0.0;
         let nl = dot(n, l);
         var leaf_shadow: f32 = 1.0;
@@ -1110,13 +794,8 @@ pub fn direct_light_split(s: Surface) -> Direct {
             let vis = light_shadow(i, s.position, s.cam_dist, light_dist, tn, max(abs(nl), 0.2), -2.0);
             leaf_shadow = 0.1 + 0.9 * vis;
         }
-        if leafy {
-            let through = smoothstep(-0.3, 0.4, 0.3 - nl);
-            let back = pow(max(dot(-v, l), 0.0), 3.0);
-            let amount = s.translucency * through * (0.1 + 0.9 * back);
-            let tcol = sqrt(max(s.base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
-            c += tcol * radiance * amount * leaf_shadow;
-        }
+        var c: vec3<f32> = local_lighting::eval_subsurface_leaf(
+            n, v, l, nl, s.base_color, s.two_sided, s.subsurface, s.translucency, radiance, leaf_shadow);
 
         let n_dot_l = max(nl, 0.0);
         let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
@@ -1182,22 +861,14 @@ fn probe_radiance(pos: vec3<f32>, r: vec3<f32>, rough: f32) -> vec4<f32> {
 }
 
 pub fn sky_along(dir: vec3<f32>) -> vec3<f32> {
-    let atm = lighting.atm;
-    let ro = atmosphere::origin(atm, vec3<f32>(0.0, 0.0, 0.0));
-    let up = normalize(ro);
-    let sf = atmosphere::sun_frame(atm, up);
-    let h = vec2<f32>(dot(dir, sf.axes[0]), dot(dir, sf.axes[1]));
-    let hl = length(h);
-    let cos_az = select(hl > 0.00001, h.x / hl, 1.0);
-    let uv = atmosphere::sky_view_uv(atm, atm.sky_view.x, dot(dir, up), cos_az);
-    return atm_sky_view.sample_lod(linear, uv, 0.0).xyz * (atm.sun_illuminance.xyz / atmosphere::TABLE_SCALE);
+    return lighting_helpers::sky_along_eval(lighting.atm, atm_sky_view, linear, dir);
 }
 
 pub fn ambient(s: Surface) -> vec3<f32> {
     let min_nv = select(s.translucency > 0.0, 0.6, 0.0001);
     let n_dot_v = max(dot(s.normal, s.view), min_nv);
     let f0 = mix(vec3<f32>(0.04, 0.04, 0.04), s.base_color, s.metallic);
-    let f = fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
+    let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
     let r = reflect(-s.view, s.normal);
     let brdf = brdf_lut.sample(linear, vec2<f32>(n_dot_v, s.roughness)).xy;
     // The split sum's specular weight: the LUT's scale and bias apply to f0,
@@ -1219,52 +890,25 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     let ni = s.sky_normal;
     var diffuse_occ: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
     var specular_occ: f32 = 1.0;
-    var bounce: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     if s.sky_visibility < 1.0 {
         diffuse_occ = multi_bounce(s.sky_visibility, s.base_color);
         specular_occ = specular_occlusion(n_dot_v, s.sky_visibility, s.roughness);
         kd *= diffuse_occ;
         probe_spec *= specular_occ;
-        let sun = sun_index();
-        if sun >= 0 && s.occluder_sun > 0.0 {
-            var e: vec3<f32> = lighting.lights[sun].color.xyz * lighting.lights[sun].color.w;
-            if atmosphere_on() && sun == (lighting.atm.ground.w as i32) {
-                e *= sun_transmittance(s.position);
-            }
-            let up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
-            let mu = max(dot(up, to_sun()), 0.0);
-            bounce = (1.0 - s.sky_visibility) * s.occluder_sun * mu / 3.14159265 * s.base_color * e;
-        }
     }
-    // Where the bounce light's probes hold the point, the light they measured
-    // off what stands about it takes the place of the occluders' guessed
-    // sunlit share above.
+    let sun_i = sun_index();
+    let sun_e = select(sun_i >= 0, sun_light(s.position), vec3<f32>(0.0));
+    let atm_up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
+    let sun_terms = local_lighting::eval_sun_hemisphere_terms(
+        sun_e, atm_up, to_sun(), ni, s.base_color, s.sky_visibility, s.occluder_sun, s.sun_diffuse);
+    var bounce: vec3<f32> = sun_terms[0];
     if lighting.bounce.x > 0.0 {
         let b = bounce_light(s.position, s.normal);
         bounce = mix(bounce, b.xyz, b.w);
     }
-    var glow: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    if s.sun_diffuse > 0.0 {
-        let sun = sun_index();
-        if sun >= 0 {
-            var e: vec3<f32> = lighting.lights[sun].color.xyz * lighting.lights[sun].color.w;
-            if atmosphere_on() && sun == (lighting.atm.ground.w as i32) {
-                e *= sun_transmittance(s.position);
-            }
-            let up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
-            let mu = max(dot(up, to_sun()), 0.0);
-            glow = e * (mu * s.sun_diffuse * 0.5 * (1.0 + dot(ni, up)) / 3.14159265);
-        }
-    }
+    let glow = sun_terms[1];
     let enc = eval_enclosure_at(s.position, s.normal);
-    // A room's fill comes more from above (the lamps and the windows' light
-    // land on the floor; a ceiling sees only what the floor and walls send
-    // back): floors 1.35, walls 1, ceilings 0.65 of it.
-    var env_fill: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    if enc.ambient.x + enc.ambient.y + enc.ambient.z > 0.0 {
-        let up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
-        env_fill = enc.ambient * (1.0 + 0.35 * dot(ni, up)) * diffuse_occ * s.base_color * (1.0 - s.metallic);
-    }
+    let env_fill = local_lighting::eval_env_fill(enc.ambient, ni, enc.up, diffuse_occ, s.base_color, s.metallic);
     if atmosphere_on() {
         let sh = atmosphere::sky_light_sh(lighting.atm, atm_sky_light, linear, s.position);
         let irradiance = atmosphere::sh_irradiance(sh, ni) * enc.sky_vis + glow * enc.sun_vis;
@@ -1279,7 +923,7 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     if lighting.ibl_params.x > 0.5 {
         let rotation = lighting.ibl_params.z;
         let intensity = lighting.ibl_params.y;
-        let irradiance = open_sky_irradiance(s.position, ni) * enc.sky_vis + glow * enc.sun_vis;
+        let irradiance = open_sky_irradiance_up(s.position, ni, enc.up) * enc.sky_vis + glow * enc.sun_vis;
         let prefiltered = prefilter_map.sample_lod(linear, rotate_y(r, rotation), s.roughness * lighting.ibl_params.w).xyz;
         let specular = prefiltered * spec_w * intensity * specular_occ * enc.sky_vis;
         return (kd * irradiance + kd_open * bounce * enc.sun_vis) * s.base_color + env_fill + mix(specular, probe_spec, probe_w);
@@ -1287,53 +931,12 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     return ((lighting.ambient_color.xyz * enc.sky_vis + glow * enc.sun_vis) * diffuse_occ + bounce * enc.sun_vis) * s.base_color * (1.0 - s.metallic) + env_fill + probe_spec * probe_w;
 }
 
-// The sun's shadow, as direct_light looks it up (sun_shadow_trace), for the
-// debug views (scene/debug_views.h): 11 shadow (its visibility; a face
-// turned from the sun reads 0), 12 shadow_level (the level read, a hue each
-// from level 0's red, dim where it is the level wanted, bright where it fell
-// back to another whose page is in, black with no lookup), 13
-// shadow_moving (the moving cascades' factor: green its visibility, red
-// where the surface is lit and no cascade holds it, blue the more the
-// cascade read is coarser than the cached level read), 14 shadow_texel (screen pixels a
-// texel of the level read covers on the surface, the most along any
-// direction: green at 1 or under, yellow at 2, red at 4, magenta at 8 and
-// over, where an edge stair-steps and crawls as the eye moves).
-pub fn is_shadow_debug(dv: i32) -> bool {
-    return dv >= 11 && dv <= 14;
-}
+pub fn is_shadow_debug(dv: i32) -> bool { return dv >= 11 && dv <= 14; }
 
 pub fn shadow_debug(dv: i32, world_pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    if (dv == 14) {
-        let tc = sun_texel0(world_pos);
-        let fp = max(length(dpdx(tc)), length(dpdy(tc)));
-        let t = sun_shadow_trace(world_pos, length(world_pos), normalize(n));
-        if (t.level < 0 || fp <= 0.0) {
-            return vec3<f32>(0.0);
-        }
-        let px = exp2(t.level as f32) / fp;
-        let k = clamp(log2(max(px, 1e-6)) / 3.0, 0.0, 1.0);
-        let c = select(k < 0.333, mix(vec3<f32>(0.1, 0.8, 0.1), vec3<f32>(0.9, 0.9, 0.1), k * 3.0),
-                       select(k < 0.667, mix(vec3<f32>(0.9, 0.9, 0.1), vec3<f32>(0.9, 0.1, 0.1), (k - 0.333) * 3.0),
-                              mix(vec3<f32>(0.9, 0.1, 0.1), vec3<f32>(0.9, 0.1, 0.9), (k - 0.667) * 3.0)));
-        return select(px <= 1.0, vec3<f32>(0.1, 0.5, 0.1), c);
-    }
+    let fp = select(dv == 14, max(length(dpdx(sun_texel0(world_pos))), length(dpdy(sun_texel0(world_pos)))), 0.0);
     let t = sun_shadow_trace(world_pos, length(world_pos), normalize(n));
-    if (dv == 11) {
-        return vec3<f32>(clamp(t.s, 0.0, 1.0));
-    }
-    if (dv == 12) {
-        if (t.level < 0) {
-            return vec3<f32>(0.0);
-        }
-        let h = fract((t.level as f32) * 0.13);
-        let hue = clamp(abs(fract(vec3<f32>(h, h + 0.6667, h + 0.3333)) * 6.0 - vec3<f32>(3.0)) - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0));
-        return select(t.level == t.want, hue * 0.45, hue);
-    }
-    if (t.want < 0) {
-        return vec3<f32>(0.0);
-    }
-    return vec3<f32>(select(t.mv_level < 0 && t.s > 0.0, 0.8, 0.0), clamp(t.moving, 0.0, 1.0) * 0.8,
-                     select(t.mv_level >= 0, clamp(((t.mv_level - t.level) as f32) * 0.2, 0.0, 0.8), 0.0));
+    return lighting_helpers::shadow_debug_color(dv, t.s, t.level, t.want, t.moving, t.mv_level, fp);
 }
 
 pub fn cell_shade(pos: vec3<f32>, geom_normal: vec3<f32>) -> f32 {

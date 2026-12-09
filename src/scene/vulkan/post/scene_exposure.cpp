@@ -226,7 +226,8 @@ void SceneExposure::record(SceneFrame& frame, const SceneVkImage& hdr) {
                 const bromath::Vec3 to{m.at(0, 3) - eye.x, m.at(1, 3) - eye.y, m.at(2, 3) - eye.z};
                 const float d = std::sqrt(bromath::vdot(to, to));
                 const float range = l->range();
-                if (d < 1e-4f || (range > 0.0f && d > range) || to.y <= 0.0f) continue;
+                const float toUp = bromath::vdot(to, enc.up);
+                if (d < 1e-4f || (range > 0.0f && d > range) || toUp <= 0.0f) continue;
                 float att = 1.0f / (d * d + 1.0f);
                 if (range > 0.0f) {
                     const float t = d / range, win = std::clamp(1.0f - t * t * t * t, 0.0f, 1.0f);
@@ -241,7 +242,7 @@ void SceneExposure::record(SceneFrame& frame, const SceneVkImage& hdr) {
                     att *= s * s * (3.0f - 2.0f * s);
                 }
                 const bromath::Vec3& c = l->color();
-                lamps += (0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z) * l->intensity() * att * (to.y / d);
+                lamps += (0.2126f * c.x + 0.7152f * c.y + 0.7152f * 0.0f + 0.0722f * c.z) * l->intensity() * att * (toUp / d);
             }
             // (π: env_fill is a luminance a unit albedo; lux / π is the same scale.)
             lux += enc.weight * lamps / 3.14159265f;

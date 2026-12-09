@@ -207,20 +207,42 @@ void PassBounce::record(SceneFrame& frame) {
     VkCommandBuffer cmd = frame.cmd;
     const SceneView& view = frame.view;
     const float voxel = frame.renderer.bounceVoxel();
-    if (voxel != voxel_) {
+    const uint32_t frameNodeId = frame.renderer.bounceFrameNodeId();
+    if (voxel != voxel_ || frameNodeId != frameNodeId_) {
         bounce.reset();
         voxel_ = voxel;
+        frameNodeId_ = frameNodeId;
     }
 
-    const double absEye[3] = {view.origin[0] + static_cast<double>(view.eye.x),
-                              view.origin[1] + static_cast<double>(view.eye.y),
-                              view.origin[2] + static_cast<double>(view.eye.z)};
+    double anchor[3];
+    float rt[3][3];
+    frame.renderer.resolveBounceFrame(view.origin, anchor, rt);
+    const double relAbs[3] = {
+        (view.origin[0] + static_cast<double>(view.eye.x)) - anchor[0],
+        (view.origin[1] + static_cast<double>(view.eye.y)) - anchor[1],
+        (view.origin[2] + static_cast<double>(view.eye.z)) - anchor[2],
+    };
+    const double bounceEye[3] = {
+        rt[0][0] * relAbs[0] + rt[0][1] * relAbs[1] + rt[0][2] * relAbs[2],
+        rt[1][0] * relAbs[0] + rt[1][1] * relAbs[1] + rt[1][2] * relAbs[2],
+        rt[2][0] * relAbs[0] + rt[2][1] * relAbs[1] + rt[2][2] * relAbs[2],
+    };
+    bromath::Mat4 rMat = bromath::midentity();
+    bromath::Mat4 rTMat = bromath::midentity();
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            rTMat.at(r, c) = rt[r][c];
+            rMat.at(c, r) = rt[r][c];
+        }
+    }
+
     SceneBounce::Window windows[SceneBounce::kLevels];
-    SceneBounce::windowsFor(absEye, voxel, windows);
+    SceneBounce::windowsFor(bounceEye, voxel, windows);
     BounceBlockGpu u{};
-    std::memcpy(u.viewProj, view.relViewProj.data, sizeof(u.viewProj));
-    const bromath::Mat4 inv = bromath::minverse(view.relViewProj);
-    std::memcpy(u.invViewProj, inv.data, sizeof(u.invViewProj));
+    const bromath::Mat4 vp = bromath::mmul(view.relViewProj, rMat);
+    const bromath::Mat4 invVp = bromath::mmul(rTMat, bromath::minverse(view.relViewProj));
+    std::memcpy(u.viewProj, vp.data, sizeof(u.viewProj));
+    std::memcpy(u.invViewProj, invVp.data, sizeof(u.invViewProj));
     u.params[0] = static_cast<float>(frame.gpu.targets.width());
     u.params[1] = static_cast<float>(frame.gpu.targets.height());
     u.params[2] = static_cast<float>(view.frameIndex);
@@ -229,7 +251,7 @@ void PassBounce::record(SceneFrame& frame) {
     for (int l = 0; l < SceneBounce::kLevels; ++l) {
         const SceneBounce::Window& w = windows[l];
         for (int a = 0; a < 3; ++a) {
-            u.levels[3 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - absEye[a]);
+            u.levels[3 * l][a] = static_cast<float>(static_cast<double>(w.origin[a]) * w.size - bounceEye[a]);
             u.levels[3 * l + 1][a] = static_cast<float>(mod(w.origin[a], SceneBounce::kVoxels));
             u.levels[3 * l + 2][a] =
                 held ? static_cast<float>(w.origin[a] - bounce.publishedWindows()[l].origin[a]) : 0.0f;

@@ -196,7 +196,7 @@ fn bounce_gather() {
             var own = vec4<f32>(0.0);
             var body = vec4<f32>(0.0);
             if (hit > 0.5) {
-                nn = oct_decode(normal_map.fetch(px, 0).xy);
+                nn = lighting::world_to_bounce(oct_decode(normal_map.fetch(px, 0).xy));
                 own = own_map.load(hp);
                 // (An unlit or finished surface is light alone: no body.)
                 let flags = flags_map.fetch(px, 0);
@@ -233,24 +233,26 @@ fn bounce_relight() {
     let l0 = u.levels[3 * lv];
     let pos = l0.xyz + (vec3<f32>(i) + vec3<f32>(0.5)) * l0.w;
     let n = w1.xyz / max(length(w1.xyz), 1e-6);
+    let wpos = lighting::bounce_to_world(pos);
+    let wn = lighting::bounce_to_world(n);
     let inv = 1.0 / a;
-    let enc = lighting::eval_enclosure_at(pos, n);
+    let enc = lighting::eval_enclosure_at(wpos, wn);
     // The light reaching the voxel now, as irradiance over pi.
-    var e = lighting::open_sky_irradiance(pos, n) * (w3.w * inv) * enc.sky_vis + enc.ambient;
+    var e = lighting::open_sky_irradiance(wpos, wn) * (w3.w * inv) * enc.sky_vis + enc.ambient;
     let sun = lighting::sun_index();
     if (sun >= 0 && w2.w > 0.0) {
         let sun_l = lighting::lighting.lights[sun];
-        let cos_l = max(dot(n, normalize(-sun_l.direction.xyz)), 0.0);
+        let cos_l = max(dot(wn, normalize(-sun_l.direction.xyz)), 0.0);
         if (cos_l > 0.0) {
             var sl = sun_l.color.xyz * sun_l.color.w;
             if (lighting::atmosphere_on() && sun == (lighting::lighting.atm.ground.w as i32)) {
-                sl *= lighting::sun_transmittance(pos);
+                sl *= lighting::sun_transmittance(wpos);
             }
             e += sl * (cos_l * (w2.w * inv) / PI);
         }
     }
     if (lighting::lighting.bounce.x > 0.0) {
-        e += lighting::bounce_light(pos, n).xyz * enc.sun_vis;
+        e += lighting::bounce_light(wpos, wn).xyz * enc.sun_vis;
     }
     // (Premultiplied, as the records are.)
     voxels[at] = vec4<f32>(min(w2.xyz + w3.xyz * e, vec3<f32>(scene::HDR_MAX)), a);

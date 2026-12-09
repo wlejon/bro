@@ -331,6 +331,13 @@ public:
         bounceIntensity_ = intensity < 0.0f ? 0.0f : intensity;
         bounceVoxel_ = voxel > 0.01f ? voxel : 0.5f;
     }
+    void setBounceFrame(uint32_t nodeId) { bounceFrameNodeId_ = nodeId; }
+    uint32_t bounceFrameNodeId() const { return bounceFrameNodeId_; }
+    /// Resolve the active bounce frame (or world identity when 0/destroyed):
+    /// `outAnchor` is the f64 world origin of the frame, `outRT` stores the
+    /// 3 rows of R^T (world -> bounce-frame orthonormal rotation).
+    void resolveBounceFrame(const std::array<double, 3>& sceneOrigin,
+                            double outAnchor[3], float outRT[3][3]) const;
     float bounceIntensity() const { return bounceIntensity_; }
     float bounceVoxel() const { return bounceVoxel_; }
     bool ssaoEnabled() const { return ssaoEnabled_; }
@@ -734,6 +741,7 @@ private:
     float ssaoIntensity_ = 1.0f;
     float bounceIntensity_ = 1.0f;
     float bounceVoxel_ = 0.5f;
+    uint32_t bounceFrameNodeId_ = 0;
     float ssaoBias_      = 0.025f;
 
     // --- SSR ---

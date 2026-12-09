@@ -11,6 +11,305 @@ import local_lighting;
 pub const SP_PAGE: i32 = 128;
 pub const SP_BORDER: i32 = 4;
 pub const SP_STRIDE: i32 = 136;
+pub const SP_WINDOW: i32 = 64;
+pub const SP_LOCAL: i32 = 8;
+pub const SP_LOCAL_MIPS: i32 = 4;
+pub const SP_PHYSICAL_MASK: u32 = 0xFFFFu;
+pub const SUN_ANISO: f32 = 4.0;
+
+pub fn bounce_tag(first: f32, cell: vec3<i32>) -> f32 {
+    let f = first as i32;
+    let x = ((f & 255) + cell.x) & 255;
+    let y = (((f >> 8) & 255) + cell.y) & 255;
+    let z = (((f >> 16) & 255) + cell.z) & 255;
+    return (x | (y << 8) | (z << 16)) as f32;
+}
+
+pub fn rotate_y(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
+}
+
+pub fn sp_local_mip_first(m: i32) -> i32 {
+    if m == 0 { return 0; }
+    if m == 1 { return 64; }
+    if m == 2 { return 80; }
+    return 84;
+}
+
+pub fn shadow_cube_face(to_frag: vec3<f32>) -> i32 {
+    let a = abs(to_frag);
+    if a.x >= a.y && a.x >= a.z { return select(to_frag.x > 0.0, 0, 1); }
+    if a.y >= a.z { return select(to_frag.y > 0.0, 2, 3); }
+    return select(to_frag.z > 0.0, 4, 5);
+}
+
+pub fn shadow_page_first(page: u32, pool_cols: f32) -> vec2<f32> {
+    let phys = (page & SP_PHYSICAL_MASK) as f32;
+    let row = floor((phys + 0.5) / pool_cols);
+    return vec2<f32>(phys - row * pool_cols, row) * (SP_STRIDE as f32) + (SP_BORDER as f32);
+}
+
+pub fn local_eye_depth(depth_info: vec4<f32>, z: f32) -> f32 {
+    let span = max(depth_info.y - depth_info.x, 0.000001);
+    if depth_info.z > 0.5 { return depth_info.x + z * span; }
+    return depth_info.x * depth_info.y / max(depth_info.y - z * span, 0.000001);
+}
+
+pub struct SunProbe {
+    p: vec3<f32>,
+    n: vec3<f32>,
+    sin_t: f32,
+    g: vec2<f32>,
+}
+
+pub fn make_sun_probe(m: mat4f, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> SunProbe {
+    let ln = scene::mul4(m, vec4<f32>(n, 0.0)).xyz;
+    let sxy = length(vec3<f32>(m[0].x, m[1].x, m[2].x));
+    let sz = length(vec3<f32>(m[0].z, m[1].z, m[2].z));
+    var g = vec2<f32>(0.0, 0.0);
+    if ln.z < -1e-6 * sz {
+        g = -(ln.xy / sxy) / (ln.z / sz);
+        let gl = length(g);
+        if gl > 3.0 { g *= 3.0 / gl; }
+    }
+    return SunProbe {
+        p: scene::mul4(m, vec4<f32>(pos, 1.0)).xyz,
+        n: ln,
+        sin_t: sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)),
+        g: g,
+    };
+}
+
+pub fn sun_texel_wanted(m: mat4f, n: vec3<f32>, v: vec3<f32>, f: f32) -> f32 {
+    let ax = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
+    let ay = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
+    var e1 = cross(n, v);
+    if dot(e1, e1) < 1e-8 { return f; }
+    e1 = normalize(e1);
+    let e2 = cross(n, e1);
+    let b = f / max(abs(dot(n, v)), 0.05);
+    let m00 = dot(ax, e1) * f;
+    let m10 = dot(ay, e1) * f;
+    let m01 = dot(ax, e2) * b;
+    let m11 = dot(ay, e2) * b;
+    let tr = m00 * m00 + m10 * m10 + m01 * m01 + m11 * m11;
+    let det = abs(m00 * m11 - m01 * m10);
+    let wide = sqrt(max(0.5 * (tr + sqrt(max(tr * tr - 4.0 * det * det, 0.0))), 1e-12));
+    return min(max(det / wide, wide / SUN_ANISO), f);
+}
+
+pub struct MovingTap {
+    inside: f32,
+    t: vec2<f32>,
+    lo: vec2<f32>,
+    hi: vec2<f32>,
+    z: f32,
+    ref_z: f32,
+    grad: vec2<f32>,
+    texel_w: f32,
+    inv_atlas: f32,
+}
+
+pub fn make_moving_tap(
+    mm: vec4<f32>,
+    k: i32,
+    map0_bias: vec4<f32>,
+    map0_depth: vec4<f32>,
+    map0_t3: vec2<f32>,
+    map_t3: vec2<f32>,
+    sp: SunProbe
+) -> MovingTap {
+    let level = mm.x as i32;
+    var m = MovingTap { inside: -1.0, t: vec2<f32>(0.0), lo: vec2<f32>(0.0), hi: vec2<f32>(0.0), z: 0.0, ref_z: 0.0,
+                        grad: vec2<f32>(0.0), texel_w: 1.0, inv_atlas: 0.0 };
+    if level < 0 { return m; }
+    let scale = exp2(-(level as f32));
+    m.texel_w = map0_bias.z / scale;
+    let span = max(map0_depth.y - map0_depth.x, 0.000001);
+    let q = sp.p + sp.n * (map0_bias.y + m.texel_w * 0.25 * sp.sin_t);
+    let t = (q.xy * scale + (map_t3 - scale * map0_t3)) * ((SP_WINDOW * SP_PAGE) as f32);
+    let l = t - vec2<f32>(mm.y, mm.z);
+    let d = min(min(l.x, l.y), min(mm.w - l.x, mm.w - l.y));
+    if d < 2.0 { return m; }
+    let atlas = vec2<f32>((k & 1) as f32, (k >> 1) as f32) * mm.w;
+    m.inside = clamp((d - 8.0) / (mm.w * 0.125), 0.0, 1.0);
+    m.t = atlas + l;
+    m.lo = atlas + 1.0;
+    m.hi = atlas + mm.w - 1.0;
+    m.z = q.z - map0_bias.x - m.texel_w * 0.2 / span;
+    m.ref_z = min(m.z, 1.0);
+    m.grad = sp.g * (m.texel_w / span);
+    m.inv_atlas = 0.5 / mm.w;
+    return m;
+}
+
+pub fn sun_moving_radius_eval(
+    shadow_moving_map: texture2d_shadow,
+    m: MovingTap,
+    disc: f32,
+    span: f32,
+    reach: f32
+) -> f32 {
+    if disc <= 0.0 || m.inside < 0.0 { return 0.0; }
+    let b = sun_blockers(shadow_moving_map, m.lo, m.hi, m.t, m.z, m.grad, reach, 2.0 * m.texel_w / span);
+    if b.y <= 0.0 { return 0.0; }
+    return 0.5 * disc * (b.x / b.y) * span;
+}
+
+pub fn sun_moving_eval(
+    shadow_moving_map: texture2d_shadow,
+    cmp: sampler,
+    pcf_side: i32,
+    m: MovingTap,
+    spread: f32,
+    r_world: f32,
+    reach: f32
+) -> vec2<f32> {
+    if m.inside < 0.0 { return vec2<f32>(1.0, -1.0); }
+    let base = spread * ((pcf_side - 1) / 2) as f32;
+    let rt = min(r_world / m.texel_w, reach);
+    if base > 0.0 && rt > base {
+        return vec2<f32>(sun_disc_filter(shadow_moving_map, cmp, m.inv_atlas, m.lo, m.hi, m.t, m.ref_z, m.grad, rt), m.inside);
+    }
+    return vec2<f32>(sun_rect_filter(shadow_moving_map, cmp, pcf_side, m.inv_atlas, m.lo, m.hi, m.t, m.ref_z, m.grad, spread), m.inside);
+}
+
+pub fn local_penumbra_radius(
+    shadow_pool: texture2d_shadow,
+    depth_info: vec4<f32>,
+    tf: vec2<f32>,
+    in_page: vec2<f32>,
+    th_depth: f32,
+    th_ref_z: f32,
+    radius: f32,
+    texel_top: f32
+) -> f32 {
+    let border = SP_BORDER as f32;
+    let rz = th_ref_z + max(th_depth - 1.0, 0.0);
+    let b = sun_blockers(
+        shadow_pool, tf - border + 1.0, tf + (SP_PAGE as f32) + border - 1.0, tf + in_page, rz,
+        vec2<f32>(0.0), clamp(radius / texel_top, 1.0, 16.0), 0.0);
+    if b.y <= 0.0 { return -1.0; }
+    let d_r = local_eye_depth(depth_info, min(th_depth, 1.0));
+    let d_b = local_eye_depth(depth_info, rz - b.x / b.y);
+    return radius * max(d_r - d_b, 0.0) / max(d_b, 0.000001);
+}
+
+pub fn sun_penumbra_radius(
+    shadow_pool: texture2d_shadow,
+    pf: vec2<f32>,
+    in_page: vec2<f32>,
+    gh_depth: f32,
+    gh_ref_z: f32,
+    sp_g: vec2<f32>,
+    texel_g: f32,
+    span: f32,
+    disc: f32
+) -> f32 {
+    let rz = select(gh_ref_z >= 1.0, gh_depth, gh_ref_z);
+    let b = sun_blockers(
+        shadow_pool, pf - (SP_BORDER as f32) + 1.0, pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0,
+        pf + in_page, rz, sp_g * (texel_g / span), (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
+    if b.y <= 0.0 { return 0.0; }
+    return 0.5 * disc * (b.x / b.y) * span;
+}
+
+pub fn sky_along_eval(atm: atmosphere::Atmosphere, atm_sky_view: texture2d<vec4<f32>>, linear_smp: sampler,
+                      dir: vec3<f32>) -> vec3<f32> {
+    let ro = atmosphere::origin(atm, vec3<f32>(0.0, 0.0, 0.0));
+    let up = normalize(ro);
+    let sf = atmosphere::sun_frame(atm, up);
+    let h = vec2<f32>(dot(dir, sf.axes[0]), dot(dir, sf.axes[1]));
+    let hl = length(h);
+    let cos_az = select(hl > 0.00001, h.x / hl, 1.0);
+    let uv = atmosphere::sky_view_uv(atm, atm.sky_view.x, dot(dir, up), cos_az);
+    return atm_sky_view.sample_lod(linear_smp, uv, 0.0).xyz * (atm.sun_illuminance.xyz / atmosphere::TABLE_SCALE);
+}
+
+pub fn shadow_debug_color(dv: i32, s: f32, level: i32, want: i32, moving: f32, mv_level: i32, fp: f32) -> vec3<f32> {
+    if (dv == 14) {
+        if (level < 0 || fp <= 0.0) { return vec3<f32>(0.0); }
+        let px = exp2(level as f32) / fp;
+        let k = clamp(log2(max(px, 1e-6)) / 3.0, 0.0, 1.0);
+        let c = select(k < 0.333, mix(vec3<f32>(0.1, 0.8, 0.1), vec3<f32>(0.9, 0.9, 0.1), k * 3.0),
+                       select(k < 0.667, mix(vec3<f32>(0.9, 0.9, 0.1), vec3<f32>(0.9, 0.1, 0.1), (k - 0.333) * 3.0),
+                              mix(vec3<f32>(0.9, 0.1, 0.1), vec3<f32>(0.9, 0.1, 0.9), (k - 0.667) * 3.0)));
+        return select(px <= 1.0, vec3<f32>(0.1, 0.5, 0.1), c);
+    }
+    if (dv == 11) { return vec3<f32>(clamp(s, 0.0, 1.0)); }
+    if (dv == 12) {
+        if (level < 0) { return vec3<f32>(0.0); }
+        let h = fract((level as f32) * 0.13);
+        let hue = clamp(abs(fract(vec3<f32>(h, h + 0.6667, h + 0.3333)) * 6.0 - vec3<f32>(3.0)) - vec3<f32>(1.0),
+                        vec3<f32>(0.0), vec3<f32>(1.0));
+        return select(level == want, hue * 0.45, hue);
+    }
+    if (want < 0) { return vec3<f32>(0.0); }
+    return vec3<f32>(select(mv_level < 0 && s > 0.0, 0.8, 0.0), clamp(moving, 0.0, 1.0) * 0.8,
+                     select(mv_level >= 0, clamp(((mv_level - level) as f32) * 0.2, 0.0, 0.8), 0.0));
+}
+
+pub fn local_disc_sample(
+    shadow_pool: texture2d_shadow,
+    cmp: sampler,
+    inv_pool: f32,
+    pool_cols: f32,
+    depth_info: vec4<f32>,
+    page: u32,
+    in_page: vec2<f32>,
+    ref_z: f32,
+    z_eye: f32,
+    r_world: f32,
+    tw: f32,
+    tan_t: f32
+) -> f32 {
+    let border = SP_BORDER as f32;
+    let span = max(depth_info.y - depth_info.x, 0.000001);
+    let r = min(r_world / tw, 4.0);
+    let lift = r * tw * tan_t;
+    let lift01 = select(depth_info.z > 0.5, lift / span,
+                        lift * depth_info.x * depth_info.y / (span * z_eye * z_eye));
+    let pf = shadow_page_first(page, pool_cols);
+    return sun_disc_filter(
+        shadow_pool, cmp, inv_pool, pf - border + 1.0, pf + (SP_PAGE as f32) + border - 1.0,
+        pf + in_page, ref_z - lift01, vec2<f32>(0.0), r);
+}
+
+pub fn shadow_probe_ref_z(bias_x: f32, depth_info: vec4<f32>, h_depth: f32, h_z_eye: f32, b_world: f32) -> f32 {
+    let span = max(depth_info.y - depth_info.x, 0.000001);
+    let b01 = select(depth_info.z > 0.5, b_world / span,
+                     b_world * depth_info.x * depth_info.y / (span * h_z_eye * h_z_eye));
+    return min(h_depth - bias_x - b01, 1.0);
+}
+
+pub fn sun_page_or_disc(
+    shadow_pool: texture2d_shadow,
+    cmp: sampler,
+    pcf_side: i32,
+    inv_pool: f32,
+    pool_cols: f32,
+    map0_bias_z: f32,
+    map0_depth: vec4<f32>,
+    level: i32,
+    page: u32,
+    in_page: vec2<f32>,
+    ref_z: f32,
+    sp_g: vec2<f32>,
+    param: f32,
+    disc: bool
+) -> f32 {
+    let texel_w = map0_bias_z * exp2(level as f32);
+    let grad = sp_g * (texel_w / max(map0_depth.y - map0_depth.x, 0.000001));
+    let pf = shadow_page_first(page, pool_cols);
+    if (disc) {
+        return sun_disc_filter(
+            shadow_pool, cmp, inv_pool, pf - (SP_BORDER as f32) + 1.0,
+            pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0, pf + in_page, ref_z, grad, param);
+    }
+    return sun_page_filter(shadow_pool, cmp, pcf_side, inv_pool, pf, pf + in_page, ref_z, grad, param);
+}
 
 pub struct AirSample {
     transmittance: vec3<f32>,

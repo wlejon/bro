@@ -466,6 +466,42 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             if (auto* iv = interiorVolumeOf(unwrapSceneNode(self))) iv->setWindowDepth(static_cast<float>(toNum(arg0(a))));
             return ev::undefined();
         });
+    sn.rawProp("shape",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            if (!iv) return ev::undefined();
+            switch (iv->shape()) {
+                case scene::InteriorVolumeNode::Shape::Cylinder: return ev::fromUtf8("cylinder");
+                case scene::InteriorVolumeNode::Shape::Ellipsoid: return ev::fromUtf8("ellipsoid");
+                default: return ev::fromUtf8("box");
+            }
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            if (!iv || a.empty() || !ev::isString(a[0])) return ev::undefined();
+            const std::string sh = ev::toUtf8(a[0]);
+            if (sh == "cylinder") iv->setShape(scene::InteriorVolumeNode::Shape::Cylinder);
+            else if (sh == "ellipsoid" || sh == "sphere") iv->setShape(scene::InteriorVolumeNode::Shape::Ellipsoid);
+            else iv->setShape(scene::InteriorVolumeNode::Shape::Box);
+            return ev::undefined();
+        });
+    sn.rawProp("localUp",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            if (!iv) return ev::undefined();
+            const auto& u = iv->localUp();
+            return makeSceneNumArray({u.x, u.y, u.z});
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* iv = interiorVolumeOf(unwrapSceneNode(self));
+            if (!iv || a.empty()) return ev::undefined();
+            std::vector<double> v;
+            if (readSceneDoubles(a[0], v) && v.size() >= 3 &&
+                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+                iv->setLocalUp({static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])});
+            }
+            return ev::undefined();
+        });
     sn.rawProp("windowShare",
         [](Value self, std::span<const Value>) -> Value {
             auto* iv = interiorVolumeOf(unwrapSceneNode(self));

@@ -6,7 +6,7 @@ import scene;
 
 pub const LIGHT_TILE_SIZE: i32 = 16;
 pub const MAX_LOCAL_LIGHTS: i32 = 1024;
-pub const MAX_INTERIOR_VOLUMES: i32 = 64;
+pub const MAX_INTERIOR_VOLUMES: i32 = 256;
 pub const MAX_LIGHTS_PER_TILE: i32 = 64;
 pub const LIGHT_TILE_STRIDE: i32 = 65;
 
@@ -14,6 +14,7 @@ pub struct Enclosure {
     sky_vis: f32,
     sun_vis: f32,
     ambient: vec3<f32>,
+    up: vec3<f32>,
 }
 
 // Weight in [0, 1] of a position inside a local unit box [-0.5, 0.5]^3 given
@@ -26,6 +27,41 @@ pub fn box_weight(lp: vec3<f32>, box_blend: vec4<f32>) -> f32 {
     if (box_blend.w <= 0.0) { return 1.0; }
     let t = clamp(dmin / box_blend.w, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// Weight in [0, 1] for an interior volume of `shape` (0 Box, 1 Cylinder along
+// local Y with radius 0.5 in XZ, 2 Ellipsoid of radius 0.5 in local space).
+pub fn volume_weight(lp: vec3<f32>, box_blend: vec4<f32>, shape: i32) -> f32 {
+    if (shape == 0) {
+        return box_weight(lp, box_blend);
+    }
+    var dmin: f32 = 0.0;
+    if (shape == 1) {
+        let d_rad = (0.5 - length(lp.xz)) * min(box_blend.x, box_blend.z);
+        let d_y = (0.5 - abs(lp.y)) * box_blend.y;
+        dmin = min(d_rad, d_y);
+    } else {
+        let r = length(lp) * 2.0;
+        if (r >= 1.0) { return 0.0; }
+        dmin = (1.0 - r) * 0.5 * min(min(box_blend.x, box_blend.y), box_blend.z);
+    }
+    if (dmin <= 0.0) { return 0.0; }
+    if (box_blend.w <= 0.0) { return 1.0; }
+    let t = clamp(dmin / box_blend.w, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Inward distance from side walls for window daylight falloff.
+pub fn volume_side_dist(lp: vec3<f32>, box_blend: vec4<f32>, shape: i32) -> f32 {
+    if (shape == 1) {
+        return max((0.5 - length(lp.xz)) * min(box_blend.x, box_blend.z), 0.0);
+    }
+    if (shape == 2) {
+        let r = length(lp) * 2.0;
+        return max((1.0 - r) * 0.5 * min(min(box_blend.x, box_blend.y), box_blend.z), 0.0);
+    }
+    let e = (vec3<f32>(0.5, 0.5, 0.5) - abs(lp)) * box_blend.xyz;
+    return max(min(e.x, e.z), 0.0);
 }
 
 // GGX distribution, Smith geometry, Fresnel-Schlick and physically-based
@@ -110,4 +146,103 @@ pub fn sphere_spec(to_light: vec3<f32>, r: vec3<f32>, radius: f32, roughness: f3
     let wide = clamp(a + radius / (2.0 * d), 0.0, 1.0);
     let k = a / wide;
     return SpecLight { l: normalize(p), norm: k * k };
+}
+
+pub fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let r1 = vec3<f32>(1.0 - roughness, 1.0 - roughness, 1.0 - roughness);
+    return f0 + (max(r1, f0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+pub fn multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
+    let a = 2.0404 * albedo - 0.3324;
+    let b = -4.7951 * albedo + 0.6417;
+    let c = 2.7552 * albedo + 0.6903;
+    return max(vec3<f32>(visibility, visibility, visibility), ((visibility * a + b) * visibility + c) * visibility);
+}
+
+pub fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 {
+    return clamp(pow(n_dot_v + visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + visibility, 0.0, 1.0);
+}
+
+pub fn eval_subsurface_leaf(
+    n: vec3<f32>,
+    v: vec3<f32>,
+    l: vec3<f32>,
+    nl: f32,
+    base_color: vec3<f32>,
+    two_sided: bool,
+    subsurface: f32,
+    translucency: f32,
+    radiance: vec3<f32>,
+    leaf_shadow: f32
+) -> vec3<f32> {
+    var c: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    if (two_sided && subsurface > 0.0 && translucency <= 0.0) {
+        let wrap = max(0.0, dot(-n, l) + subsurface) * subsurface;
+        c += base_color * radiance * wrap * 0.6;
+    }
+    if (translucency > 0.0) {
+        let through = smoothstep(-0.3, 0.4, 0.3 - nl);
+        let back = pow(max(dot(-v, l), 0.0), 3.0);
+        let amount = translucency * through * (0.1 + 0.9 * back);
+        let tcol = sqrt(max(base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
+        c += tcol * radiance * amount * leaf_shadow;
+    }
+    return c;
+}
+
+pub fn eval_env_fill(enc_ambient: vec3<f32>, ni: vec3<f32>, up: vec3<f32>, diffuse_occ: vec3<f32>,
+                     base_color: vec3<f32>, metallic: f32) -> vec3<f32> {
+    if (enc_ambient.x + enc_ambient.y + enc_ambient.z <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    return enc_ambient * (1.0 + 0.35 * dot(ni, up)) * diffuse_occ * base_color * (1.0 - metallic);
+}
+
+pub struct LightSampleDir {
+    l: vec3<f32>,
+    atten: f32,
+    dist: f32,
+}
+
+pub fn eval_ubo_light_dir(ltype: i32, light_pos: vec3<f32>, light_dir: vec4<f32>,
+                          light_cone: vec2<f32>, pos: vec3<f32>) -> LightSampleDir {
+    if (ltype == 0) {
+        return LightSampleDir { l: -light_dir.xyz, atten: 1.0, dist: 0.0 };
+    }
+    let to_light = light_pos - pos;
+    let d = length(to_light);
+    if (d < 0.0001) {
+        return LightSampleDir { l: vec3<f32>(0.0), atten: 0.0, dist: 0.0 };
+    }
+    let l = to_light / d;
+    var atten: f32 = dist_attenuation(d, light_dir.w);
+    if (ltype == 2) {
+        let c = dot(-l, light_dir.xyz);
+        let t = clamp((c - light_cone.y) / max(light_cone.x - light_cone.y, 0.0001), 0.0, 1.0);
+        atten *= t * t * (3.0 - 2.0 * t);
+    }
+    return LightSampleDir { l: l, atten: atten, dist: d };
+}
+
+pub fn eval_sun_hemisphere_terms(
+    sun_radiance: vec3<f32>,
+    up: vec3<f32>,
+    to_sun: vec3<f32>,
+    ni: vec3<f32>,
+    base_color: vec3<f32>,
+    sky_visibility: f32,
+    occluder_sun: f32,
+    sun_diffuse: f32
+) -> array<vec3<f32>, 2> {
+    let mu = max(dot(up, to_sun), 0.0);
+    var bounce: vec3<f32> = vec3<f32>(0.0);
+    if (sky_visibility < 1.0 && occluder_sun > 0.0) {
+        bounce = (1.0 - sky_visibility) * occluder_sun * mu / 3.14159265 * base_color * sun_radiance;
+    }
+    var glow: vec3<f32> = vec3<f32>(0.0);
+    if (sun_diffuse > 0.0) {
+        glow = sun_radiance * (mu * sun_diffuse * 0.5 * (1.0 + dot(ni, up)) / 3.14159265);
+    }
+    return [bounce, glow];
 }

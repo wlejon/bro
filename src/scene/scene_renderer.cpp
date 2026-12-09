@@ -236,9 +236,38 @@ int SceneRenderer::collectLights(std::vector<LightNode*>& out, std::vector<Light
     return static_cast<int>(dark - out.begin());
 }
 
+void SceneRenderer::resolveBounceFrame(const std::array<double, 3>& sceneOrigin,
+                                       double outAnchor[3], float outRT[3][3]) const {
+    outAnchor[0] = outAnchor[1] = outAnchor[2] = 0.0;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) outRT[r][c] = (r == c) ? 1.0f : 0.0f;
+    if (bounceFrameNodeId_ == 0) return;
+    SceneNode* n = graph_.findById(bounceFrameNodeId_);
+    if (!n) return;
+    graph_.rebaseOrigins();
+    float basis[3][3];
+    n->worldTransformD(sceneOrigin, outAnchor, basis);
+    // Extract orthonormal columns (c0, c1, c2) via Gram-Schmidt so any scale on
+    // the node never skews the bounce voxel grid. Rows of R^T are c0, c1, c2.
+    bromath::Vec3 c0{basis[0][0], basis[1][0], basis[2][0]};
+    bromath::Vec3 c1{basis[0][1], basis[1][1], basis[2][1]};
+    const float l0 = bromath::vlen(c0);
+    if (l0 < 1e-6f) return;
+    c0 = c0 * (1.0f / l0);
+    c1 = c1 - c0 * bromath::vdot(c0, c1);
+    const float l1 = bromath::vlen(c1);
+    if (l1 < 1e-6f) return;
+    c1 = c1 * (1.0f / l1);
+    const bromath::Vec3 c2 = bromath::vcross(c0, c1);
+    outRT[0][0] = c0.x; outRT[0][1] = c0.y; outRT[0][2] = c0.z;
+    outRT[1][0] = c1.x; outRT[1][1] = c1.y; outRT[1][2] = c1.z;
+    outRT[2][0] = c2.x; outRT[2][1] = c2.y; outRT[2][2] = c2.z;
+}
+
 void SceneRenderer::collectInteriorVolumes(std::vector<const InteriorVolumeNode*>& out) const {
     out.clear();
     const SceneNode* root = graph_.root();
+    const bromath::Vec3 eye = graph_.cameraEye_;
     struct Entry {
         const InteriorVolumeNode* node;
         float volume;
@@ -254,14 +283,24 @@ void SceneRenderer::collectInteriorVolumes(std::vector<const InteriorVolumeNode*
         auto colLen = [&](int c) {
             return std::sqrt(m.at(0, c) * m.at(0, c) + m.at(1, c) * m.at(1, c) + m.at(2, c) * m.at(2, c));
         };
-        entries.push_back({v, colLen(0) * colLen(1) * colLen(2)});
+        const float sx = colLen(0), sy = colLen(1), sz = colLen(2);
+        const bromath::Vec3 center{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+        const float radius = 0.5f * std::sqrt(sx * sx + sy * sy + sz * sz) + v->blendDistance();
+        const float dx = center.x - eye.x, dy = center.y - eye.y, dz = center.z - eye.z;
+        const bool nearEye = (dx * dx + dy * dy + dz * dz) <= (radius + 2.0f) * (radius + 2.0f);
+        if (!nearEye && cullingActive_) {
+            const bromath::Vec3 ext{radius, radius, radius};
+            const bromath::AABB3 box{center - ext, center + ext};
+            if (!bromath::fintersects(cameraFrustum_, box)) continue;
+        }
+        entries.push_back({v, sx * sy * sz});
     }
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
         if (a.node->priority() != b.node->priority()) return a.node->priority() > b.node->priority();
         if (a.volume != b.volume) return a.volume < b.volume;
         return a.node->id() < b.node->id();
     });
-    const size_t cap = std::min<size_t>(entries.size(), 64);
+    const size_t cap = std::min<size_t>(entries.size(), static_cast<size_t>(vk::kSceneMaxInteriorVolumes));
     out.reserve(cap);
     for (size_t i = 0; i < cap; ++i) out.push_back(entries[i].node);
 }

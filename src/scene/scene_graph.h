@@ -456,6 +456,12 @@ public:
 
     /// The bounce light. See SceneRenderer::setBounce.
     void setBounce(float intensity, float voxel) { renderer_.setBounce(intensity, voxel); }
+    void setBounceFrame(uint32_t nodeId) { renderer_.setBounceFrame(nodeId); }
+    uint32_t bounceFrameNodeId() const { return renderer_.bounceFrameNodeId(); }
+    SceneNode* bounceFrameNode() const {
+        const uint32_t id = renderer_.bounceFrameNodeId();
+        return id ? findById(id) : nullptr;
+    }
     float bounceIntensity() const { return renderer_.bounceIntensity(); }
     float bounceVoxel() const { return renderer_.bounceVoxel(); }
 

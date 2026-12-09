@@ -122,6 +122,7 @@ private:
     VkPipeline probes_ = VK_NULL_HANDLE;
     VkSampler sampler_ = VK_NULL_HANDLE;
     float voxel_ = 0.0f;   // the voxel size the held light was gathered at
+    uint32_t frameNodeId_ = 0;   // the bounce frame node id the held light was gathered in
 };
 
 }  // namespace bro::scene::vk

@@ -158,10 +158,26 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
     gpu.environment.fillLighting(light, renderer);
     gpu.atmosphere.fill(light.atm, eye);
     gpu.bounce.follow(light);
-    const double absEye[3] = {view.origin[0] + static_cast<double>(eye.x),
-                              view.origin[1] + static_cast<double>(eye.y),
-                              view.origin[2] + static_cast<double>(eye.z)};
-    gpu.bounce.fillLighting(light, absEye, renderer.bounceIntensity());
+    double bounceAnchor[3];
+    float bounceRT[3][3];
+    renderer.resolveBounceFrame(view.origin, bounceAnchor, bounceRT);
+    for (int r = 0; r < 3; ++r) {
+        light.bounceFrame[r][0] = bounceRT[r][0];
+        light.bounceFrame[r][1] = bounceRT[r][1];
+        light.bounceFrame[r][2] = bounceRT[r][2];
+        light.bounceFrame[r][3] = 0.0f;
+    }
+    const double relAbs[3] = {
+        (view.origin[0] + static_cast<double>(eye.x)) - bounceAnchor[0],
+        (view.origin[1] + static_cast<double>(eye.y)) - bounceAnchor[1],
+        (view.origin[2] + static_cast<double>(eye.z)) - bounceAnchor[2],
+    };
+    const double bounceEye[3] = {
+        bounceRT[0][0] * relAbs[0] + bounceRT[0][1] * relAbs[1] + bounceRT[0][2] * relAbs[2],
+        bounceRT[1][0] * relAbs[0] + bounceRT[1][1] * relAbs[1] + bounceRT[1][2] * relAbs[2],
+        bounceRT[2][0] * relAbs[0] + bounceRT[2][1] * relAbs[1] + bounceRT[2][2] * relAbs[2],
+    };
+    gpu.bounce.fillLighting(light, bounceEye, renderer.bounceIntensity());
     return light;
 }
 
@@ -255,6 +271,11 @@ void uploadLocalLightingData(const SceneRenderer& renderer, SceneGpu& gpu, const
             dst.ambient[1] = ac.y * ai;
             dst.ambient[2] = ac.z * ai;
             dst.ambient[3] = 0.0f;
+            const bromath::Vec3 wu = v.worldUp();
+            dst.upShape[0] = wu.x;
+            dst.upShape[1] = wu.y;
+            dst.upShape[2] = wu.z;
+            dst.upShape[3] = static_cast<float>(v.shape());
         }
         const VkDescriptorBufferInfo uploaded =
             gpu.device.frameStorage(packed.data(), packed.size() * sizeof(SceneInteriorVolumeGpu));
