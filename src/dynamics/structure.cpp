@@ -337,9 +337,10 @@ StructureCounts Structure::counts() const {
     return c;
 }
 
-void Structure::before(float dt, const std::vector<Awake>& awake) {
+void Structure::near(float dt, const std::vector<Awake>& awake) {
     Impl& s = *impl_;
     s.tick++;
+    s.toHold.clear();
     float sMin[3], sMax[3];
     if (standingBounds(sMin, sMax)) {
         const float twoDt = 2.0f * dt;
@@ -357,9 +358,24 @@ void Structure::before(float dt, const std::vector<Awake>& awake) {
             const float mxY = a.max[1] + std::max(ty, 0.0f) + 0.5f;
             if (mxY < sMin[1] || mnY > sMax[1]) continue;
             if (s.memberOf(a.body) >= 0) continue;
-            s.holdAbout(V3{mnX, mnY, mnZ}, V3{mxX, mxY, mxZ});
+            // (Its members near are only marked here: their bodies are made in before().)
+            s.eachMember(V3{mnX, mnY, mnZ}, V3{mxX, mxY, mxZ}, [&](std::uint32_t mi) {
+                Member& m = s.members[mi];
+                if (m.body == kWorld && m.until <= s.tick) s.toHold.push_back(mi);
+                m.until = s.tick + kHold;
+            });
         }
     }
+}
+
+void Structure::before() {
+    Impl& s = *impl_;
+    for (const std::uint32_t mi : s.toHold) {
+        if (s.members[mi].body != kWorld) continue;
+        s.hold(mi);
+        if (s.members[mi].body != kWorld) s.held.push_back(mi);
+    }
+    s.toHold.clear();
     for (std::size_t i = 0; i < s.held.size();) {
         Member& m = s.members[s.held[i]];
         if (m.stale || (m.bentStale && s.tick - m.heldAt >= kRebuildEvery)) {

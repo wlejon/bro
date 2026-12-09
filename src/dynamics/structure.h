@@ -227,10 +227,13 @@ public:
     std::int32_t press(const float point[3], const float force[3], float dt);
     float strike(const float point[3], const float velocity[3], float mass, float size, float widest = 0);
 
-    // The world's side of it. before: the bodies that are moving, ahead of a step. meet:
-    // a body of this structure about to be touched at a point; false lets the other
-    // through for this step. after: once the step is done.
-    void before(float dt, const std::vector<Awake>& awake);
+    // The world's side of it. near: the bodies that are moving, ahead of a step, and the
+    // members they near marked (it reads the world and writes only its own, so the world
+    // asks it of every structure at once); before: those members given their fixed bodies
+    // and those nothing nears let go. meet: a body of this structure about to be touched
+    // at a point; false lets the other through for this step. after: once the step is done.
+    void near(float dt, const std::vector<Awake>& awake);
+    void before();
     // A query's (a capsule moved, or asked what it touches): the members about a box given
     // their fixed bodies, as for a body moving there, so the query meets what stands.
     void holdBox(const float min[3], const float max[3]);

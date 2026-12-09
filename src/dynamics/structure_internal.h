@@ -312,6 +312,7 @@ struct Structure::Impl : StructurePlan {
     int pieceCount = 0;
     bool unsettled = false;
     bool toWeigh = false;   // after() found its weight due to be sent (Structure::weighNow)
+    std::vector<std::uint32_t> toHold;  // near() found these members near, without bodies
     std::uint32_t stamp = 0;
 
     // Scratch.

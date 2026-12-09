@@ -430,9 +430,14 @@ void World::stepNow(float dt, int substeps) {
     }
     if (!impl_->structures.empty()) {
         awake(impl_->awake);
+        // What nears each structure, all at once; then their bodies made, one by one.
+        std::vector<Structure*>& all = impl_->weighing;
+        all.clear();
         for (auto& s : impl_->structures) {
-            if (s) s->before(dt, impl_->awake);
+            if (s) all.push_back(s.get());
         }
+        impl_->fanout().run(all.size(), [&](std::size_t i) { all[i]->near(dt, impl_->awake); });
+        for (Structure* s : all) s->before();
     }
     if (!impl_->fields.empty() || !impl_->instanceTables.empty()) {
         impl_->ensureBridgesForAwakeBodies(dt);
