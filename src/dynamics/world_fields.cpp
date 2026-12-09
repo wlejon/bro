@@ -1,3 +1,4 @@
+#include "world_field_geom.h"
 #include "world_internal.h"
 
 #include <algorithm>
@@ -13,47 +14,6 @@ using namespace world_detail;
 
 namespace {
 
-inline void cubeFaceBasis(int face, double n[3], double u[3], double v[3]) noexcept {
-    static constexpr double kN[6][3] = {
-        {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
-    };
-    static constexpr double kU[6][3] = {
-        {0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}
-    };
-    static constexpr double kV[6][3] = {
-        {0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}
-    };
-    for (int k = 0; k < 3; ++k) { n[k] = kN[face][k]; u[k] = kU[face][k]; v[k] = kV[face][k]; }
-}
-
-inline void cubeDir(int face, double cu, double cv, double out[3]) noexcept {
-    double n[3], u[3], v[3];
-    cubeFaceBasis(face, n, u, v);
-    const double x = n[0] + cu * u[0] + cv * v[0];
-    const double y = n[1] + cu * u[1] + cv * v[1];
-    const double z = n[2] + cu * u[2] + cv * v[2];
-    const double inv = 1.0 / std::sqrt(x * x + y * y + z * z);
-    out[0] = x * inv; out[1] = y * inv; out[2] = z * inv;
-}
-
-inline int projectCube(const double p[3], double& outU, double& outV) noexcept {
-    const double ax = std::fabs(p[0]), ay = std::fabs(p[1]), az = std::fabs(p[2]);
-    int face = 4;
-    double denom = 1.0;
-    if (ax >= ay && ax >= az) {
-        face = p[0] >= 0.0 ? 0 : 1; denom = std::max(1e-12, ax);
-    } else if (ay >= ax && ay >= az) {
-        face = p[1] >= 0.0 ? 2 : 3; denom = std::max(1e-12, ay);
-    } else {
-        face = p[2] >= 0.0 ? 4 : 5; denom = std::max(1e-12, az);
-    }
-    double n[3], u[3], v[3];
-    cubeFaceBasis(face, n, u, v);
-    outU = (p[0] * u[0] + p[1] * u[1] + p[2] * u[2]) / denom;
-    outV = (p[0] * v[0] + p[1] * v[1] + p[2] * v[2]) / denom;
-    return face;
-}
-
 inline bool sphereTangentBasis(const double up[3], double east[3], double north[3]) noexcept {
     const double ax = std::fabs(up[1]) < 0.99 ? 0.0 : 1.0;
     const double ay = std::fabs(up[1]) < 0.99 ? 1.0 : 0.0;
@@ -68,15 +28,6 @@ inline bool sphereTangentBasis(const double up[3], double east[3], double north[
     north[1] = up[2] * ex - up[0] * ez;
     north[2] = up[0] * ey - up[1] * ex;
     return true;
-}
-
-inline void normalize3(const double in[3], double out[3]) noexcept {
-    const double l = std::sqrt(in[0] * in[0] + in[1] * in[1] + in[2] * in[2]);
-    if (l > 1e-12) {
-        out[0] = in[0] / l; out[1] = in[1] / l; out[2] = in[2] / l;
-    } else {
-        out[0] = 0.0; out[1] = 1.0; out[2] = 0.0;
-    }
 }
 
 inline bool aabbOverlap3(const double aMin[3], const double aMax[3],
@@ -118,11 +69,12 @@ bool buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     f.sampler->evalBatch2(coords.data(), total, heightsD.data());
 
     std::vector<float> heightsF(total);
+    std::vector<double> kept(total);
     float minH = std::numeric_limits<float>::max();
     float maxH = std::numeric_limits<float>::lowest();
     for (std::size_t k = 0; k < total; ++k) {
-        const double hd = std::isfinite(heightsD[k]) ? (heightsD[k] + f.desc.origin[1]) : f.desc.origin[1];
-        const float h = static_cast<float>(hd);
+        kept[k] = planeVertexHeight(f, heightsD[k]);
+        const float h = static_cast<float>(kept[k]);
         heightsF[k] = h;
         if (h < minH) minH = h;
         if (h > maxH) maxH = h;
@@ -152,6 +104,7 @@ bool buildPlanePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     patch.heightField = hf;
     patch.min[0] = x0; patch.min[1] = minH; patch.min[2] = z0;
     patch.max[0] = x0 + span; patch.max[1] = maxH; patch.max[2] = z0 + span;
+    patch.heights = std::move(kept);
     patch.lastUsed = tick;
     f.patches.emplace(key, patch);
     f.evictIfFull(tick);
@@ -165,12 +118,11 @@ bool buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     auto it = f.patches.find(key);
     if (it != f.patches.end()) { it->second.lastUsed = tick; return false; }
 
-    const int cells = std::max(2, f.desc.patchCells);
+    const int cells = fieldPatchCells(f);
     const int n = cells + 1;
     const double patchU = 2.0 / static_cast<double>(patchesPerAxis);
     const double u0 = -1.0 + static_cast<double>(ix) * patchU;
     const double v0 = -1.0 + static_cast<double>(iz) * patchU;
-    const double du = patchU / static_cast<double>(cells);
     const double R = f.desc.radius;
 
     double midDir[3];
@@ -180,9 +132,9 @@ bool buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     const std::size_t total = static_cast<std::size_t>(n) * static_cast<std::size_t>(n);
     std::vector<double> dirs(total * 3), elev(total);
     for (int j = 0; j < n; ++j) {
-        const double cv = v0 + static_cast<double>(j) * du;
         for (int i = 0; i < n; ++i) {
-            const double cu = u0 + static_cast<double>(i) * du;
+            double cu = 0.0, cv = 0.0;
+            spherePatchVertexUV(patchesPerAxis, cells, ix, iz, i, j, cu, cv);
             cubeDir(face, cu, cv, &dirs[3 * static_cast<std::size_t>(j * n + i)]);
         }
     }
@@ -191,7 +143,8 @@ bool buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     std::vector<b3Vec3> verts(total);
     double mn[3] = {1e30, 1e30, 1e30}, mx[3] = {-1e30, -1e30, -1e30};
     for (std::size_t k = 0; k < total; ++k) {
-        const double h = std::isfinite(elev[k]) ? elev[k] : 0.0;
+        if (!std::isfinite(elev[k])) elev[k] = 0.0;
+        const double h = elev[k];
         const double rad = R + h;
         const double wx = dirs[3 * k] * rad;
         const double wy = dirs[3 * k + 1] * rad;
@@ -233,6 +186,7 @@ bool buildSpherePatch(b3WorldId worldId, const b3ShapeDef& sd, FieldState& f,
     patch.bodyId = bid;
     patch.mesh = mesh;
     for (int k = 0; k < 3; ++k) { patch.min[k] = mn[k]; patch.max[k] = mx[k]; }
+    patch.heights = std::move(elev);
     patch.lastUsed = tick;
     f.patches.emplace(key, patch);
     f.evictIfFull(tick);
@@ -439,8 +393,7 @@ void World::Impl::ensureFieldsForAABB(const double min[3], const double max[3],
         if (dist - halfDiag > R + static_cast<double>(f.desc.maxHeight) + 4.0 ||
             dist + halfDiag < R + static_cast<double>(f.desc.minHeight) - 4.0) continue;
 
-        const double spanM = static_cast<double>(std::max(2, f.desc.patchCells)) * static_cast<double>(f.desc.cell);
-        const int patchesPerAxis = std::max(1, static_cast<int>(std::llround(2.0 * R / spanM)));
+        const int patchesPerAxis = spherePatchesPerAxis(f);
         const double patchU = 2.0 / static_cast<double>(patchesPerAxis);
         bool faceSeen[6] = {};
         double uMin[6] = {2, 2, 2, 2, 2, 2}, uMax[6] = {-2, -2, -2, -2, -2, -2};

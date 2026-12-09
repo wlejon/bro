@@ -1,6 +1,7 @@
 add_library(bro_dynamics STATIC
     world.cpp
     world_fields.cpp
+    world_field_surface.cpp
     world_sdf.cpp
     world_instances.cpp
     world_joints.cpp

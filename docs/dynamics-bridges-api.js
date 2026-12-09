@@ -17,18 +17,19 @@ class World {
      *   Materializes watertight 3D Surface Nets static meshes lazily in double-precision chunks around
      *   awake bodies and capsule movers, and sphere-traces rays directly in C++.
      *
-     * The kernel's bound data: TypedArrays, `'shared'` KernelBuffers and tensor-backed buffers are
-     * copied when the field is made (or `updateKernelField` is given a kernel). A `'host'`
-     * KernelBuffer and runtime `@knob`s are read live: after changing them, `updateKernelField`
-     * with `center`/`radius` rebuilds the patches there (patches already built keep the old
-     * values until then). Change them only while no `stepAsync` step is in flight (`join()` first),
-     * since that step's thread evaluates the kernel. A field whose module `bro.kernel.reload()`
-     * replaces runs the new code from the world's next use from script (its patches are rebuilt).
+     * The kernel's bound data (TypedArrays and KernelBuffers of any residency) and its runtime
+     * `@knob`s are copied when the field is made and at each `updateKernelField`, so the physics
+     * threads (a `stepAsync` step's included) read nothing the script changes. After writing a
+     * buffer the kernel reads, `updateKernelField` with `center`/`radius` copies it again and
+     * rebuilds the patches there. A field follows `bro.kernel.reload()` and `setKnobs()` from the
+     * world's next use from script (copied again, every patch rebuilt).
      *
-     * Two surfaces: bodies and capsule movers collide with the patches (triangles, or a heightfield,
-     * between samples `cell` metres apart), while `sampleField*` and rays against the field evaluate
-     * the function itself. Between samples the two differ by the function's curvature over a cell;
-     * a smaller `cell` brings them together.
+     * Two surfaces: bodies and capsule movers collide with the patches (flat triangles between
+     * samples `cell` metres apart), while the function itself is what the GPU draws and rays and
+     * `sampleField*` evaluate. Between samples they differ by the function's curvature over a cell.
+     * `sampleField*` with `{ surface: 'collision' }` answer with the patches' surface instead, for
+     * forces that must agree with contacts (wheels, hull points); where patches are built (around
+     * awake bodies) they read them, which is cheaper than evaluating the kernel.
      *
      * Patches are made around each awake body (its box swept over the step) and each capsule
      * query: at most 16 (27 for `'sdf'`) new ones per box; past `maxPatches`, the least recently
@@ -58,41 +59,52 @@ class World {
     addKernelField(o) {}
 
     /**
-     * Replaces a kernel field's sampler, shifts its world-space `origin`, and/or invalidates
-     * cached patches (globally, or within `radius` metres of `center`), waking nearby dynamic bodies.
+     * Copies the kernel field's bound data again (or takes a new `kernel` and `args`), shifts its
+     * world-space `origin`, and/or invalidates cached patches (globally, or within `radius` metres
+     * of `center`), waking nearby dynamic bodies. Without `kernel`, the field's kernel and arguments
+     * are copied as they are now: after writing a buffer the kernel reads, update where it changed.
+     * Throws a TypeError when a bound buffer has been destroyed.
      * @param {number} body
      * @param {{kernel?: object|Function, args?: any[], origin?: number[], center?: number[], radius?: number}} o
      */
     updateKernelField(body, o) {}
 
     /**
-     * Evaluates a registered kernel field directly in C++ (`(body, x, z)` or `(body, [x, y, z])`).
+     * The kernel field at a point (`(body, x, z)` or `(body, [x, y, z])`, a sphere's along the
+     * direction): its function, evaluated in C++, or with `{ surface: 'collision' }` the surface its
+     * bodies collide with (the patches' triangles: read from the built patch there, with no kernel
+     * evaluation, else from the cell's corner samples, the same values). An 'sdf' field answers
+     * with its function either way.
      * @param {number} body
      * @param {number|number[]} a
-     * @param {number} [b]
+     * @param {number|{surface?: 'function'|'collision'}} [b] z, or the options
+     * @param {{surface?: 'function'|'collision'}} [opts]
      * @returns {number}
      */
-    sampleField(body, a, b) {}
+    sampleField(body, a, b, opts) {}
 
     /**
-     * Outward unit surface normal of a registered kernel field at `at` (`[x, z]` or `[x, y, z]`).
-     * For `'sdf'`, computes the normalized 3D central-difference gradient.
+     * Outward unit surface normal of a registered kernel field at `at` (`[x, z]` or `[x, y, z]`):
+     * the function's (central differences `step` apart; for `'sdf'`, its 3D gradient), or with
+     * `{ surface: 'collision' }` the collision surface's triangle's.
      * @param {number} body
      * @param {number[]} at
-     * @param {number} [step]
+     * @param {number|{step?: number, surface?: 'function'|'collision'}} [step]
      * @returns {number[]}
      */
     sampleFieldNormal(body, at, step) {}
 
     /**
      * Evaluates `out.length` coordinates (`2 * N` for `'plane'`, `3 * N` for `'sphere'` or `'sdf'`)
-     * in one native C++ batch.
+     * in one native C++ batch: the function (SIMD), or with `{ surface: 'collision' }` the collision
+     * surface, its normals into `normals` (a Float32Array of `3 * N`) when given.
      * @param {number} body
      * @param {Float64Array|Float32Array} coords
      * @param {Float64Array|Float32Array} out
+     * @param {{surface?: 'function'|'collision', normals?: Float32Array}} [opts]
      * @returns {Float64Array|Float32Array}
      */
-    sampleFieldBatch(body, coords, out) {}
+    sampleFieldBatch(body, coords, out, opts) {}
 
     /**
      * Registers bulk static colliders backed by a native double-precision AABB BVH and

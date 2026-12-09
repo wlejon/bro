@@ -118,25 +118,36 @@ for (let i = 0; i < NI; i++) {
 intGraph.destroy();
 intBuf.destroy();
 
-// A write to a shared buffer between dispatches reaches the GPU before the next dispatch reads it
-// (shared buffers replay step by step).
+// A write to a shared buffer between dispatches reaches the GPU before the next dispatch reads it,
+// prepacked; a shared buffer the graph only writes has the bytes in its host copy too.
 const shBuf = bro.kernel.createBuffer(NI * 4, { residency: 'shared' });
+const shOnly = bro.kernel.createBuffer(NI * 4, { residency: 'shared' });
 const tens = new Int32Array(NI).fill(10);
+const sevens = new Int32Array(NI).fill(7);
 const shGraph = bro.kernel.record(() => {
     shBuf.write(tens);
     kAddi.dispatch([NI], shBuf, 3, true, NI);
+    shOnly.write(sevens);
 });
-assert(shGraph.prepacked === false, "a graph writing a shared buffer replays step by step");
+assert(shGraph.prepacked === true, "a graph writing shared buffers is prepacked");
 for (let run = 0; run < 2; run++) {
+    shOnly.write(new Int32Array(NI));   // (the host copy changed between runs)
     shGraph.run();
-    const shOut = new Int32Array(NI);
+    const shOut = new Int32Array(NI), onlyOut = new Int32Array(NI);
     shBuf.read(shOut);
+    shOnly.read(onlyOut);
     for (let i = 0; i < NI; i++) {
         assert(shOut[i] === 13, `shared write+dispatch run ${run} mismatch at ${i}: got ${shOut[i]} want 13`);
+        assert(onlyOut[i] === 7, `shared write's host copy run ${run} at ${i}: got ${onlyOut[i]} want 7`);
     }
+    // And the device has it: a dispatch after the graph adds to the written bytes.
+    kAddi.dispatch([NI], shOnly, 1, true, NI);
+    shOnly.read(onlyOut);
+    assert(onlyOut[0] === 8 && onlyOut[NI - 1] === 8, `shared write reached the device run ${run}: ${onlyOut[0]}`);
 }
 shGraph.destroy();
 shBuf.destroy();
+shOnly.destroy();
 dstBuf.destroy();
 idxBuf.destroy();
 cntBuf.destroy();

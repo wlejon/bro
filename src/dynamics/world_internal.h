@@ -158,6 +158,10 @@ struct FieldPatch {
     double min[3] = {0, 0, 0};
     double max[3] = {0, 0, 0};
     std::uint64_t lastUsed = 0;
+    // Its (cells + 1)^2 vertices' heights, row by row: a plane's world height
+    // (as float), a sphere's elevation over the radius. What the collision
+    // surface queries read (world_field_surface.cpp).
+    std::vector<double> heights;
 };
 
 inline void destroyPatch(FieldPatch& p) {

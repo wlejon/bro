@@ -48,6 +48,11 @@ struct KernelField {
 KernelField makeKernelField(bronze::embed::Value kernel, bronze::embed::Value args, const char* what,
                             bro::dynamics::FieldDomain domain);
 void rememberKernelField(int32_t worldId, std::uint32_t body, std::shared_ptr<KernelFieldSource> source);
+// A kernel field's sampler made again from its kernel and arguments (their
+// bytes copied now); null for a body that is no kernel field. Throws a
+// TypeError when it cannot be made.
+std::shared_ptr<const bro::dynamics::FieldSampler> recopyKernelField(int32_t worldId, std::uint32_t body,
+                                                                     const char* what);
 // The domain of the field `body` remembered (Plane when none is).
 bro::dynamics::FieldDomain kernelFieldDomain(int32_t worldId, std::uint32_t body) noexcept;
 void followKernelFields(int32_t worldId, bro::dynamics::World& w) noexcept;
@@ -187,9 +192,13 @@ struct HostDynamicsWorld {
                                         std::optional<int32_t> mask);
     int32_t addKernelField(bronze::embed::Value o);
     void updateKernelField(int32_t body, bronze::embed::Value o);
-    double sampleField(int32_t body, bronze::embed::Value a, std::optional<double> b);
-    bronze::embed::Value sampleFieldNormal(int32_t body, bronze::embed::Value at, std::optional<double> step);
-    bronze::embed::Value sampleFieldBatch(int32_t body, bronze::embed::Value coords, bronze::embed::Value out);
+    // (native_dynamics_field_queries.cpp)
+    double sampleField(int32_t body, bronze::embed::Value a, std::optional<bronze::embed::Value> b,
+                       std::optional<bronze::embed::Value> opts);
+    bronze::embed::Value sampleFieldNormal(int32_t body, bronze::embed::Value at,
+                                           std::optional<bronze::embed::Value> stepOrOpts);
+    bronze::embed::Value sampleFieldBatch(int32_t body, bronze::embed::Value coords, bronze::embed::Value out,
+                                          std::optional<bronze::embed::Value> opts);
     int32_t addInstanceTable(bronze::embed::Value o);
     void updateInstanceTable(int32_t body, bronze::embed::Value o);
     void setInstanceActive(int32_t body, int32_t index, bool active) noexcept;

@@ -342,9 +342,14 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         return ev::undefined();
     });
 
+    // Collects twice: what the latest code still held in a register or a
+    // stack slot when the first began (the last object it made) survives
+    // that one, and a test asking for everything unreferenced to go means it.
     host.def("gc", 0, [](Value, std::span<const Value>) {
-        ev::collectGarbage();
-        ev::drainFinalizers();
+        for (int pass = 0; pass < 2; ++pass) {
+            ev::collectGarbage();
+            ev::drainFinalizers();
+        }
         if (auto* compute = engineCompute()) compute->reclaim();
         return ev::undefined();
     });

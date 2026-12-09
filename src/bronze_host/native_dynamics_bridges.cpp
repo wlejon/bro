@@ -352,6 +352,9 @@ void HostDynamicsWorld::updateKernelField(int32_t body, ev::Value o) {
                                             kernelFieldDomain(worldId, rawId(body)));
         sampler = std::move(field.sampler);
         rememberKernelField(worldId, rawId(body), std::move(field.source));
+    } else {
+        // The same kernel and arguments, their bytes as they are now.
+        sampler = recopyKernelField(worldId, rawId(body), "updateKernelField");
     }
 
     double center[3] = {0, 0, 0};
@@ -361,95 +364,6 @@ void HostDynamicsWorld::updateKernelField(int32_t body, ev::Value o) {
     const double rad = readNumProp(op.get(), "radius", -1.0);
     w->updateField(rawId(body), std::move(sampler), hasCenter ? center : nullptr, rad,
                    hasOrigin ? origin : nullptr);
-}
-
-double HostDynamicsWorld::sampleField(int32_t body, ev::Value a, std::optional<double> b) {
-    World* w = worldOf(worldId);
-    if (!w) return 0.0;
-    double coords[3] = {0, 0, 0};
-    if (b.has_value()) {
-        coords[0] = ev::toDouble(a);
-        coords[1] = 0.0;
-        coords[2] = *b;
-    } else if (ev::isObject(a)) {
-        ev::Persistent ap(a);
-        const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(ap.get(), "length"))));
-        if (len >= 3) {
-            coords[0] = ev::toDouble(ev::getElement(ap.get(), 0));
-            coords[1] = ev::toDouble(ev::getElement(ap.get(), 1));
-            coords[2] = ev::toDouble(ev::getElement(ap.get(), 2));
-        } else if (len >= 2) {
-            coords[0] = ev::toDouble(ev::getElement(ap.get(), 0));
-            coords[2] = ev::toDouble(ev::getElement(ap.get(), 1));
-        }
-    }
-    return w->sampleField(rawId(body), coords);
-}
-
-ev::Value HostDynamicsWorld::sampleFieldNormal(int32_t body, ev::Value at, std::optional<double> step) {
-    float n[3] = {0, 1, 0};
-    if (World* w = worldOf(worldId)) {
-        double coords[3] = {0, 0, 0};
-        if (ev::isObject(at)) {
-            ev::Persistent ap(at);
-            const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(ap.get(), "length"))));
-            if (len >= 3) {
-                coords[0] = ev::toDouble(ev::getElement(ap.get(), 0));
-                coords[1] = ev::toDouble(ev::getElement(ap.get(), 1));
-                coords[2] = ev::toDouble(ev::getElement(ap.get(), 2));
-            } else if (len >= 2) {
-                coords[0] = ev::toDouble(ev::getElement(ap.get(), 0));
-                coords[2] = ev::toDouble(ev::getElement(ap.get(), 1));
-            }
-        }
-        w->sampleFieldNormal(rawId(body), coords, step.value_or(0.5), n);
-    }
-    ev::ArrayBuilder arr;
-    arr.push(static_cast<double>(n[0]));
-    arr.push(static_cast<double>(n[1]));
-    arr.push(static_cast<double>(n[2]));
-    return arr.build();
-}
-
-ev::Value HostDynamicsWorld::sampleFieldBatch(int32_t body, ev::Value coordsVal, ev::Value outVal) {
-    World* w = worldOf(worldId);
-    if (!w) return outVal;
-    if (!ev::isTypedArray(coordsVal) || !ev::isTypedArray(outVal)) {
-        ev::throwTypeError("bro.dynamics: sampleFieldBatch requires TypedArrays (coords, out)");
-    }
-    const auto ci = ev::typedArrayInfo(coordsVal);
-    const auto oi = ev::typedArrayInfo(outVal);
-    if (!ci.data || !oi.data || oi.elementCount == 0) return outVal;
-    const std::size_t count = oi.elementCount;
-    const std::size_t dims = ci.elementCount / count;
-    if (dims != 2 && dims != 3) {
-        ev::throwRangeError("bro.dynamics: sampleFieldBatch: coords length must be 2*out.length or 3*out.length");
-    }
-
-    std::vector<double> coordsD;
-    const double* coordsPtr = nullptr;
-    if (ci.elementKind == ev::elements::Float64) {
-        coordsPtr = reinterpret_cast<const double*>(ci.data);
-    } else if (ci.elementKind == ev::elements::Float32) {
-        coordsD.resize(count * dims);
-        const auto* src = reinterpret_cast<const float*>(ci.data);
-        for (std::size_t i = 0; i < count * dims; ++i) coordsD[i] = static_cast<double>(src[i]);
-        coordsPtr = coordsD.data();
-    } else {
-        ev::throwTypeError("bro.dynamics: sampleFieldBatch: coords must be Float64Array or Float32Array");
-    }
-
-    if (oi.elementKind == ev::elements::Float64) {
-        w->sampleFieldBatch(rawId(body), coordsPtr, count, reinterpret_cast<double*>(oi.data));
-    } else if (oi.elementKind == ev::elements::Float32) {
-        std::vector<double> tmp(count);
-        w->sampleFieldBatch(rawId(body), coordsPtr, count, tmp.data());
-        auto* dst = reinterpret_cast<float*>(oi.data);
-        for (std::size_t i = 0; i < count; ++i) dst[i] = static_cast<float>(tmp[i]);
-    } else {
-        ev::throwTypeError("bro.dynamics: sampleFieldBatch: out must be Float64Array or Float32Array");
-    }
-    return outVal;
 }
 
 int32_t HostDynamicsWorld::addInstanceTable(ev::Value o) {

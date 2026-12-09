@@ -423,6 +423,17 @@ public:
     double sampleField(std::uint32_t body, const double coords[3]) const;
     void sampleFieldNormal(std::uint32_t body, const double coords[3], double step, float outNormal[3]) const;
     void sampleFieldBatch(std::uint32_t body, const double* coords, std::size_t count, double* out) const;
+    // The surface the field's bodies collide with (a plane's or sphere's patches: flat triangles
+    // between samples `cell` apart), not the function: its height (as sampleField's) and normal
+    // at coords (a plane's [x, _, z], a sphere's any point along the direction). Read from the
+    // patch there when one is built (no kernel evaluation), else from the cell's corner samples,
+    // the same values (a plane's heights to its patches' 16-bit height steps). An 'sdf' field
+    // answers as sampleField / sampleFieldNormal do.
+    double sampleFieldContact(std::uint32_t body, const double coords[3], float outNormal[3]) const;
+    // The same for `count` points (a plane's x, z pairs, a sphere's x, y, z), the normals into
+    // outNormals (3 a point) when it is not null.
+    void sampleFieldContactBatch(std::uint32_t body, const double* coords, std::size_t count, double* out,
+                                 float* outNormals) const;
 
     // Bulk static instance collider table backed by a native double-precision BVH and LRU Box3D cache.
     std::uint32_t addInstanceTable(const BodyDesc& d, InstanceShape shape, const double* rows,

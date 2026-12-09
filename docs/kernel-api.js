@@ -499,6 +499,11 @@ if (bro.kernel.gpu) {
 //   kernel.setKnobs({ KNOB: value, ... })   // mutates in place; returns kernel
 //   kernel.knobs({ KNOB: value, ... })      // updates in place when runtimeKnobs is true
 //
+// Values set this way stay through `bro.kernel.reload()` (each knob the new
+// code keeps, by name and type; a new knob starts at its default), and reach
+// what was made from the kernel: recorded KernelGraphs at their next run,
+// bro.dynamics kernel fields at the world's next use from script.
+//
 // Differentiate scalar outputs w.r.t. scalar/vector `@knob`s at compile time or
 // runtime:
 //   const gradFn = mod.knobGrad('fnName', 'KNOB_NAME');

@@ -410,8 +410,11 @@ public:
             ps.kind = s.kind;
             if (s.kind == brokernel::api::GpuGraphStep::Kind::Write) {
                 uint64_t off = s.byteOffset;
-                auto cb = computeBufferWithOffset(s.targetBuffer, off);
-                if (!cb) return nullptr; // fall back for SharedGpuBuffer etc.
+                // (A 'shared' buffer's write goes to its device buffer here;
+                // the KernelGraph gives its host copy the same bytes.)
+                const auto device = s.targetBuffer ? s.targetBuffer->deviceBuffer() : nullptr;
+                auto cb = computeBufferWithOffset(device ? device : s.targetBuffer, off);
+                if (!cb) return nullptr;
                 ps.buf = std::move(cb);
                 ps.byteOffset = static_cast<size_t>(off);
                 ps.writeBytes = s.writeBytes;
@@ -442,7 +445,8 @@ public:
             ps.accessKnown = launchAccesses(*ps.kernel, *s.launch, ps.accesses);
             if (s.kind == brokernel::api::GpuGraphStep::Kind::DispatchCounted) {
                 uint64_t off = s.byteOffset;
-                auto cb = computeBufferWithOffset(s.targetBuffer, off);
+                const auto device = s.targetBuffer ? s.targetBuffer->deviceBuffer() : nullptr;
+                auto cb = computeBufferWithOffset(device ? device : s.targetBuffer, off);
                 if (!cb) return nullptr;
                 ps.buf = std::move(cb);
                 ps.byteOffset = static_cast<size_t>(off);

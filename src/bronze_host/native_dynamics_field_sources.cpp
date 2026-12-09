@@ -1,6 +1,8 @@
 // bro.dynamics kernel fields' sources: the @cpu bro.kernel sampler behind a
-// field, with the kernel and arguments it was made from, so a field follows
-// bro.kernel.reload() as a Kernel handle does.
+// field, with the kernel and arguments it was made from. The sampler holds
+// copies of the arguments' bytes and the kernel's runtime @knobs (the physics
+// threads read nothing the script can change); an update copies them again,
+// and a field follows bro.kernel.reload() and setKnobs() as a Kernel does.
 
 #include "bronze_host/native_dynamics_internal.h"
 
@@ -103,6 +105,19 @@ void rememberKernelField(int32_t worldId, std::uint32_t body, std::shared_ptr<Ke
     if (!source) return;
     if (!t_sources) t_sources = new SourceMap();
     (*t_sources)[keyOf(worldId, body)] = std::move(source);
+}
+
+std::shared_ptr<const FieldSampler> recopyKernelField(int32_t worldId, std::uint32_t body, const char* what) {
+    if (!t_sources) return nullptr;
+    auto it = t_sources->find(keyOf(worldId, body));
+    if (it == t_sources->end()) return nullptr;
+    KernelFieldSource& src = *it->second;
+    std::string err;
+    auto next = samplerOf(src, err);
+    if (!next) ev::throwTypeError(std::string("bro.dynamics: ") + what + ": " + err);
+    src.sampler = next;
+    src.unfollowable = false;
+    return std::make_shared<KernelFieldSamplerAdapter>(std::move(next));
 }
 
 FieldDomain kernelFieldDomain(int32_t worldId, std::uint32_t body) noexcept {
