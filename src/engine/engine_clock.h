@@ -47,6 +47,9 @@ public:
     // The next frame instant starts the count again (a run starting after
     // the clock moved under advanceTime).
     void restartWall() { lastWallMs_ = 0.0; }
+    // The last frame instant (0 before the first): a frame starting before
+    // it steps the clock by nothing.
+    double lastWall() const { return lastWallMs_; }
 
     // Headless: the virtual wall clock.
     double virtualNow() const { return virtual_; }

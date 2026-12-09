@@ -112,6 +112,13 @@ void Engine::idleWait() {
     }
     const double now = util::currentTimeMs();
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) { waitMs = std::min(waitMs, t.nextRepaintInMs(now)); });
+    // The clock steps to the vblank a frame is expected on (windowedFrame),
+    // so a frame starting before the last frame's instant moves it not at
+    // all: a timer due sooner than that cannot fire until then. Waking for
+    // it only ran held frames back to back, each a frame of a headless
+    // runFrames(n), until the instant passed.
+    if (const double untilInstant = clock_.lastWall() - 1.0 - now; untilInstant > waitMs)
+        waitMs = std::min(untilInstant, kIdlePollMs);
     if (waitMs <= 0.0) return;
     if (eventLoop_ && eventLoop_->canWaitEvents())
         eventLoop_->waitEvents(waitMs);
