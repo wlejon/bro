@@ -475,7 +475,9 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
         return result;
     }
 
-    result.frame = measureImage({pixels.data(), fw, fh, fw * 4});
+    // The whole-frame measurement (exposure, banding, tiling) is only for the
+    // frame checks; skipped with them, it costs a page audit nothing.
+    if (opts.checkFrame) result.frame = measureImage({pixels.data(), fw, fh, fw * 4});
 
     dom::Document* doc = engine.document();
     dom::Element* root = nullptr;

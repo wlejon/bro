@@ -244,6 +244,8 @@ bro.eye.compare = function(frame, reference, opts) {};
  * Checks rendered text contrast (WCAG 2.1 + APCA against underlying canvas/gradient pixels),
  * text truncation, non-scrollable overflow clipping, element overlap, offscreen content,
  * undersized interactive targets, and frame-level exposure/banding/tiling defects.
+ * `frame: false` skips the frame checks and the whole-frame measurement they need;
+ * `frame` in the result is then empty.
  * @param {{selector?: string, minContrast?: number, minApca?: number, minHitTarget?: number, minOverlapPx?: number, overlap?: boolean, clip?: boolean, offscreen?: boolean, hitTargets?: boolean, frame?: boolean, maxIssues?: number}} [opts]
  * @returns {{ok: boolean, score: number, errorCount: number, warningCount: number, checkedTextNodes: number, checkedElements: number, issues: EyeAuditIssue[], frame: EyeMeasurement}}
  */
