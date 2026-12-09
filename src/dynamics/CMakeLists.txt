@@ -10,8 +10,6 @@ add_library(bro_dynamics STATIC
     structure_build.cpp
     structure_solver.cpp
     structure_fracture.cpp
-    solid.cpp
-    solid_collide.cpp
     event_tap.cpp
 )
 

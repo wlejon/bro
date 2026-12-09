@@ -236,7 +236,7 @@ function qAxisAngle(ax, ay, az, rad) {
     spaceWorld.destroy();
 }
 
-// 5. Orbital f64 precision fixes: moveTo, applyImpulse, addJoint anchor, and Solid({ ground: null })
+// 5. Orbital f64 precision fixes: moveTo, applyImpulse, addJoint anchor
 {
     const R = 6800000.0;
     const w = bro.dynamics.createWorld({ gravity: [0, 0, 0] });
@@ -262,13 +262,6 @@ function qAxisAngle(ax, ay, az, rad) {
     w.step(1 / 60, 4);
     approx(w.poseD(b)[1] - R, 1.0, 0.05, 'f64 weld joint holds body b at 6,800 km');
     w.destroy();
-
-    // Solid({ ground: null, gravity: [0, 0, 0] }) floats freely below y = 0 without invisible floor
-    const s = bro.dynamics.createSolid({ gravity: [0, 0, 0], ground: null });
-    const sb = s.addBox({ position: [0, -5, 0], half: [0.5, 0.5, 0.5], mass: 10, velocity: [0, -2, 0] });
-    for (let i = 0; i < 30; i++) s.step(1 / 60);
-    assert(s.pose(sb)[1] < -5.8, `Solid with ground:null passes freely below y=0 (y=${s.pose(sb)[1].toFixed(2)})`);
-    s.destroy();
 }
 
 console.log('test_reference_frames: ALL PASSED');

@@ -197,7 +197,6 @@ declare namespace bro {
   export const dynamics: {
     available: any;
     createFrame: any;
-    createSolid: any;
     createWorld: any;
     planStructure: any;
     [key: string]: any;
@@ -1895,7 +1894,6 @@ declare class GpuOccupancyScanner {
   acousticsStats(...args: any[]): any;
   begin(...args: any[]): any;
   bindScene(...args: any[]): any;
-  bindSolid(...args: any[]): any;
   bindWorld(...args: any[]): any;
   clearSyncTrace(...args: any[]): any;
   clocks(...args: any[]): any;
@@ -1928,7 +1926,6 @@ declare class GpuOccupancyScanner {
   syncTrace(...args: any[]): any;
   timelineStats(...args: any[]): any;
   unbindScene(...args: any[]): any;
-  unbindSolid(...args: any[]): any;
   unbindWorld(...args: any[]): any;
   unregisterClock(...args: any[]): any;
   [key: string]: any;
@@ -2991,29 +2988,6 @@ declare class Smoother {
   setTime(...args: any[]): any;
   tick(...args: any[]): any;
   tickN(...args: any[]): any;
-  [key: string]: any;
-}
-declare class Solid {
-  constructor(...args: any[]);
-  addBox(...args: any[]): any;
-  addBoxes(...args: any[]): any;
-  addGround(...args: any[]): any;
-  addJoint(...args: any[]): any;
-  addJoints(...args: any[]): any;
-  awake(...args: any[]): any;
-  awakeBodies(...args: any[]): any;
-  broken(...args: any[]): any;
-  counts(...args: any[]): any;
-  destroy(...args: any[]): any;
-  ground(...args: any[]): any;
-  groundAt(...args: any[]): any;
-  joint(...args: any[]): any;
-  pose(...args: any[]): any;
-  poses(...args: any[]): any;
-  setVelocity(...args: any[]): any;
-  step(...args: any[]): any;
-  velocity(...args: any[]): any;
-  wake(...args: any[]): any;
   [key: string]: any;
 }
 declare class Sortformer {

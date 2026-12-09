@@ -574,7 +574,6 @@ void installDynamicsApi(ev::Value broRoot) {
         .constructor();
 
     ev::setProperty(dynP.get(), "World", worldCtor);
-    dynamics_detail::installSolidClass(dynP.get());
     dynamics_detail::installFrameClass(dynP.get());
     ev::bindNamespace(dynP.get(), "bro.dynamics")
         .fn<&createWorldFn>("createWorld")

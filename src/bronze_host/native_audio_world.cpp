@@ -281,39 +281,12 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
         return ev::undefined();
     });
 
-    audioObj.def("bindSolid", 2, [](Value, std::span<const Value> a) -> Value {
-        auto* eng = requireEngine();
-        if (!eng || a.empty()) return ev::fromBool(false);
-        auto* s = dynamics_detail::solidOfValue(a[0]);
-        if (!s) return ev::fromBool(false);
-        uint32_t clockId = engine::AudioTimeline::kEngineClockId;
-        if (a.size() >= 2 && ev::isObject(a[1])) {
-            Value vc = ev::getProperty(a[1], "clock");
-            if (ev::isNumber(vc)) clockId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(vc)));
-        }
-        eng->worldAudio().dynamicsBridge().bindSolid(s, clockId);
-        return ev::fromBool(true);
-    });
-
-    audioObj.def("unbindSolid", 1, [](Value, std::span<const Value> a) -> Value {
-        auto* eng = requireEngine();
-        if (eng && !a.empty()) {
-            if (auto* s = dynamics_detail::solidOfValue(a[0])) {
-                auto& wa = eng->worldAudio();
-                wa.dynamicsBridge().unbindSolid(&wa, s);
-            }
-        }
-        return ev::undefined();
-    });
-
     audioObj.def("setBodyMaterial", 3, [](Value, std::span<const Value> a) -> Value {
         if (a.size() < 3 || !ev::isString(a[2])) return ev::undefined();
         const uint32_t bodyId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[1])));
         const std::string mat = ev::toUtf8(a[2]);
         if (auto* w = dynamics_detail::worldOfValue(a[0])) {
             w->setBodyMaterial(bodyId, mat);
-        } else if (auto* s = dynamics_detail::solidOfValue(a[0])) {
-            s->setBodyMaterial(bodyId, mat);
         }
         return ev::undefined();
     });

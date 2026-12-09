@@ -1,7 +1,7 @@
 /**
  * @fileoverview bro.audio — Physical world audio: AV-sync timeline, physical
- * material library & size laws, persistent excitation-driven emitters, Box3D /
- * Solid physics bridge, GPU excitation streams (`std::audio`), world acoustics
+ * material library & size laws, persistent excitation-driven emitters, Box3D
+ * physics bridge, GPU excitation streams (`std::audio`), world acoustics
  * (graded occlusion, image-source early reflections, environment reverb), and
  * deterministic offline capture & replay.
  *
@@ -351,25 +351,12 @@ const bro_audio = {
   unbindWorld(world) {},
 
   /**
-   * Automatically map `bro.dynamics.Solid` contacts and joint fractures into audio.
-   * Impacts and breaks of every step since the last frame are heard, stamped on
-   * `opts.clock` as for `bindWorld`; a body's slide stops when it stops sliding.
-   * @param {object} solid  `bro.dynamics.Solid`
-   * @param {{clock?: number}} [opts]
-   * @returns {boolean}
-   */
-  bindSolid(solid, opts) {},
-
-  /** @param {object} solid */
-  unbindSolid(solid) {},
-
-  /**
-   * Assign or change the physical material of a body in a `World` or `Solid`.
-   * @param {object} worldOrSolid
+   * Assign or change the physical material of a body in a `World`.
+   * @param {object} world
    * @param {number} bodyId
    * @param {string} material
    */
-  setBodyMaterial(worldOrSolid, bodyId, material) {},
+  setBodyMaterial(world, bodyId, material) {},
 
   /**
    * Assign or change the physical material of a `bro.dynamics.Structure`.

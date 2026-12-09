@@ -1,7 +1,7 @@
 // bro.dynamics fast-call bindings & multi-realm HostClass brand safety:
 //   - Spawns a concurrent Worker that installs bro.dynamics and runs its own
-//     World + Solid hot loop while the main thread runs a >= 2500-iteration
-//     Tier-2 hot loop on its own World + Solid.
+//     World hot loop while the main thread runs a >= 2500-iteration
+//     Tier-2 hot loop on its own World.
 //   - Verifies omitted step() args (NaN -> 1/60, 4), setFilter unsigned
 //     bitmask handling, and that Worker HostClass slots never clobber
 //     main-thread host brand unwrapping.
@@ -11,12 +11,10 @@ let workerReply = null;
 worker.onmessage = (e) => { workerReply = e.data; };
 worker.postMessage({ start: true });
 
-// Run main-thread World + Solid concurrently with the Worker!
+// Run a main-thread World concurrently with the Worker's.
 const w = bro.dynamics.createWorld();
 const ground = w.addBox({ position: [0, -1, 0], half: [20, 1, 20], mass: 0 });
 const box = w.addBox({ position: [0, 5, 0], half: [0.5, 0.5, 0.5], mass: 25 });
-const solid = bro.dynamics.createSolid();
-assert(typeof solid.ground === 'number', 'solid.ground returns number');
 
 function runMainHotLoop(world, bodyId, groundId, iters) {
     let ok = 0;
@@ -54,7 +52,6 @@ assert(workerReply.ok === true, 'worker dynamics succeeded: ' + JSON.stringify(w
 assert(w.hasBody(box), 'main World brand still valid after Worker');
 assert(w.pose(box)[1] < 4.5, 'main box fell under gravity: y=' + w.pose(box)[1]);
 w.destroy();
-solid.destroy();
 worker.terminate();
 
 console.log('PASS: test_dynamics_fast_calls');

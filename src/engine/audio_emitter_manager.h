@@ -13,7 +13,6 @@
 #include <vector>
 
 namespace broaudio { class Engine; }
-namespace bro::dynamics { class Solid; }
 
 namespace bro::engine {
 

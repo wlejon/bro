@@ -72,35 +72,6 @@ void DynamicsAudioBridge::unbindWorld(WorldAudio* audio, dynamics::World* world)
     }
 }
 
-void DynamicsAudioBridge::bindSolid(dynamics::Solid* solid, uint32_t clockId) {
-    if (!solid) return;
-    for (auto& bs : solids_) {
-        if (bs.solid == solid) { bs.clockId = clockId; return; }
-    }
-    solid->setEventTap(true);
-    BoundSolid bs;
-    bs.solid = solid;
-    bs.clockId = clockId;
-    bs.lastStepCount = solid->stepCount();
-    solids_.push_back(std::move(bs));
-}
-
-void DynamicsAudioBridge::unbindSolid(WorldAudio* audio, dynamics::Solid* solid) {
-    for (size_t i = 0; i < solids_.size(); ++i) {
-        if (solids_[i].solid == solid) {
-            if (audio) {
-                for (const auto& [body, eid] : solids_[i].bodyToEmitter) {
-                    (void)body;
-                    audio->destroyEmitter(eid);
-                }
-            }
-            solid->setEventTap(false);
-            solids_.erase(solids_.begin() + static_cast<std::ptrdiff_t>(i));
-            return;
-        }
-    }
-}
-
 uint32_t DynamicsAudioBridge::ensureWorldEmitter(WorldAudio& audio, BoundWorld& bw, uint32_t body) {
     auto it = bw.bodyToEmitter.find(body);
     const auto info = bw.world->bodyShapeInfo(body);
@@ -123,30 +94,6 @@ uint32_t DynamicsAudioBridge::ensureWorldEmitter(WorldAudio& audio, BoundWorld& 
     for (int i = 0; i < 3; ++i) { desc.position[i] = pose.p[i]; desc.velocity[i] = lin[i]; }
     const uint32_t eid = audio.createEmitter(desc);
     bw.bodyToEmitter[body] = eid;
-    return eid;
-}
-
-uint32_t DynamicsAudioBridge::ensureSolidEmitter(WorldAudio& audio, BoundSolid& bs, uint32_t body) {
-    auto it = bs.bodyToEmitter.find(body);
-    const auto info = bs.solid->bodyShapeInfo(body);
-    const std::string& mat = bs.solid->bodyMaterial(body);
-    float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, v[3] = {0, 0, 0}, w[3] = {0, 0, 0};
-    bs.solid->pose(body, p, q);
-    bs.solid->velocity(body, v, w);
-    if (it != bs.bodyToEmitter.end() && audio.hasEmitter(it->second)) {
-        audio.setEmitterPose(it->second, p, v);
-        if (!mat.empty()) audio.setEmitterMaterial(it->second, mat);
-        return it->second;
-    }
-    EmitterDesc desc;
-    desc.material = mat.empty() ? "concrete" : mat;
-    desc.sizeMetres = info.extentSize;
-    desc.massKg = info.mass;
-    desc.shape = info.shape;
-    desc.clockId = bs.clockId;
-    for (int i = 0; i < 3; ++i) { desc.position[i] = p[i]; desc.velocity[i] = v[i]; }
-    const uint32_t eid = audio.createEmitter(desc);
-    bs.bodyToEmitter[body] = eid;
     return eid;
 }
 
@@ -286,88 +233,8 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw) {
     }
 }
 
-void DynamicsAudioBridge::tickSolid(WorldAudio& audio, BoundSolid& bs) {
-    dynamics::Solid& s = *bs.solid;
-    const uint64_t stepNow = s.stepCount();
-    if (stepNow == bs.lastStepCount) return;
-    bs.lastStepCount = stepNow;
-
-    const double clockNow = audio.clockNow(bs.clockId);
-    const double solidNow = s.simTime();
-    s.takeEvents(solidEvents_);
-
-    // Poses of awake bodies that have emitters (a body heard only on contact would otherwise
-    // keep the pose of its last contact).
-    for (const uint32_t body : s.awakeBodies()) {
-        auto it = bs.bodyToEmitter.find(body);
-        if (it == bs.bodyToEmitter.end()) continue;
-        float p[3], q[4], v[3], w[3];
-        s.pose(body, p, q);
-        s.velocity(body, v, w);
-        audio.setEmitterPose(it->second, p, v);
-    }
-
-    // Impacts from every step; sliding from the newest step only (it is a state, not an event).
-    std::unordered_set<uint32_t> activeCont;
-    for (const dynamics::TappedSolidContact& tc : solidEvents_.contacts) {
-        const dynamics::SolidContactEvent& c = tc.ev;
-        const bool newest = tc.time >= solidNow;
-        const auto infoA = s.bodyShapeInfo(c.a);
-        const auto infoB = s.bodyShapeInfo(c.b);
-        const float impMag = impactMagnitude(reducedMass(infoA.mass, infoB.mass), c.approachSpeed);
-        const float slMag = newest ? continuousMagnitude(c.normalForce, c.slideSpeed) : 0.0f;
-        if (impMag < 0.015f && slMag < 0.01f) continue;
-
-        const uint16_t matA = audio.materials().findOrDefault(s.bodyMaterial(c.a));
-        const uint16_t matB = audio.materials().findOrDefault(s.bodyMaterial(c.b));
-        const auto pair = audio.materials().contactPair(matA, matB);
-        const uint32_t body = c.a != dynamics::Solid::kGround ? c.a : c.b;
-        const uint32_t eid = ensureSolidEmitter(audio, bs, body);
-        if (impMag >= 0.015f) {
-            EmitterExciteInput ex;
-            ex.kind = AudioExciteKind::Impact;
-            ex.magnitude = impMag;
-            ex.simTime = stampOnClock(clockNow, solidNow, tc.time);
-            ex.contactHardness = pair.effectiveHardness;
-            ex.hasPoint = true;
-            ex.point[0] = c.point[0]; ex.point[1] = c.point[1]; ex.point[2] = c.point[2];
-            audio.exciteEmitter(eid, ex);
-        }
-        if (slMag >= 0.01f) {
-            EmitterExciteInput ex;
-            ex.kind = AudioExciteKind::Slide;
-            ex.magnitude = slMag;
-            ex.simTime = clockNow;
-            ex.contactHardness = pair.effectiveHardness;
-            audio.exciteEmitter(eid, ex);
-            activeCont.insert(body);
-            bs.hadContinuous.insert(body);
-        }
-    }
-    for (auto it = bs.hadContinuous.begin(); it != bs.hadContinuous.end();) {
-        if (activeCont.count(*it)) { ++it; continue; }
-        auto eit = bs.bodyToEmitter.find(*it);
-        if (eit != bs.bodyToEmitter.end()) silenceContinuous(audio, eit->second, clockNow);
-        it = bs.hadContinuous.erase(it);
-    }
-
-    for (const dynamics::TappedSolidBreak& tb : solidEvents_.breaks) {
-        const dynamics::SolidBreakEvent& b = tb.ev;
-        const uint32_t body = b.a != dynamics::Solid::kGround ? b.a : b.b;
-        const uint32_t eid = ensureSolidEmitter(audio, bs, body);
-        EmitterExciteInput ex;
-        ex.kind = AudioExciteKind::Fracture;
-        ex.magnitude = std::clamp(0.25f * std::pow(std::max(1.0f, b.energy * 1e-3f), 0.25f), 0.1f, 2.0f);
-        ex.simTime = stampOnClock(clockNow, solidNow, tb.time);
-        ex.hasPoint = true;
-        ex.point[0] = b.point[0]; ex.point[1] = b.point[1]; ex.point[2] = b.point[2];
-        audio.exciteEmitter(eid, ex);
-    }
-}
-
 void DynamicsAudioBridge::tick(WorldAudio& audio) {
     for (auto& bw : worlds_) tickWorld(audio, bw);
-    for (auto& bs : solids_) tickSolid(audio, bs);
 }
 
 std::vector<dynamics::World*> DynamicsAudioBridge::boundWorlds() const {

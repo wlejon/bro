@@ -1,5 +1,5 @@
 // The dynamics audio bridge hears every step of a frame, stamps on the bound clock,
-// stops a Solid body's slide when it stops sliding, and gives back the voice of an
+// stops a body's slide when it stops sliding, and gives back the voice of an
 // emitter that leaves earshot.
 
 const ctx = new AudioContext();
@@ -77,17 +77,18 @@ function impacts(cap) {
     assert(Math.abs(last.simTime - 1000.0) < 1e-9, 'excite() without simTime takes its clock\'s time, got ' + last.simTime);
 }
 
-// 3. A Solid body that slides and stops: its slide is stopped and its voice freed.
+// 3. A body that slides and stops: its slide is stopped and its voice freed.
 {
-    const solid = bro.dynamics.createSolid();
-    bro.audio.bindSolid(solid);
-    const box = solid.addBox({ position: [0, 0.25, 0], half: [0.25, 0.25, 0.25], mass: 20,
-                               velocity: [4, 0, 0], friction: 0.6 });
-    bro.audio.setBodyMaterial(solid, box, 'steel');
+    const world = bro.dynamics.createWorld();
+    world.addBox({ position: [0, -0.5, 0], half: [20, 0.5, 20], mass: 0 });
+    bro.audio.bindWorld(world);
+    const box = world.addBox({ position: [0, 0.25, 0], half: [0.25, 0.25, 0.25], mass: 20, friction: 0.6 });
+    world.setVelocity(box, [4, 0, 0]);
+    bro.audio.setBodyMaterial(world, box, 'steel');
     bro.audio.startCapture();
     let sawVoice = false;
     for (let f = 0; f < 240; f++) {
-        solid.step(1 / 60);
+        world.step(1 / 60);
         advanceTime(16.67);
         if (bro.audio.stats().activeVoices > 0) sawVoice = true;
     }
@@ -98,10 +99,10 @@ function impacts(cap) {
     assert(slides.length > 0 && slides[slides.length - 1].magnitude === 0,
         'its slide was stopped when it came to rest');
     const st = bro.audio.stats();
-    console.log('solid at rest stats:', JSON.stringify(st));
+    console.log('box at rest stats:', JSON.stringify(st));
     assert(st.activeVoices === 0, 'no voice is held once the box rests, got ' + st.activeVoices);
-    bro.audio.unbindSolid(solid);
-    solid.destroy();
+    bro.audio.unbindWorld(world);
+    world.destroy();
 }
 
 // 4. A sliding emitter that leaves earshot gives its voice back.

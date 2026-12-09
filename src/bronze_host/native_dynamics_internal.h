@@ -2,7 +2,6 @@
 
 #include "bronze_host/host_numeric.h"
 #include "dynamics/frame.h"
-#include "dynamics/solid.h"
 #include "dynamics/structure.h"
 #include "dynamics/world.h"
 #include "embed/embed_bind.h"
@@ -33,7 +32,6 @@ bro::dynamics::World* worldInFlightOf(int32_t id) noexcept;
 bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) noexcept;
 bro::dynamics::World* worldOfValue(bronze::embed::Value v) noexcept;
 bro::dynamics::Structure* structureOfValue(bronze::embed::Value v) noexcept;
-bro::dynamics::Solid* solidOfValue(bronze::embed::Value v) noexcept;
 std::shared_ptr<bro::dynamics::ReferenceFrame> frameOfValue(bronze::embed::Value v) noexcept;
 
 // Kernel fields (native_dynamics_field_sources.cpp). A field's `kernel` and
@@ -223,15 +221,11 @@ struct HostDynamicsWorld {
 inline bronze::embed::HostClass g_dynamicsWorldClass;
 inline bronze::embed::HostClass g_dynamicsStructureClass;
 inline bronze::embed::HostClass g_dynamicsPlanClass;
-inline bronze::embed::HostClass g_dynamicsSolidClass;
 inline bronze::embed::HostClass g_dynamicsFrameClass;
-struct HostSolid;
 struct HostDynamicsFrame;
 
 void installDynamicsStructureClass();
 void installStructurePlanClass();
-// bro.dynamics.Solid and createSolid, on the namespace object.
-void installSolidClass(bronze::embed::Value dynamics);
 void installFrameClass(bronze::embed::Value dynamics);
 
 }  // namespace dynamics_detail
@@ -247,9 +241,6 @@ BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsStruc
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostStructurePlan,
                             bro::bronze_host::dynamics_detail::g_dynamicsPlanClass,
                             "StructurePlan");
-BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostSolid,
-                            bro::bronze_host::dynamics_detail::g_dynamicsSolidClass,
-                            "Solid");
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsFrame,
                             bro::bronze_host::dynamics_detail::g_dynamicsFrameClass,
                             "Frame");

@@ -633,7 +633,7 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
         }
     }
 
-    // Pull fresh excitations from bound dynamics::World / dynamics::Solid instances.
+    // Pull fresh excitations from bound dynamics::World instances.
     dynamics_->tick(*this);
 
     // Compute dynamic voice allowance from measured per-shape CPU cost.
