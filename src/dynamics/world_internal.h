@@ -5,6 +5,7 @@
 #include "dynamics/event_tap.h"
 #include "dynamics/structure.h"
 #include "world_snapshot.h"
+#include "fanout.h"
 
 #include "box3d/box3d.h"
 #include "box3d/math_functions.h"
@@ -15,6 +16,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -276,7 +278,14 @@ struct World::Impl {
     std::vector<Touch> touched;
     std::vector<Hit> hits;
     std::vector<Awake> awake;
-    std::vector<Structure*> weighing;  // step()'s: the structures whose weight is due
+    std::vector<Structure*> weighing;  // step()'s: the structures, then those whose weight is due
+    // The threads the structures' own work runs on at once (as many as Box3D's workers,
+    // counting the stepping thread), made at the first step that has structures.
+    std::unique_ptr<Fanout> fanoutPool;
+    Fanout& fanout() {
+        if (!fanoutPool) fanoutPool = std::make_unique<Fanout>(std::max(0, workerCount - 1));
+        return *fanoutPool;
+    }
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
     int workerCount = 1;

@@ -241,9 +241,13 @@ public:
     // Immutable CoW snapshot of standing cells/openings for thread-safe 360 fps raycasts.
     std::shared_ptr<const snap_detail::StructureSnap> snapshot() const;
     bool meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]);
+    // What rests on it and on its loose bodies, taken from the step's contacts before
+    // after(): it reads the world and writes only its own cells, so the world takes every
+    // structure's at once.
+    void pressNow(float dt);
     void after(float dt);
     // Its weight sent to the ground, when after() found it due: its own cells and joints
-    // only, so the world weighs every structure due at once, each on a thread of its own.
+    // only, so the world weighs every structure due at once.
     bool weighDue() const;
     void weighNow();
     // Takes every body of it out of the world.

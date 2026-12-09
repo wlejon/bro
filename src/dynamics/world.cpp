@@ -5,7 +5,6 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
-#include <future>
 
 namespace bro::dynamics {
 
@@ -226,12 +225,12 @@ void World::pressing(std::uint32_t body, std::vector<Press>& out) const {
     const b3BodyId id = impl_->bodies[body].id;
     const int capacity = b3Body_GetContactCapacity(id);
     if (capacity < 1) return;
-    if (static_cast<int>(impl_->contactScratch.size()) < capacity) {
-        impl_->contactScratch.resize(static_cast<std::size_t>(capacity));
-    }
-    const int count = b3Body_GetContactData(id, impl_->contactScratch.data(), capacity);
+    // (Its own on each thread: the structures ask this of their bodies at once.)
+    thread_local std::vector<b3ContactData> scratch;
+    if (static_cast<int>(scratch.size()) < capacity) scratch.resize(static_cast<std::size_t>(capacity));
+    const int count = b3Body_GetContactData(id, scratch.data(), capacity);
     for (int i = 0; i < count; i++) {
-        const b3ContactData& c = impl_->contactScratch[static_cast<std::size_t>(i)];
+        const b3ContactData& c = scratch[static_cast<std::size_t>(i)];
         std::uint32_t a, b;
         if (!impl_->bodyOf(c.shapeIdA, a) || !impl_->bodyOf(c.shapeIdB, b)) continue;
         const bool first = a == body;
@@ -497,29 +496,18 @@ void World::stepNow(float dt, int substeps) {
         impl_->hits.push_back(h);
     }
     const auto t2 = std::chrono::steady_clock::now();
+    // What presses on each structure, all at once (each reads the world, writes only its
+    // own); then each's work after the step, one by one (it adds and takes bodies); then
+    // those whose weight is due weighed, all at once.
+    std::vector<Structure*>& some = impl_->weighing;
+    some.clear();
     for (auto& s : impl_->structures) {
-        if (s) s->after(dt);
+        if (s) some.push_back(s.get());
     }
-    // The structures whose weight is due are weighed at once: each only its own cells and
-    // joints. (The first on this thread, the rest each on a thread of the system's pool.)
-    {
-        std::vector<Structure*>& due = impl_->weighing;
-        due.clear();
-        for (auto& s : impl_->structures) {
-            if (s && s->weighDue()) due.push_back(s.get());
-        }
-        if (due.size() == 1) {
-            due[0]->weighNow();
-        } else if (due.size() > 1) {
-            std::vector<std::future<void>> rest;
-            rest.reserve(due.size() - 1);
-            for (std::size_t i = 1; i < due.size(); i++) {
-                rest.push_back(std::async(std::launch::async, [s = due[i]] { s->weighNow(); }));
-            }
-            due[0]->weighNow();
-            for (auto& f : rest) f.get();
-        }
-    }
+    impl_->fanout().run(some.size(), [&](std::size_t i) { some[i]->pressNow(dt); });
+    for (Structure* s : some) s->after(dt);
+    some.erase(std::remove_if(some.begin(), some.end(), [](Structure* s) { return !s->weighDue(); }), some.end());
+    impl_->fanout().run(some.size(), [&](std::size_t i) { some[i]->weighNow(); });
     const auto t3 = std::chrono::steady_clock::now();
     using Ms = std::chrono::duration<double, std::milli>;
     impl_->beforeMs = Ms(t1 - t0).count();

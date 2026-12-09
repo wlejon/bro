@@ -516,7 +516,6 @@ void Structure::after(float dt) {
     s.flushFractures(false);
     s.landings();
     s.flushFractures(false);
-    s.pressing(dt);
     s.flow(dt);
     s.flushFractures(false);
     s.pressedOver += dt;
@@ -561,6 +560,8 @@ void Structure::after(float dt) {
     }
     s.report();
 }
+
+void Structure::pressNow(float dt) { impl_->pressing(dt); }
 
 bool Structure::weighDue() const { return impl_->toWeigh; }
 
