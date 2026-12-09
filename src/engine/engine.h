@@ -512,9 +512,11 @@ public:
         int presented = 0;   // presented to the offscreen target
         int held = 0;        // held unchanged (not presented)
         double wallMs = 0.0;
+        std::vector<double> frameMs;  // each frame's wall time, its start to the next's
     };
     struct PipelineRunOptions {
         double stepMs = 0.0;
+        double refreshHz = 60.0;     // a real-time run's presents paced as a FIFO swapchain's at this; 0: not paced (vsync off)
         bool realAudio = false;
         double audioLatencyMs = 0.0;
         double gpuLatencyMs = -1.0;  // >= 0 overrides AudioTimeline injected GPU latency

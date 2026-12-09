@@ -779,6 +779,7 @@ private:
     double headlessRealtimeAudioLatencyMs_ = -1.0;
     double pipelineStepMs_ = 0.0;           // > 0: stepped clock
     double pipelineVblankMs_ = 0.0;         // the last emulated vblank
+    double pipelineRefreshMs_ = 1000.0 / 60.0;  // its period; 0: presents not paced
     uint64_t pipelineVblankSeq_ = 0;
     PipelineRun pipelineRun_;
     void installMainLoopWaker();

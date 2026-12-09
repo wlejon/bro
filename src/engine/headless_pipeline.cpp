@@ -83,7 +83,9 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
     lastUIRenderMs_ = 0.0;
     pipelineVblankMs_ = util::currentTimeMs();
     pipelineStepMs_ = stepMs > 0.0 ? stepMs : 0.0;
+    pipelineRefreshMs_ = opts.refreshHz > 0.0 ? 1000.0 / opts.refreshHz : 0.0;
     pipelineRun_ = PipelineRun{};
+    pipelineRun_.frameMs.reserve(static_cast<std::size_t>(frames));
     headlessPipeline_ = true;
     running_ = true;
 
@@ -94,6 +96,9 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
     const double t0 = util::currentTimeMs();
     int n = 0;
     while (n < frames && running_ && !bro::util::interrupted()) {
+        // (A frame's time is its start to the next's, as the screen sees it: its work,
+        // its present and the wait for the vblank it is paced to.)
+        const double frameStart = util::currentTimeMs();
         windowedFrame();
         ++n;
         // Stepped, each frame's raster lands before the next frame, as on a
@@ -105,6 +110,7 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
         if (pipelineStepMs_ > 0.0 && framePresenter_) {
             while (framePresenter_->isRasterBusyOrRequested()) framePresenter_->waitForRaster(100.0);
         }
+        pipelineRun_.frameMs.push_back(util::currentTimeMs() - frameStart);
     }
 
     // Leave the raster worker idle: what runs next (the script, advanceTime,
@@ -141,10 +147,11 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
         ++pipelineRun_.presented;
     }
     if (pipelineStepMs_ <= 0.0) {
-        // A FIFO swapchain blocks the present until the next vblank.
+        // A FIFO swapchain blocks the present until the next vblank (unpaced, as with
+        // vsync off, it goes out at once).
         const double now = util::currentTimeMs();
-        const double next = pipelineVblankMs_ + kHeadlessRefreshMs;
-        if (next > now) {
+        const double next = pipelineVblankMs_ + pipelineRefreshMs_;
+        if (pipelineRefreshMs_ > 0.0 && next > now) {
             std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>((next - now) * 1000.0)));
             pipelineVblankMs_ = next;
         } else {
@@ -152,7 +159,8 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
         }
         ++pipelineVblankSeq_;
         if (frameTrace_) {
-            frameTrace_->notePresentation(frameNumber_, pipelineVblankMs_, pipelineVblankSeq_, kHeadlessRefreshMs);
+            frameTrace_->notePresentation(frameNumber_, pipelineVblankMs_, pipelineVblankSeq_,
+                                          pipelineRefreshMs_ > 0.0 ? pipelineRefreshMs_ : kHeadlessRefreshMs);
         }
         if (audioTimeline_) {
             audioTimeline_->notePresentation(frameNumber_, pipelineVblankMs_);

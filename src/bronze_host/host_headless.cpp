@@ -252,9 +252,13 @@ void installHeadlessGlobals(engine::Engine& engine) {
         [&engine](Value, std::span<const Value> a) -> Value {
             const int n = a.empty() ? 1 : satCast<int>(ev::toDouble(a[0]));
             engine::Engine::PipelineRunOptions opts;
+            bool times = false;
             if (a.size() > 1 && ev::isObject(a[1])) {
                 const Value s = ev::getProperty(a[1], "stepMs");
                 if (!ev::isUndefined(s)) opts.stepMs = ev::toDouble(s);
+                const Value hz = ev::getProperty(a[1], "refreshHz");
+                if (!ev::isUndefined(hz)) opts.refreshHz = std::max(0.0, ev::toDouble(hz));
+                times = ev::toBool(ev::getProperty(a[1], "times"));
                 const Value ra = ev::getProperty(a[1], "realAudio");
                 if (!ev::isUndefined(ra)) opts.realAudio = ev::toBool(ra);
                 const Value al = ev::getProperty(a[1], "audioLatencyMs");
@@ -287,6 +291,31 @@ void installHeadlessGlobals(engine::Engine& engine) {
             o.set(ev::setProperty(o.get(), "presented", ev::fromDouble(run.presented)));
             o.set(ev::setProperty(o.get(), "held", ev::fromDouble(run.held)));
             o.set(ev::setProperty(o.get(), "wallMs", ev::fromDouble(run.wallMs)));
+            // Each frame's wall time, start to start, as the screen sees it.
+            std::vector<double> sorted = run.frameMs;
+            std::sort(sorted.begin(), sorted.end());
+            const auto at = [&](double f) {
+                return sorted.empty() ? 0.0 : sorted[static_cast<std::size_t>(f * static_cast<double>(sorted.size() - 1))];
+            };
+            double sum = 0.0;
+            for (double ms : sorted) sum += ms;
+            const double period = opts.refreshHz > 0.0 ? 1000.0 / opts.refreshHz : 0.0;
+            int missed = 0;  // frames longer than a refresh and a half: a vblank missed
+            for (double ms : sorted) missed += period > 0.0 && ms > 1.5 * period ? 1 : 0;
+            ev::Persistent f(ev::createObject());
+            f.set(ev::setProperty(f.get(), "mean", ev::fromDouble(sorted.empty() ? 0.0 : sum / static_cast<double>(sorted.size()))));
+            f.set(ev::setProperty(f.get(), "median", ev::fromDouble(at(0.5))));
+            f.set(ev::setProperty(f.get(), "p90", ev::fromDouble(at(0.9))));
+            f.set(ev::setProperty(f.get(), "p99", ev::fromDouble(at(0.99))));
+            f.set(ev::setProperty(f.get(), "max", ev::fromDouble(sorted.empty() ? 0.0 : sorted.back())));
+            f.set(ev::setProperty(f.get(), "missed", ev::fromDouble(missed)));
+            o.set(ev::setProperty(o.get(), "frameMs", f.get()));
+            if (times) {
+                ev::Persistent list(ev::createTypedArray(ev::elements::Float64, static_cast<uint32_t>(run.frameMs.size())));
+                ev::fillTypedArray(list.get(), std::span<const uint8_t>(
+                    reinterpret_cast<const uint8_t*>(run.frameMs.data()), run.frameMs.size() * sizeof(double)));
+                o.set(ev::setProperty(o.get(), "times", list.get()));
+            }
             return o.get();
         }, 2, "runFrames"));
 

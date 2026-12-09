@@ -49,7 +49,7 @@ These are the test harness, the developer driving the app, not the app's own act
 | `advanceTime(ms)` | Advance virtual time by N milliseconds (fires timers, rAF callbacks, and pending JS jobs) |
 | `sleep(ms)` | Alias for `advanceTime` |
 | `advanceRealtime(steps [, { targetHz, maxDtMs, minWallMs }])` | Pace N real-time-synced steps (default `steps = 1`, `targetHz = 60`, `maxDtMs = 50`, `minWallMs = 1000 / targetHz`), sleeping remaining frame time and pumping network + `BRO_CONTROL` requests; returns `{ steps, wallMs, simMs }`. |
-| `runFrames(n, { stepMs }?)` | Run `n` frames of the windowed frame loop itself (layout and raster threads, offscreen present, idle holds), in real time or, with `stepMs`, on a stepped clock. Returns `{ frames, presented, held, wallMs }`. See "The windowed pipeline" below. |
+| `runFrames(n, { stepMs, refreshHz, times }?)` | Run `n` frames of the windowed frame loop itself (layout and raster threads, offscreen present, idle holds), in real time (paced like a `refreshHz` swapchain, default 60; 0 unpaced) or, with `stepMs`, on a stepped clock. Returns `{ frames, presented, held, wallMs, frameMs }` (`frameMs`: each frame's wall time start to start, `{ mean, median, p90, p99, max, missed }`), and `times` (each frame's) with `times: true`. See "The windowed pipeline" below. |
 | `wallSleep(ms)` | Block for N milliseconds of *real* wall-clock time without advancing virtual time. Gives real threads (network, child process, mic) time to produce work; pair it with `advanceTime()` to deliver that work into JS (see "Waiting in scripts" below). |
 | `flush()` | Force layout recalculation (called automatically after `advanceTime`). Image decodes run off the page thread ([image-api.js](image-api.js)) as in a window: a flush settles the loads whose decodes have finished (natural size, `complete`, the `load` event queued as a task) and a frame paints the gap for the rest, so after `img.src = p` wait for `load`, `waitForImages()` or `perf.settle()` (its `images` kind) before using the image. A capture (`screenshot`, `getPixel`, `frameImage`) waits for the pictures it paints. `advanceTime`'s own per-step flushes leave the 3D scenes' render pending: it is drawn when the clock moves on (the next step), by a capture, or before a read of what a render drew (`perf.gpuFrameMs()`, `plantStats()`, `grassStats()`), so `advanceTime(50); frameImage()` draws the scene once, for the frame captured, not four times. A `flush()` you call draws them at once: after `advanceTime` it is a second render of the same frame, so leave it out of a loop that captures. |
 | `waitForImages(timeoutMs?)` | Wait (at most `timeoutMs`, default 10 s) for the image decodes in flight and settle them as the frame after they finish does: natural size, `complete`, the `load` / `error` event queued as a task, `decode()` and `createImageBitmap` promises; then lay out. Returns true when none is left decoding. The clock does not move. |
@@ -502,11 +502,16 @@ presenter's offscreen target instead of a swapchain:
 | Call | Clock |
 |------|-------|
 | `runFrames(600)` | Real time: the frame clock is the wall clock, a frame with nothing new is held and the loop waits for work as a window's does (input, a wake, the next timer, at most 16 ms), and a presented frame is paced like a 60 Hz FIFO swapchain. 600 frames take about 10 s. |
+| `runFrames(600, { refreshHz: 144, times: true })` | Real time paced like a 144 Hz display's FIFO swapchain (`refreshHz: 0`: not paced, as with vsync off: each frame presents at once and starts the next). This is how to measure what a window would show: the page's own frames (its rAF, its `bro.dynamics` step on its thread, the layout and raster threads, the present) at the display's rate, in wall time. |
 | `runFrames(3000, { stepMs: 16 })` | Stepped: the clock moves 16 ms a frame and nothing waits on the wall clock, so thousands of frames run in seconds. Held frames are still held; they just do not wait. Each frame's layout and raster land before the next frame starts, so what a run records and rasters is the same on a fast machine and a slow one. |
 | `runFrames(90, { realAudio: true, audioLatencyMs: 12, recordDir: '/tmp/av' })` | Real-time with the Null realtime audio thread at a chosen simulated playout latency and inline AV recording (`frames/`, ear-aligned `audio.wav`, oscilloscope `contact.png`, `timeline.json`, `summary.txt`). Optional `recordScale` (default `0.5`) and `gpuLatencyMs`. The first such call replaces the audio engine, so audio nodes made before it are lost: open it (`runFrames(1, { realAudio: true })`) before the page makes any. Later calls with the same latency keep the device and its streams; a different latency reopens it. |
 
-It returns `{ frames, presented, held, wallMs }`: how many frames ran, were
-presented, and were held unchanged. The first call starts the pipeline (the
+It returns `{ frames, presented, held, wallMs, frameMs }`: how many frames ran,
+were presented, and were held unchanged, the run's wall time, and its frames'
+wall times, each from its start to the next's (its work, its present and the
+wait for its vblank): `{ mean, median, p90, p99, max, missed }`, `missed` the
+frames longer than a refresh and a half. `times: true` adds `times`, a
+Float64Array of each frame's. The first call starts the pipeline (the
 event loop over the hidden window, the layout and raster threads, the
 audio-inference worker, the source watcher) and it stays up until exit.
 Between calls it is idle, so input functions, `advanceTime()`, `flush()` and
