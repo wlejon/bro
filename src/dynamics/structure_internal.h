@@ -311,6 +311,7 @@ struct Structure::Impl : StructurePlan {
     int tick = 0;
     int pieceCount = 0;
     bool unsettled = false;
+    bool toWeigh = false;   // after() found its weight due to be sent (Structure::weighNow)
     std::uint32_t stamp = 0;
 
     // Scratch.

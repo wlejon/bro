@@ -524,7 +524,7 @@ void Structure::after(float dt) {
         s.squeeze(s.pressedOver);
         s.flushFractures(!s.gone.empty());
         if (s.unsettled) {
-            s.unsettled = s.weigh(false);
+            s.toWeigh = true;
         } else {
             for (Cell& c : s.cells) c.pressed = 0;
         }
@@ -560,6 +560,15 @@ void Structure::after(float dt) {
         s.pressedOver = 0;
     }
     s.report();
+}
+
+bool Structure::weighDue() const { return impl_->toWeigh; }
+
+void Structure::weighNow() {
+    Impl& s = *impl_;
+    if (!s.toWeigh) return;
+    s.toWeigh = false;
+    s.unsettled = s.weigh(false);
 }
 
 void Structure::clear() {

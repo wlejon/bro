@@ -276,6 +276,7 @@ struct World::Impl {
     std::vector<Touch> touched;
     std::vector<Hit> hits;
     std::vector<Awake> awake;
+    std::vector<Structure*> weighing;  // step()'s: the structures whose weight is due
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
     int workerCount = 1;

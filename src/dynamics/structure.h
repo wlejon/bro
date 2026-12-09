@@ -242,6 +242,10 @@ public:
     std::shared_ptr<const snap_detail::StructureSnap> snapshot() const;
     bool meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]);
     void after(float dt);
+    // Its weight sent to the ground, when after() found it due: its own cells and joints
+    // only, so the world weighs every structure due at once, each on a thread of its own.
+    bool weighDue() const;
+    void weighNow();
     // Takes every body of it out of the world.
     void clear();
 

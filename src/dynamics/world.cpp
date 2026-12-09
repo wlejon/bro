@@ -5,6 +5,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <future>
 
 namespace bro::dynamics {
 
@@ -498,6 +499,26 @@ void World::stepNow(float dt, int substeps) {
     const auto t2 = std::chrono::steady_clock::now();
     for (auto& s : impl_->structures) {
         if (s) s->after(dt);
+    }
+    // The structures whose weight is due are weighed at once: each only its own cells and
+    // joints. (The first on this thread, the rest each on a thread of the system's pool.)
+    {
+        std::vector<Structure*>& due = impl_->weighing;
+        due.clear();
+        for (auto& s : impl_->structures) {
+            if (s && s->weighDue()) due.push_back(s.get());
+        }
+        if (due.size() == 1) {
+            due[0]->weighNow();
+        } else if (due.size() > 1) {
+            std::vector<std::future<void>> rest;
+            rest.reserve(due.size() - 1);
+            for (std::size_t i = 1; i < due.size(); i++) {
+                rest.push_back(std::async(std::launch::async, [s = due[i]] { s->weighNow(); }));
+            }
+            due[0]->weighNow();
+            for (auto& f : rest) f.get();
+        }
     }
     const auto t3 = std::chrono::steady_clock::now();
     using Ms = std::chrono::duration<double, std::milli>;
