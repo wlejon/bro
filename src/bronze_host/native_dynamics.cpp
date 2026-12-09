@@ -221,7 +221,7 @@ HostDynamicsWorld::HostDynamicsWorld(std::optional<ev::Value> options) {
         ev::Value g = ev::getProperty(op.get(), "gravity");
         if (ev::toBool(g)) setGravity(g);
         ev::Value w = ev::getProperty(op.get(), "workers");
-        if (!ev::isUndefined(w)) setWorkers(static_cast<int32_t>(ev::toDouble(w)));
+        if (!ev::isUndefined(w)) setWorkers(w);
     }
 }
 
@@ -264,8 +264,21 @@ void HostDynamicsWorld::hitSpeedSet(double speed) noexcept {
     if (World* w = worldOf(worldId)) w->setHitSpeed(static_cast<float>(speed));
 }
 
-void HostDynamicsWorld::setWorkers(int32_t n) noexcept {
-    if (World* w = worldOf(worldId)) w->setWorkers(n);
+void HostDynamicsWorld::setWorkers(ev::Value n) noexcept {
+    World* w = worldOf(worldId);
+    if (!w) return;
+    if (ev::isUndefined(n) || ev::isNull(n)) {
+        w->setWorkers(0);
+        return;
+    }
+    if (ev::isString(n)) {
+        if (ev::toUtf8(n) == "auto") {
+            w->setWorkers(0);
+            return;
+        }
+    }
+    const double d = ev::toDouble(n);
+    w->setWorkers(std::isfinite(d) ? static_cast<int32_t>(d) : 0);
 }
 
 void HostDynamicsWorld::step(double dt, double substeps) noexcept {
@@ -452,6 +465,7 @@ ev::Value HostDynamicsWorld::countsGet() {
     o.set("bodies", static_cast<double>(c.bodies));
     o.set("joints", static_cast<double>(c.joints));
     o.set("awake", static_cast<double>(c.awake));
+    o.set("workers", static_cast<double>(c.workers));
     o.set("stepMs", static_cast<double>(c.stepMs));
     o.set("beforeMs", static_cast<double>(c.beforeMs));
     o.set("solveMs", static_cast<double>(c.solveMs));
@@ -562,6 +576,13 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::updateInstanceTable>("updateInstanceTable")
         .method<&W::setInstanceActive>("setInstanceActive")
         .method<&W::syncInstances>("syncInstances")
+        .prop<&W::snapshotStatsGet>("snapshotStats")
+        .method<&W::poseSnapshot>("poseSnapshot")
+        .method<&W::raycastSnapshot>("raycastSnapshot")
+        .method<&W::raycastBatchSnapshot>("raycastBatchSnapshot")
+        .method<&W::queryInstanceTable>("queryInstanceTable")
+        .method<&W::awakeInstanceOverlaps>("awakeInstanceOverlaps")
+        .method<&W::harvestDebris>("harvestDebris")
         .method<&W::setFrame>("setFrame")
         .method<&W::addGravityZone>("addGravityZone")
         .method<&W::updateGravityZone>("updateGravityZone")

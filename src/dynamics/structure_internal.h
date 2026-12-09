@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dynamics/structure.h"
+#include "world_snapshot.h"
 
 #include <algorithm>
 #include <cmath>
@@ -309,6 +310,8 @@ struct Structure::Impl : StructurePlan {
     std::vector<std::pair<float, std::uint32_t>> nearAll;  // a dent's cells within its widest, nearest first
     std::vector<Press> pressScratch;
     std::mutex meetMutex;
+    mutable std::shared_ptr<const snap_detail::StructureSnap> cachedSnap;
+    mutable std::int64_t cachedSnapKey = -1;
 
     Impl(World& w, std::uint32_t i, const StructurePlan& plan);
 

@@ -18,8 +18,9 @@
  */
 
 /**
- * @param {{gravity?: number[], workers?: number}} [options]  gravity defaults to [0, -9.81, 0];
- *   `workers` is how many threads a step solves on (World.setWorkers)
+ * @param {{gravity?: number[], workers?: number|'auto'}} [options]  gravity defaults to [0, -9.81, 0];
+ *   `workers` is how many threads a step solves on (`'auto'` or `0` selects hardware cores,
+ *   deterministic bit-for-bit across worker counts; default 1)
  * @returns {World}
  *
  * @example
@@ -38,7 +39,7 @@ class World {
     /** @param {number[]} g */
     setGravity(g) {}
 
-    /** The threads a step solves on. @param {number} n */
+    /** The threads a step solves on (`1..16`, or `'auto'` / `0` for hardware cores). @param {number|'auto'} n */
     setWorkers(n) {}
 
     /** The fastest a body moves (m/s, 400 unless set). @type {number} write only */
@@ -61,6 +62,8 @@ class World {
      *   layers      bit set of the layers it is on (default 1)
      *   mask        bit set of the layers it touches (default all): two bodies
      *               touch when each one's mask holds a layer of the other
+     *   sleepThreshold  optional m/s speed threshold (> 0 overrides Box3D's default so debris settles faster)
+     *   events      whether contact/hit events are reported for this body (default true; false saves overhead on bulk rubble)
      *   material    optional physical audio material name (e.g. 'concrete', 'steel', 'wood')
      *               used automatically when the world is bound via `bro.audio.bindWorld(w)`
      *
@@ -68,7 +71,7 @@ class World {
      *          friction?: number, restitution?: number, velocity?: number[], angular?: number[],
      *          linearDamping?: number, angularDamping?: number, gravityScale?: number,
      *          kinematic?: boolean, bullet?: boolean, planar?: boolean,
-     *          layers?: number, mask?: number, material?: string}} o
+     *          layers?: number, mask?: number, sleepThreshold?: number, events?: boolean, material?: string}} o
      * @returns {number} the body
      */
     addBox(o) {}
@@ -459,7 +462,7 @@ class World {
      * holding members that something nears, blows struck), the solve
      * (`solveMs`: Box3D's step and its events) and the structures' work after
      * it (`afterMs`: weighing, breaking). Cheap: read it every step.
-     * @type {{bodies: number, joints: number, awake: number, stepMs: number,
+     * @type {{bodies: number, joints: number, awake: number, workers: number, stepMs: number,
      *         beforeMs: number, solveMs: number, afterMs: number}}
      */
     get counts() {}

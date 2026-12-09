@@ -340,14 +340,25 @@ StructureCounts Structure::counts() const {
 void Structure::before(float dt, const std::vector<Awake>& awake) {
     Impl& s = *impl_;
     s.tick++;
-    for (const Awake& a : awake) {
-        if (s.memberOf(a.body) >= 0) continue;
-        V3 mn = from(a.min), mx = from(a.max);
-        // Where it will be in two steps, and half a metre about that.
-        const V3 travel = from(a.velocity) * (2.0f * dt);
-        mn = mn + V3{std::min(travel.x, 0.0f) - 0.5f, std::min(travel.y, 0.0f) - 0.5f, std::min(travel.z, 0.0f) - 0.5f};
-        mx = mx + V3{std::max(travel.x, 0.0f) + 0.5f, std::max(travel.y, 0.0f) + 0.5f, std::max(travel.z, 0.0f) + 0.5f};
-        s.holdAbout(mn, mx);
+    float sMin[3], sMax[3];
+    if (standingBounds(sMin, sMax)) {
+        const float twoDt = 2.0f * dt;
+        for (const Awake& a : awake) {
+            const float tx = a.velocity[0] * twoDt;
+            const float ty = a.velocity[1] * twoDt;
+            const float tz = a.velocity[2] * twoDt;
+            const float mnX = a.min[0] + std::min(tx, 0.0f) - 0.5f;
+            const float mxX = a.max[0] + std::max(tx, 0.0f) + 0.5f;
+            if (mxX < sMin[0] || mnX > sMax[0]) continue;
+            const float mnZ = a.min[2] + std::min(tz, 0.0f) - 0.5f;
+            const float mxZ = a.max[2] + std::max(tz, 0.0f) + 0.5f;
+            if (mxZ < sMin[2] || mnZ > sMax[2]) continue;
+            const float mnY = a.min[1] + std::min(ty, 0.0f) - 0.5f;
+            const float mxY = a.max[1] + std::max(ty, 0.0f) + 0.5f;
+            if (mxY < sMin[1] || mnY > sMax[1]) continue;
+            if (s.memberOf(a.body) >= 0) continue;
+            s.holdAbout(V3{mnX, mnY, mnZ}, V3{mxX, mxY, mxZ});
+        }
     }
     for (std::size_t i = 0; i < s.held.size();) {
         Member& m = s.members[s.held[i]];
@@ -369,6 +380,75 @@ void Structure::before(float dt, const std::vector<Awake>& awake) {
 void Structure::holdBox(const float min[3], const float max[3]) { impl_->holdAbout(from(min), from(max)); }
 
 std::uint32_t Structure::layers() const { return impl_->layers; }
+
+bool Structure::standingBounds(float min[3], float max[3]) const noexcept {
+    const Impl& s = *impl_;
+    if (s.standing <= 0 || s.lo.x > s.hi.x) return false;
+    const float pad = s.deepest + 0.1f;
+    min[0] = s.lo.x - pad; min[1] = s.lo.y - pad; min[2] = s.lo.z - pad;
+    max[0] = s.hi.x + pad; max[1] = s.hi.y + pad; max[2] = s.hi.z + pad;
+    return true;
+}
+
+std::shared_ptr<const snap_detail::StructureSnap> Structure::snapshot() const {
+    const Impl& s = *impl_;
+    const std::int64_t key =
+        (static_cast<std::int64_t>(s.standing) << 36) ^
+        (static_cast<std::int64_t>(s.dentEdits) << 18) ^
+        (static_cast<std::int64_t>(s.openings.size()) << 2) ^
+        ((!s.sinking.empty() || !s.bentNow.empty()) ? (static_cast<std::int64_t>(s.tick) << 48) : 0);
+    if (s.cachedSnap && s.cachedSnapKey == key) return s.cachedSnap;
+
+    auto snap = std::make_shared<snap_detail::StructureSnap>();
+    snap->structureIndex = s.index;
+    snap->layers = s.layers;
+    if (!standingBounds(snap->lo, snap->hi)) {
+        s.cachedSnap = snap;
+        s.cachedSnapKey = key;
+        return snap;
+    }
+    snap->members.reserve(s.members.size());
+    snap->boxes.reserve(static_cast<std::size_t>(std::max(0, s.standing)));
+    std::vector<LocalBox> carved;
+    for (const Member& m : s.members) {
+        if (m.standing < 1) continue;
+        snap_detail::StructureSnap::Member ms;
+        to(ms.c, m.c);
+        ms.q[0] = m.q.x; ms.q[1] = m.q.y; ms.q[2] = m.q.z; ms.q[3] = m.q.w;
+        ms.h[0] = m.h[0]; ms.h[1] = m.h[1]; ms.h[2] = m.h[2];
+        const float pad = m.bent ? s.deepest + 0.1f : 0.05f;
+        ms.min[0] = m.min.x - pad; ms.min[1] = m.min.y - pad; ms.min[2] = m.min.z - pad;
+        ms.max[0] = m.max.x + pad; ms.max[1] = m.max.y + pad; ms.max[2] = m.max.z + pad;
+        ms.box0 = static_cast<std::uint32_t>(snap->boxes.size());
+        const Q in = conj(m.q);
+        for (int i = 0; i < m.cells; ++i) {
+            const std::uint32_t c = m.cell0 + static_cast<std::uint32_t>(i);
+            if (s.cells[c].piece != kStanding) continue;
+            if (m.openings.empty()) {
+                snap_detail::StructureSnap::CellBox cb;
+                cb.cell = c;
+                const V3 lc = rot(in, s.at(c) - m.c);
+                to(cb.c, lc);
+                cb.h[0] = s.cells[c].h[0]; cb.h[1] = s.cells[c].h[1]; cb.h[2] = s.cells[c].h[2];
+                snap->boxes.push_back(cb);
+            } else {
+                s.solid(c, carved);
+                for (const LocalBox& b : carved) {
+                    snap_detail::StructureSnap::CellBox cb;
+                    cb.cell = c;
+                    to(cb.c, b.c);
+                    cb.h[0] = b.h[0]; cb.h[1] = b.h[1]; cb.h[2] = b.h[2];
+                    snap->boxes.push_back(cb);
+                }
+            }
+        }
+        ms.boxN = static_cast<std::uint32_t>(snap->boxes.size()) - ms.box0;
+        if (ms.boxN > 0) snap->members.push_back(ms);
+    }
+    s.cachedSnap = snap;
+    s.cachedSnapKey = key;
+    return snap;
+}
 
 bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]) {
     Impl& s = *impl_;

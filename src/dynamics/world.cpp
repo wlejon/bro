@@ -43,9 +43,17 @@ void World::setGravity(float x, float y, float z) {
     impl_->baseGravity[2] = z;
     if (!impl_->customForcesActive) b3World_SetGravity(impl_->world, b3Vec3{x, y, z});
 }
+int World::autoWorkerCount() noexcept {
+    const unsigned hw = std::thread::hardware_concurrency();
+    return std::clamp<int>(static_cast<int>(hw / 2u), 2, 12);
+}
+
 void World::setMaxSpeed(float speed) { b3World_SetMaximumLinearSpeed(impl_->world, speed); }
 void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world, speed); }
-void World::setWorkers(int workers) { b3World_SetWorkerCount(impl_->world, std::clamp(workers, 1, 16)); }
+void World::setWorkers(int workers) {
+    impl_->workerCount = workers <= 0 ? autoWorkerCount() : std::clamp(workers, 1, 16);
+    b3World_SetWorkerCount(impl_->world, impl_->workerCount);
+}
 
 std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeight) {
     if (!(radius > 0.0f) || !(halfHeight >= 0.0f)) return kWorld;
@@ -57,6 +65,9 @@ std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeigh
     b3CreateCapsuleShape(id, &sd, &c);
     impl_->bodies[slot].shape = BodyShape::Capsule;
     impl_->bodies[slot].extentSize = 2.0f * (radius + halfHeight);
+    impl_->bodies[slot].snapGeom = 3;
+    impl_->bodies[slot].localRadius = radius;
+    impl_->bodies[slot].localHalfHeight = halfHeight;
     return slot;
 }
 
@@ -157,6 +168,10 @@ std::uint32_t World::addBox(const BodyDesc& d, const float half[3]) {
     const b3BoxHull hull = b3MakeBoxHull(half[0], half[1], half[2]);
     b3CreateHullShape(id, &sd, &hull.base);
     classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
+    impl_->bodies[slot].snapGeom = 1;
+    impl_->bodies[slot].localHalf[0] = half[0];
+    impl_->bodies[slot].localHalf[1] = half[1];
+    impl_->bodies[slot].localHalf[2] = half[2];
     return slot;
 }
 
@@ -186,12 +201,19 @@ std::uint32_t World::addBoxes(const BodyDesc& d, const Part* parts, int count) {
                            0.5f * (box.upperBound.y - box.lowerBound.y),
                            0.5f * (box.upperBound.z - box.lowerBound.z)};
     classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
+    if (count == 1 && parts[0].c[0] == 0.0f && parts[0].c[1] == 0.0f && parts[0].c[2] == 0.0f &&
+        parts[0].q[0] == 0.0f && parts[0].q[1] == 0.0f && parts[0].q[2] == 0.0f) {
+        impl_->bodies[slot].snapGeom = 1;
+        impl_->bodies[slot].localHalf[0] = parts[0].h[0];
+        impl_->bodies[slot].localHalf[1] = parts[0].h[1];
+        impl_->bodies[slot].localHalf[2] = parts[0].h[2];
+    }
     return slot;
 }
 
 void World::bounds(std::uint32_t body, float min[3], float max[3]) const {
     min[0] = min[1] = min[2] = max[0] = max[1] = max[2] = 0.0f;
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     const b3AABB box = b3Body_ComputeAABB(impl_->bodies[body].id);
     put(min, box.lowerBound);
     put(max, box.upperBound);
@@ -199,7 +221,7 @@ void World::bounds(std::uint32_t body, float min[3], float max[3]) const {
 
 void World::pressing(std::uint32_t body, std::vector<Press>& out) const {
     out.clear();
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     const b3BodyId id = impl_->bodies[body].id;
     const int capacity = b3Body_GetContactCapacity(id);
     if (capacity < 1) return;
@@ -240,20 +262,20 @@ void World::gravity(float out[3]) const {
 
 void World::center(std::uint32_t body, float out[3]) const {
     out[0] = out[1] = out[2] = 0.0f;
-    if (hasBody(body)) putPos(out, b3Body_GetWorldCenter(impl_->bodies[body].id));
+    if (impl_->hasValidBody(body)) putPos(out, b3Body_GetWorldCenter(impl_->bodies[body].id));
 }
 
 void World::velocityAt(std::uint32_t body, const float at[3], float out[3]) const {
     out[0] = out[1] = out[2] = 0.0f;
-    if (hasBody(body)) put(out, b3Body_GetWorldPointVelocity(impl_->bodies[body].id, b3Pos{at[0], at[1], at[2]}));
+    if (impl_->hasValidBody(body)) put(out, b3Body_GetWorldPointVelocity(impl_->bodies[body].id, b3Pos{at[0], at[1], at[2]}));
 }
 
 int World::touching(std::uint32_t body) const {
-    return hasBody(body) ? b3Body_GetContactCapacity(impl_->bodies[body].id) : 0;
+    return impl_->hasValidBody(body) ? b3Body_GetContactCapacity(impl_->bodies[body].id) : 0;
 }
 
 bool World::isAwake(std::uint32_t body) const {
-    return hasBody(body) && b3Body_IsAwake(impl_->bodies[body].id);
+    return impl_->hasValidBody(body) && b3Body_IsAwake(impl_->bodies[body].id);
 }
 
 void World::awake(std::vector<Awake>& out) const {
@@ -291,6 +313,7 @@ std::uint32_t World::addStructure(const StructurePlan& plan) {
     while (slot < impl_->structures.size() && impl_->structures[slot]) slot++;
     if (slot == impl_->structures.size()) impl_->structures.emplace_back();
     impl_->structures[slot] = std::make_unique<Structure>(*this, slot, plan);
+    impl_->snapshotDirty = true;
     return slot;
 }
 
@@ -298,6 +321,7 @@ void World::removeStructure(std::uint32_t structure) {
     if (structure >= impl_->structures.size() || !impl_->structures[structure]) return;
     impl_->structures[structure]->clear();
     impl_->structures[structure].reset();
+    impl_->snapshotDirty = true;
 }
 
 Structure* World::structure(std::uint32_t structure) const {
@@ -313,6 +337,8 @@ std::uint32_t World::addSphere(const BodyDesc& d, float radius) {
     b3CreateSphereShape(id, &sd, &s);
     impl_->bodies[slot].shape = BodyShape::Sphere;
     impl_->bodies[slot].extentSize = 2.0f * radius;
+    impl_->bodies[slot].snapGeom = 2;
+    impl_->bodies[slot].localRadius = radius;
     return slot;
 }
 
@@ -330,11 +356,14 @@ void World::removeBody(std::uint32_t body) {
     if (r.heightField) b3DestroyHeightField(r.heightField);
     r.mesh = nullptr;
     r.heightField = nullptr;
+    const bool wasFixed = r.fixed;
     r.alive = false;
     r.id = b3_nullBodyId;
     r.joints.clear();
     impl_->freeBodies.push_back(body);
     impl_->bodyCount--;
+    impl_->snapshotDirty = true;
+    if (wasFixed) impl_->staticSnapDirty = true;
 }
 
 void World::step(float dt, int substeps) {
@@ -386,6 +415,19 @@ bool World::stepping() const { return impl_->inFlight.load(std::memory_order_acq
 
 void World::stepNow(float dt, int substeps) {
     const auto t0 = std::chrono::steady_clock::now();
+    // Advance prevPose for bodies that moved in the previous step (or were created since)
+    // so dual-pose interpolation spans [prevPose, currPose] cleanly with O(moved) work.
+    for (std::uint32_t slot : impl_->prevMovedSlots) {
+        if (slot < impl_->bodies.size() && impl_->bodies[slot].alive) {
+            impl_->bodies[slot].prevPose = impl_->bodies[slot].currPose;
+        }
+    }
+    impl_->prevMovedSlots.clear();
+    for (std::uint32_t slot : impl_->fresh) {
+        if (slot < impl_->bodies.size() && impl_->bodies[slot].alive) {
+            impl_->bodies[slot].prevPose = impl_->bodies[slot].currPose;
+        }
+    }
     if (!impl_->structures.empty()) {
         awake(impl_->awake);
         for (auto& s : impl_->structures) {
@@ -402,6 +444,7 @@ void World::stepNow(float dt, int substeps) {
     impl_->moved.clear();
     const b3BodyEvents be = b3World_GetBodyEvents(impl_->world);
     impl_->moved.reserve(static_cast<std::size_t>(be.moveCount));
+    impl_->prevMovedSlots.reserve(static_cast<std::size_t>(be.moveCount));
     for (int i = 0; i < be.moveCount; i++) {
         const b3BodyMoveEvent& e = be.moveEvents[i];
         if (!e.userData) continue;
@@ -410,6 +453,21 @@ void World::stepNow(float dt, int substeps) {
         m.pose = poseOf(e.transform);
         m.asleep = e.fellAsleep;
         impl_->moved.push_back(m);
+        if (m.body < impl_->bodies.size() && impl_->bodies[m.body].alive) {
+            BodyRec& r = impl_->bodies[m.body];
+            r.currPose.p[0] = e.transform.p.x;
+            r.currPose.p[1] = e.transform.p.y;
+            r.currPose.p[2] = e.transform.p.z;
+            r.currPose.q[0] = e.transform.q.v.x;
+            r.currPose.q[1] = e.transform.q.v.y;
+            r.currPose.q[2] = e.transform.q.v.z;
+            r.currPose.q[3] = e.transform.q.s;
+            if (b3Body_IsValid(r.id)) {
+                put(r.linVel, b3Body_GetLinearVelocity(r.id));
+                put(r.angVel, b3Body_GetAngularVelocity(r.id));
+            }
+            impl_->prevMovedSlots.push_back(m.body);
+        }
     }
     // More went through these than they were made to take.
     impl_->broken.clear();
@@ -450,16 +508,17 @@ void World::stepNow(float dt, int substeps) {
     impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
     impl_->tapStep(dt);
     impl_->steps++;
+    impl_->publishSnapshotNow();
 }
 
 Pose World::pose(std::uint32_t body) const {
-    if (!hasBody(body)) return {};
+    if (!impl_->hasValidBody(body)) return {};
     return poseOf(b3Body_GetTransform(impl_->bodies[body].id));
 }
 
 PoseD World::poseD(std::uint32_t body) const {
     PoseD out;
-    if (!hasBody(body)) return out;
+    if (!impl_->hasValidBody(body)) return out;
     const b3WorldTransform t = b3Body_GetTransform(impl_->bodies[body].id);
     out.p[0] = t.p.x; out.p[1] = t.p.y; out.p[2] = t.p.z;
     out.q[0] = t.q.v.x; out.q[1] = t.q.v.y; out.q[2] = t.q.v.z; out.q[3] = t.q.s;
@@ -467,18 +526,29 @@ PoseD World::poseD(std::uint32_t body) const {
 }
 
 void World::setPose(std::uint32_t body, const Pose& pose) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, quat(pose.q));
+    PoseD pd;
+    pd.p[0] = pose.p[0]; pd.p[1] = pose.p[1]; pd.p[2] = pose.p[2];
+    for (int k = 0; k < 4; ++k) pd.q[k] = pose.q[k];
+    impl_->bodies[body].prevPose = pd;
+    impl_->bodies[body].currPose = pd;
+    impl_->snapshotDirty = true;
+    if (impl_->bodies[body].fixed) impl_->staticSnapDirty = true;
 }
 
 void World::setPoseD(std::uint32_t body, const PoseD& pose) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, quat(pose.q));
+    impl_->bodies[body].prevPose = pose;
+    impl_->bodies[body].currPose = pose;
+    impl_->snapshotDirty = true;
+    if (impl_->bodies[body].fixed) impl_->staticSnapDirty = true;
 }
 
 void World::velocity(std::uint32_t body, float linear[3], float angular[3]) const {
     b3Vec3 v{0, 0, 0}, w{0, 0, 0};
-    if (hasBody(body)) {
+    if (impl_->hasValidBody(body)) {
         v = b3Body_GetLinearVelocity(impl_->bodies[body].id);
         w = b3Body_GetAngularVelocity(impl_->bodies[body].id);
     }
@@ -487,30 +557,30 @@ void World::velocity(std::uint32_t body, float linear[3], float angular[3]) cons
 }
 
 void World::setVelocity(std::uint32_t body, const float linear[3], const float angular[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_SetLinearVelocity(impl_->bodies[body].id, v3(linear));
     b3Body_SetAngularVelocity(impl_->bodies[body].id, v3(angular));
 }
 
 void World::applyImpulse(std::uint32_t body, const float impulse[3], const float at[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_ApplyLinearImpulse(impl_->bodies[body].id, v3(impulse), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyForce(std::uint32_t body, const float force[3], const float at[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_ApplyForce(impl_->bodies[body].id, v3(force), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyTorque(std::uint32_t body, const float torque[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     b3Body_ApplyTorque(impl_->bodies[body].id, v3(torque), true);
 }
 
-float World::mass(std::uint32_t body) const { return hasBody(body) ? b3Body_GetMass(impl_->bodies[body].id) : 0.0f; }
+float World::mass(std::uint32_t body) const { return impl_->hasValidBody(body) ? b3Body_GetMass(impl_->bodies[body].id) : 0.0f; }
 
 void World::moveTo(std::uint32_t body, const Pose& pose, float dt) {
-    if (!hasBody(body) || !(dt > 0.0f)) return;
+    if (!impl_->hasValidBody(body) || !(dt > 0.0f)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
     t.q = quat(pose.q);
@@ -518,7 +588,7 @@ void World::moveTo(std::uint32_t body, const Pose& pose, float dt) {
 }
 
 void World::moveToD(std::uint32_t body, const PoseD& pose, float dt) {
-    if (!hasBody(body) || !(dt > 0.0f)) return;
+    if (!impl_->hasValidBody(body) || !(dt > 0.0f)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
     t.q = quat(pose.q);
@@ -526,11 +596,11 @@ void World::moveToD(std::uint32_t body, const PoseD& pose, float dt) {
 }
 
 void World::wake(std::uint32_t body) {
-    if (hasBody(body)) b3Body_SetAwake(impl_->bodies[body].id, true);
+    if (impl_->hasValidBody(body)) b3Body_SetAwake(impl_->bodies[body].id, true);
 }
 
 void World::setFilter(std::uint32_t body, std::uint32_t layers, std::uint32_t mask) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body)) return;
     world_detail::BodyRec& r = impl_->bodies[body];
     const int n = b3Body_GetShapeCount(r.id);
     std::vector<b3ShapeId> shapes(static_cast<std::size_t>(std::max(0, n)));
@@ -564,7 +634,7 @@ BodyShapeInfo World::bodyShapeInfo(std::uint32_t body) const {
     const BodyRec& r = impl_->bodies[body];
     info.shape = r.shape;
     info.extentSize = r.extentSize;
-    info.mass = r.fixed ? 0.0f : b3Body_GetMass(r.id);
+    info.mass = (r.fixed || !b3Body_IsValid(r.id)) ? 0.0f : b3Body_GetMass(r.id);
     return info;
 }
 
@@ -656,156 +726,6 @@ void World::activeContacts(std::vector<ContactState>& out) const {
 
 void World::reportHit(const Hit& hit) { impl_->hits.push_back(hit); }
 
-namespace {
-
-struct MoverPlanes {
-    b3Pos origin;
-    std::vector<b3CollisionPlane> planes;
-    std::vector<MoverPlaneD> out;
-};
-
-bool gatherMoverPlanes(b3ShapeId shape, const b3PlaneResult* res, int count, void* context) {
-    auto* g = static_cast<MoverPlanes*>(context);
-    void* u = b3Body_GetUserData(b3Shape_GetBody(shape));
-    const std::uint32_t body = u ? world_detail::slotOf(u) : 0xFFFFFFFFu;
-    for (int i = 0; i < count && g->planes.size() < 64; i++) {
-        g->planes.push_back(b3CollisionPlane{res[i].plane, FLT_MAX, 0.0f, true});
-        MoverPlaneD p;
-        put(p.normal, res[i].plane.normal);
-        p.point[0] = g->origin.x + static_cast<double>(res[i].point.x);
-        p.point[1] = g->origin.y + static_cast<double>(res[i].point.y);
-        p.point[2] = g->origin.z + static_cast<double>(res[i].point.z);
-        p.body = body;
-        g->out.push_back(p);
-    }
-    return true;
-}
-
-// How far beyond its radius a mover counts what it touches.
-constexpr float kMoverSkin = 0.02f;
-
-b3Capsule toB3(const Capsule& c) {
-    return b3Capsule{b3Vec3{c.a[0], c.a[1], c.a[2]}, b3Vec3{c.b[0], c.b[1], c.b[2]}, c.radius};
-}
-
-void capsuleSweptBounds(const double pos[3], const Capsule& c, const double trans[3],
-                        double pad, double mn[3], double mx[3]) {
-    const double r = static_cast<double>(c.radius) + pad;
-    for (int k = 0; k < 3; ++k) {
-        const double lo0 = pos[k] + std::min<double>(c.a[k], c.b[k]);
-        const double hi0 = pos[k] + std::max<double>(c.a[k], c.b[k]);
-        const double lo1 = lo0 + (trans ? trans[k] : 0.0);
-        const double hi1 = hi0 + (trans ? trans[k] : 0.0);
-        mn[k] = std::min(lo0, lo1) - r;
-        mx[k] = std::max(hi0, hi1) + r;
-    }
-}
-
-}  // namespace
-
-std::vector<MoverPlane> World::collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const {
-    const double p[3] = {position[0], position[1], position[2]};
-    const auto res = collideCapsuleD(p, c, mask);
-    std::vector<MoverPlane> out;
-    out.reserve(res.size());
-    for (const auto& mp : res) {
-        MoverPlane f;
-        f.normal[0] = mp.normal[0]; f.normal[1] = mp.normal[1]; f.normal[2] = mp.normal[2];
-        f.point[0] = static_cast<float>(mp.point[0]);
-        f.point[1] = static_cast<float>(mp.point[1]);
-        f.point[2] = static_cast<float>(mp.point[2]);
-        f.body = mp.body;
-        out.push_back(f);
-    }
-    return out;
-}
-
-std::vector<MoverPlaneD> World::collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const {
-    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
-        double mn[3], mx[3];
-        capsuleSweptBounds(position, c, nullptr, 0.25, mn, mx);
-        impl_->ensureBridgesForAABB(mn, mx, mask);
-        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
-    }
-    b3QueryFilter f = b3DefaultQueryFilter();
-    f.maskBits = mask;
-    b3Capsule cap = toB3(c);
-    cap.radius += kMoverSkin;
-    MoverPlanes g{b3Pos{position[0], position[1], position[2]}, {}, {}};
-    b3World_CollideMover(impl_->world, g.origin, &cap, f, gatherMoverPlanes, &g);
-    return std::move(g.out);
-}
-
-MoveResult World::moveCapsule(const float position[3], const Capsule& c, const float translation[3],
-                              const float velocity[3], std::uint32_t mask, int iterations) const {
-    const double p[3] = {position[0], position[1], position[2]};
-    const double tr[3] = {translation[0], translation[1], translation[2]};
-    const MoveResultD r = moveCapsuleD(p, c, tr, velocity, mask, iterations);
-    MoveResult out;
-    out.position[0] = static_cast<float>(r.position[0]);
-    out.position[1] = static_cast<float>(r.position[1]);
-    out.position[2] = static_cast<float>(r.position[2]);
-    out.velocity[0] = r.velocity[0];
-    out.velocity[1] = r.velocity[1];
-    out.velocity[2] = r.velocity[2];
-    out.planes.reserve(r.planes.size());
-    for (const auto& mp : r.planes) {
-        MoverPlane f;
-        f.normal[0] = mp.normal[0]; f.normal[1] = mp.normal[1]; f.normal[2] = mp.normal[2];
-        f.point[0] = static_cast<float>(mp.point[0]);
-        f.point[1] = static_cast<float>(mp.point[1]);
-        f.point[2] = static_cast<float>(mp.point[2]);
-        f.body = mp.body;
-        out.planes.push_back(f);
-    }
-    return out;
-}
-
-MoveResultD World::moveCapsuleD(const double position[3], const Capsule& c, const double translation[3],
-                                const float velocity[3], std::uint32_t mask, int iterations) const {
-    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
-        double mn[3], mx[3];
-        capsuleSweptBounds(position, c, translation, 0.5, mn, mx);
-        impl_->ensureBridgesForAABB(mn, mx, mask);
-        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
-    }
-    MoveResultD out;
-    b3QueryFilter f = b3DefaultQueryFilter();
-    f.maskBits = mask;
-    const b3Capsule cap = toB3(c);
-    b3Pos pos{position[0], position[1], position[2]};
-    const b3Pos target{pos.x + translation[0], pos.y + translation[1], pos.z + translation[2]};
-    MoverPlanes g{pos, {}, {}};
-    for (int it = 0; it < std::max(1, iterations); it++) {
-        g.origin = pos;
-        g.planes.clear();
-        g.out.clear();
-        b3World_CollideMover(impl_->world, pos, &cap, f, gatherMoverPlanes, &g);
-        const b3Vec3 want{static_cast<float>(target.x - pos.x), static_cast<float>(target.y - pos.y),
-                          static_cast<float>(target.z - pos.z)};
-        const b3PlaneSolverResult solved = b3SolvePlanes(want, g.planes.data(), static_cast<int>(g.planes.size()));
-        const float fraction = b3World_CastMover(impl_->world, pos, &cap, solved.delta, f, nullptr, nullptr);
-        const b3Vec3 d{solved.delta.x * fraction, solved.delta.y * fraction, solved.delta.z * fraction};
-        pos = b3Pos{pos.x + d.x, pos.y + d.y, pos.z + d.z};
-        if (d.x * d.x + d.y * d.y + d.z * d.z < 1e-4f) break;
-    }
-    b3Capsule skin = cap;
-    skin.radius += kMoverSkin;
-    g.origin = pos;
-    g.planes.clear();
-    g.out.clear();
-    b3World_CollideMover(impl_->world, pos, &skin, f, gatherMoverPlanes, &g);
-    b3Vec3 v{velocity[0], velocity[1], velocity[2]};
-    for (const b3CollisionPlane& p : g.planes) {
-        const float into = std::min(0.0f, b3Dot(v, p.plane.normal));
-        v = b3Vec3{v.x - into * p.plane.normal.x, v.y - into * p.plane.normal.y, v.z - into * p.plane.normal.z};
-    }
-    out.position[0] = pos.x; out.position[1] = pos.y; out.position[2] = pos.z;
-    put(out.velocity, v);
-    out.planes = std::move(g.out);
-    return out;
-}
-
 void World::fixedTriangles(std::uint32_t mask, std::vector<float>& xyz, std::vector<std::uint32_t>& indices) const {
     std::vector<b3ShapeId> shapes;
     for (const BodyRec& r : impl_->bodies) {
@@ -873,6 +793,7 @@ Counts World::counts() const {
     c.bodies = impl_->bodyCount;
     c.joints = impl_->jointCount;
     c.awake = b3World_GetAwakeBodyCount(impl_->world);
+    c.workers = impl_->workerCount;
     c.stepMs = impl_->stepMs;
     c.beforeMs = impl_->beforeMs;
     c.solveMs = impl_->solveMs;

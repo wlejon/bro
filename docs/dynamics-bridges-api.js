@@ -153,6 +153,44 @@ class World {
     setInstanceActive(body, index, active) {}
 
     /**
+     * Queries active instance indices in an `InstanceTable` overlapping either an AABB
+     * (`{ min, max }` or `[minX, minY, minZ, maxX, maxY, maxZ]`) or a sphere (`center`, `radius`).
+     * Writes into `out` (`Int32Array`, returning count written) when provided, else returns a new `Int32Array`.
+     * @param {number} body
+     * @param {{min: number[], max: number[]}|number[]} boundsOrCenter
+     * @param {number|Int32Array} [radiusOrOut]
+     * @param {Int32Array} [out]
+     * @returns {Int32Array|number}
+     */
+    queryInstanceTable(body, boundsOrCenter, radiusOrOut, out) {}
+
+    /**
+     * Finds active instances in `InstanceTable` `body` overlapped by awake dynamic bodies' swept AABBs
+     * (Tier-2 -> Tier-1 holographic promotion). Deduplicates per instance (highest-energy striker wins).
+     * When `deactivate` is true, marks hit instances inactive in O(1) so the caller can promote them to
+     * dynamic bodies on the same step. Writes 8 floats per hit (`[instance, strikerBody, px, py, pz, vx, vy, vz]`)
+     * into optional `out` (`Float32Array`, returning hit count) or returns a `Float32Array`.
+     * @param {number} body
+     * @param {{margin?: number, minEnergy?: number, mask?: number, deactivate?: boolean, out?: Float32Array}} [options]
+     * @returns {Float32Array|number}
+     */
+    awakeInstanceOverlaps(body, options) {}
+
+    /**
+     * Batch Tier-1 -> Tier-3 debris demotion harvester: removes settled dynamic bodies (`speed <= sleepSpeed`
+     * or asleep) plus lowest-priority excess bodies past `maxActive` (smallest mass / furthest outside `keepRadius`
+     * around `eye`), packing 16 floats (`4 x vec4<f32>`) per demoted body:
+     *   `[body, px, py, pz, qx, qy, qz, qw, vx, vy, vz, wx, wy, wz, extentSize, mass]`
+     * into `options.out` (`Float32Array` or `KernelBuffer`, returning demoted count) or returning a `Float32Array`.
+     * Pass `null` for `bodies` to scan all non-structure dynamic bodies matching `options.layers`.
+     * @param {Int32Array|number[]|null} bodies
+     * @param {{maxActive?: number, sleepSpeed?: number, maxMass?: number, layers?: number,
+     *          eye?: number[], keepRadius?: number, out?: Float32Array|object, byteOffset?: number}} [options]
+     * @returns {Float32Array|number}
+     */
+    harvestDebris(bodies, options) {}
+
+    /**
      * Casts `N` rays in a single native C++ call against all Box3D bodies, `InstanceTable` BVHs,
      * and procedural `KernelField`s (`'plane'`, `'sphere'`, `'sdf'`) matching `mask`.
      *
@@ -174,6 +212,48 @@ class World {
     raycastBatch(origins, directions, maxDistance, out, mask) {}
 
     /**
+     * Lock-free 360 fps snapshot telemetry (never joins `stepAsync`).
+     * @type {{stepCount: number, simTime: number, lastDt: number, stepping: boolean,
+     *         bodies: number, joints: number, awake: number, workers: number,
+     *         stepMs: number, beforeMs: number, solveMs: number, afterMs: number}}
+     */
+    get snapshotStats() {}
+
+    /**
+     * Reads `body`'s pose interpolated between the last published snapshot's previous and current step
+     * poses at `alpha` (`0..1`, default `1`) without joining `stepAsync`. Writes into optional `out`
+     * (`Float32Array` or `Float64Array` of length >= 7) or returns a `Float32Array(7)`.
+     * @param {number} body
+     * @param {number} [alpha=1]
+     * @param {Float32Array|Float64Array} [out]
+     * @returns {Float32Array|Float64Array}
+     */
+    poseSnapshot(body, alpha, out) {}
+
+    /**
+     * Non-blocking raycast against the latest published snapshot (rigid bodies, `InstanceTable` BVHs,
+     * `@cpu` `KernelField`s, and standing `Structure` cells) without joining `stepAsync`.
+     * @param {number[]} origin
+     * @param {number[]} direction
+     * @param {number} [maxDistance=1000]
+     * @param {number} [mask]
+     * @returns {{body: number, instance: number, structure: number, cell: number, point: number[], normal: number[], distance: number}|null}
+     */
+    raycastSnapshot(origin, direction, maxDistance, mask) {}
+
+    /**
+     * Non-blocking batch version of `raycastSnapshot` (same 9-number row layout as `raycastBatch`,
+     * never joins `stepAsync`).
+     * @param {Float64Array|Float32Array|number[]} origins
+     * @param {Float64Array|Float32Array|number[]} directions
+     * @param {number|Float64Array|Float32Array|number[]} maxDistance
+     * @param {Float64Array|Float32Array|null} [out]
+     * @param {number} [mask]
+     * @returns {number|Float64Array}
+     */
+    raycastBatchSnapshot(origins, directions, maxDistance, out, mask) {}
+
+    /**
      * Reads `body`'s pose at full double precision (`[x, y, z, qx, qy, qz, qw]`) into a
      * `Float64Array(7)` (or writes in-place into caller-supplied `out` `Float64Array`).
      * Preserves sub-millimetre precision at planetary coordinates where `pose()` (Float32) quantizes.
@@ -185,11 +265,17 @@ class World {
 
     /**
      * Writes `bodies`' poses directly in C++ into a `bro.scene` `InstancedMesh`, a
-     * `KernelBuffer`, or a `Float32Array` (`format`: `'instance16'` | `'pose8'` | `'pose7'`),
+     * `KernelBuffer`, or a `Float32Array` (`format`: `'instance16'` | `'pose8'` | `'pose7'` | `'dualPose16'`),
      * subtracting optional double-precision `origin` before float32 conversion.
+     *
+     * Pass `alpha` (`0..1`) to interpolate between each body's previous and current step pose, and
+     * `snapshot: true` (or `alpha` while `world.stepping === true`) to read from the published snapshot
+     * without joining `stepAsync`. `'dualPose16'` writes 16 floats/body (`currP(3), awake, prevP(3),
+     * extentSize, currQ(4), prevQ(4)`) for GPU vertex-shader interpolation at 360 fps.
      * @param {Int32Array|number[]} bodies
      * @param {object|Float32Array} target
-     * @param {{format?: 'instance16'|'pose8'|'pose7', origin?: number[], scale?: number|number[],
+     * @param {{format?: 'instance16'|'pose8'|'pose7'|'dualPose16', origin?: number[], frame?: Frame,
+     *          alpha?: number, snapshot?: boolean, scale?: number|number[],
      *          scales?: Float32Array|number[], colors?: Float32Array|number[], byteOffset?: number}} [options]
      * @returns {number} count written
      */

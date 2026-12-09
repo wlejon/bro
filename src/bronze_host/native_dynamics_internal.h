@@ -144,7 +144,7 @@ struct HostDynamicsWorld {
     void maxSpeedSet(double speed) noexcept;
     bronze::embed::Value hitSpeedGet() noexcept { return bronze::embed::undefined(); }
     void hitSpeedSet(double speed) noexcept;
-    void setWorkers(int32_t n) noexcept;
+    void setWorkers(bronze::embed::Value n) noexcept;
     int32_t addJoint(bronze::embed::Value o);
     void removeJoint(int32_t joint) noexcept;
     bool hasJoint(int32_t joint) noexcept;
@@ -205,6 +205,21 @@ struct HostDynamicsWorld {
     void setInstanceActive(int32_t body, int32_t index, bool active) noexcept;
     int32_t syncInstances(bronze::embed::Value bodies, bronze::embed::Value target,
                           std::optional<bronze::embed::Value> options);
+    // 360 fps non-blocking snapshot queries & Tier-2/Tier-3 city-scale bridges (native_dynamics_scale.cpp).
+    bronze::embed::Value snapshotStatsGet();
+    bronze::embed::Value poseSnapshot(int32_t body, std::optional<double> alpha,
+                                      std::optional<bronze::embed::Value> out);
+    bronze::embed::Value raycastSnapshot(bronze::embed::Value origin, bronze::embed::Value direction,
+                                         std::optional<double> maxDistance, std::optional<int32_t> mask);
+    bronze::embed::Value raycastBatchSnapshot(bronze::embed::Value origins, bronze::embed::Value directions,
+                                              bronze::embed::Value maxDistance,
+                                              std::optional<bronze::embed::Value> out,
+                                              std::optional<int32_t> mask);
+    bronze::embed::Value queryInstanceTable(int32_t body, bronze::embed::Value boundsOrCenter,
+                                            std::optional<bronze::embed::Value> radiusOrOut,
+                                            std::optional<bronze::embed::Value> out);
+    bronze::embed::Value awakeInstanceOverlaps(int32_t body, std::optional<bronze::embed::Value> options);
+    bronze::embed::Value harvestDebris(bronze::embed::Value bodies, std::optional<bronze::embed::Value> options);
     void setFrame(bronze::embed::Value frameVal, std::optional<bronze::embed::Value> couplingVal);
     int32_t addGravityZone(bronze::embed::Value o);
     void updateGravityZone(int32_t zone, bronze::embed::Value o);

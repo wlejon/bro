@@ -166,6 +166,10 @@ std::shared_ptr<const StructurePlan> planStructure(const StructureDesc& d, const
 // Its cells as built, as Structure::cells() will give them.
 const std::vector<CellInfo>& planCells(const StructurePlan& plan);
 
+namespace snap_detail {
+struct StructureSnap;
+}
+
 class Structure {
 public:
     Structure(World& world, std::uint32_t index, const StructurePlan& plan);
@@ -232,6 +236,10 @@ public:
     void holdBox(const float min[3], const float max[3]);
     // The layers it is on, which a query's mask is matched against.
     std::uint32_t layers() const;
+    // Standing bounding box (padded for dents/sag); false when nothing stands.
+    bool standingBounds(float min[3], float max[3]) const noexcept;
+    // Immutable CoW snapshot of standing cells/openings for thread-safe 360 fps raycasts.
+    std::shared_ptr<const snap_detail::StructureSnap> snapshot() const;
     bool meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]);
     void after(float dt);
     // Takes every body of it out of the world.

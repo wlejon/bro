@@ -801,69 +801,8 @@ std::size_t World::writeInstancesFramed(const std::uint32_t* bodies, std::size_t
                                         const ReferenceFrame* frame, const double origin[3],
                                         const float* scales, std::size_t scaleStride,
                                         const float* colors, std::size_t colorStride, float* out) const {
-    if (!frame) {
-        return writeInstances(bodies, count, fmt, origin, scales, scaleStride, colors, colorStride, out);
-    }
-    if (!bodies || !out || count == 0) return 0;
-    const double ox = origin ? origin[0] : 0.0;
-    const double oy = origin ? origin[1] : 0.0;
-    const double oz = origin ? origin[2] : 0.0;
-    const std::size_t stride = (fmt == InstanceFormat::Pose7) ? 7 : (fmt == InstanceFormat::Pose8) ? 8 : 16;
-
-    for (std::size_t i = 0; i < count; ++i) {
-        float* row = out + i * stride;
-        const std::uint32_t b = bodies[i];
-        PoseD p{};
-        bool awake = false;
-        if (hasBody(b)) {
-            p = frame->localToRootPose(poseD(b));
-            awake = isAwake(b);
-        }
-        const float px = static_cast<float>(p.p[0] - ox);
-        const float py = static_cast<float>(p.p[1] - oy);
-        const float pz = static_cast<float>(p.p[2] - oz);
-        if (fmt == InstanceFormat::Pose7) {
-            row[0] = px; row[1] = py; row[2] = pz;
-            row[3] = p.q[0]; row[4] = p.q[1]; row[5] = p.q[2]; row[6] = p.q[3];
-            continue;
-        }
-        if (fmt == InstanceFormat::Pose8) {
-            row[0] = px; row[1] = py; row[2] = pz; row[3] = awake ? 1.0f : 0.0f;
-            row[4] = p.q[0]; row[5] = p.q[1]; row[6] = p.q[2]; row[7] = p.q[3];
-            continue;
-        }
-        float sx = 1.0f, sy = 1.0f, sz = 1.0f;
-        if (scales) {
-            if (scaleStride == 0) { sx = scales[0]; sy = scales[1]; sz = scales[2]; }
-            else if (scaleStride == 1) { sx = sy = sz = scales[i]; }
-            else { sx = scales[i * scaleStride]; sy = scales[i * scaleStride + 1]; sz = scales[i * scaleStride + 2]; }
-        }
-        const float qx = p.q[0], qy = p.q[1], qz = p.q[2], qw = p.q[3];
-        const float xx = qx * qx, yy = qy * qy, zz = qz * qz;
-        const float xy = qx * qy, xz = qx * qz, yz = qy * qz;
-        const float wx = qw * qx, wy = qw * qy, wz = qw * qz;
-        row[0] = (1.0f - 2.0f * (yy + zz)) * sx;
-        row[1] = 2.0f * (xy - wz) * sy;
-        row[2] = 2.0f * (xz + wy) * sz;
-        row[3] = px;
-        row[4] = 2.0f * (xy + wz) * sx;
-        row[5] = (1.0f - 2.0f * (xx + zz)) * sy;
-        row[6] = 2.0f * (yz - wx) * sz;
-        row[7] = py;
-        row[8] = 2.0f * (xz - wy) * sx;
-        row[9] = 2.0f * (yz + wx) * sy;
-        row[10] = (1.0f - 2.0f * (xx + yy)) * sz;
-        row[11] = pz;
-        if (colors && colorStride >= 4) {
-            row[12] = colors[i * colorStride];
-            row[13] = colors[i * colorStride + 1];
-            row[14] = colors[i * colorStride + 2];
-            row[15] = colors[i * colorStride + 3];
-        } else {
-            row[12] = 1.0f; row[13] = 1.0f; row[14] = 1.0f; row[15] = 1.0f;
-        }
-    }
-    return count;
+    return writeInstancesInterpolated(bodies, count, fmt, frame, origin, 1.0f, false,
+                                      scales, scaleStride, colors, colorStride, out);
 }
 
 }  // namespace bro::dynamics

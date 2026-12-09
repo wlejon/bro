@@ -429,6 +429,17 @@ void World::Impl::raycastFields(const double origin[3], const double dirUnit[3],
     }
 }
 
+namespace snap_detail {
+void raycastFieldSnap(const FieldSnap& f, const double o[3], const double d[3], RayHitD& best) {
+    if (!f.sampler) return;
+    FieldState tmp;
+    tmp.bodySlot = f.bodySlot;
+    tmp.desc = f.desc;
+    tmp.sampler = f.sampler;
+    raycastOneField(tmp, o, d, best);
+}
+}  // namespace snap_detail
+
 std::uint32_t World::addField(const FieldDesc& d, std::shared_ptr<const FieldSampler> sampler) {
     if (!sampler || !(d.cell > 0.0f)) return kWorld;
     if (d.domain == FieldDomain::Sphere && !(d.radius > 1.0)) return kWorld;
@@ -442,6 +453,7 @@ std::uint32_t World::addField(const FieldDesc& d, std::shared_ptr<const FieldSam
         d.body, static_cast<float>(state->desc.patchCells) * state->desc.cell);
     state->bodySlot = slot;
     impl_->fields.push_back(std::move(state));
+    impl_->snapshotDirty = true;
     return slot;
 }
 
@@ -454,6 +466,7 @@ void World::updateField(std::uint32_t body, std::shared_ptr<const FieldSampler> 
     }
     if (!f) return;
     if (sampler) f->sampler = std::move(sampler);
+    impl_->snapshotDirty = true;
     bool originChanged = false;
     if (newOrigin) {
         for (int k = 0; k < 3; ++k) {

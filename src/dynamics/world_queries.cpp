@@ -1,0 +1,164 @@
+// Kinematic capsule mover queries for dynamics::World (raycasting lives in world_rays.cpp).
+#include "world_internal.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace bro::dynamics {
+
+using namespace world_detail;
+
+namespace {
+
+struct MoverPlanes {
+    b3Pos origin;
+    std::vector<b3CollisionPlane> planes;
+    std::vector<MoverPlaneD> out;
+};
+
+bool gatherMoverPlanes(b3ShapeId shape, const b3PlaneResult* res, int count, void* context) {
+    auto* g = static_cast<MoverPlanes*>(context);
+    void* u = b3Body_GetUserData(b3Shape_GetBody(shape));
+    const std::uint32_t body = u ? world_detail::slotOf(u) : 0xFFFFFFFFu;
+    for (int i = 0; i < count && g->planes.size() < 64; i++) {
+        g->planes.push_back(b3CollisionPlane{res[i].plane, FLT_MAX, 0.0f, true});
+        MoverPlaneD p;
+        put(p.normal, res[i].plane.normal);
+        p.point[0] = g->origin.x + static_cast<double>(res[i].point.x);
+        p.point[1] = g->origin.y + static_cast<double>(res[i].point.y);
+        p.point[2] = g->origin.z + static_cast<double>(res[i].point.z);
+        p.body = body;
+        g->out.push_back(p);
+    }
+    return true;
+}
+
+// How far beyond its radius a mover counts what it touches.
+constexpr float kMoverSkin = 0.02f;
+
+b3Capsule toB3(const Capsule& c) {
+    return b3Capsule{b3Vec3{c.a[0], c.a[1], c.a[2]}, b3Vec3{c.b[0], c.b[1], c.b[2]}, c.radius};
+}
+
+void capsuleSweptBounds(const double pos[3], const Capsule& c, const double trans[3],
+                        double pad, double mn[3], double mx[3]) {
+    const double r = static_cast<double>(c.radius) + pad;
+    for (int k = 0; k < 3; ++k) {
+        const double lo0 = pos[k] + std::min<double>(c.a[k], c.b[k]);
+        const double hi0 = pos[k] + std::max<double>(c.a[k], c.b[k]);
+        const double lo1 = lo0 + (trans ? trans[k] : 0.0);
+        const double hi1 = hi0 + (trans ? trans[k] : 0.0);
+        mn[k] = std::min(lo0, lo1) - r;
+        mx[k] = std::max(hi0, hi1) + r;
+    }
+}
+
+}  // namespace
+
+std::vector<MoverPlane> World::collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const {
+    const double p[3] = {position[0], position[1], position[2]};
+    const auto res = collideCapsuleD(p, c, mask);
+    std::vector<MoverPlane> out;
+    out.reserve(res.size());
+    for (const auto& mp : res) {
+        MoverPlane f;
+        f.normal[0] = mp.normal[0]; f.normal[1] = mp.normal[1]; f.normal[2] = mp.normal[2];
+        f.point[0] = static_cast<float>(mp.point[0]);
+        f.point[1] = static_cast<float>(mp.point[1]);
+        f.point[2] = static_cast<float>(mp.point[2]);
+        f.body = mp.body;
+        out.push_back(f);
+    }
+    return out;
+}
+
+std::vector<MoverPlaneD> World::collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const {
+    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
+        double mn[3], mx[3];
+        capsuleSweptBounds(position, c, nullptr, 0.25, mn, mx);
+        impl_->ensureBridgesForAABB(mn, mx, mask);
+        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
+    }
+    b3QueryFilter f = b3DefaultQueryFilter();
+    f.maskBits = mask;
+    b3Capsule cap = toB3(c);
+    cap.radius += kMoverSkin;
+    MoverPlanes g{b3Pos{position[0], position[1], position[2]}, {}, {}};
+    b3World_CollideMover(impl_->world, g.origin, &cap, f, gatherMoverPlanes, &g);
+    return std::move(g.out);
+}
+
+MoveResult World::moveCapsule(const float position[3], const Capsule& c, const float translation[3],
+                              const float velocity[3], std::uint32_t mask, int iterations) const {
+    const double p[3] = {position[0], position[1], position[2]};
+    const double tr[3] = {translation[0], translation[1], translation[2]};
+    const MoveResultD r = moveCapsuleD(p, c, tr, velocity, mask, iterations);
+    MoveResult out;
+    out.position[0] = static_cast<float>(r.position[0]);
+    out.position[1] = static_cast<float>(r.position[1]);
+    out.position[2] = static_cast<float>(r.position[2]);
+    out.velocity[0] = r.velocity[0];
+    out.velocity[1] = r.velocity[1];
+    out.velocity[2] = r.velocity[2];
+    out.planes.reserve(r.planes.size());
+    for (const auto& mp : r.planes) {
+        MoverPlane f;
+        f.normal[0] = mp.normal[0]; f.normal[1] = mp.normal[1]; f.normal[2] = mp.normal[2];
+        f.point[0] = static_cast<float>(mp.point[0]);
+        f.point[1] = static_cast<float>(mp.point[1]);
+        f.point[2] = static_cast<float>(mp.point[2]);
+        f.body = mp.body;
+        out.planes.push_back(f);
+    }
+    return out;
+}
+
+MoveResultD World::moveCapsuleD(const double position[3], const Capsule& c, const double translation[3],
+                                const float velocity[3], std::uint32_t mask, int iterations) const {
+    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
+        double mn[3], mx[3];
+        capsuleSweptBounds(position, c, translation, 0.5, mn, mx);
+        impl_->ensureBridgesForAABB(mn, mx, mask);
+        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
+    }
+    MoveResultD out;
+    b3QueryFilter f = b3DefaultQueryFilter();
+    f.maskBits = mask;
+    const b3Capsule cap = toB3(c);
+    b3Pos pos{position[0], position[1], position[2]};
+    const b3Pos target{pos.x + translation[0], pos.y + translation[1], pos.z + translation[2]};
+    MoverPlanes g{pos, {}, {}};
+    for (int it = 0; it < std::max(1, iterations); it++) {
+        g.origin = pos;
+        g.planes.clear();
+        g.out.clear();
+        b3World_CollideMover(impl_->world, pos, &cap, f, gatherMoverPlanes, &g);
+        const b3Vec3 want{static_cast<float>(target.x - pos.x), static_cast<float>(target.y - pos.y),
+                          static_cast<float>(target.z - pos.z)};
+        const b3PlaneSolverResult solved = b3SolvePlanes(want, g.planes.data(), static_cast<int>(g.planes.size()));
+        const float fraction = b3World_CastMover(impl_->world, pos, &cap, solved.delta, f, nullptr, nullptr);
+        const b3Vec3 d{solved.delta.x * fraction, solved.delta.y * fraction, solved.delta.z * fraction};
+        pos = b3Pos{pos.x + d.x, pos.y + d.y, pos.z + d.z};
+        if (d.x * d.x + d.y * d.y + d.z * d.z < 1e-4f) break;
+    }
+    b3Capsule skin = cap;
+    skin.radius += kMoverSkin;
+    g.origin = pos;
+    g.planes.clear();
+    g.out.clear();
+    b3World_CollideMover(impl_->world, pos, &skin, f, gatherMoverPlanes, &g);
+    b3Vec3 v{velocity[0], velocity[1], velocity[2]};
+    for (const b3CollisionPlane& p : g.planes) {
+        const float into = std::min(0.0f, b3Dot(v, p.plane.normal));
+        v = b3Vec3{v.x - into * p.plane.normal.x, v.y - into * p.plane.normal.y, v.z - into * p.plane.normal.z};
+    }
+    out.position[0] = pos.x; out.position[1] = pos.y; out.position[2] = pos.z;
+    put(out.velocity, v);
+    out.planes = std::move(g.out);
+    return out;
+}
+
+}  // namespace bro::dynamics

@@ -187,6 +187,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dynamics_frames.cpp
     native_dynamics_field_sources.cpp
     native_dynamics_field_queries.cpp
+    native_dynamics_scale.cpp
     native_dynamics_struct.cpp
     native_scene_nodes.cpp
     native_scene_lights.cpp

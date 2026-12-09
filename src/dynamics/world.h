@@ -194,6 +194,35 @@ enum class InstanceFormat : std::uint8_t {
     Instance16 = 0,  // 3x4 row-major affine + RGBA tint (InstancedMeshNode canonical)
     Pose8 = 1,       // px, py, pz, awake(1/0), qx, qy, qz, qw
     Pose7 = 2,       // px, py, pz, qx, qy, qz, qw
+    DualPose16 = 3,  // currP(3), awake, prevP(3), extentSize, currQ(4), prevQ(4)
+};
+
+// Tier-2 InstanceTable overlap with an awake dynamic striker body (promotion candidate).
+struct InstanceOverlap {
+    std::uint32_t instance = 0;
+    std::uint32_t strikerBody = 0;
+    float point[3] = {0, 0, 0};
+    float velocity[3] = {0, 0, 0};
+};
+
+// Tier-1 dynamic body demoted to Tier-3 GPU debris (packed 16 floats: 4 x vec4).
+struct DemotedBody {
+    std::uint32_t body = 0;
+    Pose pose;
+    float linVel[3] = {0, 0, 0};
+    float angVel[3] = {0, 0, 0};
+    float extentSize = 1.0f;
+    float mass = 1.0f;
+};
+
+struct DebrisHarvestDesc {
+    std::size_t maxActive = 0;
+    float sleepSpeed = 0.15f;
+    float maxMass = 1.0e30f;
+    std::uint32_t layersMask = 0xFFFFFFFFu;
+    bool hasEye = false;
+    float eye[3] = {0, 0, 0};
+    float keepRadius = 0.0f;
 };
 
 struct Bounds {
@@ -276,6 +305,7 @@ struct Counts {
     int bodies = 0;
     int joints = 0;
     int awake = 0;
+    int workers = 1;
     double stepMs = 0;    // the last step's wall time, of it:
     double beforeMs = 0;  //   the structures' work ahead of the solve (Structure::before)
     double solveMs = 0;   //   Box3D's step and the events read from it
@@ -294,7 +324,9 @@ public:
     // The fastest a body moves, and the closing speed past which a meeting is a hit.
     void setMaxSpeed(float speed);
     void setHitSpeed(float speed);
+    // <= 0 auto-selects hardware workers (World::autoWorkerCount()); deterministic across worker counts.
     void setWorkers(int workers);
+    static int autoWorkerCount() noexcept;
 
     std::uint32_t addBox(const BodyDesc& d, const float half[3]);
     std::uint32_t addSphere(const BodyDesc& d, float radius);
@@ -455,6 +487,15 @@ public:
                                    std::size_t count, int maxCachedBodies = 512);
     void updateInstanceTable(std::uint32_t body, InstanceShape shape, const double* rows, std::size_t count);
     void setInstanceActive(std::uint32_t body, std::uint32_t index, bool active);
+    std::size_t queryInstanceTableAabb(std::uint32_t body, const double min[3], const double max[3],
+                                       std::vector<std::uint32_t>& out) const;
+    std::size_t queryInstanceTableSphere(std::uint32_t body, const double center[3], double radius,
+                                         std::vector<std::uint32_t>& out) const;
+    void awakeInstanceOverlaps(std::uint32_t body, float margin, float minEnergy,
+                               std::uint32_t strikerMask, bool deactivate,
+                               std::vector<InstanceOverlap>& out);
+    void harvestDebris(const std::uint32_t* candidateBodies, std::size_t candidateCount,
+                       const DebrisHarvestDesc& desc, std::vector<DemotedBody>& out);
 
     // Bulk pose exporter into InstancedMesh / KernelBuffer / Float32Array staging memory.
     std::size_t writeInstances(const std::uint32_t* bodies, std::size_t count, InstanceFormat fmt,
@@ -464,6 +505,27 @@ public:
                                      const ReferenceFrame* frame, const double origin[3],
                                      const float* scales, std::size_t scaleStride,
                                      const float* colors, std::size_t colorStride, float* out) const;
+    // Interpolated & optionally non-blocking snapshot pose exporter (safe during stepAsync when useSnapshot=true).
+    std::size_t writeInstancesInterpolated(const std::uint32_t* bodies, std::size_t count, InstanceFormat fmt,
+                                           const ReferenceFrame* frame, const double origin[3],
+                                           float alpha, bool useSnapshot,
+                                           const float* scales, std::size_t scaleStride,
+                                           const float* colors, std::size_t colorStride, float* out) const;
+
+    // Lock-free 360 fps snapshot queries (never join stepAsync; safe while stepping() == true).
+    Counts snapshotCounts() const noexcept;
+    std::uint64_t snapshotStepCount() const noexcept;
+    double snapshotSimTime() const noexcept;
+    float snapshotLastDt() const noexcept;
+    Pose poseSnapshot(std::uint32_t body, float alpha = 1.0f) const noexcept;
+    PoseD poseDSnapshot(std::uint32_t body, float alpha = 1.0f) const noexcept;
+    RayHit raycastSnapshot(const float origin[3], const float dir[3], float maxDistance,
+                           std::uint32_t mask) const noexcept;
+    RayHitD raycastDSnapshot(const double origin[3], const double dir[3], double maxDistance,
+                             std::uint32_t mask) const noexcept;
+    std::size_t raycastBatchDSnapshot(const double* origins, const double* dirs,
+                                      const double* maxDistances, std::size_t maxDistStride,
+                                      std::size_t count, std::uint32_t mask, double* outHits) const noexcept;
 
     // Reference frame & non-inertial coupling (dynamics/frame.h, world_frames.cpp).
     void setFrame(std::shared_ptr<ReferenceFrame> frame);

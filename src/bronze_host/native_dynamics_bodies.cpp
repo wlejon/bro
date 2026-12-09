@@ -78,6 +78,10 @@ bro::dynamics::BodyDesc parseBodyDesc(const char* what, ev::Value obj, const flo
     d.planar = (flags & 4) != 0;
     d.layers = parseLayers(op.get());
     d.mask = parseMask(op.get());
+    const double sleepThresh = readNumProp(op.get(), "sleepThreshold", 0.0);
+    if (std::isfinite(sleepThresh) && sleepThresh > 0.0) d.sleepThreshold = static_cast<float>(sleepThresh);
+    ev::Value evV = ev::getProperty(op.get(), "events");
+    if (!ev::isUndefined(evV)) d.events = ev::toBool(evV);
     ev::Value matV = ev::getProperty(op.get(), "material");
     if (ev::isString(matV)) d.material = ev::toUtf8(matV);
     return d;

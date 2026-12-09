@@ -14,6 +14,25 @@ using namespace world_detail;
 namespace {
 // A body's structure as a ray hit gives it: -1 for a body of none.
 std::int32_t structureIdOf(std::uint32_t s) { return s == kWorld ? -1 : static_cast<std::int32_t>(s); }
+
+bool rayAabbSlab(const float o[3], const float d[3], float maxT,
+                 const float mn[3], const float mx[3]) noexcept {
+    float t0 = 0.0f;
+    float t1 = maxT;
+    for (int k = 0; k < 3; ++k) {
+        if (std::fabs(d[k]) < 1e-9f) {
+            if (o[k] < mn[k] || o[k] > mx[k]) return false;
+            continue;
+        }
+        float ta = (mn[k] - o[k]) / d[k];
+        float tb = (mx[k] - o[k]) / d[k];
+        if (ta > tb) std::swap(ta, tb);
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
+        if (t0 > t1) return false;
+    }
+    return true;
+}
 }  // namespace
 
 RayHit World::raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const {
@@ -118,9 +137,12 @@ void World::Impl::raycastStructures(const double origin[3], const double dirUnit
     for (std::size_t i = 0; i < structures.size(); i++) {
         const Structure* s = structures[i].get();
         if (!s || !(s->layers() & mask)) continue;
+        float sMin[3], sMax[3];
+        const float limit = static_cast<float>(best.distance) + 1e-3f;
+        if (!s->standingBounds(sMin, sMax) || !rayAabbSlab(o, d, limit, sMin, sMax)) continue;
         // (A member held has a body the cast above met at the same face: the cell is the
         // better answer, so it is taken within a millimetre of what was.)
-        const RayHit h = s->raycast(o, d, static_cast<float>(best.distance) + 1e-3f);
+        const RayHit h = s->raycast(o, d, limit);
         if (!h.hit) continue;
         best.hit = true;
         best.body = kWorld;

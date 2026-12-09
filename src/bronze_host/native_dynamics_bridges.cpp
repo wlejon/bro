@@ -561,21 +561,15 @@ void HostDynamicsWorld::setInstanceActive(int32_t body, int32_t index, bool acti
 
 int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVal,
                                          std::optional<ev::Value> optionsVal) {
-    World* w = worldOf(worldId);
-    if (!w) return 0;
     ev::Persistent bp(bodiesVal), tp(targetVal);
-    const std::vector<int32_t> rawBodies = readI32List(bp.get(), "syncInstances");
-    if (rawBodies.empty()) {
-        if (auto* im = unwrapInstancedMesh(tp.get())) im->setInstanceCount(0);
-        return 0;
-    }
-    std::vector<std::uint32_t> bodies(rawBodies.size());
-    for (std::size_t i = 0; i < rawBodies.size(); ++i) bodies[i] = rawId(rawBodies[i]);
 
     InstanceFormat fmt = InstanceFormat::Instance16;
     std::shared_ptr<bro::dynamics::ReferenceFrame> frame;
     double origin[3] = {0.0, 0.0, 0.0};
     bool hasOrigin = false;
+    bool hasAlpha = false;
+    float alpha = 1.0f;
+    bool wantSnapshot = false;
     float uniformScale[3] = {1.0f, 1.0f, 1.0f};
     std::vector<float> scalesVec;
     std::size_t scaleStride = 0;
@@ -591,10 +585,17 @@ int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVa
             const std::string fs = ev::toUtf8(fmtV);
             if (fs == "pose8") fmt = InstanceFormat::Pose8;
             else if (fs == "pose7") fmt = InstanceFormat::Pose7;
+            else if (fs == "dualPose16") fmt = InstanceFormat::DualPose16;
             else fmt = InstanceFormat::Instance16;
         }
         hasOrigin = readVec3d(ev::getProperty(op.get(), "origin"), origin);
         frame = frameOfValue(ev::getProperty(op.get(), "frame"));
+        ev::Value alphaV = ev::getProperty(op.get(), "alpha");
+        if (!ev::isUndefined(alphaV) && !ev::isNull(alphaV)) {
+            const double ad = ev::toDouble(alphaV);
+            if (std::isfinite(ad)) { alpha = static_cast<float>(ad); hasAlpha = true; }
+        }
+        wantSnapshot = ev::toBool(ev::getProperty(op.get(), "snapshot"));
         ev::Value scaleV = ev::getProperty(op.get(), "scale");
         if (ev::isNumber(scaleV)) {
             const float s = static_cast<float>(ev::toDouble(scaleV));
@@ -610,37 +611,51 @@ int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVa
         ev::Value scalesV = ev::getProperty(op.get(), "scales");
         if (!ev::isUndefined(scalesV) && !ev::isNull(scalesV)) {
             scalesVec = readF32List(scalesV, "syncInstances.scales");
-            if (scalesVec.size() >= bodies.size() * 3) {
-                scalesPtr = scalesVec.data();
-                scaleStride = 3;
-            } else if (scalesVec.size() >= bodies.size()) {
-                scalesPtr = scalesVec.data();
-                scaleStride = 1;
-            }
         }
         ev::Value colorsV = ev::getProperty(op.get(), "colors");
         if (!ev::isUndefined(colorsV) && !ev::isNull(colorsV)) {
             colorsVec = readF32List(colorsV, "syncInstances.colors");
-            if (colorsVec.size() >= bodies.size() * 4) colorStride = 4;
         }
         byteOffset = static_cast<std::size_t>(std::max(0.0, readNumProp(op.get(), "byteOffset", 0.0)));
     }
 
+    World* wInFlight = worldInFlightOf(worldId);
+    const bool useSnapshot = wantSnapshot || (hasAlpha && wInFlight && wInFlight->stepping());
+    World* w = useSnapshot ? wInFlight : worldOf(worldId);
+    if (!w) return 0;
+
+    const std::vector<int32_t> rawBodies = readI32List(bp.get(), "syncInstances");
+    if (rawBodies.empty()) {
+        if (auto* im = unwrapInstancedMesh(tp.get())) im->setInstanceCount(0);
+        return 0;
+    }
+    std::vector<std::uint32_t> bodies(rawBodies.size());
+    for (std::size_t i = 0; i < rawBodies.size(); ++i) bodies[i] = rawId(rawBodies[i]);
+
+    if (!scalesVec.empty()) {
+        if (scalesVec.size() >= bodies.size() * 3) { scalesPtr = scalesVec.data(); scaleStride = 3; }
+        else if (scalesVec.size() >= bodies.size()) { scalesPtr = scalesVec.data(); scaleStride = 1; }
+    }
+    if (colorsVec.size() >= bodies.size() * 4) colorStride = 4;
+
     if (auto* im = unwrapInstancedMesh(tp.get())) {
         std::vector<float> buf(bodies.size() * 16);
-        w->writeInstancesFramed(bodies.data(), bodies.size(), InstanceFormat::Instance16,
-                                frame.get(), hasOrigin ? origin : nullptr, scalesPtr, scaleStride,
-                                colorStride == 4 ? colorsVec.data() : nullptr, colorStride, buf.data());
+        w->writeInstancesInterpolated(bodies.data(), bodies.size(), InstanceFormat::Instance16,
+                                      frame.get(), hasOrigin ? origin : nullptr, alpha, useSnapshot,
+                                      scalesPtr, scaleStride,
+                                      colorStride == 4 ? colorsVec.data() : nullptr, colorStride, buf.data());
         im->setInstances(buf.data(), bodies.size());
         return static_cast<int32_t>(bodies.size());
     }
 
-    const std::size_t floatsPerRow = (fmt == InstanceFormat::Pose7) ? 7 : (fmt == InstanceFormat::Pose8) ? 8 : 16;
+    const std::size_t floatsPerRow = (fmt == InstanceFormat::Pose7) ? 7
+                                   : (fmt == InstanceFormat::Pose8) ? 8 : 16;
     if (auto gbuf = brokernel::api::bufferOf(tp.get())) {
         std::vector<float> buf(bodies.size() * floatsPerRow);
-        w->writeInstancesFramed(bodies.data(), bodies.size(), fmt,
-                                frame.get(), hasOrigin ? origin : nullptr, scalesPtr, scaleStride,
-                                colorStride == 4 ? colorsVec.data() : nullptr, colorStride, buf.data());
+        w->writeInstancesInterpolated(bodies.data(), bodies.size(), fmt,
+                                      frame.get(), hasOrigin ? origin : nullptr, alpha, useSnapshot,
+                                      scalesPtr, scaleStride,
+                                      colorStride == 4 ? colorsVec.data() : nullptr, colorStride, buf.data());
         const std::size_t bytes = buf.size() * sizeof(float);
         if (byteOffset + bytes > gbuf->bytes()) {
             ev::throwRangeError("bro.dynamics: syncInstances: KernelBuffer too small for poses");
@@ -659,10 +674,11 @@ int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVa
         }
         const std::size_t maxCount = info.elementCount / floatsPerRow;
         const std::size_t n = std::min(bodies.size(), maxCount);
-        w->writeInstancesFramed(bodies.data(), n, fmt,
-                                frame.get(), hasOrigin ? origin : nullptr, scalesPtr, scaleStride,
-                                colorStride == 4 ? colorsVec.data() : nullptr, colorStride,
-                                reinterpret_cast<float*>(info.data));
+        w->writeInstancesInterpolated(bodies.data(), n, fmt,
+                                      frame.get(), hasOrigin ? origin : nullptr, alpha, useSnapshot,
+                                      scalesPtr, scaleStride,
+                                      colorStride == 4 ? colorsVec.data() : nullptr, colorStride,
+                                      reinterpret_cast<float*>(info.data));
         return static_cast<int32_t>(n);
     }
 

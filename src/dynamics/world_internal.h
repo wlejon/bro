@@ -4,6 +4,7 @@
 #include "dynamics/frame.h"
 #include "dynamics/event_tap.h"
 #include "dynamics/structure.h"
+#include "world_snapshot.h"
 
 #include "box3d/box3d.h"
 #include "box3d/math_functions.h"
@@ -97,6 +98,14 @@ struct BodyRec {
     std::uint32_t structure = kWorld;  // the structure it is a body of
     BodyShape shape = BodyShape::Box;
     float extentSize = 1.0f;
+    float localHalf[3] = {0.5f, 0.5f, 0.5f};
+    float localRadius = 0.5f;
+    float localHalfHeight = 0.0f;
+    std::uint8_t snapGeom = 0;  // 0=Aabb, 1=Box, 2=Sphere, 3=Capsule
+    PoseD prevPose;
+    PoseD currPose;
+    float linVel[3] = {0, 0, 0};
+    float angVel[3] = {0, 0, 0};
     std::string material;
     bool fixed = false;
     bool alive = false;
@@ -248,12 +257,23 @@ struct World::Impl {
     std::vector<Awake> awake;
     mutable std::vector<b3ContactData> contactScratch;
     int bodyCount = 0, jointCount = 0;
+    int workerCount = 1;
+    mutable std::vector<std::uint32_t> tableQueryScratch;
     double stepMs = 0, beforeMs = 0, solveMs = 0, afterMs = 0;
     std::uint64_t steps = 0;
     float lastDt = 1.0f / 60.0f;
     double simTime = 0.0;
     WorldTap tap;
-    // The end of a step: simTime moved on, and what the step made kept for the tap.
+    std::vector<std::uint32_t> prevMovedSlots;
+    mutable std::mutex snapshotMutex;
+    mutable std::shared_ptr<const snap_detail::WorldSnapshot> publishedSnapshot;
+    mutable std::shared_ptr<const snap_detail::SnapBodyBvh> cachedStaticBvh;
+    mutable bool snapshotDirty = true;
+    mutable bool staticSnapDirty = true;
+
+    void publishSnapshotNow() const;
+    std::shared_ptr<const snap_detail::WorldSnapshot> loadSnapshot() const noexcept;
+    snap_detail::InstanceTableSnap makeTableSnap(const InstanceTableState& t) const;
     void tapStep(float dt);
 
     // World::stepAsync's thread, started by the first such step: it takes the step asked
@@ -283,6 +303,10 @@ struct World::Impl {
             }
         }
         return stops;
+    }
+
+    bool hasValidBody(std::uint32_t body) const noexcept {
+        return body < bodies.size() && bodies[body].alive && b3Body_IsValid(bodies[body].id);
     }
 
     // The body a shape is on, by its number; false for one that is not ours.
@@ -326,11 +350,31 @@ struct World::Impl {
         bodies[slot].structure = d.structure;
         bodies[slot].shape = BodyShape::Box;
         bodies[slot].extentSize = 1.0f;
+        bodies[slot].localHalf[0] = bodies[slot].localHalf[1] = bodies[slot].localHalf[2] = 0.5f;
+        bodies[slot].localRadius = 0.5f;
+        bodies[slot].localHalfHeight = 0.0f;
+        bodies[slot].snapGeom = 0;
+        bodies[slot].currPose.p[0] = bd.position.x;
+        bodies[slot].currPose.p[1] = bd.position.y;
+        bodies[slot].currPose.p[2] = bd.position.z;
+        bodies[slot].currPose.q[0] = bd.rotation.v.x;
+        bodies[slot].currPose.q[1] = bd.rotation.v.y;
+        bodies[slot].currPose.q[2] = bd.rotation.v.z;
+        bodies[slot].currPose.q[3] = bd.rotation.s;
+        bodies[slot].prevPose = bodies[slot].currPose;
+        bodies[slot].linVel[0] = bd.linearVelocity.x;
+        bodies[slot].linVel[1] = bd.linearVelocity.y;
+        bodies[slot].linVel[2] = bd.linearVelocity.z;
+        bodies[slot].angVel[0] = bd.angularVelocity.x;
+        bodies[slot].angVel[1] = bd.angularVelocity.y;
+        bodies[slot].angVel[2] = bd.angularVelocity.z;
         bodies[slot].material = d.material;
         bodies[slot].mesh = nullptr;
         bodies[slot].heightField = nullptr;
         bodies[slot].joints.clear();
         bodyCount++;
+        snapshotDirty = true;
+        if (fixed) staticSnapDirty = true;
         if (!fixed) fresh.push_back(slot);
         if (d.planar && !fixed && !d.kinematic) {
             b3MotionLockJointDef jd = b3DefaultMotionLockJointDef();
@@ -441,7 +485,14 @@ struct World::Impl {
         const float mn[3] = {static_cast<float>(min[0]), static_cast<float>(min[1]), static_cast<float>(min[2])};
         const float mx[3] = {static_cast<float>(max[0]), static_cast<float>(max[1]), static_cast<float>(max[2])};
         for (const auto& s : structures) {
-            if (s && (s->layers() & mask)) s->holdBox(mn, mx);
+            if (!s || !(s->layers() & mask)) continue;
+            float sMin[3], sMax[3];
+            if (!s->standingBounds(sMin, sMax)) continue;
+            if (mx[0] < sMin[0] || mn[0] > sMax[0] || mx[1] < sMin[1] || mn[1] > sMax[1] ||
+                mx[2] < sMin[2] || mn[2] > sMax[2]) {
+                continue;
+            }
+            s->holdBox(mn, mx);
         }
     }
     void applyFrameAndGravityForces(float dt);

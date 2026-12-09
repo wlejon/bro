@@ -3494,10 +3494,12 @@ declare class World {
   applyImpulse(...args: any[]): any;
   applyImpulseD(...args: any[]): any;
   applyTorque(...args: any[]): any;
+  awakeInstanceOverlaps(...args: any[]): any;
   broken(...args: any[]): any;
   collideCapsule(...args: any[]): any;
   counts(...args: any[]): any;
   destroy(...args: any[]): any;
+  harvestDebris(...args: any[]): any;
   hasBody(...args: any[]): any;
   hasJoint(...args: any[]): any;
   hits(...args: any[]): any;
@@ -3511,8 +3513,12 @@ declare class World {
   moved(...args: any[]): any;
   pose(...args: any[]): any;
   poseD(...args: any[]): any;
+  poseSnapshot(...args: any[]): any;
+  queryInstanceTable(...args: any[]): any;
   raycast(...args: any[]): any;
   raycastBatch(...args: any[]): any;
+  raycastBatchSnapshot(...args: any[]): any;
+  raycastSnapshot(...args: any[]): any;
   removeBody(...args: any[]): any;
   removeGravityZone(...args: any[]): any;
   removeJoint(...args: any[]): any;
@@ -3531,6 +3537,7 @@ declare class World {
   setPose(...args: any[]): any;
   setVelocity(...args: any[]): any;
   setWorkers(...args: any[]): any;
+  snapshotStats(...args: any[]): any;
   step(...args: any[]): any;
   stepAsync(...args: any[]): any;
   stepping(...args: any[]): any;
