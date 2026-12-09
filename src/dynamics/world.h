@@ -211,6 +211,10 @@ struct JointDesc {
     bool collide = false;             // whether the two bodies touch each other
     bool hasAnchorB = false;
     bool hasAxisB = false;
+    double anchorD[3] = {0, 0, 0};
+    double anchorBD[3] = {0, 0, 0};
+    bool hasAnchorD = false;
+    bool hasAnchorBD = false;
     bool enableLimit = false;
     float lower = 0.0f;               // rad (Hinge) or m (Slider/Wheel/Distance)
     float upper = 0.0f;
@@ -251,6 +255,9 @@ struct Press {
 };
 
 class Structure;
+class ReferenceFrame;
+struct FrameCoupling;
+struct GravityZoneDesc;
 struct WorldEvents;
 struct StructureDesc;
 struct StructurePlan;
@@ -334,7 +341,9 @@ public:
     void velocity(std::uint32_t body, float linear[3], float angular[3]) const;
     void setVelocity(std::uint32_t body, const float linear[3], const float angular[3]);
     void applyImpulse(std::uint32_t body, const float impulse[3], const float at[3]);
+    void applyImpulseD(std::uint32_t body, const float impulse[3], const double at[3]);
     void applyForce(std::uint32_t body, const float force[3], const float at[3]);
+    void applyForceD(std::uint32_t body, const float force[3], const double at[3]);
     void applyTorque(std::uint32_t body, const float torque[3]);
     float mass(std::uint32_t body) const;
     // A kinematic body, given the velocity that has it at the pose a step of dt from now.
@@ -345,7 +354,9 @@ public:
     void setFilter(std::uint32_t body, std::uint32_t layers, std::uint32_t mask);
     // A body's centre of mass, and the velocity of the point of it at `at` (world).
     void center(std::uint32_t body, float out[3]) const;
+    void centerD(std::uint32_t body, double out[3]) const;
     void velocityAt(std::uint32_t body, const float at[3], float out[3]) const;
+    void velocityAtD(std::uint32_t body, const double at[3], float out[3]) const;
     // How many contacts a body has, and the box about it.
     int touching(std::uint32_t body) const;
     bool isAwake(std::uint32_t body) const;
@@ -445,6 +456,28 @@ public:
     std::size_t writeInstances(const std::uint32_t* bodies, std::size_t count, InstanceFormat fmt,
                                const double origin[3], const float* scales, std::size_t scaleStride,
                                const float* colors, std::size_t colorStride, float* out) const;
+    std::size_t writeInstancesFramed(const std::uint32_t* bodies, std::size_t count, InstanceFormat fmt,
+                                     const ReferenceFrame* frame, const double origin[3],
+                                     const float* scales, std::size_t scaleStride,
+                                     const float* colors, std::size_t colorStride, float* out) const;
+
+    // Reference frame & non-inertial coupling (dynamics/frame.h, world_frames.cpp).
+    void setFrame(std::shared_ptr<ReferenceFrame> frame);
+    void setFrame(std::shared_ptr<ReferenceFrame> frame, const FrameCoupling& coupling);
+    std::shared_ptr<ReferenceFrame> frame() const;
+    void setFrameCoupling(const FrameCoupling& coupling);
+    FrameCoupling frameCoupling() const;
+
+    // Spatial gravity zones (directional, radial, spin, zero) with priority & falloff.
+    std::uint32_t addGravityZone(const GravityZoneDesc& d);
+    void updateGravityZone(std::uint32_t zone, const GravityZoneDesc& d);
+    void removeGravityZone(std::uint32_t zone);
+    void sampleGravity(const double point[3], float outGravity[3], float* outInertialScale = nullptr) const;
+
+    // Seamless body handoff across worlds & reference frames (clones shapes/mass/filter/material).
+    std::uint32_t transferBody(std::uint32_t body, World& targetWorld,
+                               const ReferenceFrame* fromFrame = nullptr,
+                               const ReferenceFrame* toFrame = nullptr);
 
     // The fixed bodies on the layers of mask: their boxes, hulls and meshes as triangles
     // in the world (appended; indices into xyz / 3), and each one's bounds.

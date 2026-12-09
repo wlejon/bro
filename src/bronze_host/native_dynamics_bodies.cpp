@@ -306,13 +306,20 @@ int32_t HostDynamicsWorld::addJoint(ev::Value o) {
     bro::dynamics::JointDesc d;
     d.kind = static_cast<bro::dynamics::JointKind>(kind);
     d.anchor[0] = 0.0f; d.anchor[1] = 0.0f; d.anchor[2] = 0.0f;
-    readVec3(ev::getProperty(op.get(), "anchor"), d.anchor);
+    if (readVec3d(ev::getProperty(op.get(), "anchor"), d.anchorD)) {
+        d.hasAnchorD = true;
+        for (int k = 0; k < 3; ++k) d.anchor[k] = static_cast<float>(d.anchorD[k]);
+    }
     d.axis[0] = 0.0f; d.axis[1] = 1.0f; d.axis[2] = 0.0f;
     readVec3(ev::getProperty(op.get(), "axis"), d.axis);
     d.breakForce = static_cast<float>(readNumProp(op.get(), "breakForce", 0.0));
     d.breakTorque = static_cast<float>(readNumProp(op.get(), "breakTorque", 0.0));
 
-    if (readVec3(ev::getProperty(op.get(), "anchorB"), d.anchorB)) d.hasAnchorB = true;
+    if (readVec3d(ev::getProperty(op.get(), "anchorB"), d.anchorBD)) {
+        d.hasAnchorB = true;
+        d.hasAnchorBD = true;
+        for (int k = 0; k < 3; ++k) d.anchorB[k] = static_cast<float>(d.anchorBD[k]);
+    }
     d.axisB[0] = 0.0f; d.axisB[1] = 0.0f; d.axisB[2] = 1.0f;
     if (readVec3(ev::getProperty(op.get(), "axisB"), d.axisB)) d.hasAxisB = true;
 

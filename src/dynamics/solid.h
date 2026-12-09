@@ -28,6 +28,7 @@ namespace bro::dynamics {
 struct SolidDesc {
     float gravity[3] = {0.0f, -9.81f, 0.0f};
     float groundY = 0.0f;
+    bool hasGround = true;
     int substeps = 12;
     int workers = 0;              // threads islands are solved on; 0: as many as suit the machine
 };

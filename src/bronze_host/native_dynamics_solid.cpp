@@ -45,7 +45,12 @@ struct HostSolid {
         bro::dynamics::SolidDesc d;
         if (options && ev::isObject(*options)) {
             readVec3(ev::getProperty(*options, "gravity"), d.gravity);
-            d.groundY = static_cast<float>(num(*options, "ground", 0));
+            const ev::Value gv = ev::getProperty(*options, "ground");
+            if (ev::isNull(gv) || (ev::isBool(gv) && !ev::toBool(gv))) {
+                d.hasGround = false;
+            } else if (ev::isNumber(gv)) {
+                d.groundY = static_cast<float>(ev::toDouble(gv));
+            }
             d.substeps = static_cast<int>(num(*options, "substeps", d.substeps));
             d.workers = static_cast<int>(num(*options, "workers", d.workers));
         }

@@ -329,18 +329,20 @@ void HostDynamicsWorld::setVelocity(int32_t body, ev::Value linear, std::optiona
 
 void HostDynamicsWorld::applyImpulse(int32_t body, ev::Value impulse, ev::Value at) {
     ev::Persistent impP(impulse), atP(at);
-    float imp[3] = {0, 0, 0}, pt[3] = {0, 0, 0};
+    float imp[3] = {0, 0, 0};
+    double pt[3] = {0, 0, 0};
     readVec3(impP.get(), imp);
-    readVec3(atP.get(), pt);
-    if (World* w = worldOf(worldId)) w->applyImpulse(rawId(body), imp, pt);
+    readVec3d(atP.get(), pt);
+    if (World* w = worldOf(worldId)) w->applyImpulseD(rawId(body), imp, pt);
 }
 
 void HostDynamicsWorld::applyForce(int32_t body, ev::Value force, ev::Value at) {
     ev::Persistent fP(force), atP(at);
-    float f[3] = {0, 0, 0}, pt[3] = {0, 0, 0};
+    float f[3] = {0, 0, 0};
+    double pt[3] = {0, 0, 0};
     readVec3(fP.get(), f);
-    readVec3(atP.get(), pt);
-    if (World* w = worldOf(worldId)) w->applyForce(rawId(body), f, pt);
+    readVec3d(atP.get(), pt);
+    if (World* w = worldOf(worldId)) w->applyForceD(rawId(body), f, pt);
 }
 
 void HostDynamicsWorld::applyTorque(int32_t body, ev::Value torque) {
@@ -356,12 +358,32 @@ double HostDynamicsWorld::mass(int32_t body) noexcept {
 
 void HostDynamicsWorld::moveTo(int32_t body, ev::Value poseVal, std::optional<double> dt) {
     World* w = worldOf(worldId);
-    const std::vector<float> pv = readF32List(poseVal, "moveTo");
-    if (!w || pv.size() < 7) return;
-    bro::dynamics::Pose p;
-    for (int i = 0; i < 3; ++i) p.p[i] = pv[i];
-    for (int i = 0; i < 4; ++i) p.q[i] = pv[3 + i];
-    w->moveTo(rawId(body), p, static_cast<float>(dt.value_or(1.0 / 60.0)));
+    if (!w) return;
+    ev::Persistent pv(poseVal);
+    bro::dynamics::PoseD p;
+    if (ev::isTypedArray(pv.get())) {
+        const auto info = ev::typedArrayInfo(pv.get());
+        if (!info.data || info.elementCount < 7) return;
+        if (info.elementKind == ev::elements::Float64) {
+            const auto* src = reinterpret_cast<const double*>(info.data);
+            for (int i = 0; i < 3; ++i) p.p[i] = src[i];
+            for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(src[3 + i]);
+        } else if (info.elementKind == ev::elements::Float32) {
+            const auto* src = reinterpret_cast<const float*>(info.data);
+            for (int i = 0; i < 3; ++i) p.p[i] = src[i];
+            for (int i = 0; i < 4; ++i) p.q[i] = src[3 + i];
+        } else {
+            return;
+        }
+    } else if (ev::isObject(pv.get())) {
+        const double len = ev::toDouble(ev::getProperty(pv.get(), "length"));
+        if (!(len >= 7.0)) return;
+        for (int i = 0; i < 3; ++i) p.p[i] = ev::toDouble(ev::getElement(pv.get(), i));
+        for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(ev::toDouble(ev::getElement(pv.get(), 3 + i)));
+    } else {
+        return;
+    }
+    w->moveToD(rawId(body), p, static_cast<float>(dt.value_or(1.0 / 60.0)));
 }
 
 void HostDynamicsWorld::wake(int32_t body) noexcept {
@@ -540,6 +562,12 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::updateInstanceTable>("updateInstanceTable")
         .method<&W::setInstanceActive>("setInstanceActive")
         .method<&W::syncInstances>("syncInstances")
+        .method<&W::setFrame>("setFrame")
+        .method<&W::addGravityZone>("addGravityZone")
+        .method<&W::updateGravityZone>("updateGravityZone")
+        .method<&W::removeGravityZone>("removeGravityZone")
+        .method<&W::sampleGravity>("sampleGravity")
+        .method<&W::transferBody>("transferBody")
         .prop<&W::countsGet>("counts")
         .method<&W::addStructure>("addStructure")
         .install()
@@ -547,6 +575,7 @@ void installDynamicsApi(ev::Value broRoot) {
 
     ev::setProperty(dynP.get(), "World", worldCtor);
     dynamics_detail::installSolidClass(dynP.get());
+    dynamics_detail::installFrameClass(dynP.get());
     ev::bindNamespace(dynP.get(), "bro.dynamics")
         .fn<&createWorldFn>("createWorld")
         .fn<&dynamics_detail::planStructureFn>("planStructure");

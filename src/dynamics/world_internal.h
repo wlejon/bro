@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dynamics/world.h"
+#include "dynamics/frame.h"
 #include "dynamics/event_tap.h"
 #include "dynamics/structure.h"
 
@@ -99,6 +100,8 @@ struct BodyRec {
     std::string material;
     bool fixed = false;
     bool alive = false;
+    bool bullet = false;
+    bool events = false;
 };
 
 inline void classifyBoxShape(const float half[3], BodyShape& shapeOut, float& sizeOut) {
@@ -213,6 +216,12 @@ void sampleSdfFieldBatch(const FieldState& f, const double* coords, std::size_t 
 
 struct InstanceTableState;
 
+struct GravityZoneRec {
+    std::uint32_t id = 0;
+    GravityZoneDesc desc;
+    bool alive = false;
+};
+
 struct World::Impl {
     b3WorldId world = b3_nullWorldId;
     b3BodyId ground = b3_nullBodyId;  // what a joint to the world itself is made to
@@ -223,6 +232,14 @@ struct World::Impl {
     std::vector<std::unique_ptr<Structure>> structures;
     std::vector<std::shared_ptr<FieldState>> fields;
     std::vector<std::shared_ptr<InstanceTableState>> instanceTables;
+    float baseGravity[3] = {0.0f, -9.81f, 0.0f};
+    std::shared_ptr<ReferenceFrame> frame;
+    FrameCoupling coupling;
+    std::vector<GravityZoneRec> gravityZones;
+    std::uint32_t nextZoneId = 1;
+    bool customForcesActive = false;
+    float prevInertialLin[3] = {0.0f, 0.0f, 0.0f};
+    bool hadPrevInertial = false;
     mutable std::uint64_t bridgeTick = 0;
     std::vector<Moved> moved;
     std::vector<std::uint32_t> broken;
@@ -303,6 +320,8 @@ struct World::Impl {
         bodies[slot].id = out;
         bodies[slot].alive = true;
         bodies[slot].fixed = fixed;
+        bodies[slot].bullet = d.bullet;
+        bodies[slot].events = d.events;
         bodies[slot].layers = d.layers;
         bodies[slot].structure = d.structure;
         bodies[slot].shape = BodyShape::Box;
@@ -415,6 +434,8 @@ struct World::Impl {
         if (!instanceTables.empty()) raycastTables(origin, dirUnit, mask, best);
         if (!fields.empty()) raycastFields(origin, dirUnit, mask, best);
     }
+    void applyFrameAndGravityForces(float dt);
+    void wakeDynamicBodiesInZone(const GravityZoneDesc& d);
 };
 
 }  // namespace bro::dynamics

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_numeric.h"
+#include "dynamics/frame.h"
 #include "dynamics/solid.h"
 #include "dynamics/structure.h"
 #include "dynamics/world.h"
@@ -33,6 +34,7 @@ bro::dynamics::Structure* structureOf(int32_t worldId, int32_t structureId) noex
 bro::dynamics::World* worldOfValue(bronze::embed::Value v) noexcept;
 bro::dynamics::Structure* structureOfValue(bronze::embed::Value v) noexcept;
 bro::dynamics::Solid* solidOfValue(bronze::embed::Value v) noexcept;
+std::shared_ptr<bro::dynamics::ReferenceFrame> frameOfValue(bronze::embed::Value v) noexcept;
 
 // Kernel fields (native_dynamics_field_sources.cpp). A field's `kernel` and
 // `args` are kept with its sampler so the field follows bro.kernel.reload():
@@ -204,6 +206,13 @@ struct HostDynamicsWorld {
     void setInstanceActive(int32_t body, int32_t index, bool active) noexcept;
     int32_t syncInstances(bronze::embed::Value bodies, bronze::embed::Value target,
                           std::optional<bronze::embed::Value> options);
+    void setFrame(bronze::embed::Value frameVal, std::optional<bronze::embed::Value> couplingVal);
+    int32_t addGravityZone(bronze::embed::Value o);
+    void updateGravityZone(int32_t zone, bronze::embed::Value o);
+    void removeGravityZone(int32_t zone) noexcept;
+    bronze::embed::Value sampleGravity(bronze::embed::Value point);
+    int32_t transferBody(int32_t body, bronze::embed::Value targetWorld,
+                         std::optional<bronze::embed::Value> options);
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
 };
@@ -215,12 +224,15 @@ inline bronze::embed::HostClass g_dynamicsWorldClass;
 inline bronze::embed::HostClass g_dynamicsStructureClass;
 inline bronze::embed::HostClass g_dynamicsPlanClass;
 inline bronze::embed::HostClass g_dynamicsSolidClass;
+inline bronze::embed::HostClass g_dynamicsFrameClass;
 struct HostSolid;
+struct HostDynamicsFrame;
 
 void installDynamicsStructureClass();
 void installStructurePlanClass();
 // bro.dynamics.Solid and createSolid, on the namespace object.
 void installSolidClass(bronze::embed::Value dynamics);
+void installFrameClass(bronze::embed::Value dynamics);
 
 }  // namespace dynamics_detail
 
@@ -238,3 +250,6 @@ BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostStructurePlan
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostSolid,
                             bro::bronze_host::dynamics_detail::g_dynamicsSolidClass,
                             "Solid");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsFrame,
+                            bro::bronze_host::dynamics_detail::g_dynamicsFrameClass,
+                            "Frame");

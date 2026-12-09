@@ -33,8 +33,10 @@ std::uint32_t World::addJoint(const JointDesc& d) {
     } else {
         frame = b3ComputeQuatBetweenUnitVectors(b3Vec3{0, 0, 1}, axis);
     }
-    const b3Pos atA{d.anchor[0], d.anchor[1], d.anchor[2]};
-    const b3Pos atB = d.hasAnchorB ? b3Pos{d.anchorB[0], d.anchorB[1], d.anchorB[2]} : atA;
+    const b3Pos atA = d.hasAnchorD ? b3Pos{d.anchorD[0], d.anchorD[1], d.anchorD[2]}
+                                   : b3Pos{d.anchor[0], d.anchor[1], d.anchor[2]};
+    const b3Pos atB = d.hasAnchorBD ? b3Pos{d.anchorBD[0], d.anchorBD[1], d.anchorBD[2]}
+                                    : (d.hasAnchorB ? b3Pos{d.anchorB[0], d.anchorB[1], d.anchorB[2]} : atA);
     b3Transform fa, fb;
     fa.p = b3Body_GetLocalPoint(ida, atA);
     fa.q = b3InvMulQuat(b3Body_GetRotation(ida), frame);

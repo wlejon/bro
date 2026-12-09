@@ -37,7 +37,12 @@ World::~World() {
     }
 }
 
-void World::setGravity(float x, float y, float z) { b3World_SetGravity(impl_->world, b3Vec3{x, y, z}); }
+void World::setGravity(float x, float y, float z) {
+    impl_->baseGravity[0] = x;
+    impl_->baseGravity[1] = y;
+    impl_->baseGravity[2] = z;
+    if (!impl_->customForcesActive) b3World_SetGravity(impl_->world, b3Vec3{x, y, z});
+}
 void World::setMaxSpeed(float speed) { b3World_SetMaximumLinearSpeed(impl_->world, speed); }
 void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world, speed); }
 void World::setWorkers(int workers) { b3World_SetWorkerCount(impl_->world, std::clamp(workers, 1, 16)); }
@@ -227,7 +232,11 @@ void World::pressing(std::uint32_t body, std::vector<Press>& out) const {
     }
 }
 
-void World::gravity(float out[3]) const { put(out, b3World_GetGravity(impl_->world)); }
+void World::gravity(float out[3]) const {
+    out[0] = impl_->baseGravity[0];
+    out[1] = impl_->baseGravity[1];
+    out[2] = impl_->baseGravity[2];
+}
 
 void World::center(std::uint32_t body, float out[3]) const {
     out[0] = out[1] = out[2] = 0.0f;
@@ -386,6 +395,7 @@ void World::stepNow(float dt, int substeps) {
     if (!impl_->fields.empty() || !impl_->instanceTables.empty()) {
         impl_->ensureBridgesForAwakeBodies(dt);
     }
+    impl_->applyFrameAndGravityForces(dt);
     const auto t1 = std::chrono::steady_clock::now();
     impl_->fresh.clear();
     b3World_Step(impl_->world, dt, substeps < 1 ? 1 : substeps);

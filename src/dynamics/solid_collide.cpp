@@ -375,6 +375,7 @@ void Solid::Impl::collideRun(std::size_t from, std::size_t to, float dt, std::ve
                 }
         // The ground (the plane, or the heights laid over it): each corner within the margin of
         // it, met along the ground's normal under it.
+        if (!desc.hasGround) continue;
         const Obb o = obbOf(A);
         if (o.c.y - A.reach.y > std::max(groundY, groundTop) + grow) continue;
         for (int k = 0; k < 8; k++) {
