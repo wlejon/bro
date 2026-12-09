@@ -660,6 +660,8 @@ declare namespace bro {
     closeHost: any;
     connect: any;
     connections: any;
+    createRollbackSession: any;
+    createVerifiedCapsule: any;
     disconnect: any;
     disconnectAll: any;
     getPeerAddress: any;
@@ -667,6 +669,7 @@ declare namespace bro {
     host: any;
     init: any;
     isHosting: any;
+    loadVerifiedCapsule: any;
     onmessage: any;
     peers: any;
     removeEventListener: any;
@@ -675,6 +678,8 @@ declare namespace bro {
     setPeerSimulatedLoss: any;
     stats: any;
     unhost: any;
+    verifyCapsule: any;
+    verifyDeterministic: any;
     [key: string]: any;
   };
   export const paths: {
@@ -2734,6 +2739,19 @@ declare class Rng {
   reseed(...args: any[]): any;
   signed(...args: any[]): any;
   uint32(...args: any[]): any;
+  [key: string]: any;
+}
+declare class RollbackSession {
+  constructor(...args: any[]);
+  advanceFrame(...args: any[]): any;
+  destroy(...args: any[]): any;
+  exportReplay(...args: any[]): any;
+  getSnapshot(...args: any[]): any;
+  getStats(...args: any[]): any;
+  receiveRemoteInput(...args: any[]): any;
+  stateHash(...args: any[]): any;
+  verifyPeerChecksum(...args: any[]): any;
+  verifyReplay(...args: any[]): any;
   [key: string]: any;
 }
 declare class SDFGraph {

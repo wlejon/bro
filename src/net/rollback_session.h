@@ -66,15 +66,18 @@ struct CapsuleVerifyResult {
     std::string reason;
 };
 
-// Packages a JS function/module source into a Proof-Carrying P2P Code Capsule
-// with a SHA-256 source digest, deterministic lockstep + sandbox safety audit,
-// and cryptographic certificate hash (Issue #151).
+// Packages a JS function source into a P2P code capsule: its SHA-256 digest,
+// the determinism lint's verdict and hazards (including a token scan for host
+// I/O names), and a certificate hash over both. The lint is not a sandbox:
+// code that passes it can still reach globals, so a receiver runs only code
+// whose digest it already trusts (bro.net.loadVerifiedCapsule enforces that).
 VerifiedCapsule createVerifiedCapsule(std::string_view source,
                                       std::string_view entryName = "capsule",
                                       std::string_view authorId = "peer-0");
 
-// Re-audits a received P2P Code Capsule from scratch, detects tampering or
-// falsified proof metadata, and enforces the receiver's CapsulePolicy (Issue #151).
+// Re-audits a received capsule from scratch: a digest or certificate that does
+// not match the source, or lint claims the source does not earn, mark it
+// tampered; then the receiver's CapsulePolicy (required lint, pinned digest).
 CapsuleVerifyResult verifyCapsule(const VerifiedCapsule& capsule,
                                   const CapsulePolicy& policy = {});
 

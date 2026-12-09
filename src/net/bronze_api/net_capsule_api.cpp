@@ -233,6 +233,16 @@ Value loadVerifiedCapsuleValue(std::span<const Value> args) {
     }
 
     net::CapsulePolicy pol = (args.size() >= 2) ? parseCapsulePolicyObject(args[1]) : net::CapsulePolicy{};
+    // The capsule's code runs in this realm with everything the app may do.
+    // The lint is a determinism check, not a sandbox (a property chain such as
+    // (0).constructor.constructor reaches globalThis), and a capsule's own
+    // digest says nothing about who wrote it. So only code the caller already
+    // trusts, named by its digest, runs.
+    if (pol.expectedSha256.empty() && pol.expectedCertificateHash.empty()) {
+        return ev::throwError(
+            "bro.net.loadVerifiedCapsule: policy.expectedSha256 (or expectedCertificateHash) is required; "
+            "the capsule runs with the app's full access, so load only code whose digest you already trust");
+    }
     net::CapsuleVerifyResult vres = net::verifyCapsule(cap, pol);
     if (!vres.valid) {
         return ev::throwError(vres.reason.c_str());
