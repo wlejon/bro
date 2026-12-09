@@ -194,7 +194,9 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     assert(hit1 && hit1.hit && hit1.instance === 1, `expected raycast hit instance 1, got ${JSON.stringify(hit1)}`);
 
     // --- 5. Static shadow-page stability & visible shadow cast by single shadow LOD ---
-    scene.setCamera({ eye: [-10, 14, 14], target: [-1, 0, -1], up: [0, 1, 0], fov: 45, near: 0.2, far: 300 });
+    // From the side the light throws the shadow to (+x, -z), so the floor in
+    // it is in view, not behind the box.
+    scene.setCamera({ eye: [12, 14, -16], target: [2, 0, -2], up: [0, 1, 0], fov: 45, near: 0.2, far: 300 });
     renderFrames(35);
     const csBefore = scene.cullStats();
     assert(csBefore.shadowMoving.length === 0,
@@ -204,8 +206,10 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
 
     // Sample shaded vs lit floor pixels to confirm the single shadow-casting LOD actually casts a shadow.
     px = scene.captureFrame().data;
-    const pLit = scene.projectLocal([6, 0.05, 6]);
-    const pShadow = scene.projectLocal([1.6, 0.05, -1.4]);
+    // (3, -3) is past the box's footprint, in its shadow (a ray toward the
+    // light from it meets the box at y = 3); (6, -8) is clear floor.
+    const pLit = scene.projectLocal([6, 0.05, -8]);
+    const pShadow = scene.projectLocal([3, 0.05, -3]);
     assert(pLit && pShadow, 'expected floor sample points to project into view');
     const litRgb = sampleRegion(px, Math.round(pLit.x) - 2, Math.round(pLit.y) - 2, Math.round(pLit.x) + 3, Math.round(pLit.y) + 3);
     const shRgb = sampleRegion(px, Math.round(pShadow.x) - 2, Math.round(pShadow.y) - 2, Math.round(pShadow.x) + 3, Math.round(pShadow.y) + 3);
