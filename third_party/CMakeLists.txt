@@ -215,7 +215,9 @@ endif()
 if(WIN32 AND TARGET brocompositor_win AND EXISTS "${CMAKE_BINARY_DIR}/cppwinrt")
     target_include_directories(brocompositor_win PRIVATE "${CMAKE_BINARY_DIR}/cppwinrt")
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND "wl" IN_LIST BRO_ENABLED_PACKS)
+# bro_platform's Wayland window system links browl on Linux whatever the packs;
+# the wl pack adds only its JS API (browl_api, BROWL_ENABLE_API above).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     bro_dependency(browl OPTIONS BROWL_BUILD_TESTS=OFF)
 endif()
 bro_dependency(broa11y OPTIONS BROA11Y_BUILD_TESTS=OFF)
