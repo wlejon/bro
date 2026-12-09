@@ -242,10 +242,29 @@ const values = mod.kernel('k_lookup').run(4, new Float32Array([5, 6, 7]), new In
 // - Any other index is bounded where it is used: outside the store a read is
 //   zero and a write does nothing (k_lookup's 9 and -1 above).
 //
-// Errors: a wrong argument count, a non-number for a scalar or a typed array
-// of the wrong element type for a store throws a TypeError; eval() of a grid
-// kernel or run() of a point kernel throws a TypeError naming the other; a
-// store too small for the grid throws an Error.
+// Arguments by name: wherever a kernel takes its arguments (eval, run,
+// dispatch, dispatchCounted, bind, probe, check, probeIf, compareCpuGpu, and
+// a KernelFn's), one plain object of them by parameter name may stand for
+// them all, in any order:
+//
+//   k_fill.dispatch([n], { src, dst, gain: 2, bias: 1 });
+//   k_fill.compareCpuGpu([n], { src, dst, gain: 2, bias: 1 }, { absTol: 1e-6 });
+//   const floor = kFloorPt.bind({ radius: R, seed, shaping });  // the rest are holes,
+//   floor(x, y, z);                                             // filled in order
+//
+// A name the kernel does not take, a parameter left out (except in bind),
+// and the grid's own parameter named are TypeErrors naming the parameters
+// the kernel takes. The object is names when every key is a parameter's
+// name; when its keys are instead the fields of the kernel's first
+// parameter, a struct, it is that struct (`kStep.bind({ gain, bias })`
+// pins `p: Params`); `{ p: {...} }` names it.
+//
+// Errors: a wrong argument count, a non-number for a scalar, a fraction (or
+// NaN or infinity) for an integer scalar ("'n' is i32 and takes an integer,
+// got 1.7"; it is never truncated) or a typed array of the wrong element type
+// for a store throws a TypeError; eval() of a grid kernel or run() of a point
+// kernel throws a TypeError naming the other; a store too small for the grid
+// throws an Error.
 
 // ============================================================================
 // 6. The GPU: bro.kernel.createBuffer() and kernel.dispatch(grid, ...args)

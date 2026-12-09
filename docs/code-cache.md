@@ -43,8 +43,10 @@ load; a `@cpu` kernel's begins on a thread of its own as its compile ends, and
 
 An entry misses when any of these differs:
 
-- the compiler build (the binary holding brokernel and brass), the version
-  and the host's AVX2/FMA;
+- the compilers' code: a hash of brokernel's sources and of brass's, taken
+  when they are built, the version and the host's AVX2/FMA. Not the binary
+  they are linked into: relinking `bro` (or rebuilding it with no compiler
+  source changed) keeps every entry, native CPU builds included;
 - the source and its file name;
 - any module the compile read (one of a hook's `modules`, one registered with
   `registerModule`, one a resolver or search path finds), each resolved again
@@ -55,7 +57,9 @@ An entry misses when any of these differs:
 - every compile option, knob overrides included.
 
 It lives in `<user cache dir>/kernel-cache/` and has the same 512 MB limit
-and least-recently-used trim as the code cache. Deleting it is always safe.
+and least-recently-used trim as the code cache. Besides, each compiler build
+lists what it stored (`builds/`), and starting `bro` deletes the entries of
+every build but the two run last. Deleting it is always safe.
 
 | Variable | Effect |
 |---|---|
