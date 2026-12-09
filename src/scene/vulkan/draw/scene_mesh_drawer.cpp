@@ -243,7 +243,9 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
         for (const auto& u : cs.uniforms) {
             if (u.name != slot.name) continue;
-            const int comps = std::clamp(u.comps, 1, 4);
+            u.matched = true;
+            // The field's own components: a value's past them are not its.
+            const int comps = std::clamp(std::min(u.comps, static_cast<int>(slot.lanes)), 1, 4);
             if (slot.offset + comps * 4 > ubo.size()) break;
             for (int c = 0; c < comps; ++c) {
                 if (slot.integer) {
@@ -255,6 +257,18 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
             }
             break;
         }
+    }
+    // A uniform no program has a field for, whose name the hook's sources do
+    // not mention at all, is most likely a misspelling: said once.
+    for (const auto& u : cs.uniforms) {
+        if (u.matched || u.warned || cs.mentions(u.name)) continue;
+        u.warned = true;
+        std::string fields;
+        for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
+            fields += (fields.empty() ? "" : ", ") + slot.name;
+        }
+        LOG_WARN("setShaderUniform('%s'): the hook %s has no uniform field of that name (fields: %s)",
+                 u.name.c_str(), cs.moduleFile.c_str(), fields.empty() ? "none" : fields.c_str());
     }
     SceneGpuResources& res = frame.gpu.resources;
     VkImageView views[CustomShaderInterface::kMaxSamplers];

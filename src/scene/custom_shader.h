@@ -26,6 +26,10 @@ struct CustomShaderUniform {
     std::string name;
     int comps = 1; // 1..4
     std::array<float, 4> v = {0.0f, 0.0f, 0.0f, 0.0f};
+    /// Whether a program drawing it has a field of this name, and whether the
+    /// log has said it has none (once a name a node).
+    mutable bool matched = false;
+    mutable bool warned = false;
 };
 
 /// A GPU buffer (a KernelBuffer) bound by name to a custom shader's
@@ -154,6 +158,27 @@ struct CustomShaderState {
         for (int i = 0; i < 4; ++i) u.v[i] = v[i];
         uniforms.push_back(std::move(u));
         return true;
+    }
+
+    /// Whether `name` appears as a whole identifier in the hook or the modules
+    /// handed to it (a uniform field some program of it may declare).
+    bool mentions(const std::string& name) const {
+        const auto in = [&](const std::string& src) {
+            const auto ident = [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+            };
+            for (size_t at = src.find(name); at != std::string::npos; at = src.find(name, at + 1)) {
+                const bool before = at > 0 && ident(src[at - 1]);
+                const bool after = at + name.size() < src.size() && ident(src[at + name.size()]);
+                if (!before && !after) return true;
+            }
+            return false;
+        };
+        if (in(module)) return true;
+        for (const auto& m : modules) {
+            if (in(m.second)) return true;
+        }
+        return false;
     }
 
     /// Whether fn vertex (what the shadow pass runs of the hook) reads the

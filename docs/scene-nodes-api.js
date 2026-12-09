@@ -806,7 +806,10 @@ class SceneNode {
   /**
    * Set one uniform field of the custom shader module's `@binding(4, 0)`
    * uniform struct: a number, or 1 to 4 numbers (f32, vec2, vec3, vec4).
-   * Extra components are ignored.
+   * Components past the field's own are ignored (they never reach the fields
+   * after it); missing ones are 0. A name the block has no field for changes
+   * nothing, and the log says so once for the node unless the hook's sources
+   * mention the name.
    *
    * @param {string} name
    * @param {number|number[]|Float32Array} value

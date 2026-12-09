@@ -50,6 +50,7 @@ bool CustomShaderInterface::fromKernel(std::initializer_list<const brokernel::Co
                     u.name = f.name;
                     u.type = lanes == 1 ? "scalar" : "vec" + std::to_string(lanes);
                     u.offset = stage->types.block_field_offset(*sdef, f.name, true);
+                    u.lanes = lanes;
                     u.integer = ft.scalar != brokernel::ScalarKind::F32;
                     end = std::max(end, u.offset + 4 * lanes);
                     uniforms_.push_back(std::move(u));

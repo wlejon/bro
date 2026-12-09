@@ -40,6 +40,7 @@ public:
         std::string type;
         std::string name;
         uint32_t offset = 0;   // std140 offset
+        uint32_t lanes = 1;    // its components: a value's beyond these are not written
         bool integer = false;  // i32 / u32: values convert from float
     };
 
