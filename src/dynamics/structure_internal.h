@@ -220,6 +220,15 @@ struct StructurePlan {
     double solveMs = 0;
     std::vector<float> dist, load;
     std::vector<std::uint32_t> order;
+    // The ways down from each standing cell and the share of its load each takes, found
+    // when the joints held or the cells standing last changed (they only ever fall, so the
+    // two counts say whether they have), nearest the ground first: waysOrder[i]'s are
+    // ways[waysAt[i] .. waysAt[i + 1]].
+    struct Way { std::uint32_t joint, to; float share; };
+    std::vector<Way> ways;
+    std::vector<std::uint32_t> waysAt, waysOrder;
+    int waysHeld = -1, waysStanding = -1;
+    void findWays();
 
     StructurePlan() = default;
     StructurePlan(const StructureDesc& d, const float gravity[3]);
@@ -289,6 +298,8 @@ struct Structure::Impl : StructurePlan {
     std::vector<CellMove> moved;
     std::vector<std::uint32_t> gone;  // the cells the last step crushed
     std::vector<std::uint32_t> bared; // the cells a joint of which the last step parted (as often as it did)
+    std::vector<std::uint32_t> cut;   // the cells a joint of which parted since release last looked
+    bool flooded = false;             // release has looked over the whole once
     std::vector<CellFaces> faces;     // and what is bare of each now
     std::vector<FractureInfo> fractures;
     // Per-step fracture accumulators fed by let(Joint& e) and flushed in after()/strike().

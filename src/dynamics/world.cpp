@@ -289,7 +289,7 @@ void World::awake(std::vector<Awake>& out) const {
         if (b3Body_GetType(id) == b3_staticBody || !b3Body_IsAwake(id)) return;
         Awake a;
         a.body = body;
-        const b3AABB box = b3Body_ComputeAABB(id);
+        const b3AABB& box = boundsOf(impl_->bodies[body]);
         put(a.min, box.lowerBound);
         put(a.max, box.upperBound);
         put(a.velocity, b3Body_GetLinearVelocity(id));

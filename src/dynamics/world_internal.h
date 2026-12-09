@@ -14,6 +14,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -111,6 +112,12 @@ struct BodyRec {
     bool alive = false;
     bool bullet = false;
     bool events = false;
+    // Its bounds as the snapshot last took them, and of what: the same body (its id carries a
+    // generation), as many shapes, where it was. A body that has not moved keeps them.
+    mutable b3AABB aabb{};
+    mutable b3BodyId aabbOf = b3_nullBodyId;
+    mutable int aabbShapes = -1;
+    mutable b3WorldTransform aabbAt{};
 };
 
 inline void classifyBoxShape(const float half[3], BodyShape& shapeOut, float& sizeOut) {
@@ -129,6 +136,20 @@ inline void classifyBoxShape(const float half[3], BodyShape& shapeOut, float& si
         shapeOut = BodyShape::Box;
         sizeOut = 2.0f * std::cbrt(std::max(1e-9f, h[0] * h[1] * h[2]));
     }
+}
+
+// A live body's bounds: the union of its shapes' as Box3D has them, taken again only when it
+// is another body, has other shapes, or has moved since they were last taken.
+inline const b3AABB& boundsOf(const BodyRec& r) {
+    const b3WorldTransform at = b3Body_GetTransform(r.id);
+    const int shapes = b3Body_GetShapeCount(r.id);
+    if (!B3_ID_EQUALS(r.aabbOf, r.id) || r.aabbShapes != shapes || std::memcmp(&r.aabbAt, &at, sizeof at) != 0) {
+        r.aabb = b3Body_ComputeAABB(r.id);
+        r.aabbOf = r.id;
+        r.aabbShapes = shapes;
+        r.aabbAt = at;
+    }
+    return r.aabb;
 }
 
 inline void put(float* out, b3Vec3 v) {

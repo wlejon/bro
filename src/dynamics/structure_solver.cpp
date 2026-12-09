@@ -54,6 +54,7 @@ void Structure::Impl::let(Joint& e) {
         }
         cell.faces = static_cast<std::uint8_t>(cell.faces | (1u << (2 * axis + (axisOf(d, axis) > 0 ? 1 : 0))));
         bared.push_back(c);
+        cut.push_back(c);
     }
 }
 
@@ -97,24 +98,80 @@ void Structure::Impl::bent(std::uint32_t c) {
 bool StructurePlan::weigh(bool record) {
     const auto t0 = std::chrono::steady_clock::now();
     const std::size_t n = cells.size();
-    dist.assign(n, kInf);
+    if (waysHeld != jointsHeld || waysStanding != standing) findWays();
     load.assign(n, 0.0f);
-    using Entry = std::pair<float, std::uint32_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> heap;
     const float over = pressedOver > 0 ? 1.0f / pressedOver : 0.0f;
     for (std::uint32_t i = 0; i < n; i++) {
         Cell& cell = cells[i];
-        if (cell.piece == kStanding) {
-            load[i] = cell.mass * g + cell.pressed * over;
-            if (cell.anchored) {
-                dist[i] = 0.0f;
-                heap.push({0.0f, i});
-            }
-        }
+        if (cell.piece == kStanding) load[i] = cell.mass * g + cell.pressed * over;
         cell.pressed = 0;
         cell.sag = 0;
     }
     pressedOver = 0;
+    for (const std::uint32_t ji : yielding) joints[ji].rate = 0;
+    yielding.clear();
+    // Furthest from the ground first, so a cell has all it is sent before it sends.
+    for (std::size_t at = waysOrder.size(); at-- > 0;) {
+        const std::uint32_t c = waysOrder[at];
+        for (std::uint32_t w = waysAt[at]; w < waysAt[at + 1]; w++) {
+            const Way& way = ways[w];
+            Joint& e = joints[way.joint];
+            const std::uint32_t o = way.to;
+            const float p = load[c] * way.share;
+            load[o] += p;
+            if (record) {
+                e.p0 = p;
+                continue;
+            }
+            const bool under = e.upright && (o == e.a) == e.aUnder;  // what bears it is beneath
+            // (What it carried as built, it holds either way: a joint is not weaker for the
+            // load having come round the other way.)
+            float cap = under ? bears(e) : std::max(e.sigma * e.area, safety * e.p0);
+            e.bearing = under && !cells[o].anchored;
+            cap *= 1.0f + kHarden * std::min(1.0f, e.strain / giveOf(e));
+            if (p <= cap) continue;
+            e.rate = std::min(kFlowMax, kFlow * (p / cap - 1.0f));
+            yielding.push_back(way.joint);
+        }
+    }
+    // What a joint holds up sinks as it stretches: each cell as fast as its ways down do,
+    // nearest the ground first.
+    sinking.clear();
+    if (!record && !yielding.empty()) {
+        for (std::size_t at = 0; at < waysOrder.size(); at++) {
+            if (waysAt[at] == waysAt[at + 1]) continue;
+            Cell& cell = cells[waysOrder[at]];
+            float rate = 0;
+            for (std::uint32_t w = waysAt[at]; w < waysAt[at + 1]; w++) {
+                rate += ways[w].share * (cells[ways[w].to].sag + joints[ways[w].joint].rate);
+            }
+            // (No faster than one joint yields at its fastest: storeys crushing one on
+            // another come down a storey at a time, not all of them at once.)
+            cell.sag = std::min(rate, kFlowMax);
+            if (cell.sag > 1e-4f) sinking.push_back(waysOrder[at]);
+        }
+    }
+    solveMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return !yielding.empty();
+}
+
+// The ways down, from the ground up: each standing cell's way round to the ground (through
+// held joints, as long as it goes sideways), and the joints from it to a cell nearer, each
+// with its share of what the cell sends.
+void StructurePlan::findWays() {
+    waysHeld = jointsHeld;
+    waysStanding = standing;
+    const std::size_t n = cells.size();
+    dist.assign(n, kInf);
+    using Entry = std::pair<float, std::uint32_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> heap;
+    for (std::uint32_t i = 0; i < n; i++) {
+        if (cells[i].piece == kStanding && cells[i].anchored) {
+            dist[i] = 0.0f;
+            heap.push({0.0f, i});
+        }
+    }
+    std::vector<std::uint32_t>& order = waysOrder;
     order.clear();
     while (!heap.empty()) {
         const Entry top = heap.top();
@@ -145,67 +202,30 @@ bool StructurePlan::weigh(bool record) {
         const bool under = e.upright && (o == e.a) == e.aUnder;
         return (under ? e.crush : e.sigma) * e.area * std::exp(-std::max(0.0f, dist[o] + e.weight - dist[c]) * round);
     };
-    for (const std::uint32_t ji : yielding) joints[ji].rate = 0;
-    yielding.clear();
-    // Furthest from the ground first, so a cell has all it is sent before it sends.
-    for (std::size_t at = order.size(); at-- > 0;) {
+    ways.clear();
+    waysAt.assign(order.size() + 1, 0);
+    for (std::size_t at = 0; at < order.size(); at++) {
         const std::uint32_t c = order[at];
         const Cell& cell = cells[c];
+        const std::size_t first = ways.size();
+        waysAt[at] = static_cast<std::uint32_t>(first);
         if (cell.anchored) continue;
         float sum = 0;
         for (std::uint32_t k = 0; k < cell.adjN; k++) {
-            const Joint& e = joints[adj[cell.adj0 + k]];
-            sum += way(e, c, across(e, c));
-        }
-        if (!(sum > 0)) continue;
-        for (std::uint32_t k = 0; k < cell.adjN; k++) {
             const std::uint32_t ji = adj[cell.adj0 + k];
-            Joint& e = joints[ji];
-            const std::uint32_t o = across(e, c);
-            const float w = way(e, c, o);
+            const std::uint32_t o = across(joints[ji], c);
+            const float w = way(joints[ji], c, o);
             if (!(w > 0)) continue;
-            const float p = load[c] * w / sum;
-            load[o] += p;
-            if (record) {
-                e.p0 = p;
-                continue;
-            }
-            const bool under = e.upright && (o == e.a) == e.aUnder;  // what bears it is beneath
-            // (What it carried as built, it holds either way: a joint is not weaker for the
-            // load having come round the other way.)
-            float cap = under ? bears(e) : std::max(e.sigma * e.area, safety * e.p0);
-            e.bearing = under && !cells[o].anchored;
-            cap *= 1.0f + kHarden * std::min(1.0f, e.strain / giveOf(e));
-            if (p <= cap) continue;
-            e.rate = std::min(kFlowMax, kFlow * (p / cap - 1.0f));
-            yielding.push_back(ji);
+            sum += w;
+            ways.push_back({ji, o, w});
         }
-    }
-    // What a joint holds up sinks as it stretches: each cell as fast as its ways down do,
-    // nearest the ground first.
-    sinking.clear();
-    if (!record && !yielding.empty()) {
-        for (const std::uint32_t c : order) {
-            Cell& cell = cells[c];
-            if (cell.anchored) continue;
-            float sum = 0, rate = 0;
-            for (std::uint32_t k = 0; k < cell.adjN; k++) {
-                const Joint& e = joints[adj[cell.adj0 + k]];
-                const std::uint32_t o = across(e, c);
-                const float w = way(e, c, o);
-                if (!(w > 0)) continue;
-                sum += w;
-                rate += w * (cells[o].sag + e.rate);
-            }
-            if (!(sum > 0)) continue;
-            // (No faster than one joint yields at its fastest: storeys crushing one on
-            // another come down a storey at a time, not all of them at once.)
-            cell.sag = std::min(rate / sum, kFlowMax);
-            if (cell.sag > 1e-4f) sinking.push_back(c);
+        if (!(sum > 0)) {
+            ways.resize(first);
+            continue;
         }
+        for (std::size_t w = first; w < ways.size(); w++) ways[w].share /= sum;
     }
-    solveMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    return !yielding.empty();
+    waysAt[order.size()] = static_cast<std::uint32_t>(ways.size());
 }
 
 // One step of what yields: the joints stretch, the cells they hold up sink, and a joint that

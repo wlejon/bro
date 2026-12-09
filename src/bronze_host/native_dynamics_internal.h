@@ -79,6 +79,10 @@ struct HostDynamicsStructure {
     bronze::embed::Persistent* cachedCells = nullptr;
     // The cells writeMoved last wrote (their previous pose is caught up at the next call).
     std::vector<uint32_t> written;
+    // Per cell, the call that last caught its previous pose up (so a cell written last time
+    // and moved now is caught up once).
+    std::vector<uint32_t> keptAt;
+    uint32_t calls = 0;
 
     HostDynamicsStructure() = default;
     HostDynamicsStructure(int32_t w, int32_t s) : worldId(w), structureId(s) {}

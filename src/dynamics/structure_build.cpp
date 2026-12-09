@@ -15,6 +15,7 @@ StructurePlan::StructurePlan(const StructureDesc& d, const float gravity[3])
 void StructurePlan::setGravity(const float gravity[3]) {
     g = length(from(gravity));
     up = g > 1e-6f ? from(gravity) * (-1.0f / g) : V3{0, 1, 0};
+    waysHeld = -1;
 }
 
 std::shared_ptr<const StructurePlan> planStructure(const StructureDesc& d, const float gravity[3]) {
@@ -43,6 +44,7 @@ Structure::Impl::Impl(World& w, std::uint32_t i, const StructurePlan& plan) : St
         weigh(true);
     }
     mark.assign(cells.size(), 0);
+    flooded = false;
     release();
 }
 
@@ -532,32 +534,81 @@ void Structure::Impl::retire(std::uint32_t pi, bool gone) {
 // The standing cells with no joints left to the ground come loose, each group as one
 // body.
 void Structure::Impl::release(const Sent* sent) {
-    const std::uint32_t tag = ++stamp;
-    found.clear();
-    for (std::uint32_t i = 0; i < cells.size(); i++) {
-        if (cells[i].piece == kStanding && cells[i].anchored) {
-            mark[i] = tag;
-            found.push_back(i);
-        }
-    }
-    for (std::size_t at = 0; at < found.size(); at++) {
-        const Cell& cell = cells[found[at]];
-        for (std::uint32_t k = 0; k < cell.adjN; k++) {
-            const Joint& e = joints[adj[cell.adj0 + k]];
-            if (!e.held) continue;
-            const std::uint32_t o = across(e, found[at]);
-            if (mark[o] == tag || cells[o].piece != kStanding) continue;
-            mark[o] = tag;
-            found.push_back(o);
-        }
-    }
-    if (static_cast<int>(found.size()) == standing) return;
-    const std::uint32_t adrift = ++stamp;
     std::vector<std::uint32_t> list;
-    for (std::uint32_t i = 0; i < cells.size(); i++) {
-        if (cells[i].piece != kStanding || mark[i] == tag) continue;
-        mark[i] = adrift;
-        list.push_back(i);
+    const std::uint32_t adrift = ++stamp;
+    if (!flooded) {
+        // The first look is over the whole: from the ground up, what it does not reach.
+        flooded = true;
+        cut.clear();
+        const std::uint32_t tag = ++stamp;
+        found.clear();
+        for (std::uint32_t i = 0; i < cells.size(); i++) {
+            if (cells[i].piece == kStanding && cells[i].anchored) {
+                mark[i] = tag;
+                found.push_back(i);
+            }
+        }
+        for (std::size_t at = 0; at < found.size(); at++) {
+            const Cell& cell = cells[found[at]];
+            for (std::uint32_t k = 0; k < cell.adjN; k++) {
+                const Joint& e = joints[adj[cell.adj0 + k]];
+                if (!e.held) continue;
+                const std::uint32_t o = across(e, found[at]);
+                if (mark[o] == tag || cells[o].piece != kStanding) continue;
+                mark[o] = tag;
+                found.push_back(o);
+            }
+        }
+        if (static_cast<int>(found.size()) == standing) return;
+        for (std::uint32_t i = 0; i < cells.size(); i++) {
+            if (cells[i].piece != kStanding || mark[i] == tag) continue;
+            mark[i] = adrift;
+            list.push_back(i);
+        }
+    } else {
+        // Only a parted joint cuts a cell off the ground, so each cell one parted at since
+        // the last look is followed, lowest first, till it meets the ground (it and all it
+        // met stand) or runs out (all it met is adrift, and nothing else of that is).
+        if (cut.empty()) return;
+        const std::uint32_t grounded = ++stamp;
+        std::vector<std::pair<float, std::uint32_t>> open;
+        const auto lower = [](const std::pair<float, std::uint32_t>& a, const std::pair<float, std::uint32_t>& b) {
+            return a.first > b.first;
+        };
+        for (const std::uint32_t seed : cut) {
+            if (cells[seed].piece != kStanding || mark[seed] == grounded || mark[seed] == adrift) continue;
+            const std::uint32_t tag = ++stamp;
+            found.clear();
+            open.clear();
+            mark[seed] = tag;
+            found.push_back(seed);
+            open.push_back({dot(cells[seed].p, up), seed});
+            bool ground = false;
+            while (!open.empty() && !ground) {
+                std::pop_heap(open.begin(), open.end(), lower);
+                const std::uint32_t c = open.back().second;
+                open.pop_back();
+                if (cells[c].anchored) { ground = true; break; }
+                const Cell& cell = cells[c];
+                for (std::uint32_t k = 0; k < cell.adjN; k++) {
+                    const Joint& e = joints[adj[cell.adj0 + k]];
+                    if (!e.held) continue;
+                    const std::uint32_t o = across(e, c);
+                    if (mark[o] == tag || cells[o].piece != kStanding) continue;
+                    if (mark[o] == grounded) { ground = true; break; }
+                    mark[o] = tag;
+                    found.push_back(o);
+                    open.push_back({dot(cells[o].p, up), o});
+                    std::push_heap(open.begin(), open.end(), lower);
+                }
+            }
+            const std::uint32_t to = ground ? grounded : adrift;
+            for (const std::uint32_t c : found) mark[c] = to;
+            if (!ground) list.insert(list.end(), found.begin(), found.end());
+        }
+        cut.clear();
+        if (list.empty()) return;
+        std::sort(list.begin(), list.end());
     }
     for (std::uint32_t c : list) leave(c);
     std::vector<std::vector<std::uint32_t>> made;

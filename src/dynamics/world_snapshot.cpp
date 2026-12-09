@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -409,7 +410,7 @@ void World::Impl::publishSnapshotNow() const {
         bs.hasShape = b3Body_IsValid(r.id);
         if (bs.hasShape) {
             bs.awake = !r.fixed && b3Body_IsAwake(r.id);
-            const b3AABB aabb = b3Body_ComputeAABB(r.id);
+            const b3AABB& aabb = boundsOf(r);
             bs.aabbMin[0] = aabb.lowerBound.x; bs.aabbMin[1] = aabb.lowerBound.y; bs.aabbMin[2] = aabb.lowerBound.z;
             bs.aabbMax[0] = aabb.upperBound.x; bs.aabbMax[1] = aabb.upperBound.y; bs.aabbMax[2] = aabb.upperBound.z;
         }

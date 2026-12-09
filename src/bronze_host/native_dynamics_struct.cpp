@@ -351,7 +351,11 @@ ev::Value HostDynamicsStructure::writeMoved(ev::Value rowsV, ev::Value layout) {
     // What was drawn now is drawn from: the cells written last time (some stopped since) and
     // those written now.
     if (prevPos >= 0 || prevRot >= 0) {
+        if (keptAt.size() < cells.size()) keptAt.resize(cells.size(), 0);
+        const std::uint32_t call = ++calls;
         auto keep = [&](std::uint32_t c) {
+            if (c >= keptAt.size() || keptAt[c] == call) return;
+            keptAt[c] = call;
             float* r = rowOf(c);
             if (!r) return;
             if (prevPos >= 0) for (int i = 0; i < 3; ++i) r[prevPos + i] = r[pos + i];
@@ -365,6 +369,9 @@ ev::Value HostDynamicsStructure::writeMoved(ev::Value rowsV, ev::Value layout) {
     float mn[3] = {INFINITY, INFINITY, INFINITY}, mx[3] = {-INFINITY, -INFINITY, -INFINITY};
     std::vector<float> bins;  // x and z cells, then the sums of x y z, then the count
     std::unordered_map<std::int64_t, std::uint32_t> binOf;
+    // (A piece's cells come one after another and nearly always share a bin.)
+    std::int64_t lastKey = 0;
+    std::uint32_t lastAt = UINT32_MAX;
     for (const auto& m : moved) {
         float* r = rowOf(m.cell);
         if (!r || m.cell >= cells.size()) continue;
@@ -387,9 +394,13 @@ ev::Value HostDynamicsStructure::writeMoved(ev::Value rowsV, ev::Value layout) {
             const std::int64_t ix = static_cast<std::int64_t>(std::floor(p[0] / bin));
             const std::int64_t iz = static_cast<std::int64_t>(std::floor(p[2] / bin));
             const std::int64_t key = (ix << 32) ^ (iz & 0xffffffff);
-            auto [it, fresh] = binOf.try_emplace(key, static_cast<std::uint32_t>(bins.size()));
-            const std::uint32_t at = it->second;
-            if (fresh) bins.insert(bins.end(), {static_cast<float>(ix), static_cast<float>(iz), 0, 0, 0, 0});
+            if (lastAt == UINT32_MAX || key != lastKey) {
+                auto [it, fresh] = binOf.try_emplace(key, static_cast<std::uint32_t>(bins.size()));
+                if (fresh) bins.insert(bins.end(), {static_cast<float>(ix), static_cast<float>(iz), 0, 0, 0, 0});
+                lastKey = key;
+                lastAt = it->second;
+            }
+            const std::uint32_t at = lastAt;
             bins[at + 2] += p[0];
             bins[at + 3] += p[1];
             bins[at + 4] += p[2];
