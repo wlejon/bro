@@ -51,8 +51,28 @@ function near(a, b, eps, msg) {
     const st2 = w.jointState(hStrong);
     assert(st2.position < -0.5, 'overloaded clamped hinge servo yields under gravity (angle=' + st2.position.toFixed(3) + ')');
     assert(st2.position >= -1.28, 'and respects lower angle limit');
+
+    // A cap of 0 is no cap: the servo lifts the arm back to its target.
+    w.setJointTarget(hStrong, 0.3, 12, 1.0, 0, true);
+    for (let i = 0; i < 120; i++) w.step(1 / 60, 4);
+    near(w.jointState(hStrong).position, 0.3, 0.06, 'hinge servo retargeted with no cap holds its target');
     w.destroy();
     console.log('PASS hinge clamped servo + limits');
+}
+
+// --- hinge servo made without a cap ---------------------------------------------
+{
+    const w = bro.dynamics.createWorld();
+    const base = w.addBox({ position: [0, 5, 0], half: [0.5, 0.5, 0.5], mass: 0 });
+    const arm = w.addBox({ position: [1, 5, 0], half: [1, 0.1, 0.1], mass: 20 });
+    const h = w.addJoint({
+        kind: 'hinge', a: base, b: arm, anchor: [0, 5, 0], axis: [0, 0, 1],
+        lower: -1.2, upper: 1.2, target: 0.3, hertz: 12, damping: 1.0,
+    });
+    for (let i = 0; i < 60; i++) w.step(1 / 60, 4);
+    near(w.jointState(h).position, 0.3, 0.06, 'hinge servo made without maxSpring holds its target');
+    w.destroy();
+    console.log('PASS hinge uncapped servo');
 }
 
 // --- ball joint servo: a turn in a's frame, capped ------------------------------

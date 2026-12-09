@@ -1,8 +1,19 @@
 #include "world_internal.h"
 
+#include <limits>
+
 namespace bro::dynamics {
 
 using namespace world_detail;
+
+namespace {
+
+// A revolute joint's spring cap of 0 is no torque at all in Box3D; bro's 0 is no cap.
+float revoluteSpringCap(float maxEffort) {
+    return maxEffort > 0.0f ? maxEffort : std::numeric_limits<float>::max();
+}
+
+}  // namespace
 
 std::uint32_t World::addJoint(const JointDesc& d) {
     const bool wa = d.a == kWorld, wb = d.b == kWorld;
@@ -82,7 +93,7 @@ std::uint32_t World::addJoint(const JointDesc& d) {
             jd.targetAngle = d.target;
             jd.hertz = std::max(0.0f, d.hertz);
             jd.dampingRatio = std::max(0.0f, d.damping);
-            jd.maxSpringTorque = std::max(0.0f, d.maxSpringEffort);
+            jd.maxSpringTorque = revoluteSpringCap(d.maxSpringEffort);
             id = b3CreateRevoluteJoint(impl_->world, &jd);
             break;
         }
@@ -254,16 +265,17 @@ void World::setJointTarget(std::uint32_t joint, float target, float hertz, float
     switch (r.kind) {
         case JointKind::Hinge: {
             const float tgt = std::clamp(target, -3.14159f, 3.14159f);
+            const float cap = revoluteSpringCap(maxEffort);
             changed = b3RevoluteJoint_IsSpringEnabled(r.id) != enabled ||
                       b3RevoluteJoint_GetTargetAngle(r.id) != tgt ||
                       b3RevoluteJoint_GetSpringHertz(r.id) != hz ||
                       b3RevoluteJoint_GetSpringDampingRatio(r.id) != dr ||
-                      b3RevoluteJoint_GetMaxSpringTorque(r.id) != eff;
+                      b3RevoluteJoint_GetMaxSpringTorque(r.id) != cap;
             b3RevoluteJoint_EnableSpring(r.id, enabled);
             b3RevoluteJoint_SetTargetAngle(r.id, tgt);
             b3RevoluteJoint_SetSpringHertz(r.id, hz);
             b3RevoluteJoint_SetSpringDampingRatio(r.id, dr);
-            b3RevoluteJoint_SetMaxSpringTorque(r.id, eff);
+            b3RevoluteJoint_SetMaxSpringTorque(r.id, cap);
             break;
         }
         case JointKind::Slider:
