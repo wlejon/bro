@@ -8,7 +8,7 @@
 
 Build desktop apps and games in **HTML/CSS/JS** with 3D, physics, audio, and on-device AI, in one native process. Custom layout engine, Skia, and Vulkan 1.3 Core. Windows, Mac, and Linux.
 
-** this is pre-alpha **
+**this is pre-alpha**
 
 ## What can I compare it to?
 
@@ -20,7 +20,7 @@ Two familiar yardsticks, plus one that doesn't have a name yet:
 
 ## Getting started
 
-The fastest way to try `bro` is the automated **nightly bundle** — one download includes the runtime, `workshop/` (90+ runnable games, tools & demos), starter templates, offline API `docs/`, and `AGENTS.md`:
+The fastest way to try `bro` is the automated **nightly bundle** — one download includes the runtime, `workshop/` (125+ runnable games, tools, demos & AI labs), starter templates, offline API `docs/`, and `AGENTS.md`:
 
 ```bash
 # Linux (x64) & macOS (Apple Silicon)
@@ -45,7 +45,9 @@ Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io
 
 [broworkshop](https://github.com/wlejon/broworkshop) houses the apps built with bro used to demonstrate the functionality.
 
->bro broworkshop/bro.json
+```bash
+bro ../broworkshop/bro.json
+```
 
 ![launcher](docs/launcher.png)
 
@@ -82,7 +84,7 @@ See [broworkshop](https://github.com/wlejon/broworkshop) for example application
 
 ## What you get
 
-**The app layer.** Write UI the way you already do: HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Workers, Fetch, `localStorage`, and real text inputs.
+**The app layer.** Write UI the way you already do: HTML5, CSS (flexbox, grid, gradients, border radius, overflow/scroll), SVG, Canvas 2D, WebGL 2.0, Web Components with Shadow DOM, Web Animations, Web Workers, Fetch, `localStorage`, `indexedDB`, Node-style `brokit` APIs (`fs`, `crypto`, `sqlite`, `child_process`, `WebSocket`), native `<terminal>` and `<appview>` elements, optional Lua 5.4 scripts (`brasslua`), and real text inputs.
 
 HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RTL come out right. `three.js` and jQuery just work, and your web knowledge (and your coding agent's) transfers directly.
 
@@ -90,37 +92,39 @@ HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RT
 
 | Reach for | to |
 |---|---|
-| `bro.scene` | 3D scene graph: meshes, sprites, particles, PBR lighting, skinned characters |
-| `scene.createTerrain` · `createTileWorld` · `bro.tiles` | chunked height-field terrain, square/hex tile grids, GPU tile caches over a plane or cube-sphere |
-| `bro.kernel` | brokernel: one kernel source compiled in process to SPIR-V and native code, dispatched on the GPU or run on the CPU |
-| `bro.dynamics` | rigid bodies over Box3D in worlds the caller steps: shapes, joints that break, touches and hits, raycasts |
-| `AudioContext` (broaudio) | real-time audio: synthesis, effects, spatial, MIDI |
-| `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh + A* pathfinding · game networking (GNS) + rollback sessions (determinism lint & runtime state-hash desync detection) |
-| `<video>` · `VideoEncoder` · `GifEncoder` | WebM/VP9 playback, and encoding RGBA frames back out to a file |
-| native dialogs · menu bars · gizmos · multi-window · `bro.steam` | OS-native app chrome and Steamworks integration |
+| `bro.scene` · `bro.rigging` · `bro.animation` | 3D scene graph (meshes, splats, sprites, particles, PBR lighting), skeletons/IK/autoRig, keyframe & state-machine animation |
+| `scene.createTerrain` · `createTileWorld` · `bro.tiles` · `bro.voxeldag` · `bro.flora` | chunked height-field terrain, square/hex tile grids, plane/cube-sphere GPU tile caches, GPU-raymarched sparse voxel DAGs, plant ecosystem simulation |
+| `bro.kernel` · `bro.table` | brokernel (one `.bk` source compiled in-process to SPIR-V and native CPU code) · off-heap SIMD-JIT columnar tables (CSV/Parquet/Arrow IPC, zero-copy `KernelBuffer` & tensor views) |
+| `bro.dynamics` | deterministic rigid bodies over Box3D in worlds the caller steps: shapes, breakable joints, touches/hits, raycasts, `@cpu` kernel fields |
+| `AudioContext` · `SynthGraph` · `bro.audio` · `bro.ear` | real-time audio (synthesis, effects, spatial, MIDI), procedural synth graphs, physical world acoustics, offline audio analysis |
+| `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh/steering/MCTS/NN game AI · game networking (GNS) + rollback sessions (determinism lint & state-hash desync detection) |
+| `<video>` · `VideoEncoder` · `GifEncoder` · `bro.media` | WebM/VP9 playback, VP9 + hardware AV1/HDR10 + GIF encoding, media probing/peaks/thumbnails |
+| `<terminal>` · `bro.terminal` · `bro.search` · `bro.themes` | GPU VT/xterm terminal element over `bropty`/`bromux`, fzf/rg search, Oklab/WCAG/APCA themes |
+| `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, plus `bro.eye`, `bro.profiler`, `bro.inbox`, `bro.displays`, `bro.compositor`, `bro.a11y`, `bro.remote`, `bro.wl`, `bro.seat` |
 
-**On-device AI.** Every modality above, the engine can also **generate and perceive**, locally, on the GPU, in the frame loop. No API key, no network, runs offline. `bro.gpu` probes the live CUDA/Vulkan/Metal/CPU backend.
+**On-device AI.** Every modality above, the engine can also **generate and perceive**, locally, on the GPU, in the frame loop. No API key, no network, runs offline. `bro.gpu` probes the live CUDA/Vulkan/Metal/CPU backend, and `bro.models` discovers and downloads verified weights.
 
 | Reach for | to |
 |---|---|
-| `bro.lm` | generate & understand **text** (local LLMs: Qwen3, Qwen3.5, Mistral) |
-| `bro.diffusion` · `bro.vision` | generate **images** (U-Net/VAE, LoRA) · perceive them (SAM, depth, normals, matting, ControlNet) |
-| `bro.triposplat` · `bro.motion` | generate **3D** from a single image · generate **animation** from text |
-| `bro.tts` · `bro.stt` · `bro.diar` | **speak** (Kokoro, Qwen3-TTS) · **hear** (Whisper, Parakeet, Qwen3-ASR) · **separate speakers** |
+| `bro.lm` | generate & understand **text** (Qwen3, Qwen3.5, Qwen3-VL, Mistral, Gemma, Llama 3, NLLB, CLIP/T5, Laya) |
+| `bro.diffusion` · `bro.vision` | generate **images** (U-Net/VAE, LoRA, ControlNet) · perceive them (SAM / SAM 2.1, depth, normals, matting, wildlife) |
+| `bro.triposplat` · `bro.motion` | generate **3D** Gaussian splats from a single image · generate **animation** from text |
+| `bro.tts` · `bro.stt` · `bro.diar` | **speak** (Kokoro, Qwen3-TTS, OmniVoice) · **hear** (Whisper, Parakeet, Qwen3-ASR) · **separate speakers** |
+| `bro.music` · `bro.rave` | generate & separate **music** (YuE2-3B songs, endless steered streams, HTDemucs 4-stem separation) · neural audio encode/decode |
 | `bro.wake` · `bro.kws` · `bro.mic` · `bro.sense` · `bro.gesture` · `bro.listen` | wake words, keyword spotting, live mic, model-free acoustic sensors, gestures, concurrent streams |
-| `bro.tensor` · `bro.image` · `bro.rave` | the tensor + image-kernel substrate underneath them all, plus neural audio encode/decode |
+| `bro.tensor` · `bro.image` | the tensor + CPU/GPU image-kernel substrate underneath them all |
 
-**Symbolic constraint solving & static checks.** `bronze` and `brass` include an in-process 32-bit bitvector (`int32`) SMT solver over straight-line JS functions (`bro.solve`, `bro.solveAll`, `bro.prove`, `bro.fuzz`, `bro.layout.solve`) and static kernel/rollback lint checks.
+**Symbolic constraint solving & static checks.** `bronze` and `brass` include an in-process 32-bit bitvector (`int32`) SMT solver over straight-line JS functions (`bro.solve`, `bro.solveWithCert`, `bro.solveAll`, `bro.prove`, `bro.optimize`, `bro.superoptimize`, `bro.rewriteSource`, `bro.fuzz`, `bro.layout.solve`) and static kernel/rollback lint checks.
 
-The left-hand `bro.*` names are the whole surface. Each has an annotated JSDoc reference in [`docs/`](docs/) (read the `.js` files, not the source).
+Every `bro.*` namespace and host global has an annotated JSDoc reference in [`docs/`](docs/) (`docs/catalog.json` and `docs/bro.d.ts` index the full surface; read the `*-api.js` files, not the C++ source).
 
-**For development.** Headless mode runs the full GPU/font/WebGL pipeline without a window, driven by JS with virtual time for deterministic tests ([docs/headless.md](docs/headless.md)). Line coverage via OpenCppCoverage runs via `pwsh scripts/coverage.ps1` in any repo ([docs/coverage.md](docs/coverage.md)).
+**For development.** Headless mode runs the full GPU/font/WebGL pipeline without a window (or CPU-only with `--no-gpu`), driven by JS with virtual time for deterministic tests ([docs/headless.md](docs/headless.md)). Line coverage via OpenCppCoverage (Windows/MSVC) runs via `pwsh scripts/coverage.ps1` in any repo ([docs/coverage.md](docs/coverage.md)).
 
 ## Architecture
 
 C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass) — interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
-The engine is one shared library, `libbro`, under three executables: `bro` (windowed), `bro-headless` (scripting and testing), and `bro-server` (dedicated game server, no window or renderer). The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
+The core engine is one shared library, `libbro`, with optional capability packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`, `lua`) lazy-loaded as sidecar libraries (`libbro_ext_<pack>`) on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
 
 ## Building
 
@@ -151,7 +155,7 @@ bro-headless ../broworkshop/demos/dom-lab test.js                           # sc
 bro-headless ../broworkshop/demos/dom-lab -e "document.querySelector('#btn').click()"
 ```
 
-Headless globals: `screenshot(path)`, `advanceTime(ms)`, `flush()`, `sleep(ms)`, `assert(cond, msg?)`.
+Core headless globals include `screenshot(path)`, `advanceTime(ms)`, `flush()`, `sleep(ms)`, `assert(cond, msg?)`, `skipTest(reason)`, and input/pixel helpers (`click`, `getPixel`, `runFrames`, ...).
 
 See [docs/headless.md](docs/headless.md) for full documentation.
 
@@ -170,7 +174,7 @@ For more elaborate setups, such as multiple apps under a project root with share
 
 ## JS API reference
 
-Every binding is documented in an annotated `.js` file in [docs/](docs/) (JSDoc plus examples; load them in your editor), alongside the guides (`headless.md`, `settings.md`, `apps.md`, ...). `docs/reference.html` indexes them all.
+Every binding is documented in an annotated `*-api.js` file in [docs/](docs/) (JSDoc plus examples; load them in your editor, or use `docs/bro.d.ts` and `docs/catalog.json`), alongside the guides (`headless.md`, `settings.md`, `apps.md`, ...). `docs/reference.html` indexes them all.
 
 ## Warning
 

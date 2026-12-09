@@ -41,7 +41,7 @@ Each has a JavaScript binding, `<name>_api` under its own `src/api/`, that bro m
 | [brokit](https://github.com/wlejon/brokit) | Web-standard and Node-style system APIs: fetch, streams, storage, fs, crypto, child_process | bromath, broimage (codecs), bronze, brass | Windows, Linux, macOS |
 | [box3d](https://github.com/wlejon/box3d) | The fork of Erin Catto's Box3D rigid-body engine (MIT, C17) bro builds: the bodies, joints and contacts under `src/dynamics` and `bro.dynamics`. No JavaScript binding of its own | none | Windows, Linux, macOS |
 | [broimage](https://github.com/wlejon/broimage) | Image decode/encode, geometric and colour ops, composable typed-buffer kernels, ML preprocessing | bromath, brotensor, brokernel, bronze, brass | Windows, Linux, macOS |
-| [broaudio](https://github.com/wlejon/broaudio) | Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3 | bromath, brokernel, bronze, brass | Windows, Linux, macOS |
+| [broaudio](https://github.com/wlejon/broaudio) | Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux), WASAPI (Windows), CoreAudio (macOS), or SDL3 fallback | bromath, brokernel, bronze, brass | Windows, Linux, macOS |
 | [bromesh](https://github.com/wlejon/bromesh) | Mesh generation, CSG, simplification, rigging, glTF/FBX/STL I/O | bromath, bronze, brass | Windows, Linux, macOS |
 | [broflora](https://github.com/wlejon/broflora) | Plant ecosystem simulation emitting branch and foliage geometry | bromath, bromesh, bronze, brass | Windows, Linux, macOS |
 | [brotensor](https://github.com/wlejon/brotensor) | One tensor type, device-neutral ops including training; CPU always, CUDA JIT + Vulkan on Linux/Windows, Metal on macOS | bronze, brass | Windows, Linux, macOS |
@@ -80,14 +80,14 @@ Standalone C++20 libraries retained in `bro` for the compositor, Wayland client/
 | [brodbus](https://github.com/wlejon/brodbus) | D-Bus layer: connection setup with private bus Hello, signal matching, property caching, message containers, and test fixtures | none | Linux (Windows and macOS build stubs that report unavailable) | `bro` / `helm` |
 | [browl](https://github.com/wlejon/browl) | Wayland shell-protocol client: layer shell, session lock, foreign toplevels, screencopy, idle inhibit | bronze, brass | Linux | `bro` (Linux) |
 | [brovideo](https://github.com/wlejon/brovideo) | Hardware video encode/decode via platform APIs only: VA-API (Linux), Media Foundation (Windows), VideoToolbox (macOS), Raw fallback, and capability probe. Codec layer for broremote | brodmabuf (Linux) | Linux (VA-API), Windows (Media Foundation), macOS (VideoToolbox) | `bro` (Linux, Windows) |
-| [broremote](https://github.com/wlejon/broremote) | Remote session server (composited dmabuf/CPU frames encoded via brovideo + input drain) and headless `ViewerSession` over local IPC or ssh; backs `bro.remote` and `helm --remote` | brovideo, brolink, bronze, brass | Linux (VA-API), Windows (Media Foundation and Raw) | `bro` (Linux, Windows) |
+| [broremote](https://github.com/wlejon/broremote) | Remote session server (composited dmabuf/CPU frames encoded via brovideo + input drain) and headless `ViewerSession` over local IPC or ssh; backs `bro.remote` and `helm --remote` | brovideo, brolink, bronze, brass | Linux (VA-API), Windows (Media Foundation and Raw), macOS (VideoToolbox via brovideo; standalone builds/tests) | `bro` (Linux, Windows) |
 
 ## Apps and tools
 
 | Repo | Role | Depends on | Platforms |
 |------|------|------------|-----------|
 | [broworkshop](https://github.com/wlejon/broworkshop) | The launcher and starter apps (games, tools, demos, AI labs) that show what the engine does. Run by bro, not built against it | bro | Windows, Linux, macOS |
-| [helmapps](https://github.com/wlejon/helmapps) | The helm desktop's core apps, one bro folder app each (no native code, no build step), starting with term/, the terminal over bro's `<terminal>` element | helm | Windows, Linux, macOS |
+| [helmapps](https://github.com/wlejon/helmapps) | The helm desktop's 19 core desktop apps, one bro folder app each (no native code, no build step): `term/`, `files/`, `images/`, `music/`, `monitor/`, `texteditor/`, `remote/`, ... | helm | Windows, Linux, macOS |
 | [helm](https://github.com/wlejon/helm) | The desktop environment shell and desktop app runtime (`helm <app>`), owning the embedded desktop libs in `libs/` and Bronze JS desktop modules in `src/desktop/`. Links `libbro` | bro, brodbus | Windows, Linux, macOS |
 | [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) | A GUI for ffmpeg: in-process playback, a timeline, a filtergraph editor, exports. GPLv3: it links bro, and bro never links GPL code | bro | Windows, Linux, macOS |
 | [broparity](https://github.com/wlejon/broparity) | Rendering parity between bro and Chromium: pixel and layout-tree diffs over small HTML cases ([live report](https://wlejon.github.io/broparity/)) | bro (`bro-headless`) | Windows, Linux, macOS |

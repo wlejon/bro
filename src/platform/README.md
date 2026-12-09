@@ -8,7 +8,7 @@ names only those. **SDL may not be included outside `src/platform/`.**
 
 ## The fence
 
-`cmake/sdl_fence.cmake` generates `build/bro_sdl_fence/SDL3/*.h`, each an
+`cmake/sdl_fence.cmake` generates `<build>/bro_sdl_fence/SDL3/*.h`, each an
 `#error` pointing here, and puts that directory first on the include path of
 every target under `src/` except this one. An `#include <SDL3/...>` in engine
 code fails the build. Use the interfaces; add to them if something is missing.
@@ -22,7 +22,7 @@ the terminal encoder, hotkeys) exist once.
 
 ## Backends
 
-- **SDL** (`sdl/`): Windows, macOS, Linux desktops, and headless (a hidden window).
+- **SDL** (`sdl/`): Windows, macOS, Linux desktops, and GPU headless (a hidden window; `--no-gpu` creates none).
   Also used without video under the other backends for gamepads, power, URL
   opening and native dialogs. Audio is broaudio's own (PipeWire on Linux, SDL
   elsewhere and as fallback).

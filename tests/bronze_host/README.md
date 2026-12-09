@@ -19,14 +19,15 @@ tests/bronze_host/run_checks.sh --list    # the names
 ## Reading a failure
 
 The probe's `APP ` lines are cut out of stdout and diffed. Checks run with
-`--two-block` (a driver script beside the page) diff all `APP ` lines, then the
-driver's, so their interleaving never matters.
+`--two-block` (a driver script beside the page) diff all `APP ` lines, then
+the `PAGE ` and `DRV ` lines, so their interleaving never matters.
 
 ## Writing a check
 
 Add `appdir_<name>/` (a `bro.json`, an `index.html` ending in
-`<script type="module" src="probe.js"></script>`, the probe), a function in
-`run_checks.sh` calling `bh_run_check`, and its name in `CHECKS`. Print only
+`<script type="module" src="probe.js"></script>`, the probe), an expectation
+file in `expected/`, a `check_<name>()` function in `run_checks.sh` calling
+`bh_run_check`, and `<name>` in `CHECKS`. Print only
 `APP <name>=<value>` lines whose values are booleans or integers, and derive
 the expectation from the spec and the fixture before the first run. Never pin a
 float that came out of accumulation, or a device value like

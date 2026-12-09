@@ -7,10 +7,9 @@ Chromium: `three_meshes`, `three_instanced`, `three_skinned`, `three_lights`,
 instances, sprites, ...). The harness checks that bro runs them correctly,
 then times them in a window against Chromium.
 
-`rw.js` drives everything (run via `bronze run bench/realworld/rw.js -- <cmd>` or compiled with `bronze build bench/realworld/rw.js -o rw`); `timing.js` holds its timing commands. Work files
-go to `bench/realworld/.work/` (or `$RW_WORK`). Windowed runs use the Wayland
+`rw.js` drives everything (run via `bronze run bench/realworld/rw.js -- <cmd>` or compiled with `bronze build bench/realworld/rw.js -o rw`); `timing.js` holds its timing commands. Paths default to the bro repo root (`$RW_ROOT`), `build-release/` (`$RW_BUILD`), and `bench/realworld/.work/` (`$RW_WORK`). Windowed runs use the Wayland
 display in `WAYLAND_DISPLAY` / `XDG_RUNTIME_DIR` (default: helm's `wayland-0`).
-bro comes from `build-release/`, Chromium is `chromium` on the PATH.
+Chromium is `chromium` on the PATH.
 
 ## How a scene gets its configuration
 
@@ -18,7 +17,7 @@ bro comes from `build-release/`, Chromium is `chromium` on the PATH.
   `--allow-file-access-from-files` (it cannot reach a localhost server here).
   Files a page produces come back as `RWBLOB` console lines.
 - **bro** runs a generated folder app per run (`.work/<run>/`): `lib/`,
-  `scenes/` and `vendor/` symlinked, the page as `index.html`, the
+  `scenes/`, `vendor/` and `package.json` symlinked, the page as `index.html`, the
   configuration as `config.js`. Its `bro.json` declares the `files`
   permission and the run grants it (`--grant declared`), so the page can write
   its output to `<run>/out/`. The console goes to `<run>/bro.log`.
@@ -35,7 +34,8 @@ installed app's ahead-of-time build alike.
 | `rw.js l1` | 1, JS state | After K frames with no renderer, the scene's state (world matrices, the culled and sorted render list, bone matrices, pixi transforms and batched vertices) hashed in node and in bro-headless at each bronze mode (`jit`, `aot`, `deopt3`, `gcstress`). `match` is bit-exact; `ulp` means the float64 hash differs but the float32 hash and counts agree (last-ulp libm differences). |
 | `rw.js surface` | 2a, WebGL surface | Extensions, `getParameter` values, shader precision and context attributes in windowed bro and Chromium, diffed. |
 | `rw.js record` | 2b, WebGL calls | Every WebGL call of frames 0-2 at a small N, in both, diffed; prints the calls per frame and the functions whose counts differ. Equal per-frame counts mean the library made the same decisions in both. |
-| `rw.js shot --scene S` | 3, pixels | `readPixels` of one frame in both, compared by `compare_shots.js`. |
+| `rw.js render --browser B --scene S` | 3, pixels (single browser) | `readPixels` of one frame in one browser (`bro`, `bro-aot`, or `chromium`), written for inspection or `rw.js compare`. |
+| `rw.js shot --scene S` | 3, pixels | `readPixels` of one frame in both, compared by `rw.js compare` (`compare_shots.js`). |
 
 ## Timing
 
@@ -48,9 +48,9 @@ bronze run bench/realworld/rw.js -- report --json DIR/timing.json [--out DIR/rep
 
 `bro` is the folder under the JIT, and `bro-aot` the app as an installed one
 runs: its own executable with the page's scripts compiled on its first run's
-profile (`bro --build-exe`, an untimed harvest run of the executable, `bro
---build-exe` again; docs/apps.md "Ahead-of-time scripts"), the number an
-installed app gets from its second launch on.
+profile (`bro --grant-app <dir> files`, `bro --build-exe`, an untimed harvest
+run of the executable, `bro --build-exe` again; docs/apps.md "Ahead-of-time
+scripts"), the number an installed app gets from its second launch on.
 
 Each timed run renders 120 warm-up frames (shaders compile, JIT tiers
 settle), then times 300. Per frame (`lib/timing.js`):
@@ -105,8 +105,8 @@ space; brass writes a perf map of the JIT code with `BRASS_PERF_MAP=1`), reports
 only the samples inside the timed window (the flight recorder's clock is
 CLOCK_MONOTONIC too), and groups them: `js-compiled` (JIT code, or the
 modules in the executable's `.aot` directory under AOT), `bronze-runtime`, `jit-compiler` (brass compiling on its threads),
-`bro-webgl` (src/webgl), `bro-bindings` (src/bronze_host), `vulkan-driver`,
-`skia`, `compositor-present`, `bro-engine`, `libc`, `window-system`, overall and
+`shader-compile`, `bro-webgl` (src/webgl), `bro-bindings` (src/bronze_host), `bro-layout-dom`, `vulkan-driver`,
+`skia`, `compositor-present`, `bro-engine`, `bro-other`, `libc`, `window-system`, overall and
 for the main thread alone.
 
 The executable is kept between runs, so only a unit whose text changed
@@ -172,11 +172,14 @@ build with `--harvest-out`, one run to write the inline-cache harvest, and
 the build on it (`--feedback-in`), which is the one measured (bronze
 docs/type-feedback.md, "Harvest"). `--profile` records the bronze
 executable's timed frames with `perf record` and prints the top 25 symbols.
-`--versus [--top N]` samples instructions in both engines over the timed
-frames (node with `--perf-basic-prof`) and prints instructions a frame by
-function, bronze beside node, widest gap first, each engine's rows scaled to
-its `perf stat` total. A function is named by its last name, and each engine
-charges an inlined callee to its caller, so read a row with its callers'.
+`--versus [--top N]` samples via AMD IBS (`ibs_op/cnt_ctl=1/`, node with
+`--perf-basic-prof`) across the whole run (`warm + frames` steps), scaling each
+engine's rows to a full-run `perf stat` instruction total (the header prints
+timed-frame totals from `measure()`). It prints instructions a frame by
+function, bronze beside node — the top `N` functions where bronze exceeds node,
+then the top `N/2` where node exceeds bronze. A function is named by its last
+name, and each engine charges an inlined callee to its caller, so read a row
+with its callers'.
 
 `--frontend` also counts the bronze executable's front end over the timed
 frames (AMD Zen event names: `ic_tag_hit_miss.instruction_cache_miss`,

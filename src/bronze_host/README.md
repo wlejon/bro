@@ -10,20 +10,24 @@ page and Worker scripts are compiled ahead of time on its first run's profile
 
 ## The frame seam
 
-`Engine::onFrame`, at the point the engine fires rAF (windowed frame, each
+`Engine::onFrame` (`dom_globals.cpp`: `hostFrame`, plus `js/observers.js`), at the point the engine fires rAF (windowed frame, each
 `advanceTime` step headless, the server tick), in this order:
 
-1. leftover microtask drain
+0. dead-compartment reaping and `<appview>` fiber slices
+1. leftover microtask and local-fetch drain
 2. clock advance
-3. host tasks (image loads, XHR/fetch completions, `webkitGetAsEntry` callbacks)
+3. host tasks (image loads, `webkitGetAsEntry` / settings callbacks), `brokit` ticks (XHR/fetch, WebSocket, sockets, `fs`), Worker messages, `bro.net`, Steam, and window messages
 4. timers
 5. rAF callbacks
-6. MutationObserver / ResizeObserver delivery
-7. microtask checkpoint
+6. microtask checkpoint (promise continuations and `MutationObserver` records)
+7. `ResizeObserver` / `IntersectionObserver` pass and Web Animation finish events, followed by their microtask checkpoint
+8. detached-DOM sweep (`host_node_sweep.cpp`), idle/pressure GC check, and storage flush
 
-So anything asynchronous here resolves at frame granularity: an abort rejects a
-fetch one frame after `abort()`, and a mutation made in an event handler is
-reported in the next frame.
+So polled I/O and input-turn microtasks resolve at frame boundaries: an abort
+of an in-flight remote fetch rejects on the next frame's tick, and a mutation
+in an input event handler outside `hostFrame` delivers at step 1 of the next
+frame, whereas one made in a timer or rAF callback delivers at step 6 of the
+same frame before `ResizeObserver` measures layout.
 
 ## Collecting between frames
 
@@ -96,7 +100,7 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   where the shape is dynamic. Declare the `install<Ns>Api` in
   `host_bro_namespaces.h` and call it from `installBroRoots` (or a
   `host_js_modules.cpp` installer when the namespace defers until first use).
-  `bro_bind_test` (`tests/test_embed_bind.cpp`) covers the binder.
+  `bro_bind_test` (`../../tests/test_embed_bind.cpp`) covers the binder.
 - A namespace written in JavaScript (`js/vision_wildlife.js`) calls public
   `bro.*` members like any app; a new bare root such a module reads goes in
   `js/module.globals`. Headless-only test hooks go on `__host`
@@ -113,15 +117,18 @@ carries `gcCycles`, `gcCycleFrames` and `gcCycleOpen`.
   install `fatal()`s (brotensor) or makes classes that fail `instanceof`
   against the first. Workers use `installWorkerCoreAndPackApis`.
 - Install order (`installBroRoots`, `host_bro_root.cpp`): roots → core sibling
-  APIs → bro's hand-built values (math, text, gpu, table, ...) →
+  APIs (`kernel`, `table`, `image`, ...) → bro's hand-built values (`math`,
+  `text`, `gpu`, `menu`, `media`, `eye`, `app`, `solve`, `terminal`) →
   platform/pack-unavailable stubs and permission gates → the `embed_bind`
   namespaces and deferred JS/pack modules (`host_js_modules.cpp`).
 - A class an app can `instanceof` goes through canonical `bronze::embed::HostClass`
   (`host_class.h` / `host_builder.h`).
 - **Register a host global in every build.** Reading an unregistered manifest
   name throws `ReferenceError` at the read (`bronze_global_get`). A
-  platform-gated feature registers its names bound to `undefined` on
-  unsupported platforms, so feature detection sees `undefined` without throwing.
+  platform-gated top-level global registers its name bound to `undefined` on
+  unsupported platforms, so feature detection sees `undefined` without throwing,
+  while unavailable `bro.<ns>` namespaces mount `makeUnavailableNamespace` stubs
+  (`available: false`, `reason`).
 
 ## WebGL bindings
 
@@ -140,34 +147,44 @@ backend. An error the binding decides goes down the ring
 ## Workers
 
 A `Worker` is its own thread and realm with brokit, `ImageBitmap`,
-`SharedArrayBuffer` (plus `Atomics.wait` / `notify` /
+`VideoEncoder` / `GifEncoder`, geometry globals (`DOMRect`, `DOMPoint`,
+`DOMMatrix`, `DOMQuad`), `SharedArrayBuffer` (plus `Atomics.wait` / `notify` /
 `waitAsync` shared across main and Worker threads), and a cut-down `bro`
 (`installWorkerBroRoot`): `bro.net` +
-`bro.net.sync`, `bro.server`, `bro.motion`, `bro.math`, `bro.gpu`,
+`bro.net.sync`, `bro.server`, `bro.math`, `bro.gpu`,
 `bro.media`, `bro.dynamics`, `bro.eye` (non-DOM mode), `bro.solve*`,
 `bro.kernel` (+ tensor interop), `bro.table` (+ tensor extension), and the
 sibling compute APIs (ear, `SynthGraph`, gameagent, mesh, rigging, tensor,
-lm, soundml compute, diffusion, vision + `vision.wildlife`, flora, image,
+lm, soundml compute (`stt`, `tts`, `diar`, `rave`, `music`), diffusion +
+`triposplat` + `motion`, vision + `vision.wildlife`, flora, image,
 themes, search). No
 `bro.time`, `bro.window`, `bro.settings`, scene, `AudioContext` or
 `bro.mic`, and `document` is a `ReferenceError`.
 
 ## Differences from the web
 
-- `once` listeners reaped by the engine stay in `removeEventListener`'s
-  bookkeeping (removing one later is a no-op).
-- Reassigning `el.on<type>` moves the handler to the end of the listener
-  order; `document` and `window` have no `on<type>` slots.
-- `click` has `offsetX` / `offsetY` of 0.
+- Reassigning `el.on<type>` (`host_element.cpp`) removes and re-adds the
+  handler at the end of the listener order, while `window.on<type>` and
+  `document.on<type>` (`host_event_handlers.cpp`) update in place.
+- Mouse `offsetX` / `offsetY` are relative to the target's content box
+  (`dom::absoluteContentOrigin`) rather than its padding box.
 - An event object is live only during the listener call; calling
   `preventDefault()` etc. on a stored one throws.
 - The object passed to `dispatchEvent` is the event every listener receives,
   `detail` untouched. An engine-raised `CustomEvent` carries a string `detail`,
   parsed as JSON when it starts with `{` or `[`.
-- MutationObserver adds `unobserve(target)`; `addedNodes` / `removedNodes`
-  hold at most one node; comment `data` changes are not observed.
-- ResizeObserver reports once per frame.
-- `DOMParser` documents are tracked in `HostRealm::parsedDocuments` and freed by the detached-DOM sweep (`host_node_sweep.cpp`) once neither their document wrapper nor any parsed node in the tree remains reachable from JS. Appending a parsed node into the main document adopts it out of the parsed document first.
+- `MutationObserver` adds `unobserve(target)`; replace-all mutations
+  (`innerHTML`, `textContent`, `replaceChildren`) batch `addedNodes` /
+  `removedNodes` into one record while `DocumentFragment` and multi-arg
+  `append`/`prepend`/`before`/`after` emit one record per child; comment
+  `data` changes are not observed.
+- `ResizeObserver` (and `IntersectionObserver`) run from the per-frame
+  observer pass after rAF.
+- `DOMParser` documents are tracked in `host_parser.cpp` (`s_parsedDocs`,
+  scoped by `compartmentId`) and freed by the detached-DOM sweep
+  (`host_node_sweep.cpp`) once neither their document wrapper nor any parsed
+  node in the tree remains reachable from JS. Appending a parsed node into the
+  main document adopts it out of the parsed document first.
 - `VideoEncoder` / `GifEncoder`: no `VideoFrame`; `addCanvasFrame` takes a 2D
   canvas only (use `addViewportFrame` for WebGL/scene); call `finish()` or the
   file has no trailer.
