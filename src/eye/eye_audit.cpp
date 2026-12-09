@@ -542,6 +542,14 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
             EyeRect nextClip = clip;
             if (clipsHere && vpRect.w > 0 && vpRect.h > 0) {
                 nextClip = intersectRect(clip, vpRect);
+                // Its scrollbars are drawn over its content: what is under one
+                // is hidden, not low in contrast.
+                if (scrollsHere) {
+                    const auto bars = engine::layoutElementScrollbars(
+                        el, static_cast<float>(ctRect.x), static_cast<float>(ctRect.y), engine::Scrollbar());
+                    if (bars.v.visible) nextClip.w = std::max(0.0, std::min(nextClip.w, bars.v.trackX - nextClip.x));
+                    if (bars.h.visible) nextClip.h = std::max(0.0, std::min(nextClip.h, bars.h.trackY - nextClip.y));
+                }
             }
 
             for (auto* child : el->composedChildNodes()) {
