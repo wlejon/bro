@@ -20,11 +20,20 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     idle(w, 30);
     assert(wall.counts.standing === 92 && w.counts.bodies === 1, 'standing costs no bodies: ' + w.counts.bodies);
 
-    // It has no bodies for the world's ray to find; the structure answers for what stands.
-    assert(!w.raycast([2, 5, 10], [0, 0, -1], 50), 'the world sees nothing standing');
+    // It has no bodies, yet the world's ray meets what stands, as the structure's own does.
     const seen = wall.raycast([2, 5, 10], [0, 0, -1], 50);
     assert(seen && Math.abs(seen.distance - 9.85) < 0.01 && seen.normal[2] > 0.99, 'the wall is 9.85 m off, facing the ray: ' + JSON.stringify(seen));
     assert(wall.cells[seen.cell * 12] === 1, 'and the cell is one of the wall');
+    const wh = w.raycast([2, 5, 10], [0, 0, -1], 50);
+    assert(wh && wh.structure === wall.id && wh.cell === seen.cell && wh.body === -1 && Math.abs(wh.distance - seen.distance) < 1e-3,
+        "the world's ray meets the same standing cell: " + JSON.stringify(wh));
+    assert(w.counts.bodies === 1, 'and gives it no body for that: ' + w.counts.bodies);
+    // A capsule moved at the wall stops at its face (its members held for the query).
+    const cap = { a: [0, 0.4, 0], b: [0, 1.4, 0], radius: 0.4 };
+    const mv = w.moveCapsule([2, 1, 3], cap, [0, 0, -5]);
+    assert(mv.position[2] > 0.15 + 0.4 - 0.05, 'a capsule moved into the wall stops at its face: ' + JSON.stringify(mv.position));
+    idle(w, 40);
+    assert(w.counts.bodies === 1, 'and its members let go once nothing is near: ' + w.counts.bodies);
     assert(Math.abs(seen.center[2]) < 1e-4 && Math.abs(seen.point[2] - 0.15) < 0.01, 'the cell built about the wall\'s middle: ' + JSON.stringify(seen.center));
     assert(Math.hypot(...seen.bent) < 1e-6, 'and not bent: ' + JSON.stringify(seen.bent));
     assert(Math.abs(seen.point[0] - seen.center[0]) <= 0.61 && Math.abs(seen.point[1] - seen.center[1]) <= 0.61, 'the hit is on that cell');

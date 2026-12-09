@@ -434,6 +434,16 @@ struct World::Impl {
         if (!instanceTables.empty()) raycastTables(origin, dirUnit, mask, best);
         if (!fields.empty()) raycastFields(origin, dirUnit, mask, best);
     }
+    // What stands of the structures on `mask` (it has no bodies but where something is near):
+    // a ray meets their standing cells; a capsule's query about a box holds the members there.
+    void raycastStructures(const double origin[3], const double dirUnit[3], std::uint32_t mask, RayHitD& best) const;
+    void holdStructuresForAABB(const double min[3], const double max[3], std::uint32_t mask) const {
+        const float mn[3] = {static_cast<float>(min[0]), static_cast<float>(min[1]), static_cast<float>(min[2])};
+        const float mx[3] = {static_cast<float>(max[0]), static_cast<float>(max[1]), static_cast<float>(max[2])};
+        for (const auto& s : structures) {
+            if (s && (s->layers() & mask)) s->holdBox(mn, mx);
+        }
+    }
     void applyFrameAndGravityForces(float dt);
     void wakeDynamicBodiesInZone(const GravityZoneDesc& d);
 };

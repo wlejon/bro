@@ -571,6 +571,7 @@ void installDynamicsStructureClass() {
     ev::bindClass<S>(false)
         .nonConstructible()
         .method<&S::destroy>("destroy")
+        .prop<&S::idGet>("id")
         .prop<&S::cellsGet>("cells")
         .method<&S::state>("state")
         .method<&S::moved>("moved")

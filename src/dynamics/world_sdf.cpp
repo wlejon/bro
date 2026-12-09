@@ -431,7 +431,7 @@ std::size_t World::raycastBatchD(const double* origins, const double* dirs,
             dst[4] = static_cast<double>(r.normal[0]);
             dst[5] = static_cast<double>(r.normal[1]);
             dst[6] = static_cast<double>(r.normal[2]);
-            dst[7] = static_cast<double>(r.body);
+            dst[7] = r.body == kWorld ? -1.0 : static_cast<double>(r.body);   // (a structure's standing cell: no body)
             dst[8] = static_cast<double>(r.instance);
         } else {
             dst[0] = -1.0;

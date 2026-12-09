@@ -3038,6 +3038,7 @@ declare class Structure {
   dents(...args: any[]): any;
   destroy(...args: any[]): any;
   drop(...args: any[]): any;
+  id(...args: any[]): any;
   moved(...args: any[]): any;
   open(...args: any[]): any;
   openings(...args: any[]): any;

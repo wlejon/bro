@@ -463,8 +463,10 @@ ev::Value HostDynamicsWorld::raycast(ev::Value origin, ev::Value direction,
         norm.push(static_cast<double>(h.normal[i]));
     }
     ev::ObjectBuilder out;
-    out.set("body", static_cast<double>(h.body));
+    out.set("body", h.body == bro::dynamics::kWorld ? -1.0 : static_cast<double>(h.body));
     out.set("instance", static_cast<double>(h.instance));
+    out.set("structure", static_cast<double>(h.structure));
+    out.set("cell", static_cast<double>(h.cell));
     out.set("point", pt.build());
     out.set("normal", norm.build());
     out.set("distance", h.distance);

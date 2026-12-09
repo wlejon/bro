@@ -85,6 +85,7 @@ struct HostDynamicsStructure {
     ~HostDynamicsStructure() { delete cachedCells; }
 
     void destroy() noexcept;
+    double idGet() const noexcept { return structureId; }
     bronze::embed::Value cellsGet();
     bronze::embed::Value state();
     bronze::embed::Value moved();

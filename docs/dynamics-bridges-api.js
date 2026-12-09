@@ -157,7 +157,8 @@ class World {
      * and procedural `KernelField`s (`'plane'`, `'sphere'`, `'sdf'`) matching `mask`.
      *
      * Writes 9 numbers per ray:
-     *   `[distance (-1 if miss), px, py, pz, nx, ny, nz, body (-1), instance (-1)]`.
+     *   `[distance (-1 if miss), px, py, pz, nx, ny, nz, body (-1), instance (-1)]`
+     * (a structure's standing cell is hit with body -1).
      *
      * When `out` (`Float64Array` or `Float32Array` of length `>= 9 * N`) is provided, writes in-place
      * with zero heap allocation and returns the number of hitting rays. When `out` is omitted or null,

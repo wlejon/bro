@@ -346,13 +346,7 @@ void Structure::before(float dt, const std::vector<Awake>& awake) {
         const V3 travel = from(a.velocity) * (2.0f * dt);
         mn = mn + V3{std::min(travel.x, 0.0f) - 0.5f, std::min(travel.y, 0.0f) - 0.5f, std::min(travel.z, 0.0f) - 0.5f};
         mx = mx + V3{std::max(travel.x, 0.0f) + 0.5f, std::max(travel.y, 0.0f) + 0.5f, std::max(travel.z, 0.0f) + 0.5f};
-        s.eachMember(mn, mx, [&](std::uint32_t mi) {
-            Member& m = s.members[mi];
-            m.until = s.tick + kHold;
-            if (m.body != kWorld) return;
-            s.hold(mi);
-            if (m.body != kWorld) s.held.push_back(mi);
-        });
+        s.holdAbout(mn, mx);
     }
     for (std::size_t i = 0; i < s.held.size();) {
         Member& m = s.members[s.held[i]];
@@ -370,6 +364,10 @@ void Structure::before(float dt, const std::vector<Awake>& awake) {
         }
     }
 }
+
+void Structure::holdBox(const float min[3], const float max[3]) { impl_->holdAbout(from(min), from(max)); }
+
+std::uint32_t Structure::layers() const { return impl_->layers; }
 
 bool Structure::meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]) {
     Impl& s = *impl_;

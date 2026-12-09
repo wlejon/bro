@@ -386,6 +386,16 @@ struct Structure::Impl : StructurePlan {
 
     void unhold(structure_detail::Member& m);
     void hold(std::uint32_t mi);
+    // Every member about [mn, mx] given its fixed body, for kHold steps from now.
+    void holdAbout(structure_detail::V3 mn, structure_detail::V3 mx) {
+        eachMember(mn, mx, [&](std::uint32_t mi) {
+            structure_detail::Member& m = members[mi];
+            m.until = tick + structure_detail::kHold;
+            if (m.body != kWorld) return;
+            hold(mi);
+            if (m.body != kWorld) held.push_back(mi);
+        });
+    }
     void loose(std::vector<std::uint32_t>&& list, const Pose* old, structure_detail::V3 oldOrigin,
                std::uint32_t oldBody, structure_detail::V3 push = {});
     void retire(std::uint32_t pi, bool gone);

@@ -105,12 +105,16 @@ struct RayHit {
     float point[3] = {0, 0, 0};
     float normal[3] = {0, 0, 0};
     float distance = 0;
+    std::int32_t structure = -1;  // the structure hit (a standing cell, or a body of it), else -1
+    std::int32_t cell = -1;       // the standing cell hit, else -1 (`body` is then kWorld)
 };
 
 struct RayHitD {
     bool hit = false;
     std::uint32_t body = 0;
     std::int32_t instance = -1;
+    std::int32_t structure = -1;
+    std::int32_t cell = -1;
     double point[3] = {0, 0, 0};
     float normal[3] = {0, 0, 0};
     double distance = 0;

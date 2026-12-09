@@ -656,6 +656,11 @@ void World::activeContacts(std::vector<ContactState>& out) const {
 
 void World::reportHit(const Hit& hit) { impl_->hits.push_back(hit); }
 
+namespace {
+// A body's structure as a ray hit gives it: -1 for a body of none.
+std::int32_t structureIdOf(std::uint32_t s) { return s == kWorld ? -1 : static_cast<std::int32_t>(s); }
+}  // namespace
+
 RayHit World::raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const {
     const double o[3] = {origin[0], origin[1], origin[2]};
     const double d[3] = {dir[0], dir[1], dir[2]};
@@ -664,6 +669,8 @@ RayHit World::raycast(const float origin[3], const float dir[3], float maxDistan
     out.hit = h.hit;
     out.body = h.body;
     out.instance = h.instance;
+    out.structure = h.structure;
+    out.cell = h.cell;
     out.point[0] = static_cast<float>(h.point[0]);
     out.point[1] = static_cast<float>(h.point[1]);
     out.point[2] = static_cast<float>(h.point[2]);
@@ -695,6 +702,7 @@ RayHitD World::raycastD(const double origin[3], const double dir[3], double maxD
         if (r.hit && impl_->bodyOf(r.shapeId, out.body)) {
             out.hit = true;
             out.instance = -1;
+            out.structure = structureIdOf(impl_->bodies[out.body].structure);
             out.point[0] = r.point.x;
             out.point[1] = r.point.y;
             out.point[2] = r.point.z;
@@ -726,6 +734,8 @@ RayHitD World::raycastD(const double origin[3], const double dir[3], double maxD
                 c->out->hit = true;
                 c->out->body = slot;
                 c->out->instance = -1;
+                c->out->structure = structureIdOf(c->impl->bodies[slot].structure);
+                c->out->cell = -1;
                 c->out->point[0] = point.x;
                 c->out->point[1] = point.y;
                 c->out->point[2] = point.z;
@@ -741,8 +751,33 @@ RayHitD World::raycastD(const double origin[3], const double dir[3], double maxD
             f, fcn, &ctx);
         impl_->raycastBridges(origin, u, mask, out);
     }
+    if (!impl_->structures.empty()) impl_->raycastStructures(origin, u, mask, out);
     if (!out.hit) out.distance = 0.0;
     return out;
+}
+
+void World::Impl::raycastStructures(const double origin[3], const double dirUnit[3], std::uint32_t mask,
+                                    RayHitD& best) const {
+    const float o[3] = {static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])};
+    const float d[3] = {static_cast<float>(dirUnit[0]), static_cast<float>(dirUnit[1]), static_cast<float>(dirUnit[2])};
+    for (std::size_t i = 0; i < structures.size(); i++) {
+        const Structure* s = structures[i].get();
+        if (!s || !(s->layers() & mask)) continue;
+        // (A member held has a body the cast above met at the same face: the cell is the
+        // better answer, so it is taken within a millimetre of what was.)
+        const RayHit h = s->raycast(o, d, static_cast<float>(best.distance) + 1e-3f);
+        if (!h.hit) continue;
+        best.hit = true;
+        best.body = kWorld;
+        best.instance = -1;
+        best.structure = static_cast<std::int32_t>(i);
+        best.cell = static_cast<std::int32_t>(h.body);
+        for (int k = 0; k < 3; k++) {
+            best.point[k] = h.point[k];
+            best.normal[k] = h.normal[k];
+        }
+        best.distance = h.distance;
+    }
 }
 
 namespace {
@@ -810,10 +845,11 @@ std::vector<MoverPlane> World::collideCapsule(const float position[3], const Cap
 }
 
 std::vector<MoverPlaneD> World::collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const {
-    if (!impl_->fields.empty() || !impl_->instanceTables.empty()) {
+    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
         double mn[3], mx[3];
         capsuleSweptBounds(position, c, nullptr, 0.25, mn, mx);
         impl_->ensureBridgesForAABB(mn, mx, mask);
+        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
     }
     b3QueryFilter f = b3DefaultQueryFilter();
     f.maskBits = mask;
@@ -851,10 +887,11 @@ MoveResult World::moveCapsule(const float position[3], const Capsule& c, const f
 
 MoveResultD World::moveCapsuleD(const double position[3], const Capsule& c, const double translation[3],
                                 const float velocity[3], std::uint32_t mask, int iterations) const {
-    if (!impl_->fields.empty() || !impl_->instanceTables.empty()) {
+    if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
         double mn[3], mx[3];
         capsuleSweptBounds(position, c, translation, 0.5, mn, mx);
         impl_->ensureBridgesForAABB(mn, mx, mask);
+        if (!impl_->structures.empty()) impl_->holdStructuresForAABB(mn, mx, mask);
     }
     MoveResultD out;
     b3QueryFilter f = b3DefaultQueryFilter();

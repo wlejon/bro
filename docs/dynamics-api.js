@@ -397,12 +397,15 @@ class World {
 
     /**
      * The nearest body along a ray, or null. `direction` need not be unit;
-     * `mask` is the layers to hit (default all).
+     * `mask` is the layers to hit (default all). A structure's standing cells
+     * are hit too, though they have no bodies: `structure` is the structure
+     * (Structure.id) a hit is of, a standing cell or a body of it, else -1;
+     * `cell` the standing cell hit (`body` -1), else -1.
      * @param {number[]} origin
      * @param {number[]} direction
      * @param {number} [maxDistance=1000]
      * @param {number} [mask]
-     * @returns {{body: number, instance: number, point: number[], normal: number[], distance: number}|null}
+     * @returns {{body: number, instance: number, structure: number, cell: number, point: number[], normal: number[], distance: number}|null}
      */
     raycast(origin, direction, maxDistance, mask) {}
 
@@ -418,10 +421,9 @@ class World {
      * each surface it ends touching taken out, so speed does not build up
      * against a wall. `planes` is what it touches where it ends (within 2 cm):
      * each one's outward normal, the nearest point of it, and the body (-1
-     * for none). A structure's standing cells are met only where a member has
-     * a body, which a structure gives the members near anything moving: keep
-     * a kinematic body with the character (moveTo) so the walls it walks are
-     * solid to it.
+     * for none). A structure's standing cells are met as well: the members
+     * about the capsule's way are given their bodies, as for a body moving
+     * there.
      *
      *   const cap = { a: [0, 0.4, 0], b: [0, 1.4, 0], radius: 0.4 };
      *   const r = world.moveCapsule(pos, cap, [v[0] * dt, v[1] * dt, v[2] * dt], v);
@@ -595,6 +597,9 @@ class Structure {
     /** Takes it, and every body of it, out of the world. */
     destroy() {}
 
+    /** Its number in its world: what World.raycast gives as a hit's `structure`. @type {number} */
+    get id() {}
+
     /**
      * The cells as built, twelve numbers each: member, position (3), rotation
      * (4), half extents (3), mass. A cell is named by its index here.
@@ -702,9 +707,8 @@ class Structure {
     bared() {}
 
     /**
-     * The nearest standing cell along a ray, or null. A standing structure has
-     * no bodies, so World.raycast passes through it; loose cells are bodies,
-     * which World.raycast finds. The hit is on the cell's box where it stands
+     * The nearest standing cell along a ray, or null (World.raycast finds
+     * these too, with every other structure and body). The hit is on the cell's box where it stands
      * now; `center` is the cell's centre as built and `bent` how far it has
      * moved from there (dents, sag), so a picture that bends faces by the dents
      * (`dents()`) can say where the hit point is drawn: built at

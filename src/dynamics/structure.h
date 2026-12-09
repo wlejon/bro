@@ -226,6 +226,11 @@ public:
     // a body of this structure about to be touched at a point; false lets the other
     // through for this step. after: once the step is done.
     void before(float dt, const std::vector<Awake>& awake);
+    // A query's (a capsule moved, or asked what it touches): the members about a box given
+    // their fixed bodies, as for a body moving there, so the query meets what stands.
+    void holdBox(const float min[3], const float max[3]);
+    // The layers it is on, which a query's mask is matched against.
+    std::uint32_t layers() const;
     bool meet(std::uint32_t mine, std::uint32_t other, const float point[3], const float normal[3]);
     void after(float dt);
     // Takes every body of it out of the world.
