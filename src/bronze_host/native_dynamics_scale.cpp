@@ -111,6 +111,7 @@ ev::Value HostDynamicsWorld::snapshotStatsGet() {
     o.set("beforeMs", c.beforeMs);
     o.set("solveMs", c.solveMs);
     o.set("afterMs", c.afterMs);
+    o.set("publishMs", c.publishMs);
     return o.build();
 }
 

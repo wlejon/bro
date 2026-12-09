@@ -225,7 +225,7 @@ class World {
      * Lock-free 360 fps snapshot telemetry (never joins `stepAsync`).
      * @type {{stepCount: number, simTime: number, lastDt: number, stepping: boolean,
      *         bodies: number, joints: number, awake: number, workers: number,
-     *         stepMs: number, beforeMs: number, solveMs: number, afterMs: number}}
+     *         stepMs: number, beforeMs: number, solveMs: number, afterMs: number, publishMs: number}}
      */
     get snapshotStats() {}
 

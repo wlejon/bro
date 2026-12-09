@@ -3,6 +3,7 @@
 #include "world_snapshot.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -376,6 +377,7 @@ void raycastStructureSnap(const StructureSnap& s, const double o[3], const doubl
 }  // namespace snap_detail
 
 void World::Impl::publishSnapshotNow() const {
+    const auto t0 = std::chrono::steady_clock::now();
     auto snap = std::make_shared<WorldSnapshot>();
     snap->counts.bodies = bodyCount;
     snap->counts.joints = jointCount;
@@ -439,6 +441,8 @@ void World::Impl::publishSnapshotNow() const {
     }
 
     snapshotDirty = false;
+    publishMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    snap->counts.publishMs = publishMs;
     std::lock_guard<std::mutex> lock(snapshotMutex);
     publishedSnapshot = std::move(snap);
 }

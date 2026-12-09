@@ -461,9 +461,11 @@ class World {
      * (ms), split into its structures' work ahead of the solve (`beforeMs`:
      * holding members that something nears, blows struck), the solve
      * (`solveMs`: Box3D's step and its events) and the structures' work after
-     * it (`afterMs`: weighing, breaking). Cheap: read it every step.
+     * it (`afterMs`: weighing, breaking); and, outside `stepMs`, the snapshot
+     * made after it for the queries that never join a step (`publishMs`). Cheap:
+     * read it every step.
      * @type {{bodies: number, joints: number, awake: number, workers: number, stepMs: number,
-     *         beforeMs: number, solveMs: number, afterMs: number}}
+     *         beforeMs: number, solveMs: number, afterMs: number, publishMs: number}}
      */
     get counts() {}
 

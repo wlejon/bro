@@ -470,6 +470,7 @@ ev::Value HostDynamicsWorld::countsGet() {
     o.set("beforeMs", static_cast<double>(c.beforeMs));
     o.set("solveMs", static_cast<double>(c.solveMs));
     o.set("afterMs", static_cast<double>(c.afterMs));
+    o.set("publishMs", static_cast<double>(c.publishMs));
     return o.build();
 }
 

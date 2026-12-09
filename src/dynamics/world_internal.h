@@ -291,6 +291,7 @@ struct World::Impl {
     int workerCount = 1;
     mutable std::vector<std::uint32_t> tableQueryScratch;
     double stepMs = 0, beforeMs = 0, solveMs = 0, afterMs = 0;
+    mutable double publishMs = 0;  // the last snapshot's making (publishSnapshotNow)
     std::uint64_t steps = 0;
     float lastDt = 1.0f / 60.0f;
     double simTime = 0.0;

@@ -812,6 +812,7 @@ Counts World::counts() const {
     c.beforeMs = impl_->beforeMs;
     c.solveMs = impl_->solveMs;
     c.afterMs = impl_->afterMs;
+    c.publishMs = impl_->publishMs;
     return c;
 }
 

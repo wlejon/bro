@@ -310,6 +310,7 @@ struct Counts {
     double beforeMs = 0;  //   the structures' work ahead of the solve (Structure::before)
     double solveMs = 0;   //   Box3D's step and the events read from it
     double afterMs = 0;   //   the structures' work after it (Structure::after)
+    double publishMs = 0; // and after the step, its snapshot made for the queries that never join it
 };
 
 class World {
