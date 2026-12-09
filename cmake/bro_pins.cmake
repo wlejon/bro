@@ -24,6 +24,6 @@ bro_dependencies(
     box3d
     # The <terminal> element and remote sessions.
     brosearch brothemes bropty brolink bromux brovideo broremote
-    # Desktop host / compositor / Wayland / accessibility substrate retained in bro.
-    broseat brodisplays brocompositor browl broa11y brodmabuf brodbus
+    # Desktop host / compositor / Wayland / accessibility / CAS substrate retained in bro.
+    brocas broseat brodisplays brocompositor browl broa11y brodmabuf brodbus
 )

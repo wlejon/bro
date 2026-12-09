@@ -145,6 +145,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_time.cpp
     native_paths.cpp
     native_models.cpp
+    native_cas.cpp
     native_window.cpp
     native_window_desktop.cpp
     native_settings.cpp
@@ -334,7 +335,7 @@ target_link_libraries(bro_bronze_host PUBLIC
     brokernel brokernel_api brotable_api bro_tilecache brotensor_api
     bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
-    broa11y broa11y_api bro_webp
+    broa11y broa11y_api brocas::brocas bro_webp
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -483,6 +483,14 @@
           "desc": "<terminal> + bro.terminal: native terminal element over bropty"
         },
         {
+          "file": "lua-api.js",
+          "desc": "bro.lua: Lua 5.4 JIT & coroutines on the shared Brass GC heap (brasslua)"
+        },
+        {
+          "file": "cas-api.js",
+          "desc": "bro.cas: BLAKE3, FastCDC chunking, Merkle DAG store, GC, and resumable delta sync"
+        },
+        {
           "file": "table-api.js",
           "desc": "bro.table: off-heap columnar store, zero-copy views, and JIT query engine"
         },
@@ -701,7 +709,7 @@
       "name": "broaudio",
       "group": "engine",
       "platforms": "win,linux,mac",
-      "role": "Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux) or SDL3",
+      "role": "Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux), WASAPI (Windows), CoreAudio (macOS), or SDL3 fallback",
       "url": "https://github.com/wlejon/broaudio"
     },
     {
@@ -890,7 +898,7 @@
       "name": "helmapps",
       "group": "app",
       "platforms": "win,linux,mac",
-      "role": "The helm desktop's core apps, one bro folder app each (no native code, no build step), starting with term/, the terminal over bro's `<terminal>` element",
+      "role": "The helm desktop's 19 core desktop apps, one bro folder app each (no native code, no build step): `term/`, `files/`, `images/`, `music/`, `monitor/`, `texteditor/`, `remote/`, ...",
       "url": "https://github.com/wlejon/helmapps"
     },
     {

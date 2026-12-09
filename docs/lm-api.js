@@ -1491,6 +1491,112 @@ bro.lm.generate = function(model, prompt, opts) {};
  */
 bro.lm.tick = function() {};
 
+/**
+ * Result of `bro.lm.synthesizeVerifiedFunction`.
+ * @typedef {Object} VerifiedFunctionResult
+ * @property {boolean} verified - True when formally proven over the entire domain
+ * @property {boolean} valid - Alias of `verified`
+ * @property {string} synthesizedSource - Generated JS function source
+ * @property {string} expression - Verified bitvector expression body
+ * @property {Array<string>} params - Parameter names
+ * @property {number} iterations - CEGIS iterations executed
+ * @property {number} smtQueries - Total SMT queries issued
+ * @property {string} certificateHash - Deterministic proof certificate hash
+ * @property {Array<{inputs: Array<number>, params: Object, candidateOutput: number, expectedOutput?: number}>} counterexamplesResolved
+ * @property {(Function|null)} fn - Callable evaluator for the verified expression, or null if unverified
+ * @property {string} [error] - Error detail when `verified` is false
+ */
+
+/**
+ * SMT-backed validator, repair engine, and constrained-decoding grammar generator
+ * for structured LLM outputs (`bro.lm.createVerifiedValidator`).
+ */
+class VerifiedValidator {
+  /**
+   * Validate a candidate object or JSON string against all registered constraints.
+   * @param {(Object|string)} candidate
+   * @returns {{valid: boolean, violations: Array<string>}}
+   */
+  validate(candidate) {}
+
+  /**
+   * Repair an invalid candidate object or JSON string via the in-process SMT solver.
+   * @param {(Object|string)} candidate
+   * @param {Object} [opts]
+   * @returns {{valid: boolean, smtSolved: boolean, iterations: number, violations: Array<string>, repaired: (Object|null), repairedJson: string}}
+   */
+  repair(candidate, opts) {}
+
+  /**
+   * Alias of `repair`.
+   * @param {(Object|string)} candidate
+   * @param {Object} [opts]
+   * @returns {{valid: boolean, smtSolved: boolean, iterations: number, violations: Array<string>, repaired: (Object|null), repairedJson: string}}
+   */
+  repairWithSmt(candidate, opts) {}
+
+  /**
+   * Synthesize a fresh valid object satisfying all constraints, optionally seeded by `seed`.
+   * @param {Object} [seed]
+   * @param {Object} [opts]
+   * @returns {{valid: boolean, smtSolved: boolean, iterations: number, repaired: (Object|null), value: (Object|null), object: (Object|null)}}
+   */
+  generateValid(seed, opts) {}
+
+  /**
+   * Compute the SMT-feasible numeric domain `[min, max]` and sample values for `fieldName`
+   * given the partial field assignments already chosen in `partialObj`.
+   * @param {(Object|string)} partialObj
+   * @param {string} fieldName
+   * @param {{maxSamples?: number}} [opts]
+   * @returns {{feasible: boolean, valid: boolean, field: string, min: (number|null), max: (number|null), sample: (number|null), values: Array<number>}}
+   */
+  validDomainForField(partialObj, fieldName, opts) {}
+
+  /**
+   * Build a constrained-decoding `Grammar` enforcing the validator's JSON schema.
+   * @returns {Grammar}
+   */
+  grammar() {}
+
+  /**
+   * Build a field-specific constrained-decoding `Grammar` tightened by `partialObj`.
+   * @param {(Object|string)} partialObj
+   * @param {string} fieldName
+   * @returns {Grammar}
+   */
+  fieldGrammar(partialObj, fieldName) {}
+}
+
+/**
+ * Create a `VerifiedValidator` from a JS predicate function, constraint string,
+ * or field/constraint specification object.
+ * @param {(Function|string|Object)} predicateOrSpec
+ * @param {Object} [opts]
+ * @returns {VerifiedValidator}
+ */
+bro.lm.createVerifiedValidator = function(predicateOrSpec, opts) {};
+
+/**
+ * Neuro-symbolic Counterexample-Guided Inductive Synthesis (CEGIS): iteratively
+ * proposes candidate expressions (via `candidates` and/or a `synthesizer(counterexamples, iter)`
+ * callback such as a local LLM) and formally verifies them over the entire
+ * bitvector domain using Brass's in-process SMT solver.
+ * @param {(Object|Function|string)} spec
+ * @param {Object} [opts]
+ * @returns {VerifiedFunctionResult}
+ */
+bro.lm.synthesizeVerifiedFunction = function(spec, opts) {};
+
+/**
+ * Solve a constrained structured problem with a proposer callback backed by the
+ * in-process SMT prover and repair loop.
+ * @param {Object} problemSpec
+ * @param {Object} [opts]
+ * @returns {Object}
+ */
+bro.lm.solveWithProver = function(problemSpec, opts) {};
+
 bro.lm.QwenTokenizer = QwenTokenizer;
 bro.lm.MistralTokenizer = MistralTokenizer;
 bro.lm.GemmaTokenizer = GemmaTokenizer;
@@ -1505,4 +1611,5 @@ bro.lm.ModernBertModel = ModernBertModel;
 bro.lm.LayaModel;
 bro.lm.AsyncHandle = AsyncHandle;
 bro.lm.Grammar = Grammar;
+bro.lm.VerifiedValidator = VerifiedValidator;
 

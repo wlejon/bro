@@ -160,6 +160,8 @@ const API_GROUPS = [
     ['app-api.js', 'bro.app: folder app identity, argv, config/data/cache dirs, permissions, reload'],
     ['permissions-api.js', 'bro.permissions: capability grants, queries, and dev-mode store'],
     ['terminal-api.js', '<terminal> + bro.terminal: native terminal element over bropty'],
+    ['lua-api.js', 'bro.lua: Lua 5.4 JIT & coroutines on the shared Brass GC heap (brasslua)'],
+    ['cas-api.js', 'bro.cas: BLAKE3, FastCDC chunking, Merkle DAG store, GC, and resumable delta sync'],
     ['table-api.js', 'bro.table: off-heap columnar store, zero-copy views, and JIT query engine'],
     ['solve-api.js', 'bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification'],
     ['profiler-api.js', 'bro.profiler: bronze sampling profiler (self/total, call graphs)'],

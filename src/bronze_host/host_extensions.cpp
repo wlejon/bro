@@ -105,7 +105,7 @@ const std::vector<PackMeta>& packCatalog() {
          false, "only available on Linux"
 #endif
         },
-        {"lua", {}, {}, {}, false, true, nullptr},
+        {"lua", {}, {"lua"}, {"lua"}, true, true, nullptr},
     };
     return kCatalog;
 }

@@ -182,6 +182,9 @@ if("diffusion" IN_LIST BRO_ENABLED_PACKS)
     bro_dependency(brodiffusion)
 endif()
 
+# --- brocas (content-addressed storage: BLAKE3, FastCDC, Merkle DAG, BRCA sync) ---
+bro_dependency(brocas OPTIONS BROCAS_BUILD_TESTS=OFF)
+
 # --- Desktop substrate ---
 # brodbus: the shared sd-bus layer of broseat on Linux (libsystemd).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

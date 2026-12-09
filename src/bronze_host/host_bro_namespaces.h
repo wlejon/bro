@@ -65,6 +65,7 @@ void installServerApi(Value broRoot);
 void installProfilerApi(Value broRoot);
 void installMotionApi(Value broRoot);
 void installModelsApi(Value broRoot);
+void installCasApi(Value broRoot);
 void installDunderBroApi(Value dunderRoot);
 void installSettingsApi(Value broRoot);
 void installWindowApi(Value broRoot);

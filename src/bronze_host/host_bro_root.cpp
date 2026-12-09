@@ -88,7 +88,7 @@ void installBroRoots(engine::Engine& engine) {
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                                              "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
-                                             "wl", "remote"}));
+                                             "wl", "remote", "lua", "cas"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     publish("bro", *bro);
@@ -186,6 +186,7 @@ void installBroRoots(engine::Engine& engine) {
     installServerApi(bro->get());
     installProfilerApi(bro->get());
     installModelsApi(bro->get());
+    installCasApi(bro->get());
     installSettingsObserver(engine);
     installWindowApi(bro->get());
     installSettingsApi(bro->get());
@@ -209,7 +210,7 @@ void markAvailableNamespaces() {
         "tile_world", "animation", "mic", "conf", "themes", "keys", "search",
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
-        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio",
+        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "lua", "cas",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;
@@ -245,7 +246,7 @@ void markAvailableNamespaces() {
 void installWorkerBroRoot() {
     auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics", "flora", "lm",
                                              "stt", "tts", "diar", "rave", "music",
-                                             "vision", "diffusion", "triposplat"}));
+                                             "vision", "diffusion", "triposplat", "lua", "cas"}));
     publish("bro", *bro);
 
     installWorkerCoreAndPackApis();
@@ -272,6 +273,7 @@ void installWorkerBroRoot() {
         ev::setProperty(bro->get(), name, stub.get());
     };
     installServerApi(bro->get());
+    installCasApi(bro->get());
     installDynamicsApi(bro->get());
     mountUnavailableWorkerPackNamespaces(bro->get());
     static constexpr const char* kDesktopExtWorker[] = {

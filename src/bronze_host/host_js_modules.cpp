@@ -600,6 +600,10 @@ void installDeferredModules() {
         ModuleGroup& g = newGroup("remote", [] { installPackRealm("remote"); });
         deferMember(g, bro.get(), "remote");
     }
+    if (isPackAvailable(eng, "lua")) {
+        ModuleGroup& g = newGroup("lua", [] { installPackRealm("lua"); });
+        deferMember(g, bro.get(), "lua");
+    }
     {
         ModuleGroup& g = newGroup("audio", &installAudioJsApi);
         for (const char* name : {"AudioContext", "webkitAudioContext", "AudioNode", "AudioParam",
