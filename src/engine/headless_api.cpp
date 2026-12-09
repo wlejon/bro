@@ -441,6 +441,11 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     render::CommandBuffer& appCmds = incremental ? captureCommands_ : scratchCmds;
     if (incremental) std::swap(captureCommands_, capturePrevCommands_);
 
+    // A window's frame lays out a dirty document before it paints; so does
+    // the capture. Without it, a screenshot taken right after a mutation
+    // painted the new nodes with no boxes: a <select> refilled since the
+    // last layout drew every new option's text stacked over its own label.
+    flushLayoutForRead(document_.get());
     syncDatalist();
     updateSelectionSnapshot();
     skia->beginFrame(w, h);
