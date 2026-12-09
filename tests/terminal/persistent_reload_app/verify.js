@@ -33,6 +33,8 @@ document.body.appendChild(t);
 flush();
 t.attach(id, { server });
 assert(t.running && t.sessionId === id, 'attached');
-waitFor(() => /^before-reload\s*$/m.test(t.screenText()), 'the output from before the reload: ' + t.screenText());
+// The command is written before the shell's first prompt, so its output can
+// follow that prompt on one line ("$ before-reload").
+waitFor(() => /^(\$ )?before-reload\s*$/m.test(t.screenText()),'the output from before the reload: ' + t.screenText());
 bro.terminal.closeSession(id, { server });
 console.log('PERSISTENT_RELOAD_OK');
