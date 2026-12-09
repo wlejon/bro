@@ -30,6 +30,8 @@ struct Counts {
     double pipelineMs = 0.0;
     int shaderSets = 0;
     double shaderSetMs = 0.0;
+    int kernelStages = 0;   // built-in .bk stages compiled on first use (compileKernelStage)
+    double kernelStageMs = 0.0;
 };
 inline Counts& counts() {
     thread_local Counts c;
@@ -42,6 +44,10 @@ inline void notePipeline(double ms) {
 inline void noteShaderSet(double ms) {
     ++counts().shaderSets;
     counts().shaderSetMs += ms;
+}
+inline void noteKernelStage(double ms) {
+    ++counts().kernelStages;
+    counts().kernelStageMs += ms;
 }
 
 /// One render's clock: step(name) closes the step begun at the last call.
@@ -80,9 +86,9 @@ public:
             parts += buf;
         }
         LOG_INFO("scene: a render took %.0f ms on the CPU (%s%s); %d pipelines built in %.0f ms, %d shader sets "
-                 "compiled in %.0f ms",
+                 "compiled in %.0f ms, %d kernel stages compiled in %.0f ms",
                  total, steps_.empty() ? "no one step" : steps_.c_str(), parts.c_str(), c.pipelines, c.pipelineMs,
-                 c.shaderSets, c.shaderSetMs);
+                 c.shaderSets, c.shaderSetMs, c.kernelStages, c.kernelStageMs);
     }
 
 private:

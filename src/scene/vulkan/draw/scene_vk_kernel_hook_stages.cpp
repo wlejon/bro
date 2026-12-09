@@ -1,4 +1,5 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook_internal.h"
+#include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "scene/debug_views.h"
 #include "scene/kernel_source_scan.h"
 #include "util/log.h"
@@ -107,7 +108,9 @@ bool compileKernelStage(const char* file, const char* embedded, const char* entr
     brokernel::CompileOptions opts;
     opts.entry_name = entry;
     opts.compile_cpu = false;
+    const double t0 = stalls::nowMs();
     const brokernel::CompileResult res = compiler.compile_source(engineSource(file, embedded), file, opts);
+    stalls::noteKernelStage(stalls::nowMs() - t0);
     if (!takeStage(res, entry, out, err)) return false;
     if (!setB) {
         {
