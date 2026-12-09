@@ -14,6 +14,11 @@
  *     tokenizer (tekken.json), [INST] chat template. Returns paired { model, tokenizer }.
  *   - Gemma-2 (loadGemma2): HF checkpoint dir (config.json + tokenizer.json +
  *     *.safetensors shards), google/gemma-2-2b. Same { model, tokenizer } pair.
+ *   - Any Hugging Face decoder (loadHf): a checkpoint dir (config.json +
+ *     *.safetensors) read by brolm's generic reader — Llama, Qwen2/3,
+ *     SmolLM, Gemma, GPT-2, and Qwen4's hybrid mixture of experts — with
+ *     its byte-level BPE tokenizer.json (beside the weights or in
+ *     tokenizer-compat/). Returns { model, tokenizer }.
  *   - Qwen3.5 (loadQwen35): safetensors checkpoint dir driven by brolm's VLM
  *     driver (hybrid full/linear-attention decoder, M-RoPE).
  *   - Qwen3-VL (loadQwen3VL): safetensors checkpoint dir driven by brolm's VLM
@@ -221,8 +226,8 @@
  *   thread and the loader returns an AsyncHandle at once; `onReady(result)`
  *   fires on a later tick with what the loader would have returned (the
  *   `{ model, tokenizer }` pair, or the model handle). Not fired after cancel().
- *   Supported by loadQwen, loadMistral, loadGemma2, loadQwen35, loadQwen3VL,
- *   loadNllb.
+ *   Supported by loadQwen, loadMistral, loadGemma2, loadHf, loadQwen35,
+ *   loadQwen3VL, loadNllb.
  * @property {Function} [onError] - `(message)` when an async load fails
  */
 
@@ -1352,6 +1357,28 @@ bro.lm.loadMistral = function(ggufPath, opts) {};
  * @returns {GemmaModelPair} Paired model and tokenizer
  */
 bro.lm.loadGemma2 = function(modelDir, opts) {};
+
+/**
+ * Load any decoder brolm's generic Hugging Face reader takes, from its
+ * checkpoint directory, with its byte-level BPE tokenizer.json. The model's
+ * family is "hf:" + config.json's model_type. A Qwen4 hybrid holds one
+ * sequence (no beams) and its cache rolls back only to empty; its experts
+ * are quantized as it loads (Q4_K; a checkpoint over 8 B parameters also
+ * takes Q8_0 matmuls elsewhere).
+ *
+ * @example
+ *   const { model, tokenizer } = bro.lm.loadHf('D:/models/qwen4-35b-a3b');
+ *   const prompt = '<|im_start|>system\\nReasoning effort is set to off.<|im_end|>\\n' +
+ *     '<|im_start|>user\\nCapital of France, one word.<|im_end|>\\n<|im_start|>assistant\\n<think></think>';
+ *   const ids = tokenizer.encode(prompt);
+ *   model.allocateCache(ids.length + 64);
+ *   console.log(tokenizer.decode(model.generate(ids, { maxNewTokens: 16, sampling: { temperature: 0 } })));
+ *
+ * @param {string} modelDir - Directory containing config.json and *.safetensors
+ * @param {LoadModelOptions} [opts] - tokenizerPath overrides the tokenizer.json search
+ * @returns {LMModelPair} Paired model and tokenizer
+ */
+bro.lm.loadHf = function(modelDir, opts) {};
 
 /**
  * Load a Qwen3.5 VLM checkpoint directory.

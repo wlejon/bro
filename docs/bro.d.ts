@@ -498,6 +498,7 @@ declare namespace bro {
     loadClip: any;
     loadClipModel: any;
     loadGemma2: any;
+    loadHf: any;
     loadLaya: any;
     loadLayaAsync: any;
     loadLlama3Tokenizer: any;
