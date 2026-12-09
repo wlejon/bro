@@ -238,9 +238,16 @@ fn bounce_relight() {
     // The light reaching the voxel now, as irradiance over pi.
     var e = lighting::open_sky_irradiance(pos, n) * (w3.w * inv) * enc.sky_vis + enc.ambient;
     let sun = lighting::sun_index();
-    if (sun >= 0) {
-        let cos_l = max(dot(n, lighting::to_sun()), 0.0);
-        e += lighting::sun_light(pos) * (cos_l * (w2.w * inv) / PI);
+    if (sun >= 0 && w2.w > 0.0) {
+        let sun_l = lighting::lighting.lights[sun];
+        let cos_l = max(dot(n, normalize(-sun_l.direction.xyz)), 0.0);
+        if (cos_l > 0.0) {
+            var sl = sun_l.color.xyz * sun_l.color.w;
+            if (lighting::atmosphere_on() && sun == (lighting::lighting.atm.ground.w as i32)) {
+                sl *= lighting::sun_transmittance(pos);
+            }
+            e += sl * (cos_l * (w2.w * inv) / PI);
+        }
     }
     if (lighting::lighting.bounce.x > 0.0) {
         e += lighting::bounce_light(pos, n).xyz * enc.sun_vis;
@@ -295,16 +302,29 @@ fn bounce_probes() {
     var radiance: vec3<f32> = vec3<f32>(0.0);
     var back: f32 = 0.0;
     var at_lv: i32 = lv;
+    var ll: vec4<f32> = l0;
+    var inv_w: f32 = 1.0 / ll.w;
+    var max_t: f32 = 16.0 * ll.w;
+    let f0 = u.levels[3 * at_lv + 1];
+    var wrap_f: vec3<i32> = vec3<i32>(f0.x as i32, f0.y as i32, f0.z as i32);
+    var lv_off: i32 = at_lv * (VOX * VOX * VOX);
+    var qf: vec3<f32> = (pos + dir * t - ll.xyz) * inv_w;
     for (var step: i32 = 0; step < 64; step += 1) {
-        let ll = u.levels[3 * at_lv];
-        let q = pos + dir * t;
-        let vi = vec3<i32>(floor((q - ll.xyz) / ll.w));
-        if (!in_window(vi, VOX) || (t > 16.0 * ll.w && at_lv + 1 < levels)) {
+        let vi = vec3<i32>(floor(qf));
+        if (!in_window(vi, VOX) || (t > max_t && at_lv + 1 < levels)) {
             at_lv += 1;
             if (at_lv >= levels) { break; }
+            ll = u.levels[3 * at_lv];
+            inv_w = 1.0 / ll.w;
+            max_t = 16.0 * ll.w;
+            let fnxt = u.levels[3 * at_lv + 1];
+            wrap_f = vec3<i32>(fnxt.x as i32, fnxt.y as i32, fnxt.z as i32);
+            lv_off = at_lv * (VOX * VOX * VOX);
+            qf = (pos + dir * t - ll.xyz) * inv_w;
             continue;
         }
-        let at = voxel_at(at_lv, vi);
+        let s = (vi + wrap_f) & vec3<i32>(VOX - 1);
+        let at = (lv_off + (s.z * VOX + s.y) * VOX + s.x) * VOXEL_WORDS;
         let v = voxels[at];
         if (v.w > 0.02) {
             let a = min(v.w, 1.0);
@@ -318,6 +338,7 @@ fn bounce_probes() {
             if (through < 0.03) { break; }
         }
         t += ll.w;
+        qf += dir;
     }
 
     sh_c0[k] = radiance * 0.282095;

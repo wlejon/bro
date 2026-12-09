@@ -509,6 +509,12 @@ fn ssr_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
     return v.xyz / v.w;
 }
 
+fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
+    let ndc = uv * 2.0 - 1.0;
+    let zw = inv_proj[0].zw * ndc.x + inv_proj[1].zw * ndc.y + inv_proj[2].zw * d + inv_proj[3].zw;
+    return zw.x / zw.y;
+}
+
 @fragment fn ssr_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) u_color_tex: sampler2d<vec4<f32>>,
@@ -547,13 +553,15 @@ fn ssr_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
         if (facing_fade > 0.001) {
             let step_len = max_dist / (steps as f32);
             let o = p + n * min(0.05, step_len * 0.5);
+            let c0 = mul4(ubo.proj, vec4<f32>(o, 1.0));
+            let cr = mul4(ubo.proj, vec4<f32>(r, 0.0));
 
             var t_prev: f32 = 0.0;
             var dz_prev: f32 = -1.0;
             var t: f32 = step_len;
             for (var i: i32 = 0; i < steps; i += 1) {
-                let q = o + r * t;
-                let clip = mul4(ubo.proj, vec4<f32>(q, 1.0));
+                let qz = o.z + r.z * t;
+                let clip = c0 + cr * t;
                 if (is_perspective == 1 && clip.w <= 0.0) {
                     break;
                 }
@@ -562,8 +570,8 @@ fn ssr_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
                     break;
                 }
 
-                let sd = u_depth_tex.sample(uv).x;
-                let dz = !ssr_is_sky(sd) ? (ssr_view_pos(ubo.inv_proj, uv, sd).z - q.z) : -1.0;
+                let sd = u_depth_tex.sample_lod(uv, 0.0).x;
+                let dz = !ssr_is_sky(sd) ? (ssr_view_z(ubo.inv_proj, uv, sd) - qz) : -1.0;
 
                 if (dz > 0.0 && dz_prev <= 0.0) {
                     var lo: f32 = t_prev;
@@ -572,11 +580,11 @@ fn ssr_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
                     var hit_dz: f32 = dz;
                     for (var j: i32 = 0; j < 6; j += 1) {
                         let mid = 0.5 * (lo + hi);
-                        let qm = o + r * mid;
-                        let cm = mul4(ubo.proj, vec4<f32>(qm, 1.0));
+                        let qmz = o.z + r.z * mid;
+                        let cm = c0 + cr * mid;
                         let um = (cm.xy / cm.w) * 0.5 + 0.5;
-                        let sm = u_depth_tex.sample(um).x;
-                        let dm = !ssr_is_sky(sm) ? (ssr_view_pos(ubo.inv_proj, um, sm).z - qm.z) : -1.0;
+                        let sm = u_depth_tex.sample_lod(um, 0.0).x;
+                        let dm = !ssr_is_sky(sm) ? (ssr_view_z(ubo.inv_proj, um, sm) - qmz) : -1.0;
                         if (dm > 0.0) {
                             hi = mid;
                             hit_uv = um;
@@ -588,7 +596,7 @@ fn ssr_view_pos(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> vec3<f32> {
                     if (hit_dz <= thickness) {
                         let b = min(hit_uv, vec2<f32>(1.0) - hit_uv);
                         let edge = (edge_fade > 0.0) ? smoothstep(0.0, edge_fade, min(b.x, b.y)) : 1.0;
-                        refl = u_color_tex.sample(hit_uv).xyz;
+                        refl = u_color_tex.sample_lod(hit_uv, 0.0).xyz;
                         w = clamp(mask * intensity, 0.0, 1.0) * edge * facing_fade;
                         break;
                     }
