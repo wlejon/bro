@@ -236,6 +236,7 @@ declare namespace bro {
     fit: any;
     form: any;
     lookdev: any;
+    marks: any;
     measure: any;
     motion: any;
     probe: any;

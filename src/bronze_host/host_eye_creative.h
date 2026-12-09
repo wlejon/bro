@@ -16,5 +16,6 @@ bronze::Value jsEyeSweep(bronze::Value, std::span<const bronze::Value> a);
 bronze::Value jsEyeTrace(bronze::Value, std::span<const bronze::Value> a);
 bronze::Value jsEyeDiagnose(bronze::Value, std::span<const bronze::Value> a);
 bronze::Value jsEyeConformance(bronze::Value, std::span<const bronze::Value> a);
+bronze::Value jsEyeMarks(bronze::Value, std::span<const bronze::Value> a);
 
 }  // namespace bro::bronze_host::eye_detail

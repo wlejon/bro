@@ -44,6 +44,9 @@
  *   bro.eye.fit(renderFn, opts)               deterministic CMA-ES parameter search
  *                                             against a reference, target metrics,
  *                                             audit counts, or custom scorer
+ *   bro.eye.marks(frame?, { marks })         a view's declared marks against the pixels:
+ *                                             present, visible against their surround,
+ *                                             labels clear of each other
  *
  * SOURCES (`frame` / `reference`). Any of:
  *   - undefined / null   capture the current composited frame (main realm;
@@ -274,6 +277,37 @@ bro.eye.visualize = function(frameOrFrames, opts) {};
  * @returns {{ok: boolean, distance: number, evaluations: number, params: Object, frame: EyeMeasurement, comparison?: EyeComparison, history: number[]}}
  */
 bro.eye.fit = function(renderFn, opts) {};
+
+/**
+ * @typedef {Object} EyeMark
+ * @property {string} [id] - Defaults to the mark's index
+ * @property {'mark'|'label'} [kind='mark'] - A mark is found by its colour; a label by
+ *   its ink differing from the surround, and labels are also checked against each other
+ * @property {number} x - Rect in CSS px (before rotation)
+ * @property {number} y
+ * @property {number} w
+ * @property {number} h
+ * @property {string} [color] - '#rrggbb' or '#rgb': a mark's fill (without it, a mark is found like a label)
+ * @property {number} [angle=0] - Degrees counter-clockwise on screen, about (originX, originY)
+ * @property {number} [originX] - Defaults to x
+ * @property {number} [originY] - Defaults to y
+ */
+
+/**
+ * Check a view's own account of what it drew against the pixels. A view
+ * drawing on a canvas (a chart, a map, a diagram) declares its marks; each is
+ * judged present (at least minAreaPx frame px of its colour inside it),
+ * visible (its pixels differ from the ring just outside it by minDeltaE), and
+ * labels clear of each other (no two cover more than minLabelOverlap of the
+ * smaller). With no frame the live frame is captured and `scale` defaults to
+ * frame px per CSS px; for a given image it defaults to 1.
+ * @param {EyeFrameSource} frame
+ * @param {{marks: EyeMark[], scale?: number, colorTolerance?: number, minAreaPx?: number, minDeltaE?: number, minExtentPx?: number, ringPx?: number, minLabelOverlap?: number}} opts
+ *   colorTolerance (12) and minDeltaE (6) are Oklab deltaE x100; minExtentPx (2) is the thinner side
+ *   of the mark's pixels below which it reads as nothing (a 1 px bar); ringPx (3) is the surround's width
+ * @returns {{ok: boolean, marks: number, missing: number, invisible: number, labelClashes: number, scale: number, results: {id: string, kind: string, present: boolean, visible: boolean, areaPx: number, coverage: number, deltaE: number, extentPx: number, clipped: boolean, overlaps: string[]}[]}}
+ */
+bro.eye.marks = function(frame, opts) {};
 
 /**
  * Analyze temporal motion continuity across an ordered sequence of frames.

@@ -517,6 +517,7 @@ Value makeBroEyeValue(bool hasEngine) {
     eyeObj.def("motion", 2, eye_detail::jsEyeMotion);
     eyeObj.def("visualize", 2, jsEyeVisualize);
     eyeObj.def("fit", 2, jsEyeFit);
+    eyeObj.def("marks", 2, eye_detail::jsEyeMarks);
     if (hasEngine) {
         eyeObj.def("audit", 1, jsEyeAudit);
         eyeObj.def("scene", 2, jsEyeScene);
