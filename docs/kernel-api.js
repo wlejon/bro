@@ -709,3 +709,9 @@ if (bro.kernel.gpu) {
 //
 //   const bound = kHeight.bind(undefined, undefined, table, gain);
 //   const out = bound.evalBatch(coordsF64OrF32, optionalOutF64OrF32);
+//   bound.simdLanes();   // 8 or 4: the lanes the evaluator computes at once;
+//                        // 1: it did not vectorize (a point at a time);
+//                        // 0: no batch evaluator for this kernel or binding
+//
+// A compile taken from the kernel cache builds the same evaluators (its
+// first batch compiles the source again for them, once).
