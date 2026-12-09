@@ -355,4 +355,34 @@ const idle = (w, n) => { for (let i = 0; i < n; i++) w.step(1 / 60); };
     assert(threw, 'a bad description throws as it is planned, by name');
 }
 
+// --- the same blow slow and heavy, and fast and light ------------------------------------
+// 2 MJ at a 0.3 m wall: 10 t at 20 m/s crumples it and stays; 100 kg at 200 m/s is through
+// before the dent can spread (dentWidestAt) and punches a hole.
+{
+    const blow = (mass, speed) => {
+        const w = bro.dynamics.createWorld();
+        w.addBox({ position: [0, -1, 0], half: [50, 1, 50], mass: 0 });
+        const wall = w.addStructure({
+            chunk: 1.0,
+            members: [
+                { center: [0, -0.4, 0], half: [12, 0.4, 0.6], anchored: true },
+                { center: [0, 6, 0], half: [11, 6, 0.15], sigma: 2e6, give: 0.4 },
+            ],
+            ties: [[0, 1]],
+        });
+        const b = w.addSphere({ radius: 0.5, position: [0, 5, 4], mass });
+        w.setVelocity(b, [0, 0, -speed]);
+        idle(w, 90);
+        const d = wall.dents(0);
+        let reach = 0;
+        for (let k = 0; k < d.length; k += 8) reach = Math.max(reach, d[k + 3]);
+        const out = { pieces: wall.counts.pieces, reach, z: w.pose(b)[2] };
+        w.destroy();
+        return out;
+    };
+    const slow = blow(10000, 20), fast = blow(100, 200);
+    assert(slow.pieces === 0 && slow.z > -1, 'slow and heavy, it dents and holds: ' + JSON.stringify(slow));
+    assert(fast.pieces > 0 && fast.z < -1 && fast.reach < slow.reach, 'fast and light, a narrower dent and through: ' + JSON.stringify(fast));
+}
+
 console.log('test_structure: PASS');

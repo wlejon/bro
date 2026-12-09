@@ -75,6 +75,17 @@ inline constexpr float kDentDeep = 0.8f;
 inline constexpr float kDentTear = 4.0f;
 inline constexpr float kDentWide = 20.0f;
 inline constexpr float kDentLeast = 0.005f;
+// A dent spreads at about kDentSpread m/s while the blow lasts (its depth over the speed it
+// came at), so it is no wider than that lets it get: from `reach`, R = reach + kDentSpread x
+// kDentDeep x R / speed, R = reach / (1 - kDentSpread x kDentDeep / speed). Slower than
+// kDentSpread x kDentDeep (48 m/s) it has all the time it needs, to kDentWide; faster, it
+// stays near the striker and tears through, as a fast small thing punches a hole a slow
+// heavy one would crumple.
+inline constexpr float kDentSpread = 60.0f;
+inline float dentWidestAt(float reach, float speed) {
+    const float k = kDentSpread * kDentDeep / speed;
+    return k >= 1.0f ? kDentWide : std::min(kDentWide, std::max(reach, reach / (1.0f - k)));
+}
 inline constexpr float kFold = 0.05f;
 inline constexpr float kSettle = 0.12f;    // s between one sending of the weight and the next
 inline constexpr int kPasses = 8;          // times a loose body's push is sent again after something in it gave

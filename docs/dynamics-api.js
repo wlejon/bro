@@ -485,9 +485,12 @@ class World {
      * section) until it has gone four times its `give`. The dent is as wide as
      * the blow needs to spend itself without tearing anything: from about the
      * striker's size (two cells at the least) it widens, to 20 m, since a
-     * wider dent bends each joint less for its depth and bends more of them.
-     * So a heavier blow crumples a building's face deeper and broader, and
-     * tears nothing; the thing that struck follows the dent in and rests in
+     * wider dent bends each joint less for its depth and bends more of them;
+     * but no wider than it can spread, at about 60 m/s, while the blow lasts
+     * (its depth over the blow's speed): faster than 48 m/s a blow keeps near
+     * the striker, the faster the nearer, so a small fast thing punches a
+     * hole where a slow heavy one crumples a breadth. So a heavier blow
+     * crumples a building's face deeper and broader, and tears nothing; the thing that struck follows the dent in and rests in
      * it, neither thrown back nor through. Only a blow more than even the
      * widest dent takes tears: the dent is bent as far as it goes, and what is
      * left punches through as wide as the striker, the middle going on with

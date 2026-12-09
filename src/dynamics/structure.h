@@ -15,7 +15,8 @@
 // pushed the way it goes, most at the point and none at the dent's reach, and every joint
 // across which the push differs is bent by the difference. The blow spends its energy
 // bending them, and the dent is as wide as it has to be for that to tear nothing (to
-// 20 m): a heavier blow crumples a face deeper and broader, and the thing that struck
+// 20 m, and no wider than it spreads while a fast blow lasts: a small fast thing punches
+// through): a heavier blow crumples a face deeper and broader, and the thing that struck
 // rests in the dent. Only one more than the widest dent takes punches through, as wide as
 // it is, and goes on with the cells it tore loose. Each dent is kept (dents()), so a
 // picture can bend the faces of the cells by it smoothly where the cells themselves only

@@ -22,7 +22,8 @@ float Structure::Impl::reachOf(std::uint32_t other) const {
 // `reach`, it widens until no joint in it tears and it is no deeper than kDentDeep of its
 // reach (a wider dent bends each joint less for its depth, and bends more of them), so a
 // blow crumples a building's face over a breadth that grows with what it had, and tears
-// nothing. Only at `widest` (kDentWide, or less for a blow held to a breadth: a ram), where
+// nothing. Only at `widest` (kDentWide, or less for a blow held to a breadth, a ram, or one
+// too fast for the dent to spread far before it is through: dentWidestAt), where
 // more than that is left, does it tear: a joint that has
 // gone its give lets go and the dent goes deeper on what is left, and at the deepest the
 // ring about the middle tears and the middle goes on as one plug. The dent is kept
@@ -242,7 +243,7 @@ void Structure::Impl::strikes(float dt) {
         const float reach = std::clamp(1.5f * half + chunk, 2.0f * chunk, kDentWide);
         const int before = jointsHeld;
         float depth = 0;
-        const float used = dent(b.point, dir, reach, b.energy, depth);
+        const float used = dent(b.point, dir, reach, b.energy, depth, dentWidestAt(reach, speed));
         // A hit like any other, though the dent took it and the contact may never have
         // pushed.
         Hit hit;

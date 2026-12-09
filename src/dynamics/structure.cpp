@@ -124,7 +124,8 @@ float Structure::strike(const float point[3], const float velocity[3], float mas
     const int before = s.jointsHeld;
     float depth = 0;
     // (widest is a breadth across, the dent's reach a radius.)
-    const float wide = widest > 0 ? std::clamp(0.5f * widest, reach, kDentWide) : kDentWide;
+    const float wide = std::min(widest > 0 ? std::clamp(0.5f * widest, reach, kDentWide) : kDentWide,
+                                dentWidestAt(reach, speed));
     const V3 dir = v * (1.0f / speed);
     const float used = s.dent(p, dir, reach, energy, depth, wide);
     if (s.jointsHeld != before || used > 0) {
