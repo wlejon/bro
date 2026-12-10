@@ -50,7 +50,9 @@ pub fn pixel(fc: vec2<f32>) -> i32 {
 
 // The opaque surface's depth under `fc` is in front of `z`: the layer is hidden.
 fn hidden(fc: vec2<f32>, z: f32) -> bool {
-    return z < scene::scene_depth_map.fetch(vec2<i32>(fc.x as i32, fc.y as i32), 0).x;
+    // (By its place in the view: the depth may be a smaller render's than
+    // what is drawn over.)
+    return z < scene::sample_scene_depth(fc / max(scene::camera.viewport.xy, vec2<f32>(1.0)));
 }
 
 // Append this fragment's record to its pixel's layers.

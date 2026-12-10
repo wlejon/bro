@@ -379,6 +379,9 @@ public:
     void setShadowRange(ShadowRange r) { shadowRange_ = r; }
     ShadowRange shadowRange() const { return shadowRange_; }
 
+    void setFleeting(bool b) { fleeting_ = b; }
+    bool fleeting() const { return fleeting_; }   // (MeshNode::fleeting)
+
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
 
@@ -727,6 +730,7 @@ private:
     ShadowRange shadowRange_ = ShadowRange::All;
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;
+    bool fleeting_ = false;
 
     int atlasCols_ = 1;
     int atlasRows_ = 1;

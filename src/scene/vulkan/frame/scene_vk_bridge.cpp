@@ -101,6 +101,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassParticles>());
     graph_.add(std::make_unique<PassBillboard>());
     auto& temporal = static_cast<PassTemporal&>(graph_.add(std::make_unique<PassTemporal>()));
+    graph_.add(std::make_unique<PassFleeting>());
     graph_.add(std::make_unique<PassDoF>());
     temporal.readExposure(static_cast<PassPostFx&>(graph_.add(std::make_unique<PassPostFx>())));
     graph_.add(std::make_unique<PassOverlay>());

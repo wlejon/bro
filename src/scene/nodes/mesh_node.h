@@ -305,6 +305,12 @@ public:
     /// Whether light contributions to this mesh are shadow-attenuated. Default
     /// true. Set false for geometry that should stay fully lit regardless of
     /// occluders (self-lit props, UI billboards in the 3D world).
+    void setFleeting(bool b) { fleeting_ = b; }
+    /// Blended, and somewhere else each frame (rain, spray): under temporal
+    /// antialiasing it is drawn over the gathered frame, which would average
+    /// it away.
+    bool fleeting() const { return fleeting_; }
+
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
 
@@ -703,6 +709,7 @@ private:
     ShadowRange shadowRange_ = ShadowRange::All;
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;
+    bool fleeting_ = false;
     bool twoSided_ = false;
     bool volume_ = false;
     float subsurface_ = 0.0f;

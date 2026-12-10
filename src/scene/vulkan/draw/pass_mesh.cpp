@@ -4,6 +4,7 @@
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_frame_graph.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_gpu_timer.h"
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
@@ -147,6 +148,59 @@ void PassTranslucentComposite::record(SceneFrame& frame) {
     frame.gpu.layers.composite(frame.cmd, frame.hdrTarget, layers_.layersSet());
 }
 
+bool PassFleeting::active(const SceneFrame& frame) const { return frame.temporal && !frame.lists.fleeting.empty(); }
+
+void PassFleeting::declare(const SceneFrame& frame, PassIO& io) const {
+    io.transferSrc(*frame.hdrResult);
+    io.sample(frame.gpu.targets.colorSnapshot);
+    io.sample(frame.gpu.targets.depthSnapshot);
+    io.sample(frame.gpu.shadows.pool);
+    io.sample(frame.gpu.shadows.moving);
+}
+
+void PassFleeting::record(SceneFrame& frame) {
+    VkCommandBuffer cmd = frame.cmd;
+    SceneVkImage& from = *frame.hdrResult;
+    if (!image_.isValid() &&
+        !frame.gpu.allocator.createImage(from.width, from.height, SceneTargets::kHdrFormat,
+                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image_)) {
+        SceneFrameGraph::transition(cmd, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return;
+    }
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.extent = {from.width, from.height, 1};
+    vkCmdCopyImage(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image_.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    SceneFrameGraph::transition(cmd, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    // (As the gathered frame is: unjittered, of the output's size.)
+    SceneView view = frame.view.steady();
+    view.width = image_.width;
+    view.height = image_.height;
+    const SceneCameraUniforms cam = view.uniforms(&frame.renderer);
+    const SceneTargets& t = frame.gpu.targets;
+    frame.gpu.layers.over(cmd, image_, &cam, sizeof(cam), t.colorSnapshot.view, t.depthSnapshot.view,
+                          slotLightingSets(frame), [&](VkDescriptorSet set) {
+        for (uint32_t i : frame.lists.fleeting) {
+            const MeshDraw& draw = frame.lists.meshes[i];
+            if (draw.emptyIn(0)) continue;
+            frame.gpu.meshes.record(cmd, SceneLayers::drawTarget(), set, frame.lightingSet,
+                                    draw.culledIn(0) ? draw.inView(0) : draw);
+        }
+    });
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    frame.hdrResult = &image_;
+}
+
+void PassFleeting::resize(SceneGpu& gpu, uint32_t, uint32_t) { gpu.allocator.destroyImage(image_); }
+
+void PassFleeting::cleanup(SceneGpu& gpu) { gpu.allocator.destroyImage(image_); }
+
 bool PassOverlay::active(const SceneFrame& frame) const {
     return frame.ldrResult &&
            (!frame.lists.overlay.empty() || frame.graph.hasGizmoProvider() || !gizmoIds_.empty());
@@ -187,40 +241,11 @@ void PassOverlay::record(SceneFrame& frame) {
     SceneCameraUniforms cam = over.uniforms(&frame.renderer);
     std::fill(std::begin(cam.fogParams), std::end(cam.fogParams), 0.0f);
     std::fill(std::begin(cam.fogColor), std::end(cam.fogColor), 0.0f);
-    SceneLayers& layers = gpu.layers;
     const std::vector<VkDescriptorSet> lightingSets = slotLightingSets(frame);
-    // One round of layers: drawn, lit, composited over the LDR result. The
-    // overlay's meshes (hidden behind the opaque depth), then the gizmo
+    // The overlay's meshes (hidden behind the opaque depth), then the gizmo
     // handles over them (hidden behind nothing: they stay on top).
     auto round = [&](VkImageView depth, auto&& draws) {
-        if (!layers.begin(cmd, color.width, color.height)) return;
-        VkDescriptorSet set = layers.cameraSet(&cam, sizeof(cam), VK_NULL_HANDLE, depth);
-        if (set == VK_NULL_HANDLE) return;
-        layers.beginDraws(cmd);
-        draws(set);
-        layers.endDraws(cmd);
-        layers.light(cmd, set, lightingSets);
-
-        VkRenderingAttachmentInfo colorAtt{};
-        colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        colorAtt.imageView = color.view;
-        colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        info.renderArea = {{0, 0}, {color.width, color.height}};
-        info.layerCount = 1;
-        info.colorAttachmentCount = 1;
-        info.pColorAttachments = &colorAtt;
-        gpu.device.cmdBeginRendering(cmd, &info);
-        const VkViewport viewport{0.0f, 0.0f, static_cast<float>(color.width), static_cast<float>(color.height),
-                                  0.0f, 1.0f};
-        const VkRect2D scissor{{0, 0}, {color.width, color.height}};
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
-        layers.composite(cmd, TargetFormat::colorOnly(color.format), set);
-        gpu.device.cmdEndRendering(cmd);
+        gpu.layers.over(cmd, color, &cam, sizeof(cam), VK_NULL_HANDLE, depth, lightingSets, draws);
     };
 
     const TargetFormat target = SceneLayers::drawTarget();

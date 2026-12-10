@@ -21,8 +21,9 @@
 //   composite   into the open target
 //
 // The translucent pass and its composite (PassTranslucent,
-// PassTranslucentComposite) use it into the HDR target, then the overlay
-// (PassOverlay) into the LDR result.
+// PassTranslucentComposite) use it into the HDR target, then the fleeting
+// meshes (PassFleeting) over the frame temporal antialiasing gathered, then
+// the overlay (PassOverlay) into the LDR result.
 
 #include "scene/vulkan/frame/scene_vk_allocator.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -30,6 +31,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <functional>
 #include <span>
 
 namespace bro::scene::vk {
@@ -51,6 +53,11 @@ public:
     void endDraws(VkCommandBuffer cmd);
     void light(VkCommandBuffer cmd, VkDescriptorSet cameraSet, std::span<const VkDescriptorSet> lightingSets);
     void composite(VkCommandBuffer cmd, const TargetFormat& target, VkDescriptorSet cameraSet);
+    /// A whole round of them over `image` (a colour attachment now), outside
+    /// rendering: `draws` records the draws with the camera set it is given.
+    void over(VkCommandBuffer cmd, SceneVkImage& image, const void* cameraUniforms, size_t size, VkImageView color,
+              VkImageView depth, std::span<const VkDescriptorSet> lightingSets,
+              const std::function<void(VkDescriptorSet)>& draws);
 
     /// Records the pool holds, and the most an earlier use asked for.
     uint32_t capacity() const { return capacity_; }

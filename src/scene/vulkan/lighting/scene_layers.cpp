@@ -211,4 +211,36 @@ void SceneLayers::composite(VkCommandBuffer cmd, const TargetFormat& target, VkD
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
+void SceneLayers::over(VkCommandBuffer cmd, SceneVkImage& image, const void* cameraUniforms, size_t size,
+                       VkImageView color, VkImageView depth, std::span<const VkDescriptorSet> lightingSets,
+                       const std::function<void(VkDescriptorSet)>& draws) {
+    if (!begin(cmd, image.width, image.height)) return;
+    VkDescriptorSet set = cameraSet(cameraUniforms, size, color, depth);
+    if (set == VK_NULL_HANDLE) return;
+    beginDraws(cmd);
+    draws(set);
+    endDraws(cmd);
+    light(cmd, set, lightingSets);
+
+    VkRenderingAttachmentInfo colorAtt{};
+    colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colorAtt.imageView = image.view;
+    colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    info.renderArea = {{0, 0}, {image.width, image.height}};
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &colorAtt;
+    device_->cmdBeginRendering(cmd, &info);
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(image.width), static_cast<float>(image.height), 0.0f, 1.0f};
+    const VkRect2D scissor{{0, 0}, {image.width, image.height}};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    composite(cmd, TargetFormat::colorOnly(image.format), set);
+    device_->cmdEndRendering(cmd);
+}
+
 }  // namespace bro::scene::vk

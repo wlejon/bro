@@ -32,7 +32,7 @@ void PassDepthSnapshot::record(SceneFrame& frame) {
 }
 
 bool PassColorSnapshot::active(const SceneFrame& frame) const {
-    return frame.ssr || !frame.lists.translucent.empty();
+    return frame.ssr || !frame.lists.translucent.empty() || !frame.lists.fleeting.empty();
 }
 
 void PassColorSnapshot::declare(const SceneFrame& frame, PassIO& io) const {

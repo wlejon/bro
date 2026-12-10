@@ -12,6 +12,9 @@
 //                    those seen last frame, left out (pass_draw_counts.h):
 //                    into the same targets, after the late cull.
 //   PassTranslucent  alpha-blended meshes, far to near, after decals.
+//   PassFleeting     with temporal antialiasing, the blended meshes marked
+//                    fleeting (MeshNode::setFleeting), over the gathered
+//                    frame and left out of its history.
 //   PassOverlay      after tonemapping, into the LDR frame: the unlit meshes
 //                    (so their authored colours are not tonemapped), depth
 //                    tested against the scene without writing it, alpha
@@ -22,6 +25,7 @@
 
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_pass.h"
+#include "scene/vulkan/frame/scene_vk_allocator.h"
 
 #include <vulkan/vulkan.h>
 
@@ -79,6 +83,20 @@ public:
 
 private:
     PassTranslucent& layers_;
+};
+
+class PassFleeting final : public ScenePass {
+public:
+    const char* name() const override { return "fleeting"; }
+    bool setup(SceneGpu&) override { return true; }
+    void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
+    bool active(const SceneFrame& frame) const override;
+    void declare(const SceneFrame& frame, PassIO& io) const override;
+    void record(SceneFrame& frame) override;
+    void cleanup(SceneGpu& gpu) override;
+
+private:
+    SceneVkImage image_;   // the gathered frame with them over it: that frame itself is the next one's history
 };
 
 class PassOverlay final : public ScenePass {

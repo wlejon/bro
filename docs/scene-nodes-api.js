@@ -75,6 +75,7 @@
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
+ * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {number|Array<number>} [depthBias] - Units, or [factor, units].
  * @property {{width: number, height: number, data: Uint8Array}} [texture] - RGBA8 base colour map;
  *   also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture. A map whose
@@ -139,6 +140,7 @@
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
+ * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {{width: number, height: number, data: Uint8Array}} [texture] - also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture
  * @property {number} [atlasCols] - atlas grid columns (the other defaults to 1)
  * @property {number} [atlasRows] - atlas grid rows
@@ -547,6 +549,17 @@ class SceneNode {
    * @type {number}
    */
   pxPerUnit;
+
+  /**
+   *  Mesh / InstancedMesh: a blended one (alpha below 1) that is somewhere else
+   *  each frame: rain, snow, spray, a tracer. Under temporal antialiasing
+   *  (`scene.setTemporalAA`), which gathers a pixel over about a dozen frames
+   *  and so would leave a twelfth of it, it is drawn over the gathered frame
+   *  instead, at its full strength, and leaves no trace in the next. Without
+   *  temporal antialiasing it changes nothing. Undefined on other nodes.
+   * @type {boolean}
+   */
+  fleeting;
 
   /**
    *  InstancedMesh: collapse every instance into one merged draw (kills the

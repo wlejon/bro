@@ -125,7 +125,10 @@ void buildDrawLists(SceneFrame& frame) {
         const auto index = static_cast<uint32_t>(lists.meshes.size());
         lists.meshes.push_back(draw);
         if (culled || draw.shadowOnly) continue;
-        (overlay ? lists.overlay : draw.translucent ? lists.translucent : lists.opaque).push_back(index);
+        const bool fleeting = frame.temporal && (type == SceneNode::Type::Mesh ? static_cast<MeshNode*>(node)->fleeting()
+                                                     : static_cast<InstancedMeshNode*>(node)->fleeting());
+        (overlay ? lists.overlay : !draw.translucent ? lists.opaque : fleeting ? lists.fleeting : lists.translucent)
+            .push_back(index);
     }
 
     // Near and solid first (MeshDraw::order, then nearest first within an
