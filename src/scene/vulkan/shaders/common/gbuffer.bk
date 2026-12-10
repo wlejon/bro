@@ -214,12 +214,16 @@ fn wetted(s: Surface) -> Surface {
     var out = s;
     let leaf = (s.flags & LEAF) != 0u;
     let reach = wet * smoothstep(-0.7, 0.6, s.normal.y) * smoothstep(0.0, 0.4, s.sky_visibility);
-    let soaks = reach * (leaf ? 0.35 : smoothstep(0.35, 0.85, s.roughness)) * (1.0 - s.metallic);
+    let soaks = reach * (leaf ? 0.35 : smoothstep(0.25, 0.65, s.roughness)) * (1.0 - s.metallic);
     let c = s.base_color;
-    out.base_color = mix(c, c * (vec3<f32>(0.3) + 0.5 * c), soaks);
-    let film = reach * (0.45 + 0.55 * smoothstep(0.0, 0.8, s.normal.y));
+    // (Light goes round more than once in it: the darker a channel, the more
+    // of it is lost.)
+    out.base_color = mix(c, c * (vec3<f32>(0.35) + 0.5 * sqrt(c)), soaks);
+    // (None lies on what has no gloss to speak of: moss, turf, a thatch of
+    // needles hold it in them.)
+    let film = reach * (0.45 + 0.55 * smoothstep(0.0, 0.8, s.normal.y)) * smoothstep(0.1, 0.6, s.specular);
     out.roughness = mix(s.roughness, min(s.roughness, 0.14 + 0.28 * s.roughness), film * film);
-    out.specular = mix(s.specular, max(s.specular, leaf ? 0.6 : 0.8), film * smoothstep(0.02, 0.3, s.specular));
+    out.specular = mix(s.specular, max(s.specular, leaf ? 0.6 : 0.8), film);
     return out;
 }
 
