@@ -677,7 +677,10 @@ class SceneNode {
    * than 0.1, its ambient taken at no less than a 0.6 view angle): foliage a
    * hook draws itself, such as a tree impostor. `s.subsurface` starts as the
    * node's `subsurface` and may be set a pixel at a time, for one draw of
-   * leaves and bark.
+   * leaves and bark. `s.specular` (1) is the share of a dielectric's 4 %
+   * reflection the surface has, at grazing too: toward 0 for one whose gloss
+   * is lost in its own shade, such as turf, soil or a wood seen whole, which
+   * otherwise goes pale against a low sun. A metal ignores it.
    *
    * `light` runs after `fragment` with `l.to_sun` (unit direction to the sun:
    * the atmosphere's, else the first directional light) and initial values

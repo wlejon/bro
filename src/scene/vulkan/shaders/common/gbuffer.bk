@@ -7,7 +7,8 @@
 //   1  RGBA8 sRGB base colour rgb, a: the indirect light's occlusion (an
 //                 occlusion map's, a plant's)
 //   2  RGBA16F    the shading normal and the sky normal, each octahedral
-//   3  RGBA8      metallic, roughness, sun visibility, sky visibility
+//   3  RGBA8      metallic (or, with DULL, specular: metallic_of),
+//                 roughness, sun visibility, sky visibility
 //   4  RGBA8      occluder sun, sun diffuse, subsurface, shade (the shade
 //                 map's factor, 1 off it)
 //   5  R16_UINT   flags, and in bits 8..15 the reflection probe slot of the
@@ -37,6 +38,8 @@ pub const DISPLAY: u32 = 16u;
 // Alpha is the reflection mask SSR reads, from the surface's Fresnel.
 pub const REFLECTANCE: u32 = 32u;
 pub const FINAL: u32 = 64u;
+// No metal, and its specular under 1: location 3's x holds that. Set by encode.
+pub const DULL: u32 = 128u;
 
 pub struct Surface {
     emissive: vec3<f32>,
@@ -46,6 +49,8 @@ pub struct Surface {
     normal: vec3<f32>,
     sky_normal: vec3<f32>,
     metallic: f32,
+    // The share of a dielectric's 4 % reflection it has (1).
+    specular: f32,
     roughness: f32,
     sun_visibility: f32,
     sky_visibility: f32,
@@ -86,16 +91,22 @@ pub fn oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(x, y, z));
 }
 
+// The metallic of a surface by its location 3's x and its flags.
+pub fn metallic_of(x: f32, flags: u32) -> f32 {
+    return select((flags & DULL) != 0u, 0.0, x);
+}
+
 pub fn encode(s: Surface) -> Out {
+    let dull = s.metallic <= 0.0 && s.specular < 1.0;
     let n = oct_encode(s.normal);
     let sn = oct_encode(s.sky_normal);
     return Out {
         g0: vec4<f32>(s.emissive, s.alpha),
         g1: vec4<f32>(s.base_color, s.ao),
         g2: vec4<f32>(n.x, n.y, sn.x, sn.y),
-        g3: vec4<f32>(s.metallic, s.roughness, s.sun_visibility, s.sky_visibility),
+        g3: vec4<f32>(select(dull, s.specular, s.metallic), s.roughness, s.sun_visibility, s.sky_visibility),
         g4: vec4<f32>(s.occluder_sun, s.sun_diffuse, s.subsurface, s.shade),
-        flags: s.flags,
+        flags: s.flags | select(dull, DULL, 0u),
     };
 }
 
@@ -119,7 +130,8 @@ pub fn decode(g0: vec4<f32>, g1: vec4<f32>, g2: vec4<f32>, g3: vec4<f32>, g4: ve
         ao: g1.w,
         normal: oct_decode(g2.xy),
         sky_normal: oct_decode(g2.zw),
-        metallic: g3.x,
+        metallic: metallic_of(g3.x, flags),
+        specular: select((flags & DULL) != 0u, g3.x, 1.0),
         roughness: g3.y,
         sun_visibility: g3.z,
         sky_visibility: g3.w,
@@ -197,6 +209,7 @@ pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) ->
             cam_dist: cam_dist,
             base_color: s.base_color,
             metallic: s.metallic,
+            specular: s.specular,
             roughness: s.roughness,
             receives_shadow: (flags & RECEIVES_SHADOW) != 0u,
             two_sided: (flags & TWO_SIDED) != 0u,

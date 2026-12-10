@@ -215,6 +215,7 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
             normal: best.normal,
             sky_normal: best.normal,
             metallic: 0.0,
+            specular: 1.0,
             roughness: clamp(best.roughness, 0.08, 1.0),
             sun_visibility: 1.0,
             sky_visibility: sky_vis,

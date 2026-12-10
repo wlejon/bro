@@ -110,6 +110,10 @@ pub struct Surface {
     // How much light the surface passes through itself (the node's
     // `subsurface` until a hook sets it: one draw of leaves and bark).
     subsurface: f32,
+    // The share of a dielectric's 4 % reflection it has: 1 for a smooth
+    // body, toward 0 for one whose gloss is lost in its own shade (turf,
+    // soil, a wood's canopy seen whole). A metal has its own.
+    specular: f32,
 }
 
 pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
@@ -129,6 +133,7 @@ pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
         debug: vec4<f32>(rgb, 1.0),
         leaf: s.leaf,
         subsurface: s.subsurface,
+        specular: s.specular,
     };
 }
 
@@ -454,6 +459,7 @@ pub fn prepare_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, i
         debug: vec4<f32>(0.0, 0.0, 0.0, -1.0),
         leaf: 0.0,
         subsurface: push.extra.y,
+        specular: 1.0,
     };
 }
 
@@ -500,6 +506,7 @@ pub fn shade_veg_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>,
         debug: s0.debug,
         leaf: s0.leaf,
         subsurface: s0.subsurface,
+        specular: s0.specular,
     };
 }
 
@@ -599,6 +606,7 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
         occluder_sun: clamp(s_in.occluder_sun, 0.0, 1.0),
         sun_diffuse: clamp(s_in.sun_diffuse, 0.0, 1.0),
         subsurface: clamp(s_in.subsurface, 0.0, 1.0),
+        specular: clamp(s_in.specular, 0.0, 1.0),
         shade: clamp(shade, 0.0, 1.0),
         flags: gflags,
     });
@@ -640,6 +648,7 @@ pub fn bark_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_u
         debug: s0.debug,
         leaf: s0.leaf,
         subsurface: s0.subsurface,
+        specular: s0.specular,
     };
     return BarkSurface { s: s, ao: veg_ao };
 }

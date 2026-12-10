@@ -202,7 +202,7 @@ fn bounce_gather() {
                 let flags = flags_map.fetch(px, 0);
                 if ((flags & (gbuffer::UNLIT | gbuffer::FINAL)) == 0u) {
                     let g3 = g3_map.fetch(px, 0);
-                    body = vec4<f32>(g1_map.fetch(px, 0).xyz * (1.0 - g3.x), g3.w);
+                    body = vec4<f32>(g1_map.fetch(px, 0).xyz * (1.0 - gbuffer::metallic_of(g3.x, flags)), g3.w);
                 }
             }
             w0 = vec4<f32>(w0.xyz, mix(w0.w, hit, w));

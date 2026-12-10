@@ -644,6 +644,7 @@ pub struct Surface {
     cam_dist: f32,
     base_color: vec3<f32>,
     metallic: f32,
+    specular: f32,
     roughness: f32,
     receives_shadow: bool,
     two_sided: bool,
@@ -750,7 +751,7 @@ pub fn direct_light_split(s: Surface) -> Direct {
     let n = s.normal;
     let v = s.view;
     let n_dot_v = max(dot(n, v), 0.0001);
-    let f0 = mix(vec3<f32>(0.04, 0.04, 0.04), s.base_color, s.metallic);
+    let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
     var lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     var sun_lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     var sun_vis: f32 = 1.0;
@@ -867,7 +868,7 @@ pub fn sky_along(dir: vec3<f32>) -> vec3<f32> {
 pub fn ambient(s: Surface) -> vec3<f32> {
     let min_nv = select(s.translucency > 0.0, 0.6, 0.0001);
     let n_dot_v = max(dot(s.normal, s.view), min_nv);
-    let f0 = mix(vec3<f32>(0.04, 0.04, 0.04), s.base_color, s.metallic);
+    let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
     let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
     let r = reflect(-s.view, s.normal);
     let brdf = brdf_lut.sample(linear, vec2<f32>(n_dot_v, s.roughness)).xy;
@@ -876,7 +877,7 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     // counted it twice: water at grazing reflected about 0.8 of its sky where
     // the surface sends back about half, and every glossy surface's rim was
     // brighter than its sky.)
-    let spec_w = f0 * brdf.x + brdf.y;
+    let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
 
     var probe_w: f32 = 0.0;
     var probe_spec: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
