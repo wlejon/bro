@@ -903,6 +903,20 @@ class LMReflexModel {
   eosId;
 
   /**
+   * Mean top1-top2 logit margin (nats) across multi-option choice steps of the last `generate()` call.
+   * @readonly
+   * @type {number}
+   */
+  lastMargin;
+
+  /**
+   * Minimum top1-top2 logit margin (nats) across multi-option choice steps of the last `generate()` call.
+   * @readonly
+   * @type {number}
+   */
+  lastMinMargin;
+
+  /**
    * Run synchronous sub-millisecond autoregressive generation (with optional `opts.grammar`).
    *
    * @param {(Array<number>|Int32Array)} promptIds - Input prompt token ids
