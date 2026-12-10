@@ -208,6 +208,9 @@
  *   so one Grammar serves any number of calls.
  * @property {(Object|Array<Object>)} [images] - Qwen35Model / Qwen3VLModel:
  *   `{ data, width, height }` RGBA images
+ * @property {number} [draftStep] - LMModel with an attached speculative draft
+ *   model (`model.hasDraft`): override speculative lookahead steps K for this
+ *   call (0 disables speculative drafting; 1..8 sets K).
  * @property {Function} [onToken] - `(id) => boolean|void`; returning false stops
  * @property {Function} [onDone] - bro.lm.generate: `(ids, { cancelled, error? })`,
  *   also after cancel() with the ids produced so far
@@ -221,6 +224,11 @@
  * @typedef {Object} LoadModelOptions
  * @property {string} [device] - 'cuda' | 'vulkan' | 'metal' | 'cpu'; default brotensor's default device when it is a GPU, else CPU
  * @property {string} [tokenizerPath]
+ * @property {string} [draftPath] - loadHf: optional speculative draft model
+ *   directory (e.g. a distilled EAGLE-PLE or compressed Qwen4-MTP micro-drafter)
+ *   for lossless speculative decoding. Requires files read access.
+ * @property {number} [draftStep=4] - loadHf: default speculative lookahead steps
+ *   K when `draftPath` is provided (0 disables; 1..8 sets K).
  * @property {number} [maxSeqLen=4096] - Qwen3.5 / Qwen3-VL KV/state capacity
  * @property {Function} [onReady] - When given, the load runs on a worker
  *   thread and the loader returns an AsyncHandle at once; `onReady(result)`
@@ -783,6 +791,13 @@ class LMModel {
    * @type {boolean}
    */
   busy;
+
+  /**
+   * True when a speculative draft model was attached via `loadHf(..., { draftPath })`.
+   * @readonly
+   * @type {boolean}
+   */
+  hasDraft;
 
   /**
    * Size and allocate the KV cache. Reused across generate calls.
@@ -1362,12 +1377,16 @@ bro.lm.loadGemma2 = function(modelDir, opts) {};
  * Load any decoder brolm's generic Hugging Face reader takes, from its
  * checkpoint directory, with its byte-level BPE tokenizer.json. The model's
  * family is "hf:" + config.json's model_type. A Qwen4 hybrid holds one
- * sequence (no beams) and its cache rolls back only to empty; its experts
- * are quantized as it loads (Q4_K; a checkpoint over 8 B parameters also
- * takes Q8_0 matmuls elsewhere).
+ * sequence (no beams) and supports one-window causal rollback for lossless
+ * speculative decoding when paired with `opts.draftPath`; its experts are
+ * quantized as it loads (Q4_K; a checkpoint over 8 B parameters also takes
+ * Q8_0 matmuls elsewhere).
  *
  * @example
- *   const { model, tokenizer } = bro.lm.loadHf('D:/models/qwen4-35b-a3b');
+ *   const { model, tokenizer } = bro.lm.loadHf('D:/models/qwen4-35b-a3b', {
+ *     draftPath: 'D:/models/qwen4-35b-a3b-draft',
+ *     draftStep: 4,
+ *   });
  *   const prompt = '<|im_start|>system\\nReasoning effort is set to off.<|im_end|>\\n' +
  *     '<|im_start|>user\\nCapital of France, one word.<|im_end|>\\n<|im_start|>assistant\\n<think></think>';
  *   const ids = tokenizer.encode(prompt);
@@ -1375,7 +1394,7 @@ bro.lm.loadGemma2 = function(modelDir, opts) {};
  *   console.log(tokenizer.decode(model.generate(ids, { maxNewTokens: 16, sampling: { temperature: 0 } })));
  *
  * @param {string} modelDir - Directory containing config.json and *.safetensors
- * @param {LoadModelOptions} [opts] - tokenizerPath overrides the tokenizer.json search
+ * @param {LoadModelOptions} [opts] - tokenizerPath overrides the tokenizer.json search; draftPath/draftStep attach a speculative micro-drafter
  * @returns {LMModelPair} Paired model and tokenizer
  */
 bro.lm.loadHf = function(modelDir, opts) {};
