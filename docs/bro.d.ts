@@ -483,6 +483,7 @@ declare namespace bro {
     GemmaTokenizer: any;
     Grammar: any;
     LMModel: any;
+    LMReflexModel: any;
     LayaModel: any;
     Llama3Tokenizer: any;
     MistralTokenizer: any;
@@ -510,6 +511,7 @@ declare namespace bro {
     loadQwen: any;
     loadQwen35: any;
     loadQwen3VL: any;
+    loadReflex: any;
     loadT5: any;
     loadTokenizer: any;
     solveWithProver: any;
@@ -2152,6 +2154,12 @@ declare class LMModel {
   generate(...args: any[]): any;
   generateStream(...args: any[]): any;
   resetCache(...args: any[]): any;
+  [key: string]: any;
+}
+declare class LMReflexModel {
+  constructor(...args: any[]);
+  benchStepMs(...args: any[]): any;
+  generate(...args: any[]): any;
   [key: string]: any;
 }
 declare class LSystem {

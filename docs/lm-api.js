@@ -211,6 +211,13 @@
  * @property {number} [draftStep] - LMModel with an attached speculative draft
  *   model (`model.hasDraft`): override speculative lookahead steps K for this
  *   call (0 disables speculative drafting; 1..8 sets K).
+ * @property {number} [draftMargin=0] - LMModel with speculative drafting:
+ *   greedy verification logit-margin relaxation in nats
+ *   (`max_logit - logit[draft_tok] <= draftMargin`, while still enforcing
+ *   `opts.grammar`); 0 is exact lossless verification.
+ * @property {number} [draftStopMargin=0] - LMModel with speculative drafting:
+ *   confidence-adaptive lookahead early-stop threshold (`top1 - top2` shortlist
+ *   logit margin at draft step `j >= 1`); 0 always drafts fixed K steps.
  * @property {Function} [onToken] - `(id) => boolean|void`; returning false stops
  * @property {Function} [onDone] - bro.lm.generate: `(ids, { cancelled, error? })`,
  *   also after cancel() with the ids produced so far
@@ -229,6 +236,10 @@
  *   for lossless speculative decoding. Requires files read access.
  * @property {number} [draftStep=4] - loadHf: default speculative lookahead steps
  *   K when `draftPath` is provided (0 disables; 1..8 sets K).
+ * @property {boolean} [q4Trunk=false] - loadHf: quantize large hybrid trunk
+ *   projections (`cols >= 2048 && cols % 256 == 0`) to Q4_K instead of Q8_0 to
+ *   reduce per-token DRAM bandwidth while keeping `lm_head` and small routing
+ *   matrices at Q8_0/FP16.
  * @property {number} [maxSeqLen=4096] - Qwen3.5 / Qwen3-VL KV/state capacity
  * @property {Function} [onReady] - When given, the load runs on a worker
  *   thread and the loader returns an AsyncHandle at once; `onReady(result)`
@@ -376,6 +387,13 @@
  * @typedef {Object} GemmaModelPair
  * @property {LMModel} model
  * @property {GemmaTokenizer} tokenizer
+ */
+
+/**
+ * Result pair returned by loadReflex containing standalone micro-reflex model and tokenizer.
+ * @typedef {Object} LMReflexPair
+ * @property {LMReflexModel} model
+ * @property {QwenTokenizer} tokenizer
  */
 
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
@@ -838,6 +856,68 @@ class LMModel {
    * @returns {Int32Array} All newly generated token ids
    */
   generateStream(promptIds, opts, onToken) {}
+
+}
+
+/**
+ * Standalone cache-resident Qwen4-distilled sub-millisecond reflex decoder
+ * (`bro.lm.loadReflex`). Runs completely independently with zero 35B teacher
+ * weights resident and supports hard `Grammar.jsonSchema` constraints over its
+ * shortlist vocabulary.
+ */
+class LMReflexModel {
+
+  /**
+   * Full tokenizer vocabulary size.
+   * @readonly
+   * @type {number}
+   */
+  vocabSize;
+
+  /**
+   * Shortlist output head vocabulary size.
+   * @readonly
+   * @type {number}
+   */
+  shortlistSize;
+
+  /**
+   * Hidden dimension size.
+   * @readonly
+   * @type {number}
+   */
+  hiddenSize;
+
+  /**
+   * Number of transformer layers.
+   * @readonly
+   * @type {number}
+   */
+  numLayers;
+
+  /**
+   * Default stop token id.
+   * @readonly
+   * @type {number}
+   */
+  eosId;
+
+  /**
+   * Run synchronous sub-millisecond autoregressive generation (with optional `opts.grammar`).
+   *
+   * @param {(Array<number>|Int32Array)} promptIds - Input prompt token ids
+   * @param {GenerateOptions} [opts] - Sampling, stopping and grammar options
+   * @returns {Int32Array} Generated token ids (excluding prompt)
+   */
+  generate(promptIds, opts) {}
+
+  /**
+   * Measure isolated single-token VulkanGraph decode latency in ms/token.
+   *
+   * @param {number} [steps=128] - Number of benchmark decode steps
+   * @returns {number} Mean latency in milliseconds per token
+   */
+  benchStepMs(steps) {}
 
 }
 
@@ -1400,6 +1480,18 @@ bro.lm.loadGemma2 = function(modelDir, opts) {};
 bro.lm.loadHf = function(modelDir, opts) {};
 
 /**
+ * Load a standalone cache-resident Qwen4-distilled micro-reflex decoder
+ * (`brolm_qwen4_reflex_micro` checkpoint directory with `config.json`,
+ * `model.safetensors`, and `tokenizer.json`). Runs at >2,000 tok/s with zero
+ * 35B teacher weights loaded.
+ *
+ * @param {string} reflexDir - Directory containing reflex config.json, model.safetensors, and tokenizer.json
+ * @param {LoadModelOptions} [opts] - Optional device and tokenizerPath overrides
+ * @returns {LMReflexPair} Paired standalone reflex model and Qwen tokenizer
+ */
+bro.lm.loadReflex = function(reflexDir, opts) {};
+
+/**
  * Load a Qwen3.5 VLM checkpoint directory.
  *
  * @param {string} checkpointDir - Directory containing config.json and safetensors
@@ -1648,6 +1740,7 @@ bro.lm.MistralTokenizer = MistralTokenizer;
 bro.lm.GemmaTokenizer = GemmaTokenizer;
 bro.lm.Llama3Tokenizer = Llama3Tokenizer;
 bro.lm.LMModel = LMModel;
+bro.lm.LMReflexModel = LMReflexModel;
 bro.lm.Qwen35Model = Qwen35Model;
 bro.lm.Qwen3VLModel = Qwen3VLModel;
 bro.lm.NllbModel = NllbModel;
