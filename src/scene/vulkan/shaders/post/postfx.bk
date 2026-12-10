@@ -25,6 +25,7 @@ struct TonemapPush {
     white_g: f32,
     white_b: f32,
     night: f32,     // how far the rods see for the cones (SceneRenderer::nightVision)
+    sharpen: f32,   // how far what temporal antialiasing softened is sharpened (0: not)
 }
 
 struct TiltPush {
@@ -239,6 +240,27 @@ fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(0.72, 1.03, 1.52) * rods, night * (1.0 - cones));
 }
 
+// tex at texel px, stood out from the four about it by `amount`, never past
+// the range of them all (so an edge gets no halo). Worked in the light as
+// shown (x / (1 + max)), where a glint does not rule its neighbours.
+fn sharpened(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, amount: f32) -> vec3<f32> {
+    let last = tex.size(0) - vec2<i32>(1);
+    var mid: vec3<f32> = vec3<f32>(0.0);
+    var sum: vec3<f32> = vec3<f32>(0.0);
+    var lo: vec3<f32> = vec3<f32>(1.0);
+    var hi: vec3<f32> = vec3<f32>(0.0);
+    for (var i: i32 = 0; i < 5; i += 1) {
+        let o = vec2<i32>(select(i == 1, 1, select(i == 2, -1, 0)), select(i == 3, 1, select(i == 4, -1, 0)));
+        let x = max(tex.fetch(clamp(px + o, vec2<i32>(0), last), 0).xyz, vec3<f32>(0.0)) * exposure;
+        let c = x / (1.0 + max(x.x, max(x.y, x.z)));
+        if (i == 0) { mid = c; } else { sum += c; }
+        lo = min(lo, c);
+        hi = max(hi, c);
+    }
+    let c = clamp(mid + (mid - sum * 0.25) * amount, lo, min(hi, vec3<f32>(0.9995)));
+    return c / ((1.0 - max(c.x, max(c.y, c.z))) * exposure);
+}
+
 @fragment fn tonemap_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
@@ -253,6 +275,10 @@ fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
         return;
     }
     var c: vec3<f32> = src.xyz;
+    if (u.sharpen > 0.0 && exposure_state[0].z > 0.0) {
+        let fc = frag_coord().xy;
+        c = sharpened(tex_hdr, vec2<i32>(fc.x as i32, fc.y as i32), exposure_state[0].z, u.sharpen);
+    }
     if (u.bloom_intensity > 0.0) {
         c += tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
     }

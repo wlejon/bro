@@ -45,6 +45,7 @@ SceneView SceneView::make(const bromath::Mat4& view, const bromath::Mat4& projec
     v.relView.at(1, 3) = 0.0f;
     v.relView.at(2, 3) = 0.0f;
     v.relViewProj = bromath::mmul(v.proj, v.relView);
+    v.steadyViewProj = v.relViewProj;
     v.invRelView = bromath::minverse(v.relView);
     v.invProj = bromath::minverse(v.proj);
     v.eye = eye;
@@ -53,6 +54,25 @@ SceneView SceneView::make(const bromath::Mat4& view, const bromath::Mat4& projec
     v.perspective = perspective;
     v.width = width;
     v.height = height;
+    return v;
+}
+
+void SceneView::jitterBy(const std::array<float, 2>& pixels) {
+    if (width == 0 || height == 0) return;
+    const float dx = 2.0f * (pixels[0] - jitter[0]) / static_cast<float>(width);
+    const float dy = 2.0f * (pixels[1] - jitter[1]) / static_cast<float>(height);
+    for (int c = 0; c < 4; ++c) {
+        proj.at(0, c) += dx * proj.at(3, c);
+        proj.at(1, c) += dy * proj.at(3, c);
+    }
+    jitter = pixels;
+    relViewProj = bromath::mmul(proj, relView);
+    invProj = bromath::minverse(proj);
+}
+
+SceneView SceneView::steady() const {
+    SceneView v = *this;
+    if (jitter[0] != 0.0f || jitter[1] != 0.0f) v.jitterBy({0.0f, 0.0f});
     return v;
 }
 
@@ -81,6 +101,9 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
     cam.viewport[2] = nearZ;
     cam.viewport[3] = farZ;
     cam.frame[0] = static_cast<float>(frameIndex & 0xFFFFu);
+    // (Gathered over renders, a dither that moves averages away.)
+    const bool gathered = jitter[0] != 0.0f || jitter[1] != 0.0f;
+    cam.frame[2] = gathered ? 5.588238f * static_cast<float>(frameIndex % 64u) : 0.0f;
     if (fog) {
         cam.frame[1] = static_cast<float>(fog->debugView());
         cam.fogParams[0] = fog->fogStart();

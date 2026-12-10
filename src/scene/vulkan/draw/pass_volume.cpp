@@ -349,7 +349,8 @@ void PassVolume::record(SceneFrame& frame) {
     current_ ^= 1u;
     Uniforms u{};
     std::memcpy(u.prevViewProj, prevViewProj_.data, sizeof(u.prevViewProj));
-    const bromath::Mat4 inv = bromath::minverse(frame.view.relViewProj);
+    // (Both without the jitter: a still view's pixel finds itself at itself.)
+    const bromath::Mat4 inv = bromath::minverse(frame.view.steadyViewProj);
     std::memcpy(u.invViewProj, inv.data, sizeof(u.invViewProj));
     // The eye's motion in the larger world: its own and its origin's (a
     // world moved under a camera held still moves the eye just as far).
@@ -412,7 +413,7 @@ void PassVolume::record(SceneFrame& frame) {
 
     haveHistory_ = true;
     lastIndex_ = frame.view.frameIndex;
-    prevViewProj_ = frame.view.relViewProj;
+    prevViewProj_ = frame.view.steadyViewProj;
     prevEye_ = frame.view.eye;
     prevOrigin_ = origin;
 }

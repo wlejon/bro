@@ -33,6 +33,8 @@ pub struct Camera {
     // x: the render's index mod 65536, for noise that changes every render
     // (a volume's jitter, which the volumes' reconstruction averages).
     // y: the debug view shown (scene/debug_views.h), 0 for none.
+    // z: what band_dither moves its pattern by, so that temporal
+    // antialiasing averages it; 0 without.
     frame: vec4<f32>,
 }
 
@@ -146,7 +148,7 @@ pub fn view_pos(world_pos: vec3<f32>) -> vec3<f32> {
 // gradient noise; one value a pixel, so bands that share an edge hand over
 // pixel for pixel, with neither a gap nor an overlap.
 pub fn band_dither(fc: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(fc, vec2<f32>(0.06711056, 0.00583715))));
+    return fract(52.9829189 * fract(dot(fc + camera.frame.z, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 // Vertex wind displacement.

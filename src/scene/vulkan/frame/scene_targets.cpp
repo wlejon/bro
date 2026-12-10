@@ -51,9 +51,9 @@ TargetFormat SceneTargets::hdrTarget(bool gbuffer) const {
 }
 
 bool SceneTargets::createSampled(SceneVkAllocator& allocator, SceneVkImage& out, VkFormat format,
-                                 VkImageUsageFlags usage, bool nearest) {
+                                 VkImageUsageFlags usage, bool nearest, bool output) {
     const VkImageAspectFlags aspect = format == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!allocator.createImage(width_, height_, format, usage | VK_IMAGE_USAGE_SAMPLED_BIT,
+    if (!allocator.createImage(output ? outputWidth_ : width_, output ? outputHeight_ : height_, format, usage | VK_IMAGE_USAGE_SAMPLED_BIT,
                                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out, 1, VK_SAMPLE_COUNT_1_BIT, aspect)) {
         return false;
     }
@@ -88,13 +88,17 @@ void SceneTargets::destroyFrameImages(SceneVkAllocator& allocator) {
 }
 
 bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height,
-                          VkSampleCountFlagBits samples, bool hdrOutput) {
-    if (valid() && width == width_ && height == height_ && samples == samples_ && hdrOutput == hdrOutput_)
+                          uint32_t outputWidth, uint32_t outputHeight, VkSampleCountFlagBits samples,
+                          bool hdrOutput) {
+    if (valid() && width == width_ && height == height_ && outputWidth == outputWidth_ &&
+        outputHeight == outputHeight_ && samples == samples_ && hdrOutput == hdrOutput_)
         return false;
 
     destroyFrameImages(allocator);
     width_ = width;
     height_ = height;
+    outputWidth_ = outputWidth;
+    outputHeight_ = outputHeight;
     samples_ = samples;
     hdrOutput_ = hdrOutput;
 
@@ -106,9 +110,9 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
                                VK_SAMPLE_COUNT_1_BIT) &&
               createSampled(allocator, depthSnapshot, kDepthFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, true) &&
               createSampled(allocator, colorSnapshot, kHdrFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, false) &&
-              createSampled(allocator, dofHdr, kHdrFormat, kColor, false) &&
-              createSampled(allocator, postLdr, ldrFormat(), kColor, false) &&
-              createSampled(allocator, ldr, ldrFormat(), kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false);
+              createSampled(allocator, dofHdr, kHdrFormat, kColor, false, true) &&
+              createSampled(allocator, postLdr, ldrFormat(), kColor, false, true) &&
+              createSampled(allocator, ldr, ldrFormat(), kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false, true);
     // (Read back by texel, so their samplers are nearest: the flags are integers.)
     for (uint32_t i = 0; ok && i < kGBufferCount; ++i) {
         ok = createSampled(allocator, gbuffer[i], kGBufferFormats[i], kColor, true);

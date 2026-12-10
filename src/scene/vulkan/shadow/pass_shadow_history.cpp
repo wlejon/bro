@@ -45,7 +45,14 @@ void PassShadowHistory::record(SceneFrame& frame) {
                                               static_cast<float>(view.origin[1] - prevOrigin_[1]),
                                               static_cast<float>(view.origin[2] - prevOrigin_[2])};
     Uniforms u{};
-    std::memcpy(u.prevViewProj, prevViewProj_.data, sizeof(u.prevViewProj));
+    // Moved as this render's picture is (SceneView::jitterBy): a still view's
+    // surface finds itself at its own pixel, whatever the jitters were.
+    bromath::Mat4 before = prevViewProj_;
+    for (int c = 0; c < 4; ++c) {
+        before.at(0, c) += 2.0f * view.jitter[0] / static_cast<float>(view.width) * before.at(3, c);
+        before.at(1, c) += 2.0f * view.jitter[1] / static_cast<float>(view.height) * before.at(3, c);
+    }
+    std::memcpy(u.prevViewProj, before.data, sizeof(u.prevViewProj));
     u.eyeDelta[0] = delta.x;
     u.eyeDelta[1] = delta.y;
     u.eyeDelta[2] = delta.z;
@@ -61,7 +68,7 @@ void PassShadowHistory::record(SceneFrame& frame) {
     have_ = true;
     lastIndex_ = view.frameIndex;
     lastTime_ = time;
-    prevViewProj_ = view.relViewProj;
+    prevViewProj_ = view.steadyViewProj;
     prevEye_ = view.eye;
     prevOrigin_ = view.origin;
 }

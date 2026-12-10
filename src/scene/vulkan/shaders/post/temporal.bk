@@ -1,0 +1,159 @@
+// Temporal antialiasing and upsampling (PassTemporal): the lit frame, drawn
+// through a camera moved by a part of a pixel a render, gathered over the
+// renders into an image of the output's size.
+//
+// An output pixel takes the render's samples about it (one each texel of
+// u_frame, at its centre less the render's jitter) by how near they lie, and
+// adds them to what it held, found again where the surface there was last
+// render. What it held is kept to the colours the render has about it (a
+// box of their mean and spread), so what moved, changed or came into view
+// does not trail. Beside the colour it keeps how many samples' worth it
+// holds: a pixel come into view is the render's alone, and a sample that fell
+// far from it counts for little, so a render smaller than the output fills
+// it in over a few renders.
+//
+// Colours are mixed as the tonemap shows them (exposed, then x / (1 + max)):
+// averaged as light, one sample of a sun's glint outweighs all the others.
+
+struct TemporalUBO {
+    inv_view_proj: mat4f,    // clip to camera-relative, without the jitter
+    prev_view_proj: mat4f,   // last render's camera-relative to clip, without its jitter
+    eye_delta: vec4<f32>,    // xyz: this render's eye - last render's; w: 1 with a history
+    frame: vec4<f32>,        // x, y: the render's size; z, w: its jitter, pixels
+    output: vec4<f32>,       // x, y: the output's size; z: the most samples' worth held
+}
+
+// The spread of a sample's reach, per squared pixel (a Blackman-Harris
+// window's, as a Gaussian).
+const REACH: f32 = 2.29;
+// How many deviations the box holds: of a pixel at rest, and of one the view
+// moves over the screen. (At rest a detail finer than a pixel is in some
+// renders and not in others, and a tight box would drop it each time.)
+const BOX_STILL: f32 = 2.2;
+const BOX_MOVING: f32 = 1.0;
+
+fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
+    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
+}
+
+fn shown(c: vec3<f32>, e: f32) -> vec3<f32> {
+    let x = max(c, vec3<f32>(0.0)) * e;
+    return x / (1.0 + max(x.x, max(x.y, x.z)));
+}
+fn lit(c: vec3<f32>, e: f32) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(0.9995));
+    return x / ((1.0 - max(x.x, max(x.y, x.z))) * e);
+}
+
+fn ycocg(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(0.25 * c.x + 0.5 * c.y + 0.25 * c.z, 0.5 * c.x - 0.5 * c.z, -0.25 * c.x + 0.5 * c.y - 0.25 * c.z);
+}
+fn rgb_of(c: vec3<f32>) -> vec3<f32> {
+    let t = c.x - c.z;
+    return vec3<f32>(t + c.y, c.x + c.z, t - c.y);
+}
+
+// tex at uv by Catmull-Rom, in five bilinear taps (post/postfx.bk's).
+fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
+    let p = uv * size;
+    let c = floor(p - vec2<f32>(0.5, 0.5)) + vec2<f32>(0.5, 0.5);
+    let f = p - c;
+    let w0 = f * (vec2<f32>(-0.5, -0.5) + f * (vec2<f32>(1.0, 1.0) - f * 0.5));
+    let w1 = vec2<f32>(1.0, 1.0) + f * f * (vec2<f32>(-2.5, -2.5) + f * 1.5);
+    let w2 = f * (vec2<f32>(0.5, 0.5) + f * (vec2<f32>(2.0, 2.0) - f * 1.5));
+    let w3 = f * f * (vec2<f32>(-0.5, -0.5) + f * 0.5);
+    let w12 = w1 + w2;
+    let t0 = (c - vec2<f32>(1.0, 1.0)) / size;
+    let t3 = (c + vec2<f32>(2.0, 2.0)) / size;
+    let t12 = (c + w2 / w12) / size;
+    let a = w12.x * w0.y;
+    let b = w0.x * w12.y;
+    let m = w12.x * w12.y;
+    let d = w3.x * w12.y;
+    let e = w12.x * w3.y;
+    let sum = tex.sample(vec2<f32>(t12.x, t0.y)) * a + tex.sample(vec2<f32>(t0.x, t12.y)) * b
+            + tex.sample(t12) * m + tex.sample(vec2<f32>(t3.x, t12.y)) * d + tex.sample(vec2<f32>(t12.x, t3.y)) * e;
+    return sum / (a + b + m + d + e);
+}
+
+@fragment fn temporal_frag(
+    @location(0) in_uv: vec2<f32>,
+    @binding(0, 0) u_frame: sampler2d<vec4<f32>>,
+    @binding(0, 1) u_depth: sampler2d<vec4<f32>>,
+    @binding(0, 2) u_history: sampler2d<vec4<f32>>,
+    @binding(0, 3) u_held: sampler2d<vec4<f32>>,
+    @binding(0, 4) ubo: uniform<TemporalUBO>,
+    @binding(0, 5) exposure_state: read_buffer<vec4<f32>>
+) {
+    let size = ubo.frame.xy;
+    let last = vec2<i32>(size.x as i32 - 1, size.y as i32 - 1);
+    let scale = ubo.output.x / size.x;
+    var e: f32 = exposure_state[0].z;
+    if (!(e > 0.0)) { e = 1.0; }
+    // Where the output pixel's centre fell in the render.
+    let at = in_uv * size + ubo.frame.zw;
+    let home = floor(at);
+    var sum: vec4<f32> = vec4<f32>(0.0);
+    var weight: f32 = 0.0;
+    var near_weight: f32 = 0.0;
+    var m1: vec3<f32> = vec3<f32>(0.0);
+    var m2: vec3<f32> = vec3<f32>(0.0);
+    var lo: vec3<f32> = vec3<f32>(1e9);
+    var hi: vec3<f32> = vec3<f32>(-1e9);
+    // The nearest surface about it: an edge is found again where what is in
+    // front of it was.
+    var depth: f32 = 0.0;
+    for (var y: i32 = -1; y <= 1; y += 1) {
+        for (var x: i32 = -1; x <= 1; x += 1) {
+            let q = clamp(vec2<i32>(home.x as i32 + x, home.y as i32 + y), vec2<i32>(0), last);
+            let s = u_frame.fetch(q, 0);
+            let c = ycocg(shown(s.xyz, e));
+            let o = home + vec2<f32>(x as f32 + 0.5, y as f32 + 0.5) - at;
+            let d2 = dot(o, o);
+            let w = exp(-REACH * d2);
+            sum += vec4<f32>(c, s.w) * w;
+            weight += w;
+            near_weight = max(near_weight, exp(-REACH * d2 * scale * scale));
+            m1 += c;
+            m2 += c * c;
+            lo = min(lo, c);
+            hi = max(hi, c);
+            depth = max(depth, u_depth.fetch(q, 0).x);
+        }
+    }
+    let now = sum / weight;
+    var color: vec3<f32> = now.xyz;
+    var alpha: f32 = now.w;
+    var held: f32 = near_weight;
+
+    if (ubo.eye_delta.w > 0.5) {
+        // Where it was: the surface's point, or (the sky) its direction.
+        let clip = vec2<f32>(in_uv.x * 2.0 - 1.0, in_uv.y * 2.0 - 1.0);
+        let far = mul4(ubo.inv_view_proj, vec4<f32>(clip, select(depth > 0.0, depth, 1.0), 1.0));
+        let p = far.xyz / far.w;
+        let was = mul4(ubo.prev_view_proj,
+                       select(depth > 0.0, vec4<f32>(p + ubo.eye_delta.xyz, 1.0), vec4<f32>(p, 0.0)));
+        let uv = was.xy / max(was.w, 1e-9) * 0.5 + 0.5;
+        if (was.w > 0.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            let moved = length((uv - in_uv) * ubo.output.xy);
+            let before = sample_catmull_rom(u_history, uv, ubo.output.xy);
+            let h = ycocg(shown(before.xyz, e));
+            let mean = m1 / 9.0;
+            let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
+            let box = mix(BOX_STILL, BOX_MOVING, smoothstep(0.0, 1.5, moved));
+            let a = max(mean - dev * box, mix(lo - dev, lo, smoothstep(0.0, 1.5, moved)));
+            let b = min(mean + dev * box, mix(hi + dev, hi, smoothstep(0.0, 1.5, moved)));
+            let kept = clamp(h, a, b);
+            // What had to be moved far holds that much less.
+            let off = length(kept - h) / (length(dev) + 0.02);
+            var worth: f32 = min(u_held.sample(uv).x, ubo.output.z);
+            worth *= 1.0 - 0.5 * smoothstep(0.2, 2.0, off);
+            let mine = max(near_weight, 0.04);
+            color = (kept * worth + now.xyz * mine) / (worth + mine);
+            alpha = (clamp(before.w, 0.0, 1.0) * worth + now.w * mine) / (worth + mine);
+            held = min(worth + mine, ubo.output.z);
+        }
+    }
+    set_frag_output(0, vec4<f32>(min(lit(max(rgb_of(color), vec3<f32>(0.0)), e), vec3<f32>(64000.0)), alpha));
+    set_frag_output(1, vec4<f32>(held, 0.0, 0.0, 0.0));
+}

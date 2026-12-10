@@ -57,6 +57,12 @@ struct SceneView {
     bromath::Mat4 relViewProj;
     bromath::Mat4 invRelView;
     bromath::Mat4 invProj;
+    /// relViewProj without the jitter: what finds a point over renders, and
+    /// what is drawn over the gathered frame.
+    bromath::Mat4 steadyViewProj;
+    /// The temporal antialiasing's: how far this render's picture is moved
+    /// over the target, in its pixels (jitterBy).
+    std::array<float, 2> jitter{0.0f, 0.0f};
     bromath::Vec3 eye{0.0f, 0.0f, 0.0f};
     /// The scene origin's place in a larger world (SceneGraph::cameraOrigin):
     /// passes that reproject over frames add its change to the eye's.
@@ -77,6 +83,12 @@ struct SceneView {
 
     /// The graph's active camera rendered at `width` x `height`.
     static SceneView fromCamera(const SceneGraph& graph, uint32_t width, uint32_t height);
+
+    /// Move the picture `pixels` over the target: proj, relViewProj and
+    /// invProj; culling, picking and steadyViewProj stay the camera's own.
+    void jitterBy(const std::array<float, 2>& pixels);
+    /// The same view with no jitter.
+    SceneView steady() const;
 
     /// The camera block of every lit pipeline (set 0): the camera-relative
     /// matrices and the absolute eye. Fog and wind come from the renderer's

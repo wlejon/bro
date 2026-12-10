@@ -118,7 +118,8 @@ bool PassPostFx::setup(SceneGpu& gpu) {
     return brightPipeline_ && blurPipeline_;
 }
 
-void PassPostFx::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
+void PassPostFx::resize(SceneGpu& gpu, uint32_t, uint32_t) {
+    const uint32_t width = gpu.targets.outputWidth(), height = gpu.targets.outputHeight();
     SceneVkAllocator& a = gpu.allocator;
     const VkFormat format = gpu.targets.ldrFormat();
     if (format != tonemapFormat_) {
@@ -152,7 +153,7 @@ void PassPostFx::cleanup(SceneGpu& gpu) {
 }
 
 SceneVkImage& PassPostFx::source(const SceneFrame& frame) {
-    return frame.dof ? frame.gpu.targets.dofHdr : frame.gpu.targets.hdr;
+    return frame.dof ? frame.gpu.targets.dofHdr : *frame.hdrResult;
 }
 
 SceneVkImage& PassPostFx::output(const SceneFrame& frame) {
@@ -248,6 +249,7 @@ void PassPostFx::record(SceneFrame& frame) {
     push.hdr = frame.gpu.targets.hdrOutput() ? 1.0f : 0.0f;
     whiteGains(debug ? 0.0f : r.whiteBalance(), push.white);
     push.night = debug ? 0.0f : r.nightVision();
+    push.sharpen = frame.temporal ? r.temporalSharpness() : 0.0f;
     if (lut) {
         const auto size = static_cast<float>(lutSize_);
         push.lutAmount = r.colorLUTAmount();
@@ -283,7 +285,8 @@ bool PassTiltShift::setup(SceneGpu& gpu) {
     return blurLayout_ && compositeLayout_;
 }
 
-void PassTiltShift::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
+void PassTiltShift::resize(SceneGpu& gpu, uint32_t, uint32_t) {
+    const uint32_t width = gpu.targets.outputWidth(), height = gpu.targets.outputHeight();
     SceneVkAllocator& a = gpu.allocator;
     const VkFormat format = gpu.targets.ldrFormat();
     if (format != format_) {

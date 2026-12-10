@@ -119,6 +119,11 @@ struct SceneFrame {
     bool dof = false;
     bool tilt = false;   // tilt-shift after the overlay
     bool fxaa = false;   // FXAA last
+    bool temporal = false;   // the view is jittered and PassTemporal gathers the renders
+
+    /// The lit HDR frame the post chain reads: targets.hdr, or with temporal
+    /// antialiasing the gathered one, of the output's size.
+    SceneVkImage* hdrResult = nullptr;
 
     /// The LDR image holding the frame so far: written by the tonemap, drawn
     /// over by the overlay, replaced by tilt-shift and FXAA. Whichever post

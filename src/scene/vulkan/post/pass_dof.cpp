@@ -82,7 +82,7 @@ bool PassDoF::active(const SceneFrame& frame) const {
 
 void PassDoF::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
-    io.transferSrc(t.hdr);   // downsampled by blit, then sampled sharp
+    io.transferSrc(*frame.hdrResult);   // downsampled by blit, then sampled sharp
     io.sample(t.depthSnapshot);
     io.colorTarget(t.dofHdr);
 }
@@ -90,18 +90,19 @@ void PassDoF::declare(const SceneFrame& frame, PassIO& io) const {
 void PassDoF::record(SceneFrame& frame) {
     VkCommandBuffer cmd = frame.cmd;
     SceneTargets& t = frame.gpu.targets;
+    SceneVkImage& hdr = *frame.hdrResult;
     const float maxBlur = frame.renderer.depthOfFieldMaxBlur();
 
     // hdr -> blur_[0] at half resolution.
     SceneFrameGraph::transition(cmd, blur_[0], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit blit{};
     blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.srcOffsets[1] = {static_cast<int32_t>(t.hdr.width), static_cast<int32_t>(t.hdr.height), 1};
+    blit.srcOffsets[1] = {static_cast<int32_t>(hdr.width), static_cast<int32_t>(hdr.height), 1};
     blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     blit.dstOffsets[1] = {static_cast<int32_t>(blur_[0].width), static_cast<int32_t>(blur_[0].height), 1};
-    vkCmdBlitImage(cmd, t.hdr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blur_[0].image,
+    vkCmdBlitImage(cmd, hdr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blur_[0].image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-    SceneFrameGraph::transition(cmd, t.hdr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    SceneFrameGraph::transition(cmd, hdr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     SceneFrameGraph::transition(cmd, blur_[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     // Blur across into blur_[1], then down back into blur_[0].
@@ -123,7 +124,7 @@ void PassDoF::record(SceneFrame& frame) {
     // Sharp + blurred by circle of confusion -> dofHdr.
     VkDescriptorSet set = device_->frameSet(compositeSetLayout_);
     SceneVkDescriptorWriter writer;
-    writer.writeImage(0, t.hdr.view, sampler_);
+    writer.writeImage(0, hdr.view, sampler_);
     writer.writeImage(1, blur_[0].view, sampler_);
     writer.writeImage(2, t.depthSnapshot.view, t.depthSnapshot.sampler);
     writer.updateSet(device_->device(), set);

@@ -27,6 +27,7 @@
 #include "scene/vulkan/frame/pass_snapshot.h"
 #include "scene/vulkan/post/pass_ssao.h"
 #include "scene/vulkan/post/pass_ssr.h"
+#include "scene/vulkan/post/pass_temporal.h"
 #include "scene/vulkan/world/pass_world_service.h"
 #include "scene/vulkan/draw/scene_draw_list.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -98,8 +99,9 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassGaussianSplat>());
     graph_.add(std::make_unique<PassParticles>());
     graph_.add(std::make_unique<PassBillboard>());
+    auto& temporal = static_cast<PassTemporal&>(graph_.add(std::make_unique<PassTemporal>()));
     graph_.add(std::make_unique<PassDoF>());
-    graph_.add(std::make_unique<PassPostFx>());
+    temporal.readExposure(static_cast<PassPostFx&>(graph_.add(std::make_unique<PassPostFx>())));
     graph_.add(std::make_unique<PassOverlay>());
     graph_.add(std::make_unique<PassTiltShift>());
     graph_.add(std::make_unique<PassFxaa>());
@@ -143,12 +145,17 @@ bool SceneVkBridge::init() {
 
 bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullStats& stats) {
     if (!ready_) return false;
-    const uint32_t width = static_cast<uint32_t>(renderer.targetWidth());
-    const uint32_t height = static_cast<uint32_t>(renderer.targetHeight());
-    if (width == 0 || height == 0) return false;
+    const uint32_t outWidth = static_cast<uint32_t>(renderer.targetWidth());
+    const uint32_t outHeight = static_cast<uint32_t>(renderer.targetHeight());
+    if (outWidth == 0 || outHeight == 0) return false;
+    // (Temporal upsampling draws the scene smaller than its output.)
+    const float scale = renderer.temporalScale();
+    const uint32_t width = std::max(1u, static_cast<uint32_t>(static_cast<float>(outWidth) * scale + 0.5f));
+    const uint32_t height = std::max(1u, static_cast<uint32_t>(static_cast<float>(outHeight) * scale + 0.5f));
 
     const VkSampleCountFlagBits samples = targets_.supportedSamples(renderer.msaaSamples());
-    const bool resized = targets_.ensure(allocator_, width, height, samples, renderer.hdrOutput());
+    const bool resized =
+        targets_.ensure(allocator_, width, height, outWidth, outHeight, samples, renderer.hdrOutput());
     if (!targets_.valid() || !bounce_.ensure(allocator_, width, height)) return false;
     if (resized) graph_.resize(gpu_, width, height);
 
@@ -174,6 +181,9 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     graph.rebaseOrigins();
     frame.view = SceneView::fromCamera(graph, width, height);
     frame.view.frameIndex = static_cast<uint32_t>(renderSerial_);
+    frame.temporal = renderer.temporalAA() && renderer.debugView() == 0;
+    frame.hdrResult = &targets_.hdr;
+    if (frame.temporal) frame.view.jitterBy(PassTemporal::jitter(frame.view.frameIndex, scale));
     shadows_.beginFrame(gpu_, renderer);
     environment_.update(gpu_, cmd, renderer);
     atmosphere_.beginFrame(frame);
@@ -197,9 +207,9 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     frame.joinCompute();
     cmd = frame.cmd;
 
-    lastCamera_.invProj = frame.view.invProj;
+    lastCamera_.invProj = bromath::minverse(frame.view.steady().proj);
     lastCamera_.relView = frame.view.relView;
-    lastCamera_.relViewProj = frame.view.relViewProj;
+    lastCamera_.relViewProj = frame.view.steadyViewProj;
     lastCamera_.eye[0] = frame.view.origin[0] + static_cast<double>(frame.view.eye.x);
     lastCamera_.eye[1] = frame.view.origin[1] + static_cast<double>(frame.view.eye.y);
     lastCamera_.eye[2] = frame.view.origin[2] + static_cast<double>(frame.view.eye.z);
@@ -232,8 +242,8 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
         if (inspectCopy) {
             inspectSerial_ = renderSerial_;
             inspectTicket_ = device_.lastFrameTicket();
-            inspectW_ = targets_.width();
-            inspectH_ = targets_.height();
+            inspectW_ = targets_.outputWidth();
+            inspectH_ = targets_.outputHeight();
         }
     }
     clock.step("submit");
@@ -271,7 +281,8 @@ void SceneVkBridge::releaseNodes(std::span<const uint32_t> ids) {
 }
 
 bool SceneVkBridge::ensureReadbackBuffer() {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * targets_.ldrBytes();
+    const VkDeviceSize size =
+        static_cast<VkDeviceSize>(targets_.outputWidth()) * targets_.outputHeight() * targets_.ldrBytes();
     if (readbackBuffer_.isValid() && readbackBuffer_.size >= size) return true;
     allocator_.destroyBuffer(readbackBuffer_);
     const auto& memProps = device_.context().memoryProperties();
@@ -332,8 +343,7 @@ bool SceneVkBridge::keepInspect() {
     }
     keptSerial_ = inspectSerial_;
     const auto* base = static_cast<const uint8_t*>(inspectBuffer_.mappedData);
-    const auto* depth = reinterpret_cast<const float*>(base + static_cast<size_t>(inspectW_) * inspectH_ * 4);
-    recorder_.add(inspectCamera_, inspectW_, inspectH_, depth, base);
+    recorder_.add(inspectCamera_, inspectW_, inspectH_, inspectDepth(), base);
     return true;
 }
 
@@ -354,7 +364,7 @@ void SceneVkBridge::releaseInspectBuffer() {
 bool SceneVkBridge::ensureInspectBuffer() {
     // The output, then the depth (4 bytes).
     const VkDeviceSize size =
-        static_cast<VkDeviceSize>(targets_.width()) * targets_.height() * (targets_.ldrBytes() + 4);
+        static_cast<VkDeviceSize>(targets_.outputWidth()) * targets_.outputHeight() * (targets_.ldrBytes() + 4);
     if (inspectBuffer_.isValid() && inspectBuffer_.size >= size) return true;
     releaseInspectBuffer();
     const auto& memProps = device_.context().memoryProperties();
@@ -405,6 +415,23 @@ void SceneVkBridge::recordInspectCopy(VkCommandBuffer cmd) {
     if (depthWas != VK_IMAGE_LAYOUT_UNDEFINED) SceneFrameGraph::transition(cmd, depth, depthWas);
 }
 
+// The inspection copy's depth, a value each output pixel: in place, or (a
+// frame drawn smaller than its output) the nearest texel's, spread out.
+const float* SceneVkBridge::inspectDepth() {
+    const size_t n = static_cast<size_t>(inspectW_) * inspectH_;
+    const auto* depth = reinterpret_cast<const float*>(static_cast<const uint8_t*>(inspectBuffer_.mappedData) +
+                                                       n * targets_.ldrBytes());
+    const uint32_t w = targets_.width(), h = targets_.height();
+    if (w == inspectW_ && h == inspectH_) return depth;
+    inspectDepth_.resize(n);
+    for (uint32_t y = 0; y < inspectH_; ++y) {
+        const float* row = depth + static_cast<size_t>(static_cast<uint64_t>(y) * h / inspectH_) * w;
+        for (uint32_t x = 0; x < inspectW_; ++x)
+            inspectDepth_[static_cast<size_t>(y) * inspectW_ + x] = row[static_cast<uint64_t>(x) * w / inspectW_];
+    }
+    return inspectDepth_.data();
+}
+
 // The inspection copy's output as RGBA8: in place, or (an HDR output)
 // carried to sRGB into `sdr`.
 const uint8_t* SceneVkBridge::inspectRgba(std::vector<uint8_t>& sdr) const {
@@ -429,8 +456,7 @@ bool SceneVkBridge::inspect(ViewInspector::Image image, std::vector<double>& sta
     const size_t n = static_cast<size_t>(inspectW_) * inspectH_;
     std::vector<uint8_t> sdr;
     const uint8_t* base = inspectRgba(sdr);
-    const auto* depth = reinterpret_cast<const float*>(static_cast<const uint8_t*>(inspectBuffer_.mappedData) +
-                                                       n * targets_.ldrBytes());
+    const float* depth = inspectDepth();
     inspectLuma_.resize(n);
     for (size_t i = 0; i < n; ++i) inspectLuma_[i] = ViewInspector::lumaOf(base + i * 4);
     inspector_.inspect(inspectCamera_, inspectW_, inspectH_, depth, inspectLuma_.data(), image, stats, pixels);
@@ -448,8 +474,8 @@ bool SceneVkBridge::readInspectSnapshot(std::vector<uint8_t>& outRgba,
     const SceneVkImage& depth = targets_.depth;
     if (!ready_ || renderSerial_ == 0 || !ldr.isValid() || !depth.isValid()) return false;
 
-    const uint32_t w = targets_.width();
-    const uint32_t h = targets_.height();
+    const uint32_t w = targets_.outputWidth();
+    const uint32_t h = targets_.outputHeight();
     if (w == 0 || h == 0) return false;
 
     if (inspectSerial_ != renderSerial_ || !inspectBuffer_.isValid() ||
@@ -473,8 +499,7 @@ bool SceneVkBridge::readInspectSnapshot(std::vector<uint8_t>& outRgba,
     const size_t pixelCount = static_cast<size_t>(inspectW_) * inspectH_;
     std::vector<uint8_t> sdr;
     const uint8_t* base = inspectRgba(sdr);
-    const auto* depthPtr = reinterpret_cast<const float*>(static_cast<const uint8_t*>(inspectBuffer_.mappedData) +
-                                                          pixelCount * targets_.ldrBytes());
+    const float* depthPtr = inspectDepth();
     outRgba.assign(base, base + pixelCount * 4);
     outDepth.assign(depthPtr, depthPtr + pixelCount);
     outW = static_cast<int>(inspectW_);
@@ -585,7 +610,8 @@ std::vector<SceneNodeProbeResult> SceneVkBridge::probe(SceneGraph& graph, SceneR
     const int th = renderer.targetHeight();
     const int tx = cw > 0 ? (x * tw) / cw : x;
     const int ty = ch > 0 ? (y * th) / ch : y;
-    meshes_.beginProbe(tx, ty);
+    const float scale = renderer.temporalScale();
+    meshes_.beginProbe(static_cast<int>(static_cast<float>(tx) * scale), static_cast<int>(static_cast<float>(ty) * scale));
     CullStats stats{};
     render3D(graph, renderer, stats);
     if (device_.lastFrameTicket() != 0) {

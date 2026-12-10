@@ -511,6 +511,20 @@ public:
     void setMSAA(int samples) { msaaSamples_ = samples < 2 ? 0 : samples; }
     int msaaSamples() const { return msaaSamples_; }
 
+    /// Temporal antialiasing (vulkan/post/pass_temporal.h): the scene is
+    /// drawn at `scale` (0.5..1) of the target's size a side, through a
+    /// camera moved by a part of a pixel a render, and gathered over the
+    /// renders at the target's size. `sharpness` (0..1): how far the tonemap
+    /// sharpens what that softens.
+    void setTemporalAA(bool on, float scale, float sharpness) {
+        temporalAA_ = on;
+        temporalScale_ = scale < 0.5f ? 0.5f : scale > 1.0f ? 1.0f : scale;
+        temporalSharpness_ = sharpness < 0.0f ? 0.0f : sharpness > 1.0f ? 1.0f : sharpness;
+    }
+    bool temporalAA() const { return temporalAA_; }
+    float temporalScale() const { return temporalAA_ ? temporalScale_ : 1.0f; }
+    float temporalSharpness() const { return temporalAA_ ? temporalSharpness_ : 0.0f; }
+
     /// Culling counters from the most recent render3D().
     const CullStats& cullStats() const { return cullStats_; }
 
@@ -695,6 +709,9 @@ private:
     float renderScale_ = 1.0f;   // internal-resolution multiplier
     float deviceScale_ = 1.0f;   // display device px per CSS px
     int msaaSamples_ = 0;        // requested sample count; 0/1 = off
+    bool temporalAA_ = false;
+    float temporalScale_ = 1.0f;
+    float temporalSharpness_ = 0.3f;
 
     bool hasMeshContent_ = false;
 

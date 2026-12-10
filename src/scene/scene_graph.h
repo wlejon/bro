@@ -579,6 +579,8 @@ public:
     /// stack, unlit overlay and soft particles are unaffected.
     void setMSAA(int samples) { renderer_.setMSAA(samples); }
     int  msaa() const { return renderer_.msaaSamples(); }
+    /// Temporal antialiasing and upsampling: SceneRenderer::setTemporalAA.
+    void setTemporalAA(bool on, float scale, float sharpness) { renderer_.setTemporalAA(on, scale, sharpness); }
 
     // --- IBL environment ---
 

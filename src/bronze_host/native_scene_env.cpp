@@ -331,6 +331,21 @@ Value sgSetBounce(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
+Value sgSetTemporalAA(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    bool on = !a.empty() && ev::toBool(a[0]);
+    float scale = 1.0f, sharpness = 0.3f;
+    if (on && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value en = ev::getProperty(opts.get(), "enabled");
+        if (!ev::isUndefined(en)) on = ev::toBool(en);
+        readFloatOpt(opts.get(), "scale", scale);
+        readFloatOpt(opts.get(), "sharpness", sharpness);
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setTemporalAA(on, scale, sharpness);
+    return ev::undefined();
+}
+
 Value sgSetSSR(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     if (a.empty() || !ev::isObject(a[0])) {
@@ -790,6 +805,7 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
         return fn ? wrapSceneNodeValue(fn, g) : ev::null();
     });
     sg.rawMethod("setSSR", 1, sgSetSSR);
+    sg.rawMethod("setTemporalAA", 1, sgSetTemporalAA);
     sg.rawMethod("setDepthOfField", 1, sgSetDepthOfField);
     sg.rawMethod("setColorLUT", 1, sgSetColorLUT);
 

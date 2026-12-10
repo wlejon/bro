@@ -43,6 +43,8 @@ public:
     void submitted(SceneGpu& gpu, uint64_t ticket) override;
     void cleanup(SceneGpu& gpu) override;
 
+    const SceneExposure& exposure() const { return exposure_; }
+
 private:
     /// post/postfx.bk's TonemapPush (the exposure is SceneExposure's state buffer).
     struct TonemapPush {
@@ -56,6 +58,7 @@ private:
         float hdr;             // 1: HDR output, BT.2100 PQ (SceneRenderer::setHdrOutput)
         float white[3];        // the white balance's gains (SceneRenderer::whiteBalance)
         float night;           // how far the rods see for the cones (SceneRenderer::nightVision)
+        float sharpen;         // SceneRenderer::temporalSharpness
     };
 
     static SceneVkImage& source(const SceneFrame& frame);

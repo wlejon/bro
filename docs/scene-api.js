@@ -1148,6 +1148,29 @@ class SceneGraph {
   setMSAA(samples) {}
 
   /**
+   * Temporal antialiasing, and upsampling. The scene is drawn through a
+   * camera moved by a part of a pixel a render, and the renders are gathered:
+   * edges, thin leaves and glints settle to their average over about a dozen
+   * of them, at less than a single multisampled render costs. With `scale`
+   * below 1 the scene is drawn that much smaller a side and the renders fill
+   * in the output's own pixels between them; overlays, gizmos and the page
+   * stay at full size.
+   *
+   * A surface is followed by the camera's motion. What moves of itself (a
+   * blade in the wind, an animal) is kept to the colours about it, so it does
+   * not trail, and is a little softer while it moves. It works with or
+   * without `setMSAA`, and is off by default.
+   *
+   * @example
+   *   scene.setTemporalAA({ scale: 0.75 });   // three quarters a side
+   *   scene.setTemporalAA(false);             // off
+   * @param {boolean|{enabled?: boolean, scale?: number, sharpness?: number}} opts
+   *   `scale` 0.5..1 (default 1); `sharpness` 0..1 (default 0.3), how far the
+   *   gathered picture is sharpened as it is shown
+   */
+  setTemporalAA(opts) {}
+
+  /**
    * Image-based lighting and sky from an HDR panorama (`panorama` or `hdr`),
    * plus its `intensity` and `rotation`; null clears it. The panorama is
    * decoded now and baked on the next frame.

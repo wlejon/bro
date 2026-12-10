@@ -180,7 +180,11 @@ void PassOverlay::record(SceneFrame& frame) {
     if (frame.lists.overlay.empty() && gizmoIds_.empty()) return;
 
     // The frame's camera without fog: the overlay keeps its authored colours.
-    SceneCameraUniforms cam = frame.view.uniforms(&frame.renderer);
+    // (Drawn over the gathered frame: unjittered, at the output's size.)
+    SceneView over = frame.view.steady();
+    over.width = color.width;
+    over.height = color.height;
+    SceneCameraUniforms cam = over.uniforms(&frame.renderer);
     std::fill(std::begin(cam.fogParams), std::end(cam.fogParams), 0.0f);
     std::fill(std::begin(cam.fogColor), std::end(cam.fogColor), 0.0f);
     SceneLayers& layers = gpu.layers;

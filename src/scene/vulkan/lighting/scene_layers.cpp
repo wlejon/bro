@@ -73,17 +73,20 @@ uint32_t SceneLayers::lastTaken() const {
 
 bool SceneLayers::ensure(uint32_t width, uint32_t height, uint32_t records) {
     const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    if (width != width_ || height != height_ || !heads_.isValid()) {
+    width_ = width;
+    height_ = height;
+    // (Kept at the largest use: with temporal upsampling the overlay's is
+    // larger than the blended surfaces', every frame.)
+    const VkDeviceSize bytes = (pixels + 1) * sizeof(uint32_t);
+    if (!heads_.isValid() || heads_.size < bytes || heads_.size > 4 * bytes) {
         allocator_->destroyBuffer(heads_);   // (deferred past the frames in flight)
-        if (!allocator_->createBuffer((pixels + 1) * sizeof(uint32_t),
+        if (!allocator_->createBuffer(bytes,
                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, heads_)) {
             LOG_ERROR("SceneLayers: Failed creating the %ux%u layer heads", width, height);
             return false;
         }
-        width_ = width;
-        height_ = height;
     }
     if (records > capacity_ || !nodes_.isValid()) {
         allocator_->destroyBuffer(nodes_);

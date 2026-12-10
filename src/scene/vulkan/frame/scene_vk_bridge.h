@@ -176,6 +176,8 @@ private:
     InspectCamera inspectCamera_;
     InspectCamera lastCamera_;
     ViewInspector inspector_;
+    const float* inspectDepth();
+    std::vector<float> inspectDepth_;
     std::vector<uint8_t> inspectLuma_;
     InspectRecorder recorder_;       // recordInspect
     uint64_t keptSerial_ = 0;        // the render keepInspect last kept

@@ -61,11 +61,13 @@ public:
     VkSampleCountFlagBits supportedSamples(int requested) const;
 
     /// (Re)allocate the frame-sized images for `width` x `height` at
-    /// `samples`, the output HDR (PQ) or not. Returns true when anything was
+    /// `samples`, and the post chain's for an output of `outputWidth` x
+    /// `outputHeight` (the same, or larger with temporal upsampling), the
+    /// output HDR (PQ) or not. Returns true when anything was
     /// recreated (the passes then get resize()); false with valid() false on
     /// failure.
-    bool ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height, VkSampleCountFlagBits samples,
-                bool hdrOutput);
+    bool ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t height, uint32_t outputWidth,
+                uint32_t outputHeight, VkSampleCountFlagBits samples, bool hdrOutput);
     bool hdrOutput() const { return hdrOutput_; }
     VkFormat ldrFormat() const { return hdrOutput_ ? kHdrOutputFormat : kSdrOutputFormat; }
     /// Bytes a pixel of ldr.
@@ -73,6 +75,9 @@ public:
     bool valid() const { return hdr.isValid() && depth.isValid() && ldr.isValid(); }
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
+    /// The post chain's size (dofHdr, postLdr, ldr).
+    uint32_t outputWidth() const { return outputWidth_; }
+    uint32_t outputHeight() const { return outputHeight_; }
     VkSampleCountFlagBits samples() const { return samples_; }
     bool msaa() const { return samples_ != VK_SAMPLE_COUNT_1_BIT; }
     VkResolveModeFlagBits depthResolve() const { return depthResolve_; }
@@ -102,7 +107,7 @@ public:
 private:
     void destroyFrameImages(SceneVkAllocator& allocator);
     bool createSampled(SceneVkAllocator& allocator, SceneVkImage& out, VkFormat format,
-                       VkImageUsageFlags usage, bool nearest);
+                       VkImageUsageFlags usage, bool nearest, bool output = false);
     bool createAttachment(SceneVkAllocator& allocator, SceneVkImage& out, VkFormat format,
                           VkImageUsageFlags usage, VkSampleCountFlagBits samples);
 
@@ -113,6 +118,8 @@ private:
     VkResolveModeFlagBits depthResolve_ = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
+    uint32_t outputWidth_ = 0;
+    uint32_t outputHeight_ = 0;
     VkSampleCountFlagBits samples_ = VK_SAMPLE_COUNT_1_BIT;
     bool hdrOutput_ = false;
 };
