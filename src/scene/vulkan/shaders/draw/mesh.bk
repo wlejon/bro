@@ -50,6 +50,10 @@ pub const TRANSLUCENT: u32        = 16384u;
 // Drawn into the display frame after tonemapping (the unlit overlay): the
 // colour, linear like every scene colour, is encoded to sRGB as it is written.
 pub const DISPLAY: u32            = 32768u;
+// Alpha to coverage with one sample to cover: cut, but where renders are
+// gathered (camera.frame.z) against a dither that moves, so the pixel settles
+// to the share its alpha says. The cutoff otherwise.
+pub const COVERAGE_CUT: u32       = 65536u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -323,6 +327,19 @@ pub fn base_albedo(push: Push, uv: vec2<f32>, in_color: vec4<f32>, inst_color: v
     return vec4<f32>(base_color * inst_color.xyz, alpha);
 }
 
+// The alpha a pixel is cut below.
+fn cut_below(push: Push) -> f32 {
+    if ((flags(push) & COVERAGE_CUT) != 0u && scene::camera.frame.z > 0.0) {
+        // (Not the bands' own value: a fading leaf would keep one end of it.
+        // And a value for each depth: leaves behind one another each hide
+        // their own share, where one value would hide only the most's.)
+        let fc = frag_coord();
+        let at = scene::band_dither(fc.yx + vec2<f32>(47.0, 17.0));
+        return max(fract(at + 97.0 * log2(max(fc.z, 1.0e-9))), 0.004);
+    }
+    return push.pbr_params.z;
+}
+
 pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec4<f32>, inst_color: vec4<f32>) -> bool {
     if (push.extra.x > 0.0 && length(world_pos) < push.extra.x) {
         return true;
@@ -347,7 +364,7 @@ pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec
     }
     if (push.pbr_params.z > 0.0 && (flags(push) & COVERAGE) == 0u) {
         let ba = base_albedo(push, uv, in_color, inst_color);
-        if (ba.w < push.pbr_params.z) {
+        if (ba.w < cut_below(push)) {
             return true;
         }
     }
@@ -359,7 +376,7 @@ pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec
 // alpha does. One that leaves `alpha` alone keeps the material's, which
 // should_cut has already tested.
 pub fn hook_cut(push: Push, s: Surface) -> bool {
-    return push.pbr_params.z > 0.0 && s.alpha < push.pbr_params.z && (flags(push) & COVERAGE) == 0u;
+    return push.pbr_params.z > 0.0 && s.alpha < cut_below(push) && (flags(push) & COVERAGE) == 0u;
 }
 
 pub fn cost_heatmap(t_in: f32) -> vec3<f32> {

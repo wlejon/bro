@@ -763,12 +763,13 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
                              VkDescriptorSet lightingSet, const MeshDraw& draw, const ChunkCull* cull) {
     // Alpha to coverage needs samples to cover and an opaque write: into a
     // single-sampled target (a probe face) or blended (an overlay) the
-    // surface cuts at its alphaCutoff instead.
+    // surface cuts at its alphaCutoff instead (or, gathered over renders, by
+    // a dither that averages to its alpha: draw/mesh.bk COVERAGE_CUT).
     if (draw.coverage && (target.samples == VK_SAMPLE_COUNT_1_BIT || draw.translucent)) {
         MeshDraw cut = draw;
         cut.coverage = false;
-        cut.push.pbrParams[3] =
-            static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) & ~mesh_flags::kCoverage);
+        const uint32_t flags = static_cast<uint32_t>(draw.push.pbrParams[3]) & ~mesh_flags::kCoverage;
+        cut.push.pbrParams[3] = static_cast<float>(draw.translucent ? flags : flags | mesh_flags::kCoverageCut);
         record(cmd, target, cameraSet, lightingSet, cut, cull);
         return;
     }

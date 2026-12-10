@@ -103,7 +103,7 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
     cam.frame[0] = static_cast<float>(frameIndex & 0xFFFFu);
     // (Gathered over renders, a dither that moves averages away.)
     const bool gathered = jitter[0] != 0.0f || jitter[1] != 0.0f;
-    cam.frame[2] = gathered ? 5.588238f * static_cast<float>(frameIndex % 64u) : 0.0f;
+    cam.frame[2] = gathered ? 5.588238f * static_cast<float>(1u + frameIndex % 64u) : 0.0f;
     if (fog) {
         cam.frame[1] = static_cast<float>(fog->debugView());
         cam.fogParams[0] = fog->fogStart();

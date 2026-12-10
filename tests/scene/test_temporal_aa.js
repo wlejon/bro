@@ -85,6 +85,32 @@ if (!scene) {
     }
     pane.visible = false;
 
+    // Alpha to coverage with a sample a pixel: the share of the renders its
+    // alpha says; and two behind one another each hide their own.
+    const leaf = (z) => {
+        const node = scene.createMesh({ mesh: Mesh.box(5, 5, 0.02), color: [0.9, 0.9, 0.9], emissive: 1, z, alphaCutoff: 0.25, alphaToCoverage: true });
+        node.setShader({ module: `
+module hook;
+import mesh;
+pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+    var out = s;
+    out.alpha = 0.5;
+    return out;
+}`, file: 'temporal_leaf.bk' });
+        return node;
+    };
+    const share = (img) => {
+        let s = 0, n = 0;
+        for (let y = 100; y < 130; y++) for (let x = 10; x < 40; x++) { s += (img.data[(y * 160 + x) * 4] - 13) / (230 - 13); n++; }
+        return s / n;
+    };
+    scene.setTemporalAA({ scale: 1, sharpness: 0 });
+    const front = leaf(1), one = share(gather(64)), back = leaf(0.6), two = share(gather(64));
+    console.log(`covered: one ${one.toFixed(3)}, two ${two.toFixed(3)}`);
+    assert(one > 0.35 && one < 0.6, `alpha 0.5 covers half the renders (${one.toFixed(3)})`);
+    assert(two > one + 0.12, `one behind another hides more (${two.toFixed(3)})`);
+    front.visible = back.visible = false;
+
     scene.setTemporalAA(false);
     const again = scene.captureFrame();
     assert(apart(off, again) === 0, 'off is as never on');

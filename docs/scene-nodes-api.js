@@ -508,9 +508,11 @@ class SceneNode {
    * place of `alphaCutoff`'s all-or-nothing test, so what is partly there
    * resolves as a blend with what is behind it, as a sub-pixel leaf does,
    * and stays opaque where alpha is 1 (depth written, no sorting): an
-   * impostor's coverage, a far card's thinning crown. Single-sampled, or
-   * drawn blended, it cuts at `alphaCutoff` instead; its shadow always
-   * does. Its alpha is not the SSR mask.
+   * impostor's coverage, a far card's thinning crown. Single-sampled under
+   * temporal antialiasing (`scene.setTemporalAA`) the share is of the renders
+   * gathered, so it resolves the same. Single-sampled without, or drawn
+   * blended, it cuts at `alphaCutoff` instead; its shadow always does. Its
+   * alpha is not the SSR mask.
    *
    * @example
    *   const imps = scene.createInstancedMesh({ mesh, instances, alphaCutoff: 0.5, alphaToCoverage: true });

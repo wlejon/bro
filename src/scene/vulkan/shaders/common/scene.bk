@@ -34,7 +34,7 @@ pub struct Camera {
     // (a volume's jitter, which the volumes' reconstruction averages).
     // y: the debug view shown (scene/debug_views.h), 0 for none.
     // z: what band_dither moves its pattern by, so that temporal
-    // antialiasing averages it; 0 without.
+    // antialiasing averages it, above 0; 0 without.
     frame: vec4<f32>,
 }
 
