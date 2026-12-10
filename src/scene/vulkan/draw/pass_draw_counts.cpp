@@ -277,40 +277,40 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
 
     uint64_t words = 0;
     uint32_t seenWord = 0;
+    const auto add = [&](MeshDraw& d, int view, const bromath::Frustum* f, uint32_t seen) {
+        if (regions.size() >= kMaxRegions) return;
+        regions.push_back({&d, view, f, static_cast<uint32_t>(words),
+                           static_cast<uint32_t>(words + uint64_t(d.instanceCount) * 16), seen});
+        words += uint64_t(d.instanceCount) * 17;
+    };
+    // The camera's regions first, so that it is the shadow views that draw
+    // rows whole past kMaxRegions.
     for (size_t i = 0; i < frame.lists.meshes.size(); ++i) {
         MeshDraw& d = frame.lists.meshes[i];
         d.cullViews = nullptr;
-        if (!d.hasCullSpheres() || d.kind != MeshKind::Instanced) continue;
-        if (views_.size() >= kMaxRegions) break;
-        InstanceCullViews& cv = views_.emplace_back();
-        const auto add = [&](int view, const bromath::Frustum* f, uint32_t seen) {
-            if (regions.size() >= kMaxRegions) return false;
-            regions.push_back({&d, view, f, static_cast<uint32_t>(words),
-                               static_cast<uint32_t>(words + uint64_t(d.instanceCount) * 16), seen});
-            words += uint64_t(d.instanceCount) * 17;
-            return true;
-        };
+        if (!d.hasCullSpheres() || d.kind != MeshKind::Instanced || views_.size() >= kMaxRegions) continue;
+        d.cullViews = &views_.emplace_back();
         // A shadow-only draw is never drawn for the camera: no camera region.
         if (camera && !d.cameraCulled && !d.shadowOnly) {
             // (Both regions or the whole view in one: a first region of the
             // seen alone, without its second, would leave the rest undrawn.)
             if (occlude && opaque[i] && regions.size() + 2 <= kMaxRegions) {
-                add(0, camera, seenWord);
-                add(InstanceCullViews::kLate, camera, seenWord);
+                add(d, 0, camera, seenWord);
+                add(d, InstanceCullViews::kLate, camera, seenWord);
                 seenWord += d.instanceCount;
             } else {
-                add(0, camera, kNone);
+                add(d, 0, camera, kNone);
             }
         }
-        if (shadows && d.castsShadow) {
-            for (int v = 0; v < plan.viewCount; ++v) {
-                const ShadowViewPlan& view = plan.views[v];
-                if (!shadowCastsInto(view, d.shadowMotion, d.shadowRange)) continue;
-                if (camera && d.hasBounds && !bromath::fintersects(view.frustum, d.bounds)) continue;
-                add(1 + v, &view.frustum, kNone);
-            }
+    }
+    for (MeshDraw& d : frame.lists.meshes) {
+        if (!shadows || !d.cullViews || !d.castsShadow) continue;
+        for (int v = 0; v < plan.viewCount; ++v) {
+            const ShadowViewPlan& view = plan.views[v];
+            if (!shadowCastsInto(view, d.shadowMotion, d.shadowRange)) continue;
+            if (camera && d.hasBounds && !bromath::fintersects(view.frustum, d.bounds)) continue;
+            add(d, 1 + v, &view.frustum, kNone);
         }
-        d.cullViews = &cv;
     }
     if (regions.empty() || words == 0) {
         for (MeshDraw& d : frame.lists.meshes) d.cullViews = nullptr;
@@ -357,7 +357,11 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         initial[2 * r + 1].indexCount =
             d.shadowIndexCount != 0 && d.shadowIndexCount < d.indexCount ? d.shadowIndexCount : d.indexCount;
     }
-    vkCmdUpdateBuffer(cmd, cullCommands_.buffer, 0, cmdBytes, initial.data());
+    // (An update holds at most 64 KiB.)
+    constexpr VkDeviceSize kUpdate = 65536;
+    for (VkDeviceSize at = 0; at < cmdBytes; at += kUpdate)
+        vkCmdUpdateBuffer(cmd, cullCommands_.buffer, at, std::min(kUpdate, cmdBytes - at),
+                          reinterpret_cast<const uint8_t*>(initial.data()) + at);
     render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
