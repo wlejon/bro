@@ -448,4 +448,21 @@ bool InstancedMeshNode::computeWorldInstanceBounds(float outMin[3], float outMax
     return true;
 }
 
+void InstancedMeshNode::worldInstanceBoxes(float pad, size_t most, std::vector<bromath::AABB3>& out) const {
+    out.clear();
+    if (scatterMode_ || tubeMode_ || cullBounds_ || rowsBuffer_ || instanceCount_ == 0 || instanceCount_ > most ||
+        instanceData_.size() < size_t(instanceCount_) * 16 || (mesh_.empty() && lods_.empty()))
+        return;
+    const bromath::Vec3 grow{pad, pad, pad};
+    for (size_t i = 0; i < instanceCount_; ++i) {
+        // (A row-major 3x4, its last row implied.)
+        const float* o = instanceData_.data() + i * 16;
+        bromath::Mat4 local = bromath::midentity();
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) local.at(r, c) = o[r * 4 + c];
+        bromath::AABB3 box = bromath::atransform(effectiveLocalBounds(), bromath::mmul(worldMatrix(), local));
+        out.push_back({box.min - grow, box.max + grow});
+    }
+}
+
 } // namespace bro::scene

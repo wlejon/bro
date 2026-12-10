@@ -132,9 +132,12 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                     // what is drawn, with no generation signal.
                     const bool chunk = hasDisplacingHook || m->instanceCountBuffer();
                     const bool sways = swaying && m->hasVegetation();
+                    // A few instances moving far apart (fish along a stream)
+                    // touch what each does, not all between them.
+                    m->worldInstanceBoxes(m->cullMargin(), kCasterParts, casterParts_);
                     const bool moving =
                         shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb, chunk, pages, sways,
-                                                   m->editBoxes());
+                                                   m->editBoxes(), casterParts_);
                     m->clearEditBoxes();
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
                     else if (shadowCasterStates_.settling(m->id())) shadowMotion_[m->id()] = ShadowMotion::Settling;
@@ -220,8 +223,12 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
             pages.setSun(sun);
             continue;
         }
+        // A lamp that is out has no shadows to keep: its pages go, and are
+        // drawn anew when it is lit.
+        const Vec3& tint = L->color();
+        if (L->intensity() <= 0.0f || std::max(tint.x, std::max(tint.y, tint.z)) <= 0.0f) continue;
         const Mat4& M = L->worldMatrix();
-        const Vec3 pos = Vec3{M.at(0, 3), M.at(1, 3), M.at(2, 3)};
+        const Vec3 pos =Vec3{M.at(0, 3), M.at(1, 3), M.at(2, 3)};
         const Vec3 rel = pos - eye;
         const float far = std::max(L->range(), 0.5f);
         ShadowLocal local;

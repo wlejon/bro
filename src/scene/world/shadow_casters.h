@@ -61,8 +61,11 @@ public:
     /// redraws the pages those touch, not all of its bounds', and edits so
     /// bounded every frame are not a move (a city's buildings taken down a
     /// few at a time redrew the whole city's pages at each).
+    /// `parts`, where within its bounds it is (a few instances far apart):
+    /// as it moves, a local light's pages that only its bounds touch hold.
     bool caster(uint32_t id, uint64_t generation, uint64_t edits, const bromath::AABB3& bounds, bool alwaysMoving,
-                ShadowPages& pages, bool sways = false, std::span<const bromath::AABB3> editBoxes = {}) {
+                ShadowPages& pages, bool sways = false, std::span<const bromath::AABB3> editBoxes = {},
+                std::span<const bromath::AABB3> parts = {}) {
         auto [it, added] = states_.try_emplace(id);
         State& s = it->second;
         bool redrew = false;
@@ -121,7 +124,9 @@ public:
         s.bounds = pages.toWorldBox(bounds);
         s.sways = sways;
         s.frame = frame_;
-        if (s.moving) pages.addDynamic(bounds);
+        if (s.moving && parts.empty()) pages.addDynamic(bounds);
+        if (s.moving)
+            for (const bromath::AABB3& part : parts) pages.addDynamic(part);
         // Come to rest: in the moving cascades still until the pages it is
         // back in are redrawn with it (the last plan's word, once it has had
         // one).

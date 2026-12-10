@@ -815,6 +815,10 @@ private:
     float contactShadowPixels_ = kDefaultContactShadowPixels;
     ShadowPages shadowPages_;
     ShadowCasters shadowCasterStates_;
+    // The most instances of a moving batch told apart (ShadowCasters::caster's
+    // parts), and one batch's, kept for its storage.
+    static constexpr size_t kCasterParts = 64;
+    std::vector<bromath::AABB3> casterParts_;
     // The voxel worlds' casting regions, keyed by node and region id.
     ShadowCasters voxelCasterStates_;
     ShadowPlan shadowPlan_;

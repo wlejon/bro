@@ -628,6 +628,17 @@ void testLocalMaps() {
     for (int v = 0; v < plan.viewCount; ++v)
         if (!plan.views[v].sun) pagesOnly = pagesOnly && plan.views[v].kind == ShadowViewKind::Pages;
     check(pagesOnly, "a local light has no moving maps: its pages take what moves");
+    // It moves off: the page it left is redrawn once without it.
+    for (int f = 0; f < 2; ++f) {
+        p.beginFrame({0.0f, 0.0f, 0.0f});
+        p.setSun(downSun());
+        p.addLocal(spot);
+        p.endLights();
+        p.request(p.serial(), bitsOf(p, {top, fine}));
+        p.plan(plan);
+        check(plan.staticPages == (f == 0 ? 1 : 0), f == 0 ? "what moved off a local page is taken out of it"
+                                                           : "and the page holds from then on");
+    }
     // A frame without it gives its pages back.
     p.beginFrame({0.0f, 0.0f, 0.0f});
     p.setSun(downSun());

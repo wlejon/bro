@@ -64,6 +64,7 @@ void ShadowPages::configure(const ShadowPagesConfig& config) {
     for (History& h : history_) h = History{};
     maps_.clear();
     dynamic_.clear();
+    dynamicWas_.clear();
     granted_.clear();
     wants_.clear();
     newestRequest_ = 0;
@@ -148,6 +149,7 @@ void ShadowPages::beginFrame(const bromath::Vec3& eye, const std::array<double, 
     eye_ = eye;
     origin_ = origin;
     maps_.clear();
+    std::swap(dynamic_, dynamicWas_);
     dynamic_.clear();
     settling_.clear();
     lightsSet_ = false;
@@ -685,7 +687,7 @@ int ShadowPages::swayLevel() const {
 }
 
 
-void ShadowPages::addDynamic(const bromath::AABB3& box) { dynamic_.push_back(box); }
+void ShadowPages::addDynamic(const bromath::AABB3& box) { dynamic_.push_back(toWorldBox(box)); }
 
 void ShadowPages::addSettling(uint32_t id, const bromath::AABB3& box) { settling_.emplace_back(id, box); }
 
@@ -707,11 +709,14 @@ void ShadowPages::markSettling() {
 
 void ShadowPages::markDynamic() {
     // (A clipmap level range that is empty: the local maps alone.)
-    for (const bromath::AABB3& box : dynamic_)
-        forPages(box, 1, 0, false, [this](int i) {
-            Entry& e = entries_[static_cast<size_t>(i)];
-            if (e.drawn) e.dirty = true;
-        });
+    for (const std::vector<ShadowWorldBox>* boxes : {&dynamic_, &dynamicWas_})
+        for (const ShadowWorldBox& box : *boxes) {
+            if (box.empty) continue;
+            forPages(toSceneBox(box), 1, 0, false, [this](int i) {
+                Entry& e = entries_[static_cast<size_t>(i)];
+                if (e.drawn) e.dirty = true;
+            });
+        }
 }
 
 void ShadowPages::planMoving(ShadowPlan& out) {

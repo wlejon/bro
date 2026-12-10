@@ -72,8 +72,8 @@
 // outside it, so it covers every lookup that reads it); coarser, where its
 // sway hides under the filter, it holds still in the cached depth. A local
 // light's pages take what moves too: each page a moving caster's bounds
-// touch is stale each frame it moves (addDynamic), redrawn the frame it is
-// needed. What a caster's change invalidates is the pages its bounds
+// touch, or touched the frame before, is stale each frame it moves
+// (addDynamic), redrawn the frame it is needed. What a caster's change invalidates is the pages its bounds
 // (padded by a page's border) touch (invalidate()).
 //
 // What a frame draws (plan()): rects of pages (views) cut from the pages it
@@ -200,7 +200,8 @@ public:
     /// frame skipped nothing, so it would now be drawn whole.
     void redrawLacking();
     /// Something moves inside `box` this frame (drawn into the sun's moving
-    /// cascades): the local maps' pages it touches are stale.
+    /// cascades): the local maps' pages it touches are stale, and those it
+    /// touched last frame, which it may have left.
     void addDynamic(const bromath::AABB3& box);
     /// Caster `id` has come to rest inside `box` and is back in the cached
     /// depth, which the pages it touches show only once they are redrawn:
@@ -400,7 +401,8 @@ private:
     uint64_t shown_ = 0;              // the clipmaps shown so far
     LocalSlot locals_[kLocalSlots];
     std::vector<Map> maps_;           // this frame's: the sun's levels, then local faces
-    std::vector<bromath::AABB3> dynamic_;   // this frame's moving bounds (addDynamic)
+    std::vector<ShadowWorldBox> dynamic_;   // this frame's moving bounds (addDynamic)
+    std::vector<ShadowWorldBox> dynamicWas_;   // and last frame's: the pages it left
     std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
     std::vector<int32_t> touched_;    // entries flagged fresh since beginFrame

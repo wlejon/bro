@@ -610,6 +610,10 @@ public:
     /// local mesh bounds. Used by shadow frustum fitting. Returns false if
     /// there are no instances or the mesh is empty.
     bool computeWorldInstanceBounds(float outMin[3], float outMax[3]) const;
+    /// Each instance's world box, grown by `pad`, when there are no more
+    /// than `most` and the instances' transforms say where they are (no cull
+    /// bounds, no rows on the GPU, no segments); else `out` is left empty.
+    void worldInstanceBoxes(float pad, size_t most, std::vector<bromath::AABB3>& out) const;
 
     bool hasVertexColors() const { return hasVertexColors_; }
 
