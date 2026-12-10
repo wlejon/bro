@@ -55,6 +55,7 @@ private:
         float dither;          // 1: dither the 8-bit result (SceneRenderer::setDither)
         float hdr;             // 1: HDR output, BT.2100 PQ (SceneRenderer::setHdrOutput)
         float white[3];        // the white balance's gains (SceneRenderer::whiteBalance)
+        float night;           // how far the rods see for the cones (SceneRenderer::nightVision)
     };
 
     static SceneVkImage& source(const SceneFrame& frame);

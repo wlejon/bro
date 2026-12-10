@@ -247,6 +247,7 @@ void PassPostFx::record(SceneFrame& frame) {
     push.dither = (!rawId && r.ditherEnabled()) ? 1.0f : 0.0f;
     push.hdr = frame.gpu.targets.hdrOutput() ? 1.0f : 0.0f;
     whiteGains(debug ? 0.0f : r.whiteBalance(), push.white);
+    push.night = debug ? 0.0f : r.nightVision();
     if (lut) {
         const auto size = static_cast<float>(lutSize_);
         push.lutAmount = r.colorLUTAmount();

@@ -2,7 +2,7 @@
 //  - postfx_vert:           full-screen triangle vertex stage
 //  - bloom_bright_frag:     soft-knee HDR luminance threshold for bloom
 //  - blur_frag:             9-tap separable Gaussian blur
-//  - tonemap_frag:          exposure + white balance + Reinhard/ACES/AgX + gamma + 3D LUT + TPDF dither, or HDR (BT.2100 PQ)
+//  - tonemap_frag:          exposure + white balance + night vision + Reinhard/ACES/AgX + gamma + 3D LUT + TPDF dither, or HDR (BT.2100 PQ)
 //  - tilt_composite_frag:   tilt-shift miniature focus band + saturation/contrast
 //  - fxaa_frag:             FXAA 3.11 quality-12 edge search + sub-pixel filter
 //  - dof_frag:              circle-of-confusion depth-of-field composite
@@ -23,6 +23,7 @@ struct TonemapPush {
     white_r: f32,   // the white balance's gains (SceneRenderer::whiteBalance)
     white_g: f32,
     white_b: f32,
+    night: f32,     // how far the rods see for the cones (SceneRenderer::nightVision)
 }
 
 struct TiltPush {
@@ -225,6 +226,16 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
     return pq_encode(bt2020 * 203.0);
 }
 
+// Sight by the rods (the Purkinje shift): one colourless signal that takes
+// little from red and most from blue-green, shown in the blue an eye reads
+// it as, its luminance on white the cones' own. What is bright enough in the
+// exposed picture for the cones (a lamp, the moon) keeps its colour.
+fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
+    let rods = dot(c, vec3<f32>(0.05, 0.6, 0.35));
+    let cones = smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z)));
+    return mix(c, vec3<f32>(0.72, 1.03, 1.52) * rods, night * (1.0 - cones));
+}
+
 @fragment fn tonemap_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
@@ -243,6 +254,9 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
         c += tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
     }
     c *= exposure_state[0].z * vec3<f32>(u.white_r, u.white_g, u.white_b);
+    if (u.night > 0.0) {
+        c = night_vision(c, u.night);
+    }
     let exposed = c;
     if (u.tonemap_mode == 2) {
         c = aces(c);

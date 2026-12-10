@@ -61,6 +61,9 @@
  * @property {number} [whiteBalance]  The colour temperature (K, 1667-25000) of the light shown as white,
  *   as a camera's white balance: 5600 daylight, 7500 open shade, 10000 shade under a blue sky, 3200
  *   tungsten. A higher one warms the picture. 0, the default, leaves the frame as it is (D65).
+ * @property {number} [nightVision]  0 (default) to 1: how far the picture's dim parts are seen as an eye
+ *   sees by moonlight, by its rods: their colour lost to a blue grey, reds gone dark. What the exposure
+ *   shows bright (a lamp, the moon, a window) keeps its colour. Raise it as the light goes.
  */
 
 /**

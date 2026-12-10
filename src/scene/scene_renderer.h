@@ -243,10 +243,12 @@ public:
     enum class ToneMap : uint8_t { Linear = 0, Reinhard = 1, ACES = 2, AgX = 4 };
 
     /// `white` is the colour temperature (K) of the light the frame shows as
-    /// white, 0 for the working space's own (D65).
-    void setToneMap(ToneMap mode, float gamma, float white = 0.0f) {
-        toneMap_ = mode; gamma_ = gamma; whiteBalance_ = white;
+    /// white, 0 for the working space's own (D65). `night` (0 to 1) is how far
+    /// the frame's dim parts are seen as by the rods, colourless and blue.
+    void setToneMap(ToneMap mode, float gamma, float white = 0.0f, float night = 0.0f) {
+        toneMap_ = mode; gamma_ = gamma; whiteBalance_ = white; nightVision_ = night;
     }
+    float nightVision() const { return nightVision_; }
     ToneMap toneMap() const { return toneMap_; }
     float gamma() const { return gamma_; }
     float whiteBalance() const { return whiteBalance_; }
@@ -714,6 +716,7 @@ private:
     float exposureDt_ = 0.0f;          // this render's
     float gamma_ = 2.2f;
     float whiteBalance_ = 0.0f;
+    float nightVision_ = 0.0f;
     float ambientColor_[3] = {0.03f, 0.03f, 0.03f};
     float groundBounce_[3] = {0.0f, 0.0f, 0.0f};
 

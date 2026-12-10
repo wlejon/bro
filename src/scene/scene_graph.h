@@ -408,8 +408,10 @@ public:
     /// Configure the tone curve. `gamma` is the post-tonemap output gamma;
     /// pass 1.0 to leave linear output (default 2.2 for sRGB). The exposure
     /// before it is setExposure's. `white` (K) is the light shown as white,
-    /// 0 for D65.
-    void setToneMap(ToneMap mode, float gamma = 2.2f, float white = 0.0f) { renderer_.setToneMap(mode, gamma, white); }
+    /// 0 for D65; `night` (0 to 1) how far the dim parts are seen as by the rods.
+    void setToneMap(ToneMap mode, float gamma = 2.2f, float white = 0.0f, float night = 0.0f) {
+        renderer_.setToneMap(mode, gamma, white, night);
+    }
     ToneMap toneMap() const { return renderer_.toneMap(); }
     /// The exposure in EV (scene/exposure.h): fixed, or metered with eye adaptation.
     void setExposure(const ExposureSettings& e) { renderer_.setExposure(e); }
