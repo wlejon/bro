@@ -458,16 +458,16 @@ int main() {
     const VkSampleCountFlagBits samples = targets.supportedSamples(4);
     assert(samples >= VK_SAMPLE_COUNT_1_BIT && samples <= VK_SAMPLE_COUNT_4_BIT);
     assert(targets.supportedSamples(0) == VK_SAMPLE_COUNT_1_BIT);
-    assert(targets.ensure(allocator, 32, 16, samples, false));
+    assert(targets.ensure(allocator, 32, 16, 32, 16, samples, false));
     assert(targets.valid() && targets.width() == 32 && targets.height() == 16);
     assert(targets.hdr.width == 32 && targets.ldr.height == 16);
     assert(targets.ldr.format == SceneTargets::kSdrOutputFormat);
     assert(targets.msaa() == (samples != VK_SAMPLE_COUNT_1_BIT));
-    assert(!targets.ensure(allocator, 32, 16, samples, false));   // unchanged: nothing recreated
+    assert(!targets.ensure(allocator, 32, 16, 32, 16, samples, false));   // unchanged: nothing recreated
     // HDR output: the output targets are made again, RGBA16F.
-    assert(targets.ensure(allocator, 32, 16, samples, true));
+    assert(targets.ensure(allocator, 32, 16, 32, 16, samples, true));
     assert(targets.ldr.format == SceneTargets::kHdrOutputFormat && targets.ldrBytes() == 8);
-    assert(targets.ensure(allocator, 32, 16, samples, false));
+    assert(targets.ensure(allocator, 32, 16, 32, 16, samples, false));
     for (const SceneVkImage& g : targets.gbuffer) assert(g.isValid() && g.width == 32);
     const TargetFormat gbuf = targets.hdrTarget(true);
     assert(gbuf.colorCount == SceneTargets::kGBufferCount && gbuf.samples == samples &&
