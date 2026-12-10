@@ -38,11 +38,9 @@ struct DeferredPush {
 
 const CONTACT_STEPS: i32 = 12;
 
-// How far apart two samples' encoded normals (both of them, about 4 degrees
-// in all) and colour (sRGB, with the occlusion) may be and be lit as one
-// surface: less than a step of the eye once a quarter of a pixel blends it.
-const SAME_NORMAL: f32 = 0.08;
-const SAME_COLOR: f32 = 0.12;
+// With MSAA, how unlike (unlikeness) two samples of a pixel may be and be lit
+// as one surface.
+const ONE_SURFACE: f32 = 0.55;
 
 // The sun's contact shadow at camera-relative `pos` (normal `n`, window
 // position `fc`): a march of `len_px` pixels toward the sun (at least past
@@ -186,30 +184,24 @@ fn light_pixel(fc: vec2<f32>, px: vec2<i32>, slot: u32, occlusion: f32, contact_
     set_frag_output(0, lit.color);
 }
 
-// Sample `i` of the multisampled G-buffer, lit (alpha -1: not this draw's).
-fn light_sample(fc: vec2<f32>, px: vec2<i32>, i: i32, slot: u32, occlusion: f32, contact_px: f32,
-                g0_ms: sampler2d_ms<vec4<f32>>, g1_ms: sampler2d_ms<vec4<f32>>, g2_ms: sampler2d_ms<vec4<f32>>,
-                g3_ms: sampler2d_ms<vec4<f32>>, g4_ms: sampler2d_ms<vec4<f32>>, flags_ms: sampler2d_ms<u32>,
-                depth_ms: sampler2d_ms<f32>) -> gbuffer::Lit {
-    let d = depth_ms.fetch(px, i);
-    let flags = flags_ms.fetch(px, i);
-    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != slot) {
-        return not_lit();
-    }
-    let g0 = g0_ms.fetch(px, i);
-    if ((flags & gbuffer::FINAL) != 0u) {
-        return final_lit(g0);
-    }
-    let s = gbuffer::decode(g0, g1_ms.fetch(px, i), g2_ms.fetch(px, i), g3_ms.fetch(px, i), g4_ms.fetch(px, i),
-                            flags);
-    let pos = gbuffer::position(fc, d);
-    return gbuffer::light_voxel(with_contact(s, fc, pos, contact_px), pos, occlusion, false);
+// How unlike two samples are, to be lit apart or as one: their normals' and
+// colours' differences, and the gap between their depths, which tells two
+// surfaces apart (one triangle's samples lie a little apart on any slope).
+// Leaves' normals count for little: a pixel of them is lit by their mean.
+fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f32, db: f32, fa: u32, fb: u32) -> f32 {
+    let dc = abs(ca - cb);
+    let leaves = (fa & fb & gbuffer::LEAF) != 0u;
+    return select(leaves, 0.25, 1.0) * max(1.0 - dot(na, nb), 0.0) +0.5 * (dc.x + dc.y + dc.z + dc.w) +
+           4.0 * max(abs(da - db) / max(max(da, db), 1e-9) - 0.03, 0.0) + select(fa != fb, 2.0, 0.0);
 }
 
 // With MSAA: the G-buffer and depth read sample by sample (push.ao.w of
-// them). Each surface under a pixel's samples is lit once and weighted by
-// the samples it covers, so a silhouette blends two surfaces' light rather than lighting a blend of
-// their normals and materials. Drawn into the multisampled HDR colour at
+// them). A pixel's samples are lit as one surface, their mean, or where they
+// are too unlike as two, the first and the one least like it with the
+// samples nearer each, so a silhouette blends two surfaces' light rather
+// than lighting a blend of their normals and materials, and a pixel of many
+// small surfaces (grass, shingle) is lit twice, not once a sample. Drawn
+// into the multisampled HDR colour at
 // the pixel's rate over the depth attached read-only, NOT_EQUAL at the far
 // plane: the colour lands on the covered samples, the sky's keep the sky.
 // The frame's (always the frame's: a probe face is single-sample) stores
@@ -228,51 +220,99 @@ fn light_sample(fc: vec2<f32>, px: vec2<i32>, i: i32, slot: u32, occlusion: f32,
     let slot = (push.ao.z + 0.5) as u32;
     let n = max(push.ao.w as i32, 1);
     let occlusion = occlusion_at(in_uv, push);
-    // Samples of nearly the same normals and colour, with the same flags, are
-    // one surface, lit once for all of them: one triangle's (a fragment
-    // writes one value to every sample it covers), or two that meet inside a
-    // smooth surface, whose edges would otherwise be lit twice the length of
-    // its mesh. Their depths are the triangle's at each sample, a little
-    // apart on any slope: only a gap between surfaces tells them apart.
-    var normals: array<vec4<f32>, 8>;
+    var normals: array<vec3<f32>, 8>;
+    var skies: array<vec3<f32>, 8>;
     var colors: array<vec4<f32>, 8>;
     var depths: array<f32, 8>;
     var flags: array<u32, 8>;
     let count = min(n, 8);
+    // The first sample this draw lights, then the one least like it.
+    var a: i32 = -1;
     for (var i: i32 = 0; i < count; i += 1) {
-        normals[i] = g2_ms.fetch(px, i);
+        let g2 = g2_ms.fetch(px, i);
+        normals[i] = gbuffer::oct_decode(g2.xy);
+        skies[i] = gbuffer::oct_decode(g2.zw);
         colors[i] = g1_ms.fetch(px, i);
         depths[i] = depth_ms.fetch(px, i);
         flags[i] = flags_ms.fetch(px, i);
+        if (a < 0 && depths[i] > 0.0 && (flags[i] >> gbuffer::PROBE_SHIFT) == slot) {
+            a = i;
+        }
+    }
+    if (a < 0) {
+        discard_fragment();
+    }
+    var off: array<f32, 8>;
+    var b: i32 = -1;
+    var most: f32 = ONE_SURFACE;
+    for (var i: i32 = 0; i < count; i += 1) {
+        off[i] = -1.0;
+        if (depths[i] > 0.0 && (flags[i] >> gbuffer::PROBE_SHIFT) == slot) {
+            off[i] = unlikeness(normals[a], normals[i], colors[a], colors[i], depths[a], depths[i], flags[a], flags[i]);
+            if (off[i] > most) {
+                most = off[i];
+                b = i;
+            }
+        }
     }
     var sum: vec4<f32> = vec4<f32>(0.0);
     var own: vec4<f32> = vec4<f32>(0.0);
     var lit: f32 = 0.0;
-    var done: u32 = 0u;
-    for (var i: i32 = 0; i < count; i += 1) {
-        if (((done >> (i as u32)) & 1u) != 0u) {
-            continue;
+    for (var k: i32 = 0; k < 2; k += 1) {
+        let seed = select(k == 0, a, b);
+        if (seed < 0) {
+            break;
         }
-        var share: f32 = 1.0;
-        for (var j: i32 = i + 1; j < count; j += 1) {
-            let dn = abs(normals[j] - normals[i]);
-            let dc = abs(colors[j] - colors[i]);
-            if (flags[j] == flags[i] && dn.x + dn.y + dn.z + dn.w < SAME_NORMAL &&
-                dc.x + dc.y + dc.z + dc.w < SAME_COLOR && abs(depths[j] - depths[i]) <= 0.1 * depths[i]) {
-                done = done | (1u << (j as u32));
-                share += 1.0;
+        var share: f32 = 0.0;
+        var alike: f32 = 0.0;
+        var g0: vec4<f32> = vec4<f32>(0.0);
+        var g1: vec4<f32> = vec4<f32>(0.0);
+        var g3: vec4<f32> = vec4<f32>(0.0);
+        var g4: vec4<f32> = vec4<f32>(0.0);
+        var normal: vec3<f32> = vec3<f32>(0.0);
+        var sky_normal: vec3<f32> = vec3<f32>(0.0);
+        var d: f32 = 0.0;
+        for (var i: i32 = 0; i < count; i += 1) {
+            if (off[i] < 0.0) {
+                continue;
             }
+            var second = false;
+            if (b >= 0) {
+                second = unlikeness(normals[b], normals[i], colors[b], colors[i], depths[b], depths[i], flags[b],
+                                    flags[i]) < off[i];
+            }
+            if (second != (k == 1)) {
+                continue;
+            }
+            share += 1.0;
+            // (A third kind of surface counts for the nearer, unmixed.)
+            if (flags[i] != flags[seed]) {
+                continue;
+            }
+            alike += 1.0;
+            g0 += g0_ms.fetch(px, i);
+            g1 += colors[i];
+            g3 += g3_ms.fetch(px, i);
+            g4 += g4_ms.fetch(px, i);
+            normal += normals[i];
+            sky_normal += skies[i];
+            d += depths[i];
         }
-        let c = light_sample(fc, px, i, slot, occlusion, push.contact.x, g0_ms, g1_ms, g2_ms, g3_ms, g4_ms,
-                             flags_ms, depth_ms);
-        if (c.color.w >= 0.0) {
-            sum += c.color * share;
-            own += c.own * share;
-            lit += share;
+        let w = 1.0 / alike;
+        var c = not_lit();
+        if ((flags[seed] & gbuffer::FINAL) != 0u) {
+            c = final_lit(g0 * w);
+        } else {
+            var s = gbuffer::decode(g0 * w, g1 * w, vec4<f32>(0.0), g3 * w, g4 * w, flags[seed]);
+            // (Leaves back to back have no mean: the seed's stands.)
+            s.normal = normalize(normal + normals[seed] * 0.01);
+            s.sky_normal = normalize(sky_normal + skies[seed] * 0.01);
+            let pos = gbuffer::position(fc, d * w);
+            c = gbuffer::light_voxel(with_contact(s, fc, pos, push.contact.x), pos, occlusion, false);
         }
-    }
-    if (lit <= 0.0) {
-        discard_fragment();
+        sum += c.color * share;
+        own += c.own * share;
+        lit += share;
     }
     if (((px.x | px.y) & 1) == 0) {
         own_out.store(px / 2, own * (1.0 / lit));
