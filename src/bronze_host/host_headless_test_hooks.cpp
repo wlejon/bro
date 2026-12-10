@@ -1,6 +1,8 @@
 #include "bronze_host/host_headless_internal.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_class.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_element.h"
@@ -11,9 +13,13 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
+#include "platform/control_protocol.h"
 #include "render/animated_image.h"
 #include "render/image_store.h"
 #include "render/vulkan_compute.h"
+
+#include <brolink/stream.h>
+#include <brolink/wire.h>
 
 #include <chrono>
 #include <vector>
@@ -111,6 +117,97 @@ dom::EventCallback makeLoggingListener(std::string tag, ListenerBehaviour behavi
     };
 }
 
+// Persistent zero-spawn brolink control-socket client for multi-window headless harnesses.
+struct HostControlClient {
+    std::unique_ptr<brolink::Stream> stream;
+    brolink::wire::MessageSplitter split{platform::control::kMaxMessage};
+    uint64_t nextId = 1;
+};
+
+HostClass g_controlClientClass;
+
+HostControlClient* unwrapControlClient(Value v) {
+    if (!ev::isObject(v)) return nullptr;
+    return static_cast<HostControlClient*>(g_controlClientClass.unwrap(v));
+}
+
+uint32_t jsArrayLen(Value v) {
+    if (!ev::isObject(v)) return 0;
+    Value lv = ev::getProperty(v, "length");
+    if (!ev::isNumber(lv)) return 0;
+    double d = ev::toDouble(lv);
+    return (d > 0.0 && d < 65536.0) ? static_cast<uint32_t>(d) : 0;
+}
+
+std::vector<std::string> jsArrayToArgv(Value v) {
+    std::vector<std::string> out;
+    const uint32_t n = jsArrayLen(v);
+    out.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        ev::Persistent el(ev::getElement(v, i));
+        out.push_back(ev::toUtf8(el.get()));
+    }
+    return out;
+}
+
+bool sendControlReq(HostControlClient& c, const std::vector<std::string>& argv) {
+    if (!c.stream || argv.empty()) return false;
+    return c.stream->write(platform::control::encodeRequest(c.nextId++, argv));
+}
+
+bool recvControlReply(HostControlClient& c, std::string& out, std::string& err) {
+    namespace control = platform::control;
+    if (!c.stream) { err = "control client closed"; return false; }
+    brolink::wire::MessageSplitter::Message m;
+    char buf[65536];
+    for (;;) {
+        while (c.split.next(m)) {
+            uint64_t rid = 0;
+            bool ok = false;
+            std::string payload, file;
+            if (m.type != control::kReply || !control::decodeReply(m.payload, rid, ok, payload, file)) {
+                err = "malformed control reply";
+                return false;
+            }
+            out = ok ? std::move(payload) : ("bro-ctl: " + payload);
+            return true;
+        }
+        const size_t n = c.stream->read(buf, sizeof buf);
+        if (n == 0) {
+            c.stream.reset();
+            err = "control socket closed";
+            return false;
+        }
+        c.split.feed(buf, n);
+    }
+}
+
+void decorateControlClient(ObjectBuilder& b) {
+    b.def("call", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* c = unwrapControlClient(self);
+        if (!c || !c->stream) return ev::throwError("HostControlClient.call: closed");
+        std::vector<std::string> argv;
+        if (a.size() == 1 && ev::isObject(a[0]) && jsArrayLen(a[0]) > 0) {
+            argv = jsArrayToArgv(a[0]);
+        } else {
+            argv.reserve(a.size());
+            for (const Value& v : a) argv.push_back(ev::toUtf8(v));
+        }
+        if (argv.empty()) return ev::throwTypeError("HostControlClient.call: command required");
+        if (!sendControlReq(*c, argv)) {
+            c->stream.reset();
+            return ev::throwError("HostControlClient.call: write failed");
+        }
+        std::string reply, err;
+        if (!recvControlReply(*c, reply, err)) return ev::throwError("HostControlClient.call: " + err);
+        return ev::fromUtf8(reply);
+    });
+    b.def("close", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* c = unwrapControlClient(self)) c->stream.reset();
+        return ev::undefined();
+    });
+}
+
 // __host.visionProbe is implemented in the optional `vision` pack and
 // forwarded through host_extensions so bro_bronze_host does not link
 // brovisionml or host_vision_*.cpp.
@@ -118,7 +215,58 @@ dom::EventCallback makeLoggingListener(std::string tag, ListenerBehaviour behavi
 } // namespace
 
 void installHeadlessTestHooks(engine::Engine& engine) {
+    g_controlClientClass.install("HostControlClient", 0, nullptr, decorateControlClient);
     ObjectBuilder host;
+
+    host.def("connectControl", 1, [](Value, std::span<const Value> a) -> Value {
+        if (a.empty() || !ev::isString(a[0])) return ev::throwTypeError("__host.connectControl(socketPath)");
+        if (auto* eng = hostEngine()) requireHarnessSpawnAccess(*eng, "bro-ctl");
+        const std::string sock = ev::toUtf8(a[0]);
+        std::string err;
+        auto stream = brolink::connect_local(sock, &err);
+        if (!stream) return ev::null();
+        auto c = std::make_unique<HostControlClient>();
+        c->stream = std::move(stream);
+        return g_controlClientClass.createInstance(std::move(c));
+    });
+
+    host.def("batchControl", 2, [](Value, std::span<const Value> a) -> Value {
+        if (a.size() < 2 || !ev::isObject(a[0]) || !ev::isObject(a[1])) {
+            return ev::throwTypeError("__host.batchControl(clients, argvs)");
+        }
+        ev::Persistent clientsArr(a[0]);
+        ev::Persistent argvsArr(a[1]);
+        const uint32_t n = std::min(jsArrayLen(clientsArr.get()), jsArrayLen(argvsArr.get()));
+        std::vector<HostControlClient*> ptrs(n, nullptr);
+        std::vector<bool> sent(n, false);
+        // Phase A: pipeline writes across all open brolink sockets concurrently.
+        for (uint32_t i = 0; i < n; ++i) {
+            ev::Persistent cv(ev::getElement(clientsArr.get(), i));
+            ev::Persistent av(ev::getElement(argvsArr.get(), i));
+            HostControlClient* c = unwrapControlClient(cv.get());
+            if (!c || !c->stream) continue;
+            auto argv = jsArrayToArgv(av.get());
+            if (sendControlReq(*c, argv)) {
+                ptrs[i] = c;
+                sent[i] = true;
+            } else {
+                c->stream.reset();
+            }
+        }
+        // Phase B: collect replies in order.
+        ev::Persistent out(ev::parseJson("[]").value);
+        for (uint32_t i = 0; i < n; ++i) {
+            std::string reply, err;
+            if (sent[i] && ptrs[i] && recvControlReply(*ptrs[i], reply, err)) {
+                ev::Persistent s(ev::fromUtf8(reply));
+                ev::setElement(out.get(), i, s.get());
+            } else {
+                ev::Persistent s(ev::fromUtf8(""));
+                ev::setElement(out.get(), i, s.get());
+            }
+        }
+        return out.get();
+    });
 
     host.def("visionProbe", 3, [](Value self, std::span<const Value> a) -> Value {
         return invokeVisionProbe(self, a);

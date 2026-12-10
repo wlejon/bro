@@ -526,7 +526,10 @@ tens of MB). `__host.memory()` says where growth lives: the C/C++ heaps
 (drivers, GPU memory); `__host.memory(true)` adds a histogram of heap block
 sizes, which usually names the leaked object by its size, and of committed
 private regions by protection and size (`regions`: protection 1028, i.e.
-write-combined, is mapped GPU memory). `heapBusyBytes` against `heapCommitted`
+write-combined, is mapped GPU memory). Multi-window headless harnesses can also
+open persistent local `brolink` control sockets via `__host.connectControl(socketPath)`
+(returning `{ call(...argv), close() }`, or `null` before the socket listens)
+and pipeline concurrent requests across multiple windows via `__host.batchControl(clients, argvs)`. `heapBusyBytes` against `heapCommitted`
 tells a heap that holds more from one that is only fragmented. `imageStore`
 is the decoded-image cache (`cachedBytes`, `budgetBytes`); `gpu` is Ganesh's
 resource cache and allocator (`ganeshBytes`, `ganeshAllocatorBytes`) and the
