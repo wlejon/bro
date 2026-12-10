@@ -180,7 +180,10 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
         vkDestroyDescriptorSetLayout(device_, std::exchange(nearSetLayout_, VK_NULL_HANDLE), nullptr);
 }
 
-VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const std::vector<float>& palette) {
+VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNode& node) {
+    const std::vector<float>& palette = node.skinPalette();
+    motion_.note(frame, node.id(), node.worldMatrix(), palette.data(), palette.size() / 16, then_);
+    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
     std::vector<float> bones(kBonePaletteSize * 16, 0.0f);
     for (uint32_t b = 0; b < kBonePaletteSize; ++b) {
         bones[b * 16 + 0] = bones[b * 16 + 5] = bones[b * 16 + 10] = bones[b * 16 + 15] = 1.0f;
@@ -188,9 +191,21 @@ VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const std::vector<fl
     std::memcpy(bones.data(), palette.data(), std::min(palette.size(), bones.size()) * sizeof(float));
     const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(bones.data(), bones.size() * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
-    if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+    if (!then.buffer || !ubo.buffer || !set) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
+    writer.writeBuffer(1, then.buffer, then.range, then.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    writer.updateSet(device_, set);
+    return set;
+}
+
+VkDescriptorSet SceneMeshDrawer::movedSet(SceneFrame& frame, const MeshNode& node) {
+    if (!motion_.note(frame, node.id(), node.worldMatrix(), nullptr, 0, then_)) return VK_NULL_HANDLE;
+    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
+    VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
+    if (!then.buffer || !set) return VK_NULL_HANDLE;
+    SceneVkDescriptorWriter writer;
+    writer.writeBuffer(1, then.buffer, then.range, then.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.updateSet(device_, set);
     return set;
 }
@@ -511,11 +526,14 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
 
     if (skinned) {
         out.skin = frame.gpu.resources.skinAttributes(*skinned, data.vertexCount());
-        out.vertexSet = boneSet(frame, skinned->skinPalette());
-        if (!out.skin) return false;
+        out.vertexSet = boneSet(frame, *skinned);
+        if (!out.skin || !out.vertexSet) return false;
+    } else if (frame.temporal && out.kind == MeshKind::Static) {
+        out.vertexSet = movedSet(frame, node);
     }
 
     uint32_t flags = mesh_flags::vertexColor(node.vertexColorMode());
+    if (!skinned && out.vertexSet) flags |= mesh_flags::kMoved;
     // Only opaque draws write the SSR mask: translucents blend over it after SSR.
     if (frame.ssr && !out.translucent) flags |= mesh_flags::kReflectance;
     if (out.translucent) flags |= mesh_flags::kTranslucent;
@@ -798,8 +816,11 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
     const VkDescriptorSet sets[3] = {cameraSet, draw.lightingSet ? draw.lightingSet : lightingSet,
                                      draw.materialSet ? draw.materialSet : defaults_->defaultMaterialSet};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
-    if (draw.vertexSet)
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 3, 1, &draw.vertexSet, 0, nullptr);
+    const VkDescriptorSet vertexSet = draw.vertexSet                   ? draw.vertexSet
+                                      : draw.kind == MeshKind::Static ? defaults_->stillSet
+                                                                      : VK_NULL_HANDLE;
+    if (vertexSet)
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 3, 1, &vertexSet, 0, nullptr);
     if (custom)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 4, 1, &draw.customSet, 0, nullptr);
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,

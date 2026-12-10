@@ -22,6 +22,7 @@
 #include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
+#include "scene/vulkan/draw/node_motion.h"
 #include "scene/vulkan/draw/scene_vk_custom_shader.h"
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -79,6 +80,7 @@ constexpr uint32_t kCoverage = 8192;    // alpha is coverage (alpha to coverage)
 constexpr uint32_t kTranslucent = 16384; // blended: colour premultiplied, the reflection whole
 constexpr uint32_t kDisplay = 32768;     // into the tonemapped frame: the linear colour encoded to sRGB
 constexpr uint32_t kCoverageCut = 65536; // kCoverage at one sample: cut by a moving dither where renders are gathered
+constexpr uint32_t kMoved = 131072;      // a static mesh that has moved since last render: set 3 says from where
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }
@@ -213,7 +215,7 @@ struct MeshDraw {
     const std::vector<MeshChunk>* chunks = nullptr;
     VkBuffer chunkIndices = VK_NULL_HANDLE;
     VkBuffer skin = VK_NULL_HANDLE;              // Skinned
-    VkDescriptorSet vertexSet = VK_NULL_HANDLE;  // set 3: Skinned bones, Scatter/Tube segments
+    VkDescriptorSet vertexSet = VK_NULL_HANDLE;  // set 3: Skinned bones, Scatter/Tube segments, where a moved Static was
     VkDescriptorSet materialSet = VK_NULL_HANDLE;// null: the default material
     VkDescriptorSet customSet = VK_NULL_HANDLE;  // set 4 when `custom`
 
@@ -401,7 +403,11 @@ private:
                               const std::vector<CustomShaderBuffer>& buffers);
     /// What an unbound `buffer` declaration reads: zeroes.
     uint64_t zeroBufferAddress(SceneFrame& frame);
-    VkDescriptorSet boneSet(SceneFrame& frame, const std::vector<float>& palette);
+    /// Set 3 of a skinned node: its bones, and where they were last render.
+    VkDescriptorSet boneSet(SceneFrame& frame, const SkinnedMeshNode& node);
+    /// Set 3 of a static mesh that has moved since last render: where it was.
+    /// Null when it has not.
+    VkDescriptorSet movedSet(SceneFrame& frame, const MeshNode& node);
     /// Set 3 holding a procedural draw's header and records, then its
     /// vegetation records (4 vec4s a segment; header[10] says where); null
     /// when the frame's upload memory runs out.
@@ -436,6 +442,8 @@ private:
     PipelineVariants builtin_;
     std::unordered_map<std::string, std::unique_ptr<CustomProgram>> custom_;
     std::shared_ptr<render::ComputeBuffer> zeroBuffer_;
+    NodeMotion motion_;
+    std::vector<float> then_;   // what motion_ last gave
 
     struct ProbeRecord {
         uint32_t nodeId = 0;

@@ -144,7 +144,7 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     }
     std::memset(dummyStorage.mappedData, 0, 1024);
 
-    if (!pool_.init(dev, 1)) return false;
+    if (!pool_.init(dev, 2)) return false;
     defaultMaterialSet = pool_.allocate(materialLayout);
     if (!defaultMaterialSet) return false;
     SceneVkDescriptorWriter writer;
@@ -154,13 +154,19 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     writer.writeImage(3, black.view, sampler);
     writer.writeImage(4, white.view, sampler);
     writer.updateSet(dev, defaultMaterialSet);
+
+    stillSet = pool_.allocate(boneLayout);
+    if (!stillSet) return false;
+    SceneVkDescriptorWriter still;
+    still.writeBuffer(1, dummyStorage.buffer, 1024, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    still.updateSet(dev, stillSet);
     return true;
 }
 
 void SceneDefaults::cleanup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     VkDevice dev = device.device();
     pool_.destroy();
-    defaultMaterialSet = VK_NULL_HANDLE;
+    defaultMaterialSet = stillSet = VK_NULL_HANDLE;
     allocator.destroyImage(white);
     allocator.destroyImage(flatNormal);
     allocator.destroyImage(black);

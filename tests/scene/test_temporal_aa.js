@@ -135,27 +135,28 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     // A vertex hook that moves its vertex by v.time is followed: lines five
     // pixels apart keep their contrast as they go. By the camera block's time
     // they are found where they were not, and wash out.
-    const contrast = (time) => {
-        const sheet = scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });
+    const plain = () => scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });
+    const contrast = (time, make = plain, move = () => {}) => {
+        const sheet = make();
         sheet.setShader({ module: `
 module hook;
 import mesh;
 import scene;
 pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
     var v = v_in;
-    v.v0 = vec4<f32>(v_in.pos, 0.0);
     v.pos.x += 0.6 * sin(${time} * 5.0);
     return v;
 }
 pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     var out = s;
     out.base_color = vec3<f32>(0.0);
-    out.emissive = vec3<f32>(0.5 + 0.45 * sin(v.v0.x * 6.2832 / 0.18));
+    out.emissive = vec3<f32>(0.5 + 0.45 * sin(v.uv.x * 7.0 * 6.2832 / 0.18));
     return out;
 }`, file: 'temporal_lines.bk' });
         let least = 1e9;
         for (let i = 0; i < 40; i++) {
             runFrames(1, { stepMs: 1000 / 60 });
+            move(sheet, 0.6 * Math.sin(i / 60 * 5));
             const img = scene.captureFrame();
             if (i < 16) continue;
             let lo = 255, hi = 0;
@@ -168,6 +169,24 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     const followed = contrast('v_in.time'), lost = contrast('scene::camera.wind_params.x');
     console.log(`moving lines: ${followed} of 255 apart followed, ${lost} not`);
     assert(followed > lost + 30, `what a hook moves by v.time is followed (${followed} against ${lost})`);
+
+    // So is a node that is moved, and a skinned one whose bone is.
+    const still = '0.0 * v_in.time';
+    const node = contrast(still, plain, (sheet, x) => { sheet.position = [x, 0, 1]; });
+    const bone = contrast(still, () => {
+        const mesh = Mesh.box(7, 7, 0.02), n = mesh.vertexCount;
+        const boneWeights = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) boneWeights[i * 4] = 1;
+        const skin = new bro.rigging.SkinData({
+            boneWeights, boneIndices: new Uint32Array(n * 4), boneCount: 1,
+            inverseBindMatrices: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+        });
+        const sheet = scene.createSkinnedMesh({ mesh, skin, color: 'white' });
+        sheet.position = [0, 0, 1];
+        return sheet;
+    }, (sheet, x) => sheet.setSkinningMatrices(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1])));
+    console.log(`moving lines: ${node} apart on a moved node, ${bone} on a moved bone`);
+    assert(node > lost + 30 && bone > lost + 30, `what a node or its bones move is followed (${node}, ${bone} against ${lost})`);
 
     scene.setTemporalAA(false);
     const again = scene.captureFrame();

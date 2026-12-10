@@ -1156,10 +1156,12 @@ class SceneGraph {
    * in the output's own pixels between them; overlays, gizmos and the page
    * stay at full size.
    *
-   * A surface is followed by the camera's motion, and where a hook's `vertex`
-   * moves it by `v.time` (a blade in the wind), by its own: it stays sharp as
-   * it goes. What moves in any other way is kept to the colours about it, so
-   * it does not trail, and is a little softer while it moves. It works with or
+   * A surface is followed by the camera's motion and by its own: a mesh
+   * node's as it is moved or turned, a skinned one's by its bones, and what a
+   * hook's `vertex` moves by `v.time` (a blade in the wind). It stays sharp as
+   * it goes. What moves in any other way (the instances of an InstancedMesh
+   * whose matrices change) is kept to the colours about it, so it does not
+   * trail, and is a little softer while it moves. It works with or
    * without `setMSAA`, and is off by default.
    *
    * @example

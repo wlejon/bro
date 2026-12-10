@@ -54,6 +54,9 @@ pub const DISPLAY: u32            = 32768u;
 // gathered (camera.frame.z) against a dither that moves, so the pixel settles
 // to the share its alpha says. The cutoff otherwise.
 pub const COVERAGE_CUT: u32       = 65536u;
+// A static mesh that has moved since last render: bones_then's first rows
+// say from where.
+pub const MOVED: u32              = 131072u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -66,6 +69,9 @@ pub struct BonePalette {
     bones: array<vec4<f32>, 1024>,
 }
 @binding(3, 0) pub var bone_palette: uniform<BonePalette>;
+// Where each bone put its vertices last render, camera-relative as of this
+// one: three rows a bone (SceneMeshDrawer::boneSet).
+@binding(3, 1) pub var bones_then: read_buffer<vec4<f32>>;
 
 pub struct Vertex {
     pos: vec3<f32>,
@@ -186,6 +192,31 @@ pub fn skin_matrix(joints: vec4<u32>, weights: vec4<f32>) -> mat4f {
     );
 }
 
+// How far a skinned vertex, its bones' place for it now at `now`, has come
+// since the last render temporal antialiasing gathered (camera-relative
+// axes).
+pub fn skin_moved(now: vec3<f32>, pos: vec3<f32>, joints: vec4<u32>, weights: vec4<f32>) -> vec3<f32> {
+    if (weights.x + weights.y + weights.z + weights.w < 0.001) {
+        return vec3<f32>(0.0);
+    }
+    let p = vec4<f32>(pos, 1.0);
+    var then: vec3<f32> = vec3<f32>(0.0);
+    for (var i: i32 = 0; i < 4; i += 1) {
+        let row = (joints[i] * 3u) as i32;
+        then += weights[i] * vec3<f32>(dot(bones_then[row], p), dot(bones_then[row + 1], p), dot(bones_then[row + 2], p));
+    }
+    return now - then;
+}
+
+// The same of a static mesh's vertex, by its node's own motion.
+pub fn node_moved(push: Push, now: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
+    if ((flags(push) & MOVED) == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let p = vec4<f32>(pos, 1.0);
+    return now - vec3<f32>(dot(bones_then[0], p), dot(bones_then[1], p), dot(bones_then[2], p));
+}
+
 pub fn inst_rot(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>) -> mat3f {
     return mat3f(
         vec3<f32>(r0.x, r1.x, r2.x),
@@ -267,8 +298,10 @@ pub fn make_frag_vertex(push: Push, world_pos: vec3<f32>, normal: vec3<f32>, uv:
     };
 }
 
+// `moved`: how far the vertex has come of itself since the last render
+// temporal antialiasing gathered (camera-relative axes).
 pub fn emit_standard(world_pos: vec4<f32>, n: vec3<f32>, t: vec3<f32>, b: vec3<f32>,
-                     uv: vec2<f32>, color: vec4<f32>, inst_color: vec4<f32>) {
+                     uv: vec2<f32>, color: vec4<f32>, inst_color: vec4<f32>, moved: vec3<f32>) {
     set_vertex_position(scene::clip(world_pos.xyz));
     set_vertex_output(0, world_pos.xyz);
     set_vertex_output(1, n);
@@ -277,6 +310,7 @@ pub fn emit_standard(world_pos: vec4<f32>, n: vec3<f32>, t: vec3<f32>, b: vec3<f
     set_vertex_output(4, t);
     set_vertex_output(5, b);
     set_vertex_output(6, inst_color);
+    set_vertex_output(14, moved);
 }
 
 // How far over the target (0..1 across it) the surface at world_pos has come
@@ -287,10 +321,7 @@ pub fn screen_motion(world_pos: vec3<f32>, moved: vec3<f32>) -> vec2<f32> {
     return (now.xy / max(now.w, 1e-6) - then.xy / max(then.w, 1e-6)) * 0.5;
 }
 
-// `moved`: how far the hook has taken the vertex since the last render
-// (camera-relative axes).
-pub fn emit_custom(v: Vertex, moved: vec3<f32>) {
-    set_vertex_output(14, moved);
+pub fn emit_custom(v: Vertex) {
     set_vertex_output(7, v.v0);
     set_vertex_output(8, v.v1);
     set_vertex_output(9, v.v2);

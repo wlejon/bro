@@ -146,6 +146,7 @@ add_library(bro_scene STATIC
     vulkan/draw/scene_mesh_drawer_inspect.cpp
     vulkan/draw/scene_draw_list.cpp
     vulkan/draw/pass_mesh.cpp
+    vulkan/draw/node_motion.cpp
     vulkan/draw/pass_draw_counts.cpp
     vulkan/draw/pass_decal.cpp
     vulkan/draw/pass_volume.cpp

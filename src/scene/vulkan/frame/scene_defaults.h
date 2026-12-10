@@ -56,6 +56,8 @@ public:
 
     /// Material set of all fallbacks (written once, never changes).
     VkDescriptorSet defaultMaterialSet = VK_NULL_HANDLE;
+    /// Set 3 of a static mesh that has not moved: nothing it reads.
+    VkDescriptorSet stillSet = VK_NULL_HANDLE;
 
 private:
     SceneVkDescriptorPool pool_;
