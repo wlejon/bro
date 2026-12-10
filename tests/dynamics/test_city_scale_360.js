@@ -141,9 +141,16 @@
     assert(outBatch[7] === mover && outBatch[16] === tableBody && outBatch[17] === 0 && outBatch[25] === -1,
         'raycastBatchSnapshot ids match');
 
+    // (The step may finish and publish its poses between any two reads, so the
+    // two forms are compared within one snapshot.)
     const pOut = new Float64Array(7);
-    w.poseSnapshot(mover, 0.5, pOut);
-    assert(Math.abs(pOut[0] - pMid[0]) < 1e-4, 'poseSnapshot into f64 out');
+    let pRef, at;
+    do {
+        at = w.snapshotStats.stepCount;
+        w.poseSnapshot(mover, 0.5, pOut);
+        pRef = w.poseSnapshot(mover, 0.5);
+    } while (w.snapshotStats.stepCount !== at);
+    assert(pRef.every((v, i) => Math.abs(pOut[i] - v) < 1e-4), 'poseSnapshot into f64 out');
     w.syncInstances(pile.slice(0, 16), new Float32Array(16 * 8), { format: 'pose8', alpha: 0.5, snapshot: true });
 
     if (wasSteppingBefore) {

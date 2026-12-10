@@ -93,12 +93,20 @@ if (!bro.kernel.available || !bro.tiles) {
         layers: { height: 4 }, producePerUpdate: 1000, produce,
     }, opts));
     // A batch is ready once the GPU has done it (it runs beside the frames),
-    // so each update is a frame apart.
+    // so each update is a frame apart. Once a scene has rendered, batches take
+    // only the gap its frames leave, a tile or two an update on a software
+    // GPU: the cache may take as long as it likes while tiles keep coming, but
+    // not stop for 5 s, nor produce the view many times over.
     const settle = (cache, view) => {
-        const deadline = Date.now() + 5000;
-        for (let i = 0; i < 64 || Date.now() < deadline; i++) {
+        const most = cache.stats.produced + 8 * cache.capacity;
+        let produced = cache.stats.produced, deadline = Date.now() + 5000;
+        for (let i = 0; i < 64 || (Date.now() < deadline && produced <= most); i++) {
             cache.update(view);
             if (cache.pending === 0) return true;
+            if (cache.stats.produced !== produced) {
+                produced = cache.stats.produced;
+                deadline = Date.now() + 5000;
+            }
             advanceTime(16);
             if (i >= 4) wallSleep(2);
         }
