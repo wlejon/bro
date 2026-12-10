@@ -14,9 +14,47 @@ namespace {
 
 int64_t wrap(int64_t v) { return ((v % SP_WINDOW) + SP_WINDOW) % SP_WINDOW; }
 
-// A page of the clipmap built is wrong by nothing on screen yet: its error
-// is under a pixel, under every page shown.
-constexpr float kNextError = 0.5f;
+// A page of the clipmap built is wrong by nothing on screen while the shown
+// one is as good as the sun's: its error is under a pixel, under every page
+// shown. Once the sun has turned enough to see (kTurnShown radians), or will
+// have in kTurnSoon frames, it is over the pages that would refine the shown
+// one, under the ones it shows next to nothing for.
+constexpr float kNextError = 0.5f, kTurnError = 24.0f;
+constexpr double kTurnShown = 0.007, kTurnSoon = 60.0;
+// How many frames the next clipmap is to take then, and how many levels
+// coarser than asked it may be drawn to.
+constexpr double kTurnFrames = 10.0;
+constexpr int kMaxCoarser = 3;
+
+// Where a page falls along a curve (Morton's) through its level's window, so
+// that the pages the world service grants one after another lie together and
+// share their views.
+uint64_t blockOrder(int64_t x, int64_t y) {
+    uint64_t o = 0;
+    for (int b = 0; b < 6; ++b) o |= static_cast<uint64_t>((x >> b) & 1) << (2 * b) | static_cast<uint64_t>((y >> b) & 1) << (2 * b + 1);
+    return o;
+}
+
+// A view's worth of pages: 4 x 4 of them.
+constexpr int kBlockBits = 4;
+
+// The wants in the order the service takes them, each block of a level's
+// the price of a view: its first page the whole, the rest kMorePage.
+void priceBlocks(std::vector<ShadowPageWant>& wants) {
+    std::sort(wants.begin(), wants.end(), [](const ShadowPageWant& a, const ShadowPageWant& b) {
+        if (a.required != b.required) return a.required;
+        if (a.error != b.error) return a.error > b.error;
+        if (a.size != b.size) return a.size > b.size;
+        if (a.order != b.order) return a.order < b.order;
+        return a.key < b.key;
+    });
+    for (size_t i = 1; i < wants.size(); ++i) {
+        const ShadowPageWant &a = wants[i - 1], &b = wants[i];
+        if (a.required == b.required && a.error == b.error && a.size == b.size && a.plants == b.plants &&
+            a.order >> kBlockBits == b.order >> kBlockBits && a.order != b.order)
+            wants[i].units = kMorePage;
+    }
+}
 
 }  // namespace
 
@@ -125,6 +163,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     out.copyOut.clear();
     out.staticPages = 0;
     out.plantPages = 0;
+    out.stillUnits = 0.0;
     out.plantUnits = 0.0;
     out.nextCount = 0;
     out.entryCount = entryCount();
@@ -193,6 +232,9 @@ void ShadowPages::plan(ShadowPlan& out) {
             ++stale;
         }
     }
+    // (A frame that granted all that was wanted could have drawn more.)
+    if (const double granted = static_cast<double>(granted_.size()); granted > drawRate_ || wants_.size() > granted_.size())
+        drawRate_ += 0.1 * (granted - drawRate_);
     const size_t requiredKeys = keys.size();
     keys.insert(keys.end(), granted_.begin(), granted_.end());
     size_t requiredPages = 0;   // drawPages' first, the base and stale-now pages
@@ -330,6 +372,7 @@ void ShadowPages::plan(ShadowPlan& out) {
         shelfH = std::max(shelfH, th);
         // Its pages: the group's cells inside it.
         const int n = m.kind == SP_KIND_CLIPMAP ? SP_WINDOW : SP_LOCAL >> r.mip;
+        int pages = 0;
         for (int y = r.y; y < r.y + r.h; ++y)
             for (int x = r.x; x < r.x + r.w; ++x) {
                 int i;
@@ -348,9 +391,10 @@ void ShadowPages::plan(ShadowPlan& out) {
                 c.plants = v.plants == ShadowPlants::All;
                 ++out.staticPages;
                 out.plantPages += c.plants;
-                if (c.plants) out.plantUnits += kPlantUnits;
+                ++pages;
                 out.copyOut.push_back(c);
             }
+        (v.plants == ShadowPlants::All ? out.plantUnits : out.stillUnits) += shadowViewUnits(pages);
         return true;
     };
     for (const Rect& r : rects[kRequired]) place(r);
@@ -396,7 +440,6 @@ void ShadowPages::plan(ShadowPlan& out) {
     // The world service's jobs: every needed page not drawn or stale. The
     // clipmap built's are under a pixel: what the shown one leaves.
     wants_.clear();
-    uint32_t building = 0;
     const int sway = swayLevel();
     // (Required only while the pool can hold what is needed: past it a
     // required page would be granted every frame and find no page to draw
@@ -405,6 +448,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     const bool canRequire = stats_.needed <= pool;
     for (size_t mi = 0; mi < maps_.size(); ++mi) {
         const Map& m = maps_[mi];
+        if (m.next) continue;   // (planNext's)
         const bool clip = m.kind == SP_KIND_CLIPMAP;
         const int count = clip ? SP_LEVEL_ENTRIES : SP_LOCAL_ENTRIES;
         for (int i = m.first; i < m.first + count; ++i) {
@@ -436,17 +480,13 @@ void ShadowPages::plan(ShadowPlan& out) {
             w.size = std::ldexp(1.0, level);
             w.required = canRequire && !e.drawn && !neededAbove;
             w.plants = clip && level > sway;
-            if (w.plants) w.units = kPlantUnits;
-            if (m.next) {
-                w.error = std::min(w.error, kNextError);
-                w.required = false;
-                ++building;
-            }
+            if (clip) w.order = blockOrder(e.x - sunOf(false).ox[level], e.y - sunOf(false).oy[level]);
             wants_.push_back(w);
         }
     }
-    stats_.wanted = static_cast<uint32_t>(wants_.size()) - building;
-    stats_.building = building;
+    stats_.wanted = static_cast<uint32_t>(wants_.size());
+    planNext();
+    priceBlocks(wants_);
 
     // More pages needed than the pool holds: the levels are taken a level
     // coarser for a pixel, and finer again once a level finer would fit
@@ -461,9 +501,63 @@ void ShadowPages::plan(ShadowPlan& out) {
         --bias_;
         biasHeld_ = kBiasHold;
     }
-    // The clipmap built is ready once requests have named its pages and
-    // every one needed is drawn.
-    ready_ = building_ && newestRequest_ >= begun_ && building == 0;
+}
+
+void ShadowPages::planNext() {
+    stats_.building = 0;
+    ready_ = false;
+    if (!building_ || newestRequest_ < begun_) return;
+    // How many frames it has: until the shown one is visibly behind the sun
+    // (kTurnShown), and once it is, kTurnFrames from its beginning.
+    const double elapsed = static_cast<double>(serial_ - begun_);
+    const double until = turnRate_ > 1e-9 ? (kTurnShown - behind_) / turnRate_ : (behind_ < kTurnShown ? 1e9 : 0.0);
+    const double left = std::max(until, std::max(kTurnFrames - elapsed, 4.0));
+    // The pages it is drawn at: the ones asked for, or where they are more
+    // than the grants draw in that time, the ones so many levels coarser
+    // (each its pages' ancestors, a quarter as many a level). It stays as
+    // coarse as it was begun: finer again once it is the one shown.
+    std::vector<int> pages;
+    const int first = clipFirst(true), count = config_.levels * SP_LEVEL_ENTRIES;
+    std::vector<uint8_t> in(static_cast<size_t>(count));
+    for (;; ++coarser_) {
+        pages.clear();
+        std::fill(in.begin(), in.end(), uint8_t{0});
+        size_t undrawn = 0;
+        for (int i = first; i < first + count; ++i) {
+            const Entry& e = entries_[static_cast<size_t>(i)];
+            if (!neededNow(e)) continue;
+            const int level = (i - first) / SP_LEVEL_ENTRIES;
+            const int up = std::min(coarser_, config_.levels - 1 - level);
+            int a = up > 0 ? clipmapEntry(level + up, e.x >> up, e.y >> up, true) : i;
+            if (a < 0) a = i;
+            if (in[static_cast<size_t>(a - first)]) continue;
+            in[static_cast<size_t>(a - first)] = 1;
+            const Entry& p = entries_[static_cast<size_t>(a)];
+            if (p.drawn && !p.dirty) continue;
+            pages.push_back(a);
+            ++undrawn;
+        }
+        if (coarser_ >= kMaxCoarser || static_cast<double>(undrawn) <= drawRate_ * left) break;
+    }
+    // Ahead of the shown one's finer pages while that is (soon) behind the
+    // sun, whose shadows they would only show where they no longer are; else
+    // in what it leaves.
+    const float error = until < kTurnSoon ? kTurnError : kNextError;
+    const int sway = swayLevel();
+    for (const int i : pages) {
+        Entry& e = entries_[static_cast<size_t>(i)];
+        e.needed = std::max(e.needed, newestRequest_);   // (an ancestor may not have been asked for)
+        const int level = (i - first) / SP_LEVEL_ENTRIES;
+        ShadowPageWant w;
+        w.key = static_cast<uint64_t>(i);
+        w.error = error;
+        w.size = std::ldexp(1.0, level);
+        w.plants = level > sway;
+        w.order = blockOrder(e.x - next_.ox[level], e.y - next_.oy[level]);
+        wants_.push_back(w);
+    }
+    stats_.building = static_cast<uint32_t>(pages.size());
+    ready_ = pages.empty();
 }
 
 }  // namespace bro::scene

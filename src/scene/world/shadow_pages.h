@@ -27,7 +27,12 @@
 // budget (its pages' error is under any shown page's), never sampled. When
 // every page it needs is drawn (or buildFrames have passed) it is shown in
 // one frame, the old one's pages freed: every shadow moves at once by the
-// turn, as the sun moved. A turn while one is built waits for it.
+// turn, as the sun moved, the lit surfaces easing across
+// (vulkan/shadow/pass_shadow_history.h). A turn while one is built waits for
+// it. While the sun turns fast enough to see (a day run past in seconds),
+// the next one goes ahead of the shown one's refinement and is drawn as many
+// levels coarser as lets it be whole in about ten frames (planNext): the
+// shadows move in small steps, softer, and sharpen once the sun rests.
 //
 // Pages. Each map's entries hold the page they stand for, its physical page
 // in the pool (SP_STRIDE texels with its border) when it has one, whether it
@@ -41,6 +46,9 @@
 // A page the swaying casters draw into (a sun page past the sway level) is a
 // job of another kind than one they do not, priced apart, since a dense
 // stand of vegetation costs many times what only what stands still does.
+// What a page costs is mostly its view's (its casters found, bound and
+// transformed), so pages are offered in the order of blocks that share a
+// view, and priced by it (ShadowPageWant::units).
 // A view that needs more pages than the pool holds (a wide view of a large
 // world) takes its levels a level coarser for a
 // pixel (footprintScale()), and again while still short; finer once it
@@ -143,8 +151,11 @@ struct ShadowPageWant {
     double size = 0.0;
     bool required = false;
     bool plants = false;   // the swaying casters draw into it (a sun page past the sway level): the dearer kind
-    /// Its cost in its kind's units: a page; a plants page its texels.
+    /// Its cost in its kind's units: a view of one page (shadowViewUnits):
+    /// the first wanted of a block of pages the whole of it, the rest, drawn
+    /// in the same view, kMorePage each.
     double units = 1.0;
+    uint64_t order = 0;    // along a curve through the level's blocks: neighbours near each other
 };
 
 struct ShadowPagesStats {
@@ -396,8 +407,13 @@ private:
     std::vector<ShadowWorldBox> invalid_;   // invalidate()s met before endLights(), applied there
     std::vector<int32_t> drawnNow_;   // the entries the last plan drew
     std::vector<int32_t> lacking_;    // drawn lacking a caster (drewLacking)
-    /// A plants page's units: its texels.
-    static constexpr double kPlantUnits = static_cast<double>(SP_PAGE) * SP_PAGE;
+    /// The built clipmap's wants (and whether it is ready), appended to wants_.
+    void planNext();
+    double turnNow_[3] = {};          // the sun's direction last set
+    double turnRate_ = 0.0;           // radians a frame it turns by, smoothed
+    double behind_ = 0.0;             // radians the shown clipmap is behind it
+    double drawRate_ = 8.0;           // pages the grants draw a frame, smoothed
+    int coarser_ = 0;                 // levels coarser than asked the built clipmap is drawn
     bool lightsSet_ = false;
     bromath::AABB3 seen_ = bromath::aempty3();
     History history_[8];

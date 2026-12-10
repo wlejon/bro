@@ -120,8 +120,7 @@ void PassShadow::record(SceneFrame& frame) {
 
     // The pages redrawn into the cache, all their casters at once: the
     // world service's jobs, each kind's views timed as its span with their
-    // pages' units (a page; a page every plant draws into, its
-    // ShadowPageWant::units).
+    // units (shadowViewUnits).
     {
         const auto drawKind = [&](int kind, bool plants, uint32_t pages, double units) {
             if (pages == 0) return;
@@ -139,7 +138,7 @@ void PassShadow::record(SceneFrame& frame) {
         // A caster skipped for a pipeline not yet in is missing from the
         // pages drawn now: they are drawn again once a frame skips nothing.
         const int skipsBefore = pipeline_async::skips();
-        drawKind(frame.gpu.shadows.stillKind(), false, stillPages, stillPages);
+        drawKind(frame.gpu.shadows.stillKind(), false, stillPages, plan.stillUnits);
         drawKind(frame.gpu.shadows.kind(), true, plan.plantPages, plan.plantUnits);
         if (pipeline_async::skips() != skipsBefore) frame.renderer.shadowPages().drewLacking();
         if (frame.timer) frame.timer->mark(cmd, "shadow:pages");

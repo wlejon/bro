@@ -172,7 +172,7 @@ pub fn position(fc: vec2<f32>, d: f32) -> vec3<f32> {
 // reflection (its light with no body: black, a dielectric's 4 % at normal
 // incidence and more at grazing) whole over what shows through.
 pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<f32> {
-    return light_voxel(s, pos, occlusion, blended).color;
+    return light_voxel(s, pos, occlusion, blended, -1.0).color;
 }
 
 // light's colour, and the light the surface sends of its own, which the
@@ -180,13 +180,14 @@ pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<
 // is the G-buffer's) and light again each frame from the sun and sky as they
 // are then: `own` rgb its emission and the light lights other than the sun
 // give it (before the air and the shade map), w the share of the sun that
-// reaches it.
+// reaches it. `sun_shadow` is the sun's shadow on it where the caller has it
+// (lighting::surface_sun_shadow), -1 to look it up.
 pub struct Lit {
     color: vec4<f32>,
     own: vec4<f32>,
 }
 
-pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> Lit {
+pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
     let flags = s.flags;
     var own: vec4<f32> = vec4<f32>(s.emissive, 0.0);
     let cam_dist = length(pos);
@@ -220,6 +221,7 @@ pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) ->
             sky_normal: s.sky_normal,
             occluder_sun: s.occluder_sun,
             sun_diffuse: s.sun_diffuse,
+            sun_shadow: sun_shadow,
         };
         let direct = lighting::direct_light_split(ls);
         color = direct.all + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;

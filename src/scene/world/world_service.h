@@ -121,6 +121,7 @@ struct WorldJob {
     double size = 0.0;       // what it covers (metres): ties go to the larger
     bool required = false;   // made whatever the budget
     double units = 1.0;      // its work in its kind's measure: its cost is the kind's a unit times this
+    uint64_t order = 0;      // among jobs otherwise alike, the lesser first (neighbours near each other)
 };
 
 struct WorldServiceConfig {

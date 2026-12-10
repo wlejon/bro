@@ -32,6 +32,7 @@
 
 namespace bro::scene::vk {
 
+class PassShadowHistory;
 class PassSSAO;
 class SceneDefaults;
 
@@ -43,10 +44,15 @@ public:
         /// The G-buffer and depth are multisampled (the target's samples):
         /// lit sample by sample at edges, the depth also attached read-only.
         bool multisampled = false;
-        /// Where the frame's light stores the light its surfaces send of
-        /// their own, for the bounce light (SceneBounce::own, in GENERAL),
-        /// or none. Multisampled, it must be given.
+        /// The frame's light alone (a probe's face has none of these, and is
+        /// not multisampled). Where it stores the light its surfaces send of
+        /// their own, for the bounce light (SceneBounce::own, in GENERAL).
         VkImageView own = VK_NULL_HANDLE;
+        /// And the surfaces' still shadow last render, this render's image of
+        /// it (in GENERAL) and the block of both (PassShadowHistory).
+        VkImageView shadowsLast = VK_NULL_HANDLE;
+        VkImageView shadowsNow = VK_NULL_HANDLE;
+        VkDescriptorBufferInfo shadowsBlock{};
         VkImageView ao = VK_NULL_HANDLE;      // the SSAO's visibility, or none
         float aoIntensity = 0.0f;
         /// The single-sample depth the sun's contact shadows march over, and
@@ -78,7 +84,7 @@ private:
 
 class PassDeferredLight final : public ScenePass {
 public:
-    explicit PassDeferredLight(PassSSAO& ssao) : ssao_(ssao) {}
+    PassDeferredLight(PassSSAO& ssao, PassShadowHistory& shadows) : ssao_(ssao), shadows_(shadows) {}
 
     const char* name() const override { return "deferred-light"; }
     bool setup(SceneGpu&) override { return true; }
@@ -87,8 +93,8 @@ public:
     void cleanup(SceneGpu&) override {}
 
 private:
-    static bool injects(const SceneFrame& frame);
     PassSSAO& ssao_;
+    PassShadowHistory& shadows_;
 };
 
 }  // namespace bro::scene::vk

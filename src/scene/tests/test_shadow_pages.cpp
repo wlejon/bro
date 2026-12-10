@@ -213,8 +213,8 @@ void testSwayingPlants() {
 }
 
 void testUnits() {
-    // A plants page (past the sway level) is priced by its texels; a still
-    // page is a page.
+    // A page is priced by its view: the first of a block the whole of it,
+    // its neighbours little more.
     ShadowPages p;
     ShadowPlan plan;
     const Vec3 eye{0.0625f, 1.0f, 0.0625f};
@@ -223,12 +223,13 @@ void testUnits() {
     p.setSun(downSun());
     p.endLights();
     const int plants = entryAt(p, eye, s + 1), still = entryAt(p, eye, s);
-    p.request(p.serial(), bitsOf(p, {plants, still}));
+    p.request(p.serial(), bitsOf(p, {plants, still, still + 1}));
     p.plan(plan);
-    ShadowPageWant a, c;
-    check(hasWant(p, plants, &a) && hasWant(p, still, &c), "each page is wanted");
-    check(a.plants && a.units == static_cast<double>(SP_PAGE) * SP_PAGE, "a plants page costs its texels");
-    check(!c.plants && c.units == 1.0, "a still page is one page");
+    ShadowPageWant a, c, d;
+    check(hasWant(p, plants, &a) && hasWant(p, still, &c) && hasWant(p, still + 1, &d), "each page is wanted");
+    check(a.plants && a.units == 1.0, "a plants page alone is a view");
+    check(!c.plants && !d.plants && std::min(c.units, d.units) == kMorePage && std::max(c.units, d.units) == 1.0,
+          "two still pages side by side share one");
 }
 
 void testWindowMoveAndLateRequests() {
@@ -384,7 +385,7 @@ void testSunTurnBuildsTheNext() {
     // next clipmap, in light space of the sun as it is now, is built.
     // (Its own frame's requests would name the next pages too, the mark pass
     // marking both; none are read back yet.)
-    const ShadowSun turned = downSun(bromath::vnorm(Vec3{std::sin(0.01f), -1.0f, 0.0f}));
+    const ShadowSun turned = downSun(bromath::vnorm(Vec3{std::sin(0.003f), -1.0f, 0.0f}));
     frame(p, plan, eye, {}, turned, false);
     check(p.building() && !p.entry(near).dirty && (plan.table[static_cast<size_t>(near)] & SP_RESIDENT) != 0,
           "a turn past the threshold begins the next clipmap and keeps the shown one");
@@ -397,9 +398,12 @@ void testSunTurnBuildsTheNext() {
     p.sunCoordinates(eye, a0, b0, c0);
     p.sunCoordinates(eye, a1, b1, c1, true);
     check(std::fabs(a0 - a1) < 1e-9 && std::fabs(b0 - b1) < 1e-9, "it keeps the eye's plane coordinates");
-    // Its pages are wanted under a pixel and never required.
+    // While the sun is turning its pages go ahead of the shown one's finer
+    // ones; once it rests they are wanted under a pixel. Never required.
     frame(p, plan, eye, {near, next}, turned, false);
     ShadowPageWant w;
+    check(hasWant(p, next, &w) && w.error > 8.0f && !w.required, "its pages hurry while the sun turns");
+    for (int i = 0; i < 30; ++i) frame(p, plan, eye, {near, next}, turned, false);
     check(hasWant(p, next, &w) && w.error < 1.0f && !w.required && p.stats().building == 1,
           "its pages wait under every shown page");
     // A further turn while it is built waits for it.
@@ -755,7 +759,9 @@ void testCasters() {
     check(!p.entry(e).dirty, "and its pages are redrawn with it");
     step(2, false);
     step(2, false);
-    check(p.settled(5) && !casters.settling(5), "out of the cascades once they are");
+    check(casters.settling(5), "in the cascades until the lit surfaces have eased into them");
+    for (int i = 0; i < ShadowCasters::kFadeFrames; ++i) step(2, false);
+    check(p.settled(5) && !casters.settling(5), "out of the cascades once they have");
     // An edit (a still hook's buffer bound again) redraws in place.
     ++edits;
     check(!step(2, false) && p.entry(e).dirty, "an edit is not a move: its pages are redrawn with it in them");

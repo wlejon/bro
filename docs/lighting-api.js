@@ -166,7 +166,12 @@
  * or a caster over it changes, so a still scene draws no shadow casters.
  * A sun that turns is followed in steps of about 0.1 degree: the next
  * clipmap is drawn behind the shown one over the following frames and
- * shown when it is complete, every shadow moving by the step at once.
+ * shown when it is complete, every shadow moving by the step at once; while
+ * the sun turns fast (a day run past in seconds) it is drawn coarser, so
+ * that it is complete in about ten frames, and sharpens once the sun rests.
+ * A lit surface eases between what one page and the next (or one step and
+ * the next) give it over about 0.14 s of scene time, so neither shows as a
+ * pop; renders with scene time held are each as they are, uneased.
  * What moves (skinned or moving nodes) is in no page of the sun's: it is
  * drawn every frame into three cascades snapped in whole texels about the
  * eye (some 32 m, 130 m and 500 m across), multiplied into the cached

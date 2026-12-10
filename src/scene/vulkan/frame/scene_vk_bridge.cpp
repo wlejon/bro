@@ -22,6 +22,7 @@
 #include "scene/vulkan/lighting/pass_reflection_probe.h"
 #include "scene/vulkan/shadow/pass_shadow.h"
 #include "scene/vulkan/shadow/pass_shadow_copy.h"
+#include "scene/vulkan/shadow/pass_shadow_history.h"
 #include "scene/vulkan/shadow/pass_shadow_mark.h"
 #include "scene/vulkan/frame/pass_snapshot.h"
 #include "scene/vulkan/post/pass_ssao.h"
@@ -82,7 +83,8 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     // under them; SSR runs before anything blended, which draws over both.
     graph_.add(std::make_unique<PassDecal>());
     auto& ssao = static_cast<PassSSAO&>(graph_.add(std::make_unique<PassSSAO>()));
-    graph_.add(std::make_unique<PassDeferredLight>(ssao));
+    auto& shadowHistory = static_cast<PassShadowHistory&>(graph_.add(std::make_unique<PassShadowHistory>()));
+    graph_.add(std::make_unique<PassDeferredLight>(ssao, shadowHistory));
     // The light the surfaces just sent out, gathered for the next frame's
     // bounce (scene_bounce.h).
     graph_.add(std::make_unique<PassBounce>());

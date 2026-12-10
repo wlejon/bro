@@ -455,9 +455,12 @@ fn sun_moving_at(first: i32, k: i32, sp: lighting_helpers::SunProbe, spread: f32
 // `shadow_level`, `shadow_moving`): `s` the visibility, `level` the level
 // (sun) or mip (local) read and `want` the one its footprint asked for
 // (-1: no lookup), `moving` the moving cascades' factor in `s` and
-// `mv_level` the level of the one read (-1: none holds the point).
+// `mv_level` the level of the one read (-1: none holds the point). `still`
+// is the cached pages' share of `s`, what does not move: the rest of it
+// (`s` = `still` times that) is what sways and moves.
 pub struct ShadowTrace {
     s: f32,
+    still: f32,
     level: i32,
     want: i32,
     moving: f32,
@@ -465,7 +468,7 @@ pub struct ShadowTrace {
 }
 
 fn shadow_trace(s: f32) -> ShadowTrace {
-    return ShadowTrace { s: s, level: -1, want: -1, moving: 1.0, mv_level: -1 };
+    return ShadowTrace { s: s, still: s, level: -1, want: -1, moving: 1.0, mv_level: -1 };
 }
 
 pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> f32 {
@@ -524,8 +527,8 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         }
         // (A level's cached depth at the sway level and finer lacks what
         // sways: the swaying map's shadow is multiplied in.)
-        var s: f32 = sun_soft_at(first, count, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0))) *
-                     select(level <= sway, sway_s, 1.0);
+        var still: f32 = sun_soft_at(first, count, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0)));
+        var s: f32 = still * select(level <= sway, sway_s, 1.0);
         // The top of a level's band fades into the next level (its filter
         // there is the same width in metres), so no ring shows where one
         // gives way to the next.
@@ -533,7 +536,9 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         if level == want && up > 0.0 && level + 1 < count {
             let nh = sun_locate(first, level + 1, sp);
             if nh.valid && (nh.page & SP_RESIDENT) != 0u {
-                s = mix(s, sun_soft_at(first, count, level + 1, nh, sp, spread) * select(level + 1 <= sway, sway_s, 1.0), up);
+                let next = sun_soft_at(first, count, level + 1, nh, sp, spread);
+                still = mix(still, next, up);
+                s = mix(s, next * select(level + 1 <= sway, sway_s, 1.0), up);
             }
         }
         // What moves: the finest cascade at or past the level the footprint
@@ -582,9 +587,11 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
         }
         let reach = light.shadow_reach.x;
         if reach > 0.0 {
-            s = mix(s, 1.0, smoothstep(0.9 * reach, reach, cam_dist));
+            let out = smoothstep(0.9 * reach, reach, cam_dist);
+            s = mix(s, 1.0, out);
+            still = mix(still, 1.0, out);
         }
-        return ShadowTrace { s: s, level: level, want: want, moving: mv, mv_level: mv_level };
+        return ShadowTrace { s: s, still: still, level: level, want: want, moving: mv, mv_level: mv_level };
     }
     let to_frag = pos - light.position.xyz;
     let m = first + select(count == 6, shadow_cube_face(to_frag), 0);
@@ -600,8 +607,23 @@ pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32
     }
     if mip >= SP_LOCAL_MIPS { return shadow_trace(1.0); }
     let s = local_soft_at(m, mip, hit, texel0, pos, n, n_dot_l, spread, light.shadow_reach.y);
-    return ShadowTrace { s: s, level: mip, want: mip, moving: 1.0, mv_level: -1 };
+    return ShadowTrace { s: s, still: s, level: mip, want: mip, moving: 1.0, mv_level: -1 };
 }
+
+// The shadow the sun (sun_index()) casts at a surface, as direct_light looks
+// it up; want -1 where it is not looked up (the sun casts none, or the
+// surface faces away from it).
+pub fn surface_sun_shadow(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, leaf: bool) -> ShadowTrace {
+    let i = sun_index();
+    if i < 0 || (lighting.lights[max(i, 0)].shadow.z as i32) < 0 { return shadow_trace(1.0); }
+    let nl = dot(n, to_sun());
+    if leaf {
+        return light_shadow_trace(i, pos, cam_dist, 0.0, select(nl < 0.0, -n, n), max(abs(nl), 0.2), LEAF_SPREAD);
+    }
+    if nl <= 0.0 { return shadow_trace(1.0); }
+    return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
+}
+const LEAF_SPREAD: f32 = -2.0;
 
 // Where `pos` falls in the sun's level 0, in its texels (the debug views'):
 // a level L texel is 2^L of them. (0, 0) with no shadowed sun.
@@ -626,7 +648,7 @@ pub fn sun_shadow_trace(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>) -> ShadowTr
         if (light.position.w as i32) == 0 && (light.shadow.z as i32) >= 0 {
             let l = -light.direction.xyz;
             let nl = dot(n, l);
-            if nl <= 0.0 { return ShadowTrace { s: 0.0, level: -1, want: -2, moving: 1.0, mv_level: -1 }; }
+            if nl <= 0.0 { return ShadowTrace { s: 0.0, still: 0.0, level: -1, want: -2, moving: 1.0, mv_level: -1 }; }
             return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
         }
     }
@@ -655,6 +677,8 @@ pub struct Surface {
     sky_normal: vec3<f32>,
     occluder_sun: f32,
     sun_diffuse: f32,
+    // The sun's shadow on it where it is known already; -1 looks it up.
+    sun_shadow: f32,
 }
 
 pub fn eval_enclosure_at(pos: vec3<f32>, n: vec3<f32>) -> local_lighting::Enclosure {
@@ -792,7 +816,10 @@ pub fn direct_light_split(s: Surface) -> Direct {
         var leaf_shadow: f32 = 1.0;
         if leafy && s.receives_shadow {
             let tn = select(nl < 0.0, -n, n);
-            let vis = light_shadow(i, s.position, s.cam_dist, light_dist, tn, max(abs(nl), 0.2), -2.0);
+            var vis = s.sun_shadow;
+            if i != sun_i || vis < 0.0 {
+                vis = light_shadow(i, s.position, s.cam_dist, light_dist, tn, max(abs(nl), 0.2), LEAF_SPREAD);
+            }
             leaf_shadow = 0.1 + 0.9 * vis;
         }
         var c: vec3<f32> = local_lighting::eval_subsurface_leaf(
@@ -805,7 +832,10 @@ pub fn direct_light_split(s: Surface) -> Direct {
             if leafy {
                 shadow = leaf_shadow;
             } else if s.receives_shadow {
-                shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
+                shadow = s.sun_shadow;
+                if i != sun_i || shadow < 0.0 {
+                    shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
+                }
             }
             // (A spot or point light's radius widens its highlight as it
             // softens its shadow.)

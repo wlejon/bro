@@ -8,9 +8,11 @@
 // the far plane (the sky, drawn before) is left as it is. Positions are
 // rebuilt from the depth (camera-relative, as every scene stage's).
 //
-// The frame's light (the *_inject entries) also stores the light each
-// surface sends of its own (gbuffer::Lit's own) at half resolution (an even
-// pixel's, at half its coordinates), for lighting/bounce.bk's gather.
+// The frame's light (deferred_inject_frag, deferred_ms_frag) also stores the
+// light each surface sends of its own (gbuffer::Lit's own) at half
+// resolution (an even pixel's, at half its coordinates), for
+// lighting/bounce.bk's gather; and eases the sun's still shadow on each
+// surface from what it was last render (vulkan/shadow/pass_shadow_history.h).
 import scene;
 import gbuffer;
 import lighting;
@@ -26,6 +28,16 @@ import lighting;
 // The single-sample opaque depth the contact shadows march over (the depth
 // snapshot, with MSAA too).
 @binding(2, 9) var contact_depth: sampler2d<f32>;
+// The still shadow last render (a pixel's two surfaces: shadow, distance
+// from the eye, shadow, distance; distance 0 for none), and where it was.
+@binding(2, 10) var shadows_last: sampler2d<vec4<f32>>;
+@binding(2, 12) var history: uniform<ShadowHistory>;
+
+struct ShadowHistory {
+    prev_view_proj: mat4f,
+    eye_delta: vec4<f32>,   // xyz: this render's eye - last render's; w: 1 with a history
+    blend: vec4<f32>,       // x: this render's share; y: the contact march's dither, moved
+}
 
 // ao: x the SSAO's intensity, y 1 while there is an AO image, z the probe
 // slot this draw lights (gbuffer::PROBE_SHIFT): one draw a slot, each with
@@ -76,7 +88,7 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
     // normal offset, with a margin (at most six times it, at a grazing sun).
     let reach = max(len_px * pix, 1.5 * offset / max(nl, 0.25));
     let eps = 0.5 * pix;
-    let jitter = scene::band_dither(fc);
+    let jitter = fract(scene::band_dither(fc) + history.blend.y);
     // (A line projects to a line: its clip coordinates are linear along it.)
     let c0 = scene::mul4(scene::camera.proj, vec4<f32>(o, 1.0));
     let dc = scene::mul4(scene::camera.proj, vec4<f32>(lv * reach, 0.0));
@@ -119,15 +131,72 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
     return 1.0 - occ;
 }
 
-// What surface `s` takes of its contact shadow: one that receives shadows
-// and is lit (a leaf's light comes through its neighbours, so not a leaf).
-fn with_contact(s: gbuffer::Surface, fc: vec2<f32>, pos: vec3<f32>, len_px: f32) -> gbuffer::Surface {
-    var r = s;
-    if ((s.flags & (gbuffer::RECEIVES_SHADOW | gbuffer::LEAF | gbuffer::UNLIT)) == gbuffer::RECEIVES_SHADOW &&
-        s.sun_visibility > 0.0) {
-        r.sun_visibility = s.sun_visibility * contact_shadow(fc, pos, s.normal, len_px);
+// The still shadow last render on the surface at camera-relative `pos`
+// (normal `n`): the four texels about where it was, each the one of its two
+// surfaces as far from the eye as this one was then. -1 where it was not seen.
+fn shadow_before(pos: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (history.eye_delta.w < 0.5 || history.blend.x >= 1.0) {
+        return -1.0;
     }
-    return r;
+    let was = pos + history.eye_delta.xyz;
+    let c = scene::mul4(history.prev_view_proj, vec4<f32>(was, 1.0));
+    if (c.w <= 0.0) {
+        return -1.0;
+    }
+    let vp = max(scene::camera.viewport.xy, vec2<f32>(1.0));
+    let at = (c.xy / c.w * 0.5 + 0.5) * vp - 0.5;
+    if (at.x < -0.5 || at.y < -0.5 || at.x > vp.x - 0.5 || at.y > vp.y - 0.5) {
+        return -1.0;
+    }
+    let dist = length(was);
+    // A pixel along a slope is so much nearer or farther.
+    let pix = 2.0 * dist / (abs(scene::camera.proj[1].y) * vp.y);
+    let slack = 0.01 * dist + 3.0 * pix / max(abs(dot(n, pos)) / max(length(pos), 1e-6), 0.04);
+    let first = floor(at);
+    let f = at - first;
+    var sum: f32 = 0.0;
+    var weight: f32 = 0.0;
+    for (var k: i32 = 0; k < 4; k += 1) {
+        let o = vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+        let q = clamp(first + o, vec2<f32>(0.0), vp - 1.0);
+        let h = shadows_last.fetch(vec2<i32>(q.x as i32, q.y as i32), 0);
+        let ea = select(h.y > 0.0, abs(h.y - dist), 1e9);
+        let eb = select(h.w > 0.0, abs(h.w - dist), 1e9);
+        if (min(ea, eb) > slack) {
+            continue;
+        }
+        let w = select(o.x > 0.5, f.x, 1.0 - f.x) * select(o.y > 0.5, f.y, 1.0 - f.y) + 1e-3;
+        sum += w * select(ea <= eb, h.x, h.z);
+        weight += w;
+    }
+    return select(weight > 0.0, sum / max(weight, 1e-6), -1.0);
+}
+
+// The sun's shadow on surface `s`: what does not move of it (the cached
+// pages', and the contact march's on all but a leaf, whose light comes
+// through its neighbours) eased from what it was last render, times what
+// does, as it is now. `sun` is for gbuffer::light_voxel, `still` to store.
+struct SunShadow {
+    sun: f32,
+    still: f32,
+}
+
+fn sun_shadow(s: gbuffer::Surface, fc: vec2<f32>, pos: vec3<f32>, len_px: f32) -> SunShadow {
+    if ((s.flags & (gbuffer::RECEIVES_SHADOW | gbuffer::UNLIT)) != gbuffer::RECEIVES_SHADOW || s.sun_visibility <= 0.0) {
+        return SunShadow { sun: 1.0, still: 1.0 };
+    }
+    let leaf = (s.flags & gbuffer::LEAF) != 0u;
+    let t = lighting::surface_sun_shadow(pos, length(pos), s.normal, leaf);
+    var still = t.still;
+    if (!leaf && still > 0.0) {
+        still *= contact_shadow(fc, pos, s.normal, len_px);
+    }
+    let before = shadow_before(pos, s.normal);
+    if (before >= 0.0) {
+        still = mix(before, still, history.blend.x);
+    }
+    let moving = select(t.still > 0.0, t.s / max(t.still, 1e-4), 1.0);
+    return SunShadow { sun: still * clamp(moving, 0.0, 1.0), still: still };
 }
 
 fn occlusion_at(in_uv: vec2<f32>, push: DeferredPush) -> f32 {
@@ -146,41 +215,46 @@ fn final_lit(g0: vec4<f32>) -> gbuffer::Lit {
     return gbuffer::Lit { color: g0, own: vec4<f32>(g0.xyz, 0.0) };
 }
 
-// The pixel lit (single-sample); its colour's alpha -1: not this draw's.
-fn light_pixel(fc: vec2<f32>, px: vec2<i32>, slot: u32, occlusion: f32, contact_px: f32) -> gbuffer::Lit {
-    let d = depth_map.fetch(px, 0);
-    let flags = flags_map.fetch(px, 0);
-    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != slot) {
-        return not_lit();
-    }
-    let g0 = g0_map.fetch(px, 0);
-    if ((flags & gbuffer::FINAL) != 0u) {
-        return final_lit(g0);
-    }
-    let s = gbuffer::decode(g0, g1_map.fetch(px, 0), g2_map.fetch(px, 0), g3_map.fetch(px, 0),
-                            g4_map.fetch(px, 0), flags);
-    let pos = gbuffer::position(fc, d);
-    return gbuffer::light_voxel(with_contact(s, fc, pos, contact_px), pos, occlusion, false);
+// The pixel's surface (single-sample).
+fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {
+    return gbuffer::decode(g0_map.fetch(px, 0), g1_map.fetch(px, 0), g2_map.fetch(px, 0), g3_map.fetch(px, 0),
+                           g4_map.fetch(px, 0), flags);
 }
 
 @fragment fn deferred_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush) {
     let fc = frag_coord().xy;
-    let lit = light_pixel(fc, vec2<i32>(fc.x as i32, fc.y as i32), (push.ao.z + 0.5) as u32,
-                          occlusion_at(in_uv, push), push.contact.x);
-    if (lit.color.w < 0.0) {
+    let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    let d = depth_map.fetch(px, 0);
+    let flags = flags_map.fetch(px, 0);
+    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != ((push.ao.z + 0.5) as u32)) {
         discard_fragment();
     }
-    set_frag_output(0, lit.color);
+    if ((flags & gbuffer::FINAL) != 0u) {
+        set_frag_output(0, g0_map.fetch(px, 0));
+        return;
+    }
+    set_frag_output(0, gbuffer::light(surface_at(px, flags), gbuffer::position(fc, d), occlusion_at(in_uv, push), false));
 }
 
 @fragment fn deferred_inject_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush,
-                                  @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>) {
+                                  @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>,
+                                  @binding(2, 11) @format(rgba16f) shadows_now: image2d<vec4<f32>>) {
     let fc = frag_coord().xy;
     let px = vec2<i32>(fc.x as i32, fc.y as i32);
-    let lit = light_pixel(fc, px, (push.ao.z + 0.5) as u32, occlusion_at(in_uv, push),
-                          push.contact.x);
-    if (lit.color.w < 0.0) {
+    let d = depth_map.fetch(px, 0);
+    let flags = flags_map.fetch(px, 0);
+    if (d <= 0.0 || (flags >> gbuffer::PROBE_SHIFT) != ((push.ao.z + 0.5) as u32)) {
         discard_fragment();
+    }
+    var lit = not_lit();
+    if ((flags & gbuffer::FINAL) != 0u) {
+        lit = final_lit(g0_map.fetch(px, 0));
+    } else {
+        let s = surface_at(px, flags);
+        let pos = gbuffer::position(fc, d);
+        let sh = sun_shadow(s, fc, pos, push.contact.x);
+        shadows_now.store(px, vec4<f32>(sh.still, length(pos), 0.0, 0.0));
+        lit = gbuffer::light_voxel(s, pos, occlusion_at(in_uv, push), false, sh.sun);
     }
     if (((px.x | px.y) & 1) == 0) {
         own_out.store(px / 2, lit.own);
@@ -218,7 +292,8 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
                               @binding(2, 4) g4_ms: sampler2d_ms<vec4<f32>>,
                               @binding(2, 5) flags_ms: sampler2d_ms<u32>,
                               @binding(2, 6) depth_ms: sampler2d_ms<f32>,
-                              @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>) {
+                              @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>,
+                              @binding(2, 11) @format(rgba16f) shadows_now: image2d<vec4<f32>>) {
     let fc = frag_coord().xy;
     let px = vec2<i32>(fc.x as i32, fc.y as i32);
     let slot = (push.ao.z + 0.5) as u32;
@@ -262,6 +337,7 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
     var sum: vec4<f32> = vec4<f32>(0.0);
     var own: vec4<f32> = vec4<f32>(0.0);
     var lit: f32 = 0.0;
+    var still: vec4<f32> = vec4<f32>(0.0);
     for (var k: i32 = 0; k < 2; k += 1) {
         let seed = select(k == 0, a, b);
         if (seed < 0) {
@@ -312,7 +388,10 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
             s.normal = normalize(normal + normals[seed] * 0.01);
             s.sky_normal = normalize(sky_normal + skies[seed] * 0.01);
             let pos = gbuffer::position(fc, d * w);
-            c = gbuffer::light_voxel(with_contact(s, fc, pos, push.contact.x), pos, occlusion, false);
+            let sh = sun_shadow(s, fc, pos, push.contact.x);
+            still = select(k == 0, vec4<f32>(sh.still, length(pos), 0.0, 0.0),
+                           vec4<f32>(still.x, still.y, sh.still, length(pos)));
+            c = gbuffer::light_voxel(s, pos, occlusion, false, sh.sun);
         }
         sum += c.color * share;
         own += c.own * share;
@@ -321,5 +400,6 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
     if (((px.x | px.y) & 1) == 0) {
         own_out.store(px / 2, own * (1.0 / lit));
     }
+    shadows_now.store(px, still);
     set_frag_output(0, sum * (1.0 / lit));
 }

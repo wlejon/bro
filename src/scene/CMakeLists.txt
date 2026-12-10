@@ -165,6 +165,7 @@ add_library(bro_scene STATIC
     vulkan/shadow/scene_caster_drawer.cpp
     vulkan/shadow/pass_shadow_copy.cpp
     vulkan/shadow/pass_shadow_mark.cpp
+    vulkan/shadow/pass_shadow_history.cpp
     vulkan/shadow/scene_shadow_pages.cpp
     vulkan/post/pass_ssao.cpp
     vulkan/post/pass_ssr.cpp

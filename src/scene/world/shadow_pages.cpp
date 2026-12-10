@@ -366,6 +366,11 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         s->reach = sun.reach;
     }
     sun_.on = true;
+    // How fast it turns, and how far it has since the shown clipmap.
+    const auto between = [](const double a[3], const double b[3]) { return std::acos(std::clamp(dot3(a, b), -1.0, 1.0)); };
+    if (dot3(turnNow_, turnNow_) > 0.5) turnRate_ += 0.2 * (between(turnNow_, d) - turnRate_);
+    std::memcpy(turnNow_, d, sizeof(d));
+    behind_ = between(sun_.d, d);
 
     // The sun turned past the shown clipmap, or its casters outgrew the
     // depth range: the next one begins, about the eye, in light space of the
@@ -382,6 +387,7 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         beginBasis(next_, d, &sun_);
         building_ = true;
         ready_ = false;
+        coarser_ = 0;
         begun_ = serial_;
     }
     if (building_ && fitRange(next_, sun.casters, sun.depthCasters, true))

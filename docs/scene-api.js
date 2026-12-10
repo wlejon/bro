@@ -124,8 +124,8 @@ along the motion.
  *   resident level shows in their place meanwhile
  * @property {number} [shadowPagesEvicted]   pages taken from others this frame (least recently used)
  * @property {number} [shadowPagesBuilding]  while the sun's next clipmap is built (after a turn past
- *   about 0.1 degree), its needed pages not drawn yet; it is shown, every shadow moving at once,
- *   when this reaches 0
+ *   about 0.1 degree), its needed pages not drawn yet (coarser ones than asked for while the sun
+ *   turns fast); it is shown when this reaches 0
  * @property {number} [shadowViews]          the views (page rects) the shadow pass drew into the cache
  * @property {number} [shadowFootprintBias] levels coarser than a texel a pixel the sun's shadow is taken
  *   because the view needs more pages than the pool holds (0 normally; it steps back once the view needs few)

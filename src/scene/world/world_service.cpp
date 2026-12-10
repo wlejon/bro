@@ -85,6 +85,7 @@ void WorldService::schedule() {
         if (a.size != b.size) return a.size > b.size;
         if (a.kind != b.kind) return a.kind < b.kind;
         if (a.producer != b.producer) return a.producer < b.producer;
+        if (a.order != b.order) return a.order < b.order;
         return a.key < b.key;
     });
     // Each kind's first (after the required) ahead of the rest.

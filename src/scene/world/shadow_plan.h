@@ -190,9 +190,15 @@ struct ShadowPlan {
     std::vector<ShadowPageCopy> copyOut;
     uint32_t staticPages = 0;    // pages the static views redraw (the world service's jobs)
     uint32_t plantPages = 0;     // of them, in views every plant draws into (ShadowPlants::All)
-    double plantUnits = 0.0;     // those pages' cost (ShadowPageWant::units, summed)
+    double stillUnits = 0.0;     // the others' views' cost (shadowViewUnits, summed)
+    double plantUnits = 0.0;     // and theirs
 
     bool any() const { return mapCount > 0; }
 };
+
+/// What a view of `pages` pages costs, in views of one: its casters are
+/// found, bound and transformed once however many pages it holds.
+inline constexpr double kMorePage = 0.2;
+inline double shadowViewUnits(int pages) { return pages > 0 ? 1.0 + kMorePage * (pages - 1) : 0.0; }
 
 }  // namespace bro::scene

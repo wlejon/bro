@@ -35,6 +35,8 @@ function freshScene(size) {
     const scene = cv.getContext('scene');
     // (Frames compared byte for byte: the bounce light gathers over frames.)
     scene?.setBounce(false);
+    // (And the contact march's dither moves as time does.)
+    scene?.setShadowQuality({ contactShadows: 0 });
     return { canvas: cv, scene };
 }
 

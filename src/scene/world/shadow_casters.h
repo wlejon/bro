@@ -44,6 +44,7 @@ class ShadowCasters {
 public:
     static constexpr int kSettleFrames = 8;
     static constexpr int kMaxSettleFrames = 256;
+    static constexpr int kFadeFrames = 24;   // the cached pages' shadow has eased in by then
     static constexpr int kEditRun = 4;
 
     void begin() {
@@ -123,7 +124,9 @@ public:
         // back in are redrawn with it (the last plan's word, once it has had
         // one).
         if (!s.moving && s.settling) {
-            if (s.settlingSeen && pages.settled(id)) {
+            // (And while the pages' shadow fades in: vulkan/shadow/pass_shadow_history.h.)
+            if (!s.settlingSeen || !pages.settled(id)) s.settledFor = 0;
+            if (s.settlingSeen && ++s.settledFor > kFadeFrames) {
                 s.settling = false;
             } else {
                 pages.addSettling(id, bounds);
@@ -199,6 +202,7 @@ private:
         bool sways = false;
         bool settling = false;       // come to rest, its pages not all redrawn with it yet
         bool settlingSeen = false;   // and a plan has looked since
+        int settledFor = 0;          // frames since every page was redrawn with it
         int still = 0;
         int settleFrames = kSettleFrames;   // frames still before it rests (grows while it moves again soon)
         uint64_t restFrame = 0;             // the frame it last came to rest

@@ -8,6 +8,7 @@
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
 #include "scene/vulkan/lighting/scene_bounce.h"
 #include "scene/vulkan/post/pass_ssao.h"
+#include "scene/vulkan/shadow/pass_shadow_history.h"
 #include "scene/vulkan/shadow/scene_shadow_pages.h"
 #include "deferred.bk.src.h"
 #include "postfx.bk.src.h"
@@ -24,6 +25,11 @@ constexpr uint32_t kDepthBinding = SceneTargets::kGBufferCount;
 constexpr uint32_t kAoBinding = kDepthBinding + 1;
 constexpr uint32_t kOwnBinding = kAoBinding + 1;
 constexpr uint32_t kContactBinding = kOwnBinding + 1;
+// The still shadow's history (PassShadowHistory; the frame's): last render's,
+// this render's, its block.
+constexpr uint32_t kShadowsLastBinding = kContactBinding + 1;
+constexpr uint32_t kShadowsNowBinding = kShadowsLastBinding + 1;
+constexpr uint32_t kShadowsBlockBinding = kShadowsNowBinding + 1;
 }  // namespace
 
 bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
@@ -36,6 +42,9 @@ bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
     }
     builder.addBinding(kOwnBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(kContactBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(kShadowsLastBinding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(kShadowsNowBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(kShadowsBlockBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
 
@@ -110,6 +119,11 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     if (inject) {
         writer.writeImage(kOwnBinding, in.own, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
                           VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        writer.writeImage(kShadowsLastBinding, in.shadowsLast, defaults_->nearestSampler);
+        writer.writeImage(kShadowsNowBinding, in.shadowsNow, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL,
+                          VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        writer.writeBuffer(kShadowsBlockBinding, in.shadowsBlock.buffer, in.shadowsBlock.range,
+                           in.shadowsBlock.offset);
     }
     // (With none, the depth stands in, unread: the march is off.)
     const bool contact = in.contactDepth != VK_NULL_HANDLE && in.contactPixels > 0.0f;
@@ -132,18 +146,13 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     }
 }
 
-// The frame's light stores its surfaces' records for the bounce light (and
-// always with MSAA, whose one stage stores them).
-bool PassDeferredLight::injects(const SceneFrame& frame) {
-    return frame.gpu.bounce.own().isValid() &&
-           (frame.renderer.bounceIntensity() > 0.0f || frame.gpu.targets.msaa());
-}
-
 void PassDeferredLight::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(frame.gpu.shadows.pool);
     io.sample(frame.gpu.shadows.moving);
-    if (injects(frame)) io.storage(frame.gpu.bounce.own());
+    io.storage(frame.gpu.bounce.own());
+    io.sample(shadows_.last(frame));
+    io.storage(shadows_.now(frame));
     if (t.msaa()) {
         for (SceneVkImage& g : t.gbufferMsaa) io.sample(g);
         io.sample(t.depthSnapshot);   // (the contact shadows')
@@ -167,7 +176,11 @@ void PassDeferredLight::record(SceneFrame& frame) {
         in.gbuffer[i] = (in.multisampled ? t.gbufferMsaa[i] : t.gbuffer[i]).view;
     }
     in.depth = in.multisampled ? t.depthMsaa.view : t.depthSnapshot.view;
-    if (injects(frame)) in.own = frame.gpu.bounce.own().view;
+    in.own = frame.gpu.bounce.own().view;
+    in.shadowsLast = shadows_.last(frame).view;
+    in.shadowsNow = shadows_.now(frame).view;
+    in.shadowsBlock = shadows_.block();
+    if (!in.shadowsLast || !in.shadowsNow || !in.shadowsBlock.buffer) return;
     in.ao = ao ? ssao_.visibility().view : VK_NULL_HANDLE;
     in.aoIntensity = frame.renderer.ssaoIntensity();
     in.contactDepth = t.depthSnapshot.view;
