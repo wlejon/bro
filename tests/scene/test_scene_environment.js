@@ -196,7 +196,9 @@ if (!probe.scene) {
     // Starfield: points of light across an otherwise black sky.
     // =====================================================================
     {
-        const s = freshScene(SIZE);
+        // (The stars are narrower than a small frame's pixels, which meet few
+        // of them: counted in a larger one.)
+        const WIDE = SIZE * 4, s = freshScene(WIDE);
         const sc = s.scene;
         sc.setCamera({ fov: 60, near: 0.1, far: 1000, position: [0, 0, 0], target: [0, 5, -1] });
         const dark = sc.captureFrame();
@@ -214,7 +216,7 @@ if (!probe.scene) {
         for (let i = 3; i < img.data.length; i += 4) if (img.data[i] < 250) open++;
         assert(open === 0, `the starfield alone covers the frame: ${open} pixels not opaque`);
         const n = stars(img);
-        assert(n > 5 && n < SIZE * SIZE / 4, `the starfield draws scattered stars: ${n} bright pixels`);
+        assert(n > 40 && n < WIDE * WIDE / 4,`the starfield draws scattered stars: ${n} bright pixels`);
         dropScene(s);
     }
 
