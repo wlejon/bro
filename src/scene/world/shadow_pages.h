@@ -72,8 +72,15 @@
 // outside it, so it covers every lookup that reads it); coarser, where its
 // sway hides under the filter, it holds still in the cached depth. A local
 // light's pages take what moves too: each page a moving caster's bounds
-// touch, or touched the frame before, is stale each frame it moves
-// (addDynamic), redrawn the frame it is needed. What a caster's change invalidates is the pages its bounds
+// touch, or touched the frame before, lacks it as it is now (addDynamic) and
+// is drawn the frame it is needed: what moves alone, over the page's still
+// depth. That is kept in a second page of the pool while something moves
+// over the page (Entry::still): the page as it was before it came, or, where
+// that had a mover in it already, drawn once for it (ShadowPart::Still, the
+// page sampled as it was that one frame).
+// When nothing moves over it any more the still depth is the page. (A deer
+// walking by a fire redrew every stone and blade of grass the fire lights,
+// each frame.) What a caster's change invalidates is the pages its bounds
 // (padded by a page's border) touch (invalidate()).
 //
 // What a frame draws (plan()): rects of pages (views) cut from the pages it
@@ -200,8 +207,8 @@ public:
     /// frame skipped nothing, so it would now be drawn whole.
     void redrawLacking();
     /// Something moves inside `box` this frame (drawn into the sun's moving
-    /// cascades): the local maps' pages it touches are stale, and those it
-    /// touched last frame, which it may have left.
+    /// cascades): the local maps' pages it touches, and those it touched last
+    /// frame, which it may have left, are to be drawn with it as it is now.
     void addDynamic(const bromath::AABB3& box);
     /// Caster `id` has come to rest inside `box` and is back in the cached
     /// depth, which the pages it touches show only once they are redrawn:
@@ -273,7 +280,11 @@ private:
     struct Entry {
         int64_t x = 0, y = 0;    // its page: a clipmap level's absolute plane page, a local mip's
         int32_t physical = -1;
-        uint64_t needed = 0;     // the newest plan serial whose requests named it
+        int32_t still = -1;      // a local page's kept still depth, while something moves over it
+        uint64_t crossed = 0;    // the plan serial something last moved over it
+        bool moved = false;      // what moves over it is not in it as it is now
+        bool pure = false;       // it holds no mover
+        uint64_t needed = 0;    // the newest plan serial whose requests named it
         uint64_t base = 0;       // the plan serial it was a base page of (setSeen)
         bool occupied = false;   // a clipmap slot: (x, y) is in its level's window
         bool drawn = false;
@@ -330,6 +341,7 @@ private:
     };
     struct Rect {
         int map, mip, x, y, w, h;
+        ShadowPart part = ShadowPart::All;
     };
 
     int localFirst(int slot) const { return config_.levels * SP_LEVEL_ENTRIES + slot * SP_LOCAL_ENTRIES; }
@@ -384,7 +396,17 @@ private:
     bool neededNow(const Entry& e) const {
         return (e.needed != 0 && e.needed + 1 >= newestRequest_) || e.base == serial_;
     }
+    /// Holds depth that is not as it would be drawn now.
+    static bool stale(const Entry& e) { return e.dirty || e.moved; }
     int allocate();
+    /// A physical page for entry `i` (kept from eviction while the frame
+    /// allocates), -1 when there is none.
+    int allocateFor(int i);
+    void freePage(int32_t& page);
+    /// How drawn page `i` that something moved over is drawn: Over its still
+    /// depth, Still to have that, or All where the pool has no page for it.
+    /// Nothing to draw (its still depth is the page again): false.
+    bool overPart(int i, ShadowPart& part);
     void viewMatrix(const Map& m, const Rect& r, ShadowViewPlan& v) const;
     /// `v`'s matrices and size: map `m`'s (mip's) texels [x0, x1) x [y0, y1).
     void cropView(const Map& m, int mip, double x0, double y0, double x1, double y1, ShadowViewPlan& v) const;

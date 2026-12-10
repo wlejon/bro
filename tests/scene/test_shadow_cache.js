@@ -12,7 +12,8 @@
 //     changes; a light's move redraws its own.
 //   - What moves every frame (a skinned caster) is drawn into the sun's
 //     moving cascades each frame, never by redrawing the sun's pages; a
-//     spot light's pages a moving caster touches are redrawn as it moves.
+//     spot or point light's pages a moving caster touches have it drawn
+//     into them as it moves, over the still depth they keep.
 
 function diffCount(a, b, tol) {
     if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
@@ -305,6 +306,45 @@ if (!probe.scene) {
         assert(redrawn > 0 && moving === 0,
             `a still hook bound again redraws its pages in place (drawn ${redrawn}, moving ${moving})`);
         dropScene(s);
+    }
+
+    // =====================================================================
+    // Section 5: a lamp's pages something moves over keep their still depth,
+    // what moves drawn over it alone. Each frame of it shows what the scene
+    // does built anew with the ball there.
+    // =====================================================================
+    {
+        const build = (x) => {
+            const s = freshScene(160), scn = s.scene;
+            scn.setCamera({ fov: 50, near: 0.1, far: 60, position: [0, 9, 7], target: [0, 0, 0], up: [0, 1, 0] });
+            scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.8, 0.8, 1], position: [0, -0.5, 0], scale: [12, 1, 12] });
+            for (const z of [-2, 2]) scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.5, 0.3, 1], position: [1, 0.6, z], scale: [0.5, 1.2, 0.5] });
+            const lamp = scn.createLight({ type: 'point', position: [0, 3.5, 0], range: 14, intensity: 60 });
+            lamp.castsShadow = true;
+            const ball = scn.createMesh({ mesh: Mesh.sphere(0.4), color: [0.3, 0.5, 0.9, 1], position: [x, 1.2, 1] });
+            return { ...s, scn, ball };
+        };
+        const at = (f) => -2 + 0.25 * f, moved = build(at(0));
+        assert(settle(moved.scn) > 0, 'the lamp settles');
+        const frames = [];
+        for (let f = 1; f <= 12; ++f) {
+            moved.ball.x = at(f);
+            frames.push(moved.scn.captureFrame());
+            assert(moved.scn.cullStats().shadowPagesDrawn > 0, 'the ball is drawn into the lamp\'s pages');
+        }
+        // (The second draws the still depth aside, the page as it was a frame longer.)
+        for (const f of [1, 3, 5, 12]) {
+            const anew = build(at(f));
+            assert(settle(anew.scn) > 0, 'built anew it settles');
+            const off = diffCount(frames[f - 1], anew.scn.captureFrame(), 6);
+            assert(off === 0, `frame ${f} of the ball shows its shadow and the posts' as they are (${off} px off)`);
+            dropScene(anew);
+        }
+        // It stops: in the still depth again, nothing drawn once settled.
+        for (let i = 0; i < 40; ++i) moved.scn.captureFrame();
+        assert(settle(moved.scn) > 0, 'at rest it settles');
+        assert(diffCount(frames[11], moved.scn.captureFrame(), 6) === 0, 'and its shadow is where it was');
+        dropScene(moved);
     }
 
     console.log('shadow cache tests passed');

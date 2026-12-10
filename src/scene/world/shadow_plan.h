@@ -59,6 +59,11 @@ enum class ShadowPlants : uint8_t { None, Swaying, All };
 /// atlas, sampled there): what sways, or a cascade of what moves.
 enum class ShadowViewKind : uint8_t { Pages, Sway, Moving };
 
+/// Which of its casters a view of a local light's pages draws: all of them;
+/// those that hold still alone (a page's kept still depth); or what moves
+/// alone, over that depth copied in (ShadowPlan::copyIn).
+enum class ShadowPart : uint8_t { All, Still, Over };
+
 /// A view drawn this frame: a rect of a map's pages and their border, or a
 /// moving map.
 struct ShadowViewPlan {
@@ -68,6 +73,7 @@ struct ShadowViewPlan {
     ShadowViewKind kind = ShadowViewKind::Pages;
     bool sun = false;            // of the sun's clipmap (not a local light's map)
     ShadowPlants plants = ShadowPlants::None;   // the swaying plants' casters that go in
+    ShadowPart part = ShadowPart::All;          // a local light's pages': what goes in
     int scratchX = 0, scratchY = 0;   // the rect's first texel in its target (the scratch target, the moving atlas)
     int texelsW = 0, texelsH = 0;     // its size
     bromath::Mat4 relViewProj;   // relative to ShadowPlan::origin, cropped to the bordered rect
@@ -78,8 +84,8 @@ struct ShadowViewPlan {
 };
 
 /// How a caster casts: still (in the pages' cached depth), moving (in the
-/// sun's moving cascades, drawn every frame; a local light's pages it
-/// touches are redrawn each frame it moves), swaying (in the sun's moving
+/// sun's moving cascades, drawn every frame; into the local lights' pages it
+/// touches each frame it moves, over their kept still depth), swaying (in the sun's moving
 /// map of what sways, which the sway level and finer read, and the cached
 /// depth of the coarser levels, where its sway hides under the filter),
 /// settling (come to rest and back in the cached depth, and in the moving
@@ -104,9 +110,11 @@ inline bool shadowCastsInto(const ShadowViewPlan& v, ShadowMotion motion, Shadow
     case ShadowViewKind::Sway: return range == ShadowRange::Near || (range == ShadowRange::All && motion == ShadowMotion::Swaying);
     case ShadowViewKind::Pages: break;
     }
-    // A local light's pages: all but the far stand-ins (what moves redraws
-    // the pages it touches each frame).
-    if (!v.sun) return range != ShadowRange::Far;
+    // A local light's pages: all but the far stand-ins, or the part of them
+    // the view is of.
+    if (!v.sun)
+        return range != ShadowRange::Far &&
+               (v.part == ShadowPart::All || (v.part == ShadowPart::Over) == (motion == ShadowMotion::Moving));
     switch (range) {
     case ShadowRange::Near: return false;
     case ShadowRange::Far: return v.plants == ShadowPlants::All;
@@ -188,6 +196,9 @@ struct ShadowPlan {
     int viewCount = 0;
     ShadowViewPlan views[SP_MAX_VIEWS + SP_MOVING_MAPS];
     std::vector<ShadowPageCopy> copyOut;
+    // The still depth what moves is drawn over, from the pool into the
+    // scratch target before the views are drawn (ShadowPart::Over).
+    std::vector<ShadowPageCopy> copyIn;
     uint32_t staticPages = 0;    // pages the static views redraw (the world service's jobs)
     uint32_t plantPages = 0;     // of them, in views every plant draws into (ShadowPlants::All)
     double stillUnits = 0.0;     // the others' views' cost (shadowViewUnits, summed)

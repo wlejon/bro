@@ -106,9 +106,50 @@ int ShadowPages::allocate() {
     }
     if (best < 0) return -1;
     release(owner_[static_cast<size_t>(best)]);
-    free_.pop_back();   // (release gave it back)
+    best = free_.back();   // (release gave it back, and its still depth's)
+    free_.pop_back();
     ++stats_.evicted;
     return best;
+}
+
+int ShadowPages::allocateFor(int i) {
+    Entry& e = entries_[static_cast<size_t>(i)];
+    e.fresh = true;
+    touched_.push_back(i);
+    const int p = allocate();
+    if (p >= 0) owner_[static_cast<size_t>(p)] = i;
+    else e.fresh = false;
+    return p;
+}
+
+bool ShadowPages::overPart(int i, ShadowPart& part) {
+    Entry& e = entries_[static_cast<size_t>(i)];
+    if (e.crossed != serial_ && (e.pure || e.still >= 0)) {
+        // Nothing is over it now: its still depth is the page.
+        if (!e.pure) {
+            freePage(e.physical);
+            std::swap(e.physical, e.still);
+        }
+        e.pure = true;
+        e.moved = false;
+        return false;
+    }
+    part = ShadowPart::All;
+    if (e.still >= 0) {
+        part = ShadowPart::Over;
+    } else if (const int p = allocateFor(i); p >= 0) {
+        if (e.pure) {
+            // What was there before it came is the still depth.
+            e.still = e.physical;
+            e.physical = p;
+            e.drawn = false;
+            part = ShadowPart::Over;
+        } else {
+            e.still = p;
+            part = ShadowPart::Still;
+        }
+    }
+    return true;
 }
 
 void ShadowPages::grant(std::span<const uint64_t> keys) { granted_.insert(granted_.end(), keys.begin(), keys.end()); }
@@ -161,6 +202,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     out.scratchSize = config_.scratchSize;
     out.viewCount = 0;
     out.copyOut.clear();
+    out.copyIn.clear();
     out.staticPages = 0;
     out.plantPages = 0;
     out.stillUnits = 0.0;
@@ -217,19 +259,19 @@ void ShadowPages::plan(ShadowPlan& out) {
     // a page waits), then the world service's grants of last frame still
     // wanted, each with a physical page.
     std::vector<int> drawPages;
-    std::vector<uint8_t> chosen(entries_.size(), 0);
+    std::vector<uint8_t> chosen(entries_.size(), 0);   // 1 + its ShadowPart
     int mip = 0;
     // A stale needed page is redrawn now too, while staleNow allows (finest
     // first): it shows a caster where it no longer is, not merely a coarser
     // texel. (The clipmap built shows nothing: its pages wait for grants.)
     std::vector<uint64_t> keys;
-    int stale = 0;
+    int staleNow = 0;
     for (size_t i = 0; i < static_cast<size_t>(clipFirst(true)); ++i) {
         const Entry& e = entries_[i];
-        if (e.base == serial_ && (!e.drawn || e.dirty)) keys.push_back(i);
-        else if (e.drawn && e.dirty && neededNow(e) && stale < config_.staleNow) {
+        if (e.base == serial_ && (!e.drawn || stale(e))) keys.push_back(i);
+        else if (e.drawn && stale(e) && neededNow(e) && staleNow < config_.staleNow) {
             keys.push_back(i);
-            ++stale;
+            ++staleNow;
         }
     }
     // (A frame that granted all that was wanted could have drawn more.)
@@ -244,26 +286,23 @@ void ShadowPages::plan(ShadowPlan& out) {
         if (key >= entries_.size()) continue;
         const int i = static_cast<int>(key);
         Entry& e = entries_[key];
-        if (chosen[key] || !e.occupied || mapOfEntry(i, mip) < 0 || !neededNow(e) || (e.drawn && !e.dirty)) continue;
+        if (chosen[key] || !e.occupied || mapOfEntry(i, mip) < 0 || !neededNow(e) || (e.drawn && !stale(e))) continue;
+        // (Only what moves over it changed: that alone is drawn.)
+        ShadowPart part = ShadowPart::All;
+        if (e.drawn && !e.dirty && !overPart(i, part)) continue;
+        if (part == ShadowPart::All) freePage(e.still);
         if (e.physical < 0) {
-            e.fresh = true;   // (kept from eviction while the frame allocates)
-            touched_.push_back(i);
-            const int p = allocate();
-            if (p < 0) {
-                e.fresh = false;
-                continue;
-            }
-            e.physical = p;
-            owner_[static_cast<size_t>(p)] = i;
+            e.physical = allocateFor(i);
+            if (e.physical < 0) continue;
             e.drawn = false;
         }
-        chosen[key] = 1;
+        chosen[key] = static_cast<uint8_t>(1 + static_cast<int>(part));
         drawPages.push_back(i);
     }
     if (requiredKeys == keys.size()) requiredPages = drawPages.size();
     granted_.clear();
 
-    // Rects: a group a (map, mip, class), each its grid's cells covered
+    // Rects: a group a (map, mip, class, part), each its grid's cells covered
     // exactly, coarser blocks where the frame's views run out. The classes,
     // in the order they are packed: the pages required now (base, stale),
     // then the world service's grants (a grant that waits shows a coarser
@@ -272,6 +311,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     struct Group {
         int map, mip, n;
         int cls;
+        ShadowPart part;
         std::vector<uint8_t> grid;
         std::vector<int> rects;
         int block = 1;
@@ -296,11 +336,12 @@ void ShadowPages::plan(ShadowPlan& out) {
         for (size_t k = 0; k < count; ++k) {
             int map, m, x, y, n;
             cellOf(pages[k], map, m, x, y, n);
+            const ShadowPart part = static_cast<ShadowPart>(chosen[static_cast<size_t>(pages[k])] - 1);
             Group* g = nullptr;
             for (Group& h : groups)
-                if (h.map == map && h.mip == m && h.cls == cls) g = &h;
+                if (h.map == map && h.mip == m && h.cls == cls && h.part == part) g = &h;
             if (!g) {
-                groups.push_back({map, m, n, cls, std::vector<uint8_t>(static_cast<size_t>(n) * n, 0), {}, 1});
+                groups.push_back({map, m, n, cls, part, std::vector<uint8_t>(static_cast<size_t>(n) * n, 0), {}, 1});
                 g = &groups.back();
             }
             g->grid[static_cast<size_t>(y) * n + x] = 1;
@@ -331,7 +372,7 @@ void ShadowPages::plan(ShadowPlan& out) {
     std::vector<Rect> rects[2];
     for (const Group& g : groups)
         for (size_t k = 0; k + 3 < g.rects.size(); k += 4)
-            rects[g.cls].push_back({g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3]});
+            rects[g.cls].push_back({g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.part});
     const auto tallFirst = [](const Rect& a, const Rect& b) { return a.h > b.h; };
     for (auto& rs : rects) std::stable_sort(rs.begin(), rs.end(), tallFirst);
     std::vector<uint8_t> inView(entries_.size(), 0);
@@ -361,6 +402,7 @@ void ShadowPages::plan(ShadowPlan& out) {
         v.w = r.w;
         v.h = r.h;
         v.kind = ShadowViewKind::Pages;
+        v.part = r.part;
         v.sun = m.kind == SP_KIND_CLIPMAP;
         v.scratchX = shelfX;
         v.scratchY = shelfY;
@@ -382,12 +424,14 @@ void ShadowPages::plan(ShadowPlan& out) {
                 else
                     i = m.first + SP_LOCAL_MIP_FIRST(r.mip) + y * n + x;
                 Entry& e = entries_[static_cast<size_t>(i)];
-                if (!chosen[static_cast<size_t>(i)] || inView[static_cast<size_t>(i)]) continue;
+                if (chosen[static_cast<size_t>(i)] != 1 + static_cast<int>(r.part) || inView[static_cast<size_t>(i)]) continue;
                 inView[static_cast<size_t>(i)] = 1;
                 ShadowPageCopy c;
                 c.scratchX = v.scratchX + (x - r.x) * SP_PAGE;
                 c.scratchY = v.scratchY + (y - r.y) * SP_PAGE;
-                c.physical = e.physical;
+                c.physical = e.still;
+                if (r.part == ShadowPart::Over) out.copyIn.push_back(c);
+                if (r.part != ShadowPart::Still) c.physical = e.physical;
                 c.plants = v.plants == ShadowPlants::All;
                 ++out.staticPages;
                 out.plantPages += c.plants;
@@ -401,12 +445,20 @@ void ShadowPages::plan(ShadowPlan& out) {
     for (const Rect& r : rects[kGranted]) place(r);
     stats_.views = static_cast<uint32_t>(out.viewCount);
     // A page granted and not drawn gives its physical page back if it had
-    // nothing in it.
+    // nothing in it, and the one it was to have its still depth in.
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
         if (inView[static_cast<size_t>(i)]) continue;
         e.fresh = false;
-        if (!e.drawn) release(i);
+        if (chosen[static_cast<size_t>(i)] == 1 + static_cast<int>(ShadowPart::Still)) {
+            freePage(e.still);
+        } else if (!e.drawn && e.still >= 0) {
+            freePage(e.physical);
+            std::swap(e.physical, e.still);
+            e.drawn = true;
+        } else if (!e.drawn) {
+            release(i);
+        }
     }
     // The moving maps, after the views of pages.
     planMoving(out);
@@ -416,12 +468,15 @@ void ShadowPages::plan(ShadowPlan& out) {
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
         if (!inView[static_cast<size_t>(i)]) continue;
-        e.fresh = !e.drawn;
-        touched_.push_back(i);
-        e.drawn = true;
-        e.dirty = false;
         drawnNow_.push_back(i);
         ++stats_.drawn;
+        // (Its still depth alone: what moves goes in over it next frame.)
+        e.fresh = !e.drawn;
+        if (chosen[static_cast<size_t>(i)] == 1 + static_cast<int>(ShadowPart::Still)) continue;
+        touched_.push_back(i);
+        e.drawn = true;
+        e.dirty = e.moved = false;
+        e.pure = e.crossed != serial_;
     }
     for (const Map& m : maps_) {
         if (m.next) continue;
@@ -431,7 +486,7 @@ void ShadowPages::plan(ShadowPlan& out) {
             const bool needed = neededNow(e);
             stats_.needed += needed;
             // (A stale page no one needs is not sampled: a coarser one is.)
-            if (!e.drawn || e.physical < 0 || (e.dirty && !needed)) continue;
+            if (!e.drawn || e.physical < 0 || (stale(e) && !needed)) continue;
             out.table[static_cast<size_t>(i)] = SP_RESIDENT | static_cast<uint32_t>(e.physical);
             stats_.resident += needed;
         }
@@ -453,7 +508,7 @@ void ShadowPages::plan(ShadowPlan& out) {
         const int count = clip ? SP_LEVEL_ENTRIES : SP_LOCAL_ENTRIES;
         for (int i = m.first; i < m.first + count; ++i) {
             const Entry& e = entries_[static_cast<size_t>(i)];
-            if (!neededNow(e) || (e.drawn && !e.dirty)) continue;
+            if (!neededNow(e) || (e.drawn && !stale(e))) continue;
             int level = clip ? m.level : 0;
             if (!clip) mapOfEntry(i, level);
             const int top = clip ? config_.levels - 1 : SP_LOCAL_MIPS - 1;

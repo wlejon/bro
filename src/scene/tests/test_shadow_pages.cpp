@@ -613,32 +613,65 @@ void testLocalMaps() {
     p.plan(plan);
     check(!p.entry(fine).dirty && !p.entry(top).dirty && plan.staticPages == 2,
           "a light that moves redraws its pages, the frame it moves");
-    // Something moving over page (1, 1) of its finest mip: that page is
-    // redrawn the frame it moves, with it in it, the rest left alone.
-    p.beginFrame({0.0f, 0.0f, 0.0f});
-    p.setSun(downSun());
-    p.addLocal(spot);
-    p.addDynamic({{-0.7f, 0.6f, -1.0f}, {-0.6f, 0.7f, 1.0f}});
-    p.endLights();
-    p.request(p.serial(), bitsOf(p, {top, fine}));
-    p.plan(plan);
-    check(!p.entry(fine).dirty && plan.staticPages == 1 && p.stats().drawn == 1,
-          "what moves redraws the local pages it touches each frame it moves");
+    // Something moving over page (1, 1) of its finest mip and the coarsest
+    // mip's one: it alone is drawn into them each frame, over the depth they
+    // held before it came. (The finest is drawn first of the two.)
+    const int held = p.entry(fine).physical;
+    const auto lit = [&](bool moves, bool changed) {
+        p.beginFrame({0.0f, 0.0f, 0.0f});
+        p.setSun(downSun());
+        p.addLocal(spot);
+        const bromath::AABB3 box{{-1.2f, 0.6f, -1.0f}, {-1.1f, 0.7f, 1.0f}};   // (the light is half a unit over)
+        if (moves) p.addDynamic(box);
+        p.endLights();
+        if (changed) p.invalidate(box);
+        p.request(p.serial(), bitsOf(p, {top, fine}));
+        p.plan(plan);
+    };
+    const auto part = [&] {
+        for (int v = 0; v < plan.viewCount; ++v)
+            if (!plan.views[v].sun) return plan.views[v].part;
+        return ShadowPart::All;
+    };
+    for (int f = 0; f < 3; ++f) {
+        lit(true, false);
+        check(!p.entry(fine).dirty && plan.staticPages == 2 && p.stats().drawn == 2 && part() == ShadowPart::Over,
+              "what moves is drawn into the local pages it touches each frame it moves");
+        check(plan.copyIn.size() == 2 && plan.copyIn[0].physical == held && plan.copyOut.size() == 2 &&
+                  plan.copyOut[0].physical == p.entry(fine).physical && p.entry(fine).physical != held,
+              "over the depth it held before it came, kept");
+    }
+    ShadowViewPlan over, still;
+    over.part = ShadowPart::Over;
+    still.part = ShadowPart::Still;
+    check(shadowCastsInto(over, ShadowMotion::Moving, ShadowRange::All) &&
+              !shadowCastsInto(over, ShadowMotion::Still, ShadowRange::All) &&
+              !shadowCastsInto(over, ShadowMotion::Swaying, ShadowRange::Near) &&
+              !shadowCastsInto(still, ShadowMotion::Moving, ShadowRange::All) &&
+              shadowCastsInto(still, ShadowMotion::Settling, ShadowRange::All) &&
+              shadowCastsInto(still, ShadowMotion::Swaying, ShadowRange::Near),
+          "what moves, and what holds still");
     bool pagesOnly = true;
     for (int v = 0; v < plan.viewCount; ++v)
         if (!plan.views[v].sun) pagesOnly = pagesOnly && plan.views[v].kind == ShadowViewKind::Pages;
     check(pagesOnly, "a local light has no moving maps: its pages take what moves");
-    // It moves off: the page it left is redrawn once without it.
+    // It moves off: the depth kept is the page again, nothing drawn.
     for (int f = 0; f < 2; ++f) {
-        p.beginFrame({0.0f, 0.0f, 0.0f});
-        p.setSun(downSun());
-        p.addLocal(spot);
-        p.endLights();
-        p.request(p.serial(), bitsOf(p, {top, fine}));
-        p.plan(plan);
-        check(plan.staticPages == (f == 0 ? 1 : 0), f == 0 ? "what moved off a local page is taken out of it"
-                                                           : "and the page holds from then on");
+        lit(false, false);
+        check(plan.staticPages == 0 && p.entry(fine).physical == held && !p.entry(fine).dirty,
+              "what moved off a local page is out of it, and the page holds from then on");
     }
+    // Something that holds still changes under what moves: drawn whole, then
+    // its still depth once, then what moves alone again.
+    lit(true, true);
+    check(plan.staticPages == 2 && part() == ShadowPart::All && plan.copyIn.empty(), "a change redraws it whole");
+    lit(true, false);
+    check(plan.staticPages == 2 && part() == ShadowPart::Still && plan.copyIn.empty() &&
+              plan.copyOut[0].physical != p.entry(fine).physical &&
+              (plan.table[static_cast<size_t>(fine)] & ~SP_RESIDENT) == static_cast<uint32_t>(p.entry(fine).physical),
+          "then its still depth is drawn aside, the page sampled as it was");
+    lit(true, false);
+    check(plan.staticPages == 2 && part() == ShadowPart::Over && plan.copyIn.size() == 2, "and what moves over it");
     // A frame without it gives its pages back.
     p.beginFrame({0.0f, 0.0f, 0.0f});
     p.setSun(downSun());

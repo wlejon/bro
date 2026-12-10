@@ -59,6 +59,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     auto voxelDag = std::make_unique<PassVoxelDag>();
     PassVoxelDag& voxelDagPass = *voxelDag;
     auto& drawCounts = static_cast<PassDrawCounts&>(graph_.add(std::make_unique<PassDrawCounts>()));
+    graph_.add(std::make_unique<PassShadowCopyIn>());
     graph_.add(std::make_unique<PassShadow>());
     // The voxel worlds cast into the same pages (their pools synced here
     // first, for the colour pass later the same frame).

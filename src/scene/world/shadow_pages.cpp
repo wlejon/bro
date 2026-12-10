@@ -116,7 +116,7 @@ ShadowPages::EntryView ShadowPages::entry(int index) const {
     v.y = e.y;
     v.physical = e.physical;
     v.drawn = e.drawn;
-    v.dirty = e.dirty;
+    v.dirty = stale(e);
     v.needed = neededNow(e);
     return v;
 }
@@ -166,13 +166,17 @@ void ShadowPages::beginFrame(const bromath::Vec3& eye, const std::array<double, 
 
 void ShadowPages::release(int index) {
     Entry& e = entries_[static_cast<size_t>(index)];
-    if (e.physical >= 0) {
-        owner_[static_cast<size_t>(e.physical)] = -1;
-        free_.push_back(e.physical);
-    }
-    e.physical = -1;
+    freePage(e.physical);
+    freePage(e.still);
     e.drawn = false;
-    e.dirty = false;
+    e.dirty = e.moved = e.pure = false;
+}
+
+void ShadowPages::freePage(int32_t& page) {
+    if (page < 0) return;
+    owner_[static_cast<size_t>(page)] = -1;
+    free_.push_back(page);
+    page = -1;
 }
 
 void ShadowPages::releaseMap(int first, int count) {
@@ -712,9 +716,11 @@ void ShadowPages::markDynamic() {
     for (const std::vector<ShadowWorldBox>* boxes : {&dynamic_, &dynamicWas_})
         for (const ShadowWorldBox& box : *boxes) {
             if (box.empty) continue;
-            forPages(toSceneBox(box), 1, 0, false, [this](int i) {
+            const bool now = boxes == &dynamic_;
+            forPages(toSceneBox(box), 1, 0, false, [this, now](int i) {
                 Entry& e = entries_[static_cast<size_t>(i)];
-                if (e.drawn) e.dirty = true;
+                if (e.drawn) e.moved = true;
+                if (now) e.crossed = serial_;
             });
         }
 }

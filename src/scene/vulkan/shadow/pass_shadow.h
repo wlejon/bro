@@ -11,8 +11,9 @@
 //  - a rect of pages redrawn into the cache (ShadowViewKind::Pages), into
 //    the scratch target (SceneShadowPages::scratch), cleared and drawn with
 //    what holds still (and what sways where its sway does not show; all of
-//    a local light's casters), then copied into the pool (PassShadowCopy),
-//    timed as the world service's span of shadow pages.
+//    a local light's casters, or what moves alone over the page's still
+//    depth, copied in first: PassShadowCopyIn), then copied into the pool
+//    (PassShadowCopy), timed as the world service's span of shadow pages.
 // Static, instanced (batched too), skinned and branch-tube casters (scatter
 // leaves only when they carry vegetation records), drawn by the shared
 // caster drawer (scene_caster_drawer.h: the colour pass's sways and custom

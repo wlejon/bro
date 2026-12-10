@@ -130,7 +130,7 @@ void PassShadow::record(SceneFrame& frame) {
             for (int v = 0; v < plan.viewCount; ++v) {
                 if (plan.views[v].kind != ShadowViewKind::Pages || (plan.views[v].plants == ShadowPlants::All) != plants)
                     continue;
-                clearView(v);
+                if (plan.views[v].part != ShadowPart::Over) clearView(v);   // (else its still depth is there)
                 drawView(frame, v);
             }
             if (stamped) frame.timer->endSpan(cmd, static_cast<uint32_t>(kind), false, units);

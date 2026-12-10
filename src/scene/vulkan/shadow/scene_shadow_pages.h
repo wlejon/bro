@@ -5,7 +5,8 @@
 //             of SP_STRIDE texels (a page and its border) in one D32 image,
 //             sampled through the lighting layout's compare sampler.
 //   scratch   the depth target the frame's views of pages are drawn into,
-//             each redrawn page then copied into the pool (pass_shadow_copy.h).
+//             each redrawn page then copied into the pool (pass_shadow_copy.h;
+//             the still depth of one only what moves is drawn into, in first).
 //   moving    the sun's moving maps (ShadowPlan::moving), 2 x 2 of them in
 //             one D32 image, cleared and drawn every frame and sampled
 //             through the lighting set's binding 15.
@@ -90,9 +91,9 @@ public:
 private:
     static constexpr int kRing = 4;
     static constexpr VkImageUsageFlags kPoolUsage =
-        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     static constexpr VkImageUsageFlags kScratchUsage =
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     static constexpr VkImageUsageFlags kMovingUsage =
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     struct Readback {
