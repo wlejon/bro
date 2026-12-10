@@ -56,19 +56,20 @@ bool PassVolume::setup(SceneGpu& gpu) {
     builder.addBinding(3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
     layout_ = fullscreen::layout(dev, setLayout_, 0);
-    // Each pass writes the frame-sized light and an R8 beside it: the latest
-    // frame and whether each pixel holds a march, the result and its march
-    // counts.
+    // Each pass writes the frame-sized light and an image beside it: the
+    // latest frame and what each pixel holds (real_), the result and its
+    // march counts.
     VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
-    const auto build = [&](const char* entry, const char* label) -> VkPipeline {
+    const auto build = [&](const char* entry, const char* label, VkFormat beside) -> VkPipeline {
         VkShaderModule fs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, entry);
         VkPipeline p = VK_NULL_HANDLE;
         if (vs && fs && layout_) {
             TargetFormat target = TargetFormat::colorOnly(SceneTargets::kHdrFormat);
-            target.color[1] = kCountFormat;
+            target.color[1] = beside;
             target.colorCount = 2;
             SceneVkPipelineBuilder b;
             b.setLabel(label)
@@ -84,8 +85,8 @@ bool PassVolume::setup(SceneGpu& gpu) {
         SceneVkShaderModule::destroy(dev, fs);
         return p;
     };
-    latest_ = build("volume_latest_frag", "volume latest");
-    resolve_ = build("volume_resolve_frag", "volume resolve");
+    latest_ = build("volume_latest_frag", "volume latest", kRealFormat);
+    resolve_ = build("volume_resolve_frag", "volume resolve", kCountFormat);
     SceneVkShaderModule::destroy(dev, vs);
     return resolve_ != VK_NULL_HANDLE && latest_ != VK_NULL_HANDLE;
 }
@@ -106,8 +107,11 @@ void PassVolume::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
     for (SceneVkImage* img : {&history_[0], &history_[1], &latestFrame_[0], &latestFrame_[1]})
         ok = ok && gpu.allocator.createImage(width, height, SceneTargets::kHdrFormat, usage,
                                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, *img);
-    for (SceneVkImage* img : {&counts_[0], &counts_[1], &real_[0], &real_[1]})
+    for (SceneVkImage* img : {&counts_[0], &counts_[1]})
         ok = ok && gpu.allocator.createImage(width, height, kCountFormat, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                             *img);
+    for (SceneVkImage* img : {&real_[0], &real_[1]})
+        ok = ok && gpu.allocator.createImage(width, height, kRealFormat, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                              *img);
     if (!ok) LOG_ERROR("PassVolume: Failed creating the %ux%u volume targets", width, height);
     haveHistory_ = false;
@@ -383,6 +387,7 @@ void PassVolume::record(SceneFrame& frame) {
     lw.writeBuffer(3, ubo.buffer, ubo.range, ubo.offset);
     lw.writeImage(4, real_[prev].view, sampler_);
     lw.writeImage(5, medium_.view, sampler_);
+    lw.writeImage(6, depth.view, frame.gpu.defaults.nearestSampler);
     lw.updateSet(device_->device(), latestSet);
     SceneVkImage& latest = latestFrame_[current_];
     SceneVkImage& real = real_[current_];
@@ -402,6 +407,7 @@ void PassVolume::record(SceneFrame& frame) {
     rw.writeBuffer(3, ubo.buffer, ubo.range, ubo.offset);
     rw.writeImage(4, counts_[prev].view, sampler_);
     rw.writeImage(5, medium_.view, sampler_);
+    rw.writeImage(6, real.view, sampler_);
     rw.updateSet(device_->device(), resolveSet);
     SceneVkImage& out = history_[current_];
     SceneVkImage& outCount = counts_[current_];
@@ -418,12 +424,12 @@ void PassVolume::record(SceneFrame& frame) {
     prevOrigin_ = origin;
 }
 
-void PassVolume::drawPair(VkCommandBuffer cmd, const SceneVkImage& light, const SceneVkImage& r8, VkPipeline pipeline,
+void PassVolume::drawPair(VkCommandBuffer cmd, const SceneVkImage& light, const SceneVkImage& beside, VkPipeline pipeline,
                           VkDescriptorSet set) {
     VkRenderingAttachmentInfo att[2]{};
     for (int i = 0; i < 2; ++i) {
         att[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        att[i].imageView = i == 0 ? light.view : r8.view;
+        att[i].imageView = i == 0 ? light.view : beside.view;
         att[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         att[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         att[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;

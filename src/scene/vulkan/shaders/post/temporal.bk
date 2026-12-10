@@ -7,7 +7,8 @@
 // adds them to what it held, found again where the surface there was last
 // render. What it held is kept to the colours the render has about it (a
 // box of their mean and spread), so what moved, changed or came into view
-// does not trail. Beside the colour it keeps how many samples' worth it
+// does not trail. Beside the colour it keeps how far off its surface was,
+// by which one come into the pixel is known, and how many samples' worth it
 // holds: a pixel come into view is the render's alone, and a sample that fell
 // far from it counts for little, so a render smaller than the output fills
 // it in over a few renders.
@@ -148,6 +149,21 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             let off = length(kept - h) / (length(dev) + 0.02);
             var worth: f32 = min(u_held.sample(uv).x, ubo.output.z);
             worth *= 1.0 - 0.5 * smoothstep(0.2, 2.0, off);
+            // And what another surface held is worth next to nothing: one
+            // that stands clear of every depth there was about it came into
+            // the pixel (a bird across the sky, and the sky where it was).
+            let olast = vec2<i32>(ubo.output.x as i32 - 1, ubo.output.y as i32 - 1);
+            let there = vec2<i32>((uv.x * ubo.output.x) as i32, (uv.y * ubo.output.y) as i32);
+            var dlo: f32 = 1e9;
+            var dhi: f32 = 0.0;
+            for (var j: i32 = -1; j <= 1; j += 1) {
+                for (var i: i32 = -1; i <= 1; i += 1) {
+                    let d = u_held.fetch(clamp(there + vec2<i32>(i, j), vec2<i32>(0), olast), 0).y;
+                    dlo = min(dlo, d);
+                    dhi = max(dhi, d);
+                }
+            }
+            if (depth > dhi * 1.5 + 1e-6 || depth * 1.5 + 1e-6 < dlo) { worth *= 0.1; }
             let mine = max(near_weight, 0.04);
             color = (kept * worth + now.xyz * mine) / (worth + mine);
             alpha = (clamp(before.w, 0.0, 1.0) * worth + now.w * mine) / (worth + mine);
@@ -155,5 +171,5 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
         }
     }
     set_frag_output(0, vec4<f32>(min(lit(max(rgb_of(color), vec3<f32>(0.0)), e), vec3<f32>(64000.0)), alpha));
-    set_frag_output(1, vec4<f32>(held, 0.0, 0.0, 0.0));
+    set_frag_output(1, vec4<f32>(held, depth, 0.0, 0.0));
 }

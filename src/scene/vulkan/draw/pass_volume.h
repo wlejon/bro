@@ -128,15 +128,18 @@ private:
     static constexpr VkFormat kCountFormat = VK_FORMAT_R8_UNORM;
     // Every pixel's newest march at the frame's size (post/postfx.bk
     // volume_latest_frag), this render's and last render's, and beside each
-    // whether the pixel holds one (1) or what stands in for it (0).
+    // whether the pixel holds one (x: 1) or what stands in for it (0), the
+    // scene's depth there (y), and whether what stands there came into the
+    // pixel since last render (z: 1), its march held being another's.
     SceneVkImage latestFrame_[2];
     SceneVkImage real_[2];
+    static constexpr VkFormat kRealFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     VkPipeline latest_ = VK_NULL_HANDLE;
     // Every image above, for making and releasing them together.
     std::array<SceneVkImage*, 10> images();
-    // A full-frame pass of `pipeline` with `set` into `light` and the R8
+    // A full-frame pass of `pipeline` with `set` into `light` and the
     // image beside it (both in COLOR_ATTACHMENT_OPTIMAL).
-    void drawPair(VkCommandBuffer cmd, const SceneVkImage& light, const SceneVkImage& r8, VkPipeline pipeline,
+    void drawPair(VkCommandBuffer cmd, const SceneVkImage& light, const SceneVkImage& beside, VkPipeline pipeline,
                   VkDescriptorSet set);
     uint32_t current_ = 0;
     VkSampler sampler_ = VK_NULL_HANDLE;

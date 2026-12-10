@@ -747,6 +747,32 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     return own;
 }
 
+// How alike two depths of the scene are (reversed, 0 the sky), 1 the same to
+// 0 far apart: a march sees the medium to the surface at its pixel, and
+// tells nothing of a pixel whose surface stands elsewhere.
+fn volume_alike(a: f32, b: f32) -> f32 {
+    let r = (min(a, b) + 1e-7) / (max(a, b) + 1e-7);
+    return r * r * r * r;
+}
+
+// Whether the surface at `depth` came into the pixel since last render
+// (a bird crossing the clouds, and the clouds where it was): it stands
+// clear of every depth last render had about uv.
+fn volume_came(u_real: sampler2d<vec4<f32>>, uv: vec2<f32>, depth: f32) -> bool {
+    let size = u_real.size(0);
+    let at = vec2<i32>((uv.x * (size.x as f32)) as i32, (uv.y * (size.y as f32)) as i32);
+    var lo: f32 = 1e9;
+    var hi: f32 = 0.0;
+    for (var y: i32 = -1; y <= 1; y += 1) {
+        for (var x: i32 = -1; x <= 1; x += 1) {
+            let d = u_real.fetch(clamp(at + vec2<i32>(x, y), vec2<i32>(0), size - vec2<i32>(1)), 0).y;
+            lo = min(lo, d);
+            hi = max(hi, d);
+        }
+    }
+    return depth > hi * 1.5 + 1e-6 || depth * 1.5 + 1e-6 < lo;
+}
+
 // 1. The latest frame: every pixel's newest march, and whether it is one
 // (1) or what stands in for one until its march comes round (0: the marches
 // about it, where nothing was in view). A pixel marched now takes its
@@ -763,7 +789,8 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     @binding(0, 1) u_depth: sampler2d<vec4<f32>>,
     @binding(0, 2) u_last: sampler2d<vec4<f32>>,
     @binding(0, 3) ubo: uniform<VolumeResolveUBO>,
-    @binding(0, 4) u_real: sampler2d<vec4<f32>>
+    @binding(0, 4) u_real: sampler2d<vec4<f32>>,
+    @binding(0, 6) u_scene_depth: sampler2d<f32>
 ) {
     let fc = frag_coord().xy;
     let px = vec2<i32>(fc.x as i32, fc.y as i32);
@@ -771,21 +798,20 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     let size = u_medium.size(0);
     let last = size - vec2<i32>(1);
     let q = volume_texel(px, o, last);
-    if (volume_own(px, o) > 0.5) {
-        set_frag_output(0, u_medium.fetch(q, 0));
-        set_frag_output(1, vec4<f32>(1.0, 0.0, 0.0, 0.0));
-        return;
-    }
+    let full_last = u_scene_depth.size(0) - vec2<i32>(1);
+    let stands = u_scene_depth.fetch(min(px, full_last), 0);
+    let own = volume_own(px, o) > 0.5;
     // Between the marches: t in texels (texel t's centre is t + 0.5).
     let t = (fc - ubo.interleave.xy - vec2<f32>(0.5, 0.5)) * 0.5;
-    let c = u_medium.sample((t + vec2<f32>(0.5, 0.5)) / vec2<f32>(size.x as f32, size.y as f32));
     if (ubo.eye_delta.w >= 1.0) {
+        let c = own ? u_medium.fetch(q, 0)
+                    : u_medium.sample((t + vec2<f32>(0.5, 0.5)) / vec2<f32>(size.x as f32, size.y as f32));
         set_frag_output(0, c);
-        set_frag_output(1, vec4<f32>(0.0));
+        set_frag_output(1, vec4<f32>(select(own, 1.0, 0.0), stands, 0.0, 0.0));
         return;
     }
-    var lo: vec4<f32> = c;
-    var hi: vec4<f32> = c;
+    var lo: vec4<f32> = vec4<f32>(1e9);
+    var hi: vec4<f32> = vec4<f32>(-1e9);
     var depth: f32 = u_depth.fetch(q, 0).x;
     for (var y: i32 = -1; y <= 1; y += 1) {
         for (var x: i32 = -1; x <= 1; x += 1) {
@@ -799,11 +825,31 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
         }
     }
     let r = volume_reproject(in_uv, depth, ubo.inv_view_proj, ubo.prev_view_proj, ubo.eye_delta.xyz);
+    let came = r.z > 0.5 && volume_came(u_real, r.xy, stands);
+    if (own) {
+        set_frag_output(0, u_medium.fetch(q, 0));
+        set_frag_output(1, vec4<f32>(1.0, stands, select(came, 1.0, 0.0), 0.0));
+        return;
+    }
     // What it held must be a march (the pixels it is found between all held
-    // one), else it stands in again.
-    if (r.z < 0.5 || u_real.sample(r.xy).x < 0.99) {
-        set_frag_output(0, c);
-        set_frag_output(1, vec4<f32>(0.0));
+    // one) to the surface that stands there now, else the marches about it
+    // stand in, those to a surface as far off as its own.
+    if (r.z < 0.5 || came || u_real.sample(r.xy).x < 0.99) {
+        let base = vec2<i32>(floor(t.x) as i32, floor(t.y) as i32);
+        let f = t - vec2<f32>(base.x as f32, base.y as f32);
+        var sum: vec4<f32> = vec4<f32>(0.0);
+        var weight: f32 = 0.0;
+        for (var j: i32 = 0; j <= 1; j += 1) {
+            for (var i: i32 = 0; i <= 1; i += 1) {
+                let k = clamp(base + vec2<i32>(i, j), vec2<i32>(0), last);
+                let there = u_scene_depth.fetch(min(2 * k + o, full_last), 0);
+                let w = (mix(1.0 - f.x, f.x, i as f32) * mix(1.0 - f.y, f.y, j as f32) + 1e-3) * (volume_alike(stands, there) + 1e-4);
+                sum += u_medium.fetch(k, 0) * w;
+                weight += w;
+            }
+        }
+        set_frag_output(0, sum / weight);
+        set_frag_output(1, vec4<f32>(0.0, stands, select(came, 1.0, 0.0), 0.0));
         return;
     }
     let full = vec2<f32>(u_last.size(0).x as f32, u_last.size(0).y as f32);
@@ -819,7 +865,11 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
             let k = clamp(base + vec2<i32>(i, j), vec2<i32>(0), last);
             let at = vec2<f32>((2 * k.x + o.x) as f32, (2 * k.y + o.y) as f32) + vec2<f32>(0.5, 0.5);
             let uv_k = r.xy + (at - fc) / full;
-            let w = mix(1.0 - f.x, f.x, i as f32) * mix(1.0 - f.y, f.y, j as f32) * step(0.99, u_real.sample(uv_k).x);
+            // (And to the same surface both times, the pixel's own.)
+            let held = u_real.sample(uv_k);
+            let there = u_scene_depth.fetch(min(2 * k + o, full_last), 0);
+            let w = mix(1.0 - f.x, f.x, i as f32) * mix(1.0 - f.y, f.y, j as f32) * step(0.99, held.x) *
+                    step(0.2, volume_alike(there, held.y)) * step(0.05, volume_alike(there, stands));
             delta = delta + (u_medium.fetch(k, 0) - u_last.sample(uv_k)) * w;
             weight = weight + w;
         }
@@ -828,7 +878,7 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     let moved = length((r.xy - in_uv) * full);
     l = mix(l, clamp(l, lo, hi), clamp(moved, 0.0, 1.0));
     set_frag_output(0, vec4<f32>(max(l.xyz, vec3<f32>(0.0)), clamp(l.w, 0.0, 1.0)));
-    set_frag_output(1, vec4<f32>(1.0, 0.0, 0.0, 0.0));
+    set_frag_output(1, vec4<f32>(1.0, stands, 0.0, 0.0));
 }
 
 // 2. The result: last render's, found again where the medium's depth
@@ -851,11 +901,15 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     @binding(0, 2) u_history: sampler2d<vec4<f32>>,
     @binding(0, 3) ubo: uniform<VolumeResolveUBO>,
     @binding(0, 4) u_count: sampler2d<vec4<f32>>,
-    @binding(0, 5) u_medium: sampler2d<vec4<f32>>
+    @binding(0, 5) u_medium: sampler2d<vec4<f32>>,
+    @binding(0, 6) u_real: sampler2d<vec4<f32>>
 ) {
     let fc = frag_coord().xy;
     let px = vec2<i32>(fc.x as i32, fc.y as i32);
     let o = vec2<i32>(ubo.interleave.x as i32, ubo.interleave.y as i32);
+    // (x: the surface's depth there; y: it came there since last render.)
+    let stands = u_real.fetch(px, 0).yz;
+    let full_last = u_real.size(0) - vec2<i32>(1);
     let dlast = u_depth.size(0) - vec2<i32>(1);
     let q = volume_texel(px, o, dlast);
     let own = volume_own(px, o);
@@ -866,6 +920,7 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     var lo: vec4<f32> = c;
     var hi: vec4<f32> = c;
     var sum: vec4<f32> = vec4<f32>(0.0);
+    var shares: f32 = 0.0;
     var depth: f32 = u_depth.fetch(q, 0).x;
     for (var y: i32 = -1; y <= 1; y += 1) {
         for (var x: i32 = -1; x <= 1; x += 1) {
@@ -873,13 +928,19 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
             let s = u_medium.fetch(n, 0);
             lo = min(lo, s);
             hi = max(hi, s);
-            sum = sum + s;
+            // (Of what came into the pixel, the marches to it alone.)
+            var w: f32 = 1.0;
+            if (stands.y > 0.5) {
+                w = volume_alike(stands.x, u_real.fetch(min(2 * n + o, full_last), 0).y) + 1e-4;
+            }
+            sum = sum + s * w;
+            shares += w;
             if (depth <= 0.0) {
                 depth = u_depth.fetch(n, 0).x;
             }
         }
     }
-    let mean = sum / 9.0;
+    let mean = sum / shares;
     // With no history: a marched pixel's first march, leaning on the mean;
     // any other what stands in for it.
     var marches: f32 = own;
@@ -891,7 +952,7 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
     if (ubo.eye_delta.w < 1.0) {
         r = volume_reproject(in_uv, depth, ubo.inv_view_proj, ubo.prev_view_proj, ubo.eye_delta.xyz);
     }
-    if (r.z < 0.5) {
+    if (r.z < 0.5 || stands.y > 0.5) {
         set_frag_output(0, first);
         set_frag_output(1, vec4<f32>(marches / 16.0, 0.0, 0.0, 0.0));
         return;
