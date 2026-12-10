@@ -64,6 +64,10 @@ fn in_view(k: i32) -> vec4<f32> {
         return gone;
     }
     let s = k * 4;
+    // (A radius below 0: a place with no instance in it.)
+    if (spheres[s + 3] < 0.0) {
+        return gone;
+    }
     let lc = vec3<f32>(spheres[s], spheres[s + 1], spheres[s + 2]);
     let c = vec3<f32>(dot(u.m0.xyz, lc) + u.m0.w, dot(u.m1.xyz, lc) + u.m1.w, dot(u.m2.xyz, lc) + u.m2.w);
     let r = spheres[s + 3] * u.s.x;

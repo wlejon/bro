@@ -602,6 +602,25 @@ const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generatio
     return &e;
 }
 
+const SceneVkBuffer* SceneGpuResources::countingIds(size_t count) {
+    if (countingIds_.size >= count * sizeof(uint32_t) && countingIds_.buffer != VK_NULL_HANDLE) return &countingIds_;
+    allocator_.destroyBuffer(countingIds_);
+    count = std::max<size_t>(count + count / 2, 1024);
+    const VkDeviceSize bytes = count * sizeof(uint32_t);
+    if (!allocator_.createBuffer(bytes,
+                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, countingIds_) ||
+        !allocator_.stageAndUploadBuffer(countingIds_.buffer, bytes, 0, [count](uint8_t* p) {
+            auto* o = reinterpret_cast<uint32_t*>(p);
+            for (size_t i = 0; i < count; ++i) o[i] = static_cast<uint32_t>(i);
+        })) {
+        allocator_.destroyBuffer(countingIds_);
+        return nullptr;
+    }
+    return &countingIds_;
+}
+
 const SceneVkBuffer* SceneGpuResources::autoInstanceSpheres(uint32_t id, uint64_t instanceGen, uint64_t boundsGen,
                                                             const bromath::AABB3& localBounds, const float* rows,
                                                             size_t count) {
@@ -680,6 +699,7 @@ void SceneGpuResources::cleanup() {
     skins_.clear();
     for (auto& [k, g] : instances_) { allocator_.destroyBuffer(g.rows); allocator_.destroyBuffer(g.ids); }
     instances_.clear();
+    allocator_.destroyBuffer(countingIds_);
     for (auto& [k, s] : autoSpheres_) allocator_.destroyBuffer(s.buffer);
     autoSpheres_.clear();
     for (auto& [id, slots] : userTextures_) {

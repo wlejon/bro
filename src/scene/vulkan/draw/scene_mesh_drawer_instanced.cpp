@@ -16,13 +16,19 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
     if (count == 0) return;
 
     // Upload or reuse the node's instance rows and 0..N-1 IDs once across all LOD draws.
-    const GpuInstances* held = frame.gpu.resources.instances(
+    const GpuInstances* held = node.instanceRowsBuffer() ? nullptr : frame.gpu.resources.instances(
         node.id(), node.instanceGeneration(), node.instanceData().data(), count, node.instanceData().size() / 16);
     VkBuffer rowsBuf = VK_NULL_HANDLE;
     VkDeviceSize rowsOff = 0;
     VkBuffer idsBuf = VK_NULL_HANDLE;
     VkDeviceSize idsOff = 0;
-    if (held) {
+    const render::ComputeBuffer* written = node.instanceRowsBuffer().get();
+    if (written) {
+        const SceneVkBuffer* ids = frame.gpu.resources.countingIds(count);
+        if (!ids || !written->buffer()) return;
+        rowsBuf = written->buffer();
+        idsBuf = ids->buffer;
+    } else if (held) {
         rowsBuf = held->rows.buffer;
         idsBuf = held->ids.buffer;
     } else {
@@ -51,7 +57,8 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
     const SceneVkBuffer* autoSpheres = nullptr;
     if (!userSpheres || !userSpheres->buffer()) {
         userSpheres = nullptr;
-        autoSpheres = frame.gpu.resources.autoInstanceSpheres(
+        // (Rows a kernel wrote have none but the spheres it wrote with them.)
+        if (!written) autoSpheres =frame.gpu.resources.autoInstanceSpheres(
             node.id(), node.instanceGeneration(), node.lodUnionGeneration(), node.effectiveLocalBounds(),
             node.instanceData().data(), count);
     }

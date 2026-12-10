@@ -663,11 +663,18 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     // upload memory.
     static constexpr float kIdentityRow[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1};
     const size_t rowCount = batched ? 1 : count;
-    const GpuInstances* held = batched ? nullptr
+    const render::ComputeBuffer* written = node.instanceRowsBuffer().get();
+    const GpuInstances* held = batched || written ? nullptr
         : frame.gpu.resources.instances(node.id(), node.instanceGeneration(), node.instanceData().data(), rowCount,
                                            node.instanceData().size() / 16);
     render::UploadSlice rows{};
-    if (held) {
+    const SceneVkBuffer* counting = nullptr;
+    if (written) {
+        counting = frame.gpu.resources.countingIds(rowCount);
+        rows.buffer = written->buffer();
+        rows.offset = 0;
+        if (!counting || !rows.buffer) return false;
+    } else if (held) {
         rows.buffer = held->rows.buffer;
         rows.offset = 0;
     } else {
@@ -697,8 +704,8 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instances = rows.buffer;
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
-    if (out.kind == MeshKind::Instanced && held) {
-        out.instanceIds = held->ids.buffer;
+    if (out.kind == MeshKind::Instanced && (held || counting)) {
+        out.instanceIds = held ? held->ids.buffer : counting->buffer;
         out.instanceIdOffset = 0;
     } else if (out.kind == MeshKind::Instanced) {
         // Each row's own index, 0..n-1 (a culled view draws its survivors').

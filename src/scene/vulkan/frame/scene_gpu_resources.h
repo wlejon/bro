@@ -124,6 +124,10 @@ public:
     const GpuInstances* instances(uint32_t id, uint64_t generation, const float* rows, size_t count, size_t held);
     static constexpr uint32_t kInstancesStable = 3;
 
+    /// Indices 0, 1, 2 ... on the GPU, at least `count` of them: the ids of
+    /// rows a kernel wrote (InstancedMeshNode::setInstanceRows). Null: no memory.
+    const SceneVkBuffer* countingIds(size_t count);
+
     /// Node-space bounding spheres (`[cx, cy, cz, radius]` per instance)
     /// auto-computed from `localBounds` and `rows` for multi-LOD instanced
     /// nodes without explicit `setInstanceCullSpheres`. Rebuilt whenever
@@ -205,6 +209,7 @@ private:
     std::map<uint64_t, Texture> textures_;
     std::unordered_map<uint32_t, Skin> skins_;
     std::unordered_map<uint32_t, GpuInstances> instances_;
+    SceneVkBuffer countingIds_;
     std::unordered_map<uint32_t, AutoSpheres> autoSpheres_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, UserTexture>> userTextures_;
     std::unordered_map<const uint8_t*, Texture> shadeMaps_;

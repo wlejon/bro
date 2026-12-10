@@ -116,11 +116,25 @@ void InstancedMeshNode::instancesChanged() {
 void InstancedMeshNode::setInstances(const float* data, size_t count) {
     instanceData_.assign(data, data + count * 16);
     instanceCount_ = count;
+    rowsBuffer_.reset();
+    instancesChanged();
+}
+
+void InstancedMeshNode::setInstanceRows(std::shared_ptr<render::ComputeBuffer> buffer, size_t count) {
+    if (!buffer) count = 0;
+    if (buffer && buffer == rowsBuffer_ && count == instanceCount_) {
+        bumpEditGeneration();
+        return;
+    }
+    rowsBuffer_ = std::move(buffer);
+    instanceData_.clear();
+    instanceCount_ = count;
     instancesChanged();
 }
 
 void InstancedMeshNode::setInstanceCount(size_t count) {
     if (count == instanceCount_) return;
+    rowsBuffer_.reset();
     const size_t held = instanceData_.size() / 16;
     if (count > held) {
         static constexpr float kDefault[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1};
@@ -396,7 +410,7 @@ bool InstancedMeshNode::computeWorldInstanceBounds(float outMin[3], float outMax
         outMax[0] = wb.max.x; outMax[1] = wb.max.y; outMax[2] = wb.max.z;
         return true;
     }
-    if ((mesh_.empty() && lods_.empty()) || instanceCount_ == 0) return false;
+    if ((mesh_.empty() && lods_.empty()) || instanceCount_ == 0 || rowsBuffer_) return false;
 
     // Node-space union of all instance-transformed mesh bounds. O(instances),
     // so it's cached and only rebuilt when the mesh or instance buffer

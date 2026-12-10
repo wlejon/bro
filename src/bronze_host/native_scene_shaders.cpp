@@ -655,6 +655,26 @@ Value nodeSetInstanceCountBuffer(Value self, std::span<const Value> args) {
     return self;
 }
 
+Value nodeSetInstanceRows(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    auto* m = static_cast<scene::InstancedMeshNode*>(n);
+    const Value bufV = args.empty() ? ev::undefined() : args[0];
+    if (ev::isNull(bufV) || ev::isUndefined(bufV)) {
+        m->setInstanceRows(nullptr, 0);
+        return self;
+    }
+    std::shared_ptr<bro::render::ComputeBuffer> buffer = computeBufferOf(bufV);
+    if (!buffer) return ev::throwTypeError("setInstanceRows: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+    constexpr double kRowBytes = 16 * sizeof(float);
+    const double held = std::floor(static_cast<double>(buffer->size()) / kRowBytes);
+    const double count = args.size() > 1 && !ev::isUndefined(args[1]) ? ev::toDouble(args[1]) : held;
+    if (!(count >= 0.0 && count <= held && count == std::floor(count)))
+        return ev::throwRangeError("setInstanceRows: the count is past the rows the buffer holds (64 bytes a row)");
+    m->setInstanceRows(std::move(buffer), static_cast<size_t>(count));
+    return self;
+}
+
 Value nodeSetInstanceCullSpheres(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
@@ -756,6 +776,7 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     });
     sn.rawMethod("setShaderBuffer", 2, nodeSetShaderBuffer);
     sn.rawMethod("setInstanceCountBuffer", 2, nodeSetInstanceCountBuffer);
+    sn.rawMethod("setInstanceRows", 2, nodeSetInstanceRows);
     sn.rawMethod("setInstanceCullSpheres", 2, nodeSetInstanceCullSpheres);
     sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
     sn.rawMethod("setCullBounds", 2, nodeSetCullBounds);

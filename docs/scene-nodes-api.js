@@ -1271,8 +1271,38 @@ class SceneNode {
   setInstanceCountBuffer(buffer, index) {}
 
   /**
+   * InstancedMesh: draw the rows a kernel wrote, read on the GPU each frame
+   * with nothing read back: 16 floats a row, as `instances` has them (three
+   * rows of the transform, then the colour). For more detail than is worth
+   * laying down from JS, or keeping for a whole world: a kernel lays the
+   * stones, grass or litter of the cells about the eye, and lays a cell
+   * again when another takes its place. Give it setInstanceCullSpheres with
+   * the spheres the same kernel writes (a radius below 0 marks a row with
+   * nothing in it), which is what culls the rows view by view and picks each
+   * one's level in a LOD chain, and setCullBounds, the box they all lie in:
+   * without it the node is never culled and casts no shadow. A raycast does
+   * not meet them.
+   *
+   * The same buffer and count set again say its rows were rewritten: with
+   * editBoxes of where, a still caster redraws only the shadow pages there.
+   * setInstances goes back to rows given; `null` leaves no instances.
+   *
+   * @param {KernelBuffer|null} buffer
+   * @param {number} [count] - rows drawn (default: all the buffer holds).
+   * @returns {SceneNode}
+   * @example
+   *   const rows = bro.kernel.createBuffer(64 * N), spheres = bro.kernel.createBuffer(16 * N);
+   *   strew.dispatch(N, rows, spheres, eyeX, eyeZ);
+   *   stones.setInstanceRows(rows, N);
+   *   stones.setInstanceCullSpheres(spheres);
+   *   stones.setCullBounds([-40, -2, -40], [40, 2, 40]);
+   */
+  setInstanceRows(buffer, count) {}
+
+  /**
    * InstancedMesh: each instance's sphere, read on the GPU each frame: four
-   * floats an instance in row order (centre x, y, z in node space, radius).
+   * floats an instance in row order (centre x, y, z in node space, radius;
+   * a radius below 0 is an instance that is not drawn).
    * The camera and every shadow view the node casts into draw only the
    * instances whose sphere reaches them: a frame's first pass compacts
    * each view's instances (their rows, and their own indices: a vertex

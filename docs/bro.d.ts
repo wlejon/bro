@@ -2932,6 +2932,7 @@ declare class SceneNode {
   setInstanceCount(...args: any[]): any;
   setInstanceCountBuffer(...args: any[]): any;
   setInstanceCullSpheres(...args: any[]): any;
+  setInstanceRows(...args: any[]): any;
   setInstanceTransform(...args: any[]): any;
   setInstances(...args: any[]): any;
   setInstancesFromTransforms(...args: any[]): any;

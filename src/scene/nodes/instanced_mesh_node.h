@@ -93,6 +93,16 @@ public:
     /// the GPU); rows never held are identity, white.
     void setInstanceCount(size_t count);
 
+    /// Draw `count` rows out of a kernel's buffer (the canonical layout, 64
+    /// bytes a row), read on the GPU each frame: instances a kernel lays
+    /// down, nothing of them on the CPU (instanceData() is empty, a raycast
+    /// meets none, and the node's bounds are cullBounds(), without which it
+    /// is never culled and casts nothing). The same buffer and count again
+    /// is an edit: its rows were rewritten. setInstances goes back to rows
+    /// given; null leaves no instances.
+    void setInstanceRows(std::shared_ptr<render::ComputeBuffer> buffer, size_t count);
+    const std::shared_ptr<render::ComputeBuffer>& instanceRowsBuffer() const { return rowsBuffer_; }
+
     /// Replace one instance's 16-float record in place.
     void updateInstance(size_t i, const float* data16);
 
@@ -234,7 +244,7 @@ public:
     /// there is geometry to merge, and no custom shader overrides it. The
     /// renderer keys the atlas + vertex-colour-tint uniforms off this.
     bool renderingBatched() const {
-        return staticBatch_ && !customShader_ && instanceCount_ > 0 && !mesh_.empty();
+        return staticBatch_ && !customShader_ && !rowsBuffer_ && instanceCount_ > 0 && !mesh_.empty();
     }
     /// Atlas grid the current draw samples: 1x1 when batched (the cell is baked
     /// into the merged UVs so the shader must NOT remap), else the authored grid.
@@ -624,6 +634,7 @@ private:
     std::vector<float> instanceData_;
     uint64_t instanceGeneration_ = 1;
     size_t instanceCount_ = 0;
+    std::shared_ptr<render::ComputeBuffer> rowsBuffer_;    // setInstanceRows
     std::shared_ptr<render::ComputeBuffer> countBuffer_;   // setInstanceCountBuffer
     uint32_t countWord_ = 0;
     std::shared_ptr<render::ComputeBuffer> cullSpheres_;   // setInstanceCullSpheres

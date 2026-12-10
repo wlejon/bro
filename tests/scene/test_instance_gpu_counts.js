@@ -157,6 +157,47 @@ if (!probe.scene) {
         dropScene(s);
     }
 
+    // Rows a kernel buffer holds, with no hook: drawn where they say, in the
+    // colour they carry, and again when they are rewritten; a sphere with a
+    // radius below 0 leaves its row out; with a LOD chain too.
+    for (const chain of [false, true]) {
+        const s = freshScene(SIZE), say = chain ? 'a LOD chain of ' : '';
+        const tints = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]];
+        const given = (order) => new Float32Array(XS.flatMap((x, k) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, ...tints[order[k]], 1]));
+        const mesh = Mesh.box(), buf = bro.kernel.createBuffer(given([0, 1, 2, 3]));
+        const node = s.scene.createInstancedMesh({ mesh, capacity: 4, ...(chain ? { lods: [{ mesh, minDistance: 0, maxDistance: 3 }, { mesh, minDistance: 3, maxDistance: 0 }] } : {}) });
+        node.setShader({ module: `
+            module hook;
+            import mesh;
+            pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+                var out = s;
+                out.base_color = vec3<f32>(0.0);
+                out.emissive = v.instance_color.xyz;
+                return out;
+            }` });
+        node.setInstanceRows(buf, 4);
+        node.setCullBounds([-3, -1, -1], [3, 1, 1]);
+        const spheres = bro.kernel.createBuffer(new Float32Array(XS.flatMap((x) => [x, 0, 0, 0.9])));
+        node.setInstanceCullSpheres(spheres);
+        let got = seen(s.scene.captureFrame());
+        assert(got === all, `${say}rows from a buffer draw where they say: ${got}`);
+        buf.write(given([3, 2, 1, 0]));
+        node.setInstanceRows(buf, 4);
+        got = seen(s.scene.captureFrame());
+        assert(got === 'yellow blue green red', `${say}rows rewritten draw as they are now: ${got}`);
+        spheres.write(new Float32Array(XS.flatMap((x, k) => [x, 0, 0, k === 2 ? -1 : 0.9])));
+        got = seen(s.scene.captureFrame());
+        assert(got === 'yellow blue nothing red', `${say}a radius below 0 is no instance: ${got}`);
+        let threw = null;
+        try { node.setInstanceRows(buf, 5); } catch (e) { threw = e; }
+        assert(threw instanceof RangeError, 'a count past the buffer is refused: ' + (threw && threw.message));
+        node.setInstances(given([1, 1, 1, 1]));
+        node.setInstanceCullSpheres(null);
+        got = seen(s.scene.captureFrame());
+        assert(got === 'green green green green', `${say}setInstances goes back to rows given: ${got}`);
+        dropScene(s);
+    }
+
     // maxDistance: a sphere wholly past it from the eye is culled (the
     // spheres here 6, 16, 26 and 36 from the eye, all in view).
     {
