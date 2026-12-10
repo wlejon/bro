@@ -55,6 +55,8 @@ pub struct Lighting {
     // Rows of R^T mapping camera-relative world vectors into the bounce clipmap's
     // 6-DOF frame (identity when world-anchored).
     bounce_frame: array<vec4<f32>, 3>,
+    cover: vec4<f32>,          // cover_map's least corner, camera-relative, w 1 / its cell
+    cover_size: vec4<f32>,     // its cells a side, z its light's index + 1 (0: none)
     atm: atmosphere::Atmosphere,   // the atmosphere, atm.sun_dir.w on
 }
 
@@ -82,6 +84,8 @@ pub struct Lighting {
 // The bounce light's probes, BOUNCE_PROBE_WORDS vec4s a probe
 // (lighting/bounce.bk's bounce_probes writes them).
 @binding(1, 20) var bounce_probes: read_buffer<vec4<f32>>;
+// The share of the sun passed at each cell of its cover map (LightNode::Cover).
+@binding(1, 21) var cover_map: read_buffer<f32>;
 
 pub const BOUNCE_PROBES: i32 = 16;       // a level's probes a side
 pub const BOUNCE_PROBE_WORDS: i32 = 4;
@@ -200,11 +204,26 @@ pub fn sun_normal_offset() -> f32 {
     return select(first < 0, -1.0, lighting.shadow_maps[max(first, 0)].bias.y);
 }
 
+// The share of light i that its cover map (clouds) lets down to
+// camera-relative `pos`, the light lying toward `to`.
+pub fn light_cover(i: i32, pos: vec3<f32>, to: vec3<f32>) -> f32 {
+    let size = lighting.cover_size;
+    let rise = lighting.cover.y - pos.y;
+    if (size.z as i32 != i + 1 || rise <= 0.0 || to.y < 1e-3) { return 1.0; }
+    let g = (pos.xz + to.xz * (rise / to.y) - lighting.cover.xz) * lighting.cover.w - vec2<f32>(0.5);
+    if (g.x < 0.0 || g.y < 0.0 || g.x >= size.x - 1.0 || g.y >= size.y - 1.0) { return 1.0; }
+    let f = fract(g);
+    let wide = size.x as i32;
+    let at = (g.y as i32) * wide + (g.x as i32);
+    return mix(mix(cover_map[at], cover_map[at + 1], f.x), mix(cover_map[at + wide], cover_map[at + wide + 1], f.x), f.y);
+}
+
 pub fn sun_light(pos: vec3<f32>) -> vec3<f32> {
     let i = sun_index();
     if (i < 0) { return vec3<f32>(0.0); }
-    let c = lighting.lights[i].color;
-    let base = c.xyz * c.w;
+    let light = lighting.lights[i];
+    let c = light.color;
+    let base = c.xyz * (c.w * light_cover(i, pos, -light.direction.xyz));
     return select(atmosphere_on() && i == (lighting.atm.ground.w as i32), base * sun_transmittance(pos), base);
 }
 
@@ -793,7 +812,7 @@ pub fn direct_light_split(s: Surface) -> Direct {
         let l = ld.l;
         let light_dist = ld.dist;
 
-        var radiance: vec3<f32> = light.color.xyz * light.color.w * ld.atten;
+        var radiance: vec3<f32> = light.color.xyz * (light.color.w * ld.atten * light_cover(i, s.position, l));
         if atmosphere_on() && i == (lighting.atm.ground.w as i32) {
             radiance *= sun_transmittance(s.position);
         }

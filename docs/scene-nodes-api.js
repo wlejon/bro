@@ -878,6 +878,28 @@ class SceneNode {
   setShaderTexture(name, opts) {}
 
   /**
+   * LightNode, directional: what lies over the scene between the light and
+   * the ground, clouds above all, as a map of the share of the light passed
+   * (0 to 1). `buffer` (a KernelBuffer, as a kernel leaves it) holds
+   * width * height floats, rows along +z, lying level at the world height
+   * `altitude` (m) with `origin` ([x, z], world) its least corner and `cell`
+   * metres a cell. Each surface, each step of a volume (`volume::sun_light`)
+   * and the bounce light look it up along the light, bilinearly, so its
+   * shadows lean as the light does; what stands over `altitude`, and what
+   * the light reaches past the map's edge, has the whole light. The
+   * exposure's meter does not count it: a passing shadow darkens the picture.
+   * Clouds on the wind need only their `origin` moved on: call again with
+   * the same buffer. One light of a scene has a cover, the first directional
+   * one with a map. `null` takes it off. Returns the node.
+   *
+   * @param {{buffer: KernelBuffer, width: number, height: number, cell: number, origin: Array<number>, altitude: number}|null} cover
+   * @returns {SceneNode}
+   * @example
+   * sun.setLightCover({ buffer: shade, width: 512, height: 512, cell: 16, origin: [eye[0] - 4096, eye[2] - 4096], altitude: 1200 });
+   */
+  setLightCover(cover) {}
+
+  /**
    * Bind a KernelBuffer (bro.kernel.createBuffer, or one a kernel's dispatch
    * returned) to a `@binding(4, 14..23) var name: read_buffer<T>;` declaration
    * of the custom shader module; null unbinds. The shaders read it in place on

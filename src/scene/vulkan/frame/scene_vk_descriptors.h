@@ -141,6 +141,8 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float bounce[4];        // x = the bounce light's intensity (0: none), y = its levels (SceneBounce)
     alignas(16) float bounceLevels[8][4];   // by level: window corner + probe spacing; least probe's storage index
     alignas(16) float bounceFrame[3][4];    // rows of R^T mapping world -> bounce frame (identity when world-anchored)
+    alignas(16) float cover[4];       // the sun's cover map (LightNode::cover): xyz = its least corner, camera-relative, w = 1 / its cell
+    alignas(16) float coverSize[4];   // x, y = its cells a side, z = its light's index + 1 (0: no map)
     AtmosphereGpu atm;                 // the atmosphere (sunDir[3] = 1 when on)
 };
 static_assert(sizeof(SceneLightUniform) == 80 && sizeof(SceneShadowMapUniform) == 112);

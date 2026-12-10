@@ -1,5 +1,6 @@
 #include "scene/vulkan/lighting/scene_lighting.h"
 
+#include "render/vulkan_compute.h"
 #include "scene/depth_policy.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/light_node.h"
@@ -49,6 +50,16 @@ void setLight(SceneLightUniform& out, const LightNode& l, const bromath::Vec3& e
     out.shadow[1] = std::cos(l.outerAngle());
     out.shadow[2] = -1.0f;
     out.shadowReach[1] = l.kind() == LightNode::Kind::Directional ? 0.0f : l.radius();
+}
+
+// The index of the frame's light with a cover map (LightNode::cover): the
+// first directional one with one (-1: none).
+int coveredLight(const SceneRenderer& renderer) {
+    const std::vector<LightNode*>& lights = renderer.frameLights();
+    const int count = std::min(static_cast<int>(lights.size()), kSceneMaxLights);
+    for (int i = 0; i < count; ++i)
+        if (lights[i]->kind() == LightNode::Kind::Directional && lights[i]->cover().buffer) return i;
+    return -1;
 }
 
 }  // namespace
@@ -178,7 +189,24 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
         bounceRT[2][0] * relAbs[0] + bounceRT[2][1] * relAbs[1] + bounceRT[2][2] * relAbs[2],
     };
     gpu.bounce.fillLighting(light, bounceEye, renderer.bounceIntensity());
+    if (const int i = coveredLight(renderer); i >= 0 && gpu.sunCover.buffer != VK_NULL_HANDLE) {
+        const LightNode::Cover& c = lights[i]->cover();
+        light.cover[0] = static_cast<float>(c.origin[0] - view.origin[0] - static_cast<double>(eye.x));
+        light.cover[1] = static_cast<float>(c.altitude - view.origin[1] - static_cast<double>(eye.y));
+        light.cover[2] = static_cast<float>(c.origin[1] - view.origin[2] - static_cast<double>(eye.z));
+        light.cover[3] = 1.0f / c.cell;
+        light.coverSize[0] = static_cast<float>(c.width);
+        light.coverSize[1] = static_cast<float>(c.height);
+        light.coverSize[2] = static_cast<float>(i + 1);
+    }
     return light;
+}
+
+VkDescriptorBufferInfo sunCoverBuffer(const SceneRenderer& renderer) {
+    const int i = coveredLight(renderer);
+    if (i < 0) return {};
+    const render::ComputeBuffer& b = *renderer.frameLights()[i]->cover().buffer;
+    return {b.buffer(), 0, b.size()};
 }
 
 void writeCameraSet(SceneFrame& frame) {
@@ -324,6 +352,8 @@ VkDescriptorSet writeLightingSet(SceneGpu& gpu, const SceneLightingUniforms& uni
     } else {
         writer.writeBuffer(20, fallback.buffer, fallback.range, fallback.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     }
+    const VkDescriptorBufferInfo cover = pick(gpu.sunCover);
+    writer.writeBuffer(21, cover.buffer, cover.range, cover.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.updateSet(gpu.device.device(), set);
     return set;
 }

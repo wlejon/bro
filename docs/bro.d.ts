@@ -2939,6 +2939,7 @@ declare class SceneNode {
   setInstances(...args: any[]): any;
   setInstancesFromTransforms(...args: any[]): any;
   setLayerWeight(...args: any[]): any;
+  setLightCover(...args: any[]): any;
   setLodMeshes(...args: any[]): any;
   setMaterial(...args: any[]): any;
   setPosition(...args: any[]): any;

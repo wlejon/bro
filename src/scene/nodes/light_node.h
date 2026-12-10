@@ -2,6 +2,12 @@
 
 #include "scene/scene_node.h"
 
+#include <memory>
+
+namespace bro::render {
+class ComputeBuffer;
+}
+
 namespace bro::scene {
 
 /// A light source in the scene graph. LightNodes do not produce geometry;
@@ -92,7 +98,23 @@ public:
     float shadowDistance() const { return shadowDistance_; }
     void setShadowDistance(float d) { shadowDistance_ = d > 0.0f ? d : 0.0f; }
 
+    /// What is over the scene between a directional light and the ground
+    /// (clouds): the share of its light passed at each cell of a map lying
+    /// level at `altitude`, looked up along the light. Past the map's edge,
+    /// and over its altitude, all of it passes.
+    struct Cover {
+        std::shared_ptr<render::ComputeBuffer> buffer;   // width * height floats, rows along z
+        int width = 0;
+        int height = 0;
+        float cell = 1.0f;                  // metres a cell
+        double origin[2] = {0.0, 0.0};      // the world x, z of the map's least corner
+        double altitude = 0.0;              // the world y it lies at
+    };
+    const Cover& cover() const { return cover_; }
+    void setCover(Cover c) { cover_ = std::move(c); }
+
 private:
+    Cover cover_;
     Kind kind_ = Kind::Directional;
     bromath::Vec3 direction_{0.0f, -1.0f, 0.0f};
     bromath::Vec3 color_{1.0f, 1.0f, 1.0f};

@@ -105,6 +105,8 @@ VkDescriptorSetLayout SceneVkDescriptorLayoutBuilder::createLightingLayout(VkDev
     builder.addBinding(19, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
     // The bounce light's probes (SceneBounce).
     builder.addBinding(20, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
+    // The sun's cover map (SceneGpu::sunCover).
+    builder.addBinding(21, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages);
     return builder.build(device);
 }
 

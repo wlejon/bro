@@ -2,7 +2,9 @@
 // ReflectionProbe, GaussianSplat, and worldAnchor members on SceneNode.
 
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_values.h"
+#include "render/vulkan_compute.h"
 #include "scene/nodes/decal_node.h"
 #include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/html_node.h"
@@ -39,6 +41,36 @@ void bindNodeFloatProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name
                 (static_cast<NodeT*>(n)->*SetFn)(static_cast<float>(ev::toDouble(args[0])));
             return ev::undefined();
         });
+}
+
+// setLightCover({buffer, width, height, cell, origin, altitude}): a
+// directional light's cover map (scene::LightNode::Cover); null takes it off.
+Value nodeSetLightCover(Value self, std::span<const Value> args) {
+    const ev::Persistent selfP(self);
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::Light) return self;
+    scene::LightNode::Cover cover;
+    if (!args.empty() && ev::isObject(args[0])) {
+        const ev::Persistent opts(args[0]);
+        auto number = [&](const char* k) { return ev::toDouble(ev::getProperty(opts.get(), k)); };
+        cover.buffer = computeBufferOf(ev::getProperty(opts.get(), "buffer"));
+        if (!cover.buffer)
+            return ev::throwTypeError("setLightCover: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+        cover.width = satCast<int>(number("width"));
+        cover.height = satCast<int>(number("height"));
+        cover.cell = static_cast<float>(number("cell"));
+        cover.altitude = number("altitude");
+        const ev::Persistent origin(ev::getProperty(opts.get(), "origin"));
+        if (!ev::isObject(origin.get())) return ev::throwTypeError("setLightCover: origin is [x, z]");
+        for (uint32_t i = 0; i < 2; ++i) cover.origin[i] = ev::toDouble(ev::getElement(origin.get(), i));
+        if (cover.width < 2 || cover.height < 2 || !(cover.cell > 0.0f) || !std::isfinite(cover.altitude) ||
+            !std::isfinite(cover.origin[0]) || !std::isfinite(cover.origin[1]))
+            return ev::throwRangeError("setLightCover: width and height are at least 2, cell over 0, the rest finite");
+        if (cover.buffer->size() < static_cast<uint64_t>(cover.width) * static_cast<uint64_t>(cover.height) * sizeof(float))
+            return ev::throwRangeError("setLightCover: the buffer is smaller than width * height floats");
+    }
+    if (auto* node = unwrapSceneNode(selfP.get())) static_cast<scene::LightNode*>(node)->setCover(std::move(cover));
+    return selfP.get();
 }
 
 void emitPacked(scene::Particles3DNode* pn, const double* d) {
@@ -393,6 +425,7 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                       &scene::LightNode::shadowNormalBias, &scene::LightNode::setShadowNormalBias>(sn, "shadowNormalBias", 0.03);
     bindNodeFloatProp<scene::LightNode, scene::SceneNode::Type::Light,
                       &scene::LightNode::shadowDistance, &scene::LightNode::setShadowDistance>(sn, "shadowDistance", 0.0);
+    sn.rawMethod("setLightCover", 1, nodeSetLightCover);
 
     // HtmlNode
     sn.rawMethod("setHtml", 1, [](Value self, std::span<const Value> args) -> Value {

@@ -64,6 +64,8 @@ struct SceneGpu {
     SceneDeferredLight& deferred;
     SceneLayers& layers;
     SceneBounce& bounce;
+    /// The sun's cover map (LightNode::cover), this frame's (none: null).
+    VkDescriptorBufferInfo sunCover{};
 };
 
 struct SceneFrame {

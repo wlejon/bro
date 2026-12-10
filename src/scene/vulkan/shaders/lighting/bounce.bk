@@ -244,7 +244,7 @@ fn bounce_relight() {
         let sun_l = lighting::lighting.lights[sun];
         let cos_l = max(dot(wn, normalize(-sun_l.direction.xyz)), 0.0);
         if (cos_l > 0.0) {
-            var sl = sun_l.color.xyz * sun_l.color.w;
+            var sl = sun_l.color.xyz * (sun_l.color.w * lighting::light_cover(sun, wpos, -sun_l.direction.xyz));
             if (lighting::atmosphere_on() && sun == (lighting::lighting.atm.ground.w as i32)) {
                 sl *= lighting::sun_transmittance(wpos);
             }

@@ -188,6 +188,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     environment_.update(gpu_, cmd, renderer);
     atmosphere_.beginFrame(frame);
     clock.step("frame setup");
+    gpu_.sunCover = sunCoverBuffer(renderer);
     frame.lighting = sceneLighting(renderer, gpu_, frame.view);
     writeCameraSet(frame);
     frame.ssao = renderer.ssaoEnabled();

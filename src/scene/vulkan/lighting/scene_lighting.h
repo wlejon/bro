@@ -35,6 +35,10 @@ namespace bro::scene::vk {
 /// (camera-relative rendering, scene_view.h).
 SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGpu& gpu, const SceneView& view);
 
+/// The cover map of the frame's covered light (LightNode::cover), for
+/// SceneGpu::sunCover before sceneLighting(); null when no light has one.
+VkDescriptorBufferInfo sunCoverBuffer(const SceneRenderer& renderer);
+
 /// The sun's moving maps as the lit shaders read them (SceneLightingUniforms::
 /// shadowMoving): each its level (-1: none), first texel in its level's
 /// window and side.
