@@ -447,12 +447,13 @@ void PassVolume::drawPair(VkCommandBuffer cmd, const SceneVkImage& light, const 
 bool PassVolumeComposite::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     VkDevice dev = gpu.device.device();
-    setLayout_ = fullscreen::samplerSetLayout(dev, 1);
+    setLayout_ = fullscreen::samplerSetLayout(dev, 2);
     if (!setLayout_) return false;
     layout_ = fullscreen::layout(dev, setLayout_, 0);
     vs_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
     fs_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "volume_composite_frag");
-    return layout_ && vs_ && fs_;
+    fsSky_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "volume_composite_sky_frag");
+    return layout_ && vs_ && fs_ && fsSky_;
 }
 
 void PassVolumeComposite::cleanup(SceneGpu& gpu) {
@@ -460,7 +461,8 @@ void PassVolumeComposite::cleanup(SceneGpu& gpu) {
     pipelines_.destroy(gpu.device);
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
-    vs_ = fs_ = VK_NULL_HANDLE;
+    SceneVkShaderModule::destroy(dev, fsSky_);
+    vs_ = fs_ = fsSky_ = VK_NULL_HANDLE;
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
@@ -471,12 +473,23 @@ bool PassVolumeComposite::active(const SceneFrame& frame) const {
     return volumes_.active(frame);
 }
 
-void PassVolumeComposite::declare(const SceneFrame&, PassIO& io) const {
+void PassVolumeComposite::declare(const SceneFrame& frame, PassIO& io) const {
+    io.sample(frame.gpu.targets.depthSnapshot);
     io.hdr();
 }
 
 void PassVolumeComposite::record(SceneFrame& frame) {
-    VkPipeline pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
+    if (!frame.gpu.targets.msaa()) {
+        draw(frame, Over::All);
+        return;
+    }
+    draw(frame, Over::Surfaces);
+    draw(frame, Over::Sky);
+}
+
+void PassVolumeComposite::draw(SceneFrame& frame, Over over) {
+    const bool sky = over == Over::Sky;
+    VkPipeline pipeline = pipelines_.get(static_cast<uint32_t>(over), frame.hdrTarget, [&] {
         // Over the scene: dst * transmittance (the source alpha) + the
         // volumes' light; the scene's alpha is kept.
         VkPipelineColorBlendAttachmentState blend{};
@@ -491,14 +504,20 @@ void PassVolumeComposite::record(SceneFrame& frame) {
                                VK_COLOR_COMPONENT_A_BIT;
         SceneVkPipelineBuilder b;
         b.setLabel("volume box")
-         .setShaderStages(vs_, fs_, "postfx_vert", "volume_composite_frag")
+         .setShaderStages(vs_, sky ? fsSky_ : fs_, "postfx_vert",
+                          sky ? "volume_composite_sky_frag" : "volume_composite_frag")
          .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
          .setPolygonMode(VK_POLYGON_MODE_FILL)
          .setCullMode(VK_CULL_MODE_NONE)
          .setTarget(frame.hdrTarget)
          .disableBlending(frame.hdrTarget.colorCount)
-         .setColorBlendAttachment(0, blend)
-         .disableDepthTest();
+         .setColorBlendAttachment(0, blend);
+        // (Drawn at the far plane, which the sky's samples alone still hold.)
+        if (over == Over::All) {
+            b.disableDepthTest();
+        } else {
+            b.enableDepthTest(false, sky ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_NOT_EQUAL);
+        }
         return b.build(device_->device(), layout_);
     });
     if (!pipeline) return;
@@ -506,6 +525,7 @@ void PassVolumeComposite::record(SceneFrame& frame) {
     if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, volumes_.result().view, volumes_.sampler());
+    writer.writeImage(1, frame.gpu.targets.depthSnapshot.view, frame.gpu.defaults.nearestSampler);
     writer.updateSet(device_->device(), set);
     bindScenePipeline(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);

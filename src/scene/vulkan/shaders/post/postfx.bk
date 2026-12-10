@@ -10,6 +10,7 @@
 //  - ssr_frag:              screen-space reflection ray march + binary refinement
 //  - volume_resolve_frag:   the volumes' interleaved marches + reprojected history, neighbourhood clamped
 //  - volume_composite_frag: volume composite over the HDR scene target
+//  - volume_composite_sky_frag: the same over the sky's samples, with MSAA
 
 struct TonemapPush {
     gamma: f32,
@@ -229,10 +230,12 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
 // Sight by the rods (the Purkinje shift): one colourless signal that takes
 // little from red and most from blue-green, shown in the blue an eye reads
 // it as, its luminance on white the cones' own. What is bright enough in the
-// exposed picture for the cones (a lamp, the moon) keeps its colour.
+// exposed picture for the cones (a lamp, the moon) keeps its colour, and what
+// is bright in red sooner: the rods hardly see it, so what a fire lights
+// stays warm where the moonlight beside it has gone grey.
 fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
     let rods = dot(c, vec3<f32>(0.05, 0.6, 0.35));
-    let cones = smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z)));
+    let cones = max(smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z))), smoothstep(0.03, 0.4, c.x - rods));
     return mix(c, vec3<f32>(0.72, 1.03, 1.52) * rods, night * (1.0 - cones));
 }
 
@@ -886,6 +889,43 @@ fn volume_own(px: vec2<i32>, o: vec2<i32>) -> f32 {
 ) {
     let fc = frag_coord().xy;
     let v = u_volumes.fetch(vec2<i32>(fc.x as i32, fc.y as i32), 0);
+    if (v.w >= 1.0 && max(v.x, max(v.y, v.z)) <= 0.0) {
+        discard_fragment();
+    }
+    set_frag_output(0, vec4<f32>(v.xyz, clamp(v.w, 0.0, 1.0)));
+}
+
+// With MSAA, over the samples of a pixel that see the sky. The volumes are
+// marched to the pixel's nearest sample, so where a surface covers part of
+// it the volumes hold what lies before that surface: its sky samples take
+// the volumes of the nearest pixel that is all sky.
+@fragment fn volume_composite_sky_frag(
+    @location(0) in_uv: vec2<f32>,
+    @binding(0, 0) u_volumes: sampler2d<vec4<f32>>,
+    @binding(0, 1) u_scene_depth: sampler2d<f32>
+) {
+    let fc = frag_coord().xy;
+    let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    var at = px;
+    if (u_scene_depth.fetch(px, 0) > 0.0) {
+        let last = u_scene_depth.size(0) - vec2<i32>(1);
+        var found: bool = false;
+        for (var r: i32 = 1; r <= 16 && !found; r *= 2) {
+            for (var i: i32 = 0; i < 8; i += 1) {
+                // The ring's eight ways, the straight ones first.
+                let k = i % 4;
+                var d: vec2<i32> = vec2<i32>(k < 2 ? 0 : 1, k < 2 ? 1 : 0);
+                if (i >= 4) { d = vec2<i32>(1, k < 2 ? 1 : -1); }
+                let n = clamp(px + d * (k % 2 == 0 ? r : -r), vec2<i32>(0), last);
+                if (u_scene_depth.fetch(n, 0) <= 0.0) {
+                    at = n;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    let v = u_volumes.fetch(at, 0);
     if (v.w >= 1.0 && max(v.x, max(v.y, v.z)) <= 0.0) {
         discard_fragment();
     }

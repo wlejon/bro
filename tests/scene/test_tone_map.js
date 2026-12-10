@@ -41,7 +41,7 @@ if (!scene) {
     assert(cool[0] < mid[0] - 5 && cool[2] > mid[2] + 5, `3200 K cools it (${mid} -> ${cool})`);
     grey.destroy();
 
-    const dim = patch([0.2, 0.04, 0.02], 1);
+    const dim = patch([0.07, 0.014, 0.007], 1);
     scene.setToneMap({ mode: 'agx' });
     const red = center();
     scene.setToneMap({ mode: 'agx', nightVision: 1 });
@@ -49,6 +49,9 @@ if (!scene) {
     assert(red[0] > red[2] + 20 && rods[2] > rods[0], `nightVision takes a dim red to blue grey (${red} -> ${rods})`);
     assert(rods[0] + rods[1] + rods[2] < red[0] + red[1] + red[2], `and darkens it (${red} -> ${rods})`);
     dim.destroy();
+    const firelit = patch([0.35, 0.13, 0.03], 1), warm2 = center();
+    assert(warm2[0] > warm2[2] + 20, `what a fire lights stays warm (${warm2})`);
+    firelit.destroy();
     const lamp = patch([1, 0.3, 0.05], 6);
     const lit = center();
     scene.setToneMap({ mode: 'agx' });

@@ -154,6 +154,10 @@ private:
     std::array<double, 3> prevOrigin_{0.0, 0.0, 0.0};
 };
 
+/// The volumes over the scene's HDR colour. With MSAA a pixel's surface and
+/// sky samples each take their own: the sky's that of the sky beside them
+/// (volume_composite_sky_frag), so a silhouette against a cloud has no rim
+/// of the bare sky behind it.
 class PassVolumeComposite final : public ScenePass {
 public:
     explicit PassVolumeComposite(const PassVolume& volumes) : volumes_(volumes) {}
@@ -166,12 +170,18 @@ public:
     void cleanup(SceneGpu& gpu) override;
 
 private:
+    /// Which of a pixel's samples a draw lands on: every one, or (with MSAA)
+    /// those with a surface, or those of the sky.
+    enum class Over : uint32_t { All, Surfaces, Sky };
+    void draw(SceneFrame& frame, Over over);
+
     const PassVolume& volumes_;
     SceneVkDevice* device_ = nullptr;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
+    VkShaderModule fsSky_ = VK_NULL_HANDLE;
     PipelineVariants pipelines_;
 };
 
