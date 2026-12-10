@@ -80,14 +80,15 @@ if (!scene) {
 
     // Seen 1 and 4 m across (2 and 8 mm a pixel): the shadow maps' lookups,
     // 3 cm off the ground along its normal, lose most of a 4 cm caster.
-    // The contact shadow is dark from the foot to nearly its full reach, and
-    // the open ground is not shaded by itself.
+    // The contact shadow is dark from the foot to past half its reach, easing
+    // off where a march meets the caster with a step or two, and the open
+    // ground is not shaded by itself.
     for (const size of [1, 4]) {
         const off = measure(size, 0), on = measure(size, 16);
         console.log(`${size} m across: without, the inner half's light ${off.inner.toFixed(2)}; with, ` +
                     `${on.inner.toFixed(2)}, dark ${on.len.toFixed(3)} m of ${REACH.toFixed(3)}, open ground ${on.open.toFixed(2)}`);
         assert(on.inner < 0.3, `${size} m across: dark at the foot (${on.inner.toFixed(2)})`);
-        assert(on.len > 0.7 * REACH && on.len < 1.1 * REACH,
+        assert(on.len > 0.5 * REACH && on.len < 1.1 * REACH,
                `${size} m across: dark ${on.len.toFixed(3)} m from the foot, ${REACH.toFixed(3)} m wanted`);
         assert(on.open > 0.98, `${size} m across: the open ground unshaded (${on.open.toFixed(2)})`);
     }

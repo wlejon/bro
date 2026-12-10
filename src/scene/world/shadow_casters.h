@@ -106,7 +106,9 @@ public:
             s.still = 0;
         } else if (boxed) {
             // In place, where it says it changed.
-            for (const bromath::AABB3& b : editBoxes) redraw(b);
+            // (An empty box: the edit changed nothing it casts.)
+            for (const bromath::AABB3& b : editBoxes)
+                if (!bromath::aisEmpty(b)) redraw(b);
         } else if (edited) {
             // In place: the pages it touched and touches, with it in them.
             redrawWorld(s.bounds);

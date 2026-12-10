@@ -197,7 +197,7 @@
  * and geometry a hook carries past the range toward the sun still casts.
  * @typedef {Object} ShadowQualityConfig
  * @property {number} [pcfTaps] -  PCF filter grid side: 1 (single sample), 3 or 5 (default 3); any other value throws a RangeError.
- * @property {number} [contactShadows] -  How far, in pixels, the sun's contact shadows march toward it over the depth (default 16; 0 turns them off), and always far enough to rise past the shadow lookups' normal offset (`shadowNormalBias`). They darken the sun's light where a caster meets what it stands on, finer than the shadow maps' texels and bias: a foot on the ground, a kerb's edge, debris at rest. They come from the depth, so a node hidden from the shadow maps (`castsShadow` false) still casts them, and a surface never shades itself; leaves take none.
+ * @property {number} [contactShadows] -  How far, in pixels, the sun's contact shadows march toward it over the depth (default 16; 0 turns them off), and always far enough to rise past the shadow lookups' normal offset (`shadowNormalBias`). They darken the sun's light where a caster meets what it stands on, finer than the shadow maps' texels and bias: a foot on the ground, a kerb's edge, debris at rest. They come from the depth, so a node hidden from the shadow maps (`castsShadow` false) still casts them, and a surface never shades itself; leaves take none. What is a pixel or two wide, such as a blade of grass, takes a share of the sun and not all of it.
  */
 
 /**

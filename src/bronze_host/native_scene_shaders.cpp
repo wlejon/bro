@@ -755,6 +755,7 @@ Value nodeEditBoxes(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     std::vector<double> v;
     if (!n || args.empty() || !readSceneDoubles(args[0], v)) return self;
+    if (v.empty()) n->addEditBox(bromath::aempty3());
     for (size_t k = 0; k + 6 <= v.size(); k += 6) {
         const auto f = [&](size_t i) { return static_cast<float>(v[k + i]); };
         n->addEditBox(bromath::AABB3{{std::min(f(0), f(3)), std::min(f(1), f(4)), std::min(f(2), f(5))},

@@ -1394,6 +1394,8 @@ class SceneNode {
    * max x, y, z). Only the cached shadow pages those boxes touch are redrawn,
    * not every page of the node's bounds, and edits bounded so every frame
    * stay in the cached depth instead of moving it to the moving cascades.
+   * An empty list says the edit changed nothing it casts that matters (what
+   * was laid down far off), and no page is redrawn.
    * Boxes given with no edit that frame are dropped; past 256 a frame they
    * are merged into one.
    * @param {ArrayLike<number>} boxes
