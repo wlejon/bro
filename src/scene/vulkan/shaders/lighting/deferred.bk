@@ -37,6 +37,10 @@ struct DeferredPush {
 }
 
 const CONTACT_STEPS: i32 = 12;
+// How far behind a caster's face a step still counts as inside it, as a share
+// of the march: what stands further before it (a blade of grass before a log)
+// is not in contact.
+const CONTACT_DEEP: f32 = 0.25;
 
 // With MSAA, how unlike (unlikeness) two samples of a pixel may be and be lit
 // as one surface.
@@ -47,7 +51,7 @@ const ONE_SURFACE: f32 = 0.55;
 // the shadow lookups' normal offset) over the depth, catching what the
 // shadow maps' texels and bias miss where a caster meets what it stands
 // on. A step is behind a caster where the depth there
-// is nearer the eye than the step, by less than the march's length, and
+// is nearer the eye than the step, by less than CONTACT_DEEP of the march, and
 // stands out of the surface's own plane: so a surface never shades itself,
 // flat or convex, and needs no bias that would eat a low caster. The march
 // fades over its last quarter. 1 for unshadowed. (In view space.)
@@ -105,7 +109,7 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
         // off their pixels' centres put between them, and past the lean a
         // bumped normal gives the plane, which grows with the distance.
         let away = q - o;
-        if (gap > eps && gap < reach + eps && dot(away, nv) > pix + 0.2 * length(away)) {
+        if (gap > eps && gap < CONTACT_DEEP * reach + eps && dot(away, nv) > pix + 0.2 * length(away)) {
             occ = max(occ, 1.0 - smoothstep(0.75, 1.0, t));
             if (occ >= 1.0) {
                 break;
