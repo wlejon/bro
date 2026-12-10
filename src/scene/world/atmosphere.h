@@ -42,6 +42,11 @@ struct AtmosphereParams {
     // a sphere so lit (a moon in the sun's place, its phase). Zero: it shines
     // itself, limb-darkened (the sun).
     float discLitFrom[3] = {0.0f, 0.0f, 0.0f};
+    // How far cloud closes the sky, 0 to 1: the sky's light, what mirrors it
+    // and the air's go from the clear sky's to an even grey deck's
+    // (common/atmosphere.bk's under_cloud). The sun's own light on things is
+    // its light's (setLightCover).
+    float overcast = 0.0f;
 
     float planetRadius = 6360000.0f;   // metres
     float thickness    = 100000.0f;    // metres of air above the surface

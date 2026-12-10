@@ -37,11 +37,14 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
     let hl = length(h);
     let cos_az = hl > 0.00001 ? h.x / hl : 1.0;
     let uv = atmosphere::sky_view_uv(atm, atm.sky_view.x, dot(rd, up), cos_az);
-    let jitter = (vec2<f32>(atmosphere::noise(frag_xy), atmosphere::noise(frag_xy.yx + 17.0)) - 0.5) * atm.sky_view.z;
+    let jitter = (vec2<f32>(atmosphere::noise(frag_xy), atmosphere::noise(frag_xy.yx + 17.0)) - 0.5);
     let sky_size = vec2<f32>(atmosphere::SKYVIEW_W, atmosphere::SKYVIEW_H);
     var col: vec3<f32> = atmosphere::sphere_near(ro, rd, atm.shell.y) < 0.0
         ? vec3<f32>(0.0)
         : lighting::atm_sky_view.sample_lod(lighting::linear, uv + jitter / sky_size, 0.0).xyz * (e / atmosphere::TABLE_SCALE);
+    if (atm.sky_view.z > 0.0) {
+        col = atmosphere::closed_dome(atm, col, lighting::sky_along(up), dot(rd, up));
+    }
 
     let g = atmosphere::ground_hit(atm, ro, rd);
     if (g >= 0.0) {
@@ -78,7 +81,8 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
                 limb = 1.5 * max(dot(n, lit_from), 0.0) + 0.0002;
             }
             let l = e / (atmosphere::PI * alpha * alpha) * limb;
-            col += l * atmosphere::transmittance_ray(atm, lighting::atm_transmittance, lighting::linear, ro, rd);
+            // (And behind the deck, as far as it is closed.)
+            col += l * (1.0 - atm.sky_view.z) * atmosphere::transmittance_ray(atm, lighting::atm_transmittance, lighting::linear, ro, rd);
         }
     }
     return vec4<f32>(min(col, vec3<f32>(scene::HDR_MAX)), 1.0);

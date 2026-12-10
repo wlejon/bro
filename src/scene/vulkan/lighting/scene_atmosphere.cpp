@@ -276,7 +276,7 @@ void SceneAtmosphere::beginFrame(SceneFrame& frame) {
     }
     g.skyView[0] = slot.r;
     g.skyView[1] = slot.muS;
-    g.skyView[2] = 1.0f;   // dither the sky pass's lookups
+    g.skyView[2] = std::clamp(a.overcast, 0.0f, 1.0f);
     // The froxels' share of the air's lookups (common/lighting.bk's
     // air()): all of it low in the air; none from high in it
     // or above, where a slice (squared in depth out to the air's horizon)

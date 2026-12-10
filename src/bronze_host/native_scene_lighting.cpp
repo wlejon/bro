@@ -357,6 +357,7 @@ Value sgSetAtmosphere(Value self, std::span<const Value> a) {
             }
         }
         readOpt("sunAngularRadius", atmo.sunAngularRadius, 1e-4f, 0.5f);
+        readOpt("overcast", atmo.overcast, 0.0f, 1.0f);
 
         std::vector<double> litVec;
         if (readSceneDoubles(ev::getProperty(opts.get(), "discLitFrom"), litVec) && litVec.size() >= 3) {
