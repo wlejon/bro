@@ -499,8 +499,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, v.uv, col, vec4<f32>(1.0),
+    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, vec4<f32>(1.0),
                         scene::mul3(m3, hook_moved(v_in, v)) + mesh::node_moved(push, wp0, in_pos));
     mesh::emit_custom(v);
 }
@@ -522,8 +521,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), in_normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, in_uv, col, vec4<f32>(1.0), mesh::node_moved(push, wp0, in_pos));
+    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, vec4<f32>(1.0), mesh::node_moved(push, wp0, in_pos));
     mesh::emit_custom(v);
 }
 
@@ -549,8 +547,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), v.normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, v.uv, col, in_inst_color, scene::mul3(m3, hook_moved(v_in, v)));
+    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, in_inst_color, scene::mul3(m3, hook_moved(v_in, v)));
     mesh::emit_custom(v);
 }
 
@@ -575,8 +572,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), in_normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, in_uv, col, in_inst_color, vec3<f32>(0.0));
+    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, in_inst_color, vec3<f32>(0.0));
     mesh::emit_custom(v);
 }
 
@@ -604,8 +600,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, v.uv, col, vec4<f32>(1.0),
+    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, vec4<f32>(1.0),
                         scene::mul3(m3, hook_moved(v_in, v)) + mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
     mesh::emit_custom(v);
 }
@@ -633,8 +628,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), n_skin));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
-    let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, in_uv, col, vec4<f32>(1.0), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
+    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, vec4<f32>(1.0), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
     mesh::emit_custom(v);
 }
 

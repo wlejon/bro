@@ -363,8 +363,10 @@ pub fn base_albedo(push: Push, uv: vec2<f32>, in_color: vec4<f32>, inst_color: v
     var alpha: f32 = push.base_color.w;
     if ((fl & ALBEDO_MAP) != 0u) {
         let tex = albedo_map.sample(albedo_uv(push, uv, inst_color.w));
-        base_color = tex.xyz * push.base_color.xyz * in_color.xyz;
-        alpha = tex.w * push.base_color.w * in_color.w;
+        // (Not its mode's: a hook's own numbers, in no colour of the node's.)
+        let tint = vc_mode == 0u ? vec4<f32>(1.0) : in_color;
+        base_color = tex.xyz * push.base_color.xyz * tint.xyz;
+        alpha = tex.w * push.base_color.w * tint.w;
     } else if (vc_mode == 1u) {
         base_color = in_color.xyz;
         alpha = in_color.w;

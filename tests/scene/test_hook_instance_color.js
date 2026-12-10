@@ -56,5 +56,33 @@ const green = px.filter((p) => p[1] > 128).length, red = px.filter((p) => p[0] >
 assert(green + red === px.length && (green === 0 || red === 0),
        `the key is the same at every pixel (green ${green}, red ${red} of ${px.length})`);
 
+// What `vertex` leaves in v.color `fragment` is given, though the node's own
+// colour is tinted by none; on a plain mesh the same.
+const passes = `
+    module hook;
+    import mesh;
+    pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
+        var v = v_in;
+        v.color = vec4<f32>(0.8, 0.2, 0.4, 0.5);
+        return v;
+    }
+    pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+        var out = s;
+        out.emissive = v.color.xyz;
+        out.base_color = vec3<f32>(0.0);
+        out.roughness = 1.0;
+        return out;
+    }`;
+const given = (what) => {
+    const all = covered(scene.captureFrame()), at = all[all.length >> 1];
+    assert(Math.abs(at[0] - 204) < 5 && Math.abs(at[1] - 51) < 5 && Math.abs(at[2] - 102) < 5, `v.color reaches fragment on ${what}, got ${at.join(',')}`);
+};
+inst.setShader({ module: passes });
+given('an InstancedMesh');
+inst.visible = false;
+const plain = scene.createMesh({ mesh: Mesh.box(), color: [1, 1, 1, 1] });
+plain.setShader({ module: passes });
+given('a mesh');
+
 console.log('test_hook_instance_color: OK');
 }
