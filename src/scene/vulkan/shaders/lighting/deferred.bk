@@ -38,6 +38,12 @@ struct DeferredPush {
 
 const CONTACT_STEPS: i32 = 12;
 
+// How far apart two samples' encoded normals (both of them, about 4 degrees
+// in all) and colour (sRGB, with the occlusion) may be and be lit as one
+// surface: less than a step of the eye once a quarter of a pixel blends it.
+const SAME_NORMAL: f32 = 0.08;
+const SAME_COLOR: f32 = 0.12;
+
 // The sun's contact shadow at camera-relative `pos` (normal `n`, window
 // position `fc`): a march of `len_px` pixels toward the sun (at least past
 // the shadow lookups' normal offset) over the depth, catching what the
@@ -86,7 +92,10 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
         }
         let cell = vec2<i32>(px.x as i32, px.y as i32);
         let d = contact_depth.fetch(cell, 0);
-        if (d <= 0.0) {
+        // The pixel's own depth is its surface at another of its samples: on
+        // a slope that alone stands over this one.
+        let home = cell.x == fc.x as i32 && cell.y == fc.y as i32;
+        if (d <= 0.0 || home) {
             continue;
         }
         // The depth's point, at its pixel's centre.
@@ -94,7 +103,11 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
         let qh = scene::mul4(scene::camera.inv_proj, vec4<f32>(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0, d, 1.0));
         let q = qh.xyz / qh.w;
         let gap = q.z - p.z;
-        if (gap > eps && gap < reach + eps && dot(q - o, nv) > eps) {
+        // How far it must stand out of the plane: past what two depths read
+        // off their pixels' centres put between them, and past the lean a
+        // bumped normal gives the plane, which grows with the distance.
+        let away = q - o;
+        if (gap > eps && gap < reach + eps && dot(away, nv) > pix + 0.2 * length(away)) {
             occ = max(occ, 1.0 - smoothstep(0.75, 1.0, t));
             if (occ >= 1.0) {
                 break;
@@ -194,9 +207,8 @@ fn light_sample(fc: vec2<f32>, px: vec2<i32>, i: i32, slot: u32, occlusion: f32,
 }
 
 // With MSAA: the G-buffer and depth read sample by sample (push.ao.w of
-// them). A pixel whose samples are one surface (the same depth, flags and
-// normals) is lit once; an edge's samples are each lit and averaged, so a
-// silhouette blends two surfaces' light rather than lighting a blend of
+// them). Each surface under a pixel's samples is lit once and weighted by
+// the samples it covers, so a silhouette blends two surfaces' light rather than lighting a blend of
 // their normals and materials. Drawn into the multisampled HDR colour at
 // the pixel's rate over the depth attached read-only, NOT_EQUAL at the far
 // plane: the colour lands on the covered samples, the sky's keep the sky.
@@ -216,28 +228,47 @@ fn light_sample(fc: vec2<f32>, px: vec2<i32>, i: i32, slot: u32, occlusion: f32,
     let slot = (push.ao.z + 0.5) as u32;
     let n = max(push.ao.w as i32, 1);
     let occlusion = occlusion_at(in_uv, push);
-    // One surface under every sample?
-    let d0 = depth_ms.fetch(px, 0);
-    let f0 = flags_ms.fetch(px, 0);
-    let n0 = g2_ms.fetch(px, 0);
-    var uniform_px: bool = true;
-    for (var i: i32 = 1; i < n; i += 1) {
-        let ni = g2_ms.fetch(px, i);
-        if (depth_ms.fetch(px, i) != d0 || flags_ms.fetch(px, i) != f0 || ni.x != n0.x || ni.y != n0.y) {
-            uniform_px = false;
-        }
+    // Samples of nearly the same normals and colour, with the same flags, are
+    // one surface, lit once for all of them: one triangle's (a fragment
+    // writes one value to every sample it covers), or two that meet inside a
+    // smooth surface, whose edges would otherwise be lit twice the length of
+    // its mesh. Their depths are the triangle's at each sample, a little
+    // apart on any slope: only a gap between surfaces tells them apart.
+    var normals: array<vec4<f32>, 8>;
+    var colors: array<vec4<f32>, 8>;
+    var depths: array<f32, 8>;
+    var flags: array<u32, 8>;
+    let count = min(n, 8);
+    for (var i: i32 = 0; i < count; i += 1) {
+        normals[i] = g2_ms.fetch(px, i);
+        colors[i] = g1_ms.fetch(px, i);
+        depths[i] = depth_ms.fetch(px, i);
+        flags[i] = flags_ms.fetch(px, i);
     }
-    let count = select(uniform_px, 1, n);
     var sum: vec4<f32> = vec4<f32>(0.0);
     var own: vec4<f32> = vec4<f32>(0.0);
     var lit: f32 = 0.0;
+    var done: u32 = 0u;
     for (var i: i32 = 0; i < count; i += 1) {
+        if (((done >> (i as u32)) & 1u) != 0u) {
+            continue;
+        }
+        var share: f32 = 1.0;
+        for (var j: i32 = i + 1; j < count; j += 1) {
+            let dn = abs(normals[j] - normals[i]);
+            let dc = abs(colors[j] - colors[i]);
+            if (flags[j] == flags[i] && dn.x + dn.y + dn.z + dn.w < SAME_NORMAL &&
+                dc.x + dc.y + dc.z + dc.w < SAME_COLOR && abs(depths[j] - depths[i]) <= 0.1 * depths[i]) {
+                done = done | (1u << (j as u32));
+                share += 1.0;
+            }
+        }
         let c = light_sample(fc, px, i, slot, occlusion, push.contact.x, g0_ms, g1_ms, g2_ms, g3_ms, g4_ms,
                              flags_ms, depth_ms);
         if (c.color.w >= 0.0) {
-            sum += c.color;
-            own += c.own;
-            lit += 1.0;
+            sum += c.color * share;
+            own += c.own * share;
+            lit += share;
         }
     }
     if (lit <= 0.0) {
