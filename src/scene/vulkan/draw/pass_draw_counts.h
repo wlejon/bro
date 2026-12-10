@@ -50,7 +50,7 @@ namespace bro::scene::vk {
 class PassDrawCounts final : public ScenePass {
 public:
     static constexpr uint32_t kMaxDraws = 1024;
-    static constexpr uint32_t kMaxRegions = 2048;
+    static constexpr uint32_t kMaxRegions = 4096;
 
     const char* name() const override { return "draw-counts"; }
     bool setup(SceneGpu& gpu) override;
