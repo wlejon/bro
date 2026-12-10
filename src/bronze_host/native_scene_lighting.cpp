@@ -149,6 +149,12 @@ Value sgSetWind(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
+Value sgSetWetness(Value self, std::span<const Value> a) {
+    const double amount = a.empty() ? 0.0 : ev::toDouble(a[0]);
+    if (auto* g = unwrapSceneGraph(self)) g->setWetness(static_cast<float>(amount));
+    return ev::undefined();
+}
+
 Value sgWindAt(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     bool hasX = false, hasZ = false;
@@ -371,6 +377,7 @@ void installSceneLightingMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("setExposure", 1, sgSetExposure);
     sg.rawMethod("setAmbient", 3, sgSetAmbient);
     sg.rawMethod("setWind", 2, sgSetWind);
+    sg.rawMethod("setWetness", 1, sgSetWetness);
     sg.rawMethod("windAt", 3, sgWindAt);
     sg.rawMethod("wind", 0, sgWindState);
     sg.rawMethod("setFog", 1, sgSetFog);

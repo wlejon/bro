@@ -531,6 +531,9 @@ public:
     void setWindField(const WindFieldParams& p) { renderer_.setWindField(p); }
     const WindFieldParams& windFieldParams() const { return renderer_.windFieldParams(); }
     WindFieldState windField() const { return renderer_.windField(); }
+    /// How wet what is lit is, 0 to 1 (SceneRenderer::setWetness).
+    void setWetness(float amount) { renderer_.setWetness(amount); }
+    float wetness() const { return renderer_.wetness(); }
     const float* windDirection() const { return renderer_.windDir(); }
     float windStrength() const { return renderer_.windStrength(); }
     float windFrequency() const { return renderer_.windFrequency(); }

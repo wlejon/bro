@@ -834,6 +834,21 @@ class SceneGraph {
   setWind(opts) {}
 
   /**
+   * How wet everything lit in the scene is, 0 (dry, the default) to 1 (rained
+   * on): every mesh, hook and voxel surface as it is lit, whatever made it.
+   * What is porous (rough, not metal) soaks, its colour darker and deeper,
+   * and a film lies over what faces the sky, its gloss with it; what is
+   * polished or hooked wet already hardly changes, and what a surface's
+   * `sky_visibility` keeps the sky from stays dry. A hook reads the amount as
+   * `scene::wetness()`.
+   *
+   * @example
+   *   scene.setWetness(0.8);   // after a shower
+   * @param {number} amount
+   */
+  setWetness(amount) {}
+
+  /**
    * The wind field at a world point now, as the vegetation shaders evaluate
    * it (the same brokernel source, run on the CPU), so a script can make
    * particles, flags or sounds follow the gust that is bending the trees.

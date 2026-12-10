@@ -461,6 +461,10 @@ public:
     void setWindField(const WindFieldParams& p) { windField_ = p; }
     const WindFieldParams& windFieldParams() const { return windField_; }
     WindFieldState windField() const { return windFieldState(windDir_, windField_, windTime()); }
+    /// How wet what is lit is, 0 dry to 1 rained on (common/gbuffer.bk's
+    /// wetted; the camera block's windGust.w).
+    void setWetness(float amount) { wetness_ = std::clamp(amount, 0.0f, 1.0f); }
+    float wetness() const { return wetness_; }
     /// How far a plant `height` tall (node units) under `world` can sway:
     /// the culling pad of a node carrying vegetation records (0 in a calm).
     float vegetationReach(float height, const bromath::Mat4& world) const;
@@ -743,6 +747,7 @@ private:
     float windFreq_ = 1.5f;
     double windTime_ = 0.0;   // double: the oscillators' phases stay exact after hours
     WindFieldParams windField_;
+    float wetness_ = 0.0f;
 
     // Editor affordance: render a marker icon per LightNode and include
     // them in raycast results.

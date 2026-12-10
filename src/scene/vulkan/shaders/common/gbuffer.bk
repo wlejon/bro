@@ -201,7 +201,30 @@ pub struct Lit {
     own: vec4<f32>,
 }
 
-pub fn light_voxel(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
+// `s` as wet as the scene is (scene::wetness). Water fills what is porous,
+// which darkens and deepens its colour: the rougher a dielectric the more it
+// soaks, a polished or an already wet one hardly. And it lies over it as a
+// film, where the rain comes to it: on what faces up and has the sky over it,
+// less down its sides, little beneath.
+fn wetted(s: Surface) -> Surface {
+    let wet = scene::wetness();
+    if (wet <= 0.0 || (s.flags & (UNLIT | FINAL)) != 0u) {
+        return s;
+    }
+    var out = s;
+    let leaf = (s.flags & LEAF) != 0u;
+    let reach = wet * smoothstep(-0.7, 0.6, s.normal.y) * smoothstep(0.0, 0.4, s.sky_visibility);
+    let soaks = reach * (leaf ? 0.35 : smoothstep(0.35, 0.85, s.roughness)) * (1.0 - s.metallic);
+    let c = s.base_color;
+    out.base_color = mix(c, c * (vec3<f32>(0.3) + 0.5 * c), soaks);
+    let film = reach * (0.45 + 0.55 * smoothstep(0.0, 0.8, s.normal.y));
+    out.roughness = mix(s.roughness, min(s.roughness, 0.14 + 0.28 * s.roughness), film * film);
+    out.specular = mix(s.specular, max(s.specular, leaf ? 0.6 : 0.8), film * smoothstep(0.02, 0.3, s.specular));
+    return out;
+}
+
+pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
+    let s = wetted(dry);
     let flags = s.flags;
     var own: vec4<f32> = vec4<f32>(s.emissive, 0.0);
     let cam_dist = length(pos);

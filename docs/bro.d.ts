@@ -2884,6 +2884,7 @@ declare class SceneGraph {
   setTemporalAA(...args: any[]): any;
   setTiltShift(...args: any[]): any;
   setToneMap(...args: any[]): any;
+  setWetness(...args: any[]): any;
   setWind(...args: any[]): any;
   stopInspectRecording(...args: any[]): any;
   toImageData(...args: any[]): any;
