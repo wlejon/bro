@@ -188,6 +188,29 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     console.log(`moving lines: ${node} apart on a moved node, ${bone} on a moved bone`);
     assert(node > lost + 30 && bone > lost + 30, `what a node or its bones move is followed (${node}, ${bone} against ${lost})`);
 
+    // And what it uncovers keeps nothing of it, however motley and near the
+    // ground behind: a dark bar over a board of checks.
+    const board = scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });
+    board.setShader({ module: `
+module hook;
+import mesh;
+pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+    var out = s;
+    let c = floor(v.uv.x * 180.0) + floor(v.uv.y * 180.0);
+    out.base_color = vec3<f32>(0.0);
+    out.emissive = vec3<f32>(fract(c * 0.5) > 0.25 ? 0.9 : 0.05);
+    return out;
+}`, file: 'temporal_checks.bk' });
+    const bar = scene.createMesh({ mesh: Mesh.box(0.5, 7, 0.02), color: [0.05, 0.05, 0.05, 1], emissive: 1, z: 1.05 });
+    const lightness = (img) => { let s = 0; for (let y = 20; y < 140; y++) for (let x = 40; x < 70; x++) s += img.data[(y * 160 + x) * 4]; return s / 3600; };
+    let after;
+    for (let i = 0; i <= 24; i++) { bar.position = [-1.6 + i * 0.1, 0, 1.05]; after = scene.captureFrame(); }
+    bar.visible = false;
+    const bare = lightness(gather(32)), left = lightness(after);
+    console.log(`checks: ${bare.toFixed(1)} light bare, ${left.toFixed(1)} where a bar has just been`);
+    assert(Math.abs(left - bare) < 0.05 * bare, `a moving thing leaves no trail on what is near behind it (${left.toFixed(1)} against ${bare.toFixed(1)})`);
+    board.visible = false;
+
     scene.setTemporalAA(false);
     const again = scene.captureFrame();
     assert(apart(off, again) === 0, 'off is as never on');

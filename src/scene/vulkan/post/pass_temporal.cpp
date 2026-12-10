@@ -21,7 +21,7 @@
 namespace bro::scene::vk {
 
 namespace {
-constexpr VkFormat kHeldFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr VkFormat kHeldFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 /// The most samples' worth a pixel holds: a new one's share settles at about
 /// one in as many.
 constexpr float kMostHeld = 12.0f;
