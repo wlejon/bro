@@ -27,6 +27,7 @@ struct ExpandedHook {
     bool hasVertexPos = false;
     bool hasFragment = false;
     bool hasLight = false;
+    bool hasOpacity = false;
 };
 
 struct HookInputs {
@@ -71,7 +72,8 @@ brokernel::CompileResult compileShadowEntry(const char* entry, const std::string
 bool takeStage(const brokernel::CompileResult& result, const char* entry, KernelHookStage& out, std::string& err);
 const char* vertexEntryForTarget(SceneRenderer::CustomShaderTarget target);
 const char* fragmentEntry(bool hasLight, bool gbuffer, bool cuts);
-const char* shadowEntry(ShadowCaster caster, bool cutout);
+const char* shadowEntry(ShadowCaster caster, ShadowCut cut);
+inline constexpr const char* kShadowOpacityEntry = "shadow_hook_opacity_frag";
 
 void noteStageRecipe(std::string name, const std::vector<uint32_t>& words,
                      std::function<std::vector<uint32_t>(std::string* err)> compile);

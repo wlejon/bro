@@ -140,7 +140,7 @@ void SceneCasterDrawer::cleanup(SceneGpu& gpu) {
 
 
 VkPipeline SceneCasterDrawer::buildPipeline(VkShaderModule vs, MeshKind kind, bool custom, bool twoSided,
-                                            bool cutout, const char* vsEntry) {
+                                            bool cutout, const char* vsEntry, VkShaderModule fs, const char* fsEntry) {
     std::vector<VkVertexInputBindingDescription> bindings;
     std::vector<VkVertexInputAttributeDescription> attributes;
     shadowVertexInput(kind, custom, cutout, bindings, attributes);
@@ -151,9 +151,13 @@ VkPipeline SceneCasterDrawer::buildPipeline(VkShaderModule vs, MeshKind kind, bo
     SceneVkPipelineBuilder b;
     if (render::pipelineStatsEnabled()) {
         b.setLabel(std::string(custom ? "custom shadow" : "shadow") + " kind " +
-                   std::to_string(static_cast<int>(kind)) + (cutout ? " cutout" : ""));
+                   std::to_string(static_cast<int>(kind)) + (cutout ? " cutout" : fs ? " opacity" : ""));
     }
-    b.setShaderStages(vs, cutout ? fsCutout_ : fs_, vsEntry, cutout ? fsCutoutEntry_.c_str() : fsEntry_.c_str())
+    if (!fs) {
+        fs = cutout ? fsCutout_ : fs_;
+        fsEntry = cutout ? fsCutoutEntry_.c_str() : fsEntry_.c_str();
+    }
+    b.setShaderStages(vs, fs, vsEntry, fsEntry)
      .setVertexInput(bindings, attributes)
      .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
      .setPolygonMode(VK_POLYGON_MODE_FILL)
@@ -191,26 +195,31 @@ VkPipeline SceneCasterDrawer::cutoutPipeline(MeshKind kind, bool twoSided) {
     }, /*async=*/true);
 }
 
-VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, bool cutout) {
+VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, ShadowCut cut) {
     const ShadowCaster caster = kind == MeshKind::Skinned     ? ShadowCaster::Skinned
                               : kind == MeshKind::Instanced ? ShadowCaster::Instanced
                                                             : ShadowCaster::Static;
     std::string key = cs.key + (caster == ShadowCaster::Skinned ? "_skin" : caster == ShadowCaster::Instanced ? "_inst" : "_static");
     if (twoSided) key += "_2s";
-    if (cutout) key += "_cut";
+    if (cut != ShadowCut::None) key += cut == ShadowCut::Map ? "_cut" : "_opacity";
     if (const uint64_t rg = kernelHookReloadGeneration()) key += '\x1b' + std::to_string(rg);
     auto it = custom_.find(key);
     if (it != custom_.end()) return it->second;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::string err;
-    KernelHookStage stage;
-    if (compileKernelShadowHook(caster, cutout, cs.module, cs.moduleFile, cs.modules, stage, err, cs.knobs)) {
+    KernelHookStage stage, cutter;
+    const bool own = cut == ShadowCut::Hook;
+    if (compileKernelShadowHook(caster, cut, false, cs.module, cs.moduleFile, cs.modules, stage, err, cs.knobs) &&
+        (!own || compileKernelShadowHook(caster, cut, true, cs.module, cs.moduleFile, cs.modules, cutter, err, cs.knobs))) {
         VkShaderModule vs = SceneVkShaderModule::create(device_->device(), stage.spirv);
-        if (vs) {
-            pipeline = buildPipeline(vs, kind, true, twoSided, cutout, stage.entry.c_str());
-            SceneVkShaderModule::destroy(device_->device(), vs);
+        VkShaderModule fs = own ? SceneVkShaderModule::create(device_->device(), cutter.spirv) : VK_NULL_HANDLE;
+        if (vs && (!own || fs)) {
+            pipeline = buildPipeline(vs, kind, true, twoSided, cut == ShadowCut::Map, stage.entry.c_str(), fs,
+                                     cutter.entry.c_str());
         }
+        SceneVkShaderModule::destroy(device_->device(), vs);
+        SceneVkShaderModule::destroy(device_->device(), fs);
     }
     if (pipeline == VK_NULL_HANDLE) {
         LOG_WARN("SceneCasterDrawer: a custom vertex hook does not build as a shadow caster; the mesh casts its "
@@ -237,12 +246,16 @@ void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const broma
     VkPipeline pipeline = VK_NULL_HANDLE;
     const bool twoSided = draw.twoSided || mode == Mode::Capture;
     const uint32_t flags = static_cast<uint32_t>(draw.push.pbrParams[3]);
-    // A textured static or instanced mesh with an alpha cutoff casts its cut.
-    const bool cutout = (draw.kind == MeshKind::Static || draw.kind == MeshKind::Instanced) &&
-                        draw.push.pbrParams[2] > 0.0f && (flags & mesh_flags::kAlbedoMap) != 0u &&
-                        draw.materialSet != VK_NULL_HANDLE;
-    const bool custom = draw.custom && draw.customSet && (draw.custom->hasVertexPos || (cutout && draw.custom->hasVertex));
-    if (custom) pipeline = customPipeline(*draw.custom, draw.kind, twoSided, cutout);
+    // A static or instanced mesh with an alpha cutoff casts its cut: its
+    // hook's opacity's, or its texture's.
+    const bool cuts = (draw.kind == MeshKind::Static || draw.kind == MeshKind::Instanced) && draw.push.pbrParams[2] > 0.0f;
+    const bool opacity = cuts && draw.custom && draw.customSet && draw.custom->hasOpacity;
+    const bool cutout = cuts && !opacity && (flags & mesh_flags::kAlbedoMap) != 0u && draw.materialSet != VK_NULL_HANDLE;
+    const bool custom = draw.custom && draw.customSet &&
+                        (draw.custom->hasVertexPos || opacity || (cutout && draw.custom->hasVertex));
+    if (custom)
+        pipeline = customPipeline(*draw.custom, draw.kind, twoSided,
+                                  opacity ? ShadowCut::Hook : cutout ? ShadowCut::Map : ShadowCut::None);
     const bool customBound = pipeline != VK_NULL_HANDLE;
     // (A custom chunk that does not build casts the undisplaced silhouette,
     // cut all the same. A pipeline still being built draws nothing.)
@@ -275,6 +288,8 @@ void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const broma
         push.params[1] = draw.push.pbrParams[2];
         push.params[2] = vertexAlpha ? -draw.push.baseColor[3] : draw.push.baseColor[3];
         push.params[3] = draw.push.extra[3];
+    } else if (opacity) {
+        push.params[1] = draw.push.pbrParams[2];
     }
     vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
 

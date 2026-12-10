@@ -22,6 +22,9 @@
 namespace bro::scene::vk {
 
 enum class ShadowCaster { Static, Skinned, Instanced };
+/// What a static or instanced hooked caster is cut by: nothing, its base
+/// colour texture's alpha, or the hook's own `opacity`.
+enum class ShadowCut : uint8_t { None, Map, Hook };
 
 // A source function's share of a stage (brokernel's function_costs: its own
 // instructions, and with those of the functions it called).
@@ -158,8 +161,9 @@ KernelHookReady prepareKernelVolumeHook(const std::string& module, const std::st
 void warmMeshHook(SceneRenderer::CustomShaderTarget target, const std::string& module, const std::string& file,
                   const KernelHookModules& modules, const KernelHookKnobs& knobs = {});
 
-/// Compile a mesh hook's shadow-caster vertex stage.
-bool compileKernelShadowHook(ShadowCaster caster, bool cutout, const std::string& module,
+/// Compile a mesh hook's shadow-caster vertex stage, or with `fragment` the
+/// stage that cuts by its `opacity` (ShadowCut::Hook; the others' is built in).
+bool compileKernelShadowHook(ShadowCaster caster, ShadowCut cut, bool fragment, const std::string& module,
                              const std::string& file, const KernelHookModules& modules,
                              KernelHookStage& out, std::string& err,
                              const KernelHookKnobs& knobs = {});

@@ -29,11 +29,13 @@ bool kernelSourceDefinesFn(std::string_view source, std::string_view name);
 bool kernelSourceModifiesVertexPos(std::string_view source);
 
 /// What a hook's vertex stage is: `kernelSourceDefinesFn(source, "vertex")`
-/// and `kernelSourceModifiesVertexPos(source)`, remembered per distinct
+/// and `kernelSourceModifiesVertexPos(source)`, and whether its shadow is cut
+/// by an `fn opacity`, remembered per distinct
 /// source, since every node given the same hook asks the same question of it.
 struct KernelVertexScan {
     bool hasVertex = false;
     bool hasVertexPos = false;
+    bool hasOpacity = false;
 };
 KernelVertexScan scanKernelVertex(const std::string& source);
 

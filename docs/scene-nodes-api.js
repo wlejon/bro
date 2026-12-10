@@ -685,6 +685,7 @@ class SceneNode {
    *   pub fn vertex(v: mesh::Vertex) -> mesh::Vertex
    *   pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface
    *   pub fn light(v: mesh::Vertex, s: mesh::Surface, l: mesh::Light) -> mesh::Light
+   *   pub fn opacity(v: mesh::Vertex) -> f32
    *
    * `vertex` runs on the object-space vertex (`v.pos`, `v.normal`, `v.uv`,
    * `v.tangent`, `v.color`, `v.world_pos` camera-relative, `v.vertex_index`,
@@ -720,6 +721,15 @@ class SceneNode {
    * reflection the surface has, at grazing too: toward 0 for one whose gloss
    * is lost in its own shade, such as turf, soil or a wood seen whole, which
    * otherwise goes pale against a low sun. A metal ignores it.
+   *
+   * `opacity` is what the shadow of a mesh or instanced mesh with an
+   * `alphaCutoff` is cut by: run over the shadow map's texels, cast where it
+   * is no less than the cutoff. `fragment` is not run there, so a hook that
+   * sets `out.alpha` without it casts its whole triangles. It needs `vertex`,
+   * and is given that one's `v.uv`, `v.color` and varyings (by `v.v0` to
+   * `v.v5` and `v.vi`), `v.instance_color`, `v.world_pos` and `v.cam_dist`;
+   * its derivatives are the shadow map's, so a texture it samples is read at
+   * the texels' own grain.
    *
    * `light` runs after `fragment` with `l.to_sun` (unit direction to the sun:
    * the atmosphere's, else the first directional light) and initial values

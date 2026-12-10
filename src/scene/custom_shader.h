@@ -64,6 +64,7 @@ struct CustomShaderState {
     std::vector<CustomShaderUniform> uniforms;
     bool hasVertex = false;   // module defines fn vertex
     bool hasVertexPos = false;   // fn vertex may modify vertex position
+    bool hasOpacity = false;     // fn opacity, which its shadow is cut by
 
     bool isModule() const { return !module.empty(); }
 
@@ -72,6 +73,7 @@ struct CustomShaderState {
         const KernelVertexScan scan = scanKernelVertex(module);
         hasVertex = scan.hasVertex;
         hasVertexPos = scan.hasVertexPos;
+        hasOpacity = scan.hasOpacity;
         size_t h = std::hash<std::string>{}(module);
         for (const auto& m : modules) {
             h ^= std::hash<std::string>{}(m.first) + 0x9e3779b9 + (h << 6) + (h >> 2);

@@ -4,7 +4,8 @@
 // through a view-projection of its own, with the colour pass's wind sway,
 // vegetation sway and custom vertex chunks so the silhouette matches what is
 // drawn, and a textured static or instanced mesh with an alpha cutoff cut
-// by its base colour's alpha (shadow/shadow.bk's cutout stages). The shadow pass
+// by its base colour's alpha (shadow/shadow.bk's cutout stages) or by its
+// hook's `opacity`. The shadow pass
 // draws its views' casters with it (pass_shadow.h). One set of pipelines,
 // built on first use, shared by every user.
 //
@@ -29,6 +30,7 @@ namespace bro::scene::vk {
 struct SceneGpu;
 struct SceneFrame;
 class SceneVkDevice;
+enum class ShadowCut : uint8_t;
 
 class SceneCasterDrawer {
 public:
@@ -60,8 +62,10 @@ private:
 
     VkPipeline builtinPipeline(MeshKind kind, bool twoSided);
     VkPipeline cutoutPipeline(MeshKind kind, bool twoSided);
-    VkPipeline customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, bool cutout);
-    VkPipeline buildPipeline(VkShaderModule vs, MeshKind kind, bool custom, bool twoSided, bool cutout, const char* vsEntry = "main");
+    VkPipeline customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, ShadowCut cut);
+    /// `fs`: a hook's own cutting stage, entered at `fsEntry` (null: the built-in one for `cutout`).
+    VkPipeline buildPipeline(VkShaderModule vs, MeshKind kind, bool custom, bool twoSided, bool cutout, const char* vsEntry,
+                             VkShaderModule fs = VK_NULL_HANDLE, const char* fsEntry = nullptr);
 
     SceneVkDevice* device_ = nullptr;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;

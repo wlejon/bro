@@ -269,6 +269,56 @@ fn caster_clip(push: mesh::ShadowPush, world_pos: vec4<f32>) -> vec4<f32> {
     mesh::emit_shadow_cutout(push, v.uv, in_color.w, in_inst_color.w);
 }
 
+// A hook that has an `opacity` is cut by it: its stage is given what a
+// fragment hook's vertex has, the cutoff beside the place.
+fn emit_shadow_opacity(push: mesh::ShadowPush, v: mesh::Vertex, world_pos: vec3<f32>) {
+    set_vertex_output(0, vec4<f32>(world_pos, push.params.y));
+    set_vertex_output(2, v.uv);
+    set_vertex_output(3, v.color);
+    set_vertex_output(6, v.instance_color);
+    mesh::emit_custom(v);
+}
+
+@vertex fn shadow_hook_opacity_vert(
+    @location(0) in_pos: vec3<f32>,
+    @location(1) in_normal: vec3<f32>,
+    @location(2) in_uv: vec2<f32>,
+    @location(3) in_color: vec4<f32>,
+    @location(4) in_tangent: vec4<f32>,
+    push: mesh::ShadowPush
+) {
+    let model = mesh::caster_model(push);
+    let inv_m3 = scene::inv3(scene::mat3_from4(model));
+    let wp0 = scene::mul4(model, vec4<f32>(in_pos, 1.0)).xyz;
+    let pos0 = in_pos + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.params.x));
+    let v = hook::vertex(mesh::make_vertex_in(model, push.params.x, pos0, in_normal, in_uv, in_color, in_tangent));
+    let world_pos = scene::mul4(model, vec4<f32>(v.pos, 1.0));
+    set_vertex_position(caster_clip(push,world_pos));
+    emit_shadow_opacity(push, v, world_pos.xyz);
+}
+
+@vertex fn shadow_hook_instanced_opacity_vert(
+    @location(0) in_pos: vec3<f32>,
+    @location(1) in_normal: vec3<f32>,
+    @location(2) in_uv: vec2<f32>,
+    @location(3) in_color: vec4<f32>,
+    @location(4) in_tangent: vec4<f32>,
+    @location(7) in_inst_id: u32,
+    @location(8) in_inst_row0: vec4<f32>,
+    @location(9) in_inst_row1: vec4<f32>,
+    @location(10) in_inst_row2: vec4<f32>,
+    @location(11) in_inst_color: vec4<f32>,
+    push: mesh::ShadowPush
+) {
+    let model = mesh::caster_model(push);
+    let v = hook::vertex(mesh::make_instance_vertex_in(model, push.params.x, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color));
+    let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
+    let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
+    let world_pos = scene::mul4(model, vec4<f32>(scene::mul3(r, v.pos) + trans, 1.0));
+    set_vertex_position(caster_clip(push,world_pos));
+    emit_shadow_opacity(push, v, world_pos.xyz);
+}
+
 @vertex fn shadow_hook_skinned_vert(
     @location(0) in_pos: vec3<f32>,
     @location(1) in_normal: vec3<f32>,
@@ -297,6 +347,54 @@ fn caster_clip(push: mesh::ShadowPush, world_pos: vec4<f32>) -> vec4<f32> {
 // ---------------------------------------------------------------------------
 
 @fragment fn shadow_frag() {
+}
+
+@fragment fn shadow_hook_opacity_frag(
+    @location(0) place: vec4<f32>,
+    @location(2) in_uv: vec2<f32>,
+    @location(3) in_color: vec4<f32>,
+    @location(6) @flat in_inst_color: vec4<f32>,
+    @location(7) v0: vec4<f32>,
+    @location(8) v1: vec4<f32>,
+    @location(9) v2: vec4<f32>,
+    @location(10) v3: vec4<f32>,
+    @location(11) v4: vec4<f32>,
+    @location(12) v5: vec4<f32>,
+    @location(13) vi: vec4<i32>
+) {
+    let fc = frag_coord();
+    let v = mesh::Vertex {
+        pos: place.xyz,
+        normal: vec3<f32>(0.0, 1.0, 0.0),
+        uv: in_uv,
+        color: in_color,
+        tangent: vec4<f32>(0.0),
+        bitangent: vec3<f32>(0.0),
+        world_pos: place.xyz,
+        cam_dist: length(place.xyz),
+        pixel: vec2<f32>(fc.x, fc.y),
+        vertex_index: 0,
+        instance_index: 0,
+        instance_color: in_inst_color,
+        model: mat4f(
+            vec4<f32>(1.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 1.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 1.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, 1.0)
+        ),
+        wind_mask: 0.0,
+        v0: v0,
+        v1: v1,
+        v2: v2,
+        v3: v3,
+        v4: v4,
+        v5: v5,
+        vi: vi,
+        time: scene::camera.wind_params.x,
+    };
+    if (hook::opacity(v) < place.w) {
+        discard_fragment();
+    }
 }
 
 @fragment fn shadow_cutout_frag(

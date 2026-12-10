@@ -379,6 +379,7 @@ KernelVertexScan scanKernelVertex(const std::string& source) {
     KernelVertexScan scan;
     scan.hasVertex = kernelSourceDefinesFn(source, "vertex");
     scan.hasVertexPos = scan.hasVertex && kernelSourceModifiesVertexPos(source);
+    scan.hasOpacity = scan.hasVertex && kernelSourceDefinesFn(source, "opacity");
     std::lock_guard<std::mutex> lock(mu);
     if (seen.size() >= 512) seen.clear();      // edits under hot reload are new sources
     seen.emplace(source, scan);

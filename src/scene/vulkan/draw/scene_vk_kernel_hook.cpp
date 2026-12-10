@@ -197,6 +197,7 @@ std::shared_ptr<const ExpandedHook> expandedHook(const std::string& hook0, const
         e->hasVertexPos = e->hasVertex && kernelSourceModifiesVertexPos(hook0);
         e->hasFragment = kernelSourceDefinesFn(e->hook, "fragment");
         e->hasLight = kernelSourceDefinesFn(e->hook, "light");
+        e->hasOpacity = kernelSourceDefinesFn(e->hook, "opacity");
     }
     std::lock_guard<std::mutex> lock(mu);
     if (seen.size() >= 256) seen.clear();
@@ -529,10 +530,14 @@ const char* fragmentEntry(bool hasLight, bool gbuffer, bool cuts) {
     return cuts ? "mesh_hook_layer_cuts_frag" : "mesh_hook_layer_frag";
 }
 
-const char* shadowEntry(ShadowCaster caster, bool cutout) {
+const char* shadowEntry(ShadowCaster caster, ShadowCut cut) {
     if (caster == ShadowCaster::Skinned) return "shadow_hook_skinned_vert";
-    if (caster == ShadowCaster::Instanced) return cutout ? "shadow_hook_instanced_cutout_vert" : "shadow_hook_instanced_vert";
-    return cutout ? "shadow_hook_cutout_vert" : "shadow_hook_vert";
+    const bool instanced = caster == ShadowCaster::Instanced;
+    switch (cut) {
+    case ShadowCut::Map: return instanced ? "shadow_hook_instanced_cutout_vert" : "shadow_hook_cutout_vert";
+    case ShadowCut::Hook: return instanced ? "shadow_hook_instanced_opacity_vert" : "shadow_hook_opacity_vert";
+    default: return instanced ? "shadow_hook_instanced_vert" : "shadow_hook_vert";
+    }
 }
 
 void noteStageRecipe(std::string name, const std::vector<uint32_t>& words,

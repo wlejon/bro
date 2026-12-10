@@ -243,6 +243,10 @@ bool compileKernelMeshHook(SceneRenderer::CustomShaderTarget target, const std::
         err = "mesh module's fn light requires fn fragment";
         return fail();
     }
+    if (expanded->hasOpacity && !out.hasVertex) {
+        err = "mesh module's fn opacity requires fn vertex";
+        return fail();
+    }
     brokernel::CompileResult vsRes;
     brokernel::CompileResult fsRes;
     if (out.hasVertex) {
@@ -318,7 +322,7 @@ bool compileKernelMeshHookFragment(const std::string& module0, const std::string
     return true;
 }
 
-bool compileKernelShadowHook(ShadowCaster caster, bool cutout, const std::string& module0,
+bool compileKernelShadowHook(ShadowCaster caster, ShadowCut cut, bool fragment, const std::string& module0,
                              const std::string& file, const KernelHookModules& modules0,
                              KernelHookStage& out, std::string& err,
                              const KernelHookKnobs& knobs) {
@@ -332,17 +336,17 @@ bool compileKernelShadowHook(ShadowCaster caster, bool cutout, const std::string
         return false;
     }
     const std::string& hook = expanded->hook;
-    const char* vsEntry = shadowEntry(caster, cutout);
-    const brokernel::CompileResult vsRes = compileShadowEntry(vsEntry, hook, modules, knobs);
-    if (!takeStage(vsRes, vsEntry, out, err)) {
+    const char* entry = fragment ? kShadowOpacityEntry : shadowEntry(caster, cut);
+    const brokernel::CompileResult res = compileShadowEntry(entry, hook, modules, knobs);
+    if (!takeStage(res, entry, out, err)) {
         err = file + ": " + err;
         return false;
     }
     if (!shader_sets::compilingSetB()) {
-        noteHookRecipe(file, vsEntry, out.spirv,
-                       [caster, cutout, module0, file, modules0, knobs](std::vector<uint32_t>& w, std::string& e) {
+        noteHookRecipe(file, entry, out.spirv,
+                       [caster, cut, fragment, module0, file, modules0, knobs](std::vector<uint32_t>& w, std::string& e) {
                            KernelHookStage st;
-                           if (!compileKernelShadowHook(caster, cutout, module0, file, modules0, st, e, knobs))
+                           if (!compileKernelShadowHook(caster, cut, fragment, module0, file, modules0, st, e, knobs))
                                return false;
                            w = st.spirv;
                            return true;
@@ -386,8 +390,13 @@ KernelHookReady prepareKernelMeshHook(SceneRenderer::CustomShaderTarget target, 
         const ShadowCaster caster = target == SceneRenderer::CustomShaderTarget::Skinned     ? ShadowCaster::Skinned
                                   : target == SceneRenderer::CustomShaderTarget::Instanced ? ShadowCaster::Instanced
                                                                                            : ShadowCaster::Static;
-        if (hasVertexPos) shadowEntries.push_back(shadowEntry(caster, false));
-        shadowEntries.push_back(shadowEntry(caster, true));
+        if (hasVertexPos) shadowEntries.push_back(shadowEntry(caster, ShadowCut::None));
+        if (expanded->hasOpacity) {
+            shadowEntries.push_back(shadowEntry(caster, ShadowCut::Hook));
+            shadowEntries.push_back(kShadowOpacityEntry);
+        } else {
+            shadowEntries.push_back(shadowEntry(caster, ShadowCut::Map));
+        }
     }
     if (expanded->hasFragment) {
         meshEntries.push_back(fragmentEntry(hasLight, true, false));

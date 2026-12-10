@@ -109,5 +109,28 @@ for (let i = 0; i < 12; i++) scene.captureFrame();
 const img = scene.captureFrame(), at = (x) => img.data[4 * (img.width * (img.height >> 1) + Math.round(img.width * (0.5 + x / 8)))];
 assert(at(2) < 0.5 * at(-2) && at(0) > 0.8 * at(-2) && at(-2) > 40, `the shadow lies under the board: ${at(-2)} in the sun, ${at(0)} under its row, ${at(2)} under it`);
 
+// What a hook's `opacity` leaves out casts nothing: of a board 2 m wide the
+// left half is gone, by a varying the hook's `vertex` gives it.
+board.visible = false;
+const half = { module: `
+    module hook;
+    import mesh;
+    pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
+        var v = v_in;
+        v.v0 = vec4<f32>(v_in.pos.x, 0.0, 0.0, 0.0);
+        return v;
+    }
+    pub fn opacity(v: mesh::Vertex) -> f32 { return select(v.v0.x < 0.0, 0.2, 0.8); }` };
+const slab = Mesh.box(1, 0.02, 1);
+for (const [what, node] of [['an InstancedMesh', scene.createInstancedMesh({ mesh: slab, alphaCutoff: 0.5, instances: new Float32Array([1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1, 0, 1, 1, 1, 1]) })],
+                            ['a mesh', scene.createMesh({ mesh: slab, alphaCutoff: 0.5 })]]) {
+    if (what === 'a mesh') node.setPosition(0, 3, 0);
+    node.setShader(half);
+    for (let i = 0; i < 12; i++) scene.captureFrame();
+    const shade = scene.captureFrame(), by = (x) => shade.data[4 * (shade.width * (shade.height >> 1) + Math.round(shade.width * (0.5 + x / 8)))];
+    assert(by(0.5) < 0.5 * by(-2) && by(-0.5) > 0.8 * by(-2), `${what} is cut by its opacity: ${by(-2)} in the sun, ${by(-0.5)} under what is gone, ${by(0.5)} under the rest`);
+    node.visible = false;
+}
+
 console.log('test_hook_instance_color: OK');
 }
