@@ -74,6 +74,17 @@ if (!scene) {
     assert(apart(moved, stood) < 2, `a moved view is the new place's (${apart(moved, stood).toFixed(3)} apart)`);
     stand(0);
 
+    // Blended surfaces stay, whatever sizes the renders before were.
+    const pane = scene.createMesh({ mesh: Mesh.box(5, 5, 0.02), color: [0.9, 0.1, 0.1, 0.5], emissive: 1, z: 1 });
+    scene.setTemporalAA(false);
+    const through = scene.captureFrame().data[(80 * 160 + 20) * 4];
+    for (const scale of [1, 0.5, 0.75]) {
+        scene.setTemporalAA({ scale, sharpness: 0 });
+        const red = gather(60).data[(80 * 160 + 20) * 4];
+        assert(through > 60 && Math.abs(red - through) <= 3, `a pane is blended at scale ${scale} (${red}, ${through} without)`);
+    }
+    pane.visible = false;
+
     scene.setTemporalAA(false);
     const again = scene.captureFrame();
     assert(apart(off, again) === 0, 'off is as never on');

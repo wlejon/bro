@@ -134,7 +134,9 @@ VkDescriptorSet SceneLayers::cameraSet(const void* cameraUniforms, size_t size, 
     w.writeBuffer(0, cam.buffer, cam.range, cam.offset);
     w.writeImage(1, color ? color : defaults_->black.view, defaults_->sampler);
     w.writeImage(2, depth ? depth : defaults_->black.view, defaults_->nearestSampler);
-    w.writeBuffer(3, heads_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    // (This use's words alone: the shader finds the count at the last of them.)
+    w.writeBuffer(3, heads_.buffer, (static_cast<VkDeviceSize>(width_) * height_ + 1) * sizeof(uint32_t), 0,
+                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(4, nodes_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device_->device(), set);
     return set;
