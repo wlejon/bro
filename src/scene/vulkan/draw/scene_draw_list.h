@@ -26,7 +26,8 @@ struct SceneDrawLists {
     std::vector<uint32_t> opaque;          // indices into meshes (not culled)
     std::vector<uint32_t> translucent;     // indices, tree order (not culled)
     std::vector<uint32_t> fleeting;        // the translucent ones kept out of the temporal gathering (MeshNode::fleeting)
-    std::vector<uint32_t> overlay;        // unlit meshes, tree order (not culled)
+    bool restless = false;                 // one of the translucent ones is (MeshNode::restless)
+    std::vector<uint32_t> overlay;       // unlit meshes, tree order (not culled)
     std::vector<MeshDraw> volumes;         // volumes (MeshNode::isVolume), tree order: the volume pass draws them
 };
 

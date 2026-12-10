@@ -22,8 +22,17 @@ struct TemporalUBO {
     prev_view_proj: mat4f,   // last render's camera-relative to clip, without its jitter
     eye_delta: vec4<f32>,    // xyz: this render's eye - last render's; w: 1 with a history
     frame: vec4<f32>,        // x, y: the render's size; z, w: its jitter, pixels
-    output: vec4<f32>,       // x, y: the output's size; z: the most samples' worth held
+    output: vec4<f32>,       // x, y: the output's size; z: the most samples' worth held;
+                             // w: 1 with a restless surface among the render's layers
 }
+
+// A blended surface's record and what its flags say of it (common/layers.bk,
+// common/gbuffer.bk, whose camera set this pass does not bind).
+const RECORD_WORDS: i32 = 12;
+const NO_RECORD: u32 = 0xffffffffu;
+const RESTLESS: u32 = 65536u;
+// The samples' worth a pixel seen through a restless surface holds.
+const RESTLESS_HELD: f32 = 2.0;
 
 // The spread of a sample's reach, per squared pixel (a Blackman-Harris
 // window's, as a Gaussian).
@@ -86,7 +95,9 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     @binding(0, 3) u_held: sampler2d<vec4<f32>>,
     @binding(0, 4) ubo: uniform<TemporalUBO>,
     @binding(0, 5) exposure_state: read_buffer<vec4<f32>>,
-    @binding(0, 6) u_motion: sampler2d<vec4<f32>>
+    @binding(0, 6) u_motion: sampler2d<vec4<f32>>,
+    @binding(0, 7) layer_heads: read_buffer<u32>,
+    @binding(0, 8) layer_nodes: read_buffer<u32>
 ) {
     let size = ubo.frame.xy;
     let last = vec2<i32>(size.x as i32 - 1, size.y as i32 - 1);
@@ -134,6 +145,19 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var alpha: f32 = now.w;
     var held: f32 = near_weight;
     let own = u_motion.fetch(front, 0).xy;
+    var restless = false;
+    if (ubo.output.w > 0.5) {
+        let q = clamp(vec2<i32>(home.x as i32, home.y as i32), vec2<i32>(0), last);
+        var i = layer_heads[q.y * (last.x + 1) + q.x];
+        for (var n: i32 = 0; n < 8 && i != NO_RECORD; n += 1) {
+            let b = (i as i32) * RECORD_WORDS;
+            if ((layer_nodes[b + 11] & RESTLESS) != 0u) {
+                restless = true;
+                break;
+            }
+            i = layer_nodes[b + 1];
+        }
+    }
 
     if (ubo.eye_delta.w > 0.5) {
         // Where it was: the surface's point, or (the sky) its direction, less
@@ -177,6 +201,7 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             // its depth).
             let went = length((u_held.fetch(clamp(there, vec2<i32>(0), olast), 0).zw - own) * ubo.output.xy);
             if (depth > dhi * 1.5 + 1e-6 || depth * 1.5 + 1e-6 < dlo || went > 1.5) { worth *= 0.1; }
+            if (restless) { worth = min(worth, RESTLESS_HELD); }
             let mine = max(near_weight, 0.04);
             color = (kept * worth + now.xyz * mine) / (worth + mine);
             alpha = (clamp(before.w, 0.0, 1.0) * worth + now.w * mine) / (worth + mine);

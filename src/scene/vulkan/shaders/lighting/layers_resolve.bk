@@ -32,7 +32,7 @@ struct LayersPush {
             break;
         }
         let flags = layers::flags(i);
-        if ((flags >> gbuffer::PROBE_SHIFT) == slot) {
+        if (((flags >> gbuffer::PROBE_SHIFT) & 0xffu) == slot) {
             if ((flags & gbuffer::FINAL) != 0u) {
                 let c = layers::color(i);
                 layers::set_color(i, vec4<f32>(c.xyz * c.w, c.w));

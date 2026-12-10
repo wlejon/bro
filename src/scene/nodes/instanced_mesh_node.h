@@ -381,6 +381,8 @@ public:
 
     void setFleeting(bool b) { fleeting_ = b; }
     bool fleeting() const { return fleeting_; }   // (MeshNode::fleeting)
+    void setRestless(bool b) { restless_ = b; }
+    bool restless() const { return restless_; }   // (MeshNode::restless)
 
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
@@ -731,6 +733,7 @@ private:
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;
     bool fleeting_ = false;
+    bool restless_ = false;
 
     int atlasCols_ = 1;
     int atlasRows_ = 1;

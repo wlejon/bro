@@ -43,6 +43,10 @@ pub const REFLECTANCE: u32 = 32u;
 pub const FINAL: u32 = 64u;
 // No metal, and its specular under 1: location 3's x holds that. Set by encode.
 pub const DULL: u32 = 128u;
+// (Past the probe slot's bits, so a blended surface's alone: its layer's
+// flags are a whole word.) Its look changes faster than it moves, and the
+// temporal pass holds little of it.
+pub const RESTLESS: u32 = 65536u;
 
 pub struct Surface {
     emissive: vec3<f32>,

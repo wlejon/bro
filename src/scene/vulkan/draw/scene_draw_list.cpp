@@ -119,6 +119,14 @@ void buildDrawLists(SceneFrame& frame) {
             if (!drawer.prepare(frame, *inst, draw)) continue;
         }
 
+        const bool restless = frame.temporal && draw.translucent &&
+                              (type == SceneNode::Type::Mesh ? static_cast<MeshNode*>(node)->restless()
+                                                             : static_cast<InstancedMeshNode*>(node)->restless());
+        if (restless) {
+            draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
+                                                        mesh_flags::kRestless);
+            lists.restless |= !culled;
+        }
         draw.cameraCulled = culled;
         draw.order = node->drawOrder();
         placeDraw(frame, node, bounds, draw);

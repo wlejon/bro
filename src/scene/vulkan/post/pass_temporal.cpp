@@ -9,6 +9,7 @@
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "scene/vulkan/lighting/scene_layers.h"
 #include "scene/vulkan/post/pass_postfx.h"
 #include "util/log.h"
 #include "postfx.bk.src.h"
@@ -53,8 +54,10 @@ bool PassTemporal::setup(SceneGpu& gpu) {
     info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler_ = gpu.device.sampler(info);
     // temporal.bk's: the render, its depth, the history, what it holds, the
-    // uniforms, the exposure, the surfaces' own motion.
+    // uniforms, the exposure, the surfaces' own motion, the blended ones'
+    // layers.
     SceneVkDescriptorLayoutBuilder b;
+    for (uint32_t i : {7u, 8u}) b.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     b.addBinding(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     for (uint32_t i = 0; i < 4; ++i)
         b.addBinding(i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -156,6 +159,9 @@ void PassTemporal::record(SceneFrame& frame) {
     u.output[0] = static_cast<float>(t.outputWidth());
     u.output[1] = static_cast<float>(t.outputHeight());
     u.output[2] = kMostHeld;
+    const SceneLayers& layers = frame.gpu.layers;
+    const bool restless = frame.lists.restless && layers.heads() && layers.nodes();
+    u.output[3] = restless ? 1.0f : 0.0f;
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
     VkDescriptorSet set = device_->frameSet(setLayout_);
     if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
@@ -175,6 +181,9 @@ void PassTemporal::record(SceneFrame& frame) {
     w.writeBuffer(4, ubo.buffer, ubo.range, ubo.offset);
     w.writeBuffer(5, post_->exposure().state(), SceneExposure::kStateBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeImage(6, t.gbuffer[SceneTargets::kGBufferMotion].view, t.depthSnapshot.sampler);
+    // (Without one they are not read, and anything will do.)
+    w.writeBuffer(7, restless ? layers.heads() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(8, restless ? layers.nodes() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(dev, set);
 
     VkRenderingAttachmentInfo att[2]{};

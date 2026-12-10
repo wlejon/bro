@@ -261,6 +261,7 @@ void applyCommonMeshOpts(NodeT* node, Value opts) {
     optFlag(opts, "alphaToCoverage", [&](bool v) { node->setAlphaToCoverage(v); });
     optFlag(opts, "receivesShadow", [&](bool v) { node->setReceivesShadow(v); });
     optFlag(opts, "fleeting", [&](bool v) { node->setFleeting(v); });
+    optFlag(opts, "restless", [&](bool v) { node->setRestless(v); });
     applyTexMaps(node, opts);
 }
 

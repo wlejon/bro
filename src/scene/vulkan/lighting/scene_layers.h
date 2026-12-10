@@ -59,6 +59,10 @@ public:
               VkImageView depth, std::span<const VkDescriptorSet> lightingSets,
               const std::function<void(VkDescriptorSet)>& draws);
 
+    /// The last use's lists (common/layers.bk), for a pass after it to read.
+    VkBuffer heads() const { return heads_.buffer; }
+    VkBuffer nodes() const { return nodes_.buffer; }
+
     /// Records the pool holds, and the most an earlier use asked for.
     uint32_t capacity() const { return capacity_; }
     uint32_t lastTaken() const;

@@ -76,6 +76,7 @@
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
+ * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
  * @property {number|Array<number>} [depthBias] - Units, or [factor, units].
  * @property {{width: number, height: number, data: Uint8Array}} [texture] - RGBA8 base colour map;
  *   also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture. A map whose
@@ -141,6 +142,7 @@
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
+ * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
  * @property {{width: number, height: number, data: Uint8Array}} [texture] - also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture
  * @property {number} [atlasCols] - atlas grid columns (the other defaults to 1)
  * @property {number} [atlasRows] - atlas grid rows
@@ -560,6 +562,17 @@ class SceneNode {
    * @type {boolean}
    */
   fleeting;
+
+  /**
+   *  Mesh / InstancedMesh: a blended one (alpha below 1) whose look changes
+   *  faster than it moves: running water, rain on a pool, a flame. Temporal
+   *  antialiasing (`scene.setTemporalAA`) gathers what is seen through it over
+   *  two or three frames, where about a dozen would smear its ripples away; its
+   *  edges and glints are that much less smooth. Without temporal antialiasing
+   *  it changes nothing. Undefined on other nodes.
+   * @type {boolean}
+   */
+  restless;
 
   /**
    *  InstancedMesh: collapse every instance into one merged draw (kills the

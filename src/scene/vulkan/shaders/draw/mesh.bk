@@ -57,6 +57,8 @@ pub const COVERAGE_CUT: u32       = 65536u;
 // A static mesh that has moved since last render: bones_then's first rows
 // say from where.
 pub const MOVED: u32              = 131072u;
+// Blended, and gathered over a few renders only: its layers say so.
+pub const RESTLESS: u32           = 262144u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -655,6 +657,9 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
     }
     if (veg_leaf || s_in.leaf > 0.5) {
         gflags = gflags | gbuffer::LEAF;
+    }
+    if ((fl & RESTLESS) != 0u) {
+        gflags = gflags | gbuffer::RESTLESS;
     }
     gflags = gflags | (((lighting::lighting.probe_params.w + 0.5) as u32) << gbuffer::PROBE_SHIFT);
     var ao: f32 = veg_ao;

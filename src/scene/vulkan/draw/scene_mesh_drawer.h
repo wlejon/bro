@@ -81,6 +81,7 @@ constexpr uint32_t kTranslucent = 16384; // blended: colour premultiplied, the r
 constexpr uint32_t kDisplay = 32768;     // into the tonemapped frame: the linear colour encoded to sRGB
 constexpr uint32_t kCoverageCut = 65536; // kCoverage at one sample: cut by a moving dither where renders are gathered
 constexpr uint32_t kMoved = 131072;      // a static mesh that has moved since last render: set 3 says from where
+constexpr uint32_t kRestless = 262144;   // blended, and gathered over a few renders only (MeshNode::restless)
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }
