@@ -727,6 +727,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     }
     if (!batched && node.instanceCullSpheres()) {
         out.cullSpheres = node.instanceCullSpheres().get();
+        out.blocks = node.instanceBlocks();
         out.cullMaxDistance = node.instanceCullMaxDistance();
         out.cullFade = node.instanceCullFade();
         out.cullMinDistance = node.instanceCullMinDistance();

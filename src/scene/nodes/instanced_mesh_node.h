@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene/custom_shader.h"
+#include "scene/nodes/instance_blocks.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_node.h"
 #include "scene/world/shade_map.h"
@@ -511,6 +512,17 @@ public:
         if (same) bumpEditGeneration();
         else bumpChangeGeneration();
     }
+    /// Where the rows lie, a box a block of them (instance_blocks.h): a view
+    /// culls only the rows of the blocks it reaches, and none of a node it
+    /// reaches no block of. For culled rows (setInstanceCullSpheres or a LOD
+    /// chain's own spheres), whose spheres the boxes must hold. Set again, it
+    /// is an edit, as the rows set again are. Null: the rows are one block.
+    void setInstanceBlocks(std::unique_ptr<const InstanceBlocks> blocks) {
+        blocks_ = std::move(blocks);
+        bumpEditGeneration();
+    }
+    const InstanceBlocks* instanceBlocks() const { return blocks_.get(); }
+
     const std::shared_ptr<render::ComputeBuffer>& instanceCullSpheres() const { return cullSpheres_; }
     float instanceCullMaxDistance() const { return cullMaxDistance_; }
     float instanceCullFade() const { return cullFade_; }
@@ -638,6 +650,7 @@ private:
     std::shared_ptr<render::ComputeBuffer> countBuffer_;   // setInstanceCountBuffer
     uint32_t countWord_ = 0;
     std::shared_ptr<render::ComputeBuffer> cullSpheres_;   // setInstanceCullSpheres
+    std::unique_ptr<const InstanceBlocks> blocks_;          // setInstanceBlocks
     float cullMaxDistance_ = 0.0f;                          // its maxDistance (0: none)
     float cullFade_ = 0.0f;                                 // and fade
     float cullMinDistance_ = 0.0f;                          // its minDistance (0: none)

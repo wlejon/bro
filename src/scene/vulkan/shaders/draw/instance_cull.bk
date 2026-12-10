@@ -37,6 +37,7 @@ struct CullUBO {
     a: vec4<u32>,    // count word (NONE: none), rows, rows' first word, the region's rows' first word
     b: vec4<u32>,    // the region's indices' first word, commands word, seen's first word (NONE: none), 1: a shadow page view (too_small)
     c: vec4<u32>,    // the pyramid's first level's width and height, its levels, 0
+    d: vec4<u32>,    // the rows a block (0: no blocks), the view's first in `blocks`, how many, 0
 }
 
 @binding(0, 0) var u: uniform<CullUBO>;
@@ -47,6 +48,17 @@ struct CullUBO {
 @binding(0, 5) var commands: buffer<u32>;
 @binding(0, 6) var seen: buffer<u32>;
 @binding(0, 7) var pyramid: buffer<f32>;
+@binding(0, 8) var blocks: buffer<u32>;
+
+// The row the i-th invocation tests: the i-th, or of the blocks the view
+// reaches when the rows lie in blocks; past the last, one past every row.
+fn row_of(i: i32) -> i32 {
+    let per = u.d.x as i32;
+    if (per == 0) { return i; }
+    let b = i / per;
+    if (b >= (u.d.z as i32)) { return 0x7fffffff; }
+    return (blocks[(u.d.y as i32) + b] as i32) * per + i % per;
+}
 
 fn behind(p: vec4<f32>, c: vec3<f32>, r: f32) -> bool {
     return dot(p.xyz, c) + p.w < -r;
@@ -180,7 +192,7 @@ fn too_small(c: vec3<f32>, r: f32) -> bool {
 
 @compute @workgroup_size(64, 1, 1)
 fn instance_cull() {
-    let k = global_id().x;
+    let k = row_of(global_id().x);
     let s = in_view(k);
     if (s.w < 0.0) {
         return;
@@ -196,7 +208,7 @@ fn instance_cull() {
 
 @compute @workgroup_size(64, 1, 1)
 fn instance_cull_late() {
-    let k = global_id().x;
+    let k = row_of(global_id().x);
     if (k >= (u.a.y as i32)) {
         return;
     }

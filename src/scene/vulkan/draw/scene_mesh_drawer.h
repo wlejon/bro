@@ -38,6 +38,7 @@
 #include <vector>
 
 namespace bro::scene {
+class InstanceBlocks;
 class InstancedMeshNode;
 }
 namespace bro::render {
@@ -117,6 +118,7 @@ struct InstanceCullViews {
     VkBuffer out = VK_NULL_HANDLE;
     VkBuffer commands = VK_NULL_HANDLE;
     bool has[kViews] = {};
+    bool empty[kViews] = {};   // nothing of the draw is in the view
     VkDeviceSize rows[kViews] = {};
     VkDeviceSize ids[kViews] = {};
     VkDeviceSize command[kViews] = {};
@@ -164,6 +166,7 @@ struct MeshDraw {
     const render::ComputeBuffer* cullSpheres = nullptr;
     VkBuffer cullSpheresBuffer = VK_NULL_HANDLE;
     VkDeviceSize cullSpheresSize = 0;
+    const InstanceBlocks* blocks = nullptr;   // where its rows lie (setInstanceBlocks), null: anywhere
     float cullMaxDistance = 0.0f;   // and their maxDistance (0: none) and fade
     float cullFade = 0.0f;
     float cullMinDistance = 0.0f;   // and minDistance (0: none)
@@ -198,6 +201,10 @@ struct MeshDraw {
     }
     bool culledIn(int view) const {
         return cullViews && view >= 0 && view < InstanceCullViews::kViews && cullViews->has[view];
+    }
+    /// The view reaches none of the draw's blocks: there is nothing to draw.
+    bool emptyIn(int view) const {
+        return cullViews && view >= 0 && view < InstanceCullViews::kViews && cullViews->empty[view];
     }
     /// A big static mesh's chunks (GpuMesh::chunks) and their index buffer:
     /// a pass given a ChunkCull draws the chunks its frustum reaches, else

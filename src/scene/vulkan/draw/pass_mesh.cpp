@@ -42,7 +42,7 @@ void recordOpaque(SceneFrame& frame, int view) {
     SceneMeshDrawer& meshes = frame.gpu.meshes;
     for (uint32_t i : frame.lists.opaque) {
         const MeshDraw& draw = frame.lists.meshes[i];
-        if (view != 0 && !draw.culledIn(view)) continue;
+        if (draw.emptyIn(view) || (view != 0 && !draw.culledIn(view))) continue;
         MeshDraw d = draw.culledIn(view) ? draw.inView(view) : draw;
         if (idView) {
             const uint32_t nid = d.nodeId;
@@ -118,6 +118,7 @@ void PassTranslucent::record(SceneFrame& frame) {
     const bool transIdView = frame.renderer.debugView() == 7;
     for (uint32_t i : frame.lists.translucent) {
         const MeshDraw& draw = frame.lists.meshes[i];
+        if (draw.emptyIn(0)) continue;
         MeshDraw md = draw.culledIn(0) ? draw.inView(0) : draw;
         if (transIdView) {
             const uint32_t nid = md.nodeId;

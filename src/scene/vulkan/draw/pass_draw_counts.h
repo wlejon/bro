@@ -18,6 +18,10 @@
 // rows, their own indices (a vertex hook's instance_index) and two commands
 // counting them (shaders/draw/instance_cull.bk). That view draws the region
 // (MeshDraw::inView); a view with none (a probe face) draws the rows whole.
+// A draw whose rows lie in blocks (InstancedMeshNode::setInstanceBlocks)
+// tests, and has room in its region for, the rows of the blocks the view
+// reaches; one that reaches none has no region and nothing to draw
+// (MeshDraw::emptyIn).
 //
 // The camera's instances of an opaque culled draw are those in sight, by
 // this frame's depth. The first cull keeps the ones last frame's test found
@@ -65,6 +69,7 @@ private:
         const bromath::Frustum* frustum;
         uint32_t rowsWord, idsWord;
         uint32_t seenWord;   // kNone: every instance in the view is kept
+        uint32_t firstBlock, blocks;   // the view's blocks in the frame's list, of a draw that has them
     };
     struct Late {
         Region region;
@@ -102,6 +107,8 @@ private:
     uint32_t pyramidW_ = 0, pyramidH_ = 0, pyramidLevels_ = 0;
     std::vector<Late> late_;  // this frame's second regions
     VkDeviceSize outBytes_ = 0, cmdBytes_ = 0;   // this frame's regions
+    VkBuffer blockList_ = VK_NULL_HANDLE;        // this frame's regions' blocks (upload memory), null: none has any
+    VkDeviceSize blockListOffset_ = 0, blockListBytes_ = 0;
 };
 
 /// The late cull (PassDrawCounts::recordLate), after the opaque surfaces.

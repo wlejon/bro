@@ -2,6 +2,7 @@
 
 #include "render/vulkan_compute.h"
 #include "render/vulkan_util.h"
+#include "scene/nodes/instance_blocks.h"
 #include "scene/scene_renderer.h"
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 namespace bro::scene::vk {
@@ -41,8 +43,9 @@ struct CullUniforms {
     uint32_t a[4];        // count word (kNone), rows, rows' first word, the region's rows' first word
     uint32_t b[4];        // the region's indices' first word, commands word, seen's first word (kNone)
     uint32_t c[4];        // the pyramid's first level's width and height, its levels
+    uint32_t d[4];        // rows a block (0: no blocks), the view's first in the list, how many
 };
-static_assert(sizeof(CullUniforms) == 288);
+static_assert(sizeof(CullUniforms) == 304);
 
 // depth_pyramid.bk's PyramidUBO.
 struct PyramidUniforms {
@@ -113,7 +116,7 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
 
     SceneVkDescriptorLayoutBuilder c;
     c.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    for (uint32_t i = 1; i <= 7; ++i) c.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    for (uint32_t i = 1; i <= 8; ++i) c.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     cullSetLayout_ = c.build(dev);
     if (!cullSetLayout_) return false;
     cullLayout_ = pipelineLayout(dev, cullSetLayout_);
@@ -277,11 +280,27 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
 
     uint64_t words = 0;
     uint32_t seenWord = 0;
+    thread_local std::vector<uint32_t> blocks;
+    blocks.clear();
     const auto add = [&](MeshDraw& d, int view, const bromath::Frustum* f, uint32_t seen) {
         if (regions.size() >= kMaxRegions) return;
-        regions.push_back({&d, view, f, static_cast<uint32_t>(words),
-                           static_cast<uint32_t>(words + uint64_t(d.instanceCount) * 16), seen});
-        words += uint64_t(d.instanceCount) * 17;
+        const auto firstBlock = static_cast<uint32_t>(blocks.size());
+        uint64_t rows = d.instanceCount;
+        if (d.blocks) {
+            bromath::Frustum near = *f;
+            for (bromath::Plane& p : near.planes) p.d += bromath::vdot(p.normal, frame.view.eye);
+            const bool shadow = view >= 1 && view != InstanceCullViews::kLate && d.hasLodBands;
+            d.blocks->collect(near, d.push.model, shadow ? 0.0f : d.cullMinDistance,
+                              shadow ? d.shadowMaxDistance : d.cullMaxDistance, blocks);
+            rows = std::min<uint64_t>(rows, uint64_t(blocks.size() - firstBlock) * d.blocks->per());
+            if (rows == 0) {
+                const_cast<InstanceCullViews&>(*d.cullViews).empty[view] = true;
+                return;
+            }
+        }
+        regions.push_back({&d, view, f, static_cast<uint32_t>(words), static_cast<uint32_t>(words + rows * 16), seen,
+                           firstBlock, static_cast<uint32_t>(blocks.size() - firstBlock)});
+        words += rows * 17;
     };
     // The camera's regions first, so that it is the shadow views that draw
     // rows whole past kMaxRegions.
@@ -312,9 +331,19 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
             add(d, 1 + v, &view.frustum, kNone);
         }
     }
-    if (regions.empty() || words == 0) {
-        for (MeshDraw& d : frame.lists.meshes) d.cullViews = nullptr;
-        return;
+    // (Views that hold nothing of a draw still say so.)
+    if (regions.empty() || words == 0) return;
+    blockList_ = VK_NULL_HANDLE;
+    if (!blocks.empty()) {
+        blockListBytes_ = blocks.size() * sizeof(uint32_t);
+        const render::UploadSlice list = gpu.device.frameUpload(blockListBytes_);
+        if (!list) {
+            for (MeshDraw& d : frame.lists.meshes) d.cullViews = nullptr;
+            return;
+        }
+        std::memcpy(list.mapped, blocks.data(), static_cast<size_t>(blockListBytes_));
+        blockList_ = list.buffer;
+        blockListOffset_ = list.offset;
     }
     if (regions.size() >= kMaxRegions && !cullWarned_) {
         LOG_WARN("PassDrawCounts: past %u culled views a frame, the rest draw their rows whole", kMaxRegions);
@@ -457,6 +486,13 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     u.c[0] = pyramidW_;
     u.c[1] = pyramidH_;
     u.c[2] = pyramidLevels_;
+    uint32_t tested = rows;
+    if (d.blocks) {
+        u.d[0] = d.blocks->per();
+        u.d[1] = rg.firstBlock;
+        u.d[2] = rg.blocks;
+        tested = rg.blocks * d.blocks->per();
+    }
     const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(&u, sizeof(u));
     VkDescriptorSet set = gpu.device.frameSet(cullSetLayout_);
     if (!ubo.buffer || !set) return false;
@@ -479,9 +515,13 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
         w.writeBuffer(6, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.writeBuffer(7, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     }
+    if (blockList_)
+        w.writeBuffer(8, blockList_, blockListBytes_, blockListOffset_, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    else
+        w.writeBuffer(8, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(gpu.device.device(), set);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullLayout_, 0, 1, &set, 0, nullptr);
-    if (rows > 0) vkCmdDispatch(cmd, (rows + 63) / 64, 1, 1);
+    if (tested > 0) vkCmdDispatch(cmd, (tested + 63) / 64, 1, 1);
     return true;
 }
 

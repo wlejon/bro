@@ -1300,6 +1300,30 @@ class SceneNode {
   setInstanceRows(buffer, count) {}
 
   /**
+   * InstancedMesh: where the rows lie, a box a block of `per` rows: block b
+   * is rows b * per to (b + 1) * per - 1, and its box holds their cull
+   * spheres. The cull of each view then tests, and keeps room for, only the
+   * rows of the blocks the view reaches (and that lie within a level of
+   * detail's distances), and a view that reaches none skips the node. Without
+   * it every view tests every row, which for a node of many thousand spread
+   * wide about the eye, cast into some dozens of shadow views, is most of
+   * what it costs. For a node whose rows are culled by their spheres
+   * (setInstanceCullSpheres, or a LOD chain's own). Rows past the last
+   * block, or of an empty one, are drawn in no culled view.
+   *
+   * Set it again, all the boxes, when a block moves: as with the rows, that
+   * is an edit, and editBoxes says where.
+   *
+   * @param {number|null} per - rows a block; null takes the blocks away.
+   * @param {ArrayLike<number>} [boxes] - six numbers a block (min x, y, z, max x, y, z; node space), min past max for one with nothing in it.
+   * @returns {SceneNode}
+   * @example
+   *   // a kernel lays 64 stones in each of the cells about the eye
+   *   stones.setInstanceBlocks(64, cells.flatMap((c) => [c.x, c.y - 1, c.z, c.x + 4, c.y + 1, c.z + 4]));
+   */
+  setInstanceBlocks(per, boxes) {}
+
+  /**
    * InstancedMesh: each instance's sphere, read on the GPU each frame: four
    * floats an instance in row order (centre x, y, z in node space, radius;
    * a radius below 0 is an instance that is not drawn).

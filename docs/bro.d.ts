@@ -2928,6 +2928,7 @@ declare class SceneNode {
   setCullBounds(...args: any[]): any;
   setEmissionTexture(...args: any[]): any;
   setHtml(...args: any[]): any;
+  setInstanceBlocks(...args: any[]): any;
   setInstanceColor(...args: any[]): any;
   setInstanceCount(...args: any[]): any;
   setInstanceCountBuffer(...args: any[]): any;

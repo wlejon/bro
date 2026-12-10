@@ -675,6 +675,31 @@ Value nodeSetInstanceRows(Value self, std::span<const Value> args) {
     return self;
 }
 
+// setInstanceBlocks(per, boxes): six numbers a box, a box with its min past
+// its max a block with nothing in it; per null takes them away.
+Value nodeSetInstanceBlocks(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    auto* m = static_cast<scene::InstancedMeshNode*>(n);
+    if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
+        m->setInstanceBlocks(nullptr);
+        return self;
+    }
+    const double per = ev::toDouble(args[0]);
+    std::vector<double> v;
+    if (!(per >= 1.0 && per <= 16777216.0 && per == std::floor(per)))
+        return ev::throwRangeError("setInstanceBlocks: the rows a block are a whole number, 1 or more");
+    if (args.size() < 2 || !readSceneDoubles(args[1], v) || v.size() % 6 != 0)
+        return ev::throwTypeError("setInstanceBlocks: the boxes are six numbers each (min x, y, z, max x, y, z)");
+    std::vector<bromath::AABB3> boxes(v.size() / 6);
+    for (size_t b = 0; b < boxes.size(); ++b) {
+        const auto f = [&](size_t i) { return static_cast<float>(v[6 * b + i]); };
+        boxes[b] = {{f(0), f(1), f(2)}, {f(3), f(4), f(5)}};
+    }
+    m->setInstanceBlocks(std::make_unique<const scene::InstanceBlocks>(static_cast<uint32_t>(per), std::move(boxes)));
+    return self;
+}
+
 Value nodeSetInstanceCullSpheres(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
@@ -777,6 +802,7 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setShaderBuffer", 2, nodeSetShaderBuffer);
     sn.rawMethod("setInstanceCountBuffer", 2, nodeSetInstanceCountBuffer);
     sn.rawMethod("setInstanceRows", 2, nodeSetInstanceRows);
+    sn.rawMethod("setInstanceBlocks", 2, nodeSetInstanceBlocks);
     sn.rawMethod("setInstanceCullSpheres", 2, nodeSetInstanceCullSpheres);
     sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
     sn.rawMethod("setCullBounds", 2, nodeSetCullBounds);

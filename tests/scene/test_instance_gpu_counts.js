@@ -188,6 +188,22 @@ if (!probe.scene) {
         spheres.write(new Float32Array(XS.flatMap((x, k) => [x, 0, 0, k === 2 ? -1 : 0.9])));
         got = seen(s.scene.captureFrame());
         assert(got === 'yellow blue nothing red', `${say}a radius below 0 is no instance: ${got}`);
+        // Blocks of two: a view draws the rows of those it reaches.
+        spheres.write(new Float32Array(XS.flatMap((x) => [x, 0, 0, 0.9])));
+        const none = [1, 1, 1, 0, 0, 0], at = (a, b) => [a - 1, -1, -1, b + 1, 1, 1], away = [500, 0, 0, 501, 1, 1];
+        for (const [boxes, want] of [
+            [[...at(XS[0], XS[1]), ...at(XS[2], XS[3])], 'yellow blue green red'],
+            [[...at(XS[0], XS[1]), ...none], 'yellow blue nothing nothing'],
+            [[...away, ...at(XS[2], XS[3])], 'nothing nothing green red'],
+            [[...away, ...none], 'nothing nothing nothing nothing'],
+        ]) {
+            node.setInstanceBlocks(2, boxes);
+            got = seen(s.scene.captureFrame());
+            assert(got === want, `${say}rows in blocks: ${got}, wanted ${want}`);
+        }
+        node.setInstanceBlocks(null);
+        got = seen(s.scene.captureFrame());
+        assert(got === 'yellow blue green red', `${say}without blocks again: ${got}`);
         let threw = null;
         try { node.setInstanceRows(buf, 5); } catch (e) { threw = e; }
         assert(threw instanceof RangeError, 'a count past the buffer is refused: ' + (threw && threw.message));

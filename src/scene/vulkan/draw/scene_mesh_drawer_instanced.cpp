@@ -141,6 +141,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
         prevFadeOut = fadeOut;
 
+        draw.blocks = node.instanceBlocks();
         draw.cullMinDistance = cullMin;
         draw.cullMaxDistance = cullMax;
         draw.hasLodBands = true;
