@@ -2160,6 +2160,7 @@ declare class LMReflexModel {
   constructor(...args: any[]);
   benchStepMs(...args: any[]): any;
   generate(...args: any[]): any;
+  resetCache(...args: any[]): any;
   [key: string]: any;
 }
 declare class LSystem {

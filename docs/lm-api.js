@@ -917,6 +917,20 @@ class LMReflexModel {
   lastMinMargin;
 
   /**
+   * Number of leading prompt tokens reused from the persistent KV/copy-key prefix cache on the last `generate()` call.
+   * @readonly
+   * @type {number}
+   */
+  lastPrefixHit;
+
+  /**
+   * Clear the persistent KV/copy-key prefix cache while preserving allocated GPU buffers and captured decode graph.
+   *
+   * @returns {void}
+   */
+  resetCache() {}
+
+  /**
    * Run synchronous sub-millisecond autoregressive generation (with optional `opts.grammar`).
    *
    * @param {(Array<number>|Int32Array)} promptIds - Input prompt token ids
