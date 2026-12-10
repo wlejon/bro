@@ -125,6 +125,9 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         float fadeOut = 0.0f;
         if (prevFadeOut > 0.0f && std::abs(lod.minDistance - prevFadeOut) <= 0.5f) {
             fadeIn = prevFadeOut;
+            // The fade is at whole metres, which may be nearer than the band's
+            // own: this level must be there from where the last one thins.
+            cullMin = std::min(cullMin, fadeIn);
         }
         const bool hasNext = (k + 1 < lods.size());
         if (hasNext && lod.maxDistance > 0.0f && lod.maxDistance < 4095.0f &&
