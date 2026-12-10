@@ -143,10 +143,12 @@ public:
 
     /// A custom-shader sampler slot (2D, or a 2D array when `tex.layers` > 0).
     /// Staged sub-rect and slice writes are applied, then cleared; a slot
-    /// backed by a GPU buffer is copied from it once a render.
+    /// backed by a GPU buffer is copied from it once a render. Slots holding
+    /// the same SharedTexels have one image between them.
     const SceneVkImage* userTexture(uint32_t id, MeshNode::UserTexture& tex);
-    /// A render begins: buffer-backed slots copy again on their next use.
-    void beginRender() { ++render_; }
+    /// A render begins: buffer-backed slots copy again on their next use, and
+    /// the images of shared texels no slot holds any more are dropped.
+    void beginRender();
     /// Drop the copies of node `id`'s sampler slots that `live` no longer has.
     void pruneUserTextures(uint32_t id, const std::vector<MeshNode::UserTexture>& live);
 
@@ -201,6 +203,11 @@ private:
     static void eraseNode(Map& map, uint32_t id, Destroy&& destroy);
 
     bool createUserTexture(MeshNode::UserTexture& tex, UserTexture& out);
+    const SceneVkImage* sharedTexture(MeshNode::UserTexture& tex);
+    struct SharedImage {
+        UserTexture tex;
+        std::weak_ptr<const SharedTexels> owner;
+    };
 
     SceneVkAllocator& allocator_;
     uint64_t render_ = 1;
@@ -212,6 +219,7 @@ private:
     SceneVkBuffer countingIds_;
     std::unordered_map<uint32_t, AutoSpheres> autoSpheres_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, UserTexture>> userTextures_;
+    std::unordered_map<const SharedTexels*, SharedImage> sharedImages_;
     std::unordered_map<const uint8_t*, Texture> shadeMaps_;
 };
 

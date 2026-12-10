@@ -403,8 +403,48 @@ bool SceneGpuResources::createUserTexture(MeshNode::UserTexture& tex, UserTextur
     return true;
 }
 
+void SceneGpuResources::beginRender() {
+    ++render_;
+    for (auto it = sharedImages_.begin(); it != sharedImages_.end();) {
+        if (!it->second.owner.expired()) {
+            ++it;
+            continue;
+        }
+        allocator_.destroyImage(it->second.tex.image);
+        it = sharedImages_.erase(it);
+    }
+}
+
+const SceneVkImage* SceneGpuResources::sharedTexture(MeshNode::UserTexture& tex) {
+    SharedImage& entry = sharedImages_[tex.texels.get()];
+    // (An address freed and used again is another's texels.)
+    if (entry.tex.image.isValid() && entry.owner.lock() == tex.texels) return &entry.tex.image;
+    allocator_.destroyImage(entry.tex.image);
+    if (!createUserTexture(tex, entry.tex)) {
+        LOG_ERROR("SceneGpuResources: Failed allocating shared shader texture %s (%dx%d)", tex.name.c_str(), tex.w, tex.h);
+        sharedImages_.erase(tex.texels.get());
+        return nullptr;
+    }
+    ImageRegion region;
+    region.layerCount = tex.layers > 0 ? static_cast<uint32_t>(tex.layers) : 1;
+    allocator_.uploadImage(entry.tex.image, tex.texels->bytes.data(), tex.texels->bytes.size(), region, tex.mipmap);
+    noteTextureUpload(tex.texels->bytes.size());
+    entry.owner = tex.texels;
+    return &entry.tex.image;
+}
+
 const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTexture& tex) {
     if (tex.w <= 0 || tex.h <= 0) return nullptr;
+    if (tex.texels) {
+        // (What the slot held of its own goes.)
+        if (auto node = userTextures_.find(id); node != userTextures_.end()) {
+            if (auto own = node->second.find(tex.name); own != node->second.end()) {
+                allocator_.destroyImage(own->second.image);
+                node->second.erase(own);
+            }
+        }
+        return sharedTexture(tex);
+    }
     UserTexture& entry = userTextures_[id][tex.name];
 
     // 3-channel data is widened to RGBA (no RGB32F sampling guarantee).
@@ -706,6 +746,8 @@ void SceneGpuResources::cleanup() {
         for (auto& [name, t] : slots) allocator_.destroyImage(t.image);
     }
     userTextures_.clear();
+    for (auto& [texels, s] : sharedImages_) allocator_.destroyImage(s.tex.image);
+    sharedImages_.clear();
     for (auto& [pixels, t] : shadeMaps_) allocator_.destroyImage(t.image);
     shadeMaps_.clear();
 }

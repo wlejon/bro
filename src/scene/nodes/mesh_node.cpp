@@ -204,6 +204,7 @@ bool MeshNode::setCustomShaderTexture(const std::string& name, int width,
         t.layers = 0;
         t.volume = false;
         t.source.reset();
+        t.texels.reset();
         t.encoding = UserTexture::Encoding::Float32;
         t.atlas = 1;
         t.data.assign(data, data + (size_t)width * (size_t)height * (size_t)channels);
@@ -260,6 +261,14 @@ bool MeshNode::updateCustomShaderTexture(const std::string& name, int x, int y,
                      name.c_str(), width, height, x, y, t.w, t.h);
             return false;
         }
+        if (t.texels) {
+            // Shared bytes are not written: the slot takes its own copy.
+            t.data.resize(t.texels->bytes.size());
+            std::transform(t.texels->bytes.begin(), t.texels->bytes.end(), t.data.begin(),
+                           [](uint8_t b) { return b * (1.0f / 255.0f); });
+            t.texels.reset();
+            t.generation = nextResourceGeneration();
+        }
         // Keep the CPU image whole, so a later full rebuild of the GPU copy
         // still carries this write.
         const size_t ch = (size_t)t.channels;
@@ -295,7 +304,7 @@ bool MeshNode::setCustomShaderTextureArray(const std::string& name,
             bumpChangeGeneration();
             return true;
         }
-        const bool sameShape = !t.source && t.layers == layers && t.w == width &&
+        const bool sameShape = !t.source && !t.texels && t.layers == layers && t.w == width &&
                                t.h == height && t.channels == channels &&
                                t.mipmap == mipmap && t.repeat == repeat &&
                                t.clampT == clampT && t.volume == volume;
@@ -304,6 +313,7 @@ bool MeshNode::setCustomShaderTextureArray(const std::string& name,
         t.subUpdates.clear();
         t.sliceUpdates.clear();       // written against the old shape
         t.source.reset();
+        t.texels.reset();
         t.encoding = UserTexture::Encoding::Float32;
         t.atlas = 1;
         t.w = width;
@@ -412,6 +422,7 @@ bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, 
     }
     UserTexture& t = *it;
     t.data.clear();
+    t.texels.reset();
     t.subUpdates.clear();
     t.sliceUpdates.clear();
     t.w = width;
@@ -426,6 +437,33 @@ bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, 
     t.encoding = encoding;
     t.atlas = atlas;
     t.generation = nextResourceGeneration();
+    bumpChangeGeneration();
+    return true;
+}
+
+bool MeshNode::setCustomShaderTextureBytes(const std::string& name, std::shared_ptr<const SharedTexels> texels) {
+    if (!texels) {
+        clearCustomShaderTexture(name);
+        return true;
+    }
+    auto it = std::find_if(userTextures_.begin(), userTextures_.end(),
+                           [&](const UserTexture& t) { return t.name == name; });
+    if (it == userTextures_.end() && (int)userTextures_.size() >= maxUserTextures()) return false;
+    if (it != userTextures_.end() && it->texels == texels) return true;
+    UserTexture t;
+    t.name = name;
+    t.w = texels->shape.w;
+    t.h = texels->shape.h;
+    t.layers = texels->shape.layers;
+    t.volume = texels->shape.volume;
+    t.channels = texels->shape.channels;
+    t.mipmap = texels->shape.mipmap;
+    t.repeat = texels->shape.repeat;
+    t.encoding = UserTexture::Encoding::Unorm8;
+    t.texels = std::move(texels);
+    t.generation = nextResourceGeneration();
+    if (it != userTextures_.end()) *it = std::move(t);
+    else userTextures_.push_back(std::move(t));
     bumpChangeGeneration();
     return true;
 }
@@ -480,6 +518,12 @@ bool MeshNode::setUserTextureArrayLayer(std::vector<UserTexture>& slots, const s
 bool MeshNode::setUserTextureEncoding(std::vector<UserTexture>& slots, const std::string& name,
                                       UserTexture::Encoding encoding, bool& changed) {
     return withTempMesh(slots, changed, [&](MeshNode& m) { return m.setCustomShaderTextureEncoding(name, encoding); });
+}
+
+bool MeshNode::setUserTextureBytes(std::vector<UserTexture>& slots, const std::string& name,
+                                   std::shared_ptr<const SharedTexels> texels, bool& changed) {
+    return withTempMesh(slots, changed,
+                        [&](MeshNode& m) { return m.setCustomShaderTextureBytes(name, std::move(texels)); });
 }
 
 bool MeshNode::setUserTextureBuffer(std::vector<UserTexture>& slots, const std::string& name,

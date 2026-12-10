@@ -574,6 +574,12 @@ public:
         if (changed) bumpChangeGeneration();
         return ok;
     }
+    bool setCustomShaderTextureBytes(const std::string& name, std::shared_ptr<const SharedTexels> texels) {
+        bool changed = false;
+        const bool ok = MeshNode::setUserTextureBytes(userTextures_, name, std::move(texels), changed);
+        if (changed) bumpChangeGeneration();
+        return ok;
+    }
     void clearCustomShaderTexture(const std::string& name) { setCustomShaderTexture(name, 0, 0, nullptr); }
     const std::vector<UserTexture>& customShaderTextures() const { return userTextures_; }
     std::vector<UserTexture>& customShaderTextures() { return userTextures_; }

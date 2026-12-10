@@ -894,7 +894,8 @@ class SceneNode {
    * a node sample it (a forest of impostors). Sub-rectangle and slice writes
    * keep the slot's format. `data` as a Uint8Array (a decoded image's
    * bytes, 0-255 read as 0 to 1) writes a whole slot kept as 'unorm8',
-   * with no float array made for it.
+   * with no float array made for it; slots given the same bytes, on however
+   * many nodes, share one copy of them and one image on the GPU.
    *
    * With `buffer` (a KernelBuffer) in place of `data`, the slot's texels are
    * the buffer's: width * height (* layers or depth) texels of `channels` floats (1,

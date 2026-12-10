@@ -95,6 +95,7 @@ add_library(bro_scene STATIC
     nodes/shape_node.cpp
     nodes/sprite_node.cpp
     nodes/mesh_node.cpp
+    nodes/shared_texels.cpp
     nodes/shared_geometry.cpp
     nodes/skinned_mesh_node.cpp
     nodes/instance_blocks.cpp

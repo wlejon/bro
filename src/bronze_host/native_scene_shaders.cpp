@@ -599,10 +599,25 @@ Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
         if (!ev::isUndefined(formatV) && format != 1) {
             return ev::throwRangeError("setShaderTexture: bytes are kept as 'unorm8'");
         }
-        std::vector<float> f(ta.elementCount);
-        for (size_t i = 0; i < ta.elementCount; ++i) f[i] = static_cast<float>(ta.data[i]) * (1.0f / 255.0f);
-        setShaderTextureImpl(n, name.c_str(), 0, 0, width, height, f.data(), static_cast<uint32_t>(f.size()),
-                             mipmap, false, repeat, layers, volume, channels, 1);
+        if (!n || (n->type() != scene::SceneNode::Type::Mesh && n->type() != scene::SceneNode::Type::InstancedMesh)) {
+            return self;
+        }
+        if (channels != 1 && channels != 2 && channels != 4) {
+            return ev::throwRangeError("setShaderTexture: channels must be 1, 2 or 4");
+        }
+        std::shared_ptr<const scene::SharedTexels> texels;
+        if (width > 0 && height > 0) {
+            const scene::TexelShape shape{width, height, std::max(layers, 0), channels, mipmap && !volume, repeat, volume};
+            if (ta.elementCount < shape.bytes()) {
+                return ev::throwRangeError("setShaderTexture: data holds fewer than width * height * channels * layers bytes");
+            }
+            texels = scene::shareTexels(shape, ta.data);
+        }
+        if (n->type() == scene::SceneNode::Type::Mesh) {
+            static_cast<scene::MeshNode*>(n)->setCustomShaderTextureBytes(name, std::move(texels));
+        } else {
+            static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderTextureBytes(name, std::move(texels));
+        }
         return self;
     }
 

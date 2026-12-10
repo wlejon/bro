@@ -3,6 +3,7 @@
 #include "scene/custom_shader.h"
 #include "scene/scene_node.h"
 #include "scene/nodes/shared_geometry.h"
+#include "scene/nodes/shared_texels.h"
 #include "scene/world/shade_map.h"
 #include "scene/world/shadow_plan.h"
 #include <bromath/aabb.h>
@@ -523,6 +524,11 @@ public:
         // (ComputeBuffer::markLayers, as a tile cache's layer pools are)
         // has only those layers copied.
         std::shared_ptr<render::ComputeBuffer> source;
+        // A slot given its whole picture as bytes
+        // (setCustomShaderTextureBytes), shared by every slot given the same;
+        // `data` stays empty, and a sub-rect written to it takes it out of
+        // the sharing.
+        std::shared_ptr<const SharedTexels> texels;
         // How a buffer slot's channels are stored: 32-bit floats, normalized
         // 8- or 16-bit unsigned integers, or half floats. The shader reads
         // floats whichever it is.
@@ -611,7 +617,11 @@ public:
                                       UserTexture::Encoding encoding = UserTexture::Encoding::Float32,
                                       int atlas = 1);
 
-    /// Release the named slot; the name no longer counts against the budget.
+    /// Give the named slot its whole picture as bytes (Encoding::Unorm8),
+    /// those and their GPU image shared with every slot given the same
+    /// (shareTexels). False when a new name would exceed maxUserTextures().
+    bool setCustomShaderTextureBytes(const std::string& name, std::shared_ptr<const SharedTexels> texels);
+
     /// Release the named slot; the name no longer counts against the budget.
     void clearCustomShaderTexture(const std::string& name);
 
@@ -627,6 +637,8 @@ public:
                                          int layer, const float* data, bool& changed);
     static bool setUserTextureEncoding(std::vector<UserTexture>& slots, const std::string& name,
                                        UserTexture::Encoding encoding, bool& changed);
+    static bool setUserTextureBytes(std::vector<UserTexture>& slots, const std::string& name,
+                                    std::shared_ptr<const SharedTexels> texels, bool& changed);
     static bool setUserTextureBuffer(std::vector<UserTexture>& slots, const std::string& name,
                                      int width, int height, int layers, int channels,
                                      std::shared_ptr<render::ComputeBuffer> source, bool repeat,
