@@ -58,6 +58,16 @@ if (!scene) {
     const moonlit = center();
     assert(moonlit[2] > moonlit[0] + 5, `a dim yellow goes to blue grey (${moonlit})`);
     leaf.destroy();
+    // A rusty thing the moon lights, its blue sent on with its red, is not taken for a firelit one.
+    const rust = patch([0.16, 0.085, 0.03], 1);
+    scene.setToneMap({ mode: 'agx', nightVision: 0 });
+    const brown = center();
+    scene.setToneMap({ mode: 'agx', nightVision: 0.7 });
+    const greyed = center();
+    assert(spread(greyed) < 0.4 * spread(brown), `nor does rust glow in the moonlight (${brown} -> ${greyed})`);
+    assert(greyed[2] <= greyed[1] + 1, `nor go mauve (${greyed})`);
+    rust.destroy();
+    scene.setToneMap({ mode: 'agx', nightVision: 1 });
     const firelit = patch([0.35, 0.13, 0.03], 1), warm2 = center();
     assert(warm2[0] > warm2[2] + 20, `what a fire lights stays warm (${warm2})`);
     firelit.destroy();

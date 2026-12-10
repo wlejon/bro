@@ -239,9 +239,14 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
 fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
     let rods = dot(c, vec3<f32>(0.05, 0.6, 0.35));
     let cones = max(smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z))), smoothstep(0.08, 0.4, c.x - rods));
-    // (Red over green: over blue, a yellow leaf in the moonlight would do.)
-    let warm = smoothstep(0.15, 0.45, (c.x - c.y) / max(c.x, 1e-5));
-    return mix(c, mix(vec3<f32>(0.72, 1.03, 1.52), vec3<f32>(1.12, 1.0, 0.78), warm) * rods, night * (1.0 - cones));
+    // (Told by how little green and blue there is to its red: a rusty leaf in
+    // the moonlight still sends on the moon's blue, what a fire lights none.)
+    let warm = 1.0 - smoothstep(0.6, 0.9, (c.y + 2.0 * c.z) / max(c.x, 1e-5));
+    var seen = mix(c, mix(vec3<f32>(0.72, 1.03, 1.52), vec3<f32>(1.12, 1.0, 0.78), warm) * rods, night * (1.0 - cones));
+    // Between the two, redder than green, its blue does not stand over its green.
+    let most = seen.y * mix(1.6, 0.96, smoothstep(0.85, 1.1, seen.x / max(seen.y, 1e-5)));
+    seen.z = mix(min(seen.z, most), seen.z, cones);
+    return seen;
 }
 
 // tex at texel px, stood out from the four about it by `amount`, never past
