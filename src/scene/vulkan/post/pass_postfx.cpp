@@ -197,6 +197,36 @@ void PassPostFx::bloom(SceneFrame& frame, const SceneVkImage& hdr) {
              samplerSet(*device_, singleSetLayout_, sampler_, {bloom_[1].view}), vertical, sizeof(vertical));
 }
 
+namespace {
+
+/// Linear sRGB of a black body at `kelvin` (1667-25000), its luminance 1:
+/// the Planckian locus as Kim et al. fit it.
+void planckian(double kelvin, double rgb[3]) {
+    const double t = std::clamp(kelvin, 1667.0, 25000.0), i = 1000.0 / t;
+    const double x = t <= 4000.0 ? -0.2661239 * i * i * i - 0.2343589 * i * i + 0.8776956 * i + 0.179910
+                                 : -3.0258469 * i * i * i + 2.1070379 * i * i + 0.2226347 * i + 0.240390;
+    const double y = t <= 2222.0   ? -1.1063814 * x * x * x - 1.34811020 * x * x + 2.18555832 * x - 0.20219683
+                     : t <= 4000.0 ? -0.9549476 * x * x * x - 1.37418593 * x * x + 2.09137015 * x - 0.16748867
+                                   : 3.0817580 * x * x * x - 5.87338670 * x * x + 3.75112997 * x - 0.37001483;
+    const double X = x / y, Z = (1.0 - x - y) / y;
+    rgb[0] = 3.2404542 * X - 1.5371385 - 0.4985314 * Z;
+    rgb[1] = -0.9692660 * X + 1.8760108 + 0.0415560 * Z;
+    rgb[2] = 0.0556434 * X - 0.2040259 + 1.0572252 * Z;
+}
+
+/// The gains that show a light of `kelvin` as the working space's white and
+/// keep its luminance; 1 for 0 K (no balance).
+void whiteGains(float kelvin, float gain[3]) {
+    gain[0] = gain[1] = gain[2] = 1.0f;
+    if (kelvin <= 0.0f) return;
+    double light[3], white[3];
+    planckian(kelvin, light);
+    planckian(6504.0, white);
+    for (int c = 0; c < 3; ++c) gain[c] = static_cast<float>(white[c] / std::max(light[c], 0.02));
+}
+
+}  // namespace
+
 void PassPostFx::record(SceneFrame& frame) {
     const SceneRenderer& r = frame.renderer;
     const SceneVkImage& hdr = source(frame);
@@ -216,6 +246,7 @@ void PassPostFx::record(SceneFrame& frame) {
     push.tonemapMode = rawId ? 3 : static_cast<int32_t>(debug ? SceneRenderer::ToneMap::Linear : r.toneMap());
     push.dither = (!rawId && r.ditherEnabled()) ? 1.0f : 0.0f;
     push.hdr = frame.gpu.targets.hdrOutput() ? 1.0f : 0.0f;
+    whiteGains(debug ? 0.0f : r.whiteBalance(), push.white);
     if (lut) {
         const auto size = static_cast<float>(lutSize_);
         push.lutAmount = r.colorLUTAmount();

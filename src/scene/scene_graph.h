@@ -401,13 +401,15 @@ public:
 
     /// Tone mapping mode applied when composing the HDR scene target to the
     /// caller-facing LDR texture. ACES matches modern filmic defaults;
-    /// Reinhard is a cheaper fallback; Linear is raw clamp to 0-1.
+    /// Reinhard is a cheaper fallback; Linear is raw clamp to 0-1; AgX
+    /// bleaches a bright colour toward white as film does, its hue kept.
     using ToneMap = SceneRenderer::ToneMap;
 
     /// Configure the tone curve. `gamma` is the post-tonemap output gamma;
     /// pass 1.0 to leave linear output (default 2.2 for sRGB). The exposure
-    /// before it is setExposure's.
-    void setToneMap(ToneMap mode, float gamma = 2.2f) { renderer_.setToneMap(mode, gamma); }
+    /// before it is setExposure's. `white` (K) is the light shown as white,
+    /// 0 for D65.
+    void setToneMap(ToneMap mode, float gamma = 2.2f, float white = 0.0f) { renderer_.setToneMap(mode, gamma, white); }
     ToneMap toneMap() const { return renderer_.toneMap(); }
     /// The exposure in EV (scene/exposure.h): fixed, or metered with eye adaptation.
     void setExposure(const ExposureSettings& e) { renderer_.setExposure(e); }

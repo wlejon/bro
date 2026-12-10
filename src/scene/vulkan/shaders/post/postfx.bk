@@ -2,7 +2,7 @@
 //  - postfx_vert:           full-screen triangle vertex stage
 //  - bloom_bright_frag:     soft-knee HDR luminance threshold for bloom
 //  - blur_frag:             9-tap separable Gaussian blur
-//  - tonemap_frag:          exposure + Reinhard/ACES + gamma + 3D LUT + TPDF dither, or HDR (BT.2100 PQ)
+//  - tonemap_frag:          exposure + white balance + Reinhard/ACES/AgX + gamma + 3D LUT + TPDF dither, or HDR (BT.2100 PQ)
 //  - tilt_composite_frag:   tilt-shift miniature focus band + saturation/contrast
 //  - fxaa_frag:             FXAA 3.11 quality-12 edge search + sub-pixel filter
 //  - dof_frag:              circle-of-confusion depth-of-field composite
@@ -20,6 +20,9 @@ struct TonemapPush {
     lut_offset: f32,
     dither: f32,
     hdr: f32,   // 1: HDR output (SceneRenderer::setHdrOutput), BT.2100 PQ
+    white_r: f32,   // the white balance's gains (SceneRenderer::whiteBalance)
+    white_g: f32,
+    white_b: f32,
 }
 
 struct TiltPush {
@@ -143,6 +146,27 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// AgX (Troy Sobotka's, as Benjamin Wrensch fits its curve), linear in and
+// out. The colour is taken to a narrower gamut before its log curve, so a
+// channel drags the others up with it as it brightens: a bright colour goes
+// to white by way of its own hue. The look after it gives back the contrast
+// and colour the flat log picture lacks.
+fn agx(x: vec3<f32>) -> vec3<f32> {
+    let m = mul3(vec3<f32>(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+                 vec3<f32>(0.0784335999999992, 0.878468636469772, 0.0784336),
+                 vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104), max(x, vec3<f32>(0.0)));
+    let v = clamp((log2(max(m, vec3<f32>(1e-10))) + vec3<f32>(12.47393)) / 16.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    let v2 = v * v;
+    let v4 = v2 * v2;
+    var c: vec3<f32> = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - vec3<f32>(0.00232);
+    c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.2));
+    c = mix(vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))), c, 1.25);
+    c = mul3(vec3<f32>(1.19687900512017, -0.0528968517574562, -0.0529716355144438),
+             vec3<f32>(-0.0980208811401368, 1.15190312990417, -0.0980434501171241),
+             vec3<f32>(-0.0990297440797205, -0.0989611768448433, 1.15107367264116), c);
+    return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+}
+
 fn hash12(p: vec2<f32>) -> f32 {
     var p3: vec3<f32> = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
     p3 += vec3<f32>(dot(p3, vec3<f32>(p3.y, p3.z, p3.x) + vec3<f32>(33.33)));
@@ -179,6 +203,9 @@ fn hdr_lift(y: f32, mode: i32) -> f32 {
     if (mode == 2) {
         sdr = aces1(y);
         hdr = 4.75 * aces1(0.324 * y);
+    } else if (mode == 4) {
+        sdr = agx(vec3<f32>(y)).y;
+        hdr = 4.9 * agx(vec3<f32>(0.33 * y)).y;
     } else if (mode == 1) {
         sdr = y / (y + 1.0);
         let a = 0.178 * y;
@@ -215,10 +242,12 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
     if (u.bloom_intensity > 0.0) {
         c += tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
     }
-    c *= exposure_state[0].z;
+    c *= exposure_state[0].z * vec3<f32>(u.white_r, u.white_g, u.white_b);
     let exposed = c;
     if (u.tonemap_mode == 2) {
         c = aces(c);
+    } else if (u.tonemap_mode == 4) {
+        c = agx(c);
     } else if (u.tonemap_mode == 1) {
         c = c / (c + vec3<f32>(1.0));
     } else {

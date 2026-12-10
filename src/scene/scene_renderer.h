@@ -239,13 +239,17 @@ public:
     float fogHeightFalloff() const { return fogHeightFalloff_; }
     float fogStartDist() const { return fogStartDist_; }
 
-    enum class ToneMap : uint8_t { Linear, Reinhard, ACES };
+    /// The values are post/postfx.bk's `tonemap_mode` (3 there is a raw view).
+    enum class ToneMap : uint8_t { Linear = 0, Reinhard = 1, ACES = 2, AgX = 4 };
 
-    void setToneMap(ToneMap mode, float gamma) {
-        toneMap_ = mode; gamma_ = gamma;
+    /// `white` is the colour temperature (K) of the light the frame shows as
+    /// white, 0 for the working space's own (D65).
+    void setToneMap(ToneMap mode, float gamma, float white = 0.0f) {
+        toneMap_ = mode; gamma_ = gamma; whiteBalance_ = white;
     }
     ToneMap toneMap() const { return toneMap_; }
     float gamma() const { return gamma_; }
+    float whiteBalance() const { return whiteBalance_; }
 
     /// The debug view shown (scene/debug_views.h), 0 for none. While one
     /// shows, the frame is what the custom chunks answering it put out:
@@ -709,6 +713,7 @@ private:
     float pendingExposureDt_ = 0.0f;   // scene time since the last render
     float exposureDt_ = 0.0f;          // this render's
     float gamma_ = 2.2f;
+    float whiteBalance_ = 0.0f;
     float ambientColor_[3] = {0.03f, 0.03f, 0.03f};
     float groundBounce_[3] = {0.0f, 0.0f, 0.0f};
 

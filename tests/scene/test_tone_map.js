@@ -1,0 +1,50 @@
+// scene.setToneMap: the "agx" curve keeps greys grey and bleaches a bright
+// colour toward white, where "aces" holds its channels apart; whiteBalance
+// warms the picture for a light bluer than the working space's white and
+// cools it for a redder one, and 0 leaves the frame alone.
+
+const canvas = document.createElement('canvas');
+canvas.setAttribute('width', '96');
+canvas.setAttribute('height', '96');
+document.body.appendChild(canvas);
+flush();
+
+const scene = canvas.getContext('scene');
+if (!scene) {
+    missingGpuContext('scene');
+} else {
+    scene.setDither(false);   // single pixels are read exactly
+    scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 5], target: [0, 0, 0], up: [0, 1, 0] });
+    scene.createLight({ type: 'directional', intensity: 0 });
+    const patch = (color, emissive) => scene.createMesh({ mesh: Mesh.box(2, 2, 0.1), color: [...color, 1], emissive });
+    const center = () => {
+        const img = scene.captureFrame(), i = (48 * img.width + 48) * 4;
+        return [img.data[i], img.data[i + 1], img.data[i + 2]];
+    };
+    const spread = (c) => Math.max(...c) - Math.min(...c);
+
+    const grey = patch([0.18, 0.18, 0.18], 1);
+    scene.setToneMap({ mode: 'agx' });
+    const mid = center();
+    assert(spread(mid) <= 2, `agx keeps grey grey (${mid})`);
+    assert(mid[0] > 70 && mid[0] < 150, `agx puts mid grey in the middle (${mid})`);
+
+    const even = center();
+    scene.setToneMap({ mode: 'agx', whiteBalance: 0 });
+    assert(String(center()) === String(even), 'whiteBalance 0 changes nothing');
+    scene.setToneMap({ mode: 'agx', whiteBalance: 10000 });
+    const warm = center();
+    assert(warm[0] > mid[0] + 5 && warm[2] < mid[2] - 5, `10000 K warms the picture (${mid} -> ${warm})`);
+    scene.setToneMap({ mode: 'agx', whiteBalance: 3200 });
+    const cool = center();
+    assert(cool[0] < mid[0] - 5 && cool[2] > mid[2] + 5, `3200 K cools it (${mid} -> ${cool})`);
+    grey.destroy();
+
+    patch([1, 0.25, 0.02], 12);
+    scene.setToneMap({ mode: 'aces' });
+    const hard = center();
+    scene.setToneMap({ mode: 'agx' });
+    const soft = center();
+    assert(spread(soft) < spread(hard), `agx bleaches a bright orange further than aces (${hard} -> ${soft})`);
+    assert(soft[0] >= soft[1] && soft[1] >= soft[2], `and keeps its hue's order (${soft})`);
+}

@@ -53,8 +53,14 @@
  * The tone curve the exposed HDR frame goes through (scene.setToneMap).
  * Exposure is scene.setExposure's, not the curve's.
  * @typedef {Object} ToneMapConfig
- * @property {string} [mode]  "aces" (default), "reinhard" or "linear".
+ * @property {string} [mode]  "aces" (default), "agx", "reinhard" or "linear". "aces" curves red, green
+ *   and blue each alone: rich, but a bright coloured light turns hue as it clips (an orange sun goes
+ *   yellow, a blue shade cyan). "agx" bleaches a bright colour toward white as film does, its hue kept,
+ *   over a longer shoulder: a photograph's highlights, for scenes lit by a real sun.
  * @property {number} [gamma]  Display gamma (default 2.2; `whitePoint` is an alias).
+ * @property {number} [whiteBalance]  The colour temperature (K, 1667-25000) of the light shown as white,
+ *   as a camera's white balance: 5600 daylight, 7500 open shade, 10000 shade under a blue sky, 3200
+ *   tungsten. A higher one warms the picture. 0, the default, leaves the frame as it is (D65).
  */
 
 /**

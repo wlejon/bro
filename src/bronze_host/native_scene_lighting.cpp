@@ -35,21 +35,23 @@ void readOptClamped(Value opts, const char* k, float& dst, float lo, float hi) {
 Value sgSetToneMap(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     scene::SceneRenderer::ToneMap mode = scene::SceneRenderer::ToneMap::ACES;
-    float gamma = 2.2f;
+    float gamma = 2.2f, white = 0.0f;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
+        readOptClamped(opts.get(), "whiteBalance", white, 0.0f, 25000.0f);
         Value modeV = ev::getProperty(opts.get(), "mode");
         if (!ev::isUndefined(modeV)) {
             std::string m = ev::toUtf8(modeV);
             if (m == "linear") mode = scene::SceneRenderer::ToneMap::Linear;
             else if (m == "reinhard") mode = scene::SceneRenderer::ToneMap::Reinhard;
+            else if (m == "agx") mode = scene::SceneRenderer::ToneMap::AgX;
             else mode = scene::SceneRenderer::ToneMap::ACES;
         }
         Value wpV = ev::getProperty(opts.get(), "whitePoint");
         if (ev::isUndefined(wpV)) wpV = ev::getProperty(opts.get(), "gamma");
         if (!ev::isUndefined(wpV)) gamma = static_cast<float>(ev::toDouble(wpV));
     }
-    if (auto* g = unwrapSceneGraph(selfP.get())) g->setToneMap(mode, gamma);
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setToneMap(mode, gamma, white);
     return ev::undefined();
 }
 
