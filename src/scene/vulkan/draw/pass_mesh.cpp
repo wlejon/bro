@@ -33,7 +33,9 @@ namespace {
 // The opaque draws as the camera's region `view` holds them (0: every draw,
 // a culled one its first region; kLate: the culled draws' second regions).
 void recordOpaque(SceneFrame& frame, int view) {
-    // Each draw's own time when the passes are timed (SceneGpuTimer), by kind.
+    // The draws' time when the passes are timed (SceneGpuTimer), by kind: a
+    // run of one kind has one mark, since a scene may have more draws than
+    // the timer has marks.
     static constexpr const char* kKind[kMeshKindCount] = {
         "opaque:static", "opaque:instanced", "opaque:skinned", "opaque:scatter", "opaque:tube",
         "opaque:vegetation", "opaque:instancedVegetation"};
@@ -41,6 +43,7 @@ void recordOpaque(SceneFrame& frame, int view) {
     const bool idView = frame.renderer.debugView() == 6;
     const bool transIdView = frame.renderer.debugView() == 7;
     SceneMeshDrawer& meshes = frame.gpu.meshes;
+    const char* run = nullptr;
     for (uint32_t i : frame.lists.opaque) {
         const MeshDraw& draw = frame.lists.meshes[i];
         if (draw.emptyIn(view) || (view != 0 && !draw.culledIn(view))) continue;
@@ -57,11 +60,13 @@ void recordOpaque(SceneFrame& frame, int view) {
             d.push.emissive[2] = 0.0f;
             d.push.emissive[3] = 1.0f;
         }
+        const char* label = draw.timerLabel ? draw.timerLabel : kKind[static_cast<int>(draw.kind)];
+        if (frame.timer && run && run != label) frame.timer->mark(frame.cmd, run);
+        run = label;
         // (A culled draw draws the instances the camera holds.)
         meshes.record(frame.cmd, frame.hdrTarget, frame.cameraSet, frame.lightingSet, d, &cull);
-        if (frame.timer)
-            frame.timer->mark(frame.cmd, draw.timerLabel ? draw.timerLabel : kKind[static_cast<int>(draw.kind)]);
     }
+    if (frame.timer && run) frame.timer->mark(frame.cmd, run);
 }
 
 }  // namespace
