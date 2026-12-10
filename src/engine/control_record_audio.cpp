@@ -284,25 +284,36 @@ RecordAudioAnalysis analyzeRecordedAudio(const broaudio::MonitorCapture& cap,
     out.present = true;
     out.alignedStereo.assign(alignedFrames * 2, 0.0f);
 
-    double s0 = 0.0;
-    if (cap.clock.realtime && !steppedHeadless) {
-        s0 = static_cast<double>(cap.clock.samplePos) +
-             ((out.startMs - cap.clock.steadyTimeMs) * 1e-3 - cap.deviceLatencySeconds) * sr;
-    } else {
-        const double audioSecAtStart = steppedEpochAudioSec + (out.startMs - steppedEpochWallMs) * 1e-3;
-        s0 = (audioSecAtStart - cap.deviceLatencySeconds) * sr;
-    }
-    const int64_t baseSample = static_cast<int64_t>(std::llround(s0));
     const int64_t capStart = static_cast<int64_t>(cap.startSample);
     const int64_t capEnd = capStart + static_cast<int64_t>(capFrames);
 
-    for (size_t i = 0; i < alignedFrames; ++i) {
-        const int64_t s = baseSample + static_cast<int64_t>(i);
-        if (s >= capStart && s < capEnd) {
+    // Copies captured samples [from, to) to where `from` is heard, `at` frames
+    // into the aligned track.
+    auto place = [&](int64_t from, int64_t to, int64_t at) {
+        for (int64_t s = std::max(from, capStart); s < std::min(to, capEnd); ++s) {
+            const int64_t i = at + (s - from);
+            if (i < 0 || i >= static_cast<int64_t>(alignedFrames)) continue;
             const size_t src = static_cast<size_t>(s - capStart) * 2;
-            out.alignedStereo[i * 2] = cap.stereo[src];
-            out.alignedStereo[i * 2 + 1] = cap.stereo[src + 1];
+            const size_t dst = static_cast<size_t>(i) * 2;
+            out.alignedStereo[dst] = cap.stereo[src];
+            out.alignedStereo[dst + 1] = cap.stereo[src + 1];
         }
+    };
+    if (cap.clock.realtime && !steppedHeadless) {
+        // A span per stretch the device played without losing time.
+        for (size_t k = 0; k < cap.spans.size(); ++k) {
+            const uint64_t from = cap.spans[k].startSample;
+            const int64_t to = k + 1 < cap.spans.size()
+                ? static_cast<int64_t>(cap.spans[k + 1].startSample) : capEnd;
+            const double earMs = cap.sampleToEarMs(static_cast<double>(from));
+            place(static_cast<int64_t>(from), to,
+                  static_cast<int64_t>(std::llround((earMs - out.startMs) * 1e-3 * sr)));
+        }
+    } else {
+        const double audioSecAtStart = steppedEpochAudioSec + (out.startMs - steppedEpochWallMs) * 1e-3;
+        const int64_t base = static_cast<int64_t>(
+            std::llround((audioSecAtStart - cap.deviceLatencySeconds) * sr));
+        place(capStart, capEnd, capStart - base);
     }
 
     // Per-frame RMS, peak, DC bias, clipping & limiter-ceiling detection.
