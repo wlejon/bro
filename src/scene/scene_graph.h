@@ -288,6 +288,11 @@ public:
     void setCameraQuat(float fovY, float aspect, float nearZ, float farZ,
                        const bromath::Vec3& eye, const bromath::Quat& orientation);
 
+    /// Turn the camera set last to look along `dir` (any length) from its eye.
+    /// Unlike a target, a direction keeps its precision however far the eye is
+    /// from the origin.
+    void aimCamera(const bromath::Vec3& dir, const bromath::Vec3& up = {0, 1, 0});
+
     /// Set an orthographic camera.
     void setCameraOrtho(float left, float right, float bottom, float top,
                         float nearZ, float farZ,

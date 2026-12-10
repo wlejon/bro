@@ -105,20 +105,6 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
     }
     g->setCameraAspectFollowsCanvas(aspectFollowsCanvas);
 
-    if (!hasQuat && (hasEye || hasTarget)) {
-        const double dx = targetD[0] - eyeD[0];
-        const double dy = targetD[1] - eyeD[1];
-        const double dz = targetD[2] - eyeD[2];
-        const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (len > 1e-12) {
-            target = {
-                eye.x + static_cast<float>(dx / len),
-                eye.y + static_cast<float>(dy / len),
-                eye.z + static_cast<float>(dz / len),
-            };
-        }
-    }
-
     if (hasQuat) {
         g->setCameraQuat(fov, aspect, nearP, farP, eye, bromath::qnorm(quat));
     } else if (ortho) {
@@ -127,6 +113,18 @@ Value sgSetCamera(Value self, std::span<const Value> a) {
         g->setCameraOrtho(-halfW, halfW, -halfH, halfH, nearP, farP, eye, target, up);
     } else {
         g->setCamera(fov, aspect, nearP, farP, eye, target, up);
+    }
+    // Aimed by the f64 direction itself: far from the origin, an f32 target
+    // less an f32 eye (or an eye plus a direction) has lost the direction's
+    // low bits, and the view turns with the rounding.
+    if (!hasQuat && (hasEye || hasTarget)) {
+        const double dx = targetD[0] - eyeD[0];
+        const double dy = targetD[1] - eyeD[1];
+        const double dz = targetD[2] - eyeD[2];
+        const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (len > 1e-12) {
+            g->aimCamera({static_cast<float>(dx / len), static_cast<float>(dy / len), static_cast<float>(dz / len)}, up);
+        }
     }
     return ev::undefined();
 }

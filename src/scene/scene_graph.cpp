@@ -529,6 +529,15 @@ void SceneGraph::setCameraOrtho(float left, float right, float bottom, float top
     cameraIsPerspective_ = false;
 }
 
+void SceneGraph::aimCamera(const Vec3& dir, const Vec3& up) {
+    activeCameraId_ = 0;  // imperative view wins (last camera call wins)
+    viewMatrix_ = bromath::mlookAt({0.0f, 0.0f, 0.0f}, dir, up);
+    for (int r = 0; r < 3; ++r) {
+        viewMatrix_.at(r, 3) = -(viewMatrix_.at(r, 0) * cameraEye_.x + viewMatrix_.at(r, 1) * cameraEye_.y +
+                                 viewMatrix_.at(r, 2) * cameraEye_.z);
+    }
+}
+
 void SceneGraph::setCameraPosition(float x, float y) {
     cameraX_ = x;
     cameraY_ = y;
