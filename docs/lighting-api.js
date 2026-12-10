@@ -64,7 +64,8 @@
  * @property {number} [nightVision]  0 (default) to 1: how far the picture's dim parts are seen as an eye
  *   sees by moonlight, by its rods: their colour lost to a blue grey, reds gone dark. What the exposure
  *   shows bright (a lamp, the moon, a window) keeps its colour, and what is bright in red sooner than the
- *   rest, so what a fire lights stays warm. Raise it as the light goes.
+ *   rest, so what a fire lights stays warm, and goes by a warm grey where the fire hardly reaches. Raise
+ *   it as the light goes.
  */
 
 /**

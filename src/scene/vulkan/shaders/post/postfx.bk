@@ -233,11 +233,15 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
 // it as, its luminance on white the cones' own. What is bright enough in the
 // exposed picture for the cones (a lamp, the moon) keeps its colour, and what
 // is bright in red sooner: the rods hardly see it, so what a fire lights
-// stays warm where the moonlight beside it has gone grey.
+// stays warm where the moonlight beside it has gone grey. Where its light is
+// too faint for that it goes through a warm grey, for the rods' blue over
+// what red is left would be a mauve nobody sees.
 fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
     let rods = dot(c, vec3<f32>(0.05, 0.6, 0.35));
     let cones = max(smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z))), smoothstep(0.08, 0.4, c.x - rods));
-    return mix(c, vec3<f32>(0.72, 1.03, 1.52) * rods, night * (1.0 - cones));
+    // (Red over green: over blue, a yellow leaf in the moonlight would do.)
+    let warm = smoothstep(0.15, 0.45, (c.x - c.y) / max(c.x, 1e-5));
+    return mix(c, mix(vec3<f32>(0.72, 1.03, 1.52), vec3<f32>(1.12, 1.0, 0.78), warm) * rods, night * (1.0 - cones));
 }
 
 // tex at texel px, stood out from the four about it by `amount`, never past

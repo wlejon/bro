@@ -2,7 +2,8 @@
 // colour toward white, where "aces" holds its channels apart; whiteBalance
 // warms the picture for a light bluer than the working space's white and
 // cools it for a redder one, and 0 leaves the frame alone; nightVision takes
-// a dim colour to blue grey and leaves a bright one be.
+// a dim colour to blue grey, a dim red to a warm grey, and leaves a bright
+// one be.
 
 const canvas = document.createElement('canvas');
 canvas.setAttribute('width', '96');
@@ -46,9 +47,17 @@ if (!scene) {
     const red = center();
     scene.setToneMap({ mode: 'agx', nightVision: 1 });
     const rods = center();
-    assert(red[0] > red[2] + 20 && rods[2] > rods[0], `nightVision takes a dim red to blue grey (${red} -> ${rods})`);
+    assert(spread(red) > 60 && spread(rods) < 14 && rods[0] >= rods[2], `nightVision takes a dim red to a warm grey (${red} -> ${rods})`);
     assert(rods[0] + rods[1] + rods[2] < red[0] + red[1] + red[2], `and darkens it (${red} -> ${rods})`);
+    scene.setToneMap({ mode: 'agx', nightVision: 0.7 });
+    const part = center();
+    assert(part[0] > part[1] && part[1] >= part[2], `and on the way there it is never mauve (${part})`);
     dim.destroy();
+    const leaf = patch([0.05, 0.045, 0.012], 1);
+    scene.setToneMap({ mode: 'agx', nightVision: 1 });
+    const moonlit = center();
+    assert(moonlit[2] > moonlit[0] + 5, `a dim yellow goes to blue grey (${moonlit})`);
+    leaf.destroy();
     const firelit = patch([0.35, 0.13, 0.03], 1), warm2 = center();
     assert(warm2[0] > warm2[2] + 20, `what a fire lights stays warm (${warm2})`);
     firelit.destroy();
