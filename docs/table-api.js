@@ -86,6 +86,10 @@
 //       .select({ id: 'left.id', bonus: 'right.bonus' })
 //       .run();
 //
+//   // Text predicates, as q.op(expr, text) or expr.op(text); a null cell matches none:
+//   //   contains, icontains (ASCII letters of either case alike), startsWith, endsWith
+//   tbl.query().where(q.icontains('name', 'goblin')).toArray();
+//
 //   // Nullability helpers & null-skipping aggregates:
 //   //   q.isNull(expr) / expr.isNull(), q.isNotNull(expr) / expr.isNotNull(),
 //   //   q.coalesce(expr, fallback) / expr.coalesce(fallback)

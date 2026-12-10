@@ -24,4 +24,15 @@ for (const type of ['dict', 'string']) {
     const both = kept(q.and(q.gt(q.col('i'), 0), q.gt(done, due)));
     assert(both === '5', type + ' with a number filter: ' + both);
 }
+
+// icontains finds either case; contains only the one given.
+for (const type of ['dict', 'string']) {
+    const t = q.create({ i: 'i32', s: type });
+    t.insertMany(['Fix the pen', 'prefix', 'FIXED', 'feature', null, 'Éfix'].map((s, i) => ({ i, s })));
+    const kept = (expr) => t.query().where(expr).toArray().map((r) => r.i).join();
+    assert(kept(q.contains('s', 'fix')) === '1,5', type + ' contains: ' + kept(q.contains('s', 'fix')));
+    assert(kept(q.icontains('s', 'fIx')) === '0,1,2,5', type + ' icontains: ' + kept(q.icontains('s', 'fIx')));
+    assert(kept(q.col('s').icontains('THE PEN')) === '0', type + ' as a method');
+    assert(kept(q.icontains('s', '')) === '0,1,2,3,5', type + ' nothing is in every text');
+}
 console.log('table text order passed');
