@@ -440,7 +440,7 @@ void test_cpp_and_js_verified_capsules() {
                 }
 
                 // Load and execute the verified capsule on the receiving peer
-                const loaded = bro.net.loadVerifiedCapsule(wireJson);
+                const loaded = bro.net.loadVerifiedCapsule(wireJson, { expectedSha256: capsule.sha256 });
                 if (!loaded.valid || !loaded.determinismLintPassed || typeof loaded.fn !== "function") {
                     throw new Error("Expected loadVerifiedCapsule to return callable fn");
                 }
@@ -460,7 +460,7 @@ void test_cpp_and_js_verified_capsules() {
 
                 let threwOnTamperedLoad = false;
                 try {
-                    bro.net.loadVerifiedCapsule(tampered);
+                    bro.net.loadVerifiedCapsule(tampered, { expectedSha256: capsule.sha256 });
                 } catch (e) {
                     threwOnTamperedLoad = String(e).includes("mismatch") || String(e).includes("tampered");
                 }
