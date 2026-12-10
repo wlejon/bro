@@ -15,3 +15,9 @@ module custom;
 @binding(4, 11) pub var repeat: sampler;     // linear, every mip, repeating
 @binding(4, 12) pub var repeat_s: sampler;   // linear, every mip, repeating across (s), clamped in t
 @binding(4, 13) pub var nearest: sampler;    // nearest, clamped (integer textures)
+// For what lies on a surface and is seen at a slant, a scan or a leaf's card:
+// as linear and repeat, and filtered along the slant (anisotropy 8). `sample`
+// alone: with it on a driver may narrow the blend between two mips, which
+// `sample_lod` at a level between them would show.
+@binding(4, 24) pub var surface: sampler;
+@binding(4, 25) pub var surface_repeat: sampler;

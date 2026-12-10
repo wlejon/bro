@@ -67,7 +67,8 @@ bool CustomShaderInterface::fromKernel(std::initializer_list<const brokernel::Co
                 s.name = r.name;
                 s.array = t.image_arrayed();
                 s.volume = t.dimension == 3;
-            } else if (r.binding >= kKernelSamplersBinding && r.binding < kBuffersBinding) {
+            } else if ((r.binding >= kKernelSamplersBinding && r.binding < kBuffersBinding) ||
+                       (r.binding >= kSurfaceSamplersBinding && r.binding < kSurfaceSamplersBinding + kSurfaceSamplers)) {
                 if (!t.is_sampler() || !t.sampler_only()) {
                     err = where + " is one of custom.bk's samplers";
                     return false;

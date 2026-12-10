@@ -5,6 +5,7 @@
 #include "util/log.h"
 
 #include <cstring>
+#include <iterator>
 
 namespace bro::scene::vk {
 
@@ -22,7 +23,7 @@ bool makePixel(SceneVkAllocator& allocator, const uint8_t (&rgba)[4], SceneVkIma
 
 VkSampler makeSampler(SceneVkDevice& device, float maxLod, VkFilter filter = VK_FILTER_LINEAR,
                       VkSamplerAddressMode address = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                      VkSamplerAddressMode addressT = VK_SAMPLER_ADDRESS_MODE_MAX_ENUM) {
+                      VkSamplerAddressMode addressT = VK_SAMPLER_ADDRESS_MODE_MAX_ENUM, float anisotropy = 1.0f) {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = filter;
@@ -31,7 +32,8 @@ VkSampler makeSampler(SceneVkDevice& device, float maxLod, VkFilter filter = VK_
     info.addressModeU = address;
     info.addressModeV = addressT == VK_SAMPLER_ADDRESS_MODE_MAX_ENUM ? address : addressT;
     info.addressModeW = address;
-    info.maxAnisotropy = 1.0f;
+    info.anisotropyEnable = anisotropy > 1.0f ? VK_TRUE : VK_FALSE;
+    info.maxAnisotropy = anisotropy;
     info.maxLod = maxLod;
     return device.sampler(info);
 }
@@ -49,7 +51,14 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     mipSampler = makeSampler(device, VK_LOD_CLAMP_NONE);
     repeatSSampler = makeSampler(device, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                  VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-    if (!sampler || !cubeSampler || !nearestSampler || !repeatSampler || !mipSampler || !repeatSSampler) {
+    // For a surface's scan or a leaf's card, seen at any slant.
+    constexpr float kSurfaceAnisotropy = 8.0f;
+    const VkSampler surfaceSamplers[] = {
+        makeSampler(device, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                    VK_SAMPLER_ADDRESS_MODE_MAX_ENUM, kSurfaceAnisotropy),
+        makeSampler(device, VK_LOD_CLAMP_NONE, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                    VK_SAMPLER_ADDRESS_MODE_MAX_ENUM, kSurfaceAnisotropy)};
+    if (!surfaceSamplers[0] || !surfaceSamplers[1] || !sampler || !cubeSampler || !nearestSampler || !repeatSampler || !mipSampler || !repeatSSampler) {
         LOG_ERROR("SceneDefaults: Failed creating the default samplers");
         return false;
     }
@@ -83,6 +92,9 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
         custom.addSamplers(CS::kKernelSamplersBinding + i, {kernelSamplers[i]}, kVsFs);
     for (uint32_t i = 0; i < CS::kMaxBuffers; ++i)
         custom.addBinding(CS::kBuffersBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVsFs);
+    static_assert(std::size(surfaceSamplers) == CS::kSurfaceSamplers);
+    for (uint32_t i = 0; i < CS::kSurfaceSamplers; ++i)
+        custom.addSamplers(CS::kSurfaceSamplersBinding + i, {surfaceSamplers[i]}, kVsFs);
     customLayout = custom.build(dev);
 
     SceneVkDescriptorLayoutBuilder empty;

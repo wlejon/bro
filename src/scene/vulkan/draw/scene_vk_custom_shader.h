@@ -5,6 +5,7 @@
 //   - bindings 1..kMaxSamplers: texture2d / texture2d_array / texture3d
 //   - bindings 10..13: custom.bk's immutable samplers (linear, repeat, repeat_s, nearest)
 //   - bindings 14..23: storage buffers (read_buffer<T> / buffer<T>), matched by name to setShaderBuffer
+//   - bindings 24, 25: custom.bk's immutable anisotropic samplers (surface, surface_repeat)
 
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_renderer.h"
@@ -35,6 +36,10 @@ public:
     static constexpr uint32_t kKernelSamplersBinding = 10;
     static constexpr uint32_t kBuffersBinding = kKernelSamplersBinding + kSamplerModes;
     static constexpr uint32_t kMaxBuffers = 10;
+    // custom.bk's surface and surface_repeat: anisotropic, so apart from the
+    // ones above, whose blend between mips a driver narrows with it on.
+    static constexpr uint32_t kSurfaceSamplersBinding = kBuffersBinding + kMaxBuffers;
+    static constexpr uint32_t kSurfaceSamplers = 2;
 
     struct Uniform {
         std::string type;

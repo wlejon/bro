@@ -19,6 +19,7 @@
 //       'unorm16'.
 //   (f) `depth` makes a slot a texture3d, filtered across its z slices.
 //   (g) `format` keeps a data slot's floats as unorm8 / unorm16 / float16.
+//   (h) `custom::surface_repeat` filters along a slant.
 
 function patchBrightness(img, cx, cy, r) {
     let sum = 0, n = 0;
@@ -573,5 +574,42 @@ if (!boot.scene) {
         dropScene(s);
     }
 
-    console.log('shader texture mips/sub-update/shadow/array/3D/format test passed');
+    // =====================================================================
+    // (h) custom::surface_repeat filters along a slant: stripes running away
+    // over a floor seen near edge on, which custom::repeat averages away with
+    // the distance they run, keep their contrast.
+    // =====================================================================
+    {
+        const s = makeScene(SIZE);
+        const scn = s.scene;
+        scn.setCamera({ fov: 40, near: 0.05, far: 100, position: [0, 0.35, 4], target: [0, 0, 0] });
+        const N = 64, data = new Float32Array(N * N);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) data[y * N + x] = x % 8 < 4 ? 1 : 0;
+        const floor = scn.createMesh({ mesh: Mesh.plane(8, 8), color: 'white' });
+        const contrast = (sampler) => {
+            floor.setShader({ module: `
+                module hook;
+                import mesh;
+                import scene;
+                import custom;
+                @binding(4, 1) var tex: texture2d<vec4<f32>>;
+                pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+                    var out = s;
+                    let p = v.world_pos + scene::camera.eye_world.xyz;
+                    out.base_color = vec3<f32>(0.0);
+                    out.emissive = vec3<f32>(tex.sample(custom::${sampler}, p.xz).x);
+                    return out;
+                }` });
+            floor.setShaderTexture('tex', { width: N, height: N, data, mipmap: true });
+            const img = scn.captureFrame(), y = Math.round(scn.projectLocal(0, 0, 0).y * img.height / SIZE);
+            let lo = 255, hi = 0;
+            for (let x = img.width / 4; x < img.width * 3 / 4; x++) { const v = img.data[(y * img.width + Math.round(x)) * 4]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+            return hi - lo;
+        };
+        const plain = contrast('repeat'), along = contrast('surface_repeat');
+        assert(along > plain + 40, `stripes seen at a slant: ${plain} of 255 apart through repeat, ${along} through surface_repeat`);
+        dropScene(s);
+    }
+
+    console.log('shader texture mips/sub-update/shadow/array/3D/format/slant test passed');
 }
