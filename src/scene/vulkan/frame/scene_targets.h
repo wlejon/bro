@@ -43,7 +43,9 @@ public:
     static constexpr VkFormat kSdrOutputFormat = VK_FORMAT_R8G8B8A8_UNORM;
     static constexpr VkFormat kHdrOutputFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     // The G-buffer's attachments, by output location (common/gbuffer.bk).
-    static constexpr uint32_t kGBufferCount = 6;
+    static constexpr uint32_t kGBufferCount = 7;
+    static constexpr uint32_t kGBufferLit = 6;      // the first ones, which the lighting reads
+    static constexpr uint32_t kGBufferMotion = 6;   // PassTemporal's
     static constexpr VkFormat kGBufferFormats[kGBufferCount] = {
         VK_FORMAT_R16G16B16A16_SFLOAT,   // emissive, alpha
         VK_FORMAT_R8G8B8A8_SRGB,         // base colour, occlusion
@@ -51,6 +53,7 @@ public:
         VK_FORMAT_R8G8B8A8_UNORM,        // metallic, roughness, sun / sky visibility
         VK_FORMAT_R8G8B8A8_UNORM,        // occluder sun, sun diffuse, subsurface, shade
         VK_FORMAT_R16_UINT,              // flags, probe slot
+        VK_FORMAT_R16G16_SFLOAT,         // the surface's own motion over the target
     };
 
     bool setup(SceneVkDevice& device, SceneVkAllocator& allocator);

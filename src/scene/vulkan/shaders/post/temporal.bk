@@ -5,7 +5,7 @@
 // An output pixel takes the render's samples about it (one each texel of
 // u_frame, at its centre less the render's jitter) by how near they lie, and
 // adds them to what it held, found again where the surface there was last
-// render. What it held is kept to the colours the render has about it (a
+// render, by the camera's motion and the surface's own (u_motion). What it held is kept to the colours the render has about it (a
 // box of their mean and spread), so what moved, changed or came into view
 // does not trail. Beside the colour it keeps how far off its surface was,
 // by which one come into the pixel is known, and how many samples' worth it
@@ -84,7 +84,8 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     @binding(0, 2) u_history: sampler2d<vec4<f32>>,
     @binding(0, 3) u_held: sampler2d<vec4<f32>>,
     @binding(0, 4) ubo: uniform<TemporalUBO>,
-    @binding(0, 5) exposure_state: read_buffer<vec4<f32>>
+    @binding(0, 5) exposure_state: read_buffer<vec4<f32>>,
+    @binding(0, 6) u_motion: sampler2d<vec4<f32>>
 ) {
     let size = ubo.frame.xy;
     let last = vec2<i32>(size.x as i32 - 1, size.y as i32 - 1);
@@ -103,7 +104,8 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var hi: vec3<f32> = vec3<f32>(-1e9);
     // The nearest surface about it: an edge is found again where what is in
     // front of it was.
-    var depth: f32 = 0.0;
+    var depth: f32 = -1.0;
+    var front: vec2<i32> = vec2<i32>(0);
     for (var y: i32 = -1; y <= 1; y += 1) {
         for (var x: i32 = -1; x <= 1; x += 1) {
             let q = clamp(vec2<i32>(home.x as i32 + x, home.y as i32 + y), vec2<i32>(0), last);
@@ -119,7 +121,11 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             m2 += c * c;
             lo = min(lo, c);
             hi = max(hi, c);
-            depth = max(depth, u_depth.fetch(q, 0).x);
+            let z = u_depth.fetch(q, 0).x;
+            if (z > depth) {
+                depth = z;
+                front = q;
+            }
         }
     }
     let now = sum / weight;
@@ -128,13 +134,14 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var held: f32 = near_weight;
 
     if (ubo.eye_delta.w > 0.5) {
-        // Where it was: the surface's point, or (the sky) its direction.
+        // Where it was: the surface's point, or (the sky) its direction, less
+        // how far it has moved of itself.
         let clip = vec2<f32>(in_uv.x * 2.0 - 1.0, in_uv.y * 2.0 - 1.0);
         let far = mul4(ubo.inv_view_proj, vec4<f32>(clip, select(depth > 0.0, depth, 1.0), 1.0));
         let p = far.xyz / far.w;
         let was = mul4(ubo.prev_view_proj,
                        select(depth > 0.0, vec4<f32>(p + ubo.eye_delta.xyz, 1.0), vec4<f32>(p, 0.0)));
-        let uv = was.xy / max(was.w, 1e-9) * 0.5 + 0.5;
+        let uv = was.xy / max(was.w, 1e-9) * 0.5 + 0.5 - u_motion.fetch(front, 0).xy;
         if (was.w > 0.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
             let moved = length((uv - in_uv) * ubo.output.xy);
             let before = sample_catmull_rom(u_history, uv, ubo.output.xy);

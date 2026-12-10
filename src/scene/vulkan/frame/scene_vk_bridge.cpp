@@ -183,7 +183,12 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     frame.view.frameIndex = static_cast<uint32_t>(renderSerial_);
     frame.temporal = renderer.temporalAA() && renderer.debugView() == 0;
     frame.hdrResult = &targets_.hdr;
-    if (frame.temporal) frame.view.jitterBy(PassTemporal::jitter(frame.view.frameIndex, scale));
+    if (frame.temporal) {
+        frame.view.jitterBy(PassTemporal::jitter(frame.view.frameIndex, scale));
+        const double since = renderer.windTimeExact() - gatheredTime_;
+        if (since > 0.0 && since < 0.5) frame.view.sinceLast = static_cast<float>(since);
+        gatheredTime_ = renderer.windTimeExact();
+    }
     shadows_.beginFrame(gpu_, renderer);
     environment_.update(gpu_, cmd, renderer);
     atmosphere_.beginFrame(frame);

@@ -92,6 +92,10 @@ pub struct Vertex {
     v4: vec4<f32>,
     v5: vec4<f32>,
     vi: vec4<i32>,
+    // The wind's clock (s). A vertex hook that moves its vertex by it, and
+    // not by scene::camera.wind_params.x, is followed by temporal
+    // antialiasing: it runs at the last render's time too.
+    time: f32,
 }
 
 pub struct Surface {
@@ -215,6 +219,7 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
         v4: vec4<f32>(0.0),
         v5: vec4<f32>(0.0),
         vi: vec4<i32>(0),
+        time: camera.wind_params.x,
     };
 }
 
@@ -258,6 +263,7 @@ pub fn make_frag_vertex(push: Push, world_pos: vec3<f32>, normal: vec3<f32>, uv:
         v4: v4,
         v5: v5,
         vi: vi,
+        time: camera.wind_params.x,
     };
 }
 
@@ -273,7 +279,18 @@ pub fn emit_standard(world_pos: vec4<f32>, n: vec3<f32>, t: vec3<f32>, b: vec3<f
     set_vertex_output(6, inst_color);
 }
 
-pub fn emit_custom(v: Vertex) {
+// How far over the target (0..1 across it) the surface at world_pos has come
+// of itself, `moved` since the last render.
+pub fn screen_motion(world_pos: vec3<f32>, moved: vec3<f32>) -> vec2<f32> {
+    let now = scene::mul4(camera.view_proj, vec4<f32>(world_pos, 1.0));
+    let then = scene::mul4(camera.view_proj, vec4<f32>(world_pos - moved, 1.0));
+    return (now.xy / max(now.w, 1e-6) - then.xy / max(then.w, 1e-6)) * 0.5;
+}
+
+// `moved`: how far the hook has taken the vertex since the last render
+// (camera-relative axes).
+pub fn emit_custom(v: Vertex, moved: vec3<f32>) {
+    set_vertex_output(14, moved);
     set_vertex_output(7, v.v0);
     set_vertex_output(8, v.v1);
     set_vertex_output(9, v.v2);
@@ -340,7 +357,8 @@ fn cut_below(push: Push) -> f32 {
     return push.pbr_params.z;
 }
 
-pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec4<f32>, inst_color: vec4<f32>) -> bool {
+// Gone at this distance from the eye, by the node's own fades.
+pub fn faded(push: Push, world_pos: vec3<f32>) -> bool {
     if (push.extra.x > 0.0 && length(world_pos) < push.extra.x) {
         return true;
     }
@@ -362,6 +380,14 @@ pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec
             return true;
         }
     }
+    return false;
+}
+
+// A built-in surface's cut: its fades, and its alpha.
+pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec4<f32>, inst_color: vec4<f32>) -> bool {
+    if (faded(push, world_pos)) {
+        return true;
+    }
     if (push.pbr_params.z > 0.0 && (flags(push) & COVERAGE) == 0u) {
         let ba = base_albedo(push, uv, in_color, inst_color);
         if (ba.w < cut_below(push)) {
@@ -371,10 +397,10 @@ pub fn should_cut(push: Push, world_pos: vec3<f32>, uv: vec2<f32>, in_color: vec
     return false;
 }
 
-// A fragment hook's own alpha against the cutoff: a hook that computes its
-// coverage (an impostor's atlas, a procedural leaf) cuts as a texture's
-// alpha does. One that leaves `alpha` alone keeps the material's, which
-// should_cut has already tested.
+// The alpha a fragment hook leaves against the cutoff: the coverage it
+// computed (an impostor's atlas, a procedural leaf), or the material's,
+// which it starts from. Tested after the hook alone: what its mesh keeps in
+// a vertex colour's w is the hook's, and may be no alpha at all.
 pub fn hook_cut(push: Push, s: Surface) -> bool {
     return push.pbr_params.z > 0.0 && s.alpha < cut_below(push) && (flags(push) & COVERAGE) == 0u;
 }

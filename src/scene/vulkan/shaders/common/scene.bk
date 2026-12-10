@@ -35,6 +35,8 @@ pub struct Camera {
     // y: the debug view shown (scene/debug_views.h), 0 for none.
     // z: what band_dither moves its pattern by, so that temporal
     // antialiasing averages it, above 0; 0 without.
+    // w: the seconds since the last render it gathered, by which a vertex
+    // hook is asked where its vertex was then (mesh::Vertex's time); 0 without.
     frame: vec4<f32>,
 }
 

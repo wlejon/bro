@@ -6,8 +6,10 @@
 // image of the output's size. The post chain reads that image
 // (SceneFrame::hdrResult) in place of targets.hdr.
 //
-// A surface is found again by the camera's motion alone, so what moves of
-// itself keeps only what the render's colours about it allow. The render is
+// A surface is found again by the camera's motion and its own, which a vertex
+// hook's mesh writes to the G-buffer (SceneTargets::kGBufferMotion; a hook is
+// run at the last render's time too, SceneView::sinceLast). What moves in any
+// other way keeps only what the render's colours about it allow. The render is
 // the size of the targets' G-buffer, SceneRenderer::temporalScale() of the
 // output's a side.
 

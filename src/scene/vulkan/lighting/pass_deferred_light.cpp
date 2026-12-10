@@ -21,7 +21,7 @@ namespace {
 // Set 2: the G-buffer (0-5), the depth (6), the SSAO visibility (7), the
 // light the surfaces send of their own, for the bounce light (8: the frame's),
 // and the single-sample depth the contact shadows march over (9).
-constexpr uint32_t kDepthBinding = SceneTargets::kGBufferCount;
+constexpr uint32_t kDepthBinding = SceneTargets::kGBufferLit;
 constexpr uint32_t kAoBinding = kDepthBinding + 1;
 constexpr uint32_t kOwnBinding = kAoBinding + 1;
 constexpr uint32_t kContactBinding = kOwnBinding + 1;
@@ -110,7 +110,7 @@ void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target,
     VkDescriptorSet set = device_->frameSet(setLayout_);
     if (set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
-    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+    for (uint32_t i = 0; i < SceneTargets::kGBufferLit; ++i) {
         writer.writeImage(i, in.gbuffer[i], defaults_->nearestSampler);
     }
     writer.writeImage(kDepthBinding, in.depth, defaults_->nearestSampler,
@@ -172,7 +172,7 @@ void PassDeferredLight::record(SceneFrame& frame) {
     sets.insert(sets.end(), frame.probeLightingSets.begin(), frame.probeLightingSets.end());
     SceneDeferredLight::Inputs in;
     in.multisampled = t.msaa();
-    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
+    for (uint32_t i = 0; i < SceneTargets::kGBufferLit; ++i) {
         in.gbuffer[i] = (in.multisampled ? t.gbufferMsaa[i] : t.gbuffer[i]).view;
     }
     in.depth = in.multisampled ? t.depthMsaa.view : t.depthSnapshot.view;

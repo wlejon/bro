@@ -309,12 +309,7 @@ import hook;
     push: mesh::Push
 ) {
     let out = mesh::gbuffer_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 @fragment fn mesh_gbuf_cuts_frag(
@@ -331,12 +326,7 @@ import hook;
         discard_fragment();
     }
     let out = mesh::gbuffer_builtin(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 @fragment fn mesh_veg_layer_frag(
@@ -384,12 +374,7 @@ import hook;
     push: mesh::Push
 ) {
     let out = mesh::gbuffer_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 @fragment fn mesh_veg_gbuf_cuts_frag(
@@ -407,12 +392,7 @@ import hook;
         discard_fragment();
     }
     let out = mesh::gbuffer_veg(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 @fragment fn mesh_bark_layer_frag(
@@ -460,12 +440,7 @@ import hook;
     push: mesh::Push
 ) {
     let out = mesh::gbuffer_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 @fragment fn mesh_bark_gbuf_cuts_frag(
@@ -483,17 +458,24 @@ import hook;
         discard_fragment();
     }
     let out = mesh::gbuffer_bark(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, in_veg_shade, front_facing());
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, vec2<f32>(0.0));
 }
 
 // ---------------------------------------------------------------------------
 // Custom Hook Vertex Stages
 // ---------------------------------------------------------------------------
+
+// How far the hook has taken its vertex since the last render temporal
+// antialiasing gathered: from where it puts the same vertex at that time.
+fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
+    if (scene::camera.frame.w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    var then = v_in;
+    then.time = v_in.time - scene::camera.frame.w;
+    let was = hook::vertex(then);
+    return v.pos - was.pos;
+}
 
 @vertex fn mesh_hook_vert(
     @location(0) in_pos: vec3<f32>,
@@ -507,14 +489,15 @@ import hook;
     let inv_m3 = scene::inv3(m3);
     let wp0 = scene::mul4(push.model, vec4<f32>(in_pos, 1.0)).xyz;
     let pos0 = in_pos + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v = hook::vertex(mesh::make_vertex_in(push.model, push.extra.z, pos0, in_normal, in_uv, in_color, in_tangent));
+    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, in_normal, in_uv, in_color, in_tangent);
+    let v = hook::vertex(v_in);
     let world_pos = scene::mul4(push.model, vec4<f32>(v.pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, v.uv, col, vec4<f32>(1.0));
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, scene::mul3(m3, hook_moved(v_in, v)));
 }
 
 @vertex fn mesh_hook_passthrough_vert(
@@ -536,7 +519,7 @@ import hook;
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, in_uv, col, vec4<f32>(1.0));
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, vec3<f32>(0.0));
 }
 
 @vertex fn mesh_hook_instanced_vert(
@@ -552,7 +535,8 @@ import hook;
     @location(11) in_inst_color: vec4<f32>,
     push: mesh::Push
 ) {
-    let v = hook::vertex(mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color));
+    let v_in = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color);
+    let v = hook::vertex(v_in);
     let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
     let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
     let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(r, v.pos) + trans, 1.0));
@@ -562,7 +546,7 @@ import hook;
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, v.uv, col, in_inst_color);
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, scene::mul3(m3, hook_moved(v_in, v)));
 }
 
 @vertex fn mesh_instanced_hook_passthrough_vert(
@@ -588,7 +572,7 @@ import hook;
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, in_uv, col, in_inst_color);
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, vec3<f32>(0.0));
 }
 
 @vertex fn mesh_hook_skinned_vert(
@@ -609,14 +593,15 @@ import hook;
     let n_skin = scene::mul3(skin_n, in_normal);
     let wp0 = scene::mul4(push.model, vec4<f32>(p_skin, 1.0)).xyz;
     let pos0 = p_skin + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v = hook::vertex(mesh::make_vertex_in(push.model, push.extra.z, pos0, n_skin, in_uv, in_color, in_tangent));
+    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, n_skin, in_uv, in_color, in_tangent);
+    let v = hook::vertex(v_in);
     let world_pos = scene::mul4(push.model, vec4<f32>(v.pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, v.uv, col, vec4<f32>(1.0));
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, scene::mul3(m3, hook_moved(v_in, v)));
 }
 
 @vertex fn mesh_skinned_hook_passthrough_vert(
@@ -644,7 +629,7 @@ import hook;
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
     mesh::emit_standard(world_pos, n, t, b, in_uv, col, vec4<f32>(1.0));
-    mesh::emit_custom(v);
+    mesh::emit_custom(v, vec3<f32>(0.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -666,6 +651,7 @@ import hook;
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -690,9 +676,10 @@ import hook;
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
+    if (mesh::faded(push, world_pos)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -720,18 +707,14 @@ import hook;
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
     let s = hook::fragment(v, s0);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, mesh::screen_motion(world_pos, moved));
 }
 
 @fragment fn mesh_hook_gbuf_cuts_frag(
@@ -749,9 +732,10 @@ import hook;
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
+    if (mesh::faded(push, world_pos)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -761,12 +745,7 @@ import hook;
         discard_fragment();
     }
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, mesh::screen_motion(world_pos, moved));
 }
 
 fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
@@ -807,6 +786,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -832,9 +812,10 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
+    if (mesh::faded(push, world_pos)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -863,6 +844,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -870,12 +852,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     let s1 = prep_light_surface(hook::fragment(v, s0));
     let s = hook::light(v, s1);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, mesh::screen_motion(world_pos, moved));
 }
 
 @fragment fn mesh_hook_light_gbuf_cuts_frag(
@@ -893,9 +870,10 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(11) v4: vec4<f32>,
     @location(12) v5: vec4<f32>,
     @location(13) vi: vec4<i32>,
+    @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::should_cut(push, world_pos, in_uv, in_color, in_inst_color)) {
+    if (mesh::faded(push, world_pos)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
@@ -906,10 +884,5 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     }
     let s = hook::light(v, s1);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
-    set_frag_output(0, out.g0);
-    set_frag_output(1, out.g1);
-    set_frag_output(2, out.g2);
-    set_frag_output(3, out.g3);
-    set_frag_output(4, out.g4);
-    set_frag_output(5, out.flags);
+    gbuffer::write(out, mesh::screen_motion(world_pos, moved));
 }

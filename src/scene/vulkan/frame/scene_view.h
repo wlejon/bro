@@ -75,6 +75,10 @@ struct SceneView {
     /// The render's index (the bridge's count of renders): camera.frame.x,
     /// for noise that changes every render.
     uint32_t frameIndex = 0;
+    /// The wind's clock since the last render temporal antialiasing gathered
+    /// (s), 0 without one: camera.frame.w, by which a surface's own motion is
+    /// found.
+    float sinceLast = 0.0f;
 
     /// `projection` in bromath's convention (scene/depth_policy.h builders).
     static SceneView make(const bromath::Mat4& view, const bromath::Mat4& projection,

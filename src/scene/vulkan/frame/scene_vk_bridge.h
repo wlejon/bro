@@ -163,6 +163,7 @@ private:
     uint64_t readbackTicket_ = 0;
     bool readSinceRender_ = false;
     bool skippedLastFrame_ = false;   // the last render skipped a draw for a pipeline not yet in
+    double gatheredTime_ = -1.0e9;    // the wind's clock at the last render temporal antialiasing gathered
     uint64_t pixelsSerial_ = 0;
     std::vector<uint8_t> pixels_;
 

@@ -85,10 +85,9 @@ void noteStageCompiled(double ms);
 }  // namespace pipeline_async
 
 struct TargetFormat {
-    static constexpr uint32_t kMaxColor = 6;
+    static constexpr uint32_t kMaxColor = 7;
 
-    VkFormat color[kMaxColor] = {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED,
-                                 VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    VkFormat color[kMaxColor] = {};   // VK_FORMAT_UNDEFINED
     uint32_t colorCount = 0;
     VkFormat depth = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;

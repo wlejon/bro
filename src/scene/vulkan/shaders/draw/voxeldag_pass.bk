@@ -349,11 +349,6 @@ fn shadow_unproject(ndc: vec3<f32>) -> vec3<f32> {
 // The region's bend comes from its box's vertices (the same at all 36).
 @fragment fn voxeldag_frag(@location(0) region: u32, @location(1) bend: vec4<f32>) {
     let out = shade_voxeldag(region, bend);
-    set_frag_output(0, out.g.g0);
-    set_frag_output(1, out.g.g1);
-    set_frag_output(2, out.g.g2);
-    set_frag_output(3, out.g.g3);
-    set_frag_output(4, out.g.g4);
-    set_frag_output(5, out.g.flags);
+    gbuffer::write(out.g, vec2<f32>(0.0));
     set_frag_depth_less(out.depth);
 }

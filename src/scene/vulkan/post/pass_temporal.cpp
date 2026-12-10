@@ -53,8 +53,9 @@ bool PassTemporal::setup(SceneGpu& gpu) {
     info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler_ = gpu.device.sampler(info);
     // temporal.bk's: the render, its depth, the history, what it holds, the
-    // uniforms, the exposure.
+    // uniforms, the exposure, the surfaces' own motion.
     SceneVkDescriptorLayoutBuilder b;
+    b.addBinding(6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     for (uint32_t i = 0; i < 4; ++i)
         b.addBinding(i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     b.addBinding(4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -90,6 +91,7 @@ void PassTemporal::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
     io.sample(t.hdr);
     io.sample(t.depthSnapshot);
+    io.sample(t.gbuffer[SceneTargets::kGBufferMotion]);
 }
 
 void PassTemporal::record(SceneFrame& frame) {
@@ -172,6 +174,7 @@ void PassTemporal::record(SceneFrame& frame) {
     w.writeImage(3, held_[prev].view, sampler_);
     w.writeBuffer(4, ubo.buffer, ubo.range, ubo.offset);
     w.writeBuffer(5, post_->exposure().state(), SceneExposure::kStateBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeImage(6, t.gbuffer[SceneTargets::kGBufferMotion].view, t.depthSnapshot.sampler);
     w.updateSet(dev, set);
 
     VkRenderingAttachmentInfo att[2]{};

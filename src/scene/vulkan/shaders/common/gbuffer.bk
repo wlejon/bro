@@ -14,6 +14,9 @@
 //   5  R16_UINT   flags, and in bits 8..15 the reflection probe slot of the
 //                 lighting set it was drawn with (lighting.probe_params.w; 0
 //                 the frame's own), which the pass lights it with
+//   6  RG16F      how far the surface has moved of itself since the last
+//                 render, over the target (0..1 across it): what temporal
+//                 antialiasing follows beside the camera's motion
 //
 // With FINAL, location 0 is the pixel itself (a debug view's colour and
 // alpha), written as it is.
@@ -108,6 +111,17 @@ pub fn encode(s: Surface) -> Out {
         g4: vec4<f32>(s.occluder_sun, s.sun_diffuse, s.subsurface, s.shade),
         flags: s.flags | select(dull, DULL, 0u),
     };
+}
+
+// A fragment stage's outputs: the record, and the surface's own motion.
+pub fn write(out: Out, motion: vec2<f32>) {
+    set_frag_output(0, out.g0);
+    set_frag_output(1, out.g1);
+    set_frag_output(2, out.g2);
+    set_frag_output(3, out.g3);
+    set_frag_output(4, out.g4);
+    set_frag_output(5, out.flags);
+    set_frag_output(6, motion);
 }
 
 // The final pixel (FINAL): a debug view's colour and alpha.

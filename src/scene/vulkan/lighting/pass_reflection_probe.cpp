@@ -296,7 +296,7 @@ void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNod
         gpu.environment.drawSky(gpu, cmd, faceTarget, cameraSet, lightingSet, frame.renderer);
     }
     SceneDeferredLight::Inputs in;
-    for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) in.gbuffer[i] = probe.gbuffer[i].view;
+    for (uint32_t i = 0; i < SceneTargets::kGBufferLit; ++i) in.gbuffer[i] = probe.gbuffer[i].view;
     in.depth = probe.depth.view;
     in.cameraSet = cameraSet;
     in.lightingSets = std::span<const VkDescriptorSet>(&lightingSet, 1);

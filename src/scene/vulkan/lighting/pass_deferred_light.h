@@ -39,7 +39,7 @@ class SceneDefaults;
 class SceneDeferredLight {
 public:
     struct Inputs {
-        VkImageView gbuffer[SceneTargets::kGBufferCount] = {};
+        VkImageView gbuffer[SceneTargets::kGBufferLit] = {};
         VkImageView depth = VK_NULL_HANDLE;   // sampled; the far plane is the sky
         /// The G-buffer and depth are multisampled (the target's samples):
         /// lit sample by sample at edges, the depth also attached read-only.

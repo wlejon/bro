@@ -671,9 +671,17 @@ class SceneNode {
    * may pass its own varyings to `fragment`: six interpolated `vec4<f32>` in
    * `v.v0` to `v.v5` and one `vec4<i32>` in `v.vi`.
    *
+   * `v.time` is the wind's clock (s). A `vertex` that moves its vertex by it
+   * (and by `scene::wind_gust_at_time(xz, v.time, true)`, not by
+   * `scene::camera.wind_params.x`) is followed by temporal antialiasing: the
+   * engine runs it at the last render's time too, and finds each pixel where
+   * the surface was then, so leaves and grass stay sharp in the wind.
+   *
    * `fragment` runs after every material input is gathered and before lighting:
    * `s.base_color`, `s.normal` (world space, renormalised after), `s.metallic`,
-   * `s.roughness`, `s.emissive`, `s.alpha`, and `s.leaf` (0): set over 0.5,
+   * `s.roughness`, `s.emissive`, `s.alpha` (the material's, and what the
+   * node's `alphaCutoff` is tested against once `fragment` has run), and
+   * `s.leaf` (0): set over 0.5,
    * the surface is lit as a vegetation leaf is (light through it from
    * behind, diffuse wrapped past the terminator, its shadow never darker
    * than 0.1, its ambient taken at no less than a 0.6 view angle): foliage a

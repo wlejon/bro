@@ -111,6 +111,64 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     assert(two > one + 0.12, `one behind another hides more (${two.toFixed(3)})`);
     front.visible = back.visible = false;
 
+    // A hook's alpha is its own: what its mesh keeps in a vertex colour's w
+    // takes none of it away.
+    const quad = new Mesh({
+        positions: new Float32Array([-2.5, -2.5, 0, 2.5, -2.5, 0, 2.5, 2.5, 0, -2.5, 2.5, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        colors: new Float32Array(16).fill(0.1), uvs: new Float32Array(8), indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    });
+    const whole = scene.createMesh({ mesh: quad, z: 1, alphaCutoff: 0.5, alphaToCoverage: true });
+    whole.setShader({ module: `
+module hook;
+import mesh;
+pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+    var out = s;
+    out.base_color = vec3<f32>(0.0);
+    out.emissive = vec3<f32>(0.9);
+    out.alpha = 1.0;
+    return out;
+}`, file: 'temporal_whole.bk' });
+    const solid = share(gather(32));
+    assert(solid > 0.97, `a hook that says 1 is solid whatever its vertices' w (${solid.toFixed(3)})`);
+    whole.visible = false;
+
+    // A vertex hook that moves its vertex by v.time is followed: lines five
+    // pixels apart keep their contrast as they go. By the camera block's time
+    // they are found where they were not, and wash out.
+    const contrast = (time) => {
+        const sheet = scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });
+        sheet.setShader({ module: `
+module hook;
+import mesh;
+import scene;
+pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
+    var v = v_in;
+    v.v0 = vec4<f32>(v_in.pos, 0.0);
+    v.pos.x += 0.6 * sin(${time} * 5.0);
+    return v;
+}
+pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+    var out = s;
+    out.base_color = vec3<f32>(0.0);
+    out.emissive = vec3<f32>(0.5 + 0.45 * sin(v.v0.x * 6.2832 / 0.18));
+    return out;
+}`, file: 'temporal_lines.bk' });
+        let least = 1e9;
+        for (let i = 0; i < 40; i++) {
+            runFrames(1, { stepMs: 1000 / 60 });
+            const img = scene.captureFrame();
+            if (i < 16) continue;
+            let lo = 255, hi = 0;
+            for (let x = 50; x < 110; x++) { const l = img.data[(120 * 160 + x) * 4]; lo = Math.min(lo, l); hi = Math.max(hi, l); }
+            least = Math.min(least, hi - lo);
+        }
+        sheet.visible = false;
+        return least;
+    };
+    const followed = contrast('v_in.time'), lost = contrast('scene::camera.wind_params.x');
+    console.log(`moving lines: ${followed} of 255 apart followed, ${lost} not`);
+    assert(followed > lost + 30, `what a hook moves by v.time is followed (${followed} against ${lost})`);
+
     scene.setTemporalAA(false);
     const again = scene.captureFrame();
     assert(apart(off, again) === 0, 'off is as never on');
