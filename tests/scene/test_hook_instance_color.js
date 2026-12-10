@@ -83,6 +83,31 @@ inst.visible = false;
 const plain = scene.createMesh({ mesh: Mesh.box(), color: [1, 1, 1, 1] });
 plain.setShader({ module: passes });
 given('a mesh');
+plain.visible = false;
+
+// A `vertex` that places by the record casts its shadow from there: a board
+// the record carries 2 m to the right shades the ground under it, and not
+// under where its row puts it.
+const ground = scene.createMesh({ mesh: Mesh.box(6, 0.1, 6), color: [0.8, 0.8, 0.8, 1], roughness: 1 });
+ground.setPosition(0, -0.1, 0);
+const sun = scene.createLight({ type: 'directional', direction: [0, -1, 0.02], intensity: 3 });
+sun.castsShadow = true;
+scene.setCamera({ mode: 'orthographic', size: 8, aspect: 1, near: 0.1, far: 20, eye: [0, 1, 0], target: [0, 0, 0], up: [0, 0, -1] });
+const board = scene.createInstancedMesh({ mesh: Mesh.box(0.5, 0.02, 0.5), instances: new Float32Array([1, 0, 0, 0, 0, 1, 0, 3, 0, 0, 1, 0, 2, 0, 0, 1]) });
+board.cullMargin = 3;
+board.setShader({ module: `
+    module hook;
+    import mesh;
+    pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
+        var v = v_in;
+        v.pos.x += v_in.instance_color.x;
+        return v;
+    }` });
+board.hookStill = true;
+for (let i = 0; i < 12; i++) scene.captureFrame();
+// (The board is above the eye: the frame shows the ground alone, 8 m of it.)
+const img = scene.captureFrame(), at = (x) => img.data[4 * (img.width * (img.height >> 1) + Math.round(img.width * (0.5 + x / 8)))];
+assert(at(2) < 0.5 * at(-2) && at(0) > 0.8 * at(-2) && at(-2) > 40, `the shadow lies under the board: ${at(-2)} in the sun, ${at(0)} under its row, ${at(2)} under it`);
 
 console.log('test_hook_instance_color: OK');
 }

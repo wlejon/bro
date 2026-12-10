@@ -31,8 +31,7 @@ void shadowVertexInput(MeshKind kind, bool custom, bool cutout, std::vector<VkVe
         // built-in casters read position, wind colour and skin only.
         // Vegetation casters read their sway records at 12-15 as well.
         const bool veg = a.location >= 12 && a.location <= 15;
-        // An instanced caster's tint (11) is read only for its atlas cell.
-        bool keep = custom && !(kind == MeshKind::Instanced && a.location == 11 && !cutout);
+        bool keep = custom;
         if (!custom) {
             switch (kind) {
             case MeshKind::Instanced:
