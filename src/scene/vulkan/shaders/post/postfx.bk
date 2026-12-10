@@ -236,7 +236,7 @@ fn to_hdr(c: vec3<f32>, exposed: vec3<f32>, gamma: f32, mode: i32) -> vec3<f32> 
 // stays warm where the moonlight beside it has gone grey.
 fn night_vision(c: vec3<f32>, night: f32) -> vec3<f32> {
     let rods = dot(c, vec3<f32>(0.05, 0.6, 0.35));
-    let cones = max(smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z))), smoothstep(0.08, 0.8, c.x - rods));
+    let cones = max(smoothstep(0.35, 2.5, max(c.x, max(c.y, c.z))), smoothstep(0.08, 0.4, c.x - rods));
     return mix(c, vec3<f32>(0.72, 1.03, 1.52) * rods, night * (1.0 - cones));
 }
 
