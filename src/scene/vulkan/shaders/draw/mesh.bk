@@ -130,6 +130,9 @@ pub struct Surface {
     // body, toward 0 for one whose gloss is lost in its own shade (turf,
     // soil, a wood's canopy seen whole). A metal has its own.
     specular: f32,
+    // Its emissive is light it sends on (> 0.5), a glint of the sun's or the
+    // sky's, and not its own: the bounce light does not keep it.
+    glint: f32,
 }
 
 pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
@@ -150,6 +153,7 @@ pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
         leaf: s.leaf,
         subsurface: s.subsurface,
         specular: s.specular,
+        glint: s.glint,
     };
 }
 
@@ -538,6 +542,7 @@ pub fn prepare_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, i
         leaf: 0.0,
         subsurface: push.extra.y,
         specular: 1.0,
+        glint: 0.0,
     };
 }
 
@@ -585,6 +590,7 @@ pub fn shade_veg_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>,
         leaf: s0.leaf,
         subsurface: s0.subsurface,
         specular: s0.specular,
+        glint: s0.glint,
     };
 }
 
@@ -654,6 +660,9 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
         }
     } else if ((fl & REFLECTANCE) != 0u && (fl & COVERAGE) == 0u) {
         gflags = gflags | gbuffer::REFLECTANCE;
+    }
+    if (!unlit && s_in.glint > 0.5) {
+        gflags = gflags | gbuffer::GLINT;
     }
     if (veg_leaf || s_in.leaf > 0.5) {
         gflags = gflags | gbuffer::LEAF;
@@ -730,6 +739,7 @@ pub fn bark_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_u
         leaf: s0.leaf,
         subsurface: s0.subsurface,
         specular: s0.specular,
+        glint: s0.glint,
     };
     return BarkSurface { s: s, ao: veg_ao };
 }

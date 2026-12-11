@@ -38,6 +38,10 @@ pub const LEAF: u32 = 4u;
 pub const UNLIT: u32 = 8u;
 // Unlit and encoded to sRGB as it is written (a display's pixels).
 pub const DISPLAY: u32 = 16u;
+// The same bit on a lit surface: its emissive is light it sends on (a glint
+// of the sun's or the sky's), which `own` leaves out, so the bounce does not
+// hold it after that light is gone.
+pub const GLINT: u32 = 16u;
 // Alpha is the reflection mask SSR reads, from the surface's Fresnel.
 pub const REFLECTANCE: u32 = 32u;
 pub const FINAL: u32 = 64u;
@@ -270,7 +274,8 @@ pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, 
         };
         let direct = lighting::direct_light_split(ls);
         color = direct.all + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
-        own = vec4<f32>(s.emissive + direct.all - direct.sun, direct.sun_vis);
+        let sent = (flags & GLINT) != 0u ? vec3<f32>(0.0) : s.emissive;
+        own = vec4<f32>(sent + direct.all - direct.sun, direct.sun_vis);
         color = (color * air.transmittance + air.inscatter) * s.shade;
         if ((flags & REFLECTANCE) != 0u) {
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);

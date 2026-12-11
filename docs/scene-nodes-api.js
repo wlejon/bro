@@ -720,7 +720,12 @@ class SceneNode {
    * leaves and bark. `s.specular` (1) is the share of a dielectric's 4 %
    * reflection the surface has, at grazing too: toward 0 for one whose gloss
    * is lost in its own shade, such as turf, soil or a wood seen whole, which
-   * otherwise goes pale against a low sun. A metal ignores it.
+   * otherwise goes pale against a low sun. A metal ignores it. `s.glint` (0):
+   * set over 0.5 when `s.emissive` is light the surface sends on and not its
+   * own, such as the sun and sky a hook draws in a dewdrop. The bounce light
+   * (setBounce) keeps what it has seen a surface emit, out of view too, so
+   * without it a lawn that glinted in the morning lights what is about it at
+   * night.
    *
    * `opacity` is what the shadow of a mesh or instanced mesh with an
    * `alphaCutoff` is cut by: run over the shadow map's texels, cast where it

@@ -768,6 +768,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
         leaf: s.leaf,
         subsurface: s.subsurface,
         specular: s.specular,
+        glint: s.glint,
     };
 }
 
