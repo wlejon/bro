@@ -165,12 +165,12 @@ void installMeshJsApi() {
 
 void installCoreWorldApis(engine::Engine& /*engine*/, bool /*installHooks*/) {
     installGameAiHooks();
-    bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&bromesh::api::setPathResolver, &brokit::api::resolveAssetPath>();
 }
 
 void installWorkerCoreWorldApis() {
     brogameagent::api::installGameAi();
-    bromesh::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&bromesh::api::setPathResolver, &brokit::api::resolveAssetPath>();
     bromesh::api::installMesh();
     bromesh::api::installRigging();
 }

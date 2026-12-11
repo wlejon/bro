@@ -143,14 +143,14 @@ Value visionProbePackImpl(Value, std::span<const Value> a) {
 }
 
 void attachVisionEngine(engine::Engine& engine) {
-    brovisionml::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brovisionml::api::setPathResolver, &resolveHostAssetPath>();
     setVisionProbeHook(&visionProbePackImpl);
     engine.addFramePump([] { tickVisionJobs(); });
     engine.addShutdownHook([] { shutdownVisionJobs(); });
 }
 
 void installVisionRealm(engine::Engine*) {
-    brovisionml::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brovisionml::api::setPathResolver, &resolveHostAssetPath>();
     setVisionProbeHook(&visionProbePackImpl);
     ensureTensorApi();
     brovisionml::api::installVision();
@@ -159,7 +159,7 @@ void installVisionRealm(engine::Engine*) {
 }
 
 void installVisionWorker() {
-    brovisionml::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brovisionml::api::setPathResolver, &resolveHostAssetPath>();
     setVisionProbeHook(&visionProbePackImpl);
     brovisionml::api::installVision();
     installVisionHostOps(nullptr);

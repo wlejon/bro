@@ -12,7 +12,7 @@ namespace bro::bronze_host {
 namespace {
 
 void attachDiffusionEngine(engine::Engine& engine) {
-    brodiffusion::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brodiffusion::api::setPathResolver, &resolveHostAssetPath>();
     engine.addFramePump([] {
         brodiffusion::api::tickDiffusionAsync();
         if (ev::microtasksPending()) ev::drainMicrotasks();
@@ -21,7 +21,7 @@ void attachDiffusionEngine(engine::Engine& engine) {
 }
 
 void installDiffusionRealm(engine::Engine*) {
-    brodiffusion::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brodiffusion::api::setPathResolver, &resolveHostAssetPath>();
     ensureTensorApi();
     brodiffusion::api::installDiffusion();
     ev::GlobalValue broG = ev::globalValue("bro");
@@ -32,7 +32,7 @@ void installDiffusionRealm(engine::Engine*) {
 }
 
 void installDiffusionWorker() {
-    brodiffusion::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brodiffusion::api::setPathResolver, &resolveHostAssetPath>();
     brodiffusion::api::installDiffusion();
     ev::GlobalValue broG = ev::globalValue("bro");
     if (broG.found && ev::isObject(broG.value)) {

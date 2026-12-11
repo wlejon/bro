@@ -10,6 +10,7 @@
 
 #include "embed/embed.h"
 
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,6 +88,16 @@ bool installPackSecondary(std::string_view pack);
 // Resolve a virtual/app asset path through brokit (shared helper for packs so
 // they never need to include brokit's internal `api/api.h` header).
 std::string resolveHostAssetPath(const std::string& path);
+
+// Gives a sibling library its path resolver, once per process: the resolver is a
+// std::function the library holds for every thread, and each worker realm
+// installs the library on its own thread, so workers starting together must not
+// assign it under one another (or under one already loading a file).
+template <auto Set, auto Resolve>
+void setPathResolverOnce() {
+    static std::once_flag once;
+    std::call_once(once, [] { Set(Resolve); });
+}
 
 // Active engine recorded for the current main realm (used by core installers
 // and packs).

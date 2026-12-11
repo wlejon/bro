@@ -10,15 +10,24 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 
 namespace bro::bronze_host {
 
 namespace {
 
+// What every thread's install shares, once per process (as setPathResolverOnce).
+void configureSoundMlLibrary() {
+    setPathResolverOnce<&brosoundml::api::setPathResolver, &resolveHostAssetPath>();
+    static std::once_flag once;
+    std::call_once(once, [] {
+        brosoundml::api::setLogHook([](const std::string& line) { LOG_INFO("%s", line.c_str()); });
+    });
+}
+
 void configureSoundMlHost() {
-    brosoundml::api::setPathResolver(&resolveHostAssetPath);
-    brosoundml::api::setLogHook([](const std::string& line) { LOG_INFO("%s", line.c_str()); });
+    configureSoundMlLibrary();
     brosoundml::api::setAudioEngineProvider([]() -> broaudio::Engine* {
         engine::Engine* eng = activeExtensionEngine();
         return eng ? eng->audioEngine() : nullptr;
@@ -57,8 +66,7 @@ void installSoundMlRealm(engine::Engine*) {
 }
 
 void installSoundMlWorker() {
-    brosoundml::api::setPathResolver(&resolveHostAssetPath);
-    brosoundml::api::setLogHook([](const std::string& line) { LOG_INFO("%s", line.c_str()); });
+    configureSoundMlLibrary();
     brosoundml::api::installSoundMLCompute();
 }
 

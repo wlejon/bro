@@ -25,7 +25,7 @@ void installTensorJsApi() {
 }
 
 void installCoreComputeApis(engine::Engine& engine, bool /*installHooks*/) {
-    brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&brotensor::api::setPathResolver, &brokit::api::resolveAssetPath>();
     installKernelGpu(engine);
     brokernel::api::installKernel();
     installKernelBackground();
@@ -33,18 +33,18 @@ void installCoreComputeApis(engine::Engine& engine, bool /*installHooks*/) {
     installKernelTensorInterop();
     installTiles(engine);
     installVoxelDag(engine);
-    brotable::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&brotable::api::setPathResolver, &brokit::api::resolveAssetPath>();
     addTableTensorExtension();
     brotable::api::installTable();
 }
 
 void installWorkerCoreComputeApis() {
-    brotensor::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&brotensor::api::setPathResolver, &brokit::api::resolveAssetPath>();
     brotensor::api::installTensor();
     adoptGlobalProperty("GpuTensor");
     brokernel::api::installKernel();
     installKernelTensorInterop();
-    brotable::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&brotable::api::setPathResolver, &brokit::api::resolveAssetPath>();
     addTableTensorExtension();
     brotable::api::installTable();
 }

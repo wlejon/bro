@@ -41,14 +41,14 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
         engine::Engine* eng = activeExtensionEngine();
         return eng ? eng->audioEngine() : nullptr;
     });
-    broaudio::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&broaudio::api::setPathResolver, &brokit::api::resolveAssetPath>();
     broaudio::api::installMic();
 
-    broimage::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
     render::registerImageCodecs();
     broimage::api::installImage();
 
-    bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&bro::themes::api::setPathResolver, &brokit::api::resolveAssetPath>();
 
     if (installHooks) {
         engine.addFramePump([] {
@@ -68,10 +68,10 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
 void installWorkerCoreMediaApis() {
     broaudio::api::installEar();
     broaudio::api::installSynthGraph();
-    broimage::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
     render::registerImageCodecs();
     broimage::api::installImage();
-    bro::themes::api::setPathResolver(&brokit::api::resolveAssetPath);
+    setPathResolverOnce<&bro::themes::api::setPathResolver, &brokit::api::resolveAssetPath>();
     bro::themes::api::installThemes();
     brosearch::api::installSearch();
 }

@@ -17,7 +17,7 @@ constexpr const char* kLmGlobals[] = {
 };
 
 void attachLmEngine(engine::Engine& engine) {
-    brolm::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
     engine.addFramePump([] {
         brolm::api::tickLMAsync();
         if (ev::microtasksPending()) ev::drainMicrotasks();
@@ -26,14 +26,14 @@ void attachLmEngine(engine::Engine& engine) {
 }
 
 void installLmRealm(engine::Engine*) {
-    brolm::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
     ensureTensorApi();
     brolm::api::installLM();
     for (const char* name : kLmGlobals) adoptGlobalProperty(name);
 }
 
 void installLmWorker() {
-    brolm::api::setPathResolver(&resolveHostAssetPath);
+    setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
     brolm::api::installLM();
     for (const char* name : kLmGlobals) adoptGlobalProperty(name);
 }
