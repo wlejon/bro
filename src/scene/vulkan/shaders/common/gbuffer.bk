@@ -345,6 +345,7 @@ pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, 
             occluder_sun: s.occluder_sun,
             sun_diffuse: s.sun_diffuse,
             sun_shadow: sun_shadow,
+            faint: blended ? 1e-3 * max(s.emissive.x, max(s.emissive.y, s.emissive.z)) : -1.0,
         };
         let direct = lighting::direct_light_split(ls);
         color = direct.all + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
@@ -355,7 +356,8 @@ pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, 
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
         }
         alpha = mix(alpha, 0.0, air.fade);
-        if (blended) {
+        // (What it mirrors is as bright however thin it is; nothing shows through at 1.)
+        if (blended && alpha < 0.998) {
             var bare = ls;
             bare.base_color = vec3<f32>(0.0);
             bare.metallic = 0.0;

@@ -698,7 +698,12 @@ pub struct Surface {
     sun_diffuse: f32,
     // The sun's shadow on it where it is known already; -1 looks it up.
     sun_shadow: f32,
+    // Light no brighter than this is lost in what the surface sends of its
+    // own: its shadow is not looked up. Below 0 for all of them.
+    faint: f32,
 }
+
+fn most(c: vec3<f32>) -> f32 { return max(c.x, max(c.y, c.z)); }
 
 pub fn eval_enclosure_at(pos: vec3<f32>, n: vec3<f32>) -> local_lighting::Enclosure {
     return eval_enclosure(pos + n * 0.05);
@@ -766,14 +771,6 @@ fn eval_local_light(idx: i32, s: Surface, n_dot_v: f32, f0: vec3<f32>) -> vec3<f
         local_lights[base], local_lights[base + 1], local_lights[base + 2], local_lights[base + 3],
         s.position, s.normal, s.view, s.base_color, s.metallic, s.roughness,
         s.two_sided, s.subsurface, s.translucency, n_dot_v, f0);
-}
-
-pub fn multi_bounce(visibility: f32, albedo: vec3<f32>) -> vec3<f32> {
-    return local_lighting::multi_bounce(visibility, albedo);
-}
-
-pub fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 {
-    return local_lighting::specular_occlusion(n_dot_v, visibility, roughness);
 }
 
 pub fn direct_light(s: Surface) -> vec3<f32> {
@@ -847,15 +844,6 @@ pub fn direct_light_split(s: Surface) -> Direct {
         let n_dot_l = max(nl, 0.0);
         let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
         if diff_nl > 0.0 {
-            var shadow: f32 = 1.0;
-            if leafy {
-                shadow = leaf_shadow;
-            } else if s.receives_shadow {
-                shadow = s.sun_shadow;
-                if i != sun_i || shadow < 0.0 {
-                    shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
-                }
-            }
             // (A spot or point light's radius widens its highlight as it
             // softens its shadow.)
             var spec = local_lighting::point_spec(l);
@@ -863,9 +851,20 @@ pub fn direct_light_split(s: Surface) -> Direct {
                 spec = local_lighting::sphere_spec(light.position.xyz - s.position, reflect(-v, n),
                                                    light.shadow_reach.y, s.roughness);
             }
-            c += shadow * local_lighting::eval_pbr_light(
+            let lit = local_lighting::eval_pbr_light(
                 n, v, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
                 l, diff_nl, radiance, spec);
+            var shadow: f32 = 1.0;
+            if leafy {
+                shadow = leaf_shadow;
+            } else if s.receives_shadow {
+                shadow = s.sun_shadow;
+                if (i != sun_i || shadow < 0.0) && most(lit) > s.faint {
+                    shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
+                }
+                shadow = select(shadow < 0.0, 1.0, shadow);
+            }
+            c += shadow * lit;
             if i == sun_i {
                 sun_vis = shadow * enc_sun * select(i == sun, s.sun_visibility, 1.0);
             }
@@ -922,10 +921,7 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     let r = reflect(-s.view, s.normal);
     let brdf = brdf_lut.sample(linear, vec2<f32>(n_dot_v, s.roughness)).xy;
     // The split sum's specular weight: the LUT's scale and bias apply to f0,
-    // its Fresnel already integrated in them. (Scaling f, Fresnel at n.v,
-    // counted it twice: water at grazing reflected about 0.8 of its sky where
-    // the surface sends back about half, and every glossy surface's rim was
-    // brighter than its sky.)
+    // its Fresnel already integrated in them (scaling f would count it twice).
     let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
 
     var probe_w: f32 = 0.0;
@@ -941,18 +937,22 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     var diffuse_occ: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
     var specular_occ: f32 = 1.0;
     if s.sky_visibility < 1.0 {
-        diffuse_occ = multi_bounce(s.sky_visibility, s.base_color);
-        specular_occ = specular_occlusion(n_dot_v, s.sky_visibility, s.roughness);
+        diffuse_occ = local_lighting::multi_bounce(s.sky_visibility, s.base_color);
+        specular_occ = local_lighting::specular_occlusion(n_dot_v, s.sky_visibility, s.roughness);
         kd *= diffuse_occ;
         probe_spec *= specular_occ;
     }
-    let sun_i = sun_index();
-    let sun_e = select(sun_i >= 0, sun_light(s.position), vec3<f32>(0.0));
+    // (A black surface shows none of what is spread over it.)
+    let shows = most(s.base_color) > 0.0;
+    var sun_e: vec3<f32> = vec3<f32>(0.0);
+    if shows && (s.sun_diffuse > 0.0 || (s.sky_visibility < 1.0 && s.occluder_sun > 0.0)) && sun_index() >= 0 {
+        sun_e = sun_light(s.position);
+    }
     let atm_up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
     let sun_terms = local_lighting::eval_sun_hemisphere_terms(
         sun_e, atm_up, to_sun(), ni, s.base_color, s.sky_visibility, s.occluder_sun, s.sun_diffuse);
     var bounce: vec3<f32> = sun_terms[0];
-    if lighting.bounce.x > 0.0 {
+    if shows && lighting.bounce.x > 0.0 {
         let b = bounce_light(s.position, s.normal);
         bounce = mix(bounce, b.xyz, b.w);
     }
