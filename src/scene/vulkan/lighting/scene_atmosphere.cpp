@@ -79,7 +79,8 @@ void normalize3(float v[3]) {
 
 // Broken cloud's radiance, seen from under it, and the share of the sky it
 // hides: the sun, through the air over kCloudAltitude, on white heaps of
-// which, from below, about a fifth that shows is lit.
+// which, from below, about a fifth that shows is lit, and less the lower the
+// sun: they stand in one another's shade.
 void cloudLight(const AtmosphereParams& a, const AtmosphereGpu& g, float muS, float out[4]) {
     constexpr double kCloudAltitude = 1500.0, kSent = 0.8 / 3.14159265 * 0.2;
     constexpr int kSteps = 24;
@@ -101,7 +102,8 @@ void cloudLight(const AtmosphereParams& a, const AtmosphereGpu& g, float muS, fl
             depth[c] += (to - from) * (g.rayleigh[c] * air + (g.mie[c] + g.mieAbsorb[c]) * haze + g.ozone[c] * ozone);
         from = to;
     }
-    for (int c = 0; c < 3; ++c) out[c] = static_cast<float>(g.sunIlluminance[c] * std::exp(-depth[c]) * kSent);
+    const double up = std::max(mu, 0.0), lit = kSent * 1.12 * up / (up + 0.12);
+    for (int c = 0; c < 3; ++c) out[c] = static_cast<float>(g.sunIlluminance[c] * std::exp(-depth[c]) * lit);
 }
 
 }  // namespace
