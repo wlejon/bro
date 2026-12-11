@@ -160,8 +160,8 @@ void PassTemporal::record(SceneFrame& frame) {
     u.output[1] = static_cast<float>(t.outputHeight());
     u.output[2] = kMostHeld;
     const SceneLayers& layers = frame.gpu.layers;
-    const bool restless = frame.lists.restless && layers.heads() && layers.nodes();
-    u.output[3] = restless ? 1.0f : 0.0f;
+    const bool layered = !frame.lists.translucent.empty() && layers.heads() && layers.nodes();
+    u.output[3] = layered ? 1.0f : 0.0f;
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
     VkDescriptorSet set = device_->frameSet(setLayout_);
     if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
@@ -182,8 +182,8 @@ void PassTemporal::record(SceneFrame& frame) {
     w.writeBuffer(5, post_->exposure().state(), SceneExposure::kStateBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeImage(6, t.gbuffer[SceneTargets::kGBufferMotion].view, t.depthSnapshot.sampler);
     // (Without one they are not read, and anything will do.)
-    w.writeBuffer(7, restless ? layers.heads() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(8, restless ? layers.nodes() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(7, layered ? layers.heads() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(8, layered ? layers.nodes() : post_->exposure().state(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(dev, set);
 
     VkRenderingAttachmentInfo att[2]{};

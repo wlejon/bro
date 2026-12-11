@@ -1195,11 +1195,13 @@ class SceneGraph {
    *
    * A surface is followed by the camera's motion and by its own: a mesh
    * node's as it is moved or turned, a skinned one's by its bones, and what a
-   * hook's `vertex` moves by `v.time` (a blade in the wind). It stays sharp as
-   * it goes. What moves in any other way (the instances of an InstancedMesh
-   * whose matrices change) is kept to the colours about it, so it does not
-   * trail, and is a little softer while it moves. It works with or
-   * without `setMSAA`, and is off by default.
+   * hook's `vertex` moves by `v.time` (a blade in the wind), and the instances
+   * of an InstancedMesh with `followInstances`. It stays sharp as it goes. A
+   * blended one is followed where it is most of what its pixel shows (alpha
+   * 0.6 and up); where it is less, what is behind it is. What moves in any
+   * other way (instances whose matrices change without that) is kept to the
+   * colours about it, so it does not trail, and is a little softer while it
+   * moves. It works with or without `setMSAA`, and is off by default.
    *
    * @example
    *   scene.setTemporalAA({ scale: 0.75 });   // three quarters a side

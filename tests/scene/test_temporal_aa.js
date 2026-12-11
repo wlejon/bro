@@ -211,6 +211,28 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     assert(Math.abs(left - bare) < 0.05 * bare, `a moving thing leaves no trail on what is near behind it (${left.toFixed(1)} against ${bare.toFixed(1)})`);
     board.visible = false;
 
+    // A blended surface that is most of what is seen is followed too, over
+    // what stands still behind it; and an instance, if it is said to be the
+    // same one.
+    const glass = () => scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: [1, 1, 1, 0.95], z: 1 });
+    const blended = contrast(still, glass, (sheet, x) => { sheet.position = [x, 0, 1]; });
+    const rows = (x) => new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]);
+    const instance = (followInstances) => () => scene.createInstancedMesh({ mesh: Mesh.box(7, 7, 0.02), instances: rows(0), followInstances });
+    const place = (sheet, x) => sheet.setInstances(rows(x));
+    const kept = contrast(still, instance(true), place), loose = contrast(still, instance(false), place);
+    // Moved by its hook from its colour record.
+    const posed = contrast('0.0 * v_in.time) + v_in.instance_color.x - 0.6 * sin(0.0', instance(true), (sheet, x) => {
+        const r = rows(0);
+        r[12] = x;
+        sheet.setInstances(r);
+    });
+    console.log(`moving lines: ${blended} apart on a blended sheet, ${kept} on an instance followed, ${loose} not, ${posed} on one its hook poses`);
+    assert(blended > lost + 30, `a blended sheet is followed (${blended} against ${lost})`);
+    assert(kept > loose + 30 && posed > loose + 30, `so is an instance, if asked (${kept}, ${posed} against ${loose})`);
+    const one_ = instance(true)();
+    assert(one_.followInstances === true, 'it reads back');
+    one_.visible = false;
+
     scene.setTemporalAA(false);
     const again = scene.captureFrame();
     assert(apart(off, again) === 0, 'off is as never on');

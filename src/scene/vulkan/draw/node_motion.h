@@ -2,8 +2,8 @@
 
 // Where each mesh node (and each bone of a skinned one) put its points last
 // render, so that temporal antialiasing can follow what moves of itself: a
-// node walked over the ground, a skinned body's legs. The vertex stages read
-// it as draw/mesh.bk's bones_then.
+// node walked over the ground, a skinned body's legs, a flock's birds. The
+// vertex stages read it as draw/mesh.bk's bones_then and instances_then.
 
 #include <bromath/mat.h>
 #include <vulkan/vulkan.h>
@@ -28,6 +28,11 @@ public:
     bool note(const SceneFrame& frame, uint32_t nodeId, const bromath::Mat4& world, const float* palette,
               size_t bones, std::vector<float>& then);
 
+    /// Note an instanced node's `count` rows (16 floats each) this render.
+    /// True when as many were drawn last render and any has changed since:
+    /// `then` is given them as they were.
+    bool note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then);
+
 private:
     struct Record {
         uint32_t render = 0;
@@ -36,8 +41,11 @@ private:
         std::vector<float> now;    // absolute world, 3 rows a matrix, as of `render`
         std::vector<float> then;   // the same the render before, about the same origin
     };
+    void prune(uint32_t render);
+
     std::unordered_map<uint32_t, Record> records_;   // by node id
-    uint32_t pruned_ = 0;                            // the render records_ was last cleared of old nodes
+    std::unordered_map<uint32_t, Record> rows_;      // instanced nodes' rows, the same
+    uint32_t pruned_ = 0;                            // the render they were last cleared of old nodes
 };
 
 }  // namespace bro::scene::vk

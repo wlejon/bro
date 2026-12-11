@@ -68,7 +68,7 @@ public:
     uint32_t lastTaken() const;
 
 private:
-    static constexpr uint32_t kRecordWords = 12;   // layers::RECORD_WORDS
+    static constexpr uint32_t kRecordWords = 13;   // layers::RECORD_WORDS
     bool ensure(uint32_t width, uint32_t height, uint32_t records);
 
     SceneVkDevice* device_ = nullptr;

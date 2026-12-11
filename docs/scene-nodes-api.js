@@ -143,6 +143,7 @@
  * @property {boolean} [receivesShadow]
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
+ * @property {boolean} [followInstances] - Instance i is the same thing from one `setInstances` to the next (`followInstances`).
  * @property {{width: number, height: number, data: Uint8Array}} [texture] - also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture
  * @property {number} [atlasCols] - atlas grid columns (the other defaults to 1)
  * @property {number} [atlasRows] - atlas grid rows
@@ -573,6 +574,18 @@ class SceneNode {
    * @type {boolean}
    */
   restless;
+
+  /**
+   *  InstancedMesh: instance i is the same thing from one `setInstances` to the
+   *  next: a bird of a flock, not the i-th nearest tile. Temporal antialiasing
+   *  (`scene.setTemporalAA`) then follows each from where the last render had
+   *  it, by its matrix and, through a hook's `vertex`, by its colour record (a
+   *  wing's beat kept there), so it stays sharp as it goes. Keep each at its
+   *  own index: one not to be seen has a scale of 0, and as many rows as last
+   *  time. Off by default; rows a kernel writes are not followed.
+   * @type {boolean}
+   */
+  followInstances;
 
   /**
    *  InstancedMesh: collapse every instance into one merged draw (kills the

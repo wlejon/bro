@@ -504,6 +504,7 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
             if (const auto* srcMesh = bromesh::api::meshDataOf(meshProp)) node->setMesh(*srcMesh);
         }
         applyInstancedOpts(node, opts);
+        optFlag(opts, "followInstances", [&](bool v) { node->setFollowInstances(v); });
         applyNodeOpts(node, opts, g);
         if (Value instV = ev::getProperty(opts, "instances"); ev::toBool(instV)) {
             std::vector<float> f32;

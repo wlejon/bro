@@ -383,6 +383,11 @@ public:
     bool fleeting() const { return fleeting_; }   // (MeshNode::fleeting)
     void setRestless(bool b) { restless_ = b; }
     bool restless() const { return restless_; }   // (MeshNode::restless)
+    /// Instance i is the same thing from one setInstances to the next (a bird
+    /// of a flock, not the i-th nearest tile): temporal antialiasing follows
+    /// each by its matrix and colour record from where the last render had it.
+    void setFollowInstances(bool b) { followInstances_ = b; }
+    bool followInstances() const { return followInstances_; }
 
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
@@ -750,6 +755,7 @@ private:
     bool receivesShadow_ = true;
     bool fleeting_ = false;
     bool restless_ = false;
+    bool followInstances_ = false;
 
     int atlasCols_ = 1;
     int atlasRows_ = 1;

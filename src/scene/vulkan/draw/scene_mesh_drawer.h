@@ -162,6 +162,10 @@ struct MeshDraw {
     uint32_t copies = 1;
     VkBuffer instances = VK_NULL_HANDLE;         // Instanced, InstancedVegetation
     VkDeviceSize instanceOffset = 0;
+    /// Instanced, followed (InstancedMeshNode::setFollowInstances) and changed
+    /// since: the rows as of the last render, by each instance's own index.
+    VkBuffer instancesThen = VK_NULL_HANDLE;
+    VkDeviceSize instancesThenOffset = 0;
     VkBuffer vegetation = VK_NULL_HANDLE;        // Vegetation (per vertex), InstancedVegetation (per instance)
     VkDeviceSize vegetationOffset = 0;
     uint32_t instanceCount = 1;

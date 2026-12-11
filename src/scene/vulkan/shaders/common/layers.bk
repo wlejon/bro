@@ -16,6 +16,8 @@
 //            7  normal, 8  sky normal (octahedral, unorm16 x2)
 //            9  g3, 10  g4 (unorm8 x4)
 //            11 flags
+//            12 its own motion since the last render (gbuffer.bk's location
+//               6), a quarter of the target at the most (16 bits each, 32768 none)
 // A record past the nodes' capacity is dropped (and counted: the pool grows).
 module layers;
 
@@ -26,7 +28,8 @@ import gbuffer;
 @binding(0, 4) pub var nodes: buffer<u32>;
 
 pub const NONE: u32 = 0xffffffffu;
-pub const RECORD_WORDS: i32 = 12;
+pub const RECORD_WORDS: i32 = 13;
+const MOTION_SCALE: f32 = 4.0;   // post/temporal.bk's
 
 fn pack4(v: vec4<f32>) -> u32 {
     let c = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0 + vec4<f32>(0.5);
@@ -35,6 +38,12 @@ fn pack4(v: vec4<f32>) -> u32 {
 
 fn pack2(v: vec2<f32>) -> u32 {
     let c = clamp(v * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0)) * 65535.0 + vec2<f32>(0.5);
+    return (c.x as u32) | ((c.y as u32) << 16u);
+}
+
+// (Where none is 32768 to the bit, so a thing at rest is found where it was.)
+fn pack_motion(v: vec2<f32>) -> u32 {
+    let c = clamp(v * MOTION_SCALE, vec2<f32>(-1.0), vec2<f32>(1.0)) * 32767.0 + vec2<f32>(32768.5);
     return (c.x as u32) | ((c.y as u32) << 16u);
 }
 
@@ -57,8 +66,9 @@ fn hidden(fc: vec2<f32>, z: f32) -> bool {
 
 // Append this fragment's record to its pixel's layers.
 // A fragment behind the opaque depth (the camera set's depth snapshot) is
-// not one: no depth attachment tests it.
-pub fn append(o: gbuffer::Out) {
+// not one: no depth attachment tests it. `motion` is the surface's own
+// (mesh::screen_motion).
+pub fn append(o: gbuffer::Out, motion: vec2<f32>) {
     let fc = frag_coord();
     if (hidden(fc.xy, fc.z)) {
         return;
@@ -81,6 +91,7 @@ pub fn append(o: gbuffer::Out) {
     nodes[b + 9] = pack4(o.g3);
     nodes[b + 10] = pack4(o.g4);
     nodes[b + 11] = o.flags;
+    nodes[b + 12] = pack_motion(motion);
     nodes[b + 1] = heads.atomic_exchange(pixel(fc.xy), i as u32);
 }
 

@@ -270,13 +270,16 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
 // instance of the node's (scene_mesh_drawer.h's InstancedCommands).
 struct InstancesUBO {
     a: vec4<u32>,   // copies a hardware instance, a copy's vertices, the first row's vec4, the first index's word (OWN_PLACE: none)
+    b: vec4<u32>,   // the vec4 in instances_then of the rows as of the last render, by each instance's own index (UNMOVED: as now)
 }
 
 const OWN_PLACE: u32 = 0xffffffffu;
+const UNMOVED: u32 = 0xffffffffu;
 
 @binding(3, 2) var instances: uniform<InstancesUBO>;
 @binding(3, 3) var instance_rows: read_buffer<vec4<f32>>;
 @binding(3, 4) var instance_ids: read_buffer<u32>;
+@binding(3, 5) var instances_then: read_buffer<vec4<f32>>;
 
 pub struct Instance {
     rot: mat3f,            // and scale
@@ -305,6 +308,33 @@ pub fn instance_here() -> Instance {
         id: id,
         vertex: vid - copy * verts,
     };
+}
+
+// Whether the node's instances are followed and have changed since the last render.
+pub fn instances_moved() -> bool { return instances.b.x != UNMOVED; }
+
+// The same instance as the last render had it; as it is now where it was
+// not there to be seen then (a scale of none).
+pub fn instance_then(inst: Instance) -> Instance {
+    var then = inst;
+    if (!instances_moved()) { return then; }
+    let row = (instances.b.x as i32) + 4 * inst.id;
+    let r0 = instances_then[row];
+    let r1 = instances_then[row + 1];
+    let r2 = instances_then[row + 2];
+    if (dot(r0.xyz, r0.xyz) + dot(r1.xyz, r1.xyz) + dot(r2.xyz, r2.xyz) < 1e-12) { return then; }
+    then.rot = inst_rot(r0, r1, r2);
+    then.at = vec3<f32>(r0.w, r1.w, r2.w);
+    then.color = instances_then[row + 3];
+    return then;
+}
+
+// How far the instance has taken its vertex at `pos` since the last render
+// (camera-relative axes).
+pub fn instance_moved(push: Push, inst: Instance, pos: vec3<f32>) -> vec3<f32> {
+    if (!instances_moved()) { return vec3<f32>(0.0); }
+    let then = instance_then(inst);
+    return scene::mul3(scene::mat3_from4(push.model), scene::mul3(inst.rot, pos) + inst.at - scene::mul3(then.rot, pos) - then.at);
 }
 
 // An instanced vertex hook's input.

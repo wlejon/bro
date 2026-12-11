@@ -18,13 +18,33 @@ void writeRows(const bromath::Mat4& m, float* out) {
 
 }  // namespace
 
+void NodeMotion::prune(uint32_t render) {
+    if (render - pruned_ < kPruneEvery) return;
+    for (auto* held : {&records_, &rows_})
+        std::erase_if(*held, [&](const auto& r) { return render - r.second.render > 1; });
+    pruned_ = render;
+}
+
+bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then) {
+    const uint32_t render = frame.view.frameIndex;
+    prune(render);
+    Record& rec = rows_[nodeId];
+    const size_t floats = count * 16;
+    if (rec.now.empty() || rec.render != render) {
+        const bool known = !rec.now.empty() && render - rec.render == 1 && rec.now.size() == floats;
+        std::swap(rec.now, rec.then);
+        rec.now.assign(rows, rows + floats);
+        rec.moved = known && std::memcmp(rec.then.data(), rec.now.data(), floats * sizeof(float)) != 0;
+        rec.render = render;
+    }
+    if (rec.moved) then = rec.then;
+    return rec.moved;
+}
+
 bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const bromath::Mat4& world, const float* palette,
                       size_t bones, std::vector<float>& then) {
     const uint32_t render = frame.view.frameIndex;
-    if (render - pruned_ >= kPruneEvery) {
-        std::erase_if(records_, [&](const auto& r) { return render - r.second.render > 1; });
-        pruned_ = render;
-    }
+    prune(render);
 
     Record& rec = records_[nodeId];
     const size_t floats = (bones ? bones : 1) * kRows;

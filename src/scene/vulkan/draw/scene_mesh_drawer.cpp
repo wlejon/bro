@@ -717,6 +717,16 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instances = rows.buffer;
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
+    if (frame.temporal && node.followInstances() && !batched && !written && !vegetation) {
+        const size_t bytes = rowCount * 16 * sizeof(float);
+        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, then_)) {
+            if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
+                std::memcpy(then.mapped, then_.data(), bytes);
+                out.instancesThen = then.buffer;
+                out.instancesThenOffset = then.offset;
+            }
+        }
+    }
     out.vertexCount = gm->vertexCount;
     out.copies = gm->copies;
     if (!batched && node.instanceCountBuffer()) {
@@ -819,9 +829,10 @@ VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefau
                                          bool& ok) {
     if (draw.kind != MeshKind::Instanced) return draw.vertexSet;
     // draw/mesh.bk's InstancesUBO.
-    constexpr uint32_t kOwnPlace = 0xffffffffu;
-    const uint32_t u[4] = {draw.copies, draw.vertexCount, static_cast<uint32_t>(draw.instanceOffset / 16),
-                           draw.instanceIds ? static_cast<uint32_t>(draw.instanceIdOffset / 4) : kOwnPlace};
+    constexpr uint32_t kOwnPlace = 0xffffffffu, kUnmoved = 0xffffffffu;
+    const uint32_t u[8] = {draw.copies, draw.vertexCount, static_cast<uint32_t>(draw.instanceOffset / 16),
+                           draw.instanceIds ? static_cast<uint32_t>(draw.instanceIdOffset / 4) : kOwnPlace,
+                           draw.instancesThen ? static_cast<uint32_t>(draw.instancesThenOffset / 16) : kUnmoved};
     const VkDescriptorBufferInfo ubo = device.frameUniform(u, sizeof(u));
     const VkDescriptorSet set = ubo.buffer ? device.frameSet(defaults.boneLayout) : VK_NULL_HANDLE;
     ok = set != VK_NULL_HANDLE;
@@ -830,6 +841,8 @@ VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefau
     w.writeBuffer(2, ubo.buffer, ubo.range, ubo.offset);
     w.writeBuffer(3, draw.instances, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(4, draw.instanceIds ? draw.instanceIds : defaults.dummyStorage.buffer, VK_WHOLE_SIZE, 0,
+                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(5, draw.instancesThen ? draw.instancesThen : defaults.dummyStorage.buffer, VK_WHOLE_SIZE, 0,
                   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device.device(), set);
     return set;

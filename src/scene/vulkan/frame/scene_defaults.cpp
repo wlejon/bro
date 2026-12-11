@@ -76,10 +76,10 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     bone.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kVsFs);
     // A procedural draw's segment records.
     bone.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVsFs);
-    // An instanced draw's copies, rows and their indices (draw/mesh.bk's instance_here).
+    // An instanced draw's copies, rows and their indices, and its rows of the
+    // last render (draw/mesh.bk's instance_here, instance_then).
     bone.addBinding(2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
-    bone.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
-    bone.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
+    for (uint32_t i = 3; i <= 5; ++i) bone.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
     boneLayout = bone.build(dev);
 
     SceneVkDescriptorLayoutBuilder custom;

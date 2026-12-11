@@ -8,6 +8,8 @@
 // render, by the camera's motion and the surface's own (u_motion). What it
 // held is kept to the colours the render has about it (a box of their mean
 // and spread), so what moved, changed or came into view does not trail.
+// Where a blended surface is most of what is seen, it is that one that is
+// found again, by its own depth and motion: a wave, not the sand under it.
 // Beside the colour it keeps how far off its surface was and how it was
 // moving, by which one come into the pixel is known, and how many samples' worth it
 // holds: a pixel come into view is the render's alone, and a sample that fell
@@ -23,13 +25,16 @@ struct TemporalUBO {
     eye_delta: vec4<f32>,    // xyz: this render's eye - last render's; w: 1 with a history
     frame: vec4<f32>,        // x, y: the render's size; z, w: its jitter, pixels
     output: vec4<f32>,       // x, y: the output's size; z: the most samples' worth held;
-                             // w: 1 with a restless surface among the render's layers
+                             // w: 1 with blended surfaces' layers in the render
 }
 
 // A blended surface's record and what its flags say of it (common/layers.bk,
 // common/gbuffer.bk, whose camera set this pass does not bind).
-const RECORD_WORDS: i32 = 12;
+const RECORD_WORDS: i32 = 13;
+const MOTION_SCALE: f32 = 4.0;
 const NO_RECORD: u32 = 0xffffffffu;
+// From this alpha up a blended surface is most of what its pixel shows.
+const COVERS: f32 = 0.6;
 const RESTLESS: u32 = 65536u;
 // The samples' worth a pixel seen through a restless surface holds.
 const RESTLESS_HELD: f32 = 2.0;
@@ -144,7 +149,7 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var color: vec3<f32> = now.xyz;
     var alpha: f32 = now.w;
     var held: f32 = near_weight;
-    let own = u_motion.fetch(front, 0).xy;
+    var own = u_motion.fetch(front, 0).xy;
     var restless = false;
     if (ubo.output.w > 0.5) {
         let q = clamp(vec2<i32>(home.x as i32, home.y as i32), vec2<i32>(0), last);
@@ -153,7 +158,13 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             let b = (i as i32) * RECORD_WORDS;
             if ((layer_nodes[b + 11] & RESTLESS) != 0u) {
                 restless = true;
-                break;
+            }
+            // (A thing before it, or at its edge, is still what is followed.)
+            let d = bitcast<f32>(layer_nodes[b]);
+            if (d > depth && bitcast<f32>(layer_nodes[b + 5]) >= COVERS) {
+                depth = d;
+                let m = layer_nodes[b + 12];
+                own = (vec2<f32>((m & 0xffffu) as f32, (m >> 16u) as f32) - vec2<f32>(32768.0)) / (32767.0 * MOTION_SCALE);
             }
             i = layer_nodes[b + 1];
         }

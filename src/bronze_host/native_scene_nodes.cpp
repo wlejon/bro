@@ -625,6 +625,18 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                      &scene::InstancedMeshNode::restless, &scene::InstancedMeshNode::setRestless>(sn, "restless");
     bindMeshBoolProp<&scene::MeshNode::receivesShadow, &scene::MeshNode::setReceivesShadow,
                      &scene::InstancedMeshNode::receivesShadow, &scene::InstancedMeshNode::setReceivesShadow>(sn, "receivesShadow");
+    sn.rawProp("followInstances",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            return ev::fromBool(n && n->type() == scene::SceneNode::Type::InstancedMesh &&
+                                static_cast<scene::InstancedMeshNode*>(n)->followInstances());
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+                static_cast<scene::InstancedMeshNode*>(n)->setFollowInstances(!args.empty() && ev::toBool(args[0]));
+            return ev::undefined();
+        });
 
     sn.rawProp("castsShadow",
         [](Value self, std::span<const Value>) -> Value {

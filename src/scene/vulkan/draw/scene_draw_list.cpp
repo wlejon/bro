@@ -125,7 +125,6 @@ void buildDrawLists(SceneFrame& frame) {
         if (restless) {
             draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
                                                         mesh_flags::kRestless);
-            lists.restless |= !culled;
         }
         draw.cameraCulled = culled;
         draw.order = node->drawOrder();
