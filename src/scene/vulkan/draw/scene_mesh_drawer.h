@@ -245,6 +245,8 @@ struct MeshDraw {
     bool castsShadow = false;
     /// Drawn by the shadow passes alone: in no colour list, no probe face.
     bool shadowOnly = false;
+    /// In probe faces at all (MeshNode::probed).
+    bool probed = true;
     /// How it casts (SceneRenderer::shadowMotion): in the cached depth, in
     /// the sun's moving cascades drawn each frame, or swaying (in the
     /// swaying map where its sway shows, the cached depth past it).

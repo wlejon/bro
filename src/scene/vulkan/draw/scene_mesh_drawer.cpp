@@ -388,6 +388,7 @@ void SceneMeshDrawer::fillMaterial(const SceneFrame& frame, const Node& node, Me
     // belongs to (a custom shader suppresses unlit, so it casts).
     out.castsShadow = node.castsShadow() && !node.effectiveUnlit();
     out.shadowOnly = node.shadowOnly();
+    out.probed = node.probed();
     out.shadowRange = node.shadowRange();
     out.shadowMotion = frame.renderer.shadowMotion(node.id());
     out.depthBiasFactor = node.depthBiasFactor();

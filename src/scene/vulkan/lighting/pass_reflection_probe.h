@@ -2,7 +2,9 @@
 
 // Reflection probes.
 //
-// Capture: every visible probe that asks for one renders its six cube faces
+// Capture: every visible probe that asks for one renders its six cube faces,
+// in one frame, or one a frame if it is to be spread (what is mirrored
+// meanwhile is the last one's specular cube, a cube apart),
 // from its origin (90°, near 0.05, far at least 1000) into a mipmapped
 // RGBA16F cube — the frame's opaque meshes (static, skinned, instanced,
 // custom) drawn into the face's G-buffer, each face frustum-culled, then the
@@ -57,11 +59,14 @@ private:
         SceneVkImage gbuffer[SceneTargets::kGBufferCount];
         int resolution = 0;
         bool captured = false;
+        int face = 0;             // the next to be taken, 6 when all are and it is to be prefiltered
     };
 
     Probe* ensure(SceneGpu& gpu, const ReflectionProbeNode& node);
     void release(SceneGpu& gpu, Probe& probe);
-    bool capture(SceneFrame& frame, const ReflectionProbeNode& node, Probe& probe);
+    /// Go on with the node's capture: all of it, or the next of its faces if
+    /// it is to be spread. False if it failed.
+    bool capture(SceneFrame& frame, ReflectionProbeNode& node, Probe& probe);
     void renderFace(SceneFrame& frame, const ReflectionProbeNode& node, Probe& probe, int face);
     /// Give each probed draw its probe's lighting set.
     void assign(SceneFrame& frame);

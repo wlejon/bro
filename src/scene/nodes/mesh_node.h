@@ -303,6 +303,11 @@ public:
     void setShadowRange(ShadowRange r) { shadowRange_ = r; }
     ShadowRange shadowRange() const { return shadowRange_; }
 
+    /// Whether reflection probes take it in (default true). A probe keeps
+    /// what it was shown: what moves on is left out, or its reflection stays.
+    void setProbed(bool b) { probed_ = b; }
+    bool probed() const { return probed_; }
+
     /// Whether light contributions to this mesh are shadow-attenuated. Default
     /// true. Set false for geometry that should stay fully lit regardless of
     /// occluders (self-lit props, UI billboards in the 3D world).
@@ -725,6 +730,7 @@ private:
 
     bool castsShadow_ = true;
     bool shadowOnly_ = false;
+    bool probed_ = true;       // setProbed
     ShadowRange shadowRange_ = ShadowRange::All;
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;

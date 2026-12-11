@@ -65,6 +65,7 @@ void PassReflectionProbe::release(SceneGpu& gpu, Probe& probe) {
     gpu.allocator.destroyImage(probe.depth);
     for (SceneVkImage& g : probe.gbuffer) gpu.allocator.destroyImage(g);
     probe.captured = false;
+    probe.face = 0;
 }
 
 void PassReflectionProbe::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
@@ -146,10 +147,7 @@ void PassReflectionProbe::record(SceneFrame& frame) {
         // it holds what it draws (waits for a pipeline still building, in a
         // window too) where a frame would skip it and the probe keep the gap.
         pipeline_async::Hold hold;
-        if (probe && capture(frame, *node, *probe)) {
-            probe->captured = true;
-            node->markCaptured();
-        } else {
+        if (!probe || !capture(frame, *node, *probe)) {
             // A broken capture does not retry (and re-log) every frame.
             node->clearCaptureRequest();
             LOG_ERROR("PassReflectionProbe: capturing probe '%s' failed", node->name().c_str());
@@ -158,17 +156,27 @@ void PassReflectionProbe::record(SceneFrame& frame) {
     assign(frame);
 }
 
-bool PassReflectionProbe::capture(SceneFrame& frame, const ReflectionProbeNode& node, Probe& probe) {
+bool PassReflectionProbe::capture(SceneFrame& frame, ReflectionProbeNode& node, Probe& probe) {
     SceneGpu& gpu = frame.gpu;
     SceneVkAllocator& alloc = gpu.allocator;
     // The probes' specular reads the split-sum LUT, environment or not.
     if (!gpu.environment.ensureBrdfLut(gpu, frame.cmd)) return false;
 
     SceneVkImage& cube = probe.capture;
-    alloc.transitionImageLayout(frame.cmd, cube.image, kCubeFormat, cube.currentLayout,
-                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, cube.mipLevels, 0,
-                                VK_IMAGE_ASPECT_COLOR_BIT, 6, 0);
-    for (int f = 0; f < 6; ++f) renderFace(frame, node, probe, f);
+    if (!node.captureUnderWay()) probe.face = 0;
+    if (probe.face == 0) {
+        node.beginCapture();
+        alloc.transitionImageLayout(frame.cmd, cube.image, kCubeFormat, cube.currentLayout,
+                                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, cube.mipLevels, 0,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, 6, 0);
+        cube.currentLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    if (probe.captured && node.captureSpread() && probe.face < 6) {
+        renderFace(frame, node, probe, probe.face++);
+        return true;
+    }
+    for (; probe.face < 6; ++probe.face) renderFace(frame, node, probe, probe.face);
+    probe.face = 0;
 
     // Mip the capture (the prefilter's Krivanek bias reads its levels), then
     // build the roughness chain from it.
@@ -178,7 +186,10 @@ bool PassReflectionProbe::capture(SceneFrame& frame, const ReflectionProbeNode& 
     alloc.generateMipmaps(frame.cmd, cube.image, kCubeFormat, probe.resolution, probe.resolution, cube.mipLevels, 0,
                           6);
     cube.currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    return gpu.environment.prefilter(gpu, frame.cmd, cube, probe.specular);
+    if (!gpu.environment.prefilter(gpu, frame.cmd, cube, probe.specular)) return false;
+    probe.captured = true;
+    node.markCaptured();
+    return true;
 }
 
 void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNode& node, Probe& probe, int face) {
@@ -256,7 +267,7 @@ void PassReflectionProbe::renderFace(SceneFrame& frame, const ReflectionProbeNod
 
     const bool cull = frame.renderer.frustumCullingEnabled();
     for (const MeshDraw& draw : frame.lists.meshes) {
-        if (draw.translucent || draw.shadowOnly) continue;   // no sorted translucent pass in a capture
+        if (draw.translucent || draw.shadowOnly || !draw.probed) continue;   // no sorted translucent pass in a capture
         if (cull && draw.hasBounds && !bromath::fintersects(view.frustum, draw.bounds)) continue;
         MeshDraw faceDraw = draw;
         faceDraw.mirrored = true;

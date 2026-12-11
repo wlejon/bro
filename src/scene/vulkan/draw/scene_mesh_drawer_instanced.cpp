@@ -143,6 +143,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
         draw.castsShadow = (static_cast<int>(k) == shadowLodIdx);
         draw.shadowOnly = node.shadowOnly() || lod.shadowOnly;
+        draw.probed = node.probed();
 
         if (cs) {
             draw.custom = cs;

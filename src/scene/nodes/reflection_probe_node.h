@@ -17,6 +17,8 @@ namespace bro::scene {
 /// NO per-frame auto mode — a capture costs 6 restricted scene renders plus a
 /// prefilter, so probes update 'once' (on the first frame the probe is
 /// visible) or 'manual' (only when requestCapture() / JS capture() asks).
+/// A manual one may be spread over seven frames, a face in each and then the
+/// prefilter, the one before it applying until it is done.
 ///
 /// Application is per-draw: a mesh whose bounds center lies inside the box
 /// samples this probe's prefiltered chain instead of the global IBL specular
@@ -78,18 +80,36 @@ public:
     int priority() const { return priority_; }
 
     /// Request a (re)capture on the next rendered frame the probe is visible.
-    void requestCapture() { pendingCapture_ = true; }
+    /// `spread`: a face a frame, the last capture applying until it is done
+    /// (a probe with none yet is captured whole all the same). Asked for
+    /// while one so spread is under way, another follows it; one asked for
+    /// whole takes its place.
+    void requestCapture(bool spread = false) {
+        if (underWay_ && spread) {
+            again_ = true;
+            return;
+        }
+        pendingCapture_ = true;
+        spread_ = spread;
+        underWay_ = again_ = false;
+    }
+    /// Requested, or under way.
     bool captureRequested() const { return pendingCapture_; }
+    bool captureSpread() const { return spread_ && hasData_; }
+    bool captureUnderWay() const { return underWay_; }
+    /// Renderer-side: a capture's first face is being taken.
+    void beginCapture() { underWay_ = true; }
     /// Renderer-side: drop a pending request after a failed capture so it
     /// doesn't retry (and re-log) every frame.
-    void clearCaptureRequest() { pendingCapture_ = false; }
+    void clearCaptureRequest() { pendingCapture_ = underWay_ = again_ = false; }
 
     /// True once a capture has completed — only then does the probe apply.
     bool hasData() const { return hasData_; }
 
     /// Called by the renderer after a successful capture.
     void markCaptured() {
-        pendingCapture_ = false;
+        pendingCapture_ = again_;
+        underWay_ = again_ = false;
         hasData_ = true;
     }
 
@@ -102,6 +122,9 @@ private:
     int priority_ = 0;
 
     bool pendingCapture_ = true;   // Once mode arms on construction
+    bool spread_ = false;
+    bool underWay_ = false;
+    bool again_ = false;           // asked for since the one under way began
     bool hasData_ = false;
 };
 

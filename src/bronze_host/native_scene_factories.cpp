@@ -260,6 +260,7 @@ void applyCommonMeshOpts(NodeT* node, Value opts) {
     if (Value v = ev::getProperty(opts, "shadowRange"); ev::isString(v)) node->setShadowRange(shadowRangeOf(ev::toUtf8(v)));
     optFlag(opts, "alphaToCoverage", [&](bool v) { node->setAlphaToCoverage(v); });
     optFlag(opts, "receivesShadow", [&](bool v) { node->setReceivesShadow(v); });
+    optFlag(opts, "probed", [&](bool v) { node->setProbed(v); });
     optFlag(opts, "fleeting", [&](bool v) { node->setFleeting(v); });
     optFlag(opts, "restless", [&](bool v) { node->setRestless(v); });
     applyTexMaps(node, opts);

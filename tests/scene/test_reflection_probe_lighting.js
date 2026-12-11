@@ -85,6 +85,35 @@ if (!probe.scene) {
         const red = center(sc.captureFrame());
         assert(red.r > dark.r + 30 && red.r > red.g + 25,
             `a red lamp in the room reflects red: ${fmt(red)}`);
+
+        // Spread over frames, it shows the last one until it is done.
+        sc.createLight({ type: 'point', position: [0, 0, 3], color: [0, 1, 0], intensity: 300, range: 20 });
+        p.capture({ spread: true });
+        for (let f = 0; f < 5; f++) {
+            const still = center(sc.captureFrame());
+            assert(still.r > still.g + 25, `face ${f} taken, and the red one yet shown: ${fmt(still)}`);
+        }
+        for (let f = 0; f < 4; f++) sc.captureFrame();
+        const green = center(sc.captureFrame());
+        assert(green.g > red.g + 100, `then the green over it: ${fmt(green)}`);
+        dropScene(s);
+    }
+
+    // =====================================================================
+    // What is not `probed` is in no capture.
+    // =====================================================================
+    {
+        const s = freshScene(SIZE);
+        const sc = s.scene;
+        const walls = room(sc, { color: [1, 0.1, 0.1, 1], emissive: 2 });
+        const p = sc.createReflectionProbe({ size: 10, resolution: 64, updateMode: 'manual' });
+        p.capture();
+        const lit = center(sc.captureFrame());
+        assert(walls.every((w) => w.probed === true), 'probed by default');
+        for (const w of walls) w.probed = false;
+        p.capture();
+        const none = center(sc.captureFrame());
+        assert(lit.r > none.r + 30, `the walls left out are not reflected: ${fmt(lit)} -> ${fmt(none)}`);
         dropScene(s);
     }
 

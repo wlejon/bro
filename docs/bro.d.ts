@@ -2934,6 +2934,7 @@ declare class SceneNode {
   attachAudioEmitter(...args: any[]): any;
   blendState(...args: any[]): any;
   burst(...args: any[]): any;
+  capture(...args: any[]): any;
   clear(...args: any[]): any;
   clearShader(...args: any[]): any;
   clearVisibilityRange(...args: any[]): any;

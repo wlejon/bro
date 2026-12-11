@@ -375,6 +375,8 @@ public:
     /// Casts its shadow and draws nothing else (MeshNode::setShadowOnly).
     void setShadowOnly(bool b) { shadowOnly_ = b; }
     bool shadowOnly() const { return shadowOnly_; }
+    void setProbed(bool b) { probed_ = b; }
+    bool probed() const { return probed_; }   // (MeshNode::probed)
     /// Which part of its sun shadow it casts (MeshNode::setShadowRange).
     void setShadowRange(ShadowRange r) { shadowRange_ = r; }
     ShadowRange shadowRange() const { return shadowRange_; }
@@ -752,6 +754,7 @@ private:
 
     bool castsShadow_ = true;
     bool shadowOnly_ = false;
+    bool probed_ = true;
     ShadowRange shadowRange_ = ShadowRange::All;
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;

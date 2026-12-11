@@ -619,6 +619,8 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                      &scene::InstancedMeshNode::shadowOnly, &scene::InstancedMeshNode::setShadowOnly>(sn, "shadowOnly");
     bindMeshBoolProp<&scene::MeshNode::alphaToCoverage, &scene::MeshNode::setAlphaToCoverage,
                      &scene::InstancedMeshNode::alphaToCoverage, &scene::InstancedMeshNode::setAlphaToCoverage>(sn, "alphaToCoverage");
+    bindMeshBoolProp<&scene::MeshNode::probed, &scene::MeshNode::setProbed,
+                     &scene::InstancedMeshNode::probed, &scene::InstancedMeshNode::setProbed>(sn, "probed");
     bindMeshBoolProp<&scene::MeshNode::fleeting, &scene::MeshNode::setFleeting,
                      &scene::InstancedMeshNode::fleeting, &scene::InstancedMeshNode::setFleeting>(sn, "fleeting");
     bindMeshBoolProp<&scene::MeshNode::restless, &scene::MeshNode::setRestless,

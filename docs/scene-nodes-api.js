@@ -75,6 +75,7 @@
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
+ * @property {boolean} [probed] - In reflection probes' captures; default true (`probed`).
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
  * @property {number|Array<number>} [depthBias] - Units, or [factor, units].
@@ -141,6 +142,7 @@
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
+ * @property {boolean} [probed] - In reflection probes' captures; default true (`probed`).
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
  * @property {boolean} [followInstances] - Instance i is the same thing from one `setInstances` to the next (`followInstances`).
@@ -358,7 +360,10 @@
  * global environment's specular for meshes inside its box (`size`).
  * `updateMode` 'once' (default) captures on the first visible frame,
  * 'manual' on `capture()`; `boxProjection` (default true) parallax-corrects
- * against the box.
+ * against the box. A capture's
+ * cost is the opaque meshes drawn six times, instances out of sight among
+ * them: what is too small to be told in it (grass, gravel) is worth leaving
+ * out (`probed`).
  * @typedef {Object} ReflectionProbeNodeOptions
  * @property {Array<number>} [size]
  * @property {number} [resolution]
@@ -552,6 +557,15 @@ class SceneNode {
    * @type {number}
    */
   pxPerUnit;
+
+  /**
+   *  Mesh / InstancedMesh: whether reflection probes take it in (default
+   *  true). A probe keeps what it was shown, so what moves, a vehicle, a
+   *  beast, is best left out: its reflection would stay when it has gone.
+   *  Undefined on other nodes.
+   * @type {boolean}
+   */
+  probed;
 
   /**
    *  Mesh / InstancedMesh: a blended one (alpha below 1) that is somewhere else
@@ -1623,7 +1637,14 @@ class SceneNode {
 
   probeCapture() {}
 
-  /** @returns {SceneNode} */ capture() {}
+  /**
+   *  ReflectionProbe: take it again, whole in the next frame; or with
+   *  `spread` over seven frames, a face in each, what it last took applying
+   *  until it is done: for one taken anew as a running scene's light changes.
+   * @param {{spread?: boolean}} [opts]
+   * @returns {SceneNode}
+   */
+  capture(opts) {}
   /** @param {number} cutoff @returns {SceneNode} */ setAlphaCutoff(cutoff) {}
   /** @param {boolean} enabled @returns {SceneNode} */ setDoubleSided(enabled) {}
   /** @param {number} index @param {Object|Array<number>|Float32Array} data @returns {SceneNode} */ updateInstance(index, data) {}

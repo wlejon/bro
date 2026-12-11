@@ -560,10 +560,13 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
         return ev::undefined();
     });
-    sn.rawMethod("capture", 0, [](Value self, std::span<const Value>) -> Value {
+    sn.rawMethod("capture", 0, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
-        if (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
-            static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
+        if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
+            bool spread = false;
+            if (!args.empty() && ev::isObject(args[0])) spread = ev::toBool(ev::getProperty(args[0], "spread"));
+            static_cast<scene::ReflectionProbeNode*>(unwrapSceneNode(self))->requestCapture(spread);
+        }
         return self;
     });
     sn.rawProp("updateMode",
