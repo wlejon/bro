@@ -63,9 +63,9 @@ public:
     VkBuffer heads() const { return heads_.buffer; }
     VkBuffer nodes() const { return nodes_.buffer; }
 
-    /// Records the pool holds, and the most an earlier use asked for.
+    /// Records the pool holds, and the most any of the last uses asked for.
     uint32_t capacity() const { return capacity_; }
-    uint32_t lastTaken() const;
+    uint32_t mostTaken() const;
 
 private:
     static constexpr uint32_t kRecordWords = 13;   // layers::RECORD_WORDS
@@ -76,7 +76,12 @@ private:
     SceneDefaults* defaults_ = nullptr;
     SceneVkBuffer heads_;      // a word a pixel, then the records taken
     SceneVkBuffer nodes_;
-    SceneVkBuffer taken_;      // host-visible: the records the last use took
+    /// Host-visible: the records each of the last kUses took, a word each in
+    /// turn (more than a frame's, so that a small use after a large one does
+    /// not hide that the large one overflowed).
+    static constexpr uint32_t kUses = 16;
+    SceneVkBuffer taken_;
+    uint32_t use_ = 0;
     uint32_t width_ = 0, height_ = 0;
     uint32_t capacity_ = 0;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;

@@ -42,9 +42,13 @@ bool SceneLayers::setup(SceneVkDevice& device, SceneVkAllocator& allocator, Scen
     lightFs_ = createKernelStageModule(dev, "lighting/layers_resolve.bk", kBkLayersResolveSrc, "layers_light_frag");
     compositeFs_ =
         createKernelStageModule(dev, "lighting/layers_resolve.bk", kBkLayersResolveSrc, "layers_composite_frag");
-    return vs_ && lightFs_ && compositeFs_ &&
-           allocator.createBuffer(sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT, allocator.readbackMemory(),
-                                  taken_);
+    if (!vs_ || !lightFs_ || !compositeFs_ ||
+        !allocator.createBuffer(kUses * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                allocator.readbackMemory(), taken_)) {
+        return false;
+    }
+    if (taken_.mappedData) std::memset(taken_.mappedData, 0, kUses * sizeof(uint32_t));
+    return true;
 }
 
 void SceneLayers::cleanup() {
@@ -64,11 +68,11 @@ void SceneLayers::cleanup() {
     capacity_ = 0;
 }
 
-uint32_t SceneLayers::lastTaken() const {
+uint32_t SceneLayers::mostTaken() const {
     if (!taken_.mappedData) return 0;
-    uint32_t n = 0;
-    std::memcpy(&n, taken_.mappedData, sizeof(n));
-    return n;
+    uint32_t n[kUses];
+    std::memcpy(n, taken_.mappedData, sizeof(n));
+    return *std::max_element(n, n + kUses);
 }
 
 bool SceneLayers::ensure(uint32_t width, uint32_t height, uint32_t records) {
@@ -108,7 +112,7 @@ bool SceneLayers::begin(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
     const auto most = static_cast<uint32_t>(std::min<uint64_t>(pixels * kMaxRecordsPerPixel, 1u << 26));
     uint32_t want = std::max(capacity_, std::max(kMinRecords, static_cast<uint32_t>(pixels / 4)));
     // Grown past what an earlier use took (its overflow dropped records).
-    const uint32_t taken = lastTaken();
+    const uint32_t taken = mostTaken();
     while (want < taken && want < most) want *= 2;
     want = std::min(want, std::max(most, kMinRecords));
     if (!ensure(width, height, want)) return false;
@@ -160,7 +164,8 @@ void SceneLayers::endDraws(VkCommandBuffer cmd) {
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
     // The records taken (the pool's size next time; past it, dropped).
-    const VkBufferCopy copy{static_cast<VkDeviceSize>(width_) * height_ * sizeof(uint32_t), 0, sizeof(uint32_t)};
+    const VkBufferCopy copy{static_cast<VkDeviceSize>(width_) * height_ * sizeof(uint32_t),
+                            (use_++ % kUses) * sizeof(uint32_t), sizeof(uint32_t)};
     vkCmdCopyBuffer(cmd, heads_.buffer, taken_.buffer, 1, &copy);
 }
 
