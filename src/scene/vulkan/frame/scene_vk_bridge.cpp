@@ -39,6 +39,7 @@
 #include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
 #include <algorithm>
+#include <cmath>
 
 namespace bro::scene::vk {
 
@@ -190,7 +191,20 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     frame.timer = &timer_;
     graph.rebaseOrigins();
     frame.view = SceneView::fromCamera(graph, width, height);
-    frame.view.frameIndex = static_cast<uint32_t>(renderSerial_);
+    // A fixed exposure set half a stop or more from the last render's is a
+    // cut: the hour or the place jumped, and the light every history holds
+    // (the temporal gather's, the volumes', the shadows') is another scene's;
+    // at edges it would outline what is there in the old light. The index
+    // skips one, and no history follows across it.
+    {
+        const ExposureSettings& ex = renderer.exposureSettings();
+        const bool fixed = ex.mode == ExposureSettings::Mode::Fixed;
+        const float ev = ex.ev100 - ex.compensation;
+        if (fixed && lastFixed_ && std::fabs(ev - lastEv_) > 0.5f) ++historyCuts_;
+        lastFixed_ = fixed;
+        lastEv_ = ev;
+    }
+    frame.view.frameIndex = static_cast<uint32_t>(renderSerial_ + historyCuts_);
     frame.temporal = renderer.temporalAA() && renderer.debugView() == 0;
     frame.hdrResult = &targets_.hdr;
     if (frame.temporal) {

@@ -1203,6 +1203,10 @@ class SceneGraph {
    * colours about it, so it does not trail, and is a little softer while it
    * moves. It works with or without `setMSAA`, and is off by default.
    *
+   * A fixed exposure (`setExposure`) set half a stop or more from the last
+   * render's is taken for a cut, the hour or the place jumped: no render's
+   * history carries across it, this one's or the volumes' or the shadows'.
+   *
    * @example
    *   scene.setTemporalAA({ scale: 0.75 });   // three quarters a side
    *   scene.setTemporalAA(false);             // off

@@ -178,6 +178,10 @@ private:
     // CPU readback of targets_.ldr (see readTonemapPixelsRGBA).
     SceneVkBuffer readbackBuffer_;
     uint64_t renderSerial_ = 0;
+    // Renders' indices skip one at each cut (an exposure jump), so no history follows across it.
+    uint64_t historyCuts_ = 0;
+    float lastEv_ = 0.0f;
+    bool lastFixed_ = false;
     uint64_t readbackRecordedSerial_ = 0;   // render whose submission includes the copy
     uint64_t readbackTicket_ = 0;
     bool readSinceRender_ = false;
