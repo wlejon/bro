@@ -13,7 +13,7 @@
 // (the global `Animation` is the Web Animations one), `VoxelChunk` and `IK`, plus
 // the forwarded rig statics `specFromFile`, `detectHumanoid`,
 // `detectLandmarks`, `detectQuadruped`, `missingLandmarks`, `fitSkeleton`,
-// `autoRig` and `transferWeights`. Every one of those classes is also a real
+// `autoRig`, `computeWeights` and `transferWeights`. Every one of those classes is also a real
 // global, and the statics NOT forwarded onto `bro.rigging` — `Rig.spec`,
 // `Rig.specFromJSON`, `Rig.generateLocomotionCycle` — are reachable on the
 // global `Rig` / `RigSpec` / `SkeletonRig` constructor. `VoxelChunk` is
@@ -77,6 +77,14 @@
  *  also take a bare `{ name: [x,y,z] }` object.
  * @typedef {Object} Landmarks
  * @property {Object} [points]
+ */
+
+/**
+ *  What `Rig.computeWeights` / `bro.rigging.computeWeights` returns.
+ * @typedef {Object} SkinWeightResult
+ * @property {SkinData} [skin]
+ * @property {string} [methodUsed] -  'bbw' | 'boneHeat' | 'voxelBind'.
+ * @property {Array<string>} [warnings]
  */
 
 /**
@@ -178,6 +186,24 @@ class SkinData {
    * @returns {SkinData}
    */
   static transfer(targetMesh, sourceMesh, sourceSkin, maxDistance) {}
+
+  /**
+   * Compute skin weights directly for any pre-built `Skeleton` (procedural
+   * creatures, custom rigs, imported hierarchies) using the same solvers as
+   * `Rig.autoRig` (`boneHeat`, `bbw`, `voxelBind`, or `auto`). Returns the
+   * resulting `SkinData` directly; use `Rig.computeWeights` if you also want
+   * `methodUsed` and `warnings`.
+   *
+   * @param {Mesh} mesh
+   * @param {Skeleton} skeleton
+   * @param {Object} [opts]
+   * @param {string} [opts.method] -  'auto' | 'voxelBind' | 'boneHeat' | 'bbw'.
+   * @param {number} [opts.smoothIterations=2]
+   * @param {number} [opts.smoothAlpha=0.5]
+   * @param {number} [opts.minWeight=0.001]
+   * @returns {SkinData}
+   */
+  static compute(mesh, skeleton, opts) {}
 
 }
 
@@ -645,6 +671,26 @@ Rig.autoRig = function(mesh, specOrOpts, landmarks, opts) {};
  * @returns {AnimationClip}
  */
 Rig.generateLocomotionCycle = function(skeleton, spec, params) {};
+
+/**
+ * Compute geodesic or voxel skin weights for an arbitrary pre-built `Skeleton`
+ * without requiring a `RigSpec` or landmarks. Also forwarded onto
+ * `bro.rigging.computeWeights`. If the skeleton's bones omitted `inverseBind`,
+ * bind-pose inverses are derived automatically from the hierarchy.
+ *
+ * @param {Mesh} mesh
+ * @param {Skeleton} skeleton
+ * @param {Object} [opts]
+ * @param {string} [opts.method] -  'auto' | 'voxelBind' | 'boneHeat' | 'bbw'.
+ * @param {number} [opts.smoothIterations=2]
+ * @param {number} [opts.smoothAlpha=0.5]
+ * @param {number} [opts.minWeight=0.001]
+ * @param {{maxResolution?: number, maxInfluences?: number, falloffPower?: number, minWeight?: number, smoothIterations?: number, smoothAlpha?: number}} [opts.voxel]
+ * @param {{maxInfluences?: number, minWeight?: number, heatStrength?: number, solverTol?: number, solverMaxIter?: number}} [opts.boneHeat]
+ * @param {{maxInfluences?: number, minWeight?: number, anchorsPerBone?: number, eps?: number, maxIter?: number}} [opts.bbw]
+ * @returns {SkinWeightResult}
+ */
+Rig.computeWeights = function(mesh, skeleton, opts) {};
 
 /** Alias of `SkinData.transfer`. @returns {SkinData} */
 Rig.transferWeights = function(targetMesh, sourceMesh, sourceSkin, maxDistance) {};

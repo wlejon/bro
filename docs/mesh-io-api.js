@@ -274,27 +274,38 @@ Mesh.encodeDraco = function(meshOrData, opts) {};
 // in x-fastest order. Dimensions that do not match the array length throw.
 
 /**
- *  Marching cubes over a scalar field.
+ *  Marching cubes over a scalar field. When `boundsOrCellSize` is given, grid
+ *  coordinates are scaled by a positive `cellSize` or linearly mapped from
+ *  `[0..dim-1]` onto `{ min: [x0,y0,z0], max: [x1,y1,z1] }` (with normals
+ *  transformed by inverse axis scale).
  * @param {Float32Array} values @param {number} dimX @param {number} dimY @param {number} dimZ @param {number} [isoLevel=0]
+ * @param {number|{min: Array<number>, max: Array<number>}} [boundsOrCellSize]
  * @returns {Mesh}
  */
-Mesh.marchingCubes = function(values, dimX, dimY, dimZ, isoLevel) {};
+Mesh.marchingCubes = function(values, dimX, dimY, dimZ, isoLevel, boundsOrCellSize) {};
 
 /**
  *  Naive surface nets: fewer, better-shaped triangles than marching cubes,
- *  softer corners.
+ *  softer corners. When `boundsOrCellSize` is given, grid coordinates are
+ *  scaled by a positive `cellSize` or linearly mapped from `[0..dim-1]` onto
+ *  `{ min: [x0,y0,z0], max: [x1,y1,z1] }` (with normals transformed by inverse
+ *  axis scale).
  * @param {Float32Array} values @param {number} dimX @param {number} dimY @param {number} dimZ @param {number} [isoLevel=0]
+ * @param {number|{min: Array<number>, max: Array<number>}} [boundsOrCellSize]
  * @returns {Mesh}
  */
-Mesh.surfaceNets = function(values, dimX, dimY, dimZ, isoLevel) {};
+Mesh.surfaceNets = function(values, dimX, dimY, dimZ, isoLevel, boundsOrCellSize) {};
 
 /**
  *  Dual contouring: keeps sharp features the other two round off.
  *  `Mesh.dualContour` is an alias (global `Mesh` only, not `bro.mesh`).
+ *  When `boundsOrCellSize` is given, grid coordinates are mapped onto world
+ *  bounds or scaled by `cellSize`.
  * @param {Float32Array} values @param {number} dimX @param {number} dimY @param {number} dimZ @param {number} [isoLevel=0]
+ * @param {number|{min: Array<number>, max: Array<number>}} [boundsOrCellSize]
  * @returns {Mesh}
  */
-Mesh.dualContouring = function(values, dimX, dimY, dimZ, isoLevel) {};
+Mesh.dualContouring = function(values, dimX, dimY, dimZ, isoLevel, boundsOrCellSize) {};
 
 /**
  *  Transvoxel-style LOD chunk: marching cubes over a cubic chunk of
