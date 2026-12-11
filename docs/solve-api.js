@@ -372,7 +372,7 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *      index, null dereference, NaN sources) from the abstract interpreter
  *   2. replay hazards: wall-clock time, unseeded Math.random, iteration order
  *      and outer state (the lockstep audit used for deterministic netcode)
- *   3. whether the compiled IL and its guard-elimination proofs verify
+ *   3. whether the compiled IL verifies (is well formed)
  *   4. with equivTo: equivalence over the int32 domain
  *   5. with roundTripWith: decode(encode(x)) === x over the domain
  *   6. with synthesizeTests: SMT-generated inputs covering each path
@@ -382,7 +382,7 @@ bro.solveAll = function (fn, maxSolutions, opts) {};
  *   verified          the same as a boolean
  *   safe, hazardFree  no static or reproduced hazard
  *   deterministic     no lockstep hazard
- *   proofsValid       IL and proof verification passed
+ *   proofsValid       IL verification passed
  *   equivalent        true when equivTo was not given; false both for a
  *                     counterexample and for a proof that could not be
  *                     decided (then counterexample is null; seen for string

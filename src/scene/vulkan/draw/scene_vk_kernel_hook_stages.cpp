@@ -108,6 +108,7 @@ bool compileKernelStage(const char* file, const char* embedded, const char* entr
     brokernel::CompileOptions opts;
     opts.entry_name = entry;
     opts.compile_cpu = false;
+    opts.unchecked_indices = true;   // the engine's own source, all of it
     const double t0 = stalls::nowMs();
     const brokernel::CompileResult res = compiler.compile_source(engineSource(file, embedded), file, opts);
     stalls::noteKernelStage(stalls::nowMs() - t0);

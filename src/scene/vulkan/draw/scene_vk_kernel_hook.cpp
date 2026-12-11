@@ -371,6 +371,9 @@ brokernel::CompileResult buildMeshOrShadowEntries(const char* stageFile, const c
     if (entries.size() == 1) opts.entry_name = entries[0];
     else opts.entry_names = entries;
     opts.compile_cpu = false;
+    // With a hook of the app's, every index is checked, the engine's modules'
+    // too: the hook may call them with any.
+    opts.unchecked_indices = modules.empty() && hook == "module hook;\n";
     applyCompileOptions(opts, knobs, instrument);
     return compiler.compile_source(engineSource(stageFile, stageEmbedded), stageFile, opts);
 }

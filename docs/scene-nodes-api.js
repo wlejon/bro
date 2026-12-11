@@ -998,7 +998,8 @@ class SceneNode {
    * the GPU, with no copy: what kernels dispatch before a frame is what that
    * frame draws, so a kernel can write heights, positions or colours every
    * frame into a buffer bound once. `.len()` is the buffer's element count (0
-   * while unbound). The binding outlives setShader(). A vertex hook's
+   * while unbound); an element outside it reads zero. The binding outlives
+   * setShader(). A vertex hook's
    * displacement also moves the node's shadow; bind the buffer again after
    * rewriting it so cached shadows refresh. Throws TypeError for a value that
    * is not a KernelBuffer.

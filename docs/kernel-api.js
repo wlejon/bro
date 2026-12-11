@@ -240,7 +240,11 @@ const values = mod.kernel('k_lookup').run(4, new Float32Array([5, 6, 7]), new In
 //   into a 1D store) needs the store to hold the grid's cells over those axes
 //   (the param's `cells`); a smaller one makes run() throw, naming it.
 // - Any other index is bounded where it is used: outside the store a read is
-//   zero and a write does nothing (k_lookup's 9 and -1 above).
+//   zero and a write does nothing (k_lookup's 9 and -1 above). An element of
+//   a `buffer<T>` / `read_buffer<T>` at a binding is the same.
+// - An index into an array or a vector (local, `shared`, or a field of an
+//   element) is held to its elements: below them is the first, past them the
+//   last.
 //
 // Arguments by name: wherever a kernel takes its arguments (eval, run,
 // dispatch, dispatchCounted, bind, probe, check, probeIf, compareCpuGpu, and
