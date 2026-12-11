@@ -23,6 +23,7 @@
 #include <brolink/wire.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -165,8 +166,17 @@ struct AsyncCb {
     ev::Realm* realm = nullptr;
     ev::Persistent* fn = nullptr;
 };
-std::mutex g_ctlMu;
-std::vector<AsyncDone> g_ctlDone;
+struct CtlAsyncQueue {
+    std::mutex mu;
+    std::vector<AsyncDone> done;
+    std::atomic<bool> engineAlive{false};
+};
+
+CtlAsyncQueue& asyncQueue() {
+    static auto* q = new CtlAsyncQueue();
+    return *q;
+}
+
 std::map<uint64_t, AsyncCb> g_ctlCb;
 uint64_t g_ctlNextId = 1;
 ev::Persistent* g_ctlNs = nullptr;
@@ -176,25 +186,30 @@ ev::Realm* g_ctlOwnerRealm = nullptr;
 void clearCtlState() {
     for (auto& [id, cb] : g_ctlCb) delete cb.fn;
     g_ctlCb.clear();
+    delete g_ctlNs;
     g_ctlNs = nullptr;
     g_ctlOwnerEngine = nullptr;
     g_ctlOwnerRealm = nullptr;
 }
 
 void finishCtlAsync(uint64_t id, bool ok, std::string payload) {
+    CtlAsyncQueue& q = asyncQueue();
+    if (!q.engineAlive.load(std::memory_order_acquire)) return;
     {
-        std::lock_guard<std::mutex> lk(g_ctlMu);
-        g_ctlDone.push_back({id, ok, std::move(payload)});
+        std::lock_guard<std::mutex> lk(q.mu);
+        if (!q.engineAlive.load(std::memory_order_relaxed)) return;
+        q.done.push_back({id, ok, std::move(payload)});
     }
     util::wakeMainLoop();
 }
 
 void pumpCtlAsync() {
+    CtlAsyncQueue& q = asyncQueue();
     std::vector<AsyncDone> done;
     {
-        std::lock_guard<std::mutex> lk(g_ctlMu);
-        if (g_ctlDone.empty()) return;
-        done.swap(g_ctlDone);
+        std::lock_guard<std::mutex> lk(q.mu);
+        if (q.done.empty()) return;
+        done.swap(q.done);
     }
     for (AsyncDone& d : done) {
         auto it = g_ctlCb.find(d.id);
@@ -245,11 +260,13 @@ Value nativeBatchSync(std::span<const Value> a) {
     ev::Persistent argvsArr(a[1]);
     const uint32_t n = std::min(arrLen(clientsArr.get()), arrLen(argvsArr.get()));
     std::vector<CtlClient*> ptrs(n, nullptr);
+    std::vector<bool> sent(n, false);
     for (uint32_t i = 0; i < n; ++i) {
         ptrs[i] = unwrapCtl(ev::getElement(clientsArr.get(), i));
         const auto argv = toArgv(ev::getElement(argvsArr.get(), i));
         if (ptrs[i] && ptrs[i]->stream && !argv.empty()) {
-            if (!sendCtlReq(*ptrs[i], argv)) ptrs[i]->stream.reset();
+            if (sendCtlReq(*ptrs[i], argv)) sent[i] = true;
+            else ptrs[i]->stream.reset();
         }
     }
     ev::Persistent out(ev::makeArray(n));
@@ -257,6 +274,7 @@ Value nativeBatchSync(std::span<const Value> a) {
         bool ok = false;
         std::string payload, err;
         if (!ptrs[i] || !ptrs[i]->stream) payload = "bro.ctl: closed";
+        else if (!sent[i]) payload = "bro.ctl: empty argv";
         else if (!recvCtlReply(*ptrs[i], ok, payload, err)) payload = "bro.ctl: " + err;
         else if (!ok) payload = "bro.ctl: " + payload;
         ev::Persistent s(ev::fromUtf8(payload));
@@ -366,11 +384,18 @@ void installCtlNamespace(engine::Engine& engine) {
         g_ctlOwnerRealm = ev::currentRealm();
     }
     static engine::Engine* pumpEng = nullptr;
+    asyncQueue().engineAlive.store(true, std::memory_order_release);
     if (pumpEng != &engine) {
         pumpEng = &engine;
         engine.addFramePump(pumpCtlAsync);
         engine.addShutdownHook([&engine] {
-            if (pumpEng == &engine) pumpEng = nullptr;
+            if (pumpEng == &engine) {
+                pumpEng = nullptr;
+                CtlAsyncQueue& q = asyncQueue();
+                std::lock_guard<std::mutex> lk(q.mu);
+                q.engineAlive.store(false, std::memory_order_release);
+                q.done.clear();
+            }
             if (g_ctlOwnerEngine == &engine) clearCtlState();
         });
     }
@@ -445,6 +470,7 @@ void installCtlNamespace(engine::Engine& engine) {
                 return ev::undefined();
             }
             if (!g_ctlOwnerEngine || (g_ctlOwnerEngine == &engine && g_ctlOwnerRealm == ev::currentRealm())) {
+                delete g_ctlNs;
                 g_ctlNs = new ev::Persistent(ns.value);
                 g_ctlOwnerEngine = &engine;
                 g_ctlOwnerRealm = ev::currentRealm();

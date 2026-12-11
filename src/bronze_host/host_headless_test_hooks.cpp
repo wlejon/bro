@@ -255,15 +255,15 @@ void installHeadlessTestHooks(engine::Engine& engine) {
             }
         }
         // Phase B: collect replies in order.
-        ev::Persistent out(ev::parseJson("[]").value);
+        ev::Persistent out(ev::makeArray(n));
         for (uint32_t i = 0; i < n; ++i) {
             std::string reply, err;
             if (sent[i] && ptrs[i] && recvControlReply(*ptrs[i], reply, err)) {
                 ev::Persistent s(ev::fromUtf8(reply));
-                ev::setElement(out.get(), i, s.get());
+                out.set(ev::setElement(out.get(), i, s.get()));
             } else {
                 ev::Persistent s(ev::fromUtf8(""));
-                ev::setElement(out.get(), i, s.get());
+                out.set(ev::setElement(out.get(), i, s.get()));
             }
         }
         return out.get();

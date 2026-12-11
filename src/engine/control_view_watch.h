@@ -26,21 +26,23 @@ struct WatchSpec {
 template <typename CollectFn, typename CommitFn, typename HistoryFn>
 void startLongPoll(ControlServer& server, ControlCallPtr call, WatchSpec spec,
                    CollectFn collect, CommitFn commitSnap, HistoryFn getHistory) {
-    struct State {
-        bool inFlight = false;
-        double nextPollMs = 0.0;
-    };
-    auto st = std::make_shared<State>();
-    ControlServer* srv = &server;
-
     auto formatReply = [json = spec.json, key = spec.scopeKey, since = spec.since, rects = spec.rects,
                         excl = spec.excludeActor](const view::History& h) -> std::string {
         return json ? view::formatJsonReply(h, key, since, rects, excl)
                     : h.reply(key, since, rects, excl);
     };
+    using FormatFn = decltype(formatReply);
+    struct State {
+        bool inFlight = false;
+        double nextPollMs = 0.0;
+        CommitFn commitSnap;
+        HistoryFn getHistory;
+        FormatFn formatReply;
+    };
+    auto st = std::make_shared<State>(State{false, 0.0, std::move(commitSnap), std::move(getHistory), std::move(formatReply)});
+    ControlServer* srv = &server;
 
-    server.addTicker([srv, call, spec, st, collect = std::move(collect), commitSnap = std::move(commitSnap),
-                      getHistory = std::move(getHistory), formatReply]() mutable -> bool {
+    server.addTicker([srv, call, spec, st, collect = std::move(collect)]() mutable -> bool {
         if (call->done()) return true;
         const double now = srv->clockMs();
         const bool expired = now >= spec.deadlineMs;
@@ -49,17 +51,16 @@ void startLongPoll(ControlServer& server, ControlCallPtr call, WatchSpec spec,
 
         st->inFlight = true;
         st->nextPollMs = now + 20.0;
-        collect([srv, call, spec, st, expired, &commitSnap, &getHistory, formatReply](view::Snapshot snap,
-                                                                                       std::string err) {
+        collect([srv, call, spec, st, expired](view::Snapshot snap, std::string err) {
             st->inFlight = false;
             if (call->done()) return;
             if (!err.empty()) return call->fail(std::move(err));
-            const uint64_t rev = commitSnap(std::move(snap));
-            const view::History& h = getHistory();
+            const uint64_t rev = st->commitSnap(std::move(snap));
+            const view::History& h = st->getHistory();
             const bool unchanged = (spec.since > 0) &&
                 (rev == spec.since || h.onlyActorSince(spec.scopeKey, spec.since, spec.excludeActor));
             if (!unchanged || expired || srv->clockMs() >= spec.deadlineMs) {
-                call->ok(formatReply(h));
+                call->ok(st->formatReply(h));
             }
         });
         return false;
