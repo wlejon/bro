@@ -209,9 +209,21 @@ pub fn sun_penumbra_radius(
     disc: f32
 ) -> f32 {
     let rz = select(gh_ref_z >= 1.0, gh_depth, gh_ref_z);
+    let grad = sp_g * (texel_g / span);
+    // (The casters are looked for in a coarse level, whose texels the radius
+    // would step from one to the next of: where the frames are gathered the
+    // search moves about within a texel, a different way at each point, and
+    // the radius comes out even across them.)
+    var off = vec2<f32>(0.0);
+    if (scene::camera.frame.z > 0.0) {
+        let cell = vec2<i32>(floor(fract(pf + in_page) * 8192.0));
+        let k = ((scene::camera.frame.x as i32) & 1023) as f32;
+        off = fract(vec2<f32>(scene::hash2(cell.x as u32, cell.y as u32), scene::hash2(cell.y as u32, cell.x as u32)) +
+                    vec2<f32>(0.7548777, 0.5698403) * k) - 0.5;
+    }
     let b = sun_blockers(
         shadow_pool, pf - (SP_BORDER as f32) + 1.0, pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0,
-        pf + in_page, rz, sp_g * (texel_g / span), (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
+        pf + in_page + off, rz + dot(grad, off), grad, (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
     if b.y <= 0.0 { return 0.0; }
     return 0.5 * disc * (b.x / b.y) * span;
 }
@@ -528,7 +540,11 @@ pub fn sun_blockers(
 // by a hash of where t0 falls, an eighth of a texel to a cell: with one
 // disc everywhere each tap's edge is a copy of the caster's, offset, and a
 // penumbra stretched over a low sun shows them as streaks; turned, they
-// spread into a grain fixed to the map.
+// spread into a grain fixed to the map. Where the frames are gathered it
+// turns each frame too (by the golden ratio's share of a turn, so any few
+// frames in a row cover it evenly), and by finer cells, under a pixel (the
+// gather keeps what it held to what is about a pixel now, so a grain of
+// several would be let go each frame): the grain averages away.
 pub fn sun_disc_filter(
     pool: texture2d_shadow,
     cmp: sampler,
@@ -541,8 +557,10 @@ pub fn sun_disc_filter(
     radius: f32
 ) -> f32 {
     let slack = 0.5 * (abs(grad.x) + abs(grad.y));
-    let cell = floor(t0 * 8.0);
-    let a = 6.2831853 * scene::hash2(cell.x as i32 as u32, cell.y as i32 as u32);
+    let gathered = scene::camera.frame.z > 0.0;
+    let cell = floor(t0 * select(gathered, 256.0, 8.0));
+    let turn = select(gathered, 0.618034 * (((scene::camera.frame.x as i32) & 1023) as f32), 0.0);
+    let a = 6.2831853 * fract(scene::hash2(cell.x as i32 as u32, cell.y as i32 as u32) + turn);
     let cs = cos(a);
     let sn = sin(a);
     var s: f32 = 0.0;
