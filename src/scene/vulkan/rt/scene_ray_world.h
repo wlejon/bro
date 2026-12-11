@@ -148,6 +148,8 @@ private:
                                  uint64_t frameIndex);
     DynamicBlas* updateSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                    const float* bonePalette, size_t boneFloats, uint64_t frameIndex);
+    DynamicBlas* updateDynamicVertexBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
+                                         uint64_t frameIndex);
     bool buildVoxelAabbBlas(SceneGpu& gpu, VkCommandBuffer cmd, const std::vector<VkAabbPositionsKHR>& aabbs);
     bool ensureAtlasTile(SceneGpu& gpu, const MeshNode& node, uint64_t frameIndex, float outUv[4]);
     void destroyAsDeferred(SceneGpu& gpu, VkAccelerationStructureKHR& as, SceneVkBuffer& storage);

@@ -2993,6 +2993,7 @@ declare class SceneNode {
   setSkinningMatrices(...args: any[]): any;
   setTubeSegments(...args: any[]): any;
   setVegetation(...args: any[]): any;
+  setVertexBuffer(...args: any[]): any;
   setVisibilityRange(...args: any[]): any;
   shaderStats(...args: any[]): any;
   stop(...args: any[]): any;

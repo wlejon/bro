@@ -747,6 +747,42 @@ Value nodeSetInstanceCullSpheres(Value self, std::span<const Value> args) {
     return self;
 }
 
+Value nodeSetVertexBuffer(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::Mesh) {
+        return ev::throwTypeError("setVertexBuffer: node is not a MeshNode");
+    }
+    auto* mn = static_cast<scene::MeshNode*>(n);
+    if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
+        mn->setExternalVertexBuffer(nullptr, std::nullopt);
+        return self;
+    }
+    auto buffer = computeBufferOf(args[0]);
+    if (!buffer) {
+        return ev::throwTypeError("setVertexBuffer: first argument must be a KernelBuffer or null");
+    }
+    std::optional<bromath::AABB3> bounds;
+    if (args.size() > 1 && ev::isObject(args[1])) {
+        Rooted bObj(args[1]);
+        Value inner = ev::getProperty(bObj.get(), "bounds");
+        Rooted target(ev::isObject(inner) ? inner : bObj.get());
+        std::vector<double> bmin, bmax;
+        if (readSceneDoubles(ev::getProperty(target.get(), "min"), bmin) &&
+            readSceneDoubles(ev::getProperty(target.get(), "max"), bmax) &&
+            bmin.size() >= 3 && bmax.size() >= 3) {
+            bounds = bromath::AABB3{
+                {static_cast<float>(std::min(bmin[0], bmax[0])),
+                 static_cast<float>(std::min(bmin[1], bmax[1])),
+                 static_cast<float>(std::min(bmin[2], bmax[2]))},
+                {static_cast<float>(std::max(bmin[0], bmax[0])),
+                 static_cast<float>(std::max(bmin[1], bmax[1])),
+                 static_cast<float>(std::max(bmin[2], bmax[2]))}};
+        }
+    }
+    mn->setExternalVertexBuffer(std::move(buffer), bounds);
+    return self;
+}
+
 Value nodeSetCullBounds(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
@@ -819,6 +855,7 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         return self;
     });
     sn.rawMethod("setShaderBuffer", 2, nodeSetShaderBuffer);
+    sn.rawMethod("setVertexBuffer", 2, nodeSetVertexBuffer);
     sn.rawMethod("setInstanceCountBuffer", 2, nodeSetInstanceCountBuffer);
     sn.rawMethod("setInstanceRows", 2, nodeSetInstanceRows);
     sn.rawMethod("setInstanceBlocks", 2, nodeSetInstanceBlocks);

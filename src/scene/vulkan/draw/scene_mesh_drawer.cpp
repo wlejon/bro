@@ -499,6 +499,14 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
     out.vertexCount = gm->vertexCount;
+    if (!skinned) {
+        const auto& extVb = node.externalVertexBuffer();
+        const VkDeviceSize needBytes = static_cast<VkDeviceSize>(gm->vertexCount) * SceneGpuResources::kVertexStride;
+        if (extVb && extVb->buffer() != VK_NULL_HANDLE && extVb->size() >= needBytes) {
+            out.vertices = extVb->buffer();
+            out.dynamicVertices = true;
+        }
+    }
     fillMaterial(frame, node, out);
     out.push.extra[1] = node.subsurface();
     out.push.extra[2] = node.windMask();
@@ -509,9 +517,9 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
         out.castsShadow = false;
     }
     // A big plain mesh (a ground, a mountain ring) in chunks, each pass
-    // drawing those its view reaches. Not a custom shader's: its vertex
-    // chunk may move the points out of the chunks' bounds.
-    if (out.kind == MeshKind::Static && !out.lines && !node.customShader()) {
+    // drawing those its view reaches. Not a custom shader's or GPU-streamed
+    // dynamic vertex buffer's: vertices may move out of static chunk bounds.
+    if (out.kind == MeshKind::Static && !out.dynamicVertices && !out.lines && !node.customShader()) {
         stalls::Part part("mesh chunks");
         const GpuMesh* c = shared ? frame.gpu.resources.sharedMesh(node.geometry(), true)
                                   : frame.gpu.resources.chunked(node.id(), slot, node.geometryGeneration(), data);

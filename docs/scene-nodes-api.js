@@ -670,6 +670,24 @@ class SceneNode {
   state;
 
   /**
+   * Bind a GPU `KernelBuffer` (`bro.kernel.createBuffer`) of 64-byte packed
+   * vertices (`16` `f32` floats per vertex: `[pos.xyz, normal.xyz, uv.xy,
+   * color.rgba, tangent.xyzw]`) directly as this `MeshNode`'s live vertex
+   * buffer with zero CPU readback or staging upload. The node's existing mesh
+   * supplies the static index topology and vertex count. Hardware ray queries
+   * (`SceneRayWorld`) automatically refit an in-place dynamic BLAS and
+   * triangle attribute table from the GPU buffer every frame, so ray-traced
+   * GI, reflections, and shadows follow GPU cloth, shallow-water, and
+   * procedural deformations directly on the GPU. Pass `null` to revert to the
+   * static `Mesh` vertex buffer.
+   *
+   * @param {KernelBuffer|null} buffer
+   * @param {{min?: Array<number>, max?: Array<number>, bounds?: {min: Array<number>, max: Array<number>}}} [bounds]
+   * @returns {SceneNode}
+   */
+  setVertexBuffer(buffer, bounds) {}
+
+  /**
    * Replace a MeshNode's geometry in place: positions and indices (both
    * required), with normals, uvs, colors and tangents when given. A Mesh
    * object works too. The node, its material, transform and children are

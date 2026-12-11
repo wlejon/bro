@@ -104,6 +104,31 @@ void SceneFrameGraph::run(SceneFrame& frame) {
     hdrCleared_ = false;
     gbufferCleared_ = false;
 
+    // Make preceding VulkanCompute writes (KernelBuffer bound via MeshNode::setExternalVertexBuffer)
+    // visible to vertex fetch, RT triangle bake, and acceleration-structure builds.
+    bool hasDynVerts = false;
+    for (const auto& m : frame.lists.meshes) {
+        if (m.dynamicVertices) {
+            hasDynVerts = true;
+            break;
+        }
+    }
+    if (hasDynVerts) {
+        VkMemoryBarrier mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+        VkPipelineStageFlags dstStage =
+            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        if (frame.gpu.device.context().hasRayQuery()) {
+            mb.dstAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+            dstStage |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        }
+        vkCmdPipelineBarrier(frame.cmd,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             dstStage, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
     for (size_t i = 0; i < passes_.size(); ++i) {
         ScenePass& pass = *passes_[i];
         if (!pass.active(frame)) continue;

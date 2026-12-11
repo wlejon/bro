@@ -497,6 +497,107 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateSkinnedBlas(SceneGpu& gpu, VkCo
     return &entry;
 }
 
+SceneRayWorld::DynamicBlas* SceneRayWorld::updateDynamicVertexBlas(SceneGpu& gpu, VkCommandBuffer cmd,
+                                                                   const MeshDraw& draw,
+                                                                   uint64_t frameIndex) {
+    if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE ||
+        draw.vertexCount == 0 || draw.indexCount < 3) {
+        return nullptr;
+    }
+
+    const uint32_t triCount = draw.indexCount / 3u;
+    auto& entry = dynamicBlas_[draw.nodeId];
+    const bool needCreate = entry.as == VK_NULL_HANDLE || entry.vertexCount != draw.vertexCount ||
+                            entry.indexCount != draw.indexCount;
+    if (needCreate) {
+        destroyAsDeferred(gpu, entry.as, entry.storage);
+        gpu.allocator.destroyBuffer(entry.bakedVerts);
+        entry.triOffset = allocTriRange(gpu, cmd, triCount);
+        if (entry.triOffset == UINT32_MAX) return nullptr;
+        entry.vertexCount = draw.vertexCount;
+        entry.indexCount = draw.indexCount;
+        entry.triCount = triCount;
+    }
+
+    const VkDeviceAddress vbAddr = bufferAddress(draw.vertices);
+    const VkDeviceAddress ibAddr = bufferAddress(draw.indices);
+    if (!vbAddr || !ibAddr) return nullptr;
+
+    dispatchBakeStaticTris(gpu, cmd, draw.vertices, draw.indices, triCount, entry.triOffset);
+
+    const auto& rt = gpu.device.context().rt();
+    VkDevice dev = gpu.device.device();
+
+    VkAccelerationStructureGeometryTrianglesDataKHR tris{};
+    tris.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    tris.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    tris.vertexData.deviceAddress = vbAddr;
+    tris.vertexStride = SceneGpuResources::kVertexStride;
+    tris.maxVertex = draw.vertexCount - 1u;
+    tris.indexType = VK_INDEX_TYPE_UINT32;
+    tris.indexData.deviceAddress = ibAddr;
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geom.geometry.triangles = tris;
+    geom.flags = (draw.push.pbrParams[2] > 0.0f) ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
+                      VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    VkAccelerationStructureBuildSizesInfoKHR sizes{};
+    sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    rt.getAccelerationStructureBuildSizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                          &buildInfo, &triCount, &sizes);
+    const VkDeviceSize scratchNeed = needCreate ? sizes.buildScratchSize : sizes.updateScratchSize;
+    if (!ensureScratch(gpu, scratchNeed)) return nullptr;
+
+    if (needCreate) {
+        const VkBufferUsageFlags asUsage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                                           VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        if (!gpu.allocator.createBuffer(sizes.accelerationStructureSize, asUsage,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, entry.storage)) {
+            return nullptr;
+        }
+        VkAccelerationStructureCreateInfoKHR ci{};
+        ci.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        ci.buffer = entry.storage.buffer;
+        ci.size = sizes.accelerationStructureSize;
+        ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        if (rt.createAccelerationStructure(dev, &ci, nullptr, &entry.as) != VK_SUCCESS) {
+            gpu.allocator.destroyBuffer(entry.storage);
+            return nullptr;
+        }
+        VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
+        addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        addrInfo.accelerationStructure = entry.as;
+        entry.deviceAddress = rt.getAccelerationStructureDeviceAddress(dev, &addrInfo);
+    }
+
+    const VkDeviceSize align =
+        std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
+    buildInfo.mode = needCreate ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+                                : VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+    buildInfo.srcAccelerationStructure = needCreate ? VK_NULL_HANDLE : entry.as;
+    buildInfo.dstAccelerationStructure = entry.as;
+    buildInfo.scratchData.deviceAddress = alignUpAddr(bufferAddress(scratchBuf_.buffer), align);
+
+    VkAccelerationStructureBuildRangeInfoKHR range{};
+    range.primitiveCount = triCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
+    rt.cmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRange);
+    barrierAsScratchReuse(cmd);
+
+    entry.lastUsedFrame = frameIndex;
+    return &entry;
+}
+
 bool SceneRayWorld::buildVoxelAabbBlas(SceneGpu& gpu, VkCommandBuffer cmd,
                                        const std::vector<VkAabbPositionsKHR>& aabbs) {
     destroyAsDeferred(gpu, voxelBlas_.as, voxelBlas_.storage);

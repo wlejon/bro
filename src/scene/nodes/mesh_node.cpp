@@ -62,6 +62,13 @@ void MeshNode::setMesh(bromesh::MeshData&& mesh) {
     bumpChangeGeneration();  // geometry changed — its shadow pages are redrawn
 }
 
+void MeshNode::setExternalVertexBuffer(std::shared_ptr<render::ComputeBuffer> buffer,
+                                       std::optional<bromath::AABB3> bounds) {
+    externalVertices_ = std::move(buffer);
+    externalBounds_ = externalVertices_ ? bounds : std::nullopt;
+    bumpChangeGeneration();
+}
+
 void MeshNode::recomputeBounds() {
     // Shared geometry brings its own.
     if (geometry_ && lods_.empty()) {

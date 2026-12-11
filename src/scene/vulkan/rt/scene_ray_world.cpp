@@ -252,6 +252,12 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     triOffset = db->triOffset;
                 }
             }
+        } else if (draw.dynamicVertices) {
+            DynamicBlas* db = updateDynamicVertexBlas(frame.gpu, cmd, draw, frameSerial_);
+            if (db) {
+                blasAddr = db->deviceAddress;
+                triOffset = db->triOffset;
+            }
         }
         if (!blasAddr) {
             StaticBlas* sb = ensureStaticBlas(frame.gpu, cmd, draw, frameSerial_);

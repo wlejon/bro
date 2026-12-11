@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -73,8 +74,17 @@ public:
     const bromesh::MeshData& mesh() const { return geometry_ ? geometry_->mesh : mesh_; }
 
     /// Local-space AABB of the current mesh. Cached; updated in setMesh.
-    /// Returns an empty box for empty meshes.
-    const bromath::AABB3& localBounds() const { return bounds_; }
+    /// Returns an empty box for empty meshes, or the explicit bounds when an
+    /// external GPU vertex buffer is bound.
+    const bromath::AABB3& localBounds() const { return externalBounds_ ? *externalBounds_ : bounds_; }
+
+    /// Bind a GPU ComputeBuffer (KernelBuffer) of 64-byte PackedVertex records
+    /// ([pos.xyz, normal.xyz, uv.xy, color.rgba, tangent.xyzw], 16 floats/vertex)
+    /// directly as the node's live vertex buffer (zero CPU readback / upload).
+    /// Pass nullptr to revert to the static MeshData vertex buffer.
+    void setExternalVertexBuffer(std::shared_ptr<render::ComputeBuffer> buffer,
+                                 std::optional<bromath::AABB3> bounds = std::nullopt);
+    const std::shared_ptr<render::ComputeBuffer>& externalVertexBuffer() const { return externalVertices_; }
 
     /// Lazily-built, cached BVH over the current mesh. Built on first call
     /// after setMesh and reused until the next setMesh. Used by scene.raycast
@@ -156,8 +166,9 @@ public:
     /// yet keeps its flat/material/textured colour instead of tinting red.
     void setVertexColorTint(bool b) { vertexColorTint_ = b ? 1 : 0; }
     bool vertexColorTintEnabled() const {
+        const bool avail = hasVertexColors_ || (externalVertices_ != nullptr);
         return (vertexColorTint_ < 0) ? hasVertexColors_
-                                      : (vertexColorTint_ != 0 && hasVertexColors_);
+                                      : (vertexColorTint_ != 0 && avail);
     }
     /// Shader mode: 0 no vertex colour, 1 replace the albedo, 2 multiply it.
     int vertexColorMode() const {
@@ -757,6 +768,8 @@ private:
     bool hookStill_ = false;   // setHookStill
     float cullMargin_ = 0.0f;
     ShadeMapProvider shadeMap_;
+    std::shared_ptr<render::ComputeBuffer> externalVertices_;
+    std::optional<bromath::AABB3> externalBounds_;
 };
 
 } // namespace bro::scene
