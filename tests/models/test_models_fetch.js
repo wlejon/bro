@@ -24,7 +24,7 @@ const userDir = bro.models.dirs[bro.models.dirs.length - 1];
 assert(path.resolve(userDir) === path.resolve(process.env.BRO_APP_HOME, 'models'),
     `BRO_APP_HOME puts the per-user models dir under it: ${userDir}`);
 assert(typeof bro.models.fetch === 'function' && typeof bro.models.available === 'function', 'fetch and available exist');
-assert(JSON.stringify(bro.models.sources) === JSON.stringify(['wlejon/brovisionml-data', 'wlejon/brosoundml-data']),
+assert(JSON.stringify(bro.models.sources) === JSON.stringify(['wlejon/brovisionml-data', 'wlejon/brosoundml-data', 'wlejon/bro-assets']),
     `the default sources: ${JSON.stringify(bro.models.sources)}`);
 
 // ---- content -----------------------------------------------------------------

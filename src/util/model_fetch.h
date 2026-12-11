@@ -5,7 +5,7 @@
 // thread over plain C++ state; the JS side polls snapshot() and never blocks.
 //
 // SOURCES. An ordered list of Hugging Face datasets laid out as model
-// folders (wlejon/brovisionml-data, wlejon/brosoundml-data, ...). An entry is
+// folders (wlejon/brovisionml-data, wlejon/brosoundml-data, wlejon/bro-assets). An entry is
 // either `<owner>/<repo>` (on https://huggingface.co) or a full URL
 // `<endpoint>/datasets/<owner>/<repo>` for a mirror or a test server that
 // answers the same paths. A folder `<name>` is listed through
@@ -40,7 +40,7 @@ struct ModelSource {
     std::string label;     // the entry as written
 };
 
-/// The default `models.sources`: "wlejon/brovisionml-data wlejon/brosoundml-data".
+/// The default `models.sources`: "wlejon/brovisionml-data wlejon/brosoundml-data wlejon/bro-assets".
 const char* defaultModelSources();
 
 /// The entries of `setting` (separated by whitespace or commas; an empty

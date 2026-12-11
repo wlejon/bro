@@ -360,16 +360,7 @@ if [[ "$NO_WORKSHOP" == "0" ]]; then
             cp -a "$WORKSHOP_DIR/." "$OUT_DIR/workshop/"
             rm -rf "$OUT_DIR/workshop/.git"
         fi
-        rm -rf "$OUT_DIR/workshop/tests" "$OUT_DIR/workshop/lib-tests" "$OUT_DIR/workshop/.gitignore"
-        # The CC0 scans the workshop's apps read (assets/<kind>/download.sh) are
-        # fetched, not tracked: fetch them into the bundle. A failed fetch is
-        # warned of, and the apps that need it say what is missing.
-        for fetch in "$OUT_DIR"/workshop/assets/*/download.sh; do
-            [[ -f "$fetch" ]] || continue
-            echo ">>> Fetching ${fetch#"$OUT_DIR"/}"
-            bash "$fetch" >/dev/null || echo "warning: ${fetch#"$OUT_DIR"/} failed; the bundle lacks some of its assets" >&2
-        done
-    else
+        rm -rf "$OUT_DIR/workshop/tests" "$OUT_DIR/workshop/lib-tests" "$OUT_DIR/workshop/.gitignore"    else
         echo "note: broworkshop not found; packaging without workshop/ (pass --workshop <dir> to bundle)" >&2
     fi
 fi

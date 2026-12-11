@@ -22,7 +22,7 @@ namespace fs = std::filesystem;
 namespace bro::util {
 
 const char* defaultModelSources() {
-    return "wlejon/brovisionml-data wlejon/brosoundml-data";
+    return "wlejon/brovisionml-data wlejon/brosoundml-data wlejon/bro-assets";
 }
 
 std::vector<ModelSource> parseModelSources(const std::string& setting) {

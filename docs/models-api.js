@@ -104,7 +104,8 @@ bro.models.find = function(name) {};
 /**
  * Where fetch() and available() look, in order: the `models.sources`
  * setting's entries (docs/settings.md), by default
- * `['wlejon/brovisionml-data', 'wlejon/brosoundml-data']`. An entry is a
+ * `['wlejon/brovisionml-data', 'wlejon/brosoundml-data', 'wlejon/bro-assets']`
+ * (the last the workshop's textures, `textures/<id>`). An entry is a
  * Hugging Face dataset `<owner>/<repo>` (on https://huggingface.co), or a
  * full URL `<endpoint>/datasets/<owner>/<repo>` for a mirror or a local
  * server that answers the same paths:
