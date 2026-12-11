@@ -108,10 +108,11 @@ struct alignas(16) AtmosphereGpu {
     alignas(16) float ground[4];          // rgb = ground albedo, w = lights[] index of the sun (-1: none)
     alignas(16) float skyView[4];         // x = r, y = mu_s the sky-view table was made at, z = overcast,
                                           // w = the froxels' share of the air's lookups
-    alignas(16) float froxel[4];          // xyz = this eye minus the froxel eye, w = the volume's depth
+    alignas(16) float cloud[4];           // rgb = the broken cloud's radiance, w = the share of the sky it hides
+    alignas(16) float froxel[4];         // xyz = this eye minus the froxel eye, w = the volume's depth
     alignas(16) float froxelViewProj[16]; // relative to the froxel eye -> its clip space
 };
-static_assert(sizeof(AtmosphereGpu) == 12 * 16 + 64);
+static_assert(sizeof(AtmosphereGpu) == 13 * 16 + 64);
 
 /// The lighting block (set 1), std140 — Lighting in shaders/common/lighting.bk.
 struct alignas(16) SceneLightingUniforms {

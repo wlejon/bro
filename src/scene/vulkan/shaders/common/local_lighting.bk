@@ -171,6 +171,16 @@ pub fn specular_occlusion(n_dot_v: f32, visibility: f32, roughness: f32) -> f32 
     return clamp(pow(n_dot_v + visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + visibility, 0.0, 1.0);
 }
 
+// The colour of light that has come through something thin: yellow-green
+// through a leaf, and as it was through what has no colour of its own (a white
+// petal, a feather).
+pub fn through_color(base_color: vec3<f32>) -> vec3<f32> {
+    let c = max(base_color, vec3<f32>(0.0, 0.0, 0.0));
+    let most = max(max(c.x, c.y), max(c.z, 0.0001));
+    let own = 1.0 - min(min(c.x, c.y), c.z) / most;
+    return sqrt(c) * mix(vec3<f32>(0.8, 0.8, 0.8), vec3<f32>(0.75, 0.95, 0.35), smoothstep(0.1, 0.5, own)) * 0.55;
+}
+
 pub fn eval_subsurface_leaf(
     n: vec3<f32>,
     v: vec3<f32>,
@@ -192,8 +202,8 @@ pub fn eval_subsurface_leaf(
         let through = smoothstep(-0.3, 0.4, 0.3 - nl);
         let back = pow(max(dot(-v, l), 0.0), 3.0);
         let amount = translucency * through * (0.1 + 0.9 * back);
-        let tcol = sqrt(max(base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
-        c += tcol * radiance * amount * leaf_shadow;
+        let tcol = through_color(base_color);
+        c +=tcol * radiance * amount * leaf_shadow;
     }
     return c;
 }

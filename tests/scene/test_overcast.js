@@ -1,5 +1,5 @@
 // setAtmosphere's overcast: the sky goes grey and brightest overhead, what it lights goes grey with it, and the sky
-// without it is as it was.
+// without it is as it was. And its cloudCover: the shade is whiter and brighter, under the same blue sky.
 
 const canvas = document.createElement('canvas');
 canvas.setAttribute('width', '64');
@@ -35,5 +35,15 @@ function run() {
     assert(blue(closed.up) < 1.25 && blue(closed.low) < 1.25, `a closed one is grey: ${closed.up}, ${closed.low}`);
     assert(closed.up[1] > 1.2 * closed.low[1], `and brightest overhead: ${closed.up}, ${closed.low}`);
     assert(clear.up.every((v, i) => Math.abs(v - again.up[i]) <= 1), 'and open again, as it was');
+    // A wall with its back to the sun: the sky's light alone.
+    scene.createMesh({ mesh: Mesh.box(), scale: [8, 8, 0.2], position: [0, 1, -5], color: [1, 1, 1, 1], roughness: 1 });
+    const shade = (cloudCover) => {
+        scene.setAtmosphere({ turbidity: 5, cloudCover });
+        return { wall: read([0, 1, -10]), sky: read([0, 10, 0], [0, 0, -1]) };
+    };
+    const open = shade(0), broken = shade(0.5);
+    console.log(JSON.stringify({ open, broken }));
+    assert(broken.sky.every((v, i) => Math.abs(v - open.sky[i]) <= 1), `broken cloud leaves the sky as drawn: ${open.sky}, ${broken.sky}`);
+    assert(broken.wall[0] > open.wall[0] && blue(broken.wall) < blue(open.wall), `and whitens its light: ${open.wall}, ${broken.wall}`);
     console.log('test_overcast: OK');
 }

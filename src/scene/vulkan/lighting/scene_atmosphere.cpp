@@ -77,6 +77,33 @@ void normalize3(float v[3]) {
     }
 }
 
+// Broken cloud's radiance, seen from under it, and the share of the sky it
+// hides: the sun, through the air over kCloudAltitude, on white heaps of
+// which, from below, about a fifth that shows is lit.
+void cloudLight(const AtmosphereParams& a, const AtmosphereGpu& g, float muS, float out[4]) {
+    constexpr double kCloudAltitude = 1500.0, kSent = 0.8 / 3.14159265 * 0.2;
+    constexpr int kSteps = 24;
+    out[0] = out[1] = out[2] = out[3] = 0.0f;
+    const double share = std::clamp(a.cloudCover, 0.0f, 1.0f) * (1.0 - std::clamp(a.overcast, 0.0f, 1.0f));
+    if (share <= 0.0) return;
+    out[3] = static_cast<float>(share);
+    const double Rb = g.shell[0], r0 = Rb + kCloudAltitude, mu = muS;
+    if (mu < 0.0 && r0 * std::sqrt(1.0 - mu * mu) < Rb) return;   // the sun is under the land
+    const double far = -r0 * mu + std::sqrt(std::max(r0 * r0 * (mu * mu - 1.0) + static_cast<double>(g.shell[1]) * g.shell[1], 0.0));
+    double depth[3] = {0.0, 0.0, 0.0}, from = 0.0;
+    for (int i = 1; i <= kSteps; ++i) {
+        // (Short steps first: the air is thickest there.)
+        const double to = far * (static_cast<double>(i) / kSteps) * (static_cast<double>(i) / kSteps), t = 0.5 * (from + to);
+        const double h = std::sqrt(r0 * r0 + t * t + 2.0 * r0 * mu * t) - Rb;
+        const double air = std::exp(-h / g.rayleigh[3]), haze = std::exp(-h / g.mie[3]);
+        const double ozone = std::max(0.0, 1.0 - std::fabs(h - g.ozone[3]) / g.shell[2]);
+        for (int c = 0; c < 3; ++c)
+            depth[c] += (to - from) * (g.rayleigh[c] * air + (g.mie[c] + g.mieAbsorb[c]) * haze + g.ozone[c] * ozone);
+        from = to;
+    }
+    for (int c = 0; c < 3; ++c) out[c] = static_cast<float>(g.sunIlluminance[c] * std::exp(-depth[c]) * kSent);
+}
+
 }  // namespace
 
 bool SceneAtmosphere::setup(SceneGpu& gpu) {
@@ -277,6 +304,7 @@ void SceneAtmosphere::beginFrame(SceneFrame& frame) {
     g.skyView[0] = slot.r;
     g.skyView[1] = slot.muS;
     g.skyView[2] = std::clamp(a.overcast, 0.0f, 1.0f);
+    cloudLight(a, g, muS, g.cloud);
     // The froxels' share of the air's lookups (common/lighting.bk's
     // air()): all of it low in the air; none from high in it
     // or above, where a slice (squared in depth out to the air's horizon)

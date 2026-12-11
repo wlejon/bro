@@ -24,7 +24,8 @@ pub struct Atmosphere {
     // closes the sky (overcast, 0..1: the functions below that take it), w the
     // froxels' share of the air's lookups (air()).
     sky_view: vec4<f32>,
-    froxel: vec4<f32>,           // xyz this block's eye minus the froxel eye, w the volume's depth (m)
+    cloud: vec4<f32>,            // rgb the radiance of the broken cloud in the sky, w the share of it that hides
+    froxel: vec4<f32>,          // xyz this block's eye minus the froxel eye, w the volume's depth (m)
     froxel_view_proj: mat4f,     // a position relative to the froxel eye -> its clip space
 }
 
@@ -339,11 +340,23 @@ pub fn sky_light_sh(atm: Atmosphere, table: texture3d<vec4<f32>>, s: sampler, po
     let e = atm.sun_illuminance.xyz / TABLE_SCALE;
     // (A deck is the same all round: the terms that lean to the sun go.)
     let round = 1.0 - atm.sky_view.z;
+    let c0 = l0.xyz * e;
+    let c1 = vec3<f32>(l0.w, l1.x, l1.y) * e;
+    let c3 = vec3<f32>(l2.y, l2.z, l2.w) * e;
+    // Broken cloud stands before its share of the sky, as bright on every
+    // side: what it sends for what it hides, over the upper half alone (the
+    // SH of a dome; what the ground sends up is as it was). It is lit by the
+    // sky too, all there is of it once the sun is down.
+    var dome = vec3<f32>(0.0, 0.0, 0.0);
+    if (atm.cloud.w > 0.0) {
+        let blue = max(0.282095 * c0 + 0.325735 * c1 + 0.157696 * c3, vec3<f32>(0.0, 0.0, 0.0));
+        dome = (atm.cloud.xyz + 0.6 * dot(blue, vec3<f32>(0.2126, 0.7152, 0.0722)) - blue) * atm.cloud.w;
+    }
     return SkySh {
-        c0: under_cloud(atm, l0.xyz * e),
-        c1: under_cloud(atm, vec3<f32>(l0.w, l1.x, l1.y) * e),
+        c0: under_cloud(atm, c0 + 1.772454 * dome),
+        c1: under_cloud(atm, c1 + 1.534990 * dome),
         c2: vec3<f32>(l1.z, l1.w, l2.x) * e * round,
-        c3: under_cloud(atm, vec3<f32>(l2.y, l2.z, l2.w) * e),
+        c3: under_cloud(atm, c3),
         c4: l3.xyz * e * round,
         c5: vec3<f32>(l3.w, l4.x, l4.y) * e * round,
         frame: f.axes,

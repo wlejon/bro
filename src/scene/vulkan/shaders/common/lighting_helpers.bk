@@ -645,7 +645,7 @@ pub fn eval_local_light_sample(
         let through = smoothstep(-0.3, 0.4, 0.3 - nl);
         let back = pow(max(dot(-view, l), 0.0), 3.0);
         let amount = translucency * through * (0.1 + 0.9 * back);
-        let tcol = sqrt(max(base_color, vec3<f32>(0.0, 0.0, 0.0))) * vec3<f32>(0.75, 0.95, 0.35) * 0.55;
+        let tcol = local_lighting::through_color(base_color);
         out += tcol * radiance * amount;
     }
     let n_dot_l = max(nl, 0.0);

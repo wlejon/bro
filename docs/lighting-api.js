@@ -266,6 +266,7 @@
  * @property {number} [sunIntensity]
  * @property {number} [sunAngularRadius]  Radians (default 0.004675, the real sun's): its disc, and its shadows' penumbra (twice this a metre of a caster's height over the ground).
  * @property {number} [overcast]  How far cloud closes the sky, 0 (default) to 1: the sky, its light on everything, what mirrors it and the haze go from the clear sky's to an even grey deck's, brightest overhead, and the disc is lost behind it. It costs nothing to change every frame (no table is made again). The sun's own light on things is dimmed at the light (`intensity`, or setLightCover where a map of clouds shades the land).
+ * @property {number} [cloudCover]  The share of the sky under broken cloud that the sun lights, 0 (default) to 1: the sky's light on everything is whiter for it, and more with the sun high, as a fair day's shade is. Only that light: the sky is drawn clear, and the clouds in it are the app's to draw (createVolume). It gives way to `overcast`, and costs nothing to change every frame.
  * @property {Array<number>} [discLitFrom]  [x, y, z] towards the light the disc is lit by: the disc drawn as a sphere so lit, for a moon in the sun's place (the light the Moon at night, `discLitFrom` the real sun's direction: its phase and the crescent's tilt follow), its unlit side faint with earthshine, a full disc as bright in total as the sun's. Omitted, the disc shines itself, limb-darkened.
  */
 

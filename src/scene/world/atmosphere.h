@@ -47,6 +47,10 @@ struct AtmosphereParams {
     // (common/atmosphere.bk's under_cloud). The sun's own light on things is
     // its light's (setLightCover).
     float overcast = 0.0f;
+    // The share of the sky under broken cloud the sun lights, 0 to 1: only
+    // its light on things (common/atmosphere.bk's sky_light_sh), whiter than
+    // the blue it hides. The sky drawn is clear: the clouds are the world's.
+    float cloudCover = 0.0f;
 
     float planetRadius = 6360000.0f;   // metres
     float thickness    = 100000.0f;    // metres of air above the surface
