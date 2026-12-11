@@ -97,22 +97,30 @@ public:
 
     /// Records `snap` as the scope's current view and returns its revision:
     /// the latest one, unchanged, when nothing visible differs from it (its
-    /// rects are refreshed, since rects are not revisioned).
-    uint64_t commit(const std::string& scope, Snapshot snap);
+    /// rects are refreshed, since rects are not revisioned). `actor` optionally
+    /// stamps which control client caused the revision.
+    uint64_t commit(const std::string& scope, Snapshot snap, std::string actor = {});
 
     /// The reply for the scope's current view, as seen by a client holding
     /// `since` (0: none, so the full view). commit() first.
     /// An action's answer is the same call with the revision from before it.
-    std::string reply(const std::string& scope, uint64_t since, bool rects) const;
+    std::string reply(const std::string& scope, uint64_t since, bool rects,
+                      std::string_view excludeActor = {}) const;
 
     const Snapshot* find(const std::string& scope, uint64_t rev) const;
     const Snapshot* latest(const std::string& scope, uint64_t* rev = nullptr) const;
+    std::string actorOf(const std::string& scope, uint64_t rev) const;
+    /// True when `since > 0`, `since` is in history, and every revision strictly
+    /// after `since` up to latest was committed by `excludeActor`.
+    bool onlyActorSince(const std::string& scope, uint64_t since, std::string_view excludeActor,
+                        uint64_t* latestRev = nullptr) const;
     uint64_t lastRevision() const { return next_ - 1; }
 
 private:
     struct Entry {
         uint64_t rev;
         Snapshot snap;
+        std::string actor;
     };
     size_t keep_;
     uint64_t next_ = 1;
@@ -122,5 +130,12 @@ private:
 /// "@view r45 +1 -2 ~3" style headers.
 std::string header(uint64_t rev);
 std::string noChange(uint64_t rev);
+
+/// Structured JSON reply for `view --json [--since=rN] [--rects] [--exclude-actor=ID]`.
+/// Includes modal `scope` ("main" | "dialog" | "toast") on every element and, on changed
+/// incremental replies, carries both delta arrays (`added`, `removed`, `changed`) and the
+/// current `windows`/`items` snapshot in one RPC.
+std::string formatJsonReply(const History& history, const std::string& scope, uint64_t since, bool rects,
+                            std::string_view excludeActor = {});
 
 }  // namespace bro::engine::view

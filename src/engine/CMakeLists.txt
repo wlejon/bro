@@ -13,6 +13,7 @@ add_library(bro_engine STATIC
     control_inbox.cpp
     agent_inbox.cpp
     agent_view.cpp
+    agent_view_json.cpp
     view_document.cpp
     engine.cpp
     audio_timeline.cpp
@@ -142,7 +143,7 @@ if(BRO_BUILD_TESTS)
     target_compile_features(bro_source_preflight_test PRIVATE cxx_std_20)
 
     # The agent view's text model: lines, revisions, diffs (pure).
-    add_executable(bro_agent_view_test tests/test_agent_view.cpp agent_view.cpp)
+    add_executable(bro_agent_view_test tests/test_agent_view.cpp agent_view.cpp agent_view_json.cpp)
     target_include_directories(bro_agent_view_test PRIVATE ${bro_SOURCE_DIR}/src)
     target_compile_features(bro_agent_view_test PRIVATE cxx_std_20)
 

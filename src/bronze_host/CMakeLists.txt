@@ -103,6 +103,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_headless_frame.cpp
     host_headless_scene.cpp
     host_control.cpp
+    host_control_ctl.cpp
     host_script_log.cpp
     host_headless_test_hooks.cpp
     host_mem_probe.cpp

@@ -165,6 +165,7 @@ const API_GROUPS = [
     ['solve-api.js', 'bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification'],
     ['profiler-api.js', 'bro.profiler: bronze sampling profiler (self/total, call graphs)'],
     ['inbox-api.js', 'bro.inbox: agent inbox service and request/response registration'],
+    ['ctl-api.js', 'bro.ctl: persistent pipelined agent-control IPC, structured JSON @view, and push watch'],
     ['steam-api.js', 'bro.steam: Steamworks integration (identity, overlay, lobbies, voice)'],
   ]],
   ['Desktop substrate', [

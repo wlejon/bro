@@ -766,6 +766,7 @@ void installControlCommands(engine::Engine& engine) {
                       [&s](const engine::ControlCallPtr& c) { cmdCompartments(s, c); });
 
     installInboxNamespace(engine);
+    installCtlNamespace(engine);
 
     // Headless tests: drive the same commands without a socket.
     ev::registerGlobal("controlCommand", ev::makeFunction(

@@ -23,7 +23,7 @@ function findRepoRoot() {
 }
 
 const KNOWN_NAMESPACES = [
-  'ai', 'app', 'audio', 'diffusion', 'dynamics', 'ear', 'eye', 'flora',
+  'ai', 'app', 'audio', 'ctl', 'diffusion', 'dynamics', 'ear', 'eye', 'flora',
   'gpu', 'image', 'kernel', 'lm', 'math', 'media', 'menu', 'mesh', 'motion',
   'net', 'paths', 'profiler', 'prove', 'scene', 'search', 'server', 'settings',
   'solve', 'sound', 'table', 'tensor', 'text', 'themes', 'tiles', 'time',

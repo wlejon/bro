@@ -503,6 +503,10 @@
           "desc": "bro.inbox: agent inbox service and request/response registration"
         },
         {
+          "file": "ctl-api.js",
+          "desc": "bro.ctl: persistent pipelined agent-control IPC, structured JSON @view, and push watch"
+        },
+        {
           "file": "steam-api.js",
           "desc": "bro.steam: Steamworks integration (identity, overlay, lobbies, voice)"
         }

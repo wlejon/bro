@@ -151,8 +151,24 @@ $ bro-ctl set 3.6 snowman
 - **Expired revision:** a revision too old to diff against gets the full
   view, headed `@view r12 full`.
 - `--if-changed=rN` is the same, for the display asking an app.
+- **Structured JSON (`--json`):** `view --json` (and any action with `--json`,
+  such as `click 3.4 --json`) returns a JSON snapshot or diff (`rev`, `kind`,
+  `unchanged`, `actor`, `windows`, `items`, or `added`/`removed`/`changed`).
+  Every item includes its boolean state flags (`enabled`, `selected`, `focused`,
+  `expanded`), modal containment `scope` (`"main"`, `"dialog"`, or `"toast"`),
+  and `inDialog`, eliminating ad-hoc text parsing.
+- **Long-poll wait (`--wait=SECS`):** `view --since=r10 --wait=5 [--json]`
+  holds the reply until the view changes (or the timeout elapses, capped at
+  30 s) without polling in a loop.
+- **Causal actor attribution (`--actor=ID`, `--exclude-actor=ID`):** actions
+  accept `--actor=ID` (e.g. `click 3.4 --actor=clockwork`) to stamp the
+  resulting revision. Passing `--exclude-actor=ID` to `view --since=rN` (or
+  `view --since=rN --wait=5`) skips revisions caused solely by that actor,
+  answering `@view r11 =` (or `{"rev":"r11","kind":"unchanged","unchanged":true,"excludedSelf":true}`
+  with `--json`) instead of waking on the agent's own edits.
 
-So a heartbeat costs one line while the desktop holds still.
+So a heartbeat costs one line while the desktop holds still, and a push
+observer with `--wait` and `--exclude-actor` wakes only on external changes.
 
 ## Acting
 
@@ -162,12 +178,19 @@ ctrl+l`) still drive the pointer and keyboard directly.
 ```
 click 3.4                       move to its visible centre and click (--button --count --hold)
 type 3.1 "snowman"              give it the keyboard, then type (appends: ctrl+end first)
-set 3.1 "snowman"               give it the keyboard, select all, type (replaces; "" clears)
+set 3.1 "snowman"               give it the keyboard, select all, type (replaces; "" clears; --submit --if-changed)
 key 3.1 enter | key w3 escape   give it the keyboard, then the combos
 scroll 3.2 3                    wheel detents over it (+ is down)
 focus w2 | close w2             raise and focus a window, close it
 launch helm.calculator          start an app; waits up to 8 s for its window
 ```
+
+- `set` accepts `--submit` (press Enter after typing in the same round trip)
+  and `--if-changed` (no-op if the field already holds that value). All handle
+  actions accept `--actor=ID` and `--json`.
+- From JavaScript inside `bro` or `bro-headless`, `bro.ctl` ([ctl-api.js](ctl-api.js))
+  exposes `list()`, `resolve()`, persistent `connect()`, pipelined `batchSync()`,
+  async `call()`, and push `watch()` over the same protocol.
 
 - "Give it the keyboard": its window is focused first if it is not; an
   element is clicked unless it already has `@`, since a second click on a

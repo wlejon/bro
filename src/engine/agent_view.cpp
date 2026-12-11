@@ -507,13 +507,13 @@ std::string formatDiff(const Snapshot& from, const Snapshot& to, bool rects, Dif
 std::string header(uint64_t rev) { return "@view r" + std::to_string(rev); }
 std::string noChange(uint64_t rev) { return header(rev) + " =\n"; }
 
-uint64_t History::commit(const std::string& scope, Snapshot snap) {
+uint64_t History::commit(const std::string& scope, Snapshot snap, std::string actor) {
     auto& q = scopes_[scope];
     if (!q.empty() && sameSnapshot(q.back().snap, snap)) {
         q.back().snap = std::move(snap);
         return q.back().rev;
     }
-    q.push_back(Entry{next_++, std::move(snap)});
+    q.push_back(Entry{next_++, std::move(snap), std::move(actor)});
     while (q.size() > keep_) q.pop_front();
     return q.back().rev;
 }
@@ -533,12 +533,44 @@ const Snapshot* History::latest(const std::string& scope, uint64_t* rev) const {
     return &it->second.back().snap;
 }
 
-std::string History::reply(const std::string& scope, uint64_t since, bool rects) const {
+std::string History::actorOf(const std::string& scope, uint64_t rev) const {
+    auto it = scopes_.find(scope);
+    if (it == scopes_.end()) return {};
+    for (const Entry& e : it->second)
+        if (e.rev == rev) return e.actor;
+    return {};
+}
+
+bool History::onlyActorSince(const std::string& scope, uint64_t since, std::string_view excludeActor,
+                             uint64_t* latestRev) const {
+    auto it = scopes_.find(scope);
+    if (it == scopes_.end() || it->second.empty()) return false;
+    const uint64_t curRev = it->second.back().rev;
+    if (latestRev) *latestRev = curRev;
+    if (since == 0 || excludeActor.empty()) return false;
+    bool foundSince = false;
+    bool sawNewer = false;
+    for (const Entry& e : it->second) {
+        if (e.rev == since) {
+            foundSince = true;
+            continue;
+        }
+        if (e.rev > since) {
+            sawNewer = true;
+            if (e.actor != excludeActor) return false;
+        }
+    }
+    return foundSince && sawNewer;
+}
+
+std::string History::reply(const std::string& scope, uint64_t since, bool rects,
+                           std::string_view excludeActor) const {
     uint64_t rev = 0;
     const Snapshot* cur = latest(scope, &rev);
     if (!cur) return header(0) + "\n";
     if (since == 0) return header(rev) + "\n" + formatBody(*cur, rects);
     if (since == rev) return noChange(rev);
+    if (onlyActorSince(scope, since, excludeActor)) return noChange(rev);
     const Snapshot* old = find(scope, since);
     if (!old) return header(rev) + " full\n" + formatBody(*cur, rects);
     DiffCounts c;

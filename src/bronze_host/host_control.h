@@ -11,4 +11,8 @@ namespace bro::bronze_host {
 /// globals controlCommand / controlResult. host_control.cpp.
 void installControlCommands(engine::Engine& engine);
 
+/// Mounts the lazy `bro.ctl` persistent/pipelined control IPC namespace
+/// (host_control_ctl.cpp, docs/ctl-api.js) onto `bro`.
+void installCtlNamespace(engine::Engine& engine);
+
 }  // namespace bro::bronze_host

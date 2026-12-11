@@ -14,6 +14,7 @@
 // walk is view_document.h.
 
 #include "engine/agent_view.h"
+#include "engine/control_view_watch.h"
 #include "engine/app_runtime.h"
 #include "engine/control.h"
 #include "engine/control_helpers.h"
@@ -415,16 +416,39 @@ void cmdView(ControlServer& s, const ControlCallPtr& call) {
     const uint64_t since = parseRev(call->option("since"));
     const std::string ifChanged = call->option("if-changed");
     const bool rects = call->flag("rects");
+    const bool json = call->flag("json");
+    const std::string excludeActor = call->option("exclude-actor");
+    const double waitSec = std::clamp(call->number("wait", 0.0), 0.0, 30.0);
     ControlServer* server = &s;
-    collectView(s, sc, [server, call, sc, since, ifChanged, rects](Snapshot snap, std::vector<WinInfo>, std::string err) {
+    collectView(s, sc, [server, call, sc, since, ifChanged, rects, json, excludeActor, waitSec](
+                           Snapshot snap, std::vector<WinInfo>, std::string err) {
         if (!err.empty()) return call->fail(err);
         ViewState& st = stateOf(*server);
         const uint64_t rev = st.history.commit(sc.key, std::move(snap));
         if (!ifChanged.empty()) {
-            if (parseRev(ifChanged) == rev) return call->ok(view::noChange(rev));
-            return call->ok(st.history.reply(sc.key, 0, rects));
+            if (parseRev(ifChanged) == rev)
+                return call->ok(json ? view::formatJsonReply(st.history, sc.key, rev, rects, excludeActor)
+                                     : view::noChange(rev));
+            return call->ok(json ? view::formatJsonReply(st.history, sc.key, 0, rects, excludeActor)
+                                 : st.history.reply(sc.key, 0, rects));
         }
-        call->ok(st.history.reply(sc.key, since, rects));
+        const bool unchanged = (since > 0) &&
+            (rev == since || st.history.onlyActorSince(sc.key, since, excludeActor));
+        if (unchanged && waitSec > 0.0) {
+            view_watch::WatchSpec ws{sc.key, since, rects, json, excludeActor, server->clockMs() + waitSec * 1000.0};
+            view_watch::startLongPoll(
+                *server, call, std::move(ws),
+                [server, sc](std::function<void(Snapshot, std::string)> cb) {
+                    collectView(*server, sc, [cb = std::move(cb)](Snapshot sn, std::vector<WinInfo>, std::string e) {
+                        cb(std::move(sn), std::move(e));
+                    });
+                },
+                [server, key = sc.key](Snapshot sn) { return stateOf(*server).history.commit(key, std::move(sn)); },
+                [server]() -> const view::History& { return stateOf(*server).history; });
+            return;
+        }
+        call->ok(json ? view::formatJsonReply(st.history, sc.key, since, rects, excludeActor)
+                      : st.history.reply(sc.key, since, rects, excludeActor));
     });
 }
 
@@ -555,8 +579,10 @@ void act(ControlServer& s, const ControlCallPtr& call, const std::string& target
     if (tw > 0) look.windows.insert(tw);
     const uint64_t since = parseRev(call->option("since"));
     const bool rects = call->flag("rects");
+    const bool json = call->flag("json");
+    const std::string actor = call->option("actor");
     ControlServer* server = &s;
-    collectView(s, look, [server, call, def, target, plan, since, rects, waitWindowMs](Snapshot before,
+    collectView(s, look, [server, call, def, target, plan, since, rects, json, actor, waitWindowMs](Snapshot before,
                                                                                       std::vector<WinInfo> wins,
                                                                                       std::string err) {
         if (!err.empty()) return call->fail(err);
@@ -576,20 +602,22 @@ void act(ControlServer& s, const ControlCallPtr& call, const std::string& target
         uint64_t rev0 = 0;
         if (!st.history.latest(def.key, &rev0)) rev0 = st.history.commit(def.key, filterTo(before, def));
         const size_t winCount = wins.size();
-        runChain(*server, steps, 0, [server, call, since, rects, rev0, wins, winCount, waitWindowMs](bool ok,
+        runChain(*server, steps, 0, [server, call, since, rects, json, actor, rev0, wins, winCount, waitWindowMs](bool ok,
                                                                                                    std::string payload) {
             if (!ok) return call->fail(payload);
-            auto finish = [server, call, since, rects, rev0]() {
+            auto finish = [server, call, since, rects, json, actor, rev0]() {
                 const bool display = aggregates(*server);
                 auto now = display ? desktopWindows(*server) : std::vector<WinInfo>{};
                 const Scope after = defaultScope(now);
-                collectView(*server, after, [server, call, after, since, rects, rev0](Snapshot snap,
+                collectView(*server, after, [server, call, after, since, rects, json, actor, rev0](Snapshot snap,
                                                                                     std::vector<WinInfo>,
                                                                                     std::string err) {
                     if (!err.empty()) return call->fail(err);
                     ViewState& st = stateOf(*server);
-                    st.history.commit(after.key, std::move(snap));
-                    call->ok(st.history.reply(after.key, since ? since : rev0, rects));
+                    st.history.commit(after.key, std::move(snap), actor);
+                    const uint64_t baseRev = since ? since : rev0;
+                    call->ok(json ? view::formatJsonReply(st.history, after.key, baseRev, rects)
+                                  : st.history.reply(after.key, baseRev, rects));
                 });
             };
             auto doSettle = [server, finish]() {
@@ -683,7 +711,16 @@ void focusSteps(const Item* it, const WinInfo* w, std::vector<std::vector<std::s
 void cmdTypeHandle(ControlServer& s, const ControlCallPtr& call, bool replace) {
     const std::string target = call->arg(0);
     const std::string text = restText(call, 1);
-    act(s, call, target, [text, replace](const Item* it, const WinInfo* w, auto& steps, std::string&) {
+    const bool submit = call->flag("submit");
+    const bool ifChanged = call->flag("if-changed");
+    act(s, call, target, [text, replace, submit, ifChanged](const Item* it, const WinInfo* w, auto& steps, std::string&) {
+        if (replace && ifChanged && it->hasValue && it->value == text) {
+            if (submit) {
+                focusSteps(it, w, steps);
+                steps.push_back({"key", "enter"});
+            }
+            return true;
+        }
         focusSteps(it, w, steps);
         const bool field = it->role == "textbox" || it->role == "searchbox" || it->role == "spinbutton";
         if (replace) {
@@ -693,6 +730,7 @@ void cmdTypeHandle(ControlServer& s, const ControlCallPtr& call, bool replace) {
             steps.push_back({"key", "ctrl+end"});  // type appends
         }
         if (!text.empty()) steps.push_back({"type", text});
+        if (submit) steps.push_back({"key", "enter"});
         return true;
     });
 }
@@ -913,13 +951,14 @@ void registerAgentViewCommands(ControlServer& s) {
          [&s](const ControlCallPtr& c) { cmdKeyHandle(s, c); });
 
     s.registerCommand("view",
-                      "[wN | N.M] [--since=rN] [--from=K] [--count=20] [--rects]  the agent view: windows, and the "
-                      "focused window's elements with handles; --since: the diff since a revision; N.M: one list, "
-                      "paged",
+                      "[wN | N.M] [--since=rN] [--wait=SECS] [--exclude-actor=ID] [--json] [--from=K] [--count=20] "
+                      "[--rects]  the agent view: windows, and the focused window's elements with handles",
                       [&s](const ControlCallPtr& c) { cmdView(s, c); });
     s.registerCommand("windows", " the window lines: wN, focus (*), app id, title, rect; top first",
                       [&s](const ControlCallPtr& c) { cmdWindows(s, c); });
-    s.registerCommand("set", "<N.M> <text>  replace a field's text (focus, select all, type); replies with the diff",
+    s.registerCommand("set",
+                      "<N.M> <text> [--submit] [--if-changed] [--actor=ID]  replace a field's text (optionally "
+                      "skipping unchanged values or pressing Enter); replies with the diff",
                       [&s](const ControlCallPtr& c) { cmdTypeHandle(s, c, true); });
     s.registerCommand("scroll", "<N.M | wN> [detents=3]  wheel over it (+ is down); replies with the diff",
                       [&s](const ControlCallPtr& c) { cmdScroll(s, c); });

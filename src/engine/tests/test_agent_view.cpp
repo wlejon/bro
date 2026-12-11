@@ -235,12 +235,49 @@ void testDiffs() {
           formatDiff(r0, rr, true, &cnt));
 }
 
+void testJsonAndActorExclusion() {
+    History h(8);
+    Item w = win("w0", "helm.calc", "Calculator", true);
+    Item field = el("0.10", 1, "textbox", "Expression", "@");
+    field.hasValue = true; field.value = "";
+    Item dlg = el("0.20", 1, "dialog", "Add City");
+    Item dlgBtn = el("0.21", 2, "button", "Add");
+    Item toast = el("0.30", 1, "status", "Saved");
+    Item toastBtn = el("0.31", 2, "button", "Dismiss");
+
+    const uint64_t r1 = h.commit("default", {w, field, toast, toastBtn});
+    const std::string j1 = formatJsonReply(h, "default", 0, false);
+    check(j1.find("\"rev\":\"r" + std::to_string(r1) + "\"") != std::string::npos, "json full rev", j1);
+    check(j1.find("\"scope\":\"main\"") != std::string::npos, "json main scope", j1);
+    check(j1.find("\"scope\":\"toast\"") != std::string::npos, "json toast scope", j1);
+
+    Item field2 = field; field2.value = "105";
+    const uint64_t r2 = h.commit("default", {w, field2, dlg, dlgBtn}, "clockwork");
+    check(h.actorOf("default", r2) == "clockwork", "actor stored");
+    check(h.onlyActorSince("default", r1, "clockwork"), "self-only revision detected");
+    check(!h.onlyActorSince("default", r1, "other"), "other actor not excluded");
+
+    const std::string jSelf = formatJsonReply(h, "default", r1, false, "clockwork");
+    check(jSelf.find("\"unchanged\":true") != std::string::npos &&
+          jSelf.find("\"excludedSelf\":true") != std::string::npos, "json self exclusion", jSelf);
+    check(h.reply("default", r1, false, "clockwork") == noChange(r2), "text self exclusion");
+
+    const std::string jDiff = formatJsonReply(h, "default", r1, false);
+    check(jDiff.find("\"actor\":\"clockwork\"") != std::string::npos, "json actor tag", jDiff);
+    check(jDiff.find("\"scope\":\"dialog\"") != std::string::npos &&
+          jDiff.find("\"inDialog\":true") != std::string::npos, "json dialog scope", jDiff);
+    check(jDiff.find("\"added\":[") != std::string::npos &&
+          jDiff.find("\"removed\":[") != std::string::npos &&
+          jDiff.find("\"changed\":[") != std::string::npos, "json delta arrays", jDiff);
+}
+
 }  // namespace
 
 int main() {
     testHandles();
     testLines();
     testDiffs();
+    testJsonAndActorExclusion();
     std::printf("%s: %d checks, %d failed\n", g_failures ? "FAIL" : "PASS", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
