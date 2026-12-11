@@ -201,11 +201,16 @@
  * @property {boolean} [stopOnEos=true]
  * @property {SamplingOptions} [sampling]
  * @property {Grammar} [grammar] - Constrain the output (LMModel, Qwen35Model,
- *   Qwen3VLModel): every step is masked so the text conforms. Control tokens
+ *   Qwen3VLModel, LMReflexModel): every step is masked so the text conforms. Control tokens
  *   (a special with no text) are never allowed, and the stop token only once
  *   the grammar accepts; with stopOnEos false the decode ends when the
  *   grammar is complete. Generation works on a copy of the grammar's state,
  *   so one Grammar serves any number of calls.
+ * @property {VerifiedValidator} [validator] - Optional SMT constraint validator
+ *   (`bro.lm.createVerifiedValidator`). On `LMReflexModel`, masks infeasible
+ *   field values mid-generation as each `"<field>":` is entered.
+ * @property {string} [validatorContext] - Optional JSON object of pre-bound
+ *   context fields passed alongside `opts.validator`.
  * @property {(Object|Array<Object>)} [images] - Qwen35Model / Qwen3VLModel:
  *   `{ data, width, height }` RGBA images
  * @property {number} [draftStep] - LMModel with an attached speculative draft
@@ -387,13 +392,6 @@
  * @typedef {Object} GemmaModelPair
  * @property {LMModel} model
  * @property {GemmaTokenizer} tokenizer
- */
-
-/**
- * Result pair returned by loadReflex containing standalone micro-reflex model and tokenizer.
- * @typedef {Object} LMReflexPair
- * @property {LMReflexModel} model
- * @property {QwenTokenizer} tokenizer
  */
 
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
@@ -856,96 +854,6 @@ class LMModel {
    * @returns {Int32Array} All newly generated token ids
    */
   generateStream(promptIds, opts, onToken) {}
-
-}
-
-/**
- * Standalone cache-resident Qwen4-distilled sub-millisecond reflex decoder
- * (`bro.lm.loadReflex`). Runs completely independently with zero 35B teacher
- * weights resident and supports hard `Grammar.jsonSchema` constraints over its
- * shortlist vocabulary.
- */
-class LMReflexModel {
-
-  /**
-   * Full tokenizer vocabulary size.
-   * @readonly
-   * @type {number}
-   */
-  vocabSize;
-
-  /**
-   * Shortlist output head vocabulary size.
-   * @readonly
-   * @type {number}
-   */
-  shortlistSize;
-
-  /**
-   * Hidden dimension size.
-   * @readonly
-   * @type {number}
-   */
-  hiddenSize;
-
-  /**
-   * Number of transformer layers.
-   * @readonly
-   * @type {number}
-   */
-  numLayers;
-
-  /**
-   * Default stop token id.
-   * @readonly
-   * @type {number}
-   */
-  eosId;
-
-  /**
-   * Mean top1-top2 logit margin (nats) across multi-option choice steps of the last `generate()` call.
-   * @readonly
-   * @type {number}
-   */
-  lastMargin;
-
-  /**
-   * Minimum top1-top2 logit margin (nats) across multi-option choice steps of the last `generate()` call.
-   * @readonly
-   * @type {number}
-   */
-  lastMinMargin;
-
-  /**
-   * Number of leading prompt tokens reused from the persistent KV/copy-key prefix cache on the last `generate()` call.
-   * @readonly
-   * @type {number}
-   */
-  lastPrefixHit;
-
-  /**
-   * Clear the persistent KV/copy-key prefix cache while preserving allocated GPU buffers and captured decode graph.
-   *
-   * @returns {void}
-   */
-  resetCache() {}
-
-  /**
-   * Run synchronous sub-millisecond autoregressive generation (with optional `opts.grammar`).
-   *
-   * @param {(Array<number>|Int32Array)} promptIds - Input prompt token ids
-   * @param {GenerateOptions} [opts] - Sampling, stopping and grammar options
-   * @returns {Int32Array} Generated token ids (excluding prompt)
-   */
-  generate(promptIds, opts) {}
-
-  /**
-   * Measure isolated single-token VulkanGraph decode latency in ms/token.
-   *
-   * @param {number} [steps=128] - Number of benchmark decode steps
-   * @returns {number} Mean latency in milliseconds per token
-   */
-  benchStepMs(steps) {}
 
 }
 
@@ -1506,18 +1414,6 @@ bro.lm.loadGemma2 = function(modelDir, opts) {};
  * @returns {LMModelPair} Paired model and tokenizer
  */
 bro.lm.loadHf = function(modelDir, opts) {};
-
-/**
- * Load a standalone cache-resident Qwen4-distilled micro-reflex decoder
- * (`brolm_qwen4_reflex_micro` checkpoint directory with `config.json`,
- * `model.safetensors`, and `tokenizer.json`). Runs at >2,000 tok/s with zero
- * 35B teacher weights loaded.
- *
- * @param {string} reflexDir - Directory containing reflex config.json, model.safetensors, and tokenizer.json
- * @param {LoadModelOptions} [opts] - Optional device and tokenizerPath overrides
- * @returns {LMReflexPair} Paired standalone reflex model and Qwen tokenizer
- */
-bro.lm.loadReflex = function(reflexDir, opts) {};
 
 /**
  * Load a Qwen3.5 VLM checkpoint directory.

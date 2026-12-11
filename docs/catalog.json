@@ -337,6 +337,10 @@
           "desc": "bro.lm: Qwen3 / Mistral text generation"
         },
         {
+          "file": "lm-reflex-api.js",
+          "desc": "bro.lm.loadReflex / loadReflexTrainer: sub-millisecond sliver reflex models, batched scoring, and online DAgger training"
+        },
+        {
           "file": "laya-api.js",
           "desc": "bro.lm.loadLaya: Laya neural decision model & multi-GPU scheduler"
         },

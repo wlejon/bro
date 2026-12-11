@@ -122,6 +122,7 @@ const API_GROUPS = [
     ['tensor-api.js', 'bro.tensor: GpuTensor, RNG, safetensors, dense ops, optimisers'],
     ['tensor-nn-api.js', 'bro.tensor part 2: attention, conv, quant, audio/codec ops'],
     ['lm-api.js', 'bro.lm: Qwen3 / Mistral text generation'],
+    ['lm-reflex-api.js', 'bro.lm.loadReflex / loadReflexTrainer: sub-millisecond sliver reflex models, batched scoring, and online DAgger training'],
     ['laya-api.js', 'bro.lm.loadLaya: Laya neural decision model & multi-GPU scheduler'],
     ['diffusion-api.js', 'bro.diffusion: text-to-image (U-Net/VAE/LoRA)'],
     ['diffusion-control-api.js', 'bro.diffusion steering: ControlNet, control vectors, krea2, VAE'],
