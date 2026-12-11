@@ -523,7 +523,12 @@ app: sample `perf.stats().processBytes` between chunks of frames, after a
 warm-up (the first frames allocate the layer pools and the offscreen target:
 tens of MB). `__host.memory()` says where growth lives: the C/C++ heaps
 (`heapCommitted`), the JS heap, Skia's CPU caches, or outside every heap
-(drivers, GPU memory); `__host.memory(true)` adds a histogram of heap block
+(drivers, GPU memory); on Linux it also populates `rssBytes`, `rssPeakBytes`,
+`privateAnonymousBytes`, `fileMappedBytes`, `sharedBytes`, `swapBytes`, and
+`openFds` directly from `/proc/self` (no `files` grant required), and when
+`brotensor` has initialized Vulkan, `tensorGpu` reports `{ usedBytes,
+blockBytes, dedicatedBytes, liveAllocations, deferredFrees, hostMapped,
+submits, commands, graphLaunches, pipelines }`; `__host.memory(true)` adds a histogram of heap block
 sizes, which usually names the leaked object by its size, and of committed
 private regions by protection and size (`regions`: protection 1028, i.e.
 write-combined, is mapped GPU memory). Multi-window headless harnesses can also

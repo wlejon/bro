@@ -22,9 +22,18 @@
 
 #include <include/core/SkGraphics.h>
 
+#include <brotensor/runtime.h>
+#if defined(BROTENSOR_HAS_VULKAN)
+#include <brotensor/vulkan.h>
+#endif
+
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -209,6 +218,45 @@ Value hostMemoryBreakdown(bool sizes) {
         }
         out.set("regions", regs.get());
     }
+#elif defined(__linux__)
+    (void)sizes;
+    {
+        auto parseKbLine = [](const std::string& line, const char* prefix, uint64_t& dst) {
+            const size_t n = std::char_traits<char>::length(prefix);
+            if (line.compare(0, n, prefix) != 0) return;
+            const char* p = line.c_str() + n;
+            while (*p == ' ' || *p == '\t') ++p;
+            char* end = nullptr;
+            const unsigned long long kb = std::strtoull(p, &end, 10);
+            if (end && end != p) dst = static_cast<uint64_t>(kb) * 1024ULL;
+        };
+        uint64_t rssBytes = 0, rssPeakBytes = 0, anonBytes = 0, fileBytes = 0, shmemBytes = 0, swapBytes = 0;
+        std::ifstream st("/proc/self/status");
+        std::string line;
+        while (std::getline(st, line)) {
+            parseKbLine(line, "VmRSS:", rssBytes);
+            parseKbLine(line, "VmHWM:", rssPeakBytes);
+            parseKbLine(line, "RssAnon:", anonBytes);
+            parseKbLine(line, "RssFile:", fileBytes);
+            parseKbLine(line, "RssShmem:", shmemBytes);
+            parseKbLine(line, "VmSwap:", swapBytes);
+        }
+        out.set("rssBytes", num(rssBytes));
+        out.set("rssPeakBytes", num(rssPeakBytes));
+        out.set("privateAnonymousBytes", num(anonBytes));
+        out.set("fileMappedBytes", num(fileBytes));
+        out.set("sharedBytes", num(shmemBytes));
+        out.set("swapBytes", num(swapBytes));
+
+        std::error_code ec;
+        uint64_t fds = 0;
+        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", ec)) {
+            (void)entry;
+            ++fds;
+        }
+        if (!ec && fds > 0) --fds;  // exclude the directory_iterator's own dirfd
+        out.set("openFds", num(fds));
+    }
 #else
     (void)sizes;
 #endif
@@ -247,6 +295,26 @@ Value hostMemoryBreakdown(bool sizes) {
         gpu.set("uploadCopyPath", ev::fromUtf8(g.uploadCopyQueue ? "queue" : "bands"));
         out.set("gpu", gpu.get());
     }
+#if defined(BROTENSOR_HAS_VULKAN)
+    if (brotensor::is_available(brotensor::Device::vulkan(0))) {
+        const auto ms = brotensor::vulkan::memory_stats(brotensor::Device::vulkan(0));
+        const auto ss = brotensor::vulkan::stream_stats(brotensor::Device::vulkan(0));
+        ObjectBuilder tg;
+        tg.set("blocks", num(ms.blocks));
+        tg.set("blockBytes", num(ms.block_bytes));
+        tg.set("dedicatedBlocks", num(ms.dedicated_blocks));
+        tg.set("dedicatedBytes", num(ms.dedicated_bytes));
+        tg.set("usedBytes", num(ms.used_bytes));
+        tg.set("liveAllocations", num(ms.live_allocations));
+        tg.set("deferredFrees", num(ms.deferred_frees));
+        tg.set("hostMapped", ev::fromBool(ms.host_mapped));
+        tg.set("submits", num(ss.submits));
+        tg.set("commands", num(ss.commands));
+        tg.set("graphLaunches", num(ss.launches));
+        tg.set("pipelines", num(ss.pipelines));
+        out.set("tensorGpu", tg.get());
+    }
+#endif
     return out.get();
 }
 
