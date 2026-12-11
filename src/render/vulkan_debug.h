@@ -38,6 +38,15 @@ uint32_t vulkanValidationErrorCount();
 /// elsewhere without them failing every test.
 uint32_t vulkanKnownValidationErrorCount();
 
+/// BRO_VK_ADDRESSES=1: the driver reports which object every GPU address is
+/// given to and taken from (VK_EXT_device_address_binding_report), and
+/// deviceFault says whose the address that faulted was, live or freed.
+/// Costs a callback an object made; for finding a fault.
+bool trackAddresses();
+/// While addresses are tracked: what `handle`, just bound, is, and which part
+/// of its memory is its own (the driver reports the whole of the memory).
+void noteBound(uint64_t handle, VkDeviceSize offset, VkDeviceSize size, const std::string& what);
+
 /// What the driver says of why `device` was lost (VK_EXT_device_fault): its
 /// own words and the addresses that faulted, how each was touched, as ": ..."
 /// to go after a message. Empty where it says nothing or cannot.

@@ -9,6 +9,23 @@
 
 namespace bro::render {
 
+/// What an allocation holds. Each kind has blocks of its own: a buffer may
+/// not lie beside an optimal image without regard to bufferImageGranularity;
+/// and an image that is drawn into is not bound beside one the GPU may be
+/// writing as a transfer. With the two in one block, a frame's blits into a
+/// texture's mips have faulted on NVIDIA's driver ("a bad write" inside a
+/// live image, the device lost) as a target was made beside it: about one
+/// load in forty of a scene that refills textures each frame, and none in 110
+/// with them apart. Why is not known; BRO_VK_ADDRESSES=1 says what a fault
+/// lay in.
+enum class VulkanMemoryUse : uint32_t { Buffer = 0, Texture = 1, Target = 2 };
+
+/// The kind for an image of these usages.
+inline VulkanMemoryUse memoryUseOf(VkImageUsageFlags usage) {
+    constexpr VkImageUsageFlags kDrawn = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    return (usage & kDrawn) != 0 ? VulkanMemoryUse::Target : VulkanMemoryUse::Texture;
+}
+
 struct VulkanFreeRange {
     VkDeviceSize offset = 0;
     VkDeviceSize size = 0;
@@ -71,7 +88,7 @@ public:
     void cleanup(VkDevice device);
 
     bool allocate(VkDevice device, VkDeviceSize size, VkDeviceSize alignment,
-                  uint32_t memoryTypeIndex, VkMemoryPropertyFlags properties, bool isImage,
+                  uint32_t memoryTypeIndex, VkMemoryPropertyFlags properties, VulkanMemoryUse use,
                   uint64_t& outId, VkDeviceMemory& outMemory,
                   VkDeviceSize& outOffset, void*& outMappedData);
 

@@ -377,6 +377,8 @@ perf.compareShaders({ b: { sources: { 'ground_mesh.bk': text.replace(OLD, NEW) }
 - **Stills.** `perf.useShaderSet('b')` draws with B from now on, so `perf.settle()` then `screenshot()` is B's picture at the same held moment as A's. What the scene keeps across frames (the shadow pages) is whichever set last made it.
 What a shader costs the GPU's register file: run with `BRO_VK_PIPELINE_STATS=1` (and `BRO_PIPELINE_CACHE=0`, so every pipeline is built) and each scene pipeline logs the driver's statistics per stage as it is created (`pipeline stats [mesh kind 8 cluster raster 2] FS: Register Count=80 ...`; VK_KHR_pipeline_executable_properties, where the device has it). Registers set occupancy: a variant past 64 a thread runs fewer warps to hide its texture fetches.
 
+When the device is lost, the log says what the driver knows of why (VK_EXT_device_fault): its own words and the addresses that faulted. Run with `BRO_VK_ADDRESSES=1` and it says what each of them was too: the buffer or image it was bound to, or the last one that had it and how long ago that was given up (VK_EXT_device_address_binding_report; a callback an object, so only for finding a fault).
+
 `perf.stats()` returns, accumulated over every style/layout pass since the reset:
 
 | Field | Meaning |

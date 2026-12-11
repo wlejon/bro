@@ -107,7 +107,7 @@ bool VulkanContext::preloadInstance() {
     if (!createInstance(/*preloading=*/true)) {
         return false;
     }
-    if (config_.enableValidation) {
+    if (config_.enableValidation || trackAddresses()) {
         setupDebugMessenger();
     }
     return true;
@@ -142,7 +142,7 @@ bool VulkanContext::init(platform::Window* presentTarget) {
             LOG_ERROR("Vulkan: Failed to create VkInstance");
             return false;
         }
-        if (config_.enableValidation) {
+        if (config_.enableValidation || trackAddresses()) {
             setupDebugMessenger();
         }
     }
@@ -340,7 +340,7 @@ bool VulkanContext::createInstance(bool preloading) {
         for (const auto& ext : surfaceExtensions) extensions.push_back(ext.c_str());
     }
 
-    if (config_.enableValidation && hasExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+    if ((config_.enableValidation || trackAddresses()) && hasExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
 
@@ -706,6 +706,17 @@ bool VulkanContext::createLogicalDevice() {
             enabledExtensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
         } else {
             chain = faultFeatures.pNext;
+        }
+    }
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT bindingFeatures{};
+    bindingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
+    if (trackAddresses() && hasExtension(availExts, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+        probe(bindingFeatures);
+        if (bindingFeatures.reportAddressBinding) {
+            enabledExtensions.push_back(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+            LOG_INFO("Vulkan: GPU addresses are tracked");
+        } else {
+            chain = bindingFeatures.pNext;
         }
     }
     computeFeatures_ = compute;

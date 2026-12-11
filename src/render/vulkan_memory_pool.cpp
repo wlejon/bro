@@ -56,11 +56,12 @@ VulkanAllocatorStats VulkanMemoryPool::stats() const {
 }
 
 bool VulkanMemoryPool::allocate(VkDevice device, VkDeviceSize size, VkDeviceSize alignment,
-                                uint32_t memoryTypeIndex, VkMemoryPropertyFlags properties, bool isImage,
+                                uint32_t memoryTypeIndex, VkMemoryPropertyFlags properties, VulkanMemoryUse use,
                                 uint64_t& outId, VkDeviceMemory& outMemory,
                                 VkDeviceSize& outOffset, void*& outMappedData) {
     if (size == 0) return false;
     if (alignment < 1) alignment = 1;
+    const bool isImage = use != VulkanMemoryUse::Buffer;
     // A buffer of a page or more starts on a page (kBufferPage): GPUs map
     // memory in 64 KB pages, and a big buffer's draws run at a cost that
     // depends on where in a page it began, so its speed would hang on what
@@ -117,7 +118,7 @@ bool VulkanMemoryPool::allocate(VkDevice device, VkDeviceSize size, VkDeviceSize
         return true;
     }
 
-    uint32_t poolKey = (memoryTypeIndex << 1) | (isImage ? 1 : 0);
+    uint32_t poolKey = (memoryTypeIndex << 2) | static_cast<uint32_t>(use);
     VulkanBlockPool& p = pools_[poolKey];
 
     VulkanMemoryBlock* targetBlock = nullptr;

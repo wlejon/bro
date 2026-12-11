@@ -3,6 +3,7 @@
 // transitions.
 
 #include "render/vulkan_context.h"
+#include "render/vulkan_debug.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
@@ -125,7 +126,7 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     }
 
     if (!memoryPool_.allocate(device_, memRequirements.size, memRequirements.alignment,
-                              memType, properties, /*isImage=*/false,
+                              memType, properties, VulkanMemoryUse::Buffer,
                               outAllocId, memory, outOffset, outMappedData)) {
         LOG_ERROR("VulkanContext: Failed to allocate pooled memory for buffer (%zu bytes)", static_cast<size_t>(memRequirements.size));
         vkDestroyBuffer(device_, buffer, nullptr);
@@ -216,7 +217,7 @@ bool VulkanContext::createImage(const VkImageCreateInfo& imageInfo, VkMemoryProp
     void* dummyMapped = nullptr;
 
     if (!memoryPool_.allocate(device_, memRequirements.size, memRequirements.alignment,
-                              memType, properties, /*isImage=*/true,
+                              memType, properties, memoryUseOf(imageInfo.usage),
                               outAllocId, memory, outOffset, dummyMapped)) {
         LOG_ERROR("VulkanContext: Failed to allocate pooled memory for image");
         vkDestroyImage(device_, image, nullptr);
@@ -233,6 +234,11 @@ bool VulkanContext::createImage(const VkImageCreateInfo& imageInfo, VkMemoryProp
         memory = VK_NULL_HANDLE;
         outOffset = 0;
         return false;
+    }
+    if (trackAddresses()) {
+        noteBound(reinterpret_cast<uint64_t>(image), outOffset, memRequirements.size,
+                  "image " + std::to_string(imageInfo.extent.width) + "x" + std::to_string(imageInfo.extent.height) +
+                      " format " + std::to_string(imageInfo.format) + " usage " + std::to_string(imageInfo.usage));
     }
 
     return true;

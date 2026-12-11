@@ -2,6 +2,7 @@
 #include "util/log.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,23 @@ const std::vector<const char*> kCandidateValidationLayers = {
 
 std::atomic<uint32_t> gErrorCount{0};
 std::atomic<uint32_t> gKnownErrorCount{0};
+
+// What the driver reported of GPU addresses, in order (trackAddresses).
+struct Bound {
+    VkDeviceAddress at;
+    VkDeviceSize size;
+    VkObjectType type;
+    uint64_t handle;
+    std::string name;
+    bool given;       // else taken back
+    double ms;
+};
+std::mutex gBoundMutex;
+std::vector<Bound> gBound;
+double nowMs() {
+    using namespace std::chrono;
+    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
 
 // Message ids listed in $BRO_VK_VALIDATION_KNOWN, read once.
 const std::set<std::string>& knownMessageIds() {
@@ -106,6 +124,22 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     void* userData)
 {
     (void)userData;
+    if (type & VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT) {
+        const auto* next = callbackData ? static_cast<const VkBaseInStructure*>(callbackData->pNext) : nullptr;
+        while (next && next->sType != VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) next = next->pNext;
+        if (next) {
+            const auto& b = *reinterpret_cast<const VkDeviceAddressBindingCallbackDataEXT*>(next);
+            Bound r{b.baseAddress, b.size, VK_OBJECT_TYPE_UNKNOWN, 0, {}, b.bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT, nowMs()};
+            if (callbackData->objectCount > 0) {
+                r.type = callbackData->pObjects[0].objectType;
+                r.handle = callbackData->pObjects[0].objectHandle;
+                if (callbackData->pObjects[0].pObjectName) r.name = callbackData->pObjects[0].pObjectName;
+            }
+            std::lock_guard<std::mutex> lock(gBoundMutex);
+            gBound.push_back(std::move(r));
+        }
+        return VK_FALSE;
+    }
     const char* typeStr = "General";
     if (type & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) {
         typeStr = "Validation";
@@ -152,8 +186,67 @@ void populateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& create
     createInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
                              VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                              VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    if (trackAddresses()) {
+        createInfo.messageSeverity |= VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
+        createInfo.messageType |= VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;
+    }
     createInfo.pfnUserCallback = debugCallback;
 }
+
+bool trackAddresses() {
+    static const bool on = [] {
+        const char* v = std::getenv("BRO_VK_ADDRESSES");
+        return v && strcmp(v, "1") == 0;
+    }();
+    return on;
+}
+
+void noteBound(uint64_t handle, VkDeviceSize offset, VkDeviceSize size, const std::string& what) {
+    if (!trackAddresses()) return;
+    std::lock_guard<std::mutex> lock(gBoundMutex);
+    for (auto it = gBound.rbegin(); it != gBound.rend(); ++it) {
+        if (it->handle != handle || !it->given) continue;
+        it->at += offset;
+        it->size = size;
+        it->name = what;
+        LOG_INFO("Vulkan address 0x%llx, %llu bytes: %s", static_cast<unsigned long long>(it->at),
+                 static_cast<unsigned long long>(size), what.c_str());
+        return;
+    }
+}
+
+namespace {
+// Who held `address`: the last reports that cover it, newest first, and the
+// nearest thing below and above it.
+std::string whoseAddress(VkDeviceAddress address) {
+    std::lock_guard<std::mutex> lock(gBoundMutex);
+    const double now = nowMs();
+    std::string out;
+    char buf[256];
+    int told = 0;
+    const auto tell = [&](const char* how, const Bound& b) {
+        std::snprintf(buf, sizeof buf, "\n    %s: object type %d 0x%llx \"%s\" at 0x%llx, %llu bytes, %s %.1f ms ago", how,
+                      static_cast<int>(b.type), static_cast<unsigned long long>(b.handle), b.name.c_str(),
+                      static_cast<unsigned long long>(b.at), static_cast<unsigned long long>(b.size),
+                      b.given ? "given" : "taken back", now - b.ms);
+        out += buf;
+    };
+    for (auto it = gBound.rbegin(); it != gBound.rend() && told < 16; ++it)
+        if (address >= it->at && address < it->at + it->size) { tell("holds it", *it); ++told; }
+    const Bound* below = nullptr;
+    const Bound* above = nullptr;
+    for (const Bound& b : gBound) {
+        if (b.at + b.size <= address && (!below || b.at + b.size >= below->at + below->size)) below = &b;
+        if (b.at > address && (!above || b.at <= above->at)) above = &b;
+    }
+    if (below) tell("next below", *below);
+    if (above) tell("next above", *above);
+    const size_t last = gBound.size() > 14 ? gBound.size() - 14 : 0;
+    for (size_t i = last; i < gBound.size(); ++i) tell("of the last", gBound[i]);
+    std::snprintf(buf, sizeof buf, "\n    (of %zu reports)", gBound.size());
+    return out + buf;
+}
+} // namespace
 
 std::string deviceFault(VkDevice device) {
     // (Null where the extension is not enabled.)
@@ -190,6 +283,7 @@ std::string deviceFault(VkDevice device) {
                       static_cast<unsigned long long>(a.reportedAddress),
                       static_cast<unsigned long long>(a.addressPrecision));
         out += buf;
+        if (trackAddresses()) out += whoseAddress(a.reportedAddress);
     }
     for (uint32_t i = 0; i < counts.vendorInfoCount; ++i) {
         std::snprintf(buf, sizeof buf, " (code 0x%llx, data 0x%llx)",

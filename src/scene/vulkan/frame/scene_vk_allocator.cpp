@@ -1,4 +1,5 @@
 #include "scene/vulkan/frame/scene_vk_allocator.h"
+#include "render/vulkan_debug.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
@@ -150,7 +151,7 @@ bool SceneVkAllocator::createImage(uint32_t width, uint32_t height, VkFormat for
     void* mapped = nullptr;
     if (memType == render::VulkanContext::kNoMemoryType ||
         !device_.context().memoryPool().allocate(dev, memReqs.size, memReqs.alignment, memType, memProps,
-                                                 /*isImage=*/true, outImage.allocId, outImage.memory,
+                                                 render::memoryUseOf(usage), outImage.allocId, outImage.memory,
                                                  outImage.offset, mapped) ||
         vkBindImageMemory(dev, outImage.image, outImage.memory, outImage.offset) != VK_SUCCESS) {
         LOG_ERROR("SceneVkAllocator: Failed to allocate or bind memory for a %ux%u image", width, height);
@@ -158,6 +159,12 @@ bool SceneVkAllocator::createImage(uint32_t width, uint32_t height, VkFormat for
         if (outImage.allocId != 0) device_.context().memoryPool().free(dev, outImage.allocId);
         outImage = SceneVkImage{};
         return false;
+    }
+    if (render::trackAddresses()) {
+        render::noteBound(reinterpret_cast<uint64_t>(outImage.image), outImage.offset, memReqs.size,
+                          "scene image " + std::to_string(width) + "x" + std::to_string(height) + "x" +
+                              std::to_string(arrayLayers) + " format " + std::to_string(format) + " usage " +
+                              std::to_string(usage));
     }
 
     VkImageViewCreateInfo viewInfo{};
@@ -367,13 +374,18 @@ bool SceneVkAllocator::createStorageImage(uint32_t width, uint32_t height, uint3
     void* mapped = nullptr;
     if (memType == render::VulkanContext::kNoMemoryType ||
         !ctx.memoryPool().allocate(dev, req.size, req.alignment, memType, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                   /*isImage=*/true, outImage.allocId, outImage.memory, outImage.offset, mapped) ||
+                                   render::memoryUseOf(info.usage), outImage.allocId, outImage.memory, outImage.offset, mapped) ||
         vkBindImageMemory(dev, outImage.image, outImage.memory, outImage.offset) != VK_SUCCESS) {
         LOG_ERROR("SceneVkAllocator: Failed to allocate a %ux%ux%u storage image", width, height, depth);
         vkDestroyImage(dev, outImage.image, nullptr);
         if (outImage.allocId != 0) ctx.memoryPool().free(dev, outImage.allocId);
         outImage = SceneVkImage{};
         return false;
+    }
+    if (render::trackAddresses()) {
+        render::noteBound(reinterpret_cast<uint64_t>(outImage.image), outImage.offset, req.size,
+                          "scene storage image " + std::to_string(width) + "x" + std::to_string(height) + "x" +
+                              std::to_string(depth) + " format " + std::to_string(format));
     }
     VkImageViewCreateInfo view{};
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -432,7 +444,7 @@ bool SceneVkAllocator::createTexture3D(const void* voxelData, uint32_t size, VkF
     void* mapped = nullptr;
     if (memType == render::VulkanContext::kNoMemoryType ||
         !device_.context().memoryPool().allocate(dev, memReqs.size, memReqs.alignment, memType,
-                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, true, outImage.allocId,
+                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, render::VulkanMemoryUse::Texture, outImage.allocId,
                                                  outImage.memory, outImage.offset, mapped) ||
         vkBindImageMemory(dev, outImage.image, outImage.memory, outImage.offset) != VK_SUCCESS) {
         LOG_ERROR("SceneVkAllocator: Failed allocating memory for 3D image");
