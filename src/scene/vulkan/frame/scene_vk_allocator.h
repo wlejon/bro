@@ -147,7 +147,8 @@ public:
     /// Record a copy of mip 0 of every layer of a sampled image from the
     /// tightly packed texels at the start of a GPU buffer (a transfer
     /// source), on the upload stream: after the frame's compute work, ahead
-    /// of its draws. The image is sampleable afterwards.
+    /// of its draws. Any further mips are built from it. The image is
+    /// sampleable afterwards.
     void copyBufferToImage(SceneVkImage& image, VkBuffer source);
     /// The same for some regions of mip 0 alone; the other texels keep
     /// theirs. Nothing is recorded for no regions.

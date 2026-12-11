@@ -610,12 +610,14 @@ public:
     /// read through a sampler3D. `encoding`: how each channel is stored
     /// (UserTexture::Encoding). `atlas` > 1 packs atlas x atlas of the
     /// layers into each layer of the image (UserTexture::atlas; not with
-    /// `volume`).
+    /// `volume`). `mipmap`: the copy is followed by its mip chain, sampled
+    /// trilinearly (not with `volume` or an atlas). Slots given the same
+    /// buffer the same way, of one node or of many, read one image.
     bool setCustomShaderTextureBuffer(const std::string& name, int width, int height, int layers,
                                       int channels, std::shared_ptr<render::ComputeBuffer> source,
                                       bool repeat, bool volume = false,
                                       UserTexture::Encoding encoding = UserTexture::Encoding::Float32,
-                                      int atlas = 1);
+                                      int atlas = 1, bool mipmap = false);
 
     /// Give the named slot its whole picture as bytes (Encoding::Unorm8),
     /// those and their GPU image shared with every slot given the same
@@ -643,7 +645,7 @@ public:
                                      int width, int height, int layers, int channels,
                                      std::shared_ptr<render::ComputeBuffer> source, bool repeat,
                                      bool volume, UserTexture::Encoding encoding, int atlas,
-                                     bool& changed);
+                                     bool mipmap, bool& changed);
     const std::vector<UserTexture>& customShaderTextures() const {
         return userTextures_;
     }

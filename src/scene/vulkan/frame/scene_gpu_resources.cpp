@@ -433,6 +433,75 @@ void SceneGpuResources::beginRender() {
         allocator_.destroyImage(it->second.tex.image);
         it = sharedImages_.erase(it);
     }
+    // (An undrawn slot's image is made again when it is drawn.)
+    constexpr uint64_t kUndrawn = 600;
+    for (auto it = bufferImages_.begin(); it != bufferImages_.end();) {
+        if (!it->second.owner.expired() && render_ - it->second.copiedRender < kUndrawn) {
+            ++it;
+            continue;
+        }
+        allocator_.destroyImage(it->second.tex.image);
+        it = bufferImages_.erase(it);
+    }
+}
+
+const SceneVkImage* SceneGpuResources::bufferTexture(MeshNode::UserTexture& tex) {
+    const BufferImageKey key{tex.source.get(), tex.w, tex.h, tex.layers, tex.channels, tex.volume,
+                             tex.repeat, tex.mipmap, static_cast<int>(tex.encoding), tex.atlas};
+    BufferImage& entry = bufferImages_[key];
+    // (An address freed and used again is another buffer's.)
+    if (!entry.tex.image.isValid() || entry.owner.lock() != tex.source) {
+        allocator_.destroyImage(entry.tex.image);
+        entry = BufferImage{};
+        if (!createUserTexture(tex, entry.tex)) {
+            LOG_ERROR("SceneGpuResources: Failed allocating shader texture %s (%dx%d) of a buffer",
+                      tex.name.c_str(), tex.w, tex.h);
+            bufferImages_.erase(key);
+            return nullptr;
+        }
+        entry.owner = tex.source;
+    }
+    SceneVkImage& image = entry.tex.image;
+    if (entry.copiedRender == render_) return &image;
+    entry.copiedRender = render_;
+    // A buffer whose writer logs the parts it rewrites has those alone
+    // copied once the image holds the rest; any other, all of it. Part
+    // p (w x h, packed in the buffer one after another) is layer p, or
+    // with an atlas cell p % atlas^2 of layer p / atlas^2.
+    const render::ComputeBuffer& src = *tex.source;
+    const uint32_t parts = tex.layers > 0 ? static_cast<uint32_t>(tex.layers) : 1;
+    const uint32_t atlas = static_cast<uint32_t>(std::max(tex.atlas, 1));
+    const bool logged = parts > 1 && !tex.volume && src.layerParts() == parts;
+    const bool all = !logged || entry.copiedLog == 0;
+    if (atlas == 1 && all) {
+        allocator_.copyBufferToImage(image, src.buffer());
+    } else if (all || src.layerCount() != entry.copiedLog) {
+        const uint32_t w = static_cast<uint32_t>(tex.w), h = static_cast<uint32_t>(tex.h);
+        const VkDeviceSize partBytes = VkDeviceSize{w} * h * entry.tex.texelBytes;
+        const VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        std::vector<VkBufferImageCopy> regions;
+        for (uint32_t p = 0; p < parts; ++p) {
+            if (!all && src.layerStamp(p) <= entry.copiedLog) continue;
+            // Neighbouring layers go in one region.
+            if (atlas == 1 && !regions.empty()) {
+                VkBufferImageCopy& last = regions.back();
+                if (last.imageSubresource.baseArrayLayer + last.imageSubresource.layerCount == p) {
+                    ++last.imageSubresource.layerCount;
+                    continue;
+                }
+            }
+            const uint32_t cell = p % (atlas * atlas);
+            VkBufferImageCopy r{};
+            r.bufferOffset = partBytes * p;
+            r.imageSubresource = {aspect, 0, p / (atlas * atlas), 1};
+            r.imageOffset = {static_cast<int32_t>((cell % atlas) * w), static_cast<int32_t>((cell / atlas) * h), 0};
+            r.imageExtent = {w, h, 1};
+            regions.push_back(r);
+        }
+        allocator_.copyBufferToImageRegions(image, src.buffer(), regions);
+    }
+    entry.copiedLog = logged ? std::max<uint64_t>(src.layerCount(), 1) : 0;
+    return &image;
 }
 
 const SceneVkImage* SceneGpuResources::sharedTexture(MeshNode::UserTexture& tex) {
@@ -455,7 +524,7 @@ const SceneVkImage* SceneGpuResources::sharedTexture(MeshNode::UserTexture& tex)
 
 const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTexture& tex) {
     if (tex.w <= 0 || tex.h <= 0) return nullptr;
-    if (tex.texels) {
+    if (tex.texels || tex.source) {
         // (What the slot held of its own goes.)
         if (auto node = userTextures_.find(id); node != userTextures_.end()) {
             if (auto own = node->second.find(tex.name); own != node->second.end()) {
@@ -463,7 +532,7 @@ const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTe
                 node->second.erase(own);
             }
         }
-        return sharedTexture(tex);
+        return tex.source ? bufferTexture(tex) : sharedTexture(tex);
     }
     UserTexture& entry = userTextures_[id][tex.name];
 
@@ -506,55 +575,10 @@ const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTe
                                    tex.mipmap);
         }
         entry.generation = tex.generation;
-        entry.copiedRender = 0;
-        entry.copiedLog = 0;
         tex.subUpdates.clear();
         tex.sliceUpdates.clear();
-        if (!tex.source) noteTextureUpload(count * entry.texelBytes);
+        noteTextureUpload(count * entry.texelBytes);
     }
-    if (tex.source) {
-        if (entry.copiedRender == render_) return &entry.image;
-        entry.copiedRender = render_;
-        // A buffer whose writer logs the parts it rewrites has those alone
-        // copied once the image holds the rest; any other, all of it. Part
-        // p (w x h, packed in the buffer one after another) is layer p, or
-        // with an atlas cell p % atlas^2 of layer p / atlas^2.
-        const render::ComputeBuffer& src = *tex.source;
-        const uint32_t parts = tex.layers > 0 ? static_cast<uint32_t>(tex.layers) : 1;
-        const uint32_t atlas = static_cast<uint32_t>(std::max(tex.atlas, 1));
-        const bool logged = parts > 1 && !tex.volume && src.layerParts() == parts;
-        const bool all = !logged || entry.copiedLog == 0;
-        if (atlas == 1 && all) {
-            allocator_.copyBufferToImage(entry.image, src.buffer());
-        } else if (all || src.layerCount() != entry.copiedLog) {
-            const uint32_t w = static_cast<uint32_t>(tex.w), h = static_cast<uint32_t>(tex.h);
-            const VkDeviceSize partBytes = VkDeviceSize{w} * h * entry.texelBytes;
-            const VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-            std::vector<VkBufferImageCopy> regions;
-            for (uint32_t p = 0; p < parts; ++p) {
-                if (!all && src.layerStamp(p) <= entry.copiedLog) continue;
-                // Neighbouring layers go in one region.
-                if (atlas == 1 && !regions.empty()) {
-                    VkBufferImageCopy& last = regions.back();
-                    if (last.imageSubresource.baseArrayLayer + last.imageSubresource.layerCount == p) {
-                        ++last.imageSubresource.layerCount;
-                        continue;
-                    }
-                }
-                const uint32_t cell = p % (atlas * atlas);
-                VkBufferImageCopy r{};
-                r.bufferOffset = partBytes * p;
-                r.imageSubresource = {aspect, 0, p / (atlas * atlas), 1};
-                r.imageOffset = {static_cast<int32_t>((cell % atlas) * w), static_cast<int32_t>((cell / atlas) * h), 0};
-                r.imageExtent = {w, h, 1};
-                regions.push_back(r);
-            }
-            allocator_.copyBufferToImageRegions(entry.image, src.buffer(), regions);
-        }
-        entry.copiedLog = logged ? std::max<uint64_t>(src.layerCount(), 1) : 0;
-        return &entry.image;
-    }
-
     for (const auto& sub : tex.subUpdates) {
         if (sub.w <= 0 || sub.h <= 0 || sub.data.empty()) continue;
         ImageRegion region;
@@ -740,6 +764,8 @@ void SceneGpuResources::cleanup() {
     userTextures_.clear();
     for (auto& [texels, s] : sharedImages_) allocator_.destroyImage(s.tex.image);
     sharedImages_.clear();
+    for (auto& [key, b] : bufferImages_) allocator_.destroyImage(b.tex.image);
+    bufferImages_.clear();
     for (auto& [pixels, t] : shadeMaps_) allocator_.destroyImage(t.image);
     shadeMaps_.clear();
 }

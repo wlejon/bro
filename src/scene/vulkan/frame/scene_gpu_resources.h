@@ -26,6 +26,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -149,8 +150,9 @@ public:
     /// backed by a GPU buffer is copied from it once a render. Slots holding
     /// the same SharedTexels have one image between them.
     const SceneVkImage* userTexture(uint32_t id, MeshNode::UserTexture& tex);
-    /// A render begins: buffer-backed slots copy again on their next use, and
-    /// the images of shared texels no slot holds any more are dropped.
+    /// A render begins: buffer-backed slots copy again on their next use (once
+    /// a buffer, however many slots read it), and the images of shared texels
+    /// and buffers no slot holds any more, or has drawn for a while, are dropped.
     void beginRender();
     /// Drop the copies of node `id`'s sampler slots that `live` no longer has.
     void pruneUserTextures(uint32_t id, const std::vector<MeshNode::UserTexture>& live);
@@ -176,7 +178,13 @@ private:
         uint32_t texelBytes = 0;
         bool expand3 = false;
         MeshNode::UserTexture::Encoding encoding = MeshNode::UserTexture::Encoding::Float32;
-        uint64_t copiedRender = 0;   // the render (render_) a buffer slot was last copied in
+    };
+    /// What a buffer slot's image is made from: slots alike in all of it read one image.
+    using BufferImageKey = std::tuple<const render::ComputeBuffer*, int, int, int, int, bool, bool, bool, int, int>;
+    struct BufferImage {
+        UserTexture tex;
+        std::weak_ptr<const render::ComputeBuffer> owner;
+        uint64_t copiedRender = 0;   // the render (render_) it was last copied in
         uint64_t copiedLog = 0;      // the source's layer log count copied up to (0: none yet)
     };
     struct Skin {
@@ -207,6 +215,7 @@ private:
 
     bool createUserTexture(MeshNode::UserTexture& tex, UserTexture& out);
     const SceneVkImage* sharedTexture(MeshNode::UserTexture& tex);
+    const SceneVkImage* bufferTexture(MeshNode::UserTexture& tex);
     struct SharedImage {
         UserTexture tex;
         std::weak_ptr<const SharedTexels> owner;
@@ -222,6 +231,7 @@ private:
     std::unordered_map<uint32_t, AutoSpheres> autoSpheres_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, UserTexture>> userTextures_;
     std::unordered_map<const SharedTexels*, SharedImage> sharedImages_;
+    std::map<BufferImageKey, BufferImage> bufferImages_;
     std::unordered_map<const uint8_t*, Texture> shadeMaps_;
 };
 

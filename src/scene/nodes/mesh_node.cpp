@@ -398,7 +398,7 @@ bool MeshNode::setCustomShaderTextureArrayLayer(const std::string& name,
 bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, int height, int layers,
                                             int channels, std::shared_ptr<render::ComputeBuffer> source,
                                             bool repeat, bool volume, UserTexture::Encoding encoding,
-                                            int atlas) {
+                                            int atlas, bool mipmap) {
     auto it = std::find_if(userTextures_.begin(), userTextures_.end(),
                            [&](const UserTexture& t) { return t.name == name; });
     if (width <= 0 || height <= 0 || !source) {
@@ -410,6 +410,7 @@ bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, 
     }
     if (channels != 1 && channels != 2 && channels != 4) return false;
     if (atlas < 1 || (atlas > 1 && (volume || layers <= 0))) return false;
+    if (mipmap && (volume || atlas > 1)) return false;
     const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) *
                            static_cast<uint64_t>(std::max(layers, 1)) * static_cast<uint64_t>(channels) *
                            static_cast<uint64_t>(encodingBytes(encoding));
@@ -430,7 +431,7 @@ bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, 
     t.layers = std::max(layers, 0);
     t.volume = volume && t.layers > 0;
     t.channels = channels;
-    t.mipmap = false;
+    t.mipmap = mipmap;
     t.repeat = repeat;
     t.clampT = false;
     t.source = std::move(source);
@@ -530,10 +531,10 @@ bool MeshNode::setUserTextureBuffer(std::vector<UserTexture>& slots, const std::
                                     int width, int height, int layers, int channels,
                                     std::shared_ptr<render::ComputeBuffer> source, bool repeat,
                                     bool volume, UserTexture::Encoding encoding, int atlas,
-                                    bool& changed) {
+                                    bool mipmap, bool& changed) {
     return withTempMesh(slots, changed, [&](MeshNode& m) {
         return m.setCustomShaderTextureBuffer(name, width, height, layers, channels, std::move(source),
-                                             repeat, volume, encoding, atlas);
+                                             repeat, volume, encoding, atlas, mipmap);
     });
 }
 

@@ -568,6 +568,9 @@ Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
         if (atlas < 1 || (atlas > 1 && (volume || layers <= 0))) {
             return ev::throwRangeError("setShaderTexture: atlas is at least 1, and above 1 only for layers");
         }
+        if (mipmap && (volume || atlas > 1)) {
+            return ev::throwRangeError("setShaderTexture: a buffer's depth or atlas slot has no mipmap");
+        }
         const uint64_t bytes = static_cast<uint64_t>(std::max(width, 0)) * static_cast<uint64_t>(std::max(height, 0)) *
                                static_cast<uint64_t>(std::max(layers, 1)) * static_cast<uint64_t>(channels) *
                                static_cast<uint64_t>(scene::MeshNode::encodingBytes(enc));
@@ -576,10 +579,10 @@ Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
         }
         if (n->type() == scene::SceneNode::Type::Mesh) {
             static_cast<scene::MeshNode*>(n)->setCustomShaderTextureBuffer(
-                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
+                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas, mipmap);
         } else {
             static_cast<scene::InstancedMeshNode*>(n)->setCustomShaderTextureBuffer(
-                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas);
+                name.c_str(), width, height, layers, channels, std::move(buffer), repeat, volume, enc, atlas, mipmap);
         }
         return self;
     }

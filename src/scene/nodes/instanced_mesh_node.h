@@ -576,9 +576,10 @@ public:
     }
     bool setCustomShaderTextureBuffer(const std::string& name, int width, int height, int layers, int channels,
                                       std::shared_ptr<render::ComputeBuffer> source, bool repeat, bool volume = false,
-                                      UserTexture::Encoding encoding = UserTexture::Encoding::Float32, int atlas = 1) {
+                                      UserTexture::Encoding encoding = UserTexture::Encoding::Float32, int atlas = 1,
+                                      bool mipmap = false) {
         bool changed = false;
-        const bool ok = MeshNode::setUserTextureBuffer(userTextures_, name, width, height, layers, channels, std::move(source), repeat, volume, encoding, atlas, changed);
+        const bool ok = MeshNode::setUserTextureBuffer(userTextures_, name, width, height, layers, channels, std::move(source), repeat, volume, encoding, atlas, mipmap, changed);
         if (changed) bumpChangeGeneration();
         return ok;
     }

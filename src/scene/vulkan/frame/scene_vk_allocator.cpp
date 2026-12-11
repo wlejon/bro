@@ -272,8 +272,13 @@ void SceneVkAllocator::copyBufferToImageRegions(SceneVkImage& image, VkBuffer so
     render::cmdTransitionImage(cmd, image.image, whole, image.currentLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vkCmdCopyBufferToImage(cmd, source, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            static_cast<uint32_t>(regions.size()), regions.data());
-    render::cmdTransitionImage(cmd, image.image, whole, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (image.mipLevels > 1) {
+        generateMipmaps(cmd, image.image, image.format, static_cast<int32_t>(image.width),
+                        static_cast<int32_t>(image.height), image.mipLevels, 0, image.arrayLayers);
+    } else {
+        render::cmdTransitionImage(cmd, image.image, whole, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
     image.currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 

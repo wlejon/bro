@@ -910,7 +910,12 @@ class SceneNode {
    * that draws the node, after the kernel dispatches before it, so a kernel
    * writing a field each frame is sampled with hardware bilinear filtering
    * (`custom::linear`, `custom::repeat`, `custom::repeat_s`, `custom::nearest`)
-   * instead of four buffer loads and their mixes. `format` is how a channel is
+   * instead of four buffer loads and their mixes. The copy is made once a
+   * render however many nodes are given the same buffer the same way. With
+   * `mipmap` (plain and `layers` slots) each copy is followed by its mip
+   * chain, so a field seen far off or at a slant is averaged rather than
+   * shimmering; keep squares beside the values and the chain holds their
+   * variance too. `format` is how a channel is
    * stored in the buffer: 'float32' (the default), 'unorm8' or 'unorm16' (an
    * unsigned integer read as 0 to 1) or 'float16'; the shader reads floats
    * whichever it is, and a format the GPU cannot filter fails the draw's
@@ -922,7 +927,8 @@ class SceneNode {
    * logs the parts it rewrites, as a tile cache's layer pools do (one part a
    * slot, bro.tiles), has only those parts copied after the first. A buffer
    * smaller than the texels is a RangeError, as is an atlas below 1 or one
-   * above 1 without `layers`. Returns the node.
+   * above 1 without `layers`, and `mipmap` with `depth` or an atlas. Returns
+   * the node.
    *
    * @param {string} name
    * @param {{data?: Float32Array|Uint8Array|number[], buffer?: KernelBuffer, width: number, height: number, x?: number, y?: number, mipmap?: boolean, repeat?: boolean, layers?: number, depth?: number, channels?: number, format?: 'float32'|'unorm8'|'unorm16'|'float16', atlas?: number}} opts

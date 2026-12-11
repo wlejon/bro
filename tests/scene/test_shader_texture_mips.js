@@ -16,7 +16,7 @@
 //       wraps its coordinates (MeshNode::setCustomShaderTextureArray).
 //   (e) `buffer` makes a KernelBuffer the texels, copied every frame
 //       (MeshNode::setCustomShaderTextureBuffer), as floats or `format`
-//       'unorm16'.
+//       'unorm16', with a mip chain remade after each copy (`mipmap`).
 //   (f) `depth` makes a slot a texture3d, filtered across its z slices.
 //   (g) `format` keeps a data slot's floats as unorm8 / unorm16 / float16.
 //   (h) `custom::surface_repeat` filters along a slant.
@@ -468,6 +468,53 @@ if (!boot.scene) {
         try { quad.setShaderTexture('field', { buffer: packed, width: N, height: N, layers: L, channels: 2, format: 'unorm12' }); }
         catch (e) { threw = e instanceof RangeError; }
         assert(threw, 'an unknown format is a RangeError');
+
+        // `mipmap`: the levels are made from what the buffer holds each
+        // frame; a second node reading the same buffer sees the same.
+        const board = new Float32Array(N * N * L);
+        for (let i = 0; i < board.length; i++) board[i] = ((i % N) + Math.floor(i / N)) % 2 ? 1 : 0;
+        const checks = bro.kernel.createBuffer(board);
+        const MIP = `
+            module hook;
+            import mesh;
+            import custom;
+            struct Params { lod: f32, layer: f32 }
+            @binding(4, 0) var params: uniform<Params>;
+            @binding(4, 1) var field: texture2d_array<vec4<f32>>;
+            pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+                var out = s;
+                out.base_color = vec3<f32>(0.0);
+                out.roughness = 1.0;
+                out.emissive = vec3<f32>(field.sample_lod(custom::repeat, vec3<f32>(${centre}, ${centre}, params.layer), params.lod).x);
+                return out;
+            }`;
+        const twin = scn.createMesh({ mesh: 'box', color: 'white' });
+        twin.setPosition(40, 0, 0);
+        const slot = { buffer: checks, width: N, height: N, layers: L, channels: 1, repeat: true, mipmap: true };
+        for (const n of [quad, twin]) {
+            n.setShader({ module: MIP, uniforms: { lod: 0, layer: 0 } });
+            n.setShaderTexture('field', slot);
+        }
+        const level = (n, lod, layer) => {
+            n.setShaderUniform('lod', lod);
+            n.setShaderUniform('layer', layer);
+            return centerBrightness(scn.captureFrame(), 5);
+        };
+        assert(level(quad, 0, 1) < 6, 'level 0 of a mipmapped buffer slot is the buffer');
+        for (const lod of [1, 3]) {
+            const v = level(quad, lod, 1);
+            assert(Math.abs(v - 127.5) < 6, `level ${lod} is the mean of a checkerboard (${v.toFixed(1)})`);
+        }
+        checks.write(new Float32Array(N * N).fill(1), N * N * 4);
+        assert(level(quad, 3, 1) > 245, 'the levels follow a write to the buffer');
+        assert(Math.abs(level(quad, 3, 0) - 127.5) < 6, 'each layer has its own');
+        quad.setPosition(-40, 0, 0);
+        twin.setPosition(0, 0, 0);
+        assert(level(twin, 3, 1) > 245, 'a second node reads the same buffer');
+        threw = false;
+        try { quad.setShaderTexture('field', { ...slot, layers: undefined, depth: L }); }
+        catch (e) { threw = e instanceof RangeError; }
+        assert(threw, 'mipmap with depth on a buffer is a RangeError');
 
         dropScene(s);
     }
