@@ -54,6 +54,11 @@ embed_vk_shader(lighting/ibl.bk                 kBkIblSrc)
 embed_vk_shader(lighting/light_cull.bk          kBkLightCullSrc)
 embed_vk_shader(lighting/sky.bk                 kBkSkySrc)
 embed_vk_shader(lighting/deferred.bk            kBkDeferredSrc)
+embed_vk_shader(lighting/deferred_rt.bk         kBkDeferredRtSrc)
+embed_vk_shader(rt/rt_common.bk                 kBkRtCommonSrc)
+embed_vk_shader(rt/rt_bake_vert.bk              kBkRtBakeVertSrc)
+embed_vk_shader(rt/rt_gi.bk                     kBkRtGiSrc)
+embed_vk_shader(rt/rt_reflections.bk            kBkRtReflectionsSrc)
 embed_vk_shader(lighting/layers_resolve.bk      kBkLayersResolveSrc)
 embed_vk_shader(lighting/bounce.bk              kBkBounceSrc)
 embed_vk_shader(post/postfx.bk                  kBkPostFxSrc)
@@ -167,6 +172,10 @@ add_library(bro_scene STATIC
     vulkan/lighting/scene_bounce.cpp
     vulkan/lighting/pass_environment.cpp
     vulkan/lighting/pass_reflection_probe.cpp
+    vulkan/rt/scene_ray_world.cpp
+    vulkan/rt/scene_rt_blas.cpp
+    vulkan/rt/pass_rt_gi.cpp
+    vulkan/rt/pass_rt_reflections.cpp
     vulkan/shadow/pass_shadow.cpp
     vulkan/shadow/scene_caster_drawer.cpp
     vulkan/shadow/pass_shadow_copy.cpp

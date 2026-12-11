@@ -12,6 +12,7 @@
 #include "scene/vulkan/lighting/scene_atmosphere.h"
 #include "scene/vulkan/lighting/scene_bounce.h"
 #include "scene/vulkan/lighting/scene_layers.h"
+#include "scene/vulkan/rt/scene_ray_world.h"
 #include "scene/vulkan/lighting/scene_environment.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_frame_graph.h"
@@ -154,6 +155,7 @@ private:
     SceneDeferredLight deferred_;
     SceneLayers layers_;
     SceneBounce bounce_;
+    SceneRayWorld rt_;
     SceneGpu gpu_;
     SceneFrameGraph graph_;
     SceneGpuTimer timer_;

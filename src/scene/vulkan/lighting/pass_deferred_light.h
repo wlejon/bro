@@ -34,6 +34,8 @@ namespace bro::scene::vk {
 
 class PassShadowHistory;
 class PassSSAO;
+class PassRtGi;
+class PassRtReflections;
 class SceneDefaults;
 
 class SceneDeferredLight {
@@ -62,6 +64,12 @@ public:
         VkDescriptorSet cameraSet = VK_NULL_HANDLE;
         /// By probe slot: [0] the view's own lighting set, then each probe's.
         std::span<const VkDescriptorSet> lightingSets;
+        /// Optional hardware ray-query RT inputs (Set 3 of deferred_rt.bk).
+        VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+        VkImageView rtGi = VK_NULL_HANDLE;     // GENERAL layout
+        VkImageView rtSpec = VK_NULL_HANDLE;   // GENERAL layout
+        float rtGiScale = 0.0f;
+        float rtSpecScale = 0.0f;
     };
 
     bool setup(SceneVkDevice& device, SceneDefaults& defaults);
@@ -75,16 +83,22 @@ private:
     SceneDefaults* defaults_ = nullptr;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout rtSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout rtLayout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
     VkShaderModule fsMs_ = VK_NULL_HANDLE;       // deferred_ms_frag, on first use
     VkShaderModule fsInject_ = VK_NULL_HANDLE;   // deferred_inject_frag, on first use
+    VkShaderModule fsRtInject_ = VK_NULL_HANDLE; // deferred_rt_inject_frag, on first use
+    VkShaderModule fsRtMs_ = VK_NULL_HANDLE;     // deferred_rt_ms_frag, on first use
     PipelineVariants pipelines_;
 };
 
 class PassDeferredLight final : public ScenePass {
 public:
-    PassDeferredLight(PassSSAO& ssao, PassShadowHistory& shadows) : ssao_(ssao), shadows_(shadows) {}
+    PassDeferredLight(PassSSAO& ssao, PassShadowHistory& shadows,
+                      PassRtGi* rtGi = nullptr, PassRtReflections* rtRefl = nullptr)
+        : ssao_(ssao), shadows_(shadows), rtGi_(rtGi), rtRefl_(rtRefl) {}
 
     const char* name() const override { return "deferred-light"; }
     bool setup(SceneGpu&) override { return true; }
@@ -95,6 +109,8 @@ public:
 private:
     PassSSAO& ssao_;
     PassShadowHistory& shadows_;
+    PassRtGi* rtGi_ = nullptr;
+    PassRtReflections* rtRefl_ = nullptr;
 };
 
 }  // namespace bro::scene::vk

@@ -1,0 +1,309 @@
+// Hybrid Per-Pixel Glossy & Mirror RT Reflections (PassRtReflections).
+//   - Smooth pixels (roughness <= 0.20): full-res VNDF GGX / mirror ray_query
+//   - Glossy pixels (0.20 < roughness < 0.72): half-res checkerboard VNDF GGX ray_query
+//   - Rough pixels (roughness >= 0.72): zero rays (falls back to RT GI / sky)
+// Secondary hits shade with RtGeom + Material Proxy Atlas + hardware sun shadow ray + rt_cache GI + air.
+import std::ray::*;
+import scene;
+import gbuffer;
+import lighting;
+import local_lighting;
+import rt_common;
+
+struct RtReflParams {
+    prev_view_proj: mat4f,
+    eye_delta: vec4<f32>,   // xyz = this eye - last eye, w = has_history
+    eye_cell: vec4<i32>,    // xyz = floor(absEye / 0.25), w = frame_index
+    eye_frac: vec4<f32>,    // xyz = frac offset, w = catch_up
+    dims: vec4<f32>,        // x = width, y = height, z = max_dist, w = pad
+}
+
+// Set 2: PassRtReflections bindings
+@binding(2, 0) var refl_params: uniform<RtReflParams>;
+@binding(2, 1) var g2_map: sampler2d<vec4<f32>>;
+@binding(2, 2) var g3_map: sampler2d<vec4<f32>>;
+@binding(2, 3) var g6_motion: sampler2d<vec4<f32>>;
+@binding(2, 4) var depth_map: sampler2d<f32>;
+@binding(2, 5) var prev_depth_map: sampler2d<f32>;
+@binding(2, 6) var prev_normal_map: sampler2d<vec4<f32>>;
+@binding(2, 7) var refl_raw_samp: sampler2d<vec4<f32>>;
+@binding(2, 8) var refl_hist_prev: sampler2d<vec4<f32>>;
+@binding(2, 9) @format(rgba16f) var refl_raw_out: image2d<vec4<f32>>;
+@binding(2, 10) @format(rgba16f) var refl_hist_out: image2d<vec4<f32>>;
+@binding(2, 11) @format(rgba16f) var refl_out: image2d<vec4<f32>>;
+@binding(2, 12) var g0_map: sampler2d<vec4<f32>>;
+@binding(2, 13) var g1_map: sampler2d<vec4<f32>>;
+
+// Set 3: Shared SceneRayWorld RT bindings
+@binding(3, 0) var scene_tlas: accel_struct;
+@binding(3, 1) var rt_geoms: read_buffer<rt_common::RtGeom>;
+@binding(3, 2) var rt_tris: read_buffer<rt_common::RtTri>;
+@binding(3, 3) var rt_atlas: sampler2d<vec4<f32>>;
+@binding(3, 4) var rt_cache: buffer<u32>;
+@binding(3, 5) var v_regions: read_buffer<vec4<f32>>;
+@binding(3, 6) var v_nodes: read_buffer<vec4<u32>>;
+@binding(3, 7) var v_children: read_buffer<u32>;
+@binding(3, 8) var v_bricks: read_buffer<vec4<u32>>;
+@binding(3, 9) var v_attrs: read_buffer<u32>;
+@binding(3, 10) var v_clips: read_buffer<vec4<u32>>;
+@binding(3, 11) var v_frames: read_buffer<u32>;
+
+fn make_anchor() -> rt_common::CacheAnchor {
+    return rt_common::CacheAnchor {
+        eye_cell: refl_params.eye_cell,
+        eye_frac: refl_params.eye_frac,
+    };
+}
+
+fn eval_miss_sky(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
+    if lighting::atmosphere_on() {
+        return max(lighting::sky_along(dir), vec3<f32>(0.0));
+    }
+    if lighting::lighting.ibl_params.x > 0.5 {
+        let rdir = lighting::rotate_y(dir, lighting::lighting.ibl_params.z);
+        return max(lighting::sky_map.sample_lod(lighting::linear, rdir, roughness * 4.0).xyz * lighting::lighting.ibl_params.y, vec3<f32>(0.0));
+    }
+    return max(lighting::lighting.ambient_color.xyz, vec3<f32>(0.0));
+}
+
+fn shade_reflection_hit(h: rt_common::RtHit, ray_dir: vec3<f32>, anchor: rt_common::CacheAnchor) -> vec3<f32> {
+    if (h.flags & rt_common::RT_FLAG_UNLIT) != 0u {
+        return h.emissive;
+    }
+    var rad = h.emissive;
+    let view = -ray_dir;
+    let n_dot_v = max(dot(h.normal, view), 0.001);
+    let f0 = mix(vec3<f32>(0.04), h.albedo, h.metallic);
+    let sun_i = lighting::sun_index();
+    let count = min(lighting::lighting.params.x as i32, lighting::MAX_LIGHTS);
+    let shadow_orig = h.pos + h.normal * 0.015;
+    for (var i: i32 = 0; i < count; i += 1) {
+        let light = lighting::lighting.lights[i];
+        let ltype = light.position.w as i32;
+        let ld = local_lighting::eval_ubo_light_dir(ltype, light.position.xyz, light.direction, light.shadow.xy, h.pos);
+        if ld.atten <= 0.0 { continue; }
+        let nl = max(dot(h.normal, ld.l), 0.0);
+        if nl <= 0.0 { continue; }
+        let tmax = select(ltype == 0, 250.0, max(ld.dist - 0.03, 0.01));
+        let vis = rt_common::trace_shadow(
+            scene_tlas, rt_geoms, rt_tris, rt_atlas,
+            v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+            rt_common::RT_MASK_ALL, shadow_orig, 0.01, ld.l, tmax);
+        if !vis { continue; }
+        var lrad = light.color.xyz * (light.color.w * ld.atten * lighting::light_cover(i, h.pos, ld.l));
+        if lighting::atmosphere_on() && i == sun_i {
+            lrad *= lighting::sun_transmittance(h.pos);
+        }
+        let spec = local_lighting::point_spec(ld.l);
+        rad += local_lighting::eval_pbr_light(h.normal, view, n_dot_v, f0, h.albedo, h.metallic, h.roughness, ld.l, nl, lrad, spec);
+    }
+    // Multi-bounce indirect diffuse at the reflected surface from the world-space spatial-hash cache.
+    let cached = rt_common::cache_read(rt_cache, h.pos, h.normal, anchor);
+    if cached.w > 0.5 {
+        rad += h.albedo * cached.xyz * (1.0 - h.metallic);
+    }
+    let a = lighting::air(h.pos, h.t);
+    return min(rad * a.transmittance + a.inscatter, vec3<f32>(32.0));
+}
+
+@kernel @workgroup_size(8, 8, 1)
+fn rt_refl_trace() {
+    let px = global_id_x();
+    let py = global_id_y();
+    let w = refl_params.dims.x as i32;
+    let h = refl_params.dims.y as i32;
+    if px >= w || py >= h { return; }
+
+    let pxi = vec2<i32>(px, py);
+    let d = depth_map.fetch(pxi, 0);
+    if d <= 0.0 {
+        refl_raw_out.store(pxi, vec4<f32>(0.0, 0.0, 0.0, -1.0));
+        return;
+    }
+
+    let rough = g3_map.fetch(pxi, 0).y;
+    if rough >= 0.72 {
+        refl_raw_out.store(pxi, vec4<f32>(0.0, 0.0, 0.0, -1.0));
+        return;
+    }
+
+    let frame = refl_params.eye_cell.w as u32;
+    // Half-res checkerboard for glossy surfaces (0.20 < roughness < 0.72); full-res for smooth mirrors (<= 0.20).
+    if rough > 0.20 && (((px + py + (frame as i32)) & 1) != 0) {
+        refl_raw_out.store(pxi, vec4<f32>(0.0, 0.0, 0.0, -2.0));
+        return;
+    }
+
+    let fc = vec2<f32>(px as f32 + 0.5, py as f32 + 0.5);
+    let pos = gbuffer::position(fc, d);
+    let n = gbuffer::oct_decode(g2_map.fetch(pxi, 0).xy);
+    let dist = length(pos);
+    let ortho = abs(scene::camera.proj[3].w) > 0.5;
+    let view = select(ortho, normalize(scene::camera.inv_view[2].xyz), -pos * (1.0 / max(dist, 1e-5)));
+
+    var rdir = reflect(-view, n);
+    if rough > 0.04 {
+        let xi = rt_common::pixel_hash(vec2<u32>(px as u32, py as u32), frame + 17u);
+        let hv = rt_common::sample_ggx_vndf(n, view, rough, xi);
+        rdir = reflect(-view, hv);
+        if dot(rdir, n) <= 0.01 {
+            rdir = reflect(-view, n);
+        }
+    }
+    rdir = normalize(rdir);
+
+    let bias = clamp(0.002 + 0.0005 * dist, 0.002, 0.02);
+    let orig = pos + n * bias;
+    let max_dist = max(refl_params.dims.z, 120.0);
+    let anchor = make_anchor();
+
+    let hit = rt_common::trace_scene(
+        scene_tlas, rt_geoms, rt_tris, rt_atlas,
+        v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+        rt_common::RT_MASK_VISIBLE, orig, 0.003, rdir, max_dist);
+
+    if hit.hit {
+        var h_shaded = hit;
+        // Enrich on-screen hits from the live G-buffer so decals, custom fragment shaders,
+        // and procedural surface details appear accurately inside reflections.
+        let clip_h = scene::mul4(scene::camera.view_proj, vec4<f32>(hit.pos, 1.0));
+        if clip_h.w > 0.0 {
+            let huv = (clip_h.xy / clip_h.w) * 0.5 + vec2<f32>(0.5);
+            if huv.x > 0.0 && huv.x < 1.0 && huv.y > 0.0 && huv.y < 1.0 {
+                let hpx = vec2<i32>(clamp(floor(huv.x * refl_params.dims.x) as i32, 0, w - 1),
+                                    clamp(floor(huv.y * refl_params.dims.y) as i32, 0, h - 1));
+                let hd = depth_map.fetch(hpx, 0);
+                if hd > 0.0 {
+                    let hpos = gbuffer::position(vec2<f32>(hpx.x as f32 + 0.5, hpx.y as f32 + 0.5), hd);
+                    if length(hpos - hit.pos) < max(0.08, 0.04 * length(hit.pos)) {
+                        let hn = gbuffer::oct_decode(g2_map.fetch(hpx, 0).xy);
+                        if dot(hn, hit.normal) > 0.65 {
+                            h_shaded.emissive = g0_map.fetch(hpx, 0).xyz;
+                            h_shaded.albedo = g1_map.fetch(hpx, 0).xyz;
+                        }
+                    }
+                }
+            }
+        }
+        let rad = shade_reflection_hit(h_shaded, rdir, anchor);
+        refl_raw_out.store(pxi, vec4<f32>(rad, hit.t));
+    } else {
+        let sky = eval_miss_sky(rdir, rough);
+        refl_raw_out.store(pxi, vec4<f32>(sky, max_dist));
+    }
+}
+
+@kernel @workgroup_size(8, 8, 1)
+fn rt_refl_denoise() {
+    let px = global_id_x();
+    let py = global_id_y();
+    let w = refl_params.dims.x as i32;
+    let h = refl_params.dims.y as i32;
+    if px >= w || py >= h { return; }
+
+    let pxi = vec2<i32>(px, py);
+    let d = depth_map.fetch(pxi, 0);
+    if d <= 0.0 {
+        refl_hist_out.store(pxi, vec4<f32>(0.0));
+        refl_out.store(pxi, vec4<f32>(0.0));
+        return;
+    }
+
+    let rough = g3_map.fetch(pxi, 0).y;
+    if rough >= 0.72 {
+        refl_hist_out.store(pxi, vec4<f32>(0.0));
+        refl_out.store(pxi, vec4<f32>(0.0));
+        return;
+    }
+
+    let fc = vec2<f32>(px as f32 + 0.5, py as f32 + 0.5);
+    let pos = gbuffer::position(fc, d);
+    let n = gbuffer::oct_decode(g2_map.fetch(pxi, 0).xy);
+    let dist = length(pos);
+    let raw = refl_raw_samp.fetch(pxi, 0);
+
+    var cur_rad = raw.xyz;
+    var hit_t = raw.w;
+    // Spatial bilateral fill for checkerboard-skipped glossy pixels & rough glossy smoothing.
+    // Smooth mirrors (rough < 0.06) skip spatial blur completely to stay razor sharp!
+    if rough >= 0.06 || hit_t < -1.5 {
+        let radius = select(rough > 0.25, 2, 1);
+        let plane_eps = 0.015 + 0.01 * dist;
+        var sum = vec3<f32>(0.0);
+        var tsum: f32 = 0.0;
+        var wsum: f32 = 0.0;
+        for (var dy: i32 = -radius; dy <= radius; dy += 1) {
+            for (var dx: i32 = -radius; dx <= radius; dx += 1) {
+                let qx = clamp(px + dx, 0, w - 1);
+                let qy = clamp(py + dy, 0, h - 1);
+                let qpx = vec2<i32>(qx, qy);
+                let qs = refl_raw_samp.fetch(qpx, 0);
+                if qs.w < 0.0 { continue; }
+                let qd = depth_map.fetch(qpx, 0);
+                if qd <= 0.0 { continue; }
+                let qn = gbuffer::oct_decode(g2_map.fetch(qpx, 0).xy);
+                let nd = max(dot(n, qn), 0.0);
+                if nd < 0.85 { continue; }
+                let qpos = gbuffer::position(vec2<f32>(qx as f32 + 0.5, qy as f32 + 0.5), qd);
+                if abs(dot(n, qpos - pos)) > plane_eps { continue; }
+                let qr = g3_map.fetch(qpx, 0).y;
+                if abs(qr - rough) > 0.18 { continue; }
+                let r2 = (dx * dx + dy * dy) as f32;
+                let sw = exp(-r2 * select(rough < 0.20, 1.4, 0.45));
+                let wt = sw * nd * nd;
+                sum += qs.xyz * wt;
+                tsum += qs.w * wt;
+                wsum += wt;
+            }
+        }
+        if wsum > 1e-5 {
+            cur_rad = sum * (1.0 / wsum);
+            hit_t = tsum * (1.0 / wsum);
+        }
+    }
+
+    // Virtual reflected point temporal reprojection with sample-count convergence (zero settled shimmer).
+    var final_rad = cur_rad;
+    var next_n: f32 = 1.0;
+    if refl_params.eye_delta.w > 0.5 && refl_params.eye_frac.w < 1.5 && hit_t > 0.0 {
+        let ortho = abs(scene::camera.proj[3].w) > 0.5;
+        let view = select(ortho, normalize(scene::camera.inv_view[2].xyz), -pos * (1.0 / max(dist, 1e-5)));
+        // Smooth mirrors reproject the virtual reflected point; rough surfaces reproject the surface point.
+        let use_virtual = 1.0 - smoothstep(0.05, 0.30, rough);
+        let reproj_p = pos - view * (hit_t * use_virtual) + refl_params.eye_delta.xyz;
+        let clip_prev = scene::mul4(refl_params.prev_view_proj, vec4<f32>(reproj_p, 1.0));
+        if clip_prev.w > 0.0 {
+            let mot = g6_motion.fetch(pxi, 0).xy * (1.0 - use_virtual);
+            let prev_uv = (clip_prev.xy / clip_prev.w) * 0.5 + vec2<f32>(0.5) - mot;
+            if prev_uv.x > 0.0 && prev_uv.x < 1.0 && prev_uv.y > 0.0 && prev_uv.y < 1.0 {
+                let ppx = vec2<i32>(clamp(floor(prev_uv.x * refl_params.dims.x) as i32, 0, w - 1),
+                                    clamp(floor(prev_uv.y * refl_params.dims.y) as i32, 0, h - 1));
+                let pn = prev_normal_map.fetch(ppx, 0).xyz;
+                let pd = prev_depth_map.fetch(ppx, 0);
+                let ok_surface = use_virtual > 0.5 || (pd > 0.0 && dot(n, pn) > 0.90 && abs(pd - d) / max(d, 1e-5) < 0.05);
+                if ok_surface {
+                    let prev_h = refl_hist_prev.sample_lod(prev_uv, 0.0);
+                    let prev_s = prev_h.xyz;
+                    let lum_c = cur_rad.x * 0.2126 + cur_rad.y * 0.7152 + cur_rad.z * 0.0722;
+                    let lum_p = prev_s.x * 0.2126 + prev_s.y * 0.7152 + prev_s.z * 0.0722;
+                    let ratio = (lum_c + 0.005) / (lum_p + 0.005);
+                    let moving = length(refl_params.eye_delta.xyz) > 0.002 || length(mot) > 0.001;
+                    var prev_n = max(prev_h.w, 1.0);
+                    if refl_params.eye_frac.w > 0.5 || ratio > 2.5 || ratio < 0.4 {
+                        prev_n = min(prev_n, 2.0);
+                    } else if moving {
+                        prev_n = min(prev_n, 6.0);
+                    }
+                    let max_n = select(rough < 0.06, 4.0, 48.0);
+                    next_n = min(prev_n + 1.0, max_n);
+                    let alpha = 1.0 / next_n;
+                    final_rad = mix(prev_s, cur_rad, alpha);
+                }
+            }
+        }
+    }
+
+    let blend_w = 1.0 - smoothstep(0.58, 0.72, rough);
+    refl_hist_out.store(pxi, vec4<f32>(final_rad, next_n));
+    refl_out.store(pxi, vec4<f32>(final_rad, blend_w));
+}

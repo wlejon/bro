@@ -43,6 +43,7 @@
 #include "near_none.bk.src.h"
 #include "voxeldag.bk.src.h"
 #include "voxeldag_pass.bk.src.h"
+#include "rt_common.bk.src.h"
 
 namespace bro::scene::vk {
 
@@ -96,7 +97,7 @@ std::string engineSource(const char* file, const char* embedded) {
 
 constexpr const char* kEngineModules[] = {
     "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "sun_shaft", "gbuffer", "layers", "custom",
-    "volume", "near", "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor"
+    "volume", "near", "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor", "rt_common"
 };
 
 bool checkModuleNames(const std::string& file, const KernelHookModules& modules, std::string& err) {
@@ -142,6 +143,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("layers", engineSource("common/layers.bk", kBkLayersSrc));
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));
+    compiler.register_module("rt_common", engineSource("rt/rt_common.bk", kBkRtCommonSrc));
     compiler.set_module_resolver([](std::string_view name) { return brokernel::ModuleRegistry::resolve_default(name); });
 }
 

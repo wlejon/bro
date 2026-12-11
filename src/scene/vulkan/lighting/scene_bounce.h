@@ -85,6 +85,7 @@ public:
     void follow(const SceneLightingUniforms& light);
     /// Whether this update traces every probe (and counts one off).
     bool catchingUp() const { return catchUp_ > 0; }
+    bool justJumped() const { return catchUp_ == kCatchUp; }
     void caughtUp() {
         if (catchUp_ > 0) --catchUp_;
         sunLooks_ = sunLooks_ + 0.125f < kSunLooks ? sunLooks_ + 0.125f : kSunLooks;

@@ -214,13 +214,14 @@ bool VulkanContext::init(platform::Window* presentTarget) {
     pipelineCache_.init(device_, deviceProperties_);
     compute_.init(*this);
 
-    LOG_INFO("Vulkan: Initialized successfully on device: %s (Driver %u.%u.%u), API %u.%u%s",
+    LOG_INFO("Vulkan: Initialized successfully on device: %s (Driver %u.%u.%u), API %u.%u%s%s",
              deviceProperties_.deviceName,
              VK_VERSION_MAJOR(deviceProperties_.driverVersion),
              VK_VERSION_MINOR(deviceProperties_.driverVersion),
              VK_VERSION_PATCH(deviceProperties_.driverVersion),
              VK_API_VERSION_MAJOR(apiVersion_), VK_API_VERSION_MINOR(apiVersion_),
-             synchronization2_ ? ", synchronization2" : "");
+             synchronization2_ ? ", synchronization2" : "",
+             hasRayQuery() ? ", rayQuery" : "");
     return true;
 }
 
@@ -723,6 +724,48 @@ bool VulkanContext::createLogicalDevice() {
     // Buffer memory carries device addresses, so any buffer made with
     // VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT has one.
     memoryPool_.setBufferDeviceAddress(compute.bufferDeviceAddress);
+    // Hardware ray queries (VK_KHR_acceleration_structure + VK_KHR_ray_query).
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR accelFeatures{};
+    accelFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
+    rayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    bool wantRayQuery = false;
+    bool wantPositionFetch = false;
+#ifdef VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME
+    VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR posFetchFeatures{};
+    posFetchFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR;
+#endif
+    if (!isRayQueryDisabledByEnv() && compute.bufferDeviceAddress &&
+        hasExtension(availExts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) &&
+        hasExtension(availExts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+        hasExtension(availExts, VK_KHR_RAY_QUERY_EXTENSION_NAME)) {
+        void* savedChain = chain;
+        probe(accelFeatures);
+        probe(rayQueryFeatures);
+        if (accelFeatures.accelerationStructure && rayQueryFeatures.rayQuery) {
+            accelFeatures.accelerationStructureCaptureReplay = VK_FALSE;
+            accelFeatures.accelerationStructureIndirectBuild = VK_FALSE;
+            accelFeatures.accelerationStructureHostCommands = VK_FALSE;
+            accelFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
+            enabledExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+            enabledExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+            enabledExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            wantRayQuery = true;
+#ifdef VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME
+            if (hasExtension(availExts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME)) {
+                probe(posFetchFeatures);
+                if (posFetchFeatures.rayTracingPositionFetch) {
+                    enabledExtensions.push_back(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
+                    wantPositionFetch = true;
+                } else {
+                    chain = posFetchFeatures.pNext;
+                }
+            }
+#endif
+        } else {
+            chain = savedChain;
+        }
+    }
     if (hasExtension(availExts, "VK_KHR_portability_subset")) {
         probe(portabilityFeatures);
         imageView2DOn3D_ = portabilityFeatures.imageView2DOn3DImage == VK_TRUE;
@@ -747,6 +790,11 @@ bool VulkanContext::createLogicalDevice() {
         vkWaitForPresentKHR_ = reinterpret_cast<PFN_vkWaitForPresentKHR>(
             vkGetDeviceProcAddr(device_, "vkWaitForPresentKHR"));
         if (!vkWaitForPresentKHR_) presentWait_ = false;
+    }
+    if (wantRayQuery) {
+        loadVulkanRtDispatch(physicalDevice_, device_, wantPositionFetch, rt_);
+    } else {
+        rt_ = VulkanRtDispatch{};
     }
     deviceExtensions_.assign(enabledExtensions.begin(), enabledExtensions.end());
 

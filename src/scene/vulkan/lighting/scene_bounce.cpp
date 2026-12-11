@@ -195,7 +195,7 @@ void PassBounce::cleanup(SceneGpu& gpu) {
 }
 
 bool PassBounce::active(const SceneFrame& frame) const {
-    return frame.renderer.bounceIntensity() > 0.0f && frame.gpu.bounce.own().isValid();
+    return !frame.rtActive && frame.renderer.bounceIntensity() > 0.0f && frame.gpu.bounce.own().isValid();
 }
 
 void PassBounce::declare(const SceneFrame& frame, PassIO& io) const {

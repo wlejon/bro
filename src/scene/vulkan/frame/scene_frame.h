@@ -47,6 +47,7 @@ class SceneCasterDrawer;
 class SceneDeferredLight;
 class SceneLayers;
 class SceneBounce;
+class SceneRayWorld;
 struct SceneVkImage;
 
 struct SceneGpu {
@@ -64,6 +65,7 @@ struct SceneGpu {
     SceneDeferredLight& deferred;
     SceneLayers& layers;
     SceneBounce& bounce;
+    SceneRayWorld& rt;
     /// The sun's cover map (LightNode::cover), this frame's (none: null).
     VkDescriptorBufferInfo sunCover{};
 };
@@ -122,6 +124,7 @@ struct SceneFrame {
     bool tilt = false;   // tilt-shift after the overlay
     bool fxaa = false;   // FXAA last
     bool temporal = false;   // the view is jittered and PassTemporal gathers the renders
+    bool rtActive = false;   // hardware VK_KHR_ray_query RT GI / reflections / contact shadows active
 
     /// The lit HDR frame the post chain reads: targets.hdr, or with temporal
     /// antialiasing the gathered one, of the output's size.
@@ -154,6 +157,7 @@ struct SceneFrame {
     /// lighting set instead (MeshDraw::lightingSet).
     VkDescriptorSet cameraSet = VK_NULL_HANDLE;
     VkDescriptorSet lightingSet = VK_NULL_HANDLE;
+    VkDescriptorSet rtSet = VK_NULL_HANDLE;   // Set 3: SceneRayWorld TLAS + proxy buffers + rt_cache
 
     /// The attachments of the open HDR scope (set by the frame graph).
     TargetFormat hdrTarget;

@@ -667,8 +667,11 @@ const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generatio
     count = std::max(count, held);
     allocator_.destroyBuffer(e.rows);
     e.generation = 0;
-    const VkBufferUsageFlags usage =
+    VkBufferUsageFlags usage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (allocator_.device().context().computeFeatures().bufferDeviceAddress) {
+        usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
     const VkDeviceSize rowBytes = count * 16 * sizeof(float);
     if (!allocator_.createBuffer(rowBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, e.rows) ||
         !allocator_.stageAndUploadBuffer(e.rows.buffer, rows, rowBytes)) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/vulkan_compute.h"
+#include "render/vulkan_context_rt.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_memory_pool.h"
 #include "render/vulkan_pipeline_cache.h"
@@ -149,6 +150,9 @@ public:
     size_t samplerCount() const { return samplers_.size(); }
     /// The compute features that were enabled (VulkanComputeFeatures).
     const VulkanComputeFeatures& computeFeatures() const { return computeFeatures_; }
+    /// Hardware ray query (VK_KHR_ray_query + VK_KHR_acceleration_structure).
+    bool hasRayQuery() const { return static_cast<bool>(rt_); }
+    const VulkanRtDispatch& rt() const { return rt_; }
     /// The device address of `buffer` (made with
     /// VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT); 0 without bufferDeviceAddress.
     uint64_t bufferAddress(VkBuffer buffer) const;
@@ -308,6 +312,7 @@ private:
     bool presentWait_ = false;
     PFN_vkWaitForPresentKHR vkWaitForPresentKHR_ = nullptr;
     VulkanComputeFeatures computeFeatures_;
+    VulkanRtDispatch rt_;
 
     mutable VulkanSamplerCache samplers_;
     VkCommandPool commandPool_ = VK_NULL_HANDLE;  // single-time commands, guarded below

@@ -1,0 +1,126 @@
+// Compute vertex & triangle attribute baking for SceneRayWorld BLAS builds:
+//   - rt_bake_static_tri : packs 32-byte RtTri records from PackedVertex (64B) + u32 indices
+//   - rt_bake_skinned    : skins PackedVertex + SkinVertex via BonePalette into output VB
+//   - rt_bake_tube       : synthesizes streamless Tube geometry via procedural::tube_vertex
+import scene;
+import procedural;
+import rt_common;
+
+struct BakePush {
+    count: u32,       // triangle count (static_tri) or vertex count (skinned / tube)
+    dst_offset: u32,  // destination element offset in tri_out (static_tri) or 0
+    extra0: u32,
+    extra1: u32,
+}
+
+// PackedVertex layout (64 bytes = 4 vec4<f32>):
+//   [0] pos.xyz, normal.x
+//   [1] normal.yz, uv.xy
+//   [2] color.rgba
+//   [3] tangent.xyzw
+@kernel @workgroup_size(64, 1, 1)
+fn rt_bake_static_tri(
+    @binding(0, 0) src_verts: read_buffer<vec4<f32>>,
+    @binding(0, 1) src_indices: read_buffer<u32>,
+    @binding(0, 2) dst_tris: buffer<rt_common::RtTri>,
+    push: BakePush
+) {
+    let tid = global_id_x() as u32;
+    if tid >= push.count { return; }
+    let ib = (tid * 3u) as i32;
+    let i0 = (src_indices[ib] * 4u) as i32;
+    let i1 = (src_indices[ib + 1] * 4u) as i32;
+    let i2 = (src_indices[ib + 2] * 4u) as i32;
+
+    let v0a = src_verts[i0];
+    let v0b = src_verts[i0 + 1];
+    let v0c = src_verts[i0 + 2];
+    let v1a = src_verts[i1];
+    let v1b = src_verts[i1 + 1];
+    let v1c = src_verts[i1 + 2];
+    let v2a = src_verts[i2];
+    let v2b = src_verts[i2 + 1];
+    let v2c = src_verts[i2 + 2];
+
+    let n0 = normalize(vec3<f32>(v0a.w, v0b.x, v0b.y) + vec3<f32>(0.0, 1e-6, 0.0));
+    let n1 = normalize(vec3<f32>(v1a.w, v1b.x, v1b.y) + vec3<f32>(0.0, 1e-6, 0.0));
+    let n2 = normalize(vec3<f32>(v2a.w, v2b.x, v2b.y) + vec3<f32>(0.0, 1e-6, 0.0));
+    let avg_c = (v0c + v1c + v2c) * (1.0 / 3.0);
+
+    dst_tris[(push.dst_offset + tid) as i32] = rt_common::RtTri {
+        n_uv0: vec4<u32>(
+            rt_common::pack_oct16(n0),
+            rt_common::pack_oct16(n1),
+            rt_common::pack_oct16(n2),
+            rt_common::pack_uv16(v0b.zw)
+        ),
+        uv_col: vec4<u32>(
+            rt_common::pack_uv16(v1b.zw),
+            rt_common::pack_uv16(v2b.zw),
+            rt_common::pack_rgba8(avg_c),
+            0u
+        ),
+    };
+}
+
+struct SkinBones {
+    bones: array<vec4<f32>, 1024>,
+}
+
+// SkinVertex layout (24 bytes = 6 u32 words):
+//   words 0..1: u16 joints[4] (2 per u32)
+//   words 2..5: f32 weights[4]
+@kernel @workgroup_size(64, 1, 1)
+fn rt_bake_skinned(
+    @binding(0, 0) src_verts: read_buffer<vec4<f32>>,
+    @binding(0, 1) skin_buf: read_buffer<u32>,
+    @binding(0, 2) dst_verts: buffer<vec4<f32>>,
+    @binding(0, 3) palette: uniform<SkinBones>,
+    push: BakePush
+) {
+    let vid = global_id_x() as u32;
+    if vid >= push.count { return; }
+    let vb = (vid * 4u) as i32;
+    let va = src_verts[vb];
+    let vbb = src_verts[vb + 1];
+    let vc = src_verts[vb + 2];
+    let vd = src_verts[vb + 3];
+
+    let sb = (vid * 6u) as i32;
+    let j01 = skin_buf[sb];
+    let j23 = skin_buf[sb + 1];
+    let j0 = (j01 & 0xFFFFu) as i32;
+    let j1 = ((j01 >> 16u) & 0xFFFFu) as i32;
+    let j2 = (j23 & 0xFFFFu) as i32;
+    let j3 = ((j23 >> 16u) & 0xFFFFu) as i32;
+    let w0 = bitcast<f32>(skin_buf[sb + 2]);
+    let w1 = bitcast<f32>(skin_buf[sb + 3]);
+    let w2 = bitcast<f32>(skin_buf[sb + 4]);
+    let w3 = bitcast<f32>(skin_buf[sb + 5]);
+
+    let p = vec4<f32>(va.xyz, 1.0);
+    let n = vec3<f32>(va.w, vbb.x, vbb.y);
+    var sp = vec3<f32>(0.0);
+    var sn = vec3<f32>(0.0);
+
+    var joints: array<i32, 4>;
+    joints[0] = j0; joints[1] = j1; joints[2] = j2; joints[3] = j3;
+    var weights: array<f32, 4>;
+    weights[0] = w0; weights[1] = w1; weights[2] = w2; weights[3] = w3;
+    for (var k: i32 = 0; k < 4; k += 1) {
+        let wk = weights[k];
+        if wk <= 0.0 { continue; }
+        let b = clamp(joints[k], 0, 255) * 4;
+        let c0 = palette.bones[b];
+        let c1 = palette.bones[b + 1];
+        let c2 = palette.bones[b + 2];
+        let c3 = palette.bones[b + 3];
+        sp += (c0.xyz * p.x + c1.xyz * p.y + c2.xyz * p.z + c3.xyz) * wk;
+        sn += (c0.xyz * n.x + c1.xyz * n.y + c2.xyz * n.z) * wk;
+    }
+    let nn = normalize(sn + vec3<f32>(0.0, 1e-6, 0.0));
+    dst_verts[vb] = vec4<f32>(sp.x, sp.y, sp.z, nn.x);
+    dst_verts[vb + 1] = vec4<f32>(nn.y, nn.z, vbb.z, vbb.w);
+    dst_verts[vb + 2] = vc;
+    dst_verts[vb + 3] = vd;
+}

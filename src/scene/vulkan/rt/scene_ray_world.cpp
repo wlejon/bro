@@ -1,0 +1,509 @@
+#include "scene/vulkan/rt/scene_ray_world.h"
+
+#include "render/vulkan_context.h"
+#include "render/vulkan_util.h"
+#include "scene/nodes/instanced_mesh_node.h"
+#include "scene/nodes/mesh_node.h"
+#include "scene/nodes/skinned_mesh_node.h"
+#include "scene/nodes/voxel_world_node.h"
+#include "scene/scene_node.h"
+#include "scene/vulkan/draw/pass_voxel_dag.h"
+#include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/frame/scene_defaults.h"
+#include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_vk_descriptors.h"
+#include "scene/vulkan/frame/scene_vk_device.h"
+#include "util/log.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+
+namespace bro::scene::vk {
+
+namespace {
+
+// Convert column-major 4x4 float matrix `m` into row-major 3x4 VkTransformMatrixKHR.
+VkTransformMatrixKHR mat4ToVkTransform(const float m[16]) {
+    VkTransformMatrixKHR t{};
+    t.matrix[0][0] = m[0];  t.matrix[0][1] = m[4];  t.matrix[0][2] = m[8];   t.matrix[0][3] = m[12];
+    t.matrix[1][0] = m[1];  t.matrix[1][1] = m[5];  t.matrix[1][2] = m[9];   t.matrix[1][3] = m[13];
+    t.matrix[2][0] = m[2];  t.matrix[2][1] = m[6];  t.matrix[2][2] = m[10];  t.matrix[2][3] = m[14];
+    return t;
+}
+
+// Multiply column-major node model `M` (camera-relative) by row-major 3x4 instance affine `I`.
+VkTransformMatrixKHR composeNodeAndInstance(const float m[16], const float inst[12]) {
+    // Instance affine rows: r0 = inst[0..3], r1 = inst[4..7], r2 = inst[8..11]
+    // M is column-major: M[row + col*4]
+    VkTransformMatrixKHR t{};
+    for (int r = 0; r < 3; ++r) {
+        const float m0 = m[r + 0], m1 = m[r + 4], m2 = m[r + 8], m3 = m[r + 12];
+        t.matrix[r][0] = m0 * inst[0] + m1 * inst[4] + m2 * inst[8];
+        t.matrix[r][1] = m0 * inst[1] + m1 * inst[5] + m2 * inst[9];
+        t.matrix[r][2] = m0 * inst[2] + m1 * inst[6] + m2 * inst[10];
+        t.matrix[r][3] = m0 * inst[3] + m1 * inst[7] + m2 * inst[11] + m3;
+    }
+    return t;
+}
+
+uint32_t floatToBits(float f) {
+    uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+VkDeviceAddress alignUp(VkDeviceAddress addr, VkDeviceSize align) {
+    if (align <= 1) return addr;
+    return (addr + align - 1) & ~(align - 1);
+}
+
+void writeBufOrDummy(SceneVkDescriptorWriter& w, uint32_t binding, const SceneVkBuffer& buf,
+                     const SceneVkBuffer& dummy) {
+    const SceneVkBuffer& chosen = buf.isValid() ? buf : dummy;
+    w.writeBuffer(binding, chosen.buffer, chosen.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+}
+
+}  // namespace
+
+bool SceneRayWorld::setup(SceneGpu& gpu) {
+    device_ = &gpu.device;
+    available_ = gpu.device.context().hasRayQuery();
+    if (!available_) return true;
+
+    VkDevice dev = gpu.device.device();
+    SceneVkDescriptorLayoutBuilder b;
+    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    b.addBinding(0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, kStages);
+    b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kStages);  // rt_geoms
+    b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kStages);  // rt_tris
+    b.addBinding(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kStages);  // rt_atlas
+    b.addBinding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kStages);  // rt_cache
+    for (uint32_t i = 5; i <= 11; ++i) {
+        b.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kStages);  // voxel_*
+    }
+    rtSetLayout_ = b.build(dev);
+    if (!rtSetLayout_) {
+        LOG_WARN("SceneRayWorld: failed to create RT descriptor set layout; disabling RT");
+        available_ = false;
+        return true;
+    }
+
+    if (!setupBlasPipelines(gpu)) {
+        LOG_WARN("SceneRayWorld: failed to create RT bake pipelines; disabling RT");
+        cleanup(gpu);
+        available_ = false;
+        return true;
+    }
+
+    const VkBufferUsageFlags ssboUsage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (!gpu.allocator.createBuffer(kCacheBytes, ssboUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, cacheBuf_) ||
+        !gpu.allocator.createBuffer(64, ssboUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, dummySsbo_) ||
+        !ensureTriBuffer(gpu, VK_NULL_HANDLE, kInitialTriCapacity)) {
+        LOG_WARN("SceneRayWorld: failed to allocate RT persistent buffers; disabling RT");
+        cleanup(gpu);
+        available_ = false;
+        return true;
+    }
+
+    // Zero-initialize rt_cache and dummySsbo on the upload stream.
+    VkCommandBuffer ucmd = gpu.device.uploadCommands();
+    vkCmdFillBuffer(ucmd, cacheBuf_.buffer, 0, kCacheBytes, 0);
+    vkCmdFillBuffer(ucmd, dummySsbo_.buffer, 0, dummySsbo_.size, 0);
+    render::cmdBufferBarrier(ucmd, cacheBuf_.buffer, 0, kCacheBytes, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+    if (!gpu.allocator.createImage(kAtlasSize, kAtlasSize, VK_FORMAT_R8G8B8A8_UNORM,
+                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, atlasImg_)) {
+        LOG_WARN("SceneRayWorld: failed to allocate Material Proxy Atlas; disabling RT");
+        cleanup(gpu);
+        available_ = false;
+        return true;
+    }
+
+    LOG_INFO("SceneRayWorld: hardware ray query world initialized (40 MB radiance cache, 2048x2048 proxy atlas)");
+    return true;
+}
+
+void SceneRayWorld::cleanup(SceneGpu& gpu) {
+    VkDevice dev = gpu.device.device();
+    destroyAsDeferred(gpu, tlas_, tlasStorage_);
+    destroyAsDeferred(gpu, voxelBlas_.as, voxelBlas_.storage);
+    for (auto& [_, b] : staticBlas_) destroyAsDeferred(gpu, b.as, b.storage);
+    staticBlas_.clear();
+    for (auto& [_, b] : dynamicBlas_) {
+        destroyAsDeferred(gpu, b.as, b.storage);
+        gpu.allocator.destroyBuffer(b.bakedVerts);
+    }
+    dynamicBlas_.clear();
+    gpu.allocator.destroyBuffer(scratchBuf_);
+    gpu.allocator.destroyBuffer(triBuf_);
+    gpu.allocator.destroyBuffer(cacheBuf_);
+    gpu.allocator.destroyBuffer(dummySsbo_);
+    gpu.allocator.destroyImage(atlasImg_);
+    cleanupBlasPipelines(gpu);
+    if (rtSetLayout_) {
+        vkDestroyDescriptorSetLayout(dev, rtSetLayout_, nullptr);
+        rtSetLayout_ = VK_NULL_HANDLE;
+    }
+    nodeToAtlasSlot_.clear();
+    atlasSlots_.fill({});
+    triCapacity_ = 0;
+    triCursor_ = 0;
+    tlasInstanceCount_ = 0;
+    available_ = false;
+}
+
+void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
+    for (uint32_t id : ids) {
+        if (auto it = dynamicBlas_.find(id); it != dynamicBlas_.end()) {
+            destroyAsDeferred(gpu, it->second.as, it->second.storage);
+            gpu.allocator.destroyBuffer(it->second.bakedVerts);
+            dynamicBlas_.erase(it);
+        }
+        if (auto it = nodeToAtlasSlot_.find(id); it != nodeToAtlasSlot_.end()) {
+            atlasSlots_[it->second].occupied = false;
+            nodeToAtlasSlot_.erase(it);
+        }
+    }
+}
+
+void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
+    frame.rtSet = VK_NULL_HANDLE;
+    tlasInstanceCount_ = 0;
+    if (!available_) return;
+
+    ++frameSerial_;
+    VkCommandBuffer cmd = frame.cmd;
+
+    // Index visible scene nodes by id for O(1) MeshNode / SkinnedMeshNode / InstancedMeshNode lookup.
+    std::unordered_map<uint32_t, const MeshNode*> meshNodes;
+    meshNodes.reserve(frame.lists.nodes.size());
+    const VoxelWorldNode* primaryVoxelWorld = nullptr;
+    for (const SceneNode* n : frame.lists.nodes) {
+        if (n->type() == SceneNode::Type::Mesh) {
+            meshNodes.emplace(n->id(), static_cast<const MeshNode*>(n));
+        } else if (n->type() == SceneNode::Type::VoxelWorld && !primaryVoxelWorld) {
+            const auto* vw = static_cast<const VoxelWorldNode*>(n);
+            if (vw->hasRenderableRegions()) primaryVoxelWorld = vw;
+        }
+    }
+
+    std::vector<VkAccelerationStructureInstanceKHR> instances;
+    std::vector<RtGeomGpu> geoms;
+    instances.reserve(std::min<size_t>(frame.lists.meshes.size() + 64, kMaxTlasInstances));
+    geoms.reserve(instances.capacity());
+
+    auto makeBaseGeom = [&](const MeshDraw& draw, const MeshNode* node, uint32_t triOffset) -> RtGeomGpu {
+        RtGeomGpu g{};
+        g.baseColorRough[0] = draw.push.baseColor[0];
+        g.baseColorRough[1] = draw.push.baseColor[1];
+        g.baseColorRough[2] = draw.push.baseColor[2];
+        g.baseColorRough[3] = std::clamp(draw.push.pbrParams[1], 0.04f, 1.0f);
+        const float emInt = draw.push.emissive[3];
+        g.emissiveMetal[0] = draw.push.emissive[0] * emInt;
+        g.emissiveMetal[1] = draw.push.emissive[1] * emInt;
+        g.emissiveMetal[2] = draw.push.emissive[2] * emInt;
+        g.emissiveMetal[3] = std::clamp(draw.push.pbrParams[0], 0.0f, 1.0f);
+
+        uint32_t flags = 0;
+        const uint32_t drawFlags = static_cast<uint32_t>(draw.push.pbrParams[3]);
+        if (draw.push.pbrParams[2] > 0.0f) flags |= kFlagCutout;
+        if (draw.twoSided || (drawFlags & mesh_flags::kTwoSided)) flags |= kFlagTwoSided;
+        if (drawFlags & mesh_flags::kUnlit) flags |= kFlagUnlit;
+        if (vegetationShading(draw.kind)) flags |= kFlagLeaf;
+        if (node && !node->baseColorTexture().empty()) {
+            if (ensureAtlasTile(frame.gpu, *node, frameSerial_, g.atlasUv)) {
+                flags |= kFlagHasAtlas;
+            }
+        }
+        g.meta[0] = triOffset;
+        g.meta[1] = flags | (kGeomTriangle << 16u);
+        g.meta[2] = floatToBits(draw.push.pbrParams[2]);
+        g.meta[3] = (drawFlags >> 10u) & 3u;  // vertexColorMode
+        return g;
+    };
+
+    // 1. Gather meshes into BLAS + TLAS instances.
+    for (const MeshDraw& draw : frame.lists.meshes) {
+        if (instances.size() >= kMaxTlasInstances) break;
+        if (draw.lines || draw.translucent || streamless(draw.kind)) continue;
+        if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) continue;
+        // Skip vertex-displaced custom hooks (e.g. terrain flat [0,1]^2 proxy) from VISIBLE mask;
+        // terrain provides its real 3D heightfield via its `shadowOnly` caster mesh.
+        if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) continue;
+
+        const MeshNode* node = nullptr;
+        if (auto it = meshNodes.find(draw.nodeId); it != meshNodes.end()) node = it->second;
+
+        VkDeviceAddress blasAddr = 0;
+        uint32_t triOffset = 0;
+        if (draw.kind == MeshKind::Skinned && node) {
+            const auto* skinned = static_cast<const SkinnedMeshNode*>(node);
+            if (skinned->skinReady() && !skinned->skinPalette().empty()) {
+                DynamicBlas* db = updateSkinnedBlas(frame.gpu, cmd, draw, skinned->skinPalette().data(),
+                                                    skinned->skinPalette().size(), frameSerial_);
+                if (db) {
+                    blasAddr = db->deviceAddress;
+                    triOffset = db->triOffset;
+                }
+            }
+        }
+        if (!blasAddr) {
+            StaticBlas* sb = ensureStaticBlas(frame.gpu, cmd, draw, frameSerial_);
+            if (!sb) continue;
+            blasAddr = sb->deviceAddress;
+            triOffset = sb->triOffset;
+        }
+
+        const uint32_t mask = draw.shadowOnly
+                                  ? kMaskShadowCaster
+                                  : (kMaskVisible | (draw.castsShadow ? kMaskShadowCaster : 0u));
+        const bool isCutout = draw.push.pbrParams[2] > 0.0f;
+        const VkGeometryInstanceFlagsKHR instFlags =
+            (draw.twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0u) |
+            (isCutout ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
+                      : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
+
+        const RtGeomGpu baseGeom = makeBaseGeom(draw, node, triOffset);
+
+        if (draw.kind == MeshKind::Instanced || draw.kind == MeshKind::InstancedVegetation) {
+            const auto* instNode = node ? dynamic_cast<const InstancedMeshNode*>(node) : nullptr;
+            if (instNode && !instNode->instanceData().empty()) {
+                const size_t nInst = instNode->instanceCount();
+                const float* data = instNode->instanceData().data();
+                // Cap huge foliage scatters while keeping full architectural / prop instancing.
+                const size_t step = nInst > 1024 ? (nInst + 1023) / 1024 : 1;
+                for (size_t i = 0; i < nInst && instances.size() < kMaxTlasInstances; i += step) {
+                    const float* rec = data + i * 16;
+                    RtGeomGpu ig = baseGeom;
+                    ig.baseColorRough[0] *= rec[12];
+                    ig.baseColorRough[1] *= rec[13];
+                    ig.baseColorRough[2] *= rec[14];
+                    const uint32_t gi = static_cast<uint32_t>(geoms.size());
+                    geoms.push_back(ig);
+
+                    VkAccelerationStructureInstanceKHR inst{};
+                    inst.transform = composeNodeAndInstance(draw.push.model, rec);
+                    inst.instanceCustomIndex = gi & 0x00FFFFFFu;
+                    inst.mask = mask;
+                    inst.instanceShaderBindingTableRecordOffset = 0;
+                    inst.flags = instFlags;
+                    inst.accelerationStructureReference = blasAddr;
+                    instances.push_back(inst);
+                }
+                continue;
+            }
+        }
+
+        const uint32_t gi = static_cast<uint32_t>(geoms.size());
+        geoms.push_back(baseGeom);
+
+        VkAccelerationStructureInstanceKHR inst{};
+        inst.transform = mat4ToVkTransform(draw.push.model);
+        inst.instanceCustomIndex = gi & 0x00FFFFFFu;
+        inst.mask = mask;
+        inst.instanceShaderBindingTableRecordOffset = 0;
+        inst.flags = instFlags;
+        inst.accelerationStructureReference = blasAddr;
+        instances.push_back(inst);
+    }
+
+    // 2. Gather VoxelWorldNode regions into procedural AABB BLAS + TLAS instances.
+    VkDescriptorBufferInfo voxelRegsInfo{dummySsbo_.buffer, 0, dummySsbo_.size};
+    const PassVoxelDag::GpuPool* voxelPool = nullptr;
+    if (primaryVoxelWorld && instances.size() < kMaxTlasInstances) {
+        const double eye[3] = {
+            frame.view.origin[0] + static_cast<double>(frame.view.eye.x),
+            frame.view.origin[1] + static_cast<double>(frame.view.eye.y),
+            frame.view.origin[2] + static_cast<double>(frame.view.eye.z),
+        };
+        std::vector<GpuVoxelRegion> gpuRegs;
+        std::vector<VkAabbPositionsKHR> aabbs;
+        gpuRegs.reserve(primaryVoxelWorld->regions().size());
+        aabbs.reserve(primaryVoxelWorld->regions().size());
+        for (const VoxelRegion& reg : primaryVoxelWorld->regions()) {
+            if ((reg.flags & kVoxelRegionEnabled) == 0u || reg.rootNode == bromesh::kDagNullNode) continue;
+            double origin[3];
+            reg.originWorld(origin);
+            const double ext = static_cast<double>(reg.extent());
+            const float* axes[3] = {reg.right, reg.up, reg.forward};
+            float bmin[3] = {1e30f, 1e30f, 1e30f};
+            float bmax[3] = {-1e30f, -1e30f, -1e30f};
+            for (int c = 0; c < 8; ++c) {
+                for (int j = 0; j < 3; ++j) {
+                    double w = origin[j] - eye[j];
+                    for (int k = 0; k < 3; ++k) {
+                        const float u = ((c >> k) & 1) ? reg.contentMax[k] : reg.contentMin[k];
+                        w += static_cast<double>(u) * ext * static_cast<double>(axes[k][j]);
+                    }
+                    bmin[j] = std::min(bmin[j], static_cast<float>(w));
+                    bmax[j] = std::max(bmax[j], static_cast<float>(w));
+                }
+            }
+            gpuRegs.push_back(reg.packGpu(eye));
+            aabbs.push_back({bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2]});
+        }
+        if (!aabbs.empty() && buildVoxelAabbBlas(frame.gpu, cmd, aabbs)) {
+            voxelRegsInfo = frame.gpu.device.frameStorage(
+                gpuRegs.data(), static_cast<VkDeviceSize>(gpuRegs.size() * sizeof(GpuVoxelRegion)));
+            voxelPool = &voxelDag.syncNodePool(frame.gpu, primaryVoxelWorld->id(), *primaryVoxelWorld);
+            // Each region gets a TLAS instance pointing to voxelBlas_ (or 1 instance per AABB).
+            // Since voxelBlas_ holds N AABBs in one geometry, a single identity TLAS instance
+            // yields candidate_primitive_index == regionIdx! Wait: rt_common reads g.meta.x as ri,
+            // so when there are multiple regions we emit 1 BLAS AABB or set region index per instance.
+            // To keep exact per-region ri without N BLASes, let's emit 1 instance for region 0..N
+            // if 1 region, or if N regions use candidate_primitive_index inside rt_common:
+            // Actually g.meta.x = 0 + candidate_primitive_index in rt_common works for ANY N!
+            const uint32_t gi = static_cast<uint32_t>(geoms.size());
+            RtGeomGpu vg{};
+            vg.meta[0] = 0u;
+            vg.meta[1] = (kGeomVoxelAabb << 16u);
+            geoms.push_back(vg);
+
+            VkAccelerationStructureInstanceKHR inst{};
+            inst.transform.matrix[0][0] = 1.0f;
+            inst.transform.matrix[1][1] = 1.0f;
+            inst.transform.matrix[2][2] = 1.0f;
+            inst.instanceCustomIndex = gi & 0x00FFFFFFu;
+            inst.mask = kMaskAll;
+            inst.flags = VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
+            inst.accelerationStructureReference = voxelBlas_.deviceAddress;
+            instances.push_back(inst);
+        }
+    }
+
+    if (instances.empty()) {
+        destroyAsDeferred(frame.gpu, tlas_, tlasStorage_);
+        return;
+    }
+
+    // 3. Build camera-relative TLAS (retiring the previous TLAS via defer()).
+    const VkDeviceSize instBytes =
+        static_cast<VkDeviceSize>(instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+    render::UploadSlice instSlice = frame.gpu.device.frameUpload(instBytes, 16);
+    if (!instSlice) return;
+    std::memcpy(instSlice.mapped, instances.data(), static_cast<size_t>(instBytes));
+
+    const auto& rt = frame.gpu.device.context().rt();
+    VkDevice dev = frame.gpu.device.device();
+    const uint32_t instCount = static_cast<uint32_t>(instances.size());
+
+    VkAccelerationStructureGeometryInstancesDataKHR instData{};
+    instData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    instData.arrayOfPointers = VK_FALSE;
+    instData.data.deviceAddress = bufferAddress(instSlice.buffer) + instSlice.offset;
+
+    VkAccelerationStructureGeometryKHR tlasGeom{};
+    tlasGeom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    tlasGeom.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    tlasGeom.geometry.instances = instData;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &tlasGeom;
+
+    VkAccelerationStructureBuildSizesInfoKHR sizes{};
+    sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    rt.getAccelerationStructureBuildSizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                          &buildInfo, &instCount, &sizes);
+    if (!ensureScratch(frame.gpu, sizes.buildScratchSize)) return;
+
+    destroyAsDeferred(frame.gpu, tlas_, tlasStorage_);
+    const VkBufferUsageFlags asUsage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                                       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    if (!frame.gpu.allocator.createBuffer(sizes.accelerationStructureSize, asUsage,
+                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, tlasStorage_)) {
+        return;
+    }
+
+    VkAccelerationStructureCreateInfoKHR ci{};
+    ci.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+    ci.buffer = tlasStorage_.buffer;
+    ci.size = sizes.accelerationStructureSize;
+    ci.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    if (rt.createAccelerationStructure(dev, &ci, nullptr, &tlas_) != VK_SUCCESS) {
+        frame.gpu.allocator.destroyBuffer(tlasStorage_);
+        return;
+    }
+
+    const VkDeviceSize align =
+        std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
+    buildInfo.dstAccelerationStructure = tlas_;
+    buildInfo.scratchData.deviceAddress = alignUp(bufferAddress(scratchBuf_.buffer), align);
+
+    VkAccelerationStructureBuildRangeInfoKHR range{};
+    range.primitiveCount = instCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
+    rt.cmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRange);
+
+    // Barrier: TLAS build + baked RtTri writes -> compute & fragment ray queries.
+    VkMemoryBarrier mem{};
+    mem.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    mem.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT;
+    mem.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1,
+                         &mem, 0, nullptr, 0, nullptr);
+
+    tlasInstanceCount_ = instCount;
+
+    // 4. Upload per-frame RtGeom SSBO and bind shared Set 3 descriptor set.
+    const VkDescriptorBufferInfo geomInfo =
+        frame.gpu.device.frameStorage(geoms.data(), static_cast<VkDeviceSize>(geoms.size() * sizeof(RtGeomGpu)));
+    if (!geomInfo.buffer) return;
+
+    VkDescriptorSet set = frame.gpu.device.frameSet(rtSetLayout_);
+    if (!set) return;
+
+    SceneVkDescriptorWriter w;
+    w.writeAccelerationStructure(0, tlas_);
+    w.writeBuffer(1, geomInfo.buffer, geomInfo.range, geomInfo.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeImage(3, atlasImg_.view, frame.gpu.defaults.sampler);
+    w.writeBuffer(4, cacheBuf_.buffer, cacheBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(5, voxelRegsInfo.buffer, voxelRegsInfo.range, voxelRegsInfo.offset,
+                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    if (voxelPool) {
+        writeBufOrDummy(w, 6, voxelPool->nodes, dummySsbo_);
+        writeBufOrDummy(w, 7, voxelPool->children, dummySsbo_);
+        writeBufOrDummy(w, 8, voxelPool->bricks, dummySsbo_);
+        writeBufOrDummy(w, 9, voxelPool->attrs, dummySsbo_);
+        writeBufOrDummy(w, 10, voxelPool->animClips, dummySsbo_);
+        writeBufOrDummy(w, 11, voxelPool->animFrames, dummySsbo_);
+    } else {
+        for (uint32_t b = 6; b <= 11; ++b) {
+            w.writeBuffer(b, dummySsbo_.buffer, dummySsbo_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        }
+    }
+    w.updateSet(dev, set);
+    frame.rtSet = set;
+
+    if ((frameSerial_ & 63u) == 0u) pruneUnusedBlas(frame.gpu, frameSerial_);
+}
+
+bool PassRtBuild::active(const SceneFrame& frame) const {
+    return frame.rtActive;
+}
+
+void PassRtBuild::declare(const SceneFrame&, PassIO&) const {}
+
+void PassRtBuild::record(SceneFrame& frame) {
+    frame.gpu.rt.buildFrame(frame, voxelDag_);
+}
+
+void PassRtBuild::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
+    gpu.rt.releaseNodes(gpu, ids);
+}
+
+}  // namespace bro::scene::vk

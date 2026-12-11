@@ -60,15 +60,29 @@ VkMemoryPropertyFlags SceneVkAllocator::readbackMemory() const {
 }
 
 bool SceneVkAllocator::createVertexBuffer(VkDeviceSize size, const void* initialData, SceneVkBuffer& outBuffer) {
-    if (!createBuffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer))
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (device_.context().computeFeatures().bufferDeviceAddress) {
+        usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
+    if (device_.context().hasRayQuery()) {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
+    if (!createBuffer(size, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer))
         return false;
     return !initialData || stageAndUploadBuffer(outBuffer.buffer, initialData, size);
 }
 
 bool SceneVkAllocator::createIndexBuffer(VkDeviceSize size, const void* initialData, SceneVkBuffer& outBuffer) {
-    if (!createBuffer(size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer))
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (device_.context().computeFeatures().bufferDeviceAddress) {
+        usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
+    if (device_.context().hasRayQuery()) {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
+    if (!createBuffer(size, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, outBuffer))
         return false;
     return !initialData || stageAndUploadBuffer(outBuffer.buffer, initialData, size);
 }

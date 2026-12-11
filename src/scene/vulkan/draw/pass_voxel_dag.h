@@ -48,6 +48,7 @@ public:
 
 private:
     friend class PassVoxelShadow;
+    friend class SceneRayWorld;
 
     struct alignas(16) ParamsUbo {
         uint32_t counts[4] = {};  // regionCount, animTick, maxSteps, 0

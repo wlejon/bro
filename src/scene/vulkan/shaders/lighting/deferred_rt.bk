@@ -1,0 +1,295 @@
+// Hardware Ray-Traced Deferred Lighting (PassDeferredLight when VK_KHR_ray_query is active).
+// Replaces screen-space contact shadows with cone-jittered short-range ray_query contact shadows,
+// and composites leak-free per-pixel RT Diffuse GI + hybrid per-pixel VNDF Glossy RT Reflections.
+// Kept separate from lighting/deferred.bk so Tier-0 (BRO_RAY_QUERY=0) never emits OpCapability RayQueryKHR.
+import std::ray::*;
+import scene;
+import gbuffer;
+import lighting;
+import local_lighting;
+
+@binding(2, 0) var g0_map: sampler2d<vec4<f32>>;
+@binding(2, 1) var g1_map: sampler2d<vec4<f32>>;
+@binding(2, 2) var g2_map: sampler2d<vec4<f32>>;
+@binding(2, 3) var g3_map: sampler2d<vec4<f32>>;
+@binding(2, 4) var g4_map: sampler2d<vec4<f32>>;
+@binding(2, 5) var flags_map: sampler2d<u32>;
+@binding(2, 6) var depth_map: sampler2d<f32>;
+@binding(2, 7) var ao_map: sampler2d<vec4<f32>>;
+@binding(2, 9) var contact_depth: sampler2d<f32>;
+@binding(2, 10) var shadows_last: sampler2d<vec4<f32>>;
+@binding(2, 12) var history: uniform<ShadowHistory>;
+
+// Set 3: RT deferred composite set (TLAS for contact shadows + per-pixel RT GI & RT Specular)
+@binding(3, 0) var scene_tlas: accel_struct;
+@binding(3, 1) var rt_gi_map: sampler2d<vec4<f32>>;
+@binding(3, 2) var rt_spec_map: sampler2d<vec4<f32>>;
+
+struct ShadowHistory {
+    prev_view_proj: mat4f,
+    eye_delta: vec4<f32>,
+    blend: vec4<f32>,
+}
+
+struct DeferredPush {
+    ao: vec4<f32>,
+    contact: vec4<f32>,  // x = contact pixels, y = rt_gi_enabled, z = rt_spec_enabled, w = sun_angular_radius
+}
+
+const ONE_SURFACE: f32 = 0.55;
+
+// Cone-jittered short-range hardware ray_query contact shadow (0.001..3.5 m).
+fn contact_shadow_rt(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f32 {
+    if len_px <= 0.0 { return 1.0; }
+    let l = lighting::to_sun();
+    let nl = dot(n, l);
+    if nl <= 0.0 { return 1.0; }
+    let dist = length(pos);
+    let ang = clamp(lighting::lighting.shadow_soft.x * 0.5, 0.0, 0.025);
+    var ray_dir = l;
+    if ang > 0.0001 {
+        let j1 = fract(scene::band_dither(fc) + history.blend.y);
+        let j2 = fract(scene::band_dither(fc + vec2<f32>(17.0, 31.0)) + history.blend.y * 1.618);
+        let up = select(abs(l.y) < 0.99, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0));
+        let t = normalize(cross(up, l));
+        let b = cross(l, t);
+        let rad = sqrt(j1) * ang;
+        let phi = 6.28318530718 * j2;
+        ray_dir = normalize(l + (t * cos(phi) + b * sin(phi)) * rad);
+    }
+    let bias = clamp(0.001 + 0.0001 * dist, 0.001, 0.008);
+    let reach = clamp(3.5 + 0.02 * dist, 3.5, 8.0);
+    let rq = ray_query();
+    rq.init(scene_tlas, RAY_FLAG_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 3u,
+            pos + n * bias, 0.001, ray_dir, reach);
+    while rq.proceed() {}
+    return select(rq.committed_type() == COMMITTED_NOTHING, 1.0, 0.0);
+}
+
+fn shadow_before(pos: vec3<f32>, n: vec3<f32>) -> f32 {
+    if history.eye_delta.w < 0.5 || history.blend.x >= 1.0 { return -1.0; }
+    let was = pos + history.eye_delta.xyz;
+    let c = scene::mul4(history.prev_view_proj, vec4<f32>(was, 1.0));
+    if c.w <= 0.0 { return -1.0; }
+    let vp = max(scene::camera.viewport.xy, vec2<f32>(1.0));
+    let at = (c.xy / c.w * 0.5 + 0.5) * vp - 0.5;
+    if at.x < -0.5 || at.y < -0.5 || at.x > vp.x - 0.5 || at.y > vp.y - 0.5 { return -1.0; }
+    let dist = length(was);
+    let pix = 2.0 * dist / (abs(scene::camera.proj[1].y) * vp.y);
+    let slack = 0.01 * dist + 3.0 * pix / max(abs(dot(n, pos)) / max(length(pos), 1e-6), 0.04);
+    let first = floor(at);
+    let f = at - first;
+    var sum: f32 = 0.0;
+    var weight: f32 = 0.0;
+    for (var k: i32 = 0; k < 4; k += 1) {
+        let o = vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+        let q = clamp(first + o, vec2<f32>(0.0), vp - 1.0);
+        let h = shadows_last.fetch(vec2<i32>(q.x as i32, q.y as i32), 0);
+        let ea = select(h.y > 0.0, abs(h.y - dist), 1e9);
+        let eb = select(h.w > 0.0, abs(h.w - dist), 1e9);
+        if min(ea, eb) > slack { continue; }
+        let w = select(o.x > 0.5, f.x, 1.0 - f.x) * select(o.y > 0.5, f.y, 1.0 - f.y) + 1e-3;
+        sum += w * select(ea <= eb, h.x, h.z);
+        weight += w;
+    }
+    return select(weight > 0.0, sum / max(weight, 1e-6), -1.0);
+}
+
+struct SunShadow { sun: f32, still: f32, }
+
+fn sun_shadow_rt(s: gbuffer::Surface, fc: vec2<f32>, pos: vec3<f32>, len_px: f32) -> SunShadow {
+    if (s.flags & (gbuffer::RECEIVES_SHADOW | gbuffer::UNLIT)) != gbuffer::RECEIVES_SHADOW || s.sun_visibility <= 0.0 {
+        return SunShadow { sun: 1.0, still: 1.0 };
+    }
+    let leaf = (s.flags & gbuffer::LEAF) != 0u;
+    let t = lighting::surface_sun_shadow(pos, length(pos), s.normal, leaf);
+    var still = t.still;
+    if !leaf && still > 0.0 {
+        still *= contact_shadow_rt(fc, pos, s.normal, len_px);
+    }
+    let before = shadow_before(pos, s.normal);
+    if before >= 0.0 {
+        still = mix(before, still, history.blend.x);
+    }
+    let moving = select(t.still > 0.0, t.s / max(t.still, 1e-4), 1.0);
+    return SunShadow { sun: still * clamp(moving, 0.0, 1.0), still: still };
+}
+
+fn occlusion_at(in_uv: vec2<f32>, push: DeferredPush) -> f32 {
+    if push.ao.y > 0.5 { return clamp(mix(1.0, ao_map.sample(in_uv).x, push.ao.x), 0.0, 1.0); }
+    return 1.0;
+}
+
+// Lit surface combining exact direct PBR light + leak-free per-pixel RT Diffuse GI + RT Glossy Specular.
+fn light_rt_surface(s: gbuffer::Surface, pos: vec3<f32>, occlusion: f32, sun_sh: f32,
+                    rt_gi: vec4<f32>, rt_spec: vec4<f32>, gi_scale: f32, spec_scale: f32) -> vec4<f32> {
+    let use_gi = gi_scale > 0.0;
+    let use_spec = spec_scale > 0.0;
+    if !use_gi && !use_spec {
+        return gbuffer::light_voxel(s, pos, occlusion, false, sun_sh).color;
+    }
+    let flags = s.flags;
+    let cam_dist = length(pos);
+    let ortho = abs(scene::camera.proj[3].w) > 0.5;
+    let view = select(ortho, normalize(scene::camera.inv_view[2].xyz), pos * (-1.0 / max(cam_dist, 1e-6)));
+    let air = lighting::air(pos, cam_dist);
+    if (flags & gbuffer::UNLIT) != 0u {
+        var color = (s.emissive * air.transmittance + air.inscatter) * s.shade;
+        if (flags & gbuffer::DISPLAY) != 0u && scene::debug_view() == 0 {
+            let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+            color = select(c <= vec3<f32>(0.0031308), c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055);
+        }
+        return vec4<f32>(color, s.alpha * (1.0 - air.fade));
+    }
+    let leaf = (flags & gbuffer::LEAF) != 0u;
+    let min_nv = select(leaf, 0.6, 0.0001);
+    let n_dot_v = max(dot(s.normal, view), min_nv);
+    let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
+    let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
+    let brdf = lighting::brdf_lut.sample_lod(lighting::linear, vec2<f32>(n_dot_v, s.roughness), 0.0).xy;
+    let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
+    let occ = occlusion * s.ao;
+    let spec_occ = local_lighting::specular_occlusion(n_dot_v, occ, s.roughness);
+
+    // When bounce GI is explicitly off (e.g. setBounce(false)) but RT reflections are on (setSSR(true)),
+    // start from standard Tier-0 lit output and composite per-pixel hardware RT specular reflections.
+    if !use_gi && use_spec {
+        let base = gbuffer::light_voxel(s, pos, occlusion, false, sun_sh).color;
+        let add_spec = (rt_spec.xyz * (rt_spec.w * spec_scale)) * spec_w * spec_occ * air.transmittance * s.shade;
+        return vec4<f32>(base.xyz + add_spec, base.w);
+    }
+
+    let ls = lighting::Surface {
+        position: pos, normal: s.normal, view: view, cam_dist: cam_dist,
+        base_color: s.base_color, metallic: s.metallic, specular: s.specular, roughness: s.roughness,
+        receives_shadow: (flags & gbuffer::RECEIVES_SHADOW) != 0u,
+        two_sided: (flags & gbuffer::TWO_SIDED) != 0u,
+        subsurface: s.subsurface,
+        translucency: select(leaf, select(s.subsurface > 0.0, min(1.4 * s.subsurface, 1.0), 0.6), 0.0),
+        sun_visibility: s.sun_visibility, sky_visibility: s.sky_visibility, sky_normal: s.sky_normal,
+        occluder_sun: s.occluder_sun, sun_diffuse: s.sun_diffuse, sun_shadow: sun_sh, faint: -1.0,
+    };
+    let direct = lighting::direct_light_split(ls);
+    let kd = (vec3<f32>(1.0) - f) * (1.0 - s.metallic);
+    let diff_indirect = kd * (rt_gi.xyz * gi_scale) * s.base_color * occ;
+    var spec_indirect = vec3<f32>(0.0);
+    if use_spec {
+        let spec_rad = mix(rt_gi.xyz * gi_scale, rt_spec.xyz * spec_scale, rt_spec.w);
+        spec_indirect = spec_rad * spec_w * spec_occ;
+    } else if lighting::lighting.probe_pos.w > 0.5 || lighting::atmosphere_on() || lighting::lighting.ibl_params.x > 0.5 {
+        var ls_spec = ls;
+        ls_spec.metallic = 1.0;
+        ls_spec.base_color = f0;
+        let has_probe = lighting::lighting.probe_pos.w > 0.5;
+        // Without a probe, gate sky/IBL specular by rt_gi.w (sky_hit) so sealed dark rooms stay leak-free.
+        let sky_gate = select(has_probe, 1.0, rt_gi.w);
+        spec_indirect = lighting::ambient(ls_spec) * spec_occ * sky_gate;
+    }
+    let lit = direct.all + diff_indirect + spec_indirect + s.emissive;
+    let color = (lit * air.transmittance + air.inscatter) * s.shade;
+    return vec4<f32>(color, s.alpha * (1.0 - air.fade));
+}
+
+fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {
+    return gbuffer::decode(g0_map.fetch(px, 0), g1_map.fetch(px, 0), g2_map.fetch(px, 0), g3_map.fetch(px, 0),
+                           g4_map.fetch(px, 0), flags);
+}
+
+@fragment fn deferred_rt_inject_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush,
+                                     @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>,
+                                     @binding(2, 11) @format(rgba16f) shadows_now: image2d<vec4<f32>>) {
+    let fc = frag_coord().xy;
+    let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    let d = depth_map.fetch(px, 0);
+    let flags = flags_map.fetch(px, 0);
+    let use_spec = push.contact.z > 0.0;
+    if d <= 0.0 || (!use_spec && (flags >> gbuffer::PROBE_SHIFT) != ((push.ao.z + 0.5) as u32)) {
+        discard_fragment();
+    }
+    var out_c = vec4<f32>(0.0);
+    if (flags & gbuffer::FINAL) != 0u {
+        out_c = g0_map.fetch(px, 0);
+    } else {
+        let s = surface_at(px, flags);
+        let pos = gbuffer::position(fc, d);
+        let sh = sun_shadow_rt(s, fc, pos, push.contact.x);
+        shadows_now.store(px, vec4<f32>(sh.still, length(pos), 0.0, 0.0));
+        let gi = rt_gi_map.fetch(px, 0);
+        let sp = rt_spec_map.fetch(px, 0);
+        out_c = light_rt_surface(s, pos, occlusion_at(in_uv, push), sh.sun, gi, sp,
+                                 push.contact.y, push.contact.z);
+    }
+    if ((px.x | px.y) & 1) == 0 {
+        own_out.store(px / 2, vec4<f32>(out_c.xyz, -1.0));
+    }
+    set_frag_output(0, out_c);
+}
+
+fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f32, db: f32, fa: u32, fb: u32) -> f32 {
+    let dc = abs(ca - cb);
+    let leaves = (fa & fb & gbuffer::LEAF) != 0u;
+    return select(leaves, 0.25, 1.0) * max(1.0 - dot(na, nb), 0.0) + 0.5 * (dc.x + dc.y + dc.z + dc.w) +
+           4.0 * max(abs(da - db) / max(max(da, db), 1e-9) - 0.03, 0.0) + select(fa != fb, 2.0, 0.0);
+}
+
+@fragment fn deferred_rt_ms_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush,
+                                 @binding(2, 0) g0_ms: sampler2d_ms<vec4<f32>>,
+                                 @binding(2, 1) g1_ms: sampler2d_ms<vec4<f32>>,
+                                 @binding(2, 2) g2_ms: sampler2d_ms<vec4<f32>>,
+                                 @binding(2, 3) g3_ms: sampler2d_ms<vec4<f32>>,
+                                 @binding(2, 4) g4_ms: sampler2d_ms<vec4<f32>>,
+                                 @binding(2, 5) flags_ms: sampler2d_ms<u32>,
+                                 @binding(2, 6) depth_ms: sampler2d_ms<f32>,
+                                 @binding(2, 8) @format(rgba16f) own_out: image2d<vec4<f32>>,
+                                 @binding(2, 11) @format(rgba16f) shadows_now: image2d<vec4<f32>>) {
+    let fc = frag_coord().xy;
+    let px = vec2<i32>(fc.x as i32, fc.y as i32);
+    let n = max(push.ao.w as i32, 1);
+    let occlusion = occlusion_at(in_uv, push);
+    let gi = rt_gi_map.fetch(px, 0);
+    let sp = rt_spec_map.fetch(px, 0);
+    let gi_scale = push.contact.y;
+    let spec_scale = push.contact.z;
+    let use_spec = spec_scale > 0.0;
+    let slot = (push.ao.z + 0.5) as u32;
+    let count = min(n, 8);
+    var normals: array<vec3<f32>, 8>;
+    var skies: array<vec3<f32>, 8>;
+    var colors: array<vec4<f32>, 8>;
+    var depths: array<f32, 8>;
+    var flags: array<u32, 8>;
+    var a: i32 = -1;
+    for (var i: i32 = 0; i < count; i += 1) {
+        let g2 = g2_ms.fetch(px, i);
+        normals[i] = gbuffer::oct_decode(g2.xy);
+        skies[i] = gbuffer::oct_decode(g2.zw);
+        colors[i] = g1_ms.fetch(px, i);
+        depths[i] = depth_ms.fetch(px, i);
+        flags[i] = flags_ms.fetch(px, i);
+        if a < 0 && depths[i] > 0.0 && (use_spec || (flags[i] >> gbuffer::PROBE_SHIFT) == slot) { a = i; }
+    }
+    if a < 0 { discard_fragment(); }
+    var sum = vec4<f32>(0.0);
+    var lit: f32 = 0.0;
+    var still = vec4<f32>(0.0);
+    for (var i: i32 = 0; i < count; i += 1) {
+        if depths[i] <= 0.0 || (!use_spec && (flags[i] >> gbuffer::PROBE_SHIFT) != slot) { continue; }
+        var c = vec4<f32>(0.0);
+        if (flags[i] & gbuffer::FINAL) != 0u {
+            c = g0_ms.fetch(px, i);
+        } else {
+            let s = gbuffer::decode(g0_ms.fetch(px, i), colors[i], g2_ms.fetch(px, i),
+                                    g3_ms.fetch(px, i), g4_ms.fetch(px, i), flags[i]);
+            let pos = gbuffer::position(fc, depths[i]);
+            let sh = sun_shadow_rt(s, fc, pos, push.contact.x);
+            if lit == 0.0 { still = vec4<f32>(sh.still, length(pos), 0.0, 0.0); }
+            c = light_rt_surface(s, pos, occlusion, sh.sun, gi, sp, gi_scale, spec_scale);
+        }
+        sum += c;
+        lit += 1.0;
+    }
+    let avg = sum * (1.0 / max(lit, 1.0));
+    if ((px.x | px.y) & 1) == 0 { own_out.store(px / 2, vec4<f32>(avg.xyz, -1.0)); }
+    shadows_now.store(px, still);
+    set_frag_output(0, avg);
+}

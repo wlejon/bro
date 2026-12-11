@@ -28,6 +28,8 @@
 #include "scene/vulkan/post/pass_ssao.h"
 #include "scene/vulkan/post/pass_ssr.h"
 #include "scene/vulkan/post/pass_temporal.h"
+#include "scene/vulkan/rt/pass_rt_gi.h"
+#include "scene/vulkan/rt/pass_rt_reflections.h"
 #include "scene/vulkan/world/pass_world_service.h"
 #include "scene/vulkan/draw/scene_draw_list.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -45,7 +47,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
       allocator_(device_),
       resources_(allocator_),
       gpu_{device_, allocator_, defaults_, targets_, resources_, meshes_, environment_, world_, atmosphere_, shadows_, casters_,
-           deferred_, layers_, bounce_},
+           deferred_, layers_, bounce_, rt_},
       timer_(context) {
     // The frame, in order. A pass draws into the HDR scope or brings its own
     // targets; the graph does every shared transition (scene_frame_graph.h).
@@ -86,7 +88,10 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassDecal>());
     auto& ssao = static_cast<PassSSAO&>(graph_.add(std::make_unique<PassSSAO>()));
     auto& shadowHistory = static_cast<PassShadowHistory&>(graph_.add(std::make_unique<PassShadowHistory>()));
-    graph_.add(std::make_unique<PassDeferredLight>(ssao, shadowHistory));
+    graph_.add(std::make_unique<PassRtBuild>(voxelDagPass));
+    auto& rtGi = static_cast<PassRtGi&>(graph_.add(std::make_unique<PassRtGi>()));
+    auto& rtRefl = static_cast<PassRtReflections&>(graph_.add(std::make_unique<PassRtReflections>(rtGi)));
+    graph_.add(std::make_unique<PassDeferredLight>(ssao, shadowHistory, &rtGi, &rtRefl));
     // The light the surfaces just sent out, gathered for the next frame's
     // bounce (scene_bounce.h).
     graph_.add(std::make_unique<PassBounce>());
@@ -122,6 +127,7 @@ SceneVkBridge::~SceneVkBridge() {
     deferred_.cleanup(device_);
     layers_.cleanup();
     bounce_.cleanup(allocator_);
+    rt_.cleanup(gpu_);
     environment_.cleanup(device_, allocator_);
     resources_.cleanup();
     targets_.cleanup(allocator_);
@@ -137,7 +143,8 @@ bool SceneVkBridge::init() {
     if (!defaults_.setup(device_, allocator_) || !targets_.setup(device_, allocator_) || !meshes_.setup(gpu_) ||
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
         !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) ||
-        !layers_.setup(device_, allocator_, defaults_) || !bounce_.setup(allocator_) || !graph_.setup(gpu_)) {
+        !layers_.setup(device_, allocator_, defaults_) || !bounce_.setup(allocator_) || !rt_.setup(gpu_) ||
+        !graph_.setup(gpu_)) {
         LOG_ERROR("SceneVkBridge: Failed setting up the scene renderer");
         return false;
     }
@@ -199,8 +206,9 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     gpu_.sunCover = sunCoverBuffer(renderer);
     frame.lighting = sceneLighting(renderer, gpu_, frame.view);
     writeCameraSet(frame);
+    frame.rtActive = rt_.available() && renderer.debugView() == 0;
     frame.ssao = renderer.ssaoEnabled();
-    frame.ssr = renderer.ssrEnabled() && renderer.ssrIntensity() > 0.0f && renderer.debugView() == 0;
+    frame.ssr = !frame.rtActive && renderer.ssrEnabled() && renderer.ssrIntensity() > 0.0f && renderer.debugView() == 0;
     frame.dof = renderer.depthOfFieldEnabled() && renderer.debugView() == 0;
     frame.tilt = renderer.tiltShiftEnabled() && renderer.debugView() == 0;
     frame.fxaa = renderer.fxaaEnabled() && renderer.debugView() == 0;

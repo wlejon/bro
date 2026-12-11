@@ -82,6 +82,10 @@ void PassReflectionProbe::cleanup(SceneGpu& gpu) {
     probes_.clear();
 }
 
+bool PassReflectionProbe::active(const SceneFrame& frame) const {
+    return !(frame.rtActive && frame.renderer.ssrEnabled() && frame.renderer.ssrIntensity() > 0.0f);
+}
+
 PassReflectionProbe::Probe* PassReflectionProbe::ensure(SceneGpu& gpu, const ReflectionProbeNode& node) {
     Probe& probe = probes_[node.id()];
     const int res = std::clamp(node.resolution(), 16, 1024);

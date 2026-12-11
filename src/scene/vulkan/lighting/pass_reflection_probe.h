@@ -44,6 +44,7 @@ class PassReflectionProbe final : public ScenePass {
 public:
     const char* name() const override { return "reflection-probes"; }
     bool setup(SceneGpu&) override { return true; }
+    bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
     void releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) override;

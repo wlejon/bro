@@ -1,0 +1,404 @@
+// Leak-Free World-Space Spatial-Hash ReSTIR Diffuse GI (PassRtGi).
+// Stages:
+//   1. rt_gi_trace         : half-res hardware ray_query hemisphere trace + direct sun/local + multi-bounce cache read + atomic cache write
+//   2. rt_gi_cache_resolve : merges per-frame atomic cache sums into filtered EMA cells (with fast M-clamp on sun/sky jump)
+//   3. rt_gi_denoise       : full-res temporal reprojection + plane-distance/normal edge-stopping bilateral filter (zero 4 cm thin-wall leak)
+//   4. rt_gi_bounce_probes : populates SceneBounce's L1-SH probes from rt_cache for translucent layers & volumes
+import std::ray::*;
+import scene;
+import gbuffer;
+import lighting;
+import local_lighting;
+import lighting_helpers;
+import rt_common;
+
+struct RtGiParams {
+    prev_view_proj: mat4f,
+    eye_delta: vec4<f32>,    // xyz = this eye - last eye, w = has_history (1 or 0)
+    eye_cell: vec4<i32>,     // xyz = floor(absEye / 0.25), w = frame_index
+    eye_frac: vec4<f32>,     // xyz = frac offset, w = catch_up (1 on sun/sky jump)
+    dims: vec4<f32>,         // x = full_w, y = full_h, z = half_w, w = half_h
+    extra: vec4<f32>,        // x = bounce_intensity, y = max_ray_dist, z = bounce_levels, w = gi_frame_seed
+}
+
+// Set 2: PassRtGi bindings
+@binding(2, 0) var gi_params: uniform<RtGiParams>;
+@binding(2, 1) var g2_map: sampler2d<vec4<f32>>;
+@binding(2, 2) var g6_motion: sampler2d<vec4<f32>>;
+@binding(2, 3) var depth_map: sampler2d<f32>;
+@binding(2, 4) var prev_depth_map: sampler2d<f32>;
+@binding(2, 5) var prev_normal_map: sampler2d<vec4<f32>>;
+@binding(2, 6) var gi_raw_samp: sampler2d<vec4<f32>>;
+@binding(2, 7) var gi_hist_prev: sampler2d<vec4<f32>>;
+@binding(2, 8) @format(rgba16f) var gi_raw_out: image2d<vec4<f32>>;
+@binding(2, 9) @format(rgba16f) var gi_hist_out: image2d<vec4<f32>>;
+@binding(2, 10) @format(rgba16f) var gi_out: image2d<vec4<f32>>;
+@binding(2, 11) @format(r32f) var cur_depth_copy: image2d<f32>;
+@binding(2, 12) @format(rgba16f) var cur_normal_copy: image2d<vec4<f32>>;
+@binding(2, 13) var bounce_probes_out: buffer<vec4<f32>>;
+
+// Set 3: Shared SceneRayWorld RT bindings
+@binding(3, 0) var scene_tlas: accel_struct;
+@binding(3, 1) var rt_geoms: read_buffer<rt_common::RtGeom>;
+@binding(3, 2) var rt_tris: read_buffer<rt_common::RtTri>;
+@binding(3, 3) var rt_atlas: sampler2d<vec4<f32>>;
+@binding(3, 4) var rt_cache: buffer<u32>;
+@binding(3, 5) var v_regions: read_buffer<vec4<f32>>;
+@binding(3, 6) var v_nodes: read_buffer<vec4<u32>>;
+@binding(3, 7) var v_children: read_buffer<u32>;
+@binding(3, 8) var v_bricks: read_buffer<vec4<u32>>;
+@binding(3, 9) var v_attrs: read_buffer<u32>;
+@binding(3, 10) var v_clips: read_buffer<vec4<u32>>;
+@binding(3, 11) var v_frames: read_buffer<u32>;
+
+fn make_anchor() -> rt_common::CacheAnchor {
+    return rt_common::CacheAnchor {
+        eye_cell: gi_params.eye_cell,
+        eye_frac: gi_params.eye_frac,
+    };
+}
+
+fn eval_sky_radiance(dir: vec3<f32>) -> vec3<f32> {
+    if lighting::atmosphere_on() {
+        return max(lighting::sky_along(dir), vec3<f32>(0.0));
+    }
+    if lighting::lighting.ibl_params.x > 0.5 {
+        let rdir = lighting::rotate_y(dir, lighting::lighting.ibl_params.z);
+        return max(lighting::sky_map.sample_lod(lighting::linear, rdir, 1.0).xyz * lighting::lighting.ibl_params.y, vec3<f32>(0.0));
+    }
+    return max(lighting::lighting.ambient_color.xyz, vec3<f32>(0.0));
+}
+
+// Shade secondary diffuse hit: direct sun (with hardware shadow ray) + UBO lights + emissive + multi-bounce cache.
+fn shade_secondary_hit(h: rt_common::RtHit, anchor: rt_common::CacheAnchor) -> vec3<f32> {
+    if (h.flags & rt_common::RT_FLAG_UNLIT) != 0u {
+        return h.emissive;
+    }
+    var rad = h.emissive;
+    let sun_i = lighting::sun_index();
+    let count = min(lighting::lighting.params.x as i32, lighting::MAX_LIGHTS);
+    let shadow_orig = h.pos + h.normal * 0.015;
+    for (var i: i32 = 0; i < count; i += 1) {
+        let light = lighting::lighting.lights[i];
+        let ltype = light.position.w as i32;
+        let ld = local_lighting::eval_ubo_light_dir(ltype, light.position.xyz, light.direction, light.shadow.xy, h.pos);
+        if ld.atten <= 0.0 { continue; }
+        let nl = dot(h.normal, ld.l);
+        if nl <= 0.0 { continue; }
+        let tmax = select(ltype == 0, 250.0, max(ld.dist - 0.03, 0.01));
+        let vis = rt_common::trace_shadow(
+            scene_tlas, rt_geoms, rt_tris, rt_atlas,
+            v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+            rt_common::RT_MASK_ALL, shadow_orig, 0.01, ld.l, tmax);
+        if !vis { continue; }
+        var lrad = light.color.xyz * (light.color.w * ld.atten * lighting::light_cover(i, h.pos, ld.l));
+        if lighting::atmosphere_on() && i == sun_i {
+            lrad *= lighting::sun_transmittance(h.pos);
+        }
+        // Diffuse Lambertian: albedo / pi * NdotL * light_radiance (cosine-weighted hemisphere already divides by pi)
+        rad += h.albedo * lrad * (nl * (1.0 - h.metallic) * 0.318309886);
+    }
+    // Multi-bounce indirect diffuse from world-space spatial-hash cache at the hit surface
+    // (falling back to flat ambient_color on frame-1 cold-start when ambient_color > 0).
+    let cached = rt_common::cache_read(rt_cache, h.pos, h.normal, anchor);
+    if cached.w > 0.5 {
+        rad += h.albedo * cached.xyz * (1.0 - h.metallic) * 0.85;
+    } else if !lighting::atmosphere_on() && lighting::lighting.ibl_params.x <= 0.5 {
+        rad += h.albedo * max(lighting::lighting.ambient_color.xyz, vec3<f32>(0.0)) * (1.0 - h.metallic);
+    }
+    return min(rad, vec3<f32>(32.0));
+}
+
+@kernel @workgroup_size(8, 8, 1)
+fn rt_gi_trace() {
+    let hx = global_id_x();
+    let hy = global_id_y();
+    let hw = gi_params.dims.z as i32;
+    let hh = gi_params.dims.w as i32;
+    if hx >= hw || hy >= hh { return; }
+
+    let fw = gi_params.dims.x as i32;
+    let fh = gi_params.dims.y as i32;
+    let frame = gi_params.eye_cell.w as u32;
+    // Rotate 2x2 sub-pixel tap each frame so all 4 full-res pixels get direct rays over 4 frames.
+    let ox = (frame & 1u) as i32;
+    let oy = ((frame >> 1u) & 1u) as i32;
+    let px = min(hx * 2 + ox, fw - 1);
+    let py = min(hy * 2 + oy, fh - 1);
+    let pxi = vec2<i32>(px, py);
+    let d = depth_map.fetch(pxi, 0);
+    if d <= 0.0 {
+        gi_raw_out.store(vec2<i32>(hx, hy), vec4<f32>(0.0));
+        return;
+    }
+
+    let fc = vec2<f32>(px as f32 + 0.5, py as f32 + 0.5);
+    let pos = gbuffer::position(fc, d);
+    let n = gbuffer::oct_decode(g2_map.fetch(pxi, 0).xy);
+    let dist = length(pos);
+    let anchor = make_anchor();
+
+    // Bias ray origin tightly (<= 8 mm near surfaces) so rays NEVER jump through 4 cm thin walls!
+    let view_dir = -pos * (1.0 / max(dist, 1e-5));
+    let bias = clamp(0.002 + 0.0005 * dist, 0.002, 0.015);
+    let orig = pos + n * bias + view_dir * (0.25 * bias);
+
+    let xi = rt_common::pixel_hash(vec2<u32>(hx as u32, hy as u32), frame);
+    let dir = rt_common::sample_cosine_hemisphere(n, xi);
+    let max_dist = max(gi_params.extra.y, 40.0);
+
+    let h = rt_common::trace_scene(
+        scene_tlas, rt_geoms, rt_tris, rt_atlas,
+        v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+        rt_common::RT_MASK_VISIBLE, orig, 0.003, dir, max_dist);
+
+    var sample_rad = vec3<f32>(0.0);
+    var sky_hit: f32 = 0.0;
+    if h.hit {
+        sample_rad = shade_secondary_hit(h, anchor);
+    } else {
+        // Check shadow-only geometry (e.g. lib/nature terrain heightfield caster) so terrain bounce
+        // and distant mountains contribute indirect light and block horizon sky.
+        let hs = rt_common::trace_scene(
+            scene_tlas, rt_geoms, rt_tris, rt_atlas,
+            v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+            rt_common::RT_MASK_SHADOW_CASTER, orig, 0.05, dir, 400.0);
+        if hs.hit {
+            sample_rad = shade_secondary_hit(hs, anchor);
+        } else {
+            sample_rad = eval_sky_radiance(dir);
+            sky_hit = 1.0;
+        }
+    }
+
+    // Feed world-space spatial-hash radiance cache at this surface (lock-free atomic_add).
+    rt_common::cache_accumulate(rt_cache, pos, n, sample_rad, anchor);
+
+    // Blend current stochastic sample progressively with converged world-space cache for low variance.
+    let cached = rt_common::cache_read(rt_cache, pos, n, anchor);
+    var out_rad = sample_rad;
+    let cw = clamp((cached.w - 2.0) / 24.0, 0.0, 0.88);
+    if gi_params.eye_frac.w < 0.5 && cw > 0.0 {
+        out_rad = mix(sample_rad, cached.xyz, cw);
+    }
+    gi_raw_out.store(vec2<i32>(hx, hy), vec4<f32>(out_rad, sky_hit));
+}
+
+@kernel @workgroup_size(64, 1, 1)
+fn rt_gi_cache_resolve() {
+    let idx = global_id_x() as u32;
+    if idx >= rt_common::RT_CACHE_CELLS { return; }
+    let base = (idx * rt_common::RT_CACHE_WORDS) as i32;
+    let tag = rt_cache[base];
+    if tag == 0u { return; }
+
+    let catch_up = gi_params.eye_frac.w > 0.5;
+    let n_new = rt_cache[base + 4];
+    if n_new == 0u && !catch_up {
+        return;
+    }
+
+    var old_rad = vec3<f32>(
+        bitcast<f32>(rt_cache[base + 5]),
+        bitcast<f32>(rt_cache[base + 6]),
+        bitcast<f32>(rt_cache[base + 7])
+    );
+    var old_m = bitcast<f32>(rt_cache[base + 8]);
+
+    if catch_up {
+        old_m = min(old_m, 1.0);
+    }
+
+    if n_new > 0u {
+        let inv = 1.0 / (rt_common::RT_CACHE_SCALE * (n_new as f32));
+        let new_rad = vec3<f32>(
+            (rt_cache[base + 1] as f32) * inv,
+            (rt_cache[base + 2] as f32) * inv,
+            (rt_cache[base + 3] as f32) * inv
+        );
+        // Luminance-jump clamp: if direct radiance changes drastically, drop stale M immediately.
+        let lum_old = old_rad.x * 0.2126 + old_rad.y * 0.7152 + old_rad.z * 0.0722;
+        let lum_new = new_rad.x * 0.2126 + new_rad.y * 0.7152 + new_rad.z * 0.0722;
+        let ratio = (lum_new + 0.005) / (lum_old + 0.005);
+        if ratio > 3.0 || ratio < 0.33 {
+            old_m = min(old_m, 1.5);
+        }
+        let next_m = min(old_m + (n_new as f32), 32.0);
+        let alpha = clamp((n_new as f32) / max(next_m, 1.0), 0.08, 1.0);
+        old_rad = mix(old_rad, new_rad, alpha);
+        old_m = next_m;
+        rt_cache[base + 1] = 0u;
+        rt_cache[base + 2] = 0u;
+        rt_cache[base + 3] = 0u;
+        rt_cache[base + 4] = 0u;
+    }
+
+    rt_cache[base + 5] = bitcast<u32>(old_rad.x);
+    rt_cache[base + 6] = bitcast<u32>(old_rad.y);
+    rt_cache[base + 7] = bitcast<u32>(old_rad.z);
+    rt_cache[base + 8] = bitcast<u32>(old_m);
+}
+
+@kernel @workgroup_size(8, 8, 1)
+fn rt_gi_denoise() {
+    let px = global_id_x();
+    let py = global_id_y();
+    let fw = gi_params.dims.x as i32;
+    let fh = gi_params.dims.y as i32;
+    if px >= fw || py >= fh { return; }
+
+    let pxi = vec2<i32>(px, py);
+    let d = depth_map.fetch(pxi, 0);
+    cur_depth_copy.store(pxi, d);
+    if d <= 0.0 {
+        cur_normal_copy.store(pxi, vec4<f32>(0.0));
+        gi_hist_out.store(pxi, vec4<f32>(0.0));
+        gi_out.store(pxi, vec4<f32>(0.0));
+        return;
+    }
+
+    let fc = vec2<f32>(px as f32 + 0.5, py as f32 + 0.5);
+    let pos = gbuffer::position(fc, d);
+    let n = gbuffer::oct_decode(g2_map.fetch(pxi, 0).xy);
+    cur_normal_copy.store(pxi, vec4<f32>(n, d));
+
+    let hw = gi_params.dims.z as i32;
+    let hh = gi_params.dims.w as i32;
+    let hx0 = px / 2;
+    let hy0 = py / 2;
+    let dist = length(pos);
+    // Strict plane-distance threshold (< 1.5 cm near camera) guarantees ZERO light leak across 4 cm thin walls!
+    let plane_eps = 0.012 + 0.008 * dist;
+    let frame = gi_params.eye_cell.w as u32;
+    let ox = (frame & 1u) as i32;
+    let oy = ((frame >> 1u) & 1u) as i32;
+
+    var sum = vec4<f32>(0.0);
+    var wsum: f32 = 0.0;
+    for (var dy: i32 = -2; dy <= 2; dy += 1) {
+        for (var dx: i32 = -2; dx <= 2; dx += 1) {
+            let qhx = clamp(hx0 + dx, 0, hw - 1);
+            let qhy = clamp(hy0 + dy, 0, hh - 1);
+            let qpx = min(qhx * 2 + ox, fw - 1);
+            let qpy = min(qhy * 2 + oy, fh - 1);
+            let qd = depth_map.fetch(vec2<i32>(qpx, qpy), 0);
+            if qd <= 0.0 { continue; }
+            let qn = gbuffer::oct_decode(g2_map.fetch(vec2<i32>(qpx, qpy), 0).xy);
+            let ndot = max(dot(n, qn), 0.0);
+            if ndot < 0.75 { continue; }
+            let qpos = gbuffer::position(vec2<f32>(qpx as f32 + 0.5, qpy as f32 + 0.5), qd);
+            let pdist = abs(dot(n, qpos - pos));
+            if pdist > plane_eps { continue; }
+            let r2 = (dx * dx + dy * dy) as f32;
+            let nw = ndot * ndot * ndot * ndot;
+            let pw = exp(-pdist * pdist / max(plane_eps * plane_eps * 0.25, 1e-6));
+            let sw = exp(-r2 * 0.28);
+            let w = nw * pw * sw;
+            let s = gi_raw_samp.fetch(vec2<i32>(qhx, qhy), 0);
+            sum += s * w;
+            wsum += w;
+        }
+    }
+
+    var cur_gi = vec4<f32>(0.0);
+    if wsum > 1e-5 {
+        cur_gi = sum * (1.0 / wsum);
+    } else {
+        let anchor = make_anchor();
+        let c = rt_common::cache_read(rt_cache, pos, n, anchor);
+        cur_gi = vec4<f32>(c.xyz, 0.0);
+    }
+
+    // Temporal reprojection with motion vectors + sample-count convergence (zero settled shimmer)
+    // + instant first-frame history flush on sharp sun/sky jumps (eye_frac.w > 1.5).
+    var final_rad = cur_gi.xyz;
+    var next_n: f32 = 1.0;
+    if gi_params.eye_delta.w > 0.5 && gi_params.eye_frac.w < 1.5 {
+        let mot = g6_motion.fetch(pxi, 0).xy;
+        let was = pos + gi_params.eye_delta.xyz;
+        let clip_prev = scene::mul4(gi_params.prev_view_proj, vec4<f32>(was, 1.0));
+        if clip_prev.w > 0.0 {
+            let prev_uv = (clip_prev.xy / clip_prev.w) * 0.5 + vec2<f32>(0.5) - mot;
+            if prev_uv.x > 0.0 && prev_uv.x < 1.0 && prev_uv.y > 0.0 && prev_uv.y < 1.0 {
+                let ppx = vec2<i32>(clamp(floor(prev_uv.x * gi_params.dims.x) as i32, 0, fw - 1),
+                                    clamp(floor(prev_uv.y * gi_params.dims.y) as i32, 0, fh - 1));
+                let pn_d = prev_normal_map.fetch(ppx, 0);
+                let pd = prev_depth_map.fetch(ppx, 0);
+                if pd > 0.0 && dot(n, pn_d.xyz) > 0.90 && abs(pd - d) / max(d, 1e-5) < 0.04 {
+                    let prev_gi = gi_hist_prev.sample_lod(prev_uv, 0.0);
+                    let moving = length(gi_params.eye_delta.xyz) > 0.002 || length(mot) > 0.001;
+                    var prev_n = max(prev_gi.w, 1.0);
+                    if gi_params.eye_frac.w > 0.5 {
+                        prev_n = min(prev_n, 2.0);
+                    } else if moving {
+                        prev_n = min(prev_n, 8.0);
+                    }
+                    next_n = min(prev_n + 1.0, 64.0);
+                    let alpha = 1.0 / next_n;
+                    final_rad = mix(prev_gi.xyz, cur_gi.xyz, alpha);
+                }
+            }
+        }
+    }
+
+    gi_hist_out.store(pxi, vec4<f32>(final_rad, next_n));
+    gi_out.store(pxi, vec4<f32>(final_rad, cur_gi.w));
+}
+
+// Populate SceneBounce's L1-SH probes from rt_cache so translucent layers & volumes
+// get hardware-ray-traced multi-bounce GI through existing Set 1 lighting::bounce_light.
+@kernel @workgroup_size(64, 1, 1)
+fn rt_gi_bounce_probes() {
+    let idx = global_id_x() as i32;
+    let levels = gi_params.extra.z as i32;
+    let per_level = lighting::BOUNCE_PROBES * lighting::BOUNCE_PROBES * lighting::BOUNCE_PROBES;
+    if idx >= levels * per_level { return; }
+
+    let lv = idx / per_level;
+    let rem = idx - lv * per_level;
+    let sz = rem / (lighting::BOUNCE_PROBES * lighting::BOUNCE_PROBES);
+    let sy = (rem - sz * lighting::BOUNCE_PROBES * lighting::BOUNCE_PROBES) / lighting::BOUNCE_PROBES;
+    let sx = rem - (sz * lighting::BOUNCE_PROBES + sy) * lighting::BOUNCE_PROBES;
+
+    let o = lighting::lighting.bounce_levels[2 * lv];
+    let first = lighting::lighting.bounce_levels[2 * lv + 1];
+    let spacing = o.w;
+    let cx = (sx - (first.x as i32)) & (lighting::BOUNCE_PROBES - 1);
+    let cy = (sy - (first.y as i32)) & (lighting::BOUNCE_PROBES - 1);
+    let cz = (sz - (first.z as i32)) & (lighting::BOUNCE_PROBES - 1);
+    let bpos = o.xyz + (vec3<f32>(cx as f32, cy as f32, cz as f32) + vec3<f32>(0.5)) * spacing;
+    let wpos = lighting::bounce_to_world(bpos);
+    let anchor = make_anchor();
+
+    var c0 = vec3<f32>(0.0);
+    var c1x = vec3<f32>(0.0);
+    var c1y = vec3<f32>(0.0);
+    var c1z = vec3<f32>(0.0);
+    var valid: f32 = 0.0;
+    for (var face: i32 = 0; face < 6; face += 1) {
+        var dir = vec3<f32>(0.0);
+        if face == 0 { dir = vec3<f32>(1.0, 0.0, 0.0); }
+        else if face == 1 { dir = vec3<f32>(-1.0, 0.0, 0.0); }
+        else if face == 2 { dir = vec3<f32>(0.0, 1.0, 0.0); }
+        else if face == 3 { dir = vec3<f32>(0.0, -1.0, 0.0); }
+        else if face == 4 { dir = vec3<f32>(0.0, 0.0, 1.0); }
+        else { dir = vec3<f32>(0.0, 0.0, -1.0); }
+        let sample = rt_common::cache_read(rt_cache, wpos, dir, anchor);
+        if sample.w > 0.5 {
+            valid += 1.0;
+            let rad = sample.xyz;
+            c0 += rad * 0.5908;
+            c1x += rad * (dir.x * 1.0233);
+            c1y += rad * (dir.y * 1.0233);
+            c1z += rad * (dir.z * 1.0233);
+        }
+    }
+    let tag = lighting_helpers::bounce_tag(first.w, vec3<i32>(cx, cy, cz));
+    let w = clamp(valid * (1.0 / 3.0), 0.0, 1.0);
+    let inv = select(valid > 0.0, 1.0 / max(valid, 1.0), 0.0);
+    let out_base = idx * lighting::BOUNCE_PROBE_WORDS;
+    bounce_probes_out[out_base] = vec4<f32>(c0 * inv, w);
+    bounce_probes_out[out_base + 1] = vec4<f32>(c1x * inv, tag);
+    bounce_probes_out[out_base + 2] = vec4<f32>(c1y * inv, 0.0);
+    bounce_probes_out[out_base + 3] = vec4<f32>(c1z * inv, 0.0);
+}

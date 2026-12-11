@@ -144,15 +144,33 @@ void SceneVkDescriptorWriter::writeImage(uint32_t binding, VkImageView imageView
     writes_.push_back(write);
 }
 
+void SceneVkDescriptorWriter::writeAccelerationStructure(uint32_t binding, VkAccelerationStructureKHR as) {
+    accelHandles_.push_back(as);
+    VkWriteDescriptorSetAccelerationStructureKHR asInfo{};
+    asInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
+    asInfo.accelerationStructureCount = 1;
+    accelInfos_.push_back(asInfo);
+
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    writes_.push_back(write);
+}
+
 void SceneVkDescriptorWriter::clear() {
     bufferInfos_.clear();
     imageInfos_.clear();
+    accelHandles_.clear();
+    accelInfos_.clear();
     writes_.clear();
 }
 
 void SceneVkDescriptorWriter::updateSet(VkDevice device, VkDescriptorSet set) {
     size_t bufIdx = 0;
     size_t imgIdx = 0;
+    size_t asIdx = 0;
 
     for (auto& write : writes_) {
         write.dstSet = set;
@@ -165,6 +183,9 @@ void SceneVkDescriptorWriter::updateSet(VkDevice device, VkDescriptorSet set) {
                    write.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER ||
                    write.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
             write.pImageInfo = &imageInfos_[imgIdx++];
+        } else if (write.descriptorType == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) {
+            accelInfos_[asIdx].pAccelerationStructures = &accelHandles_[asIdx];
+            write.pNext = &accelInfos_[asIdx++];
         }
     }
 

@@ -48,7 +48,7 @@ void PassSSR::cleanup(SceneGpu& gpu) {
 }
 
 bool PassSSR::active(const SceneFrame& frame) const {
-    return frame.ssr;
+    return !frame.rtActive && frame.ssr;
 }
 
 void PassSSR::declare(const SceneFrame& frame, PassIO& io) const {

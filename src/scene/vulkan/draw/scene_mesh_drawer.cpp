@@ -498,6 +498,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     out.vertices = gm->vertices.buffer;
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
+    out.vertexCount = gm->vertexCount;
     fillMaterial(frame, node, out);
     out.push.extra[1] = node.subsurface();
     out.push.extra[2] = node.windMask();
@@ -715,6 +716,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.vertices = gm->vertices.buffer;
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
+    out.vertexCount = gm->vertexCount;
     out.instances = rows.buffer;
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);

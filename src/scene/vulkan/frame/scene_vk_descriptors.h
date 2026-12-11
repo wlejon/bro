@@ -193,12 +193,16 @@ public:
                     VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VkDescriptorType type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uint32_t element = 0);
 
+    void writeAccelerationStructure(uint32_t binding, VkAccelerationStructureKHR as);
+
     void clear();
     void updateSet(VkDevice device, VkDescriptorSet set);
 
 private:
     std::vector<VkDescriptorBufferInfo> bufferInfos_;
     std::vector<VkDescriptorImageInfo> imageInfos_;
+    std::vector<VkAccelerationStructureKHR> accelHandles_;
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelInfos_;
     std::vector<VkWriteDescriptorSet> writes_;
 };
 

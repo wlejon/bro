@@ -66,7 +66,7 @@ pub struct Lighting {
 @binding(1, 3) var shade_map: texture2d<vec4<f32>>;
 @binding(1, 4) var irradiance_map: texture_cube<vec4<f32>>;
 @binding(1, 5) var prefilter_map: texture_cube<vec4<f32>>;
-@binding(1, 6) var brdf_lut: texture2d<vec4<f32>>;
+@binding(1, 6) pub var brdf_lut: texture2d<vec4<f32>>;
 @binding(1, 7) pub var sky_map: texture_cube<vec4<f32>>;
 // One sampler for the set's images (linear, clamped).
 @binding(1, 8) pub var linear: sampler;

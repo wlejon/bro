@@ -300,10 +300,16 @@ uint64_t VulkanFrames::submit(VkCommandBuffer cmd, std::vector<SemaphoreWait> wa
 bool VulkanFrames::addUploadChunk(Slot& slot, VkDeviceSize minSize) {
     UploadChunk chunk;
     chunk.size = std::max(kUploadChunkSize, alignUp(minSize, kUploadChunkSize));
-    const VkBufferUsageFlags usage =
+    VkBufferUsageFlags usage =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
         VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+    if (context_->computeFeatures().bufferDeviceAddress) {
+        usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    }
+    if (context_->hasRayQuery()) {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
     // (Shared: async compute reads its parameters and uniforms from here too.)
     if (!context_->createBuffer(chunk.size, usage,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -344,7 +350,7 @@ UploadSlice VulkanFrames::allocUpload(VkDeviceSize size, VkDeviceSize alignment)
 }
 
 VkDescriptorPool VulkanFrames::createDescriptorPool() {
-    const VkDescriptorPoolSize sizes[] = {
+    std::vector<VkDescriptorPoolSize> sizes = {
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kDescriptorSetsPerPool * 4},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kDescriptorSetsPerPool * 2},
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kDescriptorSetsPerPool},
@@ -355,11 +361,14 @@ VkDescriptorPool VulkanFrames::createDescriptorPool() {
         {VK_DESCRIPTOR_TYPE_SAMPLER, kDescriptorSetsPerPool * 6},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kDescriptorSetsPerPool / 2},
     };
+    if (context_->hasRayQuery()) {
+        sizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kDescriptorSetsPerPool});
+    }
     VkDescriptorPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     info.maxSets = kDescriptorSetsPerPool;
-    info.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
-    info.pPoolSizes = sizes;
+    info.poolSizeCount = static_cast<uint32_t>(sizes.size());
+    info.pPoolSizes = sizes.data();
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(context_->device(), &info, nullptr, &pool) != VK_SUCCESS) {
         LOG_ERROR("VulkanFrames: failed to create a frame descriptor pool");
