@@ -1,4 +1,5 @@
 #include "render/vulkan_queue.h"
+#include "render/vulkan_debug.h"
 #include "util/log.h"
 #include "util/page_pump.h"
 
@@ -150,14 +151,15 @@ void VulkanQueue::shutdown() {
 void VulkanQueue::noteFailure(const char* where, VkResult res) {
     if (res == VK_ERROR_DEVICE_LOST) {
         if (!deviceLost_.exchange(true, std::memory_order_relaxed)) {
-            // The driver's reason is not in the VkResult. Seen: a submission
+            // The driver's reason is not in the VkResult (deviceFault has
+            // what it will say). Seen: a submission
             // run past the OS's GPU watchdog (about 2 s on Windows), and on
             // macOS the GPU out of memory (MoltenVK logs "[mvk-error] ...
             // kIOGPUCommandBufferCallbackErrorOutOfMemory"), several games on
             // one 16 GB Mac.
             LOG_ERROR("VulkanQueue: device lost (VK_ERROR_DEVICE_LOST) in %s "
-                      "(a submission ran past the GPU watchdog, or GPU memory ran out)",
-                      where);
+                      "(a submission ran past the GPU watchdog, or GPU memory ran out)%s",
+                      where, deviceFault(device_).c_str());
         }
         return;
     }

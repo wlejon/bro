@@ -696,6 +696,18 @@ bool VulkanContext::createLogicalDevice() {
             chain = clockFeatures.pNext;
         }
     }
+    // What the driver knows of why a device was lost (vulkan_debug.h's deviceFault).
+    VkPhysicalDeviceFaultFeaturesEXT faultFeatures{};
+    faultFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    if (hasExtension(availExts, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
+        probe(faultFeatures);
+        faultFeatures.deviceFaultVendorBinary = VK_FALSE;
+        if (faultFeatures.deviceFault) {
+            enabledExtensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+        } else {
+            chain = faultFeatures.pNext;
+        }
+    }
     computeFeatures_ = compute;
     // Buffer memory carries device addresses, so any buffer made with
     // VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT has one.

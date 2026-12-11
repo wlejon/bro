@@ -2,6 +2,7 @@
 #include "util/log.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -152,6 +153,51 @@ void populateDebugMessengerCreateInfo(VkDebugUtilsMessengerCreateInfoEXT& create
                              VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                              VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
     createInfo.pfnUserCallback = debugCallback;
+}
+
+std::string deviceFault(VkDevice device) {
+    // (Null where the extension is not enabled.)
+    const auto get = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
+        vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT"));
+    if (!get) return {};
+    VkDeviceFaultCountsEXT counts{};
+    counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
+    if (get(device, &counts, nullptr) != VK_SUCCESS) return {};
+    std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
+    VkDeviceFaultInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+    info.pAddressInfos = addresses.data();
+    info.pVendorInfos = vendor.data();
+    counts.vendorBinarySize = 0;
+    const VkResult res = get(device, &counts, &info);
+    if (res != VK_SUCCESS && res != VK_INCOMPLETE) return {};
+    std::string out = std::string(": the driver says \"") + info.description + "\"";
+    char buf[160];
+    for (uint32_t i = 0; i < counts.addressInfoCount; ++i) {
+        const VkDeviceFaultAddressInfoEXT& a = addresses[i];
+        const char* how = "an address";
+        switch (a.addressType) {
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT: how = "a bad read"; break;
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_WRITE_INVALID_EXT: how = "a bad write"; break;
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_EXECUTE_INVALID_EXT: how = "a bad instruction fetch"; break;
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_UNKNOWN_EXT: how = "an instruction"; break;
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT: how = "a bad instruction"; break;
+            case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_FAULT_EXT: how = "the instruction at fault"; break;
+            default: break;
+        }
+        std::snprintf(buf, sizeof buf, "; %s at 0x%llx (within %llu bytes)", how,
+                      static_cast<unsigned long long>(a.reportedAddress),
+                      static_cast<unsigned long long>(a.addressPrecision));
+        out += buf;
+    }
+    for (uint32_t i = 0; i < counts.vendorInfoCount; ++i) {
+        std::snprintf(buf, sizeof buf, " (code 0x%llx, data 0x%llx)",
+                      static_cast<unsigned long long>(vendor[i].vendorFaultCode),
+                      static_cast<unsigned long long>(vendor[i].vendorFaultData));
+        out += std::string("; ") + vendor[i].description + buf;
+    }
+    return out;
 }
 
 VkResult createDebugUtilsMessenger(VkInstance instance,

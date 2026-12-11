@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace bro::render {
@@ -36,6 +37,11 @@ uint32_t vulkanValidationErrorCount();
 /// counted here instead, so a tree can carry a burn-down list of errors owned
 /// elsewhere without them failing every test.
 uint32_t vulkanKnownValidationErrorCount();
+
+/// What the driver says of why `device` was lost (VK_EXT_device_fault): its
+/// own words and the addresses that faulted, how each was touched, as ": ..."
+/// to go after a message. Empty where it says nothing or cannot.
+std::string deviceFault(VkDevice device);
 
 /// Standard debug callback for Vulkan validation and performance warnings.
 VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
