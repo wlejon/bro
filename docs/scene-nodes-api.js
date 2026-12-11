@@ -904,7 +904,7 @@ class SceneNode {
    * slices one after another (whole slots only, no sub-rectangles). With `depth` in
    * its place the slices are the z of a 3D texture for a
    * `texture3d<vec4<f32>>`, filtered across them by the hardware (one fetch
-   * for a tiling 3D field), never mipmapped, written whole. A data array
+   * for a tiling 3D field), its mips halved in z too, written whole. A data array
    * shorter than the extent is a RangeError; `layers` and `depth` together a
    * TypeError. `format` ('float32' by default, 'unorm8', 'unorm16' or
    * 'float16') is how the slot keeps the floats given, converted at upload
@@ -925,7 +925,7 @@ class SceneNode {
    * (`custom::linear`, `custom::repeat`, `custom::repeat_s`, `custom::nearest`)
    * instead of four buffer loads and their mixes. The copy is made once a
    * render however many nodes are given the same buffer the same way. With
-   * `mipmap` (plain and `layers` slots) each copy is followed by its mip
+   * `mipmap` each copy is followed by its mip
    * chain, so a field seen far off or at a slant is averaged rather than
    * shimmering; keep squares beside the values and the chain holds their
    * variance too. `format` is how a channel is
@@ -940,7 +940,7 @@ class SceneNode {
    * logs the parts it rewrites, as a tile cache's layer pools do (one part a
    * slot, bro.tiles), has only those parts copied after the first. A buffer
    * smaller than the texels is a RangeError, as is an atlas below 1 or one
-   * above 1 without `layers`, and `mipmap` with `depth` or an atlas. Returns
+   * above 1 without `layers`, and `mipmap` with an atlas. Returns
    * the node.
    *
    * @param {string} name

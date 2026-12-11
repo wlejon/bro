@@ -295,7 +295,6 @@ bool MeshNode::setCustomShaderTextureArray(const std::string& name,
                                            bool repeat, bool clampT, bool volume) {
     const bool release = (width <= 0 || height <= 0 || layers <= 0);
     if (!release && (channels < 1 || channels > 4)) return false;
-    if (volume) mipmap = false;
     for (auto it = userTextures_.begin(); it != userTextures_.end(); ++it) {
         UserTexture& t = *it;
         if (t.name != name) continue;
@@ -410,7 +409,7 @@ bool MeshNode::setCustomShaderTextureBuffer(const std::string& name, int width, 
     }
     if (channels != 1 && channels != 2 && channels != 4) return false;
     if (atlas < 1 || (atlas > 1 && (volume || layers <= 0))) return false;
-    if (mipmap && (volume || atlas > 1)) return false;
+    if (mipmap && atlas > 1) return false;
     const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) *
                            static_cast<uint64_t>(std::max(layers, 1)) * static_cast<uint64_t>(channels) *
                            static_cast<uint64_t>(encodingBytes(encoding));

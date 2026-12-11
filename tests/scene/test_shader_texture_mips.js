@@ -17,7 +17,8 @@
 //   (e) `buffer` makes a KernelBuffer the texels, copied every frame
 //       (MeshNode::setCustomShaderTextureBuffer), as floats or `format`
 //       'unorm16', with a mip chain remade after each copy (`mipmap`).
-//   (f) `depth` makes a slot a texture3d, filtered across its z slices.
+//   (f) `depth` makes a slot a texture3d, filtered across its z slices,
+//       its mips (`mipmap`) halved in z too.
 //   (g) `format` keeps a data slot's floats as unorm8 / unorm16 / float16.
 //   (h) `custom::surface_repeat` filters along a slant.
 
@@ -511,10 +512,6 @@ if (!boot.scene) {
         quad.setPosition(-40, 0, 0);
         twin.setPosition(0, 0, 0);
         assert(level(twin, 3, 1) > 245, 'a second node reads the same buffer');
-        threw = false;
-        try { quad.setShaderTexture('field', { ...slot, layers: undefined, depth: L }); }
-        catch (e) { threw = e instanceof RangeError; }
-        assert(threw, 'mipmap with depth on a buffer is a RangeError');
 
         dropScene(s);
     }
@@ -538,6 +535,7 @@ if (!boot.scene) {
                 struct Params {
                     at: vec3<f32>,
                     rep: f32,
+                    lod: f32,
                 }
                 @binding(4, 0) var params: uniform<Params>;
                 @binding(4, 1) var vol: texture3d<vec4<f32>>;
@@ -547,12 +545,12 @@ if (!boot.scene) {
                     out.metallic  = 0.0;
                     out.roughness = 1.0;
                     let r = select(params.rep > 0.5,
-                                   vol.sample_lod(custom::repeat, params.at, 0.0).x,
-                                   vol.sample_lod(custom::linear, params.at, 0.0).x);
+                                   vol.sample_lod(custom::repeat, params.at, params.lod).x,
+                                   vol.sample_lod(custom::linear, params.at, params.lod).x);
                     out.emissive  = vec3<f32>(r);
                     return out;
                 }`,
-            uniforms: { at: [0.5, 0.5, 0.5], rep: 0 },
+            uniforms: { at: [0.5, 0.5, 0.5], rep: 0, lod: 0 },
         });
         const at = (z) => {
             quad.setShaderUniform('at', [0.5, 0.5, z]);
@@ -576,6 +574,15 @@ if (!boot.scene) {
             quad.setShaderUniform('rep', 1);
             const wrapped = at(1 + 0.5 / D);
             assert(Math.abs(wrapped - 63.75) < 6, `${source}: with repeat z past 1 wraps onto slice 0 (${wrapped.toFixed(1)})`);
+            // With `mipmap` each level is halved in z too: the first is the mean of pairs of slices, the last of all.
+            quad.setShaderTexture('vol', { width: N, height: N, depth: D, mipmap: true, ...opts });
+            quad.setShaderUniform('rep', 0);
+            for (const [lod, z, want] of [[0, sliceZ(0), 0.25], [1, 0.25, 0.375], [1, 0.75, 0.875], [2, 0.1, 0.625]]) {
+                quad.setShaderUniform('lod', lod);
+                const v = at(z);
+                assert(Math.abs(v - 255 * want) < 6, `${source}: level ${lod} at z ${z} is the mean of its slices (${v.toFixed(1)})`);
+            }
+            quad.setShaderUniform('lod', 0);
         }
 
         let threw = null;

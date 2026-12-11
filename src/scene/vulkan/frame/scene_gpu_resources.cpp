@@ -90,8 +90,8 @@ std::vector<PackedVertex> packVertices(const bromesh::MeshData& mesh) {
     return out;
 }
 
-uint32_t mipCount(int w, int h) {
-    return static_cast<uint32_t>(std::floor(std::log2(std::max(w, h)))) + 1;
+uint32_t mipCount(int w, int h, int d) {
+    return static_cast<uint32_t>(std::floor(std::log2(std::max({w, h, d})))) + 1;
 }
 
 }  // namespace
@@ -393,7 +393,7 @@ bool SceneGpuResources::createUserTexture(MeshNode::UserTexture& tex, UserTextur
             return false;
         }
     }
-    const uint32_t mips = tex.mipmap ? mipCount(tex.w, tex.h) : 1;
+    const uint32_t mips = tex.mipmap ? mipCount(tex.w, tex.h, tex.volume ? tex.layers : 1) : 1;
 
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT;
     if (mips > 1) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -596,8 +596,9 @@ const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTe
         ImageRegion region;
         region.layer = static_cast<uint32_t>(slice.layer);
         const size_t count = static_cast<size_t>(tex.w) * tex.h;
+        // (A 3D slot's mips are of all its slices: made once, after the last.)
         allocator_.uploadImage(entry.image, staged(slice.data.data(), count), count * entry.texelBytes, region,
-                               tex.mipmap);
+                               tex.mipmap && (!tex.volume || &slice == &tex.sliceUpdates.back()));
     }
     tex.sliceUpdates.clear();
     return &entry.image;

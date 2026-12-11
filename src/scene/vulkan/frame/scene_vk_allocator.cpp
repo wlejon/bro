@@ -245,7 +245,8 @@ bool SceneVkAllocator::uploadImage(SceneVkImage& image, const void* data, VkDevi
 
     if (mips) {
         generateMipmaps(cmd, image.image, image.format, static_cast<int32_t>(image.width),
-                        static_cast<int32_t>(image.height), image.mipLevels, region.layer, region.layerCount);
+                        static_cast<int32_t>(image.height), image.mipLevels, dst.baseArrayLayer, dst.layerCount,
+                        static_cast<int32_t>(image.depth));
     } else {
         render::cmdTransitionImage(cmd, image.image, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -274,7 +275,8 @@ void SceneVkAllocator::copyBufferToImageRegions(SceneVkImage& image, VkBuffer so
                            static_cast<uint32_t>(regions.size()), regions.data());
     if (image.mipLevels > 1) {
         generateMipmaps(cmd, image.image, image.format, static_cast<int32_t>(image.width),
-                        static_cast<int32_t>(image.height), image.mipLevels, 0, image.arrayLayers);
+                        static_cast<int32_t>(image.height), image.mipLevels, 0, image.arrayLayers,
+                        static_cast<int32_t>(image.depth));
     } else {
         render::cmdTransitionImage(cmd, image.image, whole, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -489,7 +491,7 @@ bool SceneVkAllocator::createTexture3D(const void* voxelData, uint32_t size, VkF
 
 void SceneVkAllocator::generateMipmaps(VkCommandBuffer cmd, VkImage image, VkFormat format,
                                       int32_t texWidth, int32_t texHeight, uint32_t mipLevels,
-                                      uint32_t baseArrayLayer, uint32_t layerCount) {
+                                      uint32_t baseArrayLayer, uint32_t layerCount, int32_t depth) {
     VkFormatProperties props;
     vkGetPhysicalDeviceFormatProperties(device_.physicalDevice(), format, &props);
     const VkFilter filter = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
@@ -505,11 +507,12 @@ void SceneVkAllocator::generateMipmaps(VkCommandBuffer cmd, VkImage image, VkFor
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkImageBlit blit{};
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i - 1, baseArrayLayer, layerCount};
-        blit.srcOffsets[1] = {mipWidth, mipHeight, 1};
+        blit.srcOffsets[1] = {mipWidth, mipHeight, depth};
         mipWidth = std::max(1, mipWidth / 2);
         mipHeight = std::max(1, mipHeight / 2);
+        depth = std::max(1, depth / 2);
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, baseArrayLayer, layerCount};
-        blit.dstOffsets[1] = {mipWidth, mipHeight, 1};
+        blit.dstOffsets[1] = {mipWidth, mipHeight, depth};
         vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
         render::cmdTransitionImage(cmd, image, level(i - 1), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,

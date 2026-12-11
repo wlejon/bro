@@ -141,7 +141,7 @@ public:
     /// `region` of mip 0 of a sampled image; with `regenerateMips` the rest of
     /// the mip chain of those layers is rebuilt from it. The image is
     /// sampleable afterwards. Of a 3D image, the region's layers are z
-    /// slices.
+    /// slices, and the mips the whole image's.
     bool uploadImage(SceneVkImage& image, const void* data, VkDeviceSize size,
                      const ImageRegion& region = {}, bool regenerateMips = false);
     /// Record a copy of mip 0 of every layer of a sampled image from the
@@ -165,10 +165,10 @@ public:
 
     /// Build mips 1..mipLevels-1 of the given layers from mip 0. Every level
     /// must be in TRANSFER_DST_OPTIMAL (mip 0 holding the source); all end in
-    /// SHADER_READ_ONLY_OPTIMAL.
+    /// SHADER_READ_ONLY_OPTIMAL. `depth`: a 3D image's, halved with the rest.
     void generateMipmaps(VkCommandBuffer cmd, VkImage image, VkFormat format,
                          int32_t texWidth, int32_t texHeight, uint32_t mipLevels,
-                         uint32_t baseArrayLayer = 0, uint32_t layerCount = 1);
+                         uint32_t baseArrayLayer = 0, uint32_t layerCount = 1, int32_t depth = 1);
 
     SceneVkAllocatorStats stats() const;
 

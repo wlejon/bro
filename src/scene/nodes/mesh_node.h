@@ -576,7 +576,7 @@ public:
     /// reallocates and zeroes. `repeat` repeats in S, and in T too unless
     /// `clampT`. A mipmapped slot regenerates the chain of each written slice.
     /// `volume`: the slices are the z of a 3D texture read through a
-    /// sampler3D (`repeat` in z too; never mipmapped). Same budget rule as
+    /// sampler3D (`repeat` in z too, and its mips halve z too). Same budget rule as
     /// setCustomShaderTexture: false only when a NEW name would exceed
     /// maxUserTextures().
     bool setCustomShaderTextureArray(const std::string& name, int width,
@@ -611,7 +611,7 @@ public:
     /// (UserTexture::Encoding). `atlas` > 1 packs atlas x atlas of the
     /// layers into each layer of the image (UserTexture::atlas; not with
     /// `volume`). `mipmap`: the copy is followed by its mip chain, sampled
-    /// trilinearly (not with `volume` or an atlas). Slots given the same
+    /// trilinearly (not with an atlas). Slots given the same
     /// buffer the same way, of one node or of many, read one image.
     bool setCustomShaderTextureBuffer(const std::string& name, int width, int height, int layers,
                                       int channels, std::shared_ptr<render::ComputeBuffer> source,
