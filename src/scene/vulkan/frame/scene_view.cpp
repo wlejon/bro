@@ -136,6 +136,8 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
         cam.windGust[1] = wf.invAlong;
         cam.windGust[2] = wf.invAcross;
         cam.windGust[3] = fog->wetness();
+        cam.snow[0] = fog->snowCover();
+        cam.snow[1] = fog->snowRise();
     }
     return cam;
 }

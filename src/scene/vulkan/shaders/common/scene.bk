@@ -30,6 +30,7 @@ pub struct Camera {
     // speed (m/s).
     wind_field: vec4<f32>,
     wind_gust: vec4<f32>,    // x: gust amount, y: 1 / band length along the wind, z: 1 / across it, w: how wet the scene is
+    snow: vec4<f32>,         // x: how deep snow lies at y 0 (0..1, or below 0), y: how much deeper for each unit up
     // x: the render's index mod 65536, for noise that changes every render
     // (a volume's jitter, which the volumes' reconstruction averages).
     // y: the debug view shown (scene/debug_views.h), 0 for none.
@@ -178,6 +179,12 @@ pub fn wind_cycles(hz: f32) -> f32 {
 // How wet the scene is, 0 dry to 1 rained on (scene.setWetness).
 pub fn wetness() -> f32 {
     return camera.wind_gust.w;
+}
+
+// How deep snow lies on what is level and open at height `y` (the world's, not
+// the eye's), 0 none to 1 thick on it all (scene.setSnow).
+pub fn snow(y: f32) -> f32 {
+    return clamp(camera.snow.x + camera.snow.y * y, 0.0, 1.0);
 }
 
 pub fn wind_gust_at(xz: vec2<f32>) -> f32 {

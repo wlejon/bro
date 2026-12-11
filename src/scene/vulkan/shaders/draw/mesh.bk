@@ -133,6 +133,9 @@ pub struct Surface {
     // Its emissive is light it sends on (> 0.5), a glint of the sun's or the
     // sky's, and not its own: the bounce light does not keep it.
     glint: f32,
+    // How much of the snow there is (scene.setSnow) lies on it: 1 as deep as
+    // on the ground, 0 none (what is warm, moves, or holds none).
+    snow: f32,
 }
 
 pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
@@ -154,6 +157,7 @@ pub fn debug(s: Surface, rgb: vec3<f32>) -> Surface {
         subsurface: s.subsurface,
         specular: s.specular,
         glint: s.glint,
+        snow: s.snow,
     };
 }
 
@@ -543,6 +547,7 @@ pub fn prepare_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, i
         subsurface: push.extra.y,
         specular: 1.0,
         glint: 0.0,
+        snow: 1.0,
     };
 }
 
@@ -591,6 +596,7 @@ pub fn shade_veg_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>,
         subsurface: s0.subsurface,
         specular: s0.specular,
         glint: s0.glint,
+        snow: s0.snow,
     };
 }
 
@@ -682,7 +688,7 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
         alpha = 0.0;
     }
     let sky_n = dot(s_in.sky_normal, s_in.sky_normal) > 0.0001 ? normalize(s_in.sky_normal) : n;
-    return gbuffer::encode(gbuffer::Surface {
+    return gbuffer::encode(gbuffer::snowed(gbuffer::Surface {
         emissive: select(unlit, s_in.base_color, s_in.emissive),
         alpha: alpha,
         base_color: select(unlit, vec3<f32>(0.0), s_in.base_color),
@@ -699,7 +705,7 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
         specular: clamp(s_in.specular, 0.0, 1.0),
         shade: clamp(shade, 0.0, 1.0),
         flags: gflags,
-    });
+    }, world_pos, geom_n, s_in.snow));
 }
 
 pub struct BarkSurface {
@@ -740,6 +746,7 @@ pub fn bark_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_u
         subsurface: s0.subsurface,
         specular: s0.specular,
         glint: s0.glint,
+        snow: s0.snow,
     };
     return BarkSurface { s: s, ao: veg_ao };
 }

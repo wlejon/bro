@@ -207,7 +207,7 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
     let cpos = scene::clip(best.pos);
     let z = clamp(cpos.z / max(cpos.w, 1e-6), 0.0, 1.0);
     return VoxelFragOut {
-        g: gbuffer::encode(gbuffer::Surface {
+        g: gbuffer::encode(gbuffer::snowed(gbuffer::Surface {
             emissive: best.color * best.emissive,
             alpha: 1.0,
             base_color: best.color,
@@ -224,7 +224,7 @@ fn shade_voxeldag(ri: u32, bend: vec4<f32>) -> VoxelFragOut {
             subsurface: foliage ? 0.5 : 0.0,
             shade: 1.0,
             flags: flags,
-        }),
+        }, best.pos, best.normal, 1.0)),
         depth: z,
     };
 }

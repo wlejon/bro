@@ -849,6 +849,25 @@ class SceneGraph {
   setWetness(amount) {}
 
   /**
+   * How deep snow lies on everything lit in the scene, as wetness is: 0
+   * (none, the default) to 1 (thick on it all), at y 0, and `rise` more for
+   * each unit up, so that a cover below 0 with a rise is a snowline. It comes
+   * down in patches on what is level first, then lies on all that faces up
+   * and has the sky over it (the surface's `sky_visibility`), over the
+   * surface's own relief: pale, matt and soft, its crystals glinting by the
+   * eye. It has no thickness of its own. A hook reads how deep it is at a
+   * height as `scene::snow(y)`, to bury what lies under it or raise the
+   * ground, and says by `s.snow` (1) how much of it lies on its surface.
+   *
+   * @example
+   *   scene.setSnow(1);             // midwinter
+   *   scene.setSnow(-0.6, 0.02);    // on the tops alone, from y 30 up
+   * @param {number} cover
+   * @param {number} [rise=0]
+   */
+  setSnow(cover, rise) {}
+
+  /**
    * The wind field at a world point now, as the vegetation shaders evaluate
    * it (the same brokernel source, run on the CPU), so a script can make
    * particles, flags or sounds follow the gust that is bending the trees.

@@ -107,6 +107,78 @@ pub fn metallic_of(x: f32, flags: u32) -> f32 {
     return select((flags & DULL) != 0u, 0.0, x);
 }
 
+// A number in [0, 1) for a cell of the world, and value noise over them.
+fn cell_number(c: vec3<f32>) -> f32 {
+    let q = vec3<i32>(c.x as i32, c.y as i32, c.z as i32);
+    var h: u32 = (bitcast<u32>(q.x) * 73856093u) ^ (bitcast<u32>(q.y) * 19349663u) ^ (bitcast<u32>(q.z) * 83492791u);
+    h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
+    return ((h ^ (h >> 15u)) & 0xFFFFu) as f32 * (1.0 / 65536.0);
+}
+
+fn drifts(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (vec2<f32>(3.0) - 2.0 * f);
+    let a = cell_number(vec3<f32>(i.x, 0.0, i.y));
+    let b = cell_number(vec3<f32>(i.x + 1.0, 0.0, i.y));
+    let c = cell_number(vec3<f32>(i.x, 0.0, i.y + 1.0));
+    let d = cell_number(vec3<f32>(i.x + 1.0, 0.0, i.y + 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// `s` at camera-relative `pos`, its geometry facing `faces`, under the snow
+// there is there (scene::snow), `hold` of it: on what is level first, in
+// patches, then on all that faces up and has the sky over it. It lies over a
+// surface's own relief, soft, matt and pale, and by the eye its crystals
+// catch the sun one at a time.
+pub fn snowed(s: Surface, pos: vec3<f32>, faces: vec3<f32>, hold: f32) -> Surface {
+    let at = pos + scene::camera.eye_world.xyz;
+    let deep = scene::snow(at.y) * hold;
+    if (deep <= 0.0 || (s.flags & (UNLIT | FINAL)) != 0u) {
+        return s;
+    }
+    let dist = length(pos);
+    let broad = drifts(at.xz * 0.9) * 0.6 + drifts(at.xz * 3.7 + 11.3) * 0.4;
+    // (No finer than a pixel sees.)
+    let near = 1.0 - smoothstep(8.0, 30.0, dist);
+    let fine = mix(0.5, drifts(at.xz * 23.0 + at.y * 9.0), near);
+    let need = mix(1.16, 0.2, sqrt(deep));
+    let lies = s.normal.y + 0.5 * (broad - 0.5) + 0.22 * (fine - 0.5);
+    let k = smoothstep(need - 0.12, need + 0.1, lies) * smoothstep(0.02, 0.25, s.sky_visibility);
+    if (k <= 0.0) {
+        return s;
+    }
+    var out = s;
+    let faced = select(dot(faces, s.normal) < 0.0, -faces, faces);
+    let lump = vec3<f32>(drifts(at.xz * 2.3 + 5.1) - 0.5, 0.0, drifts(at.zx * 2.3 + 8.7) - 0.5) * 0.22;
+    out.normal = normalize(mix(s.normal, normalize(faced + vec3<f32>(0.0, 0.35, 0.0) + lump), 0.8 * k));
+    out.sky_normal = normalize(mix(s.sky_normal, out.normal, k) + vec3<f32>(0.0, 1e-4, 0.0));
+    out.base_color = mix(s.base_color, vec3<f32>(0.83, 0.85, 0.87), k);
+    out.emissive = s.emissive * (1.0 - k);
+    out.metallic = s.metallic * (1.0 - k);
+    out.roughness = mix(s.roughness, 0.75, k);
+    out.specular = mix(s.specular, 0.35, k);
+    out.subsurface = s.subsurface * (1.0 - 0.7 * k);
+    let close = k * (1.0 - smoothstep(3.0, 9.0, dist));
+    if (close > 0.2) {
+        // A crystal to a cell of 4 mm, or as many pixels as see it: one in
+        // some hundreds is turned to send the sun to the eye.
+        let grain = max(0.004, 0.0016 * dist);
+        let cell = floor(at / grain);
+        let own = cell_number(cell);
+        let view = pos * (1.0 / max(dist, 1e-4));
+        let turned = fract(own * 61.0 + dot(view, vec3<f32>(9.1, 14.3, 7.7)));
+        let lit = max(dot(out.normal, lighting::to_sun()), 0.0);
+        let caught = smoothstep(0.994, 1.0, turned) * close * lit * s.sun_visibility;
+        if (caught > 0.0) {
+            out.emissive += lighting::sun_light(pos) * lighting::surface_sun_shadow(pos, dist, out.normal, false).s * (0.55 * caught);
+            out.flags = out.flags | GLINT;
+        }
+    }
+    return out;
+}
+
 pub fn encode(s: Surface) -> Out {
     let dull = s.metallic <= 0.0 && s.specular < 1.0;
     let n = oct_encode(s.normal);

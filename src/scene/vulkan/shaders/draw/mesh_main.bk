@@ -769,6 +769,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
         subsurface: s.subsurface,
         specular: s.specular,
         glint: s.glint,
+        snow: s.snow,
     };
 }
 

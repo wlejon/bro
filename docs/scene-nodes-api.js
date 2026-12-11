@@ -725,7 +725,8 @@ class SceneNode {
    * own, such as the sun and sky a hook draws in a dewdrop. The bounce light
    * (setBounce) keeps what it has seen a surface emit, out of view too, so
    * without it a lawn that glinted in the morning lights what is about it at
-   * night.
+   * night. `s.snow` (1) is how much of the scene's snow (setSnow) lies on the
+   * surface: 0 for what is warm, or moves, or holds none.
    *
    * `opacity` is what the shadow of a mesh or instanced mesh with an
    * `alphaCutoff` is cut by: run over the shadow map's texels, cast where it

@@ -2881,6 +2881,7 @@ declare class SceneGraph {
   setSSAO(...args: any[]): any;
   setSSR(...args: any[]): any;
   setShadowQuality(...args: any[]): any;
+  setSnow(...args: any[]): any;
   setStarfield(...args: any[]): any;
   setTemporalAA(...args: any[]): any;
   setTiltShift(...args: any[]): any;

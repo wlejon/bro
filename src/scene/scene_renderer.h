@@ -465,6 +465,12 @@ public:
     /// wetted; the camera block's windGust.w).
     void setWetness(float amount) { wetness_ = std::clamp(amount, 0.0f, 1.0f); }
     float wetness() const { return wetness_; }
+    /// How deep snow lies on what is level and open at y 0, 0 none to 1
+    /// thick on it all (below 0: none till higher up), and how much deeper
+    /// for each unit up (common/gbuffer.bk's snowed; the camera block's snow).
+    void setSnow(float cover, float rise) { snow_[0] = cover; snow_[1] = rise; }
+    float snowCover() const { return snow_[0]; }
+    float snowRise() const { return snow_[1]; }
     /// How far a plant `height` tall (node units) under `world` can sway:
     /// the culling pad of a node carrying vegetation records (0 in a calm).
     float vegetationReach(float height, const bromath::Mat4& world) const;
@@ -748,6 +754,7 @@ private:
     double windTime_ = 0.0;   // double: the oscillators' phases stay exact after hours
     WindFieldParams windField_;
     float wetness_ = 0.0f;
+    float snow_[2] = {0.0f, 0.0f};   // setSnow: cover, rise
 
     // Editor affordance: render a marker icon per LightNode and include
     // them in raycast results.
