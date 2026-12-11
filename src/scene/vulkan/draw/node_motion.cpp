@@ -22,7 +22,23 @@ void NodeMotion::prune(uint32_t render) {
     if (render - pruned_ < kPruneEvery) return;
     for (auto* held : {&records_, &rows_})
         std::erase_if(*held, [&](const auto& r) { return render - r.second.render > 1; });
+    std::erase_if(written_, [&](const auto& r) { return render - r.second.render > 1; });
     pruned_ = render;
+}
+
+const render::ComputeBuffer* NodeMotion::note(const SceneFrame& frame, uint32_t nodeId,
+                                              const std::shared_ptr<render::ComputeBuffer>& rows, size_t count) {
+    const uint32_t render = frame.view.frameIndex;
+    prune(render);
+    Written& rec = written_[nodeId];
+    if (!rec.now || rec.render != render) {
+        const bool known = rec.now && render - rec.render == 1 && rec.count == count && rec.now != rows;
+        rec.then = known ? std::move(rec.now) : nullptr;
+        rec.now = rows;
+        rec.count = count;
+        rec.render = render;
+    }
+    return rec.then.get();
 }
 
 bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then) {

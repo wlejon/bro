@@ -386,6 +386,8 @@ public:
     /// Instance i is the same thing from one setInstances to the next (a bird
     /// of a flock, not the i-th nearest tile): temporal antialiasing follows
     /// each by its matrix and colour record from where the last render had it.
+    /// Rows a kernel writes are followed from one buffer to the next: it
+    /// writes two by turns.
     void setFollowInstances(bool b) { followInstances_ = b; }
     bool followInstances() const { return followInstances_; }
 

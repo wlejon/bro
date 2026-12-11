@@ -582,7 +582,10 @@ class SceneNode {
    *  it, by its matrix and, through a hook's `vertex`, by its colour record (a
    *  wing's beat kept there), so it stays sharp as it goes. Keep each at its
    *  own index: one not to be seen has a scale of 0, and as many rows as last
-   *  time. Off by default; rows a kernel writes are not followed.
+   *  time. Rows a kernel writes (`setInstanceRows`) are followed from the
+   *  buffer last drawn to the one drawn now, so the kernel writes two by turns
+   *  and each is set as it is written; one buffer written over is not followed.
+   *  Off by default.
    * @type {boolean}
    */
   followInstances;

@@ -229,6 +229,17 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     console.log(`moving lines: ${blended} apart on a blended sheet, ${kept} on an instance followed, ${loose} not, ${posed} on one its hook poses`);
     assert(blended > lost + 30, `a blended sheet is followed (${blended} against ${lost})`);
     assert(kept > loose + 30 && posed > loose + 30, `so is an instance, if asked (${kept}, ${posed} against ${loose})`);
+    // Rows in a kernel's buffers, two by turns.
+    const held = [0, 1].map(() => bro.kernel.createBuffer(64));
+    let turn = 0;
+    const written = contrast(still, instance(true), (sheet, x) => {
+        turn ^= 1;
+        held[turn].write(rows(x));
+        sheet.setInstanceRows(held[turn], 1);
+        sheet.setCullBounds([-20, -20, -20], [20, 20, 20]);
+    });
+    console.log(`moving lines: ${written} apart on an instance followed from buffer to buffer`);
+    assert(written > loose + 30, `and one whose rows are in kernels' buffers (${written} against ${loose})`);
     const one_ = instance(true)();
     assert(one_.followInstances === true, 'it reads back');
     one_.visible = false;
