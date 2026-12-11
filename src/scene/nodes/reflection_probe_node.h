@@ -20,7 +20,8 @@ namespace bro::scene {
 ///
 /// Application is per-draw: a mesh whose bounds center lies inside the box
 /// samples this probe's prefiltered chain instead of the global IBL specular
-/// (where boxes overlap, the highest priority wins, then the smaller box),
+/// (where boxes overlap, the highest priority wins, then the box holding the
+/// most of the mesh, then the smaller box),
 /// parallax-corrected against the box when boxProjection is on, fading back
 /// to the global environment over the `interior` margin near the box faces.
 /// Specular only — diffuse ambient stays global (irradiance or flat ambient),
@@ -71,8 +72,8 @@ public:
     float interior() const { return interior_; }
 
     /// Selection priority. A mesh binds the highest-priority probe whose box
-    /// contains its bounds center; ties go to the smallest volume (the more
-    /// local probe).
+    /// contains its bounds center; ties go to the box that holds the most of
+    /// the bounds, then to the smallest volume (the more local probe).
     void setPriority(int p) { priority_ = p; }
     int priority() const { return priority_; }
 

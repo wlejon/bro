@@ -332,19 +332,34 @@ void PassReflectionProbe::assign(SceneFrame& frame) {
         return a.volume < b.volume;
     });
 
-    // The first box holding `center`, or null.
-    auto probeAt = [&](const bromath::Vec3& c) -> const ProbeLighting* {
+    // Of the highest priority's boxes that hold the draw's centre, the one
+    // that holds the most of its bounds (a mesh from floor to ceiling is not
+    // a small box's whose middle is at its middle), or null.
+    auto probeFor = [&](const MeshDraw& draw) -> const ProbeLighting* {
+        const bromath::Vec3 c = draw.center;
+        const bromath::Vec3 e = draw.hasBounds ? (draw.bounds.max - draw.bounds.min) * 0.5f : bromath::Vec3{0, 0, 0};
+        const Volume* best = nullptr;
+        float most = 0.0f;
         for (const Volume& v : volumes) {
+            if (best && v.lighting.node->priority() != best->lighting.node->priority()) break;
             const bromath::Mat4& m = v.worldToLocal;
-            const float lx = m.at(0, 0) * c.x + m.at(0, 1) * c.y + m.at(0, 2) * c.z + m.at(0, 3);
-            const float ly = m.at(1, 0) * c.x + m.at(1, 1) * c.y + m.at(1, 2) * c.z + m.at(1, 3);
-            const float lz = m.at(2, 0) * c.x + m.at(2, 1) * c.y + m.at(2, 2) * c.z + m.at(2, 3);
-            if (std::fabs(lx) <= 0.5f && std::fabs(ly) <= 0.5f && std::fabs(lz) <= 0.5f) return &v.lighting;
+            float held = 1.0f;
+            for (int r = 0; r < 3 && held > 0.0f; ++r) {
+                const float at = m.at(r, 0) * c.x + m.at(r, 1) * c.y + m.at(r, 2) * c.z + m.at(r, 3);
+                const float reach = std::fabs(m.at(r, 0)) * e.x + std::fabs(m.at(r, 1)) * e.y + std::fabs(m.at(r, 2)) * e.z;
+                if (std::fabs(at) > 0.5f) held = 0.0f;
+                else if (reach > 1e-6f) held *= (std::min(at + reach, 0.5f) - std::max(at - reach, -0.5f)) / (2.0f * reach);
+            }
+            // (As good as the same: the smaller box, which came first.)
+            if (held > 0.0f && (!best || held > most * 1.02f)) {
+                best = &v;
+                most = held;
+            }
         }
-        return nullptr;
+        return best ? &best->lighting : nullptr;
     };
     for (MeshDraw& draw : frame.lists.meshes) {
-        const ProbeLighting* probe = probeAt(draw.center);
+        const ProbeLighting* probe = probeFor(draw);
         if (!probe) continue;
         const bool shaded = static_cast<uint32_t>(draw.push.pbrParams[3]) & mesh_flags::kShadeMap;
         draw.lightingSet = lightingSetFor(frame, probe, shaded ? &draw.shade : nullptr);

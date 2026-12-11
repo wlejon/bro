@@ -20,7 +20,8 @@
 // Application: every probe holding a capture gets a lighting set of its own —
 // the frame's lighting plus its box, intensity, blend margin and cube — and
 // each mesh draw takes the set of the highest-priority probe whose box
-// contains its bounds centre, ties to the smallest box (MeshDraw::lightingSet).
+// contains its bounds centre, ties to the box holding the most of its bounds,
+// then to the smallest (MeshDraw::lightingSet).
 // Runs after the frame uniforms (the base lighting set) and before anything
 // draws. Cubes are keyed by node id and dropped with their node.
 

@@ -1592,8 +1592,9 @@ class SceneNode {
 
   /**
    *  ReflectionProbe: where probe boxes overlap, a mesh takes the probe with
-   *  the highest priority whose box holds its bounds centre, ties going to
-   *  the smaller box. Default 0; undefined on other nodes.
+   *  the highest priority whose box holds its bounds centre; of those alike
+   *  in that, the one that holds the most of its bounds, then the smaller
+   *  box. Default 0; undefined on other nodes.
    * @type {number}
    */
   priority;
