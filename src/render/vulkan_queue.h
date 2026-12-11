@@ -83,7 +83,8 @@ public:
     VkResult submitForeign(uint32_t count, const VkSubmitInfo* batches, VkFence fence);
 
     /// Queue a present after everything queued so far. `onResult` (may be
-    /// empty) gets vkQueuePresentKHR's result, on the queue's thread. The
+    /// empty) gets vkQueuePresentKHR's result, on the queue's thread. Of what
+    /// `info` chains, a VkPresentIdKHR goes with it. The
     /// swapchains must not be used on the host (acquire, recreate) until
     /// waitPresented() returns. Returns VK_SUCCESS, or VK_ERROR_DEVICE_LOST.
     VkResult present(const VkPresentInfoKHR& info, std::function<void(VkResult)> onResult = {});
@@ -167,6 +168,7 @@ private:
         std::vector<VkSemaphore> presentWaits;
         std::vector<VkSwapchainKHR> swapchains;
         std::vector<uint32_t> imageIndices;
+        std::vector<uint64_t> presentIds;  // VK_KHR_present_id, one per swapchain, or none
         std::function<void(VkResult)> onPresent;
     };
 

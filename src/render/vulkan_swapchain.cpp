@@ -481,8 +481,9 @@ void VulkanSwapchain::pollCompletedPresents() {
     }
 }
 
+// (Those acquire() found: between frames a present may still be on the queue's
+// thread, which then has the swapchain to itself.)
 std::vector<VulkanSwapchain::CompletedPresent> VulkanSwapchain::takeCompletedPresents() {
-    pollCompletedPresents();
     std::vector<CompletedPresent> out;
     out.swap(completedPresents_);
     return out;

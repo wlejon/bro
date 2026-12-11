@@ -220,9 +220,18 @@ VkResult VulkanQueue::submitForeign(uint32_t count, const VkSubmitInfo* batches,
 
 VkResult VulkanQueue::present(const VkPresentInfoKHR& info, std::function<void(VkResult)> onResult) {
     if (isDeviceLost()) return VK_ERROR_DEVICE_LOST;
-    if (info.pNext) LOG_ERROR("VulkanQueue: a present's pNext chain is not carried to the queue's thread");
     Op op;
     op.kind = Op::Kind::Present;
+    // Copied, as the chain is the caller's: the ids a present is waited on by.
+    for (auto* next = static_cast<const VkBaseInStructure*>(info.pNext); next; next = next->pNext) {
+        if (next->sType == VK_STRUCTURE_TYPE_PRESENT_ID_KHR) {
+            const auto* ids = reinterpret_cast<const VkPresentIdKHR*>(next);
+            if (ids->pPresentIds) op.presentIds.assign(ids->pPresentIds, ids->pPresentIds + ids->swapchainCount);
+        } else {
+            LOG_ERROR("VulkanQueue: a present chains structure type %d, which is dropped",
+                      static_cast<int>(next->sType));
+        }
+    }
     op.presentWaits.assign(info.pWaitSemaphores, info.pWaitSemaphores + info.waitSemaphoreCount);
     op.swapchains.assign(info.pSwapchains, info.pSwapchains + info.swapchainCount);
     op.imageIndices.assign(info.pImageIndices, info.pImageIndices + info.swapchainCount);
@@ -301,6 +310,13 @@ bool VulkanQueue::execute(Op& op) {
         info.swapchainCount = static_cast<uint32_t>(op.swapchains.size());
         info.pSwapchains = op.swapchains.data();
         info.pImageIndices = op.imageIndices.data();
+        VkPresentIdKHR ids{};
+        if (!op.presentIds.empty()) {
+            ids.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
+            ids.swapchainCount = static_cast<uint32_t>(op.presentIds.size());
+            ids.pPresentIds = op.presentIds.data();
+            info.pNext = &ids;
+        }
         VkResult res = isDeviceLost() ? VK_ERROR_DEVICE_LOST : vkQueuePresentKHR(presentQueue_, &info);
         if (res == VK_ERROR_DEVICE_LOST) noteFailure("vkQueuePresentKHR", res);
         if (op.onPresent) op.onPresent(res);
