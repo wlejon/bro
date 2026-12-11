@@ -276,7 +276,7 @@ pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<
 // is the G-buffer's) and light again each frame from the sun and sky as they
 // are then: `own` rgb its emission and the light lights other than the sun
 // give it (before the air and the shade map), w the share of the sun that
-// reaches it. `sun_shadow` is the sun's shadow on it where the caller has it
+// reaches it, -1 where that was not looked up. `sun_shadow` is the sun's shadow on it where the caller has it
 // (lighting::surface_sun_shadow), -1 to look it up.
 pub struct Lit {
     color: vec4<f32>,
@@ -312,7 +312,7 @@ fn wetted(s: Surface) -> Surface {
 pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
     let s = wetted(dry);
     let flags = s.flags;
-    var own: vec4<f32> = vec4<f32>(s.emissive, 0.0);
+    var own: vec4<f32> = vec4<f32>(s.emissive, -1.0);
     let cam_dist = length(pos);
     let view = pos * (-1.0 / max(cam_dist, 1e-6));
     let air = lighting::air(pos, cam_dist);

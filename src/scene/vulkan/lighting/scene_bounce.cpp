@@ -107,6 +107,12 @@ void SceneBounce::follow(const SceneLightingUniforms& light) {
     level = std::max(level, 1e-4f);
     if (level_ > 0.0f && (level > 2.0f * level_ || level < 0.5f * level_)) catchUp_ = kCatchUp;
     level_ = level;
+
+    if (light.sunDirection[3] <= 0.0f) return;
+    float turned = 0.0f;
+    for (int a = 0; a < 3; ++a) turned += (light.sunDirection[a] - sun_[a]) * (light.sunDirection[a] - sun_[a]);
+    std::memcpy(sun_, light.sunDirection, sizeof(sun_));
+    sunLooks_ = std::min(sunLooks_, std::floor(kSunTurn / std::max(std::sqrt(turned), 1e-6f)));
 }
 
 void SceneBounce::fillLighting(SceneLightingUniforms& light, const double absEye[3], float intensity) const {
@@ -265,6 +271,7 @@ void PassBounce::record(SceneFrame& frame) {
     const uint32_t probeStride = bounce.catchingUp() ? 1u : 8u;
     u.probePass[0] = static_cast<float>(probeStride);
     u.probePass[1] = static_cast<float>(view.frameIndex % probeStride);
+    u.probePass[2] = bounce.sunLooks();
     const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(&u, sizeof(u));
     VkDescriptorSet set = frame.gpu.device.frameSet(setLayout_);
     if (!ubo.buffer || !set) return;

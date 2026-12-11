@@ -778,9 +778,10 @@ pub fn direct_light(s: Surface) -> vec3<f32> {
 }
 
 // A surface's direct light, with the sun's share of it apart and how much of
-// the sun reaches it (its shadow, its enclosure's and occluders' share; 1
-// where it faces away and none was looked up): the bounce light keeps the
-// rest as the surface's own and lights it with the sun as the sun is now.
+// the sun reaches it (its shadow, its enclosure's and occluders' share; -1
+// where it faces away and none was looked up, or there is no sun): the bounce
+// light keeps the rest as the surface's own and lights it with the sun as the
+// sun is now.
 pub struct Direct {
     all: vec3<f32>,
     sun: vec3<f32>,
@@ -794,7 +795,7 @@ pub fn direct_light_split(s: Surface) -> Direct {
     let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
     var lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
     var sun_lo: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    var sun_vis: f32 = 1.0;
+    var sun_vis: f32 = -1.0;
     let has_enc = lighting.local_params.y > 0.5;
     let enc_sun = has_enc ? eval_enclosure_at(s.position, n).sun_vis : 1.0;
     let sun_i = sun_index();

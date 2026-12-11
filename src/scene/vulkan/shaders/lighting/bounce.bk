@@ -7,7 +7,8 @@
 // A voxel keeps four words, each premultiplied by its opacity: [the light it
 // sends (bounce_relight's), opacity], [normal, looks], [its own light (its
 // emission and the light lights other than the sun give it), the share of
-// the sun that reaches it], [diffuse albedo, sky visibility].
+// the sun that reaches it (sun_pack: not premultiplied, and with the looks it
+// is the mean of)], [diffuse albedo, sky visibility].
 //
 // bounce_gather, a voxel a thread: the voxel is looked at through the
 // frame's depth at a point within it, a different one each frame (the R3
@@ -18,7 +19,12 @@
 // voxel keeps running means over its last SAMPLES looks: its opacity the
 // share of hits, the rest premultiplied by it. So a still view settles, and
 // what moves away fades in SAMPLES frames. What goes out of view stays; a
-// voxel the window scrolled onto starts empty.
+// voxel the window scrolled onto starts empty. The share of the sun is the
+// mean of the looks that knew it (a surface facing away from the sun has none:
+// what it was before, or none yet, stands till the sun comes round to it),
+// and over fewer of them the faster the sun turns (sun_looks), in every voxel
+// held: after a jump in the hour the next look at it is all of it, and no
+// voxel sends light that some other hour's sun gave it.
 //
 // bounce_relight, a voxel a thread: what a voxel sends is its own light
 // plus its albedo times the light reaching it now: the sun as it is now
@@ -70,7 +76,8 @@ struct BounceBlock {
     // By level: its least probe's storage index, w its tag base (probe_tag).
     probe_first: array<vec4<f32>, 4>,
     // The probes this update traces: x of every x (8, or 1 all of them
-    // while the light changes sharply), from the y-th.
+    // while the light changes sharply), from the y-th. z: the looks the
+    // sun's share may keep of those before this update's.
     probe_pass: vec4<f32>,
 }
 
@@ -129,6 +136,17 @@ fn in_window(i: vec3<i32>, n: i32) -> bool {
     return i.x >= 0 && i.y >= 0 && i.z >= 0 && i.x < n && i.y < n && i.z < n;
 }
 
+// A share of the sun and the looks it is the mean of, in one float.
+const SUN_PART: f32 = 0.99;
+
+fn sun_pack(share: f32, looks: f32) -> f32 {
+    return looks + clamp(share, 0.0, 1.0) * SUN_PART;
+}
+
+fn sun_share(packed: f32) -> f32 {
+    return min(fract(packed) / SUN_PART, 1.0);
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn bounce_gather() {
     let gz = global_id_z();
@@ -153,8 +171,18 @@ fn bounce_gather() {
     let clip = mul4(u.view_proj, vec4<f32>(p, 1.0));
     let ndc = clip.xy / max(clip.w, 1e-6);
     let seen = clip.w > 0.0 && abs(ndc.x) < 1.0 && abs(ndc.y) < 1.0;
-    // (Out of view and still the cell it held: nothing to learn.)
-    if (!seen && !fresh) { return; }
+    // (Out of view and still the cell it held: nothing to learn, and while
+    // the sun turns some of what it knew of it to forget.)
+    let keep = u.probe_pass.z;
+    if (!seen && !fresh) {
+        if (keep < SAMPLES - 1.0) {
+            let o = voxels[at + 2];
+            if (floor(o.w) > keep) {
+                voxels[at + 2] = vec4<f32>(o.xyz, sun_pack(sun_share(o.w), keep));
+            }
+        }
+        return;
+    }
     var w0 = vec4<f32>(0.0);
     var w1 = vec4<f32>(0.0);
     var w2 = vec4<f32>(0.0);
@@ -165,6 +193,8 @@ fn bounce_gather() {
         w2 = voxels[at + 2];
         w3 = voxels[at + 3];
     }
+    var share = sun_share(w2.w);
+    var sun_looks = min(floor(w2.w), keep);
     if (seen) {
         let full = vec2<f32>(u.params.x, u.params.y);
         let half = vec2<i32>(((u.params.x as i32) + 1) / 2, ((u.params.y as i32) + 1) / 2);
@@ -198,6 +228,10 @@ fn bounce_gather() {
             if (hit > 0.5) {
                 nn = lighting::world_to_bounce(oct_decode(normal_map.fetch(px, 0).xy));
                 own = own_map.load(hp);
+                if (own.w >= 0.0) {
+                    sun_looks += 1.0;
+                    share = mix(share, min(own.w, 1.0), 1.0 / sun_looks);
+                }
                 // (An unlit or finished surface is light alone: no body.)
                 let flags = flags_map.fetch(px, 0);
                 if ((flags & (gbuffer::UNLIT | gbuffer::FINAL)) == 0u) {
@@ -213,7 +247,7 @@ fn bounce_gather() {
     }
     voxels[at] = w0;
     voxels[at + 1] = w1;
-    voxels[at + 2] = w2;
+    voxels[at + 2] = vec4<f32>(w2.xyz, sun_pack(share, sun_looks));
     voxels[at + 3] = w3;
 }
 
@@ -240,7 +274,8 @@ fn bounce_relight() {
     // The light reaching the voxel now, as irradiance over pi.
     var e = lighting::open_sky_irradiance(wpos, wn) * (w3.w * inv) * enc.sky_vis + enc.ambient;
     let sun = lighting::sun_index();
-    if (sun >= 0 && w2.w > 0.0) {
+    let share = sun_share(w2.w);
+    if (sun >= 0 && share > 0.0) {
         let sun_l = lighting::lighting.lights[sun];
         let cos_l = max(dot(wn, normalize(-sun_l.direction.xyz)), 0.0);
         if (cos_l > 0.0) {
@@ -248,7 +283,7 @@ fn bounce_relight() {
             if (lighting::atmosphere_on() && sun == (lighting::lighting.atm.ground.w as i32)) {
                 sl *= lighting::sun_transmittance(wpos);
             }
-            e += sl * (cos_l * (w2.w * inv) / PI);
+            e += sl * (cos_l * share / PI);
         }
     }
     if (lighting::lighting.bounce.x > 0.0) {

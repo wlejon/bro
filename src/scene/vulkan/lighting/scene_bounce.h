@@ -80,14 +80,23 @@ public:
     /// every 8th update, so for a few frames after a sharp change (day to
     /// night) the surfaces would read the light as it was. When they change
     /// by more than twice, every probe is traced for the next kCatchUp
-    /// updates, the bounce settling a bounce an update.
+    /// updates, the bounce settling a bounce an update. And the faster the
+    /// sun turns, the less of what they saw of it the voxels keep (sunLooks).
     void follow(const SceneLightingUniforms& light);
     /// Whether this update traces every probe (and counts one off).
     bool catchingUp() const { return catchUp_ > 0; }
     void caughtUp() {
         if (catchUp_ > 0) --catchUp_;
+        sunLooks_ = sunLooks_ + 0.125f < kSunLooks ? sunLooks_ + 0.125f : kSunLooks;
     }
     static constexpr int kCatchUp = 4;
+    /// The looks before this update's that a voxel's share of the sun may
+    /// keep: as many as the sun took to turn kSunTurn (none after a jump),
+    /// and once it slows one more every 8 updates, so what was seen before
+    /// the sun's shadow pages were drawn anew goes too.
+    float sunLooks() const { return static_cast<float>(static_cast<int>(sunLooks_)); }
+    static constexpr float kSunLooks = 63.0f;
+    static constexpr float kSunTurn = 0.035f;   // radians
 
     /// The lighting block's bounce members: the probes as last updated,
     /// `intensity` (0: none), about `absEye` (f64).
@@ -101,6 +110,8 @@ private:
     bool published_ = false;
     float level_ = 0.0f;   // the sun and sky's light, as follow() last saw it
     int catchUp_ = 0;
+    float sun_[3] = {0.0f, 0.0f, 0.0f};   // the sun's direction, as follow() last saw it
+    float sunLooks_ = kSunLooks;
 };
 
 /// Gathers the frame's records into the voxels, relights them, and updates
