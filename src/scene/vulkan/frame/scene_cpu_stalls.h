@@ -16,8 +16,8 @@
 
 namespace bro::scene::vk::stalls {
 
-constexpr double kSlowRenderMs = 100.0;
-constexpr double kStepMs = 10.0;
+constexpr double kSlowRenderMs = 16.0;
+constexpr double kStepMs = 3.0;
 
 inline double nowMs() {
     using namespace std::chrono;
