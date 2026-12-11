@@ -192,6 +192,21 @@ public:
     bool gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                    std::vector<std::pair<std::string, double>>& compute, bool& computed);
 
+    /// One draw of the last counted render, as the camera was sent it: the
+    /// instances left after the GPU's culling, of so many triangles each.
+    struct DrawCount {
+        uint32_t nodeId = 0;
+        uint32_t level = 0;   // the node's level of detail, the finest 0
+        uint32_t triangles = 0;
+        uint64_t instances = 0;
+        bool translucent = false;
+    };
+    /// Every scene renderer's renders from now on count their draws
+    /// (perf.drawCounts(); nothing is counted before the first call).
+    static void countDraws();
+    /// The last counted render's draws, waiting for it; false before one.
+    bool drawCounts(std::vector<DrawCount>& out);
+
     /// Read RGBA8 pixels of the LDR output (top-down row order).
     std::vector<uint8_t> readTonemapPixelsRGBA(int& outW, int& outH);
 

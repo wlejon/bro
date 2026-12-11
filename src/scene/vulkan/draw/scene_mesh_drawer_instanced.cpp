@@ -147,6 +147,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.blocks = node.instanceBlocks();
         draw.cullMinDistance = cullMin;
         draw.cullMaxDistance = cullMax;
+        draw.thinPixels = node.thinPixels();
         draw.hasLodBands = true;
         draw.shadowMaxDistance = node.instanceCullMaxDistance();
 

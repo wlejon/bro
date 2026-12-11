@@ -39,7 +39,7 @@ struct CullUniforms {
     float model[3][4];    // the draw's model's first three rows
     float s[4];           // x: the model's largest axis scale, y: max distance (0: none), z: its fade share, w: min distance (0: none)
     float viewProj[4][4]; // the camera's, relative to the eye: its rows
-    float o[4];           // the depth target's width and height, 1 a perspective view
+    float o[4];           // the depth target's width and height, 1 a perspective view, the pixels it thins under (0: none)
     uint32_t a[4];        // count word (kNone), rows, rows' first word, the region's rows' first word
     uint32_t b[4];        // the region's indices' first word, commands word, seen's first word (kNone)
     uint32_t c[4];        // the pyramid's first level's width and height, its levels
@@ -110,7 +110,8 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     pipeline_ = computeStage(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "draw_counts");
     if (!pipeline_) return false;
     if (!gpu.allocator.createBuffer(kMaxDraws * 2 * kCommandBytes,
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, commands_))
         return false;
 
@@ -149,7 +150,7 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     views_.reserve(kMaxRegions);
     return gpu.allocator.createBuffer(kMaxRegions * 2 * kCommandBytes,
                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, cullCommands_);
 }
 
@@ -451,6 +452,7 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     u.o[0] = static_cast<float>(gpu.targets.width());
     u.o[1] = static_cast<float>(gpu.targets.height());
     u.o[2] = frame.view.perspective ? 1.0f : 0.0f;
+    if (rg.view == 0 || rg.view == InstanceCullViews::kLate) u.o[3] = d.thinPixels;
     // A shadow page view skips what is narrower than its texel
     // (instance_cull.bk's too_small): its texel and depth row in place of the
     // camera's, which only the camera's late cull reads.

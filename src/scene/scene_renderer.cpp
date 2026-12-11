@@ -315,6 +315,15 @@ double SceneRenderer::latestGpuMs() {
 
 void SceneRenderer::timeGpuPasses() { vk::SceneGpuTimer::timePasses(); }
 
+void SceneRenderer::countDraws() { vk::SceneDrawStats::enable(); }
+
+bool SceneRenderer::drawCounts(std::vector<DrawCount>& out) {
+    std::vector<vk::SceneDrawStats::Draw> draws;
+    if (!vkBridge_ || !vkBridge_->drawCounts(draws)) return false;
+    for (const auto& d : draws) out.push_back({d.nodeId, d.level, d.triangles, d.instances, d.translucent});
+    return true;
+}
+
 void SceneRenderer::pendingWork(std::vector<std::string>& out) const {
     if (const int building = vk::pipeline_async::inFlight(); building > 0)
         out.push_back("pipelines: " + std::to_string(building) + " building");

@@ -17,6 +17,7 @@
 #include "scene/vulkan/frame/scene_frame_graph.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_gpu_timer.h"
+#include "scene/vulkan/draw/scene_draw_stats.h"
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
@@ -122,6 +123,8 @@ public:
     bool gpuPasses(SceneGpuTimer::Passes& passes, SceneGpuTimer::Passes& compute, bool& computed) {
         return timer_.lastPasses(passes, compute, computed);
     }
+    /// The last counted render's draws (SceneDrawStats::read).
+    bool drawCounts(std::vector<SceneDrawStats::Draw>& out) { return drawStats_.read(device_, out); }
 
     bool shaderStats(const CustomShaderState& cs, MeshKind kind, bool isVolume, NodeShaderStats& out) {
         return meshes_.shaderStats(cs, kind, isVolume, out);
@@ -154,6 +157,7 @@ private:
     SceneGpu gpu_;
     SceneFrameGraph graph_;
     SceneGpuTimer timer_;
+    SceneDrawStats drawStats_;
     bool ready_ = false;
 
     // CPU readback of targets_.ldr (see readTonemapPixelsRGBA).

@@ -749,6 +749,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
         out.cullMaxDistance = node.instanceCullMaxDistance();
         out.cullFade = node.instanceCullFade();
         out.cullMinDistance = node.instanceCullMinDistance();
+        out.thinPixels = node.thinPixels();
     }
     fillMaterial(frame, node, out);
     out.twoSided = node.doubleSided();

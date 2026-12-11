@@ -329,6 +329,16 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::undefined();
         });
 
+    sn.rawProp("thinPixels",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* im = instancedOf(unwrapSceneNode(self));
+            return im ? ev::fromDouble(im->thinPixels()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* im = instancedOf(unwrapSceneNode(self))) im->setThinPixels(static_cast<float>(toNum(arg0(a))));
+            return ev::undefined();
+        });
+
     // ---- nearClipDist / fadeOutDist / fadeInDist (Mesh, InstancedMesh) ----
     sn.rawProp("nearClipDist",
         [](Value self, std::span<const Value>) -> Value {
@@ -787,6 +797,9 @@ Value applySceneNodeExtras(Value nodeValIn, Value optsIn) {
     }
     if (Value v = ev::getProperty(opts, "doubleSided"); !ev::isUndefined(v) && im) {
         im->setDoubleSided(ev::toBool(v));
+    }
+    if (Value v = ev::getProperty(opts, "thinPixels"); !ev::isUndefined(v) && im) {
+        im->setThinPixels(static_cast<float>(toNum(v)));
     }
     if (Value v = ev::getProperty(opts, "nearClipDist"); !ev::isUndefined(v)) {
         float f = static_cast<float>(toNum(v));

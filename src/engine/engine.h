@@ -587,6 +587,17 @@ public:
     /// on, so it finds none; false while no render with them has been read.
     bool gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                    std::vector<std::pair<std::string, double>>& compute, bool& computed);
+    /// The last scene render's draws as the camera was sent them, after the
+    /// GPU's culling (SceneRenderer::drawCounts), each with its node's name.
+    /// The first call turns the counting on, so it finds none.
+    struct SceneDrawCount {
+        std::string name;
+        uint32_t level = 0;
+        uint32_t triangles = 0;   // of one instance
+        uint64_t instances = 0;
+        bool translucent = false;
+    };
+    std::vector<SceneDrawCount> sceneDrawCounts();
     /// The page's scenes' settle state (SceneRenderer::pendingWork) as of
     /// the newest render (a render a flush left pending is drawn first):
     /// what each still streams or converges for its view; empty: settled.

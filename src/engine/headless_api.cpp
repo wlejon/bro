@@ -585,6 +585,22 @@ bool Engine::gpuPasses(std::vector<std::pair<std::string, double>>& passes,
     return any;
 }
 
+std::vector<Engine::SceneDrawCount> Engine::sceneDrawCounts() {
+    scene::SceneRenderer::countDraws();
+    renderPendingScenes(true);
+    std::vector<SceneDrawCount> out;
+    for (auto& sg : sceneGraphs_) {
+        std::vector<scene::SceneRenderer::DrawCount> draws;
+        if (!sg.graph || !sg.graph->renderer().drawCounts(draws)) continue;
+        for (const auto& d : draws) {
+            const scene::SceneNode* n = sg.graph->findById(d.nodeId);
+            out.push_back({n && !n->name().empty() ? n->name() : "node " + std::to_string(d.nodeId), d.level, d.triangles,
+                           d.instances, d.translucent});
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> Engine::scenePendingWork() {
     std::vector<std::string> out;
     renderPendingScenes(true);

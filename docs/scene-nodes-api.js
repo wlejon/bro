@@ -1452,6 +1452,27 @@ class SceneNode {
   setInstanceCullSpheres(buffer) {}
 
   /**
+   * InstancedMesh: instances whose sphere is narrower on the screen than
+   * this many pixels are thinned (default 0: none are). Of those d pixels
+   * wide about (d / thinPixels)^2 are drawn, each grown about its own origin
+   * so that together they cover what all of them would: ground strewn with
+   * stones keeps its look to the distance while what it costs stops growing
+   * with how many there are. Each leaves by shrinking to nothing at a
+   * distance of its own, the same for every level of a LOD chain, so none
+   * pops and no line shows. For instances the GPU culls
+   * (setInstanceCullSpheres, or a LOD chain's own spheres), as the camera
+   * draws them: shadows are cast by all of them at their own size.
+   *
+   * For what reads as a texture: pebbles, litter, tufts. 3 or 4 pixels is
+   * hard to tell from 0. Not for things meant to be counted or found.
+   *
+   * @type {number}
+   * @example
+   *   pebbles.thinPixels = 4;
+   */
+  thinPixels;
+
+  /**
    * InstancedMesh: where the node draws, in node space, when a vertex hook
    * places its vertices (a crowd skinned from a kernel's poses, anywhere on
    * its field). The box replaces the instances' bounds for culling, the

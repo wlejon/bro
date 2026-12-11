@@ -33,7 +33,7 @@ struct CullUBO {
     v1: vec4<f32>,
     v2: vec4<f32>,
     v3: vec4<f32>,
-    o: vec4<f32>,    // the depth target's width and height, 1 a perspective view, 0 (a shadow page view: its texel, 0, 1 perspective, 0)
+    o: vec4<f32>,    // the depth target's width and height, 1 a perspective view, the pixels it thins under, 0 none (a shadow page view: its texel, 0, 1 perspective, 0)
     a: vec4<u32>,    // count word (NONE: none), rows, rows' first word, the region's rows' first word
     b: vec4<u32>,    // the region's indices' first word, commands word, seen's first word (NONE: none), 1: a shadow page view (too_small)
     c: vec4<u32>,    // the pyramid's first level's width and height, its levels, 0
@@ -62,6 +62,35 @@ fn row_of(i: i32) -> i32 {
 
 fn behind(p: vec4<f32>, c: vec3<f32>, r: f32) -> bool {
     return dot(p.xyz, c) + p.w < -r;
+}
+
+fn hash(k: i32) -> u32 {
+    var h = (k as u32) * 747796405u + 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    return (h >> 22u) ^ h;
+}
+
+// How much larger than itself instance k is drawn, its sphere `s` narrower
+// on the screen than the pixels the draw thins under (o.w), 0 for one left
+// out. Of those d pixels wide about (d / o.w)^2 are drawn, grown so that
+// they cover what all of them would. The share falls with the distance and
+// each one's place in it is its own hash: one leaves by shrinking to
+// nothing over the share's last quarter, and no set of them goes at once.
+fn thinned(k: i32, s: vec4<f32>) -> f32 {
+    if (u.o.w <= 0.0) { return 1.0; }
+    var wide = s.w * length(u.v1.xyz) * u.o.y;
+    if (u.o.z > 0.5) { wide = wide / max(length(s.xyz), 0.0001); }
+    if (wide >= u.o.w) { return 1.0; }
+    // (At o.w pixels the last of them, its hash 1, is about to shrink.)
+    let share = max(wide * wide / (0.75 * u.o.w * u.o.w), 0.000001);
+    let own = ((hash(k) >> 16u) as f32 + 0.5) / 65536.0;
+    if (own >= share) { return 0.0; }
+    let last = 0.25 * share;
+    // What is drawn covers of the whole, ungrown: the full ones, and the
+    // shrinking ones' squares summed.
+    let left = max(0.0, share - 1.0) / last;
+    let covers = min(0.75 * share, 1.0) + last / 3.0 * (1.0 - left * left * left);
+    return min(1.0, (share - own) / last) / sqrt(covers);
 }
 
 // Instance k's sphere in the view (xyz the centre from the eye, w the
@@ -94,10 +123,7 @@ fn in_view(k: i32) -> vec4<f32> {
     // Past the max distance from the eye (each instance its own, hashed
     // within the fade share of it): culled in every view.
     if (u.s.y > 0.0) {
-        var h = (k as u32) * 747796405u + 2891336453u;
-        h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-        h = (h >> 22u) ^ h;
-        let at = u.s.y * (1.0 - u.s.z * ((h & 0xffffu) as f32) / 65535.0);
+        let at = u.s.y * (1.0 - u.s.z * ((hash(k) & 0xffffu) as f32) / 65535.0);
         if (length(c) - r > at) {
             return gone;
         }
@@ -105,7 +131,9 @@ fn in_view(k: i32) -> vec4<f32> {
     return vec4<f32>(c, max(r, 0.0));
 }
 
-fn keep(k: i32) {
+// Instance k takes the view's next place, its row's transform `grown` times
+// itself about its own origin.
+fn keep(k: i32, grown: f32) {
     let cw = u.b.y as i32;
     let i = commands.atomic_add(cw + 1, 1u) as i32;
     commands.atomic_add(cw + 6, 1u);
@@ -113,6 +141,12 @@ fn keep(k: i32) {
     let dst = (u.a.w as i32) + i * 16;
     for (var w: i32 = 0; w < 16; w += 1) {
         out[dst + w] = rows[src + w];
+    }
+    if (grown != 1.0) {
+        // (Three rows of the transform, the place fourth in each.)
+        for (var w: i32 = 0; w < 12; w += 1) {
+            if (w % 4 != 3) { out[dst + w] = bitcast<u32>(bitcast<f32>(rows[src + w]) * grown); }
+        }
     }
     out[(u.b.x as i32) + i] = k as u32;
 }
@@ -203,7 +237,11 @@ fn instance_cull() {
     if (u.b.z != NONE && seen[(u.b.z as i32) + k] == 0u) {
         return;
     }
-    keep(k);
+    let grown = thinned(k, s);
+    if (grown <= 0.0) {
+        return;
+    }
+    keep(k, grown);
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -214,16 +252,18 @@ fn instance_cull_late() {
     }
     let at = (u.b.z as i32) + k;
     let s = in_view(k);
-    if (s.w < 0.0) {
+    var grown = 0.0;
+    if (s.w >= 0.0) { grown = thinned(k, s); }
+    if (grown <= 0.0) {
         // Out of the view: drawn first when it comes back, as what comes into
         // a view mostly shows.
         seen[at] = 1u;
         return;
     }
     let was = seen[at];
-    let now = in_sight(s.xyz, s.w);
+    let now = in_sight(s.xyz, s.w * grown);
     seen[at] = select(now, 1u, 0u);
     if (now && was == 0u) {
-        keep(k);
+        keep(k, grown);
     }
 }

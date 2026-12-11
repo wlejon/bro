@@ -231,6 +231,21 @@ void installHeadlessScenePerf(engine::Engine& engine,
         [&engine](Value, std::span<const Value>) -> Value {
             return fromJson(nlohmann::json(engine.scenePendingWork()));
         });
+    // perf.drawCounts(): what the camera was sent, draw by draw, the most
+    // triangles first; [] on the first call, which turns the counting on.
+    setPerfFn("drawCounts", 0,
+        [&engine](Value, std::span<const Value>) -> Value {
+            auto draws = engine.sceneDrawCounts();
+            std::stable_sort(draws.begin(), draws.end(), [](const auto& a, const auto& b) {
+                return a.instances * a.triangles > b.instances * b.triangles;
+            });
+            nlohmann::json out = nlohmann::json::array();
+            for (const auto& d : draws)
+                out.push_back({{"name", d.name}, {"level", d.level}, {"instances", d.instances},
+                               {"each", d.triangles}, {"triangles", d.instances * d.triangles},
+                               {"translucent", d.translucent}});
+            return fromJson(out);
+        });
     // perf.settle({ maxFrames, held, exposure, kinds }): frames until settled.
     setPerfFn("settle", 1,
         [&engine](Value, std::span<const Value> a) -> Value {

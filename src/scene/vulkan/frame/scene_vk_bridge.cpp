@@ -113,6 +113,7 @@ SceneVkBridge::~SceneVkBridge() {
     device_.waitIdle();
     allocator_.destroyBuffer(readbackBuffer_);
     allocator_.destroyBuffer(inspectBuffer_);
+    drawStats_.cleanup(allocator_);
     graph_.cleanup(gpu_);
     casters_.cleanup(gpu_);
     shadows_.cleanup(gpu_);
@@ -237,10 +238,12 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
         SceneFrameGraph::transition(cmd, targets_.ldr, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     timer_.end(cmd);
+    drawStats_.record(frame);
     const bool computeApart = frame.computeApart();
     if (computeApart) timer_.endCompute(frame.computeCmd);
     if (device_.submitFrame(cmd)) {
         timer_.submitted(device_.lastFrameTicket());
+        drawStats_.submitted(device_.lastFrameTicket());
         graph_.submitted(gpu_, device_.lastFrameTicket());
         shadows_.submitted(device_.lastFrameTicket());
         if (readbackInline && readbackBuffer_.isValid()) {

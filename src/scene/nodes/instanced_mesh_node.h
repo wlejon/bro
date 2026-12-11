@@ -517,6 +517,14 @@ public:
         if (same) bumpEditGeneration();
         else bumpChangeGeneration();
     }
+    /// Instances whose sphere is narrower on the camera's screen than this
+    /// many pixels are thinned (0: none): a share of them is drawn, each
+    /// grown to that width, so together they cover what they all would. One
+    /// comes and goes growing from nothing, the same ones at every level of
+    /// detail. For culled rows; shadows are cast by every one of them.
+    void setThinPixels(float pixels) { thinPixels_ = pixels > 0.0f ? pixels : 0.0f; }
+    float thinPixels() const { return thinPixels_; }
+
     /// Where the rows lie, a box a block of them (instance_blocks.h): a view
     /// culls only the rows of the blocks it reaches, and none of a node it
     /// reaches no block of. For culled rows (setInstanceCullSpheres or a LOD
@@ -668,6 +676,7 @@ private:
     std::unique_ptr<const InstanceBlocks> blocks_;          // setInstanceBlocks
     float cullMaxDistance_ = 0.0f;                          // its maxDistance (0: none)
     float cullFade_ = 0.0f;                                 // and fade
+    float thinPixels_ = 0.0f;                               // setThinPixels
     float cullMinDistance_ = 0.0f;                          // its minDistance (0: none)
     std::optional<bromath::AABB3> cullBounds_;              // setCullBounds
     bool hookStill_ = false;                                // setHookStill
