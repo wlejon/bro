@@ -284,7 +284,8 @@ public:
     /// ahead (this waits for the previous frame end). A front sampled by a
     /// submission after this returns shows that frame end or a later one, as
     /// the queue orders the presenter's submission and the frame end's.
-    /// Nothing new is encoded when nothing was since the last frame end.
+    /// Nothing new is encoded when nothing was since the last frame end, and
+    /// that frame end is then the one waited for.
     /// Empty without a backend. The first frame end after attach() or
     /// resize() never lags (the front before it may be gone).
     render::LayerImage endFrame(bool mayLag);

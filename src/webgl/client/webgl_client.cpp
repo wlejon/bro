@@ -69,15 +69,19 @@ void WebGLClient::settle() {
 
 render::LayerImage WebGLClient::endFrame(bool mayLag) {
     if (!attached_) return {};
-    if (framesEncoded_ == rebuiltAt_ || channel_.ring.written() != frameEndAt_) {
+    const bool drew = framesEncoded_ == rebuiltAt_ || channel_.ring.written() != frameEndAt_;
+    if (drew) {
         encodeSimple(channel_.ring, Op::FrameEnd, rec::kFrameEnd, ++framesEncoded_);
         channel_.ring.publish();
         frameEndAt_ = settledAt_ = channel_.ring.written();
     }
     // The bound: the frame end before this one has replayed (its front is
-    // submitted), and with no lag this one too.
+    // submitted), and with no lag this one too. A frame that encoded nothing
+    // has no end of its own: the last one encoded is the one before it, and
+    // lagging behind that would show an older frame for as long as the
+    // replay took, however many frames went by.
     uint64_t target = framesEncoded_;
-    if (mayLag && target - 1 > rebuiltAt_) --target;
+    if (mayLag && drew && target - 1 > rebuiltAt_) --target;
     std::atomic<uint64_t>& ended = channel_.framesEnded;
     channel_.progress.wait([&] { return ended.load(std::memory_order_acquire) >= target; }, kWaitSpin);
     return channel_.frontImages[ended.load(std::memory_order_acquire) % 2];
