@@ -139,11 +139,13 @@ pub fn snowed(s: Surface, pos: vec3<f32>, faces: vec3<f32>, hold: f32) -> Surfac
         return s;
     }
     let dist = length(pos);
-    let broad = drifts(at.xz * 0.9) * 0.6 + drifts(at.xz * 3.7 + 11.3) * 0.4;
+    // (Sheared by height, so that none of it is drawn out down a sheer face.)
+    let on = at.xz + vec2<f32>(at.y * 0.83, at.y * -0.71);
+    let broad = drifts(on * 0.9) * 0.6 + drifts(on * 3.7 + 11.3) * 0.4;
     // (No finer than a pixel sees.)
     let near = 1.0 - smoothstep(8.0, 30.0, dist);
-    let fine = mix(0.5, drifts(at.xz * 23.0 + at.y * 9.0), near);
-    let need = mix(1.16, 0.2, sqrt(deep));
+    let fine = mix(0.5, drifts(on * 23.0), near);
+    let need = mix(1.16, 0.32, sqrt(deep));
     let lies = s.normal.y + 0.5 * (broad - 0.5) + 0.22 * (fine - 0.5);
     let k = smoothstep(need - 0.12, need + 0.1, lies) * smoothstep(0.02, 0.25, s.sky_visibility);
     if (k <= 0.0) {
