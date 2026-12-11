@@ -59,6 +59,8 @@ if (bro.flora && bro.flora.available === false) {
     const scene = cv.getContext('scene');
     // (The bounce light gathers over frames: off, so a calm's frames match.)
     scene?.setBounce(false);
+    // (And the contact march's dither moves as time does.)
+    scene?.setShadowQuality({ contactShadows: 0 });
     if (!scene) {
         missingGpuContext('scene');
     } else {
