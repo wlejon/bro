@@ -17,6 +17,7 @@
 #include "render/animated_image.h"
 #include "render/image_store.h"
 #include "render/vulkan_compute.h"
+#include "util/page_pump.h"
 
 #include <brolink/stream.h>
 #include <brolink/wire.h>
@@ -353,6 +354,11 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         scene::SceneGraph* sg = eng->createSceneContext(el);
         if (!sg) return ev::null();
         return createSceneGraphValue(sg, el);
+    });
+
+    // How often the page thread has let the OS in (util/page_pump.h).
+    host.def("pagePumps", 0, [](Value, std::span<const Value>) {
+        return ev::fromDouble(static_cast<double>(util::pagePumpCount()));
     });
 
     // Freed DOM subtrees waiting to be destroyed, over every document the

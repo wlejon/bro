@@ -62,10 +62,15 @@ compile, while the script's top level runs:
   call, through bronze's host interrupt (`bronze_host/script_pump.h`), once it
   has gone 16 ms without a pump. The interrupt lets the OS process the
   window's messages and returns. Messages are not dispatched to the page:
-  they stay queued for the first frame's poll.
+  they stay queued for the next frame's poll.
 
-The watchdog runs from window creation until the first frame. Headless takes
-the same paths, with a pump that only notes it ran.
+The watchdog runs as long as the app does. Once the first frame is up each
+frame lets the OS in itself, so script is interrupted only when a frame of it
+has run for 250 ms: an app that builds its world over its first frames, or
+stops to work something out, is never called hung for it. It does stand still
+meanwhile, since nothing is drawn mid-script: work that takes long belongs in
+a `Worker`, or in steps with a frame between them. Headless takes the same
+paths, with a pump that only notes it ran.
 
 The log's first-frame line gives the boot's longest stretch without pumping,
 the stretch a window system judges (Windows calls a window hung after 5 s):

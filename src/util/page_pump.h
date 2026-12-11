@@ -20,14 +20,16 @@
 ///     only notes that it ran; off the page thread or with no pump installed
 ///     the work runs inline.
 ///   - the script watchdog (bronze_host/script_pump.h): a stretch of script
-///     longer than kPumpIntervalMs without a pump is interrupted at its next
-///     loop backedge or call to pump (PumpReason::Interrupt).
+///     longer than kPumpIntervalMs without a pump (kStallPumpIntervalMs once
+///     the first frame is up) is interrupted at its next loop backedge or
+///     call to pump (PumpReason::Interrupt).
 ///
 /// Every place the page thread let the OS in notes it (notePagePump), which
 /// gives the boot's longest gap between pumps, the stretch a window system
 /// judges (longestPumpGap, logged beside "first frame").
 
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <type_traits>
 #include <utility>
@@ -45,6 +47,9 @@ using PagePump = void (*)(PumpReason reason);
 
 /// How long the page thread goes between pumps while it waits or runs script.
 constexpr int kPumpIntervalMs = 16;
+/// How long a stretch of script goes before it is interrupted to pump once
+/// frames run, each of which pumps of itself.
+constexpr int kStallPumpIntervalMs = 250;
 
 /// The calling thread is the page thread (the engine's, once at startup).
 void setPageThread();
@@ -65,6 +70,8 @@ bool pumpsWhileWaiting();
 void notePagePump();
 /// Milliseconds since the last noted pump.
 double msSinceLastPagePump();
+/// How many pumps have been noted.
+uint64_t pagePumpCount();
 
 /// The gap watch: from start (the window is up) to stop (the first frame).
 struct PumpGap {

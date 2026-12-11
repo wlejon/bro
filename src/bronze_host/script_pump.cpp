@@ -27,16 +27,17 @@ void onInterrupt(void*) { util::pumpPageThread(util::PumpReason::Interrupt); }
 void watch(embed::HostInterrupt* target) {
     std::unique_lock<std::mutex> lock(g_mutex);
     while (!g_stop) {
-        if (!util::longestPumpGap().running) break;  // the first frame is up
-        if (util::msSinceLastPagePump() >= util::kPumpIntervalMs) embed::requestHostInterrupt(target);
-        g_cv.wait_for(lock, std::chrono::milliseconds(util::kPumpIntervalMs / 2));
+        // Booting, or, with the first frame up, between frames that pump.
+        const int interval = util::longestPumpGap().running ? util::kPumpIntervalMs : util::kStallPumpIntervalMs;
+        if (util::msSinceLastPagePump() >= interval) embed::requestHostInterrupt(target);
+        g_cv.wait_for(lock, std::chrono::milliseconds(interval / 2));
     }
 }
 
 }  // namespace
 
 void startScriptPumpWatchdog() {
-    if (g_thread.joinable() || !util::longestPumpGap().running) return;
+    if (g_thread.joinable()) return;
     embed::HostInterrupt* target = embed::registerHostInterrupt(&onInterrupt, nullptr);
     g_stop = false;
     g_thread = std::thread(watch, target);

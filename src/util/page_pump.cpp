@@ -22,6 +22,7 @@ double nowMs() {
 
 // The last pump, read by the script watchdog's thread.
 std::atomic<double> g_lastPumpMs{0.0};
+std::atomic<uint64_t> g_pumpCount{0};
 
 std::mutex g_watchMutex;
 PumpGap g_gap;
@@ -69,8 +70,11 @@ void noteGap(double last, double now) {
 void notePagePump() {
     if (!onPageThread()) return;
     const double now = nowMs();
+    g_pumpCount.fetch_add(1, std::memory_order_relaxed);
     noteGap(g_lastPumpMs.exchange(now, std::memory_order_relaxed), now);
 }
+
+uint64_t pagePumpCount() { return g_pumpCount.load(std::memory_order_relaxed); }
 
 double msSinceLastPagePump() { return nowMs() - g_lastPumpMs.load(std::memory_order_relaxed); }
 
