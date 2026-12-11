@@ -1,0 +1,32 @@
+// The sun's shadow in the open air, for what hangs there: a volume's steps
+// and the share of it a surface's hook lays before itself. One tap of the
+// cached pages, with no penumbra and nothing of what sways or moves.
+module sun_shaft;
+
+import lighting;
+import lighting_helpers;
+
+// The share of the sun's light that the ground and what stands still on it
+// let by to camera-relative `pos`, at a shadow texel of about `width` m: that
+// level's page, or where the view has asked for none the nearest coarser,
+// then finer. 1 where no page holds the point, or the sun casts no shadow.
+pub fn at(pos: vec3<f32>, width: f32) -> f32 {
+    let i = lighting::sun_index();
+    if (i < 0) { return 1.0; }
+    let light = lighting::lighting.lights[max(i, 0)];
+    let first = light.shadow.z as i32;
+    if (first < 0) { return 1.0; }
+    let count = light.shadow.w as i32;
+    let map0 = lighting::lighting.shadow_maps[first];
+    // (As if on a surface that faces it: no slope to allow for.)
+    let sp = lighting_helpers::make_sun_probe(map0.matrix, pos, -light.direction.xyz, 1.0);
+    let want = clamp(floor(log2(max(width / map0.bias.z, 1.0))) as i32, 0, count - 1);
+    for (var k: i32 = 0; k < count; k += 1) {
+        let level = select(want + k < count, want + k, count - 1 - k);
+        let hit = lighting::sun_locate(first, level, sp);
+        if (hit.valid && (hit.page & lighting::SP_RESIDENT) != 0u) {
+            return lighting::sun_page_at(first, level, hit, sp, 0.0);
+        }
+    }
+    return 1.0;
+}

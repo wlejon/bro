@@ -600,7 +600,7 @@ class SceneGraph {
    * gives initial uniform values by field name) is registered as `hook`
    * beside the engine's modules (`src/scene/vulkan/shaders/common/*.bk`,
    * `draw/volume.bk`) and compiled by brass (`scene`, `atmosphere`,
-   * `lighting`, `custom`, `volume`, `near` and `hook` are the engine's
+   * `lighting`, `sun_shaft`, `custom`, `volume`, `near` and `hook` are the engine's
    * module names and refused in `modules`). It defines:
    *
    *   pub fn volume(ray: volume::Ray) -> volume::Light
@@ -620,7 +620,10 @@ class SceneGraph {
    * airT and airL the air between the eye and `depth` (aerial perspective,
    * else fog), whose own light the scene behind already carries. The module
    * may call `lighting::to_sun()` (unit, to the sun), `volume::sun_light(pos)`
-   * (the sun's illuminance at camera-relative pos, through the air),
+   * (the sun's illuminance at camera-relative pos, through the air and the
+   * clouds, but for shadow), `sun_shaft::at(pos, width)` (the share of it that
+   * what stands still lets by, from the shadow pages with texels of about
+   * `width` m, one tap; a surface's hook may ask it too),
    * `volume::sky_light(pos, n)` (the sky's irradiance over pi on a surface
    * facing n) and `volume::footprint(t)` (the width, m, of what the ray's
    * light stands for at distance t along it, which a medium resolves itself

@@ -374,7 +374,7 @@ pub fn sun_texel_wanted(m: mat4f, n: vec3<f32>, v: vec3<f32>, f: f32) -> f32 {
     return lighting_helpers::sun_texel_wanted(m, n, v, f);
 }
 
-fn sun_page_at(first: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, spread: f32) -> f32 {
+pub fn sun_page_at(first: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, spread: f32) -> f32 {
     let map0 = lighting.shadow_maps[first];
     return lighting_helpers::sun_page_or_disc(
         shadow_pool, shadow_compare, lighting.params.y as i32, lighting.params.z, lighting.params.w,
@@ -388,7 +388,7 @@ fn sun_disc_at(first: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::Sun
         map0.bias.z, map0.depth, level, hit.page, hit.in_page, hit.ref_z, sp.g, radius, true);
 }
 
-fn sun_locate(first: i32, level: i32, sp: lighting_helpers::SunProbe) -> ShadowHit {
+pub fn sun_locate(first: i32, level: i32, sp: lighting_helpers::SunProbe) -> ShadowHit {
     let map0 = lighting.shadow_maps[first];
     let scale = exp2(-(level as f32));
     let texel_w = map0.bias.z / scale;
@@ -962,7 +962,7 @@ pub fn ambient(s: Surface) -> vec3<f32> {
     if atmosphere_on() {
         let sh = atmosphere::sky_light_sh(lighting.atm, atm_sky_light, linear, s.position);
         let irradiance = atmosphere::sh_irradiance(sh, ni) * enc.sky_vis + glow * enc.sun_vis;
-        var sky: vec3<f32> = atmosphere::sh_radiance(sh, r);
+        var sky: vec3<f32> = atmosphere::sh_radiance(sh, r, s.roughness);
         let sharp = (1.0 - smoothstep(0.12, 0.4, s.roughness)) * lighting.atm.sky_view.w;
         if sharp > 0.0 {
             sky = mix(sky, sky_along(r), sharp);
