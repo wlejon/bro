@@ -22,8 +22,10 @@
 </style></head>
 <body>
   <div id="stage"></div>
-  <!-- Poked (inline style, no selector input) to make a frame record again. -->
-  <div id="sentinel" style="position:absolute; left:-50px; top:0; width:10px; height:10px"></div>
+  <!-- Poked (inline style, no selector input) to make a frame record again:
+       the windowed pass's mark, coloured by main.js, which tells one presented
+       frame from the next. -->
+  <div id="sentinel" style="position:absolute; left:0; top:0; width:8px; height:8px; z-index:2147483647; pointer-events:none"></div>
   <script src="steps.js"></script>
   <script src="main.js"></script>
 </body>

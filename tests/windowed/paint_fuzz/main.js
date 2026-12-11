@@ -26,17 +26,48 @@
         const end = Date.now() + ms;
         while (Date.now() < end) await frames(1);
     }
-    // A presented frame once presents stop changing (a rAF is not a present).
+
+    // The sentinel is a mark in the window's top left corner, a new colour
+    // for each frame waited for: a presented frame that shows the colour was
+    // recorded after the mark was set, so after the step before it. Without
+    // it a raster stalled for longer than settled() waits (the first frames
+    // build their GPU pipelines) passes for a page at rest, and the frame
+    // compared is the one from before the stall.
+    const MARK = 8;  // its side, CSS px
+    const sentinel = document.getElementById('sentinel');
+    let marks = 0;
+    const markColour = (k) => [(k * 67 + 40) & 255, (k * 29 + 90) & 255, 200];
+    function mark() {
+        ++marks;
+        sentinel.style.top = document.scrollingElement.scrollTop + 'px';
+        sentinel.style.backgroundColor = `rgb(${markColour(marks).join(',')})`;
+    }
+    const markSide = (img) => Math.ceil(MARK * img.width / window.innerWidth);
+    function marked(img) {
+        const at = (markSide(img) >> 1) * (img.width + 1) * 4;
+        return markColour(marks).every((v, i) => Math.abs(img.data[at + i] - v) <= 2);
+    }
+    // The mark's corner out of the frame: the two compared have two colours.
+    function unmark(img) {
+        const side = markSide(img) + 1;
+        for (let y = 0; y < side; ++y) img.data.fill(0, y * img.width * 4, (y * img.width + side) * 4);
+        return img;
+    }
+
+    // The presented frame once it shows the mark set now and presents stop
+    // changing (a rAF is not a present). Null when the mark never shows.
     async function settled() {
+        mark();
         let last = null;
         const deadline = Date.now() + 10000;
         for (;;) {
             await wait(30);
             await frames(2);
             const img = presentedFrame();
-            if (img && last && PaintFuzz.same(img, last)) return img;
-            last = img;
-            if (Date.now() > deadline) return img;
+            const shown = img && marked(img);
+            if (shown && last && PaintFuzz.same(img, last)) return unmark(img);
+            if (Date.now() > deadline) return shown ? unmark(img) : null;
+            last = shown ? img : null;
         }
     }
 
@@ -45,12 +76,10 @@
         fuzz.build();
         await frames(10);
         if (!(await settled())) {
-            assert(false, 'presentedFrame() returned nothing (BRO_CAPTURE_PRESENTS=1 and a readable swapchain needed)');
+            assert(false, 'no presented frame showed the mark (BRO_CAPTURE_PRESENTS=1 and a readable swapchain needed)');
             return;
         }
         const history = [];
-        const sentinel = document.getElementById('sentinel');
-        let mark = 0;
         for (let i = 0; i < STEPS; ++i) {
             const s = fuzz.step();
             history.push(i + ':' + s.what);
@@ -61,9 +90,13 @@
             bro.time.scale = 0;
             const cached = await settled();
             setPaintCache(false);
-            sentinel.style.left = (-50 - (++mark % 2)) + 'px';
             const full = await settled();
             setPaintCache(true);
+            if (!cached || !full) {
+                assert(false, `windowed paint cache fuzz seed=${seed}: step ${i} (${s.what}) — no presented frame showed ` +
+                              `the ${cached ? 'full re-record' : 'step'} within 10 s`);
+                return;
+            }
             const d = PaintFuzz.diff(cached, full);
             if (d.count !== 0) {
                 assert(false, `windowed paint cache fuzz seed=${seed}: step ${i} (${s.what}) — ${d.count} pixels differ ` +
