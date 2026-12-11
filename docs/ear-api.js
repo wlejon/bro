@@ -1395,3 +1395,14 @@ bro.ear.loadClap = function(dir, opts) {};
  * @returns {Object}
  */
 bro.ear.beat = function(audio, opts) {};
+
+/**
+ * Stereo / binaural spatial analysis preserving both channels (no mono mixdown):
+ * measures ITD (regularized GCC-PHAT), IACC, broadband & band-split ILD, Woodworth
+ * spherical-head azimuth (`-90..+90` deg, `+` = right), and delay-aligned Mid/Side
+ * spectral metrics (`alignedCentroidHz`, `highBandShareDb`, `sideToMidDb`, `combLossDb`).
+ * @param {EarClip} clip
+ * @param {{sampleRate?: number, channels?: number, maxItdSec?: number, headRadiusMeters?: number, speedOfSound?: number, slices?: number}} [opts]
+ * @returns {{sampleRate: number, channels: number, duration: number, leftRmsDb: number, rightRmsDb: number, itdSec: number, iacc: number, ildDb: number, ildLowDb: number, ildHighDb: number, azimuthDeg: number|null, azimuthConfidence: number, alignedCentroidHz: number, highBandShareDb: number, sideToMidDb: number, combLossDb: number, timeline: {time: number, duration: number, rmsDb: number, ildDb: number, itdSec: number, iacc: number, azimuthDeg: number|null, alignedCentroidHz: number}[]}}
+ */
+bro.ear.spatial = function(clip, opts) {};

@@ -51,7 +51,11 @@ struct EyeMotionResult {
     double lumaMin = 0.0;
     double lumaMax = 0.0;
     double lumaRange = 0.0;
-    double flickerScore = 0.0;      // 0..1 (high-frequency luminance reversal)
+    double flickerScore = 0.0;      // 0..1 (global high-frequency luminance reversal)
+    double tileFlickerMax = 0.0;    // 0..1 (worst full-res 16x16 tile local flicker)
+    double tileFlickerP95 = 0.0;    // 0..1 (95th-percentile tile flicker)
+    int hotTileCount = 0;           // full-res 16x16 tiles with local flicker > 0.25
+    EyeRect worstTileRect{};        // pixel rect of worst flickering tile in full-res frame
     double motionCoverage = 0.0;    // fraction of pixels touched by motion across sequence
     double dtMedianMs = 0.0;
     double dtP95Ms = 0.0;

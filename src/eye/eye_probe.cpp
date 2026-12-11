@@ -2,9 +2,12 @@
 #include "eye/eye_color.h"
 #include "eye/eye_draw_internal.h"
 
+#include "scene/debug_views.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_graph.h"
+#include "scene/scene_renderer.h"
+#include "scene/vulkan/frame/scene_view_inspect.h"
 #include <broimage/encode.h>
 #include <bromath/aabb.h>
 #include <bromath/mat.h>
@@ -19,6 +22,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::eye {
@@ -180,14 +184,78 @@ const EyeProbeSample* findSample(const std::vector<EyeProbeSample>& samples, con
     return nullptr;
 }
 
+bool unprojectGpuPoint(const scene::vk::InspectCamera& cam, int x, int y, int w, int h, float d,
+                       double outWorld[3], double& outDist) {
+    if (!(d > 1e-7f) || w <= 0 || h <= 0) return false;
+    const double cx = 2.0 * (x + 0.5) / w - 1.0;
+    const double cy = 2.0 * (y + 0.5) / h - 1.0;
+    const bromath::Mat4& ip = cam.invProj;
+    double v[4];
+    for (int r = 0; r < 4; ++r) {
+        v[r] = ip.at(r, 0) * cx + ip.at(r, 1) * cy + ip.at(r, 2) * d + ip.at(r, 3);
+    }
+    if (!(std::abs(v[3]) > 1e-12)) return false;
+    const double vx = v[0] / v[3], vy = v[1] / v[3], vz = v[2] / v[3];
+    double rel[3];
+    for (int c = 0; c < 3; ++c) {
+        rel[c] = cam.relView.at(0, c) * vx + cam.relView.at(1, c) * vy + cam.relView.at(2, c) * vz;
+        outWorld[c] = cam.eye[c] + rel[c];
+    }
+    outDist = std::sqrt(rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]);
+    return std::isfinite(outDist) && outDist > 0.0;
+}
+
+void estimateGpuNormal(const scene::vk::InspectCamera& cam, const std::vector<float>& depth,
+                       int x, int y, int w, int h, const double centerW[3], double outN[3]) {
+    outN[0] = 0.0; outN[1] = 1.0; outN[2] = 0.0;
+    auto axisStep = [&](int xA, int yA, int xB, int yB, double step[3]) -> bool {
+        double pA[3], pB[3], dA = 0.0, dB = 0.0;
+        const bool okA = (xA >= 0 && xA < w && yA >= 0 && yA < h) &&
+                         unprojectGpuPoint(cam, xA, yA, w, h, depth[static_cast<size_t>(yA) * w + xA], pA, dA);
+        const bool okB = (xB >= 0 && xB < w && yB >= 0 && yB < h) &&
+                         unprojectGpuPoint(cam, xB, yB, w, h, depth[static_cast<size_t>(yB) * w + xB], pB, dB);
+        if (!okA && !okB) return false;
+        double da[3] = {centerW[0] - pA[0], centerW[1] - pA[1], centerW[2] - pA[2]};
+        double db[3] = {pB[0] - centerW[0], pB[1] - centerW[1], pB[2] - centerW[2]};
+        const double la = okA ? std::sqrt(da[0] * da[0] + da[1] * da[1] + da[2] * da[2]) : 1e30;
+        const double lb = okB ? std::sqrt(db[0] * db[0] + db[1] * db[1] + db[2] * db[2]) : 1e30;
+        const double* pick = (la <= lb) ? da : db;
+        step[0] = pick[0]; step[1] = pick[1]; step[2] = pick[2];
+        return std::min(la, lb) > 1e-7;
+    };
+    double dx[3], dy[3];
+    if (!axisStep(x - 1, y, x + 1, y, dx) || !axisStep(x, y - 1, x, y + 1, dy)) return;
+    double n[3] = {
+        dy[1] * dx[2] - dy[2] * dx[1],
+        dy[2] * dx[0] - dy[0] * dx[2],
+        dy[0] * dx[1] - dy[1] * dx[0],
+    };
+    const double nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (nl < 1e-9) return;
+    n[0] /= nl; n[1] /= nl; n[2] /= nl;
+    const double toEye[3] = {cam.eye[0] - centerW[0], cam.eye[1] - centerW[1], cam.eye[2] - centerW[2]};
+    if (n[0] * toEye[0] + n[1] * toEye[1] + n[2] * toEye[2] < 0.0) {
+        n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2];
+    }
+    outN[0] = n[0]; outN[1] = n[1]; outN[2] = n[2];
+}
+
 }  // namespace
 
 EyeProbeResult probeScene(scene::SceneGraph& graph, const EyeProbeOptions& opts) {
     EyeProbeResult res;
     if (opts.render) graph.renderForRead();
 
+    std::vector<uint8_t> rgba;
+    std::vector<float> depth;
     int w = 0, h = 0;
-    const std::vector<uint8_t> rgba = graph.readTonemapPixelsRGBA(w, h);
+    scene::vk::InspectCamera cam{};
+    bool hasDepth = graph.renderer().readInspectSnapshot(rgba, depth, w, h, cam) &&
+                    !rgba.empty() && depth.size() == static_cast<size_t>(w) * h && w > 0 && h > 0;
+    if (!hasDepth) {
+        rgba = graph.readTonemapPixelsRGBA(w, h);
+        depth.clear();
+    }
     if (rgba.empty() || w <= 0 || h <= 0) return res;
 
     res.width = w;
@@ -214,6 +282,42 @@ EyeProbeResult probeScene(scene::SceneGraph& graph, const EyeProbeOptions& opts)
 
     const int cw = graph.canvasWidth() > 0 ? graph.canvasWidth() : w;
     const int ch = graph.canvasHeight() > 0 ? graph.canvasHeight() : h;
+
+    // Lazy GPU ID-buffer lookup when GPU depth disagrees with CPU BVH
+    // (e.g. .bk vertex displacement, GPU skinning, VoxelWorldNode, scatter).
+    std::vector<uint8_t> idPixels;
+    int idW = 0, idH = 0;
+    bool idCaptured = false;
+    std::unordered_map<uint32_t, scene::SceneNode*> nodeById;
+    auto resolveGpuNode = [&](int px, int py, uint32_t& outId, std::string& outName) {
+        if (!idCaptured) {
+            idCaptured = true;
+            const int idView = scene::debug_views::find("id");
+            if (idView >= 0) {
+                const int savedDebug = graph.renderer().debugView();
+                graph.renderer().setDebugView(idView);
+                graph.renderForRead();
+                idPixels = graph.readTonemapPixelsRGBA(idW, idH);
+                graph.renderer().setDebugView(savedDebug);
+                graph.renderForRead();
+                if (graph.root()) {
+                    graph.root()->traverse([&](scene::SceneNode* n) {
+                        if (n) nodeById[n->id()] = n;
+                    });
+                }
+            }
+        }
+        if (idPixels.empty() || idW != w || idH != h) return;
+        const size_t o = (static_cast<size_t>(py) * w + px) * 4;
+        const uint32_t nid = static_cast<uint32_t>(idPixels[o]) |
+                             (static_cast<uint32_t>(idPixels[o + 1]) << 8) |
+                             (static_cast<uint32_t>(idPixels[o + 2]) << 16);
+        if (nid == 0) return;
+        outId = nid;
+        auto it = nodeById.find(nid);
+        if (it != nodeById.end()) outName = nodeDisplayName(it->second);
+        else outName = "node#" + std::to_string(nid);
+    };
 
     res.samples.reserve(pts.size());
     for (size_t i = 0; i < pts.size(); ++i) {
@@ -245,6 +349,39 @@ EyeProbeResult probeScene(scene::SceneGraph& graph, const EyeProbeOptions& opts)
         bromath::Vec3 rayO{}, rayD{};
         if (graph.unprojectLocal(static_cast<float>(s.normX * cw), static_cast<float>(s.normY * ch), rayO, rayD)) {
             raycastScene(graph, rayO, bromath::vnorm(rayD), s);
+        }
+
+        if (hasDepth) {
+            const float dVal = depth[static_cast<size_t>(s.py) * w + s.px];
+            double gpuW[3] = {0.0, 0.0, 0.0};
+            double gpuDist = 0.0;
+            if (unprojectGpuPoint(cam, s.px, s.py, w, h, dVal, gpuW, gpuDist)) {
+                const double tol = std::max(0.08, 0.05 * gpuDist);
+                const bool disagree = !s.hit || std::abs(s.distance - gpuDist) > tol;
+                if (disagree) {
+                    s.hit = true;
+                    s.point[0] = gpuW[0];
+                    s.point[1] = gpuW[1];
+                    s.point[2] = gpuW[2];
+                    s.distance = gpuDist;
+                    estimateGpuNormal(cam, depth, s.px, s.py, w, h, gpuW, s.normal);
+                    uint32_t nid = 0;
+                    std::string nname;
+                    resolveGpuNode(s.px, s.py, nid, nname);
+                    if (nid != 0) {
+                        s.nodeId = nid;
+                        s.nodeName = std::move(nname);
+                    } else if (s.nodeName.empty()) {
+                        s.nodeName = "gpu_surface";
+                    }
+                }
+            } else {
+                // Depth buffer reports sky (d == 0) — clear any stale CPU hit behind cutaway/discard.
+                s.hit = false;
+                s.nodeId = 0;
+                s.nodeName.clear();
+                s.distance = 0.0;
+            }
         }
         res.samples.push_back(std::move(s));
     }

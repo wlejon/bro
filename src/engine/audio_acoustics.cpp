@@ -2,7 +2,9 @@
 #include "engine/audio_dynamics_bridge.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/scene_audio_sync.h"
+#include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
+#include "scene/nodes/voxel_world_node.h"
 #include "scene/scene_graph.h"
 
 #include <broaudio/engine.h>
@@ -11,8 +13,10 @@
 #include <bromath/vec.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace bro::engine {
 
@@ -38,11 +42,71 @@ inline float norm3(float v[3]) {
     return len;
 }
 
+bool isGlassLikeName(const std::string& name) {
+    if (name.empty()) return false;
+    std::string lower;
+    lower.reserve(name.size());
+    for (char c : name) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    return lower.find("glass") != std::string::npos ||
+           lower.find("window") != std::string::npos ||
+           lower.find("pane") != std::string::npos ||
+           lower.find("glazing") != std::string::npos ||
+           lower.find("skylight") != std::string::npos;
+}
+
+float materialTransmission(const std::string& name, float alpha) {
+    if (alpha < 0.92f || isGlassLikeName(name)) return 0.45f;
+    return 0.0f;
+}
+
+bool raycastAabbSlab(const bromath::Vec3& o, const bromath::Vec3& d,
+                     const bromath::Vec3& bmin, const bromath::Vec3& bmax,
+                     float maxDist, float& outDist, bromath::Vec3& outNormal) {
+    float tmin = 0.0f;
+    float tmax = maxDist;
+    int hitAxis = -1;
+    float hitSign = 1.0f;
+    const float org[3] = {o.x, o.y, o.z};
+    const float dir[3] = {d.x, d.y, d.z};
+    const float mn[3] = {bmin.x, bmin.y, bmin.z};
+    const float mx[3] = {bmax.x, bmax.y, bmax.z};
+    for (int a = 0; a < 3; ++a) {
+        if (std::fabs(dir[a]) < 1e-7f) {
+            if (org[a] < mn[a] || org[a] > mx[a]) return false;
+        } else {
+            const float inv = 1.0f / dir[a];
+            float t1 = (mn[a] - org[a]) * inv;
+            float t2 = (mx[a] - org[a]) * inv;
+            float s = -1.0f;
+            if (t1 > t2) {
+                std::swap(t1, t2);
+                s = 1.0f;
+            }
+            if (t1 > tmin) {
+                tmin = t1;
+                hitAxis = a;
+                hitSign = s;
+            }
+            tmax = std::min(tmax, t2);
+            if (tmin > tmax) return false;
+        }
+    }
+    if (tmin <= 1e-3f || tmin >= maxDist) return false;
+    outDist = tmin;
+    outNormal = {0.0f, 0.0f, 0.0f};
+    if (hitAxis == 0) outNormal.x = hitSign;
+    else if (hitAxis == 1) outNormal.y = hitSign;
+    else if (hitAxis == 2) outNormal.z = hitSign;
+    else outNormal.y = 1.0f;
+    return true;
+}
+
 void raycastSceneNode(scene::SceneNode* node,
                       const bromath::Vec3& o,
                       const bromath::Vec3& d,
                       float& bestDist,
                       float bestNormal[3],
+                      float& bestTransmission,
                       bool& anyHit) {
     if (!node || !node->visible()) return;
     if (node->type() == scene::SceneNode::Type::Mesh) {
@@ -68,14 +132,109 @@ void raycastSceneNode(scene::SceneNode* node,
                         bestNormal[0] = wn.x;
                         bestNormal[1] = wn.y;
                         bestNormal[2] = wn.z;
+                        bestTransmission = materialTransmission(meshNode->name(), meshNode->color()[3]);
                         anyHit = true;
                     }
                 }
             }
         }
+    } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
+        auto* im = static_cast<scene::InstancedMeshNode*>(node);
+        if (!im->mesh().positions.empty() && im->instanceCount() > 0 && !im->instanceData().empty()) {
+            const size_t nInst = std::min<size_t>(im->instanceCount(), 512);
+            const bromath::Mat4& parentWm = im->worldMatrix();
+            const bromath::AABB3& lb = im->localBounds();
+            const bromesh::MeshBVH& bvh = im->bvh();
+            const float baseTrans = materialTransmission(im->name(), im->color()[3]);
+            for (size_t i = 0; i < nInst; ++i) {
+                float rec[16];
+                if (!im->instanceRecord(i, rec)) continue;
+                bromath::Mat4 instLocal = bromath::midentity();
+                instLocal.at(0, 0) = rec[0]; instLocal.at(0, 1) = rec[1]; instLocal.at(0, 2) = rec[2];  instLocal.at(0, 3) = rec[3];
+                instLocal.at(1, 0) = rec[4]; instLocal.at(1, 1) = rec[5]; instLocal.at(1, 2) = rec[6];  instLocal.at(1, 3) = rec[7];
+                instLocal.at(2, 0) = rec[8]; instLocal.at(2, 1) = rec[9]; instLocal.at(2, 2) = rec[10]; instLocal.at(2, 3) = rec[11];
+                const bromath::Mat4 wm = bromath::mmul(parentWm, instLocal);
+                const bromath::Mat4 inv = bromath::minverse(wm);
+                const bromath::Vec3 localO = bromath::mtransformPoint(inv, o);
+                bromath::Vec3 localD = bromath::mtransformDir(inv, d);
+                const float localLen = bromath::vlen(localD);
+                if (localLen <= 1e-5f) continue;
+                localD = localD * (1.0f / localLen);
+                const float localMax = bestDist * localLen;
+                float slabT = 0.0f;
+                bromath::Vec3 slabN{};
+                if (!bromath::aisEmpty(lb)) {
+                    // Quick AABB reject (also allow rays originating inside the local box).
+                    const bool inside = localO.x >= lb.min.x && localO.x <= lb.max.x &&
+                                        localO.y >= lb.min.y && localO.y <= lb.max.y &&
+                                        localO.z >= lb.min.z && localO.z <= lb.max.z;
+                    if (!inside && !raycastAabbSlab(localO, localD, lb.min, lb.max, localMax, slabT, slabN)) {
+                        continue;
+                    }
+                }
+                const bromesh::RayHit hit = bvh.raycast(im->mesh(), &localO.x, &localD.x, localMax);
+                if (hit.hit) {
+                    const float worldDist = hit.distance / localLen;
+                    if (worldDist > 1e-3f && worldDist < bestDist) {
+                        bestDist = worldDist;
+                        bromath::Vec3 wn = bromath::mtransformDir(wm, {hit.normal[0], hit.normal[1], hit.normal[2]});
+                        const float nlen = bromath::vlen(wn);
+                        if (nlen > 1e-5f) wn = wn * (1.0f / nlen);
+                        bestNormal[0] = wn.x;
+                        bestNormal[1] = wn.y;
+                        bestNormal[2] = wn.z;
+                        bestTransmission = std::max(baseTrans, rec[15] < 0.92f ? 0.45f : 0.0f);
+                        anyHit = true;
+                    }
+                }
+            }
+        }
+    } else if (node->type() == scene::SceneNode::Type::VoxelWorld) {
+        auto* vw = static_cast<scene::VoxelWorldNode*>(node);
+        for (const auto& reg : vw->regions()) {
+            if ((reg.flags & scene::kVoxelRegionEnabled) == 0) continue;
+            if (reg.rootNode == bromesh::kDagNullNode) continue;
+            const float ext = reg.extent();
+            if (!(ext > 1e-4f)) continue;
+            double orgW[3];
+            reg.originWorld(orgW);
+            const bromath::Vec3 relO{
+                static_cast<float>(o.x - orgW[0]),
+                static_cast<float>(o.y - orgW[1]),
+                static_cast<float>(o.z - orgW[2]),
+            };
+            const bromath::Vec3 rAxis{reg.right[0], reg.right[1], reg.right[2]};
+            const bromath::Vec3 uAxis{reg.up[0], reg.up[1], reg.up[2]};
+            const bromath::Vec3 fAxis{reg.forward[0], reg.forward[1], reg.forward[2]};
+            const bromath::Vec3 lo{bromath::vdot(relO, rAxis), bromath::vdot(relO, uAxis), bromath::vdot(relO, fAxis)};
+            const bromath::Vec3 ld{bromath::vdot(d, rAxis), bromath::vdot(d, uAxis), bromath::vdot(d, fAxis)};
+
+            const bool hasContent = reg.contentMin[0] <= reg.contentMax[0] &&
+                                    reg.contentMin[1] <= reg.contentMax[1] &&
+                                    reg.contentMin[2] <= reg.contentMax[2];
+            const bromath::Vec3 bmin = hasContent
+                                           ? bromath::Vec3{reg.contentMin[0] * ext, reg.contentMin[1] * ext, reg.contentMin[2] * ext}
+                                           : bromath::Vec3{0.0f, 0.0f, 0.0f};
+            const bromath::Vec3 bmax = hasContent
+                                           ? bromath::Vec3{reg.contentMax[0] * ext, reg.contentMax[1] * ext, reg.contentMax[2] * ext}
+                                           : bromath::Vec3{ext, ext, ext};
+            float hitT = 0.0f;
+            bromath::Vec3 hitN{};
+            if (raycastAabbSlab(lo, ld, bmin, bmax, bestDist, hitT, hitN)) {
+                bestDist = hitT;
+                bromath::Vec3 wn = rAxis * hitN.x + uAxis * hitN.y + fAxis * hitN.z;
+                const float nlen = bromath::vlen(wn);
+                if (nlen > 1e-5f) wn = wn * (1.0f / nlen);
+                bestNormal[0] = wn.x;
+                bestNormal[1] = wn.y;
+                bestNormal[2] = wn.z;
+                bestTransmission = (reg.flags & scene::kVoxelRegionFoliage) ? 0.65f : 0.0f;
+                anyHit = true;
+            }
+        }
     }
     for (auto* child : node->children()) {
-        raycastSceneNode(child, o, d, bestDist, bestNormal, anyHit);
+        raycastSceneNode(child, o, d, bestDist, bestNormal, bestTransmission, anyHit);
     }
 }
 
@@ -92,6 +251,7 @@ void WorldAcoustics::clearOccupancyGrid() {
 
 void WorldAcoustics::reset() {
     emitterState_.clear();
+    playbackState_.clear();
     rrCursor_ = 0;
     smoothedReverbSend_ = 0.06f;
     envInitialized_ = false;
@@ -195,11 +355,11 @@ AcousticRayHit WorldAcoustics::raycast(const WorldAudio& worldAudio,
     AcousticRayHit best;
     best.distance = maxDist;
 
-    // 1. Active / bound SceneGraph mesh BVHs.
+    // 1. Active / bound SceneGraph mesh BVHs, instanced meshes, and VoxelWorld OBBs.
     if (scene::SceneGraph* g = SceneAudioSync::activeSceneGraph()) {
         if (g->root()) {
             raycastSceneNode(g->root(), {origin[0], origin[1], origin[2]},
-                             {dir[0], dir[1], dir[2]}, best.distance, best.normal, best.hit);
+                             {dir[0], dir[1], dir[2]}, best.distance, best.normal, best.transmission, best.hit);
         }
     }
 
@@ -212,6 +372,7 @@ AcousticRayHit WorldAcoustics::raycast(const WorldAudio& worldAudio,
             best.normal[0] = h.normal[0];
             best.normal[1] = h.normal[1];
             best.normal[2] = h.normal[2];
+            best.transmission = 0.0f;
         }
     }
 
@@ -245,19 +406,30 @@ void WorldAcoustics::updateEnvironment(const WorldAudio& worldAudio, float dtSec
     ++raysUsed;
     int nearWalls = 0;
     int closeWalls = 0;
+    int cardinalClose = 0;
     for (int i = 1; i < 8; ++i) {
         const auto h = raycast(worldAudio, lPos, kDirs[i], 45.0f);
         ++raysUsed;
         if (h.hit && h.distance < 25.0f) ++nearWalls;
-        if (h.hit && h.distance < 18.0f) ++closeWalls;
+        if (h.hit && h.distance < 18.0f) {
+            ++closeWalls;
+            if (i <= 4) ++cardinalClose;
+        }
     }
 
     AcousticEnvironment env = AcousticEnvironment::Open;
     float targetSend = 0.06f;
-    if (sky.hit && sky.distance < 14.0f && closeWalls >= 3) {
-        env = AcousticEnvironment::Interior;
-        targetSend = 0.55f;
-    } else if ((!sky.hit || sky.distance >= 14.0f) && nearWalls >= 2) {
+    float roofShelter = 0.0f;
+    if (sky.hit && sky.distance < 14.0f) {
+        roofShelter = std::clamp(1.0f - sky.distance / 14.0f, 0.2f, 1.0f);
+        if (cardinalClose >= 3) {
+            env = AcousticEnvironment::Interior;
+            targetSend = 0.55f;
+        } else {
+            env = AcousticEnvironment::Canopy;
+            targetSend = 0.20f + 0.08f * static_cast<float>(cardinalClose);
+        }
+    } else if (nearWalls >= 2) {
         env = AcousticEnvironment::StreetCanyon;
         targetSend = 0.30f;
     }
@@ -272,6 +444,7 @@ void WorldAcoustics::updateEnvironment(const WorldAudio& worldAudio, float dtSec
     }
     stats_.environment = env;
     stats_.reverbSend = smoothedReverbSend_;
+    stats_.roofShelter = roofShelter;
 }
 
 void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float dtSec) {
@@ -281,16 +454,6 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
 
     int raysUsed = 0;
     updateEnvironment(worldAudio, dtSec, raysUsed);
-
-    const auto targets = worldAudio.voicedTargets();
-    if (targets.empty()) {
-        stats_.raysCastLastFrame = raysUsed;
-        stats_.activeReflectionTaps = 0;
-        stats_.meanOcclusion = 0.0f;
-        stats_.diffractedEmitters = 0;
-        stats_.meanDiffractionDeltaM = 0.0f;
-        return;
-    }
 
     float lPos[3], lFwd[3], lUp[3];
     worldAudio.listenerPose(lPos, lFwd, lUp);
@@ -304,28 +467,11 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     const float sr = static_cast<float>(audio->sampleRate() > 0 ? audio->sampleRate() : 48000);
     const int busReverb = worldAudio.stats().busReverb;
     const int rayBudget = std::max(16, cfg_.rayBudgetPerFrame);
+    const float effDt = dtSec > 1e-4f ? dtSec : (1.0f / 60.0f);
 
-    // 6 cardinal reflection probe directions around each emitter.
-    static constexpr float kReflDirs[6][3] = {
-        {0.0f, -1.0f, 0.0f},
-        {0.0f,  1.0f, 0.0f},
-        { 1.0f, 0.0f, 0.0f},
-        {-1.0f, 0.0f, 0.0f},
-        {0.0f, 0.0f,  1.0f},
-        {0.0f, 0.0f, -1.0f},
-    };
-
-    const size_t nTargets = targets.size();
-    size_t visited = 0;
-    while (visited < nTargets && raysUsed + 10 <= rayBudget) {
-        const auto& t = targets[rrCursor_ % nTargets];
-        rrCursor_ = (rrCursor_ + 1) % nTargets;
-        ++visited;
-
-        auto& st = emitterState_[t.emitterId];
-
-        // --- 1. Graded 4-ray aperture occlusion + Kurze-Anderson wedge diffraction ---
-        float toEmit[3] = {t.pos[0] - lPos[0], t.pos[1] - lPos[1], t.pos[2] - lPos[2]};
+    // Shared 4-ray transmission-weighted aperture occlusion + Kurze-Anderson diffraction helper.
+    auto evalOcclusion = [&](const float pos[3], float sizeMetres, EmitterAcousticState& st) -> float {
+        float toEmit[3] = {pos[0] - lPos[0], pos[1] - lPos[1], pos[2] - lPos[2]};
         const float dist = norm3(toEmit);
         float targetOcc = 0.0f;
         st.diffracted = false;
@@ -337,21 +483,22 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             cross3(toEmit, refUp, tangU); norm3(tangU);
             cross3(tangU, toEmit, tangV); norm3(tangV);
 
-            const float ap = std::clamp(0.45f * t.sizeMetres, 0.15f, 1.8f);
+            const float ap = std::clamp(0.45f * sizeMetres, 0.15f, 1.8f);
             const float offsets[4][2] = {
                 {0.0f, 0.0f},
                 {ap, 0.0f},
                 {-0.5f * ap, 0.866f * ap},
                 {-0.5f * ap, -0.866f * ap},
             };
-            int blocked = 0;
+            int hitCount = 0;
+            float blockedWeight = 0.0f;
             float minHitDist = dist;
-            const float margin = std::clamp(0.35f * t.sizeMetres + 0.08f, 0.08f, std::min(1.5f, dist * 0.35f));
+            const float margin = std::clamp(0.35f * sizeMetres + 0.08f, 0.08f, std::min(1.5f, dist * 0.35f));
             for (int r = 0; r < 4; ++r) {
                 float aim[3] = {
-                    t.pos[0] + tangU[0] * offsets[r][0] + tangV[0] * offsets[r][1] - lPos[0],
-                    t.pos[1] + tangU[1] * offsets[r][0] + tangV[1] * offsets[r][1] - lPos[1],
-                    t.pos[2] + tangU[2] * offsets[r][0] + tangV[2] * offsets[r][1] - lPos[2],
+                    pos[0] + tangU[0] * offsets[r][0] + tangV[0] * offsets[r][1] - lPos[0],
+                    pos[1] + tangU[1] * offsets[r][0] + tangV[1] * offsets[r][1] - lPos[1],
+                    pos[2] + tangU[2] * offsets[r][0] + tangV[2] * offsets[r][1] - lPos[2],
                 };
                 const float rDist = norm3(aim);
                 const float checkMax = rDist - margin;
@@ -359,24 +506,24 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                     const auto hit = raycast(worldAudio, lPos, aim, checkMax);
                     ++raysUsed;
                     if (hit.hit) {
-                        ++blocked;
+                        ++hitCount;
+                        blockedWeight += 1.0f - std::clamp(hit.transmission, 0.0f, 0.95f);
                         if (hit.distance < minHitDist) minHitDist = hit.distance;
                     }
                 }
             }
-            if (blocked > 0) {
-                const float frac = static_cast<float>(blocked) * 0.25f;
+            if (blockedWeight > 0.0f) {
+                const float frac = std::clamp(blockedWeight * 0.25f, 0.0f, 1.0f);
                 targetOcc = 0.90f * std::pow(frac, 0.85f);
             }
             // Probe bypass paths around the blocker's corner / top edge when >=2 rays hit.
-            if (blocked >= 2 && minHitDist > 0.2f && minHitDist < dist - 0.1f && raysUsed + 10 <= rayBudget) {
+            if (hitCount >= 2 && minHitDist > 0.2f && minHitDist < dist - 0.1f && raysUsed + 10 <= rayBudget) {
                 const float standOff = std::max(0.10f, minHitDist - 0.18f);
                 const float hitCenter[3] = {
                     lPos[0] + toEmit[0] * standOff,
                     lPos[1] + toEmit[1] * standOff,
                     lPos[2] + toEmit[2] * standOff,
                 };
-                // 8 apex probes: ±1.2m U/V, ±3.6m U, +3.6m V (overhead), +2.4m world +Y.
                 const float probes[8][3] = {
                     {hitCenter[0] + tangU[0] *  1.2f, hitCenter[1] + tangU[1] *  1.2f, hitCenter[2] + tangU[2] *  1.2f},
                     {hitCenter[0] + tangU[0] * -1.2f, hitCenter[1] + tangU[1] * -1.2f, hitCenter[2] + tangU[2] * -1.2f},
@@ -398,7 +545,7 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                     ++raysUsed;
                     if (h1.hit) continue;
 
-                    float d2[3] = {t.pos[0] - apex[0], t.pos[1] - apex[1], t.pos[2] - apex[2]};
+                    float d2[3] = {pos[0] - apex[0], pos[1] - apex[1], pos[2] - apex[2]};
                     const float dAS = norm3(d2);
                     if (dAS <= margin + 0.08f) continue;
                     const auto h2 = raycast(worldAudio, apex, d2, dAS - margin);
@@ -412,7 +559,6 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                     }
                 }
                 if (foundBypass) {
-                    // 1 kHz Fresnel number (lambda = 0.343 m) + Kurze-Anderson barrier attenuation.
                     const float fresnelN = (2.0f * bestDelta) / 0.343f;
                     const float diffOcc = std::clamp(0.18f + 0.42f * std::log10(1.0f + 6.0f * fresnelN),
                                                      0.18f, 0.88f);
@@ -424,7 +570,6 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 }
             }
         }
-        const float effDt = dtSec > 1e-4f ? dtSec : (1.0f / 60.0f);
         if (!st.initialized) {
             st.occlusion = targetOcc;
             st.initialized = true;
@@ -432,6 +577,33 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             const float alpha = std::clamp(effDt * 12.0f, 0.0f, 1.0f);
             st.occlusion += (targetOcc - st.occlusion) * alpha;
         }
+        return dist;
+    };
+
+    const auto targets = worldAudio.voicedTargets();
+    std::unordered_set<int> ownedPlaybacks;
+    ownedPlaybacks.reserve(targets.size() * 2 + 4);
+    for (const auto& t : targets) ownedPlaybacks.insert(t.playbackId);
+
+    // 6 cardinal reflection probe directions around each emitter.
+    static constexpr float kReflDirs[6][3] = {
+        {0.0f, -1.0f, 0.0f},
+        {0.0f,  1.0f, 0.0f},
+        { 1.0f, 0.0f, 0.0f},
+        {-1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f,  1.0f},
+        {0.0f, 0.0f, -1.0f},
+    };
+
+    const size_t nTargets = targets.size();
+    size_t visited = 0;
+    while (visited < nTargets && raysUsed + 10 <= rayBudget) {
+        const auto& t = targets[rrCursor_ % nTargets];
+        rrCursor_ = (rrCursor_ + 1) % nTargets;
+        ++visited;
+
+        auto& st = emitterState_[t.emitterId];
+        const float dist = evalOcclusion(t.pos, t.sizeMetres, st);
         worldAudio.setEmitterOcclusion(t.emitterId, st.occlusion);
         audio->setPlaybackSpatialOcclusion(t.playbackId, st.occlusion);
 
@@ -459,7 +631,6 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             if (norm3(n) < 0.5f) {
                 n[0] = -kReflDirs[p][0]; n[1] = -kReflDirs[p][1]; n[2] = -kReflDirs[p][2];
             }
-            // Ensure normal faces the emitter side.
             const float srcOff[3] = {t.pos[0] - hp[0], t.pos[1] - hp[1], t.pos[2] - hp[2]};
             float dPlane = dot3(srcOff, n);
             if (dPlane < 0.0f) {
@@ -467,9 +638,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 dPlane = -dPlane;
             }
             const float lisOff[3] = {lPos[0] - hp[0], lPos[1] - hp[1], lPos[2] - hp[2]};
-            if (dot3(lisOff, n) <= 0.05f) continue; // listener on opposite side of reflector
+            if (dot3(lisOff, n) <= 0.05f) continue;
 
-            // Mirror emitter across reflector plane.
             const float img[3] = {
                 t.pos[0] - 2.0f * dPlane * n[0],
                 t.pos[1] - 2.0f * dPlane * n[1],
@@ -482,7 +652,7 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             const float atten = cfg_.reflectionGain * 0.52f * refDist / std::max(refDist, dRefl);
             if (atten < 0.005f) continue;
             const float pan = std::clamp(dot3(toImg, lRight), -1.0f, 1.0f);
-            const float theta = (pan + 1.0f) * 0.78539816f; // [0, pi/2]
+            const float theta = (pan + 1.0f) * 0.78539816f;
             broaudio::EarlyReflectionTap tap;
             tap.delayFrames = (dRefl / cSound) * sr;
             tap.gainL = atten * std::cos(theta);
@@ -494,8 +664,6 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             return a.energy > b.energy;
         });
         const int keepN = std::min(candN, broaudio::kMaxEarlyReflections);
-        // Stabilize slot assignment by cardinal reflector direction so walls/floor
-        // do not swap tap slots mid-ring when two reflections have similar energy.
         std::sort(cands, cands + keepN, [](const CandTap& a, const CandTap& b) {
             return a.dirIdx < b.dirIdx;
         });
@@ -505,11 +673,50 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         st.tapCount = keepN;
     }
 
+    // --- 3. Automatic AudioContext spatial playback occlusion bridge ---
+    // When a SceneGraph is bound (`bro.audio.bindScene(scene)` or listener camera
+    // binding), occlude standalone spatial AudioContext playbacks that are not
+    // already driven by WorldAudio emitters or SceneAudioSync node attachments.
+    int bridgedCount = 0;
+    float bridgedOccSum = 0.0f;
+    int bridgedDiffCount = 0;
+    float bridgedDiffSum = 0.0f;
+    if (SceneAudioSync::activeSceneGraph() != nullptr) {
+        const auto activePbs = audio->activeSpatialPlaybacks();
+        std::unordered_set<int> liveIds;
+        liveIds.reserve(activePbs.size() * 2 + 4);
+        for (const auto& pb : activePbs) {
+            if (!pb.playing) continue;
+            if (ownedPlaybacks.count(pb.instanceId) > 0) continue;
+            if (SceneAudioSync::isPlaybackAttached(pb.instanceId)) continue;
+            liveIds.insert(pb.instanceId);
+            auto& st = playbackState_[pb.instanceId];
+            if (raysUsed + 4 <= rayBudget) {
+                evalOcclusion(pb.pos, 0.6f, st);
+            }
+            if (st.initialized) {
+                audio->setPlaybackSpatialOcclusion(pb.instanceId, st.occlusion);
+                ++bridgedCount;
+                bridgedOccSum += st.occlusion;
+                if (st.diffracted) {
+                    ++bridgedDiffCount;
+                    bridgedDiffSum += st.diffractionDeltaM;
+                }
+            }
+        }
+        for (auto it = playbackState_.begin(); it != playbackState_.end();) {
+            if (liveIds.count(it->first) == 0) it = playbackState_.erase(it);
+            else ++it;
+        }
+    } else {
+        playbackState_.clear();
+    }
+
     // Apply current environment reverb send across all voiced targets & collect stats.
     int totalTaps = 0;
-    float occSum = 0.0f;
-    int diffCount = 0;
-    float diffDeltaSum = 0.0f;
+    float occSum = bridgedOccSum;
+    int diffCount = bridgedDiffCount;
+    float diffDeltaSum = bridgedDiffSum;
     for (const auto& t : targets) {
         worldAudio.setEmitterReverbSend(t.emitterId, smoothedReverbSend_);
         if (busReverb > 0) {
@@ -525,9 +732,10 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             }
         }
     }
+    const size_t totalOccSources = nTargets + static_cast<size_t>(bridgedCount);
     stats_.raysCastLastFrame = raysUsed;
     stats_.activeReflectionTaps = totalTaps;
-    stats_.meanOcclusion = occSum / static_cast<float>(nTargets);
+    stats_.meanOcclusion = totalOccSources > 0 ? (occSum / static_cast<float>(totalOccSources)) : 0.0f;
     stats_.diffractedEmitters = diffCount;
     stats_.meanDiffractionDeltaM = diffCount > 0 ? (diffDeltaSum / static_cast<float>(diffCount)) : 0.0f;
 }

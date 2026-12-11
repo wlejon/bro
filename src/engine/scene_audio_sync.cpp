@@ -270,4 +270,11 @@ scene::SceneGraph* SceneAudioSync::activeSceneGraph() {
     return nullptr;
 }
 
+bool SceneAudioSync::isPlaybackAttached(int handle) {
+    for (const auto& e : s_emitters) {
+        if (!e.isVoice && e.handle == handle) return true;
+    }
+    return false;
+}
+
 } // namespace bro::engine

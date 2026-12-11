@@ -231,6 +231,7 @@ declare namespace bro {
     measure: any;
     readImpact: any;
     reference: any;
+    spatial: any;
     spectrogram: any;
     transcribe: any;
     [key: string]: any;
@@ -255,6 +256,7 @@ declare namespace bro {
     sweep: any;
     trace: any;
     visualize: any;
+    world: any;
     [key: string]: any;
   };
   export const flora: {
@@ -1515,6 +1517,7 @@ declare class AudioContext {
   setVoiceUnisonStereoWidth(...args: any[]): any;
   setVoiceWaveform(...args: any[]): any;
   setVoiceWavetable(...args: any[]): any;
+  spatialSources(...args: any[]): any;
   startRecording(...args: any[]): any;
   startVoice(...args: any[]): any;
   stopClip(...args: any[]): any;

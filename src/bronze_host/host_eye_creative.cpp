@@ -114,6 +114,17 @@ Value jsEyeMotion(Value, std::span<const Value> a) {
     o.set("lumaMax", ev::fromDouble(r.lumaMax));
     o.set("lumaRange", ev::fromDouble(r.lumaRange));
     o.set("flickerScore", ev::fromDouble(r.flickerScore));
+    o.set("tileFlickerMax", ev::fromDouble(r.tileFlickerMax));
+    o.set("tileFlickerP95", ev::fromDouble(r.tileFlickerP95));
+    o.set("hotTileCount", ev::fromDouble(static_cast<double>(r.hotTileCount)));
+    {
+        ObjectBuilder wt;
+        wt.set("x", ev::fromDouble(r.worstTileRect.x));
+        wt.set("y", ev::fromDouble(r.worstTileRect.y));
+        wt.set("width", ev::fromDouble(r.worstTileRect.w));
+        wt.set("height", ev::fromDouble(r.worstTileRect.h));
+        o.set("worstTileRect", wt.get());
+    }
     o.set("motionCoverage", ev::fromDouble(r.motionCoverage));
     o.set("dtMedianMs", ev::fromDouble(r.dtMedianMs));
     o.set("dtP95Ms", ev::fromDouble(r.dtP95Ms));

@@ -314,11 +314,12 @@ bro.eye.marks = function(frame, opts) {};
 /**
  * Analyze temporal motion continuity across an ordered sequence of frames.
  * Computes per-step Oklab deltaE, staticPairCount, smoothness (0..1),
- * stutterCount, popCount, hiccupCount, flickerScore, motionBounds, and writes a
- * 4-panel visual motion board (chronophotograph, X-T/Y-T slit kymograph, cadence ECG, and trail).
+ * stutterCount, popCount, hiccupCount, global flickerScore, full-res 16x16
+ * tile flicker (`tileFlickerMax`, `tileFlickerP95`, `hotTileCount`, `worstTileRect`),
+ * motionBounds, and writes a 4-panel visual motion board.
  * @param {EyeFrameSource[]} frames
  * @param {{threshold?: number, labels?: string[], timestampsMs?: number[], maxPanelDim?: number, layout?: 'side'|'grid', visualStyle?: 'board'|'chrono'|'kymograph'|'sheet', slitX?: number, slitY?: number, buildVisual?: boolean, path?: string}} [opts]
- * @returns {{width: number, height: number, frameCount: number, staticPairCount: number, stutterCount: number, popCount: number, hiccupCount: number, meanDeltaE: number, deltaEStd: number, smoothness: number, lumaMin: number, lumaMax: number, lumaRange: number, flickerScore: number, motionCoverage: number, dtMedianMs: number, dtP95Ms: number, dtMaxMs: number, fpsMean: number, autoSlitX: number, autoSlitY: number, motionBounds: Object, steps: Object[], path?: string}}
+ * @returns {{width: number, height: number, frameCount: number, staticPairCount: number, stutterCount: number, popCount: number, hiccupCount: number, meanDeltaE: number, deltaEStd: number, smoothness: number, lumaMin: number, lumaMax: number, lumaRange: number, flickerScore: number, tileFlickerMax: number, tileFlickerP95: number, hotTileCount: number, worstTileRect: Object, motionCoverage: number, dtMedianMs: number, dtP95Ms: number, dtMaxMs: number, fpsMean: number, autoSlitX: number, autoSlitY: number, motionBounds: Object, steps: Object[], path?: string}}
  */
 bro.eye.motion = function(frames, opts) {};
 
@@ -416,3 +417,16 @@ bro.eye.diagnose = function(scene, opts) {};
  * @returns {{ok: boolean, width: number, height: number, pairs: {subject: string, surfaceCount: number, sampleCount: number, minGap: number, p50Gap: number, p95Gap: number, maxGap: number, airGapFrac: number, penetratingFrac: number, worstPoint: number[], ok: boolean}[], path?: string}}
  */
 bro.eye.conformance = function(scene, opts) {};
+
+/**
+ * Unified 4D physical-world perceptual critic over a live SceneGraph: evaluates
+ * GPU-grounded radiometry (fireflies, enclosed light leaks), 3D reflected-ray
+ * reflection plausibility & screen-edge smear, 3D surface-anchored temporal
+ * stability (`ViewInspector` shimmer + full-res 16x16 tile flicker), and
+ * cross-modal audio-visual coherence (`WorldAcoustics` enclosure/wall occlusion +
+ * `bro.ear.spatial` binaural azimuth & AV-sync offset).
+ * @param {Object} scene
+ * @param {{frames?: number, dtMs?: number, radiometry?: boolean, reflections?: boolean, audio?: boolean, step?: (frameIndex: number, dtMs: number) => void, expectedAudioPosition?: number[], audioClip?: {samples: Float32Array, sampleRate: number, channels?: number}}} [opts]
+ * @returns {{ok: boolean, score: number, errorCount: number, warningCount: number, width: number, height: number, radiometry: Object, reflections: Object, temporal: Object, audiovisual: Object, issues: Object[]}}
+ */
+bro.eye.world = function(scene, opts) {};

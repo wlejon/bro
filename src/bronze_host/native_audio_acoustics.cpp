@@ -338,6 +338,7 @@ const char* envName(engine::AcousticEnvironment e) {
     switch (e) {
     case engine::AcousticEnvironment::Interior: return "interior";
     case engine::AcousticEnvironment::StreetCanyon: return "street_canyon";
+    case engine::AcousticEnvironment::Canopy: return "canopy";
     default: return "open";
     }
 }
@@ -521,6 +522,7 @@ void installWorldAudioAcousticsApi(ObjectBuilder& audioObj) {
             o.set("enabled", ev::fromBool(s.enabled));
             o.set("environment", ev::fromUtf8(envName(s.environment)));
             o.set("reverbSend", ev::fromDouble(static_cast<double>(s.reverbSend)));
+            o.set("roofShelter", ev::fromDouble(static_cast<double>(s.roofShelter)));
             o.set("raysCastLastFrame", ev::fromDouble(static_cast<double>(s.raysCastLastFrame)));
             o.set("activeReflectionTaps", ev::fromDouble(static_cast<double>(s.activeReflectionTaps)));
             o.set("meanOcclusion", ev::fromDouble(static_cast<double>(s.meanOcclusion)));

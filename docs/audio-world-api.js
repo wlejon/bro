@@ -413,8 +413,8 @@ const bro_audio = {
 
   /**
    * Current world acoustics state and per-frame raycast & diffraction telemetry.
-   * @returns {{enabled: boolean, environment: 'open'|'street_canyon'|'interior',
-   *            reverbSend: number, raysCastLastFrame: number,
+   * @returns {{enabled: boolean, environment: 'open'|'street_canyon'|'interior'|'canopy',
+   *            reverbSend: number, roofShelter: number, raysCastLastFrame: number,
    *            activeReflectionTaps: number, meanOcclusion: number,
    *            diffractedEmitters: number, meanDiffractionDeltaM: number}}
    */
@@ -457,11 +457,13 @@ const bro_audio = {
   stopCapture() {},
 
   /**
-   * Deterministically render a captured excitation stream offline to mono PCM
-   * (directly scorable by `bro.ear.measure` / CLAP).
+   * Deterministically render a captured excitation stream offline to mono or
+   * stereo binaural HRTF PCM (directly scorable by `bro.ear.measure` / `bro.ear.spatial` / CLAP).
    * @param {{startSimTime: number, listener: number[], events: Array<object>}} capture
    * @param {{duration?: number, sampleRate?: number, speedOfSound?: number,
-   *          refDistance?: number, compiled?: boolean, listener?: number[]}} [opts]
+   *          refDistance?: number, compiled?: boolean, listener?: number[],
+   *          stereo?: boolean, channels?: number, acoustics?: boolean,
+   *          listenerForward?: number[], listenerUp?: number[]}} [opts]
    * @returns {{samples: Float32Array, sampleRate: number, channels: number}|null}
    */
   renderReplay(capture, opts) {},

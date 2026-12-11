@@ -26,6 +26,7 @@ public:
     static void setAcousticsScene(std::weak_ptr<bro::scene::SceneGraph::LivenessToken> token);
     static void clearAcousticsScene();
     static bro::scene::SceneGraph* activeSceneGraph();
+    static bool isPlaybackAttached(int handle);
 };
 
 } // namespace bro::engine

@@ -37,6 +37,7 @@ eye::EyeSceneOptions parseSceneOptions(Value optsVal);
 Value measurementToJs(const eye::EyeMeasurement& m);
 Value comparisonToJs(const eye::EyeComparison& c);
 Value issueToJs(const eye::EyeIssue& iss);
+Value jsEyeWorld(Value, std::span<const Value> a);
 }  // namespace eye_detail
 
 namespace {
@@ -530,6 +531,7 @@ Value makeBroEyeValue(bool hasEngine) {
         eyeObj.def("trace", 2, eye_detail::jsEyeTrace);
         eyeObj.def("diagnose", 2, eye_detail::jsEyeDiagnose);
         eyeObj.def("conformance", 2, eye_detail::jsEyeConformance);
+        eyeObj.def("world", 2, eye_detail::jsEyeWorld);
     }
     return eyeObj.get();
 }

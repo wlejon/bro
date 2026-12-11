@@ -54,6 +54,93 @@ double frameMeanLuma(const EyeImage& img) {
     return sum / n;
 }
 
+// Compute full-resolution 16x16 tile-grid luminance reversal flicker BEFORE
+// downsampling to 320 px so small localized flickering surfaces (e.g. specular
+// aliasing, shadow acne, blinking decals) are never averaged away.
+void computeFullResTileFlicker(const std::vector<EyeImageView>& frames,
+                               const std::vector<size_t>& origIndices,
+                               EyeMotionResult& res) {
+    if (origIndices.size() < 3) return;
+    const int fw = frames[origIndices[0]].width;
+    const int fh = frames[origIndices[0]].height;
+    if (fw <= 0 || fh <= 0) return;
+
+    constexpr int kTile = 16;
+    const int cols = std::max(1, (fw + kTile - 1) / kTile);
+    const int rows = std::max(1, (fh + kTile - 1) / kTile);
+    const size_t numTiles = static_cast<size_t>(cols) * rows;
+    const size_t nf = origIndices.size();
+
+    std::vector<float> tileLuma(nf * numTiles, 0.0f);
+    for (size_t k = 0; k < nf; ++k) {
+        const EyeImageView& v = frames[origIndices[k]];
+        if (!v.valid() || v.width != fw || v.height != fh) return;
+        for (int ty = 0; ty < rows; ++ty) {
+            const int y0 = ty * kTile;
+            const int y1 = std::min(fh, y0 + kTile);
+            for (int tx = 0; tx < cols; ++tx) {
+                const int x0 = tx * kTile;
+                const int x1 = std::min(fw, x0 + kTile);
+                double sumL = 0.0;
+                int cnt = 0;
+                for (int y = y0; y < y1; ++y) {
+                    const uint8_t* rowPtr = v.rgba + static_cast<size_t>(y) * v.effectiveStride();
+                    for (int x = x0; x < x1; ++x) {
+                        const uint8_t* p = rowPtr + static_cast<size_t>(x) * 4;
+                        sumL += color::srgbToOklab(p[0], p[1], p[2]).L;
+                        ++cnt;
+                    }
+                }
+                const size_t ti = static_cast<size_t>(ty) * cols + tx;
+                tileLuma[k * numTiles + ti] = cnt > 0 ? static_cast<float>(sumL / cnt) : 0.0f;
+            }
+        }
+    }
+
+    const size_t nSteps = nf - 1;
+    std::vector<double> scores(numTiles, 0.0);
+    double maxScore = 0.0;
+    size_t worstTile = 0;
+    int hotCount = 0;
+    for (size_t ti = 0; ti < numTiles; ++ti) {
+        double revSum = 0.0;
+        for (size_t k = 1; k < nSteps; ++k) {
+            const double d0 = static_cast<double>(tileLuma[k * numTiles + ti]) -
+                              static_cast<double>(tileLuma[(k - 1) * numTiles + ti]);
+            const double d1 = static_cast<double>(tileLuma[(k + 1) * numTiles + ti]) -
+                              static_cast<double>(tileLuma[k * numTiles + ti]);
+            if (d0 * d1 < 0.0) revSum += std::sqrt(std::abs(d0 * d1));
+        }
+        const double sc = std::clamp((revSum / static_cast<double>(nSteps - 1)) * 18.0, 0.0, 1.0);
+        scores[ti] = sc;
+        if (sc > 0.25) ++hotCount;
+        if (sc > maxScore) {
+            maxScore = sc;
+            worstTile = ti;
+        }
+    }
+
+    res.tileFlickerMax = maxScore;
+    res.hotTileCount = hotCount;
+    if (!scores.empty()) {
+        const size_t p95Idx = static_cast<size_t>(0.95 * (scores.size() - 1));
+        std::nth_element(scores.begin(), scores.begin() + p95Idx, scores.end());
+        res.tileFlickerP95 = scores[p95Idx];
+    }
+    if (maxScore > 0.0) {
+        const int tx = static_cast<int>(worstTile % static_cast<size_t>(cols));
+        const int ty = static_cast<int>(worstTile / static_cast<size_t>(cols));
+        const int x0 = tx * kTile;
+        const int y0 = ty * kTile;
+        res.worstTileRect = {
+            static_cast<double>(x0),
+            static_cast<double>(y0),
+            static_cast<double>(std::min(kTile, fw - x0)),
+            static_cast<double>(std::min(kTile, fh - y0)),
+        };
+    }
+}
+
 }  // namespace
 
 EyeMotionResult analyzeMotion(const std::vector<EyeImageView>& frames, const EyeMotionOptions& opts) {
@@ -64,6 +151,8 @@ EyeMotionResult analyzeMotion(const std::vector<EyeImageView>& frames, const Eye
     std::vector<size_t> origIndices;
     std::vector<EyeImage> work = normalizeFrames(frames, w, h, origIndices);
     if (work.size() < 2) return res;
+
+    computeFullResTileFlicker(frames, origIndices, res);
 
     res.width = frames[0].width;
     res.height = frames[0].height;

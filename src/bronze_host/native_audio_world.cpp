@@ -433,6 +433,15 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             }
         }
         engine::ReplayRenderOptions ro;
+        {
+            float lp[3], lf[3], lu[3];
+            eng->worldAudio().listenerPose(lp, lf, lu);
+            for (int k = 0; k < 3; ++k) {
+                ro.listenerFwd[k] = lf[k];
+                ro.listenerUp[k] = lu[k];
+            }
+        }
+        ro.worldAudio = &eng->worldAudio();
         if (a.size() >= 2 && ev::isObject(a[1])) {
             ev::Persistent opts(a[1]);
             Value v = ev::getProperty(opts.get(), "duration");
@@ -445,9 +454,17 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             if (ev::isNumber(v)) ro.refDistance = static_cast<float>(ev::toDouble(v));
             v = ev::getProperty(opts.get(), "compiled");
             if (ev::isBool(v)) ro.compiled = ev::toBool(v);
+            v = ev::getProperty(opts.get(), "stereo");
+            if (ev::isBool(v) && ev::toBool(v)) ro.channels = 2;
+            v = ev::getProperty(opts.get(), "channels");
+            if (ev::isNumber(v)) ro.channels = static_cast<int>(ev::toDouble(v)) >= 2 ? 2 : 1;
+            v = ev::getProperty(opts.get(), "acoustics");
+            if (ev::isBool(v)) ro.acoustics = ev::toBool(v);
             if (readVec3Opt(ev::getProperty(opts.get(), "listener"), ro.listenerPos)) {
                 ro.useListenerOverride = true;
             }
+            readVec3Opt(ev::getProperty(opts.get(), "listenerForward"), ro.listenerFwd);
+            readVec3Opt(ev::getProperty(opts.get(), "listenerUp"), ro.listenerUp);
         }
         const std::vector<float> pcm = engine::renderExcitationReplay(lib, cap, ro);
         ev::Persistent samples(ev::createTypedArray(ev::elements::Float32, static_cast<uint32_t>(pcm.size())));
@@ -458,7 +475,7 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
         ObjectBuilder out;
         out.set("samples", samples.get());
         out.set("sampleRate", ev::fromDouble(static_cast<double>(ro.sampleRate)));
-        out.set("channels", ev::fromDouble(1.0));
+        out.set("channels", ev::fromDouble(static_cast<double>(ro.channels)));
         return out.get();
     });
 }

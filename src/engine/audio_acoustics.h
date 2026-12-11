@@ -15,6 +15,7 @@ enum class AcousticEnvironment : uint8_t {
     Open = 0,
     StreetCanyon = 1,
     Interior = 2,
+    Canopy = 3,
 };
 
 struct AcousticsConfig {
@@ -29,6 +30,7 @@ struct AcousticsStats {
     bool enabled = true;
     AcousticEnvironment environment = AcousticEnvironment::Open;
     float reverbSend = 0.06f;
+    float roofShelter = 0.0f;
     int raysCastLastFrame = 0;
     int activeReflectionTaps = 0;
     float meanOcclusion = 0.0f;
@@ -40,6 +42,7 @@ struct AcousticRayHit {
     bool hit = false;
     float distance = 0.0f;
     float normal[3] = {0.0f, 1.0f, 0.0f};
+    float transmission = 0.0f;  // 0 = opaque solid, 0..1 = acoustic pass-through (glass/foliage)
 };
 
 // Coarse 3D occupancy grid (e.g. synced from a GPU simulation) for world
@@ -95,6 +98,7 @@ private:
     AcousticsStats stats_;
     AcousticOccupancyGrid grid_;
     std::unordered_map<uint32_t, EmitterAcousticState> emitterState_;
+    std::unordered_map<int, EmitterAcousticState> playbackState_;
     size_t rrCursor_ = 0;
     float smoothedReverbSend_ = 0.06f;
     bool envInitialized_ = false;

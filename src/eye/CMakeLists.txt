@@ -26,6 +26,7 @@ add_library(bro_eye STATIC
     eye_conformance.cpp
     eye_scene_form.cpp
     eye_marks.cpp
+    eye_world.cpp
 )
 
 target_include_directories(bro_eye PUBLIC ${bro_SOURCE_DIR}/src)

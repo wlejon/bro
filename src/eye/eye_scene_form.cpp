@@ -1,6 +1,7 @@
 #include "eye/eye_form.h"
 #include "eye/eye_color.h"
 
+#include "scene/debug_views.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::eye {
@@ -102,30 +104,64 @@ EyeFormResult analyzeSceneForm(scene::SceneGraph& graph, const EyeFormOptions& o
     if (selected.size() > 1) res.subjectName = !opts.focus.empty() ? opts.focus : "subject";
     else if (!selected.empty()) res.subjectName = selected[0]->name;
 
-    // Rendered light-transport modeling over non-sky pixels
+    // Rendered light-transport modeling strictly over focus-node pixels via ID buffer.
     std::vector<uint8_t> rgba;
     std::vector<float> depth;
     int w = 0, h = 0;
     scene::vk::InspectCamera cam{};
     if (graph.renderer().readInspectSnapshot(rgba, depth, w, h, cam) && !rgba.empty() && w > 0 && h > 0) {
+        std::unordered_set<uint32_t> selectedIds;
+        selectedIds.reserve(selected.size() * 2 + 2);
+        for (const Cand* c : selected) selectedIds.insert(c->node->id());
+
+        std::vector<uint8_t> idPixels;
+        int iw = 0, ih = 0;
+        const int idView = scene::debug_views::find("id");
+        if (idView >= 0 && !selectedIds.empty()) {
+            const int savedDebug = graph.renderer().debugView();
+            graph.renderer().setDebugView(idView);
+            graph.renderForRead();
+            idPixels = graph.readTonemapPixelsRGBA(iw, ih);
+            graph.renderer().setDebugView(savedDebug);
+            graph.renderForRead();
+        }
+        const bool hasIdMask = !idPixels.empty() && iw == w && ih == h;
+
         std::vector<double> lumas;
         std::vector<double> warms;
         lumas.reserve(static_cast<size_t>(w) * h / 4);
         warms.reserve(static_cast<size_t>(w) * h / 4);
         size_t hi = 0, mid = 0, core = 0;
         const int step = std::max(1, std::min(w, h) / 180);
-        for (int y = 0; y < h; y += step) {
-            for (int x = 0; x < w; x += step) {
-                const size_t idx = static_cast<size_t>(y) * w + x;
-                if (!(depth[idx] > 1e-7f)) continue;
-                const auto lab = color::srgbToOklab(rgba[idx * 4], rgba[idx * 4 + 1], rgba[idx * 4 + 2]);
-                lumas.push_back(lab.L);
-                warms.push_back(lab.a + lab.b);
-                if (lab.L > 0.76) ++hi;
-                else if (lab.L >= 0.36) ++mid;
-                else ++core;
+
+        auto gather = [&](bool useMask) {
+            lumas.clear();
+            warms.clear();
+            hi = mid = core = 0;
+            for (int y = 0; y < h; y += step) {
+                for (int x = 0; x < w; x += step) {
+                    const size_t idx = static_cast<size_t>(y) * w + x;
+                    if (!(depth[idx] > 1e-7f)) continue;
+                    if (useMask) {
+                        const size_t o = idx * 4;
+                        const uint32_t nid = static_cast<uint32_t>(idPixels[o]) |
+                                             (static_cast<uint32_t>(idPixels[o + 1]) << 8) |
+                                             (static_cast<uint32_t>(idPixels[o + 2]) << 16);
+                        if (selectedIds.count(nid) == 0) continue;
+                    }
+                    const auto lab = color::srgbToOklab(rgba[idx * 4], rgba[idx * 4 + 1], rgba[idx * 4 + 2]);
+                    lumas.push_back(lab.L);
+                    warms.push_back(lab.a + lab.b);
+                    if (lab.L > 0.76) ++hi;
+                    else if (lab.L >= 0.36) ++mid;
+                    else ++core;
+                }
             }
-        }
+        };
+
+        if (hasIdMask) gather(true);
+        if (lumas.size() < 16) gather(false);
+
         const size_t n = lumas.size();
         if (n >= 16) {
             res.lighting.analyzed = true;

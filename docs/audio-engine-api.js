@@ -763,6 +763,13 @@ class AudioContext {
    */
   getPlaybackDopplerRatio(playbackId) {}
 
+  /**
+   * Lock-free snapshot of all active spatialized clip/stream/synth playbacks
+   * (world position, velocity, gain, occlusion, HRTF state).
+   * @returns {Array<{id: number, clipId: number, playing: boolean, looping: boolean, isSynth: boolean, position: number[], velocity: number[], gain: number, occlusion: number, refDistance: number, maxDistance: number, rolloff: number, dopplerRatio: number, hrtf: boolean}>}
+   */
+  spatialSources() {}
+
   // ── Physical distance ───────────────────────────────────────────────────
   // Air absorption and propagation delay shape the *character* of a spatial
   // playback (clip or stream) from its true source-listener distance in

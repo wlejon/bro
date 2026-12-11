@@ -9,6 +9,8 @@
 
 namespace bro::engine {
 
+class WorldAudio;
+
 enum class AudioExciteKind : uint8_t {
     Impact = 0,
     Slide = 1,
@@ -40,17 +42,22 @@ struct ReplayCapture {
 struct ReplayRenderOptions {
     double durationSec = 2.0;
     int sampleRate = 48000;
+    int channels = 1; // 1 = mono (default), 2 = stereo binaural HRTF
     float listenerPos[3] = {0.0f, 0.0f, 0.0f};
+    float listenerFwd[3] = {0.0f, 0.0f, -1.0f};
+    float listenerUp[3] = {0.0f, 1.0f, 0.0f};
     float speedOfSound = 343.0f;
     float refDistance = 2.0f;
     bool useListenerOverride = false;
     bool compiled = true;
+    bool acoustics = false;
+    const WorldAudio* worldAudio = nullptr;
 };
 
-// Deterministically renders a captured excitation stream offline to mono PCM
-// at `opts.sampleRate`, honouring physical size laws, pairwise contact hardness,
-// distance attenuation, and distance / c air propagation delay. Bit-identical
-// across repeated runs.
+// Deterministically renders a captured excitation stream offline to mono or
+// interleaved stereo binaural PCM at `opts.sampleRate`, honouring physical
+// size laws, pairwise contact hardness, distance attenuation, distance / c
+// propagation delay, and optional world-acoustics occlusion + HRTF cues.
 std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
                                           const ReplayCapture& capture,
                                           const ReplayRenderOptions& opts);
