@@ -38,12 +38,7 @@ void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, f
     float sx = cx + radius * std::cos(startAngle);
     float sy = cy + radius * std::sin(startAngle);
 
-    SkPath current = builder.snapshot();
-    if (current.isEmpty()) {
-        builder.moveTo(sx, sy);
-    } else {
-        builder.lineTo(sx, sy);
-    }
+    canvas::openedAt(builder, sx, sy).lineTo(sx, sy);
 
     if (std::abs(sweep) >= 360.0f) {
         builder.addOval(oval, acw ? SkPathDirection::kCCW : SkPathDirection::kCW);
@@ -53,7 +48,7 @@ void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, f
 }
 
 void HostCanvasPath2D::arcTo(float x1, float y1, float x2, float y2, float radius) {
-    builder.arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
+    canvas::openedAt(builder, x1, y1).arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
 }
 
 void HostCanvasPath2D::ellipse(float cx, float cy, float rx, float ry, float rotation,

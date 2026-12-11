@@ -4,6 +4,7 @@
 // onto the surface is in canvas_scene_raster.cpp.
 
 #include "canvas/canvas_scene.h"
+#include "canvas/canvas_path.h"
 
 #include <include/core/SkColorSpace.h>
 #include <include/core/SkData.h>
@@ -229,7 +230,7 @@ void CanvasScene::moveTo(float x, float y) {
 }
 
 void CanvasScene::lineTo(float x, float y) {
-    pathBuilder_.lineTo(x, y);
+    openedAt(pathBuilder_, x, y).lineTo(x, y);
 }
 
 void CanvasScene::polyline(const float* coords, int numPoints) {
@@ -334,12 +335,7 @@ void CanvasScene::arc(float cx, float cy, float radius, float startAngle, float 
     float sx = cx + radius * std::cos(startAngle);
     float sy = cy + radius * std::sin(startAngle);
 
-    SkPath current = pathBuilder_.snapshot();
-    if (current.isEmpty()) {
-        pathBuilder_.moveTo(sx, sy);
-    } else {
-        pathBuilder_.lineTo(sx, sy);
-    }
+    openedAt(pathBuilder_, sx, sy).lineTo(sx, sy);
 
     // Skia treats exactly ±360° sweep as degenerate (start==end).
     // For full circles, use addOval instead.
@@ -351,15 +347,15 @@ void CanvasScene::arc(float cx, float cy, float radius, float startAngle, float 
 }
 
 void CanvasScene::arcTo(float x1, float y1, float x2, float y2, float radius) {
-    pathBuilder_.arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
+    openedAt(pathBuilder_, x1, y1).arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
 }
 
 void CanvasScene::bezierCurveTo(float cp1x, float cp1y, float cp2x, float cp2y, float x, float y) {
-    pathBuilder_.cubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
+    openedAt(pathBuilder_, cp1x, cp1y).cubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
 }
 
 void CanvasScene::quadraticCurveTo(float cpx, float cpy, float x, float y) {
-    pathBuilder_.quadTo(cpx, cpy, x, y);
+    openedAt(pathBuilder_, cpx, cpy).quadTo(cpx, cpy, x, y);
 }
 
 void CanvasScene::ellipse(float cx, float cy, float rx, float ry, float rotation,
