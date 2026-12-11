@@ -264,14 +264,56 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
     };
 }
 
-// An instanced vertex hook's input: its instance's own index `id` (location
-// 7: a culled view draws its survivors in a compacted order) and colour record.
+// An instanced draw's rows (SceneMeshDrawer::drawSet), four vec4s each: the
+// transform's three, then the colour record. A hardware instance draws
+// a.x copies of the mesh end to end, of a.y vertices each, every copy an
+// instance of the node's (scene_mesh_drawer.h's InstancedCommands).
+struct InstancesUBO {
+    a: vec4<u32>,   // copies a hardware instance, a copy's vertices, the first row's vec4, the first index's word (OWN_PLACE: none)
+}
+
+const OWN_PLACE: u32 = 0xffffffffu;
+
+@binding(3, 2) var instances: uniform<InstancesUBO>;
+@binding(3, 3) var instance_rows: read_buffer<vec4<f32>>;
+@binding(3, 4) var instance_ids: read_buffer<u32>;
+
+pub struct Instance {
+    rot: mat3f,            // and scale
+    at: vec3<f32>,
+    color: vec4<f32>,
+    id: i32,               // its own index (a culled view draws its survivors in a compacted order)
+    vertex: i32,           // the vertex's, in its mesh
+}
+
+// The instance the vertex stage is at.
+pub fn instance_here() -> Instance {
+    let verts = instances.a.y as i32;
+    let vid = vertex_index();
+    let copy = vid / verts;
+    let place = instance_index() * (instances.a.x as i32) + copy;
+    let row = (instances.a.z as i32) + 4 * place;
+    let r0 = instance_rows[row];
+    let r1 = instance_rows[row + 1];
+    let r2 = instance_rows[row + 2];
+    var id = place;
+    if (instances.a.w != OWN_PLACE) { id = instance_ids[(instances.a.w as i32) + place] as i32; }
+    return Instance {
+        rot: inst_rot(r0, r1, r2),
+        at: vec3<f32>(r0.w, r1.w, r2.w),
+        color: instance_rows[row + 3],
+        id: id,
+        vertex: vid - copy * verts,
+    };
+}
+
+// An instanced vertex hook's input.
 pub fn make_instance_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3<f32>,
-                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, id: u32,
-                               inst_color: vec4<f32>) -> Vertex {
+                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, inst: Instance) -> Vertex {
     var v = make_vertex_in(model, wind_mask, pos, normal, uv, color, tangent);
-    v.instance_index = id as i32;
-    v.instance_color = inst_color;
+    v.vertex_index = inst.vertex;
+    v.instance_index = inst.id;
+    v.instance_color = inst.color;
     return v;
 }
 

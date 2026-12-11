@@ -29,8 +29,8 @@ namespace {
 
 // draw_counts.bk's DrawCountUBO.
 struct DrawCountUniforms {
-    uint32_t a[4];   // source word, instance rows, index count, shadow index count
-    uint32_t b[4];   // commands word
+    uint32_t a[4];   // source word, instance rows, index count, copies an instance
+    uint32_t b[4];   // commands word (batch_draws: the draws)
 };
 
 // instance_cull.bk's CullUBO.
@@ -54,8 +54,9 @@ struct PyramidUniforms {
 };
 
 constexpr uint32_t kNone = 0xffffffffu;
-constexpr VkDeviceSize kCommandBytes = sizeof(VkDrawIndexedIndirectCommand);
+constexpr VkDeviceSize kCommandBytes = sizeof(InstancedCommands);
 constexpr uint32_t kCommandWords = kCommandBytes / 4;
+constexpr uint32_t kTallyWord = offsetof(InstancedCommands, instances) / 4;
 
 VkPipeline computeStage(VkDevice dev, VkPipelineLayout layout, const char* file, const char* src,
                         const char* entry) {
@@ -109,7 +110,9 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     if (!layout_) return false;
     pipeline_ = computeStage(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "draw_counts");
     if (!pipeline_) return false;
-    if (!gpu.allocator.createBuffer(kMaxDraws * 2 * kCommandBytes,
+    batchPipeline_ = computeStage(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "batch_draws");
+    if (!batchPipeline_) return false;
+    if (!gpu.allocator.createBuffer(kMaxDraws * kCommandBytes,
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, commands_))
@@ -148,7 +151,7 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     if (!pyramidFirst_ || !pyramidNext_) return false;
 
     views_.reserve(kMaxRegions);
-    return gpu.allocator.createBuffer(kMaxRegions * 2 * kCommandBytes,
+    return gpu.allocator.createBuffer(kMaxRegions * kCommandBytes,
                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, cullCommands_);
@@ -156,7 +159,7 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
 
 void PassDrawCounts::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {pipeline_, cullPipeline_, latePipeline_, pyramidFirst_, pyramidNext_})
+    for (VkPipeline p : {pipeline_, batchPipeline_, cullPipeline_, latePipeline_, pyramidFirst_, pyramidNext_})
         if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
     for (VkPipelineLayout l : {layout_, cullLayout_, pyramidLayout_})
         if (l) vkDestroyPipelineLayout(dev, l, nullptr);
@@ -167,7 +170,7 @@ void PassDrawCounts::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyBuffer(cullOut_);
     gpu.allocator.destroyBuffer(seen_);
     gpu.allocator.destroyBuffer(pyramid_);
-    pipeline_ = cullPipeline_ = latePipeline_ = pyramidFirst_ = pyramidNext_ = VK_NULL_HANDLE;
+    pipeline_ = batchPipeline_ = cullPipeline_ = latePipeline_ = pyramidFirst_ = pyramidNext_ = VK_NULL_HANDLE;
     layout_ = cullLayout_ = pyramidLayout_ = VK_NULL_HANDLE;
     setLayout_ = cullSetLayout_ = pyramidSetLayout_ = VK_NULL_HANDLE;
     depthSampler_ = VK_NULL_HANDLE;
@@ -188,7 +191,7 @@ void PassDrawCounts::record(SceneFrame& frame) {
 
 void PassDrawCounts::recordCounts(SceneFrame& frame) {
     VkCommandBuffer cmd = frame.cmd;
-    const VkDeviceSize bytes = kMaxDraws * 2 * kCommandBytes;
+    const VkDeviceSize bytes = kMaxDraws * kCommandBytes;
     // Last frame's draws read the commands before they are rewritten.
     render::cmdBufferBarrier(cmd, commands_.buffer, 0, bytes, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                              VK_ACCESS_INDIRECT_COMMAND_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -210,8 +213,8 @@ void PassDrawCounts::recordCounts(SceneFrame& frame) {
         u.a[0] = d.countWord;
         u.a[1] = d.instanceCount;
         u.a[2] = d.indexCount;
-        u.a[3] = d.shadowIndexCount != 0 && d.shadowIndexCount < d.indexCount ? d.shadowIndexCount : d.indexCount;
-        u.b[0] = slot * 2 * kCommandWords;
+        u.a[3] = d.copies;
+        u.b[0] = slot * kCommandWords;
         const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(&u, sizeof(u));
         VkDescriptorSet set = frame.gpu.device.frameSet(setLayout_);
         if (!ubo.buffer || !set) break;
@@ -223,7 +226,7 @@ void PassDrawCounts::recordCounts(SceneFrame& frame) {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
         vkCmdDispatch(cmd, 1, 1, 1);
         d.indirect = commands_.buffer;
-        d.indirectOffset = slot * 2 * kCommandBytes;
+        d.indirectOffset = slot * kCommandBytes;
         ++slot;
     }
     render::cmdBufferBarrier(cmd, commands_.buffer, 0, bytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -301,7 +304,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         }
         regions.push_back({&d, view, f, static_cast<uint32_t>(words), static_cast<uint32_t>(words + rows * 16), seen,
                            firstBlock, static_cast<uint32_t>(blocks.size() - firstBlock)});
-        words += rows * 17;
+        words += (rows * 17 + 3) / 4 * 4;   // (a region's rows are read as vec4s)
     };
     // The camera's regions first, so that it is the shadow views that draw
     // rows whole past kMaxRegions.
@@ -362,15 +365,15 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         }
     }
 
-    const VkDeviceSize cmdBytes = regions.size() * 2 * kCommandBytes;
+    const VkDeviceSize cmdBytes = regions.size() * kCommandBytes;
     outBytes_ = outBytes;
     cmdBytes_ = cmdBytes;
     // Last frame's draws read the regions before they are rewritten.
     render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                              VK_ACCESS_INDIRECT_COMMAND_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_WRITE_BIT);
-    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                             VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT);
     // (And last frame's late cull, or the fill above, wrote what was seen.)
     if (occlude)
@@ -378,14 +381,12 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                  VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-    // Every region's commands, no instances yet: the cull counts them.
-    thread_local std::vector<VkDrawIndexedIndirectCommand> initial;
-    initial.assign(regions.size() * 2, VkDrawIndexedIndirectCommand{});
+    // Every region's tally, no instances yet: the cull counts them.
+    thread_local std::vector<InstancedCommands> initial;
+    initial.assign(regions.size(), InstancedCommands{});
     for (size_t r = 0; r < regions.size(); ++r) {
-        const MeshDraw& d = *regions[r].draw;
-        initial[2 * r].indexCount = d.indexCount;
-        initial[2 * r + 1].indexCount =
-            d.shadowIndexCount != 0 && d.shadowIndexCount < d.indexCount ? d.shadowIndexCount : d.indexCount;
+        initial[r].copies = regions[r].draw->copies;
+        initial[r].indices = regions[r].draw->indexCount;
     }
     // (An update holds at most 64 KiB.)
     constexpr VkDeviceSize kUpdate = 65536;
@@ -412,14 +413,36 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         cv.has[rg.view] = true;
         cv.rows[rg.view] = VkDeviceSize(rg.rowsWord) * 4;
         cv.ids[rg.view] = VkDeviceSize(rg.idsWord) * 4;
-        cv.command[rg.view] = r * 2 * kCommandBytes;
+        cv.command[rg.view] = r * kCommandBytes;
     }
-    render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+    finishCulls(frame);
+}
+
+void PassDrawCounts::finishCulls(SceneFrame& frame) {
+    VkCommandBuffer cmd = frame.cmd;
+    render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    DrawCountUniforms u{};
+    u.b[0] = static_cast<uint32_t>(cmdBytes_ / kCommandBytes);
+    const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(&u, sizeof(u));
+    const VkDescriptorSet set = ubo.buffer ? frame.gpu.device.frameSet(setLayout_) : VK_NULL_HANDLE;
+    if (set) {
+        SceneVkDescriptorWriter w;
+        w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
+        w.writeBuffer(1, cullCommands_.buffer, cmdBytes_, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(2, cullCommands_.buffer, cmdBytes_, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.updateSet(frame.gpu.device.device(), set);
+        bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, batchPipeline_);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
+        vkCmdDispatch(cmd, (u.b[0] + 63) / 64, 1, 1);
+    }
+    render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                              VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
-    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                             VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT);
 }
 
 bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t index, VkDeviceSize outBytes,
@@ -483,7 +506,7 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     u.a[2] = static_cast<uint32_t>(d.instanceOffset / 4);
     u.a[3] = rg.rowsWord;
     u.b[0] = rg.idsWord;
-    u.b[1] = static_cast<uint32_t>(index * 2 * kCommandWords);
+    u.b[1] = static_cast<uint32_t>(index * kCommandWords) + kTallyWord;
     u.b[2] = rg.seenWord;
     u.c[0] = pyramidW_;
     u.c[1] = pyramidH_;
@@ -583,8 +606,8 @@ void PassDrawCounts::recordLate(SceneFrame& frame) {
     render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes_, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                              VK_ACCESS_INDIRECT_COMMAND_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes_, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                             VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes_, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT);
     render::cmdBufferBarrier(cmd, seen_.buffer, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -592,12 +615,7 @@ void PassDrawCounts::recordLate(SceneFrame& frame) {
     bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, latePipeline_);
     for (const Late& l : late_)
         if (!dispatchCull(frame, l.region, l.index, outBytes_, cmdBytes_)) break;
-    render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
-                             VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
-    render::cmdBufferBarrier(cmd, cullOut_.buffer, 0, outBytes_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-                             VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+    finishCulls(frame);
 }
 
 bool PassInstanceOcclusion::active(const SceneFrame& frame) const {

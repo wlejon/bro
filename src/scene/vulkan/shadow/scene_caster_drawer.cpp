@@ -19,9 +19,9 @@ namespace bro::scene::vk {
 namespace {
 
 /// The vertex streams a shadow vertex shader reads: position, normal, uv and
-/// colour (the wind bend), plus the instance rows or the joints and weights.
-/// A custom vertex chunk sees every mesh attribute but the tangent. A cutout
-/// caster reads the uv and colour too, and an instance's record (its cell).
+/// colour (the wind bend), plus the vegetation instances' rows or the joints
+/// and weights. A custom vertex chunk sees every mesh attribute but the
+/// tangent. A cutout caster reads the uv and colour too.
 void shadowVertexInput(MeshKind kind, bool custom, bool cutout, std::vector<VkVertexInputBindingDescription>& bindings,
                        std::vector<VkVertexInputAttributeDescription>& attributes) {
     SceneMeshDrawer::vertexInput(kind, bindings, attributes);
@@ -35,8 +35,7 @@ void shadowVertexInput(MeshKind kind, bool custom, bool cutout, std::vector<VkVe
         if (!custom) {
             switch (kind) {
             case MeshKind::Instanced:
-                keep = a.location == 0 || (a.location >= 8 && a.location <= 10) ||
-                       (cutout && (a.location == 2 || a.location == 3 || a.location == 11));
+                keep = a.location == 0 || (cutout && (a.location == 2 || a.location == 3));
                 break;
             case MeshKind::InstancedVegetation:
                 // The normal too: a leaf folds about its card's normal.
@@ -268,8 +267,11 @@ void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const broma
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.cameraSet, 0, nullptr);
     if (cutout)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &draw.materialSet, 0, nullptr);
-    if (draw.vertexSet)
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 3, 1, &draw.vertexSet, 0, nullptr);
+    bool ok = true;
+    const VkDescriptorSet vertexSet = SceneMeshDrawer::drawSet(frame.gpu.device, frame.gpu.defaults, draw, ok);
+    if (!ok) return;
+    if (vertexSet)
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 3, 1, &vertexSet, 0, nullptr);
     if (customBound)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 4, 1, &draw.customSet, 0, nullptr);
 
@@ -295,14 +297,6 @@ void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const broma
 
     // A chunked caster draws the chunks inside the view.
     const SceneMeshDrawer::ChunkCull cull{frustum, frame.view.eye};
-    if (draw.shadowIndexCount != 0 && draw.shadowIndexCount < draw.indexCount) {
-        MeshDraw cut = draw;
-        cut.indexCount = draw.shadowIndexCount;
-        // A GPU-counted draw's second command is its shadow prefix.
-        if (cut.indirect) cut.indirectOffset += sizeof(VkDrawIndexedIndirectCommand);
-        SceneMeshDrawer::bindGeometryAndDraw(cmd, cut, &cull);
-        return;
-    }
     SceneMeshDrawer::bindGeometryAndDraw(cmd, draw, &cull);
 }
 

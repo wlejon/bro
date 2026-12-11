@@ -58,19 +58,13 @@ void SceneMeshDrawer::vertexInput(MeshKind kind, std::vector<VkVertexInputBindin
         for (uint32_t i = 0; i < 4; ++i)
             attributes.push_back({12 + i, binding, VK_FORMAT_R32G32B32A32_SFLOAT, 16 * i});
     };
-    if (kind == MeshKind::Instanced || kind == MeshKind::InstancedVegetation) {
+    if (kind == MeshKind::InstancedVegetation) {
         bindings.push_back({1, 64, VK_VERTEX_INPUT_RATE_INSTANCE});
         attributes.push_back({8, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0});    // row 0
         attributes.push_back({9, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16});   // row 1
         attributes.push_back({10, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32});  // row 2
         attributes.push_back({11, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 48});  // colour
-        if (kind == MeshKind::InstancedVegetation) {
-            vegetation(2, VK_VERTEX_INPUT_RATE_INSTANCE);
-        } else {
-            // The instance's own index (a vertex hook's instance_index).
-            bindings.push_back({2, 4, VK_VERTEX_INPUT_RATE_INSTANCE});
-            attributes.push_back({7, 2, VK_FORMAT_R32_UINT, 0});
-        }
+        vegetation(2, VK_VERTEX_INPUT_RATE_INSTANCE);
     } else if (kind == MeshKind::Vegetation) {
         vegetation(1, VK_VERTEX_INPUT_RATE_VERTEX);
     } else if (kind == MeshKind::Skinned) {
@@ -105,6 +99,7 @@ VkShaderModule SceneMeshDrawer::builtinFs(int shading, bool gbuffer, bool cuts) 
 
 bool SceneMeshDrawer::setup(SceneGpu& gpu) {
     device_ = gpu.device.device();
+    sceneDevice_ = &gpu.device;
     defaults_ = &gpu.defaults;
     wideLines_ = gpu.device.context().wideLines();
 
@@ -673,7 +668,11 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     const bool batched = node.renderingBatched();
     const bromesh::MeshData& geometry = batched ? node.staticBatchMesh() : node.mesh();
     const uint64_t generation = batched ? node.staticBatchGeneration() : node.geometryGeneration();
-    const GpuMesh* gm = frame.gpu.resources.mesh(node.id(), 0, generation, geometry);
+    // Per-instance vegetation records sway each instance (a static batch has
+    // merged them away; a custom shader keeps the plain path).
+    const bool vegetation = !batched && !node.customShader() && node.hasVegetation();
+    const GpuMesh* gm = batched || vegetation ? frame.gpu.resources.mesh(node.id(), 0, generation, geometry)
+                                              : frame.gpu.resources.repeated(node.id(), 0, generation, geometry);
     if (!gm) return false;
 
     // The instance rows: held on the GPU while they stay unchanged
@@ -686,12 +685,10 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
         : frame.gpu.resources.instances(node.id(), node.instanceGeneration(), node.instanceData().data(), rowCount,
                                            node.instanceData().size() / 16);
     render::UploadSlice rows{};
-    const SceneVkBuffer* counting = nullptr;
     if (written) {
-        counting = frame.gpu.resources.countingIds(rowCount);
         rows.buffer = written->buffer();
         rows.offset = 0;
-        if (!counting || !rows.buffer) return false;
+        if (!rows.buffer) return false;
     } else if (held) {
         rows.buffer = held->rows.buffer;
         rows.offset = 0;
@@ -702,10 +699,8 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
         std::memcpy(rows.mapped, batched ? kIdentityRow : node.instanceData().data(), bytes);
     }
 
-    // Per-instance vegetation records sway each instance (a static batch has
-    // merged them away; a custom shader keeps the plain path).
     out.kind = MeshKind::Instanced;
-    if (!batched && !node.customShader() && node.hasVegetation()) {
+    if (vegetation) {
         const size_t vegBytes = count * 16 * sizeof(float);
         const render::UploadSlice veg = frame.gpu.device.frameUpload(vegBytes);
         if (veg) {
@@ -722,23 +717,8 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instances = rows.buffer;
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
-    if (out.kind == MeshKind::Instanced && (held || counting)) {
-        out.instanceIds = held ? held->ids.buffer : counting->buffer;
-        out.instanceIdOffset = 0;
-    } else if (out.kind == MeshKind::Instanced) {
-        // Each row's own index, 0..n-1 (a culled view draws its survivors').
-        thread_local std::vector<uint32_t> iota;
-        if (iota.size() < rowCount) {
-            const size_t from = iota.size();
-            iota.resize(rowCount);
-            for (size_t i = from; i < rowCount; ++i) iota[i] = static_cast<uint32_t>(i);
-        }
-        const render::UploadSlice ids = frame.gpu.device.frameUpload(rowCount * sizeof(uint32_t));
-        if (!ids) return false;
-        std::memcpy(ids.mapped, iota.data(), rowCount * sizeof(uint32_t));
-        out.instanceIds = ids.buffer;
-        out.instanceIdOffset = ids.offset;
-    }
+    out.vertexCount = gm->vertexCount;
+    out.copies = gm->copies;
     if (!batched && node.instanceCountBuffer()) {
         out.countBuffer = node.instanceCountBuffer().get();
         out.countWord = node.instanceCountWord();
@@ -817,9 +797,10 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
     const VkDescriptorSet sets[3] = {cameraSet, draw.lightingSet ? draw.lightingSet : lightingSet,
                                      draw.materialSet ? draw.materialSet : defaults_->defaultMaterialSet};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 3, sets, 0, nullptr);
-    const VkDescriptorSet vertexSet = draw.vertexSet                   ? draw.vertexSet
-                                      : draw.kind == MeshKind::Static ? defaults_->stillSet
-                                                                      : VK_NULL_HANDLE;
+    bool ok = true;
+    VkDescriptorSet vertexSet = drawSet(*sceneDevice_, *defaults_, draw, ok);
+    if (!ok) return;
+    if (!vertexSet && draw.kind == MeshKind::Static) vertexSet = defaults_->stillSet;
     if (vertexSet)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 3, 1, &vertexSet, 0, nullptr);
     if (custom)
@@ -834,6 +815,26 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
     bindGeometryAndDraw(cmd, draw, cull);
 }
 
+VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefaults& defaults, const MeshDraw& draw,
+                                         bool& ok) {
+    if (draw.kind != MeshKind::Instanced) return draw.vertexSet;
+    // draw/mesh.bk's InstancesUBO.
+    constexpr uint32_t kOwnPlace = 0xffffffffu;
+    const uint32_t u[4] = {draw.copies, draw.vertexCount, static_cast<uint32_t>(draw.instanceOffset / 16),
+                           draw.instanceIds ? static_cast<uint32_t>(draw.instanceIdOffset / 4) : kOwnPlace};
+    const VkDescriptorBufferInfo ubo = device.frameUniform(u, sizeof(u));
+    const VkDescriptorSet set = ubo.buffer ? device.frameSet(defaults.boneLayout) : VK_NULL_HANDLE;
+    ok = set != VK_NULL_HANDLE;
+    if (!ok) return VK_NULL_HANDLE;
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(2, ubo.buffer, ubo.range, ubo.offset);
+    w.writeBuffer(3, draw.instances, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(4, draw.instanceIds ? draw.instanceIds : defaults.dummyStorage.buffer, VK_WHOLE_SIZE, 0,
+                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.updateSet(device.device(), set);
+    return set;
+}
+
 void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& draw, const ChunkCull* cull) {
     if (draw.kind == MeshKind::Tube) {
         vkCmdDraw(cmd, draw.indexCount, 1, 0, 0);
@@ -843,20 +844,12 @@ void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& d
     VkDeviceSize offsets[3] = {0, 0, 0};
     uint32_t count = 1;
     switch (draw.kind) {
-    case MeshKind::Instanced:
     case MeshKind::InstancedVegetation:
         buffers[1] = draw.instances;
         offsets[1] = draw.instanceOffset;
-        count = 2;
-        if (draw.kind == MeshKind::InstancedVegetation) {
-            buffers[2] = draw.vegetation;
-            offsets[2] = draw.vegetationOffset;
-            count = 3;
-        } else if (draw.instanceIds) {
-            buffers[2] = draw.instanceIds;
-            offsets[2] = draw.instanceIdOffset;
-            count = 3;
-        }
+        buffers[2] = draw.vegetation;
+        offsets[2] = draw.vegetationOffset;
+        count = 3;
         break;
     case MeshKind::Skinned:
         buffers[1] = draw.skin;
@@ -868,6 +861,7 @@ void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& d
         count = 2;
         break;
     case MeshKind::Static:
+    case MeshKind::Instanced:
     case MeshKind::Scatter:
     case MeshKind::Tube: break;
     }
@@ -905,11 +899,18 @@ void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& d
         return;
     }
     vkCmdBindIndexBuffer(cmd, draw.indices, 0, VK_INDEX_TYPE_UINT32);
+    // (InstancedCommands, the GPU's or here.)
+    const uint32_t copies = draw.copies;
     if (draw.indirect) {
         vkCmdDrawIndexedIndirect(cmd, draw.indirect, draw.indirectOffset, 1, sizeof(VkDrawIndexedIndirectCommand));
+        if (copies > 1)
+            vkCmdDrawIndexedIndirect(cmd, draw.indirect, draw.indirectOffset + offsetof(InstancedCommands, rest), 1,
+                                     sizeof(VkDrawIndexedIndirectCommand));
         return;
     }
-    vkCmdDrawIndexed(cmd, draw.indexCount, draw.instanceCount, 0, 0, 0);
+    const uint32_t whole = draw.instanceCount / copies, rest = draw.instanceCount % copies;
+    if (whole) vkCmdDrawIndexed(cmd, draw.indexCount * copies, whole, 0, 0, 0);
+    if (rest) vkCmdDrawIndexed(cmd, draw.indexCount * rest, 1, 0, 0, whole);
 }
 
 }  // namespace bro::scene::vk

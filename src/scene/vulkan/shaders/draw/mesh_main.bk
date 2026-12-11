@@ -72,21 +72,16 @@ import hook;
     @location(2) in_uv: vec2<f32>,
     @location(3) in_color: vec4<f32>,
     @location(4) in_tangent: vec4<f32>,
-    @location(8) in_inst_row0: vec4<f32>,
-    @location(9) in_inst_row1: vec4<f32>,
-    @location(10) in_inst_row2: vec4<f32>,
-    @location(11) in_inst_color: vec4<f32>,
     push: mesh::Push
 ) {
-    let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
-    let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
-    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(r, in_pos) + trans, 1.0));
-    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), r);
+    let inst = mesh::instance_here();
+    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(inst.rot, in_pos) + inst.at, 1.0));
+    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), inst.rot);
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), in_normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, in_uv, col, in_inst_color, vec3<f32>(0.0));
+    mesh::emit_standard(world_pos, n, t, b, in_uv, col, inst.color, vec3<f32>(0.0));
 }
 
 @vertex fn mesh_instanced_veg_vert(
@@ -531,23 +526,17 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     @location(2) in_uv: vec2<f32>,
     @location(3) in_color: vec4<f32>,
     @location(4) in_tangent: vec4<f32>,
-    @location(7) in_inst_id: u32,
-    @location(8) in_inst_row0: vec4<f32>,
-    @location(9) in_inst_row1: vec4<f32>,
-    @location(10) in_inst_row2: vec4<f32>,
-    @location(11) in_inst_color: vec4<f32>,
     push: mesh::Push
 ) {
-    let v_in = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color);
+    let inst = mesh::instance_here();
+    let v_in = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst);
     let v = hook::vertex(v_in);
-    let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
-    let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
-    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(r, v.pos) + trans, 1.0));
-    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), r);
+    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(inst.rot, v.pos) + inst.at, 1.0));
+    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), inst.rot);
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), v.normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, in_inst_color, scene::mul3(m3, hook_moved(v_in, v)));
+    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, inst.color, scene::mul3(m3, hook_moved(v_in, v)));
     mesh::emit_custom(v);
 }
 
@@ -557,22 +546,16 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     @location(2) in_uv: vec2<f32>,
     @location(3) in_color: vec4<f32>,
     @location(4) in_tangent: vec4<f32>,
-    @location(7) in_inst_id: u32,
-    @location(8) in_inst_row0: vec4<f32>,
-    @location(9) in_inst_row1: vec4<f32>,
-    @location(10) in_inst_row2: vec4<f32>,
-    @location(11) in_inst_color: vec4<f32>,
     push: mesh::Push
 ) {
-    let v = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, in_inst_id, in_inst_color);
-    let r = mesh::inst_rot(in_inst_row0, in_inst_row1, in_inst_row2);
-    let trans = vec3<f32>(in_inst_row0.w, in_inst_row1.w, in_inst_row2.w);
-    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(r, in_pos) + trans, 1.0));
-    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), r);
+    let inst = mesh::instance_here();
+    let v = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst);
+    let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(inst.rot, in_pos) + inst.at, 1.0));
+    let m3 = scene::mul_mat3(scene::mat3_from4(push.model), inst.rot);
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), in_normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
     let b = cross(n, t) * in_tangent.w;
-    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, in_inst_color, vec3<f32>(0.0));
+    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, inst.color, vec3<f32>(0.0));
     mesh::emit_custom(v);
 }
 

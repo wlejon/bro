@@ -15,22 +15,17 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
     const size_t count = node.instanceCount();
     if (count == 0) return;
 
-    // Upload or reuse the node's instance rows and 0..N-1 IDs once across all LOD draws.
+    // Upload or reuse the node's instance rows once across all LOD draws.
     const GpuInstances* held = node.instanceRowsBuffer() ? nullptr : frame.gpu.resources.instances(
         node.id(), node.instanceGeneration(), node.instanceData().data(), count, node.instanceData().size() / 16);
     VkBuffer rowsBuf = VK_NULL_HANDLE;
     VkDeviceSize rowsOff = 0;
-    VkBuffer idsBuf = VK_NULL_HANDLE;
-    VkDeviceSize idsOff = 0;
     const render::ComputeBuffer* written = node.instanceRowsBuffer().get();
     if (written) {
-        const SceneVkBuffer* ids = frame.gpu.resources.countingIds(count);
-        if (!ids || !written->buffer()) return;
+        if (!written->buffer()) return;
         rowsBuf = written->buffer();
-        idsBuf = ids->buffer;
     } else if (held) {
         rowsBuf = held->rows.buffer;
-        idsBuf = held->ids.buffer;
     } else {
         const size_t rowBytes = count * 16 * sizeof(float);
         const render::UploadSlice rows = frame.gpu.device.frameUpload(rowBytes);
@@ -38,18 +33,6 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         std::memcpy(rows.mapped, node.instanceData().data(), rowBytes);
         rowsBuf = rows.buffer;
         rowsOff = rows.offset;
-
-        thread_local std::vector<uint32_t> iota;
-        if (iota.size() < count) {
-            const size_t from = iota.size();
-            iota.resize(count);
-            for (size_t i = from; i < count; ++i) iota[i] = static_cast<uint32_t>(i);
-        }
-        const render::UploadSlice ids = frame.gpu.device.frameUpload(count * sizeof(uint32_t));
-        if (!ids) return;
-        std::memcpy(ids.mapped, iota.data(), count * sizeof(uint32_t));
-        idsBuf = ids.buffer;
-        idsOff = ids.offset;
     }
 
     // Prefer user-provided GPU cull spheres; otherwise auto-compute node-space spheres once per generation.
@@ -89,7 +72,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
         // Slot 0 belongs to the base mesh; LOD k occupies slot k + 1.
         const uint32_t slot = static_cast<uint32_t>(k) + 1u;
-        const GpuMesh* gm = frame.gpu.resources.mesh(node.id(), slot, lod.geometryGeneration, lod.mesh);
+        const GpuMesh* gm = frame.gpu.resources.repeated(node.id(), slot, lod.geometryGeneration, lod.mesh);
         if (!gm) {
             prevFadeOut = 0.0f;
             continue;
@@ -101,11 +84,11 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.vertices = gm->vertices.buffer;
         draw.indices = gm->indices.buffer;
         draw.indexCount = gm->indexCount;
+        draw.vertexCount = gm->vertexCount;
+        draw.copies = gm->copies;
         draw.instances = rowsBuf;
         draw.instanceOffset = rowsOff;
         draw.instanceCount = static_cast<uint32_t>(count);
-        draw.instanceIds = idsBuf;
-        draw.instanceIdOffset = idsOff;
 
         if (node.instanceCountBuffer()) {
             draw.countBuffer = node.instanceCountBuffer().get();

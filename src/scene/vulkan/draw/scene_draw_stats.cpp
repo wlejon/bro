@@ -36,7 +36,7 @@ void SceneDrawStats::record(SceneFrame& frame) {
             e.draw.translucent = translucent;
             const auto take = [&](VkBuffer from, VkDeviceSize command, int slot) {
                 e.words[slot] = static_cast<uint32_t>(copies.size());
-                copies.push_back({from, command + offsetof(VkDrawIndexedIndirectCommand, instanceCount)});
+                copies.push_back({from, command + offsetof(InstancedCommands, instances)});
             };
             if (d.culledIn(0)) {
                 take(d.cullViews->commands, d.cullViews->command[0], 0);

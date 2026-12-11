@@ -113,12 +113,19 @@ void SceneGpuResources::destroy(GpuMesh& m) {
     m = GpuMesh{};
 }
 
+const GpuMesh* SceneGpuResources::repeated(uint32_t id, uint32_t slot, uint64_t generation,
+                                           const bromesh::MeshData& data) {
+    const size_t vc = data.vertexCount();
+    return mesh(id, slot, generation, data,
+                vc ? static_cast<uint32_t>(std::clamp<size_t>(kInstanceVertices / vc, 1, 256)) : 1);
+}
+
 const GpuMesh* SceneGpuResources::mesh(uint32_t id, uint32_t slot, uint64_t generation,
-                                       const bromesh::MeshData& data) {
+                                       const bromesh::MeshData& data, uint32_t copies) {
     if (data.empty()) return nullptr;
     GpuMesh& entry = meshes_[key(id, slot)];
-    if (entry.generation == generation && entry.vertices.isValid()) return &entry;
-    if (!upload(entry, generation, data)) {
+    if (entry.generation == generation && entry.copies == copies && entry.vertices.isValid()) return &entry;
+    if (!upload(entry, generation, data, copies)) {
         LOG_ERROR("SceneGpuResources: Failed uploading mesh of node %u (%zu vertices)", id, data.vertexCount());
         meshes_.erase(key(id, slot));
         return nullptr;
@@ -152,10 +159,10 @@ void SceneGpuResources::pruneShared() {
     }
 }
 
-bool SceneGpuResources::upload(GpuMesh& entry, uint64_t generation, const bromesh::MeshData& data) {
+bool SceneGpuResources::upload(GpuMesh& entry, uint64_t generation, const bromesh::MeshData& data, uint32_t copies) {
     destroy(entry);
     const size_t vc = data.vertexCount();
-    const std::vector<PackedVertex> vertices = packVertices(data);
+    std::vector<PackedVertex> vertices = packVertices(data);
     std::vector<uint32_t> sequential;
     const std::vector<uint32_t>* indices = &data.indices;
     if (data.indices.empty()) {
@@ -163,16 +170,29 @@ bool SceneGpuResources::upload(GpuMesh& entry, uint64_t generation, const bromes
         for (uint32_t i = 0; i < vc; ++i) sequential[i] = i;
         indices = &sequential;
     }
+    const size_t each = indices->size();
+    std::vector<uint32_t> repeats;
+    if (copies > 1) {
+        vertices.resize(vc * copies);
+        repeats.resize(each * copies);
+        for (uint32_t c = 0; c < copies; ++c) {
+            if (c) std::copy_n(vertices.begin(), vc, vertices.begin() + c * vc);
+            for (size_t i = 0; i < each; ++i) repeats[c * each + i] = (*indices)[i] + static_cast<uint32_t>(c * vc);
+        }
+        indices = &repeats;
+    }
     const size_t vegBytes = data.hasVegetation() ? data.vegetation.size() * sizeof(float) : 0;
-    if (!allocator_.createVertexBuffer(vc * sizeof(PackedVertex), vertices.data(), entry.vertices) ||
+    if (!allocator_.createVertexBuffer(vertices.size() * sizeof(PackedVertex), vertices.data(), entry.vertices) ||
         !allocator_.createIndexBuffer(indices->size() * sizeof(uint32_t), indices->data(), entry.indices) ||
         (vegBytes && !allocator_.createVertexBuffer(vegBytes, data.vegetation.data(), entry.vegetation))) {
         destroy(entry);
         return false;
     }
-    entry.indexCount = static_cast<uint32_t>(indices->size());
+    entry.indexCount = static_cast<uint32_t>(each);
+    entry.vertexCount = static_cast<uint32_t>(vc);
+    entry.copies = copies;
     entry.generation = generation;
-    noteMeshUpload(vc * sizeof(PackedVertex) + indices->size() * sizeof(uint32_t) + vegBytes);
+    noteMeshUpload(vertices.size() * sizeof(PackedVertex) + indices->size() * sizeof(uint32_t) + vegBytes);
     return true;
 }
 
@@ -621,44 +641,18 @@ const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generatio
     if (++e.stableRenders < kInstancesStable || count == 0) return nullptr;
     count = std::max(count, held);
     allocator_.destroyBuffer(e.rows);
-    allocator_.destroyBuffer(e.ids);
     e.generation = 0;
     const VkBufferUsageFlags usage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    const VkDeviceSize rowBytes = count * 16 * sizeof(float), idBytes = count * sizeof(uint32_t);
+    const VkDeviceSize rowBytes = count * 16 * sizeof(float);
     if (!allocator_.createBuffer(rowBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, e.rows) ||
-        !allocator_.createBuffer(idBytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, e.ids) ||
-        !allocator_.stageAndUploadBuffer(e.rows.buffer, rows, rowBytes) ||
-        !allocator_.stageAndUploadBuffer(e.ids.buffer, idBytes, 0, [count](uint8_t* p) {
-            auto* o = reinterpret_cast<uint32_t*>(p);
-            for (size_t i = 0; i < count; ++i) o[i] = static_cast<uint32_t>(i);
-        })) {
+        !allocator_.stageAndUploadBuffer(e.rows.buffer, rows, rowBytes)) {
         allocator_.destroyBuffer(e.rows);
-        allocator_.destroyBuffer(e.ids);
         return nullptr;
     }
     e.count = count;
     e.generation = generation;
     return &e;
-}
-
-const SceneVkBuffer* SceneGpuResources::countingIds(size_t count) {
-    if (countingIds_.size >= count * sizeof(uint32_t) && countingIds_.buffer != VK_NULL_HANDLE) return &countingIds_;
-    allocator_.destroyBuffer(countingIds_);
-    count = std::max<size_t>(count + count / 2, 1024);
-    const VkDeviceSize bytes = count * sizeof(uint32_t);
-    if (!allocator_.createBuffer(bytes,
-                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, countingIds_) ||
-        !allocator_.stageAndUploadBuffer(countingIds_.buffer, bytes, 0, [count](uint8_t* p) {
-            auto* o = reinterpret_cast<uint32_t*>(p);
-            for (size_t i = 0; i < count; ++i) o[i] = static_cast<uint32_t>(i);
-        })) {
-        allocator_.destroyBuffer(countingIds_);
-        return nullptr;
-    }
-    return &countingIds_;
 }
 
 const SceneVkBuffer* SceneGpuResources::autoInstanceSpheres(uint32_t id, uint64_t instanceGen, uint64_t boundsGen,
@@ -708,7 +702,6 @@ void SceneGpuResources::releaseNodes(std::span<const uint32_t> ids) {
     for (uint32_t id : ids) {
         if (auto it = instances_.find(id); it != instances_.end()) {
             allocator_.destroyBuffer(it->second.rows);
-            allocator_.destroyBuffer(it->second.ids);
             instances_.erase(it);
         }
         if (auto it = autoSpheres_.find(id); it != autoSpheres_.end()) {
@@ -737,9 +730,8 @@ void SceneGpuResources::cleanup() {
     textures_.clear();
     for (auto& [k, s] : skins_) allocator_.destroyBuffer(s.buffer);
     skins_.clear();
-    for (auto& [k, g] : instances_) { allocator_.destroyBuffer(g.rows); allocator_.destroyBuffer(g.ids); }
+    for (auto& [k, g] : instances_) allocator_.destroyBuffer(g.rows);
     instances_.clear();
-    allocator_.destroyBuffer(countingIds_);
     for (auto& [k, s] : autoSpheres_) allocator_.destroyBuffer(s.buffer);
     autoSpheres_.clear();
     for (auto& [id, slots] : userTextures_) {

@@ -76,15 +76,16 @@ struct GpuMesh {
     std::vector<MeshChunk> chunks;
     bool chunksTried = false;
     SceneVkBuffer vegetation; // MeshData::vegetation (64 bytes a vertex), when the mesh has it
-    uint32_t indexCount = 0;
+    uint32_t indexCount = 0;    // of the mesh, which the buffers hold `copies` times end to end
+    uint32_t vertexCount = 0;
+    uint32_t copies = 1;
     uint64_t generation = 0;
 };
 
 /// An instanced node's rows held on the GPU (SceneGpuResources::instances):
-/// 16 floats a row, and each row's own index (0..count-1).
+/// 16 floats a row.
 struct GpuInstances {
     SceneVkBuffer rows;
-    SceneVkBuffer ids;
     size_t count = 0;
     uint64_t generation = 0;     // of the rows held (0: none)
     uint64_t seen = 0;           // the generation last asked for
@@ -101,7 +102,13 @@ public:
     explicit SceneGpuResources(SceneVkAllocator& allocator) : allocator_(allocator) {}
 
     /// Geometry `slot` of node `id` (LOD level + 1, or 0 for the base mesh).
-    const GpuMesh* mesh(uint32_t id, uint32_t slot, uint64_t generation, const bromesh::MeshData& data);
+    const GpuMesh* mesh(uint32_t id, uint32_t slot, uint64_t generation, const bromesh::MeshData& data,
+                        uint32_t copies = 1);
+    /// The same, for an Instanced draw: a small mesh repeated to about
+    /// kInstanceVertices, as many of the node's instances drawn as one
+    /// hardware instance (scene_mesh_drawer.h's InstancedCommands).
+    const GpuMesh* repeated(uint32_t id, uint32_t slot, uint64_t generation, const bromesh::MeshData& data);
+    static constexpr uint32_t kInstanceVertices = 1024;
     /// The same, its triangles chunked (GpuMesh::chunks) when it has
     /// kChunkMinTriangles or more: for a triangle list whose draws may be cut
     /// to their view (a static mesh drawn as triangles).
@@ -123,10 +130,6 @@ public:
     /// frame's upload memory instead, as rows that move every frame should be).
     const GpuInstances* instances(uint32_t id, uint64_t generation, const float* rows, size_t count, size_t held);
     static constexpr uint32_t kInstancesStable = 3;
-
-    /// Indices 0, 1, 2 ... on the GPU, at least `count` of them: the ids of
-    /// rows a kernel wrote (InstancedMeshNode::setInstanceRows). Null: no memory.
-    const SceneVkBuffer* countingIds(size_t count);
 
     /// Node-space bounding spheres (`[cx, cy, cz, radius]` per instance)
     /// auto-computed from `localBounds` and `rows` for multi-LOD instanced
@@ -193,7 +196,7 @@ private:
         std::weak_ptr<const SharedGeometry> owner;
     };
     /// `entry` rebuilt from `data` (false, and empty, when an upload fails).
-    bool upload(GpuMesh& entry, uint64_t generation, const bromesh::MeshData& data);
+    bool upload(GpuMesh& entry, uint64_t generation, const bromesh::MeshData& data, uint32_t copies = 1);
     /// `entry`'s triangles sorted into chunks (GpuMesh::chunks), when it is big enough.
     void buildChunks(GpuMesh& entry, const bromesh::MeshData& data);
     void destroy(GpuMesh& m);
@@ -216,7 +219,6 @@ private:
     std::map<uint64_t, Texture> textures_;
     std::unordered_map<uint32_t, Skin> skins_;
     std::unordered_map<uint32_t, GpuInstances> instances_;
-    SceneVkBuffer countingIds_;
     std::unordered_map<uint32_t, AutoSpheres> autoSpheres_;
     std::unordered_map<uint32_t, std::unordered_map<std::string, UserTexture>> userTextures_;
     std::unordered_map<const SharedTexels*, SharedImage> sharedImages_;

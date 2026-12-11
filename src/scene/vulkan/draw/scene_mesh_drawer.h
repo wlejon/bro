@@ -108,10 +108,24 @@ constexpr bool streamless(MeshKind k) {
     return k == MeshKind::Tube;
 }
 
+/// An instanced draw whose instances the GPU counts, as it is issued
+/// (shaders/draw/draw_counts.bk). A small mesh is repeated in its buffers and
+/// a hardware instance draws `copies` of the node's (a GPU draws a million
+/// triangles in instances of forty at a fifth of the rate it does in
+/// instances of a thousand): `whole` draws the full ones, `rest` the last,
+/// cut to the copies it has.
+struct InstancedCommands {
+    VkDrawIndexedIndirectCommand whole, rest;
+    uint32_t instances;   // the node's instances it draws
+    uint32_t copies;      // of them a hardware instance
+    uint32_t indices;     // of one
+};
+static_assert(sizeof(InstancedCommands) == 13 * 4);
+
 /// Where a culled instanced draw's views draw from (PassDrawCounts, over
 /// InstancedMeshNode::setInstanceCullSpheres): per view (0 the camera, 1 + i
 /// the frame's shadow view i) its compacted rows and instance indices in
-/// `out` and its two commands in `commands`. A view without a region (`has`
+/// `out` and its InstancedCommands in `commands`. A view without a region (`has`
 /// false) draws the draw's own rows. An opaque draw's camera region holds
 /// the instances seen last frame, and kLate the rest of those in sight.
 struct InstanceCullViews {
@@ -144,24 +158,25 @@ struct MeshDraw {
     VkBuffer vertices = VK_NULL_HANDLE;
     VkBuffer indices = VK_NULL_HANDLE;
     uint32_t indexCount = 0;   // Tube: the vertex count of the unindexed draw
+    uint32_t vertexCount = 0;  // Instanced: the mesh's, and how many of it its buffers hold (InstancedCommands)
+    uint32_t copies = 1;
     VkBuffer instances = VK_NULL_HANDLE;         // Instanced, InstancedVegetation
     VkDeviceSize instanceOffset = 0;
     VkBuffer vegetation = VK_NULL_HANDLE;        // Vegetation (per vertex), InstancedVegetation (per instance)
     VkDeviceSize vegetationOffset = 0;
     uint32_t instanceCount = 1;
     /// A GPU-counted instanced draw (InstancedMeshNode::setInstanceCountBuffer):
-    /// the count's buffer and u32 word. PassDrawCounts writes the draw's two
-    /// VkDrawIndexedIndirectCommands at `indirect` + `indirectOffset` (the
-    /// draw's, then its shadow prefix's: shadowIndexCount's), the count
-    /// clamped to instanceCount, and the draw is issued from them. Until the
-    /// pass has given it a place (`indirect` null) it draws instanceCount.
+    /// the count's buffer and u32 word. PassDrawCounts writes the draw's
+    /// InstancedCommands at `indirect` + `indirectOffset`, the count clamped
+    /// to instanceCount, and the draw is issued from them. Until the pass has
+    /// given it a place (`indirect` null) it draws instanceCount.
     const render::ComputeBuffer* countBuffer = nullptr;
     uint32_t countWord = 0;
     VkBuffer indirect = VK_NULL_HANDLE;
     VkDeviceSize indirectOffset = 0;
-    /// Instanced: each drawn instance's own index (location 7, what a vertex
-    /// hook's instance_index reads): 0..n-1 for the rows as they are, a
-    /// view's survivors' for a culled view.
+    /// Instanced: each drawn instance's own index (what a vertex hook's
+    /// instance_index reads), a culled view's survivors'; null for the rows
+    /// as they are, each its place among them.
     VkBuffer instanceIds = VK_NULL_HANDLE;
     VkDeviceSize instanceIdOffset = 0;
     /// The node's instance spheres (setInstanceCullSpheres), or auto-computed
@@ -231,7 +246,6 @@ struct MeshDraw {
     /// swaying map where its sway shows, the cached depth past it).
     ShadowMotion shadowMotion = ShadowMotion::Still;
     ShadowRange shadowRange = ShadowRange::All;   // which part of its sun shadow it casts
-    uint32_t shadowIndexCount = 0;   // a caster's indices, a prefix of indexCount's (0: all of them)
     bool twoSided = false;       // no back-face culling (and no front-face culling as a caster)
     bool coverage = false;       // alpha to coverage (MeshNode::setAlphaToCoverage)
     bool lines = false;         // indices are line pairs; drawn unlit
@@ -323,9 +337,16 @@ public:
     /// neighbouring ones as one range.
     static void bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& draw, const ChunkCull* cull = nullptr);
 
+    /// Set 3 of a draw as it is issued: its own (vertexSet), or an Instanced
+    /// one's rows and their indices, which its vertex stage reads by the
+    /// hardware instance and the vertex (draw/mesh.bk's instance_here). Null:
+    /// it has none, or the frame's memory ran out (`ok` false).
+    static VkDescriptorSet drawSet(SceneVkDevice& device, const SceneDefaults& defaults, const MeshDraw& draw,
+                                   bool& ok);
+
     /// The vertex input of a mesh kind (binding 0 = packed vertices, binding 1
-    /// = instance rows, skin attributes or per-vertex vegetation, binding 2 =
-    /// per-instance vegetation or an instance's own index).
+    /// = vegetation instances' rows, skin attributes or per-vertex
+    /// vegetation, binding 2 = per-instance vegetation).
     static void vertexInput(MeshKind kind, std::vector<VkVertexInputBindingDescription>& bindings,
                             std::vector<VkVertexInputAttributeDescription>& attributes);
 
@@ -426,6 +447,7 @@ private:
 
 
     VkDevice device_ = VK_NULL_HANDLE;
+    SceneVkDevice* sceneDevice_ = nullptr;
     SceneDefaults* defaults_ = nullptr;
     bool wideLines_ = false;   // the device draws lines wider than 1 px
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
