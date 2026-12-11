@@ -306,7 +306,12 @@ void installHeadlessScenePerf(engine::Engine& engine,
             frames = 1;
             std::vector<std::string> pending = pendingNow();
             int same = 0;
-            for (; !pending.empty() && frames < maxFrames && same < stallFrames; ++frames) {
+            // What a frame asks for it learns on the GPU (the shadow pages its
+            // depths name, the exposure's meter), and is read back frames
+            // later: nothing pending counts once it has stayed so that long.
+            constexpr int kReadBack = 4;
+            int idle = pending.empty() ? 1 : 0;
+            for (; idle < kReadBack && frames < maxFrames && same < stallFrames; ++frames) {
                 note(pending);
                 // (Held: the exposure adapts as it would over the frame.)
                 if (held && exposure) engine.advanceSceneExposure(static_cast<float>(kFrameMs / 1000.0));
@@ -321,6 +326,7 @@ void installHeadlessScenePerf(engine::Engine& engine,
                 else
                     same = now == pending ? same + 1 : 0;
                 pending = std::move(now);
+                idle = pending.empty() ? idle + 1 : 0;
             }
             scene::SceneRenderer::settleAll(false);
             nlohmann::json j;
