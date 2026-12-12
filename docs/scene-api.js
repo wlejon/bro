@@ -1221,7 +1221,10 @@ class SceneGraph {
    * 0.6 and up); where it is less, what is behind it is. What moves in any
    * other way (instances whose matrices change without that) is kept to the
    * colours about it, so it does not trail, and is a little softer while it
-   * moves. It works with or without `setMSAA`, and is off by default.
+   * moves. 3D particles are drawn over the gathered picture, unjittered and
+   * at the output's size, and are kept out of it, so a small mote moving
+   * each frame keeps its full strength. It works with or without `setMSAA`,
+   * and is off by default.
    *
    * A fixed exposure (`setExposure`) set half a stop or more from the last
    * render's is taken for a cut, the hour or the place jumped: no render's

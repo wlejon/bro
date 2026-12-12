@@ -5,8 +5,10 @@
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_frame_graph.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_targets.h"
+#include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
@@ -49,6 +51,7 @@ bool PassParticles::setup(SceneGpu& gpu) {
 }
 
 void PassParticles::cleanup(SceneGpu& gpu) {
+    gpu.allocator.destroyImage(image_);
     VkDevice dev = gpu.device.device();
     pipelines_.destroy(gpu.device);
     SceneVkShaderModule::destroy(dev, vs_);
@@ -96,6 +99,8 @@ VkPipeline PassParticles::pipeline(const TargetFormat& target, bool additive) {
 }
 
 bool PassParticles::active(const SceneFrame& frame) const {
+    if (frame.temporal != gathered_) return false;
+    if (gathered_ && !frame.hdrResult) return false;
     if (frame.renderer.debugView() == 6 || frame.renderer.debugView() == 7) return false;
     for (const SceneNode* node : frame.lists.nodes) {
         if (node->type() == SceneNode::Type::Particles3D && static_cast<const Particles3DNode*>(node)->liveCount() > 0)
@@ -106,10 +111,81 @@ bool PassParticles::active(const SceneFrame& frame) const {
 
 void PassParticles::declare(const SceneFrame& frame, PassIO& io) const {
     io.sample(frame.gpu.targets.depthSnapshot);
-    io.hdr();
+    if (gathered_) {
+        io.transferSrc(*frame.hdrResult);
+    } else {
+        io.hdr();
+    }
 }
 
+void PassParticles::resize(SceneGpu& gpu, uint32_t, uint32_t) { gpu.allocator.destroyImage(image_); }
+
 void PassParticles::record(SceneFrame& frame) {
+    if (!gathered_) {
+        drawSystems(frame, frame.cameraSet, frame.hdrTarget);
+        return;
+    }
+    // Over a copy of the gathered frame, as PassFleeting draws.
+    VkCommandBuffer cmd = frame.cmd;
+    SceneGpu& gpu = frame.gpu;
+    SceneVkImage& from = *frame.hdrResult;
+    if (!image_.isValid() &&
+        !gpu.allocator.createImage(from.width, from.height, SceneTargets::kHdrFormat,
+                                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image_)) {
+        SceneFrameGraph::transition(cmd, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return;
+    }
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.extent = {from.width, from.height, 1};
+    vkCmdCopyImage(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image_.image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    SceneFrameGraph::transition(cmd, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    // (As the gathered frame is: unjittered, of the output's size.)
+    SceneView view = frame.view.steady();
+    view.width = image_.width;
+    view.height = image_.height;
+    const SceneCameraUniforms cam = view.uniforms(&frame.renderer);
+    const VkDescriptorBufferInfo camInfo = gpu.device.frameUniform(&cam, sizeof(cam));
+    VkDescriptorSet cameraSet = gpu.device.frameSet(gpu.defaults.cameraLayout);
+    if (cameraSet != VK_NULL_HANDLE) {
+        SceneVkDescriptorWriter camWriter;
+        camWriter.writeBuffer(0, camInfo.buffer, camInfo.range, camInfo.offset);
+        camWriter.writeImage(1, gpu.defaults.black.view, gpu.defaults.sampler);
+        camWriter.writeImage(2, gpu.defaults.black.view, gpu.defaults.nearestSampler);
+        camWriter.updateSet(gpu.device.device(), cameraSet);
+
+        VkRenderingAttachmentInfo colorAtt{};
+        colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colorAtt.imageView = image_.view;
+        colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        info.renderArea = {{0, 0}, {image_.width, image_.height}};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &colorAtt;
+        device_->cmdBeginRendering(cmd, &info);
+        const VkViewport viewport{0.0f, 0.0f, static_cast<float>(image_.width), static_cast<float>(image_.height),
+                                  0.0f, 1.0f};
+        const VkRect2D scissor{{0, 0}, {image_.width, image_.height}};
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        drawSystems(frame, cameraSet, TargetFormat::colorOnly(SceneTargets::kHdrFormat));
+        device_->cmdEndRendering(cmd);
+    }
+    SceneFrameGraph::transition(cmd, image_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    frame.hdrResult = &image_;
+}
+
+void PassParticles::drawSystems(SceneFrame& frame, VkDescriptorSet cameraSet, const TargetFormat& target) {
     static const bromath::Mat4 kIdentity = bromath::midentity();
     const bromath::Vec3 camFwd = frame.view.forward();
     const bromath::Vec3 camRight = frame.view.right();
@@ -136,7 +212,7 @@ void PassParticles::record(SceneFrame& frame) {
         if (!instances) continue;
         std::memcpy(instances.mapped, data.data(), bytes);
 
-        VkPipeline pipe = pipeline(frame.hdrTarget, p->blend() == Particles3DNode::Blend::Additive);
+        VkPipeline pipe = pipeline(target, p->blend() == Particles3DNode::Blend::Additive);
         if (!pipe) continue;
 
         Push push{};
@@ -166,7 +242,7 @@ void PassParticles::record(SceneFrame& frame) {
         writer.writeImage(1, depth.view, depth.sampler);
         writer.updateSet(device_->device(), set);
 
-        const VkDescriptorSet sets[2] = {frame.cameraSet, set};
+        const VkDescriptorSet sets[2] = {cameraSet, set};
         bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 2, sets, 0, nullptr);
         vkCmdPushConstants(cmd, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push),
