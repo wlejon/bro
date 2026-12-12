@@ -110,9 +110,19 @@ void prewarmKernelShadowStages(std::span<const char* const> entries);
 /// Wait for every in-flight stage compile started by prewarm or prepare.
 void waitForKernelStageCompiles();
 
-/// Compile a built-in stage entry point from `file` (with common engine modules registered).
+/// Compile a built-in stage entry point from `file` (with common engine modules registered),
+/// once a process: a second ask takes the first's result, waiting (pumping the page) while
+/// it compiles, here or on the compile pool.
 bool compileKernelStage(const char* file, const char* embedded, const char* entry, KernelHookStage& out,
                         std::string& err);
+/// Start compiling a built-in stage on the scene's compile pool, so the compileKernelStage or
+/// createKernelStageModule that needs it later finds it compiled (or compiling) rather than
+/// compiling it then, one after another on the frame thread. Counted in pendingWork while it
+/// compiles. (Inline while the shaders are read from the source tree; nothing for set B.)
+void prefetchKernelStage(const char* file, const char* embedded, const char* entry);
+/// Whether that stage is compiled, starting it on the pool where nothing has (a pass that
+/// draws without it until it is, never waiting).
+bool kernelStageReady(const char* file, const char* embedded, const char* entry);
 
 /// Compile a built-in stage entry point from `file` and create its VkShaderModule.
 VkShaderModule createKernelStageModule(VkDevice dev, const char* file, const char* embedded, const char* entry);

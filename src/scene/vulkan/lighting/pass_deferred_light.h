@@ -72,6 +72,10 @@ public:
         float rtSpecScale = 0.0f;
     };
 
+    /// Its stages begun on the compile pool (prefetchKernelStage), before the
+    /// scene's setup compiles anything: the lighting's are the slowest a
+    /// scene has, and its first frame waits for them.
+    static void prefetch(bool rayQuery);
     bool setup(SceneVkDevice& device, SceneDefaults& defaults);
     void cleanup(SceneVkDevice& device);
     /// Light into the open target (`target`: its formats; a depth
@@ -89,8 +93,12 @@ private:
     VkShaderModule fs_ = VK_NULL_HANDLE;
     VkShaderModule fsMs_ = VK_NULL_HANDLE;       // deferred_ms_frag, on first use
     VkShaderModule fsInject_ = VK_NULL_HANDLE;   // deferred_inject_frag, on first use
-    VkShaderModule fsRtInject_ = VK_NULL_HANDLE; // deferred_rt_inject_frag, on first use
-    VkShaderModule fsRtMs_ = VK_NULL_HANDLE;     // deferred_rt_ms_frag, on first use
+    // deferred_rt_inject_frag and deferred_rt_ms_frag: compiled on the compile
+    // pool (seconds, cold), the frame lit without ray queries until they are
+    // in, unless it waits (pipeline_async::async()).
+    VkShaderModule fsRtInject_ = VK_NULL_HANDLE;
+    VkShaderModule fsRtMs_ = VK_NULL_HANDLE;
+    VkShaderModule rtStage(bool ms);
     PipelineVariants pipelines_;
 };
 

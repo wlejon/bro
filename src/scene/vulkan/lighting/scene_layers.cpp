@@ -22,6 +22,11 @@ constexpr uint32_t kMinRecords = 1u << 16;
 constexpr uint32_t kMaxRecordsPerPixel = 8;
 }  // namespace
 
+void SceneLayers::prefetch() {
+    prefetchKernelStage("lighting/layers_resolve.bk", kBkLayersResolveSrc, "layers_light_frag");
+    prefetchKernelStage("lighting/layers_resolve.bk", kBkLayersResolveSrc, "layers_composite_frag");
+}
+
 bool SceneLayers::setup(SceneVkDevice& device, SceneVkAllocator& allocator, SceneDefaults& defaults) {
     device_ = &device;
     allocator_ = &allocator;

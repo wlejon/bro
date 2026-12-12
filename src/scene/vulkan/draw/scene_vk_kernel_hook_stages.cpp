@@ -3,6 +3,7 @@
 #include "scene/debug_views.h"
 #include "scene/kernel_source_scan.h"
 #include "util/log.h"
+#include "util/page_pump.h"
 
 #include <chrono>
 #include <mutex>
@@ -88,20 +89,24 @@ void prewarmKernelShadowStages(std::span<const char* const> entries) {
     shadowStagesBatch(entries, "module hook;\n", {});
 }
 
-bool compileKernelStage(const char* file, const char* embedded, const char* entry, KernelHookStage& out,
-                        std::string& err) {
-    static std::mutex s_mu;
-    static std::unordered_map<std::string, KernelHookStage> s_cache;
-    const std::string key = std::string(file) + ":" + entry;
-    const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
-        std::lock_guard<std::mutex> lock(s_mu);
-        auto it = s_cache.find(key);
-        if (it != s_cache.end()) {
-            out = it->second;
-            return true;
-        }
-    }
+namespace {
+
+// An engine stage (a file of the engine's own .bk and an entry of it), once:
+// whoever asks first compiles it, here or on the compile pool
+// (prefetchKernelStage), and whoever asks while it compiles waits for that.
+struct EngineStage {
+    bool ok = false;
+    KernelHookStage stage;
+    std::string err;
+};
+using EngineStageFuture = std::shared_future<std::shared_ptr<const EngineStage>>;
+
+std::mutex s_engineMu;
+std::unordered_map<std::string, EngineStageFuture> s_engineStages;
+
+std::shared_ptr<const EngineStage> buildEngineStage(const std::string& file, const std::string& embedded,
+                                                    const std::string& entry, bool recipe) {
+    auto out = std::make_shared<EngineStage>();
     brokernel::Compiler compiler;
     registerCommonModules(compiler, {});
     registerMeshAuxModules(compiler);
@@ -110,28 +115,91 @@ bool compileKernelStage(const char* file, const char* embedded, const char* entr
     opts.compile_cpu = false;
     opts.unchecked_indices = true;   // the engine's own source, all of it
     const double t0 = stalls::nowMs();
-    const brokernel::CompileResult res = compiler.compile_source(engineSource(file, embedded), file, opts);
-    stalls::noteKernelStage(stalls::nowMs() - t0);
-    if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
-        {
-            std::lock_guard<std::mutex> lock(s_mu);
-            s_cache.emplace(key, out);
-        }
-        std::string f(file);
-        std::string emb(embedded ? embedded : "");
-        std::string e(entry);
-        noteStageRecipe(key, out.spirv, [f, emb, e](std::string* errOut) {
+    const brokernel::CompileResult res =
+        compiler.compile_source(engineSource(file.c_str(), embedded.c_str()), file, opts);
+    const double ms = stalls::nowMs() - t0;
+    pipeline_async::noteStageCompiled(ms);
+    if (ms >= 500.0) LOG_INFO("scene stage compiled in %.0f ms: %s:%s", ms, file.c_str(), entry.c_str());
+    out->ok = takeStage(res, entry.c_str(), out->stage, out->err);
+    if (out->ok && recipe) {
+        noteStageRecipe(file + ":" + entry, out->stage.spirv, [file, embedded, entry](std::string* errOut) {
             KernelHookStage st;
             std::string localErr;
-            if (!compileKernelStage(f.c_str(), emb.c_str(), e.c_str(), st, localErr)) {
+            if (!compileKernelStage(file.c_str(), embedded.c_str(), entry.c_str(), st, localErr)) {
                 if (errOut) *errOut = std::move(localErr);
                 return std::vector<uint32_t>{};
             }
             return st.spirv;
         });
     }
-    return true;
+    return out;
+}
+
+// The stage's future; begun now where nobody has asked for it yet, on the
+// compile pool when `onPool` (and stage sources are not read from disk),
+// else on this thread before returning.
+EngineStageFuture engineStage(const char* file, const char* embedded, const char* entry, bool onPool) {
+    const std::string key = std::string(file) + ":" + entry;
+    auto promise = std::make_shared<std::promise<std::shared_ptr<const EngineStage>>>();
+    {
+        std::lock_guard<std::mutex> lock(s_engineMu);
+        if (auto it = s_engineStages.find(key); it != s_engineStages.end()) return it->second;
+        EngineStageFuture f = promise->get_future().share();
+        s_engineStages.emplace(key, f);
+    }
+    std::string f(file), emb(embedded ? embedded : ""), e(entry);
+    if (onPool && shaderSourceDir().empty()) {
+        pipeline_async::stageQueued();
+        enqueueCompileTask([promise, f, emb, e] {
+            struct Done {
+                ~Done() { pipeline_async::stageDone(); }
+            } done;
+            promise->set_value(buildEngineStage(f, emb, e, true));
+        });
+    } else {
+        const double t0 = stalls::nowMs();
+        promise->set_value(buildEngineStage(f, emb, e, true));
+        stalls::noteKernelStage(stalls::nowMs() - t0);
+    }
+    std::lock_guard<std::mutex> lock(s_engineMu);
+    return s_engineStages.at(key);
+}
+
+}  // namespace
+
+void prefetchKernelStage(const char* file, const char* embedded, const char* entry) {
+    if (shader_sets::compilingSetB()) return;
+    engineStage(file, embedded, entry, true);
+}
+
+bool kernelStageReady(const char* file, const char* embedded, const char* entry) {
+    if (shader_sets::compilingSetB()) return true;
+    const EngineStageFuture f = engineStage(file, embedded, entry, true);
+    return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+bool compileKernelStage(const char* file, const char* embedded, const char* entry, KernelHookStage& out,
+                        std::string& err) {
+    if (shader_sets::compilingSetB()) {
+        // (Set B's own compile, apart from set A's.)
+        const auto r = buildEngineStage(file, embedded ? embedded : "", entry, false);
+        out = r->stage;
+        err = r->err;
+        return r->ok;
+    }
+    const EngineStageFuture f = engineStage(file, embedded, entry, false);
+    std::shared_ptr<const EngineStage> r;
+    if (f.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        r = f.get();
+    } else {
+        // (The OS's messages only: a pass may ask in the middle of recording.)
+        const double t0 = stalls::nowMs();
+        r = util::waitPumping(f, util::PumpReason::GpuWait);
+        stalls::noteKernelStage(stalls::nowMs() - t0);
+    }
+    out = r->stage;
+    err = r->err;
+    return r->ok;
 }
 
 VkShaderModule createKernelStageModule(VkDevice dev, const char* file, const char* embedded, const char* entry) {

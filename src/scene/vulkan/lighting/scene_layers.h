@@ -44,6 +44,9 @@ public:
     /// The draws' target: no attachment.
     static TargetFormat drawTarget() { return TargetFormat{}; }
 
+    /// Its stages begun on the compile pool (prefetchKernelStage), before the
+    /// scene's setup compiles anything (layers_light_frag is a lighting's).
+    static void prefetch();
     bool setup(SceneVkDevice& device, SceneVkAllocator& allocator, SceneDefaults& defaults);
     void cleanup();
 

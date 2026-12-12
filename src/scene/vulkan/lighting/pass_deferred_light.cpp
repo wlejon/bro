@@ -34,7 +34,16 @@ constexpr uint32_t kContactBinding = kOwnBinding + 1;
 constexpr uint32_t kShadowsLastBinding = kContactBinding + 1;
 constexpr uint32_t kShadowsNowBinding = kShadowsLastBinding + 1;
 constexpr uint32_t kShadowsBlockBinding = kShadowsNowBinding + 1;
+constexpr const char* kRtFile = "lighting/deferred_rt.bk";
 }  // namespace
+
+void SceneDeferredLight::prefetch(bool rayQuery) {
+    // (The ray-query lighting first: it alone takes seconds.)
+    if (rayQuery) prefetchKernelStage(kRtFile, kBkDeferredRtSrc, "deferred_rt_inject_frag");
+    prefetchKernelStage("lighting/deferred.bk", kBkDeferredSrc, "deferred_inject_frag");
+    prefetchKernelStage("lighting/deferred.bk", kBkDeferredSrc, "deferred_frag");
+    prefetchKernelStage("post/postfx.bk", kBkPostFxSrc, "postfx_vert");
+}
 
 bool SceneDeferredLight::setup(SceneVkDevice& device, SceneDefaults& defaults) {
     device_ = &device;
@@ -106,39 +115,62 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
     rtSetLayout_ = setLayout_ = VK_NULL_HANDLE;
 }
 
+VkShaderModule SceneDeferredLight::rtStage(bool ms) {
+    VkShaderModule& fs = ms ? fsRtMs_ : fsRtInject_;
+    if (fs) return fs;
+    const char* entry = ms ? "deferred_rt_ms_frag" : "deferred_rt_inject_frag";
+    if (pipeline_async::async() && !kernelStageReady(kRtFile, kBkDeferredRtSrc, entry)) {
+        pipeline_async::noteSkip();
+        return VK_NULL_HANDLE;
+    }
+    fs = createKernelStageModule(device_->device(), kRtFile, kBkDeferredRtSrc, entry);
+    return fs;
+}
+
 void SceneDeferredLight::record(VkCommandBuffer cmd, const TargetFormat& target, const Inputs& in) {
     if (in.lightingSets.empty()) return;
     const bool ms = in.multisampled;
     const bool inject = in.own != VK_NULL_HANDLE;
     if (ms && !inject) return;
-    const bool useRt = inject && in.tlas != VK_NULL_HANDLE && rtLayout_ != VK_NULL_HANDLE;
-
-    const char* entry = useRt ? (ms ? "deferred_rt_ms_frag" : "deferred_rt_inject_frag")
-                              : (ms ? "deferred_ms_frag" : inject ? "deferred_inject_frag" : "deferred_frag");
-    VkShaderModule& fs = useRt ? (ms ? fsRtMs_ : fsRtInject_) : (ms ? fsMs_ : inject ? fsInject_ : fs_);
-    if (!fs) {
-        fs = useRt ? createKernelStageModule(device_->device(), "lighting/deferred_rt.bk", kBkDeferredRtSrc, entry)
-                   : createKernelStageModule(device_->device(), "lighting/deferred.bk", kBkDeferredSrc, entry);
-        if (!fs) return;
-    }
-    const VkPipelineLayout activeLayout = useRt ? rtLayout_ : layout_;
-    const uint32_t variant = useRt ? (ms ? 4u : 3u) : (ms ? 1u : inject ? 2u : 0u);
-    VkPipeline pipeline = pipelines_.get(variant, target, [&] {
-        SceneVkPipelineBuilder b;
-        b.setLabel(useRt ? "deferred light rt" : "deferred light")
-         .setShaderStages(vs_, fs, "postfx_vert", entry)
-         .setCullMode(VK_CULL_MODE_NONE)
-         .setTarget(target)
-         .disableBlending(target.colorCount);
-        // (Drawn at the far plane: NOT_EQUAL passes only what a surface covers.)
-        if (target.depth != VK_FORMAT_UNDEFINED) {
-            b.enableDepthTest(false, VK_COMPARE_OP_NOT_EQUAL);
+    // The ray-query lighting where its stage and pipeline are in, else the
+    // screen-space lighting while they build.
+    const auto pipelineFor = [&](bool rt) -> VkPipeline {
+        const char* entry = rt ? (ms ? "deferred_rt_ms_frag" : "deferred_rt_inject_frag")
+                               : (ms ? "deferred_ms_frag" : inject ? "deferred_inject_frag" : "deferred_frag");
+        VkShaderModule fs = VK_NULL_HANDLE;
+        if (rt) {
+            fs = rtStage(ms);
         } else {
-            b.disableDepthTest();
+            VkShaderModule& own = ms ? fsMs_ : inject ? fsInject_ : fs_;
+            if (!own) own = createKernelStageModule(device_->device(), "lighting/deferred.bk", kBkDeferredSrc, entry);
+            fs = own;
         }
-        return b.build(device_->device(), activeLayout);
-    });
+        if (!fs) return VK_NULL_HANDLE;
+        const uint32_t variant = rt ? (ms ? 4u : 3u) : (ms ? 1u : inject ? 2u : 0u);
+        return pipelines_.get(variant, target, [&] {
+            SceneVkPipelineBuilder b;
+            b.setLabel(rt ? "deferred light rt" : "deferred light")
+             .setShaderStages(vs_, fs, "postfx_vert", entry)
+             .setCullMode(VK_CULL_MODE_NONE)
+             .setTarget(target)
+             .disableBlending(target.colorCount);
+            // (Drawn at the far plane: NOT_EQUAL passes only what a surface covers.)
+            if (target.depth != VK_FORMAT_UNDEFINED) {
+                b.enableDepthTest(false, VK_COMPARE_OP_NOT_EQUAL);
+            } else {
+                b.disableDepthTest();
+            }
+            return b.build(device_->device(), rt ? rtLayout_ : layout_);
+        });
+    };
+    bool useRt = inject && in.tlas != VK_NULL_HANDLE && rtLayout_ != VK_NULL_HANDLE;
+    VkPipeline pipeline = useRt ? pipelineFor(true) : VK_NULL_HANDLE;
+    if (!pipeline) {
+        useRt = false;
+        pipeline = pipelineFor(false);
+    }
     if (!pipeline) return;
+    const VkPipelineLayout activeLayout = useRt ? rtLayout_ : layout_;
 
     VkDescriptorSet set = device_->frameSet(setLayout_);
     if (set == VK_NULL_HANDLE) return;

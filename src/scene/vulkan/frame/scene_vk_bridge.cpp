@@ -145,6 +145,10 @@ bool SceneVkBridge::init() {
         LOG_ERROR("SceneVkBridge: Failed initializing the scene device");
         return false;
     }
+    // The slowest stages a scene compiles, begun beside one another on the
+    // compile pool while the setup below compiles the rest in turn.
+    SceneDeferredLight::prefetch(device_.context().hasRayQuery());
+    SceneLayers::prefetch();
     if (!defaults_.setup(device_, allocator_) || !targets_.setup(device_, allocator_) || !meshes_.setup(gpu_) ||
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
         !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) ||
