@@ -227,6 +227,10 @@ public:
         return renderer_.copyTonemapToBuffer(dst, outW, outH, err);
     }
 
+    bool exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err = nullptr) {
+        return renderer_.exportGBufferToBuffers(outs, outW, outH, err);
+    }
+
     /// Shared liveness token for scene-as-texture consumers (a mesh in
     /// another scene sampling this scene's output). A consumer keeps a
     /// weak_ptr to this token and resolves it at draw time: a failed lock()

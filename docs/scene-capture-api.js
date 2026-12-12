@@ -4,7 +4,7 @@
  */
 
 /**
- * Tensor-native raycast & capture extensions on `SceneGraph`.
+ * Tensor-native raycast & GPU capture extensions on `SceneGraph`.
  */
 class SceneGraphTensorExtensions {
   /**
@@ -26,4 +26,33 @@ class SceneGraphTensorExtensions {
    * @returns {GpuTensor}
    */
   raycastTensor(origins, directions, maxDistance, outTensor, options) {}
+
+  /**
+   * Render and capture the scene's tonemapped LDR (`target: 'ldr'`) or linear HDR
+   * (`target: 'hdr'`, requires `dtype: 'f32'`) framebuffer directly into a `GpuTensor`.
+   *
+   * On Vulkan GPU backends with `dtype: 'f32'` or `target: 'hdr'`, runs a single GPU compute
+   * unpack pass straight into a zero-copy shared VRAM buffer (`zeroCopy === true`).
+   *
+   * @param {{dtype?: 'u8'|'f32', target?: 'ldr'|'hdr', width?: number, height?: number, device?: 'auto'|'vulkan'|'cuda'|'metal'|'cpu'}} [options]
+   * @returns {{tensor: GpuTensor, buffer?: Object, width: number, height: number, dtype: 'u8'|'f32', target?: 'ldr'|'hdr', zeroCopy?: boolean}|null}
+   */
+  captureTensor(options) {}
+
+  /**
+   * Render and unpack the scene's live GPU framebuffer and G-buffer targets in a single
+   * Vulkan compute pass into six `(W * H, 4)` FP32 `GpuTensor`s backed by zero-copy shared
+   * VRAM (ready for `bro.tensor` neural models, `bro.kernel.fromTensor`, and `DiffTape`):
+   *
+   * - `hdr`: linear HDR radiance `[r, g, b, a]`
+   * - `ldr`: tonemapped LDR `[r, g, b, a]` in `[0, 1]`
+   * - `position`: world-space surface position `[wx, wy, wz, valid01]` (`w = 0` on sky, `1` on geometry)
+   * - `normal`: octahedral-decoded unit world normal `[nx, ny, nz, valid01]`
+   * - `albedo`: linear sRGB-decoded base color `[r, g, b, ao]`
+   * - `material`: `[roughness, metallic, sunVisibility, reversedZDepth]`
+   *
+   * @param {{width?: number, height?: number, device?: 'auto'|'vulkan'|'cuda'|'metal'|'cpu'}} [options]
+   * @returns {{width: number, height: number, zeroCopy: boolean, hdr: GpuTensor, ldr: GpuTensor, position: GpuTensor, normal: GpuTensor, albedo: GpuTensor, material: GpuTensor}}
+   */
+  captureGBufferTensors(options) {}
 }

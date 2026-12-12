@@ -40,6 +40,8 @@ struct KnobGroup {
     ev::Persistent modJs;
     const brokernel::CompileResult* modKey = nullptr;
     std::vector<std::string> names;
+    std::vector<uint32_t> dims;
+    std::vector<uint32_t> offsets;
     std::vector<float> grads;
     std::vector<float> m;
     std::vector<float> v;
@@ -69,6 +71,7 @@ enum class OpKind : uint8_t {
     KernelLoss,
     MseLoss,
     SoftmaxXentLoss,
+    CachedGradLoss,
 };
 
 struct KernelArgSpec {
@@ -102,6 +105,7 @@ struct TapeOp {
     const brokernel::CompiledKernel* vjpKernel = nullptr;
     int knobGroupIndex = -1;
     std::vector<int> knobLocalIndices;
+    std::vector<uint32_t> knobDims;
 };
 
 struct DiffTapeState {

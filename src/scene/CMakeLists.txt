@@ -65,6 +65,7 @@ embed_vk_shader(lighting/bounce.bk              kBkBounceSrc)
 embed_vk_shader(post/postfx.bk                  kBkPostFxSrc)
 embed_vk_shader(post/temporal.bk                kBkTemporalSrc)
 embed_vk_shader(post/exposure.bk                kBkExposureSrc)
+embed_vk_shader(post/gbuffer_export.bk          kBkGbufferExportSrc)
 embed_vk_shader(draw/draw_counts.bk             kBkDrawCountsSrc)
 embed_vk_shader(draw/instance_cull.bk           kBkInstanceCullSrc)
 embed_vk_shader(draw/depth_pyramid.bk           kBkDepthPyramidSrc)
@@ -144,6 +145,7 @@ add_library(bro_scene STATIC
     vulkan/frame/scene_frame_graph.cpp
     vulkan/frame/scene_fullscreen.cpp
     vulkan/frame/pass_snapshot.cpp
+    vulkan/frame/scene_gbuffer_export.cpp
     vulkan/frame/scene_vk_bridge.cpp
     vulkan/world/scene_world_service.cpp
     vulkan/world/pass_world_service.cpp

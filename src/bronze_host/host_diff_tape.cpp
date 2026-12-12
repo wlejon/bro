@@ -188,11 +188,15 @@ Value js_tapeKnobs(Value self, std::span<const Value> args) {
     if (!readStringArray(args[1], names, "DiffTape.knobs")) return ev::undefined();
     if (names.empty()) return ev::throwRangeError("DiffTape.knobs: knobNames must not be empty");
 
+    std::vector<uint32_t> dims;
+    dims.reserve(names.size());
     for (const auto& kname : names) {
-        float cur = 0.0f;
-        if (!brokernel::api::getModuleFloatKnob(args[0], kname, cur)) {
-            return ev::throwError("DiffTape.knobs: unknown float @knob '" + kname + "'");
+        float vals[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        uint32_t dim = 0;
+        if (!brokernel::api::getModuleKnobFloats(args[0], kname, vals, dim) || dim < 1u || dim > 4u) {
+            return ev::throwError("DiffTape.knobs: unknown f32/vec2..4<f32> @knob '" + kname + "'");
         }
+        dims.push_back(dim);
     }
 
     int gi = st->findKnobGroup(modRes.get());
@@ -205,13 +209,19 @@ Value js_tapeKnobs(Value self, std::span<const Value> args) {
         st->knobGroupByMod.emplace(modRes.get(), gi);
     }
     KnobGroup& group = st->knobGroups[gi];
-    for (const auto& kname : names) {
-        if (std::find(group.names.begin(), group.names.end(), kname) == group.names.end()) {
-            group.names.push_back(kname);
-            group.grads.push_back(0.0f);
-            group.m.push_back(0.0f);
-            group.v.push_back(0.0f);
-            group.velocity.push_back(0.0f);
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (std::find(group.names.begin(), group.names.end(), names[i]) == group.names.end()) {
+            const uint32_t off = static_cast<uint32_t>(group.grads.size());
+            const uint32_t dim = dims[i];
+            group.names.push_back(names[i]);
+            group.dims.push_back(dim);
+            group.offsets.push_back(off);
+            for (uint32_t c = 0; c < dim; ++c) {
+                group.grads.push_back(0.0f);
+                group.m.push_back(0.0f);
+                group.v.push_back(0.0f);
+                group.velocity.push_back(0.0f);
+            }
         }
     }
     return self;
@@ -253,7 +263,16 @@ Value js_tapeKnobGrad(Value self, std::span<const Value> args) {
     const std::string name = ev::toUtf8(args[1]);
     const KnobGroup& g = st->knobGroups[gi];
     for (size_t i = 0; i < g.names.size(); ++i) {
-        if (g.names[i] == name) return ev::fromDouble(static_cast<double>(g.grads[i]));
+        if (g.names[i] == name) {
+            const uint32_t dim = g.dims[i];
+            const uint32_t off = g.offsets[i];
+            if (dim <= 1u) return ev::fromDouble(static_cast<double>(g.grads[off]));
+            ev::Persistent arr(ev::makeArray(dim));
+            for (uint32_t c = 0; c < dim; ++c) {
+                arr.set(ev::setElement(arr.get(), c, ev::fromDouble(static_cast<double>(g.grads[off + c]))));
+            }
+            return arr.get();
+        }
     }
     return ev::fromDouble(0.0);
 }
@@ -263,9 +282,17 @@ Value js_tapeKnobValue(Value self, std::span<const Value> args) {
     if (args.size() < 2 || !ev::isString(args[1])) {
         return ev::throwTypeError("DiffTape.knobValue: expects (module, knobName)");
     }
-    float val = 0.0f;
-    if (!brokernel::api::getModuleFloatKnob(args[0], ev::toUtf8(args[1]), val)) return ev::undefined();
-    return ev::fromDouble(static_cast<double>(val));
+    float vals[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint32_t dim = 0;
+    if (!brokernel::api::getModuleKnobFloats(args[0], ev::toUtf8(args[1]), vals, dim) || dim < 1u) {
+        return ev::undefined();
+    }
+    if (dim == 1u) return ev::fromDouble(static_cast<double>(vals[0]));
+    ev::Persistent arr(ev::makeArray(dim));
+    for (uint32_t c = 0; c < dim; ++c) {
+        arr.set(ev::setElement(arr.get(), c, ev::fromDouble(static_cast<double>(vals[c]))));
+    }
+    return arr.get();
 }
 
 Value js_tapeLinear(Value self, std::span<const Value> args) {
@@ -458,6 +485,131 @@ Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
     }
 }
 
+Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
+    DiffTapeState* st = tapeOf(self, "DiffTape.maskedMseLoss");
+    if (args.size() < 3) {
+        return ev::throwTypeError("DiffTape.maskedMseLoss: expects (pred, target, mask, opts?)");
+    }
+    brotensor::Tensor* pred = requireTapeTensor(args[0], "DiffTape.maskedMseLoss");
+    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.maskedMseLoss");
+    brotensor::Tensor* mask = requireTapeTensor(args[2], "DiffTape.maskedMseLoss");
+    if (pred->dtype != brotensor::Dtype::FP32 || target->dtype != brotensor::Dtype::FP32 ||
+        mask->dtype != brotensor::Dtype::FP32) {
+        return ev::throwTypeError("DiffTape.maskedMseLoss: pred, target, and mask must be FP32 tensors");
+    }
+    if (pred->rows != target->rows || pred->cols != target->cols) {
+        return ev::throwRangeError("DiffTape.maskedMseLoss: pred and target shape mismatch");
+    }
+    if (mask->rows != pred->rows) {
+        return ev::throwRangeError("DiffTape.maskedMseLoss: mask row count must match pred rows");
+    }
+
+    int maskChannel = -1;
+    if (args.size() >= 4 && ev::isObject(args[3])) {
+        const Value mc = ev::getProperty(args[3], "maskChannel");
+        if (ev::isNumber(mc)) maskChannel = static_cast<int>(ev::toDouble(mc));
+    }
+    const int rows = pred->rows;
+    const int cols = pred->cols;
+    const int mCols = mask->cols;
+    if (maskChannel >= 0) {
+        if (maskChannel >= mCols) {
+            return ev::throwRangeError("DiffTape.maskedMseLoss: maskChannel out of range");
+        }
+    } else if (mCols != 1 && mCols != cols) {
+        return ev::throwRangeError("DiffTape.maskedMseLoss: mask cols must be 1, match pred cols, or specify opts.maskChannel");
+    }
+
+    try {
+        const std::vector<float> pHost = pred->to_host_vector();
+        const std::vector<float> tHost = target->to_host_vector();
+        const std::vector<float> mHost = mask->to_host_vector();
+        const size_t n = static_cast<size_t>(rows) * static_cast<size_t>(cols);
+        double weightSum = 0.0;
+        double sqSum = 0.0;
+        std::vector<float> dPred(n, 0.0f);
+
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                const size_t idx = static_cast<size_t>(r) * cols + c;
+                float w = 0.0f;
+                if (maskChannel >= 0) w = mHost[static_cast<size_t>(r) * mCols + maskChannel];
+                else if (mCols == 1) w = mHost[static_cast<size_t>(r)];
+                else w = mHost[idx];
+                if (!(w > 0.0f)) continue;
+                const double diff = static_cast<double>(pHost[idx]) - static_cast<double>(tHost[idx]);
+                weightSum += static_cast<double>(w);
+                sqSum += static_cast<double>(w) * diff * diff;
+                dPred[idx] = static_cast<float>(2.0 * static_cast<double>(w) * diff);
+            }
+        }
+        const double denom = std::max(weightSum, 1e-8);
+        const float invDenom = static_cast<float>(1.0 / denom);
+        for (float& g : dPred) g *= invDenom;
+        const double loss = sqSum / denom;
+
+        const int pSlot = st->ensureSlot(args[0], pred);
+        const int tSlot = st->ensureSlot(args[1], target);
+        TapeOp op;
+        op.kind = OpKind::CachedGradLoss;
+        op.in0 = pSlot;
+        op.in1 = tSlot;
+        op.cachedGrad = brotensor::Tensor::from_host_on(pred->device, dPred.data(), rows, cols);
+        st->ops.push_back(std::move(op));
+        return ev::fromDouble(loss);
+    } catch (const std::exception& ex) {
+        return ev::throwError(std::string("DiffTape.maskedMseLoss: ") + ex.what());
+    }
+}
+
+Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args) {
+    DiffTapeState* st = tapeOf(self, "DiffTape.charbonnierLoss");
+    if (args.size() < 2) {
+        return ev::throwTypeError("DiffTape.charbonnierLoss: expects (pred, target, eps?)");
+    }
+    brotensor::Tensor* pred = requireTapeTensor(args[0], "DiffTape.charbonnierLoss");
+    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.charbonnierLoss");
+    if (pred->dtype != brotensor::Dtype::FP32 || target->dtype != brotensor::Dtype::FP32) {
+        return ev::throwTypeError("DiffTape.charbonnierLoss: pred and target must be FP32 tensors");
+    }
+    if (pred->rows != target->rows || pred->cols != target->cols) {
+        return ev::throwRangeError("DiffTape.charbonnierLoss: pred and target shape mismatch");
+    }
+    double eps = 1e-3;
+    if (args.size() >= 3) {
+        if (ev::isNumber(args[2])) eps = ev::toDouble(args[2]);
+        else if (ev::isObject(args[2])) eps = readOptDouble(args[2], "eps", 1e-3);
+    }
+    if (!(eps > 0.0)) eps = 1e-6;
+
+    try {
+        const std::vector<float> pHost = pred->to_host_vector();
+        const std::vector<float> tHost = target->to_host_vector();
+        const size_t n = pHost.size();
+        const double invN = n > 0 ? (1.0 / static_cast<double>(n)) : 1.0;
+        const double eps2 = eps * eps;
+        double sum = 0.0;
+        std::vector<float> dPred(n, 0.0f);
+        for (size_t i = 0; i < n; ++i) {
+            const double diff = static_cast<double>(pHost[i]) - static_cast<double>(tHost[i]);
+            const double r = std::sqrt(diff * diff + eps2);
+            sum += r;
+            dPred[i] = static_cast<float>((diff / r) * invN);
+        }
+        const int pSlot = st->ensureSlot(args[0], pred);
+        const int tSlot = st->ensureSlot(args[1], target);
+        TapeOp op;
+        op.kind = OpKind::CachedGradLoss;
+        op.in0 = pSlot;
+        op.in1 = tSlot;
+        op.cachedGrad = brotensor::Tensor::from_host_on(pred->device, dPred.data(), pred->rows, pred->cols);
+        st->ops.push_back(std::move(op));
+        return ev::fromDouble(sum * invN);
+    } catch (const std::exception& ex) {
+        return ev::throwError(std::string("DiffTape.charbonnierLoss: ") + ex.what());
+    }
+}
+
 Value js_tapeBackward(Value self, std::span<const Value>) {
     DiffTapeState* st = tapeOf(self, "DiffTape.backward");
     try {
@@ -477,6 +629,11 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
                 }
                 case OpKind::SoftmaxXentLoss: {
                     if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
+                    break;
+                }
+                case OpKind::CachedGradLoss: {
+                    if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
+                    if (op.in1 >= 0 && st->slots[op.in1].requiresGrad) st->accumulateScaledGrad(op.in1, op.cachedGrad, -1.0f);
                     break;
                 }
                 case OpKind::Linear: {
@@ -588,20 +745,29 @@ Value js_tapeAdamStep(Value self, std::span<const Value> args) {
         const float bc1 = 1.0f - std::pow(beta1, static_cast<float>(st->adamStepCount));
         const float bc2 = 1.0f - std::pow(beta2, static_cast<float>(st->adamStepCount));
         for (auto& kg : st->knobGroups) {
-            std::vector<std::pair<std::string, float>> updates;
+            std::vector<brokernel::api::FloatKnobOverride> updates;
             updates.reserve(kg.names.size());
             for (size_t i = 0; i < kg.names.size(); ++i) {
-                float cur = 0.0f;
-                if (!brokernel::api::getModuleFloatKnob(kg.modJs.get(), kg.names[i], cur)) continue;
-                const float g = kg.grads[i];
-                kg.m[i] = beta1 * kg.m[i] + (1.0f - beta1) * g;
-                kg.v[i] = beta2 * kg.v[i] + (1.0f - beta2) * g * g;
-                const float next = cur - lr * (kg.m[i] / bc1) / (std::sqrt(kg.v[i] / bc2) + eps);
-                updates.emplace_back(kg.names[i], next);
+                float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                uint32_t dim = 0;
+                if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
+                    continue;
+                }
+                const uint32_t off = kg.offsets[i];
+                brokernel::api::FloatKnobOverride ov;
+                ov.name = kg.names[i];
+                ov.dim = dim;
+                for (uint32_t c = 0; c < dim; ++c) {
+                    const float g = kg.grads[off + c];
+                    kg.m[off + c] = beta1 * kg.m[off + c] + (1.0f - beta1) * g;
+                    kg.v[off + c] = beta2 * kg.v[off + c] + (1.0f - beta2) * g * g;
+                    ov.vals[c] = cur[c] - lr * (kg.m[off + c] / bc1) / (std::sqrt(kg.v[off + c] / bc2) + eps);
+                }
+                updates.push_back(std::move(ov));
             }
             if (!updates.empty()) {
                 std::string err;
-                if (!brokernel::api::setModuleFloatKnobs(kg.modJs.get(), updates, &err)) {
+                if (!brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, &err)) {
                     return ev::throwError("DiffTape.adamStep: failed updating @knobs: " + err);
                 }
             }
@@ -623,17 +789,27 @@ Value js_tapeSgdStep(Value self, std::span<const Value> args) {
             if (p.tensor && p.grad) brotensor::sgd_step(*p.tensor, *p.grad, p.velocity, lr, momentum);
         }
         for (auto& kg : st->knobGroups) {
-            std::vector<std::pair<std::string, float>> updates;
+            std::vector<brokernel::api::FloatKnobOverride> updates;
             updates.reserve(kg.names.size());
             for (size_t i = 0; i < kg.names.size(); ++i) {
-                float cur = 0.0f;
-                if (!brokernel::api::getModuleFloatKnob(kg.modJs.get(), kg.names[i], cur)) continue;
-                kg.velocity[i] = momentum * kg.velocity[i] + kg.grads[i];
-                updates.emplace_back(kg.names[i], cur - lr * kg.velocity[i]);
+                float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                uint32_t dim = 0;
+                if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
+                    continue;
+                }
+                const uint32_t off = kg.offsets[i];
+                brokernel::api::FloatKnobOverride ov;
+                ov.name = kg.names[i];
+                ov.dim = dim;
+                for (uint32_t c = 0; c < dim; ++c) {
+                    kg.velocity[off + c] = momentum * kg.velocity[off + c] + kg.grads[off + c];
+                    ov.vals[c] = cur[c] - lr * kg.velocity[off + c];
+                }
+                updates.push_back(std::move(ov));
             }
             if (!updates.empty()) {
                 std::string err;
-                if (!brokernel::api::setModuleFloatKnobs(kg.modJs.get(), updates, &err)) {
+                if (!brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, &err)) {
                     return ev::throwError("DiffTape.sgdStep: failed updating @knobs: " + err);
                 }
             }
@@ -666,6 +842,8 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     b.def("kernel", 5, js_tapeKernel);
     b.def("kernelLoss", 4, js_tapeKernelLoss);
     b.def("mseLoss", 2, js_tapeMseLoss);
+    b.def("maskedMseLoss", 4, js_tapeMaskedMseLoss);
+    b.def("charbonnierLoss", 3, js_tapeCharbonnierLoss);
     b.def("softmaxXentLoss", 2, js_tapeSoftmaxXentLoss);
     b.def("backward", 0, js_tapeBackward);
     b.def("adamStep", 1, js_tapeAdamStep);

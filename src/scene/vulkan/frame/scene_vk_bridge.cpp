@@ -129,6 +129,7 @@ SceneVkBridge::~SceneVkBridge() {
     layers_.cleanup();
     bounce_.cleanup(allocator_);
     rt_.cleanup(gpu_);
+    gbufferExport_.cleanup(gpu_);
     environment_.cleanup(device_, allocator_);
     resources_.cleanup();
     targets_.cleanup(allocator_);
@@ -145,7 +146,7 @@ bool SceneVkBridge::init() {
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
         !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) ||
         !layers_.setup(device_, allocator_, defaults_) || !bounce_.setup(allocator_) || !rt_.setup(gpu_) ||
-        !graph_.setup(gpu_)) {
+        !gbufferExport_.setup(gpu_) || !graph_.setup(gpu_)) {
         LOG_ERROR("SceneVkBridge: Failed setting up the scene renderer");
         return false;
     }
@@ -634,6 +635,15 @@ bool SceneVkBridge::copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, i
     outW = static_cast<int>(ldr.width);
     outH = static_cast<int>(ldr.height);
     return true;
+}
+
+bool SceneVkBridge::exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err) {
+    outW = outH = 0;
+    if (!ready_ || renderSerial_ == 0) {
+        if (err) *err = "scene has no rendered frame";
+        return false;
+    }
+    return gbufferExport_.exportFrame(gpu_, defaults_, targets_, lastCamera_, outs, outW, outH, err);
 }
 
 std::vector<SceneNodeProbeResult> SceneVkBridge::probe(SceneGraph& graph, SceneRenderer& renderer, int x, int y) {

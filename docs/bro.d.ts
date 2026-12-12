@@ -2963,6 +2963,8 @@ declare class SceneGraph {
 }
 declare class SceneGraphTensorExtensions {
   constructor(...args: any[]);
+  captureGBufferTensors(...args: any[]): any;
+  captureTensor(...args: any[]): any;
   raycastTensor(...args: any[]): any;
   [key: string]: any;
 }

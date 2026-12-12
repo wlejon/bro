@@ -6,11 +6,13 @@
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_tensor_gpu_bridge.h"
 #include "bronze_host/host_values.h"
 #include "engine/engine.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
+#include "scene/gbuffer_export_types.h"
 #include "scene/vulkan/frame/scene_inspect_record.h"
 
 #include <brokernel/api.h>
@@ -219,6 +221,8 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
     }
 
     bool asFloat = false;
+    bool explicitDtype = false;
+    bool targetHdr = false;
     brotensor::Device dev = brotensor::default_device();
     double reqW = 0.0, reqH = 0.0;
     bool hasSize = false;
@@ -226,10 +230,24 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
         const ev::Persistent opts(a[0]);
         Value dtV = ev::getProperty(opts.get(), "dtype");
         if (ev::isString(dtV)) {
+            explicitDtype = true;
             const std::string dtStr = ev::toUtf8(dtV);
             if (dtStr == "f32" || dtStr == "fp32" || dtStr == "float32") asFloat = true;
             else if (dtStr == "u8" || dtStr == "uint8" || dtStr == "i8" || dtStr == "int8") asFloat = false;
             else return ev::throwTypeError("captureTensor: dtype must be 'u8' or 'f32'");
+        }
+        Value tgtV = ev::getProperty(opts.get(), "target");
+        if (ev::isString(tgtV)) {
+            const std::string tgt = ev::toUtf8(tgtV);
+            if (tgt == "hdr") targetHdr = true;
+            else if (tgt == "ldr") targetHdr = false;
+            else return ev::throwTypeError("captureTensor: target must be 'ldr' or 'hdr'");
+        }
+        if (targetHdr) {
+            if (explicitDtype && !asFloat) {
+                return ev::throwTypeError("captureTensor: target 'hdr' requires dtype 'f32'");
+            }
+            asFloat = true;
         }
         Value devV = ev::getProperty(opts.get(), "device");
         if (ev::isString(devV) && !parseCaptureDevice(ev::toUtf8(devV), dev)) {
@@ -256,6 +274,61 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
     try {
         ensureTensorApi();
         int w = 0, h = 0;
+
+        // Fast GPU-resident path for f32 (HDR or LDR): single compute unpack straight into zero-copy shared VRAM.
+        if (asFloat && engineCompute() != nullptr && engineVulkanContext() != nullptr) {
+            const int tw = std::max(1, g->renderer().targetWidth());
+            const int th = std::max(1, g->renderer().targetHeight());
+            const int rows = tw * th;
+            std::string err;
+            SharedTensorAllocation shared;
+            if (createZeroCopySharedTensor(rows, 4, brotensor::Dtype::FP32, dev, shared, &err) &&
+                shared.computeBuffer != nullptr) {
+                ev::Persistent tv(shared.tensorJs);
+                ev::Persistent bv(shared.bufferJs);
+                scene::GBufferExportOutputs outs{};
+                if (targetHdr) outs.hdr = shared.computeBuffer.get();
+                else outs.ldr = shared.computeBuffer.get();
+                if (g->exportGBufferToBuffers(outs, w, h, &err) && w == tw && h == th) {
+                    ev::ObjectBuilder res;
+                    res.set("tensor", tv.get());
+                    res.set("buffer", bv.get());
+                    res.set("width", ev::fromDouble(w));
+                    res.set("height", ev::fromDouble(h));
+                    res.set("dtype", ev::fromUtf8("f32"));
+                    res.set("target", ev::fromUtf8(targetHdr ? "hdr" : "ldr"));
+                    res.set("zeroCopy", ev::fromBool(shared.zeroCopy));
+                    return res.get();
+                }
+            }
+            // Fallback GPU compute unpack via temporary ComputeBuffer + D2D/host copy (e.g. CPU target or CUDA).
+            const size_t nbytes = static_cast<size_t>(rows) * 16u;
+            auto tmpBuf = engineCompute()->createBuffer(nbytes, &err);
+            if (tmpBuf) {
+                scene::GBufferExportOutputs outs{};
+                if (targetHdr) outs.hdr = tmpBuf.get();
+                else outs.ldr = tmpBuf.get();
+                if (g->exportGBufferToBuffers(outs, w, h, &err) && w == tw && h == th) {
+                    brotensor::Tensor t = brotensor::Tensor::empty_on(dev, rows, 4, brotensor::Dtype::FP32);
+                    if (copyComputeBufferToTensor(engineVulkanContext(), *tmpBuf, 0, t, nbytes, &err)) {
+                        ev::Persistent tv(brotensor::api::createGpuTensorValue(std::move(t)));
+                        ev::ObjectBuilder res;
+                        res.set("tensor", tv.get());
+                        res.set("width", ev::fromDouble(w));
+                        res.set("height", ev::fromDouble(h));
+                        res.set("dtype", ev::fromUtf8("f32"));
+                        res.set("target", ev::fromUtf8(targetHdr ? "hdr" : "ldr"));
+                        res.set("zeroCopy", ev::fromBool(false));
+                        return res.get();
+                    }
+                }
+            }
+            if (targetHdr) {
+                return ev::throwError("captureTensor: GPU HDR export failed: " + err);
+            }
+        } else if (targetHdr) {
+            return ev::throwError("captureTensor: target 'hdr' requires Vulkan GPU rendering");
+        }
 
         // Fast GPU-resident path for u8 RGBA8: copy tonemap -> temp ComputeBuffer -> D2D external memory -> Tensor.
         if (!asFloat && engineCompute() != nullptr && engineVulkanContext() != nullptr) {
@@ -306,6 +379,121 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
     }
 }
 
+Value sgCaptureGBufferTensors(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g || g->parked()) {
+        return ev::throwError("captureGBufferTensors: the scene is detached; attachTo a canvas of the document first");
+    }
+
+    brotensor::Device dev = brotensor::default_device();
+    double reqW = 0.0, reqH = 0.0;
+    bool hasSize = false;
+    if (!a.empty() && ev::isObject(a[0])) {
+        const ev::Persistent opts(a[0]);
+        Value devV = ev::getProperty(opts.get(), "device");
+        if (ev::isString(devV) && !parseCaptureDevice(ev::toUtf8(devV), dev)) {
+            return ev::throwTypeError("captureGBufferTensors: unsupported device");
+        }
+        Value wV = ev::getProperty(opts.get(), "width");
+        Value hV = ev::getProperty(opts.get(), "height");
+        if (!ev::isUndefined(wV) && !ev::isUndefined(hV)) {
+            reqW = ev::toDouble(wV);
+            reqH = ev::toDouble(hV);
+            hasSize = true;
+        }
+    }
+
+    g = unwrapSceneGraph(selfP.get());
+    if (!g || g->parked()) return ev::null();
+    if (hasSize && reqW > 0.0 && reqH > 0.0) {
+        g->setCanvasSize(static_cast<float>(reqW), static_cast<float>(reqH));
+    }
+    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    g->renderForRead();
+    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+
+    if (engineCompute() == nullptr || engineVulkanContext() == nullptr) {
+        return ev::throwError("captureGBufferTensors: requires Vulkan GPU rendering");
+    }
+
+    try {
+        ensureTensorApi();
+        const int tw = std::max(1, g->renderer().targetWidth());
+        const int th = std::max(1, g->renderer().targetHeight());
+        const int rows = tw * th;
+        const size_t nbytes = static_cast<size_t>(rows) * 16u;
+
+        static constexpr const char* kNames[6] = {"hdr", "ldr", "position", "normal", "albedo", "material"};
+        SharedTensorAllocation allocs[6];
+        std::shared_ptr<render::ComputeBuffer> tmpBufs[6];
+        ev::Persistent tensorVals[6];
+        bool allZeroCopy = true;
+        bool usedShared = true;
+        std::string err;
+
+        for (int i = 0; i < 6; ++i) {
+            if (!createZeroCopySharedTensor(rows, 4, brotensor::Dtype::FP32, dev, allocs[i], &err) ||
+                allocs[i].computeBuffer == nullptr) {
+                usedShared = false;
+                allZeroCopy = false;
+                break;
+            }
+            tensorVals[i].set(allocs[i].tensorJs);
+            allZeroCopy = allZeroCopy && allocs[i].zeroCopy;
+        }
+
+        scene::GBufferExportOutputs outs{};
+        if (usedShared) {
+            outs.hdr = allocs[0].computeBuffer.get();
+            outs.ldr = allocs[1].computeBuffer.get();
+            outs.position = allocs[2].computeBuffer.get();
+            outs.normal = allocs[3].computeBuffer.get();
+            outs.albedo = allocs[4].computeBuffer.get();
+            outs.material = allocs[5].computeBuffer.get();
+        } else {
+            for (int i = 0; i < 6; ++i) {
+                tmpBufs[i] = engineCompute()->createBuffer(nbytes, &err);
+                if (!tmpBufs[i]) {
+                    return ev::throwError("captureGBufferTensors: failed allocating GPU buffer: " + err);
+                }
+            }
+            outs.hdr = tmpBufs[0].get();
+            outs.ldr = tmpBufs[1].get();
+            outs.position = tmpBufs[2].get();
+            outs.normal = tmpBufs[3].get();
+            outs.albedo = tmpBufs[4].get();
+            outs.material = tmpBufs[5].get();
+        }
+
+        int w = 0, h = 0;
+        if (!g->exportGBufferToBuffers(outs, w, h, &err) || w != tw || h != th) {
+            return ev::throwError("captureGBufferTensors: " + (err.empty() ? "GPU export failed" : err));
+        }
+
+        if (!usedShared) {
+            for (int i = 0; i < 6; ++i) {
+                brotensor::Tensor t = brotensor::Tensor::empty_on(dev, rows, 4, brotensor::Dtype::FP32);
+                if (!copyComputeBufferToTensor(engineVulkanContext(), *tmpBufs[i], 0, t, nbytes, &err)) {
+                    return ev::throwError("captureGBufferTensors: copy failed: " + err);
+                }
+                tensorVals[i].set(brotensor::api::createGpuTensorValue(std::move(t)));
+            }
+        }
+
+        ev::ObjectBuilder res;
+        res.set("width", ev::fromDouble(w));
+        res.set("height", ev::fromDouble(h));
+        res.set("zeroCopy", ev::fromBool(allZeroCopy));
+        for (int i = 0; i < 6; ++i) {
+            res.set(kNames[i], tensorVals[i].get());
+        }
+        return res.get();
+    } catch (const std::exception& ex) {
+        return ev::throwError(std::string("captureGBufferTensors: ") + ex.what());
+    }
+}
+
 }  // namespace
 
 void installSceneCaptureMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
@@ -344,6 +532,7 @@ void installSceneCaptureMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("captureFrame", 2, sgCaptureFrame);
     sg.rawMethod("captureToBuffer", 3, sgCaptureToBuffer);
     sg.rawMethod("captureTensor", 1, sgCaptureTensor);
+    sg.rawMethod("captureGBufferTensors", 1, sgCaptureGBufferTensors);
 }
 
 }  // namespace bro::bronze_host

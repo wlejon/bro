@@ -861,6 +861,14 @@ bool SceneRenderer::hasGpuRayWorld() const {
     return vkBridge_ && vkBridge_->hasGpuRayWorld();
 }
 
+bool SceneRenderer::exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err) {
+    if (!vkBridge_) {
+        if (err) *err = "scene has no Vulkan renderer";
+        return false;
+    }
+    return vkBridge_->exportGBufferToBuffers(outs, outW, outH, err);
+}
+
 render::VulkanCompute* SceneRenderer::vulkanCompute() const {
     if (vkBridge_) {
         if (auto* c = vkBridge_->vulkanCompute()) return c;

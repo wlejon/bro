@@ -16,6 +16,7 @@
 #include "scene/vulkan/lighting/scene_environment.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_frame_graph.h"
+#include "scene/vulkan/frame/scene_gbuffer_export.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_gpu_timer.h"
 #include "scene/vulkan/draw/scene_draw_stats.h"
@@ -86,6 +87,9 @@ public:
     /// Copy the last render's tonemapped RGBA8 pixels directly into `dst` on the GPU
     /// (falling back to CPU conversion only for HDR PQ-half targets).
     bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);
+    /// Unpack the last render's HDR, LDR, world position, world normal, linear albedo,
+    /// and material properties into ComputeBuffers on the GPU.
+    bool exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err = nullptr);
     /// The last render's LDR output and reversed-Z depth buffer (and camera)
     /// read back on demand. Safe even when setInspect(false).
     bool readInspectSnapshot(std::vector<uint8_t>& outRgba,
@@ -170,6 +174,7 @@ private:
     SceneLayers layers_;
     SceneBounce bounce_;
     SceneRayWorld rt_;
+    SceneGBufferExport gbufferExport_;
     SceneGpu gpu_;
     SceneFrameGraph graph_;
     SceneGpuTimer timer_;

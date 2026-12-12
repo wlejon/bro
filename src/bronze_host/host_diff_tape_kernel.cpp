@@ -113,25 +113,9 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         }
     }
 
-    Value returnOutVal = ev::undefined();
-    if (autoAllocOut) {
-        const size_t wi = writeParamIndices[0];
-        brotensor::Tensor* outPtr = nullptr;
-        returnOutVal = st->allocArenaOutput(activeDev, refRows, refCols, brotensor::Dtype::FP32, outPtr);
-        specs[wi].isTensor = true;
-        specs[wi].isWriteStore = true;
-        specs[wi].paramName = passed[wi]->name;
-        specs[wi].slot = st->ensureSlot(returnOutVal, outPtr);
-        dispatchItems[wi].tensor = outPtr;
-    } else if (!writeParamIndices.empty()) {
-        returnOutVal = st->slots[specs[writeParamIndices[0]].slot].valueJs.get();
-    }
-
-    std::string err;
-    if (!dispatchCompiledKernelOnTensors(*fwdKernel, shape, dispatchItems, false, &err)) {
-        return ev::throwError("DiffTape.kernel: forward dispatch failed: " + err);
-    }
-
+    bool hasOptOutShape = false;
+    int optOutRows = 0;
+    int optOutCols = 0;
     std::vector<std::string> diffStores;
     std::vector<std::string> diffKnobs;
     bool explicitStores = false;
@@ -148,6 +132,53 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
             explicitKnobs = true;
             if (!readStringArray(kv, diffKnobs, "DiffTape.kernel(opts.knobs)")) return ev::undefined();
         }
+        const Value osv = ev::getProperty(opts.get(), "outShape");
+        if (!ev::isUndefined(osv) && !ev::isNull(osv)) {
+            if (!ev::isObject(osv)) {
+                return ev::throwTypeError("DiffTape.kernel: opts.outShape must be [rows, cols]");
+            }
+            ev::Persistent oarr(osv);
+            const Value olen = ev::getProperty(oarr.get(), "length");
+            if (!ev::isNumber(olen) || static_cast<uint32_t>(ev::toDouble(olen)) != 2u) {
+                return ev::throwTypeError("DiffTape.kernel: opts.outShape must be [rows, cols]");
+            }
+            optOutRows = static_cast<int>(ev::toDouble(ev::getElement(oarr.get(), 0)));
+            optOutCols = static_cast<int>(ev::toDouble(ev::getElement(oarr.get(), 1)));
+            if (optOutRows <= 0 || optOutCols <= 0) {
+                return ev::throwRangeError("DiffTape.kernel: opts.outShape dimensions must be > 0");
+            }
+            hasOptOutShape = true;
+        }
+    }
+
+    Value returnOutVal = ev::undefined();
+    if (autoAllocOut) {
+        const size_t wi = writeParamIndices[0];
+        const uint32_t elemLanes = std::max<uint32_t>(1u, passed[wi]->type.elem_lanes);
+        int outRows = static_cast<int>(shape.total_points());
+        int outCols = static_cast<int>(elemLanes);
+        if (elemLanes == 1u && hasRefShape) {
+            outRows = refRows;
+            outCols = refCols;
+        }
+        if (hasOptOutShape) {
+            outRows = optOutRows;
+            outCols = optOutCols;
+        }
+        brotensor::Tensor* outPtr = nullptr;
+        returnOutVal = st->allocArenaOutput(activeDev, outRows, outCols, brotensor::Dtype::FP32, outPtr);
+        specs[wi].isTensor = true;
+        specs[wi].isWriteStore = true;
+        specs[wi].paramName = passed[wi]->name;
+        specs[wi].slot = st->ensureSlot(returnOutVal, outPtr);
+        dispatchItems[wi].tensor = outPtr;
+    } else if (!writeParamIndices.empty()) {
+        returnOutVal = st->slots[specs[writeParamIndices[0]].slot].valueJs.get();
+    }
+
+    std::string err;
+    if (!dispatchCompiledKernelOnTensors(*fwdKernel, shape, dispatchItems, false, &err)) {
+        return ev::throwError("DiffTape.kernel: forward dispatch failed: " + err);
     }
 
     std::vector<int> diffStoreSlots;
@@ -177,20 +208,37 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
 
     const int knobGroupIdx = st->findKnobGroup(modRes.get());
     std::vector<int> knobLocalIndices;
+    std::vector<uint32_t> knobDims;
     if (!explicitKnobs && knobGroupIdx >= 0) {
         const auto& kg = st->knobGroups[knobGroupIdx];
         for (size_t i = 0; i < kg.names.size(); ++i) {
             diffKnobs.push_back(kg.names[i]);
             knobLocalIndices.push_back(static_cast<int>(i));
+            knobDims.push_back(kg.dims[i]);
         }
     } else if (explicitKnobs && knobGroupIdx >= 0) {
         const auto& kg = st->knobGroups[knobGroupIdx];
         for (const auto& kn : diffKnobs) {
             int idx = -1;
+            uint32_t dim = 1u;
             for (size_t i = 0; i < kg.names.size(); ++i) {
-                if (kg.names[i] == kn) { idx = static_cast<int>(i); break; }
+                if (kg.names[i] == kn) { idx = static_cast<int>(i); dim = kg.dims[i]; break; }
+            }
+            if (idx < 0) {
+                float tmp[4]{};
+                uint32_t qd = 0;
+                if (brokernel::api::getModuleKnobFloats(args[0], kn, tmp, qd) && qd >= 1u && qd <= 4u) dim = qd;
             }
             knobLocalIndices.push_back(idx);
+            knobDims.push_back(dim);
+        }
+    } else if (explicitKnobs) {
+        for (const auto& kn : diffKnobs) {
+            float tmp[4]{};
+            uint32_t qd = 1u;
+            if (!brokernel::api::getModuleKnobFloats(args[0], kn, tmp, qd) || qd < 1u || qd > 4u) qd = 1u;
+            knobLocalIndices.push_back(-1);
+            knobDims.push_back(qd);
         }
     }
 
@@ -210,6 +258,7 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         op.vjpKernel = &vjpRes->kernels[0];
         op.knobGroupIndex = knobGroupIdx;
         op.knobLocalIndices = std::move(knobLocalIndices);
+        op.knobDims = std::move(knobDims);
         st->ops.push_back(std::move(op));
     }
     return returnOutVal;
@@ -306,11 +355,13 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
     const int knobGroupIdx = st->findKnobGroup(modRes.get());
     std::vector<std::string> diffKnobs;
     std::vector<int> knobLocalIndices;
+    std::vector<uint32_t> knobDims;
     if (knobGroupIdx >= 0) {
         const auto& kg = st->knobGroups[knobGroupIdx];
         for (size_t i = 0; i < kg.names.size(); ++i) {
             diffKnobs.push_back(kg.names[i]);
             knobLocalIndices.push_back(static_cast<int>(i));
+            knobDims.push_back(kg.dims[i]);
         }
     }
 
@@ -328,6 +379,7 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
         op.vjpKernel = &vjpRes->kernels[0];
         op.knobGroupIndex = knobGroupIdx;
         op.knobLocalIndices = std::move(knobLocalIndices);
+        op.knobDims = std::move(knobDims);
         st->ops.push_back(std::move(op));
     }
     return ev::fromDouble(static_cast<double>(lossVal));
@@ -394,9 +446,13 @@ bool backwardKernelOp(DiffTapeState& st, const TapeOp& op, std::string* err) {
 
     brotensor::Tensor dKnobsBuf;
     const bool hasKnobs = !op.knobLocalIndices.empty();
+    uint32_t totalKnobFloats = 0;
     if (hasKnobs) {
+        for (size_t ki = 0; ki < op.knobLocalIndices.size(); ++ki) {
+            totalKnobFloats += (ki < op.knobDims.size() && op.knobDims[ki] >= 1u) ? op.knobDims[ki] : 1u;
+        }
         dKnobsBuf = brotensor::Tensor::zeros_on(
-            dev, static_cast<int>(op.knobLocalIndices.size()), 1, brotensor::Dtype::FP32);
+            dev, static_cast<int>(totalKnobFloats), 1, brotensor::Dtype::FP32);
         KernelDispatchItem item;
         item.tensor = &dKnobsBuf;
         vjpItems.push_back(item);
@@ -413,11 +469,17 @@ bool backwardKernelOp(DiffTapeState& st, const TapeOp& op, std::string* err) {
         brotensor::sync(dev);
         const std::vector<float> dk = dKnobsBuf.to_host_vector();
         KnobGroup& kg = st.knobGroups[op.knobGroupIndex];
-        for (size_t ki = 0; ki < op.knobLocalIndices.size() && ki < dk.size(); ++ki) {
+        uint32_t cursor = 0;
+        for (size_t ki = 0; ki < op.knobLocalIndices.size(); ++ki) {
+            const uint32_t dim = (ki < op.knobDims.size() && op.knobDims[ki] >= 1u) ? op.knobDims[ki] : 1u;
             const int localIdx = op.knobLocalIndices[ki];
-            if (localIdx >= 0 && localIdx < static_cast<int>(kg.grads.size())) {
-                kg.grads[localIdx] += dk[ki];
+            if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
+                const uint32_t off = kg.offsets[localIdx];
+                for (uint32_t c = 0; c < dim && (cursor + c) < dk.size() && (off + c) < kg.grads.size(); ++c) {
+                    kg.grads[off + c] += dk[cursor + c];
+                }
             }
+            cursor += dim;
         }
     }
     return true;

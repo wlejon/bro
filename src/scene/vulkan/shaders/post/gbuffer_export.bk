@@ -1,0 +1,114 @@
+// Standalone GPU compute pass unpacking HDR, LDR, world position, octahedral world normal,
+// linear albedo + AO, and material properties (roughness, metallic, sunVis, reversed-Z depth)
+// directly into flat (W * H, 4) FP32 storage buffers for zero-copy bro.tensor consumption.
+
+const DULL: u32 = 128u;
+
+struct GBufferExportPush {
+    inv_proj: mat4f,       // 64 B (column-major)
+    cam_right: vec4<f32>,  // 16 B: xyz = relView(0, 0..2), w = eye.x
+    cam_up: vec4<f32>,     // 16 B: xyz = relView(1, 0..2), w = eye.y
+    cam_fwd: vec4<f32>,    // 16 B: xyz = relView(2, 0..2), w = eye.z
+    out_dims: u32,         // width | (height << 16u)
+    gbuf_dims: u32,        // gbuf_w | (gbuf_h << 16u)
+    write_mask: u32,       // bit0=hdr, 1=ldr, 2=pos, 3=normal, 4=albedo, 5=material
+    flags: u32,            // reserved
+}
+
+@binding(0, 0) var hdr_tex: sampler2d<vec4<f32>>;
+@binding(0, 1) var ldr_tex: sampler2d<vec4<f32>>;
+@binding(0, 2) var g1_tex: sampler2d<vec4<f32>>;
+@binding(0, 3) var g2_tex: sampler2d<vec4<f32>>;
+@binding(0, 4) var g3_tex: sampler2d<vec4<f32>>;
+@binding(0, 5) var flags_tex: sampler2d<u32>;
+@binding(0, 6) var depth_tex: sampler2d<f32>;
+
+@binding(0, 7) var out_hdr: buffer<vec4<f32>>;
+@binding(0, 8) var out_ldr: buffer<vec4<f32>>;
+@binding(0, 9) var out_pos: buffer<vec4<f32>>;
+@binding(0, 10) var out_normal: buffer<vec4<f32>>;
+@binding(0, 11) var out_albedo: buffer<vec4<f32>>;
+@binding(0, 12) var out_material: buffer<vec4<f32>>;
+
+fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
+    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
+}
+
+fn oct_decode(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-z, 0.0);
+    let x = e.x + select(e.x >= 0.0, -t, t);
+    let y = e.y + select(e.y >= 0.0, -t, t);
+    return normalize(vec3<f32>(x, y, z));
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn gbuffer_export_comp(u: GBufferExportPush) {
+    let gid = global_id();
+    let w = (u.out_dims & 65535u) as i32;
+    let h = (u.out_dims >> 16u) as i32;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+
+    let gw = max((u.gbuf_dims & 65535u) as i32, 1);
+    let gh = max((u.gbuf_dims >> 16u) as i32, 1);
+    let gx = clamp((gid.x * gw) / w, 0, gw - 1);
+    let gy = clamp((gid.y * gh) / h, 0, gh - 1);
+    let ocell = vec2<i32>(gid.x, gid.y);
+    let gcell = vec2<i32>(gx, gy);
+    let idx = gid.y * w + gid.x;
+
+    if ((u.write_mask & 1u) != 0u) {
+        out_hdr[idx] = hdr_tex.fetch(gcell, 0);
+    }
+    if ((u.write_mask & 2u) != 0u) {
+        out_ldr[idx] = ldr_tex.fetch(ocell, 0);
+    }
+    if ((u.write_mask & 60u) != 0u) {
+        let d = depth_tex.fetch(gcell, 0);
+        let valid = d > 1.0e-7;
+
+        if ((u.write_mask & 4u) != 0u) {
+            if (valid) {
+                let cx = 2.0 * ((gid.x as f32) + 0.5) / (w as f32) - 1.0;
+                let cy = 2.0 * ((gid.y as f32) + 0.5) / (h as f32) - 1.0;
+                let vh = mul4(u.inv_proj, vec4<f32>(cx, cy, d, 1.0));
+                let inv_w = 1.0 / select(abs(vh.w) > 1.0e-12, vh.w, 1.0);
+                let vp = vh.xyz * inv_w;
+                let wx = u.cam_right.w + u.cam_right.x * vp.x + u.cam_up.x * vp.y + u.cam_fwd.x * vp.z;
+                let wy = u.cam_up.w + u.cam_right.y * vp.x + u.cam_up.y * vp.y + u.cam_fwd.y * vp.z;
+                let wz = u.cam_fwd.w + u.cam_right.z * vp.x + u.cam_up.z * vp.y + u.cam_fwd.z * vp.z;
+                out_pos[idx] = vec4<f32>(wx, wy, wz, 1.0);
+            } else {
+                out_pos[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+            }
+        }
+        if ((u.write_mask & 8u) != 0u) {
+            if (valid) {
+                let g2 = g2_tex.fetch(gcell, 0);
+                let n = oct_decode(g2.xy);
+                out_normal[idx] = vec4<f32>(n.x, n.y, n.z, 1.0);
+            } else {
+                out_normal[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+            }
+        }
+        if ((u.write_mask & 16u) != 0u) {
+            if (valid) {
+                out_albedo[idx] = g1_tex.fetch(gcell, 0);
+            } else {
+                out_albedo[idx] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+            }
+        }
+        if ((u.write_mask & 32u) != 0u) {
+            if (valid) {
+                let g3 = g3_tex.fetch(gcell, 0);
+                let fl = flags_tex.fetch(gcell, 0);
+                let metallic = select((fl & DULL) != 0u, 0.0, g3.x);
+                out_material[idx] = vec4<f32>(g3.y, metallic, g3.z, d);
+            } else {
+                out_material[idx] = vec4<f32>(1.0, 0.0, 1.0, 0.0);
+            }
+        }
+    }
+}

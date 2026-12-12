@@ -9,6 +9,7 @@
 #include "render/layer_image.h"
 #include "scene/custom_shader.h"
 #include "scene/exposure.h"
+#include "scene/gbuffer_export_types.h"
 #include "scene/world/atmosphere.h"
 #include "scene/nodes/light_node.h"
 #include "scene/world/shadow_casters.h"
@@ -214,6 +215,10 @@ public:
 
     /// Copy the LDR output directly into a Vulkan ComputeBuffer on the GPU.
     bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);
+
+    /// Unpack the last frame's HDR, LDR, world position, normal, albedo, and material
+    /// directly into Vulkan ComputeBuffers on the GPU.
+    bool exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err = nullptr);
 
     /// Inspection (scene/vulkan/frame/scene_view_inspect.h): every render
     /// from the next reads its depth and result back, and inspectFrame
