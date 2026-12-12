@@ -104,22 +104,24 @@ void SceneFrameGraph::run(SceneFrame& frame) {
     hdrCleared_ = false;
     gbufferCleared_ = false;
 
-    // Make preceding VulkanCompute writes (KernelBuffer bound via MeshNode::setExternalVertexBuffer)
-    // visible to vertex fetch, RT triangle bake, and acceleration-structure builds.
-    bool hasDynVerts = false;
+    // Make preceding VulkanCompute writes (KernelBuffer bound via MeshNode::setExternalVertexBuffer
+    // or InstancedMeshNode::setInstanceRows / setInstanceCountBuffer) visible to vertex fetch,
+    // vertex shaders, RT bake/instance-emit compute, and acceleration-structure builds.
+    bool hasDynBuffers = false;
     for (const auto& m : frame.lists.meshes) {
-        if (m.dynamicVertices) {
-            hasDynVerts = true;
+        if (m.dynamicVertices || m.dynamicInstances) {
+            hasDynBuffers = true;
             break;
         }
     }
-    if (hasDynVerts) {
+    if (hasDynBuffers) {
         VkMemoryBarrier mb{};
         mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
         mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
-        VkPipelineStageFlags dstStage =
-            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        VkPipelineStageFlags dstStage = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+                                        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         if (frame.gpu.device.context().hasRayQuery()) {
             mb.dstAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
             dstStage |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;

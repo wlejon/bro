@@ -537,6 +537,15 @@ if (bro.kernel.gpu) {
 //   const gradGrid = mod.knobGradGrid('cellLossFn', ['A', 'B'], 1);
 //   gradGrid.setKnobs({ A: 0.5, B: [1, 0, 0] });
 //   gradGrid.run(N, targetArr, gradOut); // or .dispatch(...) on GPU
+//
+// Reverse-mode VJP (buffer & `@knob` adjoints in one backward sweep):
+//   const vjpLoss = mod.vjp('cellLossFn', { stores: ['u'], knobs: ['W'], gridDim: 1 });
+//   // Grid-to-scalar (`-> f32`): takes original params, seed (f32), _d_store(s), [gradKnobs]
+//   vjpLoss.dispatch(N, bufU, 1.0, bufDU, bufGradKnobs);
+//
+//   const vjpStep = mod.vjp('stepPde', { stores: ['u_in'], knobs: ['DIFF'], gridDim: 1 });
+//   // Store-to-store (`write_store` outputs replaced by `_d_out: read_store` cotangents):
+//   vjpStep.dispatch(N, bufU0, N, bufDU1, bufDU0, bufGradKnobs);
 
 // ============================================================================
 // 11. Formal SPIR-V Verification & Multi-Target Emission (MSL / PTX)

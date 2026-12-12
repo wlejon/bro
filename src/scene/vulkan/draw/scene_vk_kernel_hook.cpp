@@ -152,6 +152,12 @@ void registerMeshAuxModules(brokernel::Compiler& compiler) {
     compiler.register_module("procedural", engineSource("common/procedural.bk", kBkProceduralSrc));
 }
 
+void registerMeshHookModules(brokernel::Compiler& compiler) {
+    registerMeshAuxModules(compiler);
+    compiler.register_module("bark", engineSource("draw/bark.bk", kBkBarkSrc));
+    compiler.register_module("mesh", engineSource("draw/mesh.bk", kBkMeshSrc));
+}
+
 KernelHookModules resolveHookModulesNow(const std::string& hook, const KernelHookModules& modules,
                                         std::vector<std::string>* unresolved = nullptr) {
     KernelHookModules out = modules;

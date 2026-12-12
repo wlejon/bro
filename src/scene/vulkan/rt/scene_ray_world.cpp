@@ -90,7 +90,7 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
         return true;
     }
 
-    if (!setupBlasPipelines(gpu)) {
+    if (!setupBlasPipelines(gpu) || !setupHookAndInstancePipelines(gpu)) {
         LOG_WARN("SceneRayWorld: failed to create RT bake pipelines; disabling RT");
         cleanup(gpu);
         available_ = false;
@@ -145,6 +145,7 @@ void SceneRayWorld::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyBuffer(cacheBuf_);
     gpu.allocator.destroyBuffer(dummySsbo_);
     gpu.allocator.destroyImage(atlasImg_);
+    cleanupHookAndInstancePipelines(gpu);
     cleanupBlasPipelines(gpu);
     if (rtSetLayout_) {
         vkDestroyDescriptorSetLayout(dev, rtSetLayout_, nullptr);
@@ -182,11 +183,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
     // Index visible scene nodes by id for O(1) MeshNode / SkinnedMeshNode / InstancedMeshNode lookup.
     std::unordered_map<uint32_t, const MeshNode*> meshNodes;
+    std::unordered_map<uint32_t, const InstancedMeshNode*> instNodes;
     meshNodes.reserve(frame.lists.nodes.size());
     const VoxelWorldNode* primaryVoxelWorld = nullptr;
     for (const SceneNode* n : frame.lists.nodes) {
         if (n->type() == SceneNode::Type::Mesh) {
             meshNodes.emplace(n->id(), static_cast<const MeshNode*>(n));
+        } else if (n->type() == SceneNode::Type::InstancedMesh) {
+            instNodes.emplace(n->id(), static_cast<const InstancedMeshNode*>(n));
         } else if (n->type() == SceneNode::Type::VoxelWorld && !primaryVoxelWorld) {
             const auto* vw = static_cast<const VoxelWorldNode*>(n);
             if (vw->hasRenderableRegions()) primaryVoxelWorld = vw;
@@ -195,10 +199,13 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
     std::vector<VkAccelerationStructureInstanceKHR> instances;
     std::vector<RtGeomGpu> geoms;
+    std::vector<GpuInstanceBatch> gpuBatches;
+    uint32_t reservedGpuSlots = 0;
     instances.reserve(std::min<size_t>(frame.lists.meshes.size() + 64, kMaxTlasInstances));
     geoms.reserve(instances.capacity());
 
-    auto makeBaseGeom = [&](const MeshDraw& draw, const MeshNode* node, uint32_t triOffset) -> RtGeomGpu {
+    auto makeBaseGeom = [&](const MeshDraw& draw, const MeshNode* node, const InstancedMeshNode* instNode,
+                            uint32_t triOffset, bool bakedFragColor) -> RtGeomGpu {
         RtGeomGpu g{};
         g.baseColorRough[0] = draw.push.baseColor[0];
         g.baseColorRough[1] = draw.push.baseColor[1];
@@ -217,31 +224,35 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         if (drawFlags & mesh_flags::kUnlit) flags |= kFlagUnlit;
         if (vegetationShading(draw.kind)) flags |= kFlagLeaf;
         if (node && !node->baseColorTexture().empty()) {
-            if (ensureAtlasTile(frame.gpu, *node, frameSerial_, g.atlasUv)) {
+            if (ensureAtlasTile(frame.gpu, node->id(), node->baseColorTexture(), frameSerial_, g.atlasUv)) {
+                flags |= kFlagHasAtlas;
+            }
+        } else if (instNode && !instNode->baseColorTexture().empty()) {
+            if (ensureAtlasTile(frame.gpu, instNode->id(), instNode->baseColorTexture(), frameSerial_, g.atlasUv)) {
                 flags |= kFlagHasAtlas;
             }
         }
         g.meta[0] = triOffset;
         g.meta[1] = flags | (kGeomTriangle << 16u);
         g.meta[2] = floatToBits(draw.push.pbrParams[2]);
-        g.meta[3] = (drawFlags >> 10u) & 3u;  // vertexColorMode
+        g.meta[3] = bakedFragColor ? 1u : ((drawFlags >> 10u) & 3u);  // vertexColorMode
         return g;
     };
 
     // 1. Gather meshes into BLAS + TLAS instances.
     for (const MeshDraw& draw : frame.lists.meshes) {
-        if (instances.size() >= kMaxTlasInstances) break;
+        if (instances.size() + reservedGpuSlots >= kMaxTlasInstances) break;
         if (draw.lines || draw.translucent || streamless(draw.kind)) continue;
         if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) continue;
-        // Skip vertex-displaced custom hooks (e.g. terrain flat [0,1]^2 proxy) from VISIBLE mask;
-        // terrain provides its real 3D heightfield via its `shadowOnly` caster mesh.
-        if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) continue;
 
         const MeshNode* node = nullptr;
         if (auto it = meshNodes.find(draw.nodeId); it != meshNodes.end()) node = it->second;
+        const InstancedMeshNode* instNode = nullptr;
+        if (auto it = instNodes.find(draw.nodeId); it != instNodes.end()) instNode = it->second;
 
         VkDeviceAddress blasAddr = 0;
         uint32_t triOffset = 0;
+        bool bakedFragColor = false;
         if (draw.kind == MeshKind::Skinned && node) {
             const auto* skinned = static_cast<const SkinnedMeshNode*>(node);
             if (skinned->skinReady() && !skinned->skinPalette().empty()) {
@@ -258,8 +269,19 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 blasAddr = db->deviceAddress;
                 triOffset = db->triOffset;
             }
+        } else if (node && !draw.shadowOnly && draw.custom && draw.customSet &&
+                   (draw.custom->hasVertexPos || (draw.custom->isModule() && node->baseColorTexture().empty()))) {
+            DynamicBlas* db = updateCustomHookBlas(frame, cmd, draw, *node, frameSerial_, bakedFragColor);
+            if (db) {
+                blasAddr = db->deviceAddress;
+                triOffset = db->triOffset;
+            } else if (draw.custom->hasVertexPos) {
+                // Displaced vertex hook could not be baked — skip raw un-displaced proxy mesh.
+                continue;
+            }
         }
         if (!blasAddr) {
+            if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) continue;
             StaticBlas* sb = ensureStaticBlas(frame.gpu, cmd, draw, frameSerial_);
             if (!sb) continue;
             blasAddr = sb->deviceAddress;
@@ -275,16 +297,44 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             (isCutout ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
                       : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
 
-        const RtGeomGpu baseGeom = makeBaseGeom(draw, node, triOffset);
+        const RtGeomGpu baseGeom = makeBaseGeom(draw, node, instNode, triOffset, bakedFragColor);
 
-        if (draw.kind == MeshKind::Instanced || draw.kind == MeshKind::InstancedVegetation) {
-            const auto* instNode = node ? dynamic_cast<const InstancedMeshNode*>(node) : nullptr;
-            if (instNode && !instNode->instanceData().empty()) {
+        if ((draw.kind == MeshKind::Instanced || draw.kind == MeshKind::InstancedVegetation) && instNode) {
+            if (const auto& gpuRows = instNode->instanceRowsBuffer()) {
+                const uint32_t maxInst = static_cast<uint32_t>(instNode->instanceCount());
+                const uint32_t avail = kMaxTlasInstances - static_cast<uint32_t>(instances.size() + reservedGpuSlots);
+                if (maxInst > 0 && avail > 0 && gpuRows->buffer()) {
+                    const uint32_t slotCap = std::min<uint32_t>(avail, std::min<uint32_t>(maxInst, 2048u));
+                    const uint32_t step = maxInst > slotCap ? (maxInst + slotCap - 1u) / slotCap : 1u;
+                    const uint32_t slotCount = (maxInst + step - 1u) / step;
+                    GpuInstanceBatch batch{};
+                    batch.rowsBuffer = gpuRows->buffer();
+                    batch.rowsSize = gpuRows->size();
+                    if (draw.countBuffer && draw.countBuffer->buffer()) {
+                        batch.countBuffer = draw.countBuffer->buffer();
+                        batch.countSize = draw.countBuffer->size();
+                        batch.countWord = draw.countWord;
+                        batch.hasCountBuf = true;
+                    }
+                    std::memcpy(batch.model, draw.push.model, sizeof(batch.model));
+                    batch.baseGeom = baseGeom;
+                    batch.slotCount = slotCount;
+                    batch.maxInstances = maxInst;
+                    batch.step = step;
+                    batch.dstBase = reservedGpuSlots;  // shifted by cpuCount after gather
+                    batch.blasAddr = blasAddr;
+                    batch.mask = mask;
+                    batch.instFlags = instFlags;
+                    gpuBatches.push_back(batch);
+                    reservedGpuSlots += slotCount;
+                }
+                continue;
+            }
+            if (!instNode->instanceData().empty()) {
                 const size_t nInst = instNode->instanceCount();
                 const float* data = instNode->instanceData().data();
-                // Cap huge foliage scatters while keeping full architectural / prop instancing.
-                const size_t step = nInst > 1024 ? (nInst + 1023) / 1024 : 1;
-                for (size_t i = 0; i < nInst && instances.size() < kMaxTlasInstances; i += step) {
+                const size_t step = nInst > 2048 ? (nInst + 2047) / 2048 : 1;
+                for (size_t i = 0; i < nInst && instances.size() + reservedGpuSlots < kMaxTlasInstances; i += step) {
                     const float* rec = data + i * 16;
                     RtGeomGpu ig = baseGeom;
                     ig.baseColorRough[0] *= rec[12];
@@ -383,26 +433,66 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         }
     }
 
-    if (instances.empty()) {
+    const uint32_t cpuCount = static_cast<uint32_t>(instances.size());
+    const uint32_t instCount = cpuCount + reservedGpuSlots;
+    if (instCount == 0) {
         destroyAsDeferred(frame.gpu, tlas_, tlasStorage_);
         return;
     }
 
-    // 3. Build camera-relative TLAS (retiring the previous TLAS via defer()).
-    const VkDeviceSize instBytes =
-        static_cast<VkDeviceSize>(instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-    render::UploadSlice instSlice = frame.gpu.device.frameUpload(instBytes, 16);
-    if (!instSlice) return;
-    std::memcpy(instSlice.mapped, instances.data(), static_cast<size_t>(instBytes));
+    // 3. Prepare TLAS instance buffer + RtGeom SSBO (GPU compute merge when GPU-driven instances exist).
+    VkDeviceAddress tlasInstAddr = 0;
+    VkDescriptorBufferInfo geomInfo{};
+    if (gpuBatches.empty()) {
+        const VkDeviceSize instBytes =
+            static_cast<VkDeviceSize>(cpuCount * sizeof(VkAccelerationStructureInstanceKHR));
+        render::UploadSlice instSlice = frame.gpu.device.frameUpload(instBytes, 16);
+        if (!instSlice) return;
+        std::memcpy(instSlice.mapped, instances.data(), static_cast<size_t>(instBytes));
+        tlasInstAddr = bufferAddress(instSlice.buffer) + instSlice.offset;
+        geomInfo = frame.gpu.device.frameStorage(geoms.data(), static_cast<VkDeviceSize>(geoms.size() * sizeof(RtGeomGpu)));
+        if (!geomInfo.buffer) return;
+    } else {
+        if (!ensureGpuTlasBuffers(frame.gpu, instCount)) return;
+        if (cpuCount > 0) {
+            const VkDeviceSize cpuInstBytes =
+                static_cast<VkDeviceSize>(cpuCount * sizeof(VkAccelerationStructureInstanceKHR));
+            render::UploadSlice iSlice = frame.gpu.device.frameUpload(cpuInstBytes, 16);
+            const VkDeviceSize cpuGeomBytes = static_cast<VkDeviceSize>(cpuCount * sizeof(RtGeomGpu));
+            render::UploadSlice gSlice = frame.gpu.device.frameUpload(cpuGeomBytes, 16);
+            if (!iSlice || !gSlice) return;
+            std::memcpy(iSlice.mapped, instances.data(), static_cast<size_t>(cpuInstBytes));
+            std::memcpy(gSlice.mapped, geoms.data(), static_cast<size_t>(cpuGeomBytes));
+            VkBufferCopy ic{iSlice.offset, 0, cpuInstBytes};
+            vkCmdCopyBuffer(cmd, iSlice.buffer, tlasInstBuf_.buffer, 1, &ic);
+            VkBufferCopy gc{gSlice.offset, 0, cpuGeomBytes};
+            vkCmdCopyBuffer(cmd, gSlice.buffer, rtGeomBuf_.buffer, 1, &gc);
+        }
+        for (GpuInstanceBatch& batch : gpuBatches) {
+            batch.dstBase += cpuCount;
+            dispatchEmitGpuInstances(frame.gpu, cmd, batch);
+        }
+        VkMemoryBarrier mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 1, &mb, 0, nullptr, 0, nullptr);
+        tlasInstAddr = bufferAddress(tlasInstBuf_.buffer);
+        geomInfo = {rtGeomBuf_.buffer, 0, static_cast<VkDeviceSize>(instCount) * sizeof(RtGeomGpu)};
+    }
 
+    // 4. Build camera-relative TLAS (retiring the previous TLAS via defer()).
     const auto& rt = frame.gpu.device.context().rt();
     VkDevice dev = frame.gpu.device.device();
-    const uint32_t instCount = static_cast<uint32_t>(instances.size());
 
     VkAccelerationStructureGeometryInstancesDataKHR instData{};
     instData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
     instData.arrayOfPointers = VK_FALSE;
-    instData.data.deviceAddress = bufferAddress(instSlice.buffer) + instSlice.offset;
+    instData.data.deviceAddress = tlasInstAddr;
 
     VkAccelerationStructureGeometryKHR tlasGeom{};
     tlasGeom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
@@ -464,11 +554,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
     tlasInstanceCount_ = instCount;
 
-    // 4. Upload per-frame RtGeom SSBO and bind shared Set 3 descriptor set.
-    const VkDescriptorBufferInfo geomInfo =
-        frame.gpu.device.frameStorage(geoms.data(), static_cast<VkDeviceSize>(geoms.size() * sizeof(RtGeomGpu)));
-    if (!geomInfo.buffer) return;
-
+    // 5. Bind shared Set 3 descriptor set.
     VkDescriptorSet set = frame.gpu.device.frameSet(rtSetLayout_);
     if (!set) return;
 

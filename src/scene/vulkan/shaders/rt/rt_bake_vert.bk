@@ -124,3 +124,96 @@ fn rt_bake_skinned(
     dst_verts[vb + 2] = vc;
     dst_verts[vb + 3] = vd;
 }
+
+// Per-batch uniform block for zero-copy GPU InstancedMeshNode TLAS emission.
+struct EmitInstParams {
+    model_c0: vec4<f32>,
+    model_c1: vec4<f32>,
+    model_c2: vec4<f32>,
+    model_c3: vec4<f32>,
+    base_geom: rt_common::RtGeom,
+    counts: vec4<u32>,  // slot_count, max_instances, step, dst_base
+    as_info: vec4<u32>, // blas_lo, blas_hi, mask_shifted, flags_shifted
+    ctrl: vec4<u32>,    // has_count_buf, count_word, 0, 0
+}
+
+// Emits 64-byte VkAccelerationStructureInstanceKHR + 64-byte RtGeom records directly
+// on the GPU from InstancedMeshNode::setInstanceRows (64 bytes/row) + optional countBuffer.
+@kernel @workgroup_size(64, 1, 1)
+fn rt_emit_gpu_instances(
+    @binding(0, 0) src_rows: read_buffer<vec4<f32>>,
+    @binding(0, 1) count_buf: read_buffer<u32>,
+    @binding(0, 2) dst_insts: buffer<vec4<u32>>,
+    @binding(0, 3) dst_geoms: buffer<rt_common::RtGeom>,
+    @binding(0, 4) params: uniform<EmitInstParams>
+) {
+    let tid = global_id_x() as u32;
+    if tid >= params.counts.x { return; }
+
+    let max_inst = params.counts.y;
+    var live: u32 = max_inst;
+    if params.ctrl.x != 0u {
+        let gpu_n = count_buf[params.ctrl.y as i32];
+        live = gpu_n < max_inst ? gpu_n : max_inst;
+    }
+
+    let src_idx = tid * params.counts.z;
+    let out_idx = params.counts.w + tid;
+    let out_v = (out_idx * 4u) as i32;
+
+    if src_idx >= live {
+        // Inactive Vulkan TLAS instance (blasAddr = 0, mask = 0)
+        dst_insts[out_v] = vec4<u32>(0u);
+        dst_insts[out_v + 1] = vec4<u32>(0u);
+        dst_insts[out_v + 2] = vec4<u32>(0u);
+        dst_insts[out_v + 3] = vec4<u32>(0u);
+        dst_geoms[out_idx as i32] = params.base_geom;
+        return;
+    }
+
+    let sb = (src_idx * 4u) as i32;
+    let r0 = src_rows[sb];
+    let r1 = src_rows[sb + 1];
+    let r2 = src_rows[sb + 2];
+    let col = src_rows[sb + 3];
+
+    // Compose column-major node model (c0..c3) with row-major 3x4 instance affine (r0..r2)
+    let m0 = vec4<f32>(params.model_c0.x, params.model_c1.x, params.model_c2.x, params.model_c3.x);
+    let m1 = vec4<f32>(params.model_c0.y, params.model_c1.y, params.model_c2.y, params.model_c3.y);
+    let m2 = vec4<f32>(params.model_c0.z, params.model_c1.z, params.model_c2.z, params.model_c3.z);
+
+    let o0 = vec4<f32>(
+        m0.x * r0.x + m0.y * r1.x + m0.z * r2.x,
+        m0.x * r0.y + m0.y * r1.y + m0.z * r2.y,
+        m0.x * r0.z + m0.y * r1.z + m0.z * r2.z,
+        m0.x * r0.w + m0.y * r1.w + m0.z * r2.w + m0.w
+    );
+    let o1 = vec4<f32>(
+        m1.x * r0.x + m1.y * r1.x + m1.z * r2.x,
+        m1.x * r0.y + m1.y * r1.y + m1.z * r2.y,
+        m1.x * r0.z + m1.y * r1.z + m1.z * r2.z,
+        m1.x * r0.w + m1.y * r1.w + m1.z * r2.w + m1.w
+    );
+    let o2 = vec4<f32>(
+        m2.x * r0.x + m2.y * r1.x + m2.z * r2.x,
+        m2.x * r0.y + m2.y * r1.y + m2.z * r2.y,
+        m2.x * r0.z + m2.y * r1.z + m2.z * r2.z,
+        m2.x * r0.w + m2.y * r1.w + m2.z * r2.w + m2.w
+    );
+
+    dst_insts[out_v] = vec4<u32>(bitcast<u32>(o0.x), bitcast<u32>(o0.y), bitcast<u32>(o0.z), bitcast<u32>(o0.w));
+    dst_insts[out_v + 1] = vec4<u32>(bitcast<u32>(o1.x), bitcast<u32>(o1.y), bitcast<u32>(o1.z), bitcast<u32>(o1.w));
+    dst_insts[out_v + 2] = vec4<u32>(bitcast<u32>(o2.x), bitcast<u32>(o2.y), bitcast<u32>(o2.z), bitcast<u32>(o2.w));
+    let w12 = (out_idx & 0x00FFFFFFu) | params.as_info.z;
+    let w13 = params.as_info.w;
+    dst_insts[out_v + 3] = vec4<u32>(w12, w13, params.as_info.x, params.as_info.y);
+
+    var g = params.base_geom;
+    g.base_color_rough = vec4<f32>(
+        g.base_color_rough.x * col.x,
+        g.base_color_rough.y * col.y,
+        g.base_color_rough.z * col.z,
+        g.base_color_rough.w
+    );
+    dst_geoms[out_idx as i32] = g;
+}

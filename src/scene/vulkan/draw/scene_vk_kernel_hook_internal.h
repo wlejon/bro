@@ -39,6 +39,7 @@ std::string engineSource(const char* file, const char* embedded);
 bool checkModuleNames(const std::string& file, const KernelHookModules& modules, std::string& err);
 void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModules& modules);
 void registerMeshAuxModules(brokernel::Compiler& compiler);
+void registerMeshHookModules(brokernel::Compiler& compiler);
 std::shared_ptr<const ExpandedHook> expandedHook(const std::string& hook0, const std::string& file);
 HookInputs hookInputs(const std::string& file, const std::string& module, const KernelHookModules& modules);
 

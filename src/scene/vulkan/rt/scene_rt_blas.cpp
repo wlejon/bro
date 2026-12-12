@@ -675,15 +675,14 @@ bool SceneRayWorld::buildVoxelAabbBlas(SceneGpu& gpu, VkCommandBuffer cmd,
     return true;
 }
 
-bool SceneRayWorld::ensureAtlasTile(SceneGpu& gpu, const MeshNode& node, uint64_t frameIndex,
+bool SceneRayWorld::ensureAtlasTile(SceneGpu& gpu, uint32_t nodeId, const NodeTexture& tex, uint64_t frameIndex,
                                     float outUv[4]) {
-    const NodeTexture& tex = node.baseColorTexture();
     if (tex.empty() || !atlasImg_.isValid()) return false;
 
     uint32_t slotIdx = UINT32_MAX;
-    if (auto it = nodeToAtlasSlot_.find(node.id()); it != nodeToAtlasSlot_.end()) {
+    if (auto it = nodeToAtlasSlot_.find(nodeId); it != nodeToAtlasSlot_.end()) {
         slotIdx = it->second;
-        if (atlasSlots_[slotIdx].occupied && atlasSlots_[slotIdx].nodeId == node.id() &&
+        if (atlasSlots_[slotIdx].occupied && atlasSlots_[slotIdx].nodeId == nodeId &&
             atlasSlots_[slotIdx].texGen == tex.generation) {
             atlasSlots_[slotIdx].lastUsedFrame = frameIndex;
         } else {
@@ -698,7 +697,7 @@ bool SceneRayWorld::ensureAtlasTile(SceneGpu& gpu, const MeshNode& node, uint64_
             reg.width = kAtlasTile;
             reg.height = kAtlasTile;
             gpu.allocator.uploadImage(atlasImg_, tile.data(), tile.size(), reg, false);
-            atlasSlots_[slotIdx] = {node.id(), tex.generation, frameIndex, true};
+            atlasSlots_[slotIdx] = {nodeId, tex.generation, frameIndex, true};
         }
     } else {
         // Find free slot or LRU slot
@@ -727,8 +726,8 @@ bool SceneRayWorld::ensureAtlasTile(SceneGpu& gpu, const MeshNode& node, uint64_
         reg.width = kAtlasTile;
         reg.height = kAtlasTile;
         gpu.allocator.uploadImage(atlasImg_, tile.data(), tile.size(), reg, false);
-        atlasSlots_[slotIdx] = {node.id(), tex.generation, frameIndex, true};
-        nodeToAtlasSlot_[node.id()] = slotIdx;
+        atlasSlots_[slotIdx] = {nodeId, tex.generation, frameIndex, true};
+        nodeToAtlasSlot_[nodeId] = slotIdx;
     }
 
     const uint32_t tx = slotIdx % kAtlasGrid;

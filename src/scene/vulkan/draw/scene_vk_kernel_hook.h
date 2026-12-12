@@ -168,4 +168,17 @@ bool compileKernelShadowHook(ShadowCaster caster, ShadowCut cut, bool fragment, 
                              KernelHookStage& out, std::string& err,
                              const KernelHookKnobs& knobs = {});
 
+struct KernelRtBakeHook {
+    KernelHookStage stage;
+    bool bakesFragmentColor = false;
+};
+
+/// Compile a compute-stage RT BLAS baker for a custom `.bk` mesh hook module.
+/// Evaluates `hook::vertex` (and procedural `hook::fragment` albedo when
+/// compute-safe, falling back automatically to vertex-only when `fragment`
+/// uses fragment-only intrinsics).
+bool compileKernelRtBakeHook(const std::string& module, const std::string& file,
+                             const KernelHookModules& modules, const KernelHookKnobs& knobs,
+                             KernelRtBakeHook& out, std::string& err);
+
 } // namespace bro::scene::vk

@@ -1,0 +1,411 @@
+// Zero-copy GPU InstancedMeshNode TLAS emission (`rt_emit_gpu_instances`) and
+// compute-stage `.bk` custom mesh hook BLAS baking (`rt_bake_hook_main`) for SceneRayWorld.
+#include "scene/vulkan/rt/scene_ray_world.h"
+
+#include "render/vulkan_context.h"
+#include "scene/custom_shader.h"
+#include "scene/nodes/mesh_node.h"
+#include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
+#include "scene/vulkan/frame/scene_defaults.h"
+#include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_gpu_resources.h"
+#include "scene/vulkan/frame/scene_vk_descriptors.h"
+#include "scene/vulkan/frame/scene_vk_device.h"
+#include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "util/log.h"
+
+#include "rt_bake_vert.bk.src.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace bro::scene::vk {
+
+namespace {
+
+struct alignas(16) EmitInstParamsGpu {
+    float model[16];
+    RtGeomGpu baseGeom;
+    uint32_t counts[4];  // slot_count, max_instances, step, dst_base
+    uint32_t asInfo[4];  // blas_lo, blas_hi, mask_shifted, flags_shifted
+    uint32_t ctrl[4];    // has_count_buf, count_word, 0, 0
+};
+static_assert(sizeof(EmitInstParamsGpu) == 176);
+
+VkDeviceAddress alignAddr(VkDeviceAddress addr, VkDeviceSize align) {
+    if (align <= 1) return addr;
+    return (addr + align - 1) & ~(align - 1);
+}
+
+void barrierComputeToComputeAndAs(VkCommandBuffer cmd) {
+    VkMemoryBarrier b{};
+    b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &b, 0, nullptr, 0, nullptr);
+}
+
+void barrierAsScratch(VkCommandBuffer cmd) {
+    VkMemoryBarrier b{};
+    b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    b.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    b.dstAccessMask =
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &b, 0, nullptr, 0,
+                         nullptr);
+}
+
+std::string hookBakeKey(const CustomShaderState& cs) {
+    std::string k = cs.moduleFile + "\x1f" + cs.module + "\x1f" + std::to_string(cs.reloadGen);
+    for (const auto& [mn, ms] : cs.modules) k += "\x1e" + mn + "\x1f" + ms;
+    for (const auto& [kn, kv] : cs.knobs) k += "\x1d" + kn + "=" + std::to_string(kv);
+    return k;
+}
+
+}  // namespace
+
+bool SceneRayWorld::setupHookAndInstancePipelines(SceneGpu& gpu) {
+    VkDevice dev = gpu.device.device();
+
+    // 1. GPU instance emitter pipeline (rt_emit_gpu_instances)
+    {
+        SceneVkDescriptorLayoutBuilder b;
+        b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+        b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+        b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+        b.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+        b.addBinding(4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+        emitInstLayout_ = b.build(dev);
+        if (!emitInstLayout_) return false;
+
+        VkPipelineLayoutCreateInfo li{};
+        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &emitInstLayout_;
+        if (vkCreatePipelineLayout(dev, &li, nullptr, &emitInstPipeLayout_) != VK_SUCCESS) return false;
+
+        VkShaderModule mod =
+            createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_emit_gpu_instances");
+        if (!mod) return false;
+        emitInstPipe_ = createComputePipeline(dev, mod, emitInstPipeLayout_, "rt_emit_gpu_instances",
+                                              "rt_emit_gpu_instances");
+        SceneVkShaderModule::destroy(dev, mod);
+        if (!emitInstPipe_) return false;
+    }
+
+    // 2. Custom `.bk` mesh hook compute baker layout (sets 0..4, matching SceneDefaults)
+    {
+        const uint32_t maxSets = gpu.device.context().deviceProperties().limits.maxBoundDescriptorSets;
+        if (maxSets >= 5) {
+            SceneVkDescriptorLayoutBuilder b;
+            b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+            b.addBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+            bakeHookSet3Layout_ = b.build(dev);
+            if (!bakeHookSet3Layout_) return false;
+
+            const VkDescriptorSetLayout sets[5] = {
+                gpu.defaults.cameraLayout,
+                gpu.defaults.lightingLayout,
+                gpu.defaults.materialLayout,
+                bakeHookSet3Layout_,
+                gpu.defaults.customLayout,
+            };
+            VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants)};
+            VkPipelineLayoutCreateInfo li{};
+            li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            li.setLayoutCount = 5;
+            li.pSetLayouts = sets;
+            li.pushConstantRangeCount = 1;
+            li.pPushConstantRanges = &push;
+            if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeHookPipeLayout_) != VK_SUCCESS) return false;
+        }
+    }
+
+    return true;
+}
+
+void SceneRayWorld::cleanupHookAndInstancePipelines(SceneGpu& gpu) {
+    VkDevice dev = gpu.device.device();
+    for (auto& [_, hp] : hookBakePipes_) {
+        if (hp.pipeline) vkDestroyPipeline(dev, hp.pipeline, nullptr);
+    }
+    hookBakePipes_.clear();
+    if (bakeHookPipeLayout_) {
+        vkDestroyPipelineLayout(dev, bakeHookPipeLayout_, nullptr);
+        bakeHookPipeLayout_ = VK_NULL_HANDLE;
+    }
+    if (bakeHookSet3Layout_) {
+        vkDestroyDescriptorSetLayout(dev, bakeHookSet3Layout_, nullptr);
+        bakeHookSet3Layout_ = VK_NULL_HANDLE;
+    }
+    if (emitInstPipe_) {
+        vkDestroyPipeline(dev, emitInstPipe_, nullptr);
+        emitInstPipe_ = VK_NULL_HANDLE;
+    }
+    if (emitInstPipeLayout_) {
+        vkDestroyPipelineLayout(dev, emitInstPipeLayout_, nullptr);
+        emitInstPipeLayout_ = VK_NULL_HANDLE;
+    }
+    if (emitInstLayout_) {
+        vkDestroyDescriptorSetLayout(dev, emitInstLayout_, nullptr);
+        emitInstLayout_ = VK_NULL_HANDLE;
+    }
+    gpu.allocator.destroyBuffer(tlasInstBuf_);
+    tlasInstCapacity_ = 0;
+    gpu.allocator.destroyBuffer(rtGeomBuf_);
+    rtGeomCapacity_ = 0;
+}
+
+bool SceneRayWorld::ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances) {
+    if (totalInstances == 0) return false;
+    if (totalInstances > tlasInstCapacity_ || !tlasInstBuf_.isValid()) {
+        const uint32_t cap = std::min<uint32_t>(kMaxTlasInstances, std::max<uint32_t>(256u, totalInstances * 2u));
+        gpu.allocator.destroyBuffer(tlasInstBuf_);
+        const VkBufferUsageFlags instUsage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        if (!gpu.allocator.createBuffer(static_cast<VkDeviceSize>(cap) * sizeof(VkAccelerationStructureInstanceKHR),
+                                        instUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, tlasInstBuf_)) {
+            tlasInstCapacity_ = 0;
+            return false;
+        }
+        tlasInstCapacity_ = cap;
+    }
+    if (totalInstances > rtGeomCapacity_ || !rtGeomBuf_.isValid()) {
+        const uint32_t cap = std::min<uint32_t>(kMaxTlasInstances, std::max<uint32_t>(256u, totalInstances * 2u));
+        gpu.allocator.destroyBuffer(rtGeomBuf_);
+        const VkBufferUsageFlags geomUsage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (!gpu.allocator.createBuffer(static_cast<VkDeviceSize>(cap) * sizeof(RtGeomGpu),
+                                        geomUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, rtGeomBuf_)) {
+            rtGeomCapacity_ = 0;
+            return false;
+        }
+        rtGeomCapacity_ = cap;
+    }
+    return true;
+}
+
+void SceneRayWorld::dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd,
+                                             const GpuInstanceBatch& batch) {
+    if (!emitInstPipe_ || batch.slotCount == 0 || !batch.rowsBuffer) return;
+
+    EmitInstParamsGpu params{};
+    std::memcpy(params.model, batch.model, sizeof(params.model));
+    params.baseGeom = batch.baseGeom;
+    params.counts[0] = batch.slotCount;
+    params.counts[1] = batch.maxInstances;
+    params.counts[2] = batch.step;
+    params.counts[3] = batch.dstBase;
+    params.asInfo[0] = static_cast<uint32_t>(batch.blasAddr & 0xFFFFFFFFull);
+    params.asInfo[1] = static_cast<uint32_t>(batch.blasAddr >> 32ull);
+    params.asInfo[2] = (batch.mask & 0xFFu) << 24u;
+    params.asInfo[3] = (batch.instFlags & 0xFFu) << 24u;
+    params.ctrl[0] = batch.hasCountBuf ? 1u : 0u;
+    params.ctrl[1] = batch.countWord;
+
+    const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(&params, sizeof(params));
+    if (!ubo.buffer) return;
+
+    VkDescriptorSet set = gpu.device.frameSet(emitInstLayout_);
+    if (!set) return;
+
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(0, batch.rowsBuffer, batch.rowsSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(1, batch.hasCountBuf ? batch.countBuffer : dummySsbo_.buffer,
+                  batch.hasCountBuf ? batch.countSize : dummySsbo_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(2, tlasInstBuf_.buffer, tlasInstBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(3, rtGeomBuf_.buffer, rtGeomBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(4, ubo.buffer, ubo.range, ubo.offset, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    w.updateSet(gpu.device.device(), set);
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, emitInstPipe_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, emitInstPipeLayout_, 0, 1, &set, 0, nullptr);
+    vkCmdDispatch(cmd, (batch.slotCount + 63u) / 64u, 1, 1);
+}
+
+SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd,
+                                                                const MeshDraw& draw, const MeshNode& node,
+                                                                uint64_t frameIndex, bool& outBakesFragColor) {
+    outBakesFragColor = false;
+    if (!bakeHookPipeLayout_ || !draw.custom || !draw.customSet) return nullptr;
+    if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
+    if (draw.vertexCount > 131072u) return nullptr;
+
+    SceneGpu& gpu = frame.gpu;
+    const CustomShaderState& cs = *draw.custom;
+    const std::string key = hookBakeKey(cs);
+
+    auto& hp = hookBakePipes_[key];
+    if (hp.failed) return nullptr;
+    if (!hp.pipeline) {
+        KernelRtBakeHook baked;
+        std::string err;
+        if (!compileKernelRtBakeHook(cs.module, cs.moduleFile, cs.modules, cs.knobs, baked, err)) {
+            LOG_INFO("SceneRayWorld: skipping RT hook bake for '%s': %s", cs.moduleFile.c_str(), err.c_str());
+            hp.failed = true;
+            return nullptr;
+        }
+        VkDevice dev = gpu.device.device();
+        VkShaderModule mod = SceneVkShaderModule::create(dev, baked.stage.spirv);
+        if (!mod) {
+            hp.failed = true;
+            return nullptr;
+        }
+        hp.pipeline = createComputePipeline(dev, mod, bakeHookPipeLayout_, baked.stage.entry.c_str(),
+                                            "rt_bake_hook_main");
+        SceneVkShaderModule::destroy(dev, mod);
+        if (!hp.pipeline) {
+            hp.failed = true;
+            return nullptr;
+        }
+        hp.bakesFragmentColor = baked.bakesFragmentColor;
+    }
+
+    const uint32_t triCount = draw.indexCount / 3u;
+    DynamicBlas& entry = dynamicBlas_[draw.nodeId];
+    const bool geomChanged = entry.as == VK_NULL_HANDLE || entry.vertexCount != draw.vertexCount ||
+                             entry.indexCount != draw.indexCount || !entry.bakedVerts.isValid();
+
+    // Still hooks that do not depend on camera/world_pos can skip re-baking when generations match.
+    const bool stillReuse = !geomChanged && node.hookStill() && !cs.mentions("camera") &&
+                            !cs.mentions("world_pos") && entry.bakedChangeGen == node.changeGeneration() &&
+                            entry.bakedEditGen == node.editGeneration();
+    if (stillReuse) {
+        entry.lastUsedFrame = frameIndex;
+        outBakesFragColor = entry.bakedFragColor;
+        return &entry;
+    }
+
+    const VkDeviceSize vbBytes = static_cast<VkDeviceSize>(draw.vertexCount) * SceneGpuResources::kVertexStride;
+    if (geomChanged) {
+        destroyAsDeferred(gpu, entry.as, entry.storage);
+        gpu.allocator.destroyBuffer(entry.bakedVerts);
+        const VkBufferUsageFlags vbUsage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        if (!gpu.allocator.createBuffer(vbBytes, vbUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, entry.bakedVerts)) {
+            return nullptr;
+        }
+        const uint32_t triOff = allocTriRange(gpu, cmd, triCount);
+        if (triOff == UINT32_MAX) return nullptr;
+        entry.triOffset = triOff;
+        entry.triCount = triCount;
+        entry.vertexCount = draw.vertexCount;
+        entry.indexCount = draw.indexCount;
+    }
+
+    // Bind Sets 0..4 and dispatch `rt_bake_hook_main`
+    VkDescriptorSet set3 = gpu.device.frameSet(bakeHookSet3Layout_);
+    if (!set3) return nullptr;
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(6, draw.vertices, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(7, entry.bakedVerts.buffer, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.updateSet(gpu.device.device(), set3);
+
+    const VkDescriptorSet sets[5] = {
+        frame.cameraSet,
+        draw.lightingSet ? draw.lightingSet : frame.lightingSet,
+        draw.materialSet ? draw.materialSet : gpu.defaults.defaultMaterialSet,
+        set3,
+        draw.customSet,
+    };
+    if (!sets[0] || !sets[1] || !sets[2] || !sets[4]) return nullptr;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hp.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeHookPipeLayout_, 0, 5, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, bakeHookPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants),
+                       &draw.push);
+    vkCmdDispatch(cmd, (draw.vertexCount + 63u) / 64u, 1, 1);
+    barrierComputeToComputeAndAs(cmd);
+
+    // Pack RtTri records from the hook-baked PackedVertex buffer
+    dispatchBakeStaticTris(gpu, cmd, entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
+    barrierComputeToComputeAndAs(cmd);
+
+    // Build or refit BLAS in-place
+    const auto& rt = gpu.device.context().rt();
+    VkDevice dev = gpu.device.device();
+
+    VkAccelerationStructureGeometryTrianglesDataKHR triData{};
+    triData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+    triData.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    triData.vertexData.deviceAddress = bufferAddress(entry.bakedVerts.buffer);
+    triData.vertexStride = SceneGpuResources::kVertexStride;
+    triData.maxVertex = draw.vertexCount - 1u;
+    triData.indexType = VK_INDEX_TYPE_UINT32;
+    triData.indexData.deviceAddress = bufferAddress(draw.indices);
+
+    VkAccelerationStructureGeometryKHR geom{};
+    geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    geom.geometry.triangles = triData;
+    geom.flags = 0;
+
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
+                      VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geom;
+
+    VkAccelerationStructureBuildSizesInfoKHR sizes{};
+    sizes.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+    rt.getAccelerationStructureBuildSizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                          &buildInfo, &triCount, &sizes);
+    const bool needCreate = (entry.as == VK_NULL_HANDLE);
+    const VkDeviceSize scratchNeed = needCreate ? sizes.buildScratchSize : sizes.updateScratchSize;
+    if (!ensureScratch(gpu, scratchNeed)) return nullptr;
+
+    if (needCreate) {
+        const VkBufferUsageFlags asUsage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
+                                           VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        if (!gpu.allocator.createBuffer(sizes.accelerationStructureSize, asUsage,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, entry.storage)) {
+            return nullptr;
+        }
+        VkAccelerationStructureCreateInfoKHR ci{};
+        ci.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        ci.buffer = entry.storage.buffer;
+        ci.size = sizes.accelerationStructureSize;
+        ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        if (rt.createAccelerationStructure(dev, &ci, nullptr, &entry.as) != VK_SUCCESS) {
+            gpu.allocator.destroyBuffer(entry.storage);
+            return nullptr;
+        }
+        VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
+        addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
+        addrInfo.accelerationStructure = entry.as;
+        entry.deviceAddress = rt.getAccelerationStructureDeviceAddress(dev, &addrInfo);
+    }
+
+    const VkDeviceSize align =
+        std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
+    buildInfo.mode = needCreate ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+                                : VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+    buildInfo.srcAccelerationStructure = needCreate ? VK_NULL_HANDLE : entry.as;
+    buildInfo.dstAccelerationStructure = entry.as;
+    buildInfo.scratchData.deviceAddress = alignAddr(bufferAddress(scratchBuf_.buffer), align);
+
+    VkAccelerationStructureBuildRangeInfoKHR range{};
+    range.primitiveCount = triCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
+    rt.cmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRange);
+    barrierAsScratch(cmd);
+
+    entry.lastUsedFrame = frameIndex;
+    entry.bakedChangeGen = node.changeGeneration();
+    entry.bakedEditGen = node.editGeneration();
+    entry.bakedFragColor = hp.bakesFragmentColor;
+    outBakesFragColor = hp.bakesFragmentColor;
+    return &entry;
+}
+
+}  // namespace bro::scene::vk

@@ -728,6 +728,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instances = rows.buffer;
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
+    out.dynamicInstances = (written != nullptr || (!batched && node.instanceCountBuffer() != nullptr));
     if (frame.temporal && node.followInstances() && !batched && written) {
         if (const render::ComputeBuffer* then = motion_.note(frame, node.id(), node.instanceRowsBuffer(), rowCount))
             out.instancesThen = then->buffer();

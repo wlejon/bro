@@ -160,7 +160,8 @@ struct MeshDraw {
     uint32_t indexCount = 0;   // Tube: the vertex count of the unindexed draw
     uint32_t vertexCount = 0;  // Instanced: the mesh's, and how many of it its buffers hold (InstancedCommands)
     uint32_t copies = 1;
-    bool dynamicVertices = false;  // vertices live in a GPU ComputeBuffer updated by bro.kernel
+    bool dynamicVertices = false;   // vertices live in a GPU ComputeBuffer updated by bro.kernel
+    bool dynamicInstances = false;  // instance rows or count live in a GPU ComputeBuffer updated by bro.kernel
     VkBuffer instances = VK_NULL_HANDLE;         // Instanced, InstancedVegetation
     VkDeviceSize instanceOffset = 0;
     /// Instanced, followed (InstancedMeshNode::setFollowInstances) and changed

@@ -26,7 +26,9 @@
 #include <vector>
 
 namespace bro::scene {
+class InstancedMeshNode;
 class MeshNode;
+struct NodeTexture;
 class VoxelWorldNode;
 }
 
@@ -117,6 +119,33 @@ private:
         uint32_t triOffset = 0;
         uint32_t triCount = 0;
         uint64_t lastUsedFrame = 0;
+        uint64_t bakedChangeGen = 0;
+        uint64_t bakedEditGen = 0;
+        bool bakedFragColor = false;
+    };
+
+    struct HookBakePipeline {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        bool bakesFragmentColor = false;
+        bool failed = false;
+    };
+
+    struct GpuInstanceBatch {
+        VkBuffer rowsBuffer = VK_NULL_HANDLE;
+        VkDeviceSize rowsSize = 0;
+        VkBuffer countBuffer = VK_NULL_HANDLE;
+        VkDeviceSize countSize = 0;
+        uint32_t countWord = 0;
+        bool hasCountBuf = false;
+        float model[16] = {};
+        RtGeomGpu baseGeom{};
+        uint32_t slotCount = 0;
+        uint32_t maxInstances = 0;
+        uint32_t step = 1;
+        uint32_t dstBase = 0;
+        VkDeviceAddress blasAddr = 0;
+        uint32_t mask = 0;
+        uint32_t instFlags = 0;
     };
 
     struct VoxelBlas {
@@ -151,9 +180,17 @@ private:
     DynamicBlas* updateDynamicVertexBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                          uint64_t frameIndex);
     bool buildVoxelAabbBlas(SceneGpu& gpu, VkCommandBuffer cmd, const std::vector<VkAabbPositionsKHR>& aabbs);
-    bool ensureAtlasTile(SceneGpu& gpu, const MeshNode& node, uint64_t frameIndex, float outUv[4]);
+    bool ensureAtlasTile(SceneGpu& gpu, uint32_t nodeId, const NodeTexture& tex, uint64_t frameIndex, float outUv[4]);
     void destroyAsDeferred(SceneGpu& gpu, VkAccelerationStructureKHR& as, SceneVkBuffer& storage);
     void pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame);
+
+    // Helpers implemented in scene_rt_hooks_and_instances.cpp
+    bool setupHookAndInstancePipelines(SceneGpu& gpu);
+    void cleanupHookAndInstancePipelines(SceneGpu& gpu);
+    bool ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances);
+    void dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd, const GpuInstanceBatch& batch);
+    DynamicBlas* updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd, const MeshDraw& draw,
+                                      const MeshNode& node, uint64_t frameIndex, bool& outBakesFragColor);
 
     SceneVkDevice* device_ = nullptr;
     bool available_ = false;
@@ -172,8 +209,20 @@ private:
     VkPipelineLayout bakeSkinPipeLayout_ = VK_NULL_HANDLE;
     VkPipeline bakeSkinPipe_ = VK_NULL_HANDLE;
 
+    VkDescriptorSetLayout emitInstLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout emitInstPipeLayout_ = VK_NULL_HANDLE;
+    VkPipeline emitInstPipe_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout bakeHookSet3Layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout bakeHookPipeLayout_ = VK_NULL_HANDLE;
+    std::unordered_map<std::string, HookBakePipeline> hookBakePipes_;
+
     // Persistent GPU resources
     SceneVkBuffer scratchBuf_;
+    SceneVkBuffer tlasInstBuf_;
+    uint32_t tlasInstCapacity_ = 0;
+    SceneVkBuffer rtGeomBuf_;
+    uint32_t rtGeomCapacity_ = 0;
     SceneVkBuffer triBuf_;
     uint32_t triCapacity_ = 0;
     uint32_t triCursor_ = 0;

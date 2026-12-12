@@ -441,4 +441,206 @@ void waitForKernelStageCompiles() {
     waitAllStages();
 }
 
+bool compileKernelRtBakeHook(const std::string& module0, const std::string& file,
+                             const KernelHookModules& modules0, const KernelHookKnobs& knobs,
+                             KernelRtBakeHook& out, std::string& err) {
+    static std::mutex s_mu;
+    static std::unordered_map<std::string, KernelRtBakeHook> s_cache;
+
+    const HookInputs in = hookInputs(file, module0, modules0);
+    const std::string hook0 = debug_views::expand(in.module, "scene::debug_view()");
+    const auto expanded = expandedHook(hook0, file);
+    if (!expanded->ok) {
+        err = expanded->err;
+        return false;
+    }
+    if (!expanded->hasVertex && !expanded->hasFragment) {
+        err = "hook defines neither vertex nor fragment";
+        return false;
+    }
+
+    std::string key = file + "\x1f" + expanded->hook + "\x1f" + std::to_string(reloadGeneration());
+    for (const auto& [mn, ms] : in.modules) key += "\x1e" + mn + "\x1f" + ms;
+    for (const auto& [kn, kv] : knobs) key += "\x1d" + kn + "=" + std::to_string(kv);
+
+    {
+        std::lock_guard<std::mutex> lock(s_mu);
+        if (auto it = s_cache.find(key); it != s_cache.end()) {
+            out = it->second;
+            return true;
+        }
+    }
+
+    auto buildStage = [&](bool evalFrag, KernelHookStage& st, std::string& localErr) -> bool {
+        std::string src = R"(
+import scene;
+import lighting;
+import mesh;
+import hook;
+
+@binding(3, 6) var rt_src_verts: read_buffer<vec4<f32>>;
+@binding(3, 7) var rt_dst_verts: buffer<vec4<f32>>;
+
+@kernel @workgroup_size(64, 1, 1)
+fn rt_bake_hook_main(push: mesh::Push) {
+    let vid = global_id_x() as u32;
+    let max_verts = (rt_dst_verts.len() / 4) as u32;
+    if vid >= max_verts { return; }
+    let vb = (vid * 4u) as i32;
+    let va = rt_src_verts[vb];
+    let vbb = rt_src_verts[vb + 1];
+    let vc = rt_src_verts[vb + 2];
+    let vd = rt_src_verts[vb + 3];
+
+    let in_pos = va.xyz;
+    let in_normal = normalize(vec3<f32>(va.w, vbb.x, vbb.y) + vec3<f32>(0.0, 1e-6, 0.0));
+    let in_uv = vbb.zw;
+    let in_color = vc;
+    let in_tangent = vd;
+
+    let m3 = scene::mat3_from4(push.model);
+    let inv_m3 = scene::inv3(m3);
+    let wp0 = scene::mul4(push.model, vec4<f32>(in_pos, 1.0)).xyz;
+    let pos0 = in_pos + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
+    let wp_in = scene::mul4(push.model, vec4<f32>(pos0, 1.0)).xyz;
+
+    let v_in = mesh::Vertex {
+        pos: pos0,
+        normal: in_normal,
+        uv: in_uv,
+        color: in_color,
+        tangent: in_tangent,
+        bitangent: vec3<f32>(0.0),
+        world_pos: wp_in,
+        cam_dist: length(wp_in),
+        pixel: vec2<f32>(0.0),
+        vertex_index: vid as i32,
+        instance_index: 0,
+        instance_color: vec4<f32>(1.0),
+        model: push.model,
+        wind_mask: push.extra.z,
+        v0: vec4<f32>(0.0),
+        v1: vec4<f32>(0.0),
+        v2: vec4<f32>(0.0),
+        v3: vec4<f32>(0.0),
+        v4: vec4<f32>(0.0),
+        v5: vec4<f32>(0.0),
+        vi: vec4<i32>(0),
+        time: scene::camera.wind_params.x,
+    };
+)";
+        if (expanded->hasVertex) {
+            src += "    let v = hook::vertex(v_in);\n";
+        } else {
+            src += "    let v = v_in;\n";
+        }
+        src += "    let out_pos = v.pos;\n";
+        src += "    let out_n = normalize(v.normal + vec3<f32>(0.0, 1e-6, 0.0));\n";
+        src += "    var out_col = v.color;\n";
+        if (evalFrag) {
+            src += R"(
+    let wp_out = scene::mul4(push.model, vec4<f32>(out_pos, 1.0)).xyz;
+    let wn_out = normalize(scene::mul3(scene::transpose3(inv_m3), out_n) + vec3<f32>(0.0, 1e-6, 0.0));
+    let wt_out = normalize(scene::mul3(m3, in_tangent.xyz) + vec3<f32>(1e-6, 0.0, 0.0));
+    let wb_out = cross(wn_out, wt_out) * in_tangent.w;
+    let v_frag = mesh::Vertex {
+        pos: out_pos,
+        normal: wn_out,
+        uv: v.uv,
+        color: v.color,
+        tangent: vec4<f32>(wt_out, in_tangent.w),
+        bitangent: wb_out,
+        world_pos: wp_out,
+        cam_dist: length(wp_out),
+        pixel: vec2<f32>(0.0),
+        vertex_index: vid as i32,
+        instance_index: 0,
+        instance_color: vec4<f32>(1.0),
+        model: push.model,
+        wind_mask: push.extra.z,
+        v0: v.v0,
+        v1: v.v1,
+        v2: v.v2,
+        v3: v.v3,
+        v4: v.v4,
+        v5: v.v5,
+        vi: v.vi,
+        time: scene::camera.wind_params.x,
+    };
+    let s0 = mesh::Surface {
+        base_color: push.base_color.xyz,
+        normal: wn_out,
+        metallic: push.pbr_params.x,
+        roughness: push.pbr_params.y,
+        emissive: push.emissive.xyz * push.emissive.w,
+        alpha: push.base_color.w,
+        sun_visibility: 1.0,
+        sky_visibility: 1.0,
+        sky_normal: wn_out,
+        occluder_sun: 1.0,
+        sun_diffuse: 1.0,
+        to_sun: vec3<f32>(0.0, 1.0, 0.0),
+        debug: vec4<f32>(0.0),
+        leaf: 0.0,
+        subsurface: push.extra.y,
+        specular: 1.0,
+        glint: 0.0,
+        snow: 1.0,
+    };
+    let s_out = hook::fragment(v_frag, s0);
+    out_col = vec4<f32>(clamp(s_out.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(s_out.alpha, 0.0, 1.0));
+)";
+        }
+        src += R"(
+    rt_dst_verts[vb] = vec4<f32>(out_pos.x, out_pos.y, out_pos.z, out_n.x);
+    rt_dst_verts[vb + 1] = vec4<f32>(out_n.y, out_n.z, v.uv.x, v.uv.y);
+    rt_dst_verts[vb + 2] = out_col;
+    rt_dst_verts[vb + 3] = in_tangent;
+}
+)";
+        brokernel::Compiler compiler;
+        registerCommonModules(compiler, in.modules);
+        registerMeshHookModules(compiler);
+        compiler.register_module("hook", expanded->hook);
+
+        brokernel::CompileOptions copts;
+        copts.entry_name = "rt_bake_hook_main";
+        copts.compile_cpu = false;
+        copts.compile_all_functions = false;
+        copts.default_stage = brokernel::Stage::Compute;
+        for (const auto& [kn, kv] : knobs) {
+            copts.knob_overrides[kn] = brokernel::ConstValue::from_f32(static_cast<float>(kv));
+        }
+        brokernel::CompileResult res = compiler.compile_source(src, "rt/rt_bake_hook.bk", copts);
+        return takeStage(res, "rt_bake_hook_main", st, localErr);
+    };
+
+    KernelRtBakeHook result{};
+    bool ok = false;
+    if (expanded->hasFragment) {
+        std::string fragErr;
+        if (buildStage(true, result.stage, fragErr)) {
+            result.bakesFragmentColor = true;
+            ok = true;
+        } else if (expanded->hasVertex) {
+            ok = buildStage(false, result.stage, err);
+            result.bakesFragmentColor = false;
+        } else {
+            err = fragErr;
+        }
+    } else {
+        ok = buildStage(false, result.stage, err);
+        result.bakesFragmentColor = false;
+    }
+    if (!ok) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(s_mu);
+        if (s_cache.size() >= 128) s_cache.clear();
+        s_cache.emplace(std::move(key), result);
+    }
+    out = std::move(result);
+    return true;
+}
+
 } // namespace bro::scene::vk
