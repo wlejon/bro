@@ -292,7 +292,9 @@ const fs = require('fs');
         maxSteps: 80,
         mctsIterations: 6,
         rolloutDepth: 3,
-        budgetMs: 45000,
+        // maxSteps, not the clock, ends the run, so the seeded walk reaches the
+        // same states on a software GPU (lavapipe stopped at 51 of 80 in 45 s).
+        budgetMs: 200000,
         seed: 0x1337,
         reset: resetApp,
         shrink: true,
