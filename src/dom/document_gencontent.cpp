@@ -174,8 +174,14 @@ void Document::resolveGeneratedContent() {
     // use counters or quotes is guaranteed to trip the flag below on its way
     // through — and then re-runs in document order, which is what makes this
     // safe to decide from the elements we happen to be visiting.
+    //
+    // Narrower still: of those, only the ones whose pseudos' inputs moved
+    // (pseudoRestyled_). An element re-resolved for an inline left/top/
+    // transform write keeps its pseudos: they match the same rules and inherit
+    // the same values. A marker that moves every frame and draws its glyph with
+    // a ::before paid a whole pseudo style a frame for nothing.
     GenContentState st;   // counter state goes unread on this path
-    for (auto* elem : restyled_) {
+    for (auto* elem : pseudoRestyled_) {
         const auto& style = elem->computedStyle();
         auto dispIt = style.find("display");
         if (dispIt != style.end() && dispIt->second == "none") {

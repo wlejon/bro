@@ -460,6 +460,7 @@ void Document::resolveStyles() {
     if (cascade_.usesForcedInherit()) forcedInherit_ = true;
     layout::ElementRefAdapter::clearCache();
     restyled_.clear();
+    pseudoRestyled_.clear();
     // A new sheet can change what matches anywhere, so it is a selector-level
     // invalidation, not just a re-resolve of the values already matched.
     styleDonors_.clear();
@@ -475,6 +476,7 @@ void Document::resolveStyles() {
     perf_.genContentMs += std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - genT0).count();
     restyled_.clear();
+    pseudoRestyled_.clear();
     layout::ElementRefAdapter::clearCache();
     perf_.styleMs += std::chrono::duration<double, std::milli>(
                          std::chrono::steady_clock::now() - styleT0).count();
@@ -534,6 +536,9 @@ void Document::resolveStylesRecursive(Element* elem,
     // paint-only write like `container.style.opacity = x` re-resolves exactly one
     // element instead of its entire subtree.
     const bool ownSelDirty = selectorForce | elem->takeSelectorDirty();
+    // What this element alone matches may have moved (a class, its :hover);
+    // false for an inline-style write. Its ::before / ::after re-match on it.
+    const bool selfMatchDirty = elem->takeSelfMatchDirty();
 
     // The child list this element sits in, or its own, changed
     // (markStructureDirty). Its place among its siblings is a selector input
@@ -666,6 +671,9 @@ void Document::resolveStylesRecursive(Element* elem,
                                        std::chrono::steady_clock::now() - cascadeT0).count();
                 perf_.stylesKept++;
                 restyled_.push_back(elem);
+                // Its style is what it was; its pseudos' rules can still match
+                // differently if a selector input moved.
+                if (force || selDirty || selfMatchDirty || hoverResolve || focusResolve) pseudoRestyled_.push_back(elem);
                 elem->clearDirty();
                 goto children;
             }
@@ -766,6 +774,14 @@ void Document::resolveStylesRecursive(Element* elem,
         const bool wasNone = isDisplayNone(elem->computedStyle());
         const bool displayFlipped = wasNone != isDisplayNone(computed);
         enteredRendering = displayFlipped && wasNone && cascade_.usesStartingStyle();
+        // Can its ::before / ::after differ? Only through what they match (a
+        // selector input), what they inherit (an inherited value or a custom
+        // property), or a first style; a forced `inherit` reads anything.
+        const bool firstStyle = elem->computedStyle().empty();
+        const bool pseudoInputs = firstStyle || force || selDirty || selfMatchDirty || hoverResolve || focusResolve ||
+                                  change.inherited || displayFlipped || !keyable ||
+                                  elem->computedStyle().varsForChildren() != computed.varsForChildren();
+        if (pseudoInputs) pseudoRestyled_.push_back(elem);
         elem->setComputedStyle(std::move(computed));
         // The style is its key's exactly unless an animation or transition
         // laid a value over it (or holds one back): then it carries no key, so
@@ -782,9 +798,10 @@ void Document::resolveStylesRecursive(Element* elem,
         // ::before / ::after generated content is resolved in a separate pass
         // (resolveGeneratedContent) once all styles are known — counter() and
         // the quote keywords depend on scopes and nesting that only make sense
-        // in tree order. Note this element for that pass: its pseudo-elements
-        // are the only ones that can have changed, since a pseudo's rules are
-        // matched against its originating element and inherit from its style.
+        // in tree order. Note this element for that pass (pseudoRestyled_
+        // above, when its pseudos' inputs moved): its pseudo-elements are the
+        // only ones that can have changed, since a pseudo's rules are matched
+        // against its originating element and inherit from its style.
         restyled_.push_back(elem);
 
         elem->clearDirty();

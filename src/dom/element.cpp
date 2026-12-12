@@ -800,9 +800,16 @@ void Element::markHoverScopeDirty() {
 }
 
 void Element::markStyleDirty() {
-    // Inline style is not a selector input, so selectorDirty_ stays put: no
-    // descendant's rule set can change because of this write, and only the
-    // inherited values this element hands down can reach them.
+    // selectorDirty_ stays put: no descendant's rule set can change because of
+    // this, and only the inherited values this element hands down can reach
+    // them. What the element itself matches can.
+    selfMatchDirty_ = true;
+    markInlineStyleDirty();
+}
+
+void Element::markInlineStyleDirty() {
+    // Inline style is not a selector input at all: neither the subtree's
+    // matches nor this element's move.
     dirty_ = true;
     notePathDirty(true, false);
     if (document_) {

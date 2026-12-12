@@ -96,7 +96,7 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
         // function of the DOM alone (a display:none element still gets a layout
         // node, which layout zero-sizes), so a display change is a style change
         // like any other and the diff promotes it.
-        owner_->markStyleDirty();
+        owner_->markInlineStyleDirty();
     }
 }
 
@@ -105,7 +105,7 @@ void StyleProxy::removeProperty(const std::string& name) {
     StyleAttrNoticeGuard notice(owner_, *this);
     properties_.erase(name);
     invalidateCssText();
-    if (owner_) owner_->markStyleDirty();   // see setProperty
+    if (owner_) owner_->markInlineStyleDirty();   // see setProperty
 }
 
 const std::string& StyleProxy::cssText() const {
@@ -168,7 +168,7 @@ void StyleProxy::setCssText(const std::string& text) {
         }
     }
 
-    if (owner_) owner_->markStyleDirty();   // see setProperty
+    if (owner_) owner_->markInlineStyleDirty();   // see setProperty
 }
 
 std::string StyleProxy::camelToKebab(const std::string& camel) {

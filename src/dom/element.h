@@ -202,12 +202,22 @@ public:
     // Like markDirty(), but only requests a re-record (paint), not a full
     // re-layout — used by the hover restyle. See Document::markPaintDirty.
     void markPaintDirty();
-    // An inline-style write. Paint-dirty like markPaintDirty(), but it does NOT
-    // set selectorDirty_: inline style is not a selector input, so no descendant
-    // can start or stop matching a rule because of it. Descendants are re-resolved
-    // only if this element's *inherited* values actually changed — which is what
-    // keeps `container.style.opacity = x` off the whole subtree's restyle bill.
+    // This element re-matches and re-resolves; its descendants only if an
+    // inherited value it hands down changed. Paint-dirty like markPaintDirty(),
+    // but it does NOT set selectorDirty_ (the subtree's re-match): the callers
+    // are changes no descendant's rule can read, a class no rule names in an
+    // ancestor position, its own :hover / :focus flipping, a :has() re-match.
     void markStyleDirty();
+    // An inline-style write: markStyleDirty(), but nothing the element matches
+    // moved either (inline style is not a selector input). Its ::before and
+    // ::after keep their rules, so they re-resolve only if an inherited value
+    // changed (Document::pseudoRestyled_) — which keeps `marker.style.left = x`
+    // a frame off the generated-content bill, and `container.style.opacity = x`
+    // off the whole subtree's restyle bill.
+    void markInlineStyleDirty();
+    // What this element matches may have changed (anything markStyleDirty()
+    // stands for but an inline-style write). Read once per resolve.
+    bool takeSelfMatchDirty() { bool d = selfMatchDirty_; selfMatchDirty_ = false; return d; }
     // A selector input of this element changed that a rule reads before a
     // sibling combinator (`.a.on + .b`): its later siblings, and what is below
     // them, re-match (markPaintDirty on each).
@@ -759,6 +769,7 @@ private:
     bool dirty_ = false;
     bool layoutDirty_ = false;
     bool selectorDirty_ = true;
+    bool selfMatchDirty_ = false;
     bool hoverScopeDirty_ = false;
     bool structureDirty_ = false;
     bool childListDirty_ = false;

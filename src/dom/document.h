@@ -769,6 +769,12 @@ private:
     // Elements whose style was re-resolved by the current resolveStyles() pass.
     // Rebuilt every pass; never read outside one, so the pointers can't dangle.
     std::vector<Element*> restyled_;
+    // The ones among them whose ::before / ::after can have changed. A pseudo's
+    // style comes from the rules its originating element matches for it and
+    // from what it inherits from that element, so a re-resolve that moved no
+    // selector input and no inherited value (an inline left/top/transform
+    // write, the common per-frame one) leaves it as it is.
+    std::vector<Element*> pseudoRestyled_;
 
     // Sticky: some element in this document generates content whose value comes
     // from a counter scope or the quote-nesting depth. Set when such a value is

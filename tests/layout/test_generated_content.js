@@ -79,6 +79,34 @@ flush();
 assert(w('e') === off,
        ':hover::before goes away again (' + on + ' -> ' + w('e') + ', want ' + off + ')');
 
+// --- an inline-style write keeps the pseudo; a class or inherited change doesn't
+// A marker moved every frame by style.left draws its glyph with a ::before: the
+// move matches no new rule and hands down no new inherited value, so its pseudo
+// is not resolved again. A class it is toggled by, or an inherited value set
+// inline (font-size), still reaches it. (Before the counters below: a document
+// that uses counters walks all its pseudos every pass from then on.)
+style.textContent += `
+  .mark { position: absolute; left: 0; top: 0; }
+  .mark::before { content: "XX"; }
+  .mark.long::before { content: "XXXXXXXXXXXXXXXX"; }
+`;
+root.innerHTML = '<span id="m" class="mark">t</span>';
+flush();
+const m = document.getElementById('m');
+const before = perf.stats().pseudoResolves;
+for (let i = 1; i <= 5; i++) { m.style.left = (i * 10) + 'px'; m.style.transform = 'translateY(' + i + 'px)'; flush(); }
+assert(perf.stats().pseudoResolves === before,
+       'an inline move resolves no pseudo (' + (perf.stats().pseudoResolves - before) + ' resolved)');
+assert(m.getBoundingClientRect().left > 40, 'the inline move itself landed');
+const shortW = w('m');
+m.classList.add('long');
+flush();
+assert(w('m') > shortW + 50, 'a class toggle still re-resolves the ::before (' + shortW + ' -> ' + w('m') + ')');
+const longW = w('m');
+m.style.fontSize = '32px';
+flush();
+assert(w('m') > longW * 1.5, 'an inherited value set inline reaches the ::before (' + longW + ' -> ' + w('m') + ')');
+
 // --- counters still count, in document order ------------------------------
 // The whole reason the full walk survives. Each <li> shrink-wraps, so its width
 // is marker + text: the tenth is "10. t" and the first is "1. t". A per-element
@@ -110,4 +138,4 @@ assert(w('o2') > w('o1') + 50,
 assert(w('o3') > w('o1') + 50,
        ':after with one colon generates content (' + w('o1') + ' -> ' + w('o3') + ')');
 
-console.log('PASS: generated content — literal, attr(), hover, counters, quotes, one-colon');
+console.log('PASS: generated content — literal, attr(), hover, counters, quotes, one-colon, inline moves');
