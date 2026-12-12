@@ -16,6 +16,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -59,6 +60,23 @@ VkDeviceAddress alignUp(VkDeviceAddress addr, VkDeviceSize align) {
     return (addr + align - 1) & ~(align - 1);
 }
 
+bool isGlassLikeName(const std::string& name) {
+    if (name.empty()) return false;
+    std::string lower;
+    lower.reserve(name.size());
+    for (char c : name) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    return lower.find("glass") != std::string::npos ||
+           lower.find("window") != std::string::npos ||
+           lower.find("pane") != std::string::npos ||
+           lower.find("glazing") != std::string::npos ||
+           lower.find("skylight") != std::string::npos;
+}
+
+uint32_t packRtMeta3(uint32_t vcolMode, float transmission, uint32_t nodeId) {
+    const uint32_t tb = static_cast<uint32_t>(std::clamp(transmission, 0.0f, 1.0f) * 255.0f + 0.5f);
+    return (vcolMode & 3u) | ((tb & 0xFFu) << 2u) | ((nodeId & 0x3FFFFFu) << 10u);
+}
+
 void writeBufOrDummy(SceneVkDescriptorWriter& w, uint32_t binding, const SceneVkBuffer& buf,
                      const SceneVkBuffer& dummy) {
     const SceneVkBuffer& chosen = buf.isValid() ? buf : dummy;
@@ -90,7 +108,7 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
         return true;
     }
 
-    if (!setupBlasPipelines(gpu) || !setupHookAndInstancePipelines(gpu)) {
+    if (!setupBlasPipelines(gpu) || !setupHookAndInstancePipelines(gpu) || !setupQueryPipelines(gpu)) {
         LOG_WARN("SceneRayWorld: failed to create RT bake pipelines; disabling RT");
         cleanup(gpu);
         available_ = false;
@@ -145,6 +163,7 @@ void SceneRayWorld::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyBuffer(cacheBuf_);
     gpu.allocator.destroyBuffer(dummySsbo_);
     gpu.allocator.destroyImage(atlasImg_);
+    cleanupQueryPipelines(gpu);
     cleanupHookAndInstancePipelines(gpu);
     cleanupBlasPipelines(gpu);
     if (rtSetLayout_) {
@@ -161,6 +180,10 @@ void SceneRayWorld::cleanup(SceneGpu& gpu) {
 
 void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
     for (uint32_t id : ids) {
+        if (id == primaryVoxelNodeId_) {
+            persistentRtReady_ = false;
+            primaryVoxelNodeId_ = 0;
+        }
         if (auto it = dynamicBlas_.find(id); it != dynamicBlas_.end()) {
             destroyAsDeferred(gpu, it->second.as, it->second.storage);
             gpu.allocator.destroyBuffer(it->second.bakedVerts);
@@ -235,7 +258,13 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         g.meta[0] = triOffset;
         g.meta[1] = flags | (kGeomTriangle << 16u);
         g.meta[2] = floatToBits(draw.push.pbrParams[2]);
-        g.meta[3] = bakedFragColor ? 1u : ((drawFlags >> 10u) & 3u);  // vertexColorMode
+        const uint32_t vcm = bakedFragColor ? 1u : ((drawFlags >> 10u) & 3u);
+        float trans = 0.0f;
+        if (draw.push.baseColor[3] < 0.92f) trans = 0.45f;
+        if (node && isGlassLikeName(node->name())) trans = std::max(trans, 0.45f);
+        if (instNode && isGlassLikeName(instNode->name())) trans = std::max(trans, 0.45f);
+        if ((flags & kFlagLeaf) != 0u) trans = std::max(trans, 0.35f);
+        g.meta[3] = packRtMeta3(vcm, trans, draw.nodeId);
         return g;
     };
 
@@ -372,12 +401,13 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     // 2. Gather VoxelWorldNode regions into procedural AABB BLAS + TLAS instances.
     VkDescriptorBufferInfo voxelRegsInfo{dummySsbo_.buffer, 0, dummySsbo_.size};
     const PassVoxelDag::GpuPool* voxelPool = nullptr;
+    const double eyeWorld[3] = {
+        frame.view.origin[0] + static_cast<double>(frame.view.eye.x),
+        frame.view.origin[1] + static_cast<double>(frame.view.eye.y),
+        frame.view.origin[2] + static_cast<double>(frame.view.eye.z),
+    };
     if (primaryVoxelWorld && instances.size() < kMaxTlasInstances) {
-        const double eye[3] = {
-            frame.view.origin[0] + static_cast<double>(frame.view.eye.x),
-            frame.view.origin[1] + static_cast<double>(frame.view.eye.y),
-            frame.view.origin[2] + static_cast<double>(frame.view.eye.z),
-        };
+        const double (&eye)[3] = eyeWorld;
         std::vector<GpuVoxelRegion> gpuRegs;
         std::vector<VkAabbPositionsKHR> aabbs;
         gpuRegs.reserve(primaryVoxelWorld->regions().size());
@@ -405,8 +435,20 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             aabbs.push_back({bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2]});
         }
         if (!aabbs.empty() && buildVoxelAabbBlas(frame.gpu, cmd, aabbs)) {
-            voxelRegsInfo = frame.gpu.device.frameStorage(
-                gpuRegs.data(), static_cast<VkDeviceSize>(gpuRegs.size() * sizeof(GpuVoxelRegion)));
+            const VkDeviceSize regBytes = static_cast<VkDeviceSize>(gpuRegs.size() * sizeof(GpuVoxelRegion));
+            if (ensurePersistentVoxelRegs(frame.gpu, regBytes)) {
+                render::UploadSlice rSlice = frame.gpu.device.frameUpload(regBytes, 16);
+                if (rSlice) {
+                    std::memcpy(rSlice.mapped, gpuRegs.data(), static_cast<size_t>(regBytes));
+                    VkBufferCopy rc{rSlice.offset, 0, regBytes};
+                    vkCmdCopyBuffer(cmd, rSlice.buffer, voxelRegsBuf_.buffer, 1, &rc);
+                    render::cmdBufferBarrier(cmd, voxelRegsBuf_.buffer, 0, regBytes,
+                                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                             VK_ACCESS_SHADER_READ_BIT);
+                    voxelRegsInfo = {voxelRegsBuf_.buffer, 0, regBytes};
+                }
+            }
             voxelPool = &voxelDag.syncNodePool(frame.gpu, primaryVoxelWorld->id(), *primaryVoxelWorld);
             // Each region gets a TLAS instance pointing to voxelBlas_ (or 1 instance per AABB).
             // Since voxelBlas_ holds N AABBs in one geometry, a single identity TLAS instance
@@ -419,6 +461,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             RtGeomGpu vg{};
             vg.meta[0] = 0u;
             vg.meta[1] = (kGeomVoxelAabb << 16u);
+            vg.meta[3] = packRtMeta3(0u, 0.0f, primaryVoxelWorld->id());
             geoms.push_back(vg);
 
             VkAccelerationStructureInstanceKHR inst{};
@@ -440,18 +483,27 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         return;
     }
 
-    // 3. Prepare TLAS instance buffer + RtGeom SSBO (GPU compute merge when GPU-driven instances exist).
+    // 3. Prepare persistent TLAS instance buffer + RtGeom SSBO (so persistentRtSet_ stays valid across frames).
     VkDeviceAddress tlasInstAddr = 0;
     VkDescriptorBufferInfo geomInfo{};
+    if (!ensureGpuTlasBuffers(frame.gpu, instCount)) return;
     if (gpuBatches.empty()) {
         const VkDeviceSize instBytes =
             static_cast<VkDeviceSize>(cpuCount * sizeof(VkAccelerationStructureInstanceKHR));
         render::UploadSlice instSlice = frame.gpu.device.frameUpload(instBytes, 16);
-        if (!instSlice) return;
+        const VkDeviceSize geomBytes = static_cast<VkDeviceSize>(geoms.size() * sizeof(RtGeomGpu));
+        render::UploadSlice geomSlice = frame.gpu.device.frameUpload(geomBytes, 16);
+        if (!instSlice || !geomSlice) return;
         std::memcpy(instSlice.mapped, instances.data(), static_cast<size_t>(instBytes));
+        std::memcpy(geomSlice.mapped, geoms.data(), static_cast<size_t>(geomBytes));
         tlasInstAddr = bufferAddress(instSlice.buffer) + instSlice.offset;
-        geomInfo = frame.gpu.device.frameStorage(geoms.data(), static_cast<VkDeviceSize>(geoms.size() * sizeof(RtGeomGpu)));
-        if (!geomInfo.buffer) return;
+        VkBufferCopy gc{geomSlice.offset, 0, geomBytes};
+        vkCmdCopyBuffer(cmd, geomSlice.buffer, rtGeomBuf_.buffer, 1, &gc);
+        render::cmdBufferBarrier(cmd, rtGeomBuf_.buffer, 0, geomBytes,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_SHADER_READ_BIT);
+        geomInfo = {rtGeomBuf_.buffer, 0, geomBytes};
     } else {
         if (!ensureGpuTlasBuffers(frame.gpu, instCount)) return;
         if (cpuCount > 0) {
@@ -580,6 +632,13 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     }
     w.updateSet(dev, set);
     frame.rtSet = set;
+
+    // Update persistent RT set for between-frame `scene.raycastBatch` queries and
+    // run any queued zero-stall async acoustic ray batch inside this frame's command buffer.
+    updatePersistentRtSet(frame.gpu, geomInfo.buffer, geomInfo.range,
+                          voxelRegsInfo.buffer, voxelRegsInfo.range,
+                          voxelPool, eyeWorld, primaryVoxelWorld ? primaryVoxelWorld->id() : 0u);
+    recordAsyncRays(frame, cmd, set, eyeWorld);
 
     if ((frameSerial_ & 63u) == 0u) pruneUnusedBlas(frame.gpu, frameSerial_);
 }

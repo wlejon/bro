@@ -1243,6 +1243,31 @@ class SceneGraph {
   raycast(origin, direction, maxDist) {}
 
   /**
+   * Casts `N` world-space rays in one batch against the live hardware
+   * `SceneRayWorld` TLAS (including static meshes, skinned meshes, GPU
+   * `setVertexBuffer` dynamic BLASes, CPU and zero-copy GPU `setInstanceRows`
+   * + `setInstanceCountBuffer` instanced meshes, `.bk` vertex-displaced hooks,
+   * alpha-cutout proxy textures, and carved `VoxelWorldNode` SVDAG geometry).
+   * Falls back to CPU scene + SVDAG traversal when hardware ray queries are
+   * unavailable (`--no-gpu`, `BRO_RAY_QUERY=0`, or before the first render).
+   *
+   * Writes 9 numbers per ray:
+   *   `[distance (-1 if miss), px, py, pz, nx, ny, nz, nodeId (0 if miss), transmission]`
+   *
+   * When `out` (`Float32Array`, `Float64Array`, or `KernelBuffer` of length
+   * `>= 9 * N`) is supplied, writes in place and returns the hit count. When
+   * `out` is omitted or null, returns a new `Float32Array(9 * N)`.
+   *
+   * @param {Float32Array|Float64Array|number[]} origins     `3 * N` ray origins
+   * @param {Float32Array|Float64Array|number[]} directions  `3 * N` ray directions
+   * @param {number|Float32Array|Float64Array|number[]} [maxDistance=1000]
+   * @param {Float32Array|Float64Array|object|null} [out]
+   * @param {{mask?: number, cpu?: boolean}} [options]
+   * @returns {Float32Array|number}
+   */
+  raycastBatch(origins, directions, maxDistance, out, options) {}
+
+  /**
    * World-space pick ray through a canvas-local pixel. `x`/`y` are CSS
    * pixels relative to the canvas content box (top-left origin), e.g.
    * `ev.clientX - canvas.getBoundingClientRect().left`. Works for every

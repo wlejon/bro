@@ -46,6 +46,8 @@ pub struct RtHit {
     metallic: f32,
     flags: u32,
     front_face: bool,
+    node_id: u32,
+    transmission: f32,
 }
 
 pub fn no_hit() -> RtHit {
@@ -60,6 +62,8 @@ pub fn no_hit() -> RtHit {
         metallic: 0.0,
         flags: 0u,
         front_face: true,
+        node_id: 0u,
+        transmission: 0.0,
     };
 }
 
@@ -234,8 +238,14 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
     let t = rq.committed_t();
     let pos = origin + dir * t;
 
+    let node_id = g.meta.w >> 10u;
+    let base_trans = ((g.meta.w >> 2u) & 0xFFu) as f32 * (1.0 / 255.0);
+
     if ctype == COMMITTED_GENERATED_HIT {
         let vn = normalize(select(dot(vox_hit.normal, dir) > 0.0, -vox_hit.normal, vox_hit.normal));
+        let ri = g.meta.x + rq.committed_primitive_index();
+        let rflags = bitcast<u32>(v_regions[(ri * 8u + 4u) as i32].z);
+        let vtrans = select((rflags & 8u) != 0u, max(base_trans, 0.65), base_trans);
         return RtHit {
             hit: true,
             t: t,
@@ -247,6 +257,8 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
             metallic: 0.0,
             flags: flags,
             front_face: true,
+            node_id: node_id,
+            transmission: vtrans,
         };
     }
 
@@ -279,7 +291,7 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
         let tex = atlas.sample_lod(auv, 0.0).xyz;
         albedo *= tex * tex; // approximate sRGB->linear for proxy atlas
     }
-    let vcm = g.meta.w;
+    let vcm = g.meta.w & 3u;
     if vcm != 0u {
         let vc = unpack_rgba8(tri.uv_col.z).xyz;
         albedo = select(vcm == 1u, vc, albedo * vc);
@@ -296,6 +308,8 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
         metallic: g.emissive_metal.w,
         flags: flags,
         front_face: ff,
+        node_id: node_id,
+        transmission: base_trans,
     };
 }
 

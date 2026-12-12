@@ -7,6 +7,7 @@
 #include "bronze_host/host_values.h"
 #include "engine/engine.h"
 #include "scene/debug_views.h"
+#include "scene/nodes/voxel_world_node.h"
 #include "engine/scene_audio_sync.h"
 #include "util/asset_path.h"
 #include <bromesh/analysis/raycast.h>
@@ -724,6 +725,16 @@ Value sgRaycast(Value self, std::span<const Value> a) {
                     closestInstance = static_cast<int32_t>(i);
                 }
             }
+        } else if (node->type() == scene::SceneNode::Type::VoxelWorld) {
+            auto* vw = static_cast<scene::VoxelWorldNode*>(node);
+            scene::VoxelWorldNode::VoxelRayHit vh;
+            if (vw->raycast(o, d, closestDist, vh) && vh.distance < closestDist) {
+                closestDist = vh.distance;
+                closestWorldPoint = {vh.point[0], vh.point[1], vh.point[2]};
+                closestWorldNormal = {vh.normal[0], vh.normal[1], vh.normal[2]};
+                closestNode = vw;
+                closestInstance = -1;
+            }
         }
     });
 
@@ -921,6 +932,7 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("addEventListener", 2, sgAddEventListener);
     sg.rawMethod("removeEventListener", 2, sgRemoveEventListener);
     sg.rawMethod("raycast", 3, sgRaycast);
+    sg.rawMethod("raycastBatch", 3, sgRaycastBatch);
     sg.rawMethod("unprojectLocal", 2, sgUnprojectLocal);
     sg.rawMethod("projectLocal", 3, sgProjectLocal);
 

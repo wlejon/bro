@@ -2885,6 +2885,7 @@ declare class SceneGraph {
   profileShaders(...args: any[]): any;
   projectLocal(...args: any[]): any;
   raycast(...args: any[]): any;
+  raycastBatch(...args: any[]): any;
   recordInspect(...args: any[]): any;
   reloadShaders(...args: any[]): any;
   removeEventListener(...args: any[]): any;

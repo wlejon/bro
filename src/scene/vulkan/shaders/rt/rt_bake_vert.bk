@@ -215,5 +215,10 @@ fn rt_emit_gpu_instances(
         g.base_color_rough.z * col.z,
         g.base_color_rough.w
     );
+    if col.w < 0.92 {
+        let old_tb = (g.meta.w >> 2u) & 0xFFu;
+        let new_tb = old_tb > 115u ? old_tb : 115u;
+        g.meta.w = (g.meta.w & ~(0xFFu << 2u)) | (new_tb << 2u);
+    }
     dst_geoms[out_idx as i32] = g;
 }

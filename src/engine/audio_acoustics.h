@@ -1,5 +1,8 @@
 #pragma once
 
+#include "scene/rt_query_types.h"
+
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -91,7 +94,37 @@ private:
         float diffractionDeltaM = 0.0f;
     };
 
+    struct GpuTargetCache {
+        std::array<AcousticRayHit, 4> aperture{};
+        std::array<AcousticRayHit, 16> bypass{};
+        std::array<AcousticRayHit, 6> refl{};
+        float apexes[8][3] = {};
+        float lPos[3] = {};
+        float pos[3] = {};
+        float dist = 0.0f;
+        float margin = 0.08f;
+        bool valid = false;
+    };
+    struct PendingGpuTarget {
+        uint64_t key = 0;
+        int rayOffset = 0;
+        float apexes[8][3] = {};
+        float lPos[3] = {};
+        float pos[3] = {};
+        float dist = 0.0f;
+        float margin = 0.08f;
+    };
+    struct PendingGpuBatch {
+        uint64_t batchId = 0;
+        std::vector<PendingGpuTarget> targets;
+    };
+
     AcousticRayHit raycastOccupancy(const float origin[3], const float dir[3], float maxDist) const;
+    AcousticRayHit raycastDynAndOcc(const WorldAudio& worldAudio, const float origin[3],
+                                    const float dir[3], float maxDist) const;
+    void pollGpuAcoustics();
+    void queueGpuAcoustics(const WorldAudio& worldAudio, broaudio::Engine* audio,
+                           const float lPos[3], float maxR);
     void updateEnvironment(const WorldAudio& worldAudio, float dtSec, int& raysUsed);
 
     AcousticsConfig cfg_;
@@ -102,6 +135,10 @@ private:
     size_t rrCursor_ = 0;
     float smoothedReverbSend_ = 0.06f;
     bool envInitialized_ = false;
+    bool gpuEnvReady_ = false;
+    std::array<AcousticRayHit, 8> gpuEnvHits_{};
+    std::unordered_map<uint64_t, GpuTargetCache> gpuTargetHits_;
+    std::vector<PendingGpuBatch> pendingGpuBatches_;
 };
 
 } // namespace bro::engine

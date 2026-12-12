@@ -6,6 +6,7 @@
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
 #include "scene/scene_graph.h"
+#include "scene/scene_renderer.h"
 
 #include <broaudio/engine.h>
 #include <broaudio/spatial/spatial_chain.h>
@@ -191,46 +192,14 @@ void raycastSceneNode(scene::SceneNode* node,
         }
     } else if (node->type() == scene::SceneNode::Type::VoxelWorld) {
         auto* vw = static_cast<scene::VoxelWorldNode*>(node);
-        for (const auto& reg : vw->regions()) {
-            if ((reg.flags & scene::kVoxelRegionEnabled) == 0) continue;
-            if (reg.rootNode == bromesh::kDagNullNode) continue;
-            const float ext = reg.extent();
-            if (!(ext > 1e-4f)) continue;
-            double orgW[3];
-            reg.originWorld(orgW);
-            const bromath::Vec3 relO{
-                static_cast<float>(o.x - orgW[0]),
-                static_cast<float>(o.y - orgW[1]),
-                static_cast<float>(o.z - orgW[2]),
-            };
-            const bromath::Vec3 rAxis{reg.right[0], reg.right[1], reg.right[2]};
-            const bromath::Vec3 uAxis{reg.up[0], reg.up[1], reg.up[2]};
-            const bromath::Vec3 fAxis{reg.forward[0], reg.forward[1], reg.forward[2]};
-            const bromath::Vec3 lo{bromath::vdot(relO, rAxis), bromath::vdot(relO, uAxis), bromath::vdot(relO, fAxis)};
-            const bromath::Vec3 ld{bromath::vdot(d, rAxis), bromath::vdot(d, uAxis), bromath::vdot(d, fAxis)};
-
-            const bool hasContent = reg.contentMin[0] <= reg.contentMax[0] &&
-                                    reg.contentMin[1] <= reg.contentMax[1] &&
-                                    reg.contentMin[2] <= reg.contentMax[2];
-            const bromath::Vec3 bmin = hasContent
-                                           ? bromath::Vec3{reg.contentMin[0] * ext, reg.contentMin[1] * ext, reg.contentMin[2] * ext}
-                                           : bromath::Vec3{0.0f, 0.0f, 0.0f};
-            const bromath::Vec3 bmax = hasContent
-                                           ? bromath::Vec3{reg.contentMax[0] * ext, reg.contentMax[1] * ext, reg.contentMax[2] * ext}
-                                           : bromath::Vec3{ext, ext, ext};
-            float hitT = 0.0f;
-            bromath::Vec3 hitN{};
-            if (raycastAabbSlab(lo, ld, bmin, bmax, bestDist, hitT, hitN)) {
-                bestDist = hitT;
-                bromath::Vec3 wn = rAxis * hitN.x + uAxis * hitN.y + fAxis * hitN.z;
-                const float nlen = bromath::vlen(wn);
-                if (nlen > 1e-5f) wn = wn * (1.0f / nlen);
-                bestNormal[0] = wn.x;
-                bestNormal[1] = wn.y;
-                bestNormal[2] = wn.z;
-                bestTransmission = (reg.flags & scene::kVoxelRegionFoliage) ? 0.65f : 0.0f;
-                anyHit = true;
-            }
+        scene::VoxelWorldNode::VoxelRayHit vh;
+        if (vw->raycast(o, d, bestDist, vh) && vh.distance > 1e-3f && vh.distance < bestDist) {
+            bestDist = vh.distance;
+            bestNormal[0] = vh.normal[0];
+            bestNormal[1] = vh.normal[1];
+            bestNormal[2] = vh.normal[2];
+            bestTransmission = vh.transmission;
+            anyHit = true;
         }
     }
     for (auto* child : node->children()) {
@@ -255,6 +224,9 @@ void WorldAcoustics::reset() {
     rrCursor_ = 0;
     smoothedReverbSend_ = 0.06f;
     envInitialized_ = false;
+    gpuEnvReady_ = false;
+    gpuTargetHits_.clear();
+    pendingGpuBatches_.clear();
     stats_ = AcousticsStats{};
 }
 
@@ -387,6 +359,198 @@ AcousticRayHit WorldAcoustics::raycast(const WorldAudio& worldAudio,
     return best;
 }
 
+AcousticRayHit WorldAcoustics::raycastDynAndOcc(const WorldAudio& worldAudio,
+                                                const float origin[3],
+                                                const float dir[3],
+                                                float maxDist) const {
+    AcousticRayHit best;
+    best.distance = maxDist;
+
+    for (dynamics::World* w : worldAudio.dynamicsBridge().boundWorlds()) {
+        const auto h = w->raycast(origin, dir, best.distance, ~0u);
+        if (h.hit && h.distance > 1e-3f && h.distance < best.distance) {
+            best.hit = true;
+            best.distance = h.distance;
+            best.normal[0] = h.normal[0];
+            best.normal[1] = h.normal[1];
+            best.normal[2] = h.normal[2];
+            best.transmission = 0.0f;
+        }
+    }
+    if (grid_.valid()) {
+        const auto gh = raycastOccupancy(origin, dir, best.distance);
+        if (gh.hit && gh.distance > 1e-3f && gh.distance < best.distance) {
+            best = gh;
+        }
+    }
+    return best;
+}
+
+void WorldAcoustics::pollGpuAcoustics() {
+    scene::SceneGraph* g = SceneAudioSync::activeSceneGraph();
+    if (!g || !g->renderer().hasGpuRayWorld()) {
+        gpuEnvReady_ = false;
+        gpuTargetHits_.clear();
+        pendingGpuBatches_.clear();
+        return;
+    }
+    uint64_t doneBatchId = 0;
+    std::vector<scene::RtRayQueryHit> hits;
+    if (!g->renderer().pollAsyncRays(doneBatchId, hits)) return;
+
+    auto it = std::find_if(pendingGpuBatches_.begin(), pendingGpuBatches_.end(),
+                           [doneBatchId](const PendingGpuBatch& b) { return b.batchId == doneBatchId; });
+    if (it == pendingGpuBatches_.end()) return;
+
+    auto toAcoustic = [](const scene::RtRayQueryHit& rh) -> AcousticRayHit {
+        AcousticRayHit out;
+        if (rh.hit && rh.distance > 1e-3f) {
+            out.hit = true;
+            out.distance = rh.distance;
+            out.normal[0] = rh.normal[0];
+            out.normal[1] = rh.normal[1];
+            out.normal[2] = rh.normal[2];
+            out.transmission = rh.transmission;
+        }
+        return out;
+    };
+
+    if (hits.size() >= 8) {
+        for (int i = 0; i < 8; ++i) gpuEnvHits_[static_cast<size_t>(i)] = toAcoustic(hits[static_cast<size_t>(i)]);
+        gpuEnvReady_ = true;
+    }
+    for (const PendingGpuTarget& pt : it->targets) {
+        if (pt.rayOffset + 26 > static_cast<int>(hits.size())) continue;
+        GpuTargetCache& c = gpuTargetHits_[pt.key];
+        for (int r = 0; r < 4; ++r) c.aperture[r] = toAcoustic(hits[static_cast<size_t>(pt.rayOffset + r)]);
+        for (int r = 0; r < 16; ++r) c.bypass[r] = toAcoustic(hits[static_cast<size_t>(pt.rayOffset + 4 + r)]);
+        for (int r = 0; r < 6; ++r) c.refl[r] = toAcoustic(hits[static_cast<size_t>(pt.rayOffset + 20 + r)]);
+        std::memcpy(c.apexes, pt.apexes, sizeof(c.apexes));
+        std::memcpy(c.lPos, pt.lPos, sizeof(c.lPos));
+        std::memcpy(c.pos, pt.pos, sizeof(c.pos));
+        c.dist = pt.dist;
+        c.margin = pt.margin;
+        c.valid = true;
+    }
+    pendingGpuBatches_.erase(
+        std::remove_if(pendingGpuBatches_.begin(), pendingGpuBatches_.end(),
+                       [doneBatchId](const PendingGpuBatch& b) { return b.batchId <= doneBatchId; }),
+        pendingGpuBatches_.end());
+}
+
+void WorldAcoustics::queueGpuAcoustics(const WorldAudio& worldAudio, broaudio::Engine* audio,
+                                       const float lPos[3], float maxR) {
+    scene::SceneGraph* g = SceneAudioSync::activeSceneGraph();
+    if (!g || !g->renderer().hasGpuRayWorld()) return;
+
+    static constexpr float kEnvDirs[8][3] = {
+        {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
+        {0.0f, 0.0f, -1.0f}, {0.70710678f, 0.0f, 0.70710678f},
+        {-0.70710678f, 0.0f, 0.70710678f}, {0.70710678f, 0.0f, -0.70710678f},
+    };
+    static constexpr float kReflDirs[6][3] = {
+        {0.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+        {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f},
+    };
+
+    std::vector<scene::RtRayQueryDesc> rays;
+    rays.reserve(256);
+    auto pushRay = [&](const float o[3], const float d[3], float tmax) {
+        scene::RtRayQueryDesc r;
+        r.origin[0] = o[0]; r.origin[1] = o[1]; r.origin[2] = o[2];
+        r.dir[0] = d[0]; r.dir[1] = d[1]; r.dir[2] = d[2];
+        r.tmin = 1e-3f;
+        r.tmax = tmax > 1e-3f ? tmax : 0.0f;
+        rays.push_back(r);
+    };
+
+    for (int i = 0; i < 8; ++i) pushRay(lPos, kEnvDirs[i], i == 0 ? 30.0f : 45.0f);
+
+    PendingGpuBatch batch;
+    auto addTarget = [&](uint64_t key, const float pos[3], float sizeMetres) {
+        if (batch.targets.size() >= 8) return;
+        PendingGpuTarget pt;
+        pt.key = key;
+        pt.rayOffset = static_cast<int>(rays.size());
+        std::memcpy(pt.lPos, lPos, sizeof(pt.lPos));
+        std::memcpy(pt.pos, pos, sizeof(pt.pos));
+
+        float toEmit[3] = {pos[0] - lPos[0], pos[1] - lPos[1], pos[2] - lPos[2]};
+        const float dist = norm3(toEmit);
+        pt.dist = dist;
+        const float margin = std::clamp(0.35f * sizeMetres + 0.08f, 0.08f, std::min(1.5f, dist * 0.35f));
+        pt.margin = margin;
+
+        float refUp[3] = {0.0f, 1.0f, 0.0f};
+        if (std::fabs(dot3(toEmit, refUp)) > 0.92f) { refUp[0] = 1.0f; refUp[1] = 0.0f; }
+        float tangU[3], tangV[3];
+        cross3(toEmit, refUp, tangU); norm3(tangU);
+        cross3(tangU, toEmit, tangV); norm3(tangV);
+
+        const float ap = std::clamp(0.45f * sizeMetres, 0.15f, 1.8f);
+        const float offsets[4][2] = {{0.0f, 0.0f}, {ap, 0.0f}, {-0.5f * ap, 0.866f * ap}, {-0.5f * ap, -0.866f * ap}};
+        for (int r = 0; r < 4; ++r) {
+            float aim[3] = {
+                pos[0] + tangU[0] * offsets[r][0] + tangV[0] * offsets[r][1] - lPos[0],
+                pos[1] + tangU[1] * offsets[r][0] + tangV[1] * offsets[r][1] - lPos[1],
+                pos[2] + tangU[2] * offsets[r][0] + tangV[2] * offsets[r][1] - lPos[2],
+            };
+            const float rDist = norm3(aim);
+            pushRay(lPos, aim, dist > 0.25f ? (rDist - margin) : 0.0f);
+        }
+
+        // 8 bypass diffraction apexes at mid-distance (4 near +-1.4m, 4 wider +-3.4m / overhead)
+        const float mid[3] = {
+            lPos[0] + toEmit[0] * (dist * 0.5f),
+            lPos[1] + toEmit[1] * (dist * 0.5f),
+            lPos[2] + toEmit[2] * (dist * 0.5f),
+        };
+        const float apx[8][3] = {
+            {mid[0] + tangU[0] *  1.4f, mid[1] + tangU[1] *  1.4f, mid[2] + tangU[2] *  1.4f},
+            {mid[0] + tangU[0] * -1.4f, mid[1] + tangU[1] * -1.4f, mid[2] + tangU[2] * -1.4f},
+            {mid[0] + tangV[0] *  1.4f, mid[1] + tangV[1] *  1.4f, mid[2] + tangV[2] *  1.4f},
+            {mid[0] + tangV[0] * -1.4f, mid[1] + tangV[1] * -1.4f, mid[2] + tangV[2] * -1.4f},
+            {mid[0] + tangU[0] *  3.4f, mid[1] + tangU[1] *  3.4f, mid[2] + tangU[2] *  3.4f},
+            {mid[0] + tangU[0] * -3.4f, mid[1] + tangU[1] * -3.4f, mid[2] + tangU[2] * -3.4f},
+            {mid[0] + tangV[0] *  3.4f, mid[1] + tangV[1] *  3.4f, mid[2] + tangV[2] *  3.4f},
+            {mid[0],                    mid[1] + 2.6f,             mid[2]},
+        };
+        std::memcpy(pt.apexes, apx, sizeof(pt.apexes));
+        for (int pi = 0; pi < 8; ++pi) {
+            float d1[3] = {apx[pi][0] - lPos[0], apx[pi][1] - lPos[1], apx[pi][2] - lPos[2]};
+            const float dLA = norm3(d1);
+            pushRay(lPos, d1, dist > 0.25f && dLA > 0.15f ? dLA : 0.0f);
+            float d2[3] = {pos[0] - apx[pi][0], pos[1] - apx[pi][1], pos[2] - apx[pi][2]};
+            const float dAS = norm3(d2);
+            pushRay(apx[pi], d2, dist > 0.25f && dAS > margin + 0.08f ? (dAS - margin) : 0.0f);
+        }
+        for (int p = 0; p < 6; ++p) pushRay(pos, kReflDirs[p], maxR);
+        batch.targets.push_back(pt);
+    };
+
+    const auto targets = worldAudio.voicedTargets();
+    std::unordered_set<int> owned;
+    for (const auto& t : targets) {
+        owned.insert(t.playbackId);
+        addTarget(static_cast<uint64_t>(t.emitterId), t.pos, t.sizeMetres);
+    }
+    if (audio) {
+        for (const auto& pb : audio->activeSpatialPlaybacks()) {
+            if (!pb.playing || owned.count(pb.instanceId) > 0 || SceneAudioSync::isPlaybackAttached(pb.instanceId)) {
+                continue;
+            }
+            addTarget(0x8000000000000000ull | static_cast<uint64_t>(static_cast<uint32_t>(pb.instanceId)),
+                      pb.pos, 0.6f);
+        }
+    }
+    const uint64_t bid = g->renderer().queueAsyncRays(rays, 1u);
+    if (bid != 0) {
+        batch.batchId = bid;
+        if (pendingGpuBatches_.size() >= 6) pendingGpuBatches_.erase(pendingGpuBatches_.begin());
+        pendingGpuBatches_.push_back(std::move(batch));
+    }
+}
+
 void WorldAcoustics::updateEnvironment(const WorldAudio& worldAudio, float dtSec, int& raysUsed) {
     float lPos[3], lFwd[3], lUp[3];
     worldAudio.listenerPose(lPos, lFwd, lUp);
@@ -402,13 +566,23 @@ void WorldAcoustics::updateEnvironment(const WorldAudio& worldAudio, float dtSec
         {-0.70710678f, 0.0f, 0.70710678f},
         {0.70710678f, 0.0f, -0.70710678f},
     };
-    const auto sky = raycast(worldAudio, lPos, kDirs[0], 30.0f);
+    auto envRay = [&](int idx, float maxD) -> AcousticRayHit {
+        if (gpuEnvReady_) {
+            AcousticRayHit best = gpuEnvHits_[static_cast<size_t>(idx)];
+            const float cap = best.hit ? std::min(best.distance, maxD) : maxD;
+            const auto extra = raycastDynAndOcc(worldAudio, lPos, kDirs[idx], cap);
+            if (extra.hit && (!best.hit || extra.distance < best.distance)) best = extra;
+            return best;
+        }
+        return raycast(worldAudio, lPos, kDirs[idx], maxD);
+    };
+    const auto sky = envRay(0, 30.0f);
     ++raysUsed;
     int nearWalls = 0;
     int closeWalls = 0;
     int cardinalClose = 0;
     for (int i = 1; i < 8; ++i) {
-        const auto h = raycast(worldAudio, lPos, kDirs[i], 45.0f);
+        const auto h = envRay(i, 45.0f);
         ++raysUsed;
         if (h.hit && h.distance < 25.0f) ++nearWalls;
         if (h.hit && h.distance < 18.0f) {
@@ -452,6 +626,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     stats_.raysCastLastFrame = 0;
     if (!cfg_.enabled || !audio) return;
 
+    pollGpuAcoustics();
+
     int raysUsed = 0;
     updateEnvironment(worldAudio, dtSec, raysUsed);
 
@@ -470,7 +646,11 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     const float effDt = dtSec > 1e-4f ? dtSec : (1.0f / 60.0f);
 
     // Shared 4-ray transmission-weighted aperture occlusion + Kurze-Anderson diffraction helper.
-    auto evalOcclusion = [&](const float pos[3], float sizeMetres, EmitterAcousticState& st) -> float {
+    auto evalOcclusion = [&](uint64_t gpuKey, const float pos[3], float sizeMetres, EmitterAcousticState& st) -> float {
+        const GpuTargetCache* gc = nullptr;
+        if (auto it = gpuTargetHits_.find(gpuKey); it != gpuTargetHits_.end() && it->second.valid) {
+            gc = &it->second;
+        }
         float toEmit[3] = {pos[0] - lPos[0], pos[1] - lPos[1], pos[2] - lPos[2]};
         const float dist = norm3(toEmit);
         float targetOcc = 0.0f;
@@ -503,7 +683,14 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 const float rDist = norm3(aim);
                 const float checkMax = rDist - margin;
                 if (checkMax > 0.05f) {
-                    const auto hit = raycast(worldAudio, lPos, aim, checkMax);
+                    AcousticRayHit hit;
+                    if (gc) {
+                        hit = gc->aperture[r];
+                        const auto extra = raycastDynAndOcc(worldAudio, lPos, aim, hit.hit ? std::min(hit.distance, checkMax) : checkMax);
+                        if (extra.hit && (!hit.hit || extra.distance < hit.distance)) hit = extra;
+                    } else {
+                        hit = raycast(worldAudio, lPos, aim, checkMax);
+                    }
                     ++raysUsed;
                     if (hit.hit) {
                         ++hitCount;
@@ -517,45 +704,61 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
                 targetOcc = 0.90f * std::pow(frac, 0.85f);
             }
             // Probe bypass paths around the blocker's corner / top edge when >=2 rays hit.
-            if (hitCount >= 2 && minHitDist > 0.2f && minHitDist < dist - 0.1f && raysUsed + 10 <= rayBudget) {
-                const float standOff = std::max(0.10f, minHitDist - 0.18f);
-                const float hitCenter[3] = {
-                    lPos[0] + toEmit[0] * standOff,
-                    lPos[1] + toEmit[1] * standOff,
-                    lPos[2] + toEmit[2] * standOff,
-                };
-                const float probes[8][3] = {
-                    {hitCenter[0] + tangU[0] *  1.2f, hitCenter[1] + tangU[1] *  1.2f, hitCenter[2] + tangU[2] *  1.2f},
-                    {hitCenter[0] + tangU[0] * -1.2f, hitCenter[1] + tangU[1] * -1.2f, hitCenter[2] + tangU[2] * -1.2f},
-                    {hitCenter[0] + tangV[0] *  1.2f, hitCenter[1] + tangV[1] *  1.2f, hitCenter[2] + tangV[2] *  1.2f},
-                    {hitCenter[0] + tangV[0] * -1.2f, hitCenter[1] + tangV[1] * -1.2f, hitCenter[2] + tangV[2] * -1.2f},
-                    {hitCenter[0] + tangU[0] *  3.6f, hitCenter[1] + tangU[1] *  3.6f, hitCenter[2] + tangU[2] *  3.6f},
-                    {hitCenter[0] + tangU[0] * -3.6f, hitCenter[1] + tangU[1] * -3.6f, hitCenter[2] + tangU[2] * -3.6f},
-                    {hitCenter[0] + tangV[0] *  3.6f, hitCenter[1] + tangV[1] *  3.6f, hitCenter[2] + tangV[2] *  3.6f},
-                    {hitCenter[0],                    hitCenter[1] + 2.4f,             hitCenter[2]},
-                };
+            if (hitCount >= 2 && minHitDist > 0.2f && minHitDist < dist - 0.1f && (gc || raysUsed + 10 <= rayBudget)) {
                 bool foundBypass = false;
                 float bestDelta = std::numeric_limits<float>::infinity();
-                for (int pi = 0; pi < 8 && raysUsed + 8 <= rayBudget; ++pi) {
-                    const float* apex = probes[pi];
-                    float d1[3] = {apex[0] - lPos[0], apex[1] - lPos[1], apex[2] - lPos[2]};
-                    const float dLA = norm3(d1);
-                    if (dLA <= 0.15f) continue;
-                    const auto h1 = raycast(worldAudio, lPos, d1, dLA);
-                    ++raysUsed;
-                    if (h1.hit) continue;
+                if (gc) {
+                    for (int pi = 0; pi < 8; ++pi) {
+                        const float* apex = gc->apexes[pi];
+                        float d1[3] = {apex[0] - gc->lPos[0], apex[1] - gc->lPos[1], apex[2] - gc->lPos[2]};
+                        const float dLA = norm3(d1);
+                        float d2[3] = {gc->pos[0] - apex[0], gc->pos[1] - apex[1], gc->pos[2] - apex[2]};
+                        const float dAS = norm3(d2);
+                        if (dLA <= 0.15f || dAS <= gc->margin + 0.08f) continue;
+                        if (gc->bypass[pi * 2].hit || gc->bypass[pi * 2 + 1].hit) continue;
+                        if (raycastDynAndOcc(worldAudio, gc->lPos, d1, dLA).hit) continue;
+                        if (raycastDynAndOcc(worldAudio, apex, d2, dAS - gc->margin).hit) continue;
+                        const float delta = std::max(0.0f, (dLA + dAS) - gc->dist);
+                        if (delta < bestDelta) { bestDelta = delta; foundBypass = true; }
+                    }
+                } else {
+                    const float standOff = std::max(0.10f, minHitDist - 0.18f);
+                    const float hitCenter[3] = {
+                        lPos[0] + toEmit[0] * standOff,
+                        lPos[1] + toEmit[1] * standOff,
+                        lPos[2] + toEmit[2] * standOff,
+                    };
+                    const float probes[8][3] = {
+                        {hitCenter[0] + tangU[0] *  1.2f, hitCenter[1] + tangU[1] *  1.2f, hitCenter[2] + tangU[2] *  1.2f},
+                        {hitCenter[0] + tangU[0] * -1.2f, hitCenter[1] + tangU[1] * -1.2f, hitCenter[2] + tangU[2] * -1.2f},
+                        {hitCenter[0] + tangV[0] *  1.2f, hitCenter[1] + tangV[1] *  1.2f, hitCenter[2] + tangV[2] *  1.2f},
+                        {hitCenter[0] + tangV[0] * -1.2f, hitCenter[1] + tangV[1] * -1.2f, hitCenter[2] + tangV[2] * -1.2f},
+                        {hitCenter[0] + tangU[0] *  3.6f, hitCenter[1] + tangU[1] *  3.6f, hitCenter[2] + tangU[2] *  3.6f},
+                        {hitCenter[0] + tangU[0] * -3.6f, hitCenter[1] + tangU[1] * -3.6f, hitCenter[2] + tangU[2] * -3.6f},
+                        {hitCenter[0] + tangV[0] *  3.6f, hitCenter[1] + tangV[1] *  3.6f, hitCenter[2] + tangV[2] *  3.6f},
+                        {hitCenter[0],                    hitCenter[1] + 2.4f,             hitCenter[2]},
+                    };
+                    for (int pi = 0; pi < 8 && raysUsed + 8 <= rayBudget; ++pi) {
+                        const float* apex = probes[pi];
+                        float d1[3] = {apex[0] - lPos[0], apex[1] - lPos[1], apex[2] - lPos[2]};
+                        const float dLA = norm3(d1);
+                        if (dLA <= 0.15f) continue;
+                        const auto h1 = raycast(worldAudio, lPos, d1, dLA);
+                        ++raysUsed;
+                        if (h1.hit) continue;
 
-                    float d2[3] = {pos[0] - apex[0], pos[1] - apex[1], pos[2] - apex[2]};
-                    const float dAS = norm3(d2);
-                    if (dAS <= margin + 0.08f) continue;
-                    const auto h2 = raycast(worldAudio, apex, d2, dAS - margin);
-                    ++raysUsed;
-                    if (h2.hit) continue;
+                        float d2[3] = {pos[0] - apex[0], pos[1] - apex[1], pos[2] - apex[2]};
+                        const float dAS = norm3(d2);
+                        if (dAS <= margin + 0.08f) continue;
+                        const auto h2 = raycast(worldAudio, apex, d2, dAS - margin);
+                        ++raysUsed;
+                        if (h2.hit) continue;
 
-                    const float delta = std::max(0.0f, (dLA + dAS) - dist);
-                    if (delta < bestDelta) {
-                        bestDelta = delta;
-                        foundBypass = true;
+                        const float delta = std::max(0.0f, (dLA + dAS) - dist);
+                        if (delta < bestDelta) {
+                            bestDelta = delta;
+                            foundBypass = true;
+                        }
                     }
                 }
                 if (foundBypass) {
@@ -603,7 +806,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         ++visited;
 
         auto& st = emitterState_[t.emitterId];
-        const float dist = evalOcclusion(t.pos, t.sizeMetres, st);
+        const uint64_t tKey = static_cast<uint64_t>(t.emitterId);
+        const float dist = evalOcclusion(tKey, t.pos, t.sizeMetres, st);
         worldAudio.setEmitterOcclusion(t.emitterId, st.occlusion);
         audio->setPlaybackSpatialOcclusion(t.playbackId, st.occlusion);
 
@@ -617,8 +821,17 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
         int candN = 0;
         const float maxR = std::max(2.0f, cfg_.maxReflectionDistanceM);
         const float refDist = std::max(1.5f, t.sizeMetres * 2.5f);
+        const GpuTargetCache* reflGc = nullptr;
+        if (auto it = gpuTargetHits_.find(tKey); it != gpuTargetHits_.end() && it->second.valid) reflGc = &it->second;
         for (int p = 0; p < 6; ++p) {
-            const auto h = raycast(worldAudio, t.pos, kReflDirs[p], maxR);
+            AcousticRayHit h;
+            if (reflGc) {
+                h = reflGc->refl[p];
+                const auto extra = raycastDynAndOcc(worldAudio, t.pos, kReflDirs[p], h.hit ? std::min(h.distance, maxR) : maxR);
+                if (extra.hit && (!h.hit || extra.distance < h.distance)) h = extra;
+            } else {
+                h = raycast(worldAudio, t.pos, kReflDirs[p], maxR);
+            }
             ++raysUsed;
             if (!h.hit || h.distance < 0.35f) continue;
 
@@ -692,7 +905,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
             liveIds.insert(pb.instanceId);
             auto& st = playbackState_[pb.instanceId];
             if (raysUsed + 4 <= rayBudget) {
-                evalOcclusion(pb.pos, 0.6f, st);
+                const uint64_t pKey = 0x8000000000000000ull | static_cast<uint64_t>(static_cast<uint32_t>(pb.instanceId));
+                evalOcclusion(pKey, pb.pos, 0.6f, st);
             }
             if (st.initialized) {
                 audio->setPlaybackSpatialOcclusion(pb.instanceId, st.occlusion);
@@ -738,6 +952,8 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     stats_.meanOcclusion = totalOccSources > 0 ? (occSum / static_cast<float>(totalOccSources)) : 0.0f;
     stats_.diffractedEmitters = diffCount;
     stats_.meanDiffractionDeltaM = diffCount > 0 ? (diffDeltaSum / static_cast<float>(diffCount)) : 0.0f;
+
+    queueGpuAcoustics(worldAudio, audio, lPos, std::max(2.0f, cfg_.maxReflectionDistanceM));
 }
 
 } // namespace bro::engine

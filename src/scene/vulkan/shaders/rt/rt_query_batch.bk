@@ -1,0 +1,64 @@
+// Hardware ray-query batch service for WorldAcoustics, SceneAudioSync, and
+// scene.raycastBatch against the live SceneRayWorld TLAS + VoxelDAG GPU pool.
+import std::ray::*;
+import rt_common;
+
+struct QueryPush {
+    count: u32,
+    mask: u32,
+    extra0: u32,
+    extra1: u32,
+}
+
+// Set 0: Shared SceneRayWorld RT bindings (rtSetLayout_)
+@binding(0, 0) var scene_tlas: accel_struct;
+@binding(0, 1) var rt_geoms: read_buffer<rt_common::RtGeom>;
+@binding(0, 2) var rt_tris: read_buffer<rt_common::RtTri>;
+@binding(0, 3) var rt_atlas: sampler2d<vec4<f32>>;
+@binding(0, 4) var rt_cache: buffer<u32>;
+@binding(0, 5) var v_regions: read_buffer<vec4<f32>>;
+@binding(0, 6) var v_nodes: read_buffer<vec4<u32>>;
+@binding(0, 7) var v_children: read_buffer<u32>;
+@binding(0, 8) var v_bricks: read_buffer<vec4<u32>>;
+@binding(0, 9) var v_attrs: read_buffer<u32>;
+@binding(0, 10) var v_clips: read_buffer<vec4<u32>>;
+@binding(0, 11) var v_frames: read_buffer<u32>;
+
+// Set 1: Batch ray inputs (2 vec4s/ray) and hit outputs (2 vec4s/hit)
+@binding(1, 0) var query_rays: read_buffer<vec4<f32>>;
+@binding(1, 1) var query_hits: buffer<vec4<f32>>;
+
+@kernel @workgroup_size(64, 1, 1)
+fn rt_query_batch(push: QueryPush) {
+    let tid = global_id_x() as u32;
+    if tid >= push.count { return; }
+
+    let rb = (tid * 2u) as i32;
+    let r0 = query_rays[rb];      // xyz = camera-relative origin, w = tmin
+    let r1 = query_rays[rb + 1];  // xyz = unit dir, w = tmax
+    let tmax = r1.w;
+    if tmax <= r0.w {
+        query_hits[rb] = vec4<f32>(-1.0, 0.0, 1.0, 0.0);
+        query_hits[rb + 1] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    let hit = rt_common::trace_scene(
+        scene_tlas, rt_geoms, rt_tris, rt_atlas,
+        v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+        push.mask, r0.xyz, r0.w, r1.xyz, tmax
+    );
+
+    if hit.hit {
+        query_hits[rb] = vec4<f32>(hit.t, hit.normal.x, hit.normal.y, hit.normal.z);
+        query_hits[rb + 1] = vec4<f32>(
+            bitcast<f32>(hit.node_id),
+            hit.transmission,
+            hit.roughness,
+            bitcast<f32>(hit.flags)
+        );
+    } else {
+        query_hits[rb] = vec4<f32>(-1.0, 0.0, 1.0, 0.0);
+        query_hits[rb + 1] = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+}

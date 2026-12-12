@@ -3,6 +3,7 @@
 
 #include <broaudio/engine.h>
 #include "scene/nodes/mesh_node.h"
+#include "scene/nodes/voxel_world_node.h"
 #include <bromath/mat.h>
 #include <bromath/vec.h>
 
@@ -80,6 +81,12 @@ bool raycastOcclusionNode(scene::SceneNode* node, uint32_t emitterNodeId,
                     return true;
                 }
             }
+        }
+    } else if (node->type() == scene::SceneNode::Type::VoxelWorld && node->visible()) {
+        auto* vw = static_cast<scene::VoxelWorldNode*>(node);
+        scene::VoxelWorldNode::VoxelRayHit vh;
+        if (vw->raycast(eye, dir, dist, vh)) {
+            return true;
         }
     }
 

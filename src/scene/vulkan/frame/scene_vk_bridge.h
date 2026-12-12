@@ -133,6 +133,19 @@ public:
     std::vector<SceneNodeProbeResult> probe(SceneGraph& graph, SceneRenderer& renderer, int x, int y);
     std::vector<SceneNodeProfileResult> profileShaders(SceneGraph& graph, SceneRenderer& renderer, int frames);
 
+    /// Hardware SceneRayWorld ray-query service (scene_rt_queries.cpp).
+    bool hasGpuRayWorld() const { return ready_ && rt_.hasQueryWorld(); }
+    bool raycastBatch(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
+                      size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr) {
+        return ready_ && rt_.raycastBatch(gpu_, origins, dirs, maxDists, maxDistStride, count, mask, outHits9, outGpuBuf);
+    }
+    uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = SceneRayWorld::kMaskVisible) {
+        return ready_ ? rt_.queueAsyncRays(rays, mask) : 0;
+    }
+    bool pollAsyncRays(uint64_t& outBatchId, std::vector<RtRayQueryHit>& outHits) {
+        return ready_ && rt_.pollAsyncRays(device_, outBatchId, outHits);
+    }
+
 private:
     bool ensureReadbackBuffer();
     void recordReadback(VkCommandBuffer cmd);

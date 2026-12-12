@@ -205,6 +205,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_lighting.cpp
     native_scene_camera.cpp
     native_scene_env.cpp
+    native_scene_raycast.cpp
     native_scene_capture.cpp
     native_scene_factories.cpp
     native_scene_particles.cpp

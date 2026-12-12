@@ -180,6 +180,18 @@ public:
     bool syncBuffers(render::VulkanCompute& compute, std::string* err = nullptr);
     const SharedVoxelGpuBuffers& sharedBuffers() const noexcept { return shared_; }
 
+    struct VoxelRayHit {
+        bool hit = false;
+        float distance = 0.0f;
+        float point[3] = {0.0f, 0.0f, 0.0f};
+        float normal[3] = {0.0f, 1.0f, 0.0f};
+        float transmission = 0.0f;
+        uint32_t regionId = 0;
+    };
+    /// Exact hierarchical SVDAG + 4x4x4 brick CPU raycast across all enabled regions.
+    bool raycast(const bromath::Vec3& origin, const bromath::Vec3& unitDir, float maxDist,
+                 VoxelRayHit& outHit) const;
+
     std::optional<bromath::AABB3> worldBounds() const;
 
 private:

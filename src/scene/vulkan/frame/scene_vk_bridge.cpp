@@ -254,6 +254,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
         drawStats_.submitted(device_.lastFrameTicket());
         graph_.submitted(gpu_, device_.lastFrameTicket());
         shadows_.submitted(device_.lastFrameTicket());
+        rt_.submitted(device_.lastFrameTicket());
         if (readbackInline && readbackBuffer_.isValid()) {
             readbackRecordedSerial_ = renderSerial_;
             readbackTicket_ = device_.lastFrameTicket();

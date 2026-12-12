@@ -15,8 +15,10 @@
 //
 // All Vulkan resources retire via SceneVkDevice::defer() (never vkDeviceWaitIdle).
 
+#include "scene/rt_query_types.h"
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
+#include "scene/vulkan/frame/scene_vk_descriptors.h"
 
 #include <vulkan/vulkan.h>
 
@@ -24,6 +26,10 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+
+namespace bro::render {
+class ComputeBuffer;
+}
 
 namespace bro::scene {
 class InstancedMeshNode;
@@ -96,6 +102,25 @@ public:
     /// Build/update BLASes, bake dynamic skinned geometry, build camera-relative TLAS,
     /// and write `frame.rtSet`.
     void buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag);
+
+    /// Whether a live hardware TLAS and persistent descriptor set exist for ray queries.
+    bool hasQueryWorld() const { return available_ && persistentRtReady_ && tlas_ != VK_NULL_HANDLE && tlasInstanceCount_ > 0; }
+
+    /// Immediate ticket-waited GPU batch raycast against the latest built SceneRayWorld TLAS.
+    /// Writes 9 floats per ray (`[dist, px, py, pz, nx, ny, nz, nodeId, transmission]`) to
+    /// `outHits9` (if non-null) and/or copies raw `2 x vec4` hits into `outGpuBuf` (if non-null).
+    bool raycastBatch(SceneGpu& gpu, const double* origins, const float* dirs,
+                      const float* maxDists, size_t maxDistStride, size_t count,
+                      uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
+
+    /// Queue a non-blocking async ray batch executed inside the next `buildFrame` (0 extra submits).
+    uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = kMaskVisible);
+
+    /// Stamp the main render submission's timeline ticket onto any recorded async query slot.
+    void submitted(uint64_t ticket);
+
+    /// Non-blocking poll of the newest completed async ray batch (`isComplete(ticket)`).
+    bool pollAsyncRays(SceneVkDevice& device, uint64_t& outBatchId, std::vector<RtRayQueryHit>& outHits);
 
 private:
     struct StaticBlas {
@@ -192,6 +217,15 @@ private:
     DynamicBlas* updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd, const MeshDraw& draw,
                                       const MeshNode& node, uint64_t frameIndex, bool& outBakesFragColor);
 
+    // Helpers implemented in scene_rt_queries.cpp
+    bool setupQueryPipelines(SceneGpu& gpu);
+    void cleanupQueryPipelines(SceneGpu& gpu);
+    bool ensurePersistentVoxelRegs(SceneGpu& gpu, VkDeviceSize bytes);
+    void updatePersistentRtSet(SceneGpu& gpu, VkBuffer geomBuf, VkDeviceSize geomBytes,
+                               VkBuffer voxelRegsBuf, VkDeviceSize voxelRegsBytes,
+                               const void* voxelPoolPtr, const double eyeWorld[3], uint32_t voxelNodeId);
+    void recordAsyncRays(SceneFrame& frame, VkCommandBuffer cmd, VkDescriptorSet rtSet, const double eyeWorld[3]);
+
     SceneVkDevice* device_ = nullptr;
     bool available_ = false;
     uint64_t frameSerial_ = 0;
@@ -241,6 +275,43 @@ private:
     VkAccelerationStructureKHR tlas_ = VK_NULL_HANDLE;
     SceneVkBuffer tlasStorage_;
     uint32_t tlasInstanceCount_ = 0;
+
+    // Hardware ray-query batch service (scene_rt_queries.cpp)
+    static constexpr uint32_t kAsyncQueryRing = 3;
+    struct AsyncRaySlot {
+        SceneVkBuffer rayBuf;      // device-local input rays (2 vec4s/ray)
+        SceneVkBuffer hitDevBuf;   // device-local output hits (2 vec4s/ray)
+        SceneVkBuffer hitReadBuf;  // host-visible cached readback hits
+        std::vector<RtRayQueryDesc> rays;
+        uint32_t capacity = 0;
+        uint32_t count = 0;
+        uint64_t batchId = 0;
+        uint64_t ticket = 0;
+        bool recorded = false;
+        bool pending = false;
+    };
+    VkDescriptorSetLayout querySetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout queryPipeLayout_ = VK_NULL_HANDLE;
+    VkPipeline queryPipe_ = VK_NULL_HANDLE;
+    SceneVkDescriptorPool persistentRtPool_;
+    VkDescriptorSet persistentRtSet_ = VK_NULL_HANDLE;
+    bool persistentRtReady_ = false;
+    double lastTlasEye_[3] = {0.0, 0.0, 0.0};
+    uint32_t primaryVoxelNodeId_ = 0;
+    SceneVkBuffer voxelRegsBuf_;
+    VkDeviceSize voxelRegsCap_ = 0;
+    std::vector<RtRayQueryDesc> queuedAsyncRays_;
+    uint32_t queuedAsyncMask_ = kMaskVisible;
+    uint64_t queuedAsyncBatchId_ = 0;
+    uint64_t nextAsyncBatchId_ = 1;
+    uint64_t lastPolledBatchId_ = 0;
+    std::array<AsyncRaySlot, kAsyncQueryRing> asyncRing_{};
+    uint32_t asyncNextSlot_ = 0;
+    // Reusable scratch buffers for immediate `raycastBatch`
+    SceneVkBuffer syncRayBuf_;
+    SceneVkBuffer syncHitDevBuf_;
+    SceneVkBuffer syncHitReadBuf_;
+    uint32_t syncQueryCap_ = 0;
 };
 
 /// Builds/updates SceneRayWorld BLASes and the camera-relative TLAS before

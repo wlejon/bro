@@ -857,5 +857,23 @@ bool SceneRenderer::readAtmosphereTables(vk::AtmosphereTables& out) {
     return vkBridge_ && vkBridge_->readAtmosphereTables(out);
 }
 
+bool SceneRenderer::hasGpuRayWorld() const {
+    return vkBridge_ && vkBridge_->hasGpuRayWorld();
+}
+
+bool SceneRenderer::raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists,
+                                    size_t maxDistStride, size_t count, uint32_t mask, float* outHits9,
+                                    render::ComputeBuffer* outGpuBuf) {
+    return vkBridge_ && vkBridge_->raycastBatch(origins, dirs, maxDists, maxDistStride, count, mask, outHits9, outGpuBuf);
+}
+
+uint64_t SceneRenderer::queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask) {
+    return vkBridge_ ? vkBridge_->queueAsyncRays(rays, mask) : 0;
+}
+
+bool SceneRenderer::pollAsyncRays(uint64_t& outBatchId, std::vector<RtRayQueryHit>& outHits) {
+    return vkBridge_ && vkBridge_->pollAsyncRays(outBatchId, outHits);
+}
+
 
 }  // namespace bro::scene

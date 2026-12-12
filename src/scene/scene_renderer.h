@@ -12,6 +12,7 @@
 #include "scene/world/atmosphere.h"
 #include "scene/nodes/light_node.h"
 #include "scene/world/shadow_casters.h"
+#include "scene/rt_query_types.h"
 #include "scene/world/shadow_pages.h"
 #include "scene/world/shadow_plan.h"
 #include "scene/world/wind_field.h"
@@ -587,6 +588,13 @@ public:
     /// render): bro_atmosphere_test's check of them against a reference.
     /// False when nothing has been rendered with the atmosphere on.
     bool readAtmosphereTables(vk::AtmosphereTables& out);
+
+    /// Hardware SceneRayWorld ray-query batch service (false on --no-gpu / BRO_RAY_QUERY=0).
+    bool hasGpuRayWorld() const;
+    bool raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
+                         size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
+    uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = 1u);
+    bool pollAsyncRays(uint64_t& outBatchId, std::vector<RtRayQueryHit>& outHits);
 
     void  setEnvironmentIntensity(float i) { envIntensity_ = (i < 0.0f) ? 0.0f : i; }
     float environmentIntensity() const { return envIntensity_; }

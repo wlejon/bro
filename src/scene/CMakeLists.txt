@@ -57,6 +57,7 @@ embed_vk_shader(lighting/deferred.bk            kBkDeferredSrc)
 embed_vk_shader(lighting/deferred_rt.bk         kBkDeferredRtSrc)
 embed_vk_shader(rt/rt_common.bk                 kBkRtCommonSrc)
 embed_vk_shader(rt/rt_bake_vert.bk              kBkRtBakeVertSrc)
+embed_vk_shader(rt/rt_query_batch.bk            kBkRtQueryBatchSrc)
 embed_vk_shader(rt/rt_gi.bk                     kBkRtGiSrc)
 embed_vk_shader(rt/rt_reflections.bk            kBkRtReflectionsSrc)
 embed_vk_shader(lighting/layers_resolve.bk      kBkLayersResolveSrc)
@@ -115,6 +116,7 @@ add_library(bro_scene STATIC
     nodes/reflection_probe_node.cpp
     nodes/interior_volume_node.cpp
     nodes/voxel_world_node.cpp
+    nodes/voxel_world_node_raycast.cpp
     nodes/terrain_manager.cpp
     nodes/terrain_manager_mesh.cpp
     nodes/terrain_manager_raycast.cpp
@@ -175,6 +177,7 @@ add_library(bro_scene STATIC
     vulkan/rt/scene_ray_world.cpp
     vulkan/rt/scene_rt_blas.cpp
     vulkan/rt/scene_rt_hooks_and_instances.cpp
+    vulkan/rt/scene_rt_queries.cpp
     vulkan/rt/pass_rt_gi.cpp
     vulkan/rt/pass_rt_reflections.cpp
     vulkan/shadow/pass_shadow.cpp
