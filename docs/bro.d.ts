@@ -3695,6 +3695,7 @@ declare class World {
   sampleFieldBatch(...args: any[]): any;
   sampleFieldNormal(...args: any[]): any;
   sampleGravity(...args: any[]): any;
+  scrubTimeline(...args: any[]): any;
   setFilter(...args: any[]): any;
   setFrame(...args: any[]): any;
   setGravity(...args: any[]): any;
@@ -3711,8 +3712,10 @@ declare class World {
   stepAsync(...args: any[]): any;
   stepping(...args: any[]): any;
   syncColliders(...args: any[]): any;
+  syncFromTable(...args: any[]): any;
   syncGaussianSplat(...args: any[]): any;
   syncInstances(...args: any[]): any;
+  syncToTable(...args: any[]): any;
   syncVoxelWorld(...args: any[]): any;
   touched(...args: any[]): any;
   transferBody(...args: any[]): any;

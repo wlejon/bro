@@ -360,6 +360,35 @@ class World {
      * @returns {boolean}
      */
     updateHeightField(body, o) {}
+
+    /**
+     * Bulk-writes rigid body poses (`px,py,pz,qx,qy,qz,qw`), optional linear/angular velocities
+     * (`vx,vy,vz,wx,wy,wz`), and `awake` flags directly into a mutable `bro.table.Table`'s raw
+     * columnar chunks. When `table` is empty and `options.bodies` is provided, populates rows first.
+     * @param {Table} table
+     * @param {{bodyCol?: string|number, bodies?: Int32Array|number[]}} [options]
+     * @returns {number} Number of bodies synced.
+     */
+    syncToTable(table, options) {}
+
+    /**
+     * Bulk-restores rigid body poses and velocities directly from a `bro.table.Table` or
+     * `TableSnapshot` into the Box3D world (optionally waking bodies for immediate continuation).
+     * @param {Table|TableSnapshot} tableOrSnapshot
+     * @param {{bodyCol?: string|number, wake?: boolean, zeroVelocity?: boolean}} [options]
+     * @returns {number} Number of bodies restored.
+     */
+    syncFromTable(tableOrSnapshot, options) {}
+
+    /**
+     * Time-travels the physics world to `tick` of a `bro.table` `Timeline`, restoring every tracked
+     * body's exact pose and velocity (and optionally syncing the timeline's live table).
+     * @param {Timeline} timeline
+     * @param {number} tick
+     * @param {{bodyCol?: string|number, wake?: boolean, zeroVelocity?: boolean, syncLiveTable?: boolean}} [options]
+     * @returns {number} Number of bodies restored.
+     */
+    scrubTimeline(timeline, tick, options) {}
 }
 
 /**

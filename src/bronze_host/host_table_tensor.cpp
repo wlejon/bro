@@ -4,6 +4,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_table_ecs.h"
 #include "bronze_host/host_values.h"
 #include <brotable/api.h>
 #include <brotable/table.h>
@@ -54,7 +55,10 @@ int64_t scalarToI64Val(const ScalarValue& sv) {
     return sv.i64;
 }
 
+}  // namespace
+
 Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value optsArg) {
+    using namespace brotable;
     std::vector<size_t> colIndices;
     if (hostIsArray(colsArg)) {
         ev::Persistent arr(colsArg);
@@ -97,6 +101,8 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
     else if (allBool) dt = brotensor::Dtype::INT8;
 
     brotensor::Device dev = brotensor::default_device();
+    Value outTargetVal = ev::undefined();
+    brotensor::Tensor* outTarget = nullptr;
     if (ev::isObject(optsArg)) {
         ev::Persistent o(optsArg);
         Value dVal = ev::getProperty(o.get(), "dtype");
@@ -107,12 +113,31 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
         if (ev::isString(devVal) && !parseTensorDeviceString(ev::toUtf8(devVal), dev)) {
             return ev::throwTypeError("toTensor: unsupported device '" + ev::toUtf8(devVal) + "'");
         }
+        Value outV = ev::getProperty(o.get(), "out");
+        if (!ev::isUndefined(outV) && !ev::isNull(outV)) {
+            outTarget = brotensor::api::getTensorFromHandle(outV);
+            if (outTarget) {
+                outTargetVal = outV;
+            } else if (ev::isObject(outV)) {
+                Value innerT = ev::getProperty(outV, "tensor");
+                outTarget = brotensor::api::getTensorFromHandle(innerT);
+                if (outTarget) outTargetVal = innerT;
+            }
+            if (!outTarget) {
+                return ev::throwTypeError("toTensor: opts.out must be a GpuTensor or SharedBuffer");
+            }
+        }
     }
 
     const int rows = static_cast<int>(snap.rowCount());
     const int cols = static_cast<int>(colIndices.size());
     ensureTensorApi();
-    if (rows == 0) {
+    if (outTarget) {
+        if (outTarget->rows < rows || outTarget->cols != cols || outTarget->dtype != dt) {
+            return ev::throwRangeError("toTensor: opts.out shape or dtype mismatch");
+        }
+        if (rows == 0) return outTargetVal;
+    } else if (rows == 0) {
         return brotensor::api::createGpuTensorValue(brotensor::Tensor::empty_on(dev, 0, cols, dt));
     }
 
@@ -120,37 +145,42 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
     const size_t elemSize = static_cast<size_t>(brotensor::dtype_size_bytes(dt));
     std::vector<uint8_t> raw(numel * elemSize);
 
-    auto writeElem = [&](size_t flatIdx, const ScalarValue& sv) {
-        uint8_t* dst = raw.data() + flatIdx * elemSize;
-        if (dt == brotensor::Dtype::FP32) {
-            float v = static_cast<float>(scalarToDoubleVal(sv));
-            std::memcpy(dst, &v, sizeof(float));
-        } else if (dt == brotensor::Dtype::F64) {
-            double v = scalarToDoubleVal(sv);
-            std::memcpy(dst, &v, sizeof(double));
-        } else if (dt == brotensor::Dtype::INT32) {
-            int32_t v = static_cast<int32_t>(scalarToI64Val(sv));
-            std::memcpy(dst, &v, sizeof(int32_t));
-        } else {
-            int8_t v = static_cast<int8_t>(scalarToI64Val(sv));
-            std::memcpy(dst, &v, sizeof(int8_t));
-        }
-    };
-
-    size_t rowOut = 0;
-    for (uint32_t ci = 0; ci < snap.chunks.size(); ++ci) {
-        const auto& fc = snap.chunks[ci];
-        for (uint32_t r = 0; r < fc.rowCount; ++r) {
-            if (!fc.isAlive(r)) continue;
-            for (size_t k = 0; k < colIndices.size(); ++k) {
-                ScalarValue sv = fc.columns[colIndices[k]]->readCell(r, nullptr);
-                writeElem(rowOut * static_cast<size_t>(cols) + k, sv);
+    if (dt == brotensor::Dtype::FP32) {
+        brotable::packSnapshotColumnsF32(snap, colIndices, reinterpret_cast<float*>(raw.data()),
+                                         static_cast<size_t>(rows));
+    } else if (dt == brotensor::Dtype::INT32) {
+        brotable::packSnapshotColumnsI32(snap, colIndices, reinterpret_cast<int32_t*>(raw.data()),
+                                         static_cast<size_t>(rows));
+    } else {
+        auto writeElem = [&](size_t flatIdx, const ScalarValue& sv) {
+            uint8_t* dst = raw.data() + flatIdx * elemSize;
+            if (dt == brotensor::Dtype::F64) {
+                double v = scalarToDoubleVal(sv);
+                std::memcpy(dst, &v, sizeof(double));
+            } else {
+                int8_t v = static_cast<int8_t>(scalarToI64Val(sv));
+                std::memcpy(dst, &v, sizeof(int8_t));
             }
-            ++rowOut;
+        };
+        size_t rowOut = 0;
+        for (uint32_t ci = 0; ci < snap.chunks.size(); ++ci) {
+            const auto& fc = snap.chunks[ci];
+            for (uint32_t r = 0; r < fc.rowCount; ++r) {
+                if (!fc.isAlive(r)) continue;
+                for (size_t k = 0; k < colIndices.size(); ++k) {
+                    ScalarValue sv = fc.columns[colIndices[k]]->readCell(r, nullptr);
+                    writeElem(rowOut * static_cast<size_t>(cols) + k, sv);
+                }
+                ++rowOut;
+            }
         }
     }
 
     try {
+        if (outTarget) {
+            outTarget->copy_from_host_raw(raw.data(), raw.size());
+            return outTargetVal;
+        }
         brotensor::Tensor t =
             brotensor::Tensor::from_raw_bytes_on(dev, raw.data(), rows, cols, dt, raw.size());
         return brotensor::api::createGpuTensorValue(std::move(t));
@@ -159,12 +189,15 @@ Value exportSnapshotToTensor(const TableSnapshot& snap, Value colsArg, Value opt
     }
 }
 
+namespace {
+
 void tableTensorMembers(ev::ObjectBuilder& proto) {
     proto.def("toTensor", 2, [](Value thisVal, std::span<const Value> args) -> Value {
         auto tbl = brotable::api::tableOf(thisVal);
         if (!tbl) return ev::throwTypeError("Table.toTensor: invalid receiver");
         return exportSnapshotToTensor(*tbl->snapshot(), argAt(args, 0), argAt(args, 1));
     });
+    attachTableEcsMembers(proto);
 }
 
 void snapshotTensorMembers(ev::ObjectBuilder& proto) {
@@ -173,6 +206,7 @@ void snapshotTensorMembers(ev::ObjectBuilder& proto) {
         if (!snap) return ev::throwTypeError("TableSnapshot.toTensor: invalid receiver");
         return exportSnapshotToTensor(*snap, argAt(args, 0), argAt(args, 1));
     });
+    attachSnapshotEcsMembers(proto);
 }
 
 void namespaceTensorMembers(ev::ObjectBuilder& ns) {
@@ -297,6 +331,7 @@ void addTableTensorExtension() {
     ext.table = &tableTensorMembers;
     ext.snapshot = &snapshotTensorMembers;
     ext.ns = &namespaceTensorMembers;
+    ext.timeline = &attachTimelineEcsMembers;
     brotable::api::addExtension(ext);
 }
 

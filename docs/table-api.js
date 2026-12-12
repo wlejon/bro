@@ -198,9 +198,14 @@
 //   tbl.packDirtyToKernelBuffer(sinceVersion, spec, kb);     // AoS; a GPU buffer gets each dirty chunk's slice uploaded
 //   tbl.packChunkToKernelBuffer(chunkIdx, dstRowOffset, spec, kb); // one chunk's alive rows at a row slot (fixed-slot GPU rings)
 //
-//   // bro.tensor:
-//   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu' });
+//   // bro.tensor & zero-copy SharedBuffer / SceneGraph ECS:
+//   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu', out: existingTensor });
 //   const t2 = bro.table.fromTensor(t, ['x', 'y']);
+//   const shared = tbl.packToShared(['vx', 'vy', 'vz', 'r', 'g', 'b'], { dtype: 'f32', out: prevShared });
+//   // shared: { buffer: KernelBuffer, tensor: GpuTensor, rows, cols, byteLength, zeroCopy }
+//   const written = tbl.unpackFromShared(shared, ['vx', 'vy', 'vz', 'r', 'g', 'b'], { stride: 6 });
+//   const inst = tbl.syncToInstancedMesh(instNode, { buffer: prevBuf, scale: 0.25, posCols: ['px','py','pz'], quatCols: ['qx','qy','qz','qw'], colorCols: ['r','g','b','a'] });
+//   const splat = tbl.syncToGaussianSplat(splatNode, { buffer: prevBuf, scale: 0.1, opacity: 0.9 });
 //
 // ----------------------------------------------------------------------------
 // Streaming Ingest & Ring-Buffer Tables
@@ -258,6 +263,10 @@
 //   tl.tickCount; tl.minTick; tl.maxTick; tl.liveTable;
 //   const past = tl.snapshotAt(tick);                 // TableSnapshot at the latest tick <= tick (scrub cache)
 //   const edit = tl.materializeAt(tick);              // mutable Table at that tick
+//   const pastT = tl.toTensorAt(tick, ['px', 'py', 'pz'], { out: existingTensor });
+//   const pastShared = tl.packToSharedAt(tick, ['px', 'py', 'pz'], { out: prevShared });
+//   tl.syncToInstancedMeshAt(tick, instNode, { buffer: prevBuf, scale: 0.25 });
+//   tl.syncToGaussianSplatAt(tick, splatNode, { buffer: prevBuf, scale: 0.1 });
 //   const { added, removed, modified } = tl.diff(t0, t1);
 //   // added/removed: [{ loc, values }]; modified: [{ loc, colIdx, oldValue, newValue }]
 //   tl.save('saves/run.tl'); const back = bro.table.loadTimeline('saves/run.tl');

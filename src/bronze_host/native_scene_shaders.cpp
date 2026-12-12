@@ -3,6 +3,9 @@
 
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_kernel_gpu.h"
+#include "bronze_host/host_shared_tensor.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
+#include <brotensor/api.h>
 #include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
 
@@ -683,10 +686,45 @@ Value nodeSetInstanceRows(Value self, std::span<const Value> args) {
         return self;
     }
     std::shared_ptr<bro::render::ComputeBuffer> buffer = computeBufferOf(bufV);
-    if (!buffer) return ev::throwTypeError("setInstanceRows: the buffer is not a KernelBuffer (bro.kernel.createBuffer)");
+    size_t inferredCount = 0;
+    if (!buffer) {
+        brotensor::Tensor* t = brotensor::api::getTensorFromHandle(bufV);
+        if (!t && ev::isObject(bufV)) {
+            ev::Persistent root(bufV);
+            buffer = computeBufferOf(ev::getProperty(root.get(), "buffer"));
+            t = brotensor::api::getTensorFromHandle(ev::getProperty(root.get(), "tensor"));
+            if (buffer && t && t->cols == 16 && t->rows > 0) {
+                inferredCount = static_cast<size_t>(t->rows);
+            }
+        }
+        if (!buffer && t) {
+            if (t->cols != 16 || t->rows <= 0 || t->dtype != brotensor::Dtype::FP32) {
+                return ev::throwTypeError("setInstanceRows: GpuTensor must be (N, 16) FP32");
+            }
+            inferredCount = static_cast<size_t>(t->rows);
+            buffer = lookupSharedComputeBufferForTensor(*t);
+            if (!buffer) {
+                auto* comp = engineCompute();
+                auto* vkCtx = engineVulkanContext();
+                if (!comp || !vkCtx) {
+                    return ev::throwError("setInstanceRows: GPU compute unavailable for non-shared GpuTensor");
+                }
+                const size_t nbytes = static_cast<size_t>(t->rows) * 16u * sizeof(float);
+                std::string err;
+                buffer = comp->createBuffer(nbytes, &err);
+                if (!buffer) return ev::throwError("setInstanceRows: " + err);
+                comp->flush();
+                if (!copyTensorToComputeBuffer(vkCtx, *t, *buffer, 0, nbytes, &err)) {
+                    return ev::throwError("setInstanceRows: " + err);
+                }
+            }
+        }
+    }
+    if (!buffer) return ev::throwTypeError("setInstanceRows: expected KernelBuffer, SharedBuffer, or (N, 16) FP32 GpuTensor");
     constexpr double kRowBytes = 16 * sizeof(float);
     const double held = std::floor(static_cast<double>(buffer->size()) / kRowBytes);
-    const double count = args.size() > 1 && !ev::isUndefined(args[1]) ? ev::toDouble(args[1]) : held;
+    const double defaultCount = inferredCount > 0 ? static_cast<double>(inferredCount) : held;
+    const double count = args.size() > 1 && !ev::isUndefined(args[1]) ? ev::toDouble(args[1]) : defaultCount;
     if (!(count >= 0.0 && count <= held && count == std::floor(count)))
         return ev::throwRangeError("setInstanceRows: the count is past the rows the buffer holds (64 bytes a row)");
     m->setInstanceRows(std::move(buffer), static_cast<size_t>(count));

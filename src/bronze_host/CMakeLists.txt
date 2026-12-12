@@ -181,6 +181,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_element_terminal_view.cpp
     host_media.cpp
     host_table_tensor.cpp
+    host_table_ecs.cpp
     native_audio.cpp
     native_audio_world.cpp
     native_audio_gpu.cpp
@@ -191,6 +192,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dynamics_colliders.cpp
     native_dynamics_voxels.cpp
     native_dynamics_splats.cpp
+    native_dynamics_table.cpp
     native_dynamics_frames.cpp
     native_dynamics_field_sources.cpp
     native_dynamics_field_queries.cpp

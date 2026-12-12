@@ -226,6 +226,13 @@ struct HostDynamicsWorld {
     bronze::embed::Value syncGaussianSplat(bronze::embed::Value source,
                                            std::optional<bronze::embed::Value> options);
     int32_t removeGaussianSplat(std::optional<bronze::embed::Value> source);
+    // Bidirectional bro.table & TableTimeline time-travel bridges (native_dynamics_table.cpp).
+    int32_t syncToTable(bronze::embed::Value tableVal,
+                        std::optional<bronze::embed::Value> options);
+    int32_t syncFromTable(bronze::embed::Value tableOrSnapVal,
+                          std::optional<bronze::embed::Value> options);
+    int32_t scrubTimeline(bronze::embed::Value timelineVal, double tick,
+                          std::optional<bronze::embed::Value> options);
     bool updateHeightField(int32_t body, bronze::embed::Value o);
     // 360 fps non-blocking snapshot queries & Tier-2/Tier-3 city-scale bridges (native_dynamics_scale.cpp).
     bronze::embed::Value snapshotStatsGet();
