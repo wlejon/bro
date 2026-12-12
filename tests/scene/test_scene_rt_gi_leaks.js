@@ -14,7 +14,8 @@ const scene = canvas.getContext('scene');
 if (!scene) {
     missingGpuContext('scene');
 } else {
-    const isTier0 = (typeof bro !== 'undefined' && bro.env && typeof bro.env.get === 'function' &&
+    // Tier 0 too on a device without ray queries (MoltenVK): known after the first render.
+    let isTier0 = (typeof bro !== 'undefined' && bro.env && typeof bro.env.get === 'function' &&
                      bro.env.get('BRO_RAY_QUERY') === '0') ||
                     (typeof process !== 'undefined' && process.env && process.env.BRO_RAY_QUERY === '0');
 
@@ -89,6 +90,7 @@ if (!scene) {
     // Test 1: Sealed 4 cm thin-wall dark room under intensity-10 noon sun.
     // ---------------------------------------------------------------------
     const sealedImg = settle(32);
+    isTier0 = isTier0 || !scene.rayQuery;
     const sealed = statsOf(sealedImg, 32, 32, 224, 160);
     console.log(`[Test 1] sealed 4cm room: meanLum=${sealed.meanLum.toFixed(5)} maxLum=${sealed.maxLum.toFixed(5)} (tier0=${isTier0})`);
     assert(sealed.nonFinite === 0, 'sealed room has no NaN pixels');

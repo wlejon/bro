@@ -477,6 +477,15 @@ class SceneGraph {
   msaa;
 
   /**
+   * Read-only: hardware ray queries (VK_KHR_ray_query) serve this scene's
+   * ray-traced GI, reflections, shadows and `raycastBatch`/`raycastTensor`.
+   * False on a device without them (MoltenVK), with `BRO_RAY_QUERY=0`,
+   * `--no-gpu`, or before the first render.
+   * @type {boolean}
+   */
+  rayQuery;
+
+  /**
    * @type {SceneNode|null}
    */
   activeCamera;

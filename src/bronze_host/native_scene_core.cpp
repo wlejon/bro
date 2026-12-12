@@ -572,6 +572,12 @@ void installSceneApi(Value broRoot) {
             return ev::undefined();
         });
 
+    sg.rawProp("rayQuery",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromBool(g && g->renderer().hasGpuRayWorld());
+        });
+
     sg.rawMethod("createNode", 1, sgCreateNode);
     sg.rawMethod("createHtmlNode", 1, sgCreateHtmlNode);
     sg.rawMethod("createLight", 1, sgCreateLight);

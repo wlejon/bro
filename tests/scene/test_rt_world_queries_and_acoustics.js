@@ -115,8 +115,13 @@ if (!scene) {
         r2Dist: Number(hitsOn[18].toFixed(2)),
     }));
     assert(hitsOn[0] > 2.2 && hitsOn[0] < 3.0, `expected GPU inst wall hit at ~2.65m, got ${hitsOn[0]}`);
-    assert(hitsOn[9] < 0, `expected miss at un-displaced hook rest pose, got ${hitsOn[9]}`);
-    assert(hitsOn[18] > 2.2 && hitsOn[18] < 3.0, `expected hit at displaced hook pose y=3, got ${hitsOn[18]}`);
+    // A hook's displacement, and acoustics through GPU-only instance rows, are
+    // traced by hardware ray queries only (none on MoltenVK).
+    const hw = scene.rayQuery;
+    if (hw) {
+        assert(hitsOn[9] < 0, `expected miss at un-displaced hook rest pose, got ${hitsOn[9]}`);
+        assert(hitsOn[18] > 2.2 && hitsOn[18] < 3.0, `expected hit at displaced hook pose y=3, got ${hitsOn[18]}`);
+    }
 
     // Acoustic occlusion through the GPU-only `setInstanceRows` wall!
     bro.audio.setListener([0, 2, 0], [0, 0, -1], [0, 1, 0]);
@@ -124,7 +129,7 @@ if (!scene) {
     for (let i = 0; i < 20; i++) { em.excite('impact', 0.5); runFrames(1); }
     const occBlocked = em.occlusion();
     console.log('GPU inst wall occlusion (live=1):', occBlocked.toFixed(3));
-    assert(occBlocked > 0.45, `expected GPU inst wall to occlude emitter, got ${occBlocked}`);
+    if (hw) assert(occBlocked > 0.45, `expected GPU inst wall to occlude emitter, got ${occBlocked}`);
 
     // Now set countBuf[0] = 0 purely on GPU (ZERO CPU readback!) -> wall vanishes from BOTH raycastBatch & acoustics!
     kWall.dispatch(1, 0, rowsBuf, countBuf);

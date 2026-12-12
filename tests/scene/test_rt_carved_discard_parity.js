@@ -118,6 +118,10 @@ if (!scene) {
     });
     for (let i = 0; i < 3; i++) { advanceTime(16); flush(); }
 
+    // A hook's discard and carve are traced by hardware ray queries only.
+    if (!scene.rayQuery) {
+        skipTest('no hardware ray queries on this device');
+    } else {
     // Shoot 4 test rays:
     //   Ray 0: straight down through carved cave mouth (0, 3, 0) -> MUST pass y=0 terrain and hit cave floor at y=-2 (dist = 5.0)!
     //   Ray 1: straight down onto uncarved terrain (6, 3, 0) -> MUST hit terrain at y=0 (dist = 3.0)!
@@ -163,4 +167,5 @@ if (!scene) {
     assert(Math.abs(obs[13] * 20.0 - 4.0) < 0.15, `raycastTensor solid grating dist mismatch: ${obs[13] * 20.0}`);
 
     console.log('PASS: test_rt_carved_discard_parity');
+    }
 }
