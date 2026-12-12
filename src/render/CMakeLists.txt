@@ -47,6 +47,7 @@ add_library(bro_render STATIC
     skia_gpu_upload.cpp
     skia_persistent_cache.cpp
     vulkan_compute.cpp
+    vulkan_compute_export.cpp
     vulkan_compute_timing.cpp
     vulkan_context.cpp
     vulkan_context_device.cpp

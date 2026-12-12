@@ -604,6 +604,15 @@
           "desc": "bro.vfs: desktop virtual filesystem, mounts, trash, and file ops (helm)"
         }
       ]
+    },
+    {
+      "heading": "Other APIs",
+      "items": [
+        {
+          "file": "tensor-tape-api.js",
+          "desc": "bro.tensor.createTape & Zero-Copy Shared Tensor/Engine Buffers"
+        }
+      ]
     }
   ],
   "skeletons": [

@@ -18,6 +18,18 @@ class VulkanCompute;
 class VulkanQueue;
 struct ComputeOwner;
 
+/// Exported external-memory handle metadata carried by a ComputeBuffer allocated
+/// via `VulkanCompute::createExportedBuffer` (zero-copy sharing with brotensor).
+struct ExportedComputeBufferInfo {
+    uint64_t id = 0;
+    int fd = -1;
+    void* win32Handle = nullptr;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize allocBytes = 0;
+    uint8_t deviceUuid[16]{};
+    std::function<void(uint64_t)> onRelease;
+};
+
 /// A device-local storage buffer that compute shaders reach by its device
 /// address (VulkanComputeFeatures::bufferDeviceAddress): no descriptor sets.
 /// Made by VulkanCompute::createBuffer; it reads zero until written. Also
@@ -36,6 +48,11 @@ public:
     /// The bytes behind address(): size() rounded up to 256, at least 256
     /// (an empty buffer still has room for a shader's discarded access).
     VkDeviceSize capacity() const { return capacity_; }
+    /// Non-null when created via VulkanCompute::createExportedBuffer.
+    const ExportedComputeBufferInfo* exportedInfo() const { return exported_.get(); }
+    void setExportReleaseHook(std::function<void(uint64_t)> fn) {
+        if (exported_) exported_->onRelease = std::move(fn);
+    }
 
     /// A log of which of the buffer's `layers` equal parts its writer has
     /// rewritten, for a consumer that copies it part by part (a texture
@@ -67,6 +84,7 @@ private:
     uint64_t address_ = 0;
     VkDeviceSize size_ = 0;
     VkDeviceSize capacity_ = 0;
+    std::unique_ptr<ExportedComputeBufferInfo> exported_;
 };
 
 /// What a ComputePipeline is made from: one SPIR-V compute entry point whose
@@ -238,6 +256,7 @@ public:
     bool available() const;
 
     std::shared_ptr<ComputeBuffer> createBuffer(VkDeviceSize size, std::string* error = nullptr);
+    std::shared_ptr<ComputeBuffer> createExportedBuffer(VkDeviceSize size, std::string* error = nullptr);
     std::shared_ptr<ComputePipeline> createPipeline(const ComputePipelineDesc& desc, std::string* error = nullptr);
     /// createPipeline in two halves: the driver's objects, on any thread
     /// (it reads only the device), then adopted here, on the page thread.
@@ -455,6 +474,7 @@ struct ComputeOwner {
         VkBuffer buffer = VK_NULL_HANDLE;
         uint64_t allocId = 0;
         VkDeviceSize bytes = 0;
+        std::unique_ptr<ExportedComputeBufferInfo> exported;
     };
     std::vector<DeferredFree> deferred;
     bool deferredScheduled = false;

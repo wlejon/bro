@@ -10,6 +10,18 @@
 #include <new>
 #include <utility>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#endif
+
 namespace bro::render {
 
 namespace {
@@ -75,9 +87,38 @@ VulkanQueue& queueOf(VulkanContext& context, bool background) {
     return async ? *async : context.queue();
 }
 
+void destroyExportedBufferResources(VkDevice dev, VkBuffer buffer, ExportedComputeBufferInfo& exp) {
+    if (exp.id != 0 && exp.onRelease) {
+        exp.onRelease(exp.id);
+    }
+    exp.id = 0;
+#if defined(_WIN32)
+    if (exp.win32Handle) {
+        CloseHandle(static_cast<HANDLE>(exp.win32Handle));
+        exp.win32Handle = nullptr;
+    }
+#elif defined(__linux__)
+    if (exp.fd >= 0) {
+        ::close(exp.fd);
+        exp.fd = -1;
+    }
+#endif
+    if (dev != VK_NULL_HANDLE) {
+        if (buffer != VK_NULL_HANDLE) vkDestroyBuffer(dev, buffer, nullptr);
+        if (exp.memory != VK_NULL_HANDLE) vkFreeMemory(dev, exp.memory, nullptr);
+    }
+    exp.memory = VK_NULL_HANDLE;
+}
+
 void destroyComputeBufferDeferred(VulkanContext* ctx, const std::shared_ptr<ComputeOwner>& owner, VkDeviceSize cap,
-                                  VkBuffer buffer, uint64_t alloc) {
-    owner->deferred.push_back({buffer, alloc, cap});
+                                  VkBuffer buffer, uint64_t alloc,
+                                  std::unique_ptr<ExportedComputeBufferInfo> exported = nullptr) {
+    ComputeOwner::DeferredFree df;
+    df.buffer = buffer;
+    df.allocId = alloc;
+    df.bytes = cap;
+    df.exported = std::move(exported);
+    owner->deferred.push_back(std::move(df));
     if (owner->deferredScheduled) return;
     owner->deferredScheduled = true;
     ctx->frames().defer([owner] { owner->drainDeferred(); });
@@ -100,9 +141,13 @@ void ComputeOwner::drainDeferred() {
 #endif
     auto items = std::move(deferred);
     deferred.clear();
-    for (const DeferredFree& d : items) {
+    for (DeferredFree& d : items) {
         deferredBytes = deferredBytes > d.bytes ? deferredBytes - d.bytes : 0;
-        if (d.allocId != 0) context->destroyBuffer(d.buffer, d.allocId);
+        if (d.exported) {
+            destroyExportedBufferResources(context->device(), d.buffer, *d.exported);
+        } else if (d.allocId != 0) {
+            context->destroyBuffer(d.buffer, d.allocId);
+        }
     }
 }
 
@@ -116,18 +161,19 @@ ComputeBuffer::~ComputeBuffer() {
 void ComputeBuffer::releaseDeferred() {
     if (!owner_ || !owner_->context) return;
     owner_->buffers.erase(this);
-    if (buffer_ == VK_NULL_HANDLE && allocId_ == 0) return;
+    if (buffer_ == VK_NULL_HANDLE && allocId_ == 0 && !exported_) return;
     VulkanContext* ctx = owner_->context;
     const VkBuffer buffer = buffer_;
     const uint64_t alloc = allocId_;
     const VkDeviceSize cap = capacity_;
+    auto exported = std::move(exported_);
     buffer_ = VK_NULL_HANDLE;
     allocId_ = 0;
     address_ = 0;
     size_ = 0;
     capacity_ = 0;
     owner_->deferredBytes += cap;
-    destroyComputeBufferDeferred(ctx, owner_, cap, buffer, alloc);
+    destroyComputeBufferDeferred(ctx, owner_, cap, buffer, alloc, std::move(exported));
 }
 
 void ComputeBuffer::markLayers(std::span<const uint32_t> parts, uint32_t layers) {
@@ -139,7 +185,14 @@ void ComputeBuffer::markLayers(std::span<const uint32_t> parts, uint32_t layers)
 }
 
 void ComputeBuffer::release() {
-    if (owner_ && owner_->context) owner_->context->destroyBuffer(buffer_, allocId_);
+    if (owner_ && owner_->context) {
+        if (exported_) {
+            destroyExportedBufferResources(owner_->context->device(), buffer_, *exported_);
+            exported_.reset();
+        } else {
+            owner_->context->destroyBuffer(buffer_, allocId_);
+        }
+    }
     buffer_ = VK_NULL_HANDLE;
     allocId_ = 0;
     address_ = 0;

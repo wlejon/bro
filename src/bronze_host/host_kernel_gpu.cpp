@@ -694,6 +694,11 @@ std::shared_ptr<brokernel::api::GpuBuffer> createEngineBuffer(size_t bytes, std:
     return std::make_shared<Buffer>(s_device, std::move(buffer));
 }
 
+std::shared_ptr<brokernel::api::GpuBuffer> wrapEngineComputeBuffer(std::shared_ptr<render::ComputeBuffer> buffer) {
+    if (!buffer || !s_device) return nullptr;
+    return std::make_shared<Buffer>(s_device, std::move(buffer));
+}
+
 std::shared_ptr<brokernel::api::GpuBuffer> engineBufferView(const std::shared_ptr<brokernel::api::GpuBuffer>& buffer,
                                                             size_t offset, size_t bytes) {
     auto own = std::dynamic_pointer_cast<Buffer>(buffer);

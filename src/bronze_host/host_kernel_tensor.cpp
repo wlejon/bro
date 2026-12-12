@@ -1,6 +1,7 @@
 #include "bronze_host/host_kernel_tensor.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_tensor_gpu_bridge.h"
 
 #include "embed/embed.h"
@@ -169,6 +170,14 @@ private:
 };
 
 bool sameTensorBacking(const brokernel::api::GpuBuffer& kb, const brotensor::Tensor& t) {
+    if (auto sharedCb = lookupSharedComputeBufferForTensor(t)) {
+        uint64_t off = 0;
+        if (auto kbCb = computeBufferWithOffset(std::shared_ptr<brokernel::api::GpuBuffer>(
+                const_cast<brokernel::api::GpuBuffer*>(&kb), [](brokernel::api::GpuBuffer*) {}), off);
+            kbCb && kbCb.get() == sharedCb.get() && off == 0) {
+            return true;
+        }
+    }
     const auto* tkb = dynamic_cast<const TensorKernelBuffer*>(&kb);
     if (!tkb) return false;
     if (tkb->tensorPtr() == &t) return true;
@@ -241,6 +250,13 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
         }
     }
 
+    if (!forceCopy && !hasExplicitResidency) {
+        if (auto sharedCb = lookupSharedComputeBufferForTensor(*t)) {
+            if (auto wrapped = wrapEngineComputeBuffer(std::move(sharedCb))) {
+                return brokernel::api::bufferValue(std::move(wrapped));
+            }
+        }
+    }
     const bool canZeroCopy = (view.is_vulkan() && view.device_address != 0) ||
                              (!view.is_gpu() && view.host_ptr != nullptr);
     if (!forceCopy && !hasExplicitResidency && canZeroCopy) {
@@ -928,6 +944,7 @@ void installKernelTensorInterop() {
     ev::setProperty(kernelObj.get(), "dispatchTensors", ev::makeFunction(js_kernelDispatchTensors, 2, "dispatchTensors"));
     ev::setProperty(kernelObj.get(), "dispatchTensorsVerified",
                     ev::makeFunction(js_kernelDispatchTensorsVerified, 2, "dispatchTensorsVerified"));
+    installSharedTensorOnKernel();
 }
 
 } // namespace bro::bronze_host

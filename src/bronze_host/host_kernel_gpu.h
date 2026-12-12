@@ -28,6 +28,10 @@ std::shared_ptr<render::ComputeBuffer> computeBufferWithOffset(const std::shared
 /// gives the script one), reading zero; null (and `err`) without a device.
 std::shared_ptr<brokernel::api::GpuBuffer> createEngineBuffer(size_t bytes, std::string* err);
 
+/// Wraps an existing engine ComputeBuffer (e.g. from createExportedBuffer) as a
+/// brokernel::api::GpuBuffer so computeBufferOf/computeBufferWithOffset return it.
+std::shared_ptr<brokernel::api::GpuBuffer> wrapEngineComputeBuffer(std::shared_ptr<render::ComputeBuffer> buffer);
+
 /// `bytes` of an engine buffer from byte `offset`, as a buffer of its own: a
 /// store passed it stays inside that range. Null when `buffer` is not one
 /// createEngineBuffer made or the range leaves it.

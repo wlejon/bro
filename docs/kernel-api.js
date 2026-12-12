@@ -756,5 +756,6 @@ if (bro.kernel.gpu) {
 // Runtime `@knob` updates via `mod.setKnobs(...)` propagate automatically to
 // derived `mod.vjp(...)`, `mod.knobGrad(...)`, and `mod.knobGradGrid(...)`
 // kernels. For unified end-to-end neural + `.bk` physical differentiation and
-// joint Adam/SGD optimization over `GpuTensor` weights and `.bk` `@knob`s, see
-// `bro.tensor.createTape()` in `docs/tensor-api.js`.
+// zero-copy shared engine/tensor VRAM (`bro.kernel.createSharedTensor`,
+// `bro.tensor.createSharedBuffer`, `bro.tensor.createTape()`), see
+// `docs/tensor-tape-api.js`.

@@ -3,6 +3,7 @@
 
 #include "bronze_host/host_diff_tape.h"
 #include "bronze_host/host_diff_tape_internal.h"
+#include "bronze_host/host_shared_tensor.h"
 
 #include "embed/embed_object_builder.h"
 
@@ -690,6 +691,7 @@ void installDiffTape() {
     if (!ev::isObject(tensorObj.get())) return;
     ev::setProperty(tensorObj.get(), "createTape", ev::makeFunction(js_createTape, 0, "createTape"));
     ev::setProperty(tensorObj.get(), "DiffTape", g_tapeClass.constructor());
+    installSharedTensorOnTensor();
 }
 
 } // namespace bro::bronze_host

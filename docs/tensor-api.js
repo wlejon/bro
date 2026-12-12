@@ -840,85 +840,9 @@ gpu.sgdStep(param, grad, velocity, lr, momentum);
  */
 gpu.adamStep(param, grad, m, v, lr, beta1, beta2, eps, step);
 
-
-// -----------------------------------------------------------------------------
-// Unified Neural + Physical `.bk` Differentiable Tape (`bro.tensor.createTape`)
-// -----------------------------------------------------------------------------
-
-/**
- * Class for unified reverse-mode differentiable tapes bridging `bro.tensor`
- * neural ops and zero-copy `bro.kernel` `.bk` physical simulation VJPs.
- * Created via `bro.tensor.createTape()`.
- */
-gpu.DiffTape;
-
-/**
- * Create a reverse-mode differentiable tape that records `bro.tensor` ops and
- * zero-copy `.bk` kernel steps/losses in one graph, backpropagates gradients
- * across neural weights and `.bk` runtime `@knob`s, and updates both jointly.
- *
- * @returns {DiffTape}
- */
-const tape = gpu.createTape();
-
-/** Register a trainable `GpuTensor` parameter (deduplicated). Returns `tensor`. */
-tape.param(W);
-
-/**
- * Register trainable runtime `@knob` names on a `KernelModule` compiled with
- * `{ runtimeKnobs: true }`. Gradients accumulate via synthesized VJP kernels
- * and `adamStep()`/`sgdStep()` update the module + its VJP kernels in place.
- * @param {object} mod
- * @param {string|string[]} knobNames
- * @returns {DiffTape}
- */
-tape.knobs(mod, ['DIFF', 'DECAY']);
-
-tape.begin();            // start a new forward recording (reuses arena tensors)
-tape.reset();            // alias for begin()
-tape.zeroGrad();         // zero all registered parameter & @knob gradients
-tape.gradOf(W);          // GpuTensor|null: latest accumulated gradient for tensor
-tape.knobGrad(mod, 'DIFF');   // number: latest accumulated dL/d(knob)
-tape.knobValue(mod, 'DIFF');  // number|undefined: current runtime @knob value
-
-// Differentiable neural & elementwise ops (device-resident, arena-pooled):
-tape.linear(W, bOrNull, X);   // (B,in)->(B,out) or (in,1)->(out,1); bOrNull may be null
-tape.relu(X);
-tape.tanh(X);
-tape.sigmoid(X);
-tape.silu(X);
-tape.gelu(X);
-tape.add(A, B);
-tape.sub(A, B);
-tape.mul(A, B);
-tape.scale(X, alpha);
-
-/**
- * Dispatch a void `@kernel @grid(D)` `.bk` simulation step zero-copy over
- * `GpuTensor` arguments and record its synthesized reverse-mode VJP.
- * If the kernel has a single trailing `write_store<f32, D>` parameter, it may
- * be omitted from `args` to auto-allocate and return an arena output tensor.
- * @param {object} mod
- * @param {string} fnName
- * @param {number|number[]} gridShape
- * @param {Array} args
- * @param {{ stores?: string[], knobs?: string[] }} [opts]
- * @returns {GpuTensor|undefined}
- */
-tape.kernel(mod, 'step_pde', N, [u0, N]);
-
-/**
- * Evaluate and differentiate a scalar-returning `.bk` grid loss `pub fn fnName(...) -> f32`
- * summed across `gridShape` via a cached GPU reduction + Mode-A VJP kernel.
- * @returns {number} scalar loss
- */
-tape.kernelLoss(mod, 'field_energy', N, [u2, target]);
-
-tape.mseLoss(pred, target);          // number: mean((pred - target)^2)
-tape.softmaxXentLoss(logits, target); // number: fused softmax cross-entropy
-tape.backward();                     // reverse-mode sweep across tensor ops & .bk VJPs
-tape.adamStep({ lr: 1e-3, beta1: 0.9, beta2: 0.999, eps: 1e-8 }); // joint tensor + @knob Adam
-tape.sgdStep({ lr: 1e-2, momentum: 0.0 });                        // joint tensor + @knob SGD
+// Differentiable tape (`bro.tensor.createTape()`, `DiffTape`) and zero-copy
+// shared engine/tensor buffers (`bro.tensor.createSharedBuffer()`) are
+// documented in **docs/tensor-tape-api.js**.
 
 
 // -----------------------------------------------------------------------------
