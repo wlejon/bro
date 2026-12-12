@@ -491,6 +491,20 @@ bool VulkanContext::createLogicalDevice() {
         externalMemory_ = hasExtension(availExts, "VK_KHR_external_memory");
     }
 #endif
+#if defined(__APPLE__)
+    // Host allocations imported as device memory: the pages a Metal tensor
+    // wraps too (zero-copy with brotensor on unified memory).
+    if (hasExtension(availExts, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
+        enabledExtensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+        VkPhysicalDeviceExternalMemoryHostPropertiesEXT hostProps{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props2.pNext = &hostProps;
+        vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
+        hostPointerAlignment_ = hostProps.minImportedHostPointerAlignment;
+        externalMemoryHost_ = hostPointerAlignment_ > 0;
+    }
+#endif
 
     // Selection guaranteed dynamicRendering and timelineSemaphore;
     // synchronization2 is enabled only where the device has it.

@@ -116,6 +116,10 @@ public:
     bool hasExternalMemoryWin32() const { return externalMemoryWin32_; }
     /// External memory handle export (OPAQUE_FD on Linux, OPAQUE_WIN32 on Windows).
     bool hasExternalMemory() const { return externalMemory_; }
+    /// VK_EXT_external_memory_host is enabled (macOS, when the device has it),
+    /// and the alignment an imported host pointer and size need.
+    bool hasExternalMemoryHost() const { return externalMemoryHost_; }
+    VkDeviceSize hostPointerAlignment() const { return hostPointerAlignment_; }
     /// Physical device UUID (VkPhysicalDeviceIDProperties::deviceUUID).
     const uint8_t* deviceUUID() const { return deviceUUID_; }
     /// Line widths other than 1 (enabled whenever the device has them;
@@ -304,6 +308,8 @@ private:
     bool samplerMirrorClampToEdge_ = false;
     bool externalMemoryWin32_ = false;
     bool externalMemory_ = false;
+    bool externalMemoryHost_ = false;
+    VkDeviceSize hostPointerAlignment_ = 0;
     uint8_t deviceUUID_[16]{};
     bool vertexAttributeDivisor_ = false;
     bool listRestart_ = false;

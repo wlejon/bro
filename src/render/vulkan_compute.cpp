@@ -18,7 +18,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#elif defined(__linux__)
+#else
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 
@@ -108,6 +109,12 @@ void destroyExportedBufferResources(VkDevice dev, VkBuffer buffer, ExportedCompu
         if (exp.memory != VK_NULL_HANDLE) vkFreeMemory(dev, exp.memory, nullptr);
     }
     exp.memory = VK_NULL_HANDLE;
+#if !defined(_WIN32)
+    if (exp.hostPtr) {
+        ::munmap(exp.hostPtr, exp.hostBytes);
+        exp.hostPtr = nullptr;
+    }
+#endif
 }
 
 void destroyComputeBufferDeferred(VulkanContext* ctx, const std::shared_ptr<ComputeOwner>& owner, VkDeviceSize cap,

@@ -18,7 +18,8 @@
 #endif
 #include <windows.h>
 #include <vulkan/vulkan_win32.h>
-#elif defined(__linux__)
+#else
+#include <sys/mman.h>
 #include <unistd.h>
 #endif
 
@@ -196,6 +197,129 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
         vkCmdFillBuffer(cmd, b->buffer_, 0, VK_WHOLE_SIZE, 0);
     }
     return b;
+#endif
+}
+
+std::shared_ptr<ComputeBuffer> VulkanCompute::createHostImportedBuffer(VkDeviceSize size, std::string* error) {
+#if defined(_WIN32)
+    (void)size;
+    if (error) *error = "host memory import is unavailable on this platform";
+    return nullptr;
+#else
+    if (!available() || !context_ || !context_->hasExternalMemoryHost()) {
+        if (error) *error = "host memory import is unavailable on this device";
+        return nullptr;
+    }
+    const VkDevice dev = context_->device();
+    auto getHostProps = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
+        vkGetDeviceProcAddr(dev, "vkGetMemoryHostPointerPropertiesEXT"));
+    if (!getHostProps) {
+        if (error) *error = "vkGetMemoryHostPointerPropertiesEXT unavailable";
+        return nullptr;
+    }
+    // Whole pages, at the import's alignment (and the CPU's page, which Metal
+    // needs to wrap the same pages).
+    const VkDeviceSize align = std::max<VkDeviceSize>(
+        {context_->hostPointerAlignment(), static_cast<VkDeviceSize>(::getpagesize()), 256});
+    const VkDeviceSize bytes = std::max<VkDeviceSize>(align, (size + align - 1) / align * align);
+    void* host = ::mmap(nullptr, static_cast<size_t>(bytes), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (host == MAP_FAILED) {
+        if (error) *error = "could not map " + std::to_string(bytes) + " bytes of host memory";
+        return nullptr;
+    }
+    if (reinterpret_cast<uintptr_t>(host) % align != 0) {
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "host memory is not aligned for import";
+        return nullptr;
+    }
+    constexpr VkExternalMemoryHandleTypeFlagBits kHandleType =
+        VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    VkMemoryHostPointerPropertiesEXT hostProps{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+    if (getHostProps(dev, kHandleType, host, &hostProps) != VK_SUCCESS || hostProps.memoryTypeBits == 0) {
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "the device cannot import this host memory";
+        return nullptr;
+    }
+
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                               VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    if (context_->hasRayQuery()) {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
+    VkExternalMemoryBufferCreateInfo extBufInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    extBufInfo.handleTypes = kHandleType;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.pNext = &extBufInfo;
+    bci.size = bytes;
+    bci.usage = usage;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer buf = VK_NULL_HANDLE;
+    if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) {
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "vkCreateBuffer failed for a host-imported ComputeBuffer";
+        return nullptr;
+    }
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(dev, buf, &req);
+    const uint32_t typeBits = req.memoryTypeBits & hostProps.memoryTypeBits;
+    uint32_t memType = VulkanContext::kNoMemoryType;
+    if (typeBits != 0) {
+        memType = context_->findMemoryType(typeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    }
+    if (memType == VulkanContext::kNoMemoryType || req.size > bytes) {
+        vkDestroyBuffer(dev, buf, nullptr);
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "no coherent memory type imports this host memory";
+        return nullptr;
+    }
+
+    VkMemoryAllocateFlagsInfo flagsInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+    flagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkImportMemoryHostPointerInfoEXT importInfo{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+    importInfo.pNext = &flagsInfo;
+    importInfo.handleType = kHandleType;
+    importInfo.pHostPointer = host;
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.pNext = &importInfo;
+    mai.allocationSize = bytes;
+    mai.memoryTypeIndex = memType;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    if (vkAllocateMemory(dev, &mai, nullptr, &mem) != VK_SUCCESS) {
+        vkDestroyBuffer(dev, buf, nullptr);
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "vkAllocateMemory failed importing host memory";
+        return nullptr;
+    }
+    if (vkBindBufferMemory(dev, buf, mem, 0) != VK_SUCCESS) {
+        vkFreeMemory(dev, mem, nullptr);
+        vkDestroyBuffer(dev, buf, nullptr);
+        ::munmap(host, static_cast<size_t>(bytes));
+        if (error) *error = "vkBindBufferMemory failed for a host-imported ComputeBuffer";
+        return nullptr;
+    }
+
+    auto exp = std::make_unique<ExportedComputeBufferInfo>();
+    exp->id = g_nextExportedComputeId.fetch_add(1, std::memory_order_relaxed);
+    exp->memory = mem;
+    exp->allocBytes = bytes;
+    exp->hostPtr = host;
+    exp->hostBytes = static_cast<size_t>(bytes);
+    std::memcpy(exp->deviceUuid, context_->deviceUUID(), 16);
+
+    std::shared_ptr<ComputeBuffer> b(new ComputeBuffer());
+    b->owner_ = owner_;
+    b->buffer_ = buf;
+    b->allocId_ = 0;
+    b->address_ = context_->bufferAddress(buf);
+    b->size_ = size;
+    b->capacity_ = bytes;
+    b->mapped_ = host;
+    b->exported_ = std::move(exp);
+    owner_->buffers.insert(b.get());
+    return b;  // (Anonymous pages read zero.)
 #endif
 }
 

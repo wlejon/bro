@@ -551,7 +551,18 @@ Value sgRaycastTensor(Value self, std::span<const Value> a) {
     if (ev::isNumber(maxP.get())) {
         sharedMax = static_cast<float>(std::max(1e-4, ev::toDouble(maxP.get())));
     } else if (!ev::isUndefined(maxP.get()) && !ev::isNull(maxP.get())) {
-        if (!readFloats3N(maxP.get(), maxList) || maxList.size() < count) {
+        // A tensor holds one distance a ray (its first column), as the GPU path reads it.
+        if (auto* mt = brotensor::api::getTensorFromHandle(maxP.get())) {
+            if (mt->dtype != brotensor::Dtype::FP32 || mt->rows <= 0 || mt->cols <= 0 ||
+                static_cast<size_t>(mt->rows) < count) {
+                return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid maxDistance tensor");
+            }
+            const std::vector<float> host = mt->to_host_vector();
+            maxList.resize(static_cast<size_t>(mt->rows));
+            for (int i = 0; i < mt->rows; ++i) {
+                maxList[static_cast<size_t>(i)] = host[static_cast<size_t>(i) * static_cast<size_t>(mt->cols)];
+            }
+        } else if (!readFloats3N(maxP.get(), maxList) || maxList.size() < count) {
             return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid maxDistance array");
         }
         maxStride = 1;

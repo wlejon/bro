@@ -27,6 +27,10 @@ struct ExportedComputeBufferInfo {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize allocBytes = 0;
     uint8_t deviceUuid[16]{};
+    /// VulkanCompute::createHostImportedBuffer: the page-aligned host pages
+    /// the memory imports (VK_EXT_external_memory_host), unmapped last.
+    void* hostPtr = nullptr;
+    size_t hostBytes = 0;
     std::function<void(uint64_t)> onRelease;
 };
 
@@ -267,6 +271,12 @@ public:
     /// for its lifetime (ComputeBuffer::mapped): CPU code reads and writes
     /// the same bytes the GPU binds. Zero-filled.
     std::shared_ptr<ComputeBuffer> createMappedBuffer(VkDeviceSize size, std::string* error = nullptr);
+    /// A buffer over page-aligned host pages imported as device memory
+    /// (VK_EXT_external_memory_host; VulkanContext::hasExternalMemoryHost):
+    /// mapped() is those pages, and exportedInfo()->hostPtr hands them to
+    /// another API (brotensor's Metal backend wraps them without a copy).
+    /// Zero-filled. Null where the device cannot import host memory.
+    std::shared_ptr<ComputeBuffer> createHostImportedBuffer(VkDeviceSize size, std::string* error = nullptr);
     std::shared_ptr<ComputePipeline> createPipeline(const ComputePipelineDesc& desc, std::string* error = nullptr);
     /// createPipeline in two halves: the driver's objects, on any thread
     /// (it reads only the device), then adopted here, on the page thread.

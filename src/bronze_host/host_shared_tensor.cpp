@@ -235,6 +235,39 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
             }
         }
 
+        // 1b. Metal (unified memory): host pages the engine imports as device
+        // memory and Metal wraps in place, one set of bytes for both.
+        if (dev.is_metal()) {
+            if (auto* comp = engineCompute(); auto* ctx = engineVulkanContext()) {
+                if (comp && ctx && ctx->isValid() && ctx->hasExternalMemoryHost() &&
+                    brotensor::interop::can_import_external_buffer(dev, ctx->deviceUUID())) {
+                    std::string impErr;
+                    if (auto cb = comp->createHostImportedBuffer(static_cast<VkDeviceSize>(nbytes), &impErr)) {
+                        cb->setExportReleaseHook([](uint64_t id) { brotensor::interop::release_external_buffer(id); });
+                        const auto* ei = cb->exportedInfo();
+                        brotensor::interop::ExternalBufferHandle ext{};
+                        ext.id = ei->id;
+                        std::memcpy(ext.device_uuid, ei->deviceUuid, 16);
+                        ext.size_bytes = ei->hostBytes;
+                        ext.host_ptr = ei->hostPtr;
+                        brotensor::Tensor view;
+                        if (brotensor::interop::import_external_tensor_view(dev, ext, 0, rows, cols, dt, view, &impErr)) {
+                            const auto tv = brotensor::interop::view(view);
+                            registerSharedTensorAddr(tv.device_address, cb);
+                            out.computeBuffer = cb;
+                            out.device = view.device;
+                            out.zeroCopy = true;
+                            ev::Persistent tenVal(brotensor::api::createGpuTensorValueWithOwner(std::move(view), cb));
+                            ev::Persistent bufVal(brokernel::api::bufferValue(wrapEngineComputeBuffer(cb)));
+                            out.tensorJs = tenVal.get();
+                            out.bufferJs = bufVal.get();
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
         // 2. Host zero-copy: a CPU tensor over an engine ComputeBuffer's
         // host-visible mapping, so the engine binds the bytes the tensor writes.
         if (auto* comp = engineCompute(); auto* ctx = engineVulkanContext()) {
