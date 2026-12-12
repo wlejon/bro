@@ -8,6 +8,7 @@
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/shadow_root.h"
+#include "dom/text_node.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/skia_text_metrics.h"
@@ -49,6 +50,54 @@ bool subtreeHasBackdropFilter(const dom::Node* node) {
 // boxes of the later siblings of it and of its ancestors, the overflow of
 // what is in them not counted: what a page lays over an element is commonly
 // beside it.)
+// Whether `el` paints anything of its own box: a background, a border, a
+// shadow, an outline, text directly in it, or replaced content.
+bool paintsOwnBox(const dom::Element* el) {
+    const auto& cs = el->computedStyle();
+    auto has = [&](const char* prop, std::initializer_list<const char*> none) {
+        auto it = cs.find(prop);
+        if (it == cs.end() || it->second.empty()) return false;
+        for (const char* n : none)
+            if (it->second == n) return false;
+        return true;
+    };
+    if (auto bg = cs.find("background-color"); bg != cs.end() && !bg->second.empty()) {
+        bromath::Color c;
+        if (layout::DrawTraversal::tryParseColor(bg->second, c) && c.a > 0) return true;
+    }
+    if (has("background-image", {"none"}) || has("box-shadow", {"none"}) || has("outline-style", {"none"}))
+        return true;
+    for (const char* side : {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"})
+        if (has(side, {"none", "hidden"})) return true;
+    const std::string& tag = el->tagName();
+    if (tag == "CANVAS" || tag == "IMG" || tag == "VIDEO" || tag == "SVG" || tag == "INPUT" || tag == "TEXTAREA" ||
+        tag == "SELECT" || tag == "IFRAME" || el->shadowRoot())
+        return true;
+    for (const dom::Node* c : el->childNodes())
+        if (c->nodeType() == dom::NodeType::Text) {
+            for (char ch : static_cast<const dom::TextNode*>(c)->data())
+                if (!std::isspace(static_cast<unsigned char>(ch))) return true;
+        }
+    return false;
+}
+
+// Whether `el`, or what is in it, paints over the rect (by boxes).
+bool paintsOver(const dom::Element* el, float x0, float y0, float x1, float y1,
+                const std::unordered_set<dom::Element*>& promoted) {
+    if (promoted.count(const_cast<dom::Element*>(el))) return false;
+    const dom::AbsoluteRect s = dom::absoluteBorderBox(el);
+    if (s.width <= 0.0f || s.height <= 0.0f) return false;
+    if (!(s.x < x1 && s.x + s.width > x0 && s.y < y1 && s.y + s.height > y0)) return false;
+    // A box that paints nothing of its own (a full-window overlay holding a
+    // HUD) paints over only by what is in it.
+    if (paintsOwnBox(el)) return true;
+    for (const dom::Node* c : el->childNodes())
+        if (c->nodeType() == dom::NodeType::Element &&
+            paintsOver(static_cast<const dom::Element*>(c), x0, y0, x1, y1, promoted))
+            return true;
+    return false;
+}
+
 bool laterContentOverlaps(const dom::Element* elem, const std::unordered_set<dom::Element*>& promoted) {
     const dom::AbsoluteRect r = dom::absoluteBorderBox(elem);
     if (r.width <= 0.0f || r.height <= 0.0f) return false;
@@ -59,14 +108,10 @@ bool laterContentOverlaps(const dom::Element* elem, const std::unordered_set<dom
         const auto& kids = n->parentNode()->childNodes();
         auto it = std::find(kids.begin(), kids.end(), n);
         if (it == kids.end()) continue;
-        for (++it; it != kids.end(); ++it) {
-            if ((*it)->nodeType() != dom::NodeType::Element) continue;
-            auto* sib = static_cast<dom::Element*>(*it);
-            if (promoted.count(sib)) continue;
-            const dom::AbsoluteRect s = dom::absoluteBorderBox(sib);
-            if (s.width <= 0.0f || s.height <= 0.0f) continue;
-            if (s.x < x1 && s.x + s.width > x0 && s.y < y1 && s.y + s.height > y0) return true;
-        }
+        for (++it; it != kids.end(); ++it)
+            if ((*it)->nodeType() == dom::NodeType::Element &&
+                paintsOver(static_cast<const dom::Element*>(*it), x0, y0, x1, y1, promoted))
+                return true;
     }
     return false;
 }

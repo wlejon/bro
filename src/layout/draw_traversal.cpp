@@ -613,20 +613,16 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
 
     // A promoted root painted as it is untransformed and opaque, into a
     // recording of its own, for the compositor to place (setPromotedPlaced):
-    // what it paints stays the same while it animates, so it is rastered once.
-    // (With a save open, what was painted before it would be cut off from
-    // what is painted after: painted in.)
-    render::LayerPlacement placement;
-    const bool placed = placedOut_ && recorder_ && recorder_->buffer() && recorder_->openDepth() == 0 &&
-                        !inPlaced_ && withinPromoted && paintMode_ == PaintMode::PromotedOnly &&
-                        sc->ancestorClips.empty() && promotedElements_->count(sc->root) &&
-                        placeablePromoted(sc->root, rbx, rby, rbw, rbh, placement);
+    // what it paints stays the same while it animates, so it is rastered
+    // once. Its parent's walk chose it (placeChild), its clips unpushed.
+    const bool placed = placeNext_ == sc;
     if (placed) {
+        placeNext_ = nullptr;
         // (Nothing else is added to placedOut_ until this one is painted: the
         // ones inside it are painted in. A deque keeps the recordings put.)
         render::PlacedRecording& rec = placedOut_->emplace_back();
         rec.nodeId = sc->root->nodeId();
-        rec.place = placement;
+        rec.place = placeNextPlacement_;
         recorder_->setBuffer(&rec.commands);
         inPlaced_ = true;
     }
@@ -812,14 +808,21 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         for (auto& c : clips)
             if (clipInPiece(c)) { renderer_->restore(); popClipRect(); }
     };
+    // A child context under its ancestors' clips, or placed by the
+    // compositor with those clips its own (placeChild).
+    auto paintChild = [this, &pushClips, &popClips](StackingContext* c, bool within) {
+        if (placeChild(c)) {
+            paintStackingContext(c, within);
+            return;
+        }
+        pushClips(c->ancestorClips);
+        paintStackingContext(c, within);
+        popClips(c->ancestorClips);
+    };
     {
         std::vector<WalkItem> items;
         for (auto* c : negSCs)
-            items.push_back({c->root, [this, c, withinPromoted, &pushClips, &popClips]() {
-                pushClips(c->ancestorClips);
-                paintStackingContext(c, withinPromoted);
-                popClips(c->ancestorClips);
-            }});
+            items.push_back({c->root, [c, withinPromoted, &paintChild]() { paintChild(c, withinPromoted); }});
         paintWalkItems(items);
     }
 
@@ -850,11 +853,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         }
     }
     for (auto* c : autoSCs) {
-        step6.push_back({c->treeOrder, c->root, [this, c, withinPromoted, &pushClips, &popClips]() {
-            pushClips(c->ancestorClips);
-            paintStackingContext(c, withinPromoted);
-            popClips(c->ancestorClips);
-        }});
+        step6.push_back({c->treeOrder, c->root, [c, withinPromoted, &paintChild]() { paintChild(c, withinPromoted); }});
     }
     std::sort(step6.begin(), step6.end(), [](const Step6Item& a, const Step6Item& b) {
         return a.tieBreaker < b.tieBreaker;
@@ -884,11 +883,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
                 items.clear();
                 emitClientWindows();
             }
-            items.push_back({c->root, [this, c, withinPromoted, &pushClips, &popClips]() {
-                pushClips(c->ancestorClips);
-                paintStackingContext(c, withinPromoted);
-                popClips(c->ancestorClips);
-            }});
+            items.push_back({c->root, [c, withinPromoted, &paintChild]() { paintChild(c, withinPromoted); }});
         }
         paintWalkItems(items);
     }

@@ -118,6 +118,23 @@ document.body.appendChild(panel);
 const bar = run('', 'gone', 'a fill in a transformed panel');
 assert(bar.d.far < 200, `the fill is in its track (${bar.d.far} pixels far off)`);
 
+// One inside a scroller, scaled past its edge: the scroller's clip, a rect,
+// is the compositor's and cuts it there.
+panel.remove();
+const scroller = document.createElement('div');
+scroller.style.cssText = 'position: fixed; left: 40px; top: 40px; width: 260px; height: 160px; overflow: hidden; background: #234';
+scroller.innerHTML = '<div class="inner" style="margin: 20px; width: 200px; height: 100px; background: linear-gradient(90deg, #f60, #0cf)"></div>';
+document.body.appendChild(scroller);
+const s1 = document.createElement('style');
+s1.textContent = `.inner { animation: grow 1000s linear both; }
+@keyframes grow { from { transform: scale(1.6); opacity: 0.9; } to { transform: scale(1.6001); opacity: 0.9; } }`;
+document.head.appendChild(s1);
+const cut = run('gone', 'gone', 'scaled past a scroller edge');
+assert(cut.placed >= 25, `the one in the scroller is placed (${cut.placed})`);
+assert(cut.d.far < 400, `and cut at the scroller's edge (${cut.d.far} pixels far off)`);
+scroller.remove();
+document.body.appendChild(panel);
+
 // A label the page lays over the bar (after it): a layer over the page would
 // cover it, so the fill is painted in with the page.
 const label = document.createElement('span');

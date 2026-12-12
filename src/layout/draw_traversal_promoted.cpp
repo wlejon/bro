@@ -2,6 +2,7 @@
 // whether its own transform and opacity can be left out of what it paints.
 
 #include "layout/draw_traversal_internal.h"
+#include "render/recording_renderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,45 @@ bool styleIs(const Style& style, const char* prop, std::initializer_list<const c
 }
 
 }  // namespace
+
+bool DrawTraversal::placeChild(const StackingContext* c) {
+    // (With a save open, what was painted before it would be cut off from
+    // what is painted after: painted in.)
+    if (!placedOut_ || !recorder_ || !recorder_->buffer() || recorder_->openDepth() != 0 || inPlaced_ ||
+        paintMode_ != PaintMode::PromotedOnly || !promotedElements_ || !c || !c->root ||
+        !promotedElements_->count(c->root))
+        return false;
+    // Its ancestors' clips, cut at the compositor: rects only.
+    float cx0 = 0.0f, cy0 = 0.0f, cx1 = 0.0f, cy1 = 0.0f;
+    bool clipped = false;
+    for (const ClipRect& clip : c->ancestorClips) {
+        if (!clipInPiece(clip)) continue;
+        if (!clip.radii.isZero()) return false;
+        float x = clip.bx, y = clip.by, w = clip.bw, h = clip.bh;
+        snapClip(x, y, w, h);
+        if (!clipped) {
+            cx0 = x, cy0 = y, cx1 = x + w, cy1 = y + h;
+            clipped = true;
+        } else {
+            cx0 = std::max(cx0, x), cy0 = std::max(cy0, y);
+            cx1 = std::min(cx1, x + w), cy1 = std::min(cy1, y + h);
+        }
+    }
+    const auto& box = c->root->layoutBox();
+    const float rbx = box.contentRect.x + c->offsetX - box.padding.left - box.border.left;
+    const float rby = box.contentRect.y + c->offsetY - box.padding.top - box.border.top;
+    render::LayerPlacement p;
+    if (!placeablePromoted(c->root, rbx, rby, box.fullWidth(), box.fullHeight(), p)) return false;
+    if (clipped) {
+        p.clipX = cx0;
+        p.clipY = cy0;
+        p.clipW = std::max(0.0f, cx1 - cx0);
+        p.clipH = std::max(0.0f, cy1 - cy0);
+    }
+    placeNext_ = c;
+    placeNextPlacement_ = p;
+    return true;
+}
 
 bool DrawTraversal::placeablePromoted(dom::Element* root, float rbx, float rby, float rbw, float rbh,
                                       render::LayerPlacement& out) const {

@@ -113,9 +113,12 @@ struct LayerQuad {
 /// opacity: scaled by (sx, sy) and moved by (tx, ty) in CSS px of the space
 /// it was painted in, then drawn at `alpha`. A promoted element whose
 /// animation is a scale, a move and a fade is painted once and placed so.
+/// Its ancestors' clips, rects all, are the compositor's: placed, it is cut
+/// to (clipX, clipY, clipW, clipH), in the same space (clipW < 0: uncut).
 struct LayerPlacement {
     float sx = 1.0f, sy = 1.0f, tx = 0.0f, ty = 0.0f;
     float alpha = 1.0f;
+    float clipX = 0.0f, clipY = 0.0f, clipW = -1.0f, clipH = -1.0f;
 };
 
 } // namespace bro::render

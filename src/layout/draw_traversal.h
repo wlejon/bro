@@ -423,6 +423,13 @@ private:
     const std::unordered_set<dom::Element*>* promotedElements_ = nullptr;
     std::deque<render::PlacedRecording>* placedOut_ = nullptr;
     bool inPlaced_ = false;  // painting a placed element (one inside it is painted in)
+    // The child context its parent's walk chose to place, and how.
+    const StackingContext* placeNext_ = nullptr;
+    render::LayerPlacement placeNextPlacement_;
+    // Whether child context `c` is placed (setPromotedPlaced): a promoted
+    // root that can be, with nothing open, under rect clips only; if so it is
+    // the next to place, its clips the placement's.
+    bool placeChild(const StackingContext* c);
     // Whether `root`'s own transform and opacity can be left to the
     // compositor (setPromotedPlaced); `out` is its placement if so.
     bool placeablePromoted(dom::Element* root, float rbx, float rby, float rbw, float rbh,
