@@ -36,8 +36,11 @@
 // wall, is not drawn; one that comes into sight is drawn the frame it does.
 //
 // One small dispatch a counted draw and one a culled draw's view; past
-// kMaxDraws counted draws, or kMaxRegions views, the rest draw all their
-// rows.
+// kMaxDraws counted draws, kMaxRegions views, or kMaxOutWords of the views'
+// rows (each view holds room for all of its draw's instances), the rest draw
+// all their rows. The rows are bound whole, so they stay well inside a
+// storage buffer's range: a scene of a few big instanced draws cast into
+// hundreds of shadow pages asked for gigabytes of them.
 
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_pass.h"
@@ -52,6 +55,7 @@ class PassDrawCounts final : public ScenePass {
 public:
     static constexpr uint32_t kMaxDraws = 1024;
     static constexpr uint32_t kMaxRegions = 4096;
+    static constexpr uint64_t kMaxOutWords = uint64_t(128) << 20;   // 512 MiB of rows
 
     const char* name() const override { return "draw-counts"; }
     bool setup(SceneGpu& gpu) override;
@@ -99,6 +103,7 @@ private:
     SceneVkBuffer cullOut_;        // the regions' rows and indices, grown as needed
     std::vector<InstanceCullViews> views_;   // this frame's, one a culled draw
     bool cullWarned_ = false;
+    bool roomWarned_ = false;
 
     VkPipeline latePipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout pyramidSetLayout_ = VK_NULL_HANDLE;

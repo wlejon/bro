@@ -286,6 +286,8 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
     uint32_t seenWord = 0;
     thread_local std::vector<uint32_t> blocks;
     blocks.clear();
+    bool outOfRoom = false;
+    const auto room = [](uint64_t rows) { return (rows * 17 + 3) / 4 * 4; };   // (a region's rows are read as vec4s)
     const auto add = [&](MeshDraw& d, int view, const bromath::Frustum* f, uint32_t seen) {
         if (regions.size() >= kMaxRegions) return;
         const auto firstBlock = static_cast<uint32_t>(blocks.size());
@@ -302,9 +304,14 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
                 return;
             }
         }
+        if (words + room(rows) > kMaxOutWords) {
+            blocks.resize(firstBlock);
+            outOfRoom = true;
+            return;
+        }
         regions.push_back({&d, view, f, static_cast<uint32_t>(words), static_cast<uint32_t>(words + rows * 16), seen,
                            firstBlock, static_cast<uint32_t>(blocks.size() - firstBlock)});
-        words += (rows * 17 + 3) / 4 * 4;   // (a region's rows are read as vec4s)
+        words += room(rows);
     };
     // The camera's regions first, so that it is the shadow views that draw
     // rows whole past kMaxRegions.
@@ -317,7 +324,8 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         if (camera && !d.cameraCulled && !d.shadowOnly) {
             // (Both regions or the whole view in one: a first region of the
             // seen alone, without its second, would leave the rest undrawn.)
-            if (occlude && opaque[i] && regions.size() + 2 <= kMaxRegions) {
+            if (occlude && opaque[i] && regions.size() + 2 <= kMaxRegions &&
+                words + 2 * room(d.instanceCount) <= kMaxOutWords) {
                 add(d, 0, camera, seenWord);
                 add(d, InstanceCullViews::kLate, camera, seenWord);
                 seenWord += d.instanceCount;
@@ -353,11 +361,17 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         LOG_WARN("PassDrawCounts: past %u culled views a frame, the rest draw their rows whole", kMaxRegions);
         cullWarned_ = true;
     }
+    if (outOfRoom && !roomWarned_) {
+        LOG_WARN("PassDrawCounts: past %llu MiB of culled rows a frame, the rest draw their rows whole",
+                 static_cast<unsigned long long>(kMaxOutWords * 4 >> 20));
+        roomWarned_ = true;
+    }
 
     const VkDeviceSize outBytes = words * 4;
     if (cullOut_.size < outBytes) {
         gpu.allocator.destroyBuffer(cullOut_);
-        if (!gpu.allocator.createBuffer(std::max<VkDeviceSize>(outBytes + outBytes / 2, 1 << 16),
+        const VkDeviceSize grown = std::min<VkDeviceSize>(outBytes + outBytes / 2, kMaxOutWords * 4);
+        if (!gpu.allocator.createBuffer(std::max<VkDeviceSize>(grown, 1 << 16),
                                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, cullOut_)) {
             for (MeshDraw& d : frame.lists.meshes) d.cullViews = nullptr;
