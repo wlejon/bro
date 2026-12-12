@@ -100,13 +100,17 @@ void SceneBounce::follow(const SceneLightingUniforms& light) {
     auto luminance = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     // The sun by how far down its light goes (its direction is the light's
     // way), the flat ambient, the environment's light.
-    float level = luminance(light.ambientColor);
+    float sky = luminance(light.ambientColor);
+    if (light.iblParams[0] > 0.5f) sky += light.iblParams[1];
+    float level = sky;
     if (light.sunDirection[3] > 0.0f)
         level += luminance(light.sunColor) * light.sunColor[3] * std::max(-light.sunDirection[1], 0.0f);
-    if (light.iblParams[0] > 0.5f) level += light.iblParams[1];
     level = std::max(level, 1e-4f);
-    if (level_ > 0.0f && (level > 2.0f * level_ || level < 0.5f * level_)) catchUp_ = kCatchUp;
+    sky = std::max(sky, 0.05f * level);
+    const auto doubled = [](float now, float was) { return was > 0.0f && (now > 2.0f * was || now < 0.5f * was); };
+    if (doubled(level, level_) || doubled(sky, sky_)) catchUp_ = kCatchUp;
     level_ = level;
+    sky_ = sky;
 
     if (light.sunDirection[3] <= 0.0f) return;
     float turned = 0.0f;

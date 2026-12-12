@@ -12,7 +12,7 @@
 // voxels, kProbes a side) gather the light the voxels send as L1 spherical
 // harmonics. lighting/bounce.bk has the compute stages (bounce_gather,
 // bounce_relight, bounce_probes); common/lighting.bk's bounce_light reads
-// the probes for every lit surface (lighting::ambient), in place of the
+// the probes for every lit surface (ambient::ambient), in place of the
 // occluders' guessed sunlit share.
 //
 // The frame's deferred light (PassDeferredLight) stores the light each
@@ -79,7 +79,9 @@ public:
     /// the voxels follow them every frame, but a probe is traced again only
     /// every 8th update, so for a few frames after a sharp change (day to
     /// night) the surfaces would read the light as it was. When they change
-    /// by more than twice, every probe is traced for the next kCatchUp
+    /// by more than twice, or the sky's alone does (counted from a twentieth
+    /// of all of it: a dark sky under a high sun), every probe is traced for
+    /// the next kCatchUp
     /// updates, the bounce settling a bounce an update. And the faster the
     /// sun turns, the less of what they saw of it the voxels keep (sunLooks).
     void follow(const SceneLightingUniforms& light);
@@ -110,6 +112,7 @@ private:
     Window windows_[kLevels];
     bool published_ = false;
     float level_ = 0.0f;   // the sun and sky's light, as follow() last saw it
+    float sky_ = 0.0f;     // the sky's alone
     int catchUp_ = 0;
     float sun_[3] = {0.0f, 0.0f, 0.0f};   // the sun's direction, as follow() last saw it
     float sunLooks_ = kSunLooks;

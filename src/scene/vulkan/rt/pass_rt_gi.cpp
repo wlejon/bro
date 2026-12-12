@@ -136,7 +136,8 @@ bool PassRtGi::ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height) {
     for (int i = 0; ok && i < 2; ++i) {
         ok = gpu.allocator.createStorageImage(width, height, 1, VK_FORMAT_R16G16B16A16_SFLOAT, giHist_[i],
                                               false) &&
-             gpu.allocator.createStorageImage(width, height, 1, VK_FORMAT_R32_SFLOAT, prevDepth_[i], false) &&
+             // (Depth, and the GI's sky share there: rt_gi.bk's history of it.)
+             gpu.allocator.createStorageImage(width, height, 1, VK_FORMAT_R32G32_SFLOAT, prevDepth_[i], false) &&
              gpu.allocator.createStorageImage(width, height, 1, VK_FORMAT_R16G16B16A16_SFLOAT, prevNormal_[i],
                                               false);
     }

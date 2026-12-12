@@ -88,7 +88,7 @@ fn shade_reflection_hit(h: rt_common::RtHit, ray_dir: vec3<f32>, anchor: rt_comm
         let vis = rt_common::trace_shadow(
             scene_tlas, rt_geoms, rt_tris, rt_atlas,
             v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
-            rt_common::RT_MASK_ALL, shadow_orig, 0.01, ld.l, tmax);
+            rt_common::RT_MASK_SHADOW_CASTER, shadow_orig, 0.01, ld.l, tmax);
         if !vis { continue; }
         var lrad = light.color.xyz * (light.color.w * ld.atten * lighting::light_cover(i, h.pos, ld.l));
         if lighting::atmosphere_on() && i == sun_i {
@@ -99,8 +99,8 @@ fn shade_reflection_hit(h: rt_common::RtHit, ray_dir: vec3<f32>, anchor: rt_comm
     }
     // Multi-bounce indirect diffuse at the reflected surface from the world-space spatial-hash cache.
     let cached = rt_common::cache_read(rt_cache, h.pos, h.normal, anchor);
-    if cached.w > 0.5 {
-        rad += h.albedo * cached.xyz * (1.0 - h.metallic);
+    if cached.m > 0.5 {
+        rad += h.albedo * (cached.bounce + eval_miss_sky(h.normal, 1.0) * cached.sky) * (1.0 - h.metallic);
     }
     let a = lighting::air(h.pos, h.t);
     return min(rad * a.transmittance + a.inscatter, vec3<f32>(32.0));

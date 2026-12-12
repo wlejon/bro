@@ -4,7 +4,7 @@
 //
 // Owns:
 //   - Cached static triangle BLASes (keyed by vertex buffer handle, always
-//     slicing 1 copy of GpuMesh::repeated buffers) + unified 32 B/tri RtTri SSBO
+//     slicing 1 copy of GpuMesh::repeated buffers) + unified 48 B/tri RtTri SSBO
 //   - Dynamic vertex-baked BLASes for SkinnedMeshNode (via rt_bake_skinned)
 //   - Procedural AABB BLASes for VoxelWorldNode regions (reusing PassVoxelDag's
 //     synced GPU pools so secondary rays intersect full SVDAG geometry)
@@ -72,9 +72,10 @@ public:
     static constexpr uint32_t kFlagHookCutout = 32u;
     static constexpr uint32_t kFlagVoxelCarve = 64u;
 
-    // 1M cells * 10 u32 words * 4 bytes = 40 MB world-space spatial-hash radiance cache.
+    // 1M cells * 12 u32 words * 4 bytes = 48 MB world-space spatial-hash radiance cache
+    // (rt_common.bk's layout).
     static constexpr uint32_t kCacheCells = 1048576u;
-    static constexpr uint32_t kCacheWords = 10u;
+    static constexpr uint32_t kCacheWords = 12u;
     static constexpr VkDeviceSize kCacheBytes =
         static_cast<VkDeviceSize>(kCacheCells) * kCacheWords * sizeof(uint32_t);
 
@@ -84,8 +85,8 @@ public:
     static constexpr uint32_t kAtlasGrid = kAtlasSize / kAtlasTile;
     static constexpr uint32_t kAtlasSlots = kAtlasGrid * kAtlasGrid;
 
-    // Unified RtTri SSBO arena capacity (2M triangles = 64 MB max, grown lazily).
-    static constexpr uint32_t kRtTriBytes = 32u;
+    // Unified RtTri SSBO arena capacity (grown lazily; rt_common.bk's RtTri).
+    static constexpr uint32_t kRtTriBytes = 48u;
     static constexpr uint32_t kInitialTriCapacity = 1048576u;
     static constexpr uint32_t kMaxTriCapacity = 2097152u;
 
@@ -223,8 +224,9 @@ private:
     /// frame's baked together by flushTriBakes once its BLAS builds are
     /// recorded. (A bake dispatched between two builds, with nothing ordering
     /// it against the next one, lost the device: a room's first frame builds
-    /// twenty-odd.)
-    void queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset);
+    /// twenty-odd.) `sentLight`: the vertices are a fragment hook's bake,
+    /// the light it sends on where the tangent was (RtTri's emissive).
+    void queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset, bool sentLight = false);
     void flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd);
     void dispatchBakeSkinned(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer srcVb, VkBuffer skinBuf,
                              VkBuffer dstVb, const VkDescriptorBufferInfo& paletteUbo, uint32_t vertexCount);
@@ -293,6 +295,7 @@ private:
     struct TriBake {
         VkBuffer vb, ib;
         uint32_t triCount, dstOffset;
+        bool sentLight;
     };
     std::vector<TriBake> triBakes_;   // queueTriBake's, until flushTriBakes
     SceneVkBuffer cacheBuf_;

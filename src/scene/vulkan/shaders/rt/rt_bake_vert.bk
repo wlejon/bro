@@ -1,5 +1,5 @@
 // Compute vertex & triangle attribute baking for SceneRayWorld BLAS builds:
-//   - rt_bake_static_tri : packs 32-byte RtTri records from PackedVertex (64B) + u32 indices
+//   - rt_bake_static_tri : packs 48-byte RtTri records from PackedVertex (64B) + u32 indices
 //   - rt_bake_skinned    : skins PackedVertex + SkinVertex via BonePalette into output VB
 //   - rt_bake_tube       : synthesizes streamless Tube geometry via procedural::tube_vertex
 import scene;
@@ -50,6 +50,12 @@ fn rt_bake_static_tri(
     let a1 = (clamp(v1c.w, 0.0, 1.0) * 255.0 + 0.5) as u32;
     let a2 = (clamp(v2c.w, 0.0, 1.0) * 255.0 + 0.5) as u32;
     let tri_alphas = a0 | (a1 << 8u) | (a2 << 16u);
+    // (extra0 = 1: a hook's bake, the light it sends on in the tangent's place.)
+    var sent: u32 = 0u;
+    if push.extra0 == 1u {
+        sent = rt_common::pack_rgbe((src_verts[i0 + 3].xyz + src_verts[i1 + 3].xyz + src_verts[i2 + 3].xyz) *
+                                    (1.0 / 3.0));
+    }
 
     dst_tris[(push.dst_offset + tid) as i32] = rt_common::RtTri {
         n_uv0: vec4<u32>(
@@ -64,6 +70,7 @@ fn rt_bake_static_tri(
             rt_common::pack_rgba8(avg_c),
             tri_alphas
         ),
+        extra: vec4<u32>(sent, 0u, 0u, 0u),
     };
 }
 

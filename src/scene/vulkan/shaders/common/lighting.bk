@@ -62,10 +62,10 @@ pub struct Lighting {
 
 @binding(1, 0) pub var lighting: uniform<Lighting>;
 @binding(1, 1) var shadow_pool: texture2d_shadow;
-@binding(1, 2) var probe_map: texture_cube<vec4<f32>>;
+@binding(1, 2) pub var probe_map: texture_cube<vec4<f32>>;
 @binding(1, 3) var shade_map: texture2d<vec4<f32>>;
 @binding(1, 4) var irradiance_map: texture_cube<vec4<f32>>;
-@binding(1, 5) var prefilter_map: texture_cube<vec4<f32>>;
+@binding(1, 5) pub var prefilter_map: texture_cube<vec4<f32>>;
 @binding(1, 6) pub var brdf_lut: texture2d<vec4<f32>>;
 @binding(1, 7) pub var sky_map: texture_cube<vec4<f32>>;
 // One sampler for the set's images (linear, clamped).
@@ -74,7 +74,7 @@ pub struct Lighting {
 @binding(1, 10) pub var atm_sky_view: texture2d<vec4<f32>>;
 @binding(1, 11) var atm_inscatter: texture3d<vec4<f32>>;
 @binding(1, 12) var atm_air_transmittance: texture3d<vec4<f32>>;
-@binding(1, 13) var atm_sky_light: texture3d<vec4<f32>>;
+@binding(1, 13) pub var atm_sky_light: texture3d<vec4<f32>>;
 @binding(1, 14) var shadow_table: read_buffer<u32>;
 @binding(1, 15) var shadow_moving_map: texture2d_shadow;
 @binding(1, 16) var shadow_compare: sampler;
@@ -902,84 +902,8 @@ pub fn direct_light_split(s: Surface) -> Direct {
     return Direct { all: lo, sun: sun_lo, sun_vis: sun_vis };
 }
 
-fn probe_radiance(pos: vec3<f32>, r: vec3<f32>, rough: f32) -> vec4<f32> {
-    let dw = lighting_helpers::probe_dir_weight(
-        pos, r, lighting.probe_world_to_local, lighting.probe_local_to_world,
-        lighting.probe_pos, lighting.probe_box_size, lighting.probe_params.y);
-    let rad = probe_map.sample_lod(linear, dw.xyz, rough * lighting.probe_params.z).xyz;
-    return vec4<f32>(rad, dw.w);
-}
-
 pub fn sky_along(dir: vec3<f32>) -> vec3<f32> {
     return lighting_helpers::sky_along_eval(lighting.atm, atm_sky_view, linear, dir);
-}
-
-pub fn ambient(s: Surface) -> vec3<f32> {
-    let min_nv = select(s.translucency > 0.0, 0.6, 0.0001);
-    let n_dot_v = max(dot(s.normal, s.view), min_nv);
-    let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
-    let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
-    let r = reflect(-s.view, s.normal);
-    let brdf = brdf_lut.sample(linear, vec2<f32>(n_dot_v, s.roughness)).xy;
-    // The split sum's specular weight: the LUT's scale and bias apply to f0,
-    // its Fresnel already integrated in them (scaling f would count it twice).
-    let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
-
-    var probe_w: f32 = 0.0;
-    var probe_spec: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
-    if lighting.probe_pos.w > 0.5 {
-        let raw = probe_radiance(s.position, r, s.roughness);
-        probe_w = raw.w;
-        probe_spec = raw.xyz * spec_w * lighting.probe_params.x;
-    }
-    var kd: vec3<f32> = (1.0 - f) * (1.0 - s.metallic);
-    let kd_open = kd;
-    let ni = s.sky_normal;
-    var diffuse_occ: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
-    var specular_occ: f32 = 1.0;
-    if s.sky_visibility < 1.0 {
-        diffuse_occ = local_lighting::multi_bounce(s.sky_visibility, s.base_color);
-        specular_occ = local_lighting::specular_occlusion(n_dot_v, s.sky_visibility, s.roughness);
-        kd *= diffuse_occ;
-        probe_spec *= specular_occ;
-    }
-    // (A black surface shows none of what is spread over it.)
-    let shows = most(s.base_color) > 0.0;
-    var sun_e: vec3<f32> = vec3<f32>(0.0);
-    if shows && (s.sun_diffuse > 0.0 || (s.sky_visibility < 1.0 && s.occluder_sun > 0.0)) && sun_index() >= 0 {
-        sun_e = sun_light(s.position);
-    }
-    let atm_up = select(atmosphere_on(), normalize(atmosphere::origin(lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
-    let sun_terms = local_lighting::eval_sun_hemisphere_terms(
-        sun_e, atm_up, to_sun(), ni, s.base_color, s.sky_visibility, s.occluder_sun, s.sun_diffuse);
-    var bounce: vec3<f32> = sun_terms[0];
-    if shows && lighting.bounce.x > 0.0 {
-        let b = bounce_light(s.position, s.normal);
-        bounce = mix(bounce, b.xyz, b.w);
-    }
-    let glow = sun_terms[1];
-    let enc = eval_enclosure_at(s.position, s.normal);
-    let env_fill = local_lighting::eval_env_fill(enc.ambient, ni, enc.up, diffuse_occ, s.base_color, s.metallic);
-    if atmosphere_on() {
-        let sh = atmosphere::sky_light_sh(lighting.atm, atm_sky_light, linear, s.position);
-        let irradiance = atmosphere::sh_irradiance(sh, ni) * enc.sky_vis + glow * enc.sun_vis;
-        var sky: vec3<f32> = atmosphere::sh_radiance(sh, r, s.roughness);
-        let sharp = (1.0 - smoothstep(0.12, 0.4, s.roughness)) * lighting.atm.sky_view.w;
-        if sharp > 0.0 {
-            sky = mix(sky, sky_along(r), sharp);
-        }
-        let specular = sky * spec_w * specular_occ * enc.sky_vis;
-        return (kd * irradiance + kd_open * bounce * enc.sun_vis) * s.base_color + env_fill + mix(specular, probe_spec, probe_w);
-    }
-    if lighting.ibl_params.x > 0.5 {
-        let rotation = lighting.ibl_params.z;
-        let intensity = lighting.ibl_params.y;
-        let irradiance = open_sky_irradiance_up(s.position, ni, enc.up) * enc.sky_vis + glow * enc.sun_vis;
-        let prefiltered = prefilter_map.sample_lod(linear, rotate_y(r, rotation), s.roughness * lighting.ibl_params.w).xyz;
-        let specular = prefiltered * spec_w * intensity * specular_occ * enc.sky_vis;
-        return (kd * irradiance + kd_open * bounce * enc.sun_vis) * s.base_color + env_fill + mix(specular, probe_spec, probe_w);
-    }
-    return ((lighting.ambient_color.xyz * enc.sky_vis + glow * enc.sun_vis) * diffuse_occ + bounce * enc.sun_vis) * s.base_color * (1.0 - s.metallic) + env_fill + probe_spec * probe_w;
 }
 
 pub fn is_shadow_debug(dv: i32) -> bool { return dv >= 11 && dv <= 14; }

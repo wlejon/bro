@@ -330,7 +330,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     barrierComputeToComputeAndAs(cmd);
 
     // Pack RtTri records from the hook-baked PackedVertex buffer
-    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
+    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset, hp.bakesFragmentColor);
 
     // Build or refit BLAS in-place
     const auto& rt = gpu.device.context().rt();

@@ -25,6 +25,7 @@
 #include "local_lighting.bk.src.h"
 #include "lighting_helpers.bk.src.h"
 #include "lighting.bk.src.h"
+#include "ambient.bk.src.h"
 #include "sun_shaft.bk.src.h"
 #include "gbuffer.bk.src.h"
 #include "layers.bk.src.h"
@@ -96,7 +97,8 @@ std::string engineSource(const char* file, const char* embedded) {
 }
 
 constexpr const char* kEngineModules[] = {
-    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "sun_shaft", "gbuffer", "layers", "custom",
+    "wind", "scene", "atmosphere", "local_lighting", "lighting_helpers", "lighting", "ambient", "sun_shaft", "gbuffer",
+    "layers", "custom",
     "volume", "near", "vegetation", "procedural", "bark", "mesh", "hook", "voxeldag", "impostor", "rt_common"
 };
 
@@ -138,6 +140,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("local_lighting", engineSource("common/local_lighting.bk", kBkLocalLightingSrc));
     compiler.register_module("lighting_helpers", engineSource("common/lighting_helpers.bk", kBkLightingHelpersSrc));
     compiler.register_module("lighting", engineSource("common/lighting.bk", kBkLightingSrc));
+    compiler.register_module("ambient", engineSource("common/ambient.bk", kBkAmbientSrc));
     compiler.register_module("sun_shaft", engineSource("common/sun_shaft.bk", kBkSunShaftSrc));
     compiler.register_module("gbuffer", engineSource("common/gbuffer.bk", kBkGBufferSrc));
     compiler.register_module("layers", engineSource("common/layers.bk", kBkLayersSrc));

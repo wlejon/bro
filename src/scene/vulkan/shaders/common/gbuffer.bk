@@ -27,6 +27,7 @@ module gbuffer;
 
 import scene;
 import lighting;
+import ambient;
 
 pub const PROBE_SHIFT: u32 = 8u;
 
@@ -310,6 +311,17 @@ fn wetted(s: Surface) -> Surface {
 }
 
 pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
+    return light_with(dry, pos, occlusion, blended, sun_shadow, vec4<f32>(0.0), vec4<f32>(0.0), false, false);
+}
+
+// light_voxel with the ambient traced by ray queries (ambient::ambient_with).
+pub fn light_traced(dry: Surface, pos: vec3<f32>, occlusion: f32, sun_shadow: f32, gi: vec4<f32>,
+                    rt_spec: vec4<f32>, use_spec: bool) -> Lit {
+    return light_with(dry, pos, occlusion, false, sun_shadow, gi, rt_spec, true, use_spec);
+}
+
+fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32, gi: vec4<f32>,
+              rt_spec: vec4<f32>, traced: bool, use_spec: bool) -> Lit {
     let s = wetted(dry);
     let flags = s.flags;
     var own: vec4<f32> = vec4<f32>(s.emissive, -1.0);
@@ -348,7 +360,8 @@ pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, 
             faint: blended ? 1e-3 * max(s.emissive.x, max(s.emissive.y, s.emissive.z)) : -1.0,
         };
         let direct = lighting::direct_light_split(ls);
-        color = direct.all + lighting::ambient(ls) * (s.ao * occlusion) + s.emissive;
+        color = direct.all + ambient::ambient_with(ls, gi, rt_spec, traced, use_spec) * (s.ao * occlusion) +
+                s.emissive;
         let sent = (flags & GLINT) != 0u ? vec3<f32>(0.0) : s.emissive;
         own = vec4<f32>(sent + direct.all - direct.sun, direct.sun_vis);
         color = (color * air.transmittance + air.inscatter) * s.shade;
@@ -361,7 +374,7 @@ pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, 
             var bare = ls;
             bare.base_color = vec3<f32>(0.0);
             bare.metallic = 0.0;
-            let reflection = (lighting::direct_light(bare) + lighting::ambient(bare)) * air.transmittance;
+            let reflection = (lighting::direct_light(bare) + ambient::ambient(bare)) * air.transmittance;
             let r = min(reflection, color);
             color = (color - r) * alpha + r;
         }

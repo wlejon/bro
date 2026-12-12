@@ -38,13 +38,19 @@ struct DeferredPush {
 
 const ONE_SURFACE: f32 = 0.55;
 
-// Cone-jittered short-range hardware ray_query contact shadow (0.001..3.5 m).
+// Cone-jittered hardware ray_query contact shadow: what the sun's map is too
+// coarse to catch at the foot of a caster, over the reach the screen-space
+// march has (`len_px` pixels, and past the map's normal offset), the map the
+// rest. Only shadow casters stop it, and only a sun that casts shadows has it.
 fn contact_shadow_rt(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f32 {
-    if len_px <= 0.0 { return 1.0; }
+    let offset = lighting::sun_normal_offset();
+    if len_px <= 0.0 || offset < 0.0 { return 1.0; }
     let l = lighting::to_sun();
     let nl = dot(n, l);
     if nl <= 0.0 { return 1.0; }
     let dist = length(pos);
+    let vp = max(scene::camera.viewport.xy, vec2<f32>(1.0));
+    let pix = 2.0 * scene::clip(pos).w / (abs(scene::camera.proj[1].y) * vp.y);
     let ang = clamp(lighting::lighting.shadow_soft.x * 0.5, 0.0, 0.025);
     var ray_dir = l;
     if ang > 0.0001 {
@@ -58,9 +64,9 @@ fn contact_shadow_rt(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -
         ray_dir = normalize(l + (t * cos(phi) + b * sin(phi)) * rad);
     }
     let bias = clamp(0.001 + 0.0001 * dist, 0.001, 0.008);
-    let reach = clamp(3.5 + 0.02 * dist, 3.5, 8.0);
+    let reach = max(len_px * pix, 1.5 * offset / max(nl, 0.25));
     let rq = ray_query();
-    rq.init(scene_tlas, RAY_FLAG_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 3u,
+    rq.init(scene_tlas, RAY_FLAG_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 2u,
             pos + n * bias, 0.001, ray_dir, reach);
     while rq.proceed() {}
     return select(rq.committed_type() == COMMITTED_NOTHING, 1.0, 0.0);
@@ -120,13 +126,19 @@ fn occlusion_at(in_uv: vec2<f32>, push: DeferredPush) -> f32 {
     return 1.0;
 }
 
-// Lit surface combining exact direct PBR light + leak-free per-pixel RT Diffuse GI + RT Glossy Specular.
+// A surface lit as the raster path lights it, its ambient the traced GI's in
+// place of the open sky's and the voxel bounce (gbuffer::light_traced), or
+// with the traced reflection over it where only that is on.
 fn light_rt_surface(s: gbuffer::Surface, pos: vec3<f32>, occlusion: f32, sun_sh: f32,
                     rt_gi: vec4<f32>, rt_spec: vec4<f32>, gi_scale: f32, spec_scale: f32) -> vec4<f32> {
     let use_gi = gi_scale > 0.0;
     let use_spec = spec_scale > 0.0;
     if !use_gi && !use_spec {
         return gbuffer::light_voxel(s, pos, occlusion, false, sun_sh).color;
+    }
+    if use_gi {
+        return gbuffer::light_traced(s, pos, occlusion, sun_sh, vec4<f32>(rt_gi.xyz * gi_scale, rt_gi.w),
+                                     vec4<f32>(rt_spec.xyz * spec_scale, rt_spec.w), use_spec).color;
     }
     let flags = s.flags;
     let cam_dist = length(pos);
@@ -145,7 +157,6 @@ fn light_rt_surface(s: gbuffer::Surface, pos: vec3<f32>, occlusion: f32, sun_sh:
     let min_nv = select(leaf, 0.6, 0.0001);
     let n_dot_v = max(dot(s.normal, view), min_nv);
     let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
-    let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
     let brdf = lighting::brdf_lut.sample_lod(lighting::linear, vec2<f32>(n_dot_v, s.roughness), 0.0).xy;
     let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
     let occ = occlusion * s.ao;
@@ -153,41 +164,11 @@ fn light_rt_surface(s: gbuffer::Surface, pos: vec3<f32>, occlusion: f32, sun_sh:
 
     // When bounce GI is explicitly off (e.g. setBounce(false)) but RT reflections are on (setSSR(true)),
     // start from standard Tier-0 lit output and composite per-pixel hardware RT specular reflections.
-    if !use_gi && use_spec {
-        let base = gbuffer::light_voxel(s, pos, occlusion, false, sun_sh).color;
-        let add_spec = (rt_spec.xyz * (rt_spec.w * spec_scale)) * spec_w * spec_occ * air.transmittance * s.shade;
-        return vec4<f32>(base.xyz + add_spec, base.w);
-    }
-
-    let ls = lighting::Surface {
-        position: pos, normal: s.normal, view: view, cam_dist: cam_dist,
-        base_color: s.base_color, metallic: s.metallic, specular: s.specular, roughness: s.roughness,
-        receives_shadow: (flags & gbuffer::RECEIVES_SHADOW) != 0u,
-        two_sided: (flags & gbuffer::TWO_SIDED) != 0u,
-        subsurface: s.subsurface,
-        translucency: select(leaf, select(s.subsurface > 0.0, min(1.4 * s.subsurface, 1.0), 0.6), 0.0),
-        sun_visibility: s.sun_visibility, sky_visibility: s.sky_visibility, sky_normal: s.sky_normal,
-        occluder_sun: s.occluder_sun, sun_diffuse: s.sun_diffuse, sun_shadow: sun_sh, faint: -1.0,
-    };
-    let direct = lighting::direct_light_split(ls);
-    let kd = (vec3<f32>(1.0) - f) * (1.0 - s.metallic);
-    let diff_indirect = kd * (rt_gi.xyz * gi_scale) * s.base_color * occ;
-    var spec_indirect = vec3<f32>(0.0);
-    if use_spec {
-        let spec_rad = mix(rt_gi.xyz * gi_scale, rt_spec.xyz * spec_scale, rt_spec.w);
-        spec_indirect = spec_rad * spec_w * spec_occ;
-    } else if lighting::lighting.probe_pos.w > 0.5 || lighting::atmosphere_on() || lighting::lighting.ibl_params.x > 0.5 {
-        var ls_spec = ls;
-        ls_spec.metallic = 1.0;
-        ls_spec.base_color = f0;
-        let has_probe = lighting::lighting.probe_pos.w > 0.5;
-        // Without a probe, gate sky/IBL specular by rt_gi.w (sky_hit) so sealed dark rooms stay leak-free.
-        let sky_gate = select(has_probe, 1.0, rt_gi.w);
-        spec_indirect = lighting::ambient(ls_spec) * spec_occ * sky_gate;
-    }
-    let lit = direct.all + diff_indirect + spec_indirect + s.emissive;
-    let color = (lit * air.transmittance + air.inscatter) * s.shade;
-    return vec4<f32>(color, s.alpha * (1.0 - air.fade));
+    // (Bounce off, setBounce(false), reflections on: the raster light, and
+    // the traced reflection over it.)
+    let base = gbuffer::light_voxel(s, pos, occlusion, false, sun_sh).color;
+    let add_spec = (rt_spec.xyz * (rt_spec.w * spec_scale)) * spec_w * spec_occ * air.transmittance * s.shade;
+    return vec4<f32>(base.xyz + add_spec, base.w);
 }
 
 fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {

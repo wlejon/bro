@@ -34,7 +34,8 @@ pub struct RtGeom {
 // Stored in object space; transformed to camera-relative world space on hit.
 pub struct RtTri {
     n_uv0: vec4<u32>,             // x = oct16(n0), y = oct16(n1), z = oct16(n2), w = half2(uv0)
-    uv_col: vec4<u32>,            // x = half2(uv1), y = half2(uv2), z = rgba8(vcol0), w = rgba8(vcol1_or_avg)
+    uv_col: vec4<u32>,            // x = half2(uv1), y = half2(uv2), z = rgba8(avg vcol), w = alpha8 x3 (per vertex)
+    extra: vec4<u32>,             // x = rgbe(a hook's sent light) or 0 (the material's), yzw = 0
 }
 
 pub struct RtHit {
@@ -91,6 +92,21 @@ pub fn pack_uv16(uv: vec2<f32>) -> u32 {
 
 pub fn unpack_uv16(p: u32) -> vec2<f32> {
     return vec2<f32>((p & 0xFFFFu) as f32, ((p >> 16u) & 0xFFFFu) as f32) * (1.0 / 65535.0);
+}
+
+// A light (HDR rgb) in a word: 8-bit mantissas over a shared exponent biased
+// by 128, so a word of 0 is none given (and a light of 0 still a word).
+pub fn pack_rgbe(c: vec3<f32>) -> u32 {
+    let m = max(c.x, max(c.y, c.z));
+    if m < 1e-6 { return 1u << 24u; }
+    let e = clamp(ceil(log2(m)), -60.0, 120.0);
+    let q = clamp(c * (255.0 / exp2(e)), vec3<f32>(0.0), vec3<f32>(255.0)) + vec3<f32>(0.5);
+    return (q.x as u32) | ((q.y as u32) << 8u) | ((q.z as u32) << 16u) | (((e + 128.0) as u32) << 24u);
+}
+
+pub fn unpack_rgbe(p: u32) -> vec3<f32> {
+    let s = exp2(((p >> 24u) as f32) - 128.0) * (1.0 / 255.0);
+    return vec3<f32>((p & 0xFFu) as f32, ((p >> 8u) & 0xFFu) as f32, ((p >> 16u) & 0xFFu) as f32) * s;
 }
 
 pub fn pack_rgba8(c: vec4<f32>) -> u32 {
@@ -336,7 +352,8 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
         pos: pos,
         normal: n_world,
         albedo: albedo,
-        emissive: g.emissive_metal.xyz,
+        // (A hook's own, baked per triangle, over the material's.)
+        emissive: select(tri.extra.x == 0u, g.emissive_metal.xyz, unpack_rgbe(tri.extra.x)),
         roughness: g.base_color_rough.w,
         metallic: g.emissive_metal.w,
         flags: flags,
@@ -347,9 +364,13 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
 }
 
 // ---------------------------------------------------------------------------
-// World-Space Spatial-Hash Radiance Cache (1M cells x 40 bytes = 40 MB)
+// World-Space Spatial-Hash Radiance Cache (1M cells x 48 bytes = 48 MB)
 // ---------------------------------------------------------------------------
-// Cell layout (10 u32 words per cell):
+// What a surface's hemisphere holds: the light off the surfaces its rays met
+// (the bounce), and the share of its rays that met the sky. The sky's light
+// itself is not held: whoever reads a cell lights it with the sky as it is
+// now, so a change of sky shows the frame it is made.
+// Cell layout (12 u32 words per cell):
 //   0: tag (0 = empty, non-zero = 32-bit cell fingerprint)
 //   1: accum_r (fixed-point * 1024, atomic_add)
 //   2: accum_g
@@ -360,10 +381,12 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
 //   7: bitcast<u32>(rad.b)
 //   8: bitcast<u32>(weight_M)
 //   9: last_frame (u32)
+//  10: accum_sky (rays that met the sky, atomic_add)
+//  11: bitcast<u32>(sky share)
 
 pub const RT_CACHE_CELLS: u32 = 1048576u;
 pub const RT_CACHE_MASK: u32 = 1048575u;
-pub const RT_CACHE_WORDS: u32 = 10u;
+pub const RT_CACHE_WORDS: u32 = 12u;
 pub const RT_CACHE_SCALE: f32 = 1024.0;
 pub const RT_CACHE_BASE_CELL: f32 = 0.25;
 
@@ -437,28 +460,37 @@ pub fn make_cache_key(pos: vec3<f32>, n: vec3<f32>, anchor: CacheAnchor) -> Cach
     return CacheKey { slot: h1 & RT_CACHE_MASK, tag: tag };
 }
 
-pub fn cache_read<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, anchor: CacheAnchor) -> vec4<f32> {
+pub struct CacheCell {
+    bounce: vec3<f32>,   // the light off what the rays met
+    m: f32,              // the samples it holds (0: none)
+    sky: f32,            // the share of the rays that met the sky
+}
+
+pub fn cache_read<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, anchor: CacheAnchor) -> CacheCell {
     let key = make_cache_key(pos, n, anchor);
+    let none = CacheCell { bounce: vec3<f32>(0.0), m: 0.0, sky: 0.0 };
     for (var probe: u32 = 0u; probe < 4u; probe += 1u) {
         let s = (key.slot + probe) & RT_CACHE_MASK;
         let base = (s * RT_CACHE_WORDS) as i32;
         let t = cache[base];
         if t == 0u {
-            return vec4<f32>(0.0);
+            return none;
         }
         if t == key.tag {
-            return vec4<f32>(
-                bitcast<f32>(cache[base + 5]),
-                bitcast<f32>(cache[base + 6]),
-                bitcast<f32>(cache[base + 7]),
-                bitcast<f32>(cache[base + 8])
-            );
+            return CacheCell {
+                bounce: vec3<f32>(bitcast<f32>(cache[base + 5]), bitcast<f32>(cache[base + 6]),
+                                  bitcast<f32>(cache[base + 7])),
+                m: bitcast<f32>(cache[base + 8]),
+                sky: bitcast<f32>(cache[base + 11]),
+            };
         }
     }
-    return vec4<f32>(0.0);
+    return none;
 }
 
-pub fn cache_accumulate<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, rad: vec3<f32>, anchor: CacheAnchor) {
+// `rad`: what one ray met's light (none for the sky); `sky`: whether it met the sky.
+pub fn cache_accumulate<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, rad: vec3<f32>, sky: bool,
+                                anchor: CacheAnchor) {
     let key = make_cache_key(pos, n, anchor);
     let frame = anchor.eye_cell.w as u32;
     let r_clamped = clamp(rad, vec3<f32>(0.0), vec3<f32>(64.0));
@@ -484,6 +516,7 @@ pub fn cache_accumulate<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, rad
                     cache[base + 6] = 0u;
                     cache[base + 7] = 0u;
                     cache[base + 8] = 0u;
+                    cache[base + 11] = 0u;
                     cur = key.tag;
                 }
             }
@@ -493,6 +526,7 @@ pub fn cache_accumulate<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, rad
             cache.atomic_add(base + 2, qg);
             cache.atomic_add(base + 3, qb);
             cache.atomic_add(base + 4, 1u);
+            if sky { cache.atomic_add(base + 10, 1u); }
             cache[base + 9] = frame;
             return;
         }

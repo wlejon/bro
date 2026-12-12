@@ -34,6 +34,9 @@ if (!scn) {
 } else {
     scn.setToneMap({ mode: 'aces' });
     scn.setDither(false);
+    // (The bounce converges over frames, ray-traced most of all: what is
+    // compared here is what one frame draws.)
+    scn.setBounce(false);
     scn.setAmbient({ color: [1, 1, 1], intensity: 0.6 });
     scn.createLight({ type: 'directional', direction: [-0.4, -0.7, -0.5], color: [1, 1, 1], intensity: 2 });
     scn.createMesh({ mesh: 'plane', color: '#5a7040', scale: [40, 1, 40] });

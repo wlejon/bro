@@ -1,0 +1,122 @@
+// The light a surface has from all about it, not from its lights: the sky
+// (the atmosphere's, the environment's or the flat ambient), the bounce, the
+// interior volumes' enclosure and fill, the reflection probe; or what ray
+// queries traced over its hemisphere in place of the open sky and the bounce.
+// (Set 1's, lighting.bk.)
+module ambient;
+
+import scene;
+import atmosphere;
+import local_lighting;
+import lighting_helpers;
+import lighting;
+
+fn most(c: vec3<f32>) -> f32 { return max(c.x, max(c.y, c.z)); }
+
+fn probe_radiance(pos: vec3<f32>, r: vec3<f32>, rough: f32) -> vec4<f32> {
+    let dw = lighting_helpers::probe_dir_weight(
+        pos, r, lighting::lighting.probe_world_to_local, lighting::lighting.probe_local_to_world,
+        lighting::lighting.probe_pos, lighting::lighting.probe_box_size, lighting::lighting.probe_params.y);
+    let rad = lighting::probe_map.sample_lod(lighting::linear, dw.xyz, rough * lighting::lighting.probe_params.z).xyz;
+    return vec4<f32>(rad, dw.w);
+}
+
+pub fn ambient(s: lighting::Surface) -> vec3<f32> {
+    return ambient_with(s, vec4<f32>(0.0), vec4<f32>(0.0), false, false);
+}
+
+// The ambient, `traced` with what ray queries found over the surface's
+// hemisphere (`gi`: the light off the surfaces they met, and in w the share
+// of them that met the sky) in place of the open sky's whole irradiance and
+// the voxel bounce, the sky lit as it is now; the enclosure, the
+// surface's own sun terms and its occlusion apply to it as they do to those.
+// `use_spec`: the traced reflection (`rt_spec`, its weight in w) is the
+// specular, else the sky's and the probe's, gated by how much sky was seen.
+pub fn ambient_with(s: lighting::Surface, gi: vec4<f32>, rt_spec: vec4<f32>, traced: bool, use_spec: bool) -> vec3<f32> {
+    let min_nv = select(s.translucency > 0.0, 0.6, 0.0001);
+    let n_dot_v = max(dot(s.normal, s.view), min_nv);
+    let f0 = mix(vec3<f32>(0.04 * s.specular), s.base_color, s.metallic);
+    let f = local_lighting::fresnel_schlick_roughness(n_dot_v, f0, s.roughness);
+    let r = reflect(-s.view, s.normal);
+    let brdf = lighting::brdf_lut.sample(lighting::linear, vec2<f32>(n_dot_v, s.roughness)).xy;
+    // The split sum's specular weight: the LUT's scale and bias apply to f0,
+    // its Fresnel already integrated in them (scaling f would count it twice).
+    let spec_w = f0 * brdf.x + brdf.y * local_lighting::fresnel_edge(f0);
+
+    var probe_w: f32 = 0.0;
+    var probe_spec: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+    if lighting::lighting.probe_pos.w > 0.5 {
+        let raw = probe_radiance(s.position, r, s.roughness);
+        probe_w = raw.w;
+        probe_spec = raw.xyz * spec_w * lighting::lighting.probe_params.x;
+    }
+    var kd: vec3<f32> = (1.0 - f) * (1.0 - s.metallic);
+    let kd_open = kd;
+    let ni = s.sky_normal;
+    var diffuse_occ: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
+    var specular_occ: f32 = 1.0;
+    if s.sky_visibility < 1.0 {
+        diffuse_occ = local_lighting::multi_bounce(s.sky_visibility, s.base_color);
+        specular_occ = local_lighting::specular_occlusion(n_dot_v, s.sky_visibility, s.roughness);
+        kd *= diffuse_occ;
+        probe_spec *= specular_occ;
+    }
+    // (A black surface shows none of what is spread over it.)
+    let shows = most(s.base_color) > 0.0;
+    var sun_e: vec3<f32> = vec3<f32>(0.0);
+    if shows && (s.sun_diffuse > 0.0 || (s.sky_visibility < 1.0 && s.occluder_sun > 0.0)) && lighting::sun_index() >= 0 {
+        sun_e = lighting::sun_light(s.position);
+    }
+    let atm_on = lighting::atmosphere_on();
+    let atm_up = select(atm_on, normalize(atmosphere::origin(lighting::lighting.atm, s.position)), vec3<f32>(0.0, 1.0, 0.0));
+    let sun_terms = local_lighting::eval_sun_hemisphere_terms(
+        sun_e, atm_up, lighting::to_sun(), ni, s.base_color, s.sky_visibility, s.occluder_sun, s.sun_diffuse);
+    var bounce: vec3<f32> = sun_terms[0];
+    if !traced && shows && lighting::lighting.bounce.x > 0.0 {
+        let b = lighting::bounce_light(s.position, s.normal);
+        bounce = mix(bounce, b.xyz, b.w);
+    }
+    let glow = sun_terms[1];
+    let enc = lighting::eval_enclosure_at(s.position, s.normal);
+    let env_fill = local_lighting::eval_env_fill(enc.ambient, ni, enc.up, diffuse_occ, s.base_color, s.metallic);
+    var open_sky: vec3<f32> = vec3<f32>(0.0);
+    var specular: vec3<f32> = vec3<f32>(0.0);
+    var kd_sky: vec3<f32> = kd;
+    var kd_bounce: vec3<f32> = kd_open;
+    if atm_on {
+        let sh = atmosphere::sky_light_sh(lighting::lighting.atm, lighting::atm_sky_light, lighting::linear, s.position);
+        open_sky = atmosphere::sh_irradiance(sh, ni);
+        var sky: vec3<f32> = atmosphere::sh_radiance(sh, r, s.roughness);
+        let sharp = (1.0 - smoothstep(0.12, 0.4, s.roughness)) * lighting::lighting.atm.sky_view.w;
+        if sharp > 0.0 {
+            sky = mix(sky, lighting::sky_along(r), sharp);
+        }
+        specular = sky * spec_w * specular_occ * enc.sky_vis;
+    } else if lighting::lighting.ibl_params.x > 0.5 {
+        let rotation = lighting::lighting.ibl_params.z;
+        let intensity = lighting::lighting.ibl_params.y;
+        open_sky = lighting::open_sky_irradiance_up(s.position, ni, enc.up);
+        let prefiltered = lighting::prefilter_map.sample_lod(lighting::linear, lighting::rotate_y(r, rotation),
+                                                             s.roughness * lighting::lighting.ibl_params.w).xyz;
+        specular = prefiltered * spec_w * intensity * specular_occ * enc.sky_vis;
+    } else {
+        open_sky = lighting::lighting.ambient_color.xyz;
+        kd_sky = diffuse_occ * (1.0 - s.metallic);
+        kd_bounce = vec3<f32>(1.0 - s.metallic);
+    }
+    var irradiance = open_sky * enc.sky_vis + glow * enc.sun_vis;
+    var spec_all = mix(specular, probe_spec, probe_w);
+    if traced {
+        // (The sky as it is, by the share of it the rays saw and the
+        // enclosure's; the light off what they met by the sun's, as the
+        // bounce has.)
+        let seen = clamp(gi.w, 0.0, 1.0);
+        irradiance = open_sky * (seen * enc.sky_vis) + (gi.xyz + glow) * enc.sun_vis;
+        if use_spec {
+            spec_all = mix(gi.xyz + open_sky * seen, rt_spec.xyz, rt_spec.w) * spec_w * specular_occ;
+        } else if lighting::lighting.probe_pos.w <= 0.5 {
+            spec_all *= seen;   // (a sealed room's no sky in it)
+        }
+    }
+    return (kd_sky * irradiance + kd_bounce * bounce * enc.sun_vis) * s.base_color + env_fill + spec_all;
+}

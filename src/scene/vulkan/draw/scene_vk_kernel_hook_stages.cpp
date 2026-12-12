@@ -782,12 +782,18 @@ fn rt_bake_hook_main(push: mesh::Push) {
                 src += "    let s_out = hook::fragment(v_frag, s0);\n";
                 src += "    out_col = vec4<f32>(clamp(s_out.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(s_out.alpha, 0.0, 1.0));\n";
             }
+            // (The light it sends on, in the tangent's place, which rays do
+            // not read: none from a glint.)
+            src += "    let sent = select(s_out.glint > 0.5, vec3<f32>(0.0), max(s_out.emissive, vec3<f32>(0.0)));\n";
+            src += "    let out_extra = vec4<f32>(sent, 1.0);\n";
+        } else {
+            src += "    let out_extra = in_tangent;\n";
         }
         src += R"(
     rt_dst_verts[vb] = vec4<f32>(out_pos.x, out_pos.y, out_pos.z, out_n.x);
     rt_dst_verts[vb + 1] = vec4<f32>(out_n.y, out_n.z, v.uv.x, v.uv.y);
     rt_dst_verts[vb + 2] = out_col;
-    rt_dst_verts[vb + 3] = in_tangent;
+    rt_dst_verts[vb + 3] = out_extra;
 }
 )";
         brokernel::Compiler compiler;

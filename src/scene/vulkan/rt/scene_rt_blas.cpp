@@ -243,9 +243,10 @@ uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32
     return off;
 }
 
-void SceneRayWorld::queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset) {
+void SceneRayWorld::queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset,
+                                 bool sentLight) {
     if (triCount == 0 || vb == VK_NULL_HANDLE || ib == VK_NULL_HANDLE) return;
-    triBakes_.push_back({vb, ib, triCount, dstOffset});
+    triBakes_.push_back({vb, ib, triCount, dstOffset, sentLight});
 }
 
 void SceneRayWorld::flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd) {
@@ -271,7 +272,7 @@ void SceneRayWorld::flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd) {
         w.writeBuffer(1, b.ib, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.updateSet(gpu.device.device(), set);
-        const BakePush push{b.triCount, b.dstOffset, 0, 0};
+        const BakePush push{b.triCount, b.dstOffset, b.sentLight ? 1u : 0u, 0};
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeTriPipeLayout_, 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, bakeTriPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(cmd, (b.triCount + 63u) / 64u, 1, 1);
