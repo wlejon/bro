@@ -49,7 +49,8 @@ void setPageThread() {
 #ifdef _WIN32
     g_pageThreadNative.store(GetCurrentThreadId(), std::memory_order_relaxed);
 #else
-    g_pageThreadNative.store(static_cast<uint64_t>(pthread_self()), std::memory_order_relaxed);
+    // pthread_t is an integer on Linux and a pointer on macOS.
+    g_pageThreadNative.store((uint64_t)(uintptr_t)pthread_self(), std::memory_order_relaxed);
 #endif
 }
 
