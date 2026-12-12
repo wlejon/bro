@@ -23,6 +23,7 @@
 #include "render/vulkan_util.h"
 #include "render/vulkan_debug.h"
 #include "util/log.h"
+#include "deferred_rt.bk.src.h"
 
 #include <cassert>
 #include <cmath>
@@ -146,6 +147,18 @@ struct TestVertex {
 
 int main() {
     std::cout << "=== bro_vulkan_scene_test: scene Vulkan core ===" << std::endl;
+
+    // The ray-traced deferred light compiles: a device without ray query
+    // never builds it, so a compile error would otherwise hide there.
+    for (const char* entry : {"deferred_rt_inject_frag", "deferred_rt_ms_frag"}) {
+        KernelHookStage stage;
+        std::string stageErr;
+        if (!compileKernelStage("lighting/deferred_rt.bk", kBkDeferredRtSrc, entry, stage, stageErr) ||
+            stage.spirv.empty()) {
+            std::cerr << "FAILED: deferred_rt.bk:" << entry << ": " << stageErr << std::endl;
+            return 1;
+        }
+    }
 
     // Initialize Headless VulkanContext
     render::VulkanContextConfig cfg;

@@ -719,6 +719,17 @@ Value dispatchTensorsImpl(std::span<const Value> args, bool requireSandbox, cons
         }
     }
 
+    // Tensors on different backends are a wrong argument, not a failed dispatch.
+    int backend = -1;
+    for (const auto& it : items) {
+        if (!it.tensor) continue;
+        const int b = static_cast<int>(brotensor::interop::view(*it.tensor).device.type);
+        if (backend >= 0 && b != backend) {
+            return ev::throwTypeError(std::string(fnName) + ": cannot mix tensors across backends in one dispatch");
+        }
+        backend = b;
+    }
+
     std::string err;
     if (!dispatchCompiledKernelOnTensors(*k, shape, items, requireSandbox, &err)) {
         return ev::throwError(std::string(fnName) + ": " + err);
