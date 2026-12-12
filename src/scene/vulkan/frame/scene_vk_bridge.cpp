@@ -173,19 +173,24 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     const uint32_t width = std::max(1u, static_cast<uint32_t>(static_cast<float>(outWidth) * scale + 0.5f));
     const uint32_t height = std::max(1u, static_cast<uint32_t>(static_cast<float>(outHeight) * scale + 0.5f));
 
+    // (The clock from here: a resize, every target rebuilt, is a stall too.)
+    stalls::RenderClock clock;
+    stalls::current() = &clock;
     const VkSampleCountFlagBits samples = targets_.supportedSamples(renderer.msaaSamples());
     const bool resized =
         targets_.ensure(allocator_, width, height, outWidth, outHeight, samples, renderer.hdrOutput());
-    if (!targets_.valid() || !bounce_.ensure(allocator_, width, height)) return false;
+    if (!targets_.valid() || !bounce_.ensure(allocator_, width, height)) {
+        stalls::current() = nullptr;
+        return false;
+    }
     if (resized) graph_.resize(gpu_, width, height);
+    clock.step("targets");
 
     ++renderSerial_;
     resources_.beginRender();
     const bool readbackInline = readSinceRender_;
     readSinceRender_ = false;
 
-    stalls::RenderClock clock;
-    stalls::current() = &clock;
     pipeline_async::takeSkips();   // (the frame's own from here)
     VkCommandBuffer cmd = device_.beginFrame();
     if (cmd == VK_NULL_HANDLE) {
