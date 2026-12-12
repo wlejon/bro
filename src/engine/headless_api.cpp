@@ -288,6 +288,7 @@ void Engine::advanceTime(double ms) {
 
         if (!clock_.paused()) fireFrameCallbacks(scaledStep);
         frameTrace_->current().jsMs = util::currentTimeMs() - tTick;
+        tickTitleTooltip();  // a title's wait runs on the step's clock
 
         if (audioInference_) audioInference_->stepInline();
         auto pumps = framePumps_;
@@ -447,6 +448,7 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
     // last layout drew every new option's text stacked over its own label.
     flushLayoutForRead(document_.get());
     syncDatalist();
+    tickTitleTooltip();
     updateSelectionSnapshot();
     skia->beginFrame(w, h);
     recordAppLayers(appCmds, w, h,

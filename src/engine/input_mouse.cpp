@@ -108,6 +108,7 @@ bool Engine::iframeHandleMouseUp(dom::Element* frameEl, float docX, float docY,
 
 void Engine::handleMouseDown(float x, float y, int button) {
     noteUserActivity();
+    dismissTitleTooltip();
     dom::Document::noteInputModality(false);   // a click does not show :focus-visible
     if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
     dom::Element* locked = lockedElement_.get();

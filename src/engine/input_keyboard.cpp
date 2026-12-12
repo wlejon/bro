@@ -183,6 +183,7 @@ bool stepClosedSelect(dom::Element* el, int keycode) {
 
 void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
+    dismissTitleTooltip();
     dropTextAfterKeyDown_ = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
     heldModifierMask_ |= modifierBitForKeycode(keycode);

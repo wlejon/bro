@@ -75,6 +75,7 @@ void Engine::scrollViewportTo(float y) {
 
 void Engine::handleWheel(float x, float y, float dx, float dy) {
     noteUserActivity();
+    dismissTitleTooltip();
     if (!document_) return;
 
     // Over a <remoteview> the wheel scrolls its screen, not the page.

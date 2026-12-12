@@ -1,0 +1,47 @@
+// The engine's side of TitleTooltip: the title under the pointer each frame,
+// the inputs that dismiss it, and the idle loop's wait for it to show.
+#include "engine/engine.h"
+#include "engine/overlay.h"
+#include "engine/title_tooltip.h"
+
+#include "dom/element.h"
+
+namespace bro::engine {
+
+namespace {
+
+// The title the pointer is over: the nearest element at or above `el` with a
+// title attribute (an empty one there hides any further up, as in HTML).
+dom::Element* titleOwner(dom::Element* el) {
+    for (; el; el = el->parentElement())
+        if (el->hasAttribute("title")) return el->getAttribute("title").empty() ? nullptr : el;
+    return nullptr;
+}
+
+}  // namespace
+
+void Engine::tickTitleTooltip() {
+    if (!titleTooltip_) return;
+    dom::Element* owner = nullptr;
+    // Over the page, at rest on it: not held down, not locked, not under a
+    // menu or picker the page's input goes to.
+    if (pointerInWindow_ && pressedButtons_ == 0 && !lockedElement_.get() && !overlayMgr_->hasModal())
+        owner = titleOwner(hoveredElement_.get());
+    static const std::string kNone;
+    const std::string& title = owner ? owner->getAttribute("title") : kNone;
+    const float y = lastMouseY_ - static_cast<float>(contentTop());
+    if (titleTooltip_->update(title, owner ? owner->nodeId() : 0, lastMouseX_, y, clock_.now()))
+        markAppBaseDirty();
+}
+
+void Engine::dismissTitleTooltip() {
+    if (titleTooltip_ && titleTooltip_->dismiss()) markAppBaseDirty();
+}
+
+double Engine::titleTooltipDueInMs() const {
+    // The engine's clock, which headless advanceTime moves; held while bro.time pauses.
+    if (!titleTooltip_ || clock_.effectiveScale() <= 0.0) return kIdlePollMs;
+    return titleTooltip_->msUntilShow(clock_.now()) / clock_.effectiveScale();
+}
+
+}  // namespace bro::engine

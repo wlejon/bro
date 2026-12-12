@@ -103,6 +103,8 @@ add_library(bro_engine STATIC
     dropdown_overlay.cpp
     datalist_overlay.cpp
     input_datalist.cpp
+    title_tooltip.cpp
+    input_title_tooltip.cpp
     color_picker_overlay.cpp
     menu_bar.cpp
     inspector_highlight.cpp

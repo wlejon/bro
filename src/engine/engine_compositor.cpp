@@ -6,6 +6,7 @@
 #include "engine/terminal_layers.h"
 #include "engine/inspector_highlight.h"
 #include "engine/overflow.h"
+#include "engine/title_tooltip.h"
 
 #include "canvas/canvas_scene.h"
 #include "dom/document.h"
@@ -130,6 +131,7 @@ void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
 
     if (!promotedOnly) {
         overlayMgr_->drawIfContext(OverlayContext::App, recordingRenderer_.get());
+        titleTooltip_->draw(recordingRenderer_.get(), static_cast<float>(contentW), static_cast<float>(contentH));
 
         if (document_) {
             float vh = static_cast<float>(contentH);

@@ -19,6 +19,7 @@
 #include "layout/svg_image.h"
 #include "engine/overflow.h"
 #include "engine/overlay.h"
+#include "engine/title_tooltip.h"
 #include "engine/replaced_elements.h"
 #include "engine/default_styles.h"
 #include "engine/scene_audio_sync.h"
@@ -160,6 +161,7 @@ Engine::Engine(const EngineConfig& config)
 
 void Engine::construct(const EngineConfig& config) {
     overlayMgr_ = std::make_unique<OverlayManager>();
+    titleTooltip_ = std::make_unique<TitleTooltip>();
     editUndo_ = std::make_unique<DomUndoHistories>();
     gameInput_ = std::make_unique<GameInput>(*this);
     inspector_ = std::make_unique<Inspector>(*this);

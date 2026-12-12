@@ -68,6 +68,7 @@ class RemoteViewHost;
 class GizmoManager;  // engine/gizmo.h
 class DomUndoHistories;  // engine/dom_undo.h
 class OverlayManager;  // engine/overlay.h
+class TitleTooltip;    // engine/title_tooltip.h
 class GameInput;  // engine/game_input.h
 class Inspector;  // engine/inspector.h
 class SourceWatcher;  // engine/source_watcher.h

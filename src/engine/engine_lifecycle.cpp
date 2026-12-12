@@ -10,6 +10,7 @@
 #include "engine/hang_watchdog.h"
 #include "engine/inspector.h"  // and inspector_
 #include "engine/overlay.h"  // and overlayMgr_
+#include "engine/title_tooltip.h"  // and titleTooltip_
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
 #include "engine/scene_audio_sync.h"

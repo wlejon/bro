@@ -477,6 +477,11 @@ private:
     SettingsObserver settingsObserver_;
     std::unique_ptr<GizmoManager> gizmo_;
     std::unique_ptr<OverlayManager> overlayMgr_;
+    // An element's title shown by the pointer (input_title_tooltip.cpp).
+    std::unique_ptr<TitleTooltip> titleTooltip_;
+    void tickTitleTooltip();
+    void dismissTitleTooltip();
+    double titleTooltipDueInMs() const;
     std::unique_ptr<Settings> settings_;
     std::unique_ptr<broaudio::Engine> audioEngine_;
     std::unique_ptr<AudioTimeline> audioTimeline_;

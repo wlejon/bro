@@ -114,6 +114,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         }
     }
 
+    tickTitleTooltip();  // a title due to show (or gone) redraws the base
     const double tRecord = util::currentTimeMs();
     if (framePresenter_->isRasterIdle()) {
         bool uiThrottled = (now - lastUIRenderMs_ < uiFrameIntervalMs_);
