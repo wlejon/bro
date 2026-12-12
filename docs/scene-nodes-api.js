@@ -318,7 +318,9 @@
  * @property {Array<number>} [gravity]
  * @property {number} [drag] - per-second velocity multiplier (1 = none)
  * @property {{start?:number, spinSpeed?:number, spinSpread?:number}} [rotation]
- * @property {{type?:'point'|'sphere'|'hemisphere'|'box'|'cone', radius?:number}} [shape]
+ * @property {{type?:'point'|'sphere'|'hemisphere'|'box'|'cone', radius?:number, halfExtents?:Array<number>}} [shape]
+ *   - where particles spawn, round the node's position: a box spans `halfExtents`
+ *   [x, y, z] each way (`radius` alone makes it a cube that size; default 0.5)
  * @property {number} [softness] - soft-particle depth fade in world units
  * @property {number} [duration]
  * @property {boolean} [loop]

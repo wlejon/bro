@@ -721,7 +721,15 @@ Value createParticles3D(Value self, std::span<const Value> args) {
             else if (type == "box") node->setShape(scene::Particles3DNode::EmitterShape::Box);
             else if (type == "cone") node->setShape(scene::Particles3DNode::EmitterShape::Cone);
             else node->setShape(scene::Particles3DNode::EmitterShape::Point);
-            if (Value rv = ev::getProperty(sh, "radius"); ev::isNumber(rv)) node->setShapeRadius(static_cast<float>(ev::toDouble(rv)));
+            if (Value rv = ev::getProperty(sh, "radius"); ev::isNumber(rv)) {
+                const float rad = static_cast<float>(ev::toDouble(rv));
+                node->setShapeRadius(rad);
+                // A box given a radius is a cube that far out on each axis.
+                if (type == "box") node->setShapeExtents({rad, rad, rad});
+            }
+            // A box's own half-size on each axis (a flat slab of air over a floor, say).
+            if (std::vector<float> he; readSceneFloats(ev::getProperty(sh, "halfExtents"), he) && he.size() >= 3)
+                node->setShapeExtents({std::max(0.0f, he[0]), std::max(0.0f, he[1]), std::max(0.0f, he[2])});
         }
         if (Value v = ev::getProperty(opts, "color"); ev::isObject(v)) {
             const Rooted c(v);

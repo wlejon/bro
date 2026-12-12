@@ -415,5 +415,33 @@ if (!probe.scene) {
         document.body.removeChild(s.canvas);
     }
 
+    // ------------------------------------------------------------------
+    // A box emitter's halfExtents: a wide flat box spawns across the view in
+    // a thin band; the default box (0.5 each way) leaves the sides empty.
+    // ------------------------------------------------------------------
+    {
+        const sides = (opts) => {
+            const s = freshScene(SIZE);
+            s.scene.createParticles3D({
+                seed: 7, burst: 400, maxParticles: 400, lifetime: 10, autoplay: false,
+                velocity: { speed: 0 }, size: 0.08, color: '#ffffff', blend: 'additive', ...opts,
+            });
+            advanceTime(33);
+            const img = s.scene.captureFrame();
+            document.body.removeChild(s.canvas);
+            // x in [4, 20) and [108, 124): world x beyond about ±1.6 at z = 0.
+            const side = regionBrightness(img, 4, 0, 20, SIZE) + regionBrightness(img, SIZE - 20, 0, SIZE - 4, SIZE);
+            const top = regionBrightness(img, 0, 0, SIZE, 30);
+            return { side, top };
+        };
+        const wide = sides({ shape: { type: 'box', halfExtents: [2.2, 0.05, 0.05] } });
+        const plain = sides({ shape: { type: 'box' } });
+        const cube = sides({ shape: { type: 'box', radius: 2.2 } });
+        assert(wide.side > 2, `a wide box reaches the sides (${wide.side})`);
+        assert(wide.top < 0.5, `a flat box stays in its band (${wide.top})`);
+        assert(plain.side < 0.5, `the default box does not reach the sides (${plain.side})`);
+        assert(cube.side > 2 && cube.top > 1, `a box's radius makes it a cube (${cube.side}, ${cube.top})`);
+    }
+
     console.log('particles3d tests passed');
 }
