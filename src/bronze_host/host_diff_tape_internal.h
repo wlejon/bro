@@ -72,6 +72,18 @@ enum class OpKind : uint8_t {
     MseLoss,
     SoftmaxXentLoss,
     CachedGradLoss,
+    SplatRender,
+};
+
+struct SplatRenderOpData {
+    int width = 0;
+    int height = 0;
+    int splatCount = 0;
+    brotensor::Tensor camParams;
+    brotensor::Tensor projBuf;
+    brotensor::Tensor sortKeys;
+    brotensor::Tensor sortIdx;
+    brotensor::Tensor outT;
 };
 
 struct KernelArgSpec {
@@ -106,6 +118,9 @@ struct TapeOp {
     int knobGroupIndex = -1;
     std::vector<int> knobLocalIndices;
     std::vector<uint32_t> knobDims;
+
+    // For SplatRender
+    std::shared_ptr<SplatRenderOpData> splatData;
 };
 
 struct PendingKnobGrad {
@@ -161,5 +176,9 @@ Value js_tapeMseLoss(Value self, std::span<const Value> args);
 Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args);
 Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args);
 Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args);
+
+// Differentiable 3D EWA Gaussian splatting (host_diff_tape_splat.cpp).
+Value js_tapeSplatRender(Value self, std::span<const Value> args);
+bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err);
 
 } // namespace bro::bronze_host::diff_tape_detail

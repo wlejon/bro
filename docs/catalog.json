@@ -613,6 +613,10 @@
           "desc": "Scene tensor raycasting and GPU frame/G-buffer tensor capture extensions on `SceneGraph`."
         },
         {
+          "file": "scene-splat-api.js",
+          "desc": "GPU-resident zero-copy GaussianSplatNode extensions."
+        },
+        {
           "file": "tensor-tape-api.js",
           "desc": "bro.tensor.createTape & Zero-Copy Shared Tensor/Engine Buffers"
         }

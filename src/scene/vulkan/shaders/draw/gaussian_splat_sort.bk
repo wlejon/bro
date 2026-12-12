@@ -1,0 +1,91 @@
+// GPU depth-key, bitonic sort, and instance scatter for GPU-resident GaussianSplatNode.
+// Reads canonical 16-float (64-byte) `(N, 16)` splats directly from VRAM and
+// writes back-to-front sorted 14-float vertex-input instances for PassGaussianSplat.
+
+struct SortPush {
+    count: u32,
+    padded_count: u32,
+    j: u32,
+    k: u32,
+    axis_x: f32,
+    axis_y: f32,
+    axis_z: f32,
+    axis_w: f32,
+}
+
+@binding(0, 0) var src_splats: read_buffer<vec4<f32>>;
+@binding(0, 1) var sort_keys: buffer<f32>;
+@binding(0, 2) var sort_indices: buffer<u32>;
+@binding(0, 3) var dst_instances: buffer<f32>;
+
+@kernel @workgroup_size(256, 1, 1)
+fn splat_init_keys(push: SortPush) {
+    let tid = global_id_x() as u32;
+    if tid >= push.padded_count { return; }
+    if tid < push.count {
+        let c = src_splats[(tid * 4u) as i32].xyz;
+        sort_keys[tid as i32] = c.x * push.axis_x + c.y * push.axis_y + c.z * push.axis_z + push.axis_w;
+        sort_indices[tid as i32] = tid;
+    } else {
+        sort_keys[tid as i32] = 1.0e30;
+        sort_indices[tid as i32] = 0xFFFFFFFFu;
+    }
+}
+
+@kernel @workgroup_size(256, 1, 1)
+fn splat_bitonic_step(push: SortPush) {
+    let tid = global_id_x() as u32;
+    if tid >= push.padded_count { return; }
+    let ixj = tid ^ push.j;
+    if ixj <= tid || ixj >= push.padded_count { return; }
+
+    let a = tid as i32;
+    let b = ixj as i32;
+    let ka = sort_keys[a];
+    let kb = sort_keys[b];
+    let asc = (tid & push.k) == 0u;
+    if (asc && ka > kb) || (!asc && ka < kb) {
+        let ia = sort_indices[a];
+        let ib = sort_indices[b];
+        sort_keys[a] = kb;
+        sort_keys[b] = ka;
+        sort_indices[a] = ib;
+        sort_indices[b] = ia;
+    }
+}
+
+@kernel @workgroup_size(256, 1, 1)
+fn splat_scatter_sorted(push: SortPush) {
+    let tid = global_id_x() as u32;
+    if tid >= push.count { return; }
+    let idx = sort_indices[tid as i32];
+    if idx >= push.count { return; }
+
+    let sb = (idx * 4u) as i32;
+    let s0 = src_splats[sb + 0];  // center.xyz, opacity
+    let s1 = src_splats[sb + 1];  // scale.xyz, 0
+    let s2 = src_splats[sb + 2];  // quat.xyzw
+    let s3 = src_splats[sb + 3];  // color.rgb, 0
+
+    let q_len = sqrt(s2.x * s2.x + s2.y * s2.y + s2.z * s2.z + s2.w * s2.w + 1.0e-12);
+    let q = s2 * (1.0 / q_len);
+    let scl = max(s1.xyz, vec3<f32>(1.0e-4));
+    let col = max(s3.xyz, vec3<f32>(0.0));
+    let op = clamp(s0.w, 0.0, 1.0);
+
+    let db = (tid * 14u) as i32;
+    dst_instances[db + 0] = s0.x;
+    dst_instances[db + 1] = s0.y;
+    dst_instances[db + 2] = s0.z;
+    dst_instances[db + 3] = scl.x;
+    dst_instances[db + 4] = scl.y;
+    dst_instances[db + 5] = scl.z;
+    dst_instances[db + 6] = q.x;
+    dst_instances[db + 7] = q.y;
+    dst_instances[db + 8] = q.z;
+    dst_instances[db + 9] = q.w;
+    dst_instances[db + 10] = col.x;
+    dst_instances[db + 11] = col.y;
+    dst_instances[db + 12] = col.z;
+    dst_instances[db + 13] = op;
+}

@@ -121,6 +121,26 @@ class DiffTape {
      */
     kernelLoss(mod, fnName, gridShape, args) {}
 
+    /**
+     * Differentiable GPU-resident 3D EWA Gaussian splat renderer returning a
+     * `(width * height, 4)` FP32 `GpuTensor` of linear RGBA pixels (row-major
+     * top-to-bottom matching `scene.captureTensor({ dtype: 'f32', target: 'hdr' })`).
+     *
+     * `splats` must be an `(N, 16)` FP32 `GpuTensor` in the canonical 64-byte layout
+     * `[center.xyz, opacity, scale.xyz, 0, quat.xyzw, color.rgb, 0]`, directly matching
+     * `bro.tensor.createSharedBuffer(N, 16)` and `GaussianSplatNode.prototype.setSplatBuffer`.
+     *
+     * `cameraOrScene` may be a `SceneGraph` (uses its active camera view & projection)
+     * or an object `{ position|eye, target, up?, fov|fovY?, near?, far?, background?, view?, proj? }`.
+     *
+     * @param {GpuTensor} splats - `(N, 16)` FP32 splat parameters
+     * @param {Object} cameraOrScene - `SceneGraph` or camera descriptor
+     * @param {number} width - output width in pixels
+     * @param {number} height - output height in pixels
+     * @returns {GpuTensor} `(width * height, 4)` FP32 linear RGBA image tensor
+     */
+    splatRender(splats, cameraOrScene, width, height) {}
+
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}
 

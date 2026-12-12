@@ -3,8 +3,11 @@
 
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_kernel_gpu.h"
+#include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
+#include <brotensor/api.h>
+#include <brotensor/tensor.h>
 #include "scene/nodes/decal_node.h"
 #include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/html_node.h"
@@ -179,6 +182,62 @@ Value nodeSetCloud(Value self, std::span<const Value> args) {
                                   "opacities (N) and sh (N*(shDegree+1)^2*3) must all describe the same N splats");
     }
     sn->setCloud(std::move(cloud));
+    return self;
+}
+
+Value nodeSetSplatBuffer(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    auto* sn = static_cast<scene::GaussianSplatNode*>(n);
+    if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
+        sn->clearExternalSplatBuffer();
+        return self;
+    }
+    std::shared_ptr<render::ComputeBuffer> cb = computeBufferOf(args[0]);
+    size_t inferredCount = 0;
+    if (!cb) {
+        if (auto* t = brotensor::api::getTensorFromHandle(args[0])) {
+            cb = lookupSharedComputeBufferForTensor(*t);
+            if (cb && t->cols == 16 && t->rows > 0) {
+                inferredCount = static_cast<size_t>(t->rows);
+            }
+        }
+    }
+    if (!cb) {
+        return ev::throwTypeError(
+            "setSplatBuffer: expected a KernelBuffer or zero-copy shared (N, 16) GpuTensor from bro.tensor.createSharedBuffer");
+    }
+    size_t count = inferredCount;
+    if (args.size() >= 2 && ev::isNumber(args[1])) {
+        const double d = ev::toDouble(args[1]);
+        if (d < 0.0) return ev::throwRangeError("setSplatBuffer: count must be >= 0");
+        count = static_cast<size_t>(d);
+    } else if (count == 0) {
+        count = static_cast<size_t>(cb->size() / (16u * sizeof(float)));
+    }
+    if (count > 0 && cb->size() < static_cast<VkDeviceSize>(count) * 16u * sizeof(float)) {
+        return ev::throwRangeError("setSplatBuffer: buffer too small for count * 16 floats");
+    }
+    std::optional<bromath::AABB3> bounds;
+    float maxSigma = 1.0f;
+    if (args.size() >= 3 && ev::isObject(args[2])) {
+        const ev::Persistent bObj(args[2]);
+        std::vector<float> lo, hi;
+        if (readFloatVector(ev::getProperty(bObj.get(), "min"), lo) && lo.size() >= 3 &&
+            readFloatVector(ev::getProperty(bObj.get(), "max"), hi) && hi.size() >= 3) {
+            bounds = bromath::AABB3{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+        }
+        Value msV = ev::getProperty(bObj.get(), "maxSigma");
+        if (ev::isNumber(msV) && ev::toDouble(msV) > 0.0) maxSigma = static_cast<float>(ev::toDouble(msV));
+    }
+    sn->setExternalSplatBuffer(std::move(cb), count, bounds, maxSigma);
+    return self;
+}
+
+Value nodeClearSplatBuffer(Value self, std::span<const Value>) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    static_cast<scene::GaussianSplatNode*>(n)->clearExternalSplatBuffer();
     return self;
 }
 
@@ -623,6 +682,8 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     });
     sn.rawMethod("savePly", 1, nodeSavePly);
     sn.rawMethod("setCloud", 1, nodeSetCloud);
+    sn.rawMethod("setSplatBuffer", 3, nodeSetSplatBuffer);
+    sn.rawMethod("clearSplatBuffer", 0, nodeClearSplatBuffer);
 
     // worldAnchor
     sn.rawProp("worldAnchor",

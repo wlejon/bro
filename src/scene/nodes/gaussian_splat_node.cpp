@@ -34,6 +34,8 @@ GaussianSplatNode::GaussianSplatNode(const std::string& name) : SceneNode(name) 
 GaussianSplatNode::~GaussianSplatNode() = default;
 
 void GaussianSplatNode::setCloud(const bromesh::GaussianSplatCloud& cloud) {
+    externalSplatBuffer_.reset();
+    externalSplatCount_ = 0;
     cloud_ = cloud;
     refreshBounds();
     cloudDirty_ = true;
@@ -41,10 +43,34 @@ void GaussianSplatNode::setCloud(const bromesh::GaussianSplatCloud& cloud) {
 }
 
 void GaussianSplatNode::setCloud(bromesh::GaussianSplatCloud&& cloud) {
+    externalSplatBuffer_.reset();
+    externalSplatCount_ = 0;
     cloud_ = std::move(cloud);
     refreshBounds();
     cloudDirty_ = true;
     sorted_ = false;
+}
+
+void GaussianSplatNode::setExternalSplatBuffer(std::shared_ptr<render::ComputeBuffer> buffer, size_t count,
+                                               std::optional<bromath::AABB3> bounds, float maxSigma) {
+    externalSplatBuffer_ = std::move(buffer);
+    externalSplatCount_ = externalSplatBuffer_ ? count : 0;
+    if (externalSplatBuffer_) {
+        bounds_ = bounds ? *bounds : bromath::AABB3{{-1e4f, -1e4f, -1e4f}, {1e4f, 1e4f, 1e4f}};
+        maxSigma_ = maxSigma > 0.0f ? maxSigma : 1.0f;
+    } else {
+        refreshBounds();
+    }
+    sorted_ = false;
+    bumpChangeGeneration();
+}
+
+void GaussianSplatNode::clearExternalSplatBuffer() {
+    externalSplatBuffer_.reset();
+    externalSplatCount_ = 0;
+    refreshBounds();
+    sorted_ = false;
+    bumpChangeGeneration();
 }
 
 void GaussianSplatNode::refreshBounds() {

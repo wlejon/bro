@@ -548,6 +548,13 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
                     }
                     break;
                 }
+                case OpKind::SplatRender: {
+                    std::string err;
+                    if (!backwardSplatRenderOp(*st, op, &err)) {
+                        return ev::throwError("DiffTape.backward: splatRender VJP failed: " + err);
+                    }
+                    break;
+                }
             }
         }
 
@@ -698,6 +705,7 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     b.def("scale", 2, js_tapeScale);
     b.def("kernel", 5, js_tapeKernel);
     b.def("kernelLoss", 4, js_tapeKernelLoss);
+    b.def("splatRender", 4, js_tapeSplatRender);
     b.def("mseLoss", 2, js_tapeMseLoss);
     b.def("maskedMseLoss", 4, js_tapeMaskedMseLoss);
     b.def("charbonnierLoss", 3, js_tapeCharbonnierLoss);

@@ -4,9 +4,14 @@
 #include <bromath/aabb.h>
 #include <bromesh/gaussian_splat.h>
 
-
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <vector>
+
+namespace bro::render {
+class ComputeBuffer;
+}
 
 namespace bro::scene {
 
@@ -35,8 +40,22 @@ public:
     void setCloud(const bromesh::GaussianSplatCloud& cloud);
     void setCloud(bromesh::GaussianSplatCloud&& cloud);
     const bromesh::GaussianSplatCloud& cloud() const { return cloud_; }
-    size_t splatCount() const { return cloud_.count(); }
+    size_t splatCount() const { return externalSplatBuffer_ ? externalSplatCount_ : cloud_.count(); }
     const bromath::AABB3& localBounds() const { return bounds_; }
+
+    /// Bind an external GPU ComputeBuffer storing `count` splats in canonical
+    /// 16-float (64-byte) `(N, 16)` layout:
+    ///   [0..3]: center.xyz, opacity
+    ///   [4..7]: scale.xyz, 0
+    ///   [8..11]: quat.xyzw
+    ///   [12..15]: color.rgb, 0
+    /// Sorted back-to-front on the GPU in PassGaussianSplatSort (zero CPU resort).
+    void setExternalSplatBuffer(std::shared_ptr<render::ComputeBuffer> buffer, size_t count,
+                                std::optional<bromath::AABB3> bounds = std::nullopt,
+                                float maxSigma = 1.0f);
+    void clearExternalSplatBuffer();
+    const std::shared_ptr<render::ComputeBuffer>& externalSplatBuffer() const { return externalSplatBuffer_; }
+    size_t externalSplatCount() const { return externalSplatCount_; }
 
     /// Largest per-axis std-dev across all splats (node-local units — splat
     /// centers/scales live in cloud space and are taken through the node's
@@ -57,6 +76,8 @@ private:
     void refreshBounds();
 
     bromesh::GaussianSplatCloud cloud_;
+    std::shared_ptr<render::ComputeBuffer> externalSplatBuffer_;
+    size_t externalSplatCount_ = 0;
     bromath::AABB3 bounds_{};
     float maxSigma_ = 0.0f;
     bool cloudDirty_ = false;

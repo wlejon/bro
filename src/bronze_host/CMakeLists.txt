@@ -229,6 +229,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_diff_tape.cpp
     host_diff_tape_kernel.cpp
     host_diff_tape_losses.cpp
+    host_diff_tape_splat.cpp
     host_tensor_gpu_bridge.cpp
     host_voxeldag.cpp
     host_voxeldag_archetypes.cpp

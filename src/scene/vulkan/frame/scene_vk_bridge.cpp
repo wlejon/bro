@@ -103,7 +103,10 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassSSR>());
     auto& translucent = static_cast<PassTranslucent&>(graph_.add(std::make_unique<PassTranslucent>()));
     graph_.add(std::make_unique<PassTranslucentComposite>(translucent));
-    graph_.add(std::make_unique<PassGaussianSplat>());
+    auto splatsPass = std::make_unique<PassGaussianSplat>();
+    auto& splatsRef = *splatsPass;
+    graph_.add(std::make_unique<PassGaussianSplatSort>(splatsRef));
+    graph_.add(std::move(splatsPass));
     graph_.add(std::make_unique<PassParticles>());
     graph_.add(std::make_unique<PassBillboard>());
     auto& temporal = static_cast<PassTemporal&>(graph_.add(std::make_unique<PassTemporal>()));

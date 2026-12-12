@@ -1,8 +1,11 @@
 // native_scene_factories.cpp — SceneGraph node creation factories.
 
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_rooted.h"
+#include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_values.h"
+#include "render/vulkan_compute.h"
 #include "scene/animation_player.h"
 #include "scene/nodes/particles3d_node.h"
 #include "util/log.h"
@@ -11,6 +14,8 @@
 #include <bromesh/io/splat_ply.h>
 #include <bromesh/manipulation/normals.h>
 #include <bromesh/primitives/primitives.h>
+#include <brotensor/api.h>
+#include <brotensor/tensor.h>
 
 #include <algorithm>
 #include <cmath>
@@ -780,6 +785,44 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
                     "opacities (N) and sh (N*(shDegree+1)^2*3) must all describe the same N splats");
             }
             node->setCloud(std::move(cloud));
+        }
+        if (Value bV = ev::getProperty(opts, "buffer"); ev::isObject(bV)) {
+            const Rooted bufRoot(bV);
+            std::shared_ptr<render::ComputeBuffer> cb = computeBufferOf(bufRoot);
+            size_t inferredCount = 0;
+            if (!cb) {
+                if (auto* t = brotensor::api::getTensorFromHandle(bufRoot)) {
+                    cb = lookupSharedComputeBufferForTensor(*t);
+                    if (cb && t->cols == 16 && t->rows > 0) inferredCount = static_cast<size_t>(t->rows);
+                }
+            }
+            if (!cb) {
+                return ev::throwTypeError(
+                    "createGaussianSplat: buffer must be a KernelBuffer or zero-copy shared (N, 16) GpuTensor");
+            }
+            size_t count = inferredCount;
+            if (Value cntV = ev::getProperty(opts, "count"); ev::isNumber(cntV)) {
+                count = static_cast<size_t>(std::max(0.0, ev::toDouble(cntV)));
+            } else if (count == 0) {
+                count = static_cast<size_t>(cb->size() / (16u * sizeof(float)));
+            }
+            if (count > 0 && cb->size() < static_cast<VkDeviceSize>(count) * 16u * sizeof(float)) {
+                return ev::throwRangeError("createGaussianSplat: buffer too small for count * 16 floats");
+            }
+            std::optional<bromath::AABB3> bounds;
+            float maxSigma = 1.0f;
+            if (Value bndV = ev::getProperty(opts, "bounds"); ev::isObject(bndV)) {
+                const Rooted bndRoot(bndV);
+                std::vector<float> lo, hi;
+                if (readSceneFloats(ev::getProperty(bndRoot, "min"), lo) && lo.size() >= 3 &&
+                    readSceneFloats(ev::getProperty(bndRoot, "max"), hi) && hi.size() >= 3) {
+                    bounds = bromath::AABB3{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+                }
+                if (Value msV = ev::getProperty(bndRoot, "maxSigma"); ev::isNumber(msV) && ev::toDouble(msV) > 0.0) {
+                    maxSigma = static_cast<float>(ev::toDouble(msV));
+                }
+            }
+            node->setExternalSplatBuffer(std::move(cb), count, bounds, maxSigma);
         }
         applyNodeOpts(node, opts, g);
     }
