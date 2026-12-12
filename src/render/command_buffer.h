@@ -32,7 +32,7 @@ public:
         spans_.clear();
         ownerId_ = 0;
         hasBackdrop_ = false;
-        hasLayer_ = false;
+        layers_ = 0;
         boundsState_ = 0;
     }
 
@@ -48,8 +48,34 @@ public:
     bool hasBackdrop() const { return hasBackdrop_; }
     // A layer was recorded here or in a span it holds (its device is the
     // clip it opens under, and what it holds rasters against that device).
-    void noteLayer() { hasLayer_ = true; }
-    bool hasLayer() const { return hasLayer_; }
+    void noteLayer() { ++layers_; }
+    bool hasLayer() const { return layers_ > 0; }
+
+    /// At a restore: a layer of alpha around one draw of one colour (a
+    /// faded label, a dimmed fill) is that draw with its colour's alpha
+    /// scaled, and no layer. The draw paints each pixel once, so it is the
+    /// same picture; an offscreen layer is dearer to raster, and its device
+    /// is the clip it opens under, so a damage pass that reaches it has to
+    /// be whole (render/damage.h). True when folded: the restore is not
+    /// recorded.
+    bool foldLayerAlpha() {
+        const size_t n = cmds_.size();
+        if (n < 2) return false;
+        const auto* layer = std::get_if<Cmd_SaveLayerAlpha>(&cmds_[n - 2]);
+        if (!layer) return false;
+        const float k = layer->alpha / 255.0f;
+        bromath::Color* color = nullptr;
+        if (auto* c = std::get_if<Cmd_DrawText>(&cmds_[n - 1])) color = &c->color;
+        else if (auto* c = std::get_if<Cmd_FillRect>(&cmds_[n - 1])) color = &c->color;
+        else if (auto* c = std::get_if<Cmd_FillRoundRect>(&cmds_[n - 1])) color = &c->color;
+        else if (auto* c = std::get_if<Cmd_FillRoundRectRadii>(&cmds_[n - 1])) color = &c->color;
+        if (!color) return false;
+        color->a *= k;
+        cmds_[n - 2] = std::move(cmds_[n - 1]);
+        cmds_.pop_back();
+        --layers_;
+        return true;
+    }
 
     // render/damage.cpp's memo of this buffer's bounds in its own space
     // (main thread only, after the buffer is recorded): 0 not computed,
@@ -160,7 +186,7 @@ private:
     std::vector<std::shared_ptr<const CommandBuffer>> spans_;
     uint64_t ownerId_ = 0;
     bool hasBackdrop_ = false;
-    bool hasLayer_ = false;
+    int layers_ = 0;
 };
 
 } // namespace bro::render

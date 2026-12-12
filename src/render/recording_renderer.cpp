@@ -333,6 +333,7 @@ void RecordingRenderer::save() {
 }
 void RecordingRenderer::restore() {
     if (!buffer_) { measureRenderer_->restore(); return; }
+    if (buffer_->foldLayerAlpha()) return;
     buffer_->append(Cmd_Restore{});
 }
 void RecordingRenderer::saveLayerAlpha(uint8_t alpha) {
