@@ -2,8 +2,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
-#include <thread>
+#include <mutex>
 
 namespace bro::render {
 
@@ -49,6 +50,7 @@ public:
     void postShutdown() {
         state_.store(Shutdown, std::memory_order_release);
         state_.notify_one();
+        wakeTimedWaiter();
     }
 
     /// If the worker has published a result, transition back to Idle.
@@ -101,17 +103,21 @@ public:
 
     /// Wait up to `timeoutMs` for the request in flight to publish. True
     /// once a result is ready; false at the timeout, or at once when nothing
-    /// is in flight. Polls (std::atomic::wait has no timeout): it is for
-    /// short, bounded waits.
+    /// is in flight. std::atomic::wait has no timeout, so this parks on a
+    /// condition variable the publish wakes: the frame goes on the moment the
+    /// raster is done. (It polled with a 100 us sleep, which Windows rounds up
+    /// to a timer tick: a frame waiting on its raster lost up to a
+    /// millisecond after the raster finished.)
     bool waitForResult(double timeoutMs) {
         const auto until = std::chrono::steady_clock::now() +
                            std::chrono::microseconds(static_cast<int64_t>(timeoutMs * 1000.0));
+        std::unique_lock<std::mutex> lock(waitMutex_);
         for (;;) {
             const uint32_t s = state_.load(std::memory_order_acquire);
             if (s == ResultReady) return true;
             if (s != Requested && s != Busy) return false;
-            if (std::chrono::steady_clock::now() >= until) return false;
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            if (waitCv_.wait_until(lock, until) == std::cv_status::timeout)
+                return state_.load(std::memory_order_acquire) == ResultReady;
         }
     }
 
@@ -146,11 +152,22 @@ public:
                                            std::memory_order_acq_rel,
                                            std::memory_order_acquire)) {
             state_.notify_one();
+            wakeTimedWaiter();
         }
     }
 
 private:
+    /// Wakes a waitForResult(). The state is stored first; taking the mutex
+    /// then means a waiter is either before its check (and sees the new
+    /// state) or parked on the condition variable (and is notified).
+    void wakeTimedWaiter() {
+        { std::lock_guard<std::mutex> lock(waitMutex_); }
+        waitCv_.notify_all();
+    }
+
     std::atomic<uint32_t> state_{Idle};
+    std::mutex waitMutex_;
+    std::condition_variable waitCv_;
 };
 
 } // namespace bro::render
