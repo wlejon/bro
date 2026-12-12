@@ -1,4 +1,5 @@
 #include "engine/scene_audio_sync.h"
+#include "engine/audio_acoustics.h"
 #include "engine/audio_emitter_manager.h"
 
 #include <broaudio/engine.h>
@@ -197,20 +198,28 @@ void SceneAudioSync::sync(float dtSec) {
             e.hasPrev = true;
         }
 
-        float targetOcclusion = 0.0f;
-        if (hasActiveListener && g) {
-            const bromath::Vec3& eye = activeEye;
-            float dist = bromath::vlen(wp - eye);
-            if (dist > 0.01f) {
-                bromath::Vec3 dir = {(wp.x - eye.x) / dist, (wp.y - eye.y) / dist, (wp.z - eye.z) / dist};
-                if (g->root() && raycastOcclusionNode(g->root(), e.nodeId, eye, dir, dist)) {
-                    targetOcclusion = 0.85f;
+        // When WorldAcoustics is active, spatial playbacks receive full 4-ray aperture
+        // occlusion, Kurze-Anderson diffraction, bounce-validated early reflections, and
+        // dynamic room reverb from WorldAcoustics::tick(). Fall back to the single-ray
+        // check only for raw voices or when WorldAcoustics is disabled.
+        const bool handledByAcoustics =
+            !e.isVoice && s_worldAudio && s_worldAudio->acoustics().config().enabled;
+        if (!handledByAcoustics) {
+            float targetOcclusion = 0.0f;
+            if (hasActiveListener && g) {
+                const bromath::Vec3& eye = activeEye;
+                float dist = bromath::vlen(wp - eye);
+                if (dist > 0.01f) {
+                    bromath::Vec3 dir = {(wp.x - eye.x) / dist, (wp.y - eye.y) / dist, (wp.z - eye.z) / dist};
+                    if (g->root() && raycastOcclusionNode(g->root(), e.nodeId, eye, dir, dist)) {
+                        targetOcclusion = 0.85f;
+                    }
                 }
             }
+            float rate = std::clamp(dtSec * 12.0f, 0.0f, 1.0f);
+            e.currentOcclusion += (targetOcclusion - e.currentOcclusion) * rate;
+            pushOcclusion(e, e.currentOcclusion);
         }
-        float rate = std::clamp(dtSec * 12.0f, 0.0f, 1.0f);
-        e.currentOcclusion += (targetOcclusion - e.currentOcclusion) * rate;
-        pushOcclusion(e, e.currentOcclusion);
 
         ++i;
     }

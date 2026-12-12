@@ -2,6 +2,8 @@
 
 #include "scene/rt_query_types.h"
 
+#include <broaudio/spatial/spatial_chain.h>
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -34,6 +36,12 @@ struct AcousticsStats {
     AcousticEnvironment environment = AcousticEnvironment::Open;
     float reverbSend = 0.06f;
     float roofShelter = 0.0f;
+    float rt60Sec = 0.28f;
+    float roomSize = 0.20f;
+    float hfDamping = 0.45f;
+    float meanFreePathM = 0.0f;
+    float enclosure = 0.0f;
+    uint64_t geometryGen = 0;
     int raysCastLastFrame = 0;
     int activeReflectionTaps = 0;
     float meanOcclusion = 0.0f;
@@ -45,7 +53,29 @@ struct AcousticRayHit {
     bool hit = false;
     float distance = 0.0f;
     float normal[3] = {0.0f, 1.0f, 0.0f};
-    float transmission = 0.0f;  // 0 = opaque solid, 0..1 = acoustic pass-through (glass/foliage)
+    float transmission = 0.0f;   // 0 = opaque solid, 0..1 = acoustic pass-through (glass/foliage)
+    float absorptionMid = 0.15f; // mid-band surface absorption coefficient [0..1]
+    float absorptionHf = 0.25f;  // high-frequency surface absorption coefficient [0..1]
+};
+
+struct PointAcousticsResult {
+    float distance = 0.0f;
+    float occlusion = 0.0f;
+    bool diffracted = false;
+    float diffractionDeltaM = 0.0f;
+    int tapCount = 0;
+    std::array<broaudio::EarlyReflectionTap, broaudio::kMaxEarlyReflections> taps{};
+};
+
+struct EnvironmentProbeResult {
+    AcousticEnvironment environment = AcousticEnvironment::Open;
+    float reverbSend = 0.06f;
+    float roofShelter = 0.0f;
+    float rt60Sec = 0.28f;
+    float roomSize = 0.20f;
+    float hfDamping = 0.45f;
+    float meanFreePathM = 0.0f;
+    float enclosure = 0.0f;
 };
 
 // Coarse 3D occupancy grid (e.g. synced from a GPU simulation) for world
@@ -61,11 +91,14 @@ struct AcousticOccupancyGrid {
     }
 };
 
-// World acoustics solver: budgeted multi-ray graded occlusion across Scene
-// BVHs + bound dynamics Worlds + optional occupancy grid, image-source early
-// reflections (up to 4 taps per voiced emitter), and environment reverb send.
+// World acoustics solver: budgeted multi-ray graded occlusion + Kurze-Anderson
+// diffraction across Scene BVHs / VoxelWorld / GaussianSplat / Box3D / occupancy grid,
+// bounce-to-listener validated early reflections with surface material absorption,
+// and spherical Eyring/Sabine RT60 environment reverb coupling.
 class WorldAcoustics {
 public:
+    static constexpr int kEnvProbeCount = 16;
+
     void setConfig(const AcousticsConfig& cfg) noexcept { cfg_ = cfg; }
     const AcousticsConfig& config() const noexcept { return cfg_; }
     const AcousticsStats& stats() const noexcept { return stats_; }
@@ -80,7 +113,21 @@ public:
                            const float dir[3],
                            float maxDist) const;
 
-    // Tick budgeted occlusion, early reflections, and environment reverb sends.
+    // Deterministic point acoustics evaluation (occlusion + diffraction +
+    // bounce-to-listener validated early reflections), shared with offline replay.
+    PointAcousticsResult evaluatePointAcoustics(const WorldAudio& worldAudio,
+                                                const float lPos[3],
+                                                const float lRight[3],
+                                                const float pos[3],
+                                                float sizeMetres,
+                                                float speedOfSound,
+                                                float sampleRate) const;
+
+    // Deterministic 16-ray spherical room probe at `lPos` (Eyring/Sabine RT60 + enclosure).
+    EnvironmentProbeResult probeEnvironmentAt(const WorldAudio& worldAudio,
+                                              const float lPos[3]) const;
+
+    // Tick budgeted occlusion, validated early reflections, and dynamic room reverb.
     void tick(WorldAudio& worldAudio, broaudio::Engine* audio, float dtSec);
 
     void reset();
@@ -116,16 +163,42 @@ private:
     };
     struct PendingGpuBatch {
         uint64_t batchId = 0;
+        uint64_t geometryGen = 0;
         std::vector<PendingGpuTarget> targets;
     };
 
     AcousticRayHit raycastOccupancy(const float origin[3], const float dir[3], float maxDist) const;
     AcousticRayHit raycastDynAndOcc(const WorldAudio& worldAudio, const float origin[3],
                                     const float dir[3], float maxDist) const;
+    float evalTargetOcclusion(const WorldAudio& worldAudio,
+                              const GpuTargetCache* gc,
+                              const float lPos[3],
+                              const float pos[3],
+                              float sizeMetres,
+                              int& raysUsed,
+                              int rayBudget,
+                              bool& outDiffracted,
+                              float& outDiffDeltaM,
+                              float& outDist) const;
+    int evalTargetReflections(const WorldAudio& worldAudio,
+                              const GpuTargetCache* gc,
+                              const float lPos[3],
+                              const float lRight[3],
+                              const float pos[3],
+                              float dist,
+                              float sizeMetres,
+                              float speedOfSound,
+                              float sampleRate,
+                              int& raysUsed,
+                              broaudio::EarlyReflectionTap outTaps[broaudio::kMaxEarlyReflections]) const;
+
+    uint64_t computeSceneGeometryGen() const;
+    void invalidateGeometryCache();
     void pollGpuAcoustics();
     void queueGpuAcoustics(const WorldAudio& worldAudio, broaudio::Engine* audio,
-                           const float lPos[3], float maxR);
-    void updateEnvironment(const WorldAudio& worldAudio, float dtSec, int& raysUsed);
+                           const float lPos[3], float maxR, uint64_t geomGen);
+    void updateEnvironment(const WorldAudio& worldAudio, broaudio::Engine* audio,
+                           float dtSec, int& raysUsed);
 
     AcousticsConfig cfg_;
     AcousticsStats stats_;
@@ -133,10 +206,15 @@ private:
     std::unordered_map<uint32_t, EmitterAcousticState> emitterState_;
     std::unordered_map<int, EmitterAcousticState> playbackState_;
     size_t rrCursor_ = 0;
+    size_t gpuRrCursor_ = 0;
+    uint64_t lastGeometryGen_ = 0;
     float smoothedReverbSend_ = 0.06f;
+    float smoothedRt60_ = 0.28f;
+    float smoothedRoomSize_ = 0.20f;
+    float smoothedHfDamping_ = 0.45f;
     bool envInitialized_ = false;
     bool gpuEnvReady_ = false;
-    std::array<AcousticRayHit, 8> gpuEnvHits_{};
+    std::array<AcousticRayHit, kEnvProbeCount> gpuEnvHits_{};
     std::unordered_map<uint64_t, GpuTargetCache> gpuTargetHits_;
     std::vector<PendingGpuBatch> pendingGpuBatches_;
 };

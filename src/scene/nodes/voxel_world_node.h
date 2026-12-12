@@ -5,6 +5,7 @@
 #include <bromesh/voxel/voxel_dag.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -160,6 +161,11 @@ public:
                             uint32_t targetDepth);
     bool clearCell(uint32_t regionId, int ix, int iy, int iz, uint32_t targetDepth);
 
+    // Edit listener invoked on voxel carve/solid placement with exact world-space cell center & size.
+    using EditCallback = std::function<void(uint32_t regionId, const float worldPos[3], float cellSizeM, bool isCarve)>;
+    uint32_t addEditListener(EditCallback cb);
+    void removeEditListener(uint32_t listenerId);
+
     void onTick(float dtSec) override;
 
     void setAnimTick(uint32_t tick) noexcept { animTick_ = tick; }
@@ -210,11 +216,14 @@ private:
     // released (freeing what it alone reached), then what the edit made and
     // left unheld is swept.
     void setRoot(VoxelRegion& region, uint32_t rootNode);
+    void notifyEdit(const VoxelRegion& reg, int ix, int iy, int iz, uint32_t targetDepth, bool isCarve) const;
 
     bromesh::VoxelDagPool pool_;
     std::vector<VoxelRegion> regions_;
     uint32_t nextRegionId_ = 1;
     uint64_t regionsGen_ = 1;
+    uint32_t nextEditListenerId_ = 1;
+    std::vector<std::pair<uint32_t, EditCallback>> editListeners_;
 
     uint32_t animTick_ = 0;
     float animFps_ = 12.0f;

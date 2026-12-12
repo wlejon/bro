@@ -2004,6 +2004,7 @@ declare class GpuOccupancyScanner {
   acousticsStats(...args: any[]): any;
   begin(...args: any[]): any;
   bindScene(...args: any[]): any;
+  bindVoxelWorld(...args: any[]): any;
   bindWorld(...args: any[]): any;
   clearSyncTrace(...args: any[]): any;
   clocks(...args: any[]): any;
@@ -2011,6 +2012,7 @@ declare class GpuOccupancyScanner {
   createGpuOccupancyScanner(...args: any[]): any;
   createGpuStream(...args: any[]): any;
   destroy(...args: any[]): any;
+  environmentState(...args: any[]): any;
   getSpatialMode(...args: any[]): any;
   materials(...args: any[]): any;
   poll(...args: any[]): any;

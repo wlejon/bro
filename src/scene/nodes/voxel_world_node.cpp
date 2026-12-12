@@ -366,6 +366,7 @@ bool VoxelWorldNode::placeSubtree(uint32_t regionId, int ix, int iy, int iz,
     refreshCarveFlag(*reg);
     reg->generation = ++regionsGen_;
     bumpChangeGeneration();
+    notifyEdit(*reg, ix, iy, iz, targetDepth, childRef == bromesh::kDagNullNode || subtreeHasCarve(childRef, isLeaf));
     return true;
 }
 
@@ -412,6 +413,11 @@ bool VoxelWorldNode::placeSubtreesBatch(uint32_t regionId,
     refreshCarveFlag(*reg);
     reg->generation = ++regionsGen_;
     bumpChangeGeneration();
+    if (!placements.empty() && !editListeners_.empty()) {
+        const auto& p0 = placements[0];
+        notifyEdit(*reg, p0.ix, p0.iy, p0.iz, targetDepth,
+                   p0.childRef == bromesh::kDagNullNode || subtreeHasCarve(p0.childRef, p0.isLeaf));
+    }
     return true;
 }
 
@@ -445,11 +451,46 @@ bool VoxelWorldNode::stampCarveAndSolid(uint32_t regionId, int ix, int iy, int i
     refreshCarveFlag(*reg);
     reg->generation = ++regionsGen_;
     bumpChangeGeneration();
+    notifyEdit(*reg, ix, iy, iz, targetDepth, carveRef != bromesh::kDagNullNode);
     return true;
 }
 
 bool VoxelWorldNode::clearCell(uint32_t regionId, int ix, int iy, int iz, uint32_t targetDepth) {
     return placeSubtree(regionId, ix, iy, iz, bromesh::kDagNullNode, false, targetDepth);
+}
+
+uint32_t VoxelWorldNode::addEditListener(EditCallback cb) {
+    if (!cb) return 0;
+    const uint32_t id = nextEditListenerId_++;
+    editListeners_.emplace_back(id, std::move(cb));
+    return id;
+}
+
+void VoxelWorldNode::removeEditListener(uint32_t listenerId) {
+    editListeners_.erase(
+        std::remove_if(editListeners_.begin(), editListeners_.end(),
+                       [listenerId](const auto& p) { return p.first == listenerId; }),
+        editListeners_.end());
+}
+
+void VoxelWorldNode::notifyEdit(const VoxelRegion& reg, int ix, int iy, int iz,
+                                uint32_t targetDepth, bool isCarve) const {
+    if (editListeners_.empty()) return;
+    const float ext = reg.extent();
+    const float cells = static_cast<float>(1u << std::min<uint32_t>(targetDepth, 16u));
+    const float cellSize = ext / std::max(1.0f, cells);
+    const float lx = (static_cast<float>(ix) + 0.5f) * cellSize - 0.5f * ext;
+    const float ly = (static_cast<float>(iy) + 0.5f) * cellSize - 0.5f * ext;
+    const float lz = (static_cast<float>(iz) + 0.5f) * cellSize - 0.5f * ext;
+    const float wp[3] = {
+        static_cast<float>(reg.center[0]) + reg.right[0] * lx + reg.up[0] * ly + reg.forward[0] * lz,
+        static_cast<float>(reg.center[1]) + reg.right[1] * lx + reg.up[1] * ly + reg.forward[1] * lz,
+        static_cast<float>(reg.center[2]) + reg.right[2] * lx + reg.up[2] * ly + reg.forward[2] * lz,
+    };
+    const auto listenersCopy = editListeners_;
+    for (const auto& [_, cb] : listenersCopy) {
+        if (cb) cb(reg.id, wp, cellSize, isCarve);
+    }
 }
 
 void VoxelWorldNode::onTick(float dtSec) {

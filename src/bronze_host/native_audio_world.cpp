@@ -3,7 +3,9 @@
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_voxeldag_internal.h"
 #include "bronze_host/native_dynamics_internal.h"
+#include "bronze_host/native_scene_internal.h"
 #include "embed/embed_typed_array.h"
 #include "engine/audio_dynamics_bridge.h"
 #include "engine/audio_emitter_manager.h"
@@ -11,6 +13,7 @@
 #include "engine/audio_replay.h"
 #include "engine/audio_timeline.h"
 #include "engine/engine.h"
+#include "scene/nodes/voxel_world_node.h"
 
 #include <broaudio/engine.h>
 
@@ -477,6 +480,75 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
         out.set("sampleRate", ev::fromDouble(static_cast<double>(ro.sampleRate)));
         out.set("channels", ev::fromDouble(static_cast<double>(ro.channels)));
         return out.get();
+    });
+
+    audioObj.def("bindVoxelWorld", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = requireEngine();
+        if (!eng || a.empty()) return ev::throwTypeError("bro.audio.bindVoxelWorld(voxelWorldOrNode, opts?): VoxelWorld required");
+        scene::VoxelWorldNode* vw = nullptr;
+        std::weak_ptr<scene::SceneGraph::LivenessToken> weakTok;
+        if (auto* wh = static_cast<voxeldag_detail::WorldHandle*>(voxeldag_detail::g_worldClass.unwrap(a[0]))) {
+            weakTok = wh->token;
+            if (auto tok = wh->token.lock(); tok && tok->graph) {
+                if (auto* n = tok->graph->findById(wh->nodeId); n && n->type() == scene::SceneNode::Type::VoxelWorld) {
+                    vw = static_cast<scene::VoxelWorldNode*>(n);
+                }
+            }
+        } else if (auto* cell = unwrapSceneNodeCell(a[0])) {
+            weakTok = cell->token;
+            if (auto* n = cell->node(); n && n->type() == scene::SceneNode::Type::VoxelWorld) {
+                vw = static_cast<scene::VoxelWorldNode*>(n);
+            }
+        }
+        if (!vw) {
+            return ev::throwTypeError("bro.audio.bindVoxelWorld: arg 0 must be a VoxelWorld or VoxelWorldNode");
+        }
+        std::string material = "stone";
+        float gain = 1.0f;
+        if (a.size() >= 2 && ev::isObject(a[1])) {
+            ev::Persistent opts(a[1]);
+            Value mv = ev::getProperty(opts.get(), "material");
+            if (ev::isString(mv)) material = ev::toUtf8(mv);
+            Value gv = ev::getProperty(opts.get(), "gain");
+            if (ev::isNumber(gv)) gain = std::clamp(static_cast<float>(ev::toDouble(gv)), 0.05f, 4.0f);
+        }
+
+        const uint32_t nodeId = vw->id();
+        auto eventCount = std::make_shared<uint32_t>(0);
+
+        const uint32_t lid = vw->addEditListener(
+            [eng, material, gain, eventCount](uint32_t, const float wp[3], float cellSizeM, bool isCarve) {
+                auto& wa = eng->worldAudio();
+                engine::EmitterDesc desc;
+                desc.material = material;
+                desc.shape = dynamics::BodyShape::Box;
+                desc.sizeMetres = std::clamp(cellSizeM, 0.25f, 4.0f);
+                desc.massKg = std::clamp(cellSizeM * cellSizeM * cellSizeM * 2200.0f, 1.0f, 5000.0f);
+                desc.autoPrune = true;
+                desc.position[0] = wp[0]; desc.position[1] = wp[1]; desc.position[2] = wp[2];
+                const uint32_t eid = wa.createEmitter(desc);
+                engine::EmitterExciteInput inp;
+                inp.kind = isCarve ? engine::AudioExciteKind::Fracture : engine::AudioExciteKind::Impact;
+                inp.magnitude = std::clamp((isCarve ? 0.9f : 0.65f) * gain, 0.05f, 3.0f);
+                inp.contactHardness = 0.85f;
+                wa.exciteEmitter(eid, inp);
+                ++(*eventCount);
+            });
+
+        ObjectBuilder handle;
+        handle.set("listenerId", ev::fromDouble(static_cast<double>(lid)));
+        handle.def("count", 0, [eventCount](Value, std::span<const Value>) -> Value {
+            return ev::fromDouble(static_cast<double>(*eventCount));
+        });
+        handle.def("unbind", 0, [weakTok, nodeId, lid](Value, std::span<const Value>) -> Value {
+            if (auto t = weakTok.lock(); t && t->graph) {
+                if (auto* n = t->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::VoxelWorld) {
+                    static_cast<scene::VoxelWorldNode*>(n)->removeEditListener(lid);
+                }
+            }
+            return ev::undefined();
+        });
+        return handle.get();
     });
 }
 

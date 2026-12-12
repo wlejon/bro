@@ -412,13 +412,34 @@ const bro_audio = {
   setAcoustics(opts) {},
 
   /**
-   * Current world acoustics state and per-frame raycast & diffraction telemetry.
+   * Current world acoustics state, Eyring/Sabine RT60 room reverb metrics, and
+   * per-frame raycast & diffraction telemetry.
    * @returns {{enabled: boolean, environment: 'open'|'street_canyon'|'interior'|'canopy',
-   *            reverbSend: number, roofShelter: number, raysCastLastFrame: number,
-   *            activeReflectionTaps: number, meanOcclusion: number,
+   *            reverbSend: number, roofShelter: number, rt60Sec: number, roomSize: number,
+   *            hfDamping: number, meanFreePathM: number, enclosure: number, geometryGen: number,
+   *            raysCastLastFrame: number, activeReflectionTaps: number, meanOcclusion: number,
    *            diffractedEmitters: number, meanDiffractionDeltaM: number}}
    */
   acousticsStats() {},
+
+  /**
+   * Current spherical environment probe state (Eyring/Sabine `rt60Sec`, `roomSize`,
+   * `hfDamping`, `meanFreePathM`, `enclosure`, `roofShelter`, and `reverbSend`).
+   * @returns {{environment: 'open'|'street_canyon'|'interior'|'canopy',
+   *            rt60Sec: number, roomSize: number, hfDamping: number,
+   *            meanFreePathM: number, enclosure: number, roofShelter: number, reverbSend: number}}
+   */
+  environmentState() {},
+
+  /**
+   * Bind a `bro.voxeldag` world (or `VoxelWorldNode`) so live voxel carves and solid
+   * placements automatically trigger procedural fracture/impact excitations at the exact
+   * 3D cell position and invalidate acoustics caches immediately.
+   * @param {object} voxelWorldOrNode
+   * @param {{material?: string, gain?: number}} [opts]
+   * @returns {{listenerId: number, count: function(): number, unbind: function(): void}}
+   */
+  bindVoxelWorld(voxelWorldOrNode, opts) {},
 
   // ── Budgeting, Listener & Deterministic Replay ─────────────────────────
 

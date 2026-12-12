@@ -523,11 +523,34 @@ void installWorldAudioAcousticsApi(ObjectBuilder& audioObj) {
             o.set("environment", ev::fromUtf8(envName(s.environment)));
             o.set("reverbSend", ev::fromDouble(static_cast<double>(s.reverbSend)));
             o.set("roofShelter", ev::fromDouble(static_cast<double>(s.roofShelter)));
+            o.set("rt60Sec", ev::fromDouble(static_cast<double>(s.rt60Sec)));
+            o.set("roomSize", ev::fromDouble(static_cast<double>(s.roomSize)));
+            o.set("hfDamping", ev::fromDouble(static_cast<double>(s.hfDamping)));
+            o.set("meanFreePathM", ev::fromDouble(static_cast<double>(s.meanFreePathM)));
+            o.set("enclosure", ev::fromDouble(static_cast<double>(s.enclosure)));
+            o.set("geometryGen", ev::fromDouble(static_cast<double>(s.geometryGen)));
             o.set("raysCastLastFrame", ev::fromDouble(static_cast<double>(s.raysCastLastFrame)));
             o.set("activeReflectionTaps", ev::fromDouble(static_cast<double>(s.activeReflectionTaps)));
             o.set("meanOcclusion", ev::fromDouble(static_cast<double>(s.meanOcclusion)));
             o.set("diffractedEmitters", ev::fromDouble(static_cast<double>(s.diffractedEmitters)));
             o.set("meanDiffractionDeltaM", ev::fromDouble(static_cast<double>(s.meanDiffractionDeltaM)));
+        }
+        return o.get();
+    });
+
+    audioObj.def("environmentState", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = hostEngine();
+        ObjectBuilder o;
+        if (eng) {
+            const auto& s = eng->worldAudio().acoustics().stats();
+            o.set("environment", ev::fromUtf8(envName(s.environment)));
+            o.set("rt60Sec", ev::fromDouble(static_cast<double>(s.rt60Sec)));
+            o.set("roomSize", ev::fromDouble(static_cast<double>(s.roomSize)));
+            o.set("hfDamping", ev::fromDouble(static_cast<double>(s.hfDamping)));
+            o.set("meanFreePathM", ev::fromDouble(static_cast<double>(s.meanFreePathM)));
+            o.set("enclosure", ev::fromDouble(static_cast<double>(s.enclosure)));
+            o.set("roofShelter", ev::fromDouble(static_cast<double>(s.roofShelter)));
+            o.set("reverbSend", ev::fromDouble(static_cast<double>(s.reverbSend)));
         }
         return o.get();
     });
