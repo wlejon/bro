@@ -9,7 +9,7 @@ class VulkanContext;
 }
 
 namespace brotensor {
-class Tensor;
+struct Tensor;
 }
 
 namespace bro::bronze_host {

@@ -10,7 +10,7 @@
 
 namespace bro::scene::vk {
 
-struct SceneDefaults;
+class SceneDefaults;
 struct SceneGpu;
 class SceneTargets;
 struct InspectCamera;
