@@ -679,4 +679,19 @@ scene::CullStats Engine::sceneCullStats() const {
     return sum;
 }
 
+std::vector<scene::SceneGraph*> Engine::activeSceneGraphs() const {
+    std::vector<scene::SceneGraph*> out;
+    out.reserve(sceneGraphs_.size());
+    for (const auto& sg : sceneGraphs_) {
+        if (!sg.graph) continue;
+        dom::Element* el = liveElementOf(sg);
+        if (!el) continue;
+        const auto& style = el->computedStyle();
+        auto dit = style.find("display");
+        if (dit != style.end() && dit->second == "none") continue;
+        out.push_back(sg.graph.get());
+    }
+    return out;
+}
+
 } // namespace bro::engine

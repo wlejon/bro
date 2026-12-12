@@ -27,7 +27,7 @@ const KNOWN_NAMESPACES = [
   'gpu', 'image', 'kernel', 'lm', 'math', 'media', 'menu', 'mesh', 'motion',
   'net', 'paths', 'profiler', 'prove', 'scene', 'search', 'server', 'settings',
   'solve', 'sound', 'table', 'tensor', 'text', 'themes', 'tiles', 'time',
-  'vision', 'voxeldag', 'window',
+  'verify', 'vision', 'voxeldag', 'window',
 ];
 
 function extractTopApiInfo(docsDir) {

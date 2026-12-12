@@ -1,0 +1,277 @@
+/**
+ * =============================================================================
+ * bro.verify — Autonomous Perceptual + Formal App Verifier
+ * =============================================================================
+ *
+ * Explores a live 2D HTML/CSS, 3D Vulkan `SceneGraph`, and `AudioContext` /
+ * `WorldAudio` application using PUCT MCTS (`brogameagent`), BFS, coverage, or
+ * online UCB1 search over `@view` controls while auditing all six pillars at
+ * every reachable state and transition:
+ *
+ *   1. `eye`     — rendered pixel contrast (WCAG 2.1 + APCA), truncation,
+ *                  overflow clip, overlap, offscreen bounds, hit targets,
+ *                  exposure/banding/tiling, and automatic 3D `SceneGraph`
+ *                  geometric/radiometric inspection (`bro.eye.scene` + `diagnose`)
+ *   2. `a11y`    — unnamed interactive controls, duplicate sibling labels,
+ *                  and modal dialog keyboard-focus containment (`@view` + DOM)
+ *   3. `themes`  — WCAG 2.1 SC 1.4.11 UI control-surface contrast & explicit
+ *                  theme palette compliance via `bro.themes`, with Oklch
+ *                  `suggestedHex` repairs
+ *   4. `ear`     — post-limiter monitor tap + `bro.ear` signal integrity:
+ *                  NaN/Inf, clipping & limiter overload, DC offset, slew
+ *                  glitches, LUFS / Zwicker sone loudness, DIN 45692 sharpness
+ *   5. `runtime` — scoped interception of uncaught JS exceptions, unhandled
+ *                  Promise rejections, and `<appview>` compartment faults
+ *   6. `formal`  — `bronze::check` bitvector-SMT universal invariant proofs,
+ *                  concolic hazard/path synthesis, **automatic injection of SMT
+ *                  counterexamples into live UI controls**, and concrete
+ *                  state/transition invariant evaluation
+ *
+ * When a `reset` or `snapshot`/`restore` hook is supplied, multi-step counter-
+ * example traces are automatically shrunk via delta-debugging (`ddmin`) into
+ * minimal reproducers (`bro-ctl batch` + headless JS), with optional annotated
+ * failure contact sheets (`sheetPath`) and audio spectrograms
+ * (`audioSpectrogramPath`).
+ *
+ * Also exposed over the agent-control channel as `bro-ctl verify` /
+ * `bro.ctl.call(['verify', '--json'])` (see docs/agent-control.md).
+ *
+ * Main realm only (unavailable in Worker realms).
+ *
+ * @example
+ *   const rep = bro.verify.run({
+ *     strategy: 'mcts',
+ *     maxSteps: 32,
+ *     reset: () => resetApp(),
+ *     extractState: () => ({ orderTotal: currentTotal }),
+ *     invariants: [
+ *       { name: 'non_negative_total', check: (s) => s.orderTotal >= 0 },
+ *     ],
+ *     formal: [
+ *       {
+ *         name: 'pricing_invariant',
+ *         fn: (qty, discount) => {
+ *           const price = qty * 10 - discount * 2;
+ *           return price >= 0;
+ *         },
+ *         bounds: { qty: [1, 50], discount: [0, 100] },
+ *         controls: ['#qty', '#discount'],
+ *         submit: '#apply',
+ *       },
+ *     ],
+ *     shrink: true,
+ *     sheetPath: '/tmp/verify_sheet.png',
+ *   });
+ *   console.log(rep.ok, rep.score, rep.errorCount, rep.controlCoverage);
+ */
+
+// ── Dictionaries ─────────────────────────────────────────────────────────────
+
+/**
+ * Per-category verification tally.
+ * @typedef {Object} VerifyCategoryStats
+ * @property {boolean} ok
+ * @property {number} errors
+ * @property {number} warnings
+ */
+
+/**
+ * Symbolic formal invariant / equivalence specification.
+ * @typedef {Object} VerifyFormalSpec
+ * @property {string} [name='formal_spec']
+ * @property {Function|string} fn                  pure JS predicate or function to check
+ * @property {Function|string} [equivTo]           optional reference function for equivalence proof
+ * @property {Function|string} [roundTripWith]     optional inverse function for round-trip proof
+ * @property {number} [domainMin=-10000]
+ * @property {number} [domainMax=10000]
+ * @property {number} [maxPaths=32]
+ * @property {Object<string, [number, number]>} [bounds]  per-parameter [min, max] integer domain
+ * @property {string[]} [controls]                 UI control selectors or accessible names mapped 1:1 to params
+ * @property {string} [submit]                     optional submit button selector or accessible name
+ */
+
+/**
+ * Formal SMT / concolic verification result for one spec.
+ * @typedef {Object} VerifyFormalProof
+ * @property {string} name
+ * @property {boolean} proven
+ * @property {boolean} safe
+ * @property {'PROVEN'|'COUNTEREXAMPLE'|'HAZARD'|'UNVERIFIED'|'ERROR'} status
+ * @property {string} [error]
+ * @property {string[]} paramNames
+ * @property {number[]} [witnessArgs]
+ * @property {Object<string, number>} [witnessObject]
+ * @property {Array<{kind: string, message: string, witnessArgs: number[]}>} hazards
+ * @property {number[][]} synthesizedInputs
+ * @property {boolean} injectedIntoUi              true if counterexample was typed into live UI controls
+ * @property {boolean} uiConfirmed                 true if live UI confirmed a failure after injection
+ * @property {number} elapsedMs
+ */
+
+/**
+ * One deduplicated defect discovered during verification.
+ * @typedef {Object} VerifyIssue
+ * @property {string} id
+ * @property {'eye'|'a11y'|'themes'|'ear'|'runtime'|'formal'} category
+ * @property {string} kind
+ * @property {'error'|'warning'} severity
+ * @property {string} message
+ * @property {string} selector
+ * @property {string} handle
+ * @property {string} stateHash
+ * @property {number} stepIndex
+ * @property {string[]} trace
+ * @property {string[]} minimalTrace
+ * @property {{ctlBatch: string, headlessJs: string}} [reproducer]
+ * @property {DOMRect} [rect]
+ * @property {number} [wcag]
+ * @property {number} [apca]
+ * @property {string} [fgHex]
+ * @property {string} [bgHex]
+ * @property {string} [suggestedHex]               Oklch contrast-adjusted color suggestion via bro.themes
+ * @property {number} [audioPeakDb]
+ * @property {number} [audioLufs]
+ * @property {number} [audioSones]
+ * @property {number} [audioSharpnessAcum]
+ * @property {number} [audioDcOffset]
+ * @property {number} [audioLimiterReductionDb]
+ * @property {number} [audioClippedFrames]
+ * @property {number[]} [witnessArgs]
+ */
+
+/**
+ * Options for `bro.verify.run` / `bro.verify.state`.
+ * @typedef {Object} VerifyRunOptions
+ * @property {'mcts'|'bfs'|'coverage'|'random'} [strategy='mcts']
+ * @property {number} [maxSteps=32]
+ * @property {number} [maxStates=64]
+ * @property {number} [mctsIterations=24]
+ * @property {number} [rolloutDepth=4]
+ * @property {number} [cPuct=1.5]
+ * @property {number} [seed=0xC0FFEE]
+ * @property {number} [stepMs=32]
+ * @property {number} [maxSettleFrames=8]
+ * @property {number} [budgetMs=15000]
+ * @property {boolean} [stopOnFirstError=false]
+ * @property {boolean} [shrink=true]
+ * @property {number} [maxShrinkTrials=24]
+ * @property {boolean} [restoreInitialOnExit=false]
+ * @property {boolean} [eye=true]
+ * @property {boolean|Object} [scene=true]         boolean toggle or explicit SceneGraph handle
+ * @property {boolean} [a11y=true]
+ * @property {boolean} [themes=true]
+ * @property {boolean} [ear=true]
+ * @property {boolean} [runtime=true]
+ * @property {number} [minContrast=4.5]
+ * @property {number} [minApca=45]
+ * @property {number} [minUiContrast=3.0]
+ * @property {number} [minHitTarget=24]
+ * @property {number} [maxPeakDb=-0.05]
+ * @property {number} [maxLufs=-1.0]
+ * @property {number} [maxSones=64]
+ * @property {number} [maxSharpnessAcum=4.5]
+ * @property {number} [maxDcOffset=0.03]
+ * @property {number} [maxLimiterReductionDb=-6.0]
+ * @property {number} [maxRingScore=0]
+ * @property {boolean} [expectAudio=false]
+ * @property {string} [selector]
+ * @property {string} [sheetPath]
+ * @property {string} [audioSpectrogramPath]
+ * @property {number} [maxCapturedFailures=8]
+ * @property {() => void} [reset]
+ * @property {() => any} [snapshot]
+ * @property {(snap: any) => void} [restore]
+ * @property {(view: Object) => Object} [extractState]
+ * @property {Array<Function|{name: string, check: Function, severity?: 'error'|'warning'}>} [invariants]
+ * @property {VerifyFormalSpec|VerifyFormalSpec[]} [formal]
+ * @property {Object<string, string[]>} [inputs]
+ * @property {Array<{name: string, canRun?: Function, run: Function}>} [actions]
+ * @property {Object} [theme]
+ * @property {{samples: Float32Array, sampleRate?: number, channels?: number}|Float32Array} [audioClip]
+ */
+
+/**
+ * Full verification report returned by `bro.verify.run`.
+ * @typedef {Object} VerifyReport
+ * @property {boolean} ok
+ * @property {number} score                        0..100 composite perceptual + formal score
+ * @property {string} strategy
+ * @property {number} statesVisited
+ * @property {number} transitionsRun
+ * @property {number} controlsDiscovered
+ * @property {number} controlsCovered
+ * @property {number} controlCoverage              0..1 fraction of discovered controls exercised
+ * @property {number} errorCount
+ * @property {number} warningCount
+ * @property {number} elapsedMs
+ * @property {{eye: VerifyCategoryStats, a11y: VerifyCategoryStats, themes: VerifyCategoryStats, ear: VerifyCategoryStats, runtime: VerifyCategoryStats, formal: VerifyCategoryStats}} categories
+ * @property {VerifyFormalProof[]} formalProofs
+ * @property {VerifyIssue[]} issues
+ * @property {{nodes: Object[], edges: Object[]}} stateGraph
+ * @property {string} [sheetPath]
+ * @property {string} [audioSpectrogramPath]
+ */
+
+// ── API ──────────────────────────────────────────────────────────────────────
+
+/** True when `bro.verify` is available (main realm). */
+bro.verify.available = true;
+
+/**
+ * Audit the current settled app state across all six pillars (eye, a11y,
+ * themes, ear, runtime, formal) without exploring transitions.
+ * @param {VerifyRunOptions} [opts]
+ * @returns {{ok: boolean, score: number, errorCount: number, warningCount: number, state: Object, view: Object, issues: VerifyIssue[]}}
+ */
+bro.verify.state = function(opts) {};
+
+/**
+ * Alias of `bro.verify.state(opts)`.
+ * @param {VerifyRunOptions} [opts]
+ * @returns {{ok: boolean, score: number, errorCount: number, warningCount: number, state: Object, view: Object, issues: VerifyIssue[]}}
+ */
+bro.verify.auditState = function(opts) {};
+
+/**
+ * Run bitvector-SMT invariant proofs, equivalence/round-trip proofs, and
+ * concolic hazard analysis over one or more pure JS formal specifications.
+ * @param {VerifyFormalSpec|VerifyFormalSpec[]|Function|string} specOrSpecs
+ * @param {{name?: string, domainMin?: number, domainMax?: number}} [opts]
+ * @returns {{ok: boolean, proofs: VerifyFormalProof[], issues: VerifyIssue[]}}
+ */
+bro.verify.formal = function(specOrSpecs, opts) {};
+
+/**
+ * Alias of `bro.verify.formal(specOrSpecs, opts)`.
+ * @param {VerifyFormalSpec|VerifyFormalSpec[]|Function|string} specOrSpecs
+ * @param {{name?: string, domainMin?: number, domainMax?: number}} [opts]
+ * @returns {{ok: boolean, proofs: VerifyFormalProof[], issues: VerifyIssue[]}}
+ */
+bro.verify.checkFormal = function(specOrSpecs, opts) {};
+
+/**
+ * Concolically synthesize path-covering and boundary-triggering integer inputs
+ * for a pure JS validator, parser, or reducer function using `bronze::check`.
+ * @param {Function|string} fn
+ * @param {{domainMin?: number, domainMax?: number, maxPaths?: number}} [opts]
+ * @returns {{ok: boolean, error?: string, paramNames: string[], inputs: number[][], hazards: Array<{kind: string, message: string, witnessArgs: number[]}>}}
+ */
+bro.verify.synthesizeInputs = function(fn, opts) {};
+
+/**
+ * Run the full autonomous perceptual + formal app verifier: symbolic SMT pre-
+ * analysis, MCTS/BFS/coverage/random state-space exploration over `@view`
+ * controls, live UI injection of SMT counterexamples, 6-pillar auditing at
+ * every transition, delta-debugging (`ddmin`) counterexample trace shrinking,
+ * and optional annotated PNG contact sheet / audio spectrogram export.
+ * @param {VerifyRunOptions} [opts]
+ * @returns {VerifyReport}
+ */
+bro.verify.run = function(opts) {};
+
+/**
+ * Alias of `bro.verify.run(opts)`.
+ * @param {VerifyRunOptions} [opts]
+ * @returns {VerifyReport}
+ */
+bro.verify.app = function(opts) {};

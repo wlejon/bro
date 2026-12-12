@@ -150,6 +150,7 @@ first match's centre).
 | `wait-idle [--timeout=5000] [--frames=3]` | until N frames in a row lay out, animate and render nothing |
 | `mem [--detail] [--trim]` | what the process costs: see below |
 | `compartments [--json]` | live child compartments (`<appview>` / `<iframe>`): `id`, `kind`, `name`, `responding`, `overruns`, `longestOverrunMs`, `longestOverrunSite` |
+| `verify [--steps=24] [--strategy=mcts\|bfs\|coverage\|random] [--min-contrast=4.5] [--min-apca=45] [--min-ui-contrast=3.0] [--no-scene] [--no-audio] [--json] [--sheet=PATH]` | autonomous perceptual (`eye`, `a11y`, `themes`, `ear`), runtime, and formal app verifier (docs/verify-api.js) |
 
 Coordinates are window CSS px; a selector's point is its element's centre
 in the window (below a menu bar, if the app shows one).

@@ -130,6 +130,10 @@ void installBroRoots(engine::Engine& engine) {
         ev::setProperty(bro->get(), "eye", eye.get());
     }
     {
+        ev::Persistent verify(makeBroVerifyValue());
+        ev::setProperty(bro->get(), "verify", verify.get());
+    }
+    {
         ev::Persistent app(makeBroAppValue());
         ev::setProperty(bro->get(), "app", app.get());
     }
@@ -210,7 +214,7 @@ void markAvailableNamespaces() {
         "tile_world", "animation", "mic", "conf", "themes", "keys", "search",
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
-        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "cas",
+        "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "cas", "verify",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;
@@ -275,6 +279,7 @@ void installWorkerBroRoot() {
     installServerApi(bro->get());
     installCasApi(bro->get());
     installDynamicsApi(bro->get());
+    setUnavailable("verify", "requires main-realm DOM and Engine access");
     mountUnavailableWorkerPackNamespaces(bro->get());
     static constexpr const char* kDesktopExtWorker[] = {
         "apps", "vfs", "thumb", "cred", "sys", "portal", "clip",

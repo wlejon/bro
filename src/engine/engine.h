@@ -624,6 +624,7 @@ public:
     GizmoManager& gizmo() { return *gizmo_; }
     const GizmoManager& gizmo() const { return *gizmo_; }
     scene::CullStats sceneCullStats() const;
+    std::vector<scene::SceneGraph*> activeSceneGraphs() const;
 
     MenuBar& menuBar() { return menuBar_; }
     const MenuBar& menuBar() const { return menuBar_; }

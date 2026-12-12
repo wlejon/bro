@@ -216,6 +216,9 @@ void noteAppViewTerminated(Compartment& c, const std::string& reason, const std:
 }
 
 void noteAppViewError(Compartment& c, const std::string& error) {
+    if (verifierInterceptsRuntimeFaults()) {
+        recordVerifierRuntimeFault("compartment-error", "appview", c.name, error);
+    }
     queueViewEvent(c, "apperror", error, {});
 }
 

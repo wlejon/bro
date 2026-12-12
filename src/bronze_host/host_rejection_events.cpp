@@ -155,6 +155,11 @@ void fireOne(RejectionState& st, const RejectionItem& item) {
 
     if (item.unhandled && !canceled) {
         const std::string text = thrownValueText(item.reason.get());
+        if (verifierInterceptsRuntimeFaults()) {
+            recordVerifierRuntimeFault("unhandled-rejection", st.sink.what ? st.sink.what : "promise",
+                                       "", text);
+            return;
+        }
         LOG_ERROR("[bronze:%s] Uncaught (in promise) %s", st.sink.what, text.c_str());
         if (hasScriptLogPath()) {
             writeScriptLogLine("error", std::string("[bronze:") + st.sink.what + "] Uncaught (in promise) " + text);

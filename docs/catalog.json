@@ -499,6 +499,10 @@
           "desc": "bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification"
         },
         {
+          "file": "verify-api.js",
+          "desc": "bro.verify: autonomous MCTS perceptual (eye/ear/themes/a11y) and formal SMT app verifier"
+        },
+        {
           "file": "profiler-api.js",
           "desc": "bro.profiler: bronze sampling profiler (self/total, call graphs)"
         },

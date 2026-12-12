@@ -15,6 +15,7 @@
 // still running (advanceTime plays it out), else { ok, payload }.
 
 #include "bronze_host/host_control.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
@@ -767,6 +768,7 @@ void installControlCommands(engine::Engine& engine) {
 
     installInboxNamespace(engine);
     installCtlNamespace(engine);
+    registerVerifyControlCommand(engine);
 
     // Headless tests: drive the same commands without a socket.
     ev::registerGlobal("controlCommand", ev::makeFunction(

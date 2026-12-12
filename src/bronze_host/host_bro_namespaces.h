@@ -8,6 +8,8 @@
 
 #include <string>
 
+namespace bro::engine { class Engine; }
+
 namespace bro::bronze_host {
 
 namespace ev = bronze::embed;
@@ -76,5 +78,7 @@ void installTerrainApi(Value broRoot);
 void installTileWorldApi(Value broRoot);
 void installSceneApi(Value broRoot);
 void installWorldAudioApi();
+Value makeBroVerifyValue();
+void registerVerifyControlCommand(engine::Engine& engine);
 
 }  // namespace bro::bronze_host

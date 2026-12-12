@@ -164,6 +164,7 @@ const API_GROUPS = [
     ['cas-api.js', 'bro.cas: BLAKE3, FastCDC chunking, Merkle DAG store, GC, and resumable delta sync'],
     ['table-api.js', 'bro.table: off-heap columnar store, zero-copy views, and JIT query engine'],
     ['solve-api.js', 'bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification'],
+    ['verify-api.js', 'bro.verify: autonomous MCTS perceptual (eye/ear/themes/a11y) and formal SMT app verifier'],
     ['profiler-api.js', 'bro.profiler: bronze sampling profiler (self/total, call graphs)'],
     ['inbox-api.js', 'bro.inbox: agent inbox service and request/response registration'],
     ['ctl-api.js', 'bro.ctl: persistent pipelined agent-control IPC, structured JSON @view, and push watch'],

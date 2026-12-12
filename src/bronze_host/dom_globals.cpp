@@ -395,6 +395,11 @@ void reportBronzeError(const char* origin, Value thrown) {
     ev::Persistent root(thrown);
     if (hostDispatchUncaughtError(root.get())) return;
     const std::string text = thrownValueText(root.get());
+    if (verifierInterceptsRuntimeFaults()) {
+        Compartment* c = currentCompartment();
+        recordVerifierRuntimeFault("uncaught-error", origin ? origin : "", c ? c->name : "", text);
+        return;
+    }
     LOG_ERROR("%s[bronze:%s] uncaught %s", compartmentLogPrefix().c_str(), origin, text.c_str());
     if (hasScriptLogPath()) {
         writeScriptLogLine("error", compartmentLogPrefix() + "[bronze:" + origin + "] uncaught " + text);

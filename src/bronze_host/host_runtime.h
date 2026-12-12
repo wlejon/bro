@@ -40,6 +40,17 @@ using Value = bronze::Value;
 // loop down.
 void reportBronzeError(const char* origin, Value thrown);
 
+// Scoped runtime fault capture used by `bro.verify` (host_verify_audit.cpp).
+struct CapturedRuntimeFault {
+    std::string kind;         // "uncaught-error" | "unhandled-rejection" | "compartment-error"
+    std::string origin;
+    std::string compartment;
+    std::string message;
+};
+bool verifierInterceptsRuntimeFaults();
+void recordVerifierRuntimeFault(std::string kind, std::string origin,
+                                std::string compartment, std::string message);
+
 // The browser's "report the exception" step for `thrown`: window.onerror,
 // then an ErrorEvent at the window's `error` listeners (host_error_events.cpp).
 // True when the page cancelled it (onerror returned true, or a listener
