@@ -53,6 +53,11 @@ public:
     void setExportReleaseHook(std::function<void(uint64_t)> fn) {
         if (exported_) exported_->onRelease = std::move(fn);
     }
+    /// Non-null when created via VulkanCompute::createMappedBuffer: the
+    /// buffer's host-visible, coherent memory, mapped for its lifetime. CPU
+    /// writes are seen by work submitted after them; GPU writes are seen
+    /// once that work's ticket completes.
+    void* mapped() const { return mapped_; }
 
     /// A log of which of the buffer's `layers` equal parts its writer has
     /// rewritten, for a consumer that copies it part by part (a texture
@@ -85,6 +90,7 @@ private:
     VkDeviceSize size_ = 0;
     VkDeviceSize capacity_ = 0;
     std::unique_ptr<ExportedComputeBufferInfo> exported_;
+    void* mapped_ = nullptr;
 };
 
 /// What a ComputePipeline is made from: one SPIR-V compute entry point whose
@@ -257,6 +263,10 @@ public:
 
     std::shared_ptr<ComputeBuffer> createBuffer(VkDeviceSize size, std::string* error = nullptr);
     std::shared_ptr<ComputeBuffer> createExportedBuffer(VkDeviceSize size, std::string* error = nullptr);
+    /// A buffer like createBuffer's in host-visible, coherent memory, mapped
+    /// for its lifetime (ComputeBuffer::mapped): CPU code reads and writes
+    /// the same bytes the GPU binds. Zero-filled.
+    std::shared_ptr<ComputeBuffer> createMappedBuffer(VkDeviceSize size, std::string* error = nullptr);
     std::shared_ptr<ComputePipeline> createPipeline(const ComputePipelineDesc& desc, std::string* error = nullptr);
     /// createPipeline in two halves: the driver's objects, on any thread
     /// (it reads only the device), then adopted here, on the page thread.

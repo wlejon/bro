@@ -23,13 +23,28 @@ const skel = Skeleton.fromBones([
     assert(Math.abs(world[16 + 14] - 0) < 1e-5, 'tip world tz');
 }
 
-// ── computeSkinningMatrices = world * inverseBind (identity IBM here) ───────
+// ── computeSkinningMatrices = world * inverseBind ───────────────────────────
 {
+    // Bones given without inverseBind get inverse(worldBind), so the bind
+    // pose skins to identity.
     const pose = skel.bindPose();
     const skin = pose.computeSkinningMatrices(skel);
     assert(skin.length === 32, 'skinning matrices length');
-    // With identity inverse-bind, skinning == world.
-    const world = pose.computeWorldMatrices(skel);
+    for (let i = 0; i < skin.length; i++) {
+        const want = (i % 16) % 5 === 0 ? 1 : 0;
+        assert(Math.abs(skin[i] - want) < 1e-5, 'bind-pose skinning == identity at ' + i);
+    }
+}
+{
+    // An explicit identity inverseBind is kept: skinning == world.
+    const id = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+    const s = Skeleton.fromBones([
+        { name: 'root', parent: -1, localT: [1, 0, 0], inverseBind: id },
+        { name: 'tip',  parent:  0, localT: [0, 2, 0], inverseBind: id },
+    ]);
+    const pose = s.bindPose();
+    const skin = pose.computeSkinningMatrices(s);
+    const world = pose.computeWorldMatrices(s);
     for (let i = 0; i < skin.length; i++)
         assert(Math.abs(skin[i] - world[i]) < 1e-5, 'skinning == world at ' + i);
 }

@@ -74,6 +74,19 @@ foreach(_t IN LISTS _bro_optional_core_archives)
 endforeach()
 target_link_libraries(libbro PRIVATE ${_bro_engine_archives} brogameagent)
 target_link_libraries(libbro PUBLIC bronze::runtime_shared)
+if(BRO_SHARED_PACKS AND NOT WIN32 AND TARGET brotensor)
+    # libbro whole-archives every brotensor_* backend archive above (-force_load
+    # on Mach-O, --whole-archive on ELF); strip WHOLE_ARCHIVE from brotensor's
+    # INTERFACE_LINK_LIBRARIES so libbro does not load each archive twice
+    # (duplicate symbols on ld64) and sidecar packs (lm, soundml, vision,
+    # diffusion) resolve brotensor::* from libbro instead of embedding duplicate
+    # Allocator / VulkanInteropRegistrar copies.
+    get_target_property(_bt_if_libs brotensor INTERFACE_LINK_LIBRARIES)
+    if(_bt_if_libs)
+        string(REGEX REPLACE "\\$<LINK_LIBRARY:WHOLE_ARCHIVE,(brotensor_[a-z0-9_]+)>" "\\1" _bt_if_libs "${_bt_if_libs}")
+        set_target_properties(brotensor PROPERTIES INTERFACE_LINK_LIBRARIES "${_bt_if_libs}")
+    endif()
+endif()
 if(WIN32)
     target_link_libraries(libbro PRIVATE ws2_32)
 elseif(APPLE)
@@ -102,17 +115,6 @@ else()
         libRecast.a libDetour.a libDetourTileCache.a
         libstb_image.a libbasisu_transcoder.a
         libpar_shapes.a libtinygltf.a libvhacd.a libxatlas.a libmanifold_lib.a libopenfbx.a)
-    if(BRO_SHARED_PACKS AND NOT WIN32 AND TARGET brotensor)
-        # libbro.so whole-archives every brotensor_* backend archive above; strip
-        # WHOLE_ARCHIVE from brotensor's INTERFACE_LINK_LIBRARIES so sidecar packs
-        # (lm, soundml, vision, diffusion) resolve brotensor::* from libbro.so
-        # instead of embedding duplicate Allocator / VulkanInteropRegistrar copies.
-        get_target_property(_bt_if_libs brotensor INTERFACE_LINK_LIBRARIES)
-        if(_bt_if_libs)
-            string(REGEX REPLACE "\\$<LINK_LIBRARY:WHOLE_ARCHIVE,(brotensor_[a-z0-9_]+)>" "\\1" _bt_if_libs "${_bt_if_libs}")
-            set_target_properties(brotensor PROPERTIES INTERFACE_LINK_LIBRARIES "${_bt_if_libs}")
-        endif()
-    endif()
     if(BRO_SHARED_PACKS AND TARGET brokit_runtime)
         # brokit_runtime hides all of libbrass.a via --exclude-libs so plain-C
         # brass_* coroutine/EH ABI symbols never interpose over

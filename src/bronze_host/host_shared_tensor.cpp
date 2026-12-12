@@ -235,7 +235,28 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
             }
         }
 
-        // 2. Host zero-copy fallback (CPU backend or platforms without external memory import).
+        // 2. Host zero-copy: a CPU tensor over an engine ComputeBuffer's
+        // host-visible mapping, so the engine binds the bytes the tensor writes.
+        if (auto* comp = engineCompute(); auto* ctx = engineVulkanContext()) {
+            if (comp && ctx && ctx->isValid() && comp->available()) {
+                std::string mapErr;
+                if (auto cb = comp->createMappedBuffer(static_cast<VkDeviceSize>(nbytes), &mapErr)) {
+                    brotensor::Tensor view =
+                        brotensor::Tensor::view(brotensor::Device::CPU, cb->mapped(), rows, cols, dt);
+                    registerSharedTensorAddr(reinterpret_cast<uint64_t>(cb->mapped()), cb);
+                    out.computeBuffer = cb;
+                    out.device = brotensor::Device::CPU;
+                    out.zeroCopy = !dev.is_gpu();
+                    ev::Persistent tenVal(brotensor::api::createGpuTensorValueWithOwner(std::move(view), cb));
+                    ev::Persistent bufVal(brokernel::api::bufferValue(wrapEngineComputeBuffer(cb)));
+                    out.tensorJs = tenVal.get();
+                    out.bufferJs = bufVal.get();
+                    return true;
+                }
+            }
+        }
+
+        // 3. No engine GPU: host memory both sides read.
         auto hostMem = std::make_shared<std::vector<uint8_t>>(std::max<size_t>(nbytes, 16), 0);
         brotensor::Tensor view = brotensor::Tensor::view(brotensor::Device::CPU, hostMem->data(), rows, cols, dt);
         auto kb = std::make_shared<SharedHostGpuBuffer>(hostMem);
@@ -255,10 +276,11 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
 
 std::shared_ptr<render::ComputeBuffer> lookupSharedComputeBufferForTensor(const brotensor::Tensor& t) {
     const auto tv = brotensor::interop::view(t);
-    if (!tv.is_gpu() || tv.device_address == 0) return nullptr;
+    const uint64_t key = tv.is_gpu() ? tv.device_address : reinterpret_cast<uint64_t>(tv.host_ptr);
+    if (key == 0) return nullptr;
     std::lock_guard<std::mutex> lk(sharedRegMutex());
     auto& m = sharedRegMap();
-    auto it = m.find(tv.device_address);
+    auto it = m.find(key);
     if (it == m.end()) return nullptr;
     auto sp = it->second.cb.lock();
     if (!sp) {

@@ -97,6 +97,7 @@ EnvironmentProbeResult computeEnvFromHits(const AcousticRayHit hits[WorldAcousti
     int nearWalls = 0;
     int cardinalClose = 0;
     int enclosedHits = 0;
+    int upperHits = 0;
     float hitDistSum = 0.0f;
     float absMidSum = 0.0f;
     float absHfSum = 0.0f;
@@ -106,6 +107,7 @@ EnvironmentProbeResult computeEnvFromHits(const AcousticRayHit hits[WorldAcousti
         const float maxCheck = (i == 0 || (i >= 9 && i <= 12)) ? 30.0f : 40.0f;
         if (h.hit && h.distance < maxCheck) {
             ++enclosedHits;
+            if (i <= 12) ++upperHits;
             hitDistSum += std::max(0.4f, h.distance);
             absMidSum += std::clamp(h.absorptionMid, 0.03f, 0.90f);
             absHfSum += std::clamp(h.absorptionHf, 0.05f, 0.95f);
@@ -126,7 +128,10 @@ EnvironmentProbeResult computeEnvFromHits(const AcousticRayHit hits[WorldAcousti
     float roofShelter = 0.0f;
     if (sky.hit && sky.distance < 16.0f) {
         roofShelter = std::clamp(1.0f - sky.distance / 16.0f, 0.2f, 1.0f);
-        if (cardinalClose >= 3 || enclosure >= 0.65f) {
+        // Walls and roof, not the ground every outdoor probe also hits: the
+        // horizon and upward probes (0..12) tell a room from a porch.
+        const float upperEnclosure = static_cast<float>(upperHits) / 13.0f;
+        if (cardinalClose >= 3 || upperEnclosure >= 0.65f) {
             env = AcousticEnvironment::Interior;
             targetSend = 0.48f + 0.22f * std::clamp(enclosure, 0.0f, 1.0f);
         } else {

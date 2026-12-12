@@ -1,5 +1,6 @@
-// Dedicated exportable external-memory ComputeBuffer allocation for zero-copy
-// VRAM sharing between bro::render::VulkanCompute and brotensor (Vulkan / CUDA).
+// ComputeBuffers shared zero-copy with brotensor: dedicated exportable
+// external memory (Vulkan / CUDA tensors), and host-visible mapped memory
+// (CPU tensors).
 
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
@@ -196,6 +197,48 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
     }
     return b;
 #endif
+}
+
+std::shared_ptr<ComputeBuffer> VulkanCompute::createMappedBuffer(VkDeviceSize size, std::string* error) {
+    if (!available() || !context_) {
+        if (error) *error = "the GPU device cannot reach buffers by address";
+        return nullptr;
+    }
+    constexpr VkDeviceSize kGranule = 256;
+    if (size > ~VkDeviceSize{0} - kGranule) {
+        if (error) *error = "could not allocate a GPU buffer of that size";
+        return nullptr;
+    }
+    const VkDeviceSize capacity = std::max(kGranule, (size + kGranule - 1) / kGranule * kGranule);
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                               VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                               VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    if (context_->hasRayQuery()) {
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+    }
+    std::shared_ptr<ComputeBuffer> b(new ComputeBuffer());
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize offset = 0;
+    void* mapped = nullptr;
+    if (!context_->createBuffer(capacity, usage,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                b->buffer_, memory, offset, b->allocId_, mapped, async()) ||
+        !mapped) {
+        if (b->buffer_ != VK_NULL_HANDLE) context_->destroyBuffer(b->buffer_, b->allocId_);
+        b->buffer_ = VK_NULL_HANDLE;
+        b->allocId_ = 0;
+        if (error) *error = "could not allocate a " + std::to_string(capacity) + "-byte host-visible GPU buffer";
+        return nullptr;
+    }
+    std::memset(mapped, 0, static_cast<size_t>(capacity));
+    b->owner_ = owner_;
+    b->address_ = context_->bufferAddress(b->buffer_);
+    b->size_ = size;
+    b->capacity_ = capacity;
+    b->mapped_ = mapped;
+    owner_->buffers.insert(b.get());
+    return b;
 }
 
 }  // namespace bro::render

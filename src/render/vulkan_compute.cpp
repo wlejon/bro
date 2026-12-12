@@ -172,6 +172,7 @@ void ComputeBuffer::releaseDeferred() {
     address_ = 0;
     size_ = 0;
     capacity_ = 0;
+    mapped_ = nullptr;
     owner_->deferredBytes += cap;
     destroyComputeBufferDeferred(ctx, owner_, cap, buffer, alloc, std::move(exported));
 }
@@ -196,6 +197,7 @@ void ComputeBuffer::release() {
     buffer_ = VK_NULL_HANDLE;
     allocId_ = 0;
     address_ = 0;
+    mapped_ = nullptr;
 }
 
 ComputeReadback::~ComputeReadback() {
