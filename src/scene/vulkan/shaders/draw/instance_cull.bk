@@ -1,8 +1,8 @@
 // A view's instances of a culled instanced draw (vulkan/draw/pass_draw_counts.h):
 // each instance whose sphere (`spheres`, node space: centre, radius) reaches
 // the view's planes takes the next place of the view's region of `out`: its
-// row (16 words, copied from `rows`) and its own index (the hook's
-// instance_index). Word b.y of `commands`, the region's tally (none
+// own index (the hook's instance_index; the vertex stage reads its row by
+// it) and the scale it is drawn at. Word b.y of `commands`, the region's tally (none
 // beforehand), counts them; draw_counts.bk's batch_draws then writes its
 // commands from it.
 // The instances are the node's rows, or the count a kernel left at word a.x
@@ -35,8 +35,8 @@ struct CullUBO {
     v2: vec4<f32>,
     v3: vec4<f32>,
     o: vec4<f32>,    // the depth target's width and height, 1 a perspective view, the pixels it thins under, 0 none (a shadow page view: its texel, 0, 1 perspective, 0)
-    a: vec4<u32>,    // count word (NONE: none), rows, rows' first word, the region's rows' first word
-    b: vec4<u32>,    // the region's indices' first word, its tally's word, seen's first word (NONE: none), 1: a shadow page view (too_small)
+    a: vec4<u32>,    // count word (NONE: none), rows, 0, 0
+    b: vec4<u32>,    // the region's first (index, scale) pair's word, its tally's word, seen's first word (NONE: none), 1: a shadow page view (too_small)
     c: vec4<u32>,    // the pyramid's first level's width and height, its levels, 0
     d: vec4<u32>,    // the rows a block (0: no blocks), the view's first in `blocks`, how many, 0
 }
@@ -132,23 +132,15 @@ fn in_view(k: i32) -> vec4<f32> {
     return vec4<f32>(c, max(r, 0.0));
 }
 
-// Instance k takes the view's next place, its row's transform `grown` times
-// itself about its own origin.
+// Instance k takes the view's next place: its own index, and the scale its
+// transform is drawn at about its own origin (the vertex stage reads its
+// row by the index: draw/mesh.bk's instance_here).
 fn keep(k: i32, grown: f32) {
     let cw = u.b.y as i32;
     let i = commands.atomic_add(cw, 1u) as i32;
-    let src = (u.a.z as i32) + k * 16;
-    let dst = (u.a.w as i32) + i * 16;
-    for (var w: i32 = 0; w < 16; w += 1) {
-        out[dst + w] = rows[src + w];
-    }
-    if (grown != 1.0) {
-        // (Three rows of the transform, the place fourth in each.)
-        for (var w: i32 = 0; w < 12; w += 1) {
-            if (w % 4 != 3) { out[dst + w] = bitcast<u32>(bitcast<f32>(rows[src + w]) * grown); }
-        }
-    }
-    out[(u.b.x as i32) + i] = k as u32;
+    let dst = (u.b.x as i32) + 2 * i;
+    out[dst] = k as u32;
+    out[dst + 1] = bitcast<u32>(grown);
 }
 
 fn clip_of(p: vec3<f32>) -> vec4<f32> {

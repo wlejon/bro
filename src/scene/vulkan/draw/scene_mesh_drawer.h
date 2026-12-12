@@ -125,10 +125,12 @@ static_assert(sizeof(InstancedCommands) == 13 * 4);
 
 /// Where a culled instanced draw's views draw from (PassDrawCounts, over
 /// InstancedMeshNode::setInstanceCullSpheres): per view (0 the camera, 1 + i
-/// the frame's shadow view i) its compacted rows and instance indices in
-/// `out` and its InstancedCommands in `commands`. A view without a region (`has`
-/// false) draws the draw's own rows. An opaque draw's camera region holds
-/// the instances seen last frame, and kLate the rest of those in sight.
+/// the frame's shadow view i) its kept instances in `out`, two words each
+/// (the instance's own index and the scale it is drawn at), which the
+/// vertex stage reads the draw's own rows by (draw/mesh.bk's
+/// instance_here), and its InstancedCommands in `commands`. A view without
+/// a region (`has` false) draws every row. An opaque draw's camera region
+/// holds the instances seen last frame, and kLate the rest of those in sight.
 struct InstanceCullViews {
     /// The camera's second region of an opaque draw: the instances in sight
     /// that view 0, last frame's, left out (pass_draw_counts.h).
@@ -138,7 +140,6 @@ struct InstanceCullViews {
     VkBuffer commands = VK_NULL_HANDLE;
     bool has[kViews] = {};
     bool empty[kViews] = {};   // nothing of the draw is in the view
-    VkDeviceSize rows[kViews] = {};
     VkDeviceSize ids[kViews] = {};
     VkDeviceSize command[kViews] = {};
 };
@@ -217,8 +218,6 @@ struct MeshDraw {
     MeshDraw inView(int view) const {
         MeshDraw d = *this;
         if (cullViews && view >= 0 && view < InstanceCullViews::kViews && cullViews->has[view]) {
-            d.instances = cullViews->out;
-            d.instanceOffset = cullViews->rows[view];
             d.instanceIds = cullViews->out;
             d.instanceIdOffset = cullViews->ids[view];
             d.indirect = cullViews->commands;

@@ -277,7 +277,7 @@ pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3
 // a.x copies of the mesh end to end, of a.y vertices each, every copy an
 // instance of the node's (scene_mesh_drawer.h's InstancedCommands).
 struct InstancesUBO {
-    a: vec4<u32>,   // copies a hardware instance, a copy's vertices, the first row's vec4, the first index's word (OWN_PLACE: none)
+    a: vec4<u32>,   // copies a hardware instance, a copy's vertices, the first row's vec4, the first (index, scale) pair's word (OWN_PLACE: none)
     b: vec4<u32>,   // the vec4 in instances_then of the rows as of the last render, by each instance's own index (UNMOVED: as now)
 }
 
@@ -294,6 +294,7 @@ pub struct Instance {
     at: vec3<f32>,
     color: vec4<f32>,
     id: i32,               // its own index (a culled view draws its survivors in a compacted order)
+                           // (rot carries the scale a culled shadow view drew it at)
     vertex: i32,           // the vertex's, in its mesh
 }
 
@@ -303,12 +304,25 @@ pub fn instance_here() -> Instance {
     let vid = vertex_index();
     let copy = vid / verts;
     let place = instance_index() * (instances.a.x as i32) + copy;
-    let row = (instances.a.z as i32) + 4 * place;
-    let r0 = instance_rows[row];
-    let r1 = instance_rows[row + 1];
-    let r2 = instance_rows[row + 2];
+    // A culled view's place is a pair: the instance's own index, and the
+    // scale its transform is drawn at about its origin (a shadow page grows
+    // what would be thinner than its texel).
     var id = place;
-    if (instances.a.w != OWN_PLACE) { id = instance_ids[(instances.a.w as i32) + place] as i32; }
+    var grown = 1.0;
+    if (instances.a.w != OWN_PLACE) {
+        let at = (instances.a.w as i32) + 2 * place;
+        id = instance_ids[at] as i32;
+        grown = bitcast<f32>(instance_ids[at + 1]);
+    }
+    let row = (instances.a.z as i32) + 4 * id;
+    var r0 = instance_rows[row];
+    var r1 = instance_rows[row + 1];
+    var r2 = instance_rows[row + 2];
+    if (grown != 1.0) {
+        r0 = vec4<f32>(r0.xyz * grown, r0.w);
+        r1 = vec4<f32>(r1.xyz * grown, r1.w);
+        r2 = vec4<f32>(r2.xyz * grown, r2.w);
+    }
     return Instance {
         rot: inst_rot(r0, r1, r2),
         at: vec3<f32>(r0.w, r1.w, r2.w),

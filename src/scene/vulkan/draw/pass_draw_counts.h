@@ -15,9 +15,11 @@
 // Culled draws (InstancedMeshNode::setInstanceCullSpheres): for each view
 // that draws one (the camera, and each of the frame's shadow views it casts
 // into and whose frustum reaches its bounds), the instances whose sphere
-// reaches the view's planes are compacted into a region of their own: their
-// rows, their own indices (a vertex hook's instance_index) and the commands
-// that draw as many as were counted (shaders/draw/instance_cull.bk). That view draws the region
+// reaches the view's planes are compacted into a region of their own: two
+// words each, their own index (a vertex hook's instance_index, by which the
+// vertex stage reads the draw's own row) and the scale they are drawn at,
+// and the commands that draw as many as were counted
+// (shaders/draw/instance_cull.bk). That view draws the region
 // (MeshDraw::inView); a view with none (a probe face) draws the rows whole.
 // A draw whose rows lie in blocks (InstancedMeshNode::setInstanceBlocks)
 // tests, and has room in its region for, the rows of the blocks the view
@@ -37,10 +39,10 @@
 //
 // One small dispatch a counted draw and one a culled draw's view; past
 // kMaxDraws counted draws, kMaxRegions views, or kMaxOutWords of the views'
-// rows (each view holds room for all of its draw's instances), the rest draw
-// all their rows. The rows are bound whole, so they stay well inside a
-// storage buffer's range: a scene of a few big instanced draws cast into
-// hundreds of shadow pages asked for gigabytes of them.
+// pairs (each view holds room for all of its draw's instances: 64M of them
+// in all), the rest draw all their rows. The regions are bound whole, so
+// they stay well inside the 2 GiB a shader can read the length of
+// (render/vulkan_descriptor_check.h).
 
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_pass.h"
@@ -55,7 +57,7 @@ class PassDrawCounts final : public ScenePass {
 public:
     static constexpr uint32_t kMaxDraws = 1024;
     static constexpr uint32_t kMaxRegions = 4096;
-    static constexpr uint64_t kMaxOutWords = uint64_t(128) << 20;   // 512 MiB of rows
+    static constexpr uint64_t kMaxOutWords = uint64_t(128) << 20;   // 512 MiB of (index, scale) pairs
 
     const char* name() const override { return "draw-counts"; }
     bool setup(SceneGpu& gpu) override;
@@ -72,7 +74,7 @@ private:
         MeshDraw* draw;
         int view;
         const bromath::Frustum* frustum;
-        uint32_t rowsWord, idsWord;
+        uint32_t idsWord;    // its first (index, scale) pair
         uint32_t seenWord;   // kNone: every instance in the view is kept
         uint32_t firstBlock, blocks;   // the view's blocks in the frame's list, of a draw that has them
     };

@@ -287,7 +287,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
     thread_local std::vector<uint32_t> blocks;
     blocks.clear();
     bool outOfRoom = false;
-    const auto room = [](uint64_t rows) { return (rows * 17 + 3) / 4 * 4; };   // (a region's rows are read as vec4s)
+    const auto room = [](uint64_t rows) { return rows * 2; };   // (an index and a scale an instance)
     const auto add = [&](MeshDraw& d, int view, const bromath::Frustum* f, uint32_t seen) {
         if (regions.size() >= kMaxRegions) return;
         const auto firstBlock = static_cast<uint32_t>(blocks.size());
@@ -309,8 +309,8 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
             outOfRoom = true;
             return;
         }
-        regions.push_back({&d, view, f, static_cast<uint32_t>(words), static_cast<uint32_t>(words + rows * 16), seen,
-                           firstBlock, static_cast<uint32_t>(blocks.size() - firstBlock)});
+        regions.push_back({&d, view, f, static_cast<uint32_t>(words), seen, firstBlock,
+                           static_cast<uint32_t>(blocks.size() - firstBlock)});
         words += room(rows);
     };
     // The camera's regions first, so that it is the shadow views that draw
@@ -362,7 +362,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         cullWarned_ = true;
     }
     if (outOfRoom && !roomWarned_) {
-        LOG_WARN("PassDrawCounts: past %llu MiB of culled rows a frame, the rest draw their rows whole",
+        LOG_WARN("PassDrawCounts: past %llu MiB of culled instances a frame, the rest draw their rows whole",
                  static_cast<unsigned long long>(kMaxOutWords * 4 >> 20));
         roomWarned_ = true;
     }
@@ -372,7 +372,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         gpu.allocator.destroyBuffer(cullOut_);
         const VkDeviceSize grown = std::min<VkDeviceSize>(outBytes + outBytes / 2, kMaxOutWords * 4);
         if (!gpu.allocator.createBuffer(std::max<VkDeviceSize>(grown, 1 << 16),
-                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, cullOut_)) {
             for (MeshDraw& d : frame.lists.meshes) d.cullViews = nullptr;
             return;
@@ -425,7 +425,6 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         cv.out = cullOut_.buffer;
         cv.commands = cullCommands_.buffer;
         cv.has[rg.view] = true;
-        cv.rows[rg.view] = VkDeviceSize(rg.rowsWord) * 4;
         cv.ids[rg.view] = VkDeviceSize(rg.idsWord) * 4;
         cv.command[rg.view] = r * kCommandBytes;
     }
@@ -517,8 +516,6 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
                          (VkDeviceSize(d.countWord) + 1) * 4 <= d.countBuffer->size();
     u.a[0] = counted ? d.countWord : kNone;
     u.a[1] = rows;
-    u.a[2] = static_cast<uint32_t>(d.instanceOffset / 4);
-    u.a[3] = rg.rowsWord;
     u.b[0] = rg.idsWord;
     u.b[1] = static_cast<uint32_t>(index * kCommandWords) + kTallyWord;
     u.b[2] = rg.seenWord;
