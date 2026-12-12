@@ -810,6 +810,17 @@ fn rt_bake_hook_main(push: mesh::Push) {
             copts.knob_overrides[kn] = brokernel::ConstValue::from_f32(static_cast<float>(kv));
         }
         brokernel::CompileResult res = compiler.compile_source(src, "rt/rt_bake_hook.bk", copts);
+        // A hook that writes a buffer or image of its own (set 4) is not run
+        // for rays: the bake would write into it too, from every vertex.
+        for (const auto& r : res.resources) {
+            const bool writable = (r.type.kind == brokernel::TypeKind::Buffer ||
+                                   r.type.kind == brokernel::TypeKind::Image) &&
+                                  r.type.access != brokernel::AccessMode::Read;
+            if (r.set == 4 && writable) {
+                localErr = "it writes its '" + r.name + "', as a bake for rays would too";
+                return false;
+            }
+        }
         return takeStage(res, "rt_bake_hook_main", st, localErr);
     };
 
