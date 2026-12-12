@@ -345,6 +345,7 @@ bool VulkanPresenter::recordLayers(VkCommandBuffer cmd, const PresentFrame& fram
     // (A copy carries no transfer: an image is a base only in the target's
     // own, and on a PQ target the layer below is blended, carried to PQ.)
     const bool imageIsBase = !frame.below && clearIsTransparent && first && *first && !first->clipped &&
+                             first->alpha == 1.0f &&
                              first->pq == target.pq && first->dstX == 0.0f && first->dstY == 0.0f &&
                              first->dstW == static_cast<float>(first->width) &&
                              first->dstH == static_cast<float>(first->height);

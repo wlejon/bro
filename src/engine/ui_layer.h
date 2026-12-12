@@ -19,6 +19,8 @@ namespace bro::engine {
 /// app document).
 struct HtmlLayer {
     render::SkiaImageRef image;
+    // A promoted element painted untransformed is placed so (CSS px).
+    render::LayerPlacement place;
 };
 
 /// A CPU-composited Wayland client surface (wl_shm: GTK3 portals, software
@@ -71,6 +73,10 @@ struct LayerBuffer {
     // even when the cached base is reused. Replayed after the base into one
     // extra surface and composited on top. Empty when nothing is promoted.
     render::CommandBuffer  promotedCommands;
+    // Painted without its element's transform and opacity: the compositor
+    // places it (DrawTraversal::setPromotedComposite). Otherwise baked in.
+    bool promotedPlaced = false;
+    render::LayerPlacement promotedPlacement;
     std::vector<UILayer>   appLayers;
     std::vector<UILayer>   systemLayers;
 

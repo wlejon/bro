@@ -160,7 +160,18 @@
         std::vector<UILayer> layers;
         // A partial pass's scratch surfaces, one per HTML surface it redraws.
         std::vector<render::SkiaRenderer::LayerSurface> scratch;
+        // The promoted element the compositor places: its surface, the
+        // recording it holds and at what scale (placedScale 0: nothing).
+        render::SkiaRenderer::LayerSurface placed;
+        render::CommandBuffer placedCommands;
+        float placedScale = 0.0f;
     };
+
+    // A promoted element painted at rest (LayerBuffer::promotedPlaced): drawn
+    // into `held`'s own surface only when what it paints changed since the
+    // surface was drawn, and added above the HTML layers with its placement.
+    void replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
+                              int surfW, int surfH, float scale);
 
     // The damage a new base recording brings over the last (render/damage.h);
     // everywhere with the paint cache off, so such a pass is a full raster.
@@ -601,6 +612,8 @@ private:
     std::atomic<uint64_t> rasterPasses_{0}, rasterUs_{0};
     std::atomic<uint64_t> pagePartialMismatch_{0}, pagePartialRasters_{0};
     std::atomic<uint64_t> pageWholeHistory_{0}, pageWholeCover_{0}, pageWholeArea_{0};
+    // Raster passes with a placed promoted layer, and those that drew it.
+    std::atomic<uint64_t> placedLayers_{0}, placedRasters_{0};
 
 public:
     uint64_t rasterPassCount() const { return rasterPasses_.load(std::memory_order_relaxed); }

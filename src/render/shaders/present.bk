@@ -14,7 +14,7 @@
 
 struct PresentPush {
     transfer: i32,   // 0: as it is; 1: sRGB layer onto a PQ target; 2: PQ layer onto an sRGB target
-    pad0: i32,
+    alpha: f32,      // the layer's opacity (a placed promoted element's)
     pad1: i32,
     pad2: i32,
     // The part of the layer's UV square the viewport covers (offset xy, size
@@ -81,7 +81,8 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn present_overlay_frag(@location(0) uv: vec2<f32>, u: PresentPush) {
-    let s = overlay.sample(u.uv_rect.xy + uv * u.uv_rect.zw);
+    // Premultiplied: the whole sample scales with the opacity.
+    let s = overlay.sample(u.uv_rect.xy + uv * u.uv_rect.zw) * u.alpha;
     if (u.transfer == 0 || s.w <= 0.0) {
         set_frag_output(0, s);
         return;

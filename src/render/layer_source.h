@@ -109,4 +109,13 @@ struct LayerQuad {
     bool clipped() const { return clipW >= 0.0f && clipH >= 0.0f; }
 };
 
+/// How the compositor places a layer drawn without its own transform and
+/// opacity: scaled by (sx, sy) and moved by (tx, ty) in CSS px of the space
+/// it was painted in, then drawn at `alpha`. A promoted element whose
+/// animation is a scale, a move and a fade is painted once and placed so.
+struct LayerPlacement {
+    float sx = 1.0f, sy = 1.0f, tx = 0.0f, ty = 0.0f;
+    float alpha = 1.0f;
+};
+
 } // namespace bro::render

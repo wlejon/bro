@@ -591,8 +591,26 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // promoted roots. In All / BaseSkipPromoted this is always false.
     const bool suppressSelf =
         (paintMode_ == PaintMode::PromotedOnly && promotedElements_ && !withinPromoted);
+
+    auto& rootStyle = sc->root->computedStyle();
+    auto& rootBox = sc->root->layoutBox();
+    float rbx = rootBox.contentRect.x + sc->offsetX -
+                rootBox.padding.left - rootBox.border.left;
+    float rby = rootBox.contentRect.y + sc->offsetY -
+                rootBox.padding.top - rootBox.border.top;
+    float rbw = rootBox.fullWidth();
+    float rbh = rootBox.fullHeight();
+
+    // The one promoted root, painted as it is untransformed and opaque, for
+    // the compositor to place (setPromotedComposite): what it paints stays
+    // the same while it animates, so it is rastered once.
+    const bool placed = promotedComposite_ && !promotedPlaced_ && withinPromoted && !suppressSelf &&
+                        paintMode_ == PaintMode::PromotedOnly && sc->ancestorClips.empty() &&
+                        promotedElements_->count(sc->root) &&
+                        placeablePromoted(sc->root, rbx, rby, rbw, rbh, promotedPlacement_);
+    if (placed) promotedPlaced_ = true;
     // Fully transparent: nothing in this stacking context can show.
-    if (!suppressSelf && opacityHidesAll(sc->root->computedStyle())) return;
+    if (!suppressSelf && !placed && opacityHidesAll(rootStyle)) return;
 
     // The SC root's transform/opacity/filter must wrap ALL of its descendants'
     // painting — not just step 1 (the in-flow walk). Positioned descendants
@@ -602,15 +620,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     //
     // Strategy: pre-apply the SC root's transform/opacity/filter here, tell
     // drawElementContent to skip its own application, and tear them down after
-    // all steps complete.
-    auto& rootStyle = sc->root->computedStyle();
-    auto& rootBox = sc->root->layoutBox();
-    float rbx = rootBox.contentRect.x + sc->offsetX -
-                rootBox.padding.left - rootBox.border.left;
-    float rby = rootBox.contentRect.y + sc->offsetY -
-                rootBox.padding.top - rootBox.border.top;
-    float rbw = rootBox.fullWidth();
-    float rbh = rootBox.fullHeight();
+    // all steps complete. (A placed root's are the compositor's.)
 
     // mix-blend-mode composites the ENTIRE stacking context against the
     // backdrop. Push it as the outermost layer (before transform/opacity/
@@ -623,7 +633,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // suppressSelf (PromotedOnly, above a promoted root) skips every wrapper +
     // the SC's own content paint; recursion into children still happens below.
     if (!scRootSkipWrap_.count(sc->root))
-    if (!suppressSelf) {
+    if (!suppressSelf && !placed) {
     {
         auto mbIt = rootStyle.find("mix-blend-mode");
         if (mbIt != rootStyle.end() && !mbIt->second.empty() && mbIt->second != "normal") {
@@ -732,7 +742,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || placed;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
 
     // Step 1: paint the SC root itself — its background, borders, and in-flow

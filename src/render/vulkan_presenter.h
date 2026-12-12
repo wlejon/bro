@@ -49,6 +49,8 @@ struct PresentImage {
     /// The image holds BT.2100 PQ (a scene's HDR output), not sRGB: see
     /// VulkanPresenter::setHdr.
     bool pq = false;
+    /// Drawn at this opacity (a placed promoted element's).
+    float alpha = 1.0f;
 
     PresentPixels above;
 
@@ -232,6 +234,7 @@ private:
         VkViewport dst{};
         VkRect2D scissor{};
         int32_t transfer = 0;
+        float alpha = 1.0f;
     };
     // present.bk's transfer for a layer that `pq` or not onto `target`.
     static int32_t transferOnto(bool pq, const Target& target) {

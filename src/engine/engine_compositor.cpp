@@ -420,6 +420,39 @@ void Engine::replayAppLayers(render::SkiaRenderer* renderer,
     }
 }
 
+void Engine::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
+                                  int surfW, int surfH, float scale) {
+    if (!renderer || slot.promotedCommands.commandCount() == 0) return;
+    placedLayers_.fetch_add(1, std::memory_order_relaxed);
+    // What it paints at rest is the same frame to frame while it animates:
+    // the surface stands unless the recording drew something else.
+    const bool sized = held.placed.surface && held.placed.surface->width() == surfW &&
+                       held.placed.surface->height() == surfH;
+    bool same = sized && held.placedScale == scale;
+    if (same) {
+        const render::Damage d = recordDamage(held.placedCommands, slot.promotedCommands);
+        same = !d.full && d.empty;
+    }
+    if (!same) {
+        if (!sized) held.placed = renderer->createLayerSurface(surfW, surfH);
+        sk_sp<SkSurface> orig = sk_ref_sp(renderer->surface());
+        renderer->switchSurface(held.placed.surface);
+        render::CommandReplayer replayer(renderer);
+        replayer.setLayerBreakHandler([](const render::LayerSource&, const render::LayerQuad&) {});
+        replayer.replay(slot.promotedCommands);
+        renderer->switchSurface(orig);
+        // The slot's recording is the surface's now; the slot is recorded
+        // again from clear.
+        std::swap(held.placedCommands, slot.promotedCommands);
+        held.placedScale = scale;
+        placedRasters_.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (!held.placed.image) return;
+    UILayer layer = htmlLayerOf(held.placed);
+    std::get<HtmlLayer>(layer.content).place = slot.promotedPlacement;
+    slot.appLayers.push_back(std::move(layer));
+}
+
 void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
                                      int vpW, int vpH) {
     outBuffer.clear();

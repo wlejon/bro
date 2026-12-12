@@ -164,22 +164,29 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
     // A Skia GPU image, sampled where it is; kept alive until the frame has
     // been submitted.
     auto placeSkiaImage = [&](const render::SkiaImageRef& image, const SkRect& dst, const render::LayerQuad* quad,
-                              bool nearestClip = false) {
-        place(image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->width, image->height, dst, quad,
-              nearestClip).view = image->view;
+                              bool nearestClip = false) -> render::PresentImage& {
+        render::PresentImage& out = place(image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->width,
+                                          image->height, dst, quad, nearestClip);
+        out.view = image->view;
         fc.keepAlive(image);
+        return out;
     };
 
     for (const auto& layer : layers) {
         const render::LayerQuad& quad = layer.quad;
         std::visit(Overloaded{
             [&](const HtmlLayer& html) {
-                // Content space, 1:1 in device px, below the inset.
-                if (html.image)
-                    placeSkiaImage(html.image,
-                                   SkRect::MakeXYWH(0.0f, at.oy * at.sy, static_cast<float>(html.image->width),
-                                                    static_cast<float>(html.image->height)),
-                                   nullptr);
+                // Content space, 1:1 in device px, below the inset; a placed
+                // promoted element scaled and moved there, at its opacity.
+                if (!html.image) return;
+                const render::LayerPlacement& p = html.place;
+                const float w = static_cast<float>(html.image->width), h = static_cast<float>(html.image->height);
+                render::PresentImage& out = placeSkiaImage(
+                    html.image, SkRect::MakeXYWH(p.tx * at.sx, (at.oy + p.ty) * at.sy, w * p.sx, h * p.sy), nullptr);
+                if (p.alpha < 1.0f) {
+                    out.alpha = p.alpha;
+                    fc.addKey(std::bit_cast<uint32_t>(p.alpha));
+                }
             },
             [&](const ShmClientLayer& src) {
                 if (!src.image) return;

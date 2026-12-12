@@ -762,6 +762,11 @@ public:
     uint64_t pagePartialMismatch() const { return pagePartialMismatch_.load(std::memory_order_relaxed); }
     // Passes that drew only the page's damage (and what reaches it), since startup.
     uint64_t pagePartialRasters() const { return pagePartialRasters_.load(std::memory_order_relaxed); }
+    // Passes with a promoted element the compositor placed (painted at rest,
+    // its transform and opacity applied as it is composited), and those of
+    // them that drew it, since startup: the others reused its surface.
+    uint64_t placedLayers() const { return placedLayers_.load(std::memory_order_relaxed); }
+    uint64_t placedRasters() const { return placedRasters_.load(std::memory_order_relaxed); }
     // Why a pass of a changed page was whole instead: its pool copy held no
     // recording the damage history reaches from (history), what reaches the
     // damage could not be bounded (cover: a path clip, a layer), or it

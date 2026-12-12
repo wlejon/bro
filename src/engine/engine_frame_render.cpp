@@ -161,11 +161,20 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
                 frameTrace_->current().recorded = true;
             }
 
+            backBuf.promotedPlaced = false;
             if (pset) {
+                // One promoted element is painted as it is at rest when it
+                // can be, and placed by the compositor: rastered once.
+                drawTraversal_->setPromotedComposite(pset->size() == 1);
                 recordAppLayers(backBuf.promotedCommands,
                                 rsnap.vpWidth, rsnap.vpHeight,
                                 rsnap.insetTop, rsnap.insetRight, rsnap.insetBottom,
                                 rsnap.scrollY, pset, /*promotedOnly=*/true);
+                if (const render::LayerPlacement* p = drawTraversal_->promotedPlacement()) {
+                    backBuf.promotedPlaced = true;
+                    backBuf.promotedPlacement = *p;
+                }
+                drawTraversal_->setPromotedComposite(false);
             } else {
                 backBuf.promotedCommands.clear();
             }

@@ -292,6 +292,7 @@ bool VulkanPresenter::describeInPlace(const PresentImage& image, const Target& t
     if (!describeTexture(image.view, isScaled(image) ? blendSamplerLinear_ : blendSampler_, out)) return false;
     placeImage(image, target.width, target.height, out.dst, out.scissor);
     out.transfer = transferOnto(image.pq, target);
+    out.alpha = image.alpha;
     return true;
 }
 
@@ -306,6 +307,7 @@ bool VulkanPresenter::copyImageTexture(VkCommandBuffer cmd, const PresentImage& 
         return false;
     placeImage(image, target.width, target.height, out.dst, out.scissor);
     out.transfer = transferOnto(image.pq, target);
+    out.alpha = image.alpha;
 
     const bool toSrc = image.layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     if (toSrc)
@@ -372,9 +374,11 @@ void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &d.scissor);
         struct {
-            int32_t transfer, pad[3];
+            int32_t transfer;
+            float alpha;
+            int32_t pad[2];
             float uvRect[4];
-        } push{d.transfer, {0, 0, 0}, {uv[0], uv[1], uv[2], uv[3]}};
+        } push{d.transfer, d.alpha, {0, 0}, {uv[0], uv[1], uv[2], uv[3]}};
         vkCmdPushConstants(cmd, blendPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }

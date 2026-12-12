@@ -192,6 +192,15 @@ public:
     void setPromotedElements(const std::unordered_set<dom::Element*>* set) {
         promotedElements_ = set;
     }
+    // PromotedOnly with one promoted element: when its transform is a scale
+    // and a move (no rotation, skew or 3D), with no filter, backdrop filter or
+    // blend mode, and its box lies in the viewport, the pass paints it without
+    // its transform and opacity and promotedPlacement() says how the
+    // compositor places what it painted; null when it baked them in.
+    void setPromotedComposite(bool on) { promotedComposite_ = on; promotedPlaced_ = false; }
+    const render::LayerPlacement* promotedPlacement() const {
+        return promotedPlaced_ ? &promotedPlacement_ : nullptr;
+    }
 
     // The span cache (layout/paint_cache.h): on for draw() passes into a
     // recording renderer. setPaintCacheEnabled(false) turns it off for every
@@ -412,6 +421,13 @@ private:
     // draw() calls (draw() does not reset them).
     PaintMode paintMode_ = PaintMode::All;
     const std::unordered_set<dom::Element*>* promotedElements_ = nullptr;
+    bool promotedComposite_ = false;
+    bool promotedPlaced_ = false;
+    render::LayerPlacement promotedPlacement_;
+    // Whether `root`'s own transform and opacity can be left to the
+    // compositor (setPromotedComposite); `out` is its placement if so.
+    bool placeablePromoted(dom::Element* root, float rbx, float rby, float rbw, float rbh,
+                           render::LayerPlacement& out) const;
 
 public:
     // Color parsing helper (public for shared use by element controls)

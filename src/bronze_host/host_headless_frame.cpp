@@ -872,6 +872,10 @@ void installHeadlessFrame(engine::Engine& engine) {
                                        ev::fromDouble(static_cast<double>(engine.pagePartialMismatch()))));
                 pt.set(ev::setProperty(pt.get(), "pagePartialRasters",
                                        ev::fromDouble(static_cast<double>(engine.pagePartialRasters()))));
+                pt.set(ev::setProperty(pt.get(), "placedLayers",
+                                       ev::fromDouble(static_cast<double>(engine.placedLayers()))));
+                pt.set(ev::setProperty(pt.get(), "placedRasters",
+                                       ev::fromDouble(static_cast<double>(engine.placedRasters()))));
                 pt.set(ev::setProperty(pt.get(), "pageWholeHistory",
                                        ev::fromDouble(static_cast<double>(engine.pageWholeHistory()))));
                 pt.set(ev::setProperty(pt.get(), "pageWholeCover",
