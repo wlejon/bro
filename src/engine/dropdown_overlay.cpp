@@ -56,7 +56,7 @@ void DropdownOverlay::draw(render::Renderer* r) {
     // us ascent/descent/leading without shaping any glyphs.
     if (!metricsResolved_) {
         auto lm = render::LineMetrics::from(r->measureText("M", font));
-        lineH_ = lm.lineHeight() + 8.0f; // line height + vertical padding
+        lineH_ = lm.lineHeight() + 8.0f * scale_; // line height + vertical padding
         ascent_ = lm.ascent;
         metricsResolved_ = true;
     }
@@ -65,8 +65,8 @@ void DropdownOverlay::draw(render::Renderer* r) {
     float dropY = anchorY_ + anchorH_;
     float dropW = anchorW_;
     float dropH = lineH_ * static_cast<float>(options_.size()) + 2.0f;
-    float padX = 6.0f;
-    float padY = 4.0f;
+    float padX = 6.0f * scale_;
+    float padY = 4.0f * scale_;
 
     // Renderer colors are linear-float bromath::Color — 8-bit values must go
     // through cfromColor8 or anything > 1 saturates (the gray border rendered

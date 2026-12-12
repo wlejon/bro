@@ -27,6 +27,10 @@ public:
                     std::string fontFamily, float fontSize,
                     SelectCallback onSelect);
 
+    /// How much larger than laid out the select shows (an ancestor's scale):
+    /// the list's paddings grow by it, as its font (given already scaled) does.
+    void setShownScale(float s) { scale_ = s; }
+
     void getBounds(float& x, float& y, float& w, float& h) const override;
     void draw(render::Renderer* r) override;
     bool onMouseDown(float x, float y, int button) override;
@@ -43,6 +47,7 @@ private:
     int highlightedIndex_;
     std::string fontFamily_;
     float fontSize_;
+    float scale_ = 1.0f;
     SelectCallback onSelect_;
 
     bool metricsResolved_ = false;

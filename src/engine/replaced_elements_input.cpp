@@ -405,6 +405,7 @@ void focusNewControl(
             // Resolve font family / size from computed style.
             std::string family = "Arial";
             float fontSize = 16.0f;
+            float shownScale = 1.0f;
             {
                 auto& style = target->computedStyle();
                 auto it = style.find("font-family");
@@ -417,9 +418,10 @@ void focusNewControl(
                 }
                 // Shown as large as the select is: an ancestor's scale makes
                 // its anchor (dp, the projected box) larger than laid out,
-                // and the list's rows (from the font's metrics) follow.
+                // and the list's font and paddings follow.
                 const float laidH = target->layoutBox().fullHeight();
-                if (laidH > 0.0f && dp.h > 0.0f) fontSize *= std::clamp(dp.h / laidH, 0.25f, 8.0f);
+                if (laidH > 0.0f && dp.h > 0.0f) shownScale = std::clamp(dp.h / laidH, 0.25f, 8.0f);
+                fontSize *= shownScale;
             }
 
             bool* dirtyFlag = ctx.dirtyFlag;
@@ -452,6 +454,7 @@ void focusNewControl(
                 newSelect->selectedIndex(),
                 std::move(family), fontSize,
                 std::move(onSelect));
+            dd->setShownScale(shownScale);
             ctx.overlays->open(std::move(dd), ctx.overlayContext, ctx.renderer);
         }
         safeStopTextInput(ctx.window);
