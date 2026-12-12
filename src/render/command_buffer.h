@@ -2,6 +2,7 @@
 
 #include "render/draw_command.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -51,30 +52,50 @@ public:
     void noteLayer() { ++layers_; }
     bool hasLayer() const { return layers_ > 0; }
 
-    /// At a restore: a layer of alpha around one draw of one colour (a
-    /// faded label, a dimmed fill) is that draw with its colour's alpha
-    /// scaled, and no layer. The draw paints each pixel once, so it is the
-    /// same picture; an offscreen layer is dearer to raster, and its device
-    /// is the clip it opens under, so a damage pass that reaches it has to
-    /// be whole (render/damage.h). True when folded: the restore is not
-    /// recorded.
+    /// At a restore: a layer of alpha around one draw of one paint (a faded
+    /// label, a dimmed fill, a vignette's gradient), under whatever saves,
+    /// transforms and clips, is that draw with its alpha scaled, and no
+    /// layer. The draw paints each pixel once, and a clip's coverage scales
+    /// it the same either way, so it is the same picture; an offscreen layer
+    /// is dearer to raster, and its device is the clip it opens under, so a
+    /// damage pass that reaches it has to be whole (render/damage.h). True
+    /// when folded: the restore is not recorded.
     bool foldLayerAlpha() {
+        // Back from the end to the save this restore closes (a dozen
+        // commands at most: a layer around one draw is short).
         const size_t n = cmds_.size();
-        if (n < 2) return false;
-        const auto* layer = std::get_if<Cmd_SaveLayerAlpha>(&cmds_[n - 2]);
-        if (!layer) return false;
-        const float k = layer->alpha / 255.0f;
-        bromath::Color* color = nullptr;
-        if (auto* c = std::get_if<Cmd_DrawText>(&cmds_[n - 1])) color = &c->color;
-        else if (auto* c = std::get_if<Cmd_FillRect>(&cmds_[n - 1])) color = &c->color;
-        else if (auto* c = std::get_if<Cmd_FillRoundRect>(&cmds_[n - 1])) color = &c->color;
-        else if (auto* c = std::get_if<Cmd_FillRoundRectRadii>(&cmds_[n - 1])) color = &c->color;
-        if (!color) return false;
-        color->a *= k;
-        cmds_[n - 2] = std::move(cmds_[n - 1]);
-        cmds_.pop_back();
-        --layers_;
-        return true;
+        const size_t floor = n > 16 ? n - 16 : 0;
+        // The draws: one, or a run of rect fills side by side (a background
+        // drawn in pieces), with no state between them.
+        size_t first = n, last = n;
+        bool run = true;   // no state since the draws began (walking back)
+        int depth = 0;
+        for (size_t i = n; i-- > floor;) {
+            const DrawCommand& c = cmds_[i];
+            if (std::holds_alternative<Cmd_Restore>(c)) {
+                ++depth;
+                if (first != n) run = false;
+            } else if (std::holds_alternative<Cmd_Save>(c)) {
+                if (depth-- == 0) return false;   // it closes a save, not a layer
+                if (first != n) run = false;
+            } else if (const auto* layer = std::get_if<Cmd_SaveLayerAlpha>(&c)) {
+                if (depth != 0 || first == n || !foldDraws(first, last, layer->alpha / 255.0f)) return false;
+                cmds_.erase(cmds_.begin() + static_cast<std::ptrdiff_t>(i));
+                --layers_;
+                return true;
+            } else if (std::holds_alternative<Cmd_Translate>(c) || std::holds_alternative<Cmd_Scale>(c) ||
+                       std::holds_alternative<Cmd_Rotate>(c) || std::holds_alternative<Cmd_Concat>(c) ||
+                       std::holds_alternative<Cmd_Concat4x4>(c) || std::holds_alternative<Cmd_SetClip>(c) ||
+                       std::holds_alternative<Cmd_SetClipRRect>(c) || std::holds_alternative<Cmd_SetClipPolygon>(c)) {
+                if (first != n) run = false;   // state the draws are under
+            } else if (alphaScalable(c) && (first == n || run)) {
+                if (last == n) last = i;
+                first = i;
+            } else {
+                return false;   // a draw apart from the others, a layer of another kind, a break
+            }
+        }
+        return false;
     }
 
     // render/damage.cpp's memo of this buffer's bounds in its own space
@@ -179,6 +200,68 @@ public:
     size_t arenaSize()    const { return arena_.size(); }
 
 private:
+    // foldLayerAlpha's draws: one paint, each pixel painted once.
+    static bool alphaScalable(const DrawCommand& c) {
+        return std::holds_alternative<Cmd_DrawText>(c) || std::holds_alternative<Cmd_FillRect>(c) ||
+               std::holds_alternative<Cmd_FillRoundRect>(c) || std::holds_alternative<Cmd_FillRoundRectRadii>(c) ||
+               std::holds_alternative<Cmd_FillLinearGradient>(c) || std::holds_alternative<Cmd_FillRadialGradient>(c) ||
+               std::holds_alternative<Cmd_FillConicGradient>(c);
+    }
+    // The rect a fill without antialiasing covers (a background's piece).
+    static bool fillRect(const DrawCommand& c, float r[4]) {
+        const auto set = [&](float x, float y, float w, float h) {
+            r[0] = std::min(x, x + w), r[1] = std::min(y, y + h), r[2] = std::max(x, x + w), r[3] = std::max(y, y + h);
+            return true;
+        };
+        if (const auto* d = std::get_if<Cmd_FillRect>(&c)) return set(d->x, d->y, d->w, d->h);
+        if (const auto* d = std::get_if<Cmd_FillLinearGradient>(&c)) return set(d->x, d->y, d->w, d->h);
+        if (const auto* d = std::get_if<Cmd_FillRadialGradient>(&c)) return set(d->x, d->y, d->w, d->h);
+        if (const auto* d = std::get_if<Cmd_FillConicGradient>(&c)) return set(d->x, d->y, d->w, d->h);
+        return false;
+    }
+    // One draw; or rect fills that do not overlap, so each pixel is still
+    // painted once. Checked whole before any is changed.
+    bool foldDraws(size_t first, size_t last, float k) {
+        if (first != last) {
+            if (last - first >= 8) return false;
+            float rects[8][4];
+            for (size_t i = first; i <= last; ++i) {
+                float* r = rects[i - first];
+                if (!fillRect(cmds_[i], r)) return false;
+                for (size_t j = first; j < i; ++j) {
+                    const float* o = rects[j - first];
+                    if (r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]) return false;
+                }
+            }
+        }
+        for (size_t i = first; i <= last; ++i) scaleAlpha(cmds_[i], k);
+        return true;
+    }
+    bool scaleAlpha(DrawCommand& c, float k) {
+        bromath::Color* color = nullptr;
+        uint32_t stopsOffset = 0, stopsLen = 0;
+        if (auto* d = std::get_if<Cmd_DrawText>(&c)) color = &d->color;
+        else if (auto* d = std::get_if<Cmd_FillRect>(&c)) color = &d->color;
+        else if (auto* d = std::get_if<Cmd_FillRoundRect>(&c)) color = &d->color;
+        else if (auto* d = std::get_if<Cmd_FillRoundRectRadii>(&c)) color = &d->color;
+        else if (const auto* g = std::get_if<Cmd_FillLinearGradient>(&c)) stopsOffset = g->stopsOffset, stopsLen = g->stopsLen;
+        else if (const auto* g = std::get_if<Cmd_FillRadialGradient>(&c)) stopsOffset = g->stopsOffset, stopsLen = g->stopsLen;
+        else if (const auto* g = std::get_if<Cmd_FillConicGradient>(&c)) stopsOffset = g->stopsOffset, stopsLen = g->stopsLen;
+        else return false;
+        if (color) color->a *= k;
+        // A gradient's stops are its own in the arena (recorded with it):
+        // each at the alpha. The arena is bytes, so a stop is read and
+        // written whole, unaligned.
+        for (uint32_t s = 0; s < stopsLen; ++s) {
+            std::byte* at = arena_.data() + stopsOffset + s * sizeof(ColorStop);
+            ColorStop stop;
+            std::memcpy(&stop, at, sizeof stop);
+            stop.color.a *= k;
+            std::memcpy(at, &stop, sizeof stop);
+        }
+        return true;
+    }
+
     std::vector<DrawCommand>       cmds_;
     std::vector<std::byte>         arena_;
     std::vector<sk_sp<SkTextBlob>> blobs_;
