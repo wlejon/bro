@@ -415,6 +415,11 @@ void focusNewControl(
                     float v = std::strtof(sit->second.c_str(), &end);
                     if (end != sit->second.c_str() && v > 0) fontSize = v;
                 }
+                // Shown as large as the select is: an ancestor's scale makes
+                // its anchor (dp, the projected box) larger than laid out,
+                // and the list's rows (from the font's metrics) follow.
+                const float laidH = target->layoutBox().fullHeight();
+                if (laidH > 0.0f && dp.h > 0.0f) fontSize *= std::clamp(dp.h / laidH, 0.25f, 8.0f);
             }
 
             bool* dirtyFlag = ctx.dirtyFlag;
