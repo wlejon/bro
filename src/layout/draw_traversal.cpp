@@ -591,6 +591,16 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // promoted roots. In All / BaseSkipPromoted this is always false.
     const bool suppressSelf =
         (paintMode_ == PaintMode::PromotedOnly && promotedElements_ && !withinPromoted);
+    // Above a promoted root, its transform, opacity, filter and blend still
+    // wrap what is painted of it (a bar's fill animating in a panel centred
+    // by a transform), though nothing of its own is painted.
+    bool wrapsPromoted = false;
+    if (suppressSelf)
+        for (dom::Element* e : *promotedElements_) {
+            for (dom::Node* n = e->parentNode(); n && !wrapsPromoted; n = n->parentNode())
+                wrapsPromoted = n == sc->root;
+            if (wrapsPromoted) break;
+        }
 
     auto& rootStyle = sc->root->computedStyle();
     auto& rootBox = sc->root->layoutBox();
@@ -621,7 +631,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         inPlaced_ = true;
     }
     // Fully transparent: nothing in this stacking context can show.
-    if (!suppressSelf && !placed && opacityHidesAll(rootStyle)) return;
+    if ((!suppressSelf || wrapsPromoted) && !placed && opacityHidesAll(rootStyle)) return;
 
     // The SC root's transform/opacity/filter must wrap ALL of its descendants'
     // painting — not just step 1 (the in-flow walk). Positioned descendants
@@ -644,7 +654,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // suppressSelf (PromotedOnly, above a promoted root) skips every wrapper +
     // the SC's own content paint; recursion into children still happens below.
     if (!scRootSkipWrap_.count(sc->root))
-    if (!suppressSelf && !placed) {
+    if ((!suppressSelf || wrapsPromoted) && !placed) {
     {
         auto mbIt = rootStyle.find("mix-blend-mode");
         if (mbIt != rootStyle.end() && !mbIt->second.empty() && mbIt->second != "normal") {
@@ -714,7 +724,8 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         auto visIt = rootStyle.find("visibility");
         const bool rootVisible = visIt == rootStyle.end() || visIt->second != "hidden";
         auto bfIt = rootStyle.find("backdrop-filter");
-        if (rootVisible && bfIt != rootStyle.end() && !bfIt->second.empty() && bfIt->second != "none") {
+        if (!suppressSelf && rootVisible && bfIt != rootStyle.end() && !bfIt->second.empty() &&
+            bfIt->second != "none") {
             auto filters = parseCSSFilter(bfIt->second, styleCurrentColor(rootStyle),
                 shadowLengthContext(sc->root, rootStyle, viewportW_, viewportH_));
             if (!filters.empty()) {

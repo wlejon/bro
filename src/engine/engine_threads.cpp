@@ -6,6 +6,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_geometry.h"
 #include "dom/shadow_root.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <unordered_set>
 
 namespace bro::engine {
 
@@ -37,6 +39,35 @@ bool subtreeHasBackdropFilter(const dom::Node* node) {
     }
     for (const dom::Node* child : node->childNodes())
         if (subtreeHasBackdropFilter(child)) return true;
+    return false;
+}
+
+// Whether something after `elem` in the page, which may paint over it and is
+// not `promoted` itself, overlaps it: a label over a bar whose fill animates.
+// A compositor layer composites over all the page's paint, so that would go
+// under it; such an element is not promoted. (After it in the tree, by the
+// boxes of the later siblings of it and of its ancestors, the overflow of
+// what is in them not counted: what a page lays over an element is commonly
+// beside it.)
+bool laterContentOverlaps(const dom::Element* elem, const std::unordered_set<dom::Element*>& promoted) {
+    const dom::AbsoluteRect r = dom::absoluteBorderBox(elem);
+    if (r.width <= 0.0f || r.height <= 0.0f) return false;
+    // An animated scale can reach a little past the box at rest.
+    const float padX = r.width * 0.1f + 4.0f, padY = r.height * 0.1f + 4.0f;
+    const float x0 = r.x - padX, y0 = r.y - padY, x1 = r.x + r.width + padX, y1 = r.y + r.height + padY;
+    for (const dom::Node* n = elem; n && n->parentNode(); n = n->parentNode()) {
+        const auto& kids = n->parentNode()->childNodes();
+        auto it = std::find(kids.begin(), kids.end(), n);
+        if (it == kids.end()) continue;
+        for (++it; it != kids.end(); ++it) {
+            if ((*it)->nodeType() != dom::NodeType::Element) continue;
+            auto* sib = static_cast<dom::Element*>(*it);
+            if (promoted.count(sib)) continue;
+            const dom::AbsoluteRect s = dom::absoluteBorderBox(sib);
+            if (s.width <= 0.0f || s.height <= 0.0f) continue;
+            if (s.x < x1 && s.x + s.width > x0 && s.y < y1 && s.y + s.height > y0) return true;
+        }
+    }
     return false;
 }
 
@@ -111,22 +142,36 @@ void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
             // stay above everything. Those animations re-record instead.
             const bool topLayerActive = !document_->topLayer().empty();
             bool baseAnimated = false;
-            auto routePromotion = [&](dom::Element* e) {
-                if (!topLayerActive &&
-                    dom::isTransformOpacityOnly(e, webAnimationManager_) &&
-                    !subtreeHasBackdropFilter(e))
-                    promotedElements_.insert(e);
-                else {
-                    // A non-promoted animation (width/left/color/…) can change
-                    // layout, so it dirties the element and forces the pass.
-                    e->markDirty();
-                    layoutAffecting = true;
-                    baseAnimated = true;
-                }
+            auto paintIn = [&](dom::Element* e) {
+                // A non-promoted animation (width/left/color/…) can change
+                // layout, so it dirties the element and forces the pass.
+                e->markDirty();
+                layoutAffecting = true;
+                baseAnimated = true;
             };
             // CSS animations and transitions are Web Animations records: the
             // web manager's active list covers them.
-            for (auto* e : webAnimationManager_.activeThisTick()) routePromotion(e);
+            for (auto* e : webAnimationManager_.activeThisTick()) {
+                if (!topLayerActive && dom::isTransformOpacityOnly(e, webAnimationManager_) &&
+                    !subtreeHasBackdropFilter(e))
+                    promotedElements_.insert(e);
+                else
+                    paintIn(e);
+            }
+            // Then those the page paints over (what is promoted with them
+            // composites over them anyway), until none is.
+            for (bool demoted = true; demoted;) {
+                demoted = false;
+                for (auto it = promotedElements_.begin(); it != promotedElements_.end();) {
+                    if (laterContentOverlaps(*it, promotedElements_)) {
+                        paintIn(*it);
+                        it = promotedElements_.erase(it);
+                        demoted = true;
+                    } else {
+                        ++it;
+                    }
+                }
+            }
 
             layoutPipeline_->setAnimationsActive(animActive);
             layoutPipeline_->setPromotedActive(!promotedElements_.empty());

@@ -25,7 +25,9 @@ body { margin: 0; background: rgb(20, 24, 30); }
                   to { transform: translate(12.01px, -8px) scale(1.2501, 1.1); opacity: 0.6001; } }
 @keyframes rise { from { transform: translateY(-20px) scale(1.5); opacity: 0.8; }
                   to { transform: translateY(-20.01px) scale(1.5); opacity: 0.8; } }
-@keyframes spin { from { transform: rotate(8deg); opacity: 0.6; } to { transform: rotate(8.001deg); opacity: 0.6; } }`;
+@keyframes spin { from { transform: rotate(8deg); opacity: 0.6; } to { transform: rotate(8.001deg); opacity: 0.6; } }
+.tilt { animation: tilt 1000s linear both; }
+@keyframes tilt { from { transform: rotate(-6deg); } to { transform: rotate(-6.001deg); } }`;
 document.head.appendChild(sheet);
 const screen = document.createElement('div');
 screen.innerHTML =
@@ -94,5 +96,37 @@ assert(under.d.far < 1500, `and stacks as the painted frame does (${under.d.far}
 const over = run('zoom', 'spin', 'placed, a rotated one over it');
 assert(over.placed >= 25, `the one under a rotated one is placed (${over.placed})`);
 assert(over.d.far < 1500, `and stacks as the painted frame does (${over.d.far} pixels far off)`);
+// Opaque, the one painted in after the placed one is a piece the size of
+// what it paints (an opacity layer cannot be bounded: the page's size).
+const tilted = run('zoom', 'tilt', 'placed, an opaque rotated one over it');
+assert(tilted.placed >= 25, `the one under it is placed (${tilted.placed})`);
+assert(tilted.d.far < 1500, `and the one over it is where the painted frame has it (${tilted.d.far} pixels far off)`);
+
+// A bar's fill animating inside a panel centred by a transform: the panel's
+// transform still holds the fill where its track is.
+const panel = document.createElement('div');
+panel.innerHTML = '<div class="track"><div class="fill"></div></div>';
+panel.className = 'panel';
+const sheet2 = document.createElement('style');
+sheet2.textContent = `
+.panel { position: fixed; left: 50%; top: 290px; width: 300px; padding: 8px; transform: translateX(-50%); background: #223; }
+.track { height: 14px; border-radius: 7px; overflow: hidden; background: #445; }
+.fill { height: 100%; background: rgb(60, 220, 120); transform-origin: 0 50%; animation: fill 1000s linear both; }
+@keyframes fill { from { transform: scaleX(0.6); } to { transform: scaleX(0.6001); } }`;
+document.head.appendChild(sheet2);
+document.body.appendChild(panel);
+const bar = run('', 'gone', 'a fill in a transformed panel');
+assert(bar.d.far < 200, `the fill is in its track (${bar.d.far} pixels far off)`);
+
+// A label the page lays over the bar (after it): a layer over the page would
+// cover it, so the fill is painted in with the page.
+const label = document.createElement('span');
+label.textContent = '1400 / 1400';
+label.style.cssText = 'position: absolute; left: 14px; top: 6px; font: bold 14px sans-serif; color: #fff';
+panel.appendChild(label);
+const s0 = perf.stats().paint;
+const labelled = run('', 'gone', 'a fill under a label');
+assert(labelled.d.far < 50, `the label shows over the fill (${labelled.d.far} pixels far off)`);
+assert(perf.stats().paint.placedLayers === s0.placedLayers, 'the fill under the label is not placed');
 
 console.log('test_promoted_placed: OK');
