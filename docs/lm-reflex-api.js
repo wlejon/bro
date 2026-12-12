@@ -24,16 +24,22 @@
 /**
  * Result returned by `LMReflexModel.scoreCandidates`.
  * @typedef {Object} CandidateScoreResult
- * @property {number} bestIndex      Index of the highest-margin candidate (`-1` if empty)
- * @property {Float32Array} scores   Calibrated probability `sigmoid(logit[pos] - logit[neg])` per candidate
- * @property {Float32Array} margins  Raw log-odds `logit[pos] - logit[neg]` (nats) per candidate
+ * @property {number} bestIndex            Index of the highest-scoring valid candidate (`-1` if none valid)
+ * @property {number} validCount           Number of candidates passing `validMask` (or `N` if unmasked)
+ * @property {Float32Array} scores         Combined fused score (or sigmoid probability when unmasked/no rollout); `-Infinity` for invalid entries
+ * @property {Float32Array} policyScores   Raw policy sigmoid probability `sigmoid(logit[pos] - logit[neg])` per candidate
+ * @property {Float32Array} [policyMargins] Raw policy log-odds before rollout fusion
+ * @property {Float32Array} margins        Fused log-odds (`policyMargin + rolloutWeight * rolloutScore`, `-Infinity` if masked out)
  */
 
 /**
  * Options for `LMReflexModel.scoreCandidates`.
  * @typedef {Object} ScoreCandidatesOptions
- * @property {(number|string)} [posToken=' yes']  Positive class token id or single-token string
- * @property {(number|string)} [negToken=' no']   Negative class token id or single-token string
+ * @property {(number|string)} [posToken=' yes']                     Positive class token id or single-token string
+ * @property {(number|string)} [negToken=' no']                      Negative class token id or single-token string
+ * @property {(Uint8Array|Int32Array|Array<boolean|number>)} [validMask] Per-candidate SMT feasibility mask (`0`/false = disallowed)
+ * @property {(Float32Array|Array<number>|GpuTensor)} [rolloutScores] Per-candidate GPU physics/raycast rollout value bonus
+ * @property {number} [rolloutWeight=1.0]                            Weight applied to `rolloutScores` when fusing with policy margins
  */
 
 /**
@@ -116,14 +122,15 @@ class LMReflexModel {
 
   /**
    * Score `N` candidate continuations sharing a common prefix in one packed
-   * varlen GPU forward pass (`sharedPrefixIds + suffixIdsList[i]`).
+   * varlen GPU forward pass (`sharedPrefix + candidates[i]`), optionally fused
+   * with an SMT `validMask` and GPU physics/raycast `rolloutScores`.
    *
-   * @param {(Array<number>|Int32Array)} sharedPrefixIds - Shared prefix token ids
-   * @param {Array<(Array<number>|Int32Array)>} suffixIdsList - Per-candidate suffix token id lists
-   * @param {ScoreCandidatesOptions} [opts] - Positive/negative scoring tokens
-   * @returns {CandidateScoreResult} Batched scores, raw logit margins, and best candidate index
+   * @param {(string|Array<number>|Int32Array)} sharedPrefix - Shared prefix string or token ids
+   * @param {Array<(string|Array<number>|Int32Array)>} candidates - Per-candidate suffix strings or token id lists
+   * @param {ScoreCandidatesOptions} [opts] - Scoring tokens, SMT `validMask`, and `rolloutScores`
+   * @returns {CandidateScoreResult} Batched scores, raw/fused margins, valid count, and best candidate index
    */
-  scoreCandidates(sharedPrefixIds, suffixIdsList, opts) {}
+  scoreCandidates(sharedPrefix, candidates, opts) {}
 
   /**
    * Measure isolated single-token VulkanGraph decode latency in ms/token.
@@ -179,7 +186,29 @@ class LMReflexTrainer {
    */
   loadModel() {}
 
+  /**
+   * Synchronize live FP32 trained weights directly on-GPU (D2D cast + copy) into
+   * an existing `LMReflexModel` instance and flush its KV prefix cache with zero disk I/O.
+   *
+   * @param {LMReflexModel} model - Existing target model with matching architecture and device
+   * @returns {boolean}
+   */
+  syncToModel(model) {}
+
 }
+
+/**
+ * Initialize a fresh standalone byte-level BPE `LMReflexModel` checkpoint directory
+ * (`config.json`, `tokenizer.json`, `model.safetensors`) ready for `loadReflex` and
+ * `loadReflexTrainer`.
+ *
+ * @param {string} outDir - Destination checkpoint directory
+ * @param {{hidden?: number, intermediate?: number, layers?: number, heads?: number,
+ *          pleBuckets?: number, seed?: number, withCopyHead?: boolean, withCopyNext?: boolean,
+ *          copyDim?: number}} [opts]
+ * @returns {string} Resolved checkpoint directory path
+ */
+bro.lm.initReflexCheckpoint = function(outDir, opts) {};
 
 /**
  * Load a standalone cache-resident Qwen4-distilled micro-reflex decoder

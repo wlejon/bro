@@ -510,6 +510,7 @@ declare namespace bro {
     createVerifiedValidator: any;
     generate: any;
     init: any;
+    initReflexCheckpoint: any;
     loadClip: any;
     loadClipModel: any;
     loadGemma2: any;
@@ -2239,6 +2240,7 @@ declare class LMReflexTrainer {
   constructor(...args: any[]);
   loadModel(...args: any[]): any;
   save(...args: any[]): any;
+  syncToModel(...args: any[]): any;
   trainStep(...args: any[]): any;
   [key: string]: any;
 }

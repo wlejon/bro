@@ -2,9 +2,11 @@
 
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_solve.h"
 #include "engine/engine.h"
 
 #include <brolm/api.h>
+#include <brolm/verified_validator.h>
 
 namespace bro::bronze_host {
 
@@ -16,8 +18,39 @@ constexpr const char* kLmGlobals[] = {
     "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar",
 };
 
+void installSymbolicJsLoweringOnce() {
+    static bool s_installed = false;
+    if (s_installed) return;
+    s_installed = true;
+    brolm::set_symbolic_js_lowering(
+        [](std::string_view jsSource,
+           brolm::VerifiedValidator& validator,
+           bool* outPositional,
+           std::string* outErr) -> bool {
+            std::vector<std::string> fields;
+            fields.reserve(validator.fields().size());
+            for (const auto& fc : validator.fields()) fields.push_back(fc.name);
+            bool positional = false;
+            BvConstraintBuilderFn builder;
+            std::string err;
+            if (!lowerJsFunctionToBvCallback(jsSource, fields, positional, builder, err)) {
+                if (outErr) *outErr = err;
+                return false;
+            }
+            for (const auto& fn : fields) {
+                if (!validator.has_field(fn)) {
+                    validator.add_field(brolm::FieldConstraint::unbounded_int(fn, 32));
+                }
+            }
+            validator.add_bv_constraint(std::move(builder), "js_symbolic");
+            if (outPositional) *outPositional = positional;
+            return true;
+        });
+}
+
 void attachLmEngine(engine::Engine& engine) {
     setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
+    installSymbolicJsLoweringOnce();
     engine.addFramePump([] {
         brolm::api::tickLMAsync();
         if (ev::microtasksPending()) ev::drainMicrotasks();
@@ -27,6 +60,7 @@ void attachLmEngine(engine::Engine& engine) {
 
 void installLmRealm(engine::Engine*) {
     setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
+    installSymbolicJsLoweringOnce();
     ensureTensorApi();
     brolm::api::installLM();
     for (const char* name : kLmGlobals) adoptGlobalProperty(name);
@@ -34,6 +68,7 @@ void installLmRealm(engine::Engine*) {
 
 void installLmWorker() {
     setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
+    installSymbolicJsLoweringOnce();
     brolm::api::installLM();
     for (const char* name : kLmGlobals) adoptGlobalProperty(name);
 }

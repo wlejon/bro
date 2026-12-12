@@ -4,11 +4,15 @@
 #include "check/layout_solver.h"
 #include "check/solve_fn.h"
 
+#include <verify/bv_solver.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -69,5 +73,18 @@ bronze::Value launchCustomSolveAsync(std::function<AsyncResultBuilder()> workFn)
 void drainSolveAsyncCompletions();
 bool hasSolveAsyncInFlight();
 void cancelSolveAsyncForReload();
+
+// Lower an arbitrary multi-statement JS predicate function (local vars, if/else,
+// bounded loops, single or multiple object parameters) into a reusable BVContext
+// builder callback using bronze::check::prepareSolverContext.
+using BvConstraintBuilderFn = std::function<brass::verify::BVNodeId(
+    brass::verify::BVContext&,
+    const std::unordered_map<std::string, brass::verify::BVNodeId>&)>;
+
+bool lowerJsFunctionToBvCallback(std::string_view jsSource,
+                                 std::vector<std::string>& ioFieldNames,
+                                 bool& outPositional,
+                                 BvConstraintBuilderFn& outBuilder,
+                                 std::string& outErr);
 
 }  // namespace bro::bronze_host

@@ -6,7 +6,10 @@
 #include "check/fuzz_fn.h"
 #include "check/prove_fn.h"
 #include "check/solve_fn.h"
+#include "check/solve_fn_internal.h"
 
+#include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +17,8 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -581,6 +586,209 @@ void attachBroSolveApis(Value broObj) {
     attachBroSolverSessionApi(bro.get());
     attachBroLayoutApis(bro.get());
     attachBroRewriteApis(bro.get());
+}
+
+bool lowerJsFunctionToBvCallback(std::string_view jsSource,
+                                 std::vector<std::string>& ioFieldNames,
+                                 bool& outPositional,
+                                 BvConstraintBuilderFn& outBuilder,
+                                 std::string& outErr) {
+    using namespace brass::verify;
+
+    std::string trimmed(jsSource);
+    auto isWs = [](unsigned char c) { return std::isspace(c) != 0; };
+    while (!trimmed.empty() && isWs(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && isWs(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
+    if (trimmed.empty() || trimmed.find("[native code]") != std::string::npos) {
+        outErr = "empty or native JS source";
+        return false;
+    }
+
+    // Parse parameter names from arrow or function(...) declaration.
+    std::vector<std::string> params;
+    size_t bodyStart = 0;
+    size_t arrow = trimmed.find("=>");
+    if (trimmed.rfind("function", 0) == 0) {
+        size_t lp = trimmed.find('(');
+        size_t rp = (lp != std::string::npos) ? trimmed.find(')', lp) : std::string::npos;
+        if (lp == std::string::npos || rp == std::string::npos) { outErr = "malformed function header"; return false; }
+        std::string head = trimmed.substr(lp + 1, rp - lp - 1);
+        bodyStart = rp + 1;
+        size_t pos = 0;
+        while (pos < head.size()) {
+            size_t comma = head.find(',', pos);
+            std::string p = head.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            while (!p.empty() && isWs(static_cast<unsigned char>(p.front()))) p.erase(p.begin());
+            while (!p.empty() && isWs(static_cast<unsigned char>(p.back()))) p.pop_back();
+            if (!p.empty()) params.push_back(std::move(p));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+    } else if (arrow != std::string::npos) {
+        std::string head = trimmed.substr(0, arrow);
+        bodyStart = arrow + 2;
+        while (!head.empty() && isWs(static_cast<unsigned char>(head.front()))) head.erase(head.begin());
+        while (!head.empty() && isWs(static_cast<unsigned char>(head.back()))) head.pop_back();
+        if (!head.empty() && head.front() == '(' && head.back() == ')') {
+            head = head.substr(1, head.size() - 2);
+        }
+        size_t pos = 0;
+        while (pos < head.size()) {
+            size_t comma = head.find(',', pos);
+            std::string p = head.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            while (!p.empty() && isWs(static_cast<unsigned char>(p.front()))) p.erase(p.begin());
+            while (!p.empty() && isWs(static_cast<unsigned char>(p.back()))) p.pop_back();
+            if (!p.empty()) params.push_back(std::move(p));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+    } else {
+        outErr = "not a JS function expression";
+        return false;
+    }
+
+    const std::string body = trimmed.substr(bodyStart);
+    bronze::check::SolveOptions opts;
+    opts.bitWidth = 32;
+
+    std::unordered_set<std::string> existingFields(ioFieldNames.begin(), ioFieldNames.end());
+    std::unordered_map<std::string, std::vector<std::string>> paramProps;
+    std::unordered_map<std::string, int> propFreq;
+
+    auto isIdent = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$';
+    };
+
+    for (const auto& p : params) {
+        std::string prefix = p + ".";
+        size_t pos = 0;
+        std::unordered_set<std::string> seenProps;
+        while ((pos = body.find(prefix, pos)) != std::string::npos) {
+            if (pos > 0 && isIdent(body[pos - 1])) { pos += prefix.size(); continue; }
+            pos += prefix.size();
+            size_t end = pos;
+            while (end < body.size() && isIdent(body[end])) ++end;
+            if (end > pos) {
+                std::string prop = body.substr(pos, end - pos);
+                if (seenProps.insert(prop).second) {
+                    paramProps[p].push_back(prop);
+                    propFreq[prop] += 1;
+                }
+            }
+            pos = end;
+        }
+        if (!paramProps[p].empty()) {
+            opts.objectParamFields[p] = paramProps[p];
+        }
+    }
+
+    outPositional = opts.objectParamFields.empty() && !params.empty();
+    auto prep = std::make_shared<bronze::check::PreparedSolverContext>();
+    if (!bronze::check::prepareSolverContext(jsSource, opts, *prep, outErr)) {
+        return false;
+    }
+
+    const BVNodeId rootGoal = bronze::check::effectiveGoalWithLoopGuard(*prep, prep->goalCond);
+    if (rootGoal >= prep->ctx.nodes().size()) {
+        outErr = "prepared solver context produced invalid goal node";
+        return false;
+    }
+
+    // Map each prep->ctx variable index to a validator field name.
+    auto varIdxToField = std::make_shared<std::unordered_map<uint32_t, std::string>>();
+    for (uint32_t pi = 0; pi < prep->numParams; ++pi) {
+        const std::string& pname = prep->paramNames[pi];
+        auto oit = prep->objectVarIndices.find(pname);
+        if (oit != prep->objectVarIndices.end()) {
+            for (const auto& [prop, varIdx] : oit->second) {
+                std::string prefixed = pname + "_" + prop;
+                std::string fname;
+                if (existingFields.count(prefixed)) {
+                    fname = prefixed;
+                } else if (existingFields.count(prop) && propFreq[prop] == 1) {
+                    fname = prop;
+                } else if (propFreq[prop] > 1) {
+                    fname = prefixed;
+                } else {
+                    fname = prop;
+                }
+                if (existingFields.insert(fname).second) ioFieldNames.push_back(fname);
+                (*varIdxToField)[varIdx] = fname;
+            }
+        } else if (pi < prep->scalarVarIdx.size() && prep->scalarVarIdx[pi] != UINT32_MAX) {
+            if (existingFields.insert(pname).second) ioFieldNames.push_back(pname);
+            (*varIdxToField)[prep->scalarVarIdx[pi]] = pname;
+        }
+    }
+
+    outBuilder = [prep, rootGoal, varIdxToField](
+                     BVContext& dstCtx,
+                     const std::unordered_map<std::string, BVNodeId>& fieldVars) -> BVNodeId {
+        const auto& srcNodes = prep->ctx.nodes();
+        std::vector<BVNodeId> mapped(srcNodes.size(), UINT32_MAX);
+
+        auto adaptWidth = [&](BVNodeId id, uint32_t targetW) -> BVNodeId {
+            const uint32_t curW = dstCtx.width(id);
+            if (curW == targetW) return id;
+            if (curW < targetW) return dstCtx.make_sext(id, targetW - curW);
+            return dstCtx.make_extract(id, targetW - 1, 0);
+        };
+
+        for (size_t i = 0; i <= rootGoal && i < srcNodes.size(); ++i) {
+            const BVNode& n = srcNodes[i];
+            switch (n.op) {
+                case BVOp::Const:
+                    mapped[i] = dstCtx.make_const(n.imm, n.width);
+                    break;
+                case BVOp::Var: {
+                    auto fit = varIdxToField->find(static_cast<uint32_t>(n.imm));
+                    if (fit != varIdxToField->end()) {
+                        auto vit = fieldVars.find(fit->second);
+                        if (vit != fieldVars.end()) {
+                            mapped[i] = adaptWidth(vit->second, n.width);
+                            break;
+                        }
+                    }
+                    std::string vname = (n.imm < prep->ctx.vars().size())
+                                            ? prep->ctx.vars()[n.imm].name
+                                            : ("_sym_" + std::to_string(n.imm));
+                    mapped[i] = dstCtx.make_var(vname, n.width);
+                    break;
+                }
+                case BVOp::Extract:
+                    mapped[i] = dstCtx.make_extract(mapped[n.a], static_cast<uint32_t>(n.imm), n.extra);
+                    break;
+                case BVOp::Concat:
+                    mapped[i] = dstCtx.make_concat(mapped[n.a], mapped[n.b]);
+                    break;
+                case BVOp::ZExt:
+                    mapped[i] = dstCtx.make_zext(mapped[n.a], n.extra);
+                    break;
+                case BVOp::SExt:
+                    mapped[i] = dstCtx.make_sext(mapped[n.a], n.extra);
+                    break;
+                case BVOp::Ite:
+                    mapped[i] = dstCtx.make_ite(mapped[n.a], mapped[n.b], mapped[n.c]);
+                    break;
+                case BVOp::Not:
+                case BVOp::Neg:
+                case BVOp::Clz:
+                case BVOp::Ctz:
+                case BVOp::Popcnt:
+                    mapped[i] = dstCtx.make_unary(n.op, mapped[n.a], n.width);
+                    break;
+                default:
+                    if (n.c != 0) {
+                        mapped[i] = dstCtx.make_ternary(n.op, mapped[n.a], mapped[n.b], mapped[n.c], n.width);
+                    } else {
+                        mapped[i] = dstCtx.make_binary(n.op, mapped[n.a], mapped[n.b], n.width);
+                    }
+                    break;
+            }
+        }
+        return mapped[rootGoal];
+    };
+    return true;
 }
 
 }  // namespace bro::bronze_host
