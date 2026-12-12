@@ -163,6 +163,7 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     if (!stillSet) return false;
     SceneVkDescriptorWriter still;
     still.writeBuffer(1, dummyStorage.buffer, 1024, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    still.writeBuffer(5, dummyStorage.buffer, 1024, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     still.updateSet(dev, stillSet);
     return true;
 }

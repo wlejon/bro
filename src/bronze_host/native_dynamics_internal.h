@@ -209,6 +209,12 @@ struct HostDynamicsWorld {
     void setInstanceActive(int32_t body, int32_t index, bool active) noexcept;
     int32_t syncInstances(bronze::embed::Value bodies, bronze::embed::Value target,
                           std::optional<bronze::embed::Value> options);
+    // Two-way GPU continuum coupling (native_dynamics_colliders.cpp).
+    int32_t syncColliders(bronze::embed::Value bodies, bronze::embed::Value target,
+                          std::optional<bronze::embed::Value> options);
+    int32_t applyImpulsesBatch(bronze::embed::Value source,
+                               std::optional<bronze::embed::Value> options);
+    bool updateHeightField(int32_t body, bronze::embed::Value o);
     // 360 fps non-blocking snapshot queries & Tier-2/Tier-3 city-scale bridges (native_dynamics_scale.cpp).
     bronze::embed::Value snapshotStatsGet();
     bronze::embed::Value poseSnapshot(int32_t body, std::optional<double> alpha,

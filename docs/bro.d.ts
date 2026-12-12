@@ -3602,6 +3602,7 @@ declare class World {
   applyForceD(...args: any[]): any;
   applyImpulse(...args: any[]): any;
   applyImpulseD(...args: any[]): any;
+  applyImpulsesBatch(...args: any[]): any;
   applyTorque(...args: any[]): any;
   awakeInstanceOverlaps(...args: any[]): any;
   broken(...args: any[]): any;
@@ -3650,10 +3651,12 @@ declare class World {
   step(...args: any[]): any;
   stepAsync(...args: any[]): any;
   stepping(...args: any[]): any;
+  syncColliders(...args: any[]): any;
   syncInstances(...args: any[]): any;
   touched(...args: any[]): any;
   transferBody(...args: any[]): any;
   updateGravityZone(...args: any[]): any;
+  updateHeightField(...args: any[]): any;
   updateInstanceTable(...args: any[]): any;
   updateKernelField(...args: any[]): any;
   velocity(...args: any[]): any;

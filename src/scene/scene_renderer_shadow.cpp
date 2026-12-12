@@ -78,13 +78,14 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                 } else if (wb) {
                     auto* sm = m->asSkinnedMesh();
                     const bool skinned = sm && sm->skinReady();
-                    // A custom vertex chunk displaces with no generation signal,
-                    // unless the node says it places from its bindings alone.
+                    // A custom vertex chunk or GPU-streamed vertex buffer displaces
+                    // with no generation signal, unless the node says it holds still.
                     const bool chunk = m->hasCustomShader() && m->customShader()->hasVertexPos && !m->hookStill();
+                    const bool gpuVb = m->externalVertexBuffer() != nullptr && !m->hookStill();
                     const bool sways = (m->vegetationHeight() > 0.0f && swaying) ||
                                        (m->vegetationHeight() <= 0.0f && windy && m->windMask() > 0.0f);
                     const bool moving = shadowCasterStates_.caster(m->id(), m->changeGeneration(), m->editGeneration(), *wb,
-                                                                   skinned || chunk, pages, sways, m->editBoxes());
+                                                                   skinned || chunk || gpuVb, pages, sways, m->editBoxes());
                     m->clearEditBoxes();
                     if (moving) shadowMotion_[m->id()] = ShadowMotion::Moving;
                     else if (shadowCasterStates_.settling(m->id())) shadowMotion_[m->id()] = ShadowMotion::Settling;
@@ -128,9 +129,10 @@ void SceneRenderer::gatherShadowCasters(bromath::AABB3& casterBounds, bromath::A
                             }
                         }
                     }
-                    // A custom vertex chunk displaces, and a GPU count changes
-                    // what is drawn, with no generation signal.
-                    const bool chunk = hasDisplacingHook || m->instanceCountBuffer();
+                    // A custom vertex chunk displaces, and a GPU count or live GPU
+                    // instance rows buffer changes what is drawn, with no generation signal.
+                    const bool chunk = hasDisplacingHook || m->instanceCountBuffer() != nullptr ||
+                                       (m->instanceRowsBuffer() != nullptr && !m->hookStill());
                     const bool sways = swaying && m->hasVegetation();
                     // A few instances moving far apart (fish along a stream)
                     // touch what each does, not all between them.

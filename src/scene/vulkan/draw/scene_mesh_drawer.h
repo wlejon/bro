@@ -82,6 +82,7 @@ constexpr uint32_t kDisplay = 32768;     // into the tonemapped frame: the linea
 constexpr uint32_t kCoverageCut = 65536; // kCoverage at one sample: cut by a moving dither where renders are gathered
 constexpr uint32_t kMoved = 131072;      // a static mesh that has moved since last render: set 3 says from where
 constexpr uint32_t kRestless = 262144;   // blended, and gathered over a few renders only (MeshNode::restless)
+constexpr uint32_t kVertexMoved = 524288; // GPU-streamed VB with previous-frame vertices bound at set 3 binding 5
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }
@@ -293,6 +294,8 @@ public:
     /// Start compiling the built-in stages setup takes (prewarmKernelMeshStages).
     static void prewarmStages();
     void cleanup(SceneGpu& gpu);
+    /// Record end-of-frame GPU buffer snapshots for temporal motion vectors.
+    void recordMotionCopies(VkCommandBuffer cmd) { motion_.recordCopies(cmd); }
 
     /// Fill `out` for this frame. False when the node has nothing to draw.
     bool prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out);
@@ -436,9 +439,10 @@ private:
     uint64_t zeroBufferAddress(SceneFrame& frame);
     /// Set 3 of a skinned node: its bones, and where they were last render.
     VkDescriptorSet boneSet(SceneFrame& frame, const SkinnedMeshNode& node);
-    /// Set 3 of a static mesh that has moved since last render: where it was.
-    /// Null when it has not.
-    VkDescriptorSet movedSet(SceneFrame& frame, const MeshNode& node);
+    /// Set 3 of a static mesh that has moved since last render (or whose GPU
+    /// external vertex buffer was snapshotted): where it was. Null when still.
+    VkDescriptorSet movedSet(SceneFrame& frame, const MeshNode& node, VkBuffer dynamicVb, uint32_t vertexCount,
+                             bool& outVertexMoved);
     /// Set 3 holding a procedural draw's header and records, then its
     /// vegetation records (4 vec4s a segment; header[10] says where); null
     /// when the frame's upload memory runs out.

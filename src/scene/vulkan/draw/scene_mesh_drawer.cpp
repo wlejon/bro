@@ -154,6 +154,7 @@ bool SceneMeshDrawer::setup(SceneGpu& gpu) {
 }
 
 void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
+    motion_.cleanup(gpu);
     builtin_.destroy(gpu.device);
     for (auto& [key, prog] : custom_) {
         prog->pipelines.destroy(gpu.device);
@@ -194,13 +195,29 @@ VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNod
     return set;
 }
 
-VkDescriptorSet SceneMeshDrawer::movedSet(SceneFrame& frame, const MeshNode& node) {
-    if (!motion_.note(frame, node.id(), node.worldMatrix(), nullptr, 0, then_)) return VK_NULL_HANDLE;
+VkDescriptorSet SceneMeshDrawer::movedSet(SceneFrame& frame, const MeshNode& node, VkBuffer dynamicVb,
+                                          uint32_t vertexCount, bool& outVertexMoved) {
+    outVertexMoved = false;
+    VkBuffer prevVb = VK_NULL_HANDLE;
+    VkDeviceSize vbBytes = 0;
+    if (dynamicVb != VK_NULL_HANDLE && vertexCount > 0) {
+        vbBytes = static_cast<VkDeviceSize>(vertexCount) * SceneGpuResources::kVertexStride;
+        prevVb = motion_.noteGpuVertices(frame, node.id(), dynamicVb, vbBytes, node.worldMatrix(), then_);
+        if (prevVb == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+        outVertexMoved = true;
+    } else if (!motion_.note(frame, node.id(), node.worldMatrix(), nullptr, 0, then_)) {
+        return VK_NULL_HANDLE;
+    }
     const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
     if (!then.buffer || !set) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
     writer.writeBuffer(1, then.buffer, then.range, then.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    if (prevVb != VK_NULL_HANDLE) {
+        writer.writeBuffer(5, prevVb, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    } else {
+        writer.writeBuffer(5, defaults_->dummyStorage.buffer, 1024, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    }
     writer.updateSet(device_, set);
     return set;
 }
@@ -529,16 +546,21 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
         }
     }
 
+    bool vertexMoved = false;
     if (skinned) {
         out.skin = frame.gpu.resources.skinAttributes(*skinned, data.vertexCount());
         out.vertexSet = boneSet(frame, *skinned);
         if (!out.skin || !out.vertexSet) return false;
     } else if (frame.temporal && out.kind == MeshKind::Static) {
-        out.vertexSet = movedSet(frame, node);
+        out.vertexSet = movedSet(frame, node, out.dynamicVertices ? out.vertices : VK_NULL_HANDLE,
+                                 out.dynamicVertices ? out.vertexCount : 0u, vertexMoved);
     }
 
     uint32_t flags = mesh_flags::vertexColor(node.vertexColorMode());
-    if (!skinned && out.vertexSet) flags |= mesh_flags::kMoved;
+    if (!skinned && out.vertexSet) {
+        flags |= mesh_flags::kMoved;
+        if (vertexMoved) flags |= mesh_flags::kVertexMoved;
+    }
     // Only opaque draws write the SSR mask: translucents blend over it after SSR.
     if (frame.ssr && !out.translucent) flags |= mesh_flags::kReflectance;
     if (out.translucent) flags |= mesh_flags::kTranslucent;
@@ -729,9 +751,8 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
     out.dynamicInstances = (written != nullptr || (!batched && node.instanceCountBuffer() != nullptr));
-    if (frame.temporal && node.followInstances() && !batched && written) {
-        if (const render::ComputeBuffer* then = motion_.note(frame, node.id(), node.instanceRowsBuffer(), rowCount))
-            out.instancesThen = then->buffer();
+    if (frame.temporal && (node.followInstances() || !node.hookStill()) && !batched && written) {
+        out.instancesThen = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), rowCount);
     } else if (frame.temporal && node.followInstances() && !batched && !vegetation) {
         const size_t bytes = rowCount * 16 * sizeof(float);
         if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, then_)) {

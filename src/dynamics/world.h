@@ -551,6 +551,17 @@ public:
     void fixedTriangles(std::uint32_t mask, std::vector<float>& xyz, std::vector<std::uint32_t>& indices) const;
     std::vector<Bounds> fixedBounds(std::uint32_t mask) const;
 
+    // Two-way GPU continuum coupling: export active body colliders (16 floats/row),
+    // ingest batched linear/angular/point impulses (8 floats/row), and mutate heightfields in-place.
+    std::size_t writeColliders(const std::uint32_t* bodies, std::size_t bodyCount,
+                               std::uint32_t layersMask, bool includeStatic,
+                               const ReferenceFrame* frame, const double* origin,
+                               float* outRows, std::size_t maxRows) const;
+    std::size_t applyImpulsesBatch(const float* rows, std::size_t rowCount,
+                                   const double* origin, float minImpulse = 1e-6f);
+    bool updateHeightField(std::uint32_t body, const float* heights, int countX, int countZ,
+                           const float scale[3], float minH, float maxH);
+
     Counts counts() const;
 
 private:

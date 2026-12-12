@@ -1,6 +1,8 @@
 #include "scene/vulkan/draw/node_motion.h"
 
+#include "render/vulkan_compute.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_vk_device.h"
 
 #include <cstring>
 
@@ -16,29 +18,136 @@ void writeRows(const bromath::Mat4& m, float* out) {
         for (int c = 0; c < 4; ++c) out[r * 4 + c] = m.at(r, c);
 }
 
+void deferDestroyBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
+    if (!buf.isValid()) return;
+    SceneVkBuffer old = buf;
+    buf = {};
+    SceneVkAllocator* alloc = &gpu.allocator;
+    gpu.device.defer([alloc, old]() mutable { alloc->destroyBuffer(old); });
+}
+
 }  // namespace
 
-void NodeMotion::prune(uint32_t render) {
+void NodeMotion::cleanup(SceneGpu& gpu) {
+    for (auto& [_, h] : gpuVerts_) gpu.allocator.destroyBuffer(h.snapshot);
+    for (auto& [_, h] : gpuRows_) gpu.allocator.destroyBuffer(h.snapshot);
+    gpuVerts_.clear();
+    gpuRows_.clear();
+    pendingCopies_.clear();
+    records_.clear();
+    rows_.clear();
+    written_.clear();
+}
+
+void NodeMotion::recordCopies(VkCommandBuffer cmd) {
+    if (pendingCopies_.empty()) return;
+    VkMemoryBarrier pre{};
+    pre.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    pre.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+    pre.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &pre, 0, nullptr, 0, nullptr);
+
+    for (const PendingCopy& c : pendingCopies_) {
+        if (c.src == VK_NULL_HANDLE || c.dst == VK_NULL_HANDLE || c.bytes == 0) continue;
+        VkBufferCopy region{0, 0, c.bytes};
+        vkCmdCopyBuffer(cmd, c.src, c.dst, 1, &region);
+    }
+
+    VkMemoryBarrier post{};
+    post.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    post.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    post.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                         0, 1, &post, 0, nullptr, 0, nullptr);
+    pendingCopies_.clear();
+}
+
+void NodeMotion::prune(uint32_t render, SceneGpu* gpu) {
     if (render - pruned_ < kPruneEvery) return;
     for (auto* held : {&records_, &rows_})
         std::erase_if(*held, [&](const auto& r) { return render - r.second.render > 1; });
     std::erase_if(written_, [&](const auto& r) { return render - r.second.render > 1; });
+    if (gpu) {
+        auto pruneGpu = [&](std::unordered_map<uint32_t, GpuHistory>& m) {
+            for (auto it = m.begin(); it != m.end();) {
+                if (render - it->second.render > 1) {
+                    deferDestroyBuffer(*gpu, it->second.snapshot);
+                    it = m.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        };
+        pruneGpu(gpuVerts_);
+        pruneGpu(gpuRows_);
+    }
     pruned_ = render;
 }
 
-const render::ComputeBuffer* NodeMotion::note(const SceneFrame& frame, uint32_t nodeId,
-                                              const std::shared_ptr<render::ComputeBuffer>& rows, size_t count) {
+VkBuffer NodeMotion::snapshotGpuBuffer(SceneFrame& frame, std::unordered_map<uint32_t, GpuHistory>& map,
+                                       uint32_t nodeId, VkBuffer src, VkDeviceSize bytes) {
+    if (src == VK_NULL_HANDLE || bytes == 0) return VK_NULL_HANDLE;
     const uint32_t render = frame.view.frameIndex;
-    prune(render);
+    prune(render, &frame.gpu);
+    GpuHistory& h = map[nodeId];
+    if (!h.snapshot.isValid() || h.bytes != bytes) {
+        deferDestroyBuffer(frame.gpu, h.snapshot);
+        const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (!frame.gpu.allocator.createBuffer(bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, h.snapshot)) {
+            h.valid = false;
+            h.bytes = 0;
+            return VK_NULL_HANDLE;
+        }
+        h.bytes = bytes;
+        h.valid = false;
+    }
+    const bool hasPrev = h.valid && (render - h.render == 1);
+    if (h.queuedRender != render) {
+        pendingCopies_.push_back({src, h.snapshot.buffer, bytes});
+        h.queuedRender = render;
+        h.render = render;
+        h.valid = true;
+    }
+    return hasPrev ? h.snapshot.buffer : VK_NULL_HANDLE;
+}
+
+VkBuffer NodeMotion::noteGpuVertices(SceneFrame& frame, uint32_t nodeId, VkBuffer currentVb, VkDeviceSize bytes,
+                                     const bromath::Mat4& world, std::vector<float>& then) {
+    note(frame, nodeId, world, nullptr, 0, then, true);
+    return snapshotGpuBuffer(frame, gpuVerts_, nodeId, currentVb, bytes);
+}
+
+VkBuffer NodeMotion::noteInstanceBuffer(SceneFrame& frame, uint32_t nodeId,
+                                        const std::shared_ptr<render::ComputeBuffer>& rows, size_t count) {
+    if (!rows || !rows->buffer() || count == 0) return VK_NULL_HANDLE;
+    const uint32_t render = frame.view.frameIndex;
+    prune(render, &frame.gpu);
     Written& rec = written_[nodeId];
+    bool sameInPlace = false;
     if (!rec.now || rec.render != render) {
-        const bool known = rec.now && render - rec.render == 1 && rec.count == count && rec.now != rows;
-        rec.then = known ? std::move(rec.now) : nullptr;
+        const bool consecutive = rec.now && render - rec.render == 1 && rec.count == count;
+        if (consecutive && rec.now != rows) {
+            rec.then = std::move(rec.now);
+        } else {
+            sameInPlace = (rec.now == rows) || !rec.now;
+            rec.then = nullptr;
+        }
         rec.now = rows;
         rec.count = count;
         rec.render = render;
+    } else if (!rec.then) {
+        sameInPlace = true;
     }
-    return rec.then.get();
+    if (rec.then && rec.then->buffer()) return rec.then->buffer();
+    if (sameInPlace) {
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(count) * 16u * sizeof(float);
+        if (rows->size() >= bytes) {
+            return snapshotGpuBuffer(frame, gpuRows_, nodeId, rows->buffer(), bytes);
+        }
+    }
+    return VK_NULL_HANDLE;
 }
 
 bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then) {
@@ -58,7 +167,7 @@ bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* row
 }
 
 bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const bromath::Mat4& world, const float* palette,
-                      size_t bones, std::vector<float>& then) {
+                      size_t bones, std::vector<float>& then, bool alwaysWriteThen) {
     const uint32_t render = frame.view.frameIndex;
     prune(render);
 
@@ -93,12 +202,12 @@ bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const bromath::M
         rec.render = render;
         rec.origin = frame.view.origin;
     }
-    if (!rec.moved && !bones) return false;
+    if (!rec.moved && !bones && !alwaysWriteThen) return false;
     then = rec.then;
     const float eye[3] = {frame.view.eye.x, frame.view.eye.y, frame.view.eye.z};
     for (size_t i = 0; i < then.size(); i += kRows)
         for (int a = 0; a < 3; ++a) then[i + a * 4 + 3] -= eye[a];
-    return rec.moved;
+    return rec.moved || alwaysWriteThen;
 }
 
 }  // namespace bro::scene::vk

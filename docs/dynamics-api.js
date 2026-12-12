@@ -126,6 +126,9 @@ class World {
      */
     addHeightField(o) {}
 
+    /** Replaces an `addHeightField` body's heights in place (from TypedArray or `KernelBuffer`). See `docs/dynamics-bridges-api.js`. @returns {boolean} */
+    updateHeightField(body, o) {}
+
     /** Removes a body and the joints on it. */
     removeBody(body) {}
 

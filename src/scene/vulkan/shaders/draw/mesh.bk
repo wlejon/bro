@@ -59,6 +59,8 @@ pub const COVERAGE_CUT: u32       = 65536u;
 pub const MOVED: u32              = 131072u;
 // Blended, and gathered over a few renders only: its layers say so.
 pub const RESTLESS: u32           = 262144u;
+// A GPU-streamed vertex buffer whose previous-frame vertices sit in instances_then (set 3 binding 5).
+pub const VERTEX_MOVED: u32       = 524288u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -218,12 +220,18 @@ pub fn skin_moved(now: vec3<f32>, pos: vec3<f32>, joints: vec4<u32>, weights: ve
     return now - then;
 }
 
-// The same of a static mesh's vertex, by its node's own motion.
+// The same of a static mesh's vertex, by its node's own motion (and, when
+// VERTEX_MOVED is set, by its GPU-streamed vertex buffer's previous-frame position).
 pub fn node_moved(push: Push, now: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
-    if ((flags(push) & MOVED) == 0u) {
+    let f = flags(push);
+    if ((f & MOVED) == 0u) {
         return vec3<f32>(0.0);
     }
-    let p = vec4<f32>(pos, 1.0);
+    var prev_local = pos;
+    if ((f & VERTEX_MOVED) != 0u) {
+        prev_local = instances_then[vertex_index() * 4].xyz;
+    }
+    let p = vec4<f32>(prev_local, 1.0);
     return now - vec3<f32>(dot(bones_then[0], p), dot(bones_then[1], p), dot(bones_then[2], p));
 }
 

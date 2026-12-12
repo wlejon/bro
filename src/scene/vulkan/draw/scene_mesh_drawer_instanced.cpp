@@ -63,6 +63,11 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
     }
 
+    VkBuffer instThenBuf = VK_NULL_HANDLE;
+    if (frame.temporal && (node.followInstances() || !node.hookStill()) && written) {
+        instThenBuf = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), count);
+    }
+
     float prevFadeOut = 0.0f;
     for (size_t k = 0; k < lods.size(); ++k) {
         const auto& lod = lods[k];
@@ -89,6 +94,8 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.instances = rowsBuf;
         draw.instanceOffset = rowsOff;
         draw.instanceCount = static_cast<uint32_t>(count);
+        draw.dynamicInstances = (written != nullptr || node.instanceCountBuffer() != nullptr);
+        draw.instancesThen = instThenBuf;
 
         if (node.instanceCountBuffer()) {
             draw.countBuffer = node.instanceCountBuffer().get();

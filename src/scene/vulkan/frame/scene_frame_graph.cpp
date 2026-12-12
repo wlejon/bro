@@ -152,6 +152,7 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         if (frame.timer) frame.timer->mark(frame.cmd, pass.name());
     }
     if (scopeOpen_) closeScope(frame);
+    frame.gpu.meshes.recordMotionCopies(frame.cmd);
 }
 
 bool SceneFrameGraph::moves(const PassIO& io) {
