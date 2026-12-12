@@ -1,0 +1,157 @@
+// GPU-resident 3D anisotropic Gaussian splat -> bounded density + RGB grid
+// extraction for watertight Surface Nets / Marching Cubes proxy meshes.
+//
+// Input `splats` layout: canonical (N, 16) f32 rows:
+//   [0..3]:   center.xyz, opacity
+//   [4..7]:   scale.xyz, 0
+//   [8..11]:  quat.xyzw
+//   [12..15]: color.rgb, 0
+
+fn float_to_ordered_i32(x: f32) -> i32 {
+    let bits: i32 = bitcast<i32>(x);
+    let mask: i32 = (bits >> 31) & 0x7fffffff;
+    return bits ^ mask;
+}
+
+// Compute tight padded AABB & maxSigma across visible splats into `bounds_out` (8 i32):
+//   [0..2] minX..minZ (ordered i32), [3..5] maxX..maxZ (ordered i32),
+//   [6] maxSigma (ordered i32), [7] validCount.
+@kernel @grid(1)
+pub fn splat_bounds_reduce(
+    g: grid<1>,
+    splats: read_store<f32, 1>,
+    bounds_out: rw_store<i32, 1>,
+    count: i32,
+    min_opacity: f32
+) {
+    let idx: i32 = g.x();
+    if idx >= count { return; }
+    let b: i32 = idx * 16;
+    let op: f32 = splats[b + 3];
+    if op < min_opacity { return; }
+
+    let cx: f32 = splats[b + 0];
+    let cy: f32 = splats[b + 1];
+    let cz: f32 = splats[b + 2];
+    let sx: f32 = max(abs(splats[b + 4]), 1.0e-4);
+    let sy: f32 = max(abs(splats[b + 5]), 1.0e-4);
+    let sz: f32 = max(abs(splats[b + 6]), 1.0e-4);
+    let ms: f32 = max(sx, max(sy, sz));
+    let pad: f32 = 2.5 * ms;
+
+    bounds_out.atomic_min(0, float_to_ordered_i32(cx - pad));
+    bounds_out.atomic_min(1, float_to_ordered_i32(cy - pad));
+    bounds_out.atomic_min(2, float_to_ordered_i32(cz - pad));
+    bounds_out.atomic_max(3, float_to_ordered_i32(cx + pad));
+    bounds_out.atomic_max(4, float_to_ordered_i32(cy + pad));
+    bounds_out.atomic_max(5, float_to_ordered_i32(cz + pad));
+    bounds_out.atomic_max(6, float_to_ordered_i32(ms));
+    bounds_out.atomic_add(7, 1);
+}
+
+// Accumulate anisotropic rotated 3D Gaussian density and RGB color into fixed-point
+// grids (`* 4096.0`) over `(gx, gy, gz)` with origin `(ox, oy, oz)` and spacing `cell`.
+@kernel @grid(1)
+pub fn splat_accumulate_density(
+    g: grid<1>,
+    splats: read_store<f32, 1>,
+    params: read_store<f32, 1>,
+    density_out: rw_store<i32, 1>,
+    rgb_out: rw_store<i32, 1>,
+    count: i32,
+    gx: i32,
+    gy: i32,
+    gz: i32
+) {
+    let idx: i32 = g.x();
+    if idx >= count { return; }
+    let b: i32 = idx * 16;
+    let op: f32 = splats[b + 3];
+    let min_op: f32 = params[4];
+    if op < min_op { return; }
+
+    let ox: f32 = params[0];
+    let oy: f32 = params[1];
+    let oz: f32 = params[2];
+    let cell: f32 = params[3];
+    let inv_cell: f32 = 1.0 / max(cell, 1.0e-6);
+
+    let cx: f32 = splats[b + 0];
+    let cy: f32 = splats[b + 1];
+    let cz: f32 = splats[b + 2];
+
+    let min_sc: f32 = 0.55 * cell;
+    let sx: f32 = max(abs(splats[b + 4]), min_sc);
+    let sy: f32 = max(abs(splats[b + 5]), min_sc);
+    let sz: f32 = max(abs(splats[b + 6]), min_sc);
+    let inv_sx: f32 = 1.0 / sx;
+    let inv_sy: f32 = 1.0 / sy;
+    let inv_sz: f32 = 1.0 / sz;
+
+    let qx0: f32 = splats[b + 8];
+    let qy0: f32 = splats[b + 9];
+    let qz0: f32 = splats[b + 10];
+    let qw0: f32 = splats[b + 11];
+    let qlen: f32 = sqrt(qx0 * qx0 + qy0 * qy0 + qz0 * qz0 + qw0 * qw0 + 1.0e-12);
+    let qx: f32 = qx0 / qlen;
+    let qy: f32 = qy0 / qlen;
+    let qz: f32 = qz0 / qlen;
+    let qw: f32 = qw0 / qlen;
+
+    // Columns of R(q) -> rows of R(q)^T for rotating world delta into splat-local frame.
+    let r00: f32 = 1.0 - 2.0 * (qy * qy + qz * qz);
+    let r10: f32 = 2.0 * (qx * qy + qw * qz);
+    let r20: f32 = 2.0 * (qx * qz - qw * qy);
+    let r01: f32 = 2.0 * (qx * qy - qw * qz);
+    let r11: f32 = 1.0 - 2.0 * (qx * qx + qz * qz);
+    let r21: f32 = 2.0 * (qy * qz + qw * qx);
+    let r02: f32 = 2.0 * (qx * qz + qw * qy);
+    let r12: f32 = 2.0 * (qy * qz - qw * qx);
+    let r22: f32 = 1.0 - 2.0 * (qx * qx + qy * qy);
+
+    let max_s: f32 = max(sx, max(sy, sz));
+    let rad: i32 = min(max(ceil(2.5 * max_s * inv_cell) as i32, 1), 6);
+    let fx: i32 = floor((cx - ox) * inv_cell) as i32;
+    let fy: i32 = floor((cy - oy) * inv_cell) as i32;
+    let fz: i32 = floor((cz - oz) * inv_cell) as i32;
+
+    let x0: i32 = max(1, fx - rad);
+    let x1: i32 = min(gx - 2, fx + rad + 1);
+    let y0: i32 = max(1, fy - rad);
+    let y1: i32 = min(gy - 2, fy + rad + 1);
+    let z0: i32 = max(1, fz - rad);
+    let z1: i32 = min(gz - 2, fz + rad + 1);
+    if x0 > x1 || y0 > y1 || z0 > z1 { return; }
+
+    let cr: f32 = clamp(splats[b + 12], 0.0, 4.0);
+    let cg: f32 = clamp(splats[b + 13], 0.0, 4.0);
+    let cb: f32 = clamp(splats[b + 14], 0.0, 4.0);
+
+    for (var z: i32 = z0; z <= z1; z += 1) {
+        let dz: f32 = oz + (z as f32) * cell - cz;
+        let z_off: i32 = z * gy;
+        for (var y: i32 = y0; y <= y1; y += 1) {
+            let dy: f32 = oy + (y as f32) * cell - cy;
+            let zy_off: i32 = (z_off + y) * gx;
+            for (var x: i32 = x0; x <= x1; x += 1) {
+                let dx: f32 = ox + (x as f32) * cell - cx;
+                let lx: f32 = (r00 * dx + r10 * dy + r20 * dz) * inv_sx;
+                let ly: f32 = (r01 * dx + r11 * dy + r21 * dz) * inv_sy;
+                let lz: f32 = (r02 * dx + r12 * dy + r22 * dz) * inv_sz;
+                let d2: f32 = lx * lx + ly * ly + lz * lz;
+                if d2 < 6.25 {
+                    let w: f32 = op * exp(-0.5 * d2);
+                    let qw_i: i32 = (w * 4096.0) as i32;
+                    if qw_i > 0 {
+                        let cell_idx: i32 = zy_off + x;
+                        density_out.atomic_add(cell_idx, qw_i);
+                        let cbase: i32 = cell_idx * 3;
+                        rgb_out.atomic_add(cbase + 0, (w * cr * 4096.0) as i32);
+                        rgb_out.atomic_add(cbase + 1, (w * cg * 4096.0) as i32);
+                        rgb_out.atomic_add(cbase + 2, (w * cb * 4096.0) as i32);
+                    }
+                }
+            }
+        }
+    }
+}

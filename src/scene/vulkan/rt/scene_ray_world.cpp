@@ -325,7 +325,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             triOffset = sb->triOffset;
         }
 
-        const uint32_t mask = draw.shadowOnly
+        const uint32_t mask = (draw.shadowOnly && !draw.raytraceOnly)
                                   ? kMaskShadowCaster
                                   : (kMaskVisible | (draw.castsShadow ? kMaskShadowCaster : 0u));
         const bool isCutout = draw.push.pbrParams[2] > 0.0f || hookFlags.hookCutout ||

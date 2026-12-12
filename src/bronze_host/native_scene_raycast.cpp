@@ -8,6 +8,7 @@
 #include "bronze_host/host_tensor_gpu_bridge.h"
 #include "embed/embed_typed_array.h"
 #include "render/vulkan_compute.h"
+#include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
@@ -218,6 +219,32 @@ void raycastSceneSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const b
                 bestNodeId = vw->id();
                 bestTrans = vh.transmission;
                 hitAny = true;
+            }
+        } else if (node->type() == scene::SceneNode::Type::GaussianSplat) {
+            auto* sn = static_cast<scene::GaussianSplatNode*>(node);
+            if (sn->raytraceProxy() && !sn->proxyMesh().empty()) {
+                const bromath::Mat4& wm = sn->worldMatrix();
+                const bromath::Mat4 inv = bromath::minverse(wm);
+                const bromath::Vec3 lo = bromath::mtransformPoint(inv, o);
+                bromath::Vec3 ld = bromath::mtransformDir(inv, d);
+                const float ldLen = bromath::vlen(ld);
+                if (ldLen > 1e-6f) {
+                    ld = ld * (1.0f / ldLen);
+                    const bromesh::RayHit h = sn->proxyBvh().raycast(sn->proxyMesh(), &lo.x, &ld.x, bestDist * ldLen);
+                    if (h.hit) {
+                        const float wd = h.distance / ldLen;
+                        if (wd > 1e-3f && wd < bestDist) {
+                            bestDist = wd;
+                            bestPt = o + d * wd;
+                            bromath::Vec3 wn = bromath::mtransformDir(wm, {h.normal[0], h.normal[1], h.normal[2]});
+                            const float nl = bromath::vlen(wn);
+                            bestN = nl > 1e-5f ? (wn * (1.0f / nl)) : bromath::Vec3{0, 1, 0};
+                            bestNodeId = sn->id();
+                            bestTrans = 0.0f;
+                            hitAny = true;
+                        }
+                    }
+                }
             }
         }
         for (auto* ch : node->children()) self(self, ch);

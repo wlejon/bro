@@ -4,8 +4,10 @@
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_shared_tensor.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 #include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
+#include <bromesh/api.h>
 #include <brotensor/api.h>
 #include <brotensor/tensor.h>
 #include "scene/nodes/decal_node.h"
@@ -185,6 +187,68 @@ Value nodeSetCloud(Value self, std::span<const Value> args) {
     return self;
 }
 
+std::shared_ptr<render::ComputeBuffer> resolveSplatBufferArg(Value arg, size_t& inferredCount, std::string& err) {
+    inferredCount = 0;
+    if (auto cb = computeBufferOf(arg)) return cb;
+    brotensor::Tensor* t = brotensor::api::getTensorFromHandle(arg);
+    if (!t && ev::isObject(arg)) {
+        ev::Persistent root(arg);
+        if (auto cb = computeBufferOf(ev::getProperty(root.get(), "buffer"))) {
+            if (auto* st = brotensor::api::getTensorFromHandle(ev::getProperty(root.get(), "tensor"))) {
+                if (st->cols == 16 && st->rows > 0) inferredCount = static_cast<size_t>(st->rows);
+            }
+            return cb;
+        }
+        t = brotensor::api::getTensorFromHandle(ev::getProperty(root.get(), "tensor"));
+    }
+    if (t) {
+        if (t->cols != 16 || t->rows <= 0 || t->dtype != brotensor::Dtype::FP32) {
+            err = "tensor must be (N, 16) FP32";
+            return nullptr;
+        }
+        inferredCount = static_cast<size_t>(t->rows);
+        if (auto cb = lookupSharedComputeBufferForTensor(*t)) return cb;
+        auto* comp = engineCompute();
+        auto* vkCtx = engineVulkanContext();
+        if (!comp || !vkCtx) {
+            err = "GPU compute unavailable for non-shared GpuTensor copy";
+            return nullptr;
+        }
+        const size_t nbytes = static_cast<size_t>(t->rows) * 16u * sizeof(float);
+        auto cb = comp->createBuffer(nbytes, &err);
+        if (!cb) return nullptr;
+        comp->flush();
+        if (!copyTensorToComputeBuffer(vkCtx, *t, *cb, 0, nbytes, &err)) return nullptr;
+        return cb;
+    }
+    err = "expected a KernelBuffer, SharedBuffer, or (N, 16) FP32 GpuTensor";
+    return nullptr;
+}
+
+scene::GaussianSplatNode::SplatProxyOptions parseSplatProxyOpts(Value obj) {
+    scene::GaussianSplatNode::SplatProxyOptions opts;
+    if (!ev::isObject(obj)) return opts;
+    const ev::Persistent root(obj);
+    if (Value v = ev::getProperty(root.get(), "resolution"); ev::isNumber(v)) {
+        opts.resolution = std::clamp(static_cast<int>(ev::toDouble(v)), 16, 192);
+    }
+    if (Value v = ev::getProperty(root.get(), "isoLevel"); ev::isNumber(v)) {
+        opts.isoLevel = static_cast<float>(ev::toDouble(v));
+    }
+    if (Value v = ev::getProperty(root.get(), "minOpacity"); ev::isNumber(v)) {
+        opts.minOpacity = static_cast<float>(ev::toDouble(v));
+    }
+    if (Value v = ev::getProperty(root.get(), "paddingCells"); ev::isNumber(v)) {
+        opts.paddingCells = static_cast<float>(ev::toDouble(v));
+    }
+    if (Value v = ev::getProperty(root.get(), "method"); ev::isString(v)) {
+        opts.marchingCubes = (ev::toUtf8(v) == "marchingCubes");
+    } else if (Value v2 = ev::getProperty(root.get(), "marchingCubes"); !ev::isUndefined(v2) && !ev::isNull(v2)) {
+        opts.marchingCubes = ev::toBool(v2);
+    }
+    return opts;
+}
+
 Value nodeSetSplatBuffer(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
@@ -193,19 +257,11 @@ Value nodeSetSplatBuffer(Value self, std::span<const Value> args) {
         sn->clearExternalSplatBuffer();
         return self;
     }
-    std::shared_ptr<render::ComputeBuffer> cb = computeBufferOf(args[0]);
     size_t inferredCount = 0;
+    std::string err;
+    std::shared_ptr<render::ComputeBuffer> cb = resolveSplatBufferArg(args[0], inferredCount, err);
     if (!cb) {
-        if (auto* t = brotensor::api::getTensorFromHandle(args[0])) {
-            cb = lookupSharedComputeBufferForTensor(*t);
-            if (cb && t->cols == 16 && t->rows > 0) {
-                inferredCount = static_cast<size_t>(t->rows);
-            }
-        }
-    }
-    if (!cb) {
-        return ev::throwTypeError(
-            "setSplatBuffer: expected a KernelBuffer or zero-copy shared (N, 16) GpuTensor from bro.tensor.createSharedBuffer");
+        return ev::throwTypeError("setSplatBuffer: " + err);
     }
     size_t count = inferredCount;
     if (args.size() >= 2 && ev::isNumber(args[1])) {
@@ -238,6 +294,76 @@ Value nodeClearSplatBuffer(Value self, std::span<const Value>) {
     auto* n = unwrapSceneNode(self);
     if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
     static_cast<scene::GaussianSplatNode*>(n)->clearExternalSplatBuffer();
+    return self;
+}
+
+Value nodeExtractProxyMesh(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) {
+        return ev::throwTypeError("extractProxyMesh: node is not a GaussianSplat");
+    }
+    auto* sn = static_cast<scene::GaussianSplatNode*>(n);
+    const Value optsV = args.empty() ? ev::undefined() : args[0];
+    const auto opts = parseSplatProxyOpts(optsV);
+    bool install = true;
+    if (ev::isObject(optsV)) {
+        Value iv = ev::getProperty(optsV, "install");
+        if (!ev::isUndefined(iv) && !ev::isNull(iv)) install = ev::toBool(iv);
+    }
+    bromesh::MeshData mesh = sn->extractProxyMesh(engineCompute(), opts);
+    if (install) {
+        bromesh::MeshData copy = mesh;
+        sn->setProxyMesh(std::move(copy));
+    }
+    return bromesh::api::makeMeshValue(std::move(mesh));
+}
+
+Value nodeSetRaytraceProxy(Value self, std::span<const Value> args) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    auto* sn = static_cast<scene::GaussianSplatNode*>(n);
+    if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
+        sn->setRaytraceProxy(false);
+        return self;
+    }
+    if (ev::isBool(args[0])) {
+        const bool en = ev::toBool(args[0]);
+        if (en && sn->proxyMesh().empty()) {
+            sn->setProxyMesh(sn->extractProxyMesh(engineCompute()));
+        }
+        sn->setRaytraceProxy(en);
+        return self;
+    }
+    if (ev::isObject(args[0])) {
+        const ev::Persistent root(args[0]);
+        if (const bromesh::MeshData* customMesh = bromesh::api::meshDataOf(root.get())) {
+            bromesh::MeshData copy = *customMesh;
+            sn->setProxyMesh(std::move(copy));
+            sn->setRaytraceProxy(true);
+            return self;
+        }
+        const auto opts = parseSplatProxyOpts(root.get());
+        if (Value csV = ev::getProperty(root.get(), "castsShadow"); !ev::isUndefined(csV) && !ev::isNull(csV)) {
+            sn->setCastsShadow(ev::toBool(csV));
+        }
+        bool rebuild = true;
+        if (Value rbV = ev::getProperty(root.get(), "rebuild"); !ev::isUndefined(rbV) && !ev::isNull(rbV)) {
+            rebuild = ev::toBool(rbV);
+        }
+        if (rebuild || sn->proxyMesh().empty()) {
+            sn->setProxyMesh(sn->extractProxyMesh(engineCompute(), opts));
+        }
+        sn->setRaytraceProxy(true);
+        return self;
+    }
+    sn->setRaytraceProxy(ev::toBool(args[0]));
+    return self;
+}
+
+Value nodeClearRaytraceProxy(Value self, std::span<const Value>) {
+    auto* n = unwrapSceneNode(self);
+    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    static_cast<scene::GaussianSplatNode*>(n)->clearProxyMesh();
     return self;
 }
 
@@ -684,6 +810,9 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setCloud", 1, nodeSetCloud);
     sn.rawMethod("setSplatBuffer", 3, nodeSetSplatBuffer);
     sn.rawMethod("clearSplatBuffer", 0, nodeClearSplatBuffer);
+    sn.rawMethod("extractProxyMesh", 1, nodeExtractProxyMesh);
+    sn.rawMethod("setRaytraceProxy", 1, nodeSetRaytraceProxy);
+    sn.rawMethod("clearRaytraceProxy", 0, nodeClearRaytraceProxy);
 
     // worldAnchor
     sn.rawProp("worldAnchor",

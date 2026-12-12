@@ -2,7 +2,9 @@
 
 #include "scene/scene_node.h"
 #include <bromath/aabb.h>
+#include <bromesh/analysis/bvh.h>
 #include <bromesh/gaussian_splat.h>
+#include <bromesh/mesh_data.h>
 
 #include <cstdint>
 #include <memory>
@@ -11,6 +13,7 @@
 
 namespace bro::render {
 class ComputeBuffer;
+class VulkanCompute;
 }
 
 namespace bro::scene {
@@ -26,6 +29,14 @@ namespace bro::scene {
 /// draws with its own pipeline (distinct from the mesh/instanced ones) in a
 /// dedicated splat pass (pass_gaussian_splat) with depth-test on,
 /// depth-write off, and premultiplied-over blending.
+struct SplatProxyOptions {
+    int resolution = 64;
+    float isoLevel = 0.20f;
+    bool marchingCubes = false;
+    float minOpacity = 0.02f;
+    float paddingCells = 2.0f;
+};
+
 class GaussianSplatNode : public SceneNode {
 public:
     explicit GaussianSplatNode(const std::string& name = "");
@@ -65,6 +76,25 @@ public:
     /// with the sigmas.
     float maxSigma() const { return maxSigma_; }
 
+    // --- Solid watertight proxy mesh (for hardware RT, shadows, Box3D, acoustics, NavMesh) ---
+    using SplatProxyOptions = bro::scene::SplatProxyOptions;
+
+    /// Evaluate the anisotropic 3D Gaussian density + RGB field (on GPU via
+    /// `gaussian_splat_density.bk` when `externalSplatBuffer_` and `compute` are
+    /// present, else on CPU) and extract a closed vertex-colored `MeshData`.
+    bromesh::MeshData extractProxyMesh(render::VulkanCompute* compute,
+                                       const SplatProxyOptions& opts = {}) const;
+    void setProxyMesh(bromesh::MeshData&& mesh);
+    void clearProxyMesh();
+    const bromesh::MeshData& proxyMesh() const { return proxyMesh_; }
+    const bromath::AABB3& proxyBounds() const { return proxyBounds_; }
+    const bromesh::MeshBVH& proxyBvh() const;
+    uint64_t proxyMeshGeneration() const { return proxyMeshGen_; }
+    void setRaytraceProxy(bool enabled);
+    bool raytraceProxy() const { return raytraceProxy_; }
+    void setCastsShadow(bool enabled) { castsShadow_ = enabled; }
+    bool castsShadow() const { return castsShadow_; }
+
 
     const std::vector<float>& instanceData() const { return instanceData_; }
     bool needsResort(const float* view16, const float eye[3],
@@ -95,6 +125,15 @@ private:
     float lastFwd_[3] = {0, 0, 0};
     float lastModel_[16] = {0};
     bool sorted_ = false;
+
+    // Cached solid proxy mesh + BVH for RT / shadows / CPU raycast / physics / NavMesh.
+    bromesh::MeshData proxyMesh_;
+    bromath::AABB3 proxyBounds_{};
+    mutable std::unique_ptr<bromesh::MeshBVH> proxyBvh_;
+    mutable bool proxyBvhDirty_ = false;
+    uint64_t proxyMeshGen_ = 1;
+    bool raytraceProxy_ = false;
+    bool castsShadow_ = true;
 };
 
 } // namespace bro::scene

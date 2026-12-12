@@ -33,4 +33,34 @@ class GaussianSplatNodeGpuExtensions {
    * @returns {this}
    */
   clearSplatBuffer() {}
+
+  /**
+   * Evaluate the node's anisotropic 3D Gaussian density & RGB field (on GPU via
+   * `gaussian_splat_density.bk` when an external GPU buffer is bound, else on CPU)
+   * and extract a closed vertex-colored `Mesh` via Surface Nets (default) or
+   * Marching Cubes (`method: 'marchingCubes'`). Caches the proxy mesh on the node
+   * unless `opts.install === false`.
+   *
+   * @param {{resolution?: number, isoLevel?: number, minOpacity?: number, paddingCells?: number, method?: 'surfaceNets'|'marchingCubes', install?: boolean}} [opts]
+   * @returns {Mesh}
+   */
+  extractProxyMesh(opts) {}
+
+  /**
+   * Enable or disable an invisible solid proxy mesh for hardware RT (`SceneRayWorld`
+   * raycast, RT GI with vertex colors, RT reflections, RT shadows), raster shadows,
+   * CPU raycasts, and `WorldAcoustics`, while preserving EWA Gaussian splatting as
+   * the primary camera visual. Passing `true` or an options object auto-extracts the
+   * proxy mesh when needed; passing a `Mesh` installs that mesh directly.
+   *
+   * @param {boolean|Mesh|{resolution?: number, isoLevel?: number, minOpacity?: number, method?: 'surfaceNets'|'marchingCubes', castsShadow?: boolean, rebuild?: boolean}} enabledOrOpts
+   * @returns {this}
+   */
+  setRaytraceProxy(enabledOrOpts) {}
+
+  /**
+   * Clear any cached solid proxy mesh and disable raytrace/shadow proxying.
+   * @returns {this}
+   */
+  clearRaytraceProxy() {}
 }

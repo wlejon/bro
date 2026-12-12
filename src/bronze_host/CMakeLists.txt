@@ -190,6 +190,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dynamics_bridges.cpp
     native_dynamics_colliders.cpp
     native_dynamics_voxels.cpp
+    native_dynamics_splats.cpp
     native_dynamics_frames.cpp
     native_dynamics_field_sources.cpp
     native_dynamics_field_queries.cpp

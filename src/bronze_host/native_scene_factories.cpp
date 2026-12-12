@@ -4,6 +4,7 @@
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_rooted.h"
 #include "bronze_host/host_shared_tensor.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 #include "bronze_host/host_values.h"
 #include "render/vulkan_compute.h"
 #include "scene/animation_player.h"
@@ -791,14 +792,38 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
             std::shared_ptr<render::ComputeBuffer> cb = computeBufferOf(bufRoot);
             size_t inferredCount = 0;
             if (!cb) {
-                if (auto* t = brotensor::api::getTensorFromHandle(bufRoot)) {
+                brotensor::Tensor* t = brotensor::api::getTensorFromHandle(bufRoot);
+                if (!t) {
+                    if (auto innerCb = computeBufferOf(ev::getProperty(bufRoot, "buffer"))) {
+                        cb = std::move(innerCb);
+                        if (auto* st = brotensor::api::getTensorFromHandle(ev::getProperty(bufRoot, "tensor"))) {
+                            if (st->cols == 16 && st->rows > 0) inferredCount = static_cast<size_t>(st->rows);
+                        }
+                    } else {
+                        t = brotensor::api::getTensorFromHandle(ev::getProperty(bufRoot, "tensor"));
+                    }
+                }
+                if (!cb && t && t->cols == 16 && t->rows > 0 && t->dtype == brotensor::Dtype::FP32) {
+                    inferredCount = static_cast<size_t>(t->rows);
                     cb = lookupSharedComputeBufferForTensor(*t);
-                    if (cb && t->cols == 16 && t->rows > 0) inferredCount = static_cast<size_t>(t->rows);
+                    if (!cb) {
+                        auto* comp = engineCompute();
+                        auto* vkCtx = engineVulkanContext();
+                        std::string err;
+                        const size_t nbytes = static_cast<size_t>(t->rows) * 16u * sizeof(float);
+                        if (comp && vkCtx) {
+                            cb = comp->createBuffer(nbytes, &err);
+                            if (cb) {
+                                comp->flush();
+                                if (!copyTensorToComputeBuffer(vkCtx, *t, *cb, 0, nbytes, &err)) cb.reset();
+                            }
+                        }
+                    }
                 }
             }
             if (!cb) {
                 return ev::throwTypeError(
-                    "createGaussianSplat: buffer must be a KernelBuffer or zero-copy shared (N, 16) GpuTensor");
+                    "createGaussianSplat: buffer must be a KernelBuffer, SharedBuffer, or (N, 16) FP32 GpuTensor");
             }
             size_t count = inferredCount;
             if (Value cntV = ev::getProperty(opts, "count"); ev::isNumber(cntV)) {

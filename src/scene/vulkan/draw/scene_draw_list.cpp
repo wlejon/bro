@@ -1,11 +1,14 @@
 #include "scene/vulkan/draw/scene_draw_list.h"
 
+#include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_view.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace bro::scene::vk {
 
@@ -71,6 +74,37 @@ void buildDrawLists(SceneFrame& frame) {
         if (drawsContent(frame, *node)) frame.drewContent = true;
 
         const SceneNode::Type type = node->type();
+        if (type == SceneNode::Type::GaussianSplat) {
+            auto* splat = static_cast<GaussianSplatNode*>(node);
+            if (splat->raytraceProxy() && !splat->proxyMesh().empty()) {
+                const GpuMesh* gm = frame.gpu.resources.mesh(
+                    splat->id(), 0, splat->proxyMeshGeneration(), splat->proxyMesh());
+                if (gm && gm->vertices.buffer != VK_NULL_HANDLE && gm->indices.buffer != VK_NULL_HANDLE &&
+                    gm->indexCount > 0) {
+                    MeshDraw draw;
+                    draw.kind = MeshKind::Static;
+                    draw.nodeId = splat->id();
+                    draw.vertices = gm->vertices.buffer;
+                    draw.indices = gm->indices.buffer;
+                    draw.indexCount = gm->indexCount;
+                    draw.vertexCount = gm->vertexCount;
+                    draw.raytraceOnly = true;
+                    draw.castsShadow = splat->castsShadow();
+                    draw.probed = false;
+                    const bromath::Mat4 rel = eyeRelative(splat->worldMatrix(), frame.view.eye);
+                    std::memcpy(draw.push.model, rel.data, sizeof(draw.push.model));
+                    draw.push.baseColor[0] = 1.0f; draw.push.baseColor[1] = 1.0f;
+                    draw.push.baseColor[2] = 1.0f; draw.push.baseColor[3] = 1.0f;
+                    const uint32_t vcFlag = splat->proxyMesh().hasColors() ? mesh_flags::vertexColor(1) : 0u;
+                    draw.push.pbrParams[0] = 0.0f; draw.push.pbrParams[1] = 0.75f;
+                    draw.push.pbrParams[2] = 0.0f; draw.push.pbrParams[3] = static_cast<float>(vcFlag);
+                    const auto bounds = frame.renderer.nodeWorldBounds(node);
+                    placeDraw(frame, node, bounds, draw);
+                    lists.meshes.push_back(draw);
+                }
+            }
+            continue;
+        }
         if (type != SceneNode::Type::Mesh && type != SceneNode::Type::InstancedMesh) {
             continue;
         }
@@ -131,7 +165,7 @@ void buildDrawLists(SceneFrame& frame) {
         placeDraw(frame, node, bounds, draw);
         const auto index = static_cast<uint32_t>(lists.meshes.size());
         lists.meshes.push_back(draw);
-        if (culled || draw.shadowOnly) continue;
+        if (culled || draw.shadowOnly || draw.raytraceOnly) continue;
         const bool fleeting = frame.temporal && (type == SceneNode::Type::Mesh ? static_cast<MeshNode*>(node)->fleeting()
                                                      : static_cast<InstancedMeshNode*>(node)->fleeting());
         (overlay ? lists.overlay : !draw.translucent ? lists.opaque : fleeting ? lists.fleeting : lists.translucent)

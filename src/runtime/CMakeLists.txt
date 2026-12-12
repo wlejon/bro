@@ -61,7 +61,9 @@ set(_bro_engine_archives
     bro_canvas bro_glsl bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
-    bro_video bro_eye bro_webp bro_avif broimage brodbus brotensor_core bromesh brass)
+    bro_video bro_eye bro_webp bro_avif broimage brodbus
+    brotensor_core brotensor_cpu brotensor_vulkan brotensor_cuda brotensor_metal brotensor_api
+    bromesh brass)
 if(NOT BRO_SHARED_PACKS)
     list(APPEND _bro_optional_core_archives bro_net bro_steam brosoundml brolm)
 endif()
@@ -100,6 +102,17 @@ else()
         libRecast.a libDetour.a libDetourTileCache.a
         libstb_image.a libbasisu_transcoder.a
         libpar_shapes.a libtinygltf.a libvhacd.a libxatlas.a libmanifold_lib.a libopenfbx.a)
+    if(BRO_SHARED_PACKS AND NOT WIN32 AND TARGET brotensor)
+        # libbro.so whole-archives every brotensor_* backend archive above; strip
+        # WHOLE_ARCHIVE from brotensor's INTERFACE_LINK_LIBRARIES so sidecar packs
+        # (lm, soundml, vision, diffusion) resolve brotensor::* from libbro.so
+        # instead of embedding duplicate Allocator / VulkanInteropRegistrar copies.
+        get_target_property(_bt_if_libs brotensor INTERFACE_LINK_LIBRARIES)
+        if(_bt_if_libs)
+            string(REGEX REPLACE "\\$<LINK_LIBRARY:WHOLE_ARCHIVE,(brotensor_[a-z0-9_]+)>" "\\1" _bt_if_libs "${_bt_if_libs}")
+            set_target_properties(brotensor PROPERTIES INTERFACE_LINK_LIBRARIES "${_bt_if_libs}")
+        endif()
+    endif()
     if(BRO_SHARED_PACKS AND TARGET brokit_runtime)
         # brokit_runtime hides all of libbrass.a via --exclude-libs so plain-C
         # brass_* coroutine/EH ABI symbols never interpose over

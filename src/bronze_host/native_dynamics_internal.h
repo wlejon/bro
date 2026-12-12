@@ -222,6 +222,10 @@ struct HostDynamicsWorld {
     bronze::embed::Value syncVoxelWorld(bronze::embed::Value source,
                                         std::optional<bronze::embed::Value> options);
     int32_t removeVoxelWorld(std::optional<bronze::embed::Value> source);
+    // Solid proxy mesh colliders for GaussianSplatNode (native_dynamics_splats.cpp).
+    bronze::embed::Value syncGaussianSplat(bronze::embed::Value source,
+                                           std::optional<bronze::embed::Value> options);
+    int32_t removeGaussianSplat(std::optional<bronze::embed::Value> source);
     bool updateHeightField(int32_t body, bronze::embed::Value o);
     // 360 fps non-blocking snapshot queries & Tier-2/Tier-3 city-scale bridges (native_dynamics_scale.cpp).
     bronze::embed::Value snapshotStatsGet();

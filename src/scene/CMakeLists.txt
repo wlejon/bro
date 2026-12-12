@@ -75,6 +75,7 @@ embed_vk_shader(draw/billboard.bk               kBkBillboardSrc)
 embed_vk_shader(draw/decal.bk                   kBkDecalSrc)
 embed_vk_shader(draw/gaussian_splat.bk          kBkGaussianSplatSrc)
 embed_vk_shader(draw/gaussian_splat_sort.bk     kBkGaussianSplatSortSrc)
+embed_vk_shader(draw/gaussian_splat_density.bk  kBkGaussianSplatDensitySrc)
 embed_vk_shader(draw/particles.bk               kBkParticlesSrc)
 embed_vk_shader(draw/volume.bk                  kBkVolumeSrc)
 embed_vk_shader(draw/volume_main.bk             kBkVolumeMainSrc)
@@ -113,6 +114,7 @@ add_library(bro_scene STATIC
     nodes/instance_blocks.cpp
     nodes/instanced_mesh_node.cpp
     nodes/gaussian_splat_node.cpp
+    nodes/gaussian_splat_node_proxy.cpp
     nodes/html_node.cpp
     nodes/light_node.cpp
     nodes/particle_node.cpp

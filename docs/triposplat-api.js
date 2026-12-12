@@ -191,6 +191,21 @@ class TripoSplatPipeline {
   /** Alias of exportSplat(path). @param {string} path @returns {true} */
   saveSplat(path) {}
 
+  /**
+   * Decode directly into a GPU-resident canonical `(N, 16)` FP32 `GpuTensor`
+   * (`[center.xyz, opacity, scale.xyz, 0, quat.xyzw, color.rgb, 0]`) with zero
+   * host download of decoder features. When `bro` is the host on GPU, allocates
+   * a zero-copy shared Vulkan/engine VRAM buffer so the returned tensor binds
+   * directly to `GaussianSplatNode.setSplatBuffer` and `DiffTape.splatRender`.
+   * Pass `opts.out` to write in-place into an existing `(N, 16)` FP32 `GpuTensor`
+   * or `SharedBuffer`.
+   *
+   * @param {string|ImageData|object} image
+   * @param {{steps?: number, guidanceScale?: number, shift?: number, seed?: number, numGaussians?: number, removeBackground?: boolean, sceneSpace?: boolean, out?: object}} [opts]
+   * @returns {GpuTensor|{cancelled: true}}
+   */
+  generateTensor(image, opts) {}
+
   /** Cancel an in-flight generate() on this pipeline. */
   cancel() {}
 }
@@ -271,6 +286,18 @@ bro.triposplat.exportPLY = function(splats, path) {};
  * @returns {true}
  */
 bro.triposplat.exportSplat = function(splats, path) {};
+
+/**
+ * Pack any `SplatCloud` object (`{ positions, scales?, rotations?, opacities?, sh?, colors?, shDegree? }`)
+ * into a canonical `(N, 16)` FP32 `GpuTensor` (`[center.xyz, opacity, scale.xyz, 0, quat.xyzw, color.rgb, 0]`)
+ * allocated on zero-copy shared VRAM when running on GPU under `bro`.
+ * Evaluates linear RGB `max(0, C0 * sh_dc + 0.5)` when `sh` is provided.
+ *
+ * @param {SplatCloud} splats
+ * @param {{out?: object, device?: string, rotateToScene?: boolean}} [opts]
+ * @returns {GpuTensor}
+ */
+bro.triposplat.cloudToTensor = function(splats, opts) {};
 
 /**
  * The TripoSplatPipeline class object — for `instanceof`. Not constructible

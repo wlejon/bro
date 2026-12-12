@@ -2,6 +2,7 @@
 #include "engine/audio_dynamics_bridge.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/scene_audio_sync.h"
+#include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
@@ -200,6 +201,28 @@ void raycastSceneNode(scene::SceneNode* node,
             bestNormal[2] = vh.normal[2];
             bestTransmission = vh.transmission;
             anyHit = true;
+        }
+    } else if (node->type() == scene::SceneNode::Type::GaussianSplat) {
+        auto* sn = static_cast<scene::GaussianSplatNode*>(node);
+        if (sn->raytraceProxy() && !sn->proxyMesh().empty()) {
+            const bromath::Mat4& wm = sn->worldMatrix();
+            const bromath::Mat4 inv = bromath::minverse(wm);
+            const bromath::Vec3 lo = bromath::mtransformPoint(inv, o);
+            bromath::Vec3 ld = bromath::mtransformDir(inv, d);
+            const float ldLen = bromath::vlen(ld);
+            if (ldLen > 1e-6f) {
+                ld = ld * (1.0f / ldLen);
+                const auto hit = sn->proxyBvh().raycast(sn->proxyMesh(), &lo.x, &ld.x, bestDist * ldLen);
+                if (hit.hit && hit.distance / ldLen > 1e-3f && hit.distance / ldLen < bestDist) {
+                    bestDist = hit.distance / ldLen;
+                    bromath::Vec3 wn = bromath::mtransformDir(wm, {hit.normal[0], hit.normal[1], hit.normal[2]});
+                    const float nlen = bromath::vlen(wn);
+                    if (nlen > 1e-5f) wn = wn * (1.0f / nlen);
+                    bestNormal[0] = wn.x; bestNormal[1] = wn.y; bestNormal[2] = wn.z;
+                    bestTransmission = 0.0f;
+                    anyHit = true;
+                }
+            }
         }
     }
     for (auto* child : node->children()) {

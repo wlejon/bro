@@ -8,6 +8,7 @@
 #include "dynamics/world.h"
 #include "engine/engine.h"
 #include "engine/navmesh_subsystem.h"
+#include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
@@ -174,6 +175,14 @@ bool collectNavGeometry(bronze::Value rootValIn, std::vector<float>& xyz,
                         bromesh::MeshData voxMesh;
                         vw->extractBoundaryMesh(hasBounds ? &bounds : nullptr, maxSceneTris - sceneTrisAdded, voxMesh);
                         appendMeshWorld(voxMesh, bromath::midentity(), true);
+                    }
+                } else if (node->type() == scene::SceneNode::Type::GaussianSplat) {
+                    auto* sn = static_cast<scene::GaussianSplatNode*>(node);
+                    if (!sn->proxyMesh().empty()) {
+                        const bromath::Mat4 wm = sn->worldMatrix();
+                        if (!hasBounds || bromath::aintersects(bromath::atransform(sn->proxyBounds(), wm), bounds)) {
+                            appendMeshWorld(sn->proxyMesh(), wm, false);
+                        }
                     }
                 } else if (node->type() == scene::SceneNode::Type::Mesh) {
                     auto* mn = static_cast<scene::MeshNode*>(node);

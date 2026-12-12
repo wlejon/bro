@@ -583,6 +583,8 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::applyImpulsesBatch>("applyImpulsesBatch")
         .method<&W::syncVoxelWorld>("syncVoxelWorld")
         .method<&W::removeVoxelWorld>("removeVoxelWorld")
+        .method<&W::syncGaussianSplat>("syncGaussianSplat")
+        .method<&W::removeGaussianSplat>("removeGaussianSplat")
         .method<&W::updateHeightField>("updateHeightField")
         .prop<&W::snapshotStatsGet>("snapshotStats")
         .method<&W::poseSnapshot>("poseSnapshot")

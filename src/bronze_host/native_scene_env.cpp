@@ -7,6 +7,7 @@
 #include "bronze_host/host_values.h"
 #include "engine/engine.h"
 #include "scene/debug_views.h"
+#include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/voxel_world_node.h"
 #include "engine/scene_audio_sync.h"
 #include "util/asset_path.h"
@@ -734,6 +735,15 @@ Value sgRaycast(Value self, std::span<const Value> a) {
                 closestWorldNormal = {vh.normal[0], vh.normal[1], vh.normal[2]};
                 closestNode = vw;
                 closestInstance = -1;
+            }
+        } else if (node->type() == scene::SceneNode::Type::GaussianSplat) {
+            auto* sn = static_cast<scene::GaussianSplatNode*>(node);
+            if (sn->raytraceProxy() && !sn->proxyMesh().empty()) {
+                auto bvhOf = [&]() -> const bromesh::MeshBVH& { return sn->proxyBvh(); };
+                if (tryMesh(pickFrameOf(node->worldMatrix()), sn->proxyMesh(), sn->proxyBounds(), bvhOf)) {
+                    closestNode = sn;
+                    closestInstance = -1;
+                }
             }
         }
     });

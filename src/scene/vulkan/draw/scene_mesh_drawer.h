@@ -248,6 +248,10 @@ struct MeshDraw {
     bool castsShadow = false;
     /// Drawn by the shadow passes alone: in no colour list, no probe face.
     bool shadowOnly = false;
+    /// Invisible to primary camera color rasterization, but visible in SceneRayWorld
+    /// (kMaskVisible + optional kMaskShadowCaster) and raster shadow passes (e.g.
+    /// solid proxy meshes for GaussianSplatNode).
+    bool raytraceOnly = false;
     /// In probe faces at all (MeshNode::probed).
     bool probed = true;
     /// How it casts (SceneRenderer::shadowMotion): in the cached depth, in

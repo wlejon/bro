@@ -328,6 +328,28 @@ class World {
     applyImpulsesBatch(source, options) {}
 
     /**
+     * Generation-tracked rigid-body collider sync for one `GaussianSplatNode` or all
+     * `GaussianSplatNode`s in a `SceneGraph`. Auto-extracts a watertight Surface Nets /
+     * Marching Cubes proxy mesh when needed and installs a static trimesh (`mass: 0`)
+     * or dynamic convex hull (`dynamic: true` / `mass > 0`) carrying `material` for
+     * `bro.audio.bindWorld(world)` impact/scrape/roll synthesis.
+     *
+     * @param {SceneNode|SceneGraph} splatNodeOrScene
+     * @param {{resolution?: number, isoLevel?: number, minOpacity?: number, method?: 'surfaceNets'|'marchingCubes', friction?: number, restitution?: number, mass?: number, hull?: boolean, dynamic?: boolean, material?: string, layers?: number, mask?: number, force?: boolean}} [options]
+     * @returns {{updated: number, unchanged: number, activeBodies: number, triangles: number, bodies: Int32Array}}
+     */
+    syncGaussianSplat(splatNodeOrScene, options) {}
+
+    /**
+     * Remove synced Gaussian splat colliders for a `GaussianSplatNode`, `SceneGraph`,
+     * or all synced splat colliders when omitted.
+     *
+     * @param {SceneNode|SceneGraph|null} [splatNodeOrScene]
+     * @returns {number} removed collider count
+     */
+    removeGaussianSplat(splatNodeOrScene) {}
+
+    /**
      * Replaces the height grid of an existing `addHeightField` body in place (preserving its body id,
      * filter layers/mask, friction, and restitution, and waking overlapping dynamic bodies).
      * `heights` may be a `Float32Array`, `Float64Array`, number array, or `KernelBuffer` (any residency).

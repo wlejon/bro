@@ -990,6 +990,7 @@ declare namespace bro {
   };
   export const triposplat: {
     cancel: any;
+    cloudToTensor: any;
     exportPLY: any;
     exportSplat: any;
     init: any;
@@ -1937,7 +1938,10 @@ declare class GamepadHapticActuator {
 }
 declare class GaussianSplatNodeGpuExtensions {
   constructor(...args: any[]);
+  clearRaytraceProxy(...args: any[]): any;
   clearSplatBuffer(...args: any[]): any;
+  extractProxyMesh(...args: any[]): any;
+  setRaytraceProxy(...args: any[]): any;
   setSplatBuffer(...args: any[]): any;
   [key: string]: any;
 }
@@ -3359,6 +3363,7 @@ declare class TripoSplatPipeline {
   exportPLY(...args: any[]): any;
   exportSplat(...args: any[]): any;
   generate(...args: any[]): any;
+  generateTensor(...args: any[]): any;
   imageTo3D(...args: any[]): any;
   savePly(...args: any[]): any;
   saveSplat(...args: any[]): any;
@@ -3679,6 +3684,7 @@ declare class World {
   raycastBatchSnapshot(...args: any[]): any;
   raycastSnapshot(...args: any[]): any;
   removeBody(...args: any[]): any;
+  removeGaussianSplat(...args: any[]): any;
   removeGravityZone(...args: any[]): any;
   removeJoint(...args: any[]): any;
   removeVoxelWorld(...args: any[]): any;
@@ -3702,6 +3708,7 @@ declare class World {
   stepAsync(...args: any[]): any;
   stepping(...args: any[]): any;
   syncColliders(...args: any[]): any;
+  syncGaussianSplat(...args: any[]): any;
   syncInstances(...args: any[]): any;
   syncVoxelWorld(...args: any[]): any;
   touched(...args: any[]): any;
