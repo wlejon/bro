@@ -118,6 +118,21 @@ bool isInlineDisplay(dom::Element* el) {
     return it != style.end() && it->second == "inline";
 }
 
+// offsetWidth / offsetHeight: the border box as laid out — CSSOM's layout
+// size, which no transform (its own or an ancestor's: a scaled panel)
+// changes, where getBoundingClientRect shows the transformed extent. An inline
+// box's is the union of its fragments; display:none's is 0.
+double offsetSize(dom::Element* el, bool width) {
+    if (isInlineDisplay(el)) {
+        const auto r = borderBoxOf(el);
+        return width ? r.width : r.height;
+    }
+    const auto r = borderBoxOf(el);   // 0 for display:none (no box)
+    if (r.width <= 0.0f && r.height <= 0.0f) return 0.0;
+    const auto& b = laidOutBox(el);
+    return width ? b.fullWidth() : b.fullHeight();
+}
+
 // The `width`/`height` CONTENT attributes, which <canvas> and <img> carry and
 // which geometry falls back to when layout has produced no box yet —
 // a canvas measured before its first frame still has to report its size.
@@ -331,14 +346,14 @@ void decorateElementGeometry(ObjectBuilder& b) {
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
                    if (!st) return ev::undefined();
-                   return ev::fromDouble(st->el ? borderBoxOf(st->el).width : 0.0);
+                   return ev::fromDouble(st->el ? offsetSize(st->el, true) : 0.0);
                },
                nullptr);
     b.accessor("offsetHeight",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
                    if (!st) return ev::undefined();
-                   return ev::fromDouble(st->el ? borderBoxOf(st->el).height : 0.0);
+                   return ev::fromDouble(st->el ? offsetSize(st->el, false) : 0.0);
                },
                nullptr);
     b.accessor("offsetParent",

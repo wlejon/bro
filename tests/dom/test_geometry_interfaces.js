@@ -134,4 +134,15 @@ eq(M(s.createSVGMatrix().translate(1, 2)), '1,0,0,1,1,2', 'createSVGMatrix');
 const consolidated = document.getElementById('g').transform.baseVal.consolidate();
 eq(M(consolidated.matrix), '2,0,0,2,10,20', 'transform.baseVal.consolidate');
 
+// offsetWidth/offsetHeight are the layout size, which a transform (its own or
+// an ancestor's) does not change; getBoundingClientRect shows the transform.
+const scaled = document.createElement('div');
+scaled.style.cssText = 'position: absolute; left: 0; top: 0; transform: scale(2); transform-origin: 0 0';
+scaled.innerHTML = '<div id="inside" style="box-sizing: content-box; width: 100px; height: 40px; border: 5px solid red"></div>';
+document.body.appendChild(scaled);
+const inside = document.getElementById('inside');
+eq(`${inside.offsetWidth}x${inside.offsetHeight}`, '110x50', 'offset size ignores an ancestor scale');
+eq(`${inside.getBoundingClientRect().width}x${inside.getBoundingClientRect().height}`, '220x100', 'the client rect shows it');
+scaled.remove();
+
 console.log('test_geometry_interfaces: OK');
