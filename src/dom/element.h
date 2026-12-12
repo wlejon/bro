@@ -243,6 +243,13 @@ public:
     void markLayoutDirty() { layoutDirty_ = true; notePathDirty(false, true); }
     bool takeLayoutDirty() { bool d = layoutDirty_; layoutDirty_ = false; return d; }
 
+    // Where this element is hit moved without its geometry changing: a
+    // transform. Its layout node keeps its box, but the cached hit bounds of it
+    // and its ancestors (which fold the transform in) are dropped for the next
+    // pass to recompute, or a box scaled up is not hit outside its old area.
+    void markHitBoundsDirty() { hitBoundsDirty_ = true; notePathDirty(false, true); }
+    bool takeHitBoundsDirty() { bool d = hitBoundsDirty_; hitBoundsDirty_ = false; return d; }
+
     // A selector *input* on this element changed — class, id or an attribute —
     // so rules matching anywhere in its subtree (`.dark .btn`) may now match
     // differently and the whole subtree has to re-resolve. An inline-style write
@@ -768,6 +775,7 @@ private:
     bool isTemplateContent_ = false;
     bool dirty_ = false;
     bool layoutDirty_ = false;
+    bool hitBoundsDirty_ = false;
     bool selectorDirty_ = true;
     bool selfMatchDirty_ = false;
     bool hoverScopeDirty_ = false;

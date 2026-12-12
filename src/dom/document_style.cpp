@@ -757,6 +757,12 @@ void Document::resolveStylesRecursive(Element* elem,
         if (change.layoutAffecting) {
             layoutDirty_ = true;
             elem->markLayoutDirty();
+        } else if (!fullLayout_ && !elem->computedStyle().empty() &&
+                   hitTransformChanged(elem->computedStyle(), computed)) {
+            // Laid out as it was, hit where it now shows: the pass only
+            // recomputes this chain's hit bounds.
+            layoutDirty_ = true;
+            elem->markHitBoundsDirty();
         }
 
         // Nothing inherited moved ⇒ no descendant's computed style can differ,

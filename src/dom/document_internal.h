@@ -122,6 +122,20 @@ struct StyleChange {
 // tree is already queued for relayout (fullLayout_) — the diff would tell it
 // nothing. When false, `.layoutAffecting` stays false and its classification is
 // never run, and the walk short-circuits as soon as the inherited answer is in.
+// Did where the element is hit move, without its geometry changing? The
+// transform properties are paint-only, but hit testing folds them into its
+// cached bounds (see Element::markHitBoundsDirty).
+inline bool hitTransformChanged(const htmlayout::css::ComputedStyle& a,
+                                const htmlayout::css::ComputedStyle& b) {
+    static const char* kProps[] = {"transform", "transform-origin", "translate", "rotate", "scale"};
+    for (const char* k : kProps) {
+        auto ia = a.find(k), ib = b.find(k);
+        const bool ha = ia != a.end(), hb = ib != b.end();
+        if (ha != hb || (ha && ia->second != ib->second)) return true;
+    }
+    return false;
+}
+
 inline StyleChange classifyStyleChange(const htmlayout::css::ComputedStyle& a,
                                        const htmlayout::css::ComputedStyle& b,
                                        bool wantLayout) {

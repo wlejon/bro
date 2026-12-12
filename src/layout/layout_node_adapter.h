@@ -336,6 +336,11 @@ public:
         }
         if (elem_ && elem_->takeLayoutDirty())
             htmlayout::layout::markDirty(this);
+        // A transform moved where it is hit: its cached hit bounds, and every
+        // ancestor's that unions them, are recomputed by the coming pass.
+        if (elem_ && elem_->takeHitBoundsDirty())
+            for (htmlayout::layout::LayoutNode* n = this; n; n = n->parent())
+                n->box.hitBounds.width = -1.0f;
         // A widget-replaced element keeps its DOM children out of the layout
         // tree (see buildChildren), so no layout node exists to consume those
         // children's dirty flags. Rewriting an <option>'s label — or restyling
