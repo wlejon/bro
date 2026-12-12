@@ -82,10 +82,11 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
     for (uint32_t i = 3; i <= 5; ++i) bone.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
     boneLayout = bone.build(dev);
 
+    constexpr VkShaderStageFlags kVsFsCs = kVsFs | VK_SHADER_STAGE_COMPUTE_BIT;
     SceneVkDescriptorLayoutBuilder custom;
-    custom.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kVsFs);
+    custom.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kVsFsCs);
     for (uint32_t i = 1; i <= kCustomImages; ++i)
-        custom.addBinding(i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kVsFs);
+        custom.addBinding(i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, kVsFsCs);
     // A brokernel hook's (custom.bk): the four immutable samplers, one per
     // binding (10..13), then its storage buffers (14..23).
     using CS = CustomShaderInterface;
@@ -93,12 +94,12 @@ bool SceneDefaults::setup(SceneVkDevice& device, SceneVkAllocator& allocator) {
                   CS::kSamplerModes == 4 && CS::kKernelSamplersBinding == 10);
     const VkSampler kernelSamplers[CS::kSamplerModes] = {mipSampler, repeatSampler, repeatSSampler, nearestSampler};
     for (uint32_t i = 0; i < CS::kSamplerModes; ++i)
-        custom.addSamplers(CS::kKernelSamplersBinding + i, {kernelSamplers[i]}, kVsFs);
+        custom.addSamplers(CS::kKernelSamplersBinding + i, {kernelSamplers[i]}, kVsFsCs);
     for (uint32_t i = 0; i < CS::kMaxBuffers; ++i)
-        custom.addBinding(CS::kBuffersBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVsFs);
+        custom.addBinding(CS::kBuffersBinding + i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, kVsFsCs);
     static_assert(std::size(surfaceSamplers) == CS::kSurfaceSamplers);
     for (uint32_t i = 0; i < CS::kSurfaceSamplers; ++i)
-        custom.addSamplers(CS::kSurfaceSamplersBinding + i, {surfaceSamplers[i]}, kVsFs);
+        custom.addSamplers(CS::kSurfaceSamplersBinding + i, {surfaceSamplers[i]}, kVsFsCs);
     customLayout = custom.build(dev);
 
     SceneVkDescriptorLayoutBuilder empty;

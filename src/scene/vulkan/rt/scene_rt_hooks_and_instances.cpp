@@ -232,8 +232,8 @@ void SceneRayWorld::dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd,
 
 SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd,
                                                                 const MeshDraw& draw, const MeshNode& node,
-                                                                uint64_t frameIndex, bool& outBakesFragColor) {
-    outBakesFragColor = false;
+                                                                uint64_t frameIndex, HookBakeFlags& outFlags) {
+    outFlags = {};
     if (!bakeHookPipeLayout_ || !draw.custom || !draw.customSet) return nullptr;
     if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
     if (draw.vertexCount > 131072u) return nullptr;
@@ -266,6 +266,8 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
             return nullptr;
         }
         hp.bakesFragmentColor = baked.bakesFragmentColor;
+        hp.hasFragmentDiscard = baked.hasFragmentDiscard;
+        hp.usesVoxelCarve = baked.usesVoxelCarve;
     }
 
     const uint32_t triCount = draw.indexCount / 3u;
@@ -279,7 +281,9 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
                             entry.bakedEditGen == node.editGeneration();
     if (stillReuse) {
         entry.lastUsedFrame = frameIndex;
-        outBakesFragColor = entry.bakedFragColor;
+        outFlags.bakedFragColor = entry.bakedFragColor;
+        outFlags.hookCutout = entry.bakedHookCutout;
+        outFlags.voxelCarve = entry.bakedVoxelCarve;
         return &entry;
     }
 
@@ -404,7 +408,11 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     entry.bakedChangeGen = node.changeGeneration();
     entry.bakedEditGen = node.editGeneration();
     entry.bakedFragColor = hp.bakesFragmentColor;
-    outBakesFragColor = hp.bakesFragmentColor;
+    entry.bakedHookCutout = hp.hasFragmentDiscard;
+    entry.bakedVoxelCarve = hp.usesVoxelCarve;
+    outFlags.bakedFragColor = hp.bakesFragmentColor;
+    outFlags.hookCutout = hp.hasFragmentDiscard;
+    outFlags.voxelCarve = hp.usesVoxelCarve;
     return &entry;
 }
 

@@ -346,8 +346,23 @@ bool VoxelWorldNode::placeSubtree(uint32_t regionId, int ix, int iy, int iz,
         ix, iy, iz,
         childRef,
         isLeaf));
+    auto subtreeHasCarve = [&](uint32_t ref, bool leaf) -> bool {
+        if (ref == bromesh::kDagNullNode || (ref & bromesh::kDagAnimBit) != 0u) return false;
+        if (leaf) {
+            if (ref >= pool_.bricks().size()) return false;
+            const auto& b = pool_.bricks()[ref];
+            return b.carveLo != 0u || b.carveHi != 0u;
+        }
+        if (ref >= pool_.nodes().size()) return false;
+        const uint32_t m = pool_.nodes()[ref].masks;
+        return ((m >> 8u) & 0xFFu) != 0u || (((m >> 24u) & 0xFFu) & bromesh::kDagFlagUniformCarve) != 0u;
+    };
     float lo[3], hi[3];
-    if (pool_.solidBounds(childRef, isLeaf, lo, hi)) reg->growContent(ix, iy, iz, targetDepth, lo, hi);
+    if (pool_.solidBounds(childRef, isLeaf, lo, hi)) {
+        reg->growContent(ix, iy, iz, targetDepth, lo, hi);
+    } else if (subtreeHasCarve(childRef, isLeaf)) {
+        reg->growContent(ix, iy, iz, targetDepth);
+    }
     refreshCarveFlag(*reg);
     reg->generation = ++regionsGen_;
     bumpChangeGeneration();
@@ -364,6 +379,17 @@ bool VoxelWorldNode::placeSubtreesBatch(uint32_t regionId,
         reg->rootNode,
         static_cast<int>(targetDepth),
         copy));
+    auto subtreeHasCarve = [&](uint32_t ref, bool leaf) -> bool {
+        if (ref == bromesh::kDagNullNode || (ref & bromesh::kDagAnimBit) != 0u) return false;
+        if (leaf) {
+            if (ref >= pool_.bricks().size()) return false;
+            const auto& b = pool_.bricks()[ref];
+            return b.carveLo != 0u || b.carveHi != 0u;
+        }
+        if (ref >= pool_.nodes().size()) return false;
+        const uint32_t m = pool_.nodes()[ref].masks;
+        return ((m >> 8u) & 0xFFu) != 0u || (((m >> 24u) & 0xFFu) & bromesh::kDagFlagUniformCarve) != 0u;
+    };
     // What each placed subtree fills, found once a subtree (a batch places
     // one archetype many times).
     struct Fill { bool any; float lo[3], hi[3]; };
@@ -373,7 +399,14 @@ bool VoxelWorldNode::placeSubtreesBatch(uint32_t regionId,
         const uint64_t key = (static_cast<uint64_t>(p.childRef) << 1u) | (p.isLeaf ? 1u : 0u);
         auto [it, fresh] = fills.try_emplace(key);
         Fill& f = it->second;
-        if (fresh) f.any = pool_.solidBounds(p.childRef, p.isLeaf, f.lo, f.hi);
+        if (fresh) {
+            f.any = pool_.solidBounds(p.childRef, p.isLeaf, f.lo, f.hi);
+            if (!f.any && subtreeHasCarve(p.childRef, p.isLeaf)) {
+                f.any = true;
+                f.lo[0] = f.lo[1] = f.lo[2] = 0.0f;
+                f.hi[0] = f.hi[1] = f.hi[2] = 1.0f;
+            }
+        }
         if (f.any) reg->growContent(p.ix, p.iy, p.iz, targetDepth, f.lo, f.hi);
     }
     refreshCarveFlag(*reg);

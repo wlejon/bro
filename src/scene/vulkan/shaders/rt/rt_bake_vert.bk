@@ -46,6 +46,10 @@ fn rt_bake_static_tri(
     let n1 = normalize(vec3<f32>(v1a.w, v1b.x, v1b.y) + vec3<f32>(0.0, 1e-6, 0.0));
     let n2 = normalize(vec3<f32>(v2a.w, v2b.x, v2b.y) + vec3<f32>(0.0, 1e-6, 0.0));
     let avg_c = (v0c + v1c + v2c) * (1.0 / 3.0);
+    let a0 = (clamp(v0c.w, 0.0, 1.0) * 255.0 + 0.5) as u32;
+    let a1 = (clamp(v1c.w, 0.0, 1.0) * 255.0 + 0.5) as u32;
+    let a2 = (clamp(v2c.w, 0.0, 1.0) * 255.0 + 0.5) as u32;
+    let tri_alphas = a0 | (a1 << 8u) | (a2 << 16u);
 
     dst_tris[(push.dst_offset + tid) as i32] = rt_common::RtTri {
         n_uv0: vec4<u32>(
@@ -58,7 +62,7 @@ fn rt_bake_static_tri(
             rt_common::pack_uv16(v1b.zw),
             rt_common::pack_uv16(v2b.zw),
             rt_common::pack_rgba8(avg_c),
-            0u
+            tri_alphas
         ),
     };
 }

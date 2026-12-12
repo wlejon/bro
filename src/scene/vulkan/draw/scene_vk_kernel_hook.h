@@ -171,6 +171,8 @@ bool compileKernelShadowHook(ShadowCaster caster, ShadowCut cut, bool fragment, 
 struct KernelRtBakeHook {
     KernelHookStage stage;
     bool bakesFragmentColor = false;
+    bool hasFragmentDiscard = false;
+    bool usesVoxelCarve = false;
 };
 
 /// Compile a compute-stage RT BLAS baker for a custom `.bk` mesh hook module.

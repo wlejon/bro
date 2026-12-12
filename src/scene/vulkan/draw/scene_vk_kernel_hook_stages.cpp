@@ -471,7 +471,124 @@ bool compileKernelRtBakeHook(const std::string& module0, const std::string& file
         }
     }
 
+    auto isIdentChar = [](char c) -> bool {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    };
+    auto mentionsIdent = [&](const std::string& src, std::string_view ident) -> bool {
+        size_t i = 0;
+        const size_t n = src.size();
+        while (i < n) {
+            if (i + 1 < n && src[i] == '/' && src[i + 1] == '/') {
+                while (i < n && src[i] != '\n') ++i;
+                continue;
+            }
+            if (i + 1 < n && src[i] == '/' && src[i + 1] == '*') {
+                i += 2;
+                while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) ++i;
+                i = std::min(n, i + 2);
+                continue;
+            }
+            if (src[i] == '"') {
+                ++i;
+                while (i < n && src[i] != '"') {
+                    if (src[i] == '\\' && i + 1 < n) ++i;
+                    ++i;
+                }
+                if (i < n) ++i;
+                continue;
+            }
+            if (i + ident.size() <= n && src.compare(i, ident.size(), ident) == 0 &&
+                (i == 0 || !isIdentChar(src[i - 1])) &&
+                (i + ident.size() == n || !isIdentChar(src[i + ident.size()]))) {
+                return true;
+            }
+            ++i;
+        }
+        return false;
+    };
+    auto rewriteDiscardForCompute = [&](const std::string& src) -> std::string {
+        // Insert shared discard flag helpers right after leading comments / module / import decls.
+        size_t pos = 0;
+        const size_t n = src.size();
+        while (pos < n) {
+            while (pos < n && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\r' || src[pos] == '\n')) ++pos;
+            if (pos + 1 < n && src[pos] == '/' && src[pos + 1] == '/') {
+                while (pos < n && src[pos] != '\n') ++pos;
+                continue;
+            }
+            if (pos + 1 < n && src[pos] == '/' && src[pos + 1] == '*') {
+                pos += 2;
+                while (pos + 1 < n && !(src[pos] == '*' && src[pos + 1] == '/')) ++pos;
+                pos = std::min(n, pos + 2);
+                continue;
+            }
+            auto startsKw = [&](std::string_view kw) {
+                return pos + kw.size() <= n && src.compare(pos, kw.size(), kw) == 0 &&
+                       (pos + kw.size() == n || !isIdentChar(src[pos + kw.size()]));
+            };
+            if (startsKw("module") || startsKw("import")) {
+                while (pos < n && src[pos] != ';') ++pos;
+                if (pos < n) ++pos;
+                continue;
+            }
+            break;
+        }
+        const std::string helpers =
+            "\nshared var __rt_hook_discarded: array<u32, 64>;\n"
+            "pub fn __rt_clear_discard() { __rt_hook_discarded[local_index()] = 0u; }\n"
+            "pub fn __rt_was_discarded() -> bool { return __rt_hook_discarded[local_index()] != 0u; }\n"
+            "fn __rt_do_discard() { __rt_hook_discarded[local_index()] = 1u; }\n";
+        std::string withHelpers = src.substr(0, pos) + helpers + src.substr(pos);
+
+        // Replace identifier `discard_fragment` -> `__rt_do_discard` outside comments/strings.
+        std::string outStr;
+        outStr.reserve(withHelpers.size() + 32);
+        constexpr std::string_view kTarget = "discard_fragment";
+        size_t i = 0;
+        const size_t m = withHelpers.size();
+        while (i < m) {
+            if (i + 1 < m && withHelpers[i] == '/' && withHelpers[i + 1] == '/') {
+                const size_t s = i;
+                while (i < m && withHelpers[i] != '\n') ++i;
+                outStr.append(withHelpers, s, i - s);
+                continue;
+            }
+            if (i + 1 < m && withHelpers[i] == '/' && withHelpers[i + 1] == '*') {
+                const size_t s = i;
+                i += 2;
+                while (i + 1 < m && !(withHelpers[i] == '*' && withHelpers[i + 1] == '/')) ++i;
+                i = std::min(m, i + 2);
+                outStr.append(withHelpers, s, i - s);
+                continue;
+            }
+            if (withHelpers[i] == '"') {
+                const size_t s = i++;
+                while (i < m && withHelpers[i] != '"') {
+                    if (withHelpers[i] == '\\' && i + 1 < m) ++i;
+                    ++i;
+                }
+                if (i < m) ++i;
+                outStr.append(withHelpers, s, i - s);
+                continue;
+            }
+            if (i + kTarget.size() <= m && withHelpers.compare(i, kTarget.size(), kTarget) == 0 &&
+                (i == 0 || !isIdentChar(withHelpers[i - 1])) &&
+                (i + kTarget.size() == m || !isIdentChar(withHelpers[i + kTarget.size()]))) {
+                outStr += "__rt_do_discard";
+                i += kTarget.size();
+                continue;
+            }
+            outStr.push_back(withHelpers[i++]);
+        }
+        return outStr;
+    };
+
+    const bool hasDiscard = mentionsIdent(expanded->hook, "discard_fragment");
+    const bool usesVoxelCarve =
+        mentionsIdent(expanded->hook, "is_carved_at") || mentionsIdent(expanded->hook, "is_carved_static_at");
+
     auto buildStage = [&](bool evalFrag, KernelHookStage& st, std::string& localErr) -> bool {
+        const bool rewriteDiscard = evalFrag && hasDiscard;
         std::string src = R"(
 import scene;
 import lighting;
@@ -587,9 +704,16 @@ fn rt_bake_hook_main(push: mesh::Push) {
         glint: 0.0,
         snow: 1.0,
     };
-    let s_out = hook::fragment(v_frag, s0);
-    out_col = vec4<f32>(clamp(s_out.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(s_out.alpha, 0.0, 1.0));
 )";
+            if (rewriteDiscard) {
+                src += "    hook::__rt_clear_discard();\n";
+                src += "    let s_out = hook::fragment(v_frag, s0);\n";
+                src += "    let __rt_alpha = select(hook::__rt_was_discarded(), 0.0, clamp(s_out.alpha, 0.0, 1.0));\n";
+                src += "    out_col = vec4<f32>(clamp(s_out.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), __rt_alpha);\n";
+            } else {
+                src += "    let s_out = hook::fragment(v_frag, s0);\n";
+                src += "    out_col = vec4<f32>(clamp(s_out.base_color, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(s_out.alpha, 0.0, 1.0));\n";
+            }
         }
         src += R"(
     rt_dst_verts[vb] = vec4<f32>(out_pos.x, out_pos.y, out_pos.z, out_n.x);
@@ -601,7 +725,7 @@ fn rt_bake_hook_main(push: mesh::Push) {
         brokernel::Compiler compiler;
         registerCommonModules(compiler, in.modules);
         registerMeshHookModules(compiler);
-        compiler.register_module("hook", expanded->hook);
+        compiler.register_module("hook", rewriteDiscard ? rewriteDiscardForCompute(expanded->hook) : expanded->hook);
 
         brokernel::CompileOptions copts;
         copts.entry_name = "rt_bake_hook_main";
@@ -621,10 +745,13 @@ fn rt_bake_hook_main(push: mesh::Push) {
         std::string fragErr;
         if (buildStage(true, result.stage, fragErr)) {
             result.bakesFragmentColor = true;
+            result.hasFragmentDiscard = hasDiscard;
+            result.usesVoxelCarve = hasDiscard && usesVoxelCarve;
             ok = true;
         } else if (expanded->hasVertex) {
             ok = buildStage(false, result.stage, err);
             result.bakesFragmentColor = false;
+            result.usesVoxelCarve = hasDiscard && usesVoxelCarve;
         } else {
             err = fragErr;
         }

@@ -228,7 +228,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     geoms.reserve(instances.capacity());
 
     auto makeBaseGeom = [&](const MeshDraw& draw, const MeshNode* node, const InstancedMeshNode* instNode,
-                            uint32_t triOffset, bool bakedFragColor) -> RtGeomGpu {
+                            uint32_t triOffset, const HookBakeFlags& hookFlags) -> RtGeomGpu {
         RtGeomGpu g{};
         g.baseColorRough[0] = draw.push.baseColor[0];
         g.baseColorRough[1] = draw.push.baseColor[1];
@@ -246,6 +246,8 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         if (draw.twoSided || (drawFlags & mesh_flags::kTwoSided)) flags |= kFlagTwoSided;
         if (drawFlags & mesh_flags::kUnlit) flags |= kFlagUnlit;
         if (vegetationShading(draw.kind)) flags |= kFlagLeaf;
+        if (hookFlags.hookCutout) flags |= kFlagHookCutout;
+        if (hookFlags.voxelCarve && primaryVoxelWorld != nullptr) flags |= kFlagVoxelCarve;
         if (node && !node->baseColorTexture().empty()) {
             if (ensureAtlasTile(frame.gpu, node->id(), node->baseColorTexture(), frameSerial_, g.atlasUv)) {
                 flags |= kFlagHasAtlas;
@@ -258,7 +260,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         g.meta[0] = triOffset;
         g.meta[1] = flags | (kGeomTriangle << 16u);
         g.meta[2] = floatToBits(draw.push.pbrParams[2]);
-        const uint32_t vcm = bakedFragColor ? 1u : ((drawFlags >> 10u) & 3u);
+        const uint32_t vcm = hookFlags.bakedFragColor ? 1u : ((drawFlags >> 10u) & 3u);
         float trans = 0.0f;
         if (draw.push.baseColor[3] < 0.92f) trans = 0.45f;
         if (node && isGlassLikeName(node->name())) trans = std::max(trans, 0.45f);
@@ -281,7 +283,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
         VkDeviceAddress blasAddr = 0;
         uint32_t triOffset = 0;
-        bool bakedFragColor = false;
+        HookBakeFlags hookFlags{};
         if (draw.kind == MeshKind::Skinned && node) {
             const auto* skinned = static_cast<const SkinnedMeshNode*>(node);
             if (skinned->skinReady() && !skinned->skinPalette().empty()) {
@@ -299,8 +301,10 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 triOffset = db->triOffset;
             }
         } else if (node && !draw.shadowOnly && draw.custom && draw.customSet &&
-                   (draw.custom->hasVertexPos || (draw.custom->isModule() && node->baseColorTexture().empty()))) {
-            DynamicBlas* db = updateCustomHookBlas(frame, cmd, draw, *node, frameSerial_, bakedFragColor);
+                   (draw.custom->hasVertexPos ||
+                    (draw.custom->isModule() &&
+                     (node->baseColorTexture().empty() || draw.custom->mentions("discard_fragment"))))) {
+            DynamicBlas* db = updateCustomHookBlas(frame, cmd, draw, *node, frameSerial_, hookFlags);
             if (db) {
                 blasAddr = db->deviceAddress;
                 triOffset = db->triOffset;
@@ -308,6 +312,10 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 // Displaced vertex hook could not be baked — skip raw un-displaced proxy mesh.
                 continue;
             }
+        }
+        if (draw.custom && draw.custom->isModule() &&
+            (draw.custom->mentions("is_carved_at") || draw.custom->mentions("is_carved_static_at"))) {
+            hookFlags.voxelCarve = true;
         }
         if (!blasAddr) {
             if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) continue;
@@ -320,13 +328,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         const uint32_t mask = draw.shadowOnly
                                   ? kMaskShadowCaster
                                   : (kMaskVisible | (draw.castsShadow ? kMaskShadowCaster : 0u));
-        const bool isCutout = draw.push.pbrParams[2] > 0.0f;
+        const bool isCutout = draw.push.pbrParams[2] > 0.0f || hookFlags.hookCutout ||
+                              (hookFlags.voxelCarve && primaryVoxelWorld != nullptr);
         const VkGeometryInstanceFlagsKHR instFlags =
             (draw.twoSided ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0u) |
             (isCutout ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
                       : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
 
-        const RtGeomGpu baseGeom = makeBaseGeom(draw, node, instNode, triOffset, bakedFragColor);
+        const RtGeomGpu baseGeom = makeBaseGeom(draw, node, instNode, triOffset, hookFlags);
 
         if ((draw.kind == MeshKind::Instanced || draw.kind == MeshKind::InstancedVegetation) && instNode) {
             if (const auto& gpuRows = instNode->instanceRowsBuffer()) {

@@ -68,6 +68,8 @@ public:
     static constexpr uint32_t kFlagUnlit = 4u;
     static constexpr uint32_t kFlagLeaf = 8u;
     static constexpr uint32_t kFlagHasAtlas = 16u;
+    static constexpr uint32_t kFlagHookCutout = 32u;
+    static constexpr uint32_t kFlagVoxelCarve = 64u;
 
     // 1M cells * 10 u32 words * 4 bytes = 40 MB world-space spatial-hash radiance cache.
     static constexpr uint32_t kCacheCells = 1048576u;
@@ -154,12 +156,22 @@ private:
         uint64_t bakedChangeGen = 0;
         uint64_t bakedEditGen = 0;
         bool bakedFragColor = false;
+        bool bakedHookCutout = false;
+        bool bakedVoxelCarve = false;
     };
 
     struct HookBakePipeline {
         VkPipeline pipeline = VK_NULL_HANDLE;
         bool bakesFragmentColor = false;
+        bool hasFragmentDiscard = false;
+        bool usesVoxelCarve = false;
         bool failed = false;
+    };
+
+    struct HookBakeFlags {
+        bool bakedFragColor = false;
+        bool hookCutout = false;
+        bool voxelCarve = false;
     };
 
     struct GpuInstanceBatch {
@@ -222,7 +234,7 @@ private:
     bool ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances);
     void dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd, const GpuInstanceBatch& batch);
     DynamicBlas* updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd, const MeshDraw& draw,
-                                      const MeshNode& node, uint64_t frameIndex, bool& outBakesFragColor);
+                                      const MeshNode& node, uint64_t frameIndex, HookBakeFlags& outFlags);
 
     // Helpers implemented in scene_rt_queries.cpp
     bool setupQueryPipelines(SceneGpu& gpu);

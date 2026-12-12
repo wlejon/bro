@@ -19,6 +19,8 @@ pub const RT_FLAG_TWO_SIDED: u32 = 2u;
 pub const RT_FLAG_UNLIT: u32 = 4u;
 pub const RT_FLAG_LEAF: u32 = 8u;
 pub const RT_FLAG_HAS_ATLAS: u32 = 16u;
+pub const RT_FLAG_HOOK_CUTOUT: u32 = 32u;
+pub const RT_FLAG_VOXEL_CARVE: u32 = 64u;
 
 // Per-instance geometry & material proxy record (64 bytes = 4 vec4s, std430).
 pub struct RtGeom {
@@ -110,6 +112,61 @@ pub fn unpack_rgba8(p: u32) -> vec4<f32> {
 // Hardware ray query traversal (triangles + alpha cutout + VoxelDAG AABBs)
 // ---------------------------------------------------------------------------
 
+fn confirm_triangle_candidate<BTri, BReg, BN, BC, BB, BClip, BF>(
+    g: RtGeom,
+    prim_idx: u32,
+    b: vec2<f32>,
+    cand_t: f32,
+    origin: vec3<f32>,
+    dir: vec3<f32>,
+    tris: BTri,
+    atlas: sampler2d<vec4<f32>>,
+    v_regions: BReg,
+    v_nodes: BN,
+    v_children: BC,
+    v_bricks: BB,
+    v_clips: BClip,
+    v_frames: BF
+) -> bool {
+    let flags = g.meta.y & 0xFFFFu;
+    if (flags & RT_FLAG_VOXEL_CARVE) != 0u {
+        let reg_count = (v_regions.len() / 8) as u32;
+        if reg_count > 0u {
+            let cand_pos = origin + dir * cand_t;
+            if voxeldag::is_carved_at(cand_pos, reg_count, 0u,
+                                      v_regions, v_nodes, v_children, v_bricks, v_clips, v_frames) {
+                return false;
+            }
+        }
+    } else if (flags & RT_FLAG_HOOK_CUTOUT) != 0u {
+        let ti = (g.meta.x + prim_idx) as i32;
+        let tri = tris[ti];
+        let a0 = (tri.uv_col.w & 0xFFu) as f32;
+        let a1 = ((tri.uv_col.w >> 8u) & 0xFFu) as f32;
+        let a2 = ((tri.uv_col.w >> 16u) & 0xFFu) as f32;
+        let alpha = (a0 * (1.0 - b.x - b.y) + a1 * b.x + a2 * b.y) * (1.0 / 255.0);
+        let cutoff = select((flags & RT_FLAG_CUTOUT) != 0u, bitcast<f32>(g.meta.z), 0.5);
+        if alpha < cutoff {
+            return false;
+        }
+    }
+    if (flags & RT_FLAG_CUTOUT) != 0u && (flags & RT_FLAG_HAS_ATLAS) != 0u {
+        let ti = (g.meta.x + prim_idx) as i32;
+        let tri = tris[ti];
+        let uv0 = unpack_uv16(tri.n_uv0.w);
+        let uv1 = unpack_uv16(tri.uv_col.x);
+        let uv2 = unpack_uv16(tri.uv_col.y);
+        let uv = uv0 * (1.0 - b.x - b.y) + uv1 * b.x + uv2 * b.y;
+        let auv = g.atlas_uv.xy + fract(uv) * g.atlas_uv.zw;
+        let a = atlas.sample_lod(auv, 0.0).w;
+        let cutoff = bitcast<f32>(g.meta.z);
+        if a < cutoff {
+            return false;
+        }
+    }
+    return true;
+}
+
 pub fn trace_shadow<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
     tlas: accel_struct,
     geoms: BGeom,
@@ -134,23 +191,11 @@ pub fn trace_shadow<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
         if rq.candidate_type() == CANDIDATE_TRIANGLE {
             let gi = rq.candidate_instance_custom_index() as i32;
             let g = geoms[gi];
-            let flags = g.meta.y & 0xFFFFu;
-            if (flags & RT_FLAG_CUTOUT) == 0u || (flags & RT_FLAG_HAS_ATLAS) == 0u {
+            if confirm_triangle_candidate(
+                g, rq.candidate_primitive_index(), rq.candidate_barycentrics(), rq.candidate_t(),
+                origin, dir, tris, atlas, v_regions, v_nodes, v_children, v_bricks, v_clips, v_frames
+            ) {
                 rq.confirm();
-            } else {
-                let ti = (g.meta.x + rq.candidate_primitive_index()) as i32;
-                let tri = tris[ti];
-                let b = rq.candidate_barycentrics();
-                let uv0 = unpack_uv16(tri.n_uv0.w);
-                let uv1 = unpack_uv16(tri.uv_col.x);
-                let uv2 = unpack_uv16(tri.uv_col.y);
-                let uv = uv0 * (1.0 - b.x - b.y) + uv1 * b.x + uv2 * b.y;
-                let auv = g.atlas_uv.xy + fract(uv) * g.atlas_uv.zw;
-                let a = atlas.sample_lod(auv, 0.0).w;
-                let cutoff = bitcast<f32>(g.meta.z);
-                if a >= cutoff {
-                    rq.confirm();
-                }
             }
         } else {
             let gi = rq.candidate_instance_custom_index() as i32;
@@ -193,23 +238,11 @@ pub fn trace_scene<BGeom, BTri, BReg, BN, BC, BB, BA, BClip, BF>(
         if rq.candidate_type() == CANDIDATE_TRIANGLE {
             let gi = rq.candidate_instance_custom_index() as i32;
             let g = geoms[gi];
-            let flags = g.meta.y & 0xFFFFu;
-            if (flags & RT_FLAG_CUTOUT) == 0u || (flags & RT_FLAG_HAS_ATLAS) == 0u {
+            if confirm_triangle_candidate(
+                g, rq.candidate_primitive_index(), rq.candidate_barycentrics(), rq.candidate_t(),
+                origin, dir, tris, atlas, v_regions, v_nodes, v_children, v_bricks, v_clips, v_frames
+            ) {
                 rq.confirm();
-            } else {
-                let ti = (g.meta.x + rq.candidate_primitive_index()) as i32;
-                let tri = tris[ti];
-                let b = rq.candidate_barycentrics();
-                let uv0 = unpack_uv16(tri.n_uv0.w);
-                let uv1 = unpack_uv16(tri.uv_col.x);
-                let uv2 = unpack_uv16(tri.uv_col.y);
-                let uv = uv0 * (1.0 - b.x - b.y) + uv1 * b.x + uv2 * b.y;
-                let auv = g.atlas_uv.xy + fract(uv) * g.atlas_uv.zw;
-                let a = atlas.sample_lod(auv, 0.0).w;
-                let cutoff = bitcast<f32>(g.meta.z);
-                if a >= cutoff {
-                    rq.confirm();
-                }
             }
         } else {
             let gi = rq.candidate_instance_custom_index() as i32;
