@@ -17,12 +17,33 @@
 #include "dom/event.h"
 #include "dom/node.h"
 #include "engine/engine.h"
+#include "layout/formatting_context.h"
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
 namespace bro::bronze_host {
+
+namespace {
+
+// An element's scroll-margin-* or scroll-padding-* sides in px: auto is 0, a
+// percentage is of the scrollport's size on that axis (w, h).
+struct Sides { float t = 0, r = 0, b = 0, l = 0; };
+Sides scrollInsets(const dom::Element* el, const char* prefix, float w, float h) {
+    const auto& cs = el->computedStyle();
+    float fontSize = 16.0f;
+    if (auto fs = cs.find("font-size"); fs != cs.end())
+        fontSize = htmlayout::layout::resolveLength(fs->second, 16.0f, 16.0f);
+    auto side = [&](const char* name, float basis) {
+        auto it = cs.find(std::string(prefix) + name);
+        if (it == cs.end() || it->second.empty() || it->second == "auto") return 0.0f;
+        return htmlayout::layout::resolveLength(it->second, basis, fontSize);
+    };
+    return {side("top", h), side("right", w), side("bottom", h), side("left", w)};
+}
+
+} // namespace
 
 void decorateElementMutate(ObjectBuilder& b) {
     b.def("append", 1, [](Value self_, std::span<const Value> a) {
@@ -292,14 +313,27 @@ void decorateElementMutate(ObjectBuilder& b) {
                 default: return start - viewStart;
             }
         };
-        dom::AbsoluteRect target = borderBoxOf(st->el);
+        // What is shown: the element's border box widened by its scroll-margin.
+        const Sides margin = scrollInsets(st->el, "scroll-margin-", 0.0f, 0.0f);
+        auto shown = [&]() {
+            const dom::AbsoluteRect b = borderBoxOf(st->el);
+            return dom::AbsoluteRect{b.x - margin.l, b.y - margin.t, b.width + margin.l + margin.r,
+                                     b.height + margin.t + margin.b};
+        };
+        dom::AbsoluteRect target = shown();
         bool scrolled = false;
         for (auto* anc = st->el->parentElement(); anc; anc = anc->parentElement()) {
             const float maxTop = dom::elementClipsOverflow(anc) ? dom::maxScrollTopOf(anc) : 0.0f;
             const float maxLeft = dom::maxScrollLeftOf(anc);   // 0 unless it scrolls on x
             if (maxTop <= 0.0f && maxLeft <= 0.0f) continue;
 
-            dom::AbsoluteRect view = dom::absoluteContentBox(anc);
+            // Shown in the scroller's view narrowed by its scroll-padding
+            // (a sticky header's height, a fading foot).
+            const dom::AbsoluteRect box = dom::absoluteContentBox(anc);
+            const Sides pad = scrollInsets(anc, "scroll-padding-", box.width, box.height);
+            const dom::AbsoluteRect view{box.x + pad.l, box.y + pad.t,
+                                         std::max(0.0f, box.width - pad.l - pad.r),
+                                         std::max(0.0f, box.height - pad.t - pad.b)};
             bool moved = false;
             if (maxTop > 0.0f) {
                 const float prev = anc->scrollTopValue();
@@ -327,7 +361,7 @@ void decorateElementMutate(ObjectBuilder& b) {
             // the page to show all of a panel whose inner scroll already
             // showed the element.)
             {
-                const dom::AbsoluteRect el = borderBoxOf(st->el);
+                const dom::AbsoluteRect el = shown();
                 const dom::AbsoluteRect v = dom::absoluteContentBox(anc);
                 const float x0 = std::max(el.x, v.x), y0 = std::max(el.y, v.y);
                 const float x1 = std::min(el.x + el.width, v.x + v.width);

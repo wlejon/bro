@@ -71,4 +71,23 @@ const ob = outer.getBoundingClientRect();
 assert(r1.top >= ob.top - 1 && r1.bottom <= ob.bottom + 1, `nested: the row is in the outer view (${r1.top}..${r1.bottom} in ${ob.top}..${ob.bottom})`);
 assert(outer.scrollTop <= 12, `nested: the outer one scrolled only to show the row (10), not the whole panel (70): ${outer.scrollTop}`);
 
+// scroll-padding narrows the view a box is shown in (a header over the top, a
+// fade over the foot); scroll-margin widens what is shown.
+root.innerHTML = '<div id="padded" style="height:120px; overflow:auto; scroll-padding: 20px 0 30px">' + rows + '</div>';
+flush();
+const padded = document.getElementById('padded');
+document.getElementById('r10').scrollIntoView({ block: 'nearest' });
+flush();
+let pb = padded.getBoundingClientRect(), rr = document.getElementById('r10').getBoundingClientRect();
+assert(Math.abs(rr.bottom - (pb.bottom - 30)) <= 2, `scroll-padding-bottom: the row ends 30px above the foot (${pb.bottom - rr.bottom})`);
+document.getElementById('r2').scrollIntoView();
+flush();
+pb = padded.getBoundingClientRect(); rr = document.getElementById('r2').getBoundingClientRect();
+assert(Math.abs(rr.top - (pb.top + 20)) <= 2, `scroll-padding-top: start-aligned 20px below the top (${rr.top - pb.top})`);
+document.getElementById('r20').style.scrollMarginTop = '10px';
+document.getElementById('r20').scrollIntoView();
+flush();
+pb = padded.getBoundingClientRect(); rr = document.getElementById('r20').getBoundingClientRect();
+assert(Math.abs(rr.top - (pb.top + 30)) <= 2, `scroll-margin-top adds to it (${rr.top - pb.top})`);
+
 root.innerHTML = '';
