@@ -126,6 +126,9 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (bfIt != s.end() && !bfIt->second.empty() && bfIt->second != "none")
         return true;
 
+    // mask-image != none
+    if (hasMaskImage(s)) return true;
+
     // isolation: isolate
     auto isoIt = s.find("isolation");
     if (isoIt != s.end() && isoIt->second == "isolate") return true;
@@ -647,6 +650,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     bool wrappedTransform = false;
     bool wrappedOpacity = false;
     bool wrappedFilter = false;
+    bool wrappedMask = false;
     // suppressSelf (PromotedOnly, above a promoted root) skips every wrapper +
     // the SC's own content paint; recursion into children still happens below.
     if (!scRootSkipWrap_.count(sc->root))
@@ -745,6 +749,12 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
             }
         }
     }
+    // mask-image: the group its image masks on teardown (filter, then the
+    // mask, then opacity: the mask inside the opacity's layer, outside the filter's).
+    if (hasMaskImage(rootStyle)) {
+        wrappedMask = true;
+        renderer_->saveLayerAlpha(255);
+    }
     {
         auto fIt = rootStyle.find("filter");
         if (fIt != rootStyle.end() && !fIt->second.empty() && fIt->second != "none") {
@@ -760,7 +770,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || placed;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || placed;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
 
     // Step 1: paint the SC root itself — its background, borders, and in-flow
@@ -892,6 +902,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     if (didWrap) {
         scRootSkipWrap_.erase(sc->root);
         if (wrappedFilter) renderer_->restore();
+        if (wrappedMask) paintMaskImage(rootStyle, rbx, rby, rbw, rbh);
         if (wrappedOpacity) renderer_->restore();
         if (wrappedTransform) renderer_->restore();
         if (wrappedBlend) renderer_->restore();

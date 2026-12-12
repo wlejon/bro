@@ -693,4 +693,22 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
     if (clipped) renderer_->restore();
 }
 
+void DrawTraversal::paintMaskImage(const htmlayout::css::ComputedStyle& style, float x, float y, float w, float h) {
+    // The mask's layers as a background's (mask-size / position / repeat as
+    // theirs), drawn into a mask layer: its alpha is the group's coverage.
+    htmlayout::css::ComputedStyle mask;
+    auto copy = [&](const char* from, const char* to) {
+        auto it = style.find(from);
+        if (it != style.end()) mask[to] = it->second;
+    };
+    copy("mask-image", "background-image");
+    copy("mask-size", "background-size");
+    copy("mask-position", "background-position");
+    copy("mask-repeat", "background-repeat");
+    renderer_->saveLayerMask(render::MaskMode::Alpha);
+    drawBackground(PaintBox{mask, htmlayout::layout::LayoutBox{}, nullptr, nullptr}, x, y, w, h);
+    renderer_->restore();  // the mask
+    renderer_->restore();  // the group it masks
+}
+
 } // namespace bro::layout

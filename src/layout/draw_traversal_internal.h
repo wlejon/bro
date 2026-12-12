@@ -203,5 +203,10 @@ dom::Element* absoluteContainingBlock(dom::Element* elem);
 dom::Element* fixedContainingBlock(dom::Element* elem);
 bool getZIndex(const htmlayout::css::ComputedStyle& s, int& outZ);
 bool createsStackingContext(dom::Element* elem, bool isRoot);
+// Whether a style masks its element by an image (mask-image: a gradient, an image).
+inline bool hasMaskImage(const htmlayout::css::ComputedStyle& s) {
+    auto it = s.find("mask-image");
+    return it != s.end() && !it->second.empty() && it->second != "none";
+}
 
 } // namespace bro::layout

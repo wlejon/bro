@@ -66,9 +66,9 @@ bool DrawTraversal::placeablePromoted(dom::Element* root, float rbx, float rby, 
                                       render::LayerPlacement& out) const {
     const Style& style = root->computedStyle();
     // What the compositor cannot do: blend with what is under it, filter it,
-    // or filter what is under it.
+    // filter what is under it, or mask it.
     if (!styleIs(style, "mix-blend-mode", {"normal"}) || !styleIs(style, "filter", {"none"}) ||
-        !styleIs(style, "backdrop-filter", {"none"}))
+        !styleIs(style, "backdrop-filter", {"none"}) || hasMaskImage(style))
         return false;
     // Painted untransformed into a surface the viewport's size: all of it has
     // to be on that surface.

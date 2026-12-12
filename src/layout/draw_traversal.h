@@ -360,6 +360,10 @@ private:
     // order. One painter for elements and pseudo-elements alike.
     void paintBoxDecorations(const PaintBox& pb, float bx, float by, float bw, float bh);
     void drawBackground(const PaintBox& pb, float x, float y, float w, float h);
+    // Closes a mask-image group (opened as an alpha layer around what it
+    // masks): its image, laid over the border box (x, y, w, h) as a
+    // background, is the coverage of what was painted in it.
+    void paintMaskImage(const htmlayout::css::ComputedStyle& style, float x, float y, float w, float h);
     void drawBorders(const PaintBox& pb, float x, float y, float w, float h);
     // CSS border-image (Backgrounds-3 §6): draws the nine-slice over the
     // border area when border-image-source names a loaded raster image.
