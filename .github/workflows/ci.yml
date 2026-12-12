@@ -35,16 +35,19 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # test: run tests/run_tests.sh after the build. Not on Windows: the
           # runner has no GPU and no Vulkan driver, so it builds only.
-          - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true }
-          - { name: windows, os: windows-2022, triplet: x64-windows, test: false }
-          - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true }
+          # timeout: Linux tests on Lavapipe, which has ray queries and so
+          # builds the ray-traced light's shaders on the CPU in every scene
+          # test; its suite takes about 100 minutes to macOS's 60.
+          - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 150 }
+          - { name: windows, os: windows-2022, triplet: x64-windows, test: false, timeout: 90 }
+          - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 90 }
     steps:
       # A plain clone: every dependency is fetched at configure into
       # build/_deps. bronze, brass and the bro-* siblings come from the head of
