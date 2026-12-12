@@ -414,7 +414,9 @@ bool ElInput::caretRect(float& x, float& y, float& w, float& h) {
     const int cpos = std::clamp(sel_.caret, 0, static_cast<int>(disp.size()));
     float off = caretXInRun(disp, 0, disp.size(), static_cast<size_t>(cpos), getFontRef(),
                            renderer_);
-    x = box.x + off - scrollX_;
+    const float lw = elem_->layoutBox().contentRect.width;
+    const float sx = (lw > 0.0f && box.w > 0.0f) ? box.w / lw : 1.0f;
+    x = box.x + (off - scrollX_) * sx;
     y = box.y;
     w = 1.0f;
     h = box.h;
@@ -426,7 +428,12 @@ int ElInput::caretIndexFromPoint(float px, float /*py*/) {
 
     std::string disp = displayText_();
     // Text is drawn from the content-box left edge, shifted left by scrollX_.
-    float rel = (px - contentBox_().x) + scrollX_;
+    // In layout px: an ancestor's scale shows the box larger than the text
+    // was measured.
+    const DrawPos box = contentBox_();
+    const float lw = elem_->layoutBox().contentRect.width;
+    const float sx = (lw > 0.0f && box.w > 0.0f) ? box.w / lw : 1.0f;
+    float rel = (px - box.x) / sx + scrollX_;
     int idx = caretOffsetForX(disp, 0, disp.size(), rel, getFontRef(), renderer_);
 
     if (inputType(nullptr) == InputType::Password) {

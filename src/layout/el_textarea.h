@@ -103,6 +103,7 @@ public:
     // Content box in the draw pass's surface space, computed live (not cached
     // from the last frame) so a click before the first paint still hits right.
     DrawPos contentBox() const;
+    void shownScale_(const DrawPos& box, float& sx, float& sy) const;
 
     float scrollY() const { return scrollY_; }
     void setScrollY(float y);

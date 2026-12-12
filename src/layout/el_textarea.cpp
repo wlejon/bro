@@ -574,16 +574,18 @@ bool ElTextarea::caretRect(float& x, float& y, float& w, float& h) {
     float lineH = lineStep_(fr, lm.lineHeight());
     if (lineH <= 0.0f) return false;
 
-    float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : box.w) : 0.0f;
+    float sx = 1.0f, sy = 1.0f;
+    shownScale_(box, sx, sy);
+    float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : box.w / sx) : 0.0f;
     auto vls = buildVisualLines(val, wrapW, fr, renderer_);
     const int cpos = std::clamp(sel_.caret, 0, static_cast<int>(val.size()));
     const int li = caretVisualLine(vls, cpos);
 
-    x = box.x + caretXInRun(val, vls[li].start, vls[li].end, static_cast<size_t>(cpos), fr,
-                           renderer_);
-    y = box.y + li * lineH - scrollY_;
+    x = box.x + sx * caretXInRun(val, vls[li].start, vls[li].end, static_cast<size_t>(cpos), fr,
+                                renderer_);
+    y = box.y + sy * (li * lineH - scrollY_);
     w = 1.0f;
-    h = lineH;
+    h = lineH * sy;
     return true;
 }
 
@@ -648,6 +650,15 @@ ElTextarea::DrawPos ElTextarea::contentBox() const {
     return {r.x + docOffsetX_, r.y + docOffsetY_, r.width, r.height};
 }
 
+// How much larger than laid out `box` (contentBox()) shows: an ancestor's
+// scale. The text is measured and wrapped in layout px, so a point is mapped
+// into them by dividing, and a caret out of them by multiplying.
+void ElTextarea::shownScale_(const DrawPos& box, float& sx, float& sy) const {
+    const auto& cr = elem_->layoutBox().contentRect;
+    sx = (cr.width > 0.0f && box.w > 0.0f) ? box.w / cr.width : 1.0f;
+    sy = (cr.height > 0.0f && box.h > 0.0f) ? box.h / cr.height : 1.0f;
+}
+
 // Caret for a click. The draw pass lays the visual lines out from the content
 // box's top-left, shifted up by scrollY_, so the inverse is: which row does y
 // fall in, then which offset within that row's text run does x fall on.
@@ -684,17 +695,19 @@ int ElTextarea::caretIndexFromPoint(float px, float py) {
     if (lineHeight <= 0.0f) return sel_.caret;
 
     DrawPos box = contentBox();
+    float sx = 1.0f, sy = 1.0f;
+    shownScale_(box, sx, sy);
 
     // Wrap against exactly what the frame drew. Before the first paint there is
     // no recorded wrap width — the content width is what draw() will use.
-    float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : box.w) : 0.0f;
+    float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : box.w / sx) : 0.0f;
     auto vls = buildVisualLines(val, wrapW, fr, renderer_);
 
-    float relY = (py - box.y) + scrollY_;
+    float relY = (py - box.y) / sy + scrollY_;
     int line = static_cast<int>(std::floor(relY / lineHeight));
     line = std::clamp(line, 0, static_cast<int>(vls.size()) - 1);
 
-    float relX = px - box.x;
+    float relX = (px - box.x) / sx;
     return caretOffsetForX(val, vls[line].start, vls[line].end, relX, fr, renderer_);
 }
 
