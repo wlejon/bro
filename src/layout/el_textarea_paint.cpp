@@ -61,7 +61,9 @@ void ElTextarea::draw(render::Renderer* renderer,
     render::FontRef fontRef = getFontRef();
     if (!phStyle.empty()) applyPseudoFont(phStyle, fontRef);
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fontRef));
-    float lineHeight = lm.lineHeight();
+    float lineHeight = lineStep_(fontRef, lm.lineHeight());
+    // Glyphs sit centred in a line taller (or shorter) than the font's own box.
+    const float textY = (lineHeight - lm.lineHeight()) * 0.5f + lm.ascent;
 
     float contentH = h;
 
@@ -156,7 +158,7 @@ void ElTextarea::draw(render::Renderer* renderer,
         if (lineY + lineHeight < y) continue;
         if (lineY > y + h) break;
         if (vls[i].end > vls[i].start) {
-            renderer_->drawText(lineStr(vls[i]), baseX, lineY + lm.ascent, fontRef, color);
+            renderer_->drawText(lineStr(vls[i]), baseX, lineY + textY, fontRef, color);
         }
     }
 
@@ -184,7 +186,7 @@ void ElTextarea::draw(render::Renderer* renderer,
             renderer_->drawText(
                 std::string_view(text).substr(static_cast<size_t>(a),
                                               static_cast<size_t>(b - a)),
-                ax, lineY + lm.ascent, fontRef, selColor);
+                ax, lineY + textY, fontRef, selColor);
         }
     }
 
@@ -218,7 +220,7 @@ void ElTextarea::draw(render::Renderer* renderer,
                 float ux1 = baseX + caretXInRun(text, vls[i].start, vls[i].end,
                                                static_cast<size_t>(b), fontRef,
                                                renderer_);
-                float uy = lineY + lm.ascent + 2.0f;
+                float uy = lineY + textY + 2.0f;
                 renderer_->drawLine(ux0, uy, ux1, uy, textColor, 1.0f);
             }
         }

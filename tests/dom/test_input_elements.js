@@ -178,6 +178,25 @@ flush();
 // (placeholder branch in el_input.cpp now active)
 
 // =========================================================================
+// Textarea line-height: lines step by the CSS line-height, not the font's
+// own line box (a highlighted layer under a transparent textarea relies on it)
+// =========================================================================
+{
+    const lines = 'a\nb\nc\nd\ne\nf\ng\nh';
+    root.innerHTML =
+        `<textarea id="lh24" style="font: 12px monospace; line-height: 24px; height: 40px; padding: 0; border: 0">${lines}</textarea>` +
+        `<textarea id="lh2" style="font: 12px monospace; line-height: 2; height: 40px; padding: 0; border: 0">${lines}</textarea>` +
+        `<textarea id="lhn" style="font: 12px monospace; height: 40px; padding: 0; border: 0">${lines}</textarea>`;
+    flush();
+    const h24 = document.getElementById('lh24').scrollHeight;
+    const h2 = document.getElementById('lh2').scrollHeight;
+    const hn = document.getElementById('lhn').scrollHeight;
+    assert(Math.abs(h24 - 8 * 24) <= 1, 'line-height: 24px steps 24px a line: scrollHeight ' + h24);
+    assert(Math.abs(h2 - 8 * 24) <= 1, 'line-height: 2 at 12px steps 24px a line: scrollHeight ' + h2);
+    assert(hn < h24 && hn >= 8 * 12, 'line-height: normal steps the font line box: scrollHeight ' + hn);
+}
+
+// =========================================================================
 // Cleanup
 // =========================================================================
 root.innerHTML = '';

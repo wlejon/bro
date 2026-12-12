@@ -139,6 +139,10 @@ private:
     int caretStepNext_(const std::string& val, int pos) const;
 
     render::FontRef getFontRef() const;
+    // The step from one line to the next: the CSS line-height when one is set
+    // (a multiplier, a percentage or a length), else the font's own line box
+    // `fontLineH`. Glyphs sit centred in it (half the extra leading above).
+    float lineStep_(const render::FontRef& fr, float fontLineH) const;
     std::string getAttr(const std::string& name) const;
     // CSS accent-color (falls back to the UA blue) — tints the selection wash.
     bromath::Color accentColor_() const;

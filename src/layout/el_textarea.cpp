@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace bro::layout {
@@ -570,7 +571,7 @@ bool ElTextarea::caretRect(float& x, float& y, float& w, float& h) {
     std::string val = readCurrentValue(elem_);
     render::FontRef fr = getFontRef();
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-    float lineH = lm.lineHeight();
+    float lineH = lineStep_(fr, lm.lineHeight());
     if (lineH <= 0.0f) return false;
 
     float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : box.w) : 0.0f;
@@ -604,9 +605,27 @@ void ElTextarea::getContentSize(float& w, float& h) {
     // *independently* before summing — round(ascent)+round(descent)+round(gap)
     // — so a rows="N" textarea is exactly N of those line boxes tall.
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-    float lineH = std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading);
+    float lineH = lineStep_(fr, std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading));
     w = cols() * colW + 15.0f;
     h = rows() * lineH;
+}
+
+float ElTextarea::lineStep_(const render::FontRef& fr, float fontLineH) const {
+    if (!elem_) return fontLineH;
+    auto& style = elem_->computedStyle();
+    auto it = style.find("line-height");
+    if (it == style.end() || it->second.empty() || it->second == "normal") return fontLineH;
+    const std::string& v = it->second;
+    char* end = nullptr;
+    const float n = std::strtof(v.c_str(), &end);
+    if (end == v.c_str() || !std::isfinite(n) || n <= 0.0f) return fontLineH;
+    const std::string unit(end);
+    if (unit.empty()) return n * fr.size;            // a multiplier
+    if (unit == "%") return n * fr.size / 100.0f;
+    if (unit == "em") return n * fr.size;
+    if (unit == "rem") return n * 16.0f;
+    if (unit == "px") return n;
+    return fontLineH;
 }
 
 bromath::Color ElTextarea::accentColor_() const {
@@ -661,7 +680,7 @@ int ElTextarea::caretIndexFromPoint(float px, float py) {
 
     render::FontRef fr = getFontRef();
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-    float lineHeight = lm.lineHeight();
+    float lineHeight = lineStep_(fr, lm.lineHeight());
     if (lineHeight <= 0.0f) return sel_.caret;
 
     DrawPos box = contentBox();
@@ -705,7 +724,7 @@ float ElTextarea::contentScrollHeight() const {
     std::string val = readCurrentValue(elem_);
     render::FontRef fr = getFontRef();
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-    float lineH = lm.lineHeight();
+    float lineH = lineStep_(fr, lm.lineHeight());
     if (lineH <= 0.0f) return 0.0f;
     float contentW = elem_->layoutBox().contentRect.width;
     float wrapW = shouldSoftWrap(elem_) ? (wrapWidth_ > 0.0f ? wrapWidth_ : contentW) : 0.0f;
@@ -723,7 +742,7 @@ void ElTextarea::ensureCaretVisible() {
     std::string val = readCurrentValue(elem_);
     render::FontRef fr = getFontRef();
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-    float lineH = lm.lineHeight();
+    float lineH = lineStep_(fr, lm.lineHeight());
     if (lineH <= 0.0f) return;
     float contentW = elem_->layoutBox().contentRect.width;
     float contentH = elem_->layoutBox().contentRect.height;
