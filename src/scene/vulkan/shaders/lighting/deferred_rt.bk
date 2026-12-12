@@ -253,8 +253,11 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
     var sum = vec4<f32>(0.0);
     var lit: f32 = 0.0;
     var still = vec4<f32>(0.0);
-    // A sample whose G-buffer equals one already lit takes its colour: inside
-    // a surface every sample is the same, and its rays are traced once.
+    // A sample whose G-buffer equals one already lit, at a depth within 1% of
+    // it, takes its colour: inside a primitive the G-buffer is the same at
+    // every sample (it is shaded per pixel) and only the depth moves across
+    // the sample positions, so a surface is lit and traced once a pixel, as
+    // MSAA shades it, and only edges are lit per sample.
     var g0s: array<vec4<f32>, 8>;
     var g2s: array<vec4<f32>, 8>;
     var g3s: array<vec4<f32>, 8>;
@@ -268,8 +271,9 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
         g4s[i] = g4_ms.fetch(px, i);
         var same: i32 = -1;
         for (var j: i32 = 0; j < i; j += 1) {
-            // (Equal depth and flags: j passed the same tests i did, and was lit.)
-            if same < 0 && depths[j] == depths[i] && flags[j] == flags[i] {
+            // (Equal flags and j's depth set: j passed the same tests i did, and was lit.)
+            if same < 0 && depths[j] > 0.0 && flags[j] == flags[i] &&
+               abs(depths[j] - depths[i]) <= 0.01 * max(depths[j], depths[i]) {
                 let dv = abs(g0s[j] - g0s[i]) + abs(colors[j] - colors[i]) + abs(g2s[j] - g2s[i]) +
                          abs(g3s[j] - g3s[i]) + abs(g4s[j] - g4s[i]);
                 if dv.x + dv.y + dv.z + dv.w == 0.0 { same = j; }

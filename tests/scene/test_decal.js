@@ -391,8 +391,9 @@ if (!probe.scene) {
         const results = [];
         for (const msaa of [1, 2, 4, 8]) {
             scn.setMSAA(msaa);
-            const before = patchChannelAvg(scn.captureFrame(), wall[0], wall[1], 2, 2);
-            const red = patchChannelAvg(scn.captureFrame(), wall[0], wall[1], 2, 0);
+            const plain = scn.captureFrame();
+            const before = patchChannelAvg(plain, wall[0], wall[1], 2, 2);
+            const red = patchChannelAvg(plain, wall[0], wall[1], 2, 0);
             const decal = scn.createDecal({ modulate: [0, 0, 1, 1], size: [1, 2, 1], y: 0 });
             const img = scn.captureFrame();
             const blue = patchChannelAvg(img, wall[0], wall[1], 2, 2);
