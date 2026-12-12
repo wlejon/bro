@@ -7,8 +7,9 @@
 //
 // On a device with ray queries this is also the scene that draws the MSAA
 // ray-traced light (lighting/deferred_rt.bk's deferred_rt_ms_frag). Lavapipe
-// builds that shader again on its first frames (50 to 100 s each), so this
-// runs apart from test_decal.js and draws each sample count the GPU has once.
+// builds that shader again in the driver for each new frame setup (about
+// 170 s each), so this runs apart from test_decal.js, draws each sample count
+// the GPU has once, and run_tests.sh gives it the model tests' longer limit.
 
 function patchChannelAvg(img, cx, cy, r, ch) {
     let sum = 0, n = 0;

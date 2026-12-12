@@ -567,9 +567,11 @@ run_one_test() {
     # native fuzz shares it: it calls every namespace, the model ones among
     # them (bro.lm alone ~100 s), four children at a time, and lets any one
     # child run its 180 s before naming it SLOW, so 300 s is not a hang there.
+    # So does the decal MSAA sweep: on Lavapipe each frame of the multisampled
+    # ray-traced light builds its shader again in the driver, about 170 s.
     local RUN_TIMEOUT="$TEST_TIMEOUT"
     case "$REL" in
-        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*|fuzz/*)
+        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*|fuzz/*|scene/test_decal_msaa.js)
             RUN_TIMEOUT="${BRO_ML_TEST_TIMEOUT:-900}"
             [[ $RUN_TIMEOUT -lt $TEST_TIMEOUT ]] && RUN_TIMEOUT="$TEST_TIMEOUT"
             ;;
