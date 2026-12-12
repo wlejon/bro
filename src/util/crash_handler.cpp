@@ -672,6 +672,74 @@ void setCrashContext(const std::string& what) {
     g_context[n] = '\0';
 }
 
+#if defined(_WIN32) && defined(_M_X64)
+namespace {
+// Another thread's return addresses, from its context while it is suspended:
+// only unwinding here (no printing, no allocation), since the thread may hold
+// the CRT's or the heap's lock.
+unsigned unwindSuspended(CONTEXT ctx, DWORD64* addrs, unsigned cap) {
+    unsigned n = 0;
+    while (n < cap && ctx.Rip != 0) {
+        addrs[n++] = ctx.Rip;
+        DWORD64 imageBase = 0;
+        PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
+        if (fn == nullptr) {
+            if (ctx.Rsp == 0) break;
+            DWORD64 ret = 0;
+            std::memcpy(&ret, reinterpret_cast<const void*>(ctx.Rsp), sizeof(ret));
+            ctx.Rip = ret;
+            ctx.Rsp += sizeof(DWORD64);
+            continue;
+        }
+        PVOID handlerData = nullptr;
+        ULONG64 establisher = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, fn, &ctx, &handlerData, &establisher, nullptr);
+    }
+    return n;
+}
+} // namespace
+#endif
+
+void dumpThreadBacktrace(uint64_t threadId, const char* reason) {
+    std::fprintf(stderr, "\n=== backtrace: %s ===\n", reason ? reason : "requested");
+#if defined(_WIN32) && defined(_M_X64)
+    HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                          static_cast<DWORD>(threadId));
+    if (!t) {
+        std::fprintf(stderr, "  (thread %llu could not be opened: error %lu)\n",
+                     static_cast<unsigned long long>(threadId), GetLastError());
+    } else {
+        DWORD64 addrs[64];
+        unsigned n = 0;
+        if (SuspendThread(t) != static_cast<DWORD>(-1)) {
+            CONTEXT ctx{};
+            ctx.ContextFlags = CONTEXT_FULL;
+            if (GetThreadContext(t, &ctx)) n = unwindSuspended(ctx, addrs, 64);
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+        std::fprintf(stderr, "backtrace:\n");
+        for (unsigned i = 0; i < n; ++i) printAddr(i, addrs[i]);
+        if (n > 0) symboliseGuarded(addrs, n);
+        else std::fprintf(stderr, "  (no frames: the thread could not be suspended or read)\n");
+    }
+#else
+    (void)threadId;
+    std::fprintf(stderr, "  (another thread's stack is read on Windows x64 only)\n");
+#endif
+    std::fprintf(stderr, "=== end backtrace ===\n");
+    std::fflush(stderr);
+}
+
+bool writeProcessDump() {
+#ifdef _WIN32
+    writeMinidump(nullptr);
+    return g_dumpWritten.load();
+#else
+    return false;
+#endif
+}
+
 void dumpBacktrace(const char* reason) {
     std::fflush(stdout);
     std::fprintf(stderr, "\n=== backtrace: %s ===\n",

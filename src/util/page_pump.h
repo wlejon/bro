@@ -54,6 +54,15 @@ constexpr int kStallPumpIntervalMs = 250;
 /// The calling thread is the page thread (the engine's, once at startup).
 void setPageThread();
 bool onPageThread();
+/// The page thread's OS id (Windows: its thread id; elsewhere its
+/// pthread_t), 0 before setPageThread. For the hang watchdog's stack.
+uint64_t pageThreadNativeId();
+
+/// The page thread is inside the OS's event pump (platform::pumpEvents),
+/// where the OS may run a modal loop (a window dragged or resized) for as
+/// long as the user holds it: read from any thread (the hang watchdog).
+void setPageThreadInOsPump(bool in);
+bool pageThreadInOsPump();
 
 /// The engine's pump; null to remove.
 void setPagePump(PagePump pump);

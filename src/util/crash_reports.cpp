@@ -245,7 +245,7 @@ int sendPendingCrashReports(const std::string& logDir, const CrashReportInfo& in
     return sent;
 }
 
-std::string keepCrashedLog(const std::string& logFile, const std::string& dumpFile) {
+std::string keepCrashedLog(const std::string& logFile, const std::string& dumpFile, const std::string& crashesDir) {
     std::error_code ec;
     const fs::path log = u8(logFile);
     const fs::path dump = dumpFile.empty() ? fs::path() : u8(dumpFile);
@@ -257,7 +257,7 @@ std::string keepCrashedLog(const std::string& logFile, const std::string& dumpFi
         const bool crashed = holdsCrashReport(text);
         const bool clean = text.find(kCleanExitLine) != std::string::npos;
         if (crashed || !clean) {
-            const fs::path dir = log.parent_path() / kCrashesDir;
+            const fs::path dir = crashesDir.empty() ? log.parent_path() / kCrashesDir : u8(crashesDir);
             fs::create_directories(dir, ec);
             // Two in one second (a crash loop) each keep a name of their own.
             const std::string base = str(log.stem()) + "-" + timeStamp();

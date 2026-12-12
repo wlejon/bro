@@ -4,6 +4,7 @@
 
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
+#include "render/vulkan_descriptor_check.h"
 
 #include <algorithm>
 #include <atomic>
@@ -91,7 +92,7 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VkBuffer buf = VK_NULL_HANDLE;
-    if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) {
+    if (createBufferNoted(dev, bci, buf) != VK_SUCCESS) {
         if (error) *error = "vkCreateBuffer failed for exported ComputeBuffer";
         return nullptr;
     }
@@ -109,7 +110,7 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
     if (allocSize > reqBytes) {
         vkDestroyBuffer(dev, buf, nullptr);
         bci.size = allocSize;
-        if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) {
+        if (createBufferNoted(dev, bci, buf) != VK_SUCCESS) {
             if (error) *error = "vkCreateBuffer resize failed for exported ComputeBuffer";
             return nullptr;
         }

@@ -2,7 +2,9 @@
 
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
+#include "render/vulkan_descriptor_check.h"
 #include "render/vulkan_util.h"
+#include "util/log.h"
 
 #include <algorithm>
 #include <atomic>
@@ -75,7 +77,10 @@ bool VulkanExternalBridgeBuffer::ensure(VulkanContext& ctx, VkDeviceSize minByte
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VkBuffer buf = VK_NULL_HANDLE;
-    if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) return false;
+    if (createBufferNoted(dev, bci, buf) != VK_SUCCESS) {
+        LOG_ERROR("Vulkan: failed to create a %zu-byte external buffer", static_cast<size_t>(bci.size));
+        return false;
+    }
 
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(dev, buf, &req);
@@ -91,7 +96,10 @@ bool VulkanExternalBridgeBuffer::ensure(VulkanContext& ctx, VkDeviceSize minByte
     if (allocSize > reqBytes) {
         vkDestroyBuffer(dev, buf, nullptr);
         bci.size = allocSize;
-        if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) return false;
+        if (createBufferNoted(dev, bci, buf) != VK_SUCCESS) {
+            LOG_ERROR("Vulkan: failed to create a %zu-byte external buffer", static_cast<size_t>(bci.size));
+            return false;
+        }
         vkGetBufferMemoryRequirements(dev, buf, &req);
     }
 

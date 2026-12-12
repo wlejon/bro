@@ -3,6 +3,7 @@
 
 #include "render/vulkan_context.h"
 #include "render/pci_link.h"
+#include "render/vulkan_descriptor_check.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -313,6 +314,8 @@ bool VulkanContext::selectPhysicalDevice(VkSurfaceKHR compatibleSurface, const u
             maxAllocationSize_ = std::min<VkDeviceSize>(maxAllocationSize_, 1ull << 30);
         }
     }
+    descriptorCheckSetLimits(deviceProperties_.limits.maxStorageBufferRange,
+                             deviceProperties_.limits.maxUniformBufferRange);
     return true;
 }
 

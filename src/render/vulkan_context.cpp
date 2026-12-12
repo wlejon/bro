@@ -1,4 +1,5 @@
 #include "render/vulkan_context.h"
+#include "render/gpu_breadcrumbs.h"
 #include "render/vulkan_debug.h"
 #include "render/pci_link.h"
 #include "util/exe_dir.h"
@@ -213,6 +214,7 @@ bool VulkanContext::init(platform::Window* presentTarget) {
     }
     pipelineCache_.init(device_, deviceProperties_);
     compute_.init(*this);
+    gpuBreadcrumbsInit(*this, bufferMarkers_);
 
     LOG_INFO("Vulkan: Initialized successfully on device: %s (Driver %u.%u.%u), API %u.%u%s%s",
              deviceProperties_.deviceName,
@@ -239,6 +241,7 @@ void VulkanContext::cleanup() {
         uploadQueue_.drain();
         asyncCompute_.drain();
         vkDeviceWaitIdle(device_);
+        gpuBreadcrumbsShutdown(*this);
         compute_.shutdown();
         pipelineCache_.shutdown();
         frames_.shutdown();
@@ -723,6 +726,9 @@ bool VulkanContext::createLogicalDevice() {
             chain = faultFeatures.pNext;
         }
     }
+    // Which pass a hung GPU was in (gpu_breadcrumbs.h).
+    bufferMarkers_ = hasExtension(availExts, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+    if (bufferMarkers_) enabledExtensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
     VkPhysicalDeviceAddressBindingReportFeaturesEXT bindingFeatures{};
     bindingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
     if (trackAddresses() && hasExtension(availExts, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {

@@ -30,6 +30,7 @@
 // interrupted pc/lr/fault address from the ucontext, and execinfo's
 // backtrace() named through the dynamic symbol table.
 
+#include <cstdint>
 #include <string>
 
 namespace bro::util {
@@ -58,5 +59,15 @@ void setCrashContext(const std::string& what);
 // `reason`. The crash handlers use it; it is exported because a hang or a
 // "this should be impossible" branch wants the same output.
 void dumpBacktrace(const char* reason);
+
+// The same for another thread, by its OS id (util::pageThreadNativeId): it is
+// suspended while its return addresses are read, then named. Windows x64;
+// elsewhere it says it cannot.
+void dumpThreadBacktrace(uint64_t threadId, const char* reason);
+
+// A minidump of the running process (every thread's stack, the modules) at
+// the crash dump path (setCrashDumpPath), for a hang. At most one dump a run,
+// crash or hang. False when none was written (no path, not Windows).
+bool writeProcessDump();
 
 } // namespace bro::util

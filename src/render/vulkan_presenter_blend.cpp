@@ -6,6 +6,7 @@
 #include "render/kernel_shader.h"
 #include "render/pixel_convert.h"
 #include "render/vulkan_util.h"
+#include "render/vulkan_descriptor_check.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -215,7 +216,7 @@ bool VulkanPresenter::describeTexture(VkImageView view, VkSampler sampler, Blend
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &imageInfo;
-    vkUpdateDescriptorSets(context_.device(), 1, &write, 0, nullptr);
+    updateDescriptorSetsChecked(context_.device(), 1, &write);
     return true;
 }
 

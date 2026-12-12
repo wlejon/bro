@@ -6,6 +6,18 @@
 #include <mutex>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 namespace bro::util {
 
 namespace {
@@ -13,6 +25,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 std::atomic<std::thread::id> g_pageThread{};
+std::atomic<uint64_t> g_pageThreadNative{0};
+std::atomic<bool> g_inOsPump{false};
 std::atomic<PagePump> g_pump{nullptr};
 thread_local bool t_inPump = false;
 
@@ -30,7 +44,26 @@ double g_watchStartMs = 0.0;
 
 }  // namespace
 
-void setPageThread() { g_pageThread.store(std::this_thread::get_id(), std::memory_order_relaxed); }
+void setPageThread() {
+    g_pageThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+#ifdef _WIN32
+    g_pageThreadNative.store(GetCurrentThreadId(), std::memory_order_relaxed);
+#else
+    g_pageThreadNative.store(static_cast<uint64_t>(pthread_self()), std::memory_order_relaxed);
+#endif
+}
+
+uint64_t pageThreadNativeId() { return g_pageThreadNative.load(std::memory_order_relaxed); }
+
+void setPageThreadInOsPump(bool in) {
+    if (!onPageThread()) return;
+    // Coming out, the OS has just had the thread: a pump (noted before the
+    // flag drops, so the watchdog never sees the stretch it spent there).
+    if (!in) notePagePump();
+    g_inOsPump.store(in, std::memory_order_relaxed);
+}
+
+bool pageThreadInOsPump() { return g_inOsPump.load(std::memory_order_relaxed); }
 
 bool onPageThread() { return g_pageThread.load(std::memory_order_relaxed) == std::this_thread::get_id(); }
 

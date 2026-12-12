@@ -46,6 +46,7 @@ add_library(bro_engine STATIC
     engine_frame.cpp
     engine_frame_render.cpp
     engine_idle.cpp
+    hang_watchdog.cpp
     engine_memory.cpp
     element_activation.cpp
     input_common.cpp

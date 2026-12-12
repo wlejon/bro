@@ -1,5 +1,6 @@
 #include "webgl/vulkan/webgl_vk_context.h"
 #include "render/vulkan_util.h"
+#include "render/vulkan_descriptor_check.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -434,7 +435,7 @@ bool WebGLVkContext::bindProgramResources(VkCommandBuffer cmd, VkProgramResource
         for (uint32_t b = 0; b < captures.size(); ++b)
             writes.push_back({VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, kFeedbackBinding + b, 0, 1,
                               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &captures[b], nullptr});
-        vkUpdateDescriptorSets(context_.device(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        render::updateDescriptorSetsChecked(context_.device(), static_cast<uint32_t>(writes.size()), writes.data());
         prog.drawSet = set;
     }
     prog.drawSegmentSerial = serial;

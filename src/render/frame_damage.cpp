@@ -3,6 +3,7 @@
 #include "render/kernel_shader.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_util.h"
+#include "render/vulkan_descriptor_check.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -211,7 +212,7 @@ bool GpuFrameDiff::record(VkCommandBuffer cmd, VkImage newer, VkImageView newerV
             writes[i].pBufferInfo = &buf;
         }
     }
-    vkUpdateDescriptorSets(ctx_.device(), 3, writes, 0, nullptr);
+    updateDescriptorSetsChecked(ctx_.device(), 3, writes);
 
     // Both images' last writes, visible to the shader's reads.
     for (VkImage image : {newer, older}) {

@@ -164,7 +164,22 @@ the previous log in `crashes/` beside it as `<id>-<time>.log` (with its
 `.dmp`) when it holds a crash report or lacks the clean-exit line (a run
 killed outright, or one that hung and was ended). A log another running
 instance still writes is left alone. It is kept whether or not anything
-sends it.
+sends it. An app without an id (its log `bro.log` in the working
+directory) is kept the same way, in `crashes/` in the user's bro cache
+(`%LOCALAPPDATA%\bro`, `~/Library/Caches/bro`, `~/.cache/bro`), its dump
+written as `bro-last.dmp` there; the new log's first lines say where the
+last one went.
+
+A window whose page thread stops letting the OS in is caught by the hang
+watchdog (`engine/hang_watchdog.h`; time spent in the OS's own modal loops,
+a window dragged or resized, does not count). After 5 s it logs the stall,
+what the GPU had done (its finished and issued tickets, a lost device, and
+the scene pass a hung GPU was stuck in, from markers each pass leaves:
+`render/gpu_breadcrumbs.h`), the page thread's stack (Windows x64), and a
+minidump of every thread at the crash dump path. After 20 s the process
+exits with code 3, unless a debugger is attached, so the next launch keeps
+that log and dump as above. A device lost to the GPU's own watchdog names
+the same pass in its error.
 
 `"crashReports": "<url>"` in bro.json (an app's, or a project root's for every
 app in it) sends what was kept: from a background thread at launch, each

@@ -10,6 +10,8 @@
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_worker_msg.h"
 #include "engine/engine.h"
+#include "engine/hang_watchdog.h"
+#include "render/gpu_breadcrumbs.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -275,6 +277,30 @@ void installHeadlessTestHooks(engine::Engine& engine) {
 
     host.def("engineResolvedAtInstall", 0, [](Value, std::span<const Value>) {
         return ev::fromBool(true);
+    });
+
+    // The hang watchdog in a headless run (windowed runs start it
+    // themselves, engine/hang_watchdog.h): startHangWatchdog(reportMs,
+    // exitMs), exitMs 0 never exiting.
+    host.def("startHangWatchdog", 2, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = hostEngine();
+        if (!eng) return ev::throwError("__host: no Engine for this realm");
+        engine::HangLimits limits;
+        if (a.size() > 0) limits.reportMs = static_cast<int>(ev::toDouble(a[0]));
+        if (a.size() > 1) limits.exitMs = static_cast<int>(ev::toDouble(a[1]));
+        engine::startHangWatchdog([eng] { return eng->vulkanContext(); }, limits);
+        return ev::undefined();
+    });
+    host.def("stopHangWatchdog", 0, [](Value, std::span<const Value>) -> Value {
+        engine::stopHangWatchdog();
+        return ev::undefined();
+    });
+    host.def("hangReports", 0, [](Value, std::span<const Value>) -> Value {
+        return ev::fromDouble(static_cast<double>(engine::hangReportCount()));
+    });
+    // What the GPU breadcrumbs say now (render/gpu_breadcrumbs.h); "" with none.
+    host.def("gpuBreadcrumbs", 0, [](Value, std::span<const Value>) -> Value {
+        return ev::fromUtf8(render::gpuBreadcrumbsWhere());
     });
 
     host.def("createCanvas", 3, [](Value, std::span<const Value> a) {

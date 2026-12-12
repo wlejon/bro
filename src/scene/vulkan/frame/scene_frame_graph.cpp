@@ -1,5 +1,6 @@
 #include "scene/vulkan/frame/scene_frame_graph.h"
 
+#include "render/gpu_breadcrumbs.h"
 #include "render/vulkan_util.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_gpu_timer.h"
@@ -8,6 +9,8 @@
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "util/log.h"
+
+#include <atomic>
 
 namespace bro::scene::vk {
 
@@ -99,6 +102,9 @@ void SceneFrameGraph::transition(VkCommandBuffer cmd, SceneVkImage& image, VkIma
 }
 
 void SceneFrameGraph::run(SceneFrame& frame) {
+    // The process's scene renders, counted for the breadcrumbs' reports.
+    static std::atomic<uint64_t> s_renders{0};
+    const uint64_t renderNo = s_renders.fetch_add(1, std::memory_order_relaxed) + 1;
     scopeOpen_ = false;
     firstScope_ = true;
     hdrCleared_ = false;
@@ -147,7 +153,9 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         if (io.drawsHdr() && !scopeOpen_) openScope(frame, io.scope());
 
         if (stalls::RenderClock* clock = stalls::current()) clock->step("between passes");
+        const uint32_t crumb = render::gpuCrumbBegin(frame.cmd, pass.name(), renderNo);
         pass.record(frame);
+        render::gpuCrumbEnd(frame.cmd, crumb);
         if (stalls::RenderClock* clock = stalls::current()) clock->step(pass.name());
         if (frame.timer) frame.timer->mark(frame.cmd, pass.name());
     }

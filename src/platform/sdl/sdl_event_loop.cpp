@@ -7,6 +7,7 @@
 #include "platform/keys.h"
 #include "util/interrupt.h"
 #include "util/log.h"
+#include "util/page_pump.h"
 
 #include <SDL3/SDL.h>
 
@@ -119,6 +120,8 @@ public:
     bool canWaitEvents() const override { return true; }
     void waitEvents(double timeoutMs) override {
         if (m_wakePending.exchange(false, std::memory_order_acq_rel)) return;
+        util::setPageThreadInOsPump(true);
+        struct Out { ~Out() { util::setPageThreadInOsPump(false); } } out;
         if (timeoutMs >= 0.0 && timeoutMs < 2.0) {
             // SDL takes its own pump time off a wait and rounds what is left
             // down to the OS's whole ms: a wait this short would not wait at
@@ -208,7 +211,14 @@ void SdlEventLoop::pollEvents() {
     // pointer cross its input region's edge flips how it takes input now.
     sdlApplyClickThrough();
     SDL_Event event;
-    while (SDL_PollEvent(&event)) {
+    // (Inside SDL_PollEvent the OS may run a modal loop: util/page_pump.h.)
+    const auto poll = [](SDL_Event* e) {
+        util::setPageThreadInOsPump(true);
+        const bool got = SDL_PollEvent(e);
+        util::setPageThreadInOsPump(false);
+        return got;
+    };
+    while (poll(&event)) {
         // A drag the OS carries (sdl_drag.h): the pointer is its until it
         // ends, and so is anything SDL's drop target makes of it; the
         // release it swallowed comes later, and is not the page's.

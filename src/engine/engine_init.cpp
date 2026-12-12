@@ -8,6 +8,7 @@
 #include "engine/frame_presenter.h"
 #include "engine/game_input.h"
 #include "engine/gizmo.h"
+#include "engine/hang_watchdog.h"
 #include "engine/inspector.h"
 #include "engine/layout_pipeline.h"
 #include "engine/inspector_highlight.h"
@@ -522,6 +523,9 @@ void Engine::construct(const EngineConfig& config) {
     util::startPumpWatch();
     util::notePagePump();
     if (displayMode_ != DisplayMode::Server) bronze_host::startScriptPumpWatchdog();
+    // A window whose page thread stops for good is reported and ended.
+    if (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm)
+        startHangWatchdog([this] { return vulkanContext_.get(); });
 
     // The page's first script compiles on its own thread from here; its run
     // (initAppRealm) takes the program. Windowed, the device below comes up

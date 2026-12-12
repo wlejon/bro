@@ -28,10 +28,12 @@ inline constexpr const char* kCleanExitLine = "bro: clean exit";
 
 // Before the launch truncates `logFile`: when the previous run's log holds a
 // crash report, or is not empty and lacks kCleanExitLine, move it (and the
-// minidump at `dumpFile`, if one is there) into <logDir>/crashes/ as
-// <stem>-<time>.log / .dmp. A leftover dump with no crash is deleted.
-// Returns the kept log's path, "" when there was nothing to keep.
-std::string keepCrashedLog(const std::string& logFile, const std::string& dumpFile);
+// minidump at `dumpFile`, if one is there) into `crashesDir` (default
+// <logDir>/crashes/) as <stem>-<time>.log / .dmp. A leftover dump with no
+// crash is deleted. Returns the kept log's path, "" when there was nothing to
+// keep.
+std::string keepCrashedLog(const std::string& logFile, const std::string& dumpFile,
+                           const std::string& crashesDir = {});
 
 // Write kCleanExitLine to stderr (the log).
 void noteCleanExit();

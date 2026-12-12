@@ -4,6 +4,7 @@
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
+#include "render/vulkan_descriptor_check.h"
 #include "render/vulkan_util.h"
 
 namespace bro::render {
@@ -112,7 +113,7 @@ bool KernelCanvasBlit::record(VkCommandBuffer cmd, const ComputeBuffer& buffer, 
     writes[0].pBufferInfo = &bufInfo;
     writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     writes[1].pImageInfo = &imgInfo;
-    vkUpdateDescriptorSets(context_.device(), 2, writes, 0, nullptr);
+    updateDescriptorSetsChecked(context_.device(), 2, writes);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_[rgba32f ? 1 : 0]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);

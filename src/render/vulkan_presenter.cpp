@@ -1,6 +1,7 @@
 #include "render/vulkan_presenter.h"
 #include "render/kernel_shader.h"
 #include "render/pixel_convert.h"
+#include "render/vulkan_descriptor_check.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
@@ -690,7 +691,7 @@ bool VulkanPresenter::recordVideoReadback(VkCommandBuffer cmd, const Target& tar
     writes[0].pImageInfo = &image;
     writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     writes[1].pBufferInfo = &buf;
-    vkUpdateDescriptorSets(context_.device(), 2, writes, 0, nullptr);
+    updateDescriptorSetsChecked(context_.device(), 2, writes);
 
     // Any earlier write into this buffer (a copy or conversion still in flight).
     cmdBufferBarrier(cmd, readbackBuffer_, 0, bytes, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,

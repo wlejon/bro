@@ -38,7 +38,10 @@ SceneVkAllocatorStats SceneVkAllocator::stats() const {
 
 bool SceneVkAllocator::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                      VkMemoryPropertyFlags memProps, SceneVkBuffer& outBuffer, bool shared) {
-    if (size == 0) return false;
+    if (size == 0) {
+        LOG_ERROR("SceneVkAllocator: an empty buffer was asked for");
+        return false;
+    }
     void* mapped = nullptr;
     if (!device_.context().createBuffer(size, usage, memProps, outBuffer.buffer, outBuffer.memory,
                                         outBuffer.offset, outBuffer.allocId, mapped, shared)) {

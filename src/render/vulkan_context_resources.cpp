@@ -4,6 +4,7 @@
 
 #include "render/vulkan_context.h"
 #include "render/vulkan_debug.h"
+#include "render/vulkan_descriptor_check.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
@@ -85,7 +86,11 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
                                  VkBuffer& buffer, VkDeviceMemory& memory,
                                  VkDeviceSize& outOffset, uint64_t& outAllocId,
                                  void*& outMappedData, bool shared) {
-    if (size == 0 || size > maxAllocationSize_) return false;
+    if (size == 0 || size > maxAllocationSize_) {
+        LOG_ERROR("VulkanContext: a %zu-byte buffer is %s", static_cast<size_t>(size),
+                  size == 0 ? "empty" : "larger than the device allocates at once");
+        return false;
+    }
     std::lock_guard<std::mutex> lock(resourceMutex_);
 
     VkBufferCreateInfo bufferInfo{};
@@ -103,7 +108,7 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
         bufferInfo.pQueueFamilyIndices = families;
     }
 
-    if (vkCreateBuffer(device_, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+    if (createBufferNoted(device_, bufferInfo, buffer) != VK_SUCCESS) {
         LOG_ERROR("VulkanContext: Failed to create buffer of size %zu", static_cast<size_t>(size));
         return false;
     }
@@ -119,7 +124,7 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     }
 
     uint32_t memType = findMemoryType(memRequirements.memoryTypeBits, properties);
-    if (memType == kNoMemoryType) {
+    if (memType == kNoMemoryType) {   // (findMemoryType logged it)
         vkDestroyBuffer(device_, buffer, nullptr);
         buffer = VK_NULL_HANDLE;
         return false;
@@ -160,6 +165,7 @@ uint64_t VulkanContext::bufferAddress(VkBuffer buffer) const {
 void VulkanContext::destroyBuffer(VkBuffer buffer, uint64_t allocId) {
     std::lock_guard<std::mutex> lock(resourceMutex_);
     if (buffer != VK_NULL_HANDLE) {
+        descriptorCheckForgetBuffer(buffer);
         vkDestroyBuffer(device_, buffer, nullptr);
     }
     if (allocId != 0) {
@@ -265,13 +271,16 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
     bufferInfo.usage = usage;
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (vkCreateBuffer(device_, &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+    if (createBufferNoted(device_, bufferInfo, buffer) != VK_SUCCESS) {
+        LOG_ERROR("VulkanContext: Failed to create a dedicated buffer of size %zu", static_cast<size_t>(size));
         return false;
     }
 
     VkMemoryRequirements memRequirements;
     vkGetBufferMemoryRequirements(device_, buffer, &memRequirements);
     if (memRequirements.size > maxAllocationSize_) {
+        LOG_ERROR("VulkanContext: a %zu-byte dedicated buffer is larger than the device allocates at once (%zu)",
+                  static_cast<size_t>(memRequirements.size), static_cast<size_t>(maxAllocationSize_));
         vkDestroyBuffer(device_, buffer, nullptr);
         buffer = VK_NULL_HANDLE;
         return false;
@@ -284,6 +293,7 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
 
     if (allocInfo.memoryTypeIndex == kNoMemoryType ||
         vkAllocateMemory(device_, &allocInfo, nullptr, &bufferMemory) != VK_SUCCESS) {
+        LOG_ERROR("VulkanContext: no memory for a %zu-byte dedicated buffer", static_cast<size_t>(memRequirements.size));
         vkDestroyBuffer(device_, buffer, nullptr);
         buffer = VK_NULL_HANDLE;
         return false;

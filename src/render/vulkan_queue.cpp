@@ -1,4 +1,5 @@
 #include "render/vulkan_queue.h"
+#include "render/gpu_breadcrumbs.h"
 #include "render/vulkan_debug.h"
 #include "util/log.h"
 #include "util/page_pump.h"
@@ -97,6 +98,7 @@ bool VulkanQueue::init(VkDevice device, VkQueue graphicsQueue, VkQueue presentQu
         stop_ = false;
         running_ = true;
         lastTicket_ = submittedTicket_ = 0;
+        issuedTicket_.store(0, std::memory_order_relaxed);
         presentedSince_ = false;
         queuedOps_ = doneOps_ = presentsQueued_ = presentsDone_ = 0;
         queuedFences_.clear();
@@ -158,8 +160,8 @@ void VulkanQueue::noteFailure(const char* where, VkResult res) {
             // kIOGPUCommandBufferCallbackErrorOutOfMemory"), several games on
             // one 16 GB Mac.
             LOG_ERROR("VulkanQueue: device lost (VK_ERROR_DEVICE_LOST) in %s "
-                      "(a submission ran past the GPU watchdog, or GPU memory ran out)%s",
-                      where, deviceFault(device_).c_str());
+                      "(a submission ran past the GPU watchdog, or GPU memory ran out)%s; %s",
+                      where, deviceFault(device_).c_str(), gpuBreadcrumbsWhere().c_str());
         }
         return;
     }
@@ -252,6 +254,7 @@ uint64_t VulkanQueue::enqueue(Op&& op) {
     } else {
         // The queue's timeline signal rides on the last batch.
         ticket = ++lastTicket_;
+        issuedTicket_.store(ticket, std::memory_order_relaxed);
         op.ticket = ticket;
         Op::Batch& last = op.batches.back();
         last.signalSems.push_back(timeline_);

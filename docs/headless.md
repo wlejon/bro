@@ -549,6 +549,21 @@ graphics queue, where a frame submitted after one waits for it; there a copy
 over 16 MB goes in bands of rows, each its own submission, so a frame waits
 for one band at most. `uploadCopyPath` names it: `'queue'` or `'bands'`.
 
+The hang watchdog a window runs (docs/apps.md, "Crash reports") is started
+in a headless run with `__host.startHangWatchdog(reportMs, exitMs)` (exitMs
+0 never exits) and stopped with `__host.stopHangWatchdog()`;
+`__host.hangReports()` counts the stalls it has reported, and `wallSleep(ms)`
+makes one (it blocks the page thread without letting the OS in).
+`__host.gpuBreadcrumbs()` is what the scene passes' GPU markers say now, the
+line a hang or a lost device logs ("" on a device without
+`VK_AMD_buffer_marker`).
+
+A storage buffer bound wider than 2 GiB, or than the device's
+`maxStorageBufferRange` / `maxUniformBufferRange`, logs an error naming the
+binding and its size and is clamped (`render/vulkan_descriptor_check.h`):
+past 2 GiB a shader's runtime array length is not to be trusted, and
+bounds-checked reads of such a binding (an app hook's) read zeros.
+
 Collections the host starts are logged with `BRO_GC_LOG=1` (why: idle,
 periodic, memory pressure, the DOM sweep; and how long; between frames, a
 line per frame that collected, and one per incremental marking cycle; the

@@ -1,4 +1,5 @@
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
+#include "render/vulkan_descriptor_check.h"
 #include "util/log.h"
 
 #include <cassert>
@@ -190,7 +191,7 @@ void SceneVkDescriptorWriter::updateSet(VkDevice device, VkDescriptorSet set) {
     }
 
     if (!writes_.empty()) {
-        vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes_.size()), writes_.data(), 0, nullptr);
+        render::updateDescriptorSetsChecked(device, static_cast<uint32_t>(writes_.size()), writes_.data());
     }
 }
 

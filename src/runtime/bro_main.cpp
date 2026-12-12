@@ -16,6 +16,7 @@
 #include "util/exe_dir.h"
 #include "util/interrupt.h"
 #include "util/log.h"
+#include "util/user_dirs.h"
 
 #include "bronze_host/host_headless.h"
 #include "render/vulkan_debug.h"
@@ -491,7 +492,15 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
                 dirs.config.begin(), dirs.config.end())), ec);
             config.settingsPath = dirs.config + "/bro_settings.json";
         } else {
+            // The same for an anonymous app, its kept logs and dumps in the
+            // user's bro cache (not beside bro.log, in whatever directory it
+            // was started from).
+            const std::string crashes = bro::util::userCacheDir() + "/crashes";
+            const std::string dumpFile = bro::util::userCacheDir() + "/bro-last.dmp";
+            const std::string kept = bro::util::keepCrashedLog("bro.log", dumpFile, crashes);
             logFile = redirectLogToFile();
+            if (logFile == "bro.log") bro::util::setCrashDumpPath(dumpFile);
+            if (!kept.empty()) LOG_WARN("The last run did not exit cleanly; its log is kept at %s", kept.c_str());
         }
         if (!logFile.empty()) logFile = bro::engine::absolutePath(logFile);
         bro::engine::setCurrentAppLogFile(logFile);

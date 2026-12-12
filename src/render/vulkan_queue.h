@@ -105,6 +105,9 @@ public:
     uint64_t completedTicket() const;
     /// The ticket of the most recent submission (0 before the first).
     uint64_t lastSubmittedTicket() const;
+    /// The same without the queue's lock, for a watchdog that must not block
+    /// on a thread that hung holding it.
+    uint64_t issuedTicketNoLock() const { return issuedTicket_.load(std::memory_order_relaxed); }
     /// The ticket whose completion implies every queue operation so far has
     /// completed — presents included: after a present that is the *next*
     /// submission's ticket (a later batch is what orders after a present).
@@ -198,6 +201,7 @@ private:
     bool stop_ = false;                // guarded
     bool running_ = false;             // the thread takes calls (guarded)
     uint64_t lastTicket_ = 0;          // the last ticket handed out (guarded)
+    std::atomic<uint64_t> issuedTicket_{0};   // lastTicket_, read without the lock
     bool presentedSince_ = false;      // a present followed lastTicket_ (guarded)
     uint64_t queuedOps_ = 0;           // calls queued (guarded)
     uint64_t doneOps_ = 0;             // calls the thread made (guarded)

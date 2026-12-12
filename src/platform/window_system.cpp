@@ -93,7 +93,9 @@ WindowSystem& windowSystem() {
 }
 
 void pumpEvents() {
+    util::setPageThreadInOsPump(true);
     windowSystem().pumpEvents();
+    util::setPageThreadInOsPump(false);
     util::notePagePump();
 }
 

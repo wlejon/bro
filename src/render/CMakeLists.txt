@@ -54,6 +54,8 @@ add_library(bro_render STATIC
     vulkan_context_resources.cpp
     vulkan_context_rt.cpp
     vulkan_external_buffer.cpp
+    vulkan_descriptor_check.cpp
+    gpu_breadcrumbs.cpp
     vulkan_debug.cpp
     vulkan_frames.cpp
     vulkan_memory_pool.cpp
