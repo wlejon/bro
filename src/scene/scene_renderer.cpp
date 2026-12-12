@@ -861,6 +861,10 @@ bool SceneRenderer::hasGpuRayWorld() const {
     return vkBridge_ && vkBridge_->hasGpuRayWorld();
 }
 
+int SceneRenderer::msaaSamplesInUse() const {
+    return vkBridge_ ? vkBridge_->msaaSamplesFor(msaaSamples_) : 1;
+}
+
 bool SceneRenderer::exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err) {
     if (!vkBridge_) {
         if (err) *err = "scene has no Vulkan renderer";

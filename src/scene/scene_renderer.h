@@ -597,6 +597,8 @@ public:
 
     /// Hardware SceneRayWorld ray-query batch service (false on --no-gpu / BRO_RAY_QUERY=0).
     bool hasGpuRayWorld() const;
+    /// The sample count frames draw with: msaaSamples() clamped to what the device supports (1 off the GPU).
+    int msaaSamplesInUse() const;
     bool raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
                          size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
     bool raycastTensorGpu(const render::ComputeBuffer& originsBuf, uint32_t origCols,

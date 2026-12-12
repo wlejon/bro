@@ -139,6 +139,10 @@ public:
 
     /// Hardware SceneRayWorld ray-query service (scene_rt_queries.cpp).
     bool hasGpuRayWorld() const { return ready_ && rt_.hasQueryWorld(); }
+    /// The sample count a frame draws with for `requested` MSAA: the highest the device supports at or below it.
+    int msaaSamplesFor(int requested) const {
+        return ready_ ? static_cast<int>(targets_.supportedSamples(requested)) : 1;
+    }
     render::VulkanCompute* vulkanCompute() { return ready_ ? &device_.context().compute() : nullptr; }
     bool raycastBatch(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
                       size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr) {

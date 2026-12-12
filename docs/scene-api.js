@@ -477,6 +477,16 @@ class SceneGraph {
   msaa;
 
   /**
+   * Read-only: the sample count frames draw with, `msaa` clamped to the
+   * highest count the GPU supports at or below it (Lavapipe and Apple GPUs
+   * stop at 4; Lavapipe has no 2). 1 with MSAA off, on `--no-gpu`, or before
+   * the GPU is up.
+   * @readonly
+   * @type {number}
+   */
+  msaaSamples;
+
+  /**
    * Read-only: hardware ray queries (VK_KHR_ray_query) serve this scene's
    * ray-traced GI, reflections, shadows and `raycastBatch`/`raycastTensor`.
    * False on a device without them (MoltenVK), with `BRO_RAY_QUERY=0`,
@@ -1188,7 +1198,8 @@ class SceneGraph {
   /**
    * Multisample the scene's colour and depth. 0 or 1 is off. The frame uses
    * the highest count at or below `samples` that the GPU supports (Apple GPUs
-   * stop at 4); `msaa` reads back the request.
+   * stop at 4); `msaa` reads back the request and `msaaSamples` the count
+   * in use.
    * @param {number} samples
    */
   setMSAA(samples) {}

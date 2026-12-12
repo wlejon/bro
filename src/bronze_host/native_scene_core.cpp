@@ -572,6 +572,12 @@ void installSceneApi(Value broRoot) {
             return ev::undefined();
         });
 
+    sg.rawProp("msaaSamples",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* g = unwrapSceneGraph(self);
+            return ev::fromDouble(g ? g->renderer().msaaSamplesInUse() : 1);
+        });
+
     sg.rawProp("rayQuery",
         [](Value self, std::span<const Value>) -> Value {
             auto* g = unwrapSceneGraph(self);

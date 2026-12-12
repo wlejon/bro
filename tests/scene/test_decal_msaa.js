@@ -8,7 +8,7 @@
 // On a device with ray queries this is also the scene that draws the MSAA
 // ray-traced light (lighting/deferred_rt.bk's deferred_rt_ms_frag). Lavapipe
 // builds that shader again on its first frames (50 to 100 s each), so this
-// runs apart from test_decal.js, under its own time limit.
+// runs apart from test_decal.js and draws each sample count the GPU has once.
 
 function patchChannelAvg(img, cx, cy, r, ch) {
     let sum = 0, n = 0;
@@ -56,8 +56,16 @@ if (!scn) {
     scn.createMesh({ mesh: Mesh.box(0.5, 0.5, 0.5), color: [0.6, 0.6, 0.6], y: 0.5 });
     const wall = projectToScreen(scn, S, [0, 0.5, 0.5]);
     const results = [];
+    const drawn = new Set();
     for (const msaa of [1, 2, 4, 8]) {
         scn.setMSAA(msaa);
+        // A level the GPU clamps to a count already drawn is the same frame
+        // again (Lavapipe: 2 is 1 and 8 is 4; Apple: 8 is 4).
+        if (drawn.has(scn.msaaSamples)) {
+            results.push(`msaa ${msaa}: draws ${scn.msaaSamples}`);
+            continue;
+        }
+        drawn.add(scn.msaaSamples);
         const plain = scn.captureFrame();
         const before = patchChannelAvg(plain, wall[0], wall[1], 2, 2);
         const red = patchChannelAvg(plain, wall[0], wall[1], 2, 0);
