@@ -89,7 +89,7 @@ bool readLodMesh(Value item, bromesh::MeshData& out, std::string& err) {
                                  std::clamp(satCast<int>(lodOptFloat(item, "subdivZ", 1)), 1, 4096));
         } else if (type == "torus") {
             out = bromesh::torus(lodOptFloat(item, "majorRadius", 1.0f), lodOptFloat(item, "minorRadius", 0.3f),
-                                 cnt("majorSegments", 24), cnt("minorSegments", 12));
+                                 cnt("majorSegments", static_cast<float>(cnt("segments", 24))), cnt("minorSegments", 12));
         } else {
             out = bromesh::box(lodOptFloat(item, "halfW", 0.5f), lodOptFloat(item, "halfH", 0.5f),
                                lodOptFloat(item, "halfD", 0.5f));

@@ -362,8 +362,10 @@ void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
             meshData = bromesh::plane(optFloat(opts, "halfW", 5.0f), optFloat(opts, "halfD", 5.0f),
                                       countOpt("subdivX", 1), countOpt("subdivZ", 1));
         } else if (meshType == "torus") {
+            // `segments` names the count around, as it does for the sphere and cylinder.
             meshData = bromesh::torus(optFloat(opts, "majorRadius", 1.0f), optFloat(opts, "minorRadius", 0.3f),
-                                      countOpt("majorSegments", 24), countOpt("minorSegments", 12));
+                                      countOpt("majorSegments", static_cast<float>(countOpt("segments", 24))),
+                                      countOpt("minorSegments", 12));
         } else {
             meshData = bromesh::box(optFloat(opts, "halfW", 0.5f), optFloat(opts, "halfH", 0.5f), optFloat(opts, "halfD", 0.5f));
         }

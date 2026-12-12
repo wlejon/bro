@@ -33,7 +33,8 @@
  *   'cylinder' radius (0.5), halfHeight (0.5; or `height`, the full extent), segments (16)
  *   'capsule'  radius (0.5), halfHeight (0.5; or `height`), segments (16), rings (8)
  *   'plane'    halfW (5), halfD (5), subdivX (1), subdivZ (1)
- *   'torus'    majorRadius (1), minorRadius (0.3), majorSegments (24), minorSegments (12)
+ *   'torus'    majorRadius (1), minorRadius (0.3), majorSegments (24; or `segments`,
+ *              the count around as for a sphere), minorSegments (12)
  *
  * Each count is capped at 4096 (the bound bromesh's Mesh.sphere etc. enforce);
  * one below the primitive's minimum (3 segments, 2 sphere rings) gives an
