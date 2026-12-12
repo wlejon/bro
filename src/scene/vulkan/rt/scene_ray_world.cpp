@@ -485,6 +485,9 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         }
     }
 
+    // The triangles' attributes, now every BLAS this frame builds is recorded.
+    flushTriBakes(frame.gpu, cmd);
+
     const uint32_t cpuCount = static_cast<uint32_t>(instances.size());
     const uint32_t instCount = cpuCount + reservedGpuSlots;
     if (instCount == 0) {

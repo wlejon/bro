@@ -234,6 +234,7 @@ uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32
             gpu.allocator.destroyBuffer(b.bakedVerts);
         }
         dynamicBlas_.clear();
+        triBakes_.clear();   // (their ranges are given out again)
         triCursor_ = 0;
     }
     if (!ensureTriBuffer(gpu, cmd, triCursor_ + triCount)) return UINT32_MAX;
@@ -242,22 +243,46 @@ uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32
     return off;
 }
 
-void SceneRayWorld::dispatchBakeStaticTris(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer vb, VkBuffer ib,
-                                           uint32_t triCount, uint32_t dstOffset) {
-    if (triCount == 0 || !triBuf_.isValid()) return;
-    VkDescriptorSet set = gpu.device.frameSet(bakeTriLayout_);
-    if (!set) return;
-    SceneVkDescriptorWriter w;
-    w.writeBuffer(0, vb, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(1, ib, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.updateSet(gpu.device.device(), set);
+void SceneRayWorld::queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset) {
+    if (triCount == 0 || vb == VK_NULL_HANDLE || ib == VK_NULL_HANDLE) return;
+    triBakes_.push_back({vb, ib, triCount, dstOffset});
+}
 
-    BakePush push{triCount, dstOffset, 0, 0};
+void SceneRayWorld::flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd) {
+    if (triBakes_.empty()) return;
+    if (!triBuf_.isValid()) {
+        triBakes_.clear();
+        return;
+    }
+    // After the builds just recorded (and the skinned and hooked vertices
+    // they read) and whatever read triBuf_ before (the last frame's rays).
+    render::cmdMemoryBarrier(cmd,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeTriPipe_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeTriPipeLayout_, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(cmd, bakeTriPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(cmd, (triCount + 63u) / 64u, 1, 1);
+    for (const TriBake& b : triBakes_) {
+        VkDescriptorSet set = gpu.device.frameSet(bakeTriLayout_);
+        if (!set) break;
+        SceneVkDescriptorWriter w;
+        w.writeBuffer(0, b.vb, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(1, b.ib, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.updateSet(gpu.device.device(), set);
+        const BakePush push{b.triCount, b.dstOffset, 0, 0};
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeTriPipeLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, bakeTriPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (b.triCount + 63u) / 64u, 1, 1);
+    }
+    triBakes_.clear();
+    // The rays this frame's passes cast read them (updatePersistentRtSet's
+    // barrier orders the TLAS build; this orders the attributes).
+    render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT);
 }
 
 void SceneRayWorld::dispatchBakeSkinned(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer srcVb, VkBuffer skinBuf,
@@ -366,7 +391,7 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     rt.cmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRange);
     barrierAsScratchReuse(cmd);
 
-    dispatchBakeStaticTris(gpu, cmd, draw.vertices, draw.indices, triCount, triOffset);
+    queueTriBake(draw.vertices, draw.indices, triCount, triOffset);
 
     VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
     addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
@@ -422,7 +447,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateSkinnedBlas(SceneGpu& gpu, VkCo
 
     dispatchBakeSkinned(gpu, cmd, draw.vertices, draw.skin, entry.bakedVerts.buffer, ubo, draw.vertexCount);
     barrierComputeToAsBuild(cmd);
-    dispatchBakeStaticTris(gpu, cmd, entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
+    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
 
     const auto& rt = gpu.device.context().rt();
     VkDevice dev = gpu.device.device();
@@ -523,7 +548,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateDynamicVertexBlas(SceneGpu& gpu
     const VkDeviceAddress ibAddr = bufferAddress(draw.indices);
     if (!vbAddr || !ibAddr) return nullptr;
 
-    dispatchBakeStaticTris(gpu, cmd, draw.vertices, draw.indices, triCount, entry.triOffset);
+    queueTriBake(draw.vertices, draw.indices, triCount, entry.triOffset);
 
     const auto& rt = gpu.device.context().rt();
     VkDevice dev = gpu.device.device();

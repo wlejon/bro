@@ -19,6 +19,7 @@
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
+#include "scene/vulkan/frame/scene_vk_pipeline.h"
 
 #include <vulkan/vulkan.h>
 
@@ -161,7 +162,11 @@ private:
     };
 
     struct HookBakePipeline {
-        VkPipeline pipeline = VK_NULL_HANDLE;
+        // Built off the frame thread: a hook's bake is a compute variant of
+        // it the driver compiles anew, and a frame that waited for that one
+        // (a pane's frost) never went on. Its mesh is left unbaked until in.
+        AsyncComputePipeline pipeline;
+        VkShaderModule module = VK_NULL_HANDLE;   // (outlives the build)
         bool bakesFragmentColor = false;
         bool hasFragmentDiscard = false;
         bool usesVoxelCarve = false;
@@ -213,8 +218,14 @@ private:
     bool ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes);
     bool ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t neededTris);
     uint32_t allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t triCount);
-    void dispatchBakeStaticTris(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer vb, VkBuffer ib,
-                                uint32_t triCount, uint32_t dstOffset);
+    /// A mesh's triangle attributes (RtTri) to bake into triBuf_ at
+    /// `dstOffset`, from its vertices and indices: queued, and all of a
+    /// frame's baked together by flushTriBakes once its BLAS builds are
+    /// recorded. (A bake dispatched between two builds, with nothing ordering
+    /// it against the next one, lost the device: a room's first frame builds
+    /// twenty-odd.)
+    void queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset);
+    void flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd);
     void dispatchBakeSkinned(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer srcVb, VkBuffer skinBuf,
                              VkBuffer dstVb, const VkDescriptorBufferInfo& paletteUbo, uint32_t vertexCount);
     StaticBlas* ensureStaticBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
@@ -279,6 +290,11 @@ private:
     SceneVkBuffer triBuf_;
     uint32_t triCapacity_ = 0;
     uint32_t triCursor_ = 0;
+    struct TriBake {
+        VkBuffer vb, ib;
+        uint32_t triCount, dstOffset;
+    };
+    std::vector<TriBake> triBakes_;   // queueTriBake's, until flushTriBakes
     SceneVkBuffer cacheBuf_;
     SceneVkBuffer dummySsbo_;
     SceneVkImage atlasImg_;

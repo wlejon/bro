@@ -132,7 +132,8 @@ bool SceneRayWorld::setupHookAndInstancePipelines(SceneGpu& gpu) {
 void SceneRayWorld::cleanupHookAndInstancePipelines(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (auto& [_, hp] : hookBakePipes_) {
-        if (hp.pipeline) vkDestroyPipeline(dev, hp.pipeline, nullptr);
+        hp.pipeline.destroy(dev);
+        SceneVkShaderModule::destroy(dev, hp.module);
     }
     hookBakePipes_.clear();
     if (bakeHookPipeLayout_) {
@@ -244,7 +245,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
 
     auto& hp = hookBakePipes_[key];
     if (hp.failed) return nullptr;
-    if (!hp.pipeline) {
+    if (!hp.pipeline.started()) {
         KernelRtBakeHook baked;
         std::string err;
         if (!compileKernelRtBakeHook(cs.module, cs.moduleFile, cs.modules, cs.knobs, baked, err)) {
@@ -253,21 +254,20 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
             return nullptr;
         }
         VkDevice dev = gpu.device.device();
-        VkShaderModule mod = SceneVkShaderModule::create(dev, baked.stage.spirv);
-        if (!mod) {
+        hp.module = SceneVkShaderModule::create(dev, baked.stage.spirv);
+        if (!hp.module) {
             hp.failed = true;
             return nullptr;
         }
-        hp.pipeline = createComputePipeline(dev, mod, bakeHookPipeLayout_, baked.stage.entry.c_str(),
-                                            "rt_bake_hook_main");
-        SceneVkShaderModule::destroy(dev, mod);
-        if (!hp.pipeline) {
-            hp.failed = true;
-            return nullptr;
-        }
+        hp.pipeline.start(dev, hp.module, bakeHookPipeLayout_, "rt hook bake", "rt_bake_hook_main");
         hp.bakesFragmentColor = baked.bakesFragmentColor;
         hp.hasFragmentDiscard = baked.hasFragmentDiscard;
         hp.usesVoxelCarve = baked.usesVoxelCarve;
+    }
+    const VkPipeline bakePipe = hp.pipeline.get();
+    if (!bakePipe) {
+        if (!hp.pipeline.usable()) hp.failed = true;
+        return nullptr;
     }
 
     const uint32_t triCount = draw.indexCount / 3u;
@@ -322,7 +322,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     };
     if (!sets[0] || !sets[1] || !sets[2] || !sets[4]) return nullptr;
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hp.pipeline);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakePipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeHookPipeLayout_, 0, 5, sets, 0, nullptr);
     vkCmdPushConstants(cmd, bakeHookPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants),
                        &draw.push);
@@ -330,8 +330,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     barrierComputeToComputeAndAs(cmd);
 
     // Pack RtTri records from the hook-baked PackedVertex buffer
-    dispatchBakeStaticTris(gpu, cmd, entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
-    barrierComputeToComputeAndAs(cmd);
+    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
 
     // Build or refit BLAS in-place
     const auto& rt = gpu.device.context().rt();
