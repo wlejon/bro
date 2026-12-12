@@ -14,6 +14,17 @@ const hidden = document.createElement('div');
 hidden.style.cssText = 'position: absolute; left: 300px; top: 20px; width: 100px; height: 100px; background: rgb(255, 0, 0);' +
     'mask-image: linear-gradient(transparent, transparent)';
 document.body.appendChild(hidden);
+// The same through the shorthands pages write: -webkit-mask, and mask with a
+// size and no repeat (a mask image half the box wide: its right half unmasked
+// by nothing, so hidden).
+const prefixed = document.createElement('div');
+prefixed.style.cssText = 'position: absolute; left: 300px; top: 140px; width: 100px; height: 40px; background: rgb(255, 0, 0);' +
+    '-webkit-mask: linear-gradient(transparent, transparent)';
+document.body.appendChild(prefixed);
+const half = document.createElement('div');
+half.style.cssText = 'position: absolute; left: 300px; top: 200px; width: 100px; height: 40px; background: rgb(255, 0, 0);' +
+    'mask: linear-gradient(black, black) no-repeat 0 0 / 50% 100%';
+document.body.appendChild(half);
 flush();
 
 const img = frameImage();
@@ -38,4 +49,9 @@ assert(near(childBottom, [0, 0, 255], 12), `the child is masked with it (${show(
 
 const gone = px(350, 70);
 assert(near(gone, [0, 0, 255], 4), `a mask transparent everywhere hides its box (${show(gone)})`);
+const prefixedPx = px(350, 160);
+assert(near(prefixedPx, [0, 0, 255], 4), `-webkit-mask masks too (${show(prefixedPx)})`);
+const halfLeft = px(320, 220), halfRight = px(380, 220);
+assert(near(halfLeft, [255, 0, 0], 4) && near(halfRight, [0, 0, 255], 4),
+       `mask's size and repeat: its left half shows, its right not (${show(halfLeft)} | ${show(halfRight)})`);
 console.log('test_mask_image: OK');

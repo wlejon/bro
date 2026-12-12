@@ -68,7 +68,8 @@ inline uint8_t propFlags(const std::string& p) {
             "filter", "backdrop-filter", "visibility", "pointer-events",
             "z-index", "user-select", "-webkit-user-select",
             "caret-color", "accent-color", "fill", "stroke", "stroke-width",
-            "clip-path", "mask", "will-change", "-webkit-text-fill-color",
+            "clip-path", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat",
+            "will-change", "-webkit-text-fill-color",
             "text-emphasis-color", "scrollbar-color", "scrollbar-width", "color-scheme",
             "object-position", "image-rendering",
         };
