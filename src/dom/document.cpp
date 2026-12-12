@@ -386,6 +386,8 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
     structureDirty_ = false;
     auto t2 = clk::now();
     htmlayout::layout::Viewport vp{viewportWidth, viewportHeight};
+    layoutViewportW_ = viewportWidth;
+    layoutViewportH_ = viewportHeight;
     {
         auto* r = layoutRoot_.get();
         const float vw = r->cachedViewportW, vh = r->cachedViewportH, rf = r->cachedRootFontSize;

@@ -50,6 +50,15 @@ bool establishesFixedContainingBlock(const Element* elem);
 /// put in the viewport while the page moves under it.
 AbsoluteFrame computeAbsoluteFrame(const Element* el);
 
+/// How far a `position: sticky` box's scroll-time clamp moves it from where
+/// layout put it (layout leaves it in flow; its top/right/bottom/left are
+/// thresholds, not shifts). Against its nearest scroll container's scrollport
+/// (the viewport when it has none), inset by those thresholds, and never out
+/// of its containing block. (0, 0) for any other box. Paint and geometry both
+/// add it, so a sticky header is drawn and hit where it is seen.
+AbsolutePoint stickyOffset(const Element* el);
+bool isStickyPosition(const Element* el);
+
 /// Absolute, transform-correct top-left of `el`'s content box. This is the
 /// point most engine-side callers actually need (gizmo/highlight/mouse
 /// placement) — cheaper than the full AABB wrappers below when width/height

@@ -621,6 +621,10 @@ public:
     void setViewportScroll(float x, float y) { viewportScrollX_ = x; viewportScrollY_ = y; }
     float viewportScrollX() const { return viewportScrollX_; }
     float viewportScrollY() const { return viewportScrollY_; }
+    // The viewport the last layout ran against (a sticky box against the
+    // viewport is clamped inside it).
+    float layoutViewportWidth() const { return layoutViewportW_; }
+    float layoutViewportHeight() const { return layoutViewportH_; }
 
     // Viewport for @media evaluation. Call before parse() so stylesheets are
     // filtered against the real viewport; calling again later (window resize)
@@ -912,6 +916,7 @@ private:
     uint64_t mediaGeneration_ = 0;
     float viewportScrollX_ = 0.0f;
     float viewportScrollY_ = 0.0f;
+    float layoutViewportW_ = 0.0f, layoutViewportH_ = 0.0f;
 
     // One-shot restyle+relayout after layout when @container rules exist
     // (container sizes are only known post-layout). See performLayout().

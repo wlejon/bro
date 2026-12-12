@@ -439,6 +439,13 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
             if (posIt != style.end() && posIt->second == "fixed" &&
                 !fixedContainingBlock(elem))
                 topLayerOffset(elem, offX, offY);
+            // A sticky box (a stacking context: this is where it and all in
+            // it are placed) is clamped into its scrollport as it scrolls.
+            if (posIt != style.end() && posIt->second == "sticky") {
+                const dom::AbsolutePoint d = dom::stickyOffset(elem);
+                offX += d.x;
+                offY += d.y;
+            }
         }
         const std::vector<ClipRect>& inClips = (inTopLayer || isFrame || isOverlay) ? kNoClips : ancestorClips;
 

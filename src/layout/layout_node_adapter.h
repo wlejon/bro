@@ -10,6 +10,7 @@
 #include "layout/el_remote_view.h"
 #include "dom/element.h"
 #include "dom/element_scroll.h"
+#include "dom/element_geometry.h"
 #include "dom/text_node.h"
 #include "dom/node.h"
 #include "dom/shadow_root.h"
@@ -119,6 +120,12 @@ public:
     }
     float scrollTopPx() const override {
         return elem_ ? dom::clampedScrollTopOf(elem_) : 0.0f;
+    }
+    // The clamp paint and geometry apply (dom::stickyOffset).
+    void stickyOffsetPx(float& dx, float& dy) const override {
+        const dom::AbsolutePoint d = dom::stickyOffset(elem_);
+        dx = d.x;
+        dy = d.y;
     }
 
     bool intrinsicSize(float& w, float& h, float maxWidth) const override {
