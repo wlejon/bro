@@ -675,7 +675,7 @@ Value dispatchTensorsImpl(std::span<const Value> args, bool requireSandbox, cons
     }
 
     brokernel::GridShape shape;
-    if (!parseTensorGridShape(args[1], k->grid_dim, shape)) {
+    if (!parseKernelTensorGridShape(args[1], k->grid_dim, shape)) {
         return ev::throwRangeError(std::string(fnName) + ": invalid gridShape");
     }
 
@@ -688,114 +688,24 @@ Value dispatchTensorsImpl(std::span<const Value> args, bool requireSandbox, cons
                                   std::to_string(passed.size()) + " argument(s)");
     }
 
-    bool sawVulkan = false;
-    bool sawCuda = false;
-    bool sawMetal = false;
-    bool sawCpu = false;
-    brotensor::Device gpuDev = brotensor::Device::CPU;
-    std::vector<brokernel::KernelArg> kargs;
-    kargs.reserve(passed.size());
-
     std::vector<ev::Persistent> heldArgs;
     heldArgs.reserve(passed.size());
     for (size_t i = 0; i < passed.size(); ++i) heldArgs.emplace_back(args[2 + i]);
 
+    std::vector<KernelDispatchItem> items(passed.size());
     for (size_t i = 0; i < passed.size(); ++i) {
         const brokernel::KernelParamInfo& p = *passed[i];
         Value av = heldArgs[i].get();
         if (p.role == brokernel::ParamRole::Store || p.role == brokernel::ParamRole::Stencil) {
-            brotensor::Tensor* t = requireTensor(av, fnName);
-            const auto v = brotensor::interop::view(*t);
-            if (v.is_vulkan()) {
-                if (sawCuda || sawMetal || sawCpu) {
-                    return ev::throwTypeError(std::string(fnName) + ": cannot mix tensors across backends in one dispatch");
-                }
-                if (sawVulkan && v.device.index != gpuDev.index) {
-                    return ev::throwTypeError(std::string(fnName) + ": tensors must reside on the same Vulkan device");
-                }
-                sawVulkan = true;
-                gpuDev = v.device;
-                if (v.bytes > 0 && v.device_address == 0) {
-                    return ev::throwError(std::string(fnName) + ": Vulkan tensor has no BDA device address");
-                }
-                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
-            } else if (v.is_cuda()) {
-                if (sawVulkan || sawMetal || sawCpu) {
-                    return ev::throwTypeError(std::string(fnName) + ": cannot mix tensors across backends in one dispatch");
-                }
-                if (sawCuda && v.device.index != gpuDev.index) {
-                    return ev::throwTypeError(std::string(fnName) + ": tensors must reside on the same CUDA device");
-                }
-                sawCuda = true;
-                gpuDev = v.device;
-                if (v.bytes > 0 && v.device_address == 0) {
-                    return ev::throwError(std::string(fnName) + ": CUDA tensor has no device pointer");
-                }
-                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
-            } else if (v.is_metal()) {
-                if (sawVulkan || sawCuda || sawCpu) {
-                    return ev::throwTypeError(std::string(fnName) + ": cannot mix tensors across backends in one dispatch");
-                }
-                if (sawMetal && v.device.index != gpuDev.index) {
-                    return ev::throwTypeError(std::string(fnName) + ": tensors must reside on the same Metal device");
-                }
-                sawMetal = true;
-                gpuDev = v.device;
-                if (v.bytes > 0 && v.device_address == 0) {
-                    return ev::throwError(std::string(fnName) + ": Metal tensor has no buffer handle");
-                }
-                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
-            } else if (!v.is_gpu()) {
-                if (sawVulkan || sawCuda || sawMetal) {
-                    return ev::throwTypeError(std::string(fnName) + ": cannot mix tensors across backends in one dispatch");
-                }
-                sawCpu = true;
-                kargs.push_back(brokernel::KernelArg::buffer(v.host_ptr, v.bytes));
-            } else {
-                return ev::throwTypeError(
-                    std::string(fnName) + ": tensor GPU backend does not support zero-copy kernel dispatch");
-            }
+            items[i].tensor = requireTensor(av, fnName);
         } else {
-            kargs.push_back(makeScalarOrVecKernelArg(p, av));
+            items[i].scalarArg = makeKernelScalarOrVecArg(p, av, fnName);
         }
     }
 
     std::string err;
-    if (requireSandbox) {
-        std::string boundsErr;
-        if (!k->verify_dispatch_bounds(shape, kargs, &boundsErr)) {
-            return ev::throwError(std::string(fnName) + ": kernel '" + k->name +
-                                  "' failed dispatch bounds check: " + boundsErr);
-        }
-    }
-    if (sawVulkan) {
-        brokernel::GpuLaunch launch;
-        if (!k->gpu_launch(shape, kargs, 0, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-        if (!dispatchSpirvOnBrotensor(gpuDev, k->spirv, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-    } else if (sawCuda) {
-        brokernel::GpuLaunch launch;
-        if (!k->gpu_launch(shape, kargs, 0, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-        if (!dispatchPtxOnBrotensor(gpuDev, *k, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-    } else if (sawMetal) {
-        brokernel::GpuLaunch launch;
-        if (!k->gpu_launch(shape, kargs, 0, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-        if (!dispatchMslOnBrotensor(gpuDev, *k, launch, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
-    } else {
-        if (!k->dispatch_cpu(shape, kargs, nullptr, &err)) {
-            return ev::throwError(std::string(fnName) + ": " + err);
-        }
+    if (!dispatchCompiledKernelOnTensors(*k, shape, items, requireSandbox, &err)) {
+        return ev::throwError(std::string(fnName) + ": " + err);
     }
     return ev::undefined();
 }
@@ -875,6 +785,135 @@ bool dispatchSpirvOnBrotensor(brotensor::Device vkDev, const brass::target::Spir
         brotensor::sync(vkDev);
     }
     return ok;
+}
+
+bool parseKernelTensorGridShape(bronze::Value v, uint32_t gridDim, brokernel::GridShape& out) {
+    return parseTensorGridShape(v, gridDim, out);
+}
+
+brokernel::KernelArg makeKernelScalarOrVecArg(const brokernel::KernelParamInfo& p, bronze::Value v,
+                                              const char* /*fnName*/) {
+    return makeScalarOrVecKernelArg(p, v);
+}
+
+bool dispatchCompiledKernelOnTensors(const brokernel::CompiledKernel& k,
+                                     brokernel::GridShape shape,
+                                     std::span<const KernelDispatchItem> items,
+                                     bool requireBoundsCheck,
+                                     std::string* err) {
+    std::vector<const brokernel::KernelParamInfo*> passed;
+    for (const auto& p : k.params) {
+        if (!brokernel::is_bound_param(p.role)) passed.push_back(&p);
+    }
+    if (items.size() != passed.size()) {
+        if (err) {
+            *err = "kernel '" + k.name + "' expects " + std::to_string(passed.size()) +
+                   " argument(s), got " + std::to_string(items.size());
+        }
+        return false;
+    }
+
+    bool sawVulkan = false, sawCuda = false, sawMetal = false, sawCpu = false;
+    brotensor::Device gpuDev = brotensor::Device::CPU;
+    std::vector<brokernel::KernelArg> kargs;
+    kargs.reserve(passed.size());
+
+    for (size_t i = 0; i < passed.size(); ++i) {
+        const brokernel::KernelParamInfo& p = *passed[i];
+        if (p.role == brokernel::ParamRole::Store || p.role == brokernel::ParamRole::Stencil) {
+            if (!items[i].tensor) {
+                if (err) *err = "parameter '" + p.name + "' requires a GpuTensor";
+                return false;
+            }
+            const auto v = brotensor::interop::view(*items[i].tensor);
+            if (v.is_vulkan()) {
+                if (sawCuda || sawMetal || sawCpu) {
+                    if (err) *err = "cannot mix tensors across backends in one dispatch";
+                    return false;
+                }
+                if (sawVulkan && v.device.index != gpuDev.index) {
+                    if (err) *err = "tensors must reside on the same Vulkan device";
+                    return false;
+                }
+                sawVulkan = true;
+                gpuDev = v.device;
+                if (v.bytes > 0 && v.device_address == 0) {
+                    if (err) *err = "Vulkan tensor has no BDA device address";
+                    return false;
+                }
+                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
+            } else if (v.is_cuda()) {
+                if (sawVulkan || sawMetal || sawCpu) {
+                    if (err) *err = "cannot mix tensors across backends in one dispatch";
+                    return false;
+                }
+                if (sawCuda && v.device.index != gpuDev.index) {
+                    if (err) *err = "tensors must reside on the same CUDA device";
+                    return false;
+                }
+                sawCuda = true;
+                gpuDev = v.device;
+                if (v.bytes > 0 && v.device_address == 0) {
+                    if (err) *err = "CUDA tensor has no device pointer";
+                    return false;
+                }
+                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
+            } else if (v.is_metal()) {
+                if (sawVulkan || sawCuda || sawCpu) {
+                    if (err) *err = "cannot mix tensors across backends in one dispatch";
+                    return false;
+                }
+                if (sawMetal && v.device.index != gpuDev.index) {
+                    if (err) *err = "tensors must reside on the same Metal device";
+                    return false;
+                }
+                sawMetal = true;
+                gpuDev = v.device;
+                if (v.bytes > 0 && v.device_address == 0) {
+                    if (err) *err = "Metal tensor has no buffer handle";
+                    return false;
+                }
+                kargs.push_back(brokernel::KernelArg::device(v.device_address, v.bytes, v.bytes));
+            } else if (!v.is_gpu()) {
+                if (sawVulkan || sawCuda || sawMetal) {
+                    if (err) *err = "cannot mix tensors across backends in one dispatch";
+                    return false;
+                }
+                sawCpu = true;
+                kargs.push_back(brokernel::KernelArg::buffer(v.host_ptr, v.bytes));
+            } else {
+                if (err) *err = "tensor GPU backend does not support zero-copy kernel dispatch";
+                return false;
+            }
+        } else {
+            kargs.push_back(items[i].scalarArg);
+        }
+    }
+
+    if (requireBoundsCheck) {
+        std::string boundsErr;
+        if (!k.verify_dispatch_bounds(shape, kargs, &boundsErr)) {
+            if (err) *err = "kernel '" + k.name + "' failed dispatch bounds check: " + boundsErr;
+            return false;
+        }
+    }
+
+    if (sawVulkan) {
+        brokernel::GpuLaunch launch;
+        if (!k.gpu_launch(shape, kargs, 0, launch, err)) return false;
+        return dispatchSpirvOnBrotensor(gpuDev, k.spirv, launch, err);
+    }
+    if (sawCuda) {
+        brokernel::GpuLaunch launch;
+        if (!k.gpu_launch(shape, kargs, 0, launch, err)) return false;
+        return dispatchPtxOnBrotensor(gpuDev, k, launch, err);
+    }
+    if (sawMetal) {
+        brokernel::GpuLaunch launch;
+        if (!k.gpu_launch(shape, kargs, 0, launch, err)) return false;
+        return dispatchMslOnBrotensor(gpuDev, k, launch, err);
+    }
+    return k.dispatch_cpu(shape, kargs, nullptr, err);
 }
 
 void installKernelTensorInterop() {

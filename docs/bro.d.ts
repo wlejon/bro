@@ -915,6 +915,7 @@ declare namespace bro {
   };
   export const tensor: {
     adamStep: any;
+    createTape: any;
     createTensor: any;
     init: any;
     linearBackwardBatched: any;

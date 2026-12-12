@@ -4,6 +4,7 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_diff_tape.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_kernel_tensor.h"
@@ -22,6 +23,7 @@ namespace bro::bronze_host {
 void installTensorJsApi() {
     brotensor::api::installTensor();
     adoptGlobalProperty("GpuTensor");
+    installDiffTape();
 }
 
 void installCoreComputeApis(engine::Engine& engine, bool /*installHooks*/) {
@@ -42,6 +44,7 @@ void installWorkerCoreComputeApis() {
     setPathResolverOnce<&brotensor::api::setPathResolver, &brokit::api::resolveAssetPath>();
     brotensor::api::installTensor();
     adoptGlobalProperty("GpuTensor");
+    installDiffTape();
     brokernel::api::installKernel();
     installKernelTensorInterop();
     setPathResolverOnce<&brotable::api::setPathResolver, &brokit::api::resolveAssetPath>();
