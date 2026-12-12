@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <variant>
 #include <vector>
 
@@ -19,7 +20,9 @@ namespace bro::engine {
 /// app document).
 struct HtmlLayer {
     render::SkiaImageRef image;
-    // A promoted element painted untransformed is placed so (CSS px).
+    // A promoted element painted untransformed: where its image's corner is
+    // at rest (device px), and how it is placed from there (CSS px).
+    int originX = 0, originY = 0;
     render::LayerPlacement place;
 };
 
@@ -73,10 +76,10 @@ struct LayerBuffer {
     // even when the cached base is reused. Replayed after the base into one
     // extra surface and composited on top. Empty when nothing is promoted.
     render::CommandBuffer  promotedCommands;
-    // Painted without its element's transform and opacity: the compositor
-    // places it (DrawTraversal::setPromotedComposite). Otherwise baked in.
-    bool promotedPlaced = false;
-    render::LayerPlacement promotedPlacement;
+    // Promoted elements painted without their transform and opacity, each
+    // placed by the compositor, and what is painted in after each, in order
+    // above promotedCommands (DrawTraversal::setPromotedPlaced).
+    std::deque<render::PlacedRecording> placed;
     std::vector<UILayer>   appLayers;
     std::vector<UILayer>   systemLayers;
 

@@ -182,7 +182,10 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                 const render::LayerPlacement& p = html.place;
                 const float w = static_cast<float>(html.image->width), h = static_cast<float>(html.image->height);
                 render::PresentImage& out = placeSkiaImage(
-                    html.image, SkRect::MakeXYWH(p.tx * at.sx, (at.oy + p.ty) * at.sy, w * p.sx, h * p.sy), nullptr);
+                    html.image,
+                    SkRect::MakeXYWH(html.originX * p.sx + p.tx * at.sx, (at.oy + p.ty) * at.sy + html.originY * p.sy,
+                                     w * p.sx, h * p.sy),
+                    nullptr);
                 if (p.alpha < 1.0f) {
                     out.alpha = p.alpha;
                     fc.addKey(std::bit_cast<uint32_t>(p.alpha));

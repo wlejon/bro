@@ -160,16 +160,22 @@
         std::vector<UILayer> layers;
         // A partial pass's scratch surfaces, one per HTML surface it redraws.
         std::vector<render::SkiaRenderer::LayerSurface> scratch;
-        // The promoted element the compositor places: its surface, the
-        // recording it holds and at what scale (placedScale 0: nothing).
-        render::SkiaRenderer::LayerSurface placed;
-        render::CommandBuffer placedCommands;
-        float placedScale = 0.0f;
+        // Each promoted element the compositor places, by node id: a surface
+        // the size of what it paints, where that is (device px), the
+        // recording it holds and at what scale.
+        struct Placed {
+            render::SkiaRenderer::LayerSurface surface;
+            SkIRect bounds = SkIRect::MakeEmpty();
+            render::CommandBuffer commands;
+            float scale = 0.0f;
+            bool seen = false;
+        };
+        std::unordered_map<uint64_t, Placed> placed;
     };
 
-    // A promoted element painted at rest (LayerBuffer::promotedPlaced): drawn
-    // into `held`'s own surface only when what it paints changed since the
-    // surface was drawn, and added above the HTML layers with its placement.
+    // The promoted elements painted at rest (LayerBuffer::placed): each drawn
+    // into its own surface in `held` only when what it paints changed since,
+    // and added above the HTML layers with its placement.
     void replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
                               int surfW, int surfH, float scale);
 

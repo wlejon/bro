@@ -329,15 +329,18 @@ void RecordingRenderer::drawBoxShadow(float x, float y, float w, float h,
 
 void RecordingRenderer::save() {
     if (!buffer_) { measureRenderer_->save(); return; }
+    ++depth_;
     buffer_->append(Cmd_Save{});
 }
 void RecordingRenderer::restore() {
     if (!buffer_) { measureRenderer_->restore(); return; }
+    --depth_;
     if (buffer_->foldLayerAlpha()) return;
     buffer_->append(Cmd_Restore{});
 }
 void RecordingRenderer::saveLayerAlpha(uint8_t alpha) {
     if (!buffer_) { measureRenderer_->saveLayerAlpha(alpha); return; }
+    ++depth_;
     buffer_->noteLayer();
     buffer_->append(Cmd_SaveLayerAlpha{alpha});
 }
@@ -371,6 +374,7 @@ void RecordingRenderer::saveLayerWithFilter(std::span<const CssFilterParams> fil
     cmd.filtersOffset = off;
     cmd.filtersLen = count;
     cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
+    ++depth_;
     buffer_->noteLayer();
     buffer_->append(cmd);
 }
@@ -390,11 +394,13 @@ void RecordingRenderer::drawBackdropFilter(std::span<const CssFilterParams> filt
 }
 void RecordingRenderer::saveLayerWithBlend(BlendMode mode) {
     if (!buffer_) { measureRenderer_->saveLayerWithBlend(mode); return; }
+    ++depth_;
     buffer_->noteLayer();
     buffer_->append(Cmd_SaveLayerWithBlend{mode});
 }
 void RecordingRenderer::saveLayerMask(MaskMode mode) {
     if (!buffer_) { measureRenderer_->saveLayerMask(mode); return; }
+    ++depth_;
     buffer_->noteLayer();
     buffer_->append(Cmd_SaveLayerMask{mode});
 }
@@ -408,6 +414,7 @@ void RecordingRenderer::saveLayerWithSvgFilter(std::span<const SvgFilterPrimitiv
     cmd.primsOffset = po; cmd.primsLen = pn;
     cmd.dataOffset = dof; cmd.dataLen = dn;
     cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
+    ++depth_;
     buffer_->noteLayer();
     buffer_->append(cmd);
 }

@@ -166,9 +166,14 @@ public:
     // the current surface instead of breaking into a separate layer.
     void recordBlitCanvasInline(void* canvasScene, float x, float y, float w, float h);
 
+    // Saves and layers open, recorded into any buffer: zero where a pass can
+    // go on into another buffer with nothing of this one's state left open.
+    int openDepth() const { return depth_; }
+
 private:
     CommandBuffer* buffer_;
     Renderer*      measureRenderer_;
+    int            depth_ = 0;
 };
 
 } // namespace bro::render

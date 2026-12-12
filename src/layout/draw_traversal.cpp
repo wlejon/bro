@@ -601,14 +601,25 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     float rbw = rootBox.fullWidth();
     float rbh = rootBox.fullHeight();
 
-    // The one promoted root, painted as it is untransformed and opaque, for
-    // the compositor to place (setPromotedComposite): what it paints stays
-    // the same while it animates, so it is rastered once.
-    const bool placed = promotedComposite_ && !promotedPlaced_ && withinPromoted && !suppressSelf &&
-                        paintMode_ == PaintMode::PromotedOnly && sc->ancestorClips.empty() &&
-                        promotedElements_->count(sc->root) &&
-                        placeablePromoted(sc->root, rbx, rby, rbw, rbh, promotedPlacement_);
-    if (placed) promotedPlaced_ = true;
+    // A promoted root painted as it is untransformed and opaque, into a
+    // recording of its own, for the compositor to place (setPromotedPlaced):
+    // what it paints stays the same while it animates, so it is rastered once.
+    // (With a save open, what was painted before it would be cut off from
+    // what is painted after: painted in.)
+    render::LayerPlacement placement;
+    const bool placed = placedOut_ && recorder_ && recorder_->buffer() && recorder_->openDepth() == 0 &&
+                        !inPlaced_ && withinPromoted && paintMode_ == PaintMode::PromotedOnly &&
+                        sc->ancestorClips.empty() && promotedElements_->count(sc->root) &&
+                        placeablePromoted(sc->root, rbx, rby, rbw, rbh, placement);
+    if (placed) {
+        // (Nothing else is added to placedOut_ until this one is painted: the
+        // ones inside it are painted in. A deque keeps the recordings put.)
+        render::PlacedRecording& rec = placedOut_->emplace_back();
+        rec.nodeId = sc->root->nodeId();
+        rec.place = placement;
+        recorder_->setBuffer(&rec.commands);
+        inPlaced_ = true;
+    }
     // Fully transparent: nothing in this stacking context can show.
     if (!suppressSelf && !placed && opacityHidesAll(rootStyle)) return;
 
@@ -878,6 +889,13 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         if (wrappedOpacity) renderer_->restore();
         if (wrappedTransform) renderer_->restore();
         if (wrappedBlend) renderer_->restore();
+    }
+    if (placed) {
+        // What is painted in after it, a piece of its own above it.
+        render::PlacedRecording& rest = placedOut_->emplace_back();
+        rest.placed = false;
+        recorder_->setBuffer(&rest.commands);
+        inPlaced_ = false;
     }
 }
 

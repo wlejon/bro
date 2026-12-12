@@ -272,4 +272,14 @@ private:
     int layers_ = 0;
 };
 
+/// A piece of the promoted paint (layout::DrawTraversal::setPromotedPlaced):
+/// a promoted element painted at rest, and how the compositor places it, or
+/// (not `placed`) what is painted in after one, up to the next.
+struct PlacedRecording {
+    bool placed = true;
+    uint64_t nodeId = 0;
+    LayerPlacement place;
+    CommandBuffer commands;
+};
+
 } // namespace bro::render

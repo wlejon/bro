@@ -242,10 +242,9 @@ void Engine::rasterThreadFunc() {
                         htmlSurfacePoolH_[back],
                         contentW, contentH,
                         backBuf.appLayers,
-                        backBuf.promotedPlaced ? nullptr : &backBuf.promotedCommands,
+                        &backBuf.promotedCommands,
                         &htmlPoolState_[back], baseGeneration_, snap.scale, &baseDamage_);
-        if (backBuf.promotedPlaced)
-            replayPlacedPromoted(rasterRenderer.get(), backBuf, htmlPoolState_[back], contentW, contentH, snap.scale);
+        replayPlacedPromoted(rasterRenderer.get(), backBuf, htmlPoolState_[back], contentW, contentH, snap.scale);
         // The base's scroll layers, each window recorded since it was drawn.
         baseScrollLayers_.replay(rasterRenderer.get());
         replaySystemPanelLayers(rasterRenderer.get(), backBuf.systemCommands,

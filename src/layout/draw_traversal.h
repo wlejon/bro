@@ -5,6 +5,7 @@
 #include "render/layer_source.h"
 #include "render/renderer.h"
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -192,15 +193,14 @@ public:
     void setPromotedElements(const std::unordered_set<dom::Element*>* set) {
         promotedElements_ = set;
     }
-    // PromotedOnly with one promoted element: when its transform is a scale
+    // PromotedOnly with `out`: a promoted element whose transform is a scale
     // and a move (no rotation, skew or 3D), with no filter, backdrop filter or
-    // blend mode, and its box lies in the viewport, the pass paints it without
-    // its transform and opacity and promotedPlacement() says how the
-    // compositor places what it painted; null when it baked them in.
-    void setPromotedComposite(bool on) { promotedComposite_ = on; promotedPlaced_ = false; }
-    const render::LayerPlacement* promotedPlacement() const {
-        return promotedPlaced_ ? &promotedPlacement_ : nullptr;
-    }
+    // blend mode, and whose box lies in the viewport and under no clip of an
+    // ancestor's, is painted without its transform and opacity into a
+    // recording of its own in `out`, with how the compositor places it; what
+    // is painted in after it goes into the next of `out`, a piece of its own,
+    // so each composites in its order. The rest is painted in as without `out`.
+    void setPromotedPlaced(std::deque<render::PlacedRecording>* out) { placedOut_ = out; }
 
     // The span cache (layout/paint_cache.h): on for draw() passes into a
     // recording renderer. setPaintCacheEnabled(false) turns it off for every
@@ -421,11 +421,10 @@ private:
     // draw() calls (draw() does not reset them).
     PaintMode paintMode_ = PaintMode::All;
     const std::unordered_set<dom::Element*>* promotedElements_ = nullptr;
-    bool promotedComposite_ = false;
-    bool promotedPlaced_ = false;
-    render::LayerPlacement promotedPlacement_;
+    std::deque<render::PlacedRecording>* placedOut_ = nullptr;
+    bool inPlaced_ = false;  // painting a placed element (one inside it is painted in)
     // Whether `root`'s own transform and opacity can be left to the
-    // compositor (setPromotedComposite); `out` is its placement if so.
+    // compositor (setPromotedPlaced); `out` is its placement if so.
     bool placeablePromoted(dom::Element* root, float rbx, float rby, float rbw, float rbh,
                            render::LayerPlacement& out) const;
 
