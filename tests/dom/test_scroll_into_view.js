@@ -57,4 +57,18 @@ flush();
 assert(document.getElementById('plain').scrollTop === 0,
        'overflow:visible container is left alone');
 
+// An outer scroller brings the element into view as the inner one shows it,
+// not the whole inner scroller: a short panel in a tall one, its row shown by
+// the panel's own scroll, leaves the outer one where it was.
+root.innerHTML = '<div id="outer" style="height:200px; overflow:auto"><div style="height:150px"></div>' +
+    '<div id="inner" style="height:120px; overflow:auto">' + rows + '</div><div style="height:400px"></div></div>';
+flush();
+const outer = document.getElementById('outer');
+document.getElementById('r1').scrollIntoView({ block: 'nearest' });
+flush();
+const r1 = document.getElementById('r1').getBoundingClientRect();
+const ob = outer.getBoundingClientRect();
+assert(r1.top >= ob.top - 1 && r1.bottom <= ob.bottom + 1, `nested: the row is in the outer view (${r1.top}..${r1.bottom} in ${ob.top}..${ob.bottom})`);
+assert(outer.scrollTop <= 12, `nested: the outer one scrolled only to show the row (10), not the whole panel (70): ${outer.scrollTop}`);
+
 root.innerHTML = '';

@@ -321,7 +321,20 @@ void decorateElementMutate(ObjectBuilder& b) {
                 evt.setIsTrusted(true);
                 if (auto* eng = hostEngine()) eng->dispatchElementEvent(anc, evt);
             }
-            target = borderBoxOf(anc);
+            // What an outer scroller brings into view is the element as this
+            // one now shows it: its box where the scroll left it, clipped to
+            // this scroller's view. (The whole scroller's box would scroll
+            // the page to show all of a panel whose inner scroll already
+            // showed the element.)
+            {
+                const dom::AbsoluteRect el = borderBoxOf(st->el);
+                const dom::AbsoluteRect v = dom::absoluteContentBox(anc);
+                const float x0 = std::max(el.x, v.x), y0 = std::max(el.y, v.y);
+                const float x1 = std::min(el.x + el.width, v.x + v.width);
+                const float y1 = std::min(el.y + el.height, v.y + v.height);
+                target = (x1 > x0 && y1 > y0) ? dom::AbsoluteRect{x0, y0, x1 - x0, y1 - y0}
+                                              : borderBoxOf(anc);
+            }
         }
         // Last, the root scroller: the viewport, when the element is in the
         // app document and <html> does not scroll by itself (an <html> that
