@@ -1,11 +1,14 @@
 // native_scene_raycast.cpp — Hardware GPU (SceneRayWorld) & CPU fallback batch
-// raycasting on SceneGraph (`scene.raycastBatch`).
+// raycasting on SceneGraph (`scene.raycastBatch` and `scene.raycastTensor`).
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_extensions.h"
+#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "embed/embed_typed_array.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
+#include "scene/scene_gpu_mesh_readback.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
 
@@ -14,8 +17,11 @@
 #include <bromath/vec.h>
 #include <bromesh/analysis/bvh.h>
 #include <bromesh/analysis/raycast.h>
+#include <brotensor/api.h>
+#include <brotensor/tensor.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -27,6 +33,20 @@ namespace {
 
 bool readDoubles3N(Value v, std::vector<double>& out) {
     out.clear();
+    if (auto* t = brotensor::api::getTensorFromHandle(v)) {
+        if (t->dtype != brotensor::Dtype::FP32 || (t->cols != 3 && t->cols != 4)) return false;
+        const int rows = t->rows;
+        const int cols = t->cols;
+        if (rows <= 0) return true;
+        const std::vector<float> host = t->to_host_vector();
+        out.resize(static_cast<size_t>(rows) * 3u);
+        for (int i = 0; i < rows; ++i) {
+            out[static_cast<size_t>(i) * 3u + 0u] = static_cast<double>(host[static_cast<size_t>(i) * cols + 0u]);
+            out[static_cast<size_t>(i) * 3u + 1u] = static_cast<double>(host[static_cast<size_t>(i) * cols + 1u]);
+            out[static_cast<size_t>(i) * 3u + 2u] = static_cast<double>(host[static_cast<size_t>(i) * cols + 2u]);
+        }
+        return true;
+    }
     if (ev::isTypedArray(v)) {
         const auto info = ev::typedArrayInfo(v);
         if (!info.data) return info.elementCount == 0;
@@ -47,6 +67,20 @@ bool readDoubles3N(Value v, std::vector<double>& out) {
 
 bool readFloats3N(Value v, std::vector<float>& out) {
     out.clear();
+    if (auto* t = brotensor::api::getTensorFromHandle(v)) {
+        if (t->dtype != brotensor::Dtype::FP32 || (t->cols != 3 && t->cols != 4)) return false;
+        const int rows = t->rows;
+        const int cols = t->cols;
+        if (rows <= 0) return true;
+        const std::vector<float> host = t->to_host_vector();
+        out.resize(static_cast<size_t>(rows) * 3u);
+        for (int i = 0; i < rows; ++i) {
+            out[static_cast<size_t>(i) * 3u + 0u] = host[static_cast<size_t>(i) * cols + 0u];
+            out[static_cast<size_t>(i) * 3u + 1u] = host[static_cast<size_t>(i) * cols + 1u];
+            out[static_cast<size_t>(i) * 3u + 2u] = host[static_cast<size_t>(i) * cols + 2u];
+        }
+        return true;
+    }
     if (ev::isTypedArray(v)) {
         const auto info = ev::typedArrayInfo(v);
         if (!info.data) return info.elementCount == 0;
@@ -69,21 +103,38 @@ bool readFloats3N(Value v, std::vector<float>& out) {
     return true;
 }
 
-void raycastSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromath::Vec3& d,
-                      float maxDist, float out9[9]) {
+}  // namespace
+
+void raycastSceneSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromath::Vec3& d,
+                           float maxDist, float out9[9]) {
     float bestDist = maxDist;
     bool hitAny = false;
     bromath::Vec3 bestPt{0, 0, 0};
     bromath::Vec3 bestN{0, 1, 0};
     uint32_t bestNodeId = 0;
     float bestTrans = 0.0f;
+    render::VulkanCompute* compute = g.renderer().vulkanCompute();
 
     auto walk = [&](auto&& self, scene::SceneNode* node) -> void {
         if (!node || !node->visible()) return;
         if (node->type() == scene::SceneNode::Type::Mesh) {
             auto* mn = static_cast<scene::MeshNode*>(node);
-            const bromesh::MeshData& md = mn->mesh();
-            if (!md.positions.empty() && !md.indices.empty()) {
+            bromesh::MeshData gpuMesh;
+            bromesh::MeshBVH gpuBvh;
+            const bromesh::MeshData* mdPtr = nullptr;
+            const bromesh::MeshBVH* bvhPtr = nullptr;
+            if (mn->externalVertexBuffer() && scene::readGpuMeshNodeGeometry(*mn, compute, gpuMesh)) {
+                gpuBvh = bromesh::MeshBVH::build(gpuMesh);
+                mdPtr = &gpuMesh;
+                bvhPtr = &gpuBvh;
+            } else {
+                const bromesh::MeshData& md = mn->mesh();
+                if (!md.positions.empty() && !md.indices.empty()) {
+                    mdPtr = &md;
+                    bvhPtr = &mn->bvh();
+                }
+            }
+            if (mdPtr && bvhPtr) {
                 const bromath::Mat4& wm = mn->worldMatrix();
                 const bromath::Mat4 inv = bromath::minverse(wm);
                 const bromath::Vec3 lo = bromath::mtransformPoint(inv, o);
@@ -91,7 +142,7 @@ void raycastSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromat
                 const float ldLen = bromath::vlen(ld);
                 if (ldLen > 1e-6f) {
                     ld = ld * (1.0f / ldLen);
-                    const bromesh::RayHit h = mn->bvh().raycast(md, &lo.x, &ld.x, bestDist * ldLen);
+                    const bromesh::RayHit h = bvhPtr->raycast(*mdPtr, &lo.x, &ld.x, bestDist * ldLen);
                     if (h.hit) {
                         const float wd = h.distance / ldLen;
                         if (wd > 1e-3f && wd < bestDist) {
@@ -110,12 +161,9 @@ void raycastSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromat
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
             auto* im = static_cast<scene::InstancedMeshNode*>(node);
             const bromesh::MeshData& md = im->mesh().empty() && im->hasLods() ? im->lods()[0].mesh : im->mesh();
-            if (!md.positions.empty() && !md.indices.empty() && !im->instanceData().empty()) {
+            if (!md.positions.empty() && !md.indices.empty() && im->instanceCount() > 0) {
                 const bromesh::MeshBVH& bvh = im->mesh().empty() && im->hasLods() ? im->lod0Bvh() : im->bvh();
-                const size_t nInst = std::min<size_t>(im->instanceCount(), 1024u);
-                for (size_t i = 0; i < nInst; ++i) {
-                    float rows[12];
-                    if (!im->instanceRows(i, rows)) continue;
+                auto testRow = [&](const float rows[12]) {
                     bromath::Mat4 il = bromath::midentity();
                     il.at(0, 0) = rows[0]; il.at(0, 1) = rows[1]; il.at(0, 2) = rows[2]; il.at(0, 3) = rows[3];
                     il.at(1, 0) = rows[4]; il.at(1, 1) = rows[5]; il.at(1, 2) = rows[6]; il.at(1, 3) = rows[7];
@@ -141,6 +189,18 @@ void raycastSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromat
                                 hitAny = true;
                             }
                         }
+                    }
+                };
+                if (im->instanceRowsBuffer() != nullptr) {
+                    std::vector<std::array<float, 12>> gpuRows;
+                    if (scene::readGpuInstancedRows(*im, compute, 1024u, gpuRows)) {
+                        for (const auto& r : gpuRows) testRow(r.data());
+                    }
+                } else if (!im->instanceData().empty()) {
+                    const size_t nInst = std::min<size_t>(im->instanceCount(), 1024u);
+                    for (size_t i = 0; i < nInst; ++i) {
+                        float rows[12];
+                        if (im->instanceRows(i, rows)) testRow(rows);
                     }
                 }
             }
@@ -174,8 +234,6 @@ void raycastSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromat
         out9[8] = 0.0f;
     }
 }
-
-}  // namespace
 
 Value sgRaycastBatch(Value self, std::span<const Value> a) {
     if (a.size() < 2 || ev::isUndefined(a[0]) || ev::isUndefined(a[1])) {
@@ -237,7 +295,7 @@ Value sgRaycastBatch(Value self, std::span<const Value> a) {
                 bromath::Vec3 o{static_cast<float>(origins[i * 3]), static_cast<float>(origins[i * 3 + 1]),
                                 static_cast<float>(origins[i * 3 + 2])};
                 bromath::Vec3 d = bromath::vnorm({dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]});
-                raycastSingleCpu(*g, o, d, maxPtr[maxStride ? i : 0], tmp.data() + i * 9);
+                raycastSceneSingleCpu(*g, o, d, maxPtr[maxStride ? i : 0], tmp.data() + i * 9);
             }
         }
         std::string err;
@@ -259,7 +317,7 @@ Value sgRaycastBatch(Value self, std::span<const Value> a) {
                 bromath::Vec3 o{static_cast<float>(origins[i * 3]), static_cast<float>(origins[i * 3 + 1]),
                                 static_cast<float>(origins[i * 3 + 2])};
                 bromath::Vec3 d = bromath::vnorm({dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]});
-                raycastSingleCpu(*g, o, d, maxPtr[maxStride ? i : 0], hits9.data() + i * 9);
+                raycastSceneSingleCpu(*g, o, d, maxPtr[maxStride ? i : 0], hits9.data() + i * 9);
             }
         }
     }
@@ -288,6 +346,99 @@ Value sgRaycastBatch(Value self, std::span<const Value> a) {
     }
     for (size_t i = 0; i < count; ++i) if (hits9[i * 9] >= 0.0f) ++hitCount;
     return ev::fromDouble(static_cast<double>(hitCount));
+}
+
+Value sgRaycastTensor(Value self, std::span<const Value> a) {
+    if (a.size() < 2 || ev::isUndefined(a[0]) || ev::isUndefined(a[1])) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: expects (origins, directions, maxDistance?, outTensor?, options?)");
+    }
+    ensureTensorApi();
+    const ev::Persistent selfP(self);
+    const ev::Persistent origP(a[0]);
+    const ev::Persistent dirP(a[1]);
+    const ev::Persistent maxP(a.size() >= 3 ? a[2] : ev::undefined());
+    const ev::Persistent outP(a.size() >= 4 ? a[3] : ev::undefined());
+    const ev::Persistent optP(a.size() >= 5 ? a[4] : ev::undefined());
+
+    auto* g = unwrapSceneGraph(selfP.get());
+    if (!g) return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid scene");
+    g->rebaseOrigins();
+
+    std::vector<double> origins;
+    std::vector<float> dirs;
+    if (!readDoubles3N(origP.get(), origins) || !readFloats3N(dirP.get(), dirs)) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid origins or directions (expected Float32Array/Array or (N,3)/(N,4) FP32 GpuTensor)");
+    }
+    const size_t count = std::min(origins.size() / 3, dirs.size() / 3);
+    if (count == 0) {
+        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: at least 1 ray is required");
+    }
+
+    float sharedMax = 100.0f;
+    std::vector<float> maxList;
+    size_t maxStride = 0;
+    if (ev::isNumber(maxP.get())) {
+        sharedMax = static_cast<float>(std::max(1e-4, ev::toDouble(maxP.get())));
+    } else if (!ev::isUndefined(maxP.get()) && !ev::isNull(maxP.get())) {
+        if (!readFloats3N(maxP.get(), maxList) || maxList.size() < count) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid maxDistance array");
+        }
+        maxStride = 1;
+    }
+
+    uint32_t mask = 1u;
+    bool forceCpu = false;
+    if (ev::isObject(optP.get())) {
+        Value mv = ev::getProperty(optP.get(), "mask");
+        if (ev::isNumber(mv)) mask = static_cast<uint32_t>(std::max(0.0, ev::toDouble(mv)));
+        forceCpu = ev::toBool(ev::getProperty(optP.get(), "cpu"));
+    }
+
+    const float* maxPtr = maxStride ? maxList.data() : &sharedMax;
+    std::vector<float> hits9(count * 9u);
+    const bool usedGpu = !forceCpu && g->renderer().hasGpuRayWorld() &&
+                         g->renderer().raycastBatchGpu(origins.data(), dirs.data(), maxPtr, maxStride,
+                                                       count, mask, hits9.data(), nullptr);
+    if (!usedGpu) {
+        for (size_t i = 0; i < count; ++i) {
+            bromath::Vec3 o{static_cast<float>(origins[i * 3]), static_cast<float>(origins[i * 3 + 1]),
+                            static_cast<float>(origins[i * 3 + 2])};
+            bromath::Vec3 d = bromath::vnorm({dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]});
+            raycastSceneSingleCpu(*g, o, d, maxPtr[maxStride ? i : 0], hits9.data() + i * 9);
+        }
+    }
+
+    std::vector<float> packed(count * 4u);
+    for (size_t i = 0; i < count; ++i) {
+        const float dist = hits9[i * 9u + 0u];
+        const float ny = hits9[i * 9u + 5u];
+        const float trans = hits9[i * 9u + 8u];
+        const float md = std::max(1e-4f, maxPtr[maxStride ? i : 0]);
+        if (dist >= 0.0f) {
+            packed[i * 4u + 0u] = 1.0f;
+            packed[i * 4u + 1u] = std::clamp(dist / md, 0.0f, 1.0f);
+            packed[i * 4u + 2u] = trans;
+            packed[i * 4u + 3u] = ny;
+        } else {
+            packed[i * 4u + 0u] = 0.0f;
+            packed[i * 4u + 1u] = 1.0f;
+            packed[i * 4u + 2u] = 0.0f;
+            packed[i * 4u + 3u] = 1.0f;
+        }
+    }
+
+    if (!ev::isUndefined(outP.get()) && !ev::isNull(outP.get())) {
+        brotensor::Tensor* outT = brotensor::api::getTensorFromHandle(outP.get());
+        if (!outT || outT->dtype != brotensor::Dtype::FP32 ||
+            outT->rows != static_cast<int>(count) || outT->cols != 4) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: outTensor must be an (N, 4) FP32 GpuTensor matching ray count");
+        }
+        outT->copy_from_host_raw(packed.data(), packed.size() * sizeof(float));
+        return outP.get();
+    }
+
+    brotensor::Tensor outT = brotensor::Tensor::from_host(packed.data(), static_cast<int>(count), 4);
+    return brotensor::api::createGpuTensorValue(std::move(outT));
 }
 
 }  // namespace bro::bronze_host

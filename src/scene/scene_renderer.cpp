@@ -861,6 +861,17 @@ bool SceneRenderer::hasGpuRayWorld() const {
     return vkBridge_ && vkBridge_->hasGpuRayWorld();
 }
 
+render::VulkanCompute* SceneRenderer::vulkanCompute() const {
+    if (vkBridge_) {
+        if (auto* c = vkBridge_->vulkanCompute()) return c;
+    }
+    if (defaultVulkanContext_) {
+        auto& c = defaultVulkanContext_->compute();
+        if (c.available()) return &c;
+    }
+    return nullptr;
+}
+
 bool SceneRenderer::raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists,
                                     size_t maxDistStride, size_t count, uint32_t mask, float* outHits9,
                                     render::ComputeBuffer* outGpuBuf) {

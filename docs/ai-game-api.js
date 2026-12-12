@@ -459,6 +459,15 @@ comp[a] === comp[b];   // false ⇒ findPath(a → b) is null without a search
  * @param {number} [opts.terrainRayStart=100] - probe ray start height
  * @param {number} [opts.terrainRayLength=200] - probe ray length
  *
+ * @param {SceneGraph} [opts.fromScene] - collect visible world-space triangles from
+ *     a live 3D SceneGraph, including carved VoxelWorldNode SVDAG boundary meshes,
+ *     MeshNode (CPU and GPU externalVertexBuffer), and InstancedMeshNode (CPU and
+ *     GPU instanceRowsBuffer + instanceCountBuffer).
+ * @param {{minX, minZ, maxX, maxZ, minY?, maxY?}} [opts.sceneBounds] - optional
+ *     world-space AABB clip for fromScene geometry extraction
+ * @param {string[]} [opts.ignoreNodes] - node name substrings to skip when collecting fromScene
+ * @param {number} [opts.maxSceneTriangles=200000] - triangle budget cap for fromScene extraction
+ *
  * Bake config (Recast semantics, tuned for a ~0.5 m radius humanoid in
  * meter-scale worlds):
  * @param {number} [opts.cellSize=0.25]       - XZ voxel size (~agentRadius/2)

@@ -192,6 +192,11 @@ public:
     bool raycast(const bromath::Vec3& origin, const bromath::Vec3& unitDir, float maxDist,
                  VoxelRayHit& outHit) const;
 
+    /// Extract greedy-merged outward world-space boundary triangles from all enabled
+    /// non-foliage SVDAG regions (honoring carved voids and optional world AABB filter).
+    void extractBoundaryMesh(const bromath::AABB3* worldFilter, size_t maxTriangles,
+                             bromesh::MeshData& outWorldMesh) const;
+
     std::optional<bromath::AABB3> worldBounds() const;
 
 private:

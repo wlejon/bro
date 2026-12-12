@@ -342,13 +342,15 @@ bro.eye.probe = function(scene, opts) {};
 bro.eye.clearance = function(scene, opts) {};
 
 /**
- * Structural 3D assembly audit over a live SceneGraph: evaluates both MeshNode and
- * active non-degenerate InstancedMeshNode instances (supporting spatial `bounds`/`near`
- * filtering and `maxInstances`), detects inside-out winding (whole-node and per-island),
- * disconnected floating nodes/sub-parts, overhanging support footings, unmeshed watch-pair gaps,
- * multi-floor slab separation & per-floor footings (`floors`, `autoDetectFloors`,
- * `minFloorSeparation`), and triangle-accurate interior walkability (`interiorWalk` for
- * doorways, corridors, stairs, and floor-to-floor headroom).
+ * Structural 3D assembly audit over a live SceneGraph: evaluates MeshNode (CPU and GPU
+ * externalVertexBuffer), active non-degenerate InstancedMeshNode instances (CPU and GPU
+ * instanceRowsBuffer + instanceCountBuffer), and carved VoxelWorldNode SVDAG regions
+ * (supporting spatial `bounds`/`near` filtering and `maxInstances`), detects inside-out
+ * winding (whole-node and per-island), disconnected floating nodes/sub-parts, overhanging
+ * support footings, unmeshed watch-pair gaps, multi-floor slab separation & per-floor
+ * footings (`floors`, `autoDetectFloors`, `minFloorSeparation`), and triangle-accurate
+ * interior walkability (`interiorWalk` for doorways, corridors, stairs, and floor-to-floor
+ * headroom).
  * Optionally writes an auto-zoomed macro defect contact sheet PNG (`path`).
  * @param {Object} scene
  * @param {{contactTol?: number, overhangTol?: number, groundY?: number, checkIslands?: boolean, ignoreFloating?: string[], watchPairs?: [string, string][], bounds?: {min: number[], max: number[]}|number[], near?: {center?: number[], position?: number[], radius: number}|number[], maxInstances?: number, floors?: 'auto'|number[]|{y: number, tolerance?: number, name?: string}[], autoDetectFloors?: boolean, minFloorSeparation?: number, interiorWalk?: boolean|{enabled?: boolean, agentRadius?: number, agentHeight?: number, stepUp?: number, minHeadroom?: number, maxFloorGap?: number, sampleStep?: number, ignoreNodes?: string[], doorways?: Object[], corridors?: Object[], stairs?: Object[]}, path?: string, maxPanelDim?: number, maxZoomPanels?: number}} [opts]

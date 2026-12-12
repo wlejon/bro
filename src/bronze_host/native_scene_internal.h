@@ -380,8 +380,11 @@ bool resolveShaderModuleTarget(bro::scene::SceneNode* n, ShaderModuleArgs& out, 
 bool prepareShaderModuleDirect(HostSceneNodeCell* cell, const ShaderModuleArgs& args, Value callback,
                                std::string& err);
 
-// native_scene_raycast.cpp: hardware SceneRayWorld & CPU fallback batch raycast.
+// native_scene_raycast.cpp: hardware SceneRayWorld & CPU fallback batch raycast + tensor raycast.
 Value sgRaycastBatch(Value self, std::span<const Value> a);
+Value sgRaycastTensor(Value self, std::span<const Value> a);
+void raycastSceneSingleCpu(scene::SceneGraph& g, const bromath::Vec3& o, const bromath::Vec3& d,
+                           float maxDist, float out9[9]);
 
 // native_scene_sdf.cpp: GPU SDF sphere-tracing, cone-traced soft shadows,
 // ambient occlusion, and SPIR-V compilation + formal verification.

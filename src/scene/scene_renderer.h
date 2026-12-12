@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-namespace bro::render { class VulkanContext; }
+namespace bro::render { class VulkanContext; class VulkanCompute; }
 
 namespace bro::scene {
 
@@ -127,6 +127,7 @@ public:
     static void waitForBuiltinShaders();
     static render::VulkanContext* defaultVulkanContext() { return defaultVulkanContext_; }
     vk::SceneVkBridge* vkBridge() const { return vkBridge_.get(); }
+    render::VulkanCompute* vulkanCompute() const;
     /// GPU milliseconds of the last render3D (timestamp queries), waiting for
     /// it; -1 when nothing was rendered or timed since the previous call.
     /// Not `wait`: the oldest render finished and not read yet, -1 for none.

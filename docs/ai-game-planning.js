@@ -805,16 +805,20 @@ scene.detachAIWorld();
  * known ground height.
  * @param {Object}  [opts.groundFollow]
  * @param {string}  opts.groundFollow.mode - 'terrain' (sample a voxel terrain's
- *                                  surface) or 'raycast' (a ray cast down through a
- *                                  bro.dynamics world)
+ *                                  surface), 'raycast' (a ray cast down through a
+ *                                  bro.dynamics world), or 'scene' (downward ray
+ *                                  against a SceneGraph via GPU SceneRayWorld or
+ *                                  CPU fallback including VoxelWorldNode & GPU meshes)
  * @param {World}   [opts.groundFollow.world] - required for mode 'raycast':
  *                                  a bro.dynamics.createWorld() world
  * @param {Terrain} [opts.groundFollow.terrain] - required for mode 'terrain':
  *                                  a scene.createTerrain() object
+ * @param {SceneGraph} [opts.groundFollow.scene] - optional for mode 'scene':
+ *                                  defaults to the attached node's own SceneGraph
  * @param {number}  [opts.groundFollow.rayStart=100] - world Y the down-probe starts from
  * @param {number}  [opts.groundFollow.rayLength=200] - probe length below rayStart
- * @param {number}  [opts.groundFollow.mask=0xffffffff] - raycast mode: only
- *                                  hit bodies with a layer bit in this mask
+ * @param {number}  [opts.groundFollow.mask=0xffffffff] - raycast/scene mode: ray mask
+ * @param {boolean} [opts.groundFollow.cpu=false] - scene mode: force CPU raycast fallback
  */
 minionNode.attachAgent(world, minionAgent, {
     capabilities: ["lane_walk", "basic_attack", "hold"],

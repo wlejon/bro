@@ -496,8 +496,38 @@ void installSceneNodeAgent(ObjectBuilder& b) {
                         outY = hit.point[1];
                         return true;
                     });
+                } else if (mode == "scene") {
+                    scene::SceneGraph* targetScene = g;
+                    Value sv = ev::getProperty(gf.get(), "scene");
+                    if (!ev::isUndefined(sv) && !ev::isNull(sv)) {
+                        targetScene = unwrapSceneGraph(sv);
+                        if (!targetScene) {
+                            return ev::throwTypeError("attachAgent: groundFollow mode 'scene' expects a SceneGraph");
+                        }
+                    }
+                    uint32_t mask = 1u;
+                    Value mv = ev::getProperty(gf.get(), "mask");
+                    if (ev::isNumber(mv)) mask = static_cast<uint32_t>(std::max(0.0, ev::toDouble(mv)));
+                    const bool forceCpu = ev::toBool(ev::getProperty(gf.get(), "cpu"));
+                    std::weak_ptr<scene::SceneGraph::LivenessToken> tok = targetScene->livenessToken();
+                    binding->setGroundFollow([tok, mask, forceCpu, rayStart, rayLength](float x, float z, float& outY) {
+                        auto t = tok.lock();
+                        if (!t || !t->graph) return false;
+                        scene::SceneGraph* sg = t->graph;
+                        const double orig[3] = {static_cast<double>(x), static_cast<double>(rayStart), static_cast<double>(z)};
+                        const float dir[3] = {0.0f, -1.0f, 0.0f};
+                        float hit9[9]{};
+                        const bool usedGpu = !forceCpu && sg->renderer().hasGpuRayWorld() &&
+                                             sg->renderer().raycastBatchGpu(orig, dir, &rayLength, 0, 1, mask, hit9, nullptr);
+                        if (!usedGpu) {
+                            raycastSceneSingleCpu(*sg, {x, rayStart, z}, {0.0f, -1.0f, 0.0f}, rayLength, hit9);
+                        }
+                        if (hit9[0] < 0.0f) return false;
+                        outY = hit9[2];
+                        return true;
+                    });
                 } else {
-                    return ev::throwTypeError("attachAgent: groundFollow.mode must be 'terrain' or 'raycast'");
+                    return ev::throwTypeError("attachAgent: groundFollow.mode must be 'terrain', 'raycast', or 'scene'");
                 }
             }
         }

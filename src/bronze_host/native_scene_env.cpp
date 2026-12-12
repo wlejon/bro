@@ -933,6 +933,7 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("removeEventListener", 2, sgRemoveEventListener);
     sg.rawMethod("raycast", 3, sgRaycast);
     sg.rawMethod("raycastBatch", 3, sgRaycastBatch);
+    sg.rawMethod("raycastTensor", 3, sgRaycastTensor);
     sg.rawMethod("unprojectLocal", 2, sgUnprojectLocal);
     sg.rawMethod("projectLocal", 3, sgProjectLocal);
 

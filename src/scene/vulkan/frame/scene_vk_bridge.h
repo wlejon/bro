@@ -135,6 +135,7 @@ public:
 
     /// Hardware SceneRayWorld ray-query service (scene_rt_queries.cpp).
     bool hasGpuRayWorld() const { return ready_ && rt_.hasQueryWorld(); }
+    render::VulkanCompute* vulkanCompute() { return ready_ ? &device_.context().compute() : nullptr; }
     bool raycastBatch(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
                       size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr) {
         return ready_ && rt_.raycastBatch(gpu_, origins, dirs, maxDists, maxDistStride, count, mask, outHits9, outGpuBuf);

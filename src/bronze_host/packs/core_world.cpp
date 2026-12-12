@@ -8,12 +8,23 @@
 #include "dynamics/world.h"
 #include "engine/engine.h"
 #include "engine/navmesh_subsystem.h"
+#include "scene/nodes/instanced_mesh_node.h"
+#include "scene/nodes/mesh_node.h"
+#include "scene/nodes/voxel_world_node.h"
+#include "scene/scene_gpu_mesh_readback.h"
+#include "scene/scene_graph.h"
+#include "scene/scene_renderer.h"
 
 #include "api/api.h"  // brokit::api::resolveAssetPath
 #include <brogameagent/api.h>
 #include <brogameagent/types.h>
+#include <bromath/aabb.h>
+#include <bromath/mat.h>
+#include <bromath/vec.h>
 #include <bromesh/api.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -38,6 +49,181 @@ bool collectNavGeometry(bronze::Value rootValIn, std::vector<float>& xyz,
     {
         uint32_t mask = 0;
         if (dynamics::World* world = bakeWorld(rootVal.get(), mask)) world->fixedTriangles(mask, xyz, indices);
+    }
+
+    // Optional `fromScene` (SceneGraph: VoxelWorldNode, MeshNode incl. GPU VB, InstancedMeshNode incl. GPU rows).
+    {
+        bronze::Value fromSceneV = bronze::embed::getProperty(rootVal.get(), "fromScene");
+        if (!bronze::embed::isUndefined(fromSceneV) && !bronze::embed::isNull(fromSceneV)) {
+            scene::SceneGraph* sg = bronze::embed::isObject(fromSceneV) ? unwrapSceneGraph(fromSceneV) : nullptr;
+            if (!sg) {
+                err = "bakeNavMesh: fromScene must be a SceneGraph";
+                return false;
+            }
+            bool hasBounds = false;
+            bromath::AABB3 bounds{{-1e6f, -1e6f, -1e6f}, {1e6f, 1e6f, 1e6f}};
+            bronze::Value sbV = bronze::embed::getProperty(rootVal.get(), "sceneBounds");
+            if (bronze::embed::isObject(sbV)) {
+                bronze::embed::Persistent sb(sbV);
+                auto readF = [&](const char* k, float& out) -> bool {
+                    bronze::Value v = bronze::embed::getProperty(sb.get(), k);
+                    if (!bronze::embed::isNumber(v)) return false;
+                    const double d = bronze::embed::toDouble(v);
+                    if (!std::isfinite(d)) return false;
+                    out = static_cast<float>(d);
+                    return true;
+                };
+                float minX = 0.0f, minZ = 0.0f, maxX = 0.0f, maxZ = 0.0f;
+                if (!readF("minX", minX) || !readF("minZ", minZ) || !readF("maxX", maxX) || !readF("maxZ", maxZ)) {
+                    err = "bakeNavMesh: sceneBounds requires finite minX, minZ, maxX, maxZ";
+                    return false;
+                }
+                float minY = -1e6f, maxY = 1e6f;
+                readF("minY", minY);
+                readF("maxY", maxY);
+                bounds.min = {std::min(minX, maxX), std::min(minY, maxY), std::min(minZ, maxZ)};
+                bounds.max = {std::max(minX, maxX), std::max(minY, maxY), std::max(minZ, maxZ)};
+                hasBounds = true;
+            }
+
+            std::vector<std::string> ignoreNodes;
+            bronze::Value igV = bronze::embed::getProperty(rootVal.get(), "ignoreNodes");
+            if (bronze::embed::isObject(igV)) {
+                bronze::embed::Persistent ig(igV);
+                bronze::Value lv = bronze::embed::getProperty(ig.get(), "length");
+                if (bronze::embed::isNumber(lv)) {
+                    const uint32_t n = static_cast<uint32_t>(std::clamp(bronze::embed::toDouble(lv), 0.0, 4096.0));
+                    for (uint32_t i = 0; i < n; ++i) {
+                        bronze::Value s = bronze::embed::getElement(ig.get(), i);
+                        if (bronze::embed::isString(s)) ignoreNodes.push_back(bronze::embed::toUtf8(s));
+                    }
+                }
+            }
+            auto isIgnored = [&](const std::string& name) -> bool {
+                for (const auto& needle : ignoreNodes) {
+                    if (!needle.empty() && name.find(needle) != std::string::npos) return true;
+                }
+                return false;
+            };
+
+            size_t maxSceneTris = 200000u;
+            bronze::Value mtV = bronze::embed::getProperty(rootVal.get(), "maxSceneTriangles");
+            if (bronze::embed::isNumber(mtV) && std::isfinite(bronze::embed::toDouble(mtV))) {
+                maxSceneTris = static_cast<size_t>(std::clamp(bronze::embed::toDouble(mtV), 1000.0, 2000000.0));
+            }
+            size_t sceneTrisAdded = 0;
+
+            auto appendMeshWorld = [&](const bromesh::MeshData& md, const bromath::Mat4& wm, bool isIdentity) {
+                if (sceneTrisAdded >= maxSceneTris) return;
+                const size_t vc = md.vertexCount();
+                const size_t tc = md.triangleCount();
+                if (vc == 0 || tc == 0) return;
+                bool flip = false;
+                if (!isIdentity) {
+                    const float* d = wm.data;
+                    const bromath::Vec3 c0{d[0], d[1], d[2]}, c1{d[4], d[5], d[6]}, c2{d[8], d[9], d[10]};
+                    const float det = bromath::vdot(c0, bromath::vcross(c1, c2));
+                    if (!std::isfinite(det) || std::fabs(det) < 1e-12f) return;
+                    flip = (det < 0.0f);
+                }
+                const uint32_t baseV = static_cast<uint32_t>(xyz.size() / 3);
+                xyz.reserve(xyz.size() + vc * 3);
+                for (size_t i = 0; i < vc; ++i) {
+                    bromath::Vec3 p{md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]};
+                    if (!isIdentity) p = bromath::mtransformPoint(wm, p);
+                    xyz.push_back(p.x);
+                    xyz.push_back(p.y);
+                    xyz.push_back(p.z);
+                }
+                for (size_t t = 0; t < tc && sceneTrisAdded < maxSceneTris; ++t) {
+                    const uint32_t i0 = md.indices[t * 3 + 0];
+                    const uint32_t i1 = md.indices[t * 3 + 1];
+                    const uint32_t i2 = md.indices[t * 3 + 2];
+                    if (i0 >= vc || i1 >= vc || i2 >= vc) continue;
+                    if (hasBounds) {
+                        const float* p0 = &xyz[(baseV + i0) * 3];
+                        const float* p1 = &xyz[(baseV + i1) * 3];
+                        const float* p2 = &xyz[(baseV + i2) * 3];
+                        const bromath::AABB3 tb{
+                            {std::min({p0[0], p1[0], p2[0]}), std::min({p0[1], p1[1], p2[1]}), std::min({p0[2], p1[2], p2[2]})},
+                            {std::max({p0[0], p1[0], p2[0]}), std::max({p0[1], p1[1], p2[1]}), std::max({p0[2], p1[2], p2[2]})},
+                        };
+                        if (!bromath::aintersects(tb, bounds)) continue;
+                    }
+                    if (!flip) {
+                        indices.push_back(baseV + i0);
+                        indices.push_back(baseV + i1);
+                        indices.push_back(baseV + i2);
+                    } else {
+                        indices.push_back(baseV + i0);
+                        indices.push_back(baseV + i2);
+                        indices.push_back(baseV + i1);
+                    }
+                    ++sceneTrisAdded;
+                }
+            };
+
+            render::VulkanCompute* compute = sg->renderer().vulkanCompute();
+            auto walkScene = [&](auto&& self, scene::SceneNode* node) -> void {
+                if (!node || !node->visible() || sceneTrisAdded >= maxSceneTris) return;
+                if (!node->name().empty() && isIgnored(node->name())) return;
+
+                if (node->type() == scene::SceneNode::Type::VoxelWorld) {
+                    auto* vw = static_cast<scene::VoxelWorldNode*>(node);
+                    if (vw->hasRenderableRegions()) {
+                        bromesh::MeshData voxMesh;
+                        vw->extractBoundaryMesh(hasBounds ? &bounds : nullptr, maxSceneTris - sceneTrisAdded, voxMesh);
+                        appendMeshWorld(voxMesh, bromath::midentity(), true);
+                    }
+                } else if (node->type() == scene::SceneNode::Type::Mesh) {
+                    auto* mn = static_cast<scene::MeshNode*>(node);
+                    bromesh::MeshData gpuMesh;
+                    const bromesh::MeshData* mdPtr = nullptr;
+                    if (mn->externalVertexBuffer() && scene::readGpuMeshNodeGeometry(*mn, compute, gpuMesh)) {
+                        mdPtr = &gpuMesh;
+                    } else {
+                        mdPtr = &mn->currentMesh();
+                    }
+                    if (mdPtr && !mdPtr->positions.empty() && !mdPtr->indices.empty()) {
+                        const bromath::Mat4 wm = mn->worldMatrix();
+                        if (!hasBounds || bromath::aintersects(bromath::atransform(mn->localBounds(), wm), bounds)) {
+                            appendMeshWorld(*mdPtr, wm, false);
+                        }
+                    }
+                } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
+                    auto* im = static_cast<scene::InstancedMeshNode*>(node);
+                    const bromesh::MeshData& md = im->mesh().empty() && im->hasLods() ? im->lods()[0].mesh : im->mesh();
+                    if (!im->isScatter() && !im->isTube() && !md.positions.empty() && !md.indices.empty() && im->instanceCount() > 0) {
+                        const bromath::Mat4 nodeWorld = im->worldMatrix();
+                        const bromath::AABB3 localBox = im->effectiveLocalBounds();
+                        auto emitRow = [&](const float rows[12]) {
+                            if (sceneTrisAdded >= maxSceneTris) return;
+                            for (int k = 0; k < 12; ++k) if (!std::isfinite(rows[k])) return;
+                            bromath::Mat4 il = bromath::midentity();
+                            il.at(0, 0) = rows[0]; il.at(0, 1) = rows[1]; il.at(0, 2) = rows[2]; il.at(0, 3) = rows[3];
+                            il.at(1, 0) = rows[4]; il.at(1, 1) = rows[5]; il.at(1, 2) = rows[6]; il.at(1, 3) = rows[7];
+                            il.at(2, 0) = rows[8]; il.at(2, 1) = rows[9]; il.at(2, 2) = rows[10]; il.at(2, 3) = rows[11];
+                            const bromath::Mat4 wm = bromath::mmul(nodeWorld, il);
+                            if (hasBounds && !bromath::aintersects(bromath::atransform(localBox, wm), bounds)) return;
+                            appendMeshWorld(md, wm, false);
+                        };
+                        if (im->instanceRowsBuffer() != nullptr) {
+                            std::vector<std::array<float, 12>> gpuRows;
+                            if (scene::readGpuInstancedRows(*im, compute, 65536u, gpuRows)) {
+                                for (const auto& r : gpuRows) emitRow(r.data());
+                            }
+                        } else {
+                            for (size_t i = 0; i < im->instanceCount() && sceneTrisAdded < maxSceneTris; ++i) {
+                                float rows[12];
+                                if (im->instanceRows(i, rows)) emitRow(rows);
+                            }
+                        }
+                    }
+                }
+                for (scene::SceneNode* ch : node->children()) self(self, ch);
+            };
+            if (sg->root()) walkScene(walkScene, sg->root());
+        }
     }
 
     bronze::Value fromTerrainV = bronze::embed::getProperty(rootVal.get(), "fromTerrain");

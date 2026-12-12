@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ struct StructureMeshEntry {
     const scene::InstancedMeshNode* instSource = nullptr;
     const bromesh::MeshData* mesh = nullptr;
     const bromesh::MeshBVH* bvh = nullptr;
+    std::shared_ptr<const bromesh::MeshData> ownedMesh;
+    std::shared_ptr<const bromesh::MeshBVH> ownedBvh;
     bool instanced = false;
     size_t instanceIndex = 0;
     bool twoSided = false;

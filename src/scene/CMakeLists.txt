@@ -88,6 +88,7 @@ add_library(bro_scene STATIC
     scene_graph.cpp
     scene_renderer.cpp
     scene_renderer_shadow.cpp
+    scene_gpu_mesh_readback.cpp
     kernel_source_scan.cpp
     debug_views.cpp
     animation_player.cpp
@@ -116,6 +117,7 @@ add_library(bro_scene STATIC
     nodes/reflection_probe_node.cpp
     nodes/interior_volume_node.cpp
     nodes/voxel_world_node.cpp
+    nodes/voxel_world_node_mesh.cpp
     nodes/voxel_world_node_raycast.cpp
     nodes/terrain_manager.cpp
     nodes/terrain_manager_mesh.cpp
