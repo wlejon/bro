@@ -16,6 +16,7 @@
 #include "util/log.h"
 
 #include "rt_query_batch.bk.src.h"
+#include "rt_query_tensor.bk.src.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,22 @@ struct alignas(16) QueryPush {
     uint32_t extra1 = 0;
 };
 static_assert(sizeof(QueryPush) == 16);
+
+struct alignas(16) TensorQueryPush {
+    uint32_t count = 0;
+    uint32_t mask = 0;
+    uint32_t origCols = 3;
+    uint32_t dirCols = 3;
+    float eyeX = 0.0f;
+    float eyeY = 0.0f;
+    float eyeZ = 0.0f;
+    float sharedMax = 100.0f;
+    uint32_t maxStride = 0;
+    uint32_t maskValidW = 0;
+    float tmin = 1e-3f;
+    uint32_t pad0 = 0;
+};
+static_assert(sizeof(TensorQueryPush) == 48);
 
 void deferBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
     if (!buf.isValid()) return;
@@ -108,6 +125,30 @@ bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, mod);
     if (!queryPipe_) return false;
 
+    SceneVkDescriptorLayoutBuilder tb;
+    tb.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // in_origins
+    tb.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // in_dirs
+    tb.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // in_max_dists
+    tb.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // out_obs
+    tensorQuerySetLayout_ = tb.build(dev);
+    if (!tensorQuerySetLayout_) return false;
+
+    const VkDescriptorSetLayout tsets[2] = {rtSetLayout_, tensorQuerySetLayout_};
+    VkPushConstantRange tpushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(TensorQueryPush)};
+    VkPipelineLayoutCreateInfo tli{};
+    tli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    tli.setLayoutCount = 2;
+    tli.pSetLayouts = tsets;
+    tli.pushConstantRangeCount = 1;
+    tli.pPushConstantRanges = &tpushRange;
+    if (vkCreatePipelineLayout(dev, &tli, nullptr, &tensorQueryPipeLayout_) != VK_SUCCESS) return false;
+
+    VkShaderModule tmod = createKernelStageModule(dev, "rt/rt_query_tensor.bk", kBkRtQueryTensorSrc, "rt_query_tensor");
+    if (!tmod) return false;
+    tensorQueryPipe_ = createComputePipeline(dev, tmod, tensorQueryPipeLayout_, "rt_query_tensor", "rt_query_tensor");
+    SceneVkShaderModule::destroy(dev, tmod);
+    if (!tensorQueryPipe_) return false;
+
     const std::vector<VkDescriptorPoolSize> poolSizes = {
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
@@ -120,6 +161,18 @@ bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
 
 void SceneRayWorld::cleanupQueryPipelines(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
+    if (tensorQueryPipe_) {
+        destroyScenePipeline(dev, tensorQueryPipe_, nullptr);
+        tensorQueryPipe_ = VK_NULL_HANDLE;
+    }
+    if (tensorQueryPipeLayout_) {
+        vkDestroyPipelineLayout(dev, tensorQueryPipeLayout_, nullptr);
+        tensorQueryPipeLayout_ = VK_NULL_HANDLE;
+    }
+    if (tensorQuerySetLayout_) {
+        vkDestroyDescriptorSetLayout(dev, tensorQuerySetLayout_, nullptr);
+        tensorQuerySetLayout_ = VK_NULL_HANDLE;
+    }
     if (queryPipe_) {
         destroyScenePipeline(dev, queryPipe_, nullptr);
         queryPipe_ = VK_NULL_HANDLE;
@@ -439,6 +492,84 @@ bool SceneRayWorld::raycastBatch(SceneGpu& gpu, const double* origins, const flo
         }
     }
     return true;
+}
+
+bool SceneRayWorld::raycastTensorGpu(SceneGpu& gpu, const render::ComputeBuffer& originsBuf, uint32_t origCols,
+                                     const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
+                                     const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
+                                     uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf) {
+    if (!hasQueryWorld() || !tensorQueryPipe_ || count == 0) return false;
+    if (!originsBuf.buffer() || !dirsBuf.buffer() || !outBuf.buffer()) return false;
+    if ((origCols != 3u && origCols != 4u) || (dirCols != 3u && dirCols != 4u)) return false;
+
+    const VkDeviceSize origNeed = static_cast<VkDeviceSize>(count) * origCols * sizeof(float);
+    const VkDeviceSize dirNeed = static_cast<VkDeviceSize>(count) * dirCols * sizeof(float);
+    const VkDeviceSize outNeed = static_cast<VkDeviceSize>(count) * 4u * sizeof(float);
+    if (originsBuf.size() < origNeed || dirsBuf.size() < dirNeed || outBuf.size() < outNeed) return false;
+    if (maxDistBuf && (!maxDistBuf->buffer() || maxDistBuf->size() < static_cast<VkDeviceSize>(count) * sizeof(float))) {
+        return false;
+    }
+
+    VkCommandBuffer cmd = gpu.device.frames().beginCommands();
+    if (cmd == VK_NULL_HANDLE) return false;
+
+    render::cmdBufferBarrier(cmd, originsBuf.buffer(), 0, originsBuf.size(),
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    render::cmdBufferBarrier(cmd, dirsBuf.buffer(), 0, dirsBuf.size(),
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    if (maxDistBuf) {
+        render::cmdBufferBarrier(cmd, maxDistBuf->buffer(), 0, maxDistBuf->size(),
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+
+    VkDescriptorSet set1 = gpu.device.frameSet(tensorQuerySetLayout_);
+    if (!set1) {
+        gpu.device.frames().submit(cmd);
+        return false;
+    }
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(0, originsBuf.buffer(), originsBuf.size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(1, dirsBuf.buffer(), dirsBuf.size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    if (maxDistBuf) {
+        w.writeBuffer(2, maxDistBuf->buffer(), maxDistBuf->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    } else {
+        w.writeBuffer(2, dummySsbo_.buffer, dummySsbo_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    }
+    w.writeBuffer(3, outBuf.buffer(), outBuf.size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.updateSet(gpu.device.device(), set1);
+
+    const VkDescriptorSet sets[2] = {persistentRtSet_, set1};
+    TensorQueryPush push{};
+    push.count = static_cast<uint32_t>(count);
+    push.mask = mask;
+    push.origCols = origCols;
+    push.dirCols = dirCols;
+    push.eyeX = static_cast<float>(lastTlasEye_[0]);
+    push.eyeY = static_cast<float>(lastTlasEye_[1]);
+    push.eyeZ = static_cast<float>(lastTlasEye_[2]);
+    push.sharedMax = sharedMax;
+    push.maxStride = maxDistBuf ? 1u : 0u;
+    push.maskValidW = maskValidW ? 1u : 0u;
+    push.tmin = 1e-3f;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, tensorQueryPipe_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, tensorQueryPipeLayout_, 0, 2, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, tensorQueryPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdDispatch(cmd, (push.count + 63u) / 64u, 1, 1);
+
+    render::cmdBufferBarrier(cmd, outBuf.buffer(), 0, outBuf.size(),
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+
+    const uint64_t ticket = gpu.device.frames().submit(cmd);
+    return ticket != 0 && gpu.device.context().queue().wait(ticket);
 }
 
 }  // namespace bro::scene::vk

@@ -108,6 +108,13 @@ struct TapeOp {
     std::vector<uint32_t> knobDims;
 };
 
+struct PendingKnobGrad {
+    int knobGroupIndex = -1;
+    std::vector<int> localIndices;
+    std::vector<uint32_t> dims;
+    brotensor::Tensor buf;
+};
+
 struct DiffTapeState {
     std::vector<ParamEntry> params;
     std::unordered_map<const brotensor::Tensor*, int> paramIndexByPtr;
@@ -118,6 +125,7 @@ struct DiffTapeState {
     std::vector<Slot> slots;
     std::unordered_map<const brotensor::Tensor*, int> slotByPtr;
     std::vector<TapeOp> ops;
+    std::vector<PendingKnobGrad> pendingKnobGrads;
 
     std::vector<ev::Persistent> arena;
     size_t arenaCursor = 0;
@@ -140,11 +148,18 @@ struct DiffTapeState {
 
 brotensor::Tensor* requireTapeTensor(Value v, const char* fnName);
 bool readStringArray(Value v, std::vector<std::string>& out, const char* errPrefix);
+double readOptDouble(Value opts, const char* key, double fallback);
 DiffTapeState* tapeOf(Value self, const char* fnName);
 
 // `.bk` kernel forward, loss, and VJP backward (host_diff_tape_kernel.cpp).
 Value js_tapeKernel(Value self, std::span<const Value> args);
 Value js_tapeKernelLoss(Value self, std::span<const Value> args);
 bool backwardKernelOp(DiffTapeState& st, const TapeOp& op, std::string* err);
+
+// GPU-resident loss functions (host_diff_tape_losses.cpp).
+Value js_tapeMseLoss(Value self, std::span<const Value> args);
+Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args);
+Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args);
+Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail

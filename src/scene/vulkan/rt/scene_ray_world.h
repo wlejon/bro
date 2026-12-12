@@ -113,6 +113,13 @@ public:
                       const float* maxDists, size_t maxDistStride, size_t count,
                       uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
 
+    /// Pure GPU-to-GPU tensor raycast directly reading FP32 `(N, 3)`/`(N, 4)` origin &
+    /// direction ComputeBuffers and writing `(N, 4)` `[hit01, normDist01, trans01, normalY]`.
+    bool raycastTensorGpu(SceneGpu& gpu, const render::ComputeBuffer& originsBuf, uint32_t origCols,
+                          const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
+                          const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
+                          uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf);
+
     /// Queue a non-blocking async ray batch executed inside the next `buildFrame` (0 extra submits).
     uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = kMaskVisible);
 
@@ -293,6 +300,9 @@ private:
     VkDescriptorSetLayout querySetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout queryPipeLayout_ = VK_NULL_HANDLE;
     VkPipeline queryPipe_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout tensorQuerySetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout tensorQueryPipeLayout_ = VK_NULL_HANDLE;
+    VkPipeline tensorQueryPipe_ = VK_NULL_HANDLE;
     SceneVkDescriptorPool persistentRtPool_;
     VkDescriptorSet persistentRtSet_ = VK_NULL_HANDLE;
     bool persistentRtReady_ = false;

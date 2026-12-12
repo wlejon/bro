@@ -886,6 +886,14 @@ bool SceneRenderer::raycastBatchGpu(const double* origins, const float* dirs, co
     return vkBridge_ && vkBridge_->raycastBatch(origins, dirs, maxDists, maxDistStride, count, mask, outHits9, outGpuBuf);
 }
 
+bool SceneRenderer::raycastTensorGpu(const render::ComputeBuffer& originsBuf, uint32_t origCols,
+                                     const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
+                                     const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
+                                     uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf) {
+    return vkBridge_ && vkBridge_->raycastTensorGpu(originsBuf, origCols, dirsBuf, dirCols,
+                                                    maxDistBuf, sharedMax, count, mask, maskValidW, outBuf);
+}
+
 uint64_t SceneRenderer::queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask) {
     return vkBridge_ ? vkBridge_->queueAsyncRays(rays, mask) : 0;
 }

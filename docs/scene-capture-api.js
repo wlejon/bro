@@ -16,13 +16,20 @@ class SceneGraphTensorExtensions {
    * Misses write `[0, 1, 0, 1]`.
    *
    * `origins` and `directions` accept `Float32Array`, `Float64Array`, JS number arrays (3*N),
-   * or `(N, 3)` / `(N, 4)` FP32 `GpuTensor` handles.
+   * or `(N, 3)` / `(N, 4)` FP32 `GpuTensor` handles. When `origins` and `directions` are GPU
+   * tensors and hardware `SceneRayWorld` is active, ray tracing executes purely GPU-to-GPU
+   * directly into `outTensor` (zero-copy when backed by `bro.tensor.createSharedBuffer` or
+   * `captureGBufferTensors`) with zero host readback.
+   *
+   * When `options.maskValidW` is `true` and `origins` has 4 columns (such as `gbuf.position`
+   * from `captureGBufferTensors()`), rows with `origins[i, 3] <= 0` skip tracing and write
+   * `[0, 1, 0, 1]`.
    *
    * @param {Float32Array|Float64Array|number[]|GpuTensor} origins
    * @param {Float32Array|Float64Array|number[]|GpuTensor} directions
-   * @param {number|Float32Array|number[]} [maxDistance=100]
+   * @param {number|Float32Array|number[]|GpuTensor} [maxDistance=100]
    * @param {GpuTensor|null} [outTensor] - optional preallocated `(N, 4)` FP32 GpuTensor filled in place
-   * @param {{mask?: number, cpu?: boolean}} [options]
+   * @param {{mask?: number, cpu?: boolean, maskValidW?: boolean}} [options]
    * @returns {GpuTensor}
    */
   raycastTensor(origins, directions, maxDistance, outTensor, options) {}

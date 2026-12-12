@@ -4,7 +4,10 @@
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_kernel_gpu.h"
+#include "bronze_host/host_shared_tensor.h"
+#include "bronze_host/host_tensor_gpu_bridge.h"
 #include "embed/embed_typed_array.h"
+#include "render/vulkan_compute.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/voxel_world_node.h"
@@ -18,6 +21,7 @@
 #include <bromesh/analysis/bvh.h>
 #include <bromesh/analysis/raycast.h>
 #include <brotensor/api.h>
+#include <brotensor/runtime.h>
 #include <brotensor/tensor.h>
 
 #include <algorithm>
@@ -364,8 +368,148 @@ Value sgRaycastTensor(Value self, std::span<const Value> a) {
     if (!g) return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid scene");
     g->rebaseOrigins();
 
+    uint32_t mask = 1u;
+    bool forceCpu = false;
+    bool maskValidW = false;
+    if (ev::isObject(optP.get())) {
+        Value mv = ev::getProperty(optP.get(), "mask");
+        if (ev::isNumber(mv)) mask = static_cast<uint32_t>(std::max(0.0, ev::toDouble(mv)));
+        forceCpu = ev::toBool(ev::getProperty(optP.get(), "cpu"));
+        maskValidW = ev::toBool(ev::getProperty(optP.get(), "maskValidW"));
+    }
+
+    // Pure GPU-to-GPU fast path: read (N, 3)/(N, 4) FP32 GPU tensors directly into
+    // `rt_query_tensor` and write `(N, 4)` output straight into VRAM with zero PCIe readback.
+    brotensor::Tensor* origT = brotensor::api::getTensorFromHandle(origP.get());
+    brotensor::Tensor* dirT = brotensor::api::getTensorFromHandle(dirP.get());
+    if (!forceCpu && g->renderer().hasGpuRayWorld() &&
+        origT && dirT &&
+        origT->dtype == brotensor::Dtype::FP32 && dirT->dtype == brotensor::Dtype::FP32 &&
+        (origT->cols == 3 || origT->cols == 4) && (dirT->cols == 3 || dirT->cols == 4) &&
+        origT->device.is_gpu() && dirT->device.is_gpu()) {
+        const size_t count = std::min(static_cast<size_t>(std::max(origT->rows, 0)),
+                                      static_cast<size_t>(std::max(dirT->rows, 0)));
+        if (count == 0) {
+            return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: at least 1 ray is required");
+        }
+
+        render::VulkanCompute* compute = g->renderer().vulkanCompute();
+        render::VulkanContext* vkCtx = engineVulkanContext();
+        if (compute && compute->available() && vkCtx) {
+            float sharedMax = 100.0f;
+            brotensor::Tensor* maxT = nullptr;
+            std::vector<float> maxHostList;
+            bool maxIsList = false;
+            if (ev::isNumber(maxP.get())) {
+                sharedMax = static_cast<float>(std::max(1e-4, ev::toDouble(maxP.get())));
+            } else if (!ev::isUndefined(maxP.get()) && !ev::isNull(maxP.get())) {
+                if (auto* mt = brotensor::api::getTensorFromHandle(maxP.get())) {
+                    if (mt->dtype != brotensor::Dtype::FP32 ||
+                        static_cast<size_t>(std::max(mt->rows, 0)) * static_cast<size_t>(std::max(mt->cols, 0)) < count) {
+                        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid maxDistance tensor");
+                    }
+                    maxT = mt;
+                } else {
+                    if (!readFloats3N(maxP.get(), maxHostList) || maxHostList.size() < count) {
+                        return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid maxDistance array");
+                    }
+                    maxIsList = true;
+                }
+            }
+
+            brotensor::Tensor* outT = nullptr;
+            const bool hasOutArg = !ev::isUndefined(outP.get()) && !ev::isNull(outP.get());
+            if (hasOutArg) {
+                outT = brotensor::api::getTensorFromHandle(outP.get());
+                if (!outT || outT->dtype != brotensor::Dtype::FP32 ||
+                    outT->rows != static_cast<int>(count) || outT->cols != 4) {
+                    return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: outTensor must be an (N, 4) FP32 GpuTensor matching ray count");
+                }
+            }
+
+            // Ensure any pending brotensor writes on the source tensors are visible to the engine Vulkan queue.
+            brotensor::sync(origT->device);
+            if (dirT->device != origT->device) brotensor::sync(dirT->device);
+            if (maxT && maxT->device.is_gpu() && maxT->device != origT->device) brotensor::sync(maxT->device);
+
+            auto resolveInputBuf = [&](const brotensor::Tensor& t, size_t nbytes, std::string& err)
+                -> std::shared_ptr<render::ComputeBuffer> {
+                if (auto shared = lookupSharedComputeBufferForTensor(t)) return shared;
+                auto tmp = compute->createBuffer(nbytes);
+                if (!tmp) return nullptr;
+                compute->flush();
+                if (!copyTensorToComputeBuffer(vkCtx, t, *tmp, 0, nbytes, &err)) return nullptr;
+                return tmp;
+            };
+
+            std::string gpuErr;
+            const size_t origBytes = count * static_cast<size_t>(origT->cols) * sizeof(float);
+            const size_t dirBytes = count * static_cast<size_t>(dirT->cols) * sizeof(float);
+            const size_t outBytes = count * 4u * sizeof(float);
+            auto origCb = resolveInputBuf(*origT, origBytes, gpuErr);
+            auto dirCb = origCb ? resolveInputBuf(*dirT, dirBytes, gpuErr) : nullptr;
+            std::shared_ptr<render::ComputeBuffer> maxCb;
+            if (origCb && dirCb && maxT) {
+                maxCb = resolveInputBuf(*maxT, count * sizeof(float), gpuErr);
+            } else if (origCb && dirCb && maxIsList) {
+                maxCb = compute->createBuffer(count * sizeof(float));
+                if (maxCb && !compute->write(*maxCb, 0, maxHostList.data(), count * sizeof(float))) {
+                    maxCb.reset();
+                }
+            }
+
+            if (origCb && dirCb && (!maxT && !maxIsList ? true : (maxCb != nullptr))) {
+                if (hasOutArg) {
+                    std::shared_ptr<render::ComputeBuffer> outCb = lookupSharedComputeBufferForTensor(*outT);
+                    const bool directOut = (outCb != nullptr);
+                    if (!directOut) outCb = compute->createBuffer(outBytes);
+                    // Flush any queued VulkanCompute buffer zero-fills / dispatches so they
+                    // run strictly before SceneRayWorld::raycastTensorGpu submits.
+                    compute->flush();
+                    if (outCb && g->renderer().raycastTensorGpu(*origCb, static_cast<uint32_t>(origT->cols),
+                                                                *dirCb, static_cast<uint32_t>(dirT->cols),
+                                                                maxCb.get(), sharedMax, count, mask, maskValidW, *outCb)) {
+                        if (directOut || copyComputeBufferToTensor(vkCtx, *outCb, 0, *outT, outBytes, &gpuErr)) {
+                            return outP.get();
+                        }
+                    }
+                } else {
+                    SharedTensorAllocation alloc;
+                    if (createZeroCopySharedTensor(static_cast<int>(count), 4, brotensor::Dtype::FP32,
+                                                   origT->device, alloc, &gpuErr) &&
+                        alloc.computeBuffer) {
+                        compute->flush();
+                        if (g->renderer().raycastTensorGpu(*origCb, static_cast<uint32_t>(origT->cols),
+                                                           *dirCb, static_cast<uint32_t>(dirT->cols),
+                                                           maxCb.get(), sharedMax, count, mask, maskValidW,
+                                                           *alloc.computeBuffer)) {
+                            return alloc.tensorJs;
+                        }
+                    }
+                    auto outCb = compute->createBuffer(outBytes);
+                    compute->flush();
+                    if (outCb && g->renderer().raycastTensorGpu(*origCb, static_cast<uint32_t>(origT->cols),
+                                                                *dirCb, static_cast<uint32_t>(dirT->cols),
+                                                                maxCb.get(), sharedMax, count, mask, maskValidW, *outCb)) {
+                        brotensor::Tensor outGpu = brotensor::Tensor::empty_on(
+                            origT->device, static_cast<int>(count), 4, brotensor::Dtype::FP32);
+                        if (copyComputeBufferToTensor(vkCtx, *outCb, 0, outGpu, outBytes, &gpuErr)) {
+                            return brotensor::api::createGpuTensorValue(std::move(outGpu));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     std::vector<double> origins;
     std::vector<float> dirs;
+    std::vector<float> origValidW;
+    if (maskValidW && origT && origT->dtype == brotensor::Dtype::FP32 && origT->cols == 4 && origT->rows > 0) {
+        const std::vector<float> host = origT->to_host_vector();
+        origValidW.resize(static_cast<size_t>(origT->rows));
+        for (int i = 0; i < origT->rows; ++i) origValidW[static_cast<size_t>(i)] = host[static_cast<size_t>(i) * 4u + 3u];
+    }
     if (!readDoubles3N(origP.get(), origins) || !readFloats3N(dirP.get(), dirs)) {
         return ev::throwTypeError("bro.scene.SceneGraph.prototype.raycastTensor: invalid origins or directions (expected Float32Array/Array or (N,3)/(N,4) FP32 GpuTensor)");
     }
@@ -386,14 +530,6 @@ Value sgRaycastTensor(Value self, std::span<const Value> a) {
         maxStride = 1;
     }
 
-    uint32_t mask = 1u;
-    bool forceCpu = false;
-    if (ev::isObject(optP.get())) {
-        Value mv = ev::getProperty(optP.get(), "mask");
-        if (ev::isNumber(mv)) mask = static_cast<uint32_t>(std::max(0.0, ev::toDouble(mv)));
-        forceCpu = ev::toBool(ev::getProperty(optP.get(), "cpu"));
-    }
-
     const float* maxPtr = maxStride ? maxList.data() : &sharedMax;
     std::vector<float> hits9(count * 9u);
     const bool usedGpu = !forceCpu && g->renderer().hasGpuRayWorld() &&
@@ -401,6 +537,10 @@ Value sgRaycastTensor(Value self, std::span<const Value> a) {
                                                        count, mask, hits9.data(), nullptr);
     if (!usedGpu) {
         for (size_t i = 0; i < count; ++i) {
+            if (!origValidW.empty() && origValidW[i] <= 0.0f) {
+                hits9[i * 9u] = -1.0f;
+                continue;
+            }
             bromath::Vec3 o{static_cast<float>(origins[i * 3]), static_cast<float>(origins[i * 3 + 1]),
                             static_cast<float>(origins[i * 3 + 2])};
             bromath::Vec3 d = bromath::vnorm({dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]});
@@ -410,7 +550,8 @@ Value sgRaycastTensor(Value self, std::span<const Value> a) {
 
     std::vector<float> packed(count * 4u);
     for (size_t i = 0; i < count; ++i) {
-        const float dist = hits9[i * 9u + 0u];
+        const bool maskedOut = !origValidW.empty() && origValidW[i] <= 0.0f;
+        const float dist = maskedOut ? -1.0f : hits9[i * 9u + 0u];
         const float ny = hits9[i * 9u + 5u];
         const float trans = hits9[i * 9u + 8u];
         const float md = std::max(1e-4f, maxPtr[maxStride ? i : 0]);

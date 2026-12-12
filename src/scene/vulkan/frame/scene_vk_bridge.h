@@ -144,6 +144,13 @@ public:
                       size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr) {
         return ready_ && rt_.raycastBatch(gpu_, origins, dirs, maxDists, maxDistStride, count, mask, outHits9, outGpuBuf);
     }
+    bool raycastTensorGpu(const render::ComputeBuffer& originsBuf, uint32_t origCols,
+                          const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
+                          const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
+                          uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf) {
+        return ready_ && rt_.raycastTensorGpu(gpu_, originsBuf, origCols, dirsBuf, dirCols,
+                                              maxDistBuf, sharedMax, count, mask, maskValidW, outBuf);
+    }
     uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = SceneRayWorld::kMaskVisible) {
         return ready_ ? rt_.queueAsyncRays(rays, mask) : 0;
     }

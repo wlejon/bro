@@ -58,10 +58,12 @@ void DiffTapeState::resetForward() {
     ops.clear();
     slots.clear();
     slotByPtr.clear();
+    pendingKnobGrads.clear();
     arenaCursor = 0;
 }
 
 void DiffTapeState::zeroGrads() {
+    pendingKnobGrads.clear();
     for (auto& p : params) {
         if (p.grad) p.grad->zero();
     }
@@ -142,13 +144,13 @@ int DiffTapeState::findKnobGroup(const brokernel::CompileResult* res) const {
     return it != knobGroupByMod.end() ? it->second : -1;
 }
 
-namespace {
-
 double readOptDouble(Value opts, const char* key, double fallback) {
     if (!ev::isObject(opts)) return fallback;
     const Value v = ev::getProperty(opts, key);
     return ev::isNumber(v) ? ev::toDouble(v) : fallback;
 }
+
+namespace {
 
 Value js_tapeParam(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.param");
@@ -445,171 +447,6 @@ Value js_tapeScale(Value self, std::span<const Value> args) {
     }
 }
 
-Value js_tapeMseLoss(Value self, std::span<const Value> args) {
-    DiffTapeState* st = tapeOf(self, "DiffTape.mseLoss");
-    if (args.size() < 2) return ev::throwTypeError("DiffTape.mseLoss: expects (pred, target)");
-    brotensor::Tensor* pred = requireTapeTensor(args[0], "DiffTape.mseLoss");
-    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.mseLoss");
-    try {
-        const int predSlot = st->ensureSlot(args[0], pred);
-        const float loss = brotensor::mse_vec_forward(*pred, *target);
-        TapeOp op;
-        op.kind = OpKind::MseLoss;
-        op.in0 = predSlot;
-        op.targetJs.set(args[1]);
-        op.targetPtr = target;
-        st->ops.push_back(std::move(op));
-        return ev::fromDouble(static_cast<double>(loss));
-    } catch (const std::exception& ex) {
-        return ev::throwError(std::string("DiffTape.mseLoss: ") + ex.what());
-    }
-}
-
-Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
-    DiffTapeState* st = tapeOf(self, "DiffTape.softmaxXentLoss");
-    if (args.size() < 2) return ev::throwTypeError("DiffTape.softmaxXentLoss: expects (logits, target)");
-    brotensor::Tensor* logits = requireTapeTensor(args[0], "DiffTape.softmaxXentLoss");
-    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.softmaxXentLoss");
-    try {
-        const int logitsSlot = st->ensureSlot(args[0], logits);
-        brotensor::Tensor probs, dLogits;
-        const float loss = brotensor::softmax_xent_fused(*logits, *target, nullptr, probs, dLogits);
-        TapeOp op;
-        op.kind = OpKind::SoftmaxXentLoss;
-        op.in0 = logitsSlot;
-        op.cachedGrad = std::move(dLogits);
-        st->ops.push_back(std::move(op));
-        return ev::fromDouble(static_cast<double>(loss));
-    } catch (const std::exception& ex) {
-        return ev::throwError(std::string("DiffTape.softmaxXentLoss: ") + ex.what());
-    }
-}
-
-Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
-    DiffTapeState* st = tapeOf(self, "DiffTape.maskedMseLoss");
-    if (args.size() < 3) {
-        return ev::throwTypeError("DiffTape.maskedMseLoss: expects (pred, target, mask, opts?)");
-    }
-    brotensor::Tensor* pred = requireTapeTensor(args[0], "DiffTape.maskedMseLoss");
-    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.maskedMseLoss");
-    brotensor::Tensor* mask = requireTapeTensor(args[2], "DiffTape.maskedMseLoss");
-    if (pred->dtype != brotensor::Dtype::FP32 || target->dtype != brotensor::Dtype::FP32 ||
-        mask->dtype != brotensor::Dtype::FP32) {
-        return ev::throwTypeError("DiffTape.maskedMseLoss: pred, target, and mask must be FP32 tensors");
-    }
-    if (pred->rows != target->rows || pred->cols != target->cols) {
-        return ev::throwRangeError("DiffTape.maskedMseLoss: pred and target shape mismatch");
-    }
-    if (mask->rows != pred->rows) {
-        return ev::throwRangeError("DiffTape.maskedMseLoss: mask row count must match pred rows");
-    }
-
-    int maskChannel = -1;
-    if (args.size() >= 4 && ev::isObject(args[3])) {
-        const Value mc = ev::getProperty(args[3], "maskChannel");
-        if (ev::isNumber(mc)) maskChannel = static_cast<int>(ev::toDouble(mc));
-    }
-    const int rows = pred->rows;
-    const int cols = pred->cols;
-    const int mCols = mask->cols;
-    if (maskChannel >= 0) {
-        if (maskChannel >= mCols) {
-            return ev::throwRangeError("DiffTape.maskedMseLoss: maskChannel out of range");
-        }
-    } else if (mCols != 1 && mCols != cols) {
-        return ev::throwRangeError("DiffTape.maskedMseLoss: mask cols must be 1, match pred cols, or specify opts.maskChannel");
-    }
-
-    try {
-        const std::vector<float> pHost = pred->to_host_vector();
-        const std::vector<float> tHost = target->to_host_vector();
-        const std::vector<float> mHost = mask->to_host_vector();
-        const size_t n = static_cast<size_t>(rows) * static_cast<size_t>(cols);
-        double weightSum = 0.0;
-        double sqSum = 0.0;
-        std::vector<float> dPred(n, 0.0f);
-
-        for (int r = 0; r < rows; ++r) {
-            for (int c = 0; c < cols; ++c) {
-                const size_t idx = static_cast<size_t>(r) * cols + c;
-                float w = 0.0f;
-                if (maskChannel >= 0) w = mHost[static_cast<size_t>(r) * mCols + maskChannel];
-                else if (mCols == 1) w = mHost[static_cast<size_t>(r)];
-                else w = mHost[idx];
-                if (!(w > 0.0f)) continue;
-                const double diff = static_cast<double>(pHost[idx]) - static_cast<double>(tHost[idx]);
-                weightSum += static_cast<double>(w);
-                sqSum += static_cast<double>(w) * diff * diff;
-                dPred[idx] = static_cast<float>(2.0 * static_cast<double>(w) * diff);
-            }
-        }
-        const double denom = std::max(weightSum, 1e-8);
-        const float invDenom = static_cast<float>(1.0 / denom);
-        for (float& g : dPred) g *= invDenom;
-        const double loss = sqSum / denom;
-
-        const int pSlot = st->ensureSlot(args[0], pred);
-        const int tSlot = st->ensureSlot(args[1], target);
-        TapeOp op;
-        op.kind = OpKind::CachedGradLoss;
-        op.in0 = pSlot;
-        op.in1 = tSlot;
-        op.cachedGrad = brotensor::Tensor::from_host_on(pred->device, dPred.data(), rows, cols);
-        st->ops.push_back(std::move(op));
-        return ev::fromDouble(loss);
-    } catch (const std::exception& ex) {
-        return ev::throwError(std::string("DiffTape.maskedMseLoss: ") + ex.what());
-    }
-}
-
-Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args) {
-    DiffTapeState* st = tapeOf(self, "DiffTape.charbonnierLoss");
-    if (args.size() < 2) {
-        return ev::throwTypeError("DiffTape.charbonnierLoss: expects (pred, target, eps?)");
-    }
-    brotensor::Tensor* pred = requireTapeTensor(args[0], "DiffTape.charbonnierLoss");
-    brotensor::Tensor* target = requireTapeTensor(args[1], "DiffTape.charbonnierLoss");
-    if (pred->dtype != brotensor::Dtype::FP32 || target->dtype != brotensor::Dtype::FP32) {
-        return ev::throwTypeError("DiffTape.charbonnierLoss: pred and target must be FP32 tensors");
-    }
-    if (pred->rows != target->rows || pred->cols != target->cols) {
-        return ev::throwRangeError("DiffTape.charbonnierLoss: pred and target shape mismatch");
-    }
-    double eps = 1e-3;
-    if (args.size() >= 3) {
-        if (ev::isNumber(args[2])) eps = ev::toDouble(args[2]);
-        else if (ev::isObject(args[2])) eps = readOptDouble(args[2], "eps", 1e-3);
-    }
-    if (!(eps > 0.0)) eps = 1e-6;
-
-    try {
-        const std::vector<float> pHost = pred->to_host_vector();
-        const std::vector<float> tHost = target->to_host_vector();
-        const size_t n = pHost.size();
-        const double invN = n > 0 ? (1.0 / static_cast<double>(n)) : 1.0;
-        const double eps2 = eps * eps;
-        double sum = 0.0;
-        std::vector<float> dPred(n, 0.0f);
-        for (size_t i = 0; i < n; ++i) {
-            const double diff = static_cast<double>(pHost[i]) - static_cast<double>(tHost[i]);
-            const double r = std::sqrt(diff * diff + eps2);
-            sum += r;
-            dPred[i] = static_cast<float>((diff / r) * invN);
-        }
-        const int pSlot = st->ensureSlot(args[0], pred);
-        const int tSlot = st->ensureSlot(args[1], target);
-        TapeOp op;
-        op.kind = OpKind::CachedGradLoss;
-        op.in0 = pSlot;
-        op.in1 = tSlot;
-        op.cachedGrad = brotensor::Tensor::from_host_on(pred->device, dPred.data(), pred->rows, pred->cols);
-        st->ops.push_back(std::move(op));
-        return ev::fromDouble(sum * invN);
-    } catch (const std::exception& ex) {
-        return ev::throwError(std::string("DiffTape.charbonnierLoss: ") + ex.what());
-    }
-}
-
 Value js_tapeBackward(Value self, std::span<const Value>) {
     DiffTapeState* st = tapeOf(self, "DiffTape.backward");
     try {
@@ -721,6 +558,26 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
             }
         }
         brotensor::sync(st->lastDevice);
+        for (const PendingKnobGrad& pkg : st->pendingKnobGrads) {
+            if (pkg.knobGroupIndex < 0 || pkg.knobGroupIndex >= static_cast<int>(st->knobGroups.size())) {
+                continue;
+            }
+            const std::vector<float> dk = pkg.buf.to_host_vector();
+            KnobGroup& kg = st->knobGroups[pkg.knobGroupIndex];
+            uint32_t cursor = 0;
+            for (size_t ki = 0; ki < pkg.localIndices.size(); ++ki) {
+                const uint32_t dim = (ki < pkg.dims.size() && pkg.dims[ki] >= 1u) ? pkg.dims[ki] : 1u;
+                const int localIdx = pkg.localIndices[ki];
+                if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
+                    const uint32_t off = kg.offsets[localIdx];
+                    for (uint32_t c = 0; c < dim && (cursor + c) < dk.size() && (off + c) < kg.grads.size(); ++c) {
+                        kg.grads[off + c] += dk[cursor + c];
+                    }
+                }
+                cursor += dim;
+            }
+        }
+        st->pendingKnobGrads.clear();
         return self;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.backward: ") + ex.what());

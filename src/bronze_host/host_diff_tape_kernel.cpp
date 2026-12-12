@@ -466,21 +466,13 @@ bool backwardKernelOp(DiffTapeState& st, const TapeOp& op, std::string* err) {
         st.accumulateGrad(op.diffStoreSlots[di], dStoreBufs[di]);
     }
     if (hasKnobs && op.knobGroupIndex >= 0) {
-        brotensor::sync(dev);
-        const std::vector<float> dk = dKnobsBuf.to_host_vector();
-        KnobGroup& kg = st.knobGroups[op.knobGroupIndex];
-        uint32_t cursor = 0;
-        for (size_t ki = 0; ki < op.knobLocalIndices.size(); ++ki) {
-            const uint32_t dim = (ki < op.knobDims.size() && op.knobDims[ki] >= 1u) ? op.knobDims[ki] : 1u;
-            const int localIdx = op.knobLocalIndices[ki];
-            if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
-                const uint32_t off = kg.offsets[localIdx];
-                for (uint32_t c = 0; c < dim && (cursor + c) < dk.size() && (off + c) < kg.grads.size(); ++c) {
-                    kg.grads[off + c] += dk[cursor + c];
-                }
-            }
-            cursor += dim;
-        }
+        // Defer GPU -> CPU readback until the single sync at the end of DiffTape.backward().
+        PendingKnobGrad pkg;
+        pkg.knobGroupIndex = op.knobGroupIndex;
+        pkg.localIndices = op.knobLocalIndices;
+        pkg.dims = op.knobDims;
+        pkg.buf = std::move(dKnobsBuf);
+        st.pendingKnobGrads.push_back(std::move(pkg));
     }
     return true;
 }

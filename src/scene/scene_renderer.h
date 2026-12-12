@@ -599,6 +599,10 @@ public:
     bool hasGpuRayWorld() const;
     bool raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
                          size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
+    bool raycastTensorGpu(const render::ComputeBuffer& originsBuf, uint32_t origCols,
+                          const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
+                          const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
+                          uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf);
     uint64_t queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask = 1u);
     bool pollAsyncRays(uint64_t& outBatchId, std::vector<RtRayQueryHit>& outHits);
 
