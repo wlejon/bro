@@ -178,6 +178,8 @@ public:
     // how CSS sizes the control.
     static float rangeThumbRadius(float h);
     static float rangeTrackHeight(float h);
+    // The thumb's radius as shown (lastDrawPos's space), under any scale.
+    float shownThumbRadius() const;
 
     // Width of the spin buttons a number input draws over its right edge.
     static constexpr float kSpinButtonWidth = 16.0f;

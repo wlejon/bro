@@ -288,7 +288,7 @@ void focusNewControl(
         // (dispatchActivatingClick): a press only focuses it.
         if (itype == layout::ElInput::InputType::Range) {
             auto dp = newInput->lastDrawPos();
-            float thumbR = layout::ElInput::rangeThumbRadius(dp.h);
+            float thumbR = newInput->shownThumbRadius();
             float trackStart = dp.x + thumbR;
             float trackEnd = dp.x + dp.w - thumbR;
             float pct = (trackEnd > trackStart) ?

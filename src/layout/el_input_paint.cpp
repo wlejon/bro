@@ -355,6 +355,16 @@ void ElInput::drawRadio_(float x, float y, float w, float h) {
     }
 }
 
+float ElInput::shownThumbRadius() const {
+    // The thumb is drawn from the laid-out height, and shown at the scale
+    // the box is (an ancestor's transform): pointer math in shown px uses it
+    // shown, not one worked out afresh from the shown height.
+    const DrawPos dp = lastDrawPos();
+    const float lh = elem_ ? elem_->layoutBox().contentRect.height : 0.0f;
+    if (lh <= 0.0f || dp.h <= 0.0f) return rangeThumbRadius(dp.h);
+    return rangeThumbRadius(lh) * (dp.h / lh);
+}
+
 float ElInput::rangeThumbRadius(float h) {
     // Scale with element height, but keep the thumb inside the hit box
     // (diameter <= h). 0.4 * h gives ~8 at the default 20px height.
