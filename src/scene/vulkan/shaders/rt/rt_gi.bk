@@ -179,7 +179,15 @@ fn rt_gi_trace() {
     rt_common::cache_accumulate(rt_cache, pos, n, sample_rad, sky_hit > 0.5, anchor);
 
     // Blend current stochastic sample progressively with converged world-space cache for low variance.
-    let cached = rt_common::cache_read(rt_cache, pos, n, anchor);
+    // The cache is read from a point up to half a cell off in the surface's
+    // plane, a different one each pixel and frame: averaged (the denoise, the
+    // temporal gather), cell blends into cell, where a cell's one value over
+    // its whole area showed it, a patch of light a metre or two across from far off.
+    let cell = rt_common::cache_cell_size(dist);
+    let jx = rt_common::pixel_hash(vec2<u32>(hx as u32, hy as u32), frame ^ 0x5bd1e995u) - vec2<f32>(0.5);
+    let tan_a = normalize(select(abs(n.y) < 0.9, cross(n, vec3<f32>(0.0, 1.0, 0.0)), cross(n, vec3<f32>(1.0, 0.0, 0.0))));
+    let tan_b = cross(n, tan_a);
+    let cached = rt_common::cache_read(rt_cache, pos + (tan_a * jx.x + tan_b * jx.y) * cell, n, anchor);
     var out_rad = sample_rad;
     var out_sky = sky_hit;
     let cw = clamp((cached.m - 2.0) / 24.0, 0.0, 0.88);

@@ -423,6 +423,11 @@ pub fn cache_cascade(dist: f32) -> u32 {
     return 3u;
 }
 
+// The cache's cell size at camera distance `dist`.
+pub fn cache_cell_size(dist: f32) -> f32 {
+    return RT_CACHE_BASE_CELL * ((1u << cache_cascade(dist)) as f32);
+}
+
 pub struct CacheKey {
     slot: u32,
     tag: u32,
