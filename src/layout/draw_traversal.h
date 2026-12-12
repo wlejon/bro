@@ -513,12 +513,19 @@ private:
     // boxes and the SC walker's pushClips, so a canvas/WebGL layer break can
     // report the clip the compositor must scissor to. Rounded corners and
     // clip-path polygons are not tracked (scissor can't express them).
-    struct ClipBox { float x, y, w, h; };
+    // `depth`: how many CSS transforms were open when it was pushed (its rect
+    // is in that transformed space; 0 is the pass's own).
+    struct ClipBox { float x, y, w, h; int depth = 0; };
     std::vector<ClipBox> clipRectStack_;
     void pushClipRect(float x, float y, float w, float h);
     void popClipRect() { if (!clipRectStack_.empty()) clipRectStack_.pop_back(); }
     // Effective clip for the current point. Returns false when unclipped.
     bool currentClipRect(float& x, float& y, float& w, float& h) const;
+    // The clip for a quad the compositor places (a canvas, a scene, an
+    // iframe) whose rect is `elem`'s box projected through its ancestors'
+    // transforms: the same space, so under a transform the clips pushed in it
+    // are its clipping ancestors' boxes projected likewise.
+    bool quadClipRect(const dom::Element* elem, float& x, float& y, float& w, float& h) const;
 };
 
 } // namespace bro::layout

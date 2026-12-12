@@ -166,7 +166,7 @@ void DrawTraversal::pushClipRect(float x, float y, float w, float h) {
         h = std::max(0.0f, nb - ny);
         x = nx; y = ny;
     }
-    clipRectStack_.push_back({x, y, w, h});
+    clipRectStack_.push_back({x, y, w, h, transformDepth_});
 }
 
 bool DrawTraversal::currentClipRect(float& x, float& y, float& w, float& h) const {
@@ -174,6 +174,39 @@ bool DrawTraversal::currentClipRect(float& x, float& y, float& w, float& h) cons
     const ClipBox& t = clipRectStack_.back();
     x = t.x; y = t.y; w = t.w; h = t.h;
     return true;
+}
+
+bool DrawTraversal::quadClipRect(const dom::Element* elem, float& x, float& y, float& w, float& h) const {
+    if (transformDepth_ == 0 || !elem) return currentClipRect(x, y, w, h);
+    // The clips from outside every transform (the stack holds a running
+    // intersection: the last of them is all of them)...
+    bool clipped = false;
+    for (auto it = clipRectStack_.rbegin(); it != clipRectStack_.rend(); ++it)
+        if (it->depth == 0) {
+            x = it->x; y = it->y; w = it->w; h = it->h;
+            clipped = true;
+            break;
+        }
+    // ...and each clipping ancestor's padding box, projected as the quad is.
+    for (const dom::Element* a = elem->layoutParent(); a; a = a->layoutParent()) {
+        if (!dom::elementClipsOverflow(a) && !dom::elementClipsOverflowX(a)) continue;
+        const dom::AbsoluteRect b = dom::absoluteBorderBox(a);
+        const auto& lb = a->layoutBox();
+        const float bx = b.x + rootOffsetX_ + lb.border.left, by = b.y + rootOffsetY_ + lb.border.top;
+        const float bw = std::max(0.0f, b.width - lb.border.left - lb.border.right);
+        const float bh = std::max(0.0f, b.height - lb.border.top - lb.border.bottom);
+        if (!clipped) {
+            x = bx; y = by; w = bw; h = bh;
+            clipped = true;
+            continue;
+        }
+        const float nx = std::max(x, bx), ny = std::max(y, by);
+        w = std::max(0.0f, std::min(x + w, bx + bw) - nx);
+        h = std::max(0.0f, std::min(y + h, by + bh) - ny);
+        x = nx;
+        y = ny;
+    }
+    return clipped;
 }
 
 void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,

@@ -655,7 +655,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         lb.quad.y = box.y + rootOffsetY_;
         lb.quad.w = box.width;
         lb.quad.h = box.height;
-        if (!currentClipRect(lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
+        if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
             lb.quad.clipW = lb.quad.clipH = -1.0f;
         auto emit = [&](render::LayerSource source) {
             if (!layerBreakCb_) return;
@@ -758,7 +758,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 lb.quad.y = cb.y + rootOffsetY_;
                 lb.quad.w = cb.width;
                 lb.quad.h = cb.height;
-                if (!currentClipRect(lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
+                if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
                     lb.quad.clipW = lb.quad.clipH = -1.0f;
                 lb.source = render::TerminalLayerSource{termCtrl->layerId()};
                 if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
@@ -780,7 +780,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 lb.quad.y = cb.y + rootOffsetY_;
                 lb.quad.w = cb.width;
                 lb.quad.h = cb.height;
-                if (!currentClipRect(lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
+                if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
                     lb.quad.clipW = lb.quad.clipH = -1.0f;
                 lb.source = render::RemoteViewLayerSource{remoteCtrl->viewId()};
                 if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
