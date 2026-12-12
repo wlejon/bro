@@ -237,6 +237,7 @@ void HostDynamicsWorld::destroy() noexcept {
         t[static_cast<std::size_t>(worldId)].reset();
     }
     forgetKernelFields(worldId);
+    forgetVoxelColliders(worldId);
     worldId = -1;
 }
 
@@ -493,6 +494,7 @@ int32_t dynamicsWorldId(bronze::Value world) {
 
 void releaseDynamicsWorlds() {
     dynamics_detail::releaseKernelFields();
+    dynamics_detail::releaseVoxelColliders();
     if (!t_worlds) return;
     auto* table = t_worlds;
     t_worlds = nullptr;
@@ -579,6 +581,8 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::syncInstances>("syncInstances")
         .method<&W::syncColliders>("syncColliders")
         .method<&W::applyImpulsesBatch>("applyImpulsesBatch")
+        .method<&W::syncVoxelWorld>("syncVoxelWorld")
+        .method<&W::removeVoxelWorld>("removeVoxelWorld")
         .method<&W::updateHeightField>("updateHeightField")
         .prop<&W::snapshotStatsGet>("snapshotStats")
         .method<&W::poseSnapshot>("poseSnapshot")

@@ -304,6 +304,38 @@ struct RegionExtractCtx {
     }
 };
 
+void extractSingleRegion(const bromesh::VoxelDagPool& pool, uint32_t animTick, const VoxelRegion& reg,
+                         const bromath::AABB3* worldFilter, size_t maxTriangles,
+                         bromesh::MeshData& outWorldMesh) {
+    if (maxTriangles > 0 && (outWorldMesh.indices.size() / 3) >= maxTriangles) return;
+    if ((reg.flags & kVoxelRegionEnabled) == 0u) return;
+    if ((reg.flags & kVoxelRegionFoliage) != 0u) return;
+    if (reg.rootNode == bromesh::kDagNullNode) return;
+    const float ext = reg.extent();
+    if (!(ext > 1e-4f)) return;
+
+    if (worldFilter) {
+        const auto cb = reg.contentWorldBounds();
+        const bromath::AABB3 rb = cb ? *cb : reg.worldBounds();
+        if (!bromath::aintersects(rb, *worldFilter)) return;
+    }
+
+    RegionExtractCtx ctx{pool, reg, worldFilter, maxTriangles, animTick + reg.animTickOffset,
+                         {0.0, 0.0, 0.0},
+                         {reg.right[0], reg.right[1], reg.right[2]},
+                         {reg.up[0], reg.up[1], reg.up[2]},
+                         {reg.forward[0], reg.forward[1], reg.forward[2]},
+                         ext,
+                         false,
+                         outWorldMesh};
+    reg.originWorld(ctx.orgW);
+    const float det = bromath::vdot(ctx.rAxis, bromath::vcross(ctx.uAxis, ctx.fAxis));
+    ctx.flipWinding = (det < 0.0f);
+
+    const float rootMin[3] = {0.0f, 0.0f, 0.0f};
+    ctx.walkNode(reg.rootNode, 0u, rootMin, 1.0f);
+}
+
 }  // namespace
 
 void VoxelWorldNode::extractBoundaryMesh(const bromath::AABB3* worldFilter, size_t maxTriangles,
@@ -312,33 +344,17 @@ void VoxelWorldNode::extractBoundaryMesh(const bromath::AABB3* worldFilter, size
 
     for (const VoxelRegion& reg : regions_) {
         if (maxTriangles > 0 && (outWorldMesh.indices.size() / 3) >= maxTriangles) break;
-        if ((reg.flags & kVoxelRegionEnabled) == 0u) continue;
-        if ((reg.flags & kVoxelRegionFoliage) != 0u) continue;
-        if (reg.rootNode == bromesh::kDagNullNode) continue;
-        const float ext = reg.extent();
-        if (!(ext > 1e-4f)) continue;
-
-        if (worldFilter) {
-            const auto cb = reg.contentWorldBounds();
-            const bromath::AABB3 rb = cb ? *cb : reg.worldBounds();
-            if (!bromath::aintersects(rb, *worldFilter)) continue;
-        }
-
-        RegionExtractCtx ctx{pool_, reg, worldFilter, maxTriangles, animTick_ + reg.animTickOffset,
-                             {0.0, 0.0, 0.0},
-                             {reg.right[0], reg.right[1], reg.right[2]},
-                             {reg.up[0], reg.up[1], reg.up[2]},
-                             {reg.forward[0], reg.forward[1], reg.forward[2]},
-                             ext,
-                             false,
-                             outWorldMesh};
-        reg.originWorld(ctx.orgW);
-        const float det = bromath::vdot(ctx.rAxis, bromath::vcross(ctx.uAxis, ctx.fAxis));
-        ctx.flipWinding = (det < 0.0f);
-
-        const float rootMin[3] = {0.0f, 0.0f, 0.0f};
-        ctx.walkNode(reg.rootNode, 0u, rootMin, 1.0f);
+        extractSingleRegion(pool_, animTick_, reg, worldFilter, maxTriangles, outWorldMesh);
     }
+}
+
+bool VoxelWorldNode::extractRegionBoundaryMesh(uint32_t regionId, const bromath::AABB3* worldFilter,
+                                               size_t maxTriangles,
+                                               bromesh::MeshData& outWorldMesh) const {
+    const VoxelRegion* reg = findRegion(regionId);
+    if (!reg) return false;
+    extractSingleRegion(pool_, animTick_, *reg, worldFilter, maxTriangles, outWorldMesh);
+    return true;
 }
 
 }  // namespace bro::scene

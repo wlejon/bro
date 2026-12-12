@@ -575,6 +575,32 @@ class World {
      * for (let i = 0; i < 60; i++) { w.step(1 / 60); draw(wall.moved()); }
      */
     addStructure(o) {}
+
+    /**
+     * Synchronizes static rigid-body trimesh colliders for every enabled
+     * non-foliage region of a `VoxelWorld` (`bro.voxeldag.createWorld(scene)`),
+     * `VoxelWorldNode`, or all voxel worlds inside a `SceneGraph`.
+     *
+     * Tracks each `(nodeId, regionId)` by its monotonic `VoxelRegion.generation`:
+     * unchanged regions are skipped in O(1), mutated regions re-extract and
+     * replace only their own static mesh collider, and deleted/emptied regions
+     * have their bodies removed automatically.
+     *
+     * @param {Object} source - `VoxelWorld`, `VoxelWorldNode`, or `SceneGraph`
+     * @param {{maxTrianglesPerRegion?: number, friction?: number, restitution?: number, layers?: number, mask?: number, force?: boolean, includeFoliage?: boolean}} [options]
+     * @returns {{updatedRegions: number, removedRegions: number, unchangedRegions: number, activeBodies: number, triangles: number, bodies: Int32Array}}
+     */
+    syncVoxelWorld(source, options) {}
+
+    /**
+     * Removes all static trimesh collider bodies previously created by
+     * `syncVoxelWorld` for `source` (or for all synced voxel worlds when
+     * `source` is omitted).
+     *
+     * @param {Object} [source] - optional `VoxelWorld`, `VoxelWorldNode`, or `SceneGraph`
+     * @returns {number} number of removed static bodies
+     */
+    removeVoxelWorld(source) {}
 }
 
 /**

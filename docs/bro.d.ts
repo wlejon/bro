@@ -3674,6 +3674,7 @@ declare class World {
   removeBody(...args: any[]): any;
   removeGravityZone(...args: any[]): any;
   removeJoint(...args: any[]): any;
+  removeVoxelWorld(...args: any[]): any;
   sampleField(...args: any[]): any;
   sampleFieldBatch(...args: any[]): any;
   sampleFieldNormal(...args: any[]): any;
@@ -3695,6 +3696,7 @@ declare class World {
   stepping(...args: any[]): any;
   syncColliders(...args: any[]): any;
   syncInstances(...args: any[]): any;
+  syncVoxelWorld(...args: any[]): any;
   touched(...args: any[]): any;
   transferBody(...args: any[]): any;
   updateGravityZone(...args: any[]): any;

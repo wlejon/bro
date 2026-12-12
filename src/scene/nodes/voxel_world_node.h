@@ -197,6 +197,11 @@ public:
     void extractBoundaryMesh(const bromath::AABB3* worldFilter, size_t maxTriangles,
                              bromesh::MeshData& outWorldMesh) const;
 
+    /// Extract greedy-merged outward world-space boundary triangles for a single region
+    /// identified by `regionId` (honoring carved voids and optional world AABB filter).
+    bool extractRegionBoundaryMesh(uint32_t regionId, const bromath::AABB3* worldFilter,
+                                   size_t maxTriangles, bromesh::MeshData& outWorldMesh) const;
+
     std::optional<bromath::AABB3> worldBounds() const;
 
 private:

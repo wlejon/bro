@@ -60,6 +60,10 @@ void forgetKernelField(int32_t worldId, std::uint32_t body) noexcept;
 void forgetKernelFields(int32_t worldId) noexcept;
 void releaseKernelFields() noexcept;
 
+// VoxelWorldNode per-region static trimesh colliders (native_dynamics_voxels.cpp).
+void forgetVoxelColliders(int32_t worldId) noexcept;
+void releaseVoxelColliders() noexcept;
+
 bronze::embed::Value makeF32Array(const std::vector<float>& v);
 bronze::embed::Value makeI32Array(const std::vector<int32_t>& v);
 std::vector<float> readF32List(bronze::embed::Value v, const char* what);
@@ -214,6 +218,10 @@ struct HostDynamicsWorld {
                           std::optional<bronze::embed::Value> options);
     int32_t applyImpulsesBatch(bronze::embed::Value source,
                                std::optional<bronze::embed::Value> options);
+    // Per-region VoxelWorldNode static trimesh colliders (native_dynamics_voxels.cpp).
+    bronze::embed::Value syncVoxelWorld(bronze::embed::Value source,
+                                        std::optional<bronze::embed::Value> options);
+    int32_t removeVoxelWorld(std::optional<bronze::embed::Value> source);
     bool updateHeightField(int32_t body, bronze::embed::Value o);
     // 360 fps non-blocking snapshot queries & Tier-2/Tier-3 city-scale bridges (native_dynamics_scale.cpp).
     bronze::embed::Value snapshotStatsGet();

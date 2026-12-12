@@ -698,11 +698,30 @@ dyn.obstacleCount;
 dyn.obstaclesPending;
 
 /**
- * Monotonic surface version (read-only): bumps after bake/load and once per
- * applied obstacle batch. Poll it to know when a change has landed; agent
- * bindings use it for automatic repath.
+ * Monotonic surface version (read-only): bumps after bake/load, after each
+ * applied obstacle batch, and after rebuildBounds(). Poll it to know when a
+ * change has landed; agent bindings use it for automatic repath.
  */
 dyn.generation;
+
+/**
+ * Incrementally re-rasterize and rebuild only the Detour `dtTileCache` tiles
+ * overlapping a dirty world-space AABB (e.g. after carving a doorway in a
+ * `VoxelWorld` or editing geometry at runtime). Requires a mesh baked with
+ * `{ dynamicObstacles: true }`. Bumps `generation` so attached agents re-plan.
+ *
+ * Accepts either `rebuildBounds({ min, max, fromScene?, positions?, indices?, sceneBounds?, voxelMaxStep? })`
+ * or `rebuildBounds(min, max, opts?)`. When `fromScene` is passed without
+ * `sceneBounds`, the dirty bounds are padded automatically to cover touched tiles.
+ *
+ * @param {{min: number[]|{x:number,y:number,z:number}, max: number[]|{x:number,y:number,z:number}, fromScene?: Object, positions?: Float32Array|number[], indices?: Uint32Array|number[], sceneBounds?: Object, voxelMaxStep?: number}} opts
+ * @returns {number} number of rebuilt tiles
+ */
+const rebuiltTiles = dyn.rebuildBounds({
+    min: [-2, -1, -2],
+    max: [2, 3, 2],
+    fromScene: scene,
+});
 
 // --- Off-mesh links (jump gaps, drop ledges, ladders, teleporters) ---
 //
