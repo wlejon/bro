@@ -203,6 +203,13 @@ import hook;
 
 @vertex fn mesh_tube_vert(push: mesh::Push) {
     let tv = procedural::tube_vertex(vertex_index());
+    // A degenerate segment's vertex leaves the view here, as shadow_tube_vert's
+    // does, not by a select at the end: llvmpipe (LLVM 21, 256-bit vectors) on
+    // Zen 4 made that select send every vertex out of the view.
+    if (!tv.valid) {
+        set_vertex_position(vec4<f32>(2.0, 2.0, 2.0, 1.0));
+        return;
+    }
     var pos: vec3<f32> = tv.pos;
     var out_color: vec4<f32> = vec4<f32>(1.0);
     var out_uv: vec2<f32> = vec2<f32>(0.0, -1.0);
@@ -248,7 +255,7 @@ import hook;
         }
     }
     let b = cross(n, t);
-    set_vertex_position(tv.valid ? scene::clip(wp) : vec4<f32>(2.0, 2.0, 2.0, 1.0));
+    set_vertex_position(scene::clip(wp));
     set_vertex_output(0, wp);
     set_vertex_output(1, n);
     set_vertex_output(2, out_uv);
