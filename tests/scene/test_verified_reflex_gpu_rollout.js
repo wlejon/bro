@@ -174,7 +174,9 @@ bro.tensor.init();
         rayDirs.upload(dHost);
         rayMaxD.upload(mHost);
         const hitsT = scene.raycastTensor(rayOrigins, rayDirs, rayMaxD);
-        const hitsKb = bro.kernel.fromTensor(hitsT);
+        // Staged into a shared buffer: on a CPU tensor device (Linux CI) the hits
+        // are a CPU tensor, which a dispatch cannot read through a plain wrap.
+        const hitsKb = bro.kernel.fromTensor(hitsT, { residency: 'shared' });
         scoreRolloutsKernel.dispatch([64], actBuf, hitsKb, rolloutShared.buffer, 64, sx, sz, 8.0, 0.0);
 
         const prompt = `state x=${sx} z=${sz} e=${energy}`;
