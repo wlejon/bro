@@ -478,29 +478,12 @@ void ShadowPages::plan(ShadowPlan& out) {
         e.dirty = e.moved = false;
         e.pure = e.crossed != serial_;
     }
-    for (const Map& m : maps_) {
-        if (m.next) continue;
-        const int count = m.kind == SP_KIND_CLIPMAP ? SP_LEVEL_ENTRIES : SP_LOCAL_ENTRIES;
-        for (int i = m.first; i < m.first + count; ++i) {
-            const Entry& e = entries_[static_cast<size_t>(i)];
-            const bool needed = neededNow(e);
-            stats_.needed += needed;
-            // (A stale page no one needs is not sampled: a coarser one is.)
-            if (!e.drawn || e.physical < 0 || (stale(e) && !needed)) continue;
-            out.table[static_cast<size_t>(i)] = SP_RESIDENT | static_cast<uint32_t>(e.physical);
-            stats_.resident += needed;
-        }
-    }
-
-    // The world service's jobs: every needed page not drawn or stale. The
-    // clipmap built's are under a pixel: what the shown one leaves.
+    // The page table, and the world service's jobs (every needed page not
+    // drawn or stale; the clipmap built's are planNext's, under a pixel: what
+    // the shown one leaves), in one pass over the shown maps' entries: it
+    // reads tens of thousands of them, and the pass is bound by their memory.
     wants_.clear();
     const int sway = swayLevel();
-    // (Required only while the pool can hold what is needed: past it a
-    // required page would be granted every frame and find no page to draw
-    // into, holding back every other producer's work.)
-    const uint32_t pool = static_cast<uint32_t>(config_.poolColumns * config_.poolRows);
-    const bool canRequire = stats_.needed <= pool;
     for (size_t mi = 0; mi < maps_.size(); ++mi) {
         const Map& m = maps_[mi];
         if (m.next) continue;   // (planNext's)
@@ -508,7 +491,14 @@ void ShadowPages::plan(ShadowPlan& out) {
         const int count = clip ? SP_LEVEL_ENTRIES : SP_LOCAL_ENTRIES;
         for (int i = m.first; i < m.first + count; ++i) {
             const Entry& e = entries_[static_cast<size_t>(i)];
-            if (!neededNow(e) || (e.drawn && !stale(e))) continue;
+            const bool needed = neededNow(e);
+            stats_.needed += needed;
+            // (A stale page no one needs is not sampled: a coarser one is.)
+            if (e.drawn && e.physical >= 0 && !(stale(e) && !needed)) {
+                out.table[static_cast<size_t>(i)] = SP_RESIDENT | static_cast<uint32_t>(e.physical);
+                stats_.resident += needed;
+            }
+            if (!needed || (e.drawn && !stale(e))) continue;
             int level = clip ? m.level : 0;
             if (!clip) mapOfEntry(i, level);
             const int top = clip ? config_.levels - 1 : SP_LOCAL_MIPS - 1;
@@ -533,12 +523,18 @@ void ShadowPages::plan(ShadowPlan& out) {
             w.key = static_cast<uint64_t>(i);
             w.error = e.drawn ? 1.0f : shown > 0 ? std::min(std::ldexp(1.0f, shown), 64.0f) : 64.0f;
             w.size = std::ldexp(1.0, level);
-            w.required = canRequire && !e.drawn && !neededAbove;
+            w.required = !e.drawn && !neededAbove;
             w.plants = clip && level > sway;
             if (clip) w.order = blockOrder(e.x - sunOf(false).ox[level], e.y - sunOf(false).oy[level]);
             wants_.push_back(w);
         }
     }
+    // Required only while the pool can hold what is needed: past it a
+    // required page would be granted every frame and find no page to draw
+    // into, holding back every other producer's work.
+    const uint32_t pool = static_cast<uint32_t>(config_.poolColumns * config_.poolRows);
+    if (stats_.needed > pool)
+        for (ShadowPageWant& w : wants_) w.required = false;
     stats_.wanted = static_cast<uint32_t>(wants_.size());
     planNext();
     priceBlocks(wants_);
