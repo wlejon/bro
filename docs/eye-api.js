@@ -55,6 +55,9 @@
  *   - ImageData          or `{ width, height, data: Uint8ClampedArray|Uint8Array }`
  *   - ImageBitmap        decoded/transferred bitmap
  *   - SceneGraph         renders via renderForRead() and reads post-tonemap RGBA
+ *   - GpuTensor          `(H*W, 3|4)` FP32 image tensor (square inferred, or
+ *                        `{ tensor, width, height, linear?: boolean }`) from
+ *                        `DiffTape.splatRender` or `scene.captureTensor`
  *
  * WORKERS. `measure`, `compare`, `visualize` (over image sources), and `fit`
  * run identically inside Worker realms. `audit` and `scene` require main-realm

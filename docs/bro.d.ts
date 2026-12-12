@@ -1766,6 +1766,7 @@ declare class DiffTape {
   constructor(...args: any[]);
   adamStep(...args: any[]): any;
   add(...args: any[]): any;
+  audioPerceptualLoss(...args: any[]): any;
   backward(...args: any[]): any;
   begin(...args: any[]): any;
   charbonnierLoss(...args: any[]): any;
@@ -1778,9 +1779,11 @@ declare class DiffTape {
   knobs(...args: any[]): any;
   linear(...args: any[]): any;
   maskedMseLoss(...args: any[]): any;
+  modalSynth(...args: any[]): any;
   mseLoss(...args: any[]): any;
   mul(...args: any[]): any;
   param(...args: any[]): any;
+  perceptualLoss(...args: any[]): any;
   relu(...args: any[]): any;
   reset(...args: any[]): any;
   scale(...args: any[]): any;

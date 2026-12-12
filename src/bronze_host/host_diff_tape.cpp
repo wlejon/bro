@@ -473,6 +473,13 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
                     if (op.in1 >= 0 && st->slots[op.in1].requiresGrad) st->accumulateScaledGrad(op.in1, op.cachedGrad, -1.0f);
                     break;
                 }
+                case OpKind::AsymmetricGradLoss: {
+                    if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
+                    if (op.in1 >= 0 && st->slots[op.in1].requiresGrad && op.hasCachedGrad1) {
+                        st->accumulateGrad(op.in1, op.cachedGrad1);
+                    }
+                    break;
+                }
                 case OpKind::Linear: {
                     if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
                     const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
@@ -552,6 +559,13 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
                     std::string err;
                     if (!backwardSplatRenderOp(*st, op, &err)) {
                         return ev::throwError("DiffTape.backward: splatRender VJP failed: " + err);
+                    }
+                    break;
+                }
+                case OpKind::ModalSynth: {
+                    std::string err;
+                    if (!backwardModalSynthOp(*st, op, &err)) {
+                        return ev::throwError("DiffTape.backward: modalSynth VJP failed: " + err);
                     }
                     break;
                 }
@@ -706,6 +720,9 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     b.def("kernel", 5, js_tapeKernel);
     b.def("kernelLoss", 4, js_tapeKernelLoss);
     b.def("splatRender", 4, js_tapeSplatRender);
+    b.def("perceptualLoss", 3, js_tapePerceptualLoss);
+    b.def("modalSynth", 3, js_tapeModalSynth);
+    b.def("audioPerceptualLoss", 3, js_tapeAudioPerceptualLoss);
     b.def("mseLoss", 2, js_tapeMseLoss);
     b.def("maskedMseLoss", 4, js_tapeMaskedMseLoss);
     b.def("charbonnierLoss", 3, js_tapeCharbonnierLoss);

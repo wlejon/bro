@@ -141,6 +141,45 @@ class DiffTape {
      */
     splatRender(splats, cameraOrScene, width, height) {}
 
+    /**
+     * Differentiable GPU-resident visual perceptual loss matching `bro.eye`:
+     * smooth Oklab DeltaE + local 5x5 windowed SSIM on Oklab luminance L +
+     * 10-zone Ansel Adams exposure 1D Wasserstein-1 (CDF EMD) + multi-scale
+     * Oklab spatial gradient structure. Exact separate VJPs for `pred` and
+     * (when tracked) `target`.
+     *
+     * @param {GpuTensor} predImg - `(H*W, 3|4)` FP32 image tensor
+     * @param {GpuTensor} targetImg - `(H*W, 3|4)` FP32 reference image tensor
+     * @param {{width?: number, height?: number, inputSpace?: 'linear'|'srgb', deltaEWeight?: number, ssimWeight?: number, exposureWeight?: number, edgeWeight?: number}} [opts]
+     * @returns {number}
+     */
+    perceptualLoss(predImg, targetImg, opts) {}
+
+    /**
+     * Differentiable parallel GPU physical modal impact synthesizer matching
+     * `bro.audio`'s modal resonator bank. `modesTensor` is an `(M, 4)` FP32
+     * `GpuTensor` where each row is `[freqHz, t60Sec, gain, phase]`.
+     *
+     * @param {GpuTensor} modesTensor - `(M, 4)` FP32 modal resonator parameters
+     * @param {number} numSamples - output length in mono samples
+     * @param {{sampleRate?: number, contactSec?: number}} [opts]
+     * @returns {GpuTensor} `(numSamples, 1)` FP32 mono waveform tensor
+     */
+    modalSynth(modesTensor, numSamples, opts) {}
+
+    /**
+     * Differentiable GPU-resident acoustic perceptual critic matching `bro.ear`:
+     * multi-resolution Hann STFT -> 48-band Bark-warped log-power + Zwicker
+     * specific-loudness (`E^0.23`), Long-Term Average Bark Spectrum (LTAS),
+     * and frame log-RMS temporal decay envelope loss.
+     *
+     * @param {GpuTensor} predWave - `(N, 1)` or `(1, N)` FP32 waveform tensor
+     * @param {GpuTensor} targetWave - `(N, 1)` or `(1, N)` FP32 target waveform tensor
+     * @param {{sampleRate?: number, envWeight?: number, barkWeight?: number, ltasWeight?: number}} [opts]
+     * @returns {number}
+     */
+    audioPerceptualLoss(predWave, targetWave, opts) {}
+
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}
 

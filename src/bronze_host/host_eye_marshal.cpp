@@ -13,6 +13,10 @@
 #include "bronze_host/native_scene_internal.h"
 #include "scene/scene_graph.h"
 
+#include <brotensor/api.h>
+#include <brotensor/runtime.h>
+#include <brotensor/tensor.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -100,6 +104,64 @@ bool extractImage(Value v, EyeImage& out, bool allowLiveCapture, std::string& er
     }
 
     if (ev::isObject(v)) {
+        // Accept (H*W, 3|4) FP32 GpuTensor directly (or { tensor, width?, height?, linear? })
+        brotensor::Tensor* tensorPtr = brotensor::api::getTensorFromHandle(v);
+        int forcedW = 0, forcedH = 0;
+        bool isLinear = true;
+        if (!tensorPtr) {
+            ev::Persistent root(v);
+            Value tv = ev::getProperty(root.get(), "tensor");
+            if (auto* t = brotensor::api::getTensorFromHandle(tv)) {
+                tensorPtr = t;
+                forcedW = static_cast<int>(numProp(root.get(), "width", 0));
+                forcedH = static_cast<int>(numProp(root.get(), "height", 0));
+                isLinear = boolProp(root.get(), "linear", true);
+            }
+        }
+        if (tensorPtr) {
+            if (tensorPtr->dtype != brotensor::Dtype::FP32 ||
+                (tensorPtr->cols != 3 && tensorPtr->cols != 4) || tensorPtr->rows <= 0) {
+                err = "GpuTensor image must be (H*W, 3|4) FP32";
+                return false;
+            }
+            const int nPix = tensorPtr->rows;
+            int w = forcedW, h = forcedH;
+            if (w <= 0 || h <= 0 || w * h != nPix) {
+                const int side = static_cast<int>(std::lround(std::sqrt(static_cast<double>(nPix))));
+                if (side * side == nPix) {
+                    w = h = side;
+                } else {
+                    err = "non-square GpuTensor image requires { tensor, width, height }";
+                    return false;
+                }
+            }
+            brotensor::sync(tensorPtr->device);
+            const std::vector<float> host = tensorPtr->to_host_vector();
+            const int cols = tensorPtr->cols;
+            out.width = w;
+            out.height = h;
+            out.rgba.resize(static_cast<size_t>(nPix) * 4u);
+            auto toU8 = [isLinear](float c) -> uint8_t {
+                float x = std::clamp(c, 0.0f, 1.0f);
+                if (isLinear) {
+                    x = (x <= 0.0031308f) ? (x * 12.92f)
+                                          : (1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f);
+                }
+                return static_cast<uint8_t>(std::clamp(std::lround(x * 255.0f), 0L, 255L));
+            };
+            for (int i = 0; i < nPix; ++i) {
+                const size_t sb = static_cast<size_t>(i) * cols;
+                const size_t db = static_cast<size_t>(i) * 4u;
+                out.rgba[db + 0] = toU8(host[sb + 0]);
+                out.rgba[db + 1] = toU8(host[sb + 1]);
+                out.rgba[db + 2] = toU8(host[sb + 2]);
+                out.rgba[db + 3] = (cols >= 4)
+                    ? static_cast<uint8_t>(std::clamp(std::lround(std::clamp(host[sb + 3], 0.0f, 1.0f) * 255.0f), 0L, 255L))
+                    : 255u;
+            }
+            return true;
+        }
+
         if (void* raw = ev::handleData(v)) {
             auto* cell = static_cast<HostSceneGraphCell*>(raw);
             if (cell->tag == kHostSceneGraphTag) {

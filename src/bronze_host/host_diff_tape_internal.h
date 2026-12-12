@@ -72,7 +72,16 @@ enum class OpKind : uint8_t {
     MseLoss,
     SoftmaxXentLoss,
     CachedGradLoss,
+    AsymmetricGradLoss,
     SplatRender,
+    ModalSynth,
+};
+
+struct ModalSynthOpData {
+    int numModes = 0;
+    int numSamples = 0;
+    float invSampleRate = 1.0f / 48000.0f;
+    float invContactTau = 1.0f / 0.0015f;
 };
 
 struct SplatRenderOpData {
@@ -104,10 +113,12 @@ struct TapeOp {
     bool hasBias = false;
     float scalar = 1.0f;
 
-    // For MseLoss / SoftmaxXentLoss
+    // For MseLoss / SoftmaxXentLoss / CachedGradLoss / AsymmetricGradLoss
     ev::Persistent targetJs;
     brotensor::Tensor* targetPtr = nullptr;
     brotensor::Tensor cachedGrad;
+    brotensor::Tensor cachedGrad1;
+    bool hasCachedGrad1 = false;
 
     // For KernelStep / KernelLoss
     brokernel::GridShape gridShape{1, 1, 1};
@@ -119,8 +130,9 @@ struct TapeOp {
     std::vector<int> knobLocalIndices;
     std::vector<uint32_t> knobDims;
 
-    // For SplatRender
+    // For SplatRender & ModalSynth
     std::shared_ptr<SplatRenderOpData> splatData;
+    std::shared_ptr<ModalSynthOpData> modalData;
 };
 
 struct PendingKnobGrad {
@@ -180,5 +192,13 @@ Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args);
 // Differentiable 3D EWA Gaussian splatting (host_diff_tape_splat.cpp).
 Value js_tapeSplatRender(Value self, std::span<const Value> args);
 bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err);
+
+// Differentiable visual perceptual critic matching bro.eye (host_diff_tape_perceptual.cpp).
+Value js_tapePerceptualLoss(Value self, std::span<const Value> args);
+
+// Differentiable physical modal synthesis & bro.ear spectral critic (host_diff_tape_audio.cpp).
+Value js_tapeModalSynth(Value self, std::span<const Value> args);
+bool backwardModalSynthOp(DiffTapeState& st, const TapeOp& op, std::string* err);
+Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail
