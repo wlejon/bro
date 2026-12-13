@@ -815,7 +815,7 @@ else
             local ms=$(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 ))
             if [[ $ms -ge 2000 || ( $rc -ne 0 && $rc -ne 3 ) ]]; then
                 printf '  ..    %s  %d.%ds%s\n' "${FILTERED_RELS[$i]}" $(( ms / 1000 )) $(( ms % 1000 / 100 )) \
-                    "$([[ $rc -ne 0 ]] && echo '  (failed)')"
+                    "$([[ $rc -ne 0 && $rc -ne 3 ]] && echo '  (failed)')"
             fi
             if [[ $rc -eq 0 ]]; then
                 ((p++))
