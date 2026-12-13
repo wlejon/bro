@@ -15,7 +15,8 @@
 //     and a minidump of the process at the crash dump path (kept with the
 //     log by the next launch: util/crash_reports.h).
 //   - Past kExitMs, the process exits (code 3), unless a debugger is
-//     attached (a breakpoint stops the page thread too).
+//     attached (a breakpoint stops the page thread too) or the GPU device
+//     is still coming up (vkCreateDevice waiting on the driver or the OS).
 //   - A stall that ends is logged as over.
 //
 // Windowed runs only: headless and server runs have their callers' timeouts

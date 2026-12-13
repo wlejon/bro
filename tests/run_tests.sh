@@ -507,7 +507,7 @@ run_one_test() {
         fi
         if [[ "$OUTPUT" =~ Vulkan\ validation:\ ([0-9]+)\ error ]]; then
             echo "  FAIL  $REL  (${BASH_REMATCH[1]} Vulkan validation error(s))"
-            echo "$OUTPUT" | grep -A2 "\[Vulkan .* ERROR\]" | head -24 | sed 's/^/        /'
+            echo "$OUTPUT" | grep -E -A2 "\[Vulkan .* ERROR\]|VulkanQueue: |mvk-error" | head -24 | sed 's/^/        /'
             return 1
         fi
         case $STATUS in
@@ -611,7 +611,9 @@ run_one_test() {
 
     if [[ "$OUTPUT" =~ Vulkan\ validation:\ ([0-9]+)\ error ]]; then
         echo "  FAIL  $REL  (${BASH_REMATCH[1]} Vulkan validation error(s))"
-        echo "$OUTPUT" | grep -A2 "\[Vulkan .* ERROR\]" | head -24 | sed 's/^/        /'
+        # With any failed submit or MoltenVK error, which a validation error
+        # can follow from (a resubmitted signal).
+        echo "$OUTPUT" | grep -E -A2 "\[Vulkan .* ERROR\]|VulkanQueue: |mvk-error" | head -24 | sed 's/^/        /'
         return 1
     fi
 
