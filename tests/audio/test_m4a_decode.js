@@ -119,8 +119,12 @@ if (os.platform() === 'linux') {
         let rec = ctx.stopRecording();
         const loud = rms(rec, Math.floor(0.05 * sr), Math.floor(0.25 * sr), 2, 0);
         assert(loud > 0.1, 'after seeking to 1.2 s the stream plays the tone, rms ' + loud);
+        // The position moves on from 1.2 by about what the device played
+        // while recording: a slow runner plays less in the same wall time.
         const pos = ctx.getPlaybackPositionSeconds(id);
-        assert(pos > 1.4 && pos < 1.65, 'position follows the seek, ' + pos);
+        const played = rec.length / 2 / sr;
+        assert(pos > 1.2 + 0.5 * played && pos < 1.2 + played + 0.25,
+               'position follows the seek, ' + pos + ' after ' + played.toFixed(3) + ' s recorded');
 
         // Back into the silence.
         ctx.seekPlayback(id, 0.1);
