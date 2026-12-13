@@ -50,13 +50,14 @@ Launch the Project Manager with no arguments:
 bro
 ```
 
-Or open the bundled **Bro Workshop** launcher or jump straight into a showcase app:
+Or open the bundled **Bro Workshop** launcher or jump straight into a showcase world:
 
 ```sh
 bro workshop                        # open the 125+ app launcher
-bro workshop/demos/clockroom        # procedural Vulkan RT-GI 3D room
-bro workshop/demos/voxel-world      # sparse voxel DAG canyon + CSS HUD
-bro workshop/demos/caustic-atelier  # real-time neural inverse-optics 3D lens
+bro workshop/demos/creek            # mountain stream, mist, deer & HRTF birdsong
+bro workshop/demos/shore            # coastal cove, breaking surf & seabirds
+bro workshop/demos/halt             # rainy night railway halt, puddles & railcar
+bro workshop/demos/clockroom        # procedural Vulkan RT-GI clockmaker's room
 ```
 
 (If you used `install.sh`, `workshop/` lives under `~/.local/share/bro/nightly/workshop`; on Windows, `%LOCALAPPDATA%\Programs\bro\workshop`.)

@@ -6,14 +6,14 @@
 <title>bro — learn &amp; build native apps in HTML, CSS, and JS</title>
 <meta name="description" content="Build native desktop apps and games in HTML, CSS, and JavaScript inside one process, with 3D, Box3D physics, real-time audio, and on-device GPU AI.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="bro — native desktop apps, 3D &amp; local AI in HTML/CSS/JS">
-<meta property="og:description" content="Single-process C++20 runtime (custom HTML/CSS layout at ~99.8% Chromium parity, Skia, Vulkan 1.3, Bronze/Brass JS JIT/AOT) with 3D, Box3D physics, audio, and on-device GPU AI.">
+<meta property="og:title" content="bro — native desktop apps, 3D, spatial audio &amp; local AI in HTML/CSS/JS">
+<meta property="og:description" content="Native C++20 runtime with custom HTML/CSS layout (~99.8% Chromium parity), Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and on-device GPU AI.">
 <meta property="og:url" content="https://wlejon.github.io/bro/">
-<meta property="og:image" content="https://wlejon.github.io/bro/showcase/clockroom.jpg">
+<meta property="og:image" content="https://wlejon.github.io/bro/showcase/creek.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="bro — native desktop apps, 3D &amp; local AI in HTML/CSS/JS">
-<meta name="twitter:description" content="Single-process C++20 runtime with custom HTML/CSS layout, Vulkan 1.3 3D, Box3D physics, real-time audio, and on-device GPU AI — built for coding agents.">
-<meta name="twitter:image" content="https://wlejon.github.io/bro/showcase/clockroom.jpg">
+<meta name="twitter:title" content="bro — native desktop apps, 3D, spatial audio &amp; local AI in HTML/CSS/JS">
+<meta name="twitter:description" content="Native C++20 runtime with custom HTML/CSS layout, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and on-device GPU AI.">
+<meta name="twitter:image" content="https://wlejon.github.io/bro/showcase/creek.jpg">
 <style>
 :root {
   color-scheme: light dark;
@@ -124,15 +124,24 @@ p { margin: 0 0 12px; }
 /* ---- showcase ---- */
 .showcase-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
 .shot-card {
-  display: block; background: var(--card); border: 1px solid var(--border);
+  display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border);
   border-radius: 10px; overflow: hidden; transition: border-color 0.15s ease;
 }
-.shot-card:hover { border-color: var(--accent); text-decoration: none; }
-.shot-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface); }
-.shot-cap { padding: 12px 14px; }
+.shot-card:hover { border-color: var(--accent); }
+.shot-media { display: block; overflow: hidden; }
+.shot-media img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface); }
+.shot-cap { padding: 12px 14px; display: flex; flex-direction: column; flex: 1; }
 .shot-cap .stitle { font-size: 14.5px; font-weight: 600; color: var(--head); margin-bottom: 3px; }
-.shot-cap .sdesc { font-size: 13px; color: var(--muted); line-height: 1.45; margin-bottom: 6px; }
+.shot-cap .sdesc { font-size: 13px; color: var(--muted); line-height: 1.45; margin-bottom: 10px; flex: 1; }
+.shot-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .shot-cap .scmd { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+.audio-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border2); background: var(--surface); color: var(--head); cursor: pointer;
+}
+.audio-btn:hover { border-color: var(--accent); color: var(--accent); }
+.audio-btn.playing { background: var(--accentBg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 /* ---- start card ---- */
 .card {
@@ -277,41 +286,61 @@ footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
   <div class="wrap">
     <h2>Built in plain HTML, CSS, and JavaScript</h2>
     <p class="sub">
-      Every app below runs natively inside <code>bro</code> — no Chromium, no Python, no external build step — and ships inside the nightly <code>workshop/</code> bundle.
+      Real-time Vulkan 1.3 ray-traced scenes paired with synthesized HRTF spatial audio — all written in JS and <code>.bk</code> shaders, and bundled inside the nightly <code>workshop/</code> download. Click <strong>Listen</strong> on any card to hear its live procedural soundscape.
     </p>
     <div class="showcase-grid">
-      <a class="shot-card" href="showcase/clockroom.jpg" target="_blank" rel="noopener">
-        <img src="showcase/clockroom.jpg" alt="Clockroom — procedural Vulkan RT-GI 3D scene in JS" loading="eager">
+      <div class="shot-card">
+        <a class="shot-media" href="showcase/creek.jpg" target="_blank" rel="noopener">
+          <img src="showcase/creek.jpg" alt="Creek — procedural mountain stream, morning mist, deer, and spatial audio" loading="eager">
+        </a>
+        <div class="shot-cap">
+          <div class="stitle">Creek</div>
+          <div class="sdesc">Mountain stream with refractive water, volumetric morning mist, deer &amp; birds, plus synthesized HRTF birdsong, flowing water, and glen convolution reverb.</div>
+          <div class="shot-foot">
+            <span class="scmd">bro workshop/demos/creek</span>
+            <button class="audio-btn" type="button" data-audio="showcase/creek.mp3">▶ Listen</button>
+          </div>
+        </div>
+      </div>
+      <div class="shot-card">
+        <a class="shot-media" href="showcase/shore.jpg" target="_blank" rel="noopener">
+          <img src="showcase/shore.jpg" alt="Shore — coastal cove, breaking surf, wet sand reflections, gulls and sanderlings" loading="eager">
+        </a>
+        <div class="shot-cap">
+          <div class="stitle">Shore</div>
+          <div class="sdesc">Coastal cove with volumetric clouds, breaking surf, wet sand reflections, gulls &amp; sanderlings, plus synthesized spatial waves and seabirds.</div>
+          <div class="shot-foot">
+            <span class="scmd">bro workshop/demos/shore</span>
+            <button class="audio-btn" type="button" data-audio="showcase/shore.mp3">▶ Listen</button>
+          </div>
+        </div>
+      </div>
+      <div class="shot-card">
+        <a class="shot-media" href="showcase/halt.jpg" target="_blank" rel="noopener">
+          <img src="showcase/halt.jpg" alt="Halt — rainy night country railway platform with volumetric lamps and puddles" loading="lazy">
+        </a>
+        <div class="shot-cap">
+          <div class="stitle">Halt</div>
+          <div class="sdesc">Country railway halt on a wet night with volumetric lamp haze, rippled puddle reflections, and a running railcar, plus synthesized rain, crossing bell &amp; engine audio.</div>
+          <div class="shot-foot">
+            <span class="scmd">bro workshop/demos/halt</span>
+            <button class="audio-btn" type="button" data-audio="showcase/halt.mp3">▶ Listen</button>
+          </div>
+        </div>
+      </div>
+      <div class="shot-card">
+        <a class="shot-media" href="showcase/clockroom.jpg" target="_blank" rel="noopener">
+          <img src="showcase/clockroom.jpg" alt="Clockroom — procedural clockmaker workshop with Vulkan ray-traced GI" loading="lazy">
+        </a>
         <div class="shot-cap">
           <div class="stitle">Clockroom</div>
-          <div class="sdesc">100% procedural 3D room (zero external 3D assets), Vulkan ray-traced bounced GI, geared clock trains, and custom <code>.bk</code> GPU kernels.</div>
-          <div class="scmd">bro workshop/demos/clockroom</div>
+          <div class="sdesc">Procedural clockmaker's room (zero external 3D assets), Vulkan ray-traced GI, geared clock trains, and refractive rain/frost panes, plus synthesized ticks, chimes &amp; stove.</div>
+          <div class="shot-foot">
+            <span class="scmd">bro workshop/demos/clockroom</span>
+            <button class="audio-btn" type="button" data-audio="showcase/clockroom.mp3">▶ Listen</button>
+          </div>
         </div>
-      </a>
-      <a class="shot-card" href="showcase/voxel-world.jpg" target="_blank" rel="noopener">
-        <img src="showcase/voxel-world.jpg" alt="Voxel World — sparse voxel DAG canyon + HTML/CSS HUD" loading="eager">
-        <div class="shot-cap">
-          <div class="stitle">Voxel World</div>
-          <div class="sdesc">Sparse Voxel DAG karst canyon (351M virtual voxels in 1.5 MB) with GPU-raymarched flora alongside a native HTML/CSS telemetry sidebar.</div>
-          <div class="scmd">bro workshop/demos/voxel-world</div>
-        </div>
-      </a>
-      <a class="shot-card" href="showcase/caustic-atelier.jpg" target="_blank" rel="noopener">
-        <img src="showcase/caustic-atelier.jpg" alt="Caustic Atelier — neural inverse-optics 3D crystal solver" loading="lazy">
-        <div class="shot-cap">
-          <div class="stitle">Caustic Atelier</div>
-          <div class="sdesc">19 ms neural inverse-optics solver sculpting a refractive 3D crystal lens in real time, paired with a CSS control bar.</div>
-          <div class="scmd">bro workshop/demos/caustic-atelier</div>
-        </div>
-      </a>
-      <a class="shot-card" href="showcase/unit-forge.jpg" target="_blank" rel="noopener">
-        <img src="showcase/unit-forge.jpg" alt="Unit Forge — local AI synthesis, SMT verification, MIR & 3D arena" loading="lazy">
-        <div class="shot-cap">
-          <div class="stitle">Unit Forge</div>
-          <div class="sdesc">On-device AI synthesis, in-process SMT solver verification, compiled MIR reactive circuits, and a live 3D duel arena in one process.</div>
-          <div class="scmd">bro workshop/demos/unit-forge</div>
-        </div>
-      </a>
+      </div>
     </div>
   </div>
 </section>
@@ -669,6 +698,27 @@ document.querySelectorAll(".copy-btn").forEach(btn => {
       btn.textContent = "Copied";
       setTimeout(() => { btn.textContent = prev; }, 1200);
     } catch {}
+  });
+});
+
+let activeAudio = null;
+let activeAudioBtn = null;
+function stopActiveAudio() {
+  if (activeAudio) { activeAudio.pause(); activeAudio.currentTime = 0; activeAudio = null; }
+  if (activeAudioBtn) { activeAudioBtn.classList.remove("playing"); activeAudioBtn.textContent = "▶ Listen"; activeAudioBtn = null; }
+}
+document.querySelectorAll(".audio-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const wasThis = activeAudioBtn === btn;
+    stopActiveAudio();
+    if (wasThis) return;
+    const a = new Audio(btn.dataset.audio);
+    activeAudio = a;
+    activeAudioBtn = btn;
+    btn.classList.add("playing");
+    btn.textContent = "■ Stop";
+    a.addEventListener("ended", stopActiveAudio);
+    a.play().catch(stopActiveAudio);
   });
 });
 

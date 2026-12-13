@@ -6,40 +6,40 @@
 [![Download nightly](https://img.shields.io/github/v/release/wlejon/bro?label=download%20nightly)](https://github.com/wlejon/bro/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Build native desktop apps and games in **HTML/CSS/JS** with 3D, physics, audio, and on-device GPU AI — in one native process, no Chromium, no IPC. Custom HTML/CSS layout engine (~99.8% Chromium layout parity on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 Core, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
+Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (~99.8% Chromium layout parity on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
 
-**this is pre-alpha** — built daily with coding agents, and built *for* coding agents.
+**this is pre-alpha** — built daily with coding agents, and built for coding agents.
 
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/showcase/clockroom.jpg"><img src="docs/showcase/clockroom.jpg" alt="Clockroom — procedural Vulkan RT-GI 3D scene in JS"></a><br>
-      <b>Clockroom</b> — 100% procedural 3D scene (zero external 3D assets), Vulkan ray-traced GI, geared clocks &amp; custom <code>.bk</code> shaders (<code>bro workshop/demos/clockroom</code>)
+      <a href="docs/showcase/creek.jpg"><img src="docs/showcase/creek.jpg" alt="Creek — procedural mountain stream, morning mist, deer, and spatial audio"></a><br>
+      <b>Creek</b> — Mountain stream with refractive water, volumetric mist, deer &amp; birds, plus synthesized HRTF birdsong &amp; glen reverb (<code>bro workshop/demos/creek</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
     <td width="50%">
-      <a href="docs/showcase/voxel-world.jpg"><img src="docs/showcase/voxel-world.jpg" alt="Voxel World — sparse voxel DAG canyon + HTML/CSS telemetry panel"></a><br>
-      <b>Voxel World</b> — Sparse Voxel DAG canyon (351M virtual voxels in 1.5 MB) + raymarched flora beside a native HTML/CSS HUD (<code>bro workshop/demos/voxel-world</code>)
+      <a href="docs/showcase/shore.jpg"><img src="docs/showcase/shore.jpg" alt="Shore — coastal cove, breaking surf, wet sand reflections, gulls and sanderlings"></a><br>
+      <b>Shore</b> — Coastal cove with volumetric clouds, breaking surf, wet sand reflections &amp; seabirds, plus synthesized spatial waves &amp; gulls (<code>bro workshop/demos/shore</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <a href="docs/showcase/caustic-atelier.jpg"><img src="docs/showcase/caustic-atelier.jpg" alt="Caustic Atelier — neural inverse-optics 3D crystal solver"></a><br>
-      <b>Caustic Atelier</b> — 19 ms neural inverse-optics solver sculpting a refractive 3D crystal lens with live CSS controls (<code>bro workshop/demos/caustic-atelier</code>)
+      <a href="docs/showcase/halt.jpg"><img src="docs/showcase/halt.jpg" alt="Halt — rainy night country railway platform with volumetric lamps and puddles"></a><br>
+      <b>Halt</b> — Rainy night railway halt with volumetric lamps, rippled puddles &amp; a running railcar, plus synthesized rain, bell &amp; engine audio (<code>bro workshop/demos/halt</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
     <td width="50%">
-      <a href="docs/showcase/unit-forge.jpg"><img src="docs/showcase/unit-forge.jpg" alt="Unit Forge — local AI synthesis, SMT solver verification, MIR & 3D arena"></a><br>
-      <b>Unit Forge</b> — On-device AI synthesis, in-process SMT verification, compiled MIR circuits &amp; live 3D duel (<code>bro workshop/demos/unit-forge</code>)
+      <a href="docs/showcase/clockroom.jpg"><img src="docs/showcase/clockroom.jpg" alt="Clockroom — procedural clockmaker workshop with Vulkan ray-traced GI"></a><br>
+      <b>Clockroom</b> — Procedural clockmaker's room (zero external 3D assets), Vulkan ray-traced GI &amp; geared trains, plus synthesized ticks, chimes &amp; stove (<code>bro workshop/demos/clockroom</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
   </tr>
 </table>
 
-## What can I compare it to?
+## What's in the runtime
 
-Two familiar yardsticks, plus one that doesn't have a name yet:
+Three core pillars in one native C++20 runtime:
 
-- **Rendering parity with Chromium** (HTML/CSS). The app layer should look right.
-- **Feature parity with Godot's engine** (no editor). 3D, physics, audio, the game runtime.
-- **On-device generation and perception as a native engine subsystem.** Every modality the engine renders, it can also generate and understand, locally.
+- **HTML/CSS/JS app layer** with Chromium-grade layout parity ([broparity](https://wlejon.github.io/broparity/)).
+- **Real-time 3D, physics, and audio engine** — Vulkan 1.3 ray-traced GI, procedural geometry & `.bk` GPU kernels, Box3D rigid bodies, and lock-free HRTF spatial audio & synthesis.
+- **On-device GPU AI** — local text, vision, diffusion, 3D splats, speech, and music inference callable directly from JS.
 
 ## Getting started
 
@@ -66,24 +66,22 @@ Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io
 
 ## Broworkshop
 
-[broworkshop](https://github.com/wlejon/broworkshop) houses 125+ runnable apps built with bro — procedural 3D scenes, physics sandboxes, synths, games, shader tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
+[broworkshop](https://github.com/wlejon/broworkshop) houses 125+ runnable apps built with bro — living 3D worlds with procedural audio (`creek`, `shore`, `halt`, `clockroom`, `reef`), physics sandboxes, synths, games, tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
 
 ```bash
 bro ../broworkshop/bro.json               # open the full 125+ app launcher
-bro ../broworkshop/demos/clockroom        # launch any single app directly
+bro ../broworkshop/demos/creek            # launch any single app directly
 ```
 
 The launcher and starter apps live in the sibling [broworkshop](https://github.com/wlejon/broworkshop) repo: clone and reshape them for your own thing. bro is the runtime; the workshop is where the patterns are worked out.
 
 ## Why
 
-Coding agents build web UIs really well. While they can build native UIs, in my experience, there's a lot more debugging happening to get something working. Electron solves that, but only for what the web platform natively supports.
+Coding agents build web UIs well, while native GUI toolkits usually take far more trial and error to get right.
 
-In bro, HTML/CSS/JS is the UI/app layer like Electron, but the rendering pipeline is ours — so we can plug in whatever we want underneath.
+`bro` keeps HTML, CSS, and JavaScript as the app and UI layer, and owns the rendering, compute, physics, audio, and local AI pipelines underneath — so a 3D scene graph with Vulkan ray-traced GI, Box3D rigid-body dynamics, HRTF spatial audio and synthesis, custom GPU/CPU kernels (`.bk`), mesh generation, game networking, native dialogs/menus, and local GPU models all sit directly beside the DOM in the same frame loop.
 
-We expose a 3D scene graph, rigid-body dynamics, real-time audio, mesh generation and CSG, navmesh pathfinding, GNS game networking, native file dialogs, and menu bars directly to JS. Everything runs in one process with no IPC to a Chromium renderer.
-
-None of this is new, it's just a reconfiguration that works better for coding agents.
+With `bro-headless` (virtual time, screenshots, and audio capture), `bro-ctl` (live window inspection), and bundled offline `*-api.js` docs matching each binary, coding agents can build, see, hear, and verify complete native apps end to end.
 
 ## Hello world
 
@@ -110,13 +108,13 @@ See [broworkshop](https://github.com/wlejon/broworkshop) for example application
 
 HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RTL come out right. `three.js` and jQuery just work, and your web knowledge (and your coding agent's) transfers directly.
 
-**Beyond the web.** Reachable from the same JS, one process, no IPC:
+**Engine subsystems.** Built into the runtime and callable directly from JS:
 
 | Reach for | to |
 |---|---|
-| `bro.scene` · `bro.rigging` · `bro.animation` | 3D scene graph (meshes, splats, sprites, particles, PBR lighting), skeletons/IK/autoRig, keyframe & state-machine animation |
+| `bro.scene` · `bro.rigging` · `bro.animation` | 3D scene graph (meshes, splats, sprites, particles, PBR & ray-traced GI lighting), skeletons/IK/autoRig, keyframe & state-machine animation |
 | `scene.createTerrain` · `createTileWorld` · `bro.tiles` · `bro.voxeldag` · `bro.flora` | chunked height-field terrain, square/hex tile grids, plane/cube-sphere GPU tile caches, GPU-raymarched sparse voxel DAGs, plant ecosystem simulation |
-| `bro.kernel` · `bro.table` | brokernel (one `.bk` source compiled in-process to SPIR-V and native CPU code) · off-heap SIMD-JIT columnar tables (CSV/Parquet/Arrow IPC, zero-copy `KernelBuffer` & tensor views) |
+| `bro.kernel` · `bro.table` | brokernel (one `.bk` source compiled in-process to SPIR-V and native CPU code) · off-heap SIMD-JIT columnar tables (CSV/Parquet/Arrow, zero-copy `KernelBuffer` & tensor views) |
 | `bro.dynamics` | deterministic rigid bodies over Box3D in worlds the caller steps: shapes, breakable joints, touches/hits, raycasts, `@cpu` kernel fields |
 | `AudioContext` · `SynthGraph` · `bro.audio` · `bro.ear` | real-time audio (synthesis, effects, spatial, MIDI), procedural synth graphs, physical world acoustics, offline audio analysis |
 | `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh/steering/MCTS/NN game AI · game networking (GNS) + rollback sessions (determinism lint & state-hash desync detection) |
