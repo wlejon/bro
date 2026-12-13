@@ -637,7 +637,9 @@ run_one_test() {
         return 2
     else
         echo "  FAIL  $REL"
-        # Show output for diagnosis (tail captures the error and stack trace after engine startup logs)
+        # Show output for diagnosis: any hang backtrace whole (a tail cuts its
+        # top frames), then the tail, which holds the error after startup logs.
+        echo "$OUTPUT" | sed -n '/=== backtrace/,/=== end backtrace/p' | head -80 | sed 's/^/        /'
         echo "$OUTPUT" | tail -40 | sed 's/^/        /'
         return 1
     fi
