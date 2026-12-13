@@ -157,6 +157,17 @@ public:
     /// Hardware ray query (VK_KHR_ray_query + VK_KHR_acceleration_structure).
     bool hasRayQuery() const { return static_cast<bool>(rt_); }
     const VulkanRtDispatch& rt() const { return rt_; }
+    /// The usage a buffer the ray queries build from (a mesh's vertices and
+    /// indices, an instance's rows, an upload slice of TLAS instances) adds:
+    /// a device address and acceleration-structure build input, and nothing
+    /// without ray queries. Only those builds read such an address, and under
+    /// MoltenVK every buffer with one is made resident for each draw, which
+    /// lost the device on a scene of many meshes (test_vegetation_sway).
+    VkBufferUsageFlags rayQueryInputUsage() const {
+        return hasRayQuery() ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                   VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                             : 0;
+    }
     /// The device address of `buffer` (made with
     /// VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT); 0 without bufferDeviceAddress.
     uint64_t bufferAddress(VkBuffer buffer) const;

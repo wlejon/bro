@@ -300,16 +300,10 @@ uint64_t VulkanFrames::submit(VkCommandBuffer cmd, std::vector<SemaphoreWait> wa
 bool VulkanFrames::addUploadChunk(Slot& slot, VkDeviceSize minSize) {
     UploadChunk chunk;
     chunk.size = std::max(kUploadChunkSize, alignUp(minSize, kUploadChunkSize));
-    VkBufferUsageFlags usage =
+    const VkBufferUsageFlags usage =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-        VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    if (context_->computeFeatures().bufferDeviceAddress) {
-        usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    }
-    if (context_->hasRayQuery()) {
-        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    }
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | context_->rayQueryInputUsage();
     // (Shared: async compute reads its parameters and uniforms from here too.)
     if (!context_->createBuffer(chunk.size, usage,
                                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
