@@ -8,8 +8,8 @@
 // instances, textures from pixels, splat clouds, spatial-audio emitters and
 // skeletal playback.
 //
-// The graph itself — `SceneGraph`, the node hierarchy, transforms, cameras,
-// render settings, raycasts and capture — is docs/scene-api.js; the
+// The graph itself - `SceneGraph`, the node hierarchy, transforms, cameras,
+// render settings, raycasts and capture - is docs/scene-api.js; the
 // `SceneNode` below continues the class declared there. Vegetation records
 // (what sways in the wind field) are docs/vegetation-api.js.
 // Lighting configs are docs/lighting-api.js, clips / blend spaces / state
@@ -694,7 +694,7 @@ class SceneNode {
    * Replace a MeshNode's geometry in place: positions and indices (both
    * required), with normals, uvs, colors and tangents when given. A Mesh
    * object works too. The node, its material, transform and children are
-   * untouched, so this is the per-frame path for geometry that deforms —
+   * untouched, so this is the per-frame path for geometry that deforms -
    * a cloth's vertices, a procedural surface, a streamed chunk.
    * Normals are recomputed when the geometry carries none or when
    * `opts.recomputeNormals` is true. Throws on a node that is not a
@@ -742,7 +742,7 @@ class SceneNode {
    * `v.tangent`, `v.color`, `v.world_pos` camera-relative, `v.vertex_index`,
    * `v.instance_index`, and `v.instance_color`: an InstancedMesh instance's
    * colour record, its tint and w, the same bits at every vertex and pixel of
-   * the instance, so a hook may key on it — `fragment` sees it too; (1,1,1,1)
+   * the instance, so a hook may key on it - `fragment` sees it too; (1,1,1,1)
    * on a plain mesh) after skinning and wind (for an InstancedMesh, in
    * mesh-local space before the per-instance transform) so lighting, fog and
    * shadows follow the displacement; the shadow pass runs `vertex` too. `fragment` is
@@ -1572,7 +1572,7 @@ class SceneNode {
   /**
    * InstancedMesh: GPU foliage scatter. The node's mesh (a leaf card: +Z tip,
    * +Y card normal, +X side) is drawn once per leaf, each leaf placed along
-   * its branch segment in the vertex shader — up bias, tilt / roll / scale
+   * its branch segment in the vertex shader - up bias, tilt / roll / scale
    * jitter as bromesh's placeLeavesOnBranches, from a hash of the leaf index,
    * so placement is deterministic. Replaces the instance rows. Leaves cast no
    * shadow unless they carry `vegetation` records (16 floats per segment,
@@ -1580,7 +1580,7 @@ class SceneNode {
    * `world.emitScatterSegments()` (flora-api.js) returns.
    *
    * With `clumps: true` (what emitScatterSegments returns by default) each
-   * "segment" is a crown clump instead — centre.xyz, radius, dir.xyz, 0 — and
+   * "segment" is a crown clump instead - centre.xyz, radius, dir.xyz, 0 - and
    * its leaves fill three overlapping lobes of it (bromesh's
    * placeLeavesInClumps, bit for bit: the same hash draws), packed toward
    * the surface: in a shell `shell` of the lobe radius deep (default 0.4; 0
@@ -1605,7 +1605,7 @@ class SceneNode {
   /**
    * InstancedMesh: GPU branch tubes. Each segment (8 floats: from.xyz,
    * radiusFrom, to.xyz, radiusTo) draws a tapered `sides`-sided tube wall
-   * with no end caps, built in the vertex shader — no mesh, no instance rows.
+   * with no end caps, built in the vertex shader - no mesh, no instance rows.
    * Lit with the node's material; casts and receives shadows; sways with
    * `vegetation` records (16 floats per segment, "Vegetation"). The object
    * `world.emitBranchTubes()` (flora-api.js) returns.

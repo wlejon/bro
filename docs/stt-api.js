@@ -48,7 +48,7 @@
  *   on a background thread and the call returns an AsyncHandle; without it every
  *   transcribe form blocks and returns the ids. `info = { cancelled, error?,
  *   windows? }`; `windows` (long-form only) is `[{ start, at }]`, where each
- *   30 s window began in seconds and the index into `ids` of its first token —
+ *   30 s window began in seconds and the index into `ids` of its first token -
  *   every window restarts its timestamps at `<|0.00|>`, so this is what places
  *   them in absolute time when you did not stream `onWindow`.
  * @property {(Int32Array|Array<number>)} [prompt] The prompt ids, when the
@@ -116,8 +116,8 @@
  * `transcribeId`, `translateId`, `firstTimestampId` (`<|0.00|>`),
  * `lastTimestampId` (`<|30.00|>`); plus `vocabCount` and `mergeCount`.
  *
- * Language detection: there is NO auto-detect surface — no `detectLanguage()`,
- * no `'auto'` language — the caller names the language up front. Whisper's own
+ * Language detection: there is NO auto-detect surface - no `detectLanguage()`,
+ * no `'auto'` language - the caller names the language up front. Whisper's own
  * detection trick (decode one token after a bare `<|startoftranscript|>` and
  * read the `<|xx|>` it picks) is not exposed by these bindings.
  */
@@ -138,7 +138,7 @@ class WhisperTokenizer {
   /**
    * BPE-encode `text`; a substring that exactly matches a special token becomes
    * that token's single id. `addSpecial` appends a trailing `<|endoftext|>`
-   * (independent of the decoder prompt — use buildPrompt for that).
+   * (independent of the decoder prompt - use buildPrompt for that).
    * @param {string} text
    * @param {boolean} [addSpecial=false]
    * @returns {Int32Array}
@@ -517,11 +517,11 @@ bro.stt.loadQwenAsrStream = function(dir, opts) {};
  * the decode runs on a background thread and returns an AsyncHandle with a
  * real `.cancel()`; without it the call blocks and returns the result (as the
  * model's own transcribe). The argument list depends on the model:
- *   `transcribe(whisper, audio, promptIds, opts?)` — `promptIds` required
+ *   `transcribe(whisper, audio, promptIds, opts?)` - `promptIds` required
  *     (`tokenizer.buildPrompt(...)`); `opts.onDone(ids, info)`.
- *   `transcribe(parakeet, audio, opts?)` — no prompt; `opts.onDone(result, info)`
+ *   `transcribe(parakeet, audio, opts?)` - no prompt; `opts.onDone(result, info)`
  *     with `result = { tokenIds, tokenFrames, frameOffsets }`.
- *   `transcribe(qwenAsr, audio, opts?)` — no prompt; `opts.onDone(ids, info)`.
+ *   `transcribe(qwenAsr, audio, opts?)` - no prompt; `opts.onDone(ids, info)`.
  * `info = { cancelled, error? }` (Whisper adds `windows`, see
  * WhisperTranscribeOptions). One decode is in flight per model at a time
  * (sessions included); a second call throws.

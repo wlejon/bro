@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * File API Reference — Blob, File, FileReader, URL, Object URLs, Dropped Files
+ * File API Reference - Blob, File, FileReader, URL, Object URLs, Dropped Files
  * =============================================================================
  *
  * This is the surface an app uses to take a file *in*: the user drops one on

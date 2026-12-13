@@ -1,15 +1,15 @@
 /**
  * =============================================================================
- * AudioContext engine API — broaudio's id-addressed voices, clips, buses
+ * AudioContext engine API - broaudio's id-addressed voices, clips, buses
  * =============================================================================
  *
  * The second half of the audio surface. `audio-api.js` covers the
  * Web-Audio-shaped half (AudioContext's properties, lifecycle and node
  * factories, the node classes, getUserMedia) and the rules for how that layer
- * maps onto broaudio — read its header first. This file covers what the Web
+ * maps onto broaudio - read its header first. This file covers what the Web
  * Audio layer cannot express: the synth helpers (VoiceAllocator, ModMatrix,
  * MidiInput, Sequence) and the AudioContext methods that address broaudio's
- * engine directly by integer id — clips and their playbacks, streams, raw
+ * engine directly by integer id - clips and their playbacks, streams, raw
  * voices, wavetables, buses and their effect chains, the master bus, the
  * listener and head model, offline rendering, and presets.
  *
@@ -703,7 +703,7 @@ class AudioContext {
 
   /**
    * Clips: seconds from the region start (wraps when looping). Disk
-   * streams: file time in [0, duration] — a looping stream wraps to 0 at
+   * streams: file time in [0, duration] - a looping stream wraps to 0 at
    * each pass, a finished one reads its duration. Live streams: seconds
    * consumed since opening. 0 for an unknown id.
    * @param {number} playbackId
@@ -843,7 +843,7 @@ class AudioContext {
   /**
    * Propagation delay for one playback, default off: it is heard
    * distance / speedOfSound later (capped). Turn it on before the playback
-   * starts sounding — switching on mid-play restarts the line (a gap of the
+   * starts sounding - switching on mid-play restarts the line (a gap of the
    * current delay), switching off jumps to the undelayed signal.
    *  - A one-shot's onset lands at exactly that delay, and a finished
    *    one-shot stays alive (isClipPlaying true) until its delayed tail
@@ -915,7 +915,7 @@ class AudioContext {
 
   /**
    * Plays a file from disk, decoding incrementally on a worker (WAV, FLAC,
-   * MP3, Ogg Vorbis, Ogg Opus — `.opus` or Opus in `.ogg`, 48 kHz —, M4A/MP4
+   * MP3, Ogg Vorbis, Ogg Opus - `.opus` or Opus in `.ogg`, 48 kHz - , M4A/MP4
    * AAC; up to 2 channels). Memory stays bounded by the ring whatever the
    * file's length, and seekPlayback works for every format. Playback starts
    * once the prebuffer is decoded. TypeError without a path;

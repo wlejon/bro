@@ -87,9 +87,9 @@
  * each scattered leaf where it hangs (the leaf's own axis comes from its
  * placement).
  *
- * The motion model. A plant is three levels of cantilever — the trunk (root
+ * The motion model. A plant is three levels of cantilever - the trunk (root
  * to height), each limb (where it leaves the trunk to its farthest tip) and
- * the limb's leafy sprays — each a beam fixed at its base, in its first
+ * the limb's leafy sprays - each a beam fixed at its base, in its first
  * bending mode, with two terms from the simulation's own geometry (the
  * pipe model's diameters, the foliage):
  *
@@ -118,9 +118,9 @@
  *   limb   freq, sway, length (8 bits each)
  *   trunk  freq, sway (12 bits each)
  *
- * The branch weight is 0 on the trunk — the leader chain up from the
+ * The branch weight is 0 on the trunk - the leader chain up from the
  * thickest root segment, while each child keeps at least 80 % of its
- * parent's radius and 35 % of the base's — and climbs to 1 at every twig
+ * parent's radius and 35 % of the base's - and climbs to 1 at every twig
  * tip along each limb, continuously (a child starts at its parent's end
  * weight), so bending by weight² never tears a joint. The phase is a hash
  * of the limb (the chain leaving the trunk); all its sub-branches share it,
@@ -638,7 +638,7 @@ class FloraWorld {
    * holds 16 floats per kept segment (see "Vegetation records").
    *
    * That is the spray (`clumps: false`). By default (crown clumps) each entry
-   * of `segments` is a clump instead — center xyz, radius, dir xyz, 0 — with
+   * of `segments` is a clump instead - center xyz, radius, dir xyz, 0 - with
    * `instSeg` the leaf's clump, `vegetation` the clump's twig record, and
    * `clumps: true` plus the placement fields (seed, upBias, tiltJitter,
    * shell, baseScale, scaleJitter) on the object, so passing it whole to

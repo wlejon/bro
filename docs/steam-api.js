@@ -2,7 +2,7 @@
 
 /**
  * =============================================================================
- * bro.steam — Steamworks Integration & Services
+ * bro.steam - Steamworks Integration & Services
  * =============================================================================
  *
  * Steamworks integration providing user identity, overlay activation, friends

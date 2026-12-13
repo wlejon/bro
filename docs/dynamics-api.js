@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.dynamics — rigid bodies, joints, and what goes through a joint
+ * bro.dynamics - rigid bodies, joints, and what goes through a joint
  * =============================================================================
  *
  * Worlds of rigid bodies over Box3D (wlejon/box3d, the fork of Erin Catto's

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.menu — Standard Application Menu Bar
+ * bro.menu - Standard Application Menu Bar
  * =============================================================================
  *
  * Horizontal menu bar rendered by the engine's system panel. Provides native

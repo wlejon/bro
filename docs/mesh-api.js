@@ -14,9 +14,9 @@
 //   docs/rigging-api.js     `bro.rigging`: skins, skeletons, poses, clips, IK,
 //                           `Rig.autoRig`, glTF rigged assets
 //
-// Two mount points, one implementation. Every class is a real global — `Mesh`,
+// Two mount points, one implementation. Every class is a real global - `Mesh`,
 // `MeshBVH`, `ProgressiveMesh`, `PolyMesh`, `CapsuleField`, `LSystem`,
-// `SDFGraph` — and `bro.mesh` carries those classes plus a *forwarded subset*
+// `SDFGraph` - and `bro.mesh` carries those classes plus a *forwarded subset*
 // of `Mesh`'s statics. The statics that exist only on the global `Mesh` class
 // are `splitByPlane`, `stripify`, `unstripify`, `decode`, `disc`, `dualContour`
 // and the `union` / `subtract` / `intersect` aliases; everything else in this
@@ -27,7 +27,7 @@
 //   scene.createMesh({ data: m, color: 'red' });
 //
 // Mutation model: most operators mutate in place and return `this`, so they
-// chain. The ones that return a NEW Mesh are called out per method — `clone`,
+// chain. The ones that return a NEW Mesh are called out per method - `clone`,
 // `computeFlatNormals`, `convexHull`, the boolean/CSG trio, `splitByPlane`,
 // `splitComponents`, `generateLODChain`, `sampleSurface` and every static
 // factory. `Mesh.geodesicSphere` and `Mesh.rock` exist only when bromesh was
@@ -469,7 +469,7 @@ class Mesh {
   /**
    * Mesh a row-major height grid in the XZ plane, one vertex per sample.
    * With `border > 0`, `heights` is expected to carry `border` extra rows and
-   * columns on every side — full length `(gridW + 2b) * (gridH + 2b)` — used
+   * columns on every side - full length `(gridW + 2b) * (gridH + 2b)` - used
    * only to compute central-difference normals, so adjacent terrain chunks
    * agree along their shared edge. The geometry still covers `gridW x gridH`.
    *
@@ -501,7 +501,7 @@ class Mesh {
   /**
    * Per-vertex tangents for normal-mapped materials: a flat Float32Array of
    * xyzw per vertex, w carrying the bitangent sign. Needs UVs. This does not
-   * touch the mesh — feed the array to your material or vertex buffer.
+   * touch the mesh - feed the array to your material or vertex buffer.
    *
    * @returns {Float32Array}
    *
@@ -610,7 +610,7 @@ class Mesh {
 
   /**
    * Plain 1-to-4 midpoint split: no smoothing, so the surface is unchanged and
-   * only density rises. This is the subdivision a displacement pass wants —
+   * only density rises. This is the subdivision a displacement pass wants -
    * Loop and Catmull-Clark would move the vertices you are about to displace.
    *
    * @param {number} [iterations=1]
@@ -645,7 +645,7 @@ class Mesh {
    * default), `'normal'` / `'projectAlongNormal'` (ray-cast along each
    * vertex's own normal) or `'axis'` / `'projectAlongAxis'` (ray-cast along
    * `axis`, default +Y); the numeric enum 0/1/2 also works. `offset` pushes
-   * the landing point along the target's normal — useful to float armour just
+   * the landing point along the target's normal - useful to float armour just
    * above a body and dodge z-fighting. `maxDistance` 0 means unlimited.
    *
    * @param {Mesh} target
@@ -671,7 +671,7 @@ class Mesh {
 
   /**
    * The exact convex hull of this mesh's vertex positions (quickhull). Indices
-   * are ignored, so a bare point cloud — `new Mesh({ positions })` — works.
+   * are ignored, so a bare point cloud - `new Mesh({ positions })` - works.
    * Flat-shaded, outward normals; empty for fewer than four points or
    * coplanar input.
    * @returns {Mesh} a NEW convex hull
@@ -774,7 +774,7 @@ class Mesh {
   nonManifoldEdges() {}
 
   /**
-   *  Per-vertex curvature as an rgba Float32Array (stride 4) — the colours
+   *  Per-vertex curvature as an rgba Float32Array (stride 4) - the colours
    *  `bakeCurvature` would write, without touching the mesh.
    *  `computeCurvature` is an alias.
    * @param {number} [scale=1]
@@ -838,7 +838,7 @@ class Mesh {
   findSelfIntersections() {}
 
   /**
-   *  Do the two surfaces overlap at all — a cheap broad test before an
+   *  Do the two surfaces overlap at all - a cheap broad test before an
    *  expensive boolean.
    * @param {Mesh} other
    * @returns {boolean}

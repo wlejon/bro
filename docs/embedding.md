@@ -83,7 +83,7 @@ config.displayMode = bro::engine::DisplayMode::Windowed;
 config.settingsPath = bro::util::executableDir() + "/.bro_settings.json";
 
 // resolveLaunchTarget accepts an app directory, a project directory, or a
-// bro.json of either kind, and returns false when the path is neither — so
+// bro.json of either kind, and returns false when the path is neither, so
 // trying candidate locations in order actually works.
 const std::string exe = bro::util::executableDir();
 bool found = false;
@@ -127,7 +127,7 @@ For a 3D scene, `canvas.getContext('scene')` has a C++ equivalent:
 
 ```cpp
 bro::scene::SceneGraph* scene = engine->createSceneContext(canvas);
-if (!scene) { /* no GPU — same null getContext returns */ }
+if (!scene) { /* no GPU: same null getContext returns */ }
 ```
 
 It is idempotent per canvas: asking twice, or from both C++ and JS, yields the
@@ -138,7 +138,7 @@ registered with the engine, so it never renders (a blank canvas).
 
 The other half of a page `ui/app.js` would have built is the listeners on it.
 `window.addEventListener` and `element.addEventListener` both have a C++ form
-that reaches the *same* dispatch the JS ones reach — same event path, same
+that reaches the *same* dispatch the JS ones reach: same event path, same
 capture/bubble phases, same shadow retargeting, same cancellation.
 
 ```cpp
@@ -196,9 +196,9 @@ falsy and safe to pass.
 
 ### Ordering against JS listeners
 
-**Registration order, across both kinds.** Every registration on either side —
+**Registration order, across both kinds.** Every registration on either side (
 `el.addEventListener(...)` from script, `el->addEventListener(...)` from C++,
-`window.addEventListener` either way — takes a number from one shared counter,
+`window.addEventListener` either way) takes a number from one shared counter,
 and dispatch merges the two lists on it. A C++ listener registered between two
 JS ones runs between them:
 
@@ -227,7 +227,7 @@ mirrors, so:
   listener outside a shadow tree sees the host, not the node that was hit.
   `currentTarget()` is the element the listener is on.
 - `preventDefault()`, `stopPropagation()` and `stopImmediatePropagation()`
-  affect the rest of dispatch identically to the JS calls — JS listeners
+  affect the rest of dispatch identically to the JS calls: JS listeners
   later in the same dispatch see `event.defaultPrevented === true`, the walk
   up the tree stops, and the engine's default actions (form submission,
   `<details>` toggling, label activation) are suppressed.
@@ -237,7 +237,7 @@ mirrors, so:
   script arrives as a plain `Event`.
 
 Window events are the one place with a caveat. `window` is not an `Element`, so
-for an event fired *at* the window — `resize`, `gamepadconnected`, `message` —
+for an event fired *at* the window (`resize`, `gamepadconnected`, `message`)
 `target()` and `currentTarget()` are null; an event that reaches the window by
 *bubbling out of the tree* keeps the target it had. And `resize` carries no
 dimensions on either side of the boundary: read the new size from the engine
@@ -281,7 +281,7 @@ backend.name = "mine";
 backend.priority = 100;          // bro's built-in WebM backend is 0
 backend.open = [](const std::string& path) -> std::unique_ptr<bro::video::MediaSource> {
     auto src = std::make_unique<MySource>();
-    if (!src->open(path)) return nullptr;   // not our format — stay quiet
+    if (!src->open(path)) return nullptr;   // not our format; stay quiet
     return src;
 };
 backend.makeVideoDecoder = [](const bro::video::TrackInfo& t) { ... };
@@ -308,13 +308,13 @@ Rules worth knowing:
   written by that demuxer and packets carry its framing.
 - Implement `VideoDecoder::drain()` if your codec reorders. The pipeline calls
   it once the demuxer runs out of packets, and then keeps pulling `nextFrame()`
-  until the buffer is empty. H.264 and HEVC hold their whole DPB back — sixteen
-  pictures — waiting for a packet that decides the order, so a decoder that
+  until the buffer is empty. H.264 and HEVC hold their whole DPB back (sixteen
+  pictures) waiting for a packet that decides the order, so a decoder that
   ignores `drain()` never shows the last second of any file it plays. For
   libavcodec it is `avcodec_send_packet(ctx, nullptr)`. `flush()` must clear
   the drained state too, or a seek away from the end will not decode.
 - `TrackInfo::rotationDegrees` is how far the decoded picture has to be turned
-  **clockwise** to be the right way up: 0, 90, 180 or 270, and 0 — the default —
+  **clockwise** to be the right way up: 0, 90, 180 or 270, and 0 (the default)
   when the container says nothing. Fill it in if you can read one; a phone
   records landscape frames and writes the correction into the container, and
   without this a portrait clip plays on its side. `width`/`height` stay the size
@@ -329,7 +329,7 @@ Rules worth knowing:
   struct, and flattening it loses the details that make the stream decodable.
 - Implement `AudioDecoder::setOutputFormat(rate, channels)` if you can resample.
   That is what decides whether `<video>` **streams** its audio or decodes the
-  whole track into memory at load — see `layout/el_video.cpp`.
+  whole track into memory at load; see `layout/el_video.cpp`.
 - Implement `MediaSource::setActiveTracks()` if your demuxer can skip streams.
   A player opens the file twice (once for video, once for audio) and without it
   each instance reads and discards the other's packets.

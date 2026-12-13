@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.diffusion — diffusion-model text-to-image inference (brodiffusion)
+ * bro.diffusion - diffusion-model text-to-image inference (brodiffusion)
  * =============================================================================
  *
  * This file documents the CORE surface: the namespace, loading a model, the
@@ -8,29 +8,29 @@
  * prime()/stepOnce()/decode() loop, LoRA, and schedulers.
  *
  * The rest of the surface lives in sibling files:
- *   - docs/diffusion-control-api.js — ControlNet, conditioning-control axes
+ *   - docs/diffusion-control-api.js - ControlNet, conditioning-control axes
  *     and control vectors, the Sana identity anchor, attention trace +
  *     steering recipes, the Krea 2 research hooks, and the standalone VAE.
- *   - docs/triposplat-api.js — bro.triposplat (also produced by brodiffusion):
+ *   - docs/triposplat-api.js - bro.triposplat (also produced by brodiffusion):
  *     a single image to a 3D Gaussian splat.
  *
  * Six model families are supported; loadModel() auto-detects the family from
  * the directory's `model_index.json` and config().modelClass reports it:
- *   - StableDiffusion — SD1.5: CLIP text encoder + U-Net + VAE, DDIM / LCM /
+ *   - StableDiffusion - SD1.5: CLIP text encoder + U-Net + VAE, DDIM / LCM /
  *     DPM-Solver schedulers, LoRA (merged), ControlNet, img2img, inpaint,
  *     INT8 (W8A16) quantization.
- *   - Flux — CLIP (pooled) + T5-XXL encoders + Flux DiT + VAE, flow-match
+ *   - Flux - CLIP (pooled) + T5-XXL encoders + Flux DiT + VAE, flow-match
  *     scheduler. txt2img and img2img (no inpaint / ControlNet).
- *   - Sana — Gemma-2 encoder + Linear DiT + DC-AE f32c32 autoencoder (32x
+ *   - Sana - Gemma-2 encoder + Linear DiT + DC-AE f32c32 autoencoder (32x
  *     latent, vs 8x for SD/Flux), flow-match (SCM for the guidance-distilled
  *     Sana-Sprint). txt2img plus the identity-anchor seam; no img2img /
  *     inpaint / ControlNet / LoRA.
- *   - PixArt — PixArt-Sigma: T5-XXL + PixArt DiT (AdaLN-single) + SDXL KL-VAE.
+ *   - PixArt - PixArt-Sigma: T5-XXL + PixArt DiT (AdaLN-single) + SDXL KL-VAE.
  *     txt2img only.
- *   - Krea2 — Qwen3-VL-4B text encoder + single-stream flow DiT + Qwen-Image
+ *   - Krea2 - Qwen3-VL-4B text encoder + single-stream flow DiT + Qwen-Image
  *     VAE decoder. txt2img, runtime-adapter LoRA (live rescale, INT8-safe),
  *     and the krea2* research hooks. No img2img / inpaint / ControlNet.
- *   - QwenImage21 — Qwen-Image 2.1: Qwen3-VL-8B text encoder + a 7.1B
+ *   - QwenImage21 - Qwen-Image 2.1: Qwen3-VL-8B text encoder + a 7.1B
  *     block-causal single-stream DiT (one joint [text ; image] sequence, a
  *     prefix KV cache over the text half) + a 16x RGBA autoencoder. txt2img,
  *     image-conditioned ("edit") generation from one or more condition images
@@ -41,7 +41,7 @@
  *     card. No img2img / inpaint / ControlNet / LoRA.
  *
  * The native Pipeline owns the multi-GB weights. JavaScript never holds or
- * moves weight bytes — it holds an opaque handle (the Pipeline object).
+ * moves weight bytes - it holds an opaque handle (the Pipeline object).
  * Latents and attention maps are small and download to Float32Arrays on
  * demand; only the decoded image crosses into JS as pixel data.
  *
@@ -55,17 +55,17 @@
  * model_index.json plus text_encoder/, unet/ (or transformer/), vae/,
  * tokenizer/, scheduler/.
  *
- * Permissions: every call that opens a path asks read access for it first —
+ * Permissions: every call that opens a path asks read access for it first -
  * loadModel/createPipeline/loadTerrain, loadWeights, applyLora,
  * reloadTextEncoder, and the image paths in GenerateOptions (initImagePath,
- * maskImagePath, controls[].imagePath, conditionImages) — and refused, throws
+ * maskImagePath, controls[].imagePath, conditionImages) - and refused, throws
  * an Error with code 'EACCES' and `path` (name 'PermissionRevoked' for a
  * revoked grant) before anything is read.
  *
  * @example
  *   // --- Quick start: one image, in a Worker, off the main thread ----------
  *   if (!bro.gpu.available) {
- *     console.warn('No GPU (' + bro.gpu.backend + ') — CPU diffusion is minutes/image.');
+ *     console.warn('No GPU (' + bro.gpu.backend + ') - CPU diffusion is minutes/image.');
  *   }
  *   const pipe = bro.diffusion.loadModel('../brodiffusion/weights/sd15');
  *   const img  = pipe.generate('a cat astronaut, oil painting', {
@@ -109,13 +109,13 @@
 // ── Dictionaries ─────────────────────────────────────────────────────────────
 
 /**
- * GenerateOptions — the `opts` bag shared by generate(), textToImage(),
+ * GenerateOptions - the `opts` bag shared by generate(), textToImage(),
  * imageToImage(), inpaint(), prime(), setIdentityAnchor() and
  * krea2PrimeFromTaps(). Every key is optional; an absent key keeps the native
  * default. Unknown keys are ignored.
  *
  * Image paths in here (initImagePath / maskImagePath / controls[].imagePath)
- * are passed to brodiffusion VERBATIM — unlike model/LoRA/ControlNet paths
+ * are passed to brodiffusion VERBATIM - unlike model/LoRA/ControlNet paths
  * they do NOT go through bro's asset-path resolver, so resolve them yourself
  * with bro.resolvePath() if they are app-relative.
  *
@@ -136,7 +136,7 @@
  *           noise. Decoded by broimage and resized to width x height. SD1.5 and Flux
  *           (Flux: the latent is (z - shift) * scale and flow-match noised to the
  *           strength's sigma, as diffusers' FluxImg2ImgPipeline does).
- * @property {number}  [strength=0.8]       0..1 — fraction of the schedule actually
+ * @property {number}  [strength=0.8]       0..1 - fraction of the schedule actually
  *           denoised; higher = more freedom from the init. Ignored without initImagePath.
  * @property {boolean} [vaeEncodeSample=false] false = use the VAE mean (deterministic);
  *           true = sample mean + exp(0.5*logvar)*eps from the schedule's Philox stream.
@@ -158,7 +158,7 @@
  *           with initImagePath.
  *
  * @property {Array<string|{path?: string, pixels?: Float32Array, width?: number, height?: number, channels?: number}>} [conditionImages]
- *           QwenImage21 ONLY — the condition ("edit" / reference) images, in chat-template
+ *           QwenImage21 ONLY - the condition ("edit" / reference) images, in chat-template
  *           order. An entry is a path string, `{path}`, or `{pixels, width, height,
  *           channels}` where `pixels` is a planar CHW Float32Array in [0,1] and `channels`
  *           is 3 or 4 (RGBA is composited over white for the vision tower and carried whole
@@ -166,7 +166,7 @@
  *           both, or neither, is an error. Every other model class rejects the key.
  *           See docs/diffusion-control-api.js section 7 for what the images do inside the
  *           model, and for the row-level hooks over them.
- * @property {number}  [outputResolution=1024]  QwenImage21 ONLY — the canvas AREA, as a
+ * @property {number}  [outputResolution=1024]  QwenImage21 ONLY - the canvas AREA, as a
  *           square side, that the aspect ratio of the LAST condition image is fitted to
  *           when no explicit width/height is given: width = round(sqrt(area*ratio)/32)*32
  *           and height = round((width/ratio)/32)*32, so both sides land on a multiple of
@@ -176,7 +176,7 @@
  */
 
 /**
- * ImageResult — what generate() / imageToImage() / inpaint() / decode() /
+ * ImageResult - what generate() / imageToImage() / inpaint() / decode() /
  * setIdentityAnchor() return.
  *
  * @typedef {Object} ImageResult
@@ -190,7 +190,7 @@
  */
 
 /**
- * DiffusionJobHandle — what generate()'s background form and generateAsync()
+ * DiffusionJobHandle - what generate()'s background form and generateAsync()
  * return.
  *
  * @typedef {Object} DiffusionJobHandle
@@ -198,11 +198,11 @@
  *           may still be waiting for the next tick)
  * @property {function(): void} cancel  stop the run at the next step
  * @property {function(): void} wait    block until the run finishes and deliver
- *           its onDone — a blocking call, like the synchronous generate()
+ *           its onDone - a blocking call, like the synchronous generate()
  */
 
 /**
- * Cancelled — returned INSTEAD of an ImageResult (or instead of a Pipeline, by
+ * Cancelled - returned INSTEAD of an ImageResult (or instead of a Pipeline, by
  * loadModel) when bro.diffusion.cancel() fires during the call. It has no
  * pixels and no handle, so test for it before touching anything else.
  *
@@ -211,7 +211,7 @@
  */
 
 /**
- * PipelineConfigSnapshot — the read-only object Pipeline.config() returns.
+ * PipelineConfigSnapshot - the read-only object Pipeline.config() returns.
  *
  * @typedef {Object} PipelineConfigSnapshot
  * @property {string}  modelClass       'StableDiffusion' | 'Flux' | 'Sana' | 'PixArt' | 'Krea2' | 'QwenImage21'
@@ -239,7 +239,7 @@
  * Opaque handle to the native diffusion pipeline. The weights live inside it
  * and are freed when the handle is garbage-collected (or immediately on
  * dispose()). Created by bro.diffusion.loadModel() (any family, weights
- * already loaded) or bro.diffusion.createPipeline() (SD1.5 graph only — then
+ * already loaded) or bro.diffusion.createPipeline() (SD1.5 graph only - then
  * call loadWeights()).
  *
  * `bro.diffusion.Pipeline` is exposed for `instanceof` checks only: calling it
@@ -247,7 +247,7 @@
  * `Pipeline` in each realm.
  *
  * ControlNet, control axes, the identity anchor and the krea2* hooks are on
- * this same class — see docs/diffusion-control-api.js.
+ * this same class - see docs/diffusion-control-api.js.
  */
 class Pipeline {
 
@@ -256,7 +256,7 @@ class Pipeline {
    *
    *   loadWeights(checkpointPath)
    *     A single-file full checkpoint. Every prefix stays "" (the root of the
-   *     file) — the SD1.5 defaults are NOT substituted, so a root-prefixed
+   *     file) - the SD1.5 defaults are NOT substituted, so a root-prefixed
    *     module is honoured.
    *
    *   loadWeights(checkpointPath, { textPrefix, unetPrefix, vaePrefix })
@@ -266,7 +266,7 @@ class Pipeline {
    *   loadWeights(textPath, unetPath, vaePath)
    *     A diffusers three-file export: text_encoder/, unet/, vae/.
    *
-   * SD1.5 only — this is the createPipeline() path. A loadModel() pipeline is
+   * SD1.5 only - this is the createPipeline() path. A loadModel() pipeline is
    * already loaded. Must be called before generate()/prime(). The safetensors
    * files are read only during this call; nothing in JS retains them. Every
    * path goes through bro's asset-path resolver.
@@ -280,7 +280,7 @@ class Pipeline {
 
   /**
    * Krea 2 only. Swap just the Qwen3-VL-4B text backbone, keeping the resident
-   * DiT / VAE / vision tower — so a text-encoder quant can be A/B'd without
+   * DiT / VAE / vision tower - so a text-encoder quant can be A/B'd without
    * re-reading ~26 GB of transformer shards.
    *
    * `textEncoderPath` accepts a llama.cpp .gguf (text-only: the vision tower
@@ -363,14 +363,14 @@ class Pipeline {
   cancel() {}
 
   /**
-   * Deliver finished background generates on this thread — the same as
+   * Deliver finished background generates on this thread - the same as
    * bro.diffusion.tick().
    * @returns {undefined}
    */
   tick() {}
 
   /**
-   * Exact alias of generate(prompt, opts) — the spelling that reads well next
+   * Exact alias of generate(prompt, opts) - the spelling that reads well next
    * to imageToImage().
    * @param {string} prompt
    * @param {GenerateOptions} [opts]
@@ -417,7 +417,7 @@ class Pipeline {
    *
    * The state retains this Pipeline (through an internal `__pipeline` link), so
    * the weights outlive the handle you primed from, and clones inherit it.
-   * States from different prime() calls can be stepped interleaved — each
+   * States from different prime() calls can be stepped interleaved - each
    * denoises under its own conditioning, which is what makes dual-state
    * latent blending possible.
    *
@@ -466,7 +466,7 @@ class Pipeline {
    *
    *   - SD1.5: the deltas are MERGED into the loaded weights (irreversible).
    *     Returns undefined.
-   *   - Krea 2: the file is attached as a RUNTIME-ADAPTER group — the base
+   *   - Krea 2: the file is attached as a RUNTIME-ADAPTER group - the base
    *     weights (possibly INT8) are untouched and each adapted linear adds
    *     scale * (x @ downT) @ upT per forward. Returns the group index for
    *     setLoraScale(). Rescale live, clear with clearLoras(), no reload.
@@ -495,7 +495,7 @@ class Pipeline {
 
   /**
    * Change a runtime LoRA group's multiplier (0 disables, negative subtracts).
-   * `index` is applyLora() call order, 0-based. Krea 2 only — SD1.5 LoRAs are
+   * `index` is applyLora() call order, 0-based. Krea 2 only - SD1.5 LoRAs are
    * merged irreversibly and throw here.
    * @param {number} index
    * @param {number} scale
@@ -512,7 +512,7 @@ class Pipeline {
   /**
    * Traceable / steerable cross-attention blocks in the loaded denoiser: 16 for
    * the SD1.5 U-Net, 57 for the Flux DiT, 0 for a denoiser without trace
-   * support. Only meaningful once weights are loaded, so query it live — it is
+   * support. Only meaningful once weights are loaded, so query it live - it is
    * the required length of a stepOnce() attnBias array and the length of a
    * returned trace array.
    * @returns {number}
@@ -545,7 +545,7 @@ class Pipeline {
   sigmas() {}
 
   /**
-   * Read-only snapshot of the resolved pipeline configuration — family,
+   * Read-only snapshot of the resolved pipeline configuration - family,
    * scheduler, quantization, ControlNet count, whether weights are in.
    * @returns {PipelineConfigSnapshot}
    *
@@ -573,7 +573,7 @@ class Pipeline {
  * with latent(). Created by Pipeline.prime(), Pipeline.krea2PrimeFromTaps() or
  * PipelineState.clone(). Each state keeps its owning Pipeline alive.
  *
- * Cloning is cheap — one latent copy; the conditioning is shared — which is
+ * Cloning is cheap - one latent copy; the conditioning is shared - which is
  * what makes branch-and-score / cross-attention tree search practical.
  *
  * `bro.diffusion.PipelineState` is for `instanceof` only: calling it as a
@@ -621,7 +621,7 @@ class PipelineState {
    *   const st = pipe.prime('a red apple', { width: 256, height: 256, steps: 8 });
    *   while (!st.done) {
    *     const r = st.stepOnce({ trace: true });
-   *     // r.trace[i].data — attention map for cross-attention block i
+   *     // r.trace[i].data - attention map for cross-attention block i
    *   }
    *   const img = st.decode();
    */
@@ -641,7 +641,7 @@ class PipelineState {
    * Download the working latent as a Float32Array of C_lat * latentHeight *
    * latentWidth values (C_lat is 4 for SD1.5, 16 for Flux / Krea 2, 32 for
    * Sana). FP16/BF16 latents are converted to FP32 on the way out. Small and
-   * on demand — for visualization, scoring, or capturing init noise.
+   * on demand - for visualization, scoring, or capturing init noise.
    * @returns {Float32Array}
    */
   latent() {}
@@ -662,7 +662,7 @@ class PipelineState {
 
   /**
    * The active scheduler's timestep for this state's current stepIndex (on the
-   * 0..1000 scale) — the same value the next stepOnce() will feed the
+   * 0..1000 scale) - the same value the next stepOnce() will feed the
    * denoiser. Krea 2 only; pair it with krea2TimeMod() to build an AdaLN
    * modulation delta for the step that is about to run.
    * @returns {number}
@@ -670,7 +670,7 @@ class PipelineState {
   krea2StepTimestep() {}
 
   /**
-   * The same value for a Qwen-Image 2.1 pipeline — pair it with
+   * The same value for a Qwen-Image 2.1 pipeline - pair it with
    * qwenImage21TimeMod() to build a modulation delta for the step that is
    * about to run. Qwen-Image 2.1 only.
    * @returns {number}
@@ -709,14 +709,14 @@ bro.diffusion.init = function() {};
 /**
  * Load a complete diffusers model directory and return a fully-ready Pipeline:
  * every weight and tokenizer is read here, so the result needs no
- * loadWeights() — call generate()/prime() straight away. This is the ONLY way
+ * loadWeights() - call generate()/prime() straight away. This is the ONLY way
  * to run a Flux, Sana, PixArt or Krea 2 model.
  *
  * The family is auto-detected from `model_index.json`'s `_class_name`; the
  * family's own text encoder is loaded internally (no bro.lm.loadGemma2 /
  * loadQwen3VL needed). Check pipeline.config().modelClass for what you got.
  *
- * Blocking and slow (a multi-GB read) — run it in a Worker. The load polls the
+ * Blocking and slow (a multi-GB read) - run it in a Worker. The load polls the
  * cancel flag between components (and per transformer block for the big
  * sharded DiTs), so bro.diffusion.cancel() during teardown aborts it promptly
  * and loadModel() returns { cancelled: true } instead of a Pipeline. A missing
@@ -725,7 +725,7 @@ bro.diffusion.init = function() {};
  * @param {string} modelDir  model directory root (asset-path resolved)
  * @param {object} [opts]
  * @param {boolean} [opts.quantizeWeights=false] INT8 (W8A16) weight-only quantization of
- *        the denoiser — and, for Flux, of T5-XXL — while loading. GPU-only; warned and
+ *        the denoiser - and, for Flux, of T5-XXL - while loading. GPU-only; warned and
  *        ignored on CPU. This is how Flux.1 fits a 24 GB card next to T5 at all.
  * @param {string}  [opts.textEncoderPath]  Krea 2 only: load the Qwen3-VL-4B language
  *        backbone from this .gguf / .safetensors file or dir instead of
@@ -750,7 +750,7 @@ bro.diffusion.loadModel = function(modelDir, opts) {};
 
 /**
  * Build a Stable Diffusion 1.5 Pipeline explicitly: loads the CLIP tokenizer
- * and constructs the model graph with NO weights — call pipeline.loadWeights()
+ * and constructs the model graph with NO weights - call pipeline.loadWeights()
  * next. For any other family use loadModel().
  *
  * @param {object}  opts
@@ -779,7 +779,7 @@ bro.diffusion.createPipeline = function(opts) {};
 /**
  * Expand an init-noise tensor to an integer-factor larger resolution while
  * preserving the identity / composition it encodes. The source is NCHW raw
- * N(0,1) — e.g. state.latent() right after prime(), since sigma_0 is 1.0 for
+ * N(0,1) - e.g. state.latent() right after prime(), since sigma_0 is 1.0 for
  * flow-match so the latent IS the init noise. The result is exactly i.i.d.
  * N(0,1) whose k x k block means are tied to the source, so the low-frequency
  * structure that decides the character in the first step or two carries over.
@@ -819,7 +819,7 @@ bro.diffusion.expandNoise = function(src, opts) {};
  *
  * The flag is cleared at the start of each generate-class call, so a stale
  * cancel never kills the next run. A loadModel() only sees a cancel issued
- * after it started. The step-wise prime()/stepOnce() loop is NOT cancelled —
+ * after it started. The step-wise prime()/stepOnce() loop is NOT cancelled -
  * you own its pacing, so just stop looping (PipelineState.stepOnce() does
  * return { cancelled: true } while its pipeline's flag is up).
  *
@@ -841,21 +841,21 @@ bro.diffusion.cancel = function(target) {};
 bro.diffusion.tick = function() {};
 
 /**
- * The Pipeline class object — for `instanceof`. Not constructible (throws
+ * The Pipeline class object - for `instanceof`. Not constructible (throws
  * TypeError); also registered as the global `Pipeline`.
  * @type {Function}
  */
 bro.diffusion.Pipeline;
 
 /**
- * The PipelineState class object — for `instanceof`. Not constructible; also
+ * The PipelineState class object - for `instanceof`. Not constructible; also
  * registered as the global `PipelineState`.
  * @type {Function}
  */
 bro.diffusion.PipelineState;
 
 /**
- * The standalone KL-VAE class — `new bro.diffusion.VAE()` works. Documented in
+ * The standalone KL-VAE class - `new bro.diffusion.VAE()` works. Documented in
  * docs/diffusion-control-api.js.
  * @type {Function}
  */
@@ -864,7 +864,7 @@ bro.diffusion.VAE;
 /**
  * Load the terrain-diffusion world generator (xandergos/terrain-diffusion,
  * three magnitude-preserving UNets over a tile-cached DAG) from a CONVERTED
- * checkpoint dir — config.json, coarse/base/decoder.safetensors and
+ * checkpoint dir - config.json, coarse/base/decoder.safetensors and
  * synthetic_map_stats.json, as brodiffusion's
  * scripts/convert-terrain-diffusion.py writes them (e.g.
  * weights/terrain-diffusion-30m-bro). The path goes through the asset-path
@@ -891,14 +891,14 @@ bro.diffusion.VAE;
 bro.diffusion.loadTerrain = function(weightsDir, opts) {};
 
 /**
- * The TerrainWorld class object — for `instanceof`. Not constructible; also
+ * The TerrainWorld class object - for `instanceof`. Not constructible; also
  * registered as the global `TerrainWorld`.
  * @type {Function}
  */
 bro.diffusion.TerrainWorld;
 
 /**
- * TerrainRegion — what every TerrainWorld read returns: `data` is
+ * TerrainRegion - what every TerrainWorld read returns: `data` is
  * channel-major, channels x height x width, row i of the region first.
  *
  * @typedef {Object} TerrainRegion
@@ -910,15 +910,15 @@ bro.diffusion.TerrainWorld;
 
 /**
  * A loaded terrain-diffusion world. Every read takes a region
- * [i1, i2) x [j1, j2) in that read's own cells — i rows (north-south), j
- * columns, signed and unbounded — and is one synchronous native call that
+ * [i1, i2) x [j1, j2) in that read's own cells - i rows (north-south), j
+ * columns, signed and unbounded - and is one synchronous native call that
  * runs the UNets over any tile it touches that is not cached yet, so a large
  * cold read belongs in a Worker. One read is limited to 64M cells; an empty
  * or non-integer region throws TypeError.
  *
  * The coarse / latent / residual reads return the normalised values unless
  * `{ weighted: true }`, which returns the raw weighted sums with the weight
- * channel appended — the form the next stage consumes.
+ * channel appended - the form the next stage consumes.
  */
 class TerrainWorld {
   /**
@@ -932,7 +932,7 @@ class TerrainWorld {
 
   /**
    * The coarse map, one cell per config().coarseCellMetres (~7.7 km):
-   * 6 channels — elevation, a derived channel, then four climate fields
+   * 6 channels - elevation, a derived channel, then four climate fields
    * (7 with the weight channel when weighted).
    * @param {number} i1 @param {number} j1 @param {number} i2 @param {number} j2
    * @param {{weighted?: boolean}} [opts]
@@ -950,7 +950,7 @@ class TerrainWorld {
   latent(i1, j1, i2, j2, opts) {}
 
   /**
-   * The decoder's elevation Laplacian residual at native resolution — NOT
+   * The decoder's elevation Laplacian residual at native resolution - NOT
    * elevation; elevation() adds the low band back. 1 channel (2 weighted).
    * @param {number} i1 @param {number} j1 @param {number} i2 @param {number} j2
    * @param {{weighted?: boolean}} [opts]
@@ -989,10 +989,10 @@ class TerrainWorld {
 // bro.diffusion is installed in Worker realms too, and each realm installs its
 // OWN class objects and its own native heap: a Worker must load its own
 // weights and own its own Pipeline. Treat the Worker as a long-lived inference
-// server — load once, then feed it prompts; never reload per generation.
+// server - load once, then feed it prompts; never reload per generation.
 //
 // Only plain cloneable data crosses postMessage. A Pipeline / PipelineState
-// handle cannot (and need not) cross — keep it inside the Worker, send the
+// handle cannot (and need not) cross - keep it inside the Worker, send the
 // prompt and options in, and transfer the result image's buffer back.
 //
 //   // --- worker script: sd-worker.js ---

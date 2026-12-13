@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.models — where model weights live
+ * bro.models - where model weights live
  * =============================================================================
  *
  * The ML namespaces (bro.vision, bro.lm, bro.tts, bro.diffusion, ...) load

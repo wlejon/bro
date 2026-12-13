@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.time — global pause + timescale
+ * bro.time - global pause + timescale
  * =============================================================================
  *
  * The Godot Engine.time_scale / SceneTree.paused analog. The engine owns one
@@ -12,7 +12,7 @@
  *     - requestAnimationFrame timestamps, and while paused, rAF callbacks
  *       are skipped entirely (the web's _process analog); timescale changes
  *       only the timestamp a callback receives, never the firing cadence
- *     - performance.now() — advances continuously within a frame in windowed
+ *     - performance.now() - advances continuously within a frame in windowed
  *       and server runs (interpolated from wall time at the scale in effect,
  *       so it freezes exactly while paused); in headless it is the virtual
  *       clock and holds still between advanceTime() calls

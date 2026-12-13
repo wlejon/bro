@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.rave — RAVE Neural Audio Autoencoder
+ * bro.rave - RAVE Neural Audio Autoencoder
  * =============================================================================
  *
  * Real-time variational audio autoencoder for high-fidelity compression,

@@ -451,9 +451,9 @@ class GestureEvent extends UIEvent {
 
 // ── Uncaught errors: window.onerror and the 'error' event ────────────────────
 //
-// An exception nothing caught — thrown out of a setTimeout/setInterval
+// An exception nothing caught - thrown out of a setTimeout/setInterval
 // callback, a requestAnimationFrame callback, an event listener, a
-// queueMicrotask callback, or a script's top level — is reported to the page
+// queueMicrotask callback, or a script's top level - is reported to the page
 // the way a browser reports it:
 //   1. window.onerror(message, filename, lineno, colno, error) is called
 //      (legacy five-argument form); returning true cancels the report;
@@ -482,9 +482,9 @@ window.addEventListener('error', (e) => {
 // and still without one when the microtask checkpoint ends, is reported as a
 // TASK (so a `.catch` attached by a later microtask of the same turn still
 // counts as handled and nothing fires):
-//   1. window.onunhandledrejection(event) — returning false cancels;
+//   1. window.onunhandledrejection(event) - returning false cancels;
 //   2. a cancelable PromiseRejectionEvent ('unhandledrejection', `promise`,
-//      `reason`) at the window's listeners — preventDefault() cancels.
+//      `reason`) at the window's listeners - preventDefault() cancels.
 // An uncancelled report is logged like an uncaught error
 // (`[bronze:unhandledrejection] Uncaught (in promise) ...`) and fails a
 // headless run. A promise that was reported and LATER gets a handler fires a

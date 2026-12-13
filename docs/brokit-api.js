@@ -311,13 +311,13 @@ cp.spawn(file, args?, options?);                   // → ChildProcess (non-bloc
 // FILE + ARGV ARRAY → no shell at all:  execFile, execFileSync, spawn, spawnSync
 //   Entries are passed to the child verbatim, so a path holding `&`, `(`, `)`,
 //   `^` or a quote arrives intact and cannot be executed as syntax. This is the
-//   form to use for anything the user chose — a media filename like
+//   form to use for anything the user chose - a media filename like
 //   `mix & master (final).mov` is ordinary, and only this form survives it.
 //   Pass `{ shell: true }` to spawn/spawnSync if you deliberately want the
 //   shell back (builtins, redirects).
 //
 // Only the *Sync calls block. exec and execFile run on top of spawn, so the
-// frame loop keeps running while the child works — safe to await from a UI.
+// frame loop keeps running while the child works - safe to await from a UI.
 
 // ── cp.spawn: long-running children ──
 //
@@ -329,7 +329,7 @@ cp.spawn(file, args?, options?);                   // → ChildProcess (non-bloc
 //   detached      true: the child outlives the app (own process group /
 //                 session; leaves the app's job). For launching other apps.
 //   stdio         'pipe' to stream output and write stdin. DEFAULT IS 'ignore'
-//                 (no pipes at all) — this diverges from Node deliberately, so
+//                 (no pipes at all) - this diverges from Node deliberately, so
 //                 an existing caller that never reads can't silently buffer,
 //                 and a GUI child keeps its own window. Opt in explicitly.
 //                 Node's array form ([stdin, stdout, stderr]) pipes all three
@@ -339,7 +339,7 @@ cp.spawn(file, args?, options?);                   // → ChildProcess (non-bloc
 //                 (Uint8Arrays, which is what raw pixel/audio streams need,
 //                 whose toString() is the text), as in Node.
 //   highWaterMark per-stream buffer cap, default 8 MB. When full the reader
-//                 stops and the child blocks in write() — real backpressure.
+//                 stops and the child blocks in write() - real backpressure.
 //                 Draining happens automatically on the poll tick. A single
 //                 read never overshoots it, so a very small value also caps
 //                 read size and costs throughput: for raw video, size it to a
@@ -382,7 +382,7 @@ enc.on('close', (code) => { if (code !== 0) showError(); });
 const dec = cp.spawn('ffmpeg', ['-i', 'clip.mp4', '-f', 'rawvideo',
                                 '-pix_fmt', 'rgba', 'pipe:1'], { stdio: 'pipe' });
 dec.stdout.on('data', (bytes) => { /* bytes is a Buffer (a Uint8Array) */ });
-dec.stdin.end();                           // EOF — tools reading pipe:0 need this
+dec.stdin.end();                           // EOF - tools reading pipe:0 need this
 
 
 // -----------------------------------------------------------------------------
@@ -810,7 +810,7 @@ localStorage.length;
 // else beside the app as `<appDir>/.storage.json`. A document in a subfolder of
 // the app keeps its own file at the same relative path. One JSON object of string
 // values, rewritten whole (atomically, via a .tmp rename) on every setItem. It is
-// a key/value store for small state — a save file belongs in its own file under
+// a key/value store for small state - a save file belongs in its own file under
 // bro.app.dataDir, written with fs (see app-api.js).
 // sessionStorage has the same API (always in-memory, not persisted)
 

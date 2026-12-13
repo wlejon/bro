@@ -101,7 +101,7 @@
 //                   turn the picture CLOCKWISE to show it the right way up.
 //                   Metadata, not a pass over the pixels: the frames are
 //                   written exactly as handed over, so a portrait clip is
-//                   stored as landscape frames plus this tag — which is what
+//                   stored as landscape frames plus this tag - which is what
 //                   a phone does. 0 writes no rotation metadata at all, so
 //                   an ordinary file is unchanged. Anything that is not a
 //                   quarter turn is ignored.
@@ -171,7 +171,7 @@ for (let i = 0; i < 60; i++) {
 // -----------------------------------------------------------------------------
 //
 // Capture the full composited viewport (canvas scene layers + HTML/CSS
-// overlay) — same pixel source as screenshot() — and encode it. Use this
+// overlay) - same pixel source as screenshot() - and encode it. Use this
 // when the app draws part of its UI as DOM elements that addCanvasFrame
 // would miss. Viewport size must match encoder size.
 //
@@ -286,7 +286,7 @@ gif.finish();
 gif.setNextFrameDelayCs(50);   // hold the next frame for 0.5 seconds
 gif.addCanvasFrame(canvas);
 
-// gif.addViewportFrame() — the composited viewport, same as VideoEncoder's.
+// gif.addViewportFrame() - the composited viewport, same as VideoEncoder's.
 // Reach for it whenever the picture is a 3D scene or WebGL: addCanvasFrame
 // refuses those canvases (it would capture the auxiliary overlay layer, not
 // the render), so this is the only way to record them.
@@ -306,8 +306,8 @@ gif.addViewportFrame();
 // through the shared broaudio engine (the same output AudioContext uses).
 //
 // A file with NO video track plays too, as sound with no picture. It is an
-// ordinary <video> in every other respect — duration, currentTime, play,
-// pause, seek and 'ended' all work — but videoWidth and videoHeight are 0 and
+// ordinary <video> in every other respect - duration, currentTime, play,
+// pause, seek and 'ended' all work - but videoWidth and videoHeight are 0 and
 // nothing is drawn. The box keeps the spec's 300x150 replaced-element
 // fallback, so a playing element does not collapse out of the page; give it a
 // size in CSS, or `display: none` it, if you are only after the sound.
@@ -350,8 +350,8 @@ const v = document.getElementById('clip');
 //   on), `await v.play()` and fire-and-forget both work.
 //
 //   **Sound and picture start together, after a seek as well as at the
-//   top.** Audio comes back from a seek in a few milliseconds — every packet
-//   is a keyframe — while the picture has to decode forward from the keyframe
+//   top.** Audio comes back from a seek in a few milliseconds - every packet
+//   is a keyframe - while the picture has to decode forward from the keyframe
 //   before the target, so started at the same moment they are not together at
 //   all, and on a file that decodes at about the speed it plays the head start
 //   is never given back. So the sound waits for the picture and the clock does
@@ -391,7 +391,7 @@ v.pause();
 //                          reads false.
 // v.duration, how long the resource is, in seconds; NaN until one
 //                          is loaded. The LONGEST track in it, not the video
-//                          track's own length — a soundtrack routinely runs
+//                          track's own length - a soundtrack routinely runs
 //                          past the last picture, and a short animation over a
 //                          longer piece of music is an ordinary file.
 // v.paused, v.ended, booleans. Seeking away from the end re-arms
@@ -400,8 +400,8 @@ v.pause();
 //                          pictures having run out: a file whose sound
 //                          outlives its picture holds the final frame on
 //                          screen and goes on playing to the end of the
-//                          sound. A resource with no length to reach —
-//                          a single picture, which really is no time at all —
+//                          sound. A resource with no length to reach -
+//                          a single picture, which really is no time at all -
 //                          reads duration 0 and ended true at position 0,
 //                          which is what the spec says about a resource whose
 //                          end is its beginning.
@@ -425,8 +425,8 @@ console.log(v.currentTime, '/', v.duration);
 
 v.fastSeek(2.55);                       // keyframes every second: lands on 2.0
 
-// Seeking shows the frame the instant falls INSIDE — the last picture at or
-// before the target — so currentTime reads back snapped to that frame's own
+// Seeking shows the frame the instant falls INSIDE - the last picture at or
+// before the target - so currentTime reads back snapped to that frame's own
 // timestamp, not the value you assigned.
 
 // ---------------------------------------------------------------------------
@@ -434,15 +434,15 @@ v.fastSeek(2.55);                       // keyframes every second: lands on 2.0
 // ---------------------------------------------------------------------------
 //
 // v.stepFrame(n), move n decoded pictures forward (positive) or back
-//                          (negative). Returns how many steps happened —
+//                          (negative). Returns how many steps happened -
 //                          short of what you asked at either end of the file,
 //                          0 if it could not move at all. Fires
 //                          'seeking' → 'seeked' → 'timeupdate' like a seek.
 //                          Does not pause: a transport that wants the picture
 //                          to stay put should pause first.
 // v.frameRate, container-declared frames per second, 0 when it
-//                          declares none. An AVERAGE — a variable-frame-rate
-//                          phone capture still reports one — so it is for
+//                          declares none. An AVERAGE - a variable-frame-rate
+//                          phone capture still reports one - so it is for
 //                          timecode display and info panels.
 //
 // The web platform has no frame step, so players emulate one with
@@ -461,7 +461,7 @@ v.stepFrame(-1);                        // back to where you were, exactly
 // back until it is told the stream ended, and a player that never tells it
 // silently loses that many frames off the end of every file. bro drains the
 // decoder at end of stream, so the last picture lands one frame interval
-// before `duration` — the width of its own presentation interval, and no more.
+// before `duration` - the width of its own presentation interval, and no more.
 
 // ---------------------------------------------------------------------------
 // Audio: volume / muted / playbackRate
@@ -497,14 +497,14 @@ v.playbackRate = 2.0;
 //                               already applied it. Rotation is a transform
 //                               on the quad the frame is drawn as, never a
 //                               pass over the pixels, so it costs nothing per
-//                               frame. 0 for anything that does not say —
+//                               frame. 0 for anything that does not say -
 //                               which is every source until a backend reports
 //                               one, so nothing that worked before moves.
 //                               (WebM carries it in the Video Projection
 //                               element's pose roll; only quarter turns are
 //                               honoured, since a size can be swapped or not
 //                               and there is no third answer.)
-// v.frameRate, nominal fps, or 0 — see Frame stepping above.
+// v.frameRate, nominal fps, or 0 - see Frame stepping above.
 // v.currentSrc, resolved URL of the loaded resource ("" before load).
 // v.readyState, 0 HAVE_NOTHING (no pipeline), 1 HAVE_METADATA,
 //                    4 HAVE_ENOUGH_DATA (frame decoded + tracks ready).
@@ -554,7 +554,7 @@ v.playbackRate = 2.0;
 //   waiting/playing, decoder stall at the edge of decoded data / recovery.
 //   ended, the resource is over: the pictures have run out AND
 //                     the clock has reached `duration` (not while v.loop is
-//                     set). Both halves are needed — the last picture's
+//                     set). Both halves are needed - the last picture's
 //                     timestamp falls one presentation interval short of
 //                     `duration` by construction, so the clock is what says
 //                     the file is finished, and it is the clock that keeps
@@ -586,12 +586,12 @@ assert(vid.currentTime > 0, 'playback advanced');
 vid.pause();
 
 // ---------------------------------------------------------------------------
-// bro.media — the waveform, the filmstrip, and a music file's tags
+// bro.media - the waveform, the filmstrip, and a music file's tags
 // ---------------------------------------------------------------------------
 //
 // A timeline has to show what is INSIDE a file, not just play it. Neither the
-// samples nor the frames exist anywhere the DOM can reach — they only appear
-// inside a decoder, and only if someone decodes the whole file — so the engine
+// samples nor the frames exist anywhere the DOM can reach - they only appear
+// inside a decoder, and only if someone decodes the whole file - so the engine
 // hands them over in the shape a timeline draws from.
 //
 // Both calls go through the same media backend registry <video> plays through,
@@ -606,7 +606,7 @@ vid.pause();
 // Both take `from`/`to` in seconds and read only that span, defaulting to the
 // whole file. Ask for the part you are SHOWING. A two-hour recording read from
 // the start to fill a lane you are looking one minute of is the whole recording
-// decoded to draw a hundredth of it — and if the file is over the network, the
+// decoded to draw a hundredth of it - and if the file is over the network, the
 // whole recording pulled down the link as well. `to: 0` means the end, so
 // `{ from: t }` is a tail. A span that clamps to nothing is null, not the
 // whole file.
@@ -614,7 +614,7 @@ vid.pause();
 // bro.media.peaks(path, { buckets = 2048, from = 0, to = 0 })
 //   → { sampleRate, channels, duration,
 //       from, to,              seconds: the span the buckets COVER, after
-//                              clamping — 0 and duration for a whole-file read,
+//                              clamping - 0 and duration for a whole-file read,
 //                              so the drawing arithmetic has no special case.
 //       buckets,
 //       min, max, rms }        Float32Array each, one entry per bucket,
@@ -625,7 +625,7 @@ vid.pause();
 //     is empty.
 //
 //   Formats: anything a media backend opens (built in: WebM), plus audio-only
-//   files — WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus and M4A (AAC) — decoded
+//   files - WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus and M4A (AAC) - decoded
 //   through broaudio's streaming decoders a chunk at a time (never the whole
 //   file in memory), seeking to `from`. Same shape and window rules for both;
 //   for an audio-only file `sampleRate` is the file's own rate (48000 for
@@ -678,9 +678,9 @@ const near = bro.media.peaks('vod.m3u8', { buckets: 6000, from: 3600, to: 3660 }
 //                                            'float' 'aac' 'alac' ...
 //       container,                           'mp3' 'flac' 'ogg' 'wav' 'mp4'
 //                                            'webm' 'matroska'
-//       picture }                            { mime, bytes: Uint8Array } — the
+//       picture }                            { mime, bytes: Uint8Array } - the
 //                                            front cover, else the first
-//                                            picture — or null
+//                                            picture - or null
 //   → null when the file cannot be opened or is not one of the formats below.
 //
 //   A music file's tags and length WITHOUT decoding it, and without reading
@@ -688,7 +688,7 @@ const near = bro.media.peaks('vod.m3u8', { buckets: 6000, from: 3600, to: 3660 }
 //   or an MP3 frame header or two (a VBR MP3 with no Xing/VBRI header is the
 //   exception: its frame headers are walked, a few bytes each). The format is
 //   found from the bytes, not the extension. Native (broaudio's tag reader),
-//   synchronous, and callable from a Worker — a library scan should run it
+//   synchronous, and callable from a Worker - a library scan should run it
 //   there.
 //
 //   Container   Tags                                       Length
@@ -733,7 +733,7 @@ self.onmessage = (e) => {
 //   → { width, height, count,  width is per thumbnail, from the DISPLAYED aspect
 //       rotation,              0/90/180/270: the turn already APPLIED below
 //       times,                 seconds, one per thumbnail: when it is FROM
-//       data }                 Uint8ClampedArray, RGBA — ONE image, `count`
+//       data }                 Uint8ClampedArray, RGBA - ONE image, `count`
 //                              thumbnails side by side, (width*count) x height.
 //                              One image because that is one putImageData and
 //                              one texture upload instead of `count` of each.
@@ -743,17 +743,17 @@ self.onmessage = (e) => {
 //
 //   Spread across [from, to) rather than across the file when a window is
 //   given. A windowed grab needs the file to declare a duration to clamp
-//   against and is null when it does not — the whole-file case still spreads
+//   against and is null when it does not - the whole-file case still spreads
 //   the strip over the longest track it can find.
 //
 //   Grabs are seeked, then decoded forward toward the requested time within a
-//   budget that scales with frame size — a 720p file lands close to the time
+//   budget that scales with frame size - a 720p file lands close to the time
 //   asked for, a 4K one settles for the keyframe rather than making the caller
 //   wait. `times` reports what was actually grabbed, which is why it exists.
 //
 //   **Thumbnails come out the right way up.** A phone records landscape frames
 //   and writes the correction into the container, so `width` follows the
-//   displayed aspect — a sideways 1920x1080 clip gives PORTRAIT tiles — and the
+//   displayed aspect - a sideways 1920x1080 clip gives PORTRAIT tiles - and the
 //   pixels are turned to match. This is the one place bro rotates pixels rather
 //   than the quad it draws them on: <video> has a quad to turn and a strip is a
 //   baked image with nothing downstream of it. `rotation` reports what was

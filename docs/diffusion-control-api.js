@@ -1,32 +1,32 @@
 /**
  * =============================================================================
- * bro.diffusion — conditioning control, ControlNet, attention, research hooks, VAE
+ * bro.diffusion - conditioning control, ControlNet, attention, research hooks, VAE
  * =============================================================================
  *
  * The steering half of the brodiffusion surface. Everything in the `Pipeline`
  * block below is a method on the SAME Pipeline object documented in
- * docs/diffusion-api.js — split across two files only to keep each readable.
+ * docs/diffusion-api.js - split across two files only to keep each readable.
  *
  * Read first:
- *   - docs/diffusion-api.js — the namespace, loadModel()/createPipeline(),
+ *   - docs/diffusion-api.js - the namespace, loadModel()/createPipeline(),
  *     generate(), the step-wise prime()/stepOnce()/decode() loop, LoRA,
  *     GenerateOptions and ImageResult (referenced throughout this file).
- *   - docs/triposplat-api.js — bro.triposplat, the other namespace brodiffusion
+ *   - docs/triposplat-api.js - bro.triposplat, the other namespace brodiffusion
  *     installs.
  *
  * What is in here:
- *   1. ControlNet          — structural conditioning from a control image (SD1.5).
- *   2. Control axes        — named directions in the text encoder's embedding
+ *   1. ControlNet          - structural conditioning from a control image (SD1.5).
+ *   2. Control axes        - named directions in the text encoder's embedding
  *                            space, injected additively into the positive
  *                            conditioning. Dictionary axes (a .bcd1 bank) and
  *                            runtime axes you mint yourself.
- *   3. Identity anchor     — Sana's training-free reference-attention seam.
- *   4. Attention trace     — per-layer cross-attention readout and pre-softmax
+ *   3. Identity anchor     - Sana's training-free reference-attention seam.
+ *   4. Attention trace     - per-layer cross-attention readout and pre-softmax
  *                            logit-bias steering, through PipelineState.stepOnce().
- *   5. Krea 2 hooks        — AdaLN / gate dials, raw per-layer text taps,
+ *   5. Krea 2 hooks        - AdaLN / gate dials, raw per-layer text taps,
  *                            image-as-prompt, priming from edited taps.
- *   6. VAE                 — the standalone KL-VAE encoder/decoder handle.
- *   7. Qwen-Image 2.1 hooks— modulation / gate dials over a 32-block stack
+ *   6. VAE                 - the standalone KL-VAE encoder/decoder handle.
+ *   7. Qwen-Image 2.1 hooks - modulation / gate dials over a 32-block stack
  *                            driven by ONE shared modulation vector, the raw
  *                            (n, 4096) Qwen3-VL conditioning, the prefix KV
  *                            cache as a steering surface, a conditioning axis
@@ -64,7 +64,7 @@
 // ── Dictionaries ─────────────────────────────────────────────────────────────
 
 /**
- * Tensor2D — the plain host-FP32 matrix shape this surface passes both ways.
+ * Tensor2D - the plain host-FP32 matrix shape this surface passes both ways.
  * `data` is row-major with exactly rows*cols elements; FP16/BF16 device
  * tensors are converted to FP32 on the way out and cast back on the way in.
  *
@@ -75,7 +75,7 @@
  */
 
 /**
- * TextConditioning — the { embeds, mask } pair Krea 2's raw-tap calls return
+ * TextConditioning - the { embeds, mask } pair Krea 2's raw-tap calls return
  * and krea2EncodeText() / krea2PrimeFromTaps() consume.
  *
  * @typedef {Object} TextConditioning
@@ -84,12 +84,12 @@
  */
 
 /**
- * ControlNetInput — one entry of GenerateOptions.controls, one per registered
+ * ControlNetInput - one entry of GenerateOptions.controls, one per registered
  * ControlNet in addControlNet() order.
  *
  * @typedef {Object} ControlNetInput
  * @property {string} imagePath   conditioning image (canny edges, a depth map, a pose
- *           skeleton, ...). Used VERBATIM — not asset-path resolved — so resolve it
+ *           skeleton, ...). Used VERBATIM - not asset-path resolved - so resolve it
  *           yourself with bro.resolvePath() if it is app-relative.
  * @property {number} [scale=1]      per-net conditioning_scale (diffusers parity);
  *           0.0 disables this net for the run, 1.0 is the HF default.
@@ -98,14 +98,14 @@
  * @property {number} [endStep=1]    schedule fraction at which it stops. The window is
  *           half-open on the right: a step at fraction f runs the net iff
  *           startStep <= f < endStep. Outside it the net is skipped and its residual
- *           stays zero — the usual trick is to release structure late (endStep ~0.7)
+ *           stays zero - the usual trick is to release structure late (endStep ~0.7)
  *           so the model can finish freely.
  */
 
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
 
 /**
- * The same Pipeline class as in docs/diffusion-api.js — these are its
+ * The same Pipeline class as in docs/diffusion-api.js - these are its
  * steering methods. Every one of them requires a pipeline whose weights are
  * loaded (loadModel(), or createPipeline() + loadWeights()).
  */
@@ -115,14 +115,14 @@ class Pipeline {
 
   /**
    * Register a ControlNet safetensors file. SD1.5 only (throws on the DiT
-   * families). Call after loadWeights()/loadModel(); stackable — call again to
+   * families). Call after loadWeights()/loadModel(); stackable - call again to
    * register more nets. The returned index is both the position into
    * GenerateOptions.controls and the key for removeControlNet().
    *
    * LCM and trace mode both work alongside ControlNets; INT8 + trace does not.
    *
    * @param {string} path   ControlNet .safetensors (asset-path resolved)
-   * @param {object} [cfg]  architecture overrides for unusual checkpoints — the
+   * @param {object} [cfg]  architecture overrides for unusual checkpoints - the
    *        lllyasviel/sd-controlnet-* zoo needs none of them.
    * @param {number} [cfg.inChannels=4]          latent input channels
    * @param {number} [cfg.controlChannels=3]     control-image channels
@@ -135,7 +135,7 @@ class Pipeline {
 
   /**
    * Drop one registered ControlNet by index. Later indices SHIFT DOWN, so a
-   * stored index is only valid until the next removal — re-read
+   * stored index is only valid until the next removal - re-read
    * config().numControlNets after removing.
    * @param {number} index
    * @returns {undefined}
@@ -162,7 +162,7 @@ class Pipeline {
    * offline), replacing the loaded axes and zeroing every weight.
    *
    * With { merge: true } the file's axes are ADDED to those already loaded
-   * instead — a same-named axis is overwritten and its weight reset — so banks
+   * instead - a same-named axis is overwritten and its weight reset - so banks
    * of different provenance (a word-derived one, an SAE-discovered one) stack
    * without being concatenated offline. The dictionary's dim must match the
    * model's text encoder, and a merged file must agree with what is loaded, or
@@ -186,7 +186,7 @@ class Pipeline {
    *
    * Two forms:
    *   setControl(name, alpha)
-   *   setControl({ name: alpha, ... })  — non-numeric values are skipped
+   *   setControl({ name: alpha, ... })  - non-numeric values are skipped
    *
    * An unknown axis name throws. In the map form EVERY entry is attempted
    * first and the first failure is reported at the end, so one typo does not
@@ -199,7 +199,7 @@ class Pipeline {
   setControl(nameOrMap, alpha) {}
 
   /**
-   * Zero every axis weight. The loaded dictionary is kept — only the weights
+   * Zero every axis weight. The loaded dictionary is kept - only the weights
    * are cleared, so the rack's names survive for the UI.
    * @returns {undefined}
    */
@@ -212,7 +212,7 @@ class Pipeline {
   controlAxes() {}
 
   /**
-   * The stored direction and baked scale of one axis — introspection for
+   * The stored direction and baked scale of one axis - introspection for
    * explaining axes, e.g. cosine-decomposing a freshly minted search axis
    * against the dictionary's named directions. Throws on an unknown name.
    * @param {string} name
@@ -257,7 +257,7 @@ class Pipeline {
   setControlVector(name, dir, alpha, scale) {}
 
   /**
-   * Remove one axis by name, runtime or dictionary. No-op if unknown — so a
+   * Remove one axis by name, runtime or dictionary. No-op if unknown - so a
    * lab can drop a built search axis without reloading the bank.
    * @param {string} name
    * @returns {undefined}
@@ -279,7 +279,7 @@ class Pipeline {
 
   /**
    * The current stack's length in alpha units, what it may spend, and whether
-   * the next generation will hold it back — the numbers a stack meter is drawn
+   * the next generation will hold it back - the numbers a stack meter is drawn
    * from, with no render needed. `scale` is the factor every active axis will
    * be multiplied by (1.0 when in budget).
    * @returns {{norm: number, budget: number, clamped: boolean, scale: number}}
@@ -293,7 +293,7 @@ class Pipeline {
 
   /**
    * Encode a prompt to the (L, hidden) embeddings the denoiser cross-attends
-   * to — row 0 is BOS — downloaded to host FP32. This is the primitive control
+   * to - row 0 is BOS - downloaded to host FP32. This is the primitive control
    * directions are built from: everything setControlVector() takes lives in
    * this space. Requires loaded weights.
    * @param {string} prompt
@@ -305,8 +305,8 @@ class Pipeline {
 
   /**
    * Capture a reference identity and arm Sana's training-free
-   * reference-attention seam. Runs ONE full generation of `prompt` — the
-   * returned image IS the anchor, e.g. a neutral portrait — while recording the
+   * reference-attention seam. Runs ONE full generation of `prompt` - the
+   * returned image IS the anchor, e.g. a neutral portrait - while recording the
    * DiT's per-step linear-attention summaries. Every later generate()/prime()
    * then adds those summaries back, scaled by setIdentityWeight(), so the
    * subject stays the same person while the prompt and control axes drive pose
@@ -331,7 +331,7 @@ class Pipeline {
 
   /**
    * Injection strength for the armed anchor. 0 (the default) disables it even
-   * with an anchor set — a true no-op; ~1 holds identity faithfully; higher
+   * with an anchor set - a true no-op; ~1 holds identity faithfully; higher
    * over-anchors (identity locked, the edit damped). Takes effect on the next
    * generate()/prime(). Sana only.
    * @param {number} weight
@@ -371,7 +371,7 @@ class Pipeline {
 
   /**
    * The time embedding and AdaLN modulation the DiT would use at `timestep`
-   * (0..1000 scale) — the tensors krea2SetModDelta() offsets. Pair it with
+   * (0..1000 scale) - the tensors krea2SetModDelta() offsets. Pair it with
    * state.krea2StepTimestep() to build a delta for the step about to run.
    * @param {number} timestep
    * @returns {{temb: Tensor2D, mod: Tensor2D}}
@@ -388,7 +388,7 @@ class Pipeline {
   krea2TimeMod(timestep) {}
 
   /**
-   * Scale the text and image attention gates over a block range — the blunt
+   * Scale the text and image attention gates over a block range - the blunt
    * dial for "how much does the prompt still matter here".
    * @param {number} txtScale
    * @param {number} imgScale
@@ -410,7 +410,7 @@ class Pipeline {
 
   /**
    * Turn gate capture on or off. While on, every stepOnce() overwrites the
-   * single gate sink krea2Gates() reads — so read it right after the step you
+   * single gate sink krea2Gates() reads - so read it right after the step you
    * care about.
    * @param {boolean} enable
    * @returns {undefined}
@@ -442,7 +442,7 @@ class Pipeline {
 
   /**
    * Fuse raw taps into the (n_valid, krea2HiddenSize()) conditioning the DiT
-   * cross-attends to — the same space the control axes (setControl /
+   * cross-attends to - the same space the control axes (setControl /
    * setControlVector) apply in.
    * @param {Tensor2D} embeds
    * @param {Tensor2D} mask
@@ -453,7 +453,7 @@ class Pipeline {
   /**
    * Image-as-prompt: run an image through Krea 2's own Qwen3-VL vision tower
    * and get back the SAME raw-tap shape krea2EncodePromptTaps() produces for
-   * text — so an image and a phrase can be blended row-wise before priming.
+   * text - so an image and a phrase can be blended row-wise before priming.
    * Requires loaded weights.
    *
    * @param {Float32Array} pixels  FP32 CHW in [0,1], length exactly 3*H*W
@@ -472,7 +472,7 @@ class Pipeline {
 
   /**
    * Prime a step-wise generation from caller-supplied raw taps instead of a
-   * prompt string — the entry point for edited / blended / image-derived
+   * prompt string - the entry point for edited / blended / image-derived
    * conditioning. Returns an ordinary PipelineState (see docs/diffusion-api.js),
    * which retains this Pipeline.
    *
@@ -491,14 +491,14 @@ class Pipeline {
   // ── 7. Qwen-Image 2.1 research hooks ───────────────────────────────────────
   //
   // Every qwenImage21* method is Qwen-Image 2.1 only and throws a TypeError on
-  // any other model class (the krea2* block throws a plain Error instead —
+  // any other model class (the krea2* block throws a plain Error instead -
   // reaching for the wrong family's hooks is a type mistake, and this block is
   // new enough to say so properly).
   //
   // Shapes: qwenImage21HiddenSize() is the DiT hidden size (4096),
   // qwenImage21NumLayers() the depth (32), qwenImage21TextHiddenDim() the
   // Qwen3-VL-8B width a control direction must have (also 4096). Block ranges
-  // are HALF-OPEN [blockLo, blockHi) — unlike the krea2* block's inclusive
+  // are HALF-OPEN [blockLo, blockHi) - unlike the krea2* block's inclusive
   // ends, which is worth re-reading before porting a script across.
   //
   // Four facts about the model shape everything here.
@@ -508,7 +508,7 @@ class Pipeline {
   //     block range by building a second copy of that vector for the blocks
   //     inside it. The corollary for gate capture: with no hooks armed, every
   //     block's row is the same pair of constants. The capture reads back what
-  //     a mask or a scale actually did — it does not reveal per-block
+  //     a mask or a scale actually did - it does not reveal per-block
   //     structure, of which the architecture has none.
   //
   // (b) PREFIX and TARGET rows read DIFFERENT rows of that vector. Text tokens
@@ -520,8 +520,8 @@ class Pipeline {
   //         multipliers, are free to change mid-generation;
   //       * a 'prefix'/'both' delta, the attnTxt / mlpTxt multipliers, ANY gate
   //         mask, and edited text rows only apply on the step that EXTRACTS the
-  //         cache. The binding drops the live cache for you when one is armed —
-  //         and, symmetrically, when one is cleared — so the next step
+  //         cache. The binding drops the live cache for you when one is armed -
+  //         and, symmetrically, when one is cleared - so the next step
   //         re-extracts. That costs one full prefill, about +13% on the step;
   //         a pure image-side dial costs nothing.
   //
@@ -540,7 +540,7 @@ class Pipeline {
   //
   //         textRows + Math.floor(py / 16) * 32 + Math.floor(px / 16)
   //
-  //     textRows is typically 17-20 for a short prompt — read it from
+  //     textRows is typically 17-20 for a short prompt - read it from
   //     qwenImage21TextRows().rows rather than assuming it. A wrong-length mask
   //     (imgLen instead of textRows + imgLen) throws, naming the joint length
   //     and its split.
@@ -548,8 +548,8 @@ class Pipeline {
   //     A rowMask is the prefix-only analogue: one weight per PREFIX row, so
   //     its length is the cached prefix length, not the joint length.
   //
-  // (d) Anything that edits the text ROWS themselves — qwenImage21SetTextRows,
-  //     a setControl() / setControlVector() axis — has to land BEFORE prime().
+  // (d) Anything that edits the text ROWS themselves - qwenImage21SetTextRows,
+  //     a setControl() / setControlVector() axis - has to land BEFORE prime().
   //     After that the conditioning has been prepared and the prefix is what
   //     the cache holds; the hooks that still bite are the ones on this page.
   //
@@ -561,7 +561,7 @@ class Pipeline {
   //     re-applies an axis with a PER-STEP alpha during the denoise, by
   //     rebuilding the text rows from the primed conditioning each time the
   //     alpha moves. It is the one way to aim the strong surface more than
-  //     once, and it costs one re-extract per change of alpha — see the
+  //     once, and it costs one re-extract per change of alpha - see the
   //     schedule block below.
   //
   // A generation with no CFG (the reference default, guidanceScale 1.0) has one
@@ -572,7 +572,7 @@ class Pipeline {
    * Add `delta` to the shared modulation output for blocks [blockLo, blockHi),
    * on the row named by `target`. The vector is the pre-chunk
    * [scale1, gate1, scale2, gate2] layout qwenImage21TimeMod() reads back, and
-   * the delta lands BEFORE the gates' tanh — so a gate component saturates
+   * the delta lands BEFORE the gates' tanh - so a gate component saturates
    * rather than running away.
    *
    * @param {?Tensor2D} delta  (1, 4*qwenImage21HiddenSize()); null/undefined clears
@@ -583,7 +583,7 @@ class Pipeline {
    *
    * @example
    *   // Push the second (SwiGLU) sublayer's scale in the last third of the
-   *   // stack, target rows only — no re-extraction, so this is cheap to sweep.
+   *   // stack, target rows only - no re-extraction, so this is cheap to sweep.
    *   const H = pipe.qwenImage21HiddenSize();
    *   const t = st.qwenImage21StepTimestep();
    *   const { modTarget } = pipe.qwenImage21TimeMod(t);
@@ -597,14 +597,14 @@ class Pipeline {
 
   /**
    * The time embedding and modulation rows the DiT would use at `timestep`
-   * (0..1000 scale — the same value state.qwenImage21StepTimestep() returns).
+   * (0..1000 scale - the same value state.qwenImage21StepTimestep() returns).
    * No image forward. The mod rows are PRE-tanh: exactly the space
    * qwenImage21SetModDelta() adds into.
    *
    * `temb` is (2, hidden) with row 0 the sampled t and row 1 t = 0;
    * `modTarget` and `modPrefix` are the matching (1, 4*hidden) rows, split out
    * so nothing has to slice a flat buffer. `modPrefix` is timestep-independent
-   * — the same row at every step, which is the whole reason the prefix cache
+   * - the same row at every step, which is the whole reason the prefix cache
    * works.
    *
    * @param {number} timestep
@@ -624,7 +624,7 @@ class Pipeline {
    * This spelling is RANK-1 SUGAR over the four independent multipliers
    * qwenImage21SetGateScaleRows() sets: it stores attn*txt, attn*img, mlp*txt,
    * mlp*img, and the two calls are bit-identical. Reach for the rows form
-   * whenever only one side should move — see the note below it.
+   * whenever only one side should move - see the note below it.
    *
    * @param {number} attnScale
    * @param {number} mlpScale
@@ -648,7 +648,7 @@ class Pipeline {
    * All four at 1, or an empty range, clears.
    *
    * A product of an (attn, mlp) pair with a (txt, img) pair cannot say "the
-   * attention gate, on the image rows only" — the most useful dial on the
+   * attention gate, on the image rows only" - the most useful dial on the
    * model. Under qwenImage21SetGateScale() raising attnScale raises the
    * prefix's factor too, which invalidates the prefix KV cache (+13%/step). Only
    * attnTxt and mlpTxt are prefix-side here, so an attnImg sweep never
@@ -664,7 +664,7 @@ class Pipeline {
    *
    * @example
    *   // Sweep the attention gate on the image rows across the deep blocks,
-   *   // with the prefix cache untouched — so every value costs one step.
+   *   // with the prefix cache untouched - so every value costs one step.
    *   for (const s of [0.8, 0.9, 1.0, 1.1, 1.2]) {
    *     pipe.qwenImage21SetGateScaleRows(1.0, s, 1.0, 1.0, 16, 32);
    *     score(pipe.generate(prompt, { steps: 8, seed: 7n }));
@@ -675,12 +675,12 @@ class Pipeline {
   // The gate delta, and why it is not the same knob as qwenImage21SetModDelta.
   //
   // A mod delta's gate chunks land BEFORE the tanh, so its authority over a
-  // gate channel is tanh'(g) — and 74% of the `gate2` chunk's channels sit
+  // gate channel is tanh'(g) - and 74% of the `gate2` chunk's channels sit
   // where tanh'(g) < 0.05. The model's own largest modulation direction is
   // therefore exactly the one a pre-tanh dial cannot move: pushing on it
   // harder just saturates it further. A post-tanh delta has unit authority
   // over every channel instead, at the cost of leaving the (-1, 1) range the
-  // tanh guarantees — which is the point, since a gate above 1 is not
+  // tanh guarantees - which is the point, since a gate above 1 is not
   // otherwise reachable at all.
   //
   // It costs nothing per token. The delta is folded into the shared
@@ -688,7 +688,7 @@ class Pipeline {
   // kernel consumes the combined row exactly as it consumes the plain one.
 
   /**
-   * Add `delta` to the EFFECTIVE gate of blocks [blockLo, blockHi) — the value
+   * Add `delta` to the EFFECTIVE gate of blocks [blockLo, blockHi) - the value
    * that multiplies the residual, AFTER the tanh and after any
    * qwenImage21SetGateScale factor:
    *
@@ -710,7 +710,7 @@ class Pipeline {
    *   // Open the SwiGLU gate past what tanh can reach, deep blocks only.
    *   const H = pipe.qwenImage21HiddenSize();
    *   const d = { rows: 1, cols: 2 * H, data: new Float32Array(2 * H) };
-   *   d.data.fill(0.25, H, 2 * H);          // [attn | mlp] — mlp half only
+   *   d.data.fill(0.25, H, 2 * H);          // [attn | mlp] - mlp half only
    *   pipe.qwenImage21SetGateDelta(d, 24, 32);
    *   const img = st.decode();
    *   pipe.qwenImage21ClearGateDelta();
@@ -718,7 +718,7 @@ class Pipeline {
   qwenImage21SetGateDelta(delta, blockLo, blockHi, target) {}
 
   /**
-   * Clear the gate delta — sugar for passing null over an empty range.
+   * Clear the gate delta - sugar for passing null over an empty range.
    * @returns {undefined}
    */
   qwenImage21ClearGateDelta() {}
@@ -727,7 +727,7 @@ class Pipeline {
    * Per-token gate mask over blocks [blockLo, blockHi): the gated residual of
    * row r in the sublayer(s) `which` names is multiplied by mask[r], after the
    * tanh and after every gate scale. Zeroing a row removes that token's
-   * residual updates for the masked blocks — zeroing every row over a block
+   * residual updates for the masked blocks - zeroing every row over a block
    * range is exactly "delete these blocks".
    *
    * `which` selects the sublayer: 'both' (the default), 'attn' (gate1, the
@@ -739,7 +739,7 @@ class Pipeline {
    * retention from over 100% of its step-0 effect down to about 30%, so
    * "restyle this region at step 6" wants 'attn'.
    *
-   * The mask addresses the WHOLE joint sequence — text rows first, then image
+   * The mask addresses the WHOLE joint sequence - text rows first, then image
    * tokens row-major; see note (c) at the top of this section for the
    * pixel-to-row arithmetic. A mask whose length is not textRows + imgLen
    * THROWS on the next forward, naming the joint length and its split. It used
@@ -770,7 +770,7 @@ class Pipeline {
 
   /**
    * Add `delta` to the final adaptive scale the target rows pass through on
-   * the way to proj_out — one (1, hidden) knob on output magnitude.
+   * the way to proj_out - one (1, hidden) knob on output magnitude.
    * @param {?Tensor2D} delta  (1, qwenImage21HiddenSize()); null/undefined clears
    * @returns {undefined}
    */
@@ -795,13 +795,13 @@ class Pipeline {
   // overlapping bindings cost what one costs.
   //
   // Each qwenImage21Set* call is sugar for "replace the whole list with this
-  // one entry" — or, with a null tensor or an empty range (or all-1 scales),
+  // one entry" - or, with a null tensor or an empty range (or all-1 scales),
   // "clear the list". The Add* calls are what put two different edits, over
   // two different block ranges, live at the same time.
   //
   // Each qwenImage21Add* returns the new binding's index in its list, each
   // qwenImage21Clear* empties the list, and each qwenImage21*Count() reports
-  // its length — enough for a UI to keep its own rack in sync.
+  // its length - enough for a UI to keep its own rack in sync.
   //
   // The prefix/target rule is unchanged and is per binding: adding or
   // clearing a prefix-side binding (a 'prefix'/'both' delta, a txtScale != 1,
@@ -821,7 +821,7 @@ class Pipeline {
    *
    * @example
    *   // Soften the shallow blocks' attention while pushing the deep blocks'
-   *   // SwiGLU scale — two edits, two ranges, ONE generation. The single-slot
+   *   // SwiGLU scale - two edits, two ranges, ONE generation. The single-slot
    *   // API could not say this: the second Set* call erased the first.
    *   const H = pipe.qwenImage21HiddenSize();
    *   const d = { rows: 1, cols: 4 * H, data: new Float32Array(4 * H) };
@@ -860,7 +860,7 @@ class Pipeline {
   qwenImage21AddGateScale(attnScale, mlpScale, txtScale, imgScale, blockLo, blockHi) {}
 
   /**
-   * Append a gate-scale binding with the four multipliers set independently —
+   * Append a gate-scale binding with the four multipliers set independently -
    * the list form of qwenImage21SetGateScaleRows(), and the spelling to use
    * when only the image side should move. Multipliers covering the same block
    * multiply, per (sublayer, row set) pair.
@@ -876,7 +876,7 @@ class Pipeline {
   qwenImage21AddGateScaleRows(attnTxt, attnImg, mlpTxt, mlpImg, blockLo, blockHi) {}
 
   /**
-   * Drop every gate-scale binding — both spellings share one list.
+   * Drop every gate-scale binding - both spellings share one list.
    * @returns {undefined}
    */
   qwenImage21ClearGateScales() {}
@@ -912,7 +912,7 @@ class Pipeline {
    * row order, same `which` selector and same wrong-length throw as
    * qwenImage21SetGateMask().
    *
-   * Masks over the same blocks AND the same sublayer multiply element-wise —
+   * Masks over the same blocks AND the same sublayer multiply element-wise -
    * an intersection of what they keep, so a token zeroed by any one of them is
    * zeroed. An 'attn' mask and an 'mlp' mask over the same blocks are
    * independent of each other.
@@ -939,8 +939,8 @@ class Pipeline {
   /**
    * Append a prefix-KV scale binding over layers [layerLo, layerHi). Same
    * dial semantics and same optional per-row `rowMask` as
-   * qwenImage21ScalePrefixKv() below — idempotent, applied where the cached
-   * K/V are read — and scales covering the same layer multiply per layer.
+   * qwenImage21ScalePrefixKv() below - idempotent, applied where the cached
+   * K/V are read - and scales covering the same layer multiply per layer.
    *
    * @param {number} layerLo
    * @param {number} layerHi
@@ -962,7 +962,7 @@ class Pipeline {
 
   /**
    * Turn gate capture on or off. While on, every stepOnce() overwrites the
-   * single sink qwenImage21Gates() reads — so read it right after the step you
+   * single sink qwenImage21Gates() reads - so read it right after the step you
    * care about. See note (a) above for what the numbers can and cannot show.
    * @param {boolean} enable
    * @returns {undefined}
@@ -972,7 +972,7 @@ class Pipeline {
   /**
    * The captured gates from the most recent step: rows = qwenImage21NumLayers(),
    * cols = textRows + imgLen. Each entry is the mean EFFECTIVE attention gate
-   * that multiplied that row's residual — mean_d tanh(gate1)[d] times the row's
+   * that multiplied that row's residual - mean_d tanh(gate1)[d] times the row's
    * scale factor times its mask entry.
    * @returns {Tensor2D}
    */
@@ -981,7 +981,7 @@ class Pipeline {
   /**
    * The SwiGLU half of the same capture, in the same layout: rows =
    * qwenImage21NumLayers(), cols = textRows + imgLen, each entry the mean
-   * EFFECTIVE mlp gate that multiplied that row's SwiGLU residual — the
+   * EFFECTIVE mlp gate that multiplied that row's SwiGLU residual - the
    * gate2 chunk folded through every covering scale and post-tanh delta,
    * times the MLP composition of the armed masks.
    *
@@ -1001,7 +1001,7 @@ class Pipeline {
   qwenImage21NumLayers() {}
 
   /**
-   * @returns {number} the Qwen3-VL-8B hidden width (4096) — the dimension a
+   * @returns {number} the Qwen3-VL-8B hidden width (4096) - the dimension a
    * control dictionary or a setControlVector() direction must have for this
    * model.
    */
@@ -1011,8 +1011,8 @@ class Pipeline {
    * Encode a prompt into 2.1's raw text conditioning: the (n, 4096) Qwen3-VL-8B
    * hidden-state rows the DiT's txt_in consumes, an all-ones validity mask, and
    * the FULL chat-template token ids (system prefix included, so ids.length is
-   * embeds.rows + dropIdx). This is the space the control axes are minted in —
-   * encodeConditioning() returns the same `embeds` — and the tensor
+   * embeds.rows + dropIdx). This is the space the control axes are minted in -
+   * encodeConditioning() returns the same `embeds` - and the tensor
    * qwenImage21PrimeFromText() takes back. Requires loaded weights.
    *
    * @param {string} prompt
@@ -1045,7 +1045,7 @@ class Pipeline {
   //     hLat * wLat  ===  4 * slots
   //
   // and each `<|image_pad|>` slot stands for exactly four CONSECUTIVE latent
-  // tokens in the row-major flatten — four consecutive, not a 2x2 spatial
+  // tokens in the row-major flatten - four consecutive, not a 2x2 spatial
   // group. The library asserts the identity, so a mismatched resize fails
   // loudly instead of silently mis-aligning.
   //
@@ -1056,12 +1056,12 @@ class Pipeline {
   /**
    * The image-conditioned counterpart of qwenImage21EncodePrompt(): encode a
    * prompt together with its condition images, running the vision tower.
-   * `images` takes the same entries as GenerateOptions.conditionImages — a
+   * `images` takes the same entries as GenerateOptions.conditionImages - a
    * path string, {path}, or {pixels, width, height, channels} with planar CHW
    * floats in [0,1] and channels 3 or 4. At least one entry is required.
    * Requires loaded weights.
    *
-   * `embeds` is (nValid, 4096) with the condition-image rows INCLUDED — this
+   * `embeds` is (nValid, 4096) with the condition-image rows INCLUDED - this
    * is the pre-drop sequence, so it is the place to edit what the model saw.
    * `imagePadMask` is an Int32Array of length nValid holding 1 at a
    * condition-image row and 0 at a text row. `imageRuns` gives, per image in
@@ -1088,7 +1088,7 @@ class Pipeline {
 
   /**
    * Prime a step-wise generation from caller-supplied (n, 4096) rows instead of
-   * a prompt string — the entry point for edited, blended or externally-sourced
+   * a prompt string - the entry point for edited, blended or externally-sourced
    * conditioning. Returns an ordinary PipelineState (docs/diffusion-api.js),
    * which retains this Pipeline.
    *
@@ -1120,7 +1120,7 @@ class Pipeline {
 
   /**
    * prime() with condition images: returns an ordinary PipelineState the
-   * caller steps itself (stepOnce, the x̂0 preview, every hook in this block —
+   * caller steps itself (stepOnce, the x̂0 preview, every hook in this block -
    * all unchanged). `images` takes the same entries as
    * GenerateOptions.conditionImages and OVERRIDES any conditionImages inside
    * `opts`; at least one entry is required. With no explicit width/height in
@@ -1153,7 +1153,7 @@ class Pipeline {
   qwenImage21PrimeEdit(prompt, images, opts) {}
 
   /**
-   * The prepared (nValid, hidden) text rows of the most recent prime() — the
+   * The prepared (nValid, hidden) text rows of the most recent prime() - the
    * joint sequence's text half AFTER txt_in, one projection further in than
    * qwenImage21EncodePrompt()'s output.
    * @param {boolean} [uncond=false]  read the negative branch instead
@@ -1178,7 +1178,7 @@ class Pipeline {
    *
    *     txt_in( primedEmbeds + Σ_k alpha_k[s] * scale_k * dir_k )
    *
-   * where `primedEmbeds` is the conditioning prime() built — which already
+   * where `primedEmbeds` is the conditioning prime() built - which already
    * carries whatever setControl() asked for. So a schedule COMPOSES with the
    * static desk, and its own contribution does not depend on the desk's
    * value: a flat schedule at alpha A, with the axis at weight 0 at prime
@@ -1192,7 +1192,7 @@ class Pipeline {
    *
    * `nameOrDir` is either an axis name from the loaded control dictionary (or
    * a runtime axis registered with setControlVector) or a Float32Array
-   * direction of qwenImage21TextHiddenDim() floats — the diff-of-means axes a
+   * direction of qwenImage21TextHiddenDim() floats - the diff-of-means axes a
    * lab mints are in no bank, and the trailing `scale` carries their natural
    * unit. `alphaPerStep` is indexed by the ABSOLUTE step index, not by the
    * offset from `loStep`, so the curve and the window can be edited
@@ -1204,8 +1204,8 @@ class Pipeline {
    * so a step whose alpha MOVED pays one extra prefill; a step whose alpha sat
    * still pays nothing, and neither does an unscheduled generation. A flat
    * schedule therefore costs one re-extract for the whole run and a window
-   * costs two (entering and leaving). Armed prefix edits — gate scales, the
-   * prefix-KV dial — survive the re-extract exactly as they survive any
+   * costs two (entering and leaving). Armed prefix edits - gate scales, the
+   * prefix-KV dial - survive the re-extract exactly as they survive any
    * other, because they are applied where the cache is read.
    *
    * Only the POSITIVE branch is steered, matching setControl().
@@ -1219,7 +1219,7 @@ class Pipeline {
    *
    * @example
    *   // Let the prompt set the composition, then warm it up over the back
-   *   // half — the axis re-aimed, not a weaker copy of the step-0 one.
+   *   // half - the axis re-aimed, not a weaker copy of the step-0 one.
    *   const a = new Float32Array(steps);
    *   for (let i = steps >> 1; i < steps; i++) a[i] = 3.0;
    *   pipe.qwenImage21SetControlSchedule('color.warm', a);
@@ -1257,7 +1257,7 @@ class Pipeline {
   /**
    * Apply the armed schedules for `step` to `state` by hand. stepOnce() does
    * this itself, so this is only for a caller driving the denoiser out of band
-   * — or for pricing a re-extract, which is what its return value is for.
+   * - or for pricing a re-extract, which is what its return value is for.
    * @param {PipelineState} state
    * @param {number} [step=state.stepIndex]
    * @returns {boolean} true when the rows were rebuilt and the cache dropped
@@ -1267,7 +1267,7 @@ class Pipeline {
   /**
    * Attenuate the prefix KV for layers [layerLo, layerHi): the cached prefix
    * keys are multiplied by `kScale` and the values by `vScale`. This is the
-   * one prefix-side hook that needs NO re-extraction — after the extract step
+   * one prefix-side hook that needs NO re-extraction - after the extract step
    * the cache is what the image attends to, so scaling it steers generation at
    * zero cost, mid-denoise. Attenuating V alone fades the prefix's
    * contribution while leaving the attention pattern it induces intact; K
@@ -1278,24 +1278,24 @@ class Pipeline {
    * scale that is applied to the cached K/V where they are READ, on every
    * forward, so:
    *
-   *   * it is idempotent — calling it twice with 0.5 is the same as calling it
+   *   * it is idempotent - calling it twice with 0.5 is the same as calling it
    *     once, not 0.25 (compose ranges with qwenImage21AddPrefixKvScale());
    *   * generate() with a scale armed behaves like every other dial;
    *   * the scale SURVIVES a cache reset / re-extract, because it is a dial
    *     and not cache content;
-   *   * it needs no step to have run first — arm it before step 0.
+   *   * it needs no step to have run first - arm it before step 0.
    *
    * 1/1 over the full layer range clears it.
    *
-   * `rowMask`, when given, is a WEIGHT per PREFIX row — not a second
-   * multiplier — saying how much of kScale/vScale that row gets:
+   * `rowMask`, when given, is a WEIGHT per PREFIX row - not a second
+   * multiplier - saying how much of kScale/vScale that row gets:
    *
    *     k_row[r] = 1 + rowMask[r] * (kScale - 1)        (and likewise v)
    *
    * so all ones is exactly the broadcast (which is what "omitted = every row"
    * has to mean), all zeros is the identity, and anything between fades the
-   * scale in. That is per-token prompt weighting — the "(word:1.3)" every
-   * image UI ships — applied to the cached K/V the whole generation actually
+   * scale in. That is per-token prompt weighting - the "(word:1.3)" every
+   * image UI ships - applied to the cached K/V the whole generation actually
    * attends to, with no re-encode and no re-extract. Its length must be the
    * CACHED PREFIX length (not the joint length); a mismatch throws on the next
    * step.
@@ -1314,14 +1314,14 @@ class Pipeline {
    *
    * @example
    *   // Let the prompt set the composition, then fade it out for the detail
-   *   // steps — deep layers only.
+   *   // steps - deep layers only.
    *   for (let i = 0; i < steps; i++) {
    *     if (i === Math.floor(steps / 2)) pipe.qwenImage21ScalePrefixKv(16, 32, 1.0, 0.5);
    *     st.stepOnce();
    *   }
    *
    * @example
-   *   // "(volcano:1.4)" — weight two prompt tokens up, every layer, no
+   *   // "(volcano:1.4)" - weight two prompt tokens up, every layer, no
    *   // re-encode. Rows 0..dropIdx are the template's system prefix.
    *   const n = pipe.qwenImage21TextRows().rows;
    *   const w = { rows: 1, cols: n, data: new Float32Array(n) };
@@ -1343,7 +1343,7 @@ class Pipeline {
   // The extracted prefix IS the conditioning as far as every step after the
   // first is concerned. Saving one and blending another towards it is a
   // prompt crossfade that happens BELOW the text encoder entirely: no
-  // re-encoding, no vision tower, no txt_in — just a lerp over cached K/V that
+  // re-encoding, no vision tower, no txt_in - just a lerp over cached K/V that
   // takes effect on the very next step.
   //
   // Slots hold real VRAM (a full per-layer K/V pair each), so there are
@@ -1352,7 +1352,7 @@ class Pipeline {
 
   /**
    * Deep-copy the LIVE extracted prefix K/V into slot `slot`. Requires the
-   * prefix to have been extracted — run at least one step after priming.
+   * prefix to have been extracted - run at least one step after priming.
    *
    * @param {number} slot  0 .. qwenImage21PrefixSlots() - 1
    * @returns {undefined}
@@ -1365,8 +1365,8 @@ class Pipeline {
    *     k = (1 - alpha) * k + alpha * saved.k        (and likewise v)
    *
    * alpha 0 is a no-op and 1 replaces the live prefix wholesale. Both caches
-   * must describe the same LAYOUT — same prefix length, same target grid, same
-   * layer count — which in practice means two prompts that tokenize to the
+   * must describe the same LAYOUT - same prefix length, same target grid, same
+   * layer count - which in practice means two prompts that tokenize to the
    * same length; a mismatch throws. Takes effect on the very next step, with
    * no re-extraction.
    *
@@ -1398,7 +1398,7 @@ class Pipeline {
   qwenImage21PrefixSlots() {}
 
   /**
-   * Whether slot `slot` holds a saved prefix — what a slot picker greys out,
+   * Whether slot `slot` holds a saved prefix - what a slot picker greys out,
    * and the check to make before blending towards one.
    * @param {number} slot
    * @returns {boolean}
@@ -1419,7 +1419,7 @@ class Pipeline {
   qwenImage21EncodeImage(pixels, H, W) {}
 
   /**
-   * Decode a pipeline-scale latent, alpha dropped — the same canvas-ready shape
+   * Decode a pipeline-scale latent, alpha dropped - the same canvas-ready shape
    * PipelineState.decode() returns.
    * @param {Tensor2D} latent  holds 64*hLat*wLat floats
    * @param {number} hLat
@@ -1432,8 +1432,8 @@ class Pipeline {
   /**
    * Free the Qwen3-VL-8B text backbone. It is ~8.5 GiB and completely idle from
    * prime() onwards, so releasing it is what buys a BF16 DiT or a bigger canvas
-   * on a 24 GB card. An already-primed PipelineState keeps stepping — its
-   * conditioning is encoded and the prefix cache is downstream of it — but
+   * on a 24 GB card. An already-primed PipelineState keeps stepping - its
+   * conditioning is encoded and the prefix cache is downstream of it - but
    * qwenImage21EncodePrompt() and encodeConditioning() throw until the encoder
    * is reloaded, and so does prime() / generate() for any prompt the memo
    * below has not already seen. Safe to call twice.
@@ -1484,8 +1484,8 @@ class Pipeline {
 
 /**
  * Standalone KL-VAE handle: the SD/Flux-family autoencoder on its own, without
- * a diffusion pipeline around it. Useful for latent-space tools — encode an
- * image, edit the latent, decode it back — and for feeding hand-built latents
+ * a diffusion pipeline around it. Useful for latent-space tools - encode an
+ * image, edit the latent, decode it back - and for feeding hand-built latents
  * to decode().
  *
  * Constructible: `new bro.diffusion.VAE()` (also the global `VAE`). It builds
@@ -1499,7 +1499,7 @@ class VAE {
 
   /**
    * Load decoder weights from a safetensors checkpoint under `prefix`, then
-   * TRY the matching encoder prefix — "encoder." normally, or
+   * TRY the matching encoder prefix - "encoder." normally, or
    * "first_stage_model.encoder." when prefix is "first_stage_model.decoder.".
    * A checkpoint with no encoder subtree still loads: the encoder simply stays
    * unusable and encode() throws.
@@ -1519,7 +1519,7 @@ class VAE {
    * when nothing supplies them, must be positive, and the buffer must hold at
    * least in_channels * height * width values.
    *
-   * Unlike PipelineState.decode() this has no includeFp32 option — the result
+   * Unlike PipelineState.decode() this has no includeFp32 option - the result
    * is always { width, height, data }.
    *
    * @param {Float32Array|{data: Float32Array, width?: number, height?: number}} latent
@@ -1548,7 +1548,7 @@ class VAE {
 
 // ── 4. Attention trace and steering ──────────────────────────────────────────
 //
-// PipelineState.stepOnce(ctrl) is the seam — its signature is documented in
+// PipelineState.stepOnce(ctrl) is the seam - its signature is documented in
 // docs/diffusion-api.js. Two things it can do:
 //
 //   { trace: true }     capture, for every cross-attention block, the
@@ -1559,8 +1559,8 @@ class VAE {
 //
 //   { attnBias: [...] } add a per-layer (Lq, Lk) bias to the attention scores
 //                       BEFORE the softmax. The array's length must equal
-//                       pipe.numXAttnBlocks() exactly — a mismatch throws
-//                       RangeError naming both numbers — and each entry is
+//                       pipe.numXAttnBlocks() exactly - a mismatch throws
+//                       RangeError naming both numbers - and each entry is
 //                       either null (no bias for that layer) or
 //                       { data, Lq, Lk } with data.length === Lq*Lk (TypeError
 //                       otherwise). Supplying attnBias forces trace mode on
@@ -1584,7 +1584,7 @@ class VAE {
 //   // row-major latent cell, so q = row * sqrt(Lq) + col for a square latent).
 //
 // Branch and score: clone before a biased step, run both, and keep the better
-// one — this is why clone() is one latent copy and shares the conditioning.
+// one - this is why clone() is one latent copy and shares the conditioning.
 //
 //   const alt = st.clone();
 //   st.stepOnce();                       // the plain branch
@@ -1592,7 +1592,7 @@ class VAE {
 //   const keep = score(st.decode()) >= score(alt.decode()) ? st : alt;
 //
 // On a flow-match model, pipe.sigmas() turns a single step into a free x̂0
-// preview, so a branch can be scored after ONE step instead of a full run —
+// preview, so a branch can be scored after ONE step instead of a full run -
 // see the sigmas() entry in docs/diffusion-api.js.
 //
 // =============================================================================

@@ -14,10 +14,10 @@
 // the forwarded rig statics `specFromFile`, `detectHumanoid`,
 // `detectLandmarks`, `detectQuadruped`, `missingLandmarks`, `fitSkeleton`,
 // `autoRig`, `computeWeights` and `transferWeights`. Every one of those classes is also a real
-// global, and the statics NOT forwarded onto `bro.rigging` — `Rig.spec`,
-// `Rig.specFromJSON`, `Rig.generateLocomotionCycle` — are reachable on the
+// global, and the statics NOT forwarded onto `bro.rigging` - `Rig.spec`,
+// `Rig.specFromJSON`, `Rig.generateLocomotionCycle` - are reachable on the
 // global `Rig` / `RigSpec` / `SkeletonRig` constructor. `VoxelChunk` is
-// mounted here too but has nothing to do with rigging — it is documented with
+// mounted here too but has nothing to do with rigging - it is documented with
 // the other voxel entry points in docs/mesh-io-api.js.
 //
 // Conventions
@@ -122,7 +122,7 @@
 
 /**
  * Per-vertex bone influences plus the inverse-bind matrices. Exactly four
- * influences per vertex, always — `maxWeights` is a constant 4.
+ * influences per vertex, always - `maxWeights` is a constant 4.
  */
 class SkinData {
 
@@ -175,7 +175,7 @@ class SkinData {
 
   /**
    * Project weights from `sourceMesh` / `sourceSkin` onto `targetMesh` by
-   * closest-point interpolation — how you re-rig a retopologised or swapped
+   * closest-point interpolation - how you re-rig a retopologised or swapped
    * garment against a skeleton that already works. The same Skeleton applies
    * to the result. `Rig.transferWeights` is the same function.
    *
@@ -211,7 +211,7 @@ class SkinData {
 
 /**
  * One bone. `skeleton.bones` hands these out; each is a COPY of the skeleton's
- * bone, so mutating one does not edit the skeleton — rebuild the Skeleton from
+ * bone, so mutating one does not edit the skeleton - rebuild the Skeleton from
  * a bone array if you need to change the hierarchy.
  */
 class Joint {
@@ -285,7 +285,7 @@ class Skeleton {
   findBone(name) {}
 
   /**
-   *  The first bone whose name ENDS with `suffix` — how you find "…:Hand_L"
+   *  The first bone whose name ENDS with `suffix` - how you find "…:Hand_L"
    *  across Mixamo's and Rigify's different prefixes.
    * @param {string} suffix
    * @returns {number} bone index, or -1
@@ -306,7 +306,7 @@ class Skeleton {
   addSocket(socket, boneIndex, offset) {}
 
   /**
-   * Append the standard attachment sockets — hands, feet, head, spine — for a
+   * Append the standard attachment sockets - hands, feet, head, spine - for a
    * Rigify- or Mixamo-named skeleton, matching the `ORG-`, `DEF-`, bare and
    * `mixamorig:` bone spellings. Returns how many were added, so 0 means none
    * of the expected bone names were found.
@@ -365,7 +365,7 @@ class Pose {
   computeWorldMatrices(skeleton) {}
 
   /**
-   *  World x inverseBind per bone — what `mesh.applySkinning` wants.
+   *  World x inverseBind per bone - what `mesh.applySkinning` wants.
    * @param {Skeleton} skeleton
    * @returns {Float32Array}
    */
@@ -383,7 +383,7 @@ class Pose {
   clone() {}
 
   /**
-   *  Blend `b` into `a` IN PLACE — lerp T and S, slerp R — and return `a`.
+   *  Blend `b` into `a` IN PLACE - lerp T and S, slerp R - and return `a`.
    *  `mask` is a Uint8Array of length boneCount; 1 enables the blend on that
    *  bone.
    * @param {Pose} a @param {Pose} b @param {number} weight @param {Uint8Array} [mask]
@@ -567,7 +567,7 @@ class SkeletonRig {
 }
 
 /**
- *  A built-in spec by name — 'humanoid' or 'quadruped'. Global `Rig` only; not
+ *  A built-in spec by name - 'humanoid' or 'quadruped'. Global `Rig` only; not
  *  forwarded onto `bro.rigging`.
  * @param {string} name
  * @returns {SkeletonRig}
@@ -601,7 +601,7 @@ Rig.detectLandmarks = function(mesh) {};
 Rig.detectQuadruped = function(mesh) {};
 
 /**
- *  Which of the spec's landmarks the supplied set is missing — check this
+ *  Which of the spec's landmarks the supplied set is missing - check this
  *  before `fitSkeleton` rather than debugging a bent skeleton afterwards.
  * @param {SkeletonRig} spec @param {Landmarks|Object} landmarks
  * @returns {Array<string>}
@@ -619,7 +619,7 @@ Rig.fitSkeleton = function(spec, landmarks, mesh) {};
  * Detect, fit and weight in one call. Two argument shapes:
  * `(mesh, spec, landmarks, opts?)`, or `(mesh, opts?)` with the spec and
  * landmarks inside the options. Landmarks are detected automatically when not
- * supplied — quadruped detection when the spec is named 'quadruped',
+ * supplied - quadruped detection when the spec is named 'quadruped',
  * humanoid otherwise.
  *
  * Each per-method block (`voxel`, `boneHeat`, `bbw`) is read independently,
@@ -706,7 +706,7 @@ Rig.transferWeights = function(targetMesh, sourceMesh, sourceSkin, maxDistance) 
 
 /**
  *  Deform the mesh in place by `skin` and a flat array of column-major 4x4
- *  skinning matrices — exactly what `pose.computeSkinningMatrices()` returns.
+ *  skinning matrices - exactly what `pose.computeSkinningMatrices()` returns.
  *  The inverse binds are already in those matrices; the skin's own
  *  `inverseBindMatrices` are not applied again (so passing
  *  `computeWorldMatrices()` instead is wrong for any bone whose bind is not

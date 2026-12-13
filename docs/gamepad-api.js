@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * Gamepad API — W3C Controller Input and Dual-Motor Rumble Haptics
+ * Gamepad API - W3C Controller Input and Dual-Motor Rumble Haptics
  * =============================================================================
  *
  * Implements the W3C Gamepad API for polling game controller hardware,

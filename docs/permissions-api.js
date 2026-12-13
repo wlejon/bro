@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.permissions — Every App's Grants, for the Desktop Shell
+ * bro.permissions - Every App's Grants, for the Desktop Shell
  * =============================================================================
  *
  * The grant store (docs/apps.md, Permissions) seen and changed from script:

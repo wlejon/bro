@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * Intl (ECMA-402) — Internationalization and Formatting Suite
+ * Intl (ECMA-402) - Internationalization and Formatting Suite
  * =============================================================================
  *
  * Implements standard ECMA-402 internationalization constructors and helpers:

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * HTMLAppViewElement (<appview>) — Another App, Running Inline
+ * HTMLAppViewElement (<appview>) - Another App, Running Inline
  * =============================================================================
  *
  * `<appview src="dir">` runs the folder app at `dir` inside this page, the way

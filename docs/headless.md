@@ -54,7 +54,7 @@ These are the test harness, the developer driving the app, not the app's own act
 | `flush()` | Force layout recalculation (called automatically after `advanceTime`). Image decodes run off the page thread ([image-api.js](image-api.js)) as in a window: a flush settles the loads whose decodes have finished (natural size, `complete`, the `load` event queued as a task) and a frame paints the gap for the rest, so after `img.src = p` wait for `load`, `waitForImages()` or `perf.settle()` (its `images` kind) before using the image. A capture (`screenshot`, `getPixel`, `frameImage`) waits for the pictures it paints. `advanceTime`'s own per-step flushes leave the 3D scenes' render pending: it is drawn when the clock moves on (the next step), by a capture, or before a read of what a render drew (`perf.gpuFrameMs()`, `plantStats()`, `grassStats()`), so `advanceTime(50); frameImage()` draws the scene once, for the frame captured, not four times. A `flush()` you call draws them at once: after `advanceTime` it is a second render of the same frame, so leave it out of a loop that captures. |
 | `waitForImages(timeoutMs?)` | Wait (at most `timeoutMs`, default 10 s) for the image decodes in flight and settle them as the frame after they finish does: natural size, `complete`, the `load` / `error` event queued as a task, `decode()` and `createImageBitmap` promises; then lay out. Returns true when none is left decoding. The clock does not move. |
 | `assert(condition, message?)` | Throw if condition is falsy. Failed assertions produce a nonzero exit code. |
-| `skipTest(reason)` | This environment cannot test the script's subject (weights absent, platform-specific subsystem unavailable): the run exits 77, which `tests/run_tests.sh` reports as SKIP — never as a pass. Something that also failed still fails the run. The script keeps running, so do nothing further after it. |
+| `skipTest(reason)` | This environment cannot test the script's subject (weights absent, platform-specific subsystem unavailable): the run exits 77, which `tests/run_tests.sh` reports as SKIP, never as a pass. Something that also failed still fails the run. The script keeps running, so do nothing further after it. |
 | `missingGpuContext(kind)` | Call when `getContext('webgl2')` / `getContext('scene')` / `getContext('kernel')` returned null (or `bro.kernel.gpu` is false): records a test failure and logs the missing context. |
 | `writeFile(path, data)` | Write `data` to `path` and return the byte count. A string is written as UTF-8; an `ArrayBuffer` or TypedArray is written verbatim (a view writes only its own range, not the whole buffer). Missing parent directories are created, like `screenshot()`. Throws on anything else object-shaped, and on an open/write failure, naming the path. Headless-only, so a bake/export tool can drop an asset next to its test; a shipped app gets no filesystem write from this. |
 
@@ -130,13 +130,13 @@ gamepad/`"action"` stream on the main window (see
 | `paste(text)` | Simulate paste on focused element with the given text (dispatches paste event, inserts into input/textarea) |
 | `copy()` | Simulate copy on focused element (dispatches copy event, returns the selected text, a collapsed caret copies nothing) |
 | `cut()` | Simulate cut on focused element (dispatches cut event, removes the selected range, returns the cut text) |
-| `dropFiles(x, y, paths [, windowId])` | Simulate file drop at coordinates. `paths` is an array of file path strings (a bare string is accepted for one file). Dispatches dragenter → dragover → drop **once** for the whole gesture, with a real `File` for every path in `dataTransfer.files` (see docs/file-api.js) — matching a real multi-file drop, which SDL delivers as one `DROP_BEGIN`…`DROP_COMPLETE` group. |
+| `dropFiles(x, y, paths [, windowId])` | Simulate file drop at coordinates. `paths` is an array of file path strings (a bare string is accepted for one file). Dispatches dragenter → dragover → drop **once** for the whole gesture, with a real `File` for every path in `dataTransfer.files` (see docs/file-api.js), matching a real multi-file drop, which SDL delivers as one `DROP_BEGIN`…`DROP_COMPLETE` group. |
 | `dropText(x, y, text [, windowId])` | Simulate text drop at coordinates. Dispatches dragenter → dragover → drop with text data. |
 | `setPickedFiles(paths)` | What the next `<input type=file>` click picks (a path string or an array of them). There is no native picker with no user present, so queue the choice and click the input as a user would; the click consumes it, and a click with nothing queued is a cancelled pick. See docs/file-api.js. The native file dialogs (docs/dialogs-api.js) take from the same queue; with nothing queued an open or folder dialog is a cancelled pick, while a save dialog accepts its default name unless `setDialogAnswer(false)` was called. |
 | `lastFileDialogFilter()` | The filter string the last open/save file dialog was asked for, shown or not: `"Accepted files\|wav;mp3;..."` for an `<input accept>` click, `""` for none. How a test checks what a picker would offer. |
 | `openedApps([{ clear }])` | What `bro.app.open` was asked to start: `[{ id, dir, from, command, args, cwd, spawned }]`, oldest first. Headless resolves the id and builds the command line but starts nothing (`spawned: false`). `{ clear: true }` also forgets them. See docs/app-api.js. |
 | `notifications([{ clear }])` | The desktop notifications the page posted (`new Notification`, `bro.window.notify`), recorded and not shown: `[{ id, title, body, icon, silent, timeout, replacesId, appId, appName, via, actions, payload }]` (`via` is `"headless"`; `actions` is `[{ action, title }]`). `{ clear: true }` also forgets them. See docs/sys-api.js. |
-| `clickNotification(id, action?)` | The user clicking notification `id` (from `notifications()`), or its `action` button: delivered at the next frame as a desktop click is — the window raised, `click` on the Notification or `notificationclick` on window. False for an id never posted. A launch from a click is `bro-headless <app> --notification <args>` (the args the desktop would pass). |
+| `clickNotification(id, action?)` | The user clicking notification `id` (from `notifications()`), or its `action` button: delivered at the next frame as a desktop click is (the window raised, `click` on the Notification or `notificationclick` on window). False for an id never posted. A launch from a click is `bro-headless <app> --notification <args>` (the args the desktop would pass). |
 | `dismissNotification(id)` | The user dismissing it: `close`, else window's `notificationclose`. |
 | `notificationResponse(appDir, args, action?, close?)` | A click (with `close`, a dismissal) the desktop delivered to this process for a notification the app at `appDir` posted, `args` its activation text, as the macOS delegate hands it over (every bro app is one bundle there): `"queued"` when it is this app's (or names none), `"launched"` when another app was started for it (`openedApps()`, `from: "notification"`, `bro --notification <args> <dir>`), `"dropped"` otherwise. |
 | `notificationActivations([{ clear }])` | What reached the page: `[{ type, id, action, payload, earlierRun, raised }]` (`type` is `"click"` or `"close"`; `raised` when a click raised the window). |
@@ -306,7 +306,7 @@ DOM update actually pays for, and the two a screenshot can't show you.
 | `perf.threadCpuMs()` | The main thread's own CPU time in milliseconds (fine-grained: `CLOCK_THREAD_CPUTIME_ID`, or the thread's cycle count over the TSC rate on Windows). Use it to bound the engine's own work in a test that must hold on a loaded machine: wall time also counts the time other processes had the core, CPU time does not. It does not count waiting (on a lock, the GPU, a sleep). |
 | `perf.reset()` | Zero the counters. |
 | `perf.stats()` | The counters since the last reset (CPU style/layout only). |
-| `perf.gpuFrameMs()` | **Real GPU milliseconds** for the last `flush()`'s 3D scene render, from Vulkan timestamp queries written at the start and end of each scene's render (summed over the page's scenes). Blocking: it waits for that render's submission, so each call returns an isolated per-frame GPU cost. `perf.gpuFrameMs({ wait: false })` waits for nothing: it returns the oldest render that has finished and was not read yet (the previous answer when none has), so a loop reading it every frame reads each render once, a frame or so behind, and its frames overlap the GPU's as a window's do. This is the number to trust for 3D/render perf — wall-clock around `flush()` returns *before* the GPU runs the draws and so measures nothing. Returns `-1` for a 2D-only page or before the first scene flush. A GPU kept busy frame after frame can slow down after a minute or so (a laptop or APU's sustained power limit: on halo the same frames ran 2 to 4 times as long), so a long trace should let the GPU rest between frames (`wallSleep`, about twice the frame's time). |
+| `perf.gpuFrameMs()` | **Real GPU milliseconds** for the last `flush()`'s 3D scene render, from Vulkan timestamp queries written at the start and end of each scene's render (summed over the page's scenes). Blocking: it waits for that render's submission, so each call returns an isolated per-frame GPU cost. `perf.gpuFrameMs({ wait: false })` waits for nothing: it returns the oldest render that has finished and was not read yet (the previous answer when none has), so a loop reading it every frame reads each render once, a frame or so behind, and its frames overlap the GPU's as a window's do. This is the number to trust for 3D/render perf; wall-clock around `flush()` returns *before* the GPU runs the draws and so measures nothing. Returns `-1` for a 2D-only page or before the first scene flush. A GPU kept busy frame after frame can slow down after a minute or so (a laptop or APU's sustained power limit: on halo the same frames ran 2 to 4 times as long), so a long trace should let the GPU rest between frames (`wallSleep`, about twice the frame's time). |
 | `perf.gpuPasses()` | The last timed 3D scene render's GPU milliseconds pass by pass, `{ name: ms, ..., compute: {...} }` (below). The first call turns the per-pass timestamps on and returns `{}`. |
 | `perf.drawCounts()` | What the camera was sent in the last 3D scene render, draw by draw, the most triangles first: `[{ name, level, instances, each, triangles, translucent }]`, `instances` those left after the GPU's own frustum and occlusion culling, `each` one's triangles, `level` the node's level of detail (the finest 0). The first call turns the counting on and returns `[]`; waits for the render it reads. Shadow pages, volumes and voxel worlds are not in it, and a big static mesh counts whole though only its chunks in view are drawn. Triangles far past the pixels they cover are where a pass whose time hardly falls with the resolution goes. |
 | `perf.pendingWork()` | The 3D scenes' settle state: what they still build or converge for the current view, one string a kind of work (`["pipelines: 3 building", "exposure: 0.42 EV from its meter"]`), `[]` once settled. See "Settling a scene" below. |
@@ -319,7 +319,7 @@ DOM update actually pays for, and the two a screenshot can't show you.
 | `perf.useShaderSet('a' \| 'b')` | The set the scenes draw with from now on. |
 | `perf.compareShaders({ b: dir, frames: 60, warm: 4, held: true })` | Sets A and B measured on the same view, frame by frame in pairs: each set's frame and pass GPU ms, and B's difference from A with its spread. Below. |
 
-Measuring GPU frame cost — drive the camera directly (suppress the app's rAF so it can't clobber it), `flush()`, and read `perf.gpuFrameMs()` each frame; each read serializes on that frame's query, so summing gives a clean average:
+Measuring GPU frame cost: drive the camera directly (suppress the app's rAF so it can't clobber it), `flush()`, and read `perf.gpuFrameMs()` each frame; each read serializes on that frame's query, so summing gives a clean average:
 
 ```js
 window.requestAnimationFrame = () => 0;        // stop the app driving the camera
@@ -623,13 +623,13 @@ bash tests/run_tests.sh events   # filter by substring
 
 Each test is a self-contained JS file that manipulates the DOM and uses `assert()` to verify behavior. The runner discovers all `tests/*/test_*.js` files, runs each against the minimal `tests/test_app/` HTML page, and reports pass/fail with a summary.
 
-What a headless run never touches — the windowed frame loop, the raster thread, swapchains and the presenters of real windows (the main one and `bro.window.open()` ones) — is covered by the **windowed self-tests**: each `tests/windowed/<app>/` is an app the runner opens with the windowed `bro` on SDL's offscreen video driver (a Vulkan surface via `VK_EXT_headless_surface`, no display needed), with `BRO_CAPTURE_PRESENTS=1` so every presented swapchain image is also read back. The app checks pixels with `presentedFrame([windowHandle])` (an ImageData of what the main window, or that secondary window, last presented; `null` without the capture) and `assert()`, then `window.close()`; a failed assert exits 1, `skipTest()` 77, as in headless. bro logs to `bro.log` in its working directory, which the runner reads back.
+What a headless run never touches (the windowed frame loop, the raster thread, swapchains and the presenters of real windows, both the main one and `bro.window.open()` ones) is covered by the **windowed self-tests**: each `tests/windowed/<app>/` is an app the runner opens with the windowed `bro` on SDL's offscreen video driver (a Vulkan surface via `VK_EXT_headless_surface`, no display needed), with `BRO_CAPTURE_PRESENTS=1` so every presented swapchain image is also read back. The app checks pixels with `presentedFrame([windowHandle])` (an ImageData of what the main window, or that secondary window, last presented; `null` without the capture) and `assert()`, then `window.close()`; a failed assert exits 1, `skipTest()` 77, as in headless. bro logs to `bro.log` in its working directory, which the runner reads back.
 
 ### Writing tests
 
 Tests run against `tests/test_app/` which provides a minimal HTML page with a `<div id="root">` and a reset stylesheet (`* { margin: 0; box-sizing: border-box }`). Tests create DOM elements dynamically, use `flush()` to trigger layout, and `assert()` to verify:
 
-`flush()` is about the *frame* — painting, observers, events, sub-documents. Measurement does not need it: reading `getBoundingClientRect()`, `offsetWidth`, `getComputedStyle()` and the rest lays the document out first, so an element built and measured in the same turn measures correctly. Anything that waits on a frame — a screenshot, a hit test, a ResizeObserver callback — still needs the flush.
+`flush()` is about the *frame*: painting, observers, events, sub-documents. Measurement does not need it: reading `getBoundingClientRect()`, `offsetWidth`, `getComputedStyle()` and the rest lays the document out first, so an element built and measured in the same turn measures correctly. Anything that waits on a frame (a screenshot, a hit test, a ResizeObserver callback) still needs the flush.
 
 ```js
 // tests/dom/test_example.js
@@ -762,9 +762,9 @@ buffer's own bytes (RGBA8 as RGBA/`UNSIGNED_BYTE`, RGBA32F as RGBA/`FLOAT`,
 packs on the CPU. Into client memory, a read of the buffer's own bytes is a
 plain row copy of the readback, with no per-texel conversion.
 
-**Asynchronous readback.** The WebGL 2 pattern — `readPixels` into a pack
-buffer (or a GPU write by transform feedback), `fenceSync`, poll
-`clientWaitSync(sync, 0, 0)` on later frames, then `getBufferSubData` — never
+**Asynchronous readback.** The WebGL 2 pattern (`readPixels` into a pack
+buffer or a GPU write by transform feedback, `fenceSync`, poll
+`clientWaitSync(sync, 0, 0)` on later frames, then `getBufferSubData`) never
 blocks: `fenceSync` copies what the GPU wrote into a buffer hinted
 `*_READ` (or one `getBufferSubData` has read GPU writes from before) out to
 host memory ahead of the fence, so once the fence has signalled the read is a
@@ -854,12 +854,12 @@ stage stores the varyings itself, so capture works with or without
 
 **Context loss.** `WEBGL_lose_context` loses and restores the context:
 while lost every call is a no-op answering what the WebGL spec says a lost
-context answers — null for objects and queries (`create*`, `getParameter`,
+context answers (null for objects and queries (`create*`, `getParameter`,
 `getShaderParameter`, `getContextAttributes`, `getSupportedExtensions`,
 `getExtension`, ...), false for the `is*` predicates and `isEnabled`, -1
 from `getAttribLocation` / `getFragDataLocation`, `WAIT_FAILED` from
-`clientWaitSync`, `FRAMEBUFFER_UNSUPPORTED` from `checkFramebufferStatus`
-— `getError` reports `CONTEXT_LOST_WEBGL` once, and `webglcontextlost` fires
+`clientWaitSync`, `FRAMEBUFFER_UNSUPPORTED` from `checkFramebufferStatus`),
+`getError` reports `CONTEXT_LOST_WEBGL` once, and `webglcontextlost` fires
 at the canvas a task later; a page that cancels it may `restoreContext()`,
 after which `webglcontextrestored` fires and the context starts over with
 default state and none of its old objects. A real Vulkan device loss is not
@@ -899,7 +899,7 @@ still composites its alpha, and `preserveDrawingBuffer: false` preserves.
 `toDataURL` on a WebGL canvas encodes premultiplied bytes, and a WebGL canvas
 is not a `texImage2D` source (`INVALID_VALUE`).
 
-#### `BRO_buffer_map` — direct access to buffer storage
+#### `BRO_buffer_map`: direct access to buffer storage
 
 Not a WebGL extension. WebGL cannot expose `glMapBufferRange`, because doing so
 means handing a web page a raw pointer into driver memory; bro is not a browser
@@ -937,9 +937,9 @@ gl.unmapBuffer(gl.ARRAY_BUFFER);               // `ab` is detached here
 - `flushMappedBufferRange(target, offset, length)` for `MAP_FLUSH_EXPLICIT_BIT`
   mappings; `offset` is relative to the mapped range.
 
-**The returned `ArrayBuffer` is detached when the mapping ends** —
-`unmapBuffer`, `bufferData` on the buffer (which unmaps it, as in ES 3.0),
-`deleteBuffer` or context loss — so keep typed-array views inside the
+**The returned `ArrayBuffer` is detached when the mapping ends**
+(`unmapBuffer`, `bufferData` on the buffer, which unmaps it as in ES 3.0,
+`deleteBuffer`, or context loss), so keep typed-array views inside the
 map/unmap pair. Mappings are tracked per buffer object, so rebinding the
 target mid-mapping is harmless.
 

@@ -26,7 +26,7 @@
  * @typedef {Object} KokoroSynthesizeOptions
  * @property {number} [speed=1]
  * @property {boolean} [trace=false] Attach `stages` to the result.
- * @property {Function} [onDone] `onDone(result, { cancelled, error? })` — the
+ * @property {Function} [onDone] `onDone(result, { cancelled, error? })` - the
  *   async forms (`bro.tts.synthesize(kokoro, …)`, `session.synthesize`).
  */
 
@@ -221,7 +221,7 @@
  * One observation per diffusion step, delivered on the JS thread through
  * `opts.onStep`. `tokens` is the grid so far (`config.maskId` where still
  * masked), `scores` this step's unmask scores, `confidence` this step's raw
- * model confidence — all three `numCodebooks * numFrames` laid out
+ * model confidence - all three `numCodebooks * numFrames` laid out
  * `[q * numFrames + t]`. The copies are made only when `onStep` is set.
  *
  * `scores` and `confidence` are not the same signal:
@@ -638,8 +638,8 @@ class QwenTtsSession {
 }
 
 /**
- * The HiggsAudio v2 tokenizer alone — 24 kHz mono PCM <-> 8-codebook RVQ codes
- * at 25 frames/s (a frame is 960 samples) — without OmniVoice's language
+ * The HiggsAudio v2 tokenizer alone - 24 kHz mono PCM <-> 8-codebook RVQ codes
+ * at 25 frames/s (a frame is 960 samples) - without OmniVoice's language
  * model. OmniVoice's `encodeAudio` / `decodeCodes` are the same codec, but need
  * the full OmniVoice load. encode / decode are synchronous; one op at a time
  * per handle. Returned by `bro.tts.loadHiggsCodec`.
@@ -988,7 +988,7 @@ bro.tts.loadSpeakerEncoder = function(dir, opts) {};
 
 /**
  * Load the HiggsAudio v2 codec alone from an `audio_tokenizer/` directory
- * (config.json + model.safetensors) — e.g. OmniVoice's
+ * (config.json + model.safetensors) - e.g. OmniVoice's
  * `<model>/audio_tokenizer`.
  * @example
  *   const codec = bro.tts.loadHiggsCodec('../brosoundml/weights/omnivoice/audio_tokenizer');
@@ -1024,10 +1024,10 @@ bro.tts.setAssets = function(opts) {};
 /**
  * Background synthesis for any TTS model, dispatched on its class; returns an
  * AsyncHandle and reports through `opts.onDone(result, { cancelled, error? })`.
- *   `synthesize(kokoro, phonemeIds, voice, opts?)` — KokoroSynthesizeOptions.
- *   `synthesize(qwen, text, opts?)` — QwenSynthesizeOptions.
- *   `synthesize(supertonic, text, opts)` — SupertonicSynthesizeOptions (`voice` required).
- *   `synthesize(omni, text, opts?)` — OmniVoiceSynthesizeOptions.
+ *   `synthesize(kokoro, phonemeIds, voice, opts?)` - KokoroSynthesizeOptions.
+ *   `synthesize(qwen, text, opts?)` - QwenSynthesizeOptions.
+ *   `synthesize(supertonic, text, opts)` - SupertonicSynthesizeOptions (`voice` required).
+ *   `synthesize(omni, text, opts?)` - OmniVoiceSynthesizeOptions.
  * One op per model at a time; a second call while one is in flight throws.
  * @param {(KokoroModel|QwenTtsModel|SupertonicModel|OmniVoice)} model
  * @param {((Int32Array|Array<number>)|string)} textOrPhonemes
@@ -1039,9 +1039,9 @@ bro.tts.synthesize = function(model, textOrPhonemes, voiceOrOpts, opts) {};
 
 /**
  * Streaming background synthesis:
- *   `synthesizeStream(kokoro, phonemeChunks, voice, opts?)` — an array of id
+ *   `synthesizeStream(kokoro, phonemeChunks, voice, opts?)` - an array of id
  *     chunks (or one flat id array); KokoroStreamOptions.
- *   `synthesizeStream(qwen, text, opts?)` — QwenStreamOptions.
+ *   `synthesizeStream(qwen, text, opts?)` - QwenStreamOptions.
  * @param {(KokoroModel|QwenTtsModel)} model
  * @param {(Array<Int32Array>|Int32Array|string)} textOrChunks
  * @param {(Voice|Object)} [voiceOrOpts]

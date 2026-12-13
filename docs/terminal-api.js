@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * <terminal> — a native terminal element (HTMLTerminalElement, bro.terminal)
+ * <terminal> - a native terminal element (HTMLTerminalElement, bro.terminal)
  * =============================================================================
  *
  * bro paints the terminal itself; script only drives it. The emulator is

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.conf — Layered Settings Store with Schemas and Change Watchers
+ * bro.conf - Layered Settings Store with Schemas and Change Watchers
  * =============================================================================
  *
  * `bro.conf` provides access to a typed, schema-validated, layered configuration

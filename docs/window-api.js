@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.window & window.* — Runtime Window & Display Management
+ * bro.window & window.* - Runtime Window & Display Management
  * =============================================================================
  *
  * Runtime window state control (borderless, always-on-top, position, size limits,
@@ -11,8 +11,8 @@
  * reads back the flags and limits its bro.json declared. (`window.close()`
  * closes a secondary window from inside; `bro.quit()` quits the whole app.)
  *
- * **Keeping the app open: `beforeunload`.** A close the person asks for — the
- * main window's close button, Cmd+Q, the OS quitting the app — first fires a
+ * **Keeping the app open: `beforeunload`.** A close the person asks for - the
+ * main window's close button, Cmd+Q, the OS quitting the app - first fires a
  * cancelable, trusted `beforeunload` at the main realm's `window`. A listener
  * that calls `preventDefault()` keeps the app running and nothing is shown:
  * the app asks its own question and calls `bro.quit()` once it is answered
@@ -136,8 +136,8 @@ bro.window.transparent;
  * Click-through: pointer input over a point where the page would hit nothing
  * goes to whatever lies beneath the window, other applications' windows
  * included; over an element the window takes it as usual. "Nothing" is the
- * page's own hit test landing on `<html>` or `<body>` — no element there, or
- * `pointer-events: none` all the way down — so CSS alone decides what is
+ * page's own hit test landing on `<html>` or `<body>` - no element there, or
+ * `pointer-events: none` all the way down - so CSS alone decides what is
  * clickable. The menu bar, an open dropdown and a system panel take input.
  * It follows the page as it changes (hover, animations, elements appearing):
  * after each frame that laid out or painted, never while the page is still.
@@ -624,8 +624,8 @@ window.resizeBy = function(dx, dy) {};
 // realm and DOM) in a second OS window. open() is queued: the OS window and
 // its document materialize at the engine's next idle drain (flush() in
 // headless), which is when 'load' fires. Headless windows are always hidden;
-// everything else — the document, capture(), messaging, input routed by
-// window id — works the same. Only the main app realm may open one.
+// everything else - the document, capture(), messaging, input routed by
+// window id - works the same. Only the main app realm may open one.
 
 /**
  * Open a secondary window on the app directory `src` (relative to the app).
@@ -661,7 +661,7 @@ bro.window.open = function(src, opts) {};
  * The web spelling. `url` with a scheme of its own (https:, mailto:, file:,
  * ...) is handed to the OS handler (browser, mail client) via SDL_OpenURL and
  * returns null; headless never shells out. An app-relative `url` opens a bro
- * window exactly as bro.window.open does and returns its handle — in headless
+ * window exactly as bro.window.open does and returns its handle - in headless
  * too. `target` names the window (its title), except the `_blank`/`_self`
  * keywords; `features` is either "width=400,height=300,left=..,top=.." or an
  * { width, height } object. With `noopener`/`noreferrer` in `features` the
@@ -692,11 +692,11 @@ bro.quit = function() {};
  * Every member of the window answers writes as WebIDL's attribute kinds have
  * it in a browser (src/bronze_host/host_global_kinds.h):
  *
- * - readonly — `window`, `document`, `top`, `navigator`, `history`,
+ * - readonly - `window`, `document`, `top`, `navigator`, `history`,
  *   `customElements`, `localStorage`, `sessionStorage`, `crypto`,
  *   `indexedDB`, `frameElement`, `closed`, `isSecureContext`: a sloppy write
  *   is ignored, a strict one is a TypeError.
- * - [Replaceable] — `self`, `frames`, `parent`, `length`, `screen`,
+ * - [Replaceable] - `self`, `frames`, `parent`, `length`, `screen`,
  *   `performance`, `event`, `origin`, `external`, `clientInformation`, the
  *   bars (`locationbar`, `menubar`, `personalbar`, `scrollbars`, `statusbar`,
  *   `toolbar`, each `{ visible: true }`), `innerWidth` / `innerHeight`,
@@ -704,11 +704,11 @@ bro.quit = function() {};
  *   `pageYOffset`, `screenX` / `screenY` / `screenLeft` / `screenTop`,
  *   `devicePixelRatio`, `opener`, and every operation and interface object:
  *   the write makes the name the page's own data property.
- * - read-write — `name`, `status`, and every `on*` handler (`onload`,
+ * - read-write - `name`, `status`, and every `on*` handler (`onload`,
  *   `onclick`, ..., and `onerror`, `onmessage`, `onmessageerror`,
  *   `onunhandledrejection`, `onrejectionhandled`, which start null and keep
  *   any object they are set to).
- * - `location` — an accessor whose write navigates, as `location.href = v`
+ * - `location` - an accessor whose write navigates, as `location.href = v`
  *   does (PutForwards=href).
  *
  * `window.event` is the event whose listener is running (undefined outside

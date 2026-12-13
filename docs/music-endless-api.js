@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * yue.endless — the endless YuE2 stream, and bro.music.beat
+ * yue.endless - the endless YuE2 stream, and bro.music.beat
  * =============================================================================
  *
  * A stream that never ends and goes where it is steered (YuE2Endless,

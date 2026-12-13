@@ -424,7 +424,7 @@ sim.resetCounters();                // does NOT reset world state
 // snapshots, per-agent trajectories, and a damage summary.
 //
 // For a schema-driven, non-combat replay (your own row/event layout) use
-// bro.ai.game.grid.createGenericRecorder instead — docs/ai-game-tools.js.
+// bro.ai.game.grid.createGenericRecorder instead - docs/ai-game-tools.js.
 //
 // Offsets are 64-bit, so a replay past 2 GiB records and reopens correctly.
 // A reader treats the file as untrusted: every count it reads (roster,

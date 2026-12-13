@@ -2,7 +2,7 @@
 
 /**
  * =============================================================================
- * CanvasRenderingContext2D — 2D Canvas Graphics Context
+ * CanvasRenderingContext2D - 2D Canvas Graphics Context
  * =============================================================================
  *
  * High-performance 2D drawing context backed by Skia graphics engine.
@@ -302,7 +302,7 @@ class CanvasRenderingContext2D {
    * Every fill, stroke, text and drawImage casts a shadow while shadowColor
    * is not fully transparent and shadowBlur or an offset is non-zero
    * (putImageData and clearRect never do). The shadow is cast from the
-   * shape's alpha — after ctx.filter, when one is set — in shadowColor, and
+   * shape's alpha - after ctx.filter, when one is set - in shadowColor, and
    * composited under the shape with globalAlpha, the composite operation
    * and the clip, each applied to the shadow and the shape separately.
    * @example
@@ -657,7 +657,7 @@ class CanvasRenderingContext2D {
    * for an image that has not finished loading (or a video with no frame);
    * throws InvalidStateError for a broken image, a closed ImageBitmap or a
    * canvas with zero width or height, and TypeError for anything else
-   * (ImageData included, as in browsers — wrap it with createImageBitmap).
+   * (ImageData included, as in browsers - wrap it with createImageBitmap).
    *
    * @param {HTMLImageElement|HTMLCanvasElement|HTMLVideoElement|ImageBitmap} image
    * @param {string|null} repetition

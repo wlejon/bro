@@ -10,7 +10,7 @@
 
 /**
  * A bounding-volume hierarchy over a COPY of the mesh it was built from, so
- * later edits to that mesh leave it valid (and stale — rebuild after an edit
+ * later edits to that mesh leave it valid (and stale - rebuild after an edit
  * you care about). Build one whenever a mesh takes more than a handful of ray
  * queries.
  *

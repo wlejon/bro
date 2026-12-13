@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.remote — host this screen for a remote viewer (broremote)
+ * bro.remote - host this screen for a remote viewer (broremote)
  * =============================================================================
  *
  * A page starts a broremote server; a viewer (bro's `<remoteview>`, below,

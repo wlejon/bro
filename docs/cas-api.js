@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.cas — Content-Addressed Storage, FastCDC, Merkle DAG & Delta Sync (brocas)
+ * bro.cas - Content-Addressed Storage, FastCDC, Merkle DAG & Delta Sync (brocas)
  * =============================================================================
  *
  * Exposes `brocas` directly to JavaScript (main realm and Workers): SIMD

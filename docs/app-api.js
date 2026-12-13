@@ -1,12 +1,12 @@
 /**
  * =============================================================================
- * bro.app — The Running App: Identity, Launch, Directories, Single Instance
+ * bro.app - The Running App: Identity, Launch, Directories, Single Instance
  * =============================================================================
  *
  * What the runtime knows about the app it is running, from its bro.json
  * (docs/apps.md) and its command line. A folder with a bro.json and a
  * page is a desktop application: `bro <dir> [args...]` runs it, and bro.app is
- * everything such an app would otherwise need native code for — its argv, where
+ * everything such an app would otherwise need native code for - its argv, where
  * its settings and data go, its log file, whether a second launch should hand
  * over to the first, and which capabilities it was granted.
  *
@@ -321,8 +321,8 @@ bro.app.releaseInstance = function() {};
 
 /**
  * Take the instance channel back, handing nothing to anybody. True when this
- * process now holds it (or already did); false when another instance does —
- * one launched while this one had let go — and in a process that had no
+ * process now holds it (or already did); false when another instance does -
+ * one launched while this one had let go - and in a process that had no
  * channel at launch (an app that is not single-instance; headless without
  * --single-instance). Asking again later (on focus, say) takes it once that
  * instance has gone.
@@ -334,7 +334,7 @@ bro.app.claimInstance = function() {};
 
 /**
  * Show a file where it lives: the system's file browser opened on its folder
- * with the file selected — Finder on macOS, Explorer on Windows, the
+ * with the file selected - Finder on macOS, Explorer on Windows, the
  * freedesktop FileManager1 browser on Linux (else `xdg-open` on the folder). A
  * folder is shown itself. Needs the `files` capability. False when the path
  * does not exist or nothing could be started; headless starts nothing and

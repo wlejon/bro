@@ -245,16 +245,16 @@ nav.minX; nav.minZ; nav.maxX; nav.maxZ;  // world bounds
 // For a game whose world is a pointy-top, odd-r offset hex grid with a cost
 // per step that is a *rule* of the game (terrain × locomotion class, walls,
 // elevation), not a property of geometry. NavGrid is binary walkable/blocked
-// over squares; HexNav searches a cost table the embedder authors — the
+// over squares; HexNav searches a cost table the embedder authors - the
 // rules stay where they are written, the engine does only the search.
 //
 // Grid: `size × size` cells, `idx = y * size + x`, directions 0=E 1=NE 2=NW
 // 3=W 4=SW 5=SE, odd rows shoved right. A step table is one Float64Array of
 // `size*size*6` where slot `c*6 + d` is the cost of ENTERING cell `c` from
 // its neighbour in direction `d` (Infinity = impassable). Tables are keyed by
-// any string (a locomotion class, say); a clearance table — one byte per
+// any string (a locomotion class, say); a clearance table - one byte per
 // cell: 1 clear, 2 crushing (doubles the step), anything else cannot be
-// stood on — gates a multi-hex footprint on top of a step table.
+// stood on - gates a multi-hex footprint on top of a step table.
 //
 // The searches reproduce a reference JS A* exactly, not just to equal cost:
 // the frontier orders by (f, h, insertion sequence), the cost field is single
@@ -285,7 +285,7 @@ hex.size;   // 256
 hex.setStepCosts('biped', bipedTable);
 
 /**
- * Rewrite the six entry slots of a few cells in place — a wall breached at
+ * Rewrite the six entry slots of a few cells in place - a wall breached at
  * runtime touches only its cell and its six neighbours.
  * @param {string} id
  * @param {Int32Array} cells - cell indices
@@ -308,8 +308,8 @@ hex.setClearance('octopod|8|-1', table);
  * Compute a clearance table natively and install it under `id`: a
  * radius-`radius` footprint (the hex disk) can stand centred on a cell when
  * every footprint cell is in bounds, passable, within ±1 elevation level of
- * the centre, and either has no structure or is crushable — `crushFloors >= 0`
- * and the structure's `floors <= crushFloors` — in which case the cell
+ * the centre, and either has no structure or is crushable - `crushFloors >= 0`
+ * and the structure's `floors <= crushFloors` - in which case the cell
  * answers 2 (crushing) rather than 1. Any failure answers 3. A 217-cell
  * walk per cell of a 256 map runs in a few milliseconds.
  * @param {string} id
@@ -326,7 +326,7 @@ hex.hasClearance('octopod|8|-1');   // true
 /**
  * A* over a step table. Cell indices start..goal inclusive, or null when no
  * path costs `maxCost` or less (a goal in another connected component is
- * answered without a search — see components()).
+ * answered without a search - see components()).
  * @param {string} id - the step table
  * @param {number} x0
  * @param {number} y0
@@ -374,7 +374,7 @@ const wash = hex.movementField('biped', 40, 40, 30);
  * FIFO order within a bucket, so a build whose costs are all whole quanta
  * pops in exact distance order with no comparisons; any edge the ring cannot
  * order (off the quantum grid, or longer than the ring) restarts the build on
- * a plain heap — same distances. `pops` counts every frontier pop, stale
+ * a plain heap - same distances. `pops` counts every frontier pop, stale
  * entries included, so an embedder can hold the build to a per-tick pop
  * budget.
  * @param {string} id - the step table

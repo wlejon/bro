@@ -78,8 +78,8 @@
  *
  * TRANSITION-BEHAVIOR (CSS Transitions 2): a change whose two values only a
  *   discrete flip can join (two keywords, `auto` and a length, any display
- *   change) starts no transition — the new value applies at once, no
- *   CSSTransition, no events — unless its transition-behavior is
+ *   change) starts no transition - the new value applies at once, no
+ *   CSSTransition, no events - unless its transition-behavior is
  *   allow-discrete (the longhand, or the keyword in the `transition`
  *   shorthand), when it runs and flips at 50% of the eased progress.
  *   transform, box-shadow, text-shadow and visibility pairs always

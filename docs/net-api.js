@@ -2,7 +2,7 @@
 
 /**
  * =============================================================================
- * bro.net & bro.net.sync — Game Networking and Replication System
+ * bro.net & bro.net.sync - Game Networking and Replication System
  * =============================================================================
  *
  * Low-level UDP game networking backed by GameNetworkingSockets, with raw

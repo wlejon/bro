@@ -1,9 +1,9 @@
 /**
  * =============================================================================
- * bro.triposplat — single image to a 3D Gaussian splat
+ * bro.triposplat - single image to a 3D Gaussian splat
  * =============================================================================
  *
- * TripoSplat (VAST-AI/TripoSplat) reconstructed over the bro sibling stack —
+ * TripoSplat (VAST-AI/TripoSplat) reconstructed over the bro sibling stack -
  * the binding is installed by brodiffusion, alongside bro.diffusion:
  *
  *   Flux.2 VAE encoder (brodiffusion)      → image-conditioning tokens
@@ -14,14 +14,14 @@
  * a 1024² canvas, composited over black by its own alpha), runs the encoder,
  * draws seeded noise, samples the latent and decodes it to Gaussians. The
  * cloud comes back as typed arrays in the scene's Y-up convention, the subject
- * upright and facing +Z (the image's left on -x, as a camera on +Z sees it) —
+ * upright and facing +Z (the image's left on -x, as a camera on +Z sees it) -
  * the sampler works Z-up facing +X and the binding rotates positions and
- * quaternions on the way out — so it feeds scene.createGaussianSplat({ cloud })
+ * quaternions on the way out - so it feeds scene.createGaussianSplat({ cloud })
  * directly (EWA splatting, see docs/scene-nodes-api.js). exportPLY/exportSplat
  * write the same scene-space cloud.
  *
  * GPU by default (FP16), like every bro ML namespace: gate the load on
- * `bro.gpu`. The pipeline is heavy — seconds to a couple of minutes per image —
+ * `bro.gpu`. The pipeline is heavy - seconds to a couple of minutes per image -
  * and generate() is ONE synchronous native call, so run it in a Worker (the
  * binding is installed in worker realms too) and cancel from the main thread.
  *
@@ -29,7 +29,7 @@
  * matte model (load({ birefnet })): generate() then replaces the image's alpha
  * with the predicted matte. Without it the preprocessor composites the
  * image's OWN alpha over black, so hand it a pre-masked / foreground-on-black
- * image (bro.vision's BiRefNet matting is the natural upstream step — see
+ * image (bro.vision's BiRefNet matting is the natural upstream step - see
  * docs/vision-api.js).
  *
  * Permissions: load() asks read access for each weights path, generate() for an
@@ -43,15 +43,15 @@
  * model.
  *
  * Profiling: run with the environment variable BRO_TRIPOSPLAT_PROFILE=1 and
- * every generate() prints one stderr line per stage — read image, birefnet
+ * every generate() prints one stderr line per stage - read image, birefnet
  * matte, preprocess, VAE encode, DINOv3 encode, feature1 LayerNorm, feature2
- * assembly, flow sampler (N steps), octree decode, pack — and the TOTAL, in
+ * assembly, flow sampler (N steps), octree decode, pack - and the TOTAL, in
  * milliseconds. GPU stages are timed after a device sync, so each line is
  * that stage's real cost. The first generate() includes one-time warmup;
  * the second is the steady-state figure.
  *
  * @example
- *   if (!bro.gpu.available) console.warn('No GPU — TripoSplat on CPU is impractical.');
+ *   if (!bro.gpu.available) console.warn('No GPU - TripoSplat on CPU is impractical.');
  *
  *   const ts = bro.triposplat.load({
  *     dinov3:  'weights/triposplat/clip_vision/dino_v3_vit_h.safetensors',
@@ -72,7 +72,7 @@
 // ── Dictionaries ─────────────────────────────────────────────────────────────
 
 /**
- * SplatCloud — the render-ready SoA generate() returns and the export
+ * SplatCloud - the render-ready SoA generate() returns and the export
  * functions consume. All arrays are packed per-splat with `count` splats.
  *
  * @typedef {Object} SplatCloud
@@ -89,12 +89,12 @@
  */
 
 /**
- * SplatImage — what generate() accepts as input.
+ * SplatImage - what generate() accepts as input.
  *
  * @typedef {string|{data: Uint8ClampedArray|Uint8Array, width: number, height: number}} SplatImage
  *   Either a path to an image file (decoded by broimage; used VERBATIM, so resolve
  *   app-relative paths with bro.resolvePath() first) or an ImageData-shaped object of
- *   RGBA bytes — at least width*height*4 of them. The alpha channel is what isolates
+ *   RGBA bytes - at least width*height*4 of them. The alpha channel is what isolates
  *   the subject.
  */
 
@@ -132,7 +132,7 @@ class TripoSplatPipeline {
    * also retained on the handle for exportPLY(path) / exportSplat(path).
    *
    * Returns { cancelled: true } instead of a cloud when bro.triposplat.cancel()
-   * landed during the run — check for it before reading `.count`.
+   * landed during the run - check for it before reading `.count`.
    *
    * @param {SplatImage} image
    * @param {object} [opts]
@@ -161,7 +161,7 @@ class TripoSplatPipeline {
   /**
    * Write the most recent generate() result as a binary little-endian .ply
    * (the 3DGS convention: positions, zero normals, f_dc_N and f_rest_N SH, LOGIT
-   * opacity, LOG scales, wxyz rotation) — the format the usual viewers and
+   * opacity, LOG scales, wxyz rotation) - the format the usual viewers and
    * trainers read.
    *
    * Throws if nothing has been generated yet or the file cannot be written.
@@ -177,7 +177,7 @@ class TripoSplatPipeline {
 
   /**
    * Write the most recent generate() result as a compact .splat file: 32 bytes
-   * per splat — float position xyz, float scale xyz, RGBA bytes (SH DC term
+   * per splat - float position xyz, float scale xyz, RGBA bytes (SH DC term
    * converted to sRGB-ish color plus opacity), and 4 quantized rotation bytes.
    * Roughly an order of magnitude smaller than the .ply, at viewer fidelity.
    *
@@ -222,7 +222,7 @@ bro.triposplat.init = function() {};
 
 /**
  * Load the TripoSplat checkpoints and place them on the compute device.
- * Blocking and multi-GB — run it in a Worker. Every path given must exist or
+ * Blocking and multi-GB - run it in a Worker. Every path given must exist or
  * it throws; paths go through the asset-path resolver.
  *
  * @param {object} paths
@@ -244,12 +244,12 @@ bro.triposplat.load = function(paths) {};
 /**
  * Request that an in-flight generate() abort. generate() is a single
  * synchronous native call: run it inside a Worker and call this from the MAIN
- * thread. The cancel is cooperative — it lands after the VAE encode, between
+ * thread. The cancel is cooperative - it lands after the VAE encode, between
  * Euler sampler steps, or at the next stage boundary, so a run already inside
  * the octree decode finishes that stage first. The aborted generate() returns
  * { cancelled: true }.
  *
- * With no argument it stops every generate() in flight in the process — the
+ * With no argument it stops every generate() in flight in the process - the
  * main thread's way to reach a Worker's run. With a TripoSplatPipeline it
  * stops only that pipeline's run. A generate() that starts after the call is
  * not affected.
@@ -259,7 +259,7 @@ bro.triposplat.load = function(paths) {};
 bro.triposplat.cancel = function(pipeline) {};
 
 /**
- * Write ANY SplatCloud to a binary .ply — the free-function form, for a cloud
+ * Write ANY SplatCloud to a binary .ply - the free-function form, for a cloud
  * you are holding (edited, loaded from elsewhere, or from another pipeline
  * handle) rather than the one a pipeline last produced.
  *
@@ -300,7 +300,7 @@ bro.triposplat.exportSplat = function(splats, path) {};
 bro.triposplat.cloudToTensor = function(splats, opts) {};
 
 /**
- * The TripoSplatPipeline class object — for `instanceof`. Not constructible
+ * The TripoSplatPipeline class object - for `instanceof`. Not constructible
  * (throws TypeError); also registered as the global `TripoSplatPipeline`.
  * @type {Function}
  */

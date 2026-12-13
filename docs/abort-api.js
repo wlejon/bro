@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * AbortController and AbortSignal — Asynchronous Task Cancellation
+ * AbortController and AbortSignal - Asynchronous Task Cancellation
  * =============================================================================
  *
  * Implements the W3C DOM AbortController and AbortSignal APIs for cancelling

@@ -3,9 +3,9 @@
  *
  * Image-understanding models that take pixels in and emit masks / maps /
  * boxes: promptable segmentation (SAM), monocular depth (Depth-Anything-V2),
- * surface normals (DSINE), the ControlNet conditioning annotators — soft edges
+ * surface normals (DSINE), the ControlNet conditioning annotators - soft edges
  * (HED), line drawing (lineart), straight lines (MLSD), body pose (OpenPose),
- * semantic segmentation (SegFormer) — plus dichotomous matting (BiRefNet),
+ * semantic segmentation (SegFormer) - plus dichotomous matting (BiRefNet),
  * open-vocabulary object detection from text queries (OWLv2), the
  * two raw ViT backbones (DINOv2 / DINOv3), and one *generative* model that runs
  * the other way, latent → image: StyleGAN3 (loadStyleGAN3). On top of OWLv2
@@ -15,14 +15,14 @@
  * Backed by brovisionml on top of brotensor + broimage. brovisionml ships code
  * only; you supply the weight directories (HF safetensors checkpoints).
  *
- * `bro.vision.version` — the brovisionml version string.
+ * `bro.vision.version` - the brovisionml version string.
  *
  * ── Devices ──
  * Every loader takes `opts.device`: 'cuda', 'vulkan' (alias
  * 'vk'), 'metal', 'gpu'
  * (the best GPU present, whichever backend it is), or 'cpu' (case-insensitive).
- * Omitted, it picks brotensor's default device — the GPU (Vulkan, CUDA or Metal)
- * when there is one, else CPU — so a GPU machine gets the GPU without asking.
+ * Omitted, it picks brotensor's default device - the GPU (Vulkan, CUDA or Metal)
+ * when there is one, else CPU - so a GPU machine gets the GPU without asking.
  * Anything else throws a TypeError, and asking for a backend that is not
  * available (not compiled in, or no device) throws an Error rather than
  * falling back to CPU, which for these models means minutes instead of
@@ -54,7 +54,7 @@
  *   - a filesystem path string, decoded by broimage (PNG / JPEG / …).
  *
  * Holding an `ImageBitmap`? Draw it to a canvas and pass the `getImageData()`
- * result — that object already has the `{ width, height, data }` shape.
+ * result - that object already has the `{ width, height, data }` shape.
  *
  * An `{ width, height, data }` image needs integer sides in 1..65536 and a
  * `data` of at least width*height*4 bytes; anything else throws a TypeError
@@ -71,7 +71,7 @@
 //
 // The heavy ops below return BOTH representations of their output:
 //
-//   (a) the raw typed-array planes brovisionml computes — `data`, `matte`,
+//   (a) the raw typed-array planes brovisionml computes - `data`, `matte`,
 //       `gray`, `edge`/`edges`, `line`/`lines`, `classes`/`segments`,
 //       `bodies`/`poses`, `alpha`, `normals`, `depth`, always alongside
 //       `width` / `height`. Which planes you get depends on the op; each
@@ -88,7 +88,7 @@
 //         `image`  on depth estimate() and normals estimate()
 //         `image`  on BiRefNet removeBackground()
 //         `image`  on StyleGAN3 generate() / synthesize() / invert()
-//         `matte`  on BiRefNet removeBackground() — an ImageBitmap here, not a
+//         `matte`  on BiRefNet removeBackground() - an ImageBitmap here, not a
 //                  typed array; the byte matte is on `mask`
 //
 //       An ImageBitmap is directly usable as a `drawImage` / `texImage2D`
@@ -97,23 +97,23 @@
 //
 // ── Sync vs async ──
 //
-// Those same ops — plus `Sam.setImage()`, which mints no bitmap but is SAM's
-// expensive half — accept an optional `onDone` callback in their options
+// Those same ops - plus `Sam.setImage()`, which mints no bitmap but is SAM's
+// expensive half - accept an optional `onDone` callback in their options
 // object:
 //
-//   WITHOUT onDone — the op runs synchronously on the JS thread and returns
+//   WITHOUT onDone - the op runs synchronously on the JS thread and returns
 //   its result directly. Simplest; blocks the frame for as long as inference
 //   takes. Fine in bro-headless, fine for cheap ops (SAM's per-click
 //   segment()), bad for a windowed app running a 1024² BiRefNet.
 //
-//   WITH onDone — the op runs on a background thread and returns an
+//   WITH onDone - the op runs on a background thread and returns an
 //   `AsyncHandle` immediately: `handle.cancel()` asks it to stop, and
 //   `handle.done` reads true once the worker has returned (the callback fires
 //   on the next frame after that, never inside the launching call). When it
 //   finishes, `onDone(result, info)` fires once on the JS thread, where
 //   `result` is the same object the sync form would have returned and `info`
 //   is `{ cancelled: boolean, error?: string }`. On a cancel or an error,
-//   `result` is `null` — inspect `info` first.
+//   `result` is `null` - inspect `info` first.
 //
 //   The delivery point is the engine's per-frame pump, so a headless script
 //   has to let frames run: `advanceTime()` moves virtual time and returns at
@@ -123,7 +123,7 @@
 //   ONE OP AT A TIME PER MODEL. The worker uses the model's own inference
 //   workspace, so a second call on a model with an op in flight throws
 //   "an operation is already in flight on this model" rather than racing.
-//   The model is free again the moment the callback has run — starting the
+//   The model is free again the moment the callback has run - starting the
 //   next step from inside onDone is fine, and is the intended way to chain.
 
 // Sync: the whole call returns the finished result.
@@ -149,7 +149,7 @@ job.cancel();
 
 /**
  * Initialize brotensor (probes the CUDA / Metal backends). Idempotent and
- * thread-safe. Optional — every loadXxx path needs it — but useful to warm up
+ * thread-safe. Optional - every loadXxx path needs it - but useful to warm up
  * explicitly before timing anything.
  */
 bro.vision.init();
@@ -173,7 +173,7 @@ sam.device;    // 'CUDA' (or 'Vulkan' / 'Metal')
 sam.hasImage;  // false until setImage()
 
 /**
- * Sam.setImage(image, opts?) — run the slow ViT encode once. The embedding is
+ * Sam.setImage(image, opts?) - run the slow ViT encode once. The embedding is
  * cached on the model, so subsequent segment() calls are the cheap decode only.
  *
  * This is the expensive half of SAM, so it takes `onDone` like the rest: pass
@@ -190,7 +190,7 @@ sam.hasImage;  // false until setImage()
 sam.setImage(photo);
 
 /**
- * Sam.segment(opts) — per-prompt mask decode against the cached embedding.
+ * Sam.segment(opts) - per-prompt mask decode against the cached embedding.
  * Coordinates are ORIGINAL-image pixels. Throws a TypeError when neither
  * `points` nor `boxes` is given, and an Error when setImage() has not run.
  *
@@ -198,7 +198,7 @@ sam.setImage(photo);
  * @param {Array} [opts.points]   `[[x, y], ...]` or `[{ x, y, label? }, ...]`.
  *                                The object form carries its own per-point
  *                                label; the bare-pair form is all foreground.
- * @param {number[]} [opts.labels] `[1, 0, ...]` — 1 = foreground, 0 =
+ * @param {number[]} [opts.labels] `[1, 0, ...]` - 1 = foreground, 0 =
  *                                background. An explicit array wins over the
  *                                per-point `label` fields; short arrays are
  *                                padded with 1.
@@ -227,7 +227,7 @@ sam.segment({
 });
 
 /**
- * Sam.segmentEverything(image, opts?) — the automatic mask generator: a regular
+ * Sam.segmentEverything(image, opts?) - the automatic mask generator: a regular
  * point grid → multimask proposals → IoU / stability filtering → box-NMS. Heavy;
  * pass onDone in a windowed app. Leaves its own image cached on the model
  * (hasImage becomes true).
@@ -261,15 +261,15 @@ sam.segmentEverything(photo, {
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// SAM 2.1 — segment an image, track an object through a sequence of frames
+// SAM 2.1 - segment an image, track an object through a sequence of frames
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // Meta's SAM 2.1 (Apache-2.0), all four sizes (tiny / small / base-plus /
 // large) from one implementation. One model serves both halves:
 //
 //   Sam2         the image predictor: setImage() once, segment() per prompt.
-//   Sam2Tracker  sam2.tracker(): follow ONE object through frames you add —
-//                a burst of photos, a clip's frames — prompt it on any frame,
+//   Sam2Tracker  sam2.tracker(): follow ONE object through frames you add -
+//                a burst of photos, a clip's frames - prompt it on any frame,
 //                track or propagate it through the rest, click again on a
 //                tracked frame to correct it.
 //
@@ -298,7 +298,7 @@ sam2.device;    // 'CUDA'
 sam2.hasImage;  // false until setImage() has run
 
 /**
- * Sam2.setImage(image, opts?) — encode the image (the expensive half).
+ * Sam2.setImage(image, opts?) - encode the image (the expensive half).
  * @param {{width,height,data}|string} image
  * @param {Object} [opts]
  * @param {function} [opts.onDone]  run async: onDone(undefined, info)
@@ -307,7 +307,7 @@ sam2.hasImage;  // false until setImage() has run
 sam2.setImage(crop);
 
 /**
- * Sam2.segment(opts) — decode masks for a prompt against the encoded image.
+ * Sam2.segment(opts) - decode masks for a prompt against the encoded image.
  * Throws a TypeError without points or a box, an Error before setImage().
  *
  * @param {Object} opts
@@ -340,7 +340,7 @@ sam2.segment({ points: [[420, 300], [330, 410]], labels: [1, 0], multimask: fals
                maskInput: one.masks[0].lowRes });
 
 /**
- * Sam2.tracker() — a new, empty tracker on this model. It keeps the model
+ * Sam2.tracker() - a new, empty tracker on this model. It keeps the model
  * alive. Frames keep their encoded features (~16 MB of GPU memory each), so
  * re-prompting and re-propagating never re-encode.
  * @returns {Sam2Tracker}
@@ -348,7 +348,7 @@ sam2.segment({ points: [[420, 300], [330, 410]], labels: [1, 0], multimask: fals
 const trk = sam2.tracker();
 
 /**
- * Sam2Tracker.addFrame(image, opts?) — encode the next frame. Frames are
+ * Sam2Tracker.addFrame(image, opts?) - encode the next frame. Frames are
  * numbered in the order added, and that order is the sequence the memory's
  * temporal encodings see: add a burst in capture order.
  * @param {{width,height,data}|string} image   frames may differ in size
@@ -360,7 +360,7 @@ for (const photo of burst) trk.addFrame(photo);
 trk.numFrames;   // burst.length
 
 /**
- * Sam2Tracker.prompt(frame, opts) — mark the object on `frame` with clicks
+ * Sam2Tracker.prompt(frame, opts) - mark the object on `frame` with clicks
  * and/or a box (as Sam2.segment). On a frame not yet tracked it is a fresh
  * start; on a tracked frame it is a CORRECTION, conditioned on the memory and
  * on that frame's previous mask. Either way the frame becomes a conditioning
@@ -373,7 +373,7 @@ trk.numFrames;   // burst.length
 const first = trk.prompt(0, { points: [[412, 300]] });
 
 /**
- * Sam2Tracker.track(frame, opts?) — follow the object into `frame` from its
+ * Sam2Tracker.track(frame, opts?) - follow the object into `frame` from its
  * memories: the prompted frames, the six frames before it (after it with
  * `reverse`) and their object pointers. You choose the order; a typical
  * forward pass is track(1), track(2), ... A conditioning frame returns its
@@ -387,7 +387,7 @@ const first = trk.prompt(0, { points: [[412, 300]] });
 const next = trk.track(1);
 
 /**
- * Sam2Tracker.propagate(opts?) — track from the earliest prompted frame to
+ * Sam2Tracker.propagate(opts?) - track from the earliest prompted frame to
  * the last, then backwards to frame 0 when the earliest prompt is past it,
  * re-tracking every frame that is not a conditioning frame. Run it again
  * after a correction.
@@ -401,9 +401,9 @@ trk.propagate({ onDone(frames, info) {
 } });
 
 /**
- * Sam2Tracker.result(frame, opts?) — the latest result for `frame` without
+ * Sam2Tracker.result(frame, opts?) - the latest result for `frame` without
  * recomputing it (`tracked: false` before any prompt or track reached it).
- * Sam2Tracker.reset() — forget prompts and tracking, keep the frames.
+ * Sam2Tracker.reset() - forget prompts and tracking, keep the frames.
  *
  * @typedef {Object} Sam2Frame
  * @property {number} frame, width, height   the frame's input resolution
@@ -501,7 +501,7 @@ const normals = bro.vision.loadNormal('weights/dsine', { device: 'gpu' });
  *             normal: Float32Array, image: ImageBitmap } | AsyncHandle}
  *   `normals` is 3*h*w planar (all nx, then all ny, then all nz), each pixel a
  *   unit normal in CAMERA space. `normal` is the same array under the other
- *   spelling — both keys reference one buffer, so writing through one is
+ *   spelling - both keys reference one buffer, so writing through one is
  *   visible through the other. `image` maps it to RGB via (n+1)/2, the usual
  *   blue-ish normal map.
  */
@@ -512,13 +512,13 @@ const ny = nm.normals[nm.width * nm.height + 0];           // plane 1
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// ControlNet annotators — HED / Lineart / MLSD / OpenPose / SegFormer
+// ControlNet annotators - HED / Lineart / MLSD / OpenPose / SegFormer
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // All five load the same way: `bro.vision.loadXxx(path, { device })`, where
 // `path` is a weights directory or a single .safetensors file. All five expose
-// `device` and a single inference method published under BOTH names —
-// `detect()` and `estimate()` — which are the same function, so pick either. Both take `(image, opts?)` and accept
+// `device` and a single inference method published under BOTH names -
+// `detect()` and `estimate()` - which are the same function, so pick either. Both take `(image, opts?)` and accept
 // `opts.onDone` for the async form. Every result carries a drawable `image`.
 //
 // Result planes likewise carry two keys, an FP32 plane under one and a byte or
@@ -536,7 +536,7 @@ const e = hed.detect(photo);        // === hed.estimate(photo)
 ctx.drawImage(e.image, 0, 0);
 
 /**
- * Lineart — a clean line drawing.
+ * Lineart - a clean line drawing.
  * @returns {{ width, height, line: Float32Array, lines: Uint8Array,
  *             image: ImageBitmap } | AsyncHandle}
  */
@@ -559,7 +559,7 @@ for (const s of segs.segments) { ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2);
 ctx.stroke();
 
 /**
- * OpenPose — body-only pose (no hands / face), matching the ControlNet
+ * OpenPose - body-only pose (no hands / face), matching the ControlNet
  * openpose control image.
  * @returns {{ width, height,
  *             bodies: Array<{ keypoints: Array<{x, y, score, present}>,
@@ -605,11 +605,11 @@ const sem = segformer.detect(photo, {
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// BiRefNet — background removal / dichotomous matting
+// BiRefNet - background removal / dichotomous matting
 // ═════════════════════════════════════════════════════════════════════════════
 
 /**
- * Load a BiRefNet checkpoint — the Swin-L .safetensors file (the same one
+ * Load a BiRefNet checkpoint - the Swin-L .safetensors file (the same one
  * bro.triposplat takes as its optional matting front-end), or a dir holding it
  * (its model.safetensors, else its one .safetensors file).
  * @param {string} path
@@ -625,7 +625,7 @@ const rembg = bro.vision.loadBirefnet(
   { device: 'gpu', modelSize: 1024 });
 
 /**
- * Birefnet.removeBackground(image, opts?) — also published as `estimate()`,
+ * Birefnet.removeBackground(image, opts?) - also published as `estimate()`,
  * the same function.
  * @param {{width,height,data}|string} image
  * @param {Object} [opts]
@@ -637,7 +637,7 @@ const rembg = bro.vision.loadBirefnet(
  *             matte: ImageBitmap, image: ImageBitmap } | AsyncHandle}
  *   `alpha` is the h*w predicted matte in [0, 1]; `mask` the same matte as
  *   h*w bytes; `data` the input RGBA (h*w*4) with its alpha channel replaced by
- *   the matte — a ready-to-composite cutout buffer. `matte` and `image` are
+ *   the matte - a ready-to-composite cutout buffer. `matte` and `image` are
  *   the engine-minted drawables: `matte` the grayscale matte, `image` the
  *   cutout itself.
  *
@@ -650,7 +650,7 @@ ctx.drawImage(cut.matte, 0, 0);        // the matte, as a grayscale bitmap
 cut.alpha[y * cut.width + x];          // per-pixel coverage in [0, 1]
 
 /**
- * Birefnet.dispose() — free the weights now. They are GPU-resident and
+ * Birefnet.dispose() - free the weights now. They are GPU-resident and
  * invisible to the JS heap accounting, so a caller done with the model must
  * not wait for the finalizer. Calling removeBackground() afterwards throws.
  */
@@ -658,7 +658,7 @@ rembg.dispose();
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// OWLv2 — open-vocabulary object detection (text queries -> boxes)
+// OWLv2 - open-vocabulary object detection (text queries -> boxes)
 // ═════════════════════════════════════════════════════════════════════════════
 
 /**
@@ -677,7 +677,7 @@ rembg.dispose();
 const owl = bro.vision.loadOwlv2(bro.models.find('owlv2'), { device: 'gpu' });
 
 /**
- * Owlv2.detect(image, opts) — find what the queries name. Synchronous.
+ * Owlv2.detect(image, opts) - find what the queries name. Synchronous.
  * The image is padded to a square (bottom/right, grey), resized to 960 and
  * every one of the 3600 patches predicts a box; a box's score is the sigmoid
  * of its best query's logit. Kept: score >= threshold, then greedy NMS across
@@ -685,7 +685,7 @@ const owl = bro.vision.loadOwlv2(bro.models.find('owlv2'), { device: 'gpu' });
  * @param {{width,height,data|pixels,channels?}|string} image  8-bit RGB or
  *   RGBA rows (ImageData, a bro.image.decodeScaled result) or a file path
  * @param {Object} opts
- * @param {string|string[]} opts.queries  "a bird", "a squirrel", ... — embedded
+ * @param {string|string[]} opts.queries  "a bird", "a squirrel", ... - embedded
  *   once per instance and cached by string, so repeating them costs nothing
  * @param {number} [opts.threshold=0.1]    minimum score; OWLv2's scores run
  *   low (0.1 to 0.3 is a typical cut for a real object)
@@ -704,19 +704,19 @@ if (!found.length) console.log('no animal in frame');
 else console.log(found[0].query, found[0].score, found[0].box);
 
 /**
- * Owlv2.embedQueries(queries) — the projected, L2-normalised CLIP text
+ * Owlv2.embedQueries(queries) - the projected, L2-normalised CLIP text
  * embeddings, (n, 512) row-major, as detect() uses them (and caches them).
  * @param {string|string[]} queries
  * @returns {Float32Array}
  */
 const textEmb = owl.embedQueries(['a bird', 'a squirrel']);
 
-/** Owlv2.dispose() — free the weights now; detect() afterwards throws. */
+/** Owlv2.dispose() - free the weights now; detect() afterwards throws. */
 owl.dispose();
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Wildlife — what animal is in a photo, and which shot of a burst to keep
+// Wildlife - what animal is in a photo, and which shot of a burst to keep
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // bro.vision.wildlife is the per-photo pipeline of a camera-trap / feeder
@@ -844,7 +844,7 @@ owl.dispose();
 // goes together with that file.
 
 /**
- * bro.vision.wildlife.available(opts?) — can open() work: loadOwlv2 and
+ * bro.vision.wildlife.available(opts?) - can open() work: loadOwlv2 and
  * bro.lm.loadClip are compiled in and the files are there. Loads nothing;
  * the probe an app hides the feature on. Takes open()'s path options.
  * @returns {boolean}
@@ -852,7 +852,7 @@ owl.dispose();
 if (!bro.vision.wildlife.available()) hideIdentifyButton();
 
 /**
- * bro.vision.wildlife.locate(opts?) — the paths open() would use, and which
+ * bro.vision.wildlife.locate(opts?) - the paths open() would use, and which
  * are missing ('detector' | 'classifier' | 'species'; a model directory
  * without model.safetensors, a list file that is not there, or, when no
  * list is given, a default list whose bro.models folder is not found).
@@ -872,7 +872,7 @@ if (where.missing.length) console.log('missing', where.missing.join(', '));
 for (const name of where.fetch) await bro.models.fetch(name);
 
 /**
- * bro.vision.wildlife.open(opts?) — load OWLv2 and the classifier and embed
+ * bro.vision.wildlife.open(opts?) - load OWLv2 and the classifier and embed
  * the species list. Synchronous: ~0.5 s on a Radeon 8060S with the list's
  * embeddings cached, plus 651 text-encoder passes the first time for the
  * default lists.
@@ -924,7 +924,7 @@ for (const name of where.fetch) await bro.models.fetch(name);
 const wild = bro.vision.wildlife.open({ model: 'bioclip-2' });
 
 /**
- * WildlifeAnalyzer.config / bro.vision.wildlife.config(opts?) — every setting
+ * WildlifeAnalyzer.config / bro.vision.wildlife.config(opts?) - every setting
  * a result depends on, in a fixed key order, so `JSON.stringify(config)`
  * hashes a run: { detector: { name, repo, revision, weightsBytes },
  * classifier: { ... }, threshold, queries, topK, margin, nms: { iou, apart,
@@ -947,7 +947,7 @@ const wild = bro.vision.wildlife.open({ model: 'bioclip-2' });
 const runKey = JSON.stringify(wild.config);
 
 /**
- * WildlifeAnalyzer.analyze(image, opts?) — one photo.
+ * WildlifeAnalyzer.analyze(image, opts?) - one photo.
  * @param {{width,height,data|pixels,channels?}} image  8-bit RGB or RGBA
  *   rows: the detection image (1280 long side, see above)
  * @param {Object} [opts]
@@ -1005,11 +1005,11 @@ const rec = wild.analyze(img, { source: { width: img.sourceWidth, height: img.so
 if (rec.animal) console.log(rec.species[0].common, rec.species[0].score);
 
 /**
- * WildlifeAnalyzer.detect(image, opts?) / classify(image, opts?) — the two
+ * WildlifeAnalyzer.detect(image, opts?) / classify(image, opts?) - the two
  * halves, unrounded, in the image's own pixels. detect: { threshold, queries,
  * nms (0.3), nmsApart (0.5), nmsHold (0.85) (false: that rule off; both off
  * is OWLv2's plain NMS at nms), maxDetections (20) } -> [{ box, score, label }]. classify: the
- * species top K ({ topK }) of the image's centre square — crop first
+ * species top K ({ topK }) of the image's centre square - crop first
  * (subjectSquare + cropImage) for a small subject.
  */
 const boxes = wild.detect(img, { threshold: 0.3 });
@@ -1017,7 +1017,7 @@ const top = wild.classify(bro.vision.wildlife.cropImage(img,
     bro.vision.wildlife.subjectSquare(boxes[0].box, img.width, img.height)));
 
 /**
- * WildlifeAnalyzer.label(record, burst?) / labels(record, burst?) / labelOptions() —
+ * WildlifeAnalyzer.label(record, burst?) / labels(record, burst?) / labelOptions() -
  * convenience wrappers calling `bro.vision.wildlife.label` / `labels` with this
  * analyzer's `labelOptions()` (`{ labelThreshold, taxa, ...boxRule }`).
  */
@@ -1025,11 +1025,11 @@ const optsForLabels = wild.labelOptions();
 const photoLabels = wild.labels(rec, null);
 const photoPrimaryLabel = wild.label(rec, null);
 
-/** WildlifeAnalyzer.dispose() — free both models; analyze() afterwards throws. */
+/** WildlifeAnalyzer.dispose() - free both models; analyze() afterwards throws. */
 wild.dispose();
 
 /**
- * bro.vision.wildlife.sharpness(image, opts?) — bro.image.sharpness rounded
+ * bro.vision.wildlife.sharpness(image, opts?) - bro.image.sharpness rounded
  * to 2 places: { laplacianVar, tenengrad, lumaMean, lumaStd, pixels }.
  * Region: `opts.rect` ({ x, y, w, h } in the image's pixels), or `opts.box`
  * ([x, y, w, h], e.g. a detection) in the pixels of `opts.source` (the photo
@@ -1042,7 +1042,7 @@ const subjectSharp = bro.vision.wildlife.sharpness(big, { box: rec.detections[0]
     source: { width: big.sourceWidth, height: big.sourceHeight } });
 
 /**
- * bro.vision.wildlife.groupBursts(records, opts?) — group photos into bursts.
+ * bro.vision.wildlife.groupBursts(records, opts?) - group photos into bursts.
  * A record is { path, time (ms, or null), animal, species (analyze's),
  * sharpness: { frame, subject }, exif?: { dateTaken }, error? }; records with
  * an `error` are left out. Sorted by time, a shot joins the one before when
@@ -1086,7 +1086,7 @@ const time = bro.vision.wildlife.parseExifTime(bro.image.readExif(path).dateTake
 const bursts = bro.vision.wildlife.groupBursts(records, { gapS: 1.0 });
 
 /**
- * bro.vision.wildlife.labels(record, burst?, opts?) — every name to show for
+ * bro.vision.wildlife.labels(record, burst?, opts?) - every name to show for
  * a photo (or a burst), best first; [] for none. The ONE place the label
  * threshold applies.
  *
@@ -1164,19 +1164,19 @@ tile.tag = names.length ? names.map(bro.vision.wildlife.formatLabel).join(', ')
 for (const n of names) for (const box of n.boxes) drawBox(box, n.common);
 
 /**
- * bro.vision.wildlife.label(record, burst?, opts?) — labels()[0] or null:
+ * bro.vision.wildlife.label(record, burst?, opts?) - labels()[0] or null:
  * the one name of a photo, same shape.
  */
 const named = bro.vision.wildlife.label(rec, burst);
 
 /**
- * bro.vision.wildlife.formatLabel(label) — the text of a label: a species'
+ * bro.vision.wildlife.formatLabel(label) - the text of a label: a species'
  * common name; above species "Darners (Aeshnidae)", or the scientific name
  * alone when the taxa map has no common name for it.
  */
 
 /**
- * bro.vision.wildlife.nameEntries(lists, { taxa }?) — every name the lists
+ * bro.vision.wildlife.nameEntries(lists, { taxa }?) - every name the lists
  * know, for a person correcting what labels() said: each species row, then
  * every taxon above species from the rows' lineage (a scientific name's
  * genus, family, order, class) and the taxa maps (their common names; a map
@@ -1185,7 +1185,7 @@ const named = bro.vision.wildlife.label(rec, burst);
  * family?, order?, class? } }]. `lists` as readSpecies takes them; `taxa`
  * (readTaxa's map) in place of the lists' own.
  *
- * bro.vision.wildlife.nameIndex(entries) — a search over them for an input
+ * bro.vision.wildlife.nameIndex(entries) - a search over them for an input
  * that suggests names as she types:
  *   search(text, { limit = 12 }) -> best first, each the entry plus
  *     { label: formatLabel's, score, on: 'common' | 'scientific' }. Matched
@@ -1205,7 +1205,7 @@ idx.search('darn', { limit: 5 }).map((e) => e.label);   // ['Darners (Aeshnidae)
 idx.find('anas platyrhynchos').common;                  // 'Mallard'
 
 /**
- * bro.vision.wildlife.nearest(query, matrix, n = 1, { minSimilarity }?) —
+ * bro.vision.wildlife.nearest(query, matrix, n = 1, { minSimilarity }?) -
  * the rows most like `query`, for "looks like your Mallard from June": the
  * crops a person has named, their analyze({ embeddings: true }) embeddings,
  * searched with a new crop's.
@@ -1221,7 +1221,7 @@ const near = bro.vision.wildlife.nearest(crop.embedding, namedRows, 1, { minSimi
 // near[0] → { index: 12, similarity: 0.91 } → namedCrops[12] is the one it looks like
 
 /**
- * bro.vision.wildlife.classifyCrop(rows, sims, opts?) — one crop's ranking
+ * bro.vision.wildlife.classifyCrop(rows, sims, opts?) - one crop's ranking
  * from its cosine similarity to each row's prompt, as analyze() does it
  * (pure; a similarity of log(p) / 100 is a probability p). opts { topK (5),
  * top (3), query, candidates: 'all' | 'byQuery' | 'query' (the query's
@@ -1231,21 +1231,21 @@ const near = bro.vision.wildlife.nearest(crop.embedding, namedRows, 1, { minSimi
  * 'fallback', unrestricted?: { species, taxa } (a 'pet' crop kept to its
  * query's classes: the ranking over every row) }.
  *
- * bro.vision.wildlife.candidatesFor(query, boxScore, configCandidates?) —
+ * bro.vision.wildlife.candidatesFor(query, boxScore, configCandidates?) -
  * the candidates analyze() ranks a box with: 'pet' for a PET_QUERIES box
  * at petMinBoxScore or more, else the mode.
  *
- * bro.vision.wildlife.taxaScores(rows, probs, { top }) — per genus, family,
+ * bro.vision.wildlife.taxaScores(rows, probs, { top }) - per genus, family,
  * order and class the sum of probs over its rows, best first (top 3, or
  * top: 0 for all): { genus: [{ scientific, score, family?, order?, class? }],
- * family, order, class }. queryClasses(query) — byQuery's classes, or null.
- * lineage(row) — { genus, family?, order?, class? }.
+ * family, order, class }. queryClasses(query) - byQuery's classes, or null.
+ * lineage(row) - { genus, family?, order?, class? }.
  *
- * bro.vision.wildlife.queryTop(rows, sims, query, n = 5) — a crop's top n
+ * bro.vision.wildlife.queryTop(rows, sims, query, n = 5) - a crop's top n
  * species over its query's classes (classifyCrop's 'query'; every row for
  * a query without classes), unrounded: what analyze() keeps as `queryTop`.
  *
- * bro.vision.wildlife.suppress(hits, { iou, apart, hold, max }) — the
+ * bro.vision.wildlife.suppress(hits, { iou, apart, hold, max }) - the
  * boxes detect() keeps, best first ([{ box, score, label }] in, the kept
  * ones out, pure). Against each better box kept: dropped over IoU `apart`
  * (0.5), over IoU `iou` (0.3) with half of the box or more inside the
@@ -1273,7 +1273,7 @@ const near = bro.vision.wildlife.nearest(crop.embedding, namedRows, 1, { minSimi
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// StyleGAN3 — the one generative model (latent → image)
+// StyleGAN3 - the one generative model (latent → image)
 // ═════════════════════════════════════════════════════════════════════════════
 
 /**
@@ -1282,7 +1282,7 @@ const near = bro.vision.wildlife.nearest(crop.embedding, namedRows, 1, { minSimi
  * brovisionml/scripts/download-stylegan3.sh fetches and converts a released
  * model into weights/<name>/model.safetensors.
  *
- * `resolution` and `variant` are not sniffed from the file — they select the
+ * `resolution` and `variant` are not sniffed from the file - they select the
  * config the weights are read into, so they MUST match the checkpoint. A bad
  * value throws a TypeError; a missing or unreadable checkpoint throws an
  * Error ("loadStyleGAN3 failed: ..."). There is no weights-free placeholder.
@@ -1301,7 +1301,7 @@ const gan = bro.vision.loadStyleGAN3('weights/stylegan3-r-ffhqu-256',
   { resolution: 256, variant: 'r', device: 'gpu' });
 
 /**
- * StyleGAN3.generate(opts?) — sample z, map it to W+, render.
+ * StyleGAN3.generate(opts?) - sample z, map it to W+, render.
  * @param {Object} [opts]
  * @param {number} [opts.seed=0]              sample z ~ N(0,1) from this seed
  * @param {Float32Array} [opts.z]             use this latent (length zDim)
@@ -1316,7 +1316,7 @@ const gan = bro.vision.loadStyleGAN3('weights/stylegan3-r-ffhqu-256',
  *             seed?: number, w?: Float32Array, numWs?: number, wDim?: number }
  *          | AsyncHandle}
  *   `data` is the raw interleaved pixel buffer, width*height*channels (channels
- *   is 3 — RGB, not RGBA); `image` is the same picture as a drawable bitmap.
+ *   is 3 - RGB, not RGBA); `image` is the same picture as a drawable bitmap.
  *   `seed` echoes the seed when one was used (absent when `z` was passed).
  *   With returnLatents, `w` is the (numWs*wDim) W+ row-major.
  */
@@ -1325,7 +1325,7 @@ ctx.drawImage(r.image, 0, 0);
 r.seed;      // 42
 
 /**
- * StyleGAN3.synthesize(w, opts?) — render an explicit W+, skipping the mapping.
+ * StyleGAN3.synthesize(w, opts?) - render an explicit W+, skipping the mapping.
  * @param {Float32Array} w   the full W+ (numWs*wDim) OR a single w (wDim),
  *                           broadcast across all rows. Any other length throws.
  * @param {Object} [opts]
@@ -1341,19 +1341,19 @@ const mix = a.map((v, i) => v * (1 - t) + b[i] * t);
 ctx.drawImage(gan.synthesize(mix).image, 0, 0);     // the W+ midpoint
 
 /**
- * StyleGAN3.invert(image, opts?) — recover a W+ latent from a picture, the
+ * StyleGAN3.invert(image, opts?) - recover a W+ latent from a picture, the
  * reverse of synthesize(). Optimization-based GAN inversion: Adam on the W+
  * rows minimizing image-space MSE through the frozen synthesis network. The
  * recovered `w` drops straight back into synthesize() / interpolation, so an
  * arbitrary face can be edited in the same latent space as a sampled one.
  *
- * Slow — hundreds of synthesis passes. It takes `onDone` like the other heavy
+ * Slow - hundreds of synthesis passes. It takes `onDone` like the other heavy
  * ops, which is the usual way to keep a window responsive through one; you can
  * also chunk it by passing the previous call's `w` back as `initW` to resume,
  * or run it in a Worker (docs/worker-api.js).
  *
  * @param {{width,height,data}|string} image  MUST be square at the model
- *   resolution (e.g. 256×256) — resize the source first; anything else throws.
+ *   resolution (e.g. 256×256) - resize the source first; anything else throws.
  * @param {Object} [opts]
  * @param {number} [opts.steps=350]     Adam iterations (more = closer, slower)
  * @param {number} [opts.lr=0.05]       Adam learning rate
@@ -1369,7 +1369,7 @@ ctx.drawImage(gan.synthesize(mix).image, 0, 0);     // the W+ midpoint
  *             lossCurve: Float32Array }}
  *   `data` is the re-rendered recovered image (RGB) and `image` the same
  *   pixels as a drawable ImageBitmap, `w` the recovered W+, `loss` the final
- *   image-space MSE, `lossCurve` the per-step MSE — plot it to watch
+ *   image-space MSE, `lossCurve` the per-step MSE - plot it to watch
  *   convergence. Throws when no weights are loaded, rather than returning a
  *   placeholder.
  */
@@ -1378,12 +1378,12 @@ const edited = gan.synthesize(rec.w);      // edit rec.w first, then re-render
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// DINOv2 / DINOv3 backbones — raw ViT features
+// DINOv2 / DINOv3 backbones - raw ViT features
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // Both expose `encode(image, opts?)`, also published as `estimate()` (the same
-// function), plus `dispose()`. Both stretch the source to a square — aspect
-// ratio is NOT preserved — ImageNet-normalize it, and run the backbone.
+// function), plus `dispose()`. Both stretch the source to a square - aspect
+// ratio is NOT preserved - ImageNet-normalize it, and run the backbone.
 // Neither takes onDone; encode() is synchronous.
 
 /**
@@ -1404,7 +1404,7 @@ const d2 = bro.vision.loadDinov2('weights/Depth-Anything-V2-Small',
                                  { variant: 'small', device: 'gpu' });
 
 /**
- * Dinov2.encode(image, opts?) — run the backbone and return the DPT-stage
+ * Dinov2.encode(image, opts?) - run the backbone and return the DPT-stage
  * hidden states (HF Dinov2Backbone out_features). Each feature map has the
  * backbone's final LayerNorm applied; token row 0 is the cls token, the rest
  * are patch tokens in row-major (h-major) order.
@@ -1438,7 +1438,7 @@ const d3 = bro.vision.loadDinov3(
   { device: 'gpu' });
 
 /**
- * Dinov3.encode(image, opts?) — the single final hidden state (final LayerNorm
+ * Dinov3.encode(image, opts?) - the single final hidden state (final LayerNorm
  * applied). The token sequence is [cls, register×N, patch tokens]: rows
  * [0, numPrefixTokens) are the cls + register tokens, the rest patch tokens in
  * row-major order.
@@ -1454,7 +1454,7 @@ const firstPatch = f3.features.subarray(f3.numPrefixTokens * f3.dim,
                                         (f3.numPrefixTokens + 1) * f3.dim);
 
 /**
- * Dinov2.dispose() / Dinov3.dispose() — deterministically free the weights
+ * Dinov2.dispose() / Dinov3.dispose() - deterministically free the weights
  * (~1.3 GB for ViT-H). GPU memory is invisible to the JS GC, so a caller done
  * with a backbone must not wait for the finalizer: dispose, then
  * `bro.gpu.trim()` to hand the cached blocks back to the driver. encode()
@@ -1464,7 +1464,7 @@ d3.dispose();
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Post-processing ops — bro.vision.* and the identical bro.vision.ops.*
+// Post-processing ops - bro.vision.* and the identical bro.vision.ops.*
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // Pure CPU helpers, no model and no weights. Every one is mounted twice, on
@@ -1472,7 +1472,7 @@ d3.dispose();
 // in behaviour; use whichever reads better.
 
 /**
- * bro.vision.decodeBoxes(predictions, opts?) — turn a raw YOLO-style detection
+ * bro.vision.decodeBoxes(predictions, opts?) - turn a raw YOLO-style detection
  * tensor into boxes, with NMS.
  * @param {Float32Array} predictions  the flat head output; must be a
  *   Float32Array or it throws
@@ -1488,7 +1488,7 @@ d3.dispose();
 const boxes = bro.vision.decodeBoxes(head, { numClasses: 80, transposed: true });
 
 /**
- * bro.vision.nms(boxes, opts?) — greedy non-maximum suppression over boxes
+ * bro.vision.nms(boxes, opts?) - greedy non-maximum suppression over boxes
  * you already have.
  * @param {Array<{x1,y1,x2,y2,score?,classId?}>|Array<number[]>|Array<Float32Array>|Float32Array|ArrayBuffer|{data|boxes|buffer}} boxes
  *   box objects; per-box arrays or Float32Array views `[x1,y1,x2,y2,score?,classId?]`;
@@ -1510,7 +1510,7 @@ const boxes = bro.vision.decodeBoxes(head, { numClasses: 80, transposed: true })
 const kept = bro.vision.nms(boxes, { iouThreshold: 0.5, perClass: true });
 
 /**
- * bro.vision.rasterizeMask(source, opts?) — resample a mask, or fill a polygon,
+ * bro.vision.rasterizeMask(source, opts?) - resample a mask, or fill a polygon,
  * into a binary 0/255 byte plane.
  * @param {Float32Array|Uint8Array|Array<{x,y}>} source
  *   A Float32Array is thresholded at `opts.threshold` (SAM logits go straight
@@ -1532,13 +1532,13 @@ const up = bro.vision.rasterizeMask(best.logits, {
 });
 
 /**
- * bro.vision.colorMap(data, opts?) — colorize a scalar or class-id plane into
+ * bro.vision.colorMap(data, opts?) - colorize a scalar or class-id plane into
  * an RGBA buffer. `colorizeDepth` and `colorizeSegmentation` are the same
  * function under friendlier names.
  * @param {Float32Array|Uint8Array|Int32Array} data
- *   Float32Array — continuous, auto-ranged unless you pass `min`/`max`.
- *   Uint8Array   — normalized /255, or palette-looked-up with map:'palette'.
- *   Int32Array   — always class ids through the discrete palette.
+ *   Float32Array - continuous, auto-ranged unless you pass `min`/`max`.
+ *   Uint8Array   - normalized /255, or palette-looked-up with map:'palette'.
+ *   Int32Array   - always class ids through the discrete palette.
  * @param {Object} [opts]
  * @param {number} [opts.width=512]   1..16384, else a RangeError
  * @param {number} [opts.height=512]  1..16384, else a RangeError
@@ -1547,7 +1547,7 @@ const up = bro.vision.rasterizeMask(best.logits, {
  * @param {number} [opts.min]  pin the low end (disables auto-ranging)
  * @param {number} [opts.max]  pin the high end
  * @returns {{ width: number, height: number, data: Uint8ClampedArray }}
- *   `data` is width*height*4 RGBA with alpha 255 — an ImageData `data` buffer,
+ *   `data` is width*height*4 RGBA with alpha 255 - an ImageData `data` buffer,
  *   ready for `new ImageData(...)` / `putImageData`.
  */
 const semRgba = bro.vision.colorizeSegmentation(sem.segments,
@@ -1556,16 +1556,16 @@ ctx.putImageData(new ImageData(semRgba.data, semRgba.width, semRgba.height), 0, 
 
 
 // ═════════════════════════════════════════════════════════════════════════════
-// bro.vision.loadModel — the generic handle
+// bro.vision.loadModel - the generic handle
 // ═════════════════════════════════════════════════════════════════════════════
 
 /**
- * bro.vision.loadModel(path, opts?) — one loader for every task: `opts.type`
+ * bro.vision.loadModel(path, opts?) - one loader for every task: `opts.type`
  * picks the network, loads its weights exactly as the specific loader would,
  * and the handle dispatches to it. `predict()` runs the loaded task;
  * `detect()` (hed / lineart / mlsd / openpose / segformer), `segment()` (sam /
  * segformer / birefnet), `depth()` and `pose()` run it when it is one of
- * theirs and throw otherwise. `ocr()` always throws — there is no OCR network.
+ * theirs and throw otherwise. `ocr()` always throws - there is no OCR network.
  * A type it does not know throws "unrecognized task type", and so does the
  * default: pass one.
  * @param {string} path
@@ -1596,5 +1596,5 @@ generic.depth(photo);   // the DepthEstimator result
 //
 //   sam instanceof bro.vision.Sam;   // true
 //
-// Construct instances through the loaders, not with `new` — a bare instance
+// Construct instances through the loaders, not with `new` - a bare instance
 // carries no wrapper and its methods will reject it.

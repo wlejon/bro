@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * DOMParser — HTML / XML Document Parser
+ * DOMParser - HTML / XML Document Parser
  * =============================================================================
  *
  * Parses HTML markup string into a detached DOM Document tree with full

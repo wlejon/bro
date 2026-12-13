@@ -1,4 +1,4 @@
-// bro.dynamics bridges — @cpu bro.kernel procedural fields (plane, sphere, 3D SDF),
+// bro.dynamics bridges - @cpu bro.kernel procedural fields (plane, sphere, 3D SDF),
 // bulk static instance tables (TypedArray, KernelBuffer, or bro.scene InstancedMesh),
 // zero-allocation batch raycasting, and direct pose sync to scene/kernel buffers.
 //
@@ -122,7 +122,7 @@ class World {
      * `'capsule'` 7/row). Raycasts return `{ body, instance, ... }`.
      *
      * `data` may be a `Float64Array`, `Float32Array`, host/shared `KernelBuffer`, or directly a
-     * `bro.scene` `InstancedMesh` node — in which case C++ decomposes each instance's 3x4 affine
+     * `bro.scene` `InstancedMesh` node - in which case C++ decomposes each instance's 3x4 affine
      * transform and `localBounds()` (or optional `half`/`center`/`radius` + `origin`) directly
      * without JS repacking.
      *

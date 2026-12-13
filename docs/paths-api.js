@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.appDir / bro.resolvePath — Filesystem Path Resolution
+ * bro.appDir / bro.resolvePath - Filesystem Path Resolution
  * =============================================================================
  *
  * Resolves virtual asset mount paths and relative application asset paths into

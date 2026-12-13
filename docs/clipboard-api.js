@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * Clipboard API Reference — navigator.clipboard, ClipboardItem
+ * Clipboard API Reference - navigator.clipboard, ClipboardItem
  * =============================================================================
  *
  * The async Clipboard API as Chromium ships it: text with readText/writeText,
@@ -54,7 +54,7 @@
  *   // --- Text and an image in one item --------------------------------------
  *   // Pasted into an editor it is the caption; into an image app, the image.
  *   await navigator.clipboard.write([new ClipboardItem({
- *     'text/plain': 'sunset.png — 1920x1080',
+ *     'text/plain': 'sunset.png - 1920x1080',
  *     'image/png': pngBlob,              // or a Promise<Blob>, resolved at write
  *   })]);
  *

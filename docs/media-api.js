@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * Video / VideoEncoder / GifEncoder / bro.media — Video Playback & Encoding
+ * Video / VideoEncoder / GifEncoder / bro.media - Video Playback & Encoding
  * =============================================================================
  *
  * Media encoding and timeline analysis pipeline:

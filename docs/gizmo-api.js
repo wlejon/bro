@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.gizmo — engine-level 3D transform gizmo
+ * bro.gizmo - engine-level 3D transform gizmo
  * =============================================================================
  *
  * Renders standardized translate / rotate / scale handles inside the scene's

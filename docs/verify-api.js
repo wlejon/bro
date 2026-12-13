@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.verify — Autonomous Perceptual + Formal App Verifier
+ * bro.verify - Autonomous Perceptual + Formal App Verifier
  * =============================================================================
  *
  * Explores a live 2D HTML/CSS, 3D Vulkan `SceneGraph`, and `AudioContext` /
@@ -8,21 +8,21 @@
  * online UCB1 search over `@view` controls while auditing all six pillars at
  * every reachable state and transition:
  *
- *   1. `eye`     — rendered pixel contrast (WCAG 2.1 + APCA), truncation,
+ *   1. `eye`     - rendered pixel contrast (WCAG 2.1 + APCA), truncation,
  *                  overflow clip, overlap, offscreen bounds, hit targets,
  *                  exposure/banding/tiling, and automatic 3D `SceneGraph`
  *                  geometric/radiometric inspection (`bro.eye.scene` + `diagnose`)
- *   2. `a11y`    — unnamed interactive controls, duplicate sibling labels,
+ *   2. `a11y`    - unnamed interactive controls, duplicate sibling labels,
  *                  and modal dialog keyboard-focus containment (`@view` + DOM)
- *   3. `themes`  — WCAG 2.1 SC 1.4.11 UI control-surface contrast & explicit
+ *   3. `themes`  - WCAG 2.1 SC 1.4.11 UI control-surface contrast & explicit
  *                  theme palette compliance via `bro.themes`, with Oklch
  *                  `suggestedHex` repairs
- *   4. `ear`     — post-limiter monitor tap + `bro.ear` signal integrity:
+ *   4. `ear`     - post-limiter monitor tap + `bro.ear` signal integrity:
  *                  NaN/Inf, clipping & limiter overload, DC offset, slew
  *                  glitches, LUFS / Zwicker sone loudness, DIN 45692 sharpness
- *   5. `runtime` — scoped interception of uncaught JS exceptions, unhandled
+ *   5. `runtime` - scoped interception of uncaught JS exceptions, unhandled
  *                  Promise rejections, and `<appview>` compartment faults
- *   6. `formal`  — `bronze::check` bitvector-SMT universal invariant proofs,
+ *   6. `formal`  - `bronze::check` bitvector-SMT universal invariant proofs,
  *                  concolic hazard/path synthesis, **automatic injection of SMT
  *                  counterexamples into live UI controls**, and concrete
  *                  state/transition invariant evaluation

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * customElements & HTMLElement — Web Components Custom Elements Registry
+ * customElements & HTMLElement - Web Components Custom Elements Registry
  * =============================================================================
  *
  * Implements the W3C Custom Elements specification: custom element registration,

@@ -208,7 +208,7 @@
 
 /**
  *  What `Mesh.tree()` returns: the thickened skeleton plus its swept branch
- *  mesh. Foliage is yours — feed `segments` to `scatterLeaves`.
+ *  mesh. Foliage is yours - feed `segments` to `scatterLeaves`.
  * @typedef {Object} MeshTreeResult
  * @property {Array<MeshBranchSegment>} [segments]
  * @property {Mesh} [branches]
@@ -292,7 +292,7 @@ Mesh.sweep = function(profile, path, opts) {};
 /**
  *  Sweep a 2D profile along a cubic-Bézier polyline. `controlPoints` is a
  *  sequence of cubic segments sharing endpoints, so N must satisfy
- *  `(N - 1) % 3 === 0` and `N >= 4` — 4 points for one segment, 7 for two.
+ *  `(N - 1) % 3 === 0` and `N >= 4` - 4 points for one segment, 7 for two.
  *  Malformed input gives an empty Mesh.
  * @param {Array<Array<number>>} controlPoints
  * @param {Array<Array<number>>} profile
@@ -317,12 +317,12 @@ Mesh.tube = function(path, radius, sides, opts) {};
 //
 // Leaf and flower shapes are named: 'oval', 'pointed', 'lobed', 'needle',
 // 'frond', 'petal' (the integers 0..5 also work, in that order). The name
-// picks a cell in a 4x4 UV atlas — oval (0,0), pointed (1,0), lobed (2,0),
-// needle (3,0), frond (0,1), petal (1,1) — and, with `shapedSilhouette`, the
+// picks a cell in a 4x4 UV atlas - oval (0,0), pointed (1,0), lobed (2,0),
+// needle (3,0), frond (0,1), petal (1,1) - and, with `shapedSilhouette`, the
 // geometric outline too. Supplying that atlas is the caller's job.
 
 /**
- *  Noise-displaced sphere with non-uniform scale and a translation baked in —
+ *  Noise-displaced sphere with non-uniform scale and a translation baked in -
  *  a `.scale().translate()` round-trip saved, for stamping canopy blobs. A
  *  leading number reads positionally as `(radius, seed, nsub)`.
  * @param {MeshBlobOptions|number} [opts]
@@ -426,7 +426,7 @@ Mesh.tree = function(opts) {};
 
 /**
  *  Compute leaf instance transforms along branch segments, without building
- *  geometry — feed `transforms` to an instanced draw.
+ *  geometry - feed `transforms` to an instanced draw.
  * @param {Array<MeshBranchSegment>} segments
  * @param {MeshLeafPlacementOptions} [opts]
  * @returns {MeshPlacedLeaves}
@@ -488,7 +488,7 @@ Mesh.capsuleFieldFromSegments = function(segments, radiusScale, extraSpheres) {}
  * `packAnchors`, and useful on its own for "is this spot free" tests.
  *
  * Queries take a point as [x,y,z] or {x,y,z}. `excludeTag` skips obstacles
- * carrying that tag — how a leaf ignores the branch it grows from.
+ * carrying that tag - how a leaf ignores the branch it grows from.
  *
  * @example
  *   const field = Mesh.capsuleFieldFromSegments(segments, 1.1);
@@ -566,7 +566,7 @@ Mesh.parseLSystem = function(text) {};
 
 /**
  * Interpret a flat module sequence as a 3D turtle and return the branch
- * segments it traces, in the same shape `Mesh.spaceColonize` produces — so the
+ * segments it traces, in the same shape `Mesh.spaceColonize` produces - so the
  * result drops straight into `thickenBranches` / `meshBranches` /
  * `scatterLeaves`. A compact string is accepted in place of the module array.
  *

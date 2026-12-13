@@ -1,7 +1,7 @@
 /**
  * =============================================================================
  * bro.solve / solveAll / solveWithCert / prove / fuzz / optimize /
- * superoptimize / rewriteSource / bro.layout.solve — symbolic solving and
+ * superoptimize / rewriteSource / bro.layout.solve - symbolic solving and
  * verification of small JS functions
  * =============================================================================
  *

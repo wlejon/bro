@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.server — Dedicated Server & Worker Host Runtime Control
+ * bro.server - Dedicated Server & Worker Host Runtime Control
  * =============================================================================
  *
  * Dedicated server lifecycle control: fixed tick rate configuration, uptime

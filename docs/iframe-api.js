@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * HTMLIFrameElement (<iframe>) — Embedded Isolated Sub-Documents
+ * HTMLIFrameElement (<iframe>) - Embedded Isolated Sub-Documents
  * =============================================================================
  *
  * Implements the HTMLIFrameElement interface for embedding isolated bro app

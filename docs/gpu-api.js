@@ -82,7 +82,7 @@ bro.gpu.backend;
  * CPU-only build, ['cpu', 'vulkan'] on an AMD (or any Vulkan 1.2+) build, or
  * ['cpu', 'cuda', 'vulkan'] on an NVIDIA build with both backends. CPU is
  * always included. One entry per BACKEND, not per card: a two-GPU box still
- * reports one entry per backend — see `deviceCount()` for how many cards, and the
+ * reports one entry per backend - see `deviceCount()` for how many cards, and the
  * 'vulkan:N' / 'cuda:N' argument form for addressing a specific one.
  * @readonly
  * @type {Array<string>}

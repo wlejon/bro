@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.lm — Language-model text generation & cross-modal machine learning
+ * bro.lm - Language-model text generation & cross-modal machine learning
  * =============================================================================
  *
  * Backed by brolm (tokenizers + transformer text models) on top of brotensor.
@@ -15,8 +15,8 @@
  *   - Gemma-2 (loadGemma2): HF checkpoint dir (config.json + tokenizer.json +
  *     *.safetensors shards), google/gemma-2-2b. Same { model, tokenizer } pair.
  *   - Any Hugging Face decoder (loadHf): a checkpoint dir (config.json +
- *     *.safetensors) read by brolm's generic reader — Llama, Qwen2/3,
- *     SmolLM, Gemma, GPT-2, and Qwen4's hybrid mixture of experts — with
+ *     *.safetensors) read by brolm's generic reader - Llama, Qwen2/3,
+ *     SmolLM, Gemma, GPT-2, and Qwen4's hybrid mixture of experts - with
  *     its byte-level BPE tokenizer.json (beside the weights or in
  *     tokenizer-compat/). Returns { model, tokenizer }.
  *   - Qwen3.5 (loadQwen35): safetensors checkpoint dir driven by brolm's VLM
@@ -30,7 +30,7 @@
  *     context, alternating global / 128-token sliding attention) for text
  *     embeddings; a Hugging Face ModernBERT directory or a Laya checkpoint's
  *     encoder.
- *   - Laya (loadLaya / loadLayaAsync): a realtime decision model — typed
+ *   - Laya (loadLaya / loadLayaAsync): a realtime decision model - typed
  *     choice / score / yes-no questions about a state, calibrated
  *     probabilities in one forward pass, served by a request scheduler that
  *     batches concurrent calls across GPUs. Documented in laya-api.js: what

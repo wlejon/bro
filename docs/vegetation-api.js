@@ -18,7 +18,7 @@ class SceneNode {
   // write (flora-api.js "Vegetation records"): emit, create the nodes, and
   // the trees sway with no further code.
   //
-  // A record is 16 floats in node space — per vertex in a Mesh
+  // A record is 16 floats in node space - per vertex in a Mesh
   // (`mesh.vegetation`, vertexCount * 16), per instance on an instanced mesh
   // (the `vegetation` option or setVegetation):
   //
@@ -37,14 +37,14 @@ class SceneNode {
   // exactly as its child's base and the joint holds.
   //
   // Branch tubes and foliage scatter (setTubeSegments / setScatterSegments)
-  // take 16 floats per segment — root.xyz, height, crown.xyz, crownRadius,
-  // weightFrom, weightTo, 0, 0, 0, twig, limb, trunk — and the shader
+  // take 16 floats per segment - root.xyz, height, crown.xyz, crownRadius,
+  // weightFrom, weightTo, 0, 0, 0, twig, limb, trunk - and the shader
   // interpolates the weight along the segment and anchors each leaf where it
   // hangs. Tube rings sit in the plane between a joint's two segments, framed
   // by a minimal rotation from +Y, so a bent branch has no seam or twist.
   //
-  // The motion. A plant is three cantilevers — its trunk, each limb, each
-  // limb's leafy sprays — with a natural frequency and a deflection at 10
+  // The motion. A plant is three cantilevers - its trunk, each limb, each
+  // limb's leafy sprays - with a natural frequency and a deflection at 10
   // m/s each, from the plant's geometry (flora-api.js "Vegetation records").
   // Each is driven by the drag at the plant, (U / 10 m/s)^1.3, U the wind
   // there (the gust band over its root, so a gust crosses a grove tree by
@@ -92,7 +92,7 @@ class SceneNode {
   // Records replace the legacy `wind` vertex-colour sway on that node.
 
   /**
-   * InstancedMeshNode: the vegetation records — 16 floats per instance, or
+   * InstancedMeshNode: the vegetation records - 16 floats per instance, or
    * 12 per segment after setTubeSegments / setScatterSegments (which also
    * take them as `vegetation`). A length that does not match the instances
    * or segments leaves the node still. An empty array clears them.

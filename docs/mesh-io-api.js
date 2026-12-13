@@ -5,13 +5,13 @@
 // and Draco compression, the isosurface extractors, the `SDFGraph` CSG
 // evaluator, the `PolyMesh` half-edge editor and the `VoxelChunk` grid.
 //
-// Geometry itself — the `Mesh` class, its primitives, operators and queries —
+// Geometry itself - the `Mesh` class, its primitives, operators and queries -
 // is docs/mesh-api.js. Procedural plants are docs/mesh-plants-api.js; rigged
 // glTF (`Mesh.loadGLTF`, `mesh.saveGLTF`) is docs/rigging-api.js.
 //
 // Paths resolve the way `fs.*` resolves them: a relative path is anchored at
 // the app directory, not the process's working directory. A file that cannot
-// be read gives an empty result rather than throwing — check `mesh.empty` or
+// be read gives an empty result rather than throwing - check `mesh.empty` or
 // `cloud.count`. Savers return `true` when the file was written.
 //
 // Every loader asks to read its path and every saver to write its
@@ -230,7 +230,7 @@ Mesh.prototype.saveSTL = function(path) {};
 
 /**
  *  meshoptimizer vertex/index compression. Round-trips through `Mesh.decode`,
- *  which needs the `has*` flags to know what streams to rebuild — store the
+ *  which needs the `has*` flags to know what streams to rebuild - store the
  *  whole object, not just the two byte arrays.
  * @returns {MeshEncoded}
  */
@@ -350,7 +350,7 @@ Mesh.transvoxel = function(values, gridSize, lod, neighborLods, isoLevel, cellSi
 Mesh.greedyMesh = function(voxels, sizeX, sizeY, sizeZ, scale) {};
 
 /**
- *  Implicit-surface reconstruction of an oriented point cloud — a Mesh with
+ *  Implicit-surface reconstruction of an oriented point cloud - a Mesh with
  *  positions and unit normals; its indices are ignored. `mesh.sampleSurface()`
  *  and `Mesh.loadPLY` on a scan both produce suitable input.
  * @param {Mesh} pointCloud
@@ -630,7 +630,7 @@ Mesh.createSDF = function() {};
  *  Mesh a graph without holding onto it. The first argument is an `SDFGraph`,
  *  an object carrying one as `{ graph, ...meshOptions }`, or a declarative
  *  shorthand `{ type: 'sphere'|'box'|'torus'|'cylinder', ...params,
- *  ...meshOptions }` — `radius`, `halfExtents`, `majorRadius`/`minorRadius`,
+ *  ...meshOptions }` - `radius`, `halfExtents`, `majorRadius`/`minorRadius`,
  *  `radius`/`halfHeight` respectively.
  * @param {SDFGraph|Object} graphOrSpec
  * @param {MeshSdfMeshOptions} [opts]
@@ -744,7 +744,7 @@ class PolyMesh {
   /** @returns {MeshTessellation} */
   tessellate() {}
 
-  /** `tessellate()` as a Mesh: positions, flat normals, indices — no UVs. @returns {Mesh} */
+  /** `tessellate()` as a Mesh: positions, flat normals, indices - no UVs. @returns {Mesh} */
   toMesh() {}
 
   /** @returns {MeshPolyValidation} */
@@ -790,7 +790,7 @@ class PolyMesh {
   extrudeFace(faceIdx, offset, withBack, bridgeGroup, backGroup) {}
 
   /**
-   *  Inset toward the centroid by `amount` — a distance, or a ratio in [0,1)
+   *  Inset toward the centroid by `amount` - a distance, or a ratio in [0,1)
    *  when `asRatio`.
    * @param {number} faceIdx @param {number} amount @param {boolean} [asRatio=false] @param {number} [bridgeGroup=-1]
    * @returns {MeshInsetFaceResult}

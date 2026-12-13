@@ -132,7 +132,7 @@ lin.inDim; lin.outDim;        // shape
 lin.numParams;                // inDim*outDim + outDim
 
 // Parameter and gradient tensors. Each read returns a fresh GpuTensor COPY
-// (a snapshot), not an alias — writing into it does not touch the circuit.
+// (a snapshot), not an alias - writing into it does not touch the circuit.
 lin.W; lin.b; lin.dW; lin.dB;
 
 const blob = lin.save();      // Uint8Array
@@ -245,7 +245,7 @@ bro.ai.game.nn.N_ABILITY;   // ability slots + 1 (no-cast)
 // action space. Plug it into learn.createNeuralEvaluator / createNeuralPrior
 // (docs/ai-learn-api.js) to drive an MCTS.
 //
-// SingleHeroNet does NOT implement forwardBatched — it does not satisfy the
+// SingleHeroNet does NOT implement forwardBatched - it does not satisfy the
 // batched-net interface. PolicyValueNet and SingleHeroNetTX do.
 
 /**
@@ -329,7 +329,7 @@ pvnet.load(pvnet.save());
  * to("gpu") on a build with no GPU backend THROWS rather than quietly
  * staying on the CPU, so a training loop cannot silently run 100x slow.
  * "gpu" is brotensor's default device (`bro.gpu.backend`); a backend can also
- * be named: "cuda", "vulkan" (alias "vk"), "metal" —
+ * be named: "cuda", "vulkan" (alias "vk"), "metal" -
  * naming one that is not there throws. Vulkan (the AMD GPU path) runs
  * inference and training, the attention / MHA backward included.
  * @param {"cpu"|"gpu"|"cuda"|"vulkan"|"metal"} device
@@ -340,7 +340,7 @@ pvnet.to("gpu");
  * Evaluate B rows in one dispatch instead of B. `x` is (B, inDim); the
  * caller pre-sizes `logits` as (B, numActions) and `values` as (B, 1).
  * This is the win for a single-threaded JS caller that gathers several
- * leaves within one tick — the inference SERVER (docs/ai-learn-api.js) only
+ * leaves within one tick - the inference SERVER (docs/ai-learn-api.js) only
  * pays off across concurrent callers.
  */
 const xB = bro.ai.game.nn.createTensor(8, pvnet.inDim);

@@ -8,14 +8,14 @@ Core rendering, DOM/CSS, audio, terminal, desktop-substrate, 3D scene/dynamics/g
 
 | Pack | Libraries / namespaces | Prerequisites | Platforms |
 |---|---|---|---|
-| `flora` | `broflora`, `bro.flora`, `FloraWorld` | — | All |
-| `lm` | `brolm`, `bro.lm`, tokenizer & LLM classes | — | All |
+| `flora` | `broflora`, `bro.flora`, `FloraWorld` | - | All |
+| `lm` | `brolm`, `bro.lm`, tokenizer & LLM classes | - | All |
 | `soundml` | `brosoundml`, `bro.{stt,tts,diar,rave,music,wake,kws,sense,gesture,listen}`, `bro.ear.loadClap` | `lm` | All |
-| `vision` | `brovisionml`, `bro.vision`, `bro.vision.wildlife`, `__host.visionProbe` | — | All |
+| `vision` | `brovisionml`, `bro.vision`, `bro.vision.wildlife`, `__host.visionProbe` | - | All |
 | `diffusion` | `brodiffusion`, `bro.diffusion`, `bro.triposplat`, `bro.motion` | `lm`, `vision` | All |
-| `net` | `bro_net` (`GameNetworkingSockets`), `bro_steam`, `bro.net`, `bro.steam` | — | All |
-| `remote` | `broremote`, `bro.remote`, `<remoteview>` | — | Linux & Windows |
-| `wl` | `browl`, `bro.wl` | — | Linux only |
+| `net` | `bro_net` (`GameNetworkingSockets`), `bro_steam`, `bro.net`, `bro.steam` | - | All |
+| `remote` | `broremote`, `bro.remote`, `<remoteview>` | - | Linux & Windows |
+| `wl` | `browl`, `bro.wl` | - | Linux only |
 
 Prerequisites expand automatically (`-DBRO_PACKS="soundml"` enables `soundml;lm`; `-DBRO_PACKS="diffusion"` enables `diffusion;lm;vision`). Pass `-DBRO_PACKS=NONE` to build only the lean core engine. Disabled or missing packs expose `{ available: false }` stubs on `bro.<ns>` and never link or `dlopen` their backing libraries (for example, omitting `net` skips `GameNetworkingSockets`, `protobuf`, and `abseil`).
 
@@ -30,7 +30,7 @@ Prerequisites expand automatically (`-DBRO_PACKS="soundml"` enables `soundml;lm`
 | `brovideo` + `broremote` | `bro.remote`, `<remoteview>`, `bro-ctl --remote` | Linux & Windows | Unavailable stub on macOS |
 | `brotensor` GPU backends | `bro.gpu` / `bro.tensor` | Linux/Windows: CUDA JIT + Vulkan<br>macOS: Metal | CUDA loads `libcuda.so.1` / `nvcuda.dll` dynamically at runtime; Vulkan loads `libvulkan.so.1` / `vulkan-1.dll` dynamically at runtime |
 
-Additional desktop extensions — `apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, `clip`, `mpris`, `pulse`, `conf`, `decor`, `keys`, `ime` — live in `helm` rather than `bro`, and expose unavailable stubs unless hosted by `helm`.
+Additional desktop extensions (`apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, `clip`, `mpris`, `pulse`, `conf`, `decor`, `keys`, `ime`) live in `helm` rather than `bro`, and expose unavailable stubs unless hosted by `helm`.
 
 ## Operational CMake options
 

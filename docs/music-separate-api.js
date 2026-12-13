@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.music.loadSeparator — music source separation (HTDemucs htdemucs_ft)
+ * bro.music.loadSeparator - music source separation (HTDemucs htdemucs_ft)
  * =============================================================================
  *
  * Music in, four stems out: drums, bass, other, vocals. The model is Demucs

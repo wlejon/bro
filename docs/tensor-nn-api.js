@@ -2,10 +2,10 @@
 // bro.tensor, part 2: attention, convolution, quantisation, audio
 // =============================================================================
 //
-// The second half of the bro.tensor surface (brotensor). The core — runtime,
+// The second half of the bro.tensor surface (brotensor). The core - runtime,
 // dtypes, GpuTensor, RNG, safetensors, dense/elementwise ops, the norms,
 // matmul, RoPE, reductions, the batched (B, D) family, embedding, losses,
-// concat/split and the optimisers — is in **docs/tensor-api.js**. Read that
+// concat/split and the optimisers - is in **docs/tensor-api.js**. Read that
 // file first: everything here assumes its conventions.
 //
 // Conventions carried over from tensor-api.js:
@@ -18,8 +18,8 @@
 //     and throws on an out-of-range entry. Every one except pooling Idx (the
 //     forward's INT32 output) also accepts whole-number FP32. The sampler's
 //     `indices` is an INT32 output and stays on the device.
-//   - NCHW / NCTHW / NCL activations are packed as 2D tensors — (N, C*H*W),
-//     (N, C*T*H*W), (N, C*L) — with the spatial dims passed as ints.
+//   - NCHW / NCTHW / NCL activations are packed as 2D tensors - (N, C*H*W),
+//     (N, C*T*H*W), (N, C*L) - with the spatial dims passed as ints.
 //   - Outputs are resized + dtype-set to their input unless a comment says
 //     otherwise. Gradients marked "accumulate" require the caller to zero them.
 //   - Ops report failure by throwing an Error at the call site, including
@@ -118,7 +118,7 @@ gpu.buildCausalMaskRow(L, q, mask);
 //   X:           (L, D); O resized + dtype-matched to X.
 //   Wq/Wk/Wv/Wo: (D, D), same dtype as X.
 //   mask:        optional length-L device key mask; also gates padded queries.
-//   attnBias:    optional (numHeads*L, L) FP32 tensor — row h*L+q holds head
+//   attnBias:    optional (numHeads*L, L) FP32 tensor - row h*L+q holds head
 //                h's length-L bias for query q. FP32 on every backend, whatever
 //                X.dtype is. T5's bucketed bias is built host-side and uploaded.
 //   scale:       the QK-dot multiplier, applied before the bias (default 1.0).
@@ -138,7 +138,7 @@ gpu.selfAttentionBiasForward(X, Wq, Wk, Wv, Wo,
  * (q-projection + pos_bias_v, already scaled by 1/sqrt(headDim)); Pk the
  * relative-key projection of the (2T-1, D) encoding.
  *   Qv: (T, D) FP32.  Pk: (2T-1, D) FP32.  D = numHeads*headDim.
- *   Bias: (numHeads*T, T) FP32, resized — feed it to selfAttentionBiasForward.
+ *   Bias: (numHeads*T, T) FP32, resized - feed it to selfAttentionBiasForward.
  */
 gpu.relPosBiasXlForward(Qv, Pk, numHeads, headDim, Bias);
 
@@ -227,7 +227,7 @@ gpu.flashAttentionQWithKvCachedForward(X, K, V, Wq, /*bq|null*/ null,
  * p_q = validLen - L_q + i attends cache positions [0, p_q]; L_q === 1 for
  * token-by-token decoding.
  *
- * @param {number} [numKvHeads=numHeads]  GQA: must divide numHeads — query head
+ * @param {number} [numKvHeads=numHeads]  GQA: must divide numHeads - query head
  *   h reads KV head h/(numHeads/numKvHeads). Omit for plain MHA.
  * @param {number} [attnSoftcap=0]  > 0 applies Gemma-2 tanh logit soft-capping
  *   (s -> cap*tanh(s/cap)) before the causal / window mask.
@@ -241,8 +241,8 @@ gpu.flashAttentionDecode(Q, K_cache, V_cache, validLen, numHeads, O,
 /**
  * The CUDA-graph-capturable twin of flashAttentionDecode. K_cache / V_cache are
  * always read at their full (L_max, .) shape so the launch shape never changes
- * as generation advances, and validity comes from `dMask` — a device-resident
- * FP32 tensor of length L_max the caller updates between graph replays —
+ * as generation advances, and validity comes from `dMask` - a device-resident
+ * FP32 tensor of length L_max the caller updates between graph replays -
  * instead of a validLen scalar. Q must be a single query row (L_q === 1). With
  * dMask = [1]*validLen + [0]*(L_max-validLen) the result matches
  * flashAttentionDecode bit for bit. Same numKvHeads / attnSoftcap / window
@@ -290,7 +290,7 @@ gpu.selfAttentionDecomposedRelPosForward(
 /**
  * The windowed block: window x window tiles run independently, the grid is
  * zero-padded up to a multiple of `window` and cropped back. relPosH / relPosW
- * are sized for the WINDOW here — (2*window-1, headDim).
+ * are sized for the WINDOW here - (2*window-1, headDim).
  */
 gpu.selfAttentionDecomposedRelPosWindowedForward(
     X, Wq, bq, Wk, bk, Wv, bv, Wo, bo, relPosH, relPosW,
@@ -305,8 +305,8 @@ gpu.selfAttentionDecomposedRelPosWindowedForward(
  * no sequence may be longer than maxQ / maxK; anything else throws. No
  * cross-sequence attention.
  *
- * The backward is recompute-based — it consumes no forward caches (O is taken
- * for API symmetry) — and OVERWRITES dQ / dK / dV.
+ * The backward is recompute-based - it consumes no forward caches (O is taken
+ * for API symmetry) - and OVERWRITES dQ / dK / dV.
  */
 gpu.flashAttentionVarlenForward(Q, K, V, cuSeqQ, cuSeqK,
                                 batch, maxQ, maxK, numHeads, headDim, causal, O);
@@ -338,7 +338,7 @@ gpu.flashAttentionPackedQkvBackward(QKV, dO, seqBounds, numHeads, /*window*/ 0, 
  * per-row position id so each packed sequence restarts at 0. Same interleaved
  * pair rotation as ropeApply; the V section is untouched.
  *   cosTbl / sinTbl: (P, headDim/2) FP32.
- *   pos: (L, 1) INT32 (or whole-number FP32), every entry in [0, P) — checked
+ *   pos: (L, 1) INT32 (or whole-number FP32), every entry in [0, P) - checked
  *        on the host.
  */
 gpu.ropeQkvPackedInplace(QKV, cosTbl, sinTbl, pos, numHeads, headDim);
@@ -346,7 +346,7 @@ gpu.ropeQkvPackedInplace(QKV, cosTbl, sinTbl, pos, numHeads, headDim);
 /**
  * Gated delta rule, the linear attention of Qwen3-Next.
  *   Q/K: (L, numHeads*d_k)   V: (L, numHeads*d_v)   O: (L, numHeads*d_v)
- *   aRaw / beta: (L, numHeads) FP32 RAW gate inputs — softplus / sigmoid are
+ *   aRaw / beta: (L, numHeads) FP32 RAW gate inputs - softplus / sigmoid are
  *                applied inside the op, so do not pre-activate them.
  *   logA:  (numHeads, 1)
  *   state: (numHeads, d_v*d_k) FP32 recurrent memory, read AND updated in place.
@@ -507,7 +507,7 @@ gpu.convexUpsampleForward(X, Mask, N, C, H, W, /*scale*/ 8, Y);
 
 /**
  * Window partition / reverse (Swin, SAM). windowReverseForward is the exact
- * inverse — and the adjoint — of windowPartitionForward; H and W must be
+ * inverse - and the adjoint - of windowPartitionForward; H and W must be
  * multiples of `window`.
  */
 gpu.windowPartitionForward(X, N, C, H, W, window, Y);
@@ -554,7 +554,7 @@ gpu.patchUnpackForward(tokens, hp, wp, P, C_total, C_keep, /*channelMajor*/ fals
 gpu.batchNormForward(X, gamma, beta, runningMean, runningVar,
                      N, C, H, W, /*eps*/ 1e-5, /*momentum*/ 0.1,
                      Y, savedMean, savedRstd);
-/** dX is overwritten; dGamma / dBeta ACCUMULATE — zero them first. */
+/** dX is overwritten; dGamma / dBeta ACCUMULATE - zero them first. */
 gpu.batchNormBackward(X, gamma, savedMean, savedRstd, dY,
                       N, C, H, W, dX, dGamma, dBeta);
 /** Inference: the frozen running stats, no update, no caches. */
@@ -696,7 +696,7 @@ gpu.upfirdn2dBackward(dY, f, N, C, H, W, fH, fW, upX, upY, downX, downY,
  *   w' = W * s[n];  dcoef[n,o] = demodulate ? rsqrt(sum w'^2 + eps) : 1
  *   dcoef: (N, C_out) FP32 out, kept for the backward.
  *   H_out = H + 2*padH - (kH-1)   (W_out likewise).
- * Backward: dX and ds overwritten; dW ACCUMULATES (caller zeros) — or pass
+ * Backward: dX and ds overwritten; dW ACCUMULATES (caller zeros) - or pass
  * null to skip the weight gradient entirely (inversion with frozen weights).
  */
 gpu.modulatedConv2dForward(X, W, s, N, C_in, H, Wd, C_out, kH, kW, padH, padW,
@@ -713,7 +713,7 @@ gpu.modulatedConv2dBackward(X, W, s, dcoef, dY, N, C_in, H, Wd, C_out, kH, kW,
  *   kernel may leave them empty.
  *   out_w = (W*up + padX0 + padX1 - (fuW-1) - (fdW-1) + (down-1)) / down.
  * The backward chains the sub-backwards: dX overwritten, dB accumulated
- * (null skips). upBuf is optional — null or an empty tensor recomputes it
+ * (null skips). upBuf is optional - null or an empty tensor recomputes it
  * from X.
  */
 gpu.filteredLreluForward(X, fu, fd, /*b|null*/ null, N, C, H, W, /*up*/ 2, /*down*/ 2,
@@ -735,7 +735,7 @@ gpu.filteredLreluBackward(dY, X, fu, fd, null, N, C, H, W, 2, 2,
 //   X: (T*B, I), row t*B + b.   W_ih: (4H, I).   W_hh: (4H, H).
 //   b_ih / b_hh: (4H, 1) or null.   h0 / c0: (B, H) or null (zeros).
 //   Y: (T*B, H) hidden states.   gates: (T*B, 4H) post-activation [i|f|g|o]
-//   and C: (T*B, H) cell states are the backward's cache — pass them back
+//   and C: (T*B, H) cell states are the backward's cache - pass them back
 //   unchanged.   hT / cT: (B, H) final states, or null.
 
 gpu.lstmForwardTrain(X, W_ih, W_hh, /*b_ih*/ null, /*b_hh*/ null, /*h0*/ null, /*c0*/ null,
@@ -758,7 +758,7 @@ gpu.lstmBackward(X, W_ih, W_hh, null, null, Y, gates, C, dY, T, B,
 // -----------------------------------------------------------------------------
 //
 // Activations stay FP16; weights are per-output-row symmetric INT8 with FP32
-// dequant scales. Inference only — there is no backward, the weights are
+// dequant scales. Inference only - there is no backward, the weights are
 // frozen. GPU-only, except the host quantiser.
 
 /**
@@ -828,7 +828,7 @@ gpu.flashAttentionQkvoInt8wFp16({
 });
 
 /**
- * W8A16 twin of selfAttentionBiasForward — the quantised T5 encoder attention.
+ * W8A16 twin of selfAttentionBiasForward - the quantised T5 encoder attention.
  * Each (D,D) INT8 weight carries an FP32 (D,1) per-output-row scale;
  * activations stay FP16. attnBias is an optional (numHeads*L, L) FP32 additive
  * pre-softmax bias, `scale` the pre-bias QK multiplier (1.0 for T5).
@@ -881,7 +881,7 @@ gpu.linearForwardBatchedQ8_0Fp16(W_q8_0, /*bias|null*/ null, X_BD, Y_BD);
 //
 // One signal per row, "backward" normalisation (the numpy default): the
 // forward transform is unscaled, the inverse scaled by 1/N. fft / ifft have no
-// explicit backward — the adjoint of one is the other times a scalar. rfft and
+// explicit backward - the adjoint of one is the other times a scalar. rfft and
 // irfft DO have backwards: their adjoints carry bin weighting that is easy to
 // get wrong by hand.
 
@@ -925,7 +925,7 @@ gpu.istftBackward(dSignal, window, N, signalLen, nFft, hopLength, winLength,
 // 1D convolution family (NCL)
 // -----------------------------------------------------------------------------
 //
-// Activations are (N, C*L) — NCHW with the height axis dropped — and weights
+// Activations are (N, C*L) - NCHW with the height axis dropped - and weights
 // are OIL: (C_out, (C_in/groups)*kL). Defaults for the tail: stride 1,
 // padding 0, dilation 1, groups 1, outputPadding 0.
 //
@@ -1049,7 +1049,7 @@ gpu.resample1dBackward(dY, N, C, L_in, L_out, /*mode*/ 1, dX);
 // FP32 elementwise scalar maps (log-mel spectrograms, log-domain losses). log
 // and exp backward read the raw forward input x; round backward is the
 // straight-through estimator and needs only dY. All backwards overwrite dX, and
-// the x > 0 precondition for log is the caller's — it is not guarded.
+// the x > 0 precondition for log is the caller's - it is not guarded.
 gpu.logForward(x, y);      gpu.logBackward(x, dY, dX);
 gpu.expForward(x, y);      gpu.expBackward(x, dY, dX);
 gpu.roundForward(x, y);    gpu.roundBackward(dY, dX);   // round-half-to-even
@@ -1063,7 +1063,7 @@ gpu.roundForward(x, y);    gpu.roundBackward(dY, dX);   // round-half-to-even
  * Per-row next-token sampler over an (N, V) logit matrix. Applies, in order:
  * temperature scaling, softmax, top-k filter, top-p / nucleus filter,
  * renormalise, inverse-CDF draw. temperature === 0 is deterministic argmax.
- * `key` / `counter` seed the Philox 4x32-10 RNG — plain Numbers or BigInts,
+ * `key` / `counter` seed the Philox 4x32-10 RNG - plain Numbers or BigInts,
  * not tensors. `indices` comes back (N, 1) INT32.
  */
 gpu.sampleLogits(logits, /*temperature*/ 1.0, /*topK*/ 0, /*topP*/ 1.0,
@@ -1074,7 +1074,7 @@ gpu.sampleLogits(logits, /*temperature*/ 1.0, /*topK*/ 0, /*topP*/ 1.0,
  * buffer is a caller-owned pre-sized GpuTensor touched only on-device, so a
  * whole decode step can be recorded into a CUDA graph and replayed with one
  * launch (no host counter read/write, no mid-capture allocation).
- *   counter: (>=1,) INT32 — counter[0] is the base offset, advanced in place by
+ *   counter: (>=1,) INT32 - counter[0] is the base offset, advanced in place by
  *            N each call, so every replay draws fresh values.
  *   scratch: FP32 with >= 3*N*V elements, sized once and reused.
  *   indices: (N, 1) INT32, pre-sized by the caller, written in place, never
@@ -1100,10 +1100,10 @@ gpu.sampleLogitsInto(logits, /*temperature*/ 1.0, /*topK*/ 0, /*topP*/ 1.0,
  * logits: (R, C*V) FP32, column c*V + v; R = 2T with guidance (rows [0,T)
  *         conditional, [T,2T) unconditional), else T.
  * tokens: (C, T) INT32 current grid (or whole-number FP32).
- * pred:   (C, T) INT32 out — the predicted id for every cell.
- * scores: (C, T) FP32 out — the selection score; -Infinity where the cell is
+ * pred:   (C, T) INT32 out - the predicted id for every cell.
+ * scores: (C, T) FP32 out - the selection score; -Infinity where the cell is
  *         already decided.
- * confidence: (C, T) FP32 out — the raw max log-prob of EVERY cell (no layer
+ * confidence: (C, T) FP32 out - the raw max log-prob of EVERY cell (no layer
  *         penalty, temperature, noise or masking), for per-step logging.
  * opts: { guidanceScale = 0, layerPenalty = 0 (score -= c*layerPenalty),
  *         positionTemperature = 0 (> 0 adds Gumbel noise to scores),

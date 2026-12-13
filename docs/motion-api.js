@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.motion — Text-to-Motion Generation (NVIDIA ARDY, Unitree G1 Skeleton)
+ * bro.motion - Text-to-Motion Generation (NVIDIA ARDY, Unitree G1 Skeleton)
  * =============================================================================
  *
  * Generates humanoid motion clips from text prompts using the NVIDIA ARDY-G1

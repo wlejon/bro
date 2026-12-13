@@ -2,7 +2,7 @@
 
 /**
  * =============================================================================
- * WebGL2RenderingContext — WebGL 2.0 Graphics Rendering Pipeline
+ * WebGL2RenderingContext - WebGL 2.0 Graphics Rendering Pipeline
  * =============================================================================
  *
  * OpenGL ES 3.0 compatible 3D hardware-accelerated rendering interface for WebGL2.
@@ -54,15 +54,15 @@
  * Context attributes (`canvas.getContext('webgl2', attributes)`), as granted and
  * as `getContextAttributes()` reports them:
  * - `alpha` (default true), `depth` (true), `stencil` (false): the drawing buffer
- *   has that buffer exactly when asked. Without `alpha` its alpha is one — clears
+ *   has that buffer exactly when asked. Without `alpha` its alpha is one - clears
  *   and draws keep it there, `ALPHA_BITS` is 0, `DST_ALPHA` reads one, readPixels
- *   and copies read one — and it composites opaque.
+ *   and copies read one - and it composites opaque.
  * - `antialias`: always granted false (the drawing buffer is never multisampled;
  *   render to a multisampled renderbuffer and blit for MSAA).
  * - `premultipliedAlpha`: always granted true (the compositor blends premultiplied).
  * - `preserveDrawingBuffer` (false): once the compositor has shown the drawing
  *   buffer, it reads as cleared (transparent black, opaque black without alpha;
- *   depth 1, stencil 0) to the next draw, read or copy — a `clear()` of all of it
+ *   depth 1, stencil 0) to the next draw, read or copy - a `clear()` of all of it
  *   being the clear it was owed. With it, the drawing buffer keeps its contents.
  * - `powerPreference` (`'default'`, `'low-power'`, `'high-performance'`): kept
  *   and reported (one GPU serves every context); another string is a TypeError.
@@ -466,7 +466,7 @@ class WebGL2RenderingContext {
 
 /**
  * =============================================================================
- * EXT_disjoint_timer_query_webgl2 — GPU timer queries
+ * EXT_disjoint_timer_query_webgl2 - GPU timer queries
  * =============================================================================
  *
  * `gl.getExtension('EXT_disjoint_timer_query_webgl2')`, offered where the

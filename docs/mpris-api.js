@@ -38,7 +38,7 @@ for (const p of players) {
     //   }
     // }
     console.log(`${p.identity} (${p.id}): ${p.playbackStatus}`);
-    console.log(`  Track: ${p.metadata.title} — ${p.metadata.artist} (${p.metadata.album})`);
+    console.log(`  Track: ${p.metadata.title} - ${p.metadata.artist} (${p.metadata.album})`);
     console.log(`  Position: ${p.position} us / ${p.metadata.length} us`);
 }
 

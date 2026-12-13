@@ -1,5 +1,5 @@
 /**
- * @fileoverview bro.audio — Physical world audio: AV-sync timeline, physical
+ * @fileoverview bro.audio - Physical world audio: AV-sync timeline, physical
  * material library & size laws, persistent excitation-driven emitters, Box3D
  * physics bridge, GPU excitation streams (`std::audio`), world acoustics
  * (graded occlusion, image-source early reflections, environment reverb), and

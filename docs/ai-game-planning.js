@@ -79,11 +79,11 @@ bot.clearTarget();
 /**
  * Follow an externally planned route verbatim: the waypoints are walked in
  * order with the usual steering/avoidance/dynamics, and are never re-planned
- * by NavGrid A* — the embedder owns the route (its own pathfinder, terrain
+ * by NavGrid A* - the embedder owns the route (its own pathfinder, terrain
  * costs the grid can't express), the agent owns the movement. The final
  * waypoint becomes the target for hasTarget/atTarget; an empty array is
  * clearTarget(). A later setTarget at the route's own goal keeps the route.
- * Routes are not captured by snapshots — re-issue them after applySnapshot.
+ * Routes are not captured by snapshots - re-issue them after applySnapshot.
  * @param {Array<{x:number,z:number}|[number,number]>} waypoints - world XZ, in order
  */
 bot.setPath([{ x: 0, z: 8 }, { x: 8, z: 8 }]);
@@ -247,7 +247,7 @@ bot.arrive(targetX, targetZ, /*slowingRadius*/ 3.0);   // or ({x,z}, slowR)
 
 /** Random walk: a jittered point on a circle `dist` ahead of the facing.
  *  Defaults radius 2, dist 3, jitter 0.5. Uses a thread-local RNG, so it is
- *  NOT reproducible across runs — seed your own if you need determinism. */
+ *  NOT reproducible across runs - seed your own if you need determinism. */
 bot.wander(2, 3, 0.5);
 
 /** Steer around AABBs in the direction of travel. Returns {fx: 0, fz: 0}
@@ -399,8 +399,8 @@ world.alliesInRange(bot, 12);
  */
 for (const e of world.events) if (e.killed) onKill(e.attackerId, e.targetId);
 world.clearEvents();
-// Anything that reads the event window — createRewardTracker.consume(),
-// recorder.recordFrame() — consumes it from the same list, so do not clear
+// Anything that reads the event window - createRewardTracker.consume(),
+// recorder.recordFrame() - consumes it from the same list, so do not clear
 // between their calls or that window is lost.
 
 /** Resolve one basic attack through the full pipeline: range, cooldown,
@@ -423,7 +423,7 @@ const dealt = world.dealDamage(bot, foe, 25, "magical");
  * with unit.setAbilitySlot(slot, abilityId), then cast it with
  * resolveAbility.
  *
- * `fn(caster, world, targetId)` runs from the NATIVE cast path — including
+ * `fn(caster, world, targetId)` runs from the NATIVE cast path - including
  * inside an MCTS rollout on a cloned World, where `caster` is a clone's agent
  * with no JS wrapper and so arrives as undefined. Guard for that.
  *
@@ -455,7 +455,7 @@ world.registerAbility(3, {
 world.seed(0xC0DE1234);
 
 /** Spawn a projectile on this world. Same option object as the free
- *  bro.ai.game.spawnProjectile(world, opts) — see docs/ai-game-learning.js.
+ *  bro.ai.game.spawnProjectile(world, opts) - see docs/ai-game-learning.js.
  *  @returns {number} the id, or -1 */
 world.spawnProjectile({ ownerId: bot.unit.id, x: 0, z: 0, vx: 20, vz: 0, damage: 25 });
 
@@ -466,7 +466,7 @@ world.projectiles;
 /**
  * Plain-object snapshot / restore of the roster. Captures per agent:
  * id, x, z, vx, vz, yaw, aimYaw, aimPitch, speed, radius, hp, maxHp, mana,
- * teamId, hasTarget, targetX, targetZ — plus nextProjectileId at the top.
+ * teamId, hasTarget, targetX, targetZ - plus nextProjectileId at the top.
  * NOTE it does NOT carry projectiles or events; for a lossless capture use
  * bro.ai.game.captureWorldSnapshot (docs/ai-game-learning.js).
  * @returns {Object}

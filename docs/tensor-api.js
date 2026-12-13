@@ -171,8 +171,8 @@ t.download(reuse);          // same array back, filled
 
 /**
  * FP16 staging: a Uint16Array of IEEE binary16 bit patterns.
- *   uploadFp16(data)  — same reshape rule as upload(); dtype becomes FP16.
- *   downloadFp16()    — fresh Uint16Array, converting from any dtype.
+ *   uploadFp16(data)  - same reshape rule as upload(); dtype becomes FP16.
+ *   downloadFp16()    - fresh Uint16Array, converting from any dtype.
  */
 t16.uploadFp16(new Uint16Array([0x3c00, 0x4000]));
 const u16 = t16.downloadFp16();
@@ -180,8 +180,8 @@ const u16 = t16.downloadFp16();
 /**
  * INT8 staging, the only way to get W8A16 weights onto the device. Typically
  * the `weights` field of quantizeInt8PerRowHost() (see tensor-nn-api.js).
- *   uploadInt8(data)  — Int8Array (or plain array); same reshape rule.
- *   downloadInt8()    — the tensor's raw storage bytes as a fresh Int8Array,
+ *   uploadInt8(data)  - Int8Array (or plain array); same reshape rule.
+ *   downloadInt8()    - the tensor's raw storage bytes as a fresh Int8Array,
  *                       `bytes` long (not `size` long for a non-INT8 dtype).
  * Pair the result with an FP32 (out, 1) scales tensor for the Int8wFp16 family.
  */
@@ -190,9 +190,9 @@ const bytes = q8.downloadInt8();
 
 /**
  * INT32 staging, for the index / position / bound / token-grid operands.
- *   uploadInt32(data)  — Int32Array (or plain array of ints); same reshape
+ *   uploadInt32(data)  - Int32Array (or plain array of ints); same reshape
  *                        rule as upload(); dtype becomes INT32.
- *   downloadInt32()    — a fresh Int32Array of an INT32 tensor's values
+ *   downloadInt32()    - a fresh Int32Array of an INT32 tensor's values
  *                        (throws for any other dtype). How rowsCountAbove
  *                        counts, maskedDiffusionScores `pred`, topKRows Idx
  *                        etc. come back to the host.
@@ -220,7 +220,7 @@ gpu.randnTruncated(lo, hi, key, counter, Y);   // normal truncated to [lo, hi]
 
 /**
  * Xavier-uniform fill of W, using and advancing a counter-based RNG state.
- * Returns the advanced state (a Number) — thread it through successive inits
+ * Returns the advanced state (a Number) - thread it through successive inits
  * so a whole model initialises from one seed.
  * @param {GpuTensor} W
  * @param {number|bigint} rngState
@@ -413,8 +413,8 @@ gpu.rsqrtForward(x, y);   gpu.rsqrtBackward(y, dY, dX);   // y = 1/sqrt(x)
 
 /**
  * Row softmax. The third argument is either:
- *   a GpuTensor / null — a length-N FP32 device key mask (1 valid, 0 masked),
- *   or a number        — a temperature: the logits are scaled by 1/temp first
+ *   a GpuTensor / null - a length-N FP32 device key mask (1 valid, 0 masked),
+ *   or a number        - a temperature: the logits are scaled by 1/temp first
  *                        (temp === 1 or <= 0 is a plain softmax).
  * @param {GpuTensor} logits
  * @param {GpuTensor} probs
@@ -506,7 +506,7 @@ gpu.l2NormBackward(X, headDim, numHeads, /*eps*/ 1e-6, dY, dX);
 
 /**
  * Pixel norm (StyleGAN's normalize_2nd_moment): per row of an (N, C) FP32
- * tensor, Y = X * rsqrt(mean_c(X^2) + eps). Root-MEAN-square — the 1/C is
+ * tensor, Y = X * rsqrt(mean_c(X^2) + eps). Root-MEAN-square - the 1/C is
  * included, unlike the L2 norms above. No parameters; the backward reads the
  * raw forward input X and overwrites dX.
  */
@@ -533,7 +533,7 @@ gpu.matmulBackward(A, B, dC, dA, dB);
  * accumulation: for b in [0, batch), C[b](M,N) = A[b](M,K) @ B[b](N,K)^T,
  * slices `stride*` elements apart (defaults: tightly packed M*K, N*K, M*N; a
  * stride of 0 reuses one slice for every b). bias (N) may be null; act is a
- * gpu.LinearActivation value fused into the store. C is NOT resized — it must
+ * gpu.LinearActivation value fused into the store. C is NOT resized - it must
  * already hold every slice the call writes (an Error otherwise).
  */
 gpu.matmulAbt(A, B, C, batch, M, N, K, strideA, strideB, strideC,
@@ -587,7 +587,7 @@ gpu.ropeApplyPerhead(X, cosTbl, sinTbl, headDim, numHeads, Y);
 
 /**
  * Adaptive-LayerNorm modulation: Y = X * (1 + scale) + shift, with the
- * per-channel scale / shift broadcast across every token row — the affine step
+ * per-channel scale / shift broadcast across every token row - the affine step
  * every DiT block applies after norm().
  *   X, Y: (L, D) token activations.
  *   scale, shift: length-D vectors ((1,D) or (D,1)), same dtype/device as X.
@@ -611,7 +611,7 @@ gpu.sumCols(X, Y);       // Y(1,N) = sum_m X[m,n]
 gpu.argmaxRows(X, Idx);  // Idx(M,1) FP32; the integer index stored as a float
 
 /**
- * Row gather / its adjoint. Idx is an (M,1) index tensor — INT32 as topKRows
+ * Row gather / its adjoint. Idx is an (M,1) index tensor - INT32 as topKRows
  * writes it, or an FP32 tensor of whole numbers, which the op converts. Out of
  * range values are the caller's problem: these do not bounds-check.
  *   gatherRows:    Y[i] = X[Idx[i]]
@@ -630,7 +630,7 @@ gpu.topKRows(X, k, Vals, Idx);
 /**
  * Scatter-OVERWRITE rows in place: X[Idx[m], :] = Y[m, :]. Rows Idx does not
  * name keep their contents; X is never resized. Idx is (Y.rows, 1), INT32 or
- * whole-number FP32, and every entry must lie in [0, X.rows) — the binding
+ * whole-number FP32, and every entry must lie in [0, X.rows) - the binding
  * reads Idx on the host and throws otherwise (so this call syncs). X and Y
  * share dtype and column count; duplicate indices race.
  */
@@ -652,7 +652,7 @@ gpu.rowsCountAbove(X, tLo, tHi, counts);
  * (top2 = 0 for a one-row segment; an empty segment writes zeros).
  *   logits: (K, 1) FP32/FP16/BF16.   out: (S, 4), logits' dtype, resized.
  *   segOffsets: (S+1, 1) INT32 (or whole-number FP32), non-decreasing within
- *               [0, K] — checked on the host before the launch.
+ *               [0, K] - checked on the host before the launch.
  */
 gpu.segmentSoftmaxStats(logits, segOffsets, out);
 

@@ -63,8 +63,8 @@
 //   bro.ai.game.learn.available === false // which takes nn, learn and grid
 //   bro.ai.game.grid.available === false  // with it
 //
-// A compiled-IN build does not define `available` at all — only the stub
-// namespace sets it — so test `=== false`, not falsiness.
+// A compiled-IN build does not define `available` at all - only the stub
+// namespace sets it - so test `=== false`, not falsiness.
 //
 // Class globals
 // -------------

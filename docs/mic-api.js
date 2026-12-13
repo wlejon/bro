@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.mic — live mic chunk consumer (fixed-size frames)
+ * bro.mic - live mic chunk consumer (fixed-size frames)
  * =============================================================================
  *
  * A general-purpose live-microphone consumer built on broaudio's multi-consumer

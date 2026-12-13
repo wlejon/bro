@@ -2,7 +2,7 @@
 
 /**
  * =============================================================================
- * Worker — Web Workers Dedicated Background Execution
+ * Worker - Web Workers Dedicated Background Execution
  * =============================================================================
  *
  * Dedicated background thread running an isolated JavaScript runtime
@@ -29,9 +29,9 @@
  *
  * Event loop: each message, and each due timer, is a task followed by a
  * microtask checkpoint (a promise a timer resolves continues before the next
- * timer runs). `setTimeout(fn, 0)` runs on the worker's next turn — well under
+ * timer runs). `setTimeout(fn, 0)` runs on the worker's next turn - well under
  * a millisecond (50 chained zero timers take ~0-1 ms), so yielding to the loop
- * with `await new Promise(r => setTimeout(r, 0))` is cheap — and an idle
+ * with `await new Promise(r => setTimeout(r, 0))` is cheap - and an idle
  * worker sleeps until its next timer, message, or `Atomics.notify` wakeup
  * on `Atomics.waitAsync` (and releases idle JS heap / compiled bodies once
  * quiescent). Timers run on real time.

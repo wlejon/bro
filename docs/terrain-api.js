@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro Terrain API — Chunked Noise & Heightfield Terrain System
+ * bro Terrain API - Chunked Noise & Heightfield Terrain System
  * =============================================================================
  *
  * Chunked terrain manager: noise-driven height fields with optional LOD

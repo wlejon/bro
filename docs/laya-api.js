@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.lm.loadLaya — Laya, a realtime decision model (the Laya half of bro.lm)
+ * bro.lm.loadLaya - Laya, a realtime decision model (the Laya half of bro.lm)
  * =============================================================================
  *
  * Laya answers typed questions about a state in one forward pass: give it a
@@ -27,15 +27,15 @@
  *
  * All three add the same 2-layer decision head and answer the same question
  * types. `multilingual` reads states in any script (CJK, Devanagari, Arabic,
- * Cyrillic, emoji, mixed) — its tokenizer falls back to bytes, so nothing is
- * ever unknown — and at 768 wide it runs ~2.2x faster than the English
+ * Cyrillic, emoji, mixed) - its tokenizer falls back to bytes, so nothing is
+ * ever unknown - and at 768 wide it runs ~2.2x faster than the English
  * checkpoint at the same token count. `typed-decisions` is the English
  * encoder fine-tuned on the typed-decisions benchmark, with twice the
  * context; per token it costs the same as `english`, so its 1024-token
  * requests cost twice as much. Questions may stay in English on the
  * multilingual checkpoint while the state is not.
- * `max_prefixes` (6 in every shipped config) is a training setting — how
- * many prefixes of a multi-turn episode become TD(lambda) targets — and has
+ * `max_prefixes` (6 in every shipped config) is a training setting - how
+ * many prefixes of a multi-turn episode become TD(lambda) targets - and has
  * no effect at inference; config() reports it for completeness.
  *
  * WHAT IT IS GOOD AT (the checkpoint's own in-task evaluation, after
@@ -44,7 +44,7 @@
  * checking (0.88), instruction following (0.88, and it holds up zero-shot:
  * 0.86), email triage (0.73).
  *
- * WHAT IT IS BAD AT — design around these, don't discover them in production:
+ * WHAT IT IS BAD AT - design around these, don't discover them in production:
  *  - `score` questions are the weakest primitive (fine-grained sentiment /
  *    rating 0.44, response-quality scoring 0.58). Prefer a `choice` over a few
  *    named bands, or a `noul`, when you can phrase it that way.
@@ -62,17 +62,17 @@
  *  (The figures above are the English checkpoint's.)
  *
  * ESCALATION: gate on `confidence`, not on `rl_agent.act_probability`. The
- * act/escalate head is saturated — act_probability is ~1 for essentially
+ * act/escalate head is saturated - act_probability is ~1 for essentially
  * every input (the PyTorch reference behaves the same), so it carries no
  * signal. `confidence` is 1 - H(p)/log(K) of the temperature-calibrated
  * distribution: route low-confidence answers to a human or a bigger model.
  * The shipped temperatures are the checkpoint's; for probabilities you rely
  * on, refit one temperature per (question type, option count) on your own
- * data — every answer carries its raw pre-temperature `logits` for that.
+ * data - every answer carries its raw pre-temperature `logits` for that.
  *
  * REALTIME SERVING. A LayaModel is a request scheduler over one model replica
- * per GPU (`devices`). Every predict/predictAsync call — from this app, its
- * Workers, anything — joins one queue; whichever replica is idle packs what
+ * per GPU (`devices`). Every predict/predictAsync call - from this app, its
+ * Workers, anything - joins one queue; whichever replica is idle packs what
  * is queued into its next forward, so concurrent calls batch together and
  * load spreads over the GPUs. A forward is capped at a token budget sized so
  * it takes about `targetForwardMs` (12 ms by default; fitted at load and
@@ -101,7 +101,7 @@
  *
  * predictAsync promises settle on the frame they complete (the LM tick runs
  * in the engine's frame pump and drains microtasks after it), so JS sees a
- * result up to one frame after the device finished it — `timing.totalMs` is
+ * result up to one frame after the device finished it - `timing.totalMs` is
  * the engine's own submit -> result time.
  *
  * @example

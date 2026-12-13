@@ -311,7 +311,7 @@ class Smoother {
 
 /**
  * =============================================================================
- * bro.math — fast vector math, curves, RNG, smoothing, and spatial index
+ * bro.math - fast vector math, curves, RNG, smoothing, and spatial index
  * =============================================================================
  *
  * Comprehensive mathematics and geometry utilities for 2D/3D games and simulations.

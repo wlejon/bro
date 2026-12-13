@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.profiler — script-driven sampling profiler
+ * bro.profiler - script-driven sampling profiler
  * =============================================================================
  *
  * bronze's sampling profiler (the one BRONZE_SAMPLE=1 arms for a whole run,
@@ -35,7 +35,7 @@
  * helper it calls (a property store, an allocation) is billed to the helper.
  * TOTAL counts each sample once for every distinct row on its stack.
  *
- * Cost: while stopped, nothing — no sampler thread exists and nothing on any
+ * Cost: while stopped, nothing - no sampler thread exists and nothing on any
  * call path checks for one. While running, each sample suspends a thread for
  * the length of one stack walk (a few microseconds). stop() symbolizes native
  * frames (`PDB` on Windows, `dladdr` + ELF `.symtab`/`.dynsym` on Linux,

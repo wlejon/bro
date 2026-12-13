@@ -2,7 +2,7 @@
 
 `bro` runs desktop apps and games written in plain HTML, CSS, and JavaScript inside one native C++20 process (custom layout engine, Skia, Vulkan 1.3, Box3D physics, real-time audio, and on-device GPU AI).
 
-`bro` is pre-alpha and moves quickly — the recommended channel is the automated **nightly** build, which packages the runtime, starter templates, `workshop/` examples, and offline API `docs/` together every night.
+`bro` is pre-alpha and moves quickly. The recommended channel is the automated **nightly** build, which packages the runtime, starter templates, `workshop/` examples, and offline API `docs/` together every night.
 
 ---
 
@@ -109,10 +109,10 @@ Folder apps hot-reload automatically on file save in windowed `bro` (you can als
 
 ## 4. Building with a coding agent
 
-`bro` is designed for closed-loop agent engineering — coding agents (Claude Code, Antigravity, Cursor, Codex, etc.) can build, measure, see, hear, and verify native apps deterministically:
+`bro` is designed for closed-loop agent engineering: coding agents (Claude Code, Antigravity, Cursor, Codex, etc.) can build, measure, see, hear, and verify native apps deterministically:
 
 1. **Read local API docs, not guesses:** Every nightly download ships `./docs/` (`*-api.js` JSDoc files + `catalog.json`) and `./AGENTS.md` matching that exact binary. Point your agent at `./docs/` so it reads exact signatures for `bro.scene`, `bro.dynamics`, `bro.lm`, `AudioContext`, etc.
-2. **Measure visuals, DOM, and 3D geometry with `bro.eye`:** Instead of relying only on raw screenshots, `bro.eye` ([eye-api.js](eye-api.js)) provides deterministic pixel-grounded DOM audits (`audit` — WCAG/APCA contrast, truncation, overlap, clip), 3D scene/BVH/geometry audits (`scene`, `structure`, `clearance`, `conformance`, `diagnose`, `lookdev`, `closeup`), temporal motion stability (`motion`), unified 4D radiometry/reflection/AV-sync checks (`world`), diagnostic contact sheets (`visualize`), and CMA-ES parameter fitting (`fit`).
+2. **Measure visuals, DOM, and 3D geometry with `bro.eye`:** Instead of relying only on raw screenshots, `bro.eye` ([eye-api.js](eye-api.js)) provides deterministic pixel-grounded DOM audits (`audit`: WCAG/APCA contrast, truncation, overlap, clip), 3D scene/BVH/geometry audits (`scene`, `structure`, `clearance`, `conformance`, `diagnose`, `lookdev`, `closeup`), temporal motion stability (`motion`), unified 4D radiometry/reflection/AV-sync checks (`world`), diagnostic contact sheets (`visualize`), and CMA-ES parameter fitting (`fit`).
 3. **Measure and fit audio with `bro.ear`:** `bro.ear` ([ear-api.js](ear-api.js)) analyzes rendered audio deterministically (`measure`, `transcribe`, `compare`, `loudness`, `spectrogram`, `cochleagram`, and SynthGraph parameter `fit`) without needing an audio device.
 4. **Test deterministically without a window:** Run `bro-headless` with virtual time, screenshots, and audio capture:
    ```sh

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * SynthGraph — procedural sound voices from a declarative graph
+ * SynthGraph - procedural sound voices from a declarative graph
  * =============================================================================
  *
  * A synthesis graph describes a sound as a small graph of generators and
@@ -23,7 +23,7 @@
  * synth voice then goes through the same distance / air / propagation-delay /
  * HRTF / bus path as a clip playback. render() produces exactly (bit for bit)
  * the samples the voice produces in the engine before that chain, for the
- * same seed, params and sample rate — so a sound tuned offline (e.g. against
+ * same seed, params and sample rate - so a sound tuned offline (e.g. against
  * bro.ear.compare) plays back as tuned.
  *
  * SHAPE AND PARAMETERS. The wiring and the choices (wave, colour, mode,

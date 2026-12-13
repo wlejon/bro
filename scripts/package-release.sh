@@ -274,7 +274,7 @@ Quick start:
 
 Offline API docs & guides:
   docs/reference.html (or read docs/*-api.js and docs/getting-started.md)
-  AGENTS.md — quick guide for coding agents working with this build
+  AGENTS.md: quick guide for coding agents working with this build
 
 Unsigned build
 --------------
@@ -303,7 +303,7 @@ Quick start:
 
 Offline API docs & guides:
   docs/reference.html (or read docs/*-api.js and docs/getting-started.md)
-  AGENTS.md — quick guide for coding agents working with this build
+  AGENTS.md: quick guide for coding agents working with this build
 EOF
 fi
 
@@ -322,15 +322,15 @@ This folder is a self-contained bro runtime (${PLATFORM}-${ARCH}) with matching 
 - Build standalone binary:  \`bro --install <dir>\` or \`bro --build-exe <dir> --out <exe>\`
 
 ## Closed-Loop Verification APIs (Read First!)
-Do not guess whether UI, 3D scenes, or audio came out right — \`bro\` ships deterministic in-engine critics:
-- **\`bro.eye\` (\`docs/eye-api.js\`)** — pixel-grounded DOM audit (\`bro.eye.audit()\`: WCAG/APCA contrast, truncation, overlap, clip, hit targets), 3D scene/BVH/geometry critics (\`scene\`, \`structure\`, \`clearance\`, \`conformance\`, \`diagnose\`, \`lookdev\`, \`closeup\`, \`probe\`), temporal stutter/flicker (\`motion\`), 4D radiometry/reflection/AV-sync (\`world\`), contact sheets (\`visualize\`), and CMA-ES parameter fitting (\`fit\`).
-- **\`bro.ear\` (\`docs/ear-api.js\`)** — deterministic offline audio critic (\`measure\`, \`transcribe\`, \`compare\`, \`loudness\`, \`spectrogram\`, \`cochleagram\`, \`readImpact\`, and SynthGraph parameter \`fit\`) with no audio device required.
-- **\`bro-headless\` (\`docs/headless.md\`)** — full Vulkan/Skia/audio pipeline with deterministic virtual time (\`advanceTime\`, \`runFrames\`, \`screenshot\`, \`ctx.startRecording\`).
-- **\`bro-ctl\` (\`docs/agent-control.md\`, \`docs/agent-view.md\`)** — compact revision-diffed text view (\`bro-ctl view\`), handle actions, screenshots, and JS eval on live windows.
+Do not guess whether UI, 3D scenes, or audio came out right. \`bro\` ships deterministic in-engine critics:
+- **\`bro.eye\` (\`docs/eye-api.js\`):** pixel-grounded DOM audit (\`bro.eye.audit()\`: WCAG/APCA contrast, truncation, overlap, clip, hit targets), 3D scene/BVH/geometry critics (\`scene\`, \`structure\`, \`clearance\`, \`conformance\`, \`diagnose\`, \`lookdev\`, \`closeup\`, \`probe\`), temporal stutter/flicker (\`motion\`), 4D radiometry/reflection/AV-sync (\`world\`), contact sheets (\`visualize\`), and CMA-ES parameter fitting (\`fit\`).
+- **\`bro.ear\` (\`docs/ear-api.js\`):** deterministic offline audio critic (\`measure\`, \`transcribe\`, \`compare\`, \`loudness\`, \`spectrogram\`, \`cochleagram\`, \`readImpact\`, and SynthGraph parameter \`fit\`) with no audio device required.
+- **\`bro-headless\` (\`docs/headless.md\`):** full Vulkan/Skia/audio pipeline with deterministic virtual time (\`advanceTime\`, \`runFrames\`, \`screenshot\`, \`ctx.startRecording\`).
+- **\`bro-ctl\` (\`docs/agent-control.md\`, \`docs/agent-view.md\`):** compact revision-diffed text view (\`bro-ctl view\`), handle actions, screenshots, and JS eval on live windows.
 
 ## Where the API Docs Live
-- \`docs/catalog.json\` — machine-readable index of all JS API docs, guides, and starter templates.
-- \`docs/*-api.js\` — annotated JSDoc references matched to this exact build (read these instead of guessing APIs).
+- \`docs/catalog.json\`: machine-readable index of all JS API docs, guides, and starter templates.
+- \`docs/*-api.js\`: annotated JSDoc references matched to this exact build (read these instead of guessing APIs).
 - Key guides: \`docs/getting-started.md\`, \`docs/apps.md\`, \`docs/headless.md\`, \`docs/hot-reload.md\`, \`docs/agent-control.md\`, \`docs/agent-view.md\`.
 - Runnable patterns: \`workshop/lib/kit/\`, \`workshop/lib/arcade/\`, \`workshop/games/\`, \`workshop/tools/\`, \`workshop/demos/\`.
 

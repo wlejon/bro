@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.ear — judge how a clip sounds, as numbers and pictures
+ * bro.ear - judge how a clip sounds, as numbers and pictures
  * =============================================================================
  *
  * Offline analysis of a finished clip, so a script (or an agent) can decide
@@ -796,7 +796,7 @@ bro.ear.readImpact = function(clip, opts) {};
  */
 bro.ear.cues = function(clip, opts) {};
 
-// ── bro.ear.loudness / cochleagram — hearing models ─────────────────────────
+// ── bro.ear.loudness / cochleagram - hearing models ─────────────────────────
 //
 // Perceptual measurements on standardised scales, from broaudio
 // (include/broaudio/ear/hearing.h):
@@ -989,7 +989,7 @@ bro.ear.loudness = function(clip, opts) {};
  */
 bro.ear.cochleagram = function(clipOrClips, opts) {};
 
-// ── bro.ear.fit — search a SynthGraph's parameters against a target ─────────
+// ── bro.ear.fit - search a SynthGraph's parameters against a target ─────────
 //
 // Every number in a SynthGraph description is a named parameter
 // (docs/audio-synth-graph-api.js). fit() renders the graph at candidate
@@ -1039,7 +1039,7 @@ bro.ear.cochleagram = function(clipOrClips, opts) {};
 // it has one (string prompts are embedded once, up front). A `scorer`
 // function works the same way for anything else. Both run on the JS thread,
 // once per generation, over the whole generation's clips (population × seeds
-// clips, candidate-major) — in the async form too, where the search thread
+// clips, candidate-major) - in the async form too, where the search thread
 // hands the batch over and waits. A ClapModel scores ~50 ms per clip on the
 // GPU, so a CLAP term costs about that per evaluation; keep the budget modest,
 // or fit against a reference / measures first and add CLAP for a final pass
@@ -1071,7 +1071,7 @@ bro.ear.cochleagram = function(clipOrClips, opts) {};
  * to declared/4 .. declared×4 (two octaves either way); a linear one to the
  * graph's whole range when that spans at most 10 (pulse width, damping,
  * feedback), else declared ± |declared| (0 .. 2× for a positive value, so a
- * gain keeps its sign), or -1 .. 1 around 0 — always inside the graph's
+ * gain keeps its sign), or -1 .. 1 around 0 - always inside the graph's
  * range. Give ranges for anything that matters: sweep endpoints and mix
  * weights are plain numbers to the graph and default to linear.
  * @typedef {Object} EarFitParam
@@ -1245,7 +1245,7 @@ bro.ear.cochleagram = function(clipOrClips, opts) {};
  */
 bro.ear.fit = function(graph, opts) {};
 
-// ── bro.ear.loadClap — CLAP prompt scorer (brosoundml; ML builds only) ───────
+// ── bro.ear.loadClap - CLAP prompt scorer (brosoundml; ML builds only) ───────
 //
 // laion/larger_clap_general (HTSAT-base audio tower + RoBERTa text tower,
 // 512-d joint space), hand-written on brotensor in brosoundml and pinned

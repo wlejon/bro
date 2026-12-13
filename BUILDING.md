@@ -91,7 +91,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
   (libvpx) assembles with **`nasm`**, so `sudo apt-get install nasm` (vcpkg
   auto-acquires it on Windows/macOS, but refuses to on Linux).
 - **Vulkan 1.3** headers and loader: `sudo apt-get install libvulkan-dev`
-  (Arch: `vulkan-headers vulkan-icd-loader`), plus a driver — your GPU's
+  (Arch: `vulkan-headers vulkan-icd-loader`), plus a driver: your GPU's
   (Mesa RADV/ANV, NVIDIA) or `mesa-vulkan-drivers` for Lavapipe, the software
   device headless runs on without a GPU. `vulkan-validationlayers` is
   optional; `tests/run_tests.sh` turns validation on wherever it is installed.

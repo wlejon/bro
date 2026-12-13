@@ -107,7 +107,7 @@ class ClusterDiarizer {
 
 /**
  * =============================================================================
- * bro.diar — neural speaker diarization (Sortformer & Clustering Diarizer)
+ * bro.diar - neural speaker diarization (Sortformer & Clustering Diarizer)
  * =============================================================================
  *
  * Speaker diarization and audio separation engine using streaming Sortformer (4-speaker

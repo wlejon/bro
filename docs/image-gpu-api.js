@@ -1,10 +1,10 @@
 /**
  * =============================================================================
- * bro.image.gpu — GPU Colormap and Procedural Noise, in brokernel
+ * bro.image.gpu - GPU Colormap and Procedural Noise, in brokernel
  * =============================================================================
  *
- * The GPU half of the `bro.image` namespace. The CPU half — the typed-array
- * kernels, codecs and preprocessing backed by the broimage C++ library — is
+ * The GPU half of the `bro.image` namespace. The CPU half - the typed-array
+ * kernels, codecs and preprocessing backed by the broimage C++ library - is
  * documented in **docs/image-api.js**.
  *
  * OWNERSHIP BOUNDARY. These two halves share a namespace for ergonomics, not
@@ -18,13 +18,13 @@
  * alike, and both put the field's row 0 at the top of the image.
  *
  * WHY. The CPU path costs an ImageData allocation and a full-canvas
- * `putImageData` upload every frame — about 4 MB at 1280x800. The GPU path
+ * `putImageData` upload every frame - about 4 MB at 1280x800. The GPU path
  * uploads the float field (or makes it on the GPU and uploads nothing at
  * all), colours it in one kernel and copies the pixels into the canvas's
  * layer on the GPU.
  *
  * REQUIREMENTS. `bro.kernel.gpu` (a Vulkan device); without it every call
- * throws. The canvas you pass must be able to give a 'kernel' context — not
+ * throws. The canvas you pass must be able to give a 'kernel' context - not
  * one that already has a '2d' or 'webgl2' context, not in an iframe's
  * document. The first call takes it and keeps the field, LUT, reduce and
  * output buffers against that canvas in a WeakMap, so later calls only
@@ -58,7 +58,7 @@
 //                                 another blends that into the range kept for
 //                                 the canvas, and the colormap kernel reads
 //                                 it. lo/hi are ignored and the CPU never sees
-//                                 the numbers — no readback, no stall.
+//                                 the numbers - no readback, no stall.
 //
 // The blend keeps an animated field from strobing as its extremes wander.
 // `ema` is the blend factor toward this frame's raw range: lower is steadier,
@@ -77,7 +77,7 @@
 // `viewRect` is `{x, y, w, h}` in source pixels, from the field's top-left:
 // the sub-rect of the field to stretch over the canvas. Omitted, the whole
 // field is shown. Paired with `regenerate: false` this is how you scroll a
-// pre-rendered tile for free — the expensive pass runs every N frames, the
+// pre-rendered tile for free - the expensive pass runs every N frames, the
 // frames in between are one colormap dispatch with a translated rect.
 //
 // `regenerate` defaults to true. False skips the upload (`colormap`) or the
@@ -95,7 +95,7 @@
  * @param {HTMLCanvasElement} canvas one that can give a 'kernel' context
  * @param {Float32Array} src the `srcW * srcH` scalar field, row 0 at the top.
  *   May be null (and is not read) when `regenerate` is false.
- * @param {Uint8Array|Uint8ClampedArray} lut RGBA8, `4 * K` bytes with K >= 2 —
+ * @param {Uint8Array|Uint8ClampedArray} lut RGBA8, `4 * K` bytes with K >= 2 -
  *   typically from `bro.image.gradient()`.
  * @param {object} [params]
  * @param {number}  [params.lo] explicit low, when not using autoRange

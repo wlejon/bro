@@ -1,11 +1,11 @@
 /**
  * =============================================================================
- * bro.eye — deterministic visual, DOM, and 3D spatial measurement & critic
+ * bro.eye - deterministic visual, DOM, and 3D spatial measurement & critic
  * =============================================================================
  *
  * The visual twin of bro.ear: turn rendered frames, DOM layouts, and 3D
  * Vulkan depth/scene snapshots into deterministic perceptual numbers, defect
- * lists, annotated diagnostic pictures, and closed-loop parameter fits —
+ * lists, annotated diagnostic pictures, and closed-loop parameter fits -
  * without relying on opaque VLM guesses or neural weights.
  *
  *   bro.eye.measure(frame?, opts?)            Oklab luminance/zones, banding,

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * AudioContext & friends — Web-Audio-shaped front end over broaudio
+ * AudioContext & friends - Web-Audio-shaped front end over broaudio
  * =============================================================================
  *
  * The binding lives in broaudio (`../broaudio/src/api`) and is installed once
@@ -1252,7 +1252,7 @@ class AudioContext {
   /**
    * Decodes WAV / FLAC / MP3 / Ogg Vorbis / Ogg Opus / M4A (AAC) bytes
    * synchronously (format from the leading bytes; Opus decodes at 48 kHz
-   * over libopus, in every build with vcpkg — without libopus Opus input
+   * over libopus, in every build with vcpkg - without libopus Opus input
    * fails with a reason saying so; M4A/MP4 AAC decodes through the
    * platform's decoder, Media Foundation on Windows and AudioToolbox on
    * macOS, and fails on Linux with "M4A/AAC needs a platform AAC decoder"),
@@ -1262,7 +1262,7 @@ class AudioContext {
    * `ctx.decodeAudioData(bytes).samples` works without awaiting) also carry
    * the AudioDecodedBuffer fields. `successCallback` / `errorCallback` are
    * called before the promise settles. Failure rejects with an Error named
-   * 'EncodingError' — except that bad or undecodable input with NO callbacks
+   * 'EncodingError' - except that bad or undecodable input with NO callbacks
    * returns null instead of a promise. No argument rejects with an Error
    * named 'TypeError'.
    * @param {ArrayBuffer|ArrayBufferView} audioData

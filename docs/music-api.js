@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.music — YuE2 song generation and the YuE2 VAE
+ * bro.music - YuE2 song generation and the YuE2 VAE
  * =============================================================================
  *
  * YuE2-3B (m-a-p) writes a song from lyrics and a style. It is one

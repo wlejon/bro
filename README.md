@@ -8,27 +8,27 @@
 
 Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (tracked live against Chromium on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
 
-**this is pre-alpha** — built daily with coding agents, and built for coding agents.
+**this is pre-alpha**, built daily with coding agents, and built for coding agents.
 
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/showcase/creek.jpg"><img src="docs/showcase/creek.jpg" alt="Creek — procedural mountain stream, morning mist, deer, and spatial audio"></a><br>
-      <b>Creek</b> — Mountain stream with refractive water, volumetric mist, deer &amp; birds, plus synthesized HRTF birdsong &amp; glen reverb (<code>bro workshop/demos/creek</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
+      <a href="docs/showcase/creek.jpg"><img src="docs/showcase/creek.jpg" alt="Creek: procedural mountain stream, morning mist, deer, and spatial audio"></a><br>
+      <b>Creek:</b> Mountain stream with refractive water, volumetric mist, deer &amp; birds, plus synthesized HRTF birdsong &amp; glen reverb (<code>bro workshop/demos/creek</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
     <td width="50%">
-      <a href="docs/showcase/shore.jpg"><img src="docs/showcase/shore.jpg" alt="Shore — coastal cove, breaking surf, wet sand reflections, gulls and sanderlings"></a><br>
-      <b>Shore</b> — Coastal cove with volumetric clouds, breaking surf, wet sand reflections &amp; seabirds, plus synthesized spatial waves &amp; gulls (<code>bro workshop/demos/shore</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
+      <a href="docs/showcase/shore.jpg"><img src="docs/showcase/shore.jpg" alt="Shore: coastal cove, breaking surf, wet sand reflections, gulls and sanderlings"></a><br>
+      <b>Shore:</b> Coastal cove with volumetric clouds, breaking surf, wet sand reflections &amp; seabirds, plus synthesized spatial waves &amp; gulls (<code>bro workshop/demos/shore</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <a href="docs/showcase/halt.jpg"><img src="docs/showcase/halt.jpg" alt="Halt — rainy night country railway platform with volumetric lamps and puddles"></a><br>
-      <b>Halt</b> — Rainy night railway halt with volumetric lamps, rippled puddles &amp; a running railcar, plus synthesized rain, bell &amp; engine audio (<code>bro workshop/demos/halt</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
+      <a href="docs/showcase/halt.jpg"><img src="docs/showcase/halt.jpg" alt="Halt: rainy night country railway platform with volumetric lamps and puddles"></a><br>
+      <b>Halt:</b> Rainy night railway halt with volumetric lamps, rippled puddles &amp; a running railcar, plus synthesized rain, bell &amp; engine audio (<code>bro workshop/demos/halt</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
     <td width="50%">
-      <a href="docs/showcase/clockroom.jpg"><img src="docs/showcase/clockroom.jpg" alt="Clockroom — procedural clockmaker workshop with Vulkan ray-traced GI"></a><br>
-      <b>Clockroom</b> — Procedural clockmaker's room (zero external 3D assets), Vulkan ray-traced GI &amp; geared trains, plus synthesized ticks, chimes &amp; stove (<code>bro workshop/demos/clockroom</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
+      <a href="docs/showcase/clockroom.jpg"><img src="docs/showcase/clockroom.jpg" alt="Clockroom: procedural clockmaker workshop with Vulkan ray-traced GI"></a><br>
+      <b>Clockroom:</b> Procedural clockmaker's room (zero external 3D assets), Vulkan ray-traced GI &amp; geared trains, plus synthesized ticks, chimes &amp; stove (<code>bro workshop/demos/clockroom</code> · <a href="https://wlejon.github.io/bro/#showcase">listen</a>)
     </td>
   </tr>
 </table>
@@ -38,12 +38,12 @@ Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript*
 Three core pillars in one native C++20 runtime:
 
 - **HTML/CSS/JS app layer** with Chromium-grade layout parity ([broparity](https://wlejon.github.io/broparity/)).
-- **Real-time 3D, physics, and audio engine** — Vulkan 1.3 ray-traced GI, procedural geometry & `.bk` GPU kernels, Box3D rigid bodies, and lock-free HRTF spatial audio & synthesis.
-- **On-device GPU AI** — local text, vision, diffusion, 3D splats, speech, and music inference callable directly from JS.
+- **Real-time 3D, physics, and audio engine:** Vulkan 1.3 ray-traced GI, procedural geometry & `.bk` GPU kernels, Box3D rigid bodies, and lock-free HRTF spatial audio & synthesis.
+- **On-device GPU AI:** local text, vision, diffusion, 3D splats, speech, and music inference callable directly from JS.
 
 ## Getting started
 
-The fastest way to try `bro` is the automated **nightly bundle** — one download with the native runtime, bundled `workshop/` apps, starter templates, offline API `docs/`, and `AGENTS.md`:
+The fastest way to try `bro` is the automated **nightly bundle** (one download with the native runtime, bundled `workshop/` apps, starter templates, offline API `docs/`, and `AGENTS.md`):
 
 ```bash
 # Linux (x64) & macOS (Apple Silicon)
@@ -66,7 +66,7 @@ Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io
 
 ## Broworkshop
 
-[broworkshop](https://github.com/wlejon/broworkshop) houses runnable apps built with bro — living 3D worlds with procedural audio (`creek`, `shore`, `halt`, `clockroom`, `reef`), physics sandboxes, synths, games, tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
+[broworkshop](https://github.com/wlejon/broworkshop) houses runnable apps built with bro (living 3D worlds with procedural audio like `creek`, `shore`, `halt`, `clockroom`, and `reef`, plus physics sandboxes, synths, games, tools, and local AI labs) and ships bundled inside every nightly download as `workshop/`.
 
 ```bash
 bro ../broworkshop/bro.json               # open the app launcher
@@ -79,7 +79,7 @@ The launcher and starter apps live in the sibling [broworkshop](https://github.c
 
 Coding agents build web UIs well, while native GUI toolkits usually take far more trial and error to get right.
 
-`bro` keeps HTML, CSS, and JavaScript as the app and UI layer, and owns the rendering, compute, physics, audio, and local AI pipelines underneath — so a 3D scene graph with Vulkan ray-traced GI, Box3D rigid-body dynamics, HRTF spatial audio and synthesis, custom GPU/CPU kernels (`.bk`), mesh generation, game networking, native dialogs/menus, and local GPU models all sit directly beside the DOM in the same frame loop.
+`bro` keeps HTML, CSS, and JavaScript as the app and UI layer, and owns the rendering, compute, physics, audio, and local AI pipelines underneath. A 3D scene graph with Vulkan ray-traced GI, Box3D rigid-body dynamics, HRTF spatial audio and synthesis, custom GPU/CPU kernels (`.bk`), mesh generation, game networking, native dialogs/menus, and local GPU models all sit directly beside the DOM in the same frame loop.
 
 With `bro.eye` (deterministic visual, DOM, 3D geometry, motion, and lookdev critics), `bro.ear` (deterministic acoustic & perceptual audio analysis), `bro-headless` (virtual time, screenshots, and audio capture), `bro-ctl` (text-diffed live window view & control), and bundled offline `*-api.js` docs matching each binary, coding agents can build, measure, see, hear, and verify complete native apps in a closed loop.
 
@@ -143,9 +143,9 @@ Every `bro.*` namespace and host global has an annotated JSDoc reference in [`do
 
 ## Architecture
 
-C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass) — interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
+C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass): interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
-The core engine is one shared library, `libbro`, with optional capability packs lazy-loaded as sidecar libraries on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The underlying libraries live in focused sibling repos; see [docs/ecosystem.md](docs/ecosystem.md) if you want the full map.
+The core engine is one shared library, `libbro`, with optional capability packs lazy-loaded as sidecar libraries on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro`: `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`), alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The underlying libraries live in focused sibling repos; see [docs/ecosystem.md](docs/ecosystem.md) if you want the full map.
 
 ## Building
 
@@ -201,11 +201,11 @@ Every binding is documented in an annotated `*-api.js` file in [docs/](docs/) (J
 
 while you technically could easily wire this up to be an actual web browser, it was not built for that. this exposes a _lot_ more of your system to javascript than a browser does.
 
-apps request capabilities one at a time in `bro.json` (files, network, processes, mic, screen, ...) and users grant them at one gate ([docs/apps.md](docs/apps.md#permissions)). that contains mistakes, not hostile code — everything shares one process and reads outside home don't prompt, so don't run untrusted internet code.
+apps request capabilities one at a time in `bro.json` (files, network, processes, mic, screen, ...) and users grant them at one gate ([docs/apps.md](docs/apps.md#permissions)). that contains mistakes, not hostile code: everything shares one process and reads outside home don't prompt, so don't run untrusted internet code.
 
 ## why are there so many repos?
 
-splitting the codebase into focused libraries makes coding agents work much better. you don't need to manage them manually — the nightly bundle ships everything prebuilt, and building from source resolves sibling libraries automatically. if you want to browse the full repo graph, [docs/ecosystem.md](docs/ecosystem.md) is the map.
+splitting the codebase into focused libraries makes coding agents work much better. you don't need to manage them manually: the nightly bundle ships everything prebuilt, and building from source resolves sibling libraries automatically. if you want to browse the full repo graph, [docs/ecosystem.md](docs/ecosystem.md) is the map.
 
 ## License
 

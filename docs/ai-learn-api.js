@@ -121,7 +121,7 @@ neuralPrior.setTemperature(1.0);
 neuralPrior.setUniformMix(0.05);
 
 /**
- * Wrap any bound prior and add IID Gumbel noise at the root — the cheap
+ * Wrap any bound prior and add IID Gumbel noise at the root - the cheap
  * exploration trick for small iteration budgets (Danihelka 2022). The inner
  * prior may be a NeuralPrior, another GumbelNoisePrior, or one of the
  * built-in prior objects (createUniformPrior / createAttackBiasPrior /
@@ -203,7 +203,7 @@ const targets = bro.ai.game.learn.targetsFromMcts(mcts);
 /**
  * Build a complete Situation from a finished search: observation, masks and
  * policy targets are filled from the world/hero/root. `valueTarget` is left
- * at 0 — the caller writes the eventual episode return before pushing, since
+ * at 0 - the caller writes the eventual episode return before pushing, since
  * only the caller knows how the episode ended.
  * @param {AIMcts} mcts @param {AIAgent} hero @param {AIWorld} world
  * @returns {Object|null} a Situation
@@ -287,7 +287,7 @@ gtrainer.totalSteps; gtrainer.totalPublishes;
 // Batching only pays off under CONCURRENT callers. A single-threaded JS
 // caller always submits one observation at a time and gets a batch of one;
 // to batch several observations gathered within a single JS tick, use
-// net.forwardBatched(x, logits, values) (docs/ai-nn-api.js) instead — that
+// net.forwardBatched(x, logits, values) (docs/ai-nn-api.js) instead - that
 // is the real single-threaded win. The server exists for concurrent callers
 // (a root-parallel search sharing one net) and to back `createServerBackend`.
 //

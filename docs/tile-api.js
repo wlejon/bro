@@ -204,8 +204,8 @@ class TileWorld {
 
   /**
    * Set a per-cell shade (0..1): a scalar multiplied into the LIT colour of
-   * everything the world draws on that cell — the ground top, its cliff
-   * faces, overlay decals and every placed object — after lighting, ambient
+   * everything the world draws on that cell - the ground top, its cliff
+   * faces, overlay decals and every placed object - after lighting, ambient
    * and scene fog, so 0 is black whatever the lights do. A tint cannot do
    * that: it darkens the albedo and leaves specular and ambient on the
    * surface. Default 1 = no change.
@@ -288,7 +288,7 @@ class TileWorld {
    * (a near plateau hides the ground behind it). Analytic grid traversal; no
    * BVH, so it works the instant the grid is authored, before any mesh build.
    *
-   * TILES ONLY — objects placed with addObject() are NOT tested. A ray aimed at
+   * TILES ONLY - objects placed with addObject() are NOT tested. A ray aimed at
    * a prop or a building passes straight through it and returns the ground
    * behind, which under an isometric camera is a miss of √2 metres of ground
    * per metre of object height (a 16 m block mis-picks by nearly six 4 m cells).

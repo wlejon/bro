@@ -1,21 +1,21 @@
 /**
  * =============================================================================
- * bro.image — CPU Image Kernels, Codecs and Preprocessing
+ * bro.image - CPU Image Kernels, Codecs and Preprocessing
  * =============================================================================
  *
  * Plain typed-array in, plain typed-array out. Every kernel here is a C++ call
  * over whole buffers (broimage, surfaced through brokit + broimage's own
  * `_api`); JS never enters the per-pixel loop and an op is described by a small
- * struct — an enum name plus numbers — never by a JS callback.
+ * struct - an enum name plus numbers - never by a JS callback.
  *
  * Everything is caller-allocated ("into"-style): you pass `dst`, nothing is
  * allocated inside the kernel, and buffers are meant to be reused across
  * frames. The two exceptions are the builders (`gradient`, `alloc`) and the
  * decoders, which necessarily hand back a fresh buffer.
  *
- * The GPU half of the namespace — `bro.image.gpu.colormap` / `fbm2D`,
+ * The GPU half of the namespace - `bro.image.gpu.colormap` / `fbm2D`,
  * brokernel kernels that draw to a 'kernel' canvas rather than filling a
- * typed array —
+ * typed array -
  * is documented separately in **docs/image-gpu-api.js**. It lives in bro, not
  * in broimage; it shares the namespace for ergonomics only (CPU `lookup` is
  * the GPU `colormap`, both eating a `bro.image.gradient()` LUT).
@@ -181,7 +181,7 @@ class HTMLImageElement extends HTMLElement {
   complete;
 
   /**
-   * Stored and ignored — there is no network here, so there is no origin to
+   * Stored and ignored - there is no network here, so there is no origin to
    * be cross. Defaults to `null`; three.js assigns it on every load.
    * @type {string|null}
    */
@@ -223,7 +223,7 @@ class Image extends HTMLImageElement {}
  * @param {ArrayBufferView} src
  * @param {'minmax'|'sum'|'mean'|'histogram'} op
  * @param {object} [params]
- * @param {number} [params.stride=1] visit every Nth element — a cheap
+ * @param {number} [params.stride=1] visit every Nth element - a cheap
  *   approximate range for huge buffers. `mean` is the mean of the *visited*
  *   elements; `histogram` counts only the visited ones.
  * @param {number} [params.bins=256] histogram only; an integer in 1..2^24
@@ -284,7 +284,7 @@ bro.image.combine = function(dst, a, b, opSpec) {};
  * indexes outside the LUT.
  *
  * `dst` must be a 1-byte-per-element array (Uint8Array / Uint8ClampedArray)
- * holding at least `4 * src.length` bytes — typically `imageData.data`. `lut`
+ * holding at least `4 * src.length` bytes - typically `imageData.data`. `lut`
  * is RGBA8, so `4 * K` bytes with `K >= 2`, usually from `gradient()`.
  *
  * @param {Uint8Array|Uint8ClampedArray} dst
@@ -336,7 +336,7 @@ bro.image.stencil = function(dst, src, kernel, params) {};
 bro.image.stencilHwc = function(dst, src, kernel, params) {};
 
 /**
- * Resize an interleaved float32 image. Nearest and bilinear only — for the
+ * Resize an interleaved float32 image. Nearest and bilinear only - for the
  * full filter set (bicubic, lanczos3, area) use `resizeF32`.
  *
  * @param {Float32Array} dst
@@ -372,7 +372,7 @@ bro.image.resample = function(dst, src, params) {};
  *     [0.50,  33, 145, 140],
  *     [1.00, 253, 231,  37],
  *   ]);
- *   // A hard threshold is just a LUT shape — `lookup` does not change:
+ *   // A hard threshold is just a LUT shape - `lookup` does not change:
  *   const thresh = bro.image.gradient([
  *     [0.0, 0, 0, 0], [0.5, 0, 0, 0],
  *     [0.5, 255, 255, 255], [1.0, 255, 255, 255],
@@ -398,7 +398,7 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 
 // ── Decode / probe / EXIF ────────────────────────────────────────────────────
 //
-// Each decoder takes EITHER a path string (used as given — resolve it first if
+// Each decoder takes EITHER a path string (used as given - resolve it first if
 // you want app-relative) OR the encoded bytes as a TypedArray, and returns
 // `{width, height, channels, pixels}`. A path asks to read the file and throws
 // an EACCES Error when the app may not (see ERRORS above). Plain 8-bit RGBA decode is already
@@ -407,7 +407,7 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 //
 // Formats (broimage): PNG, JPEG, BMP, TGA, GIF (the first frame; every frame
 // through `decodeFrames` / `openFrames` below), PSD, PIC, PNM, HDR, ICO/CUR
-// and TIFF — and, in bro, WebP (still, with an EXIF turn, and animated) and
+// and TIFF - and, in bro, WebP (still, with an EXIF turn, and animated) and
 // SVG (rasterized at its intrinsic size: its width/height, else its viewBox),
 // which bro registers with broimage so every entry point here reads them, in
 // workers too. TIFF reads the first page: uncompressed, LZW (with
@@ -437,16 +437,16 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 //         Out comes 8-bit sRGB RGBA. An animated AVIF (avis) shows its first
 //         frame; an AVIF with only a sequence track decodes that track's
 //         first sample.
-//   HEIC  the system's decoder only — bro carries no HEVC decoder. Windows:
+//   HEIC  the system's decoder only - bro carries no HEVC decoder. Windows:
 //         WIC, which needs the HEVC Video Extensions from the Microsoft Store
 //         (and the HEIF Image Extensions); macOS: ImageIO; Linux: the
 //         system's libheif (libheif.so.1, with its libde265 HEVC decoder),
-//         opened at run time when it is installed — never linked or
+//         opened at run time when it is installed - never linked or
 //         shipped; BROIMAGE_LIBHEIF names another library to open.
 //         `decodeSupport` says which, and why not (on Linux without
 //         libheif: install it).
 //
-// HDR: a PQ (transfer 16) or HLG (18) image is tone-mapped to SDR — linear
+// HDR: a PQ (transfer 16) or HLG (18) image is tone-mapped to SDR - linear
 // light by the PQ EOTF (or HLG's inverse OETF plus a 1000-nit OOTF), SDR
 // white at 203 nits, BT.2020 gamut converted to BT.709, highlights above 75 %
 // rolled off (extended Reinhard on max(R,G,B)) up to the clli maximum (else
@@ -520,7 +520,7 @@ bro.image.readHeifInfo = function(src) {};
 bro.image.decodeThumbnail = function(src, minSide) {};
 
 /**
- * Decode a 16-bit image — most importantly 16-bit PNG depth maps and masks,
+ * Decode a 16-bit image - most importantly 16-bit PNG depth maps and masks,
  * which an 8-bit decode would quantize away. 16-bit TIFFs keep their
  * precision here too.
  * @param {string|ArrayBufferView} src path or encoded bytes
@@ -568,7 +568,7 @@ bro.image.readGeoTiffInfo = function(src) {};
 
 /**
  * Decode to 8-bit RGBA with the EXIF orientation already applied, so phone
- * photos come out upright — the Orientation tag of a JPEG, a TIFF (its own
+ * photos come out upright - the Orientation tag of a JPEG, a TIFF (its own
  * IFD0), a WebP or a PNG (eXIf); for a HEIF, its irot/imir. Never returns
  * null: a failed decode returns `width`/`height` 0, an empty `pixels` and
  * `error`, the reason (e.g. HEIC without a system decoder), so check them.
@@ -579,8 +579,8 @@ bro.image.decodeOriented = function(src) {};
 
 // ── Scaled decode ────────────────────────────────────────────────────────────
 //
-// A photo decoded for the size it will be shown at — a thumbnail, a viewer
-// fitting a 24 MP photo to the screen — costs what that size needs, not what
+// A photo decoded for the size it will be shown at - a thumbnail, a viewer
+// fitting a 24 MP photo to the screen - costs what that size needs, not what
 // the file holds. JPEG decodes through libjpeg-turbo (SIMD; every JPEG decode
 // in bro does, `<img>` and `decodeOriented` included), and its IDCT decodes
 // at 1/8, 2/8 ... 8/8 of the stored size: `decodeScaled` takes the smallest
@@ -592,8 +592,8 @@ bro.image.decodeOriented = function(src) {};
 // What it does not change: a JPEG's entropy-coded data is read serially
 // whatever the scale, so a 1/8 decode of a 10 MB camera JPEG still costs
 // ~50 ms of one core (full: ~75 ms; stb_image, before: ~100 ms). Many photos
-// are fast by running in parallel — bro.thumb's pool spans the machine's
-// cores — not by one decode being instant.
+// are fast by running in parallel - bro.thumb's pool spans the machine's
+// cores - not by one decode being instant.
 //
 // Canon CR3 (RAW): never RAW-decoded. A CR3 carries a 160 x 120 THMB, a
 // 1620 x 1080 PRVW and a full-size JPEG; `decodeScaled` takes the smallest
@@ -612,7 +612,7 @@ bro.image.decodeOriented = function(src) {};
  * box's size and never larger than the image.
  *   width, height  the box in upright pixels; 0 leaves a side free; both 0 is
  *                  the image's own size
- *   fit            'contain' (default): the largest size inside the box —
+ *   fit            'contain' (default): the largest size inside the box -
  *                  a thumbnail, a photo fitted to a screen; 'cover': the
  *                  smallest size at least width x height
  *   embedded       (default true) let the camera's thumbnail stand in when it
@@ -647,7 +647,7 @@ bro.image.decodeScaled = function(src, opts) {};
 bro.image.decodeExifThumbnail = function(src) {};
 
 /**
- * Header-only probe: dimensions without decoding any pixels. Bytes only — no
+ * Header-only probe: dimensions without decoding any pixels. Bytes only - no
  * path form.
  * @param {ArrayBufferView} bytes
  * @returns {{width:number,height:number,channels:number}|null}
@@ -659,7 +659,7 @@ bro.image.probeDimensions = function(bytes) {};
 // An animated GIF or WebP, frame by frame. Each frame comes out COMPOSED: the
 // full canvas (`width` x `height`) as it shows at that frame, straight-alpha
 // RGBA8, with the format's disposal, blending, transparency and (GIF) local
-// palettes and interlace applied — what a viewer draws, not the raw patch.
+// palettes and interlace applied - what a viewer draws, not the raw patch.
 // Any other image is an animation of one frame (`frameCount` 1).
 //
 //   frameCount  frames in one play-through, from the file's own structure
@@ -667,7 +667,7 @@ bro.image.probeDimensions = function(bytes) {};
 //               extension plays once, a stored count n plays n + 1 times (as
 //               browsers read it). WebP: the ANIM chunk's count.
 //   delay       a frame's delay in ms as stored (0 = unspecified). A player
-//               should clamp tiny ones as browsers do — <img> shows a delay
+//               should clamp tiny ones as browsers do - <img> shows a delay
 //               of 10 ms or less for 100 ms.
 //
 // `decodeFrames` returns the whole animation at once, under a cap; use it for
@@ -679,7 +679,7 @@ bro.image.probeDimensions = function(bytes) {};
 /**
  * Every frame of an animation (or the one frame of a still), stopping before
  * a frame that would pass `maxFrames` or `maxBytes` (RGBA bytes of the frames
- * returned) — `truncated` then says frames were left out. A frame that fails
+ * returned) - `truncated` then says frames were left out. A frame that fails
  * to decode after the first ends the list there (also `truncated`).
  * @param {string|ArrayBufferView} src path or encoded bytes
  * @param {{maxFrames?:number, maxBytes?:number}} [options] 0 / absent: no cap
@@ -701,8 +701,8 @@ bro.image.decodeFrames = function(src, options) {};
 
 /**
  * A frame decoder: the frames in order, one per `next()`, each composed onto
- * the canvas. It keeps a copy of the bytes and one canvas — never the frames
- * already returned — so stepping through a thousand-frame GIF costs one
+ * the canvas. It keeps a copy of the bytes and one canvas - never the frames
+ * already returned - so stepping through a thousand-frame GIF costs one
  * frame's memory. `next()` returns null after the last frame (or on a frame
  * that does not decode); `reset()` goes back before the first; `close()`
  * frees it now rather than at collection.
@@ -905,8 +905,8 @@ bro.image.transcodeKTX2 = function(bytes, format) {};
 //
 // The u8 ops take optional `srcStride` / `dstStride`: the byte distance between
 // successive rows, 0 meaning tightly packed (`width * channels`). Non-zero
-// strides let an op work on a sub-rectangle of a bigger buffer — a tile in an
-// atlas, a slice of a video frame — without copying it out first.
+// strides let an op work on a sub-rectangle of a bigger buffer - a tile in an
+// atlas, a slice of a video frame - without copying it out first.
 //
 // The resize sampling rule is center-pixel (`(i + 0.5) * src/dst - 0.5`),
 // matching PyTorch `align_corners=False`, which is what CLIP / SAM / Qwen-VL
@@ -927,7 +927,7 @@ bro.image.resizeU8 = function(dst, src, params) {};
 
 /**
  * Resize interleaved HWC float32 with the full filter set (`resample` is
- * nearest/bilinear only). No stride arguments — float resizes are tight.
+ * nearest/bilinear only). No stride arguments - float resizes are tight.
  * @param {Float32Array} dst
  * @param {Float32Array} src
  * @param {{srcW:number, srcH:number, dstW:number, dstH:number,
@@ -936,7 +936,7 @@ bro.image.resizeU8 = function(dst, src, params) {};
 bro.image.resizeF32 = function(dst, src, params) {};
 
 /**
- * Resize *planar* CHW float32 — the layout brolm / Qwen3.5-VL / brodiffusion
+ * Resize *planar* CHW float32 - the layout brolm / Qwen3.5-VL / brodiffusion
  * preprocessors work in.
  * @param {Float32Array} dst
  * @param {Float32Array} src
@@ -1008,7 +1008,7 @@ bro.image.flipVerticalU8 = function(dst, src, params) {};
 /**
  * Rotate by a multiple of 90 degrees. `turns` counts 90-degree CCW turns
  * (0..3, other values reduce mod 4) and the destination dimensions swap on an
- * odd count — size `dst` accordingly.
+ * odd count - size `dst` accordingly.
  * @param {{srcW:number, srcH:number, channels?:number, turns?:number,
  *          srcStride?:number, dstStride?:number}} params `turns` defaults to 1.
  */
@@ -1161,7 +1161,7 @@ bro.image.compare = function(a, b, params) {};
 // ── Geometric, untyped names ─────────────────────────────────────────────────
 //
 // The same broimage kernels under the shorter names, with the same option keys
-// except where noted. All of these are byte kernels (uint8 HWC) — the one
+// except where noted. All of these are byte kernels (uint8 HWC) - the one
 // exception is `resize`, which takes the float path when BOTH buffers are
 // Float32Array and the byte path otherwise. They also differ from the *U8
 // family in that an unrecognized `filter` silently falls back to bilinear
@@ -1221,7 +1221,7 @@ bro.image.unpremultiplyAlpha = function(dst, src) {};
 
 /**
  * Alpha-aware RGBA8 resize: premultiply, resize, unpremultiply. Use it for any
- * RGBA composite whose transparent regions carry arbitrary RGB — decoded PNGs,
+ * RGBA composite whose transparent regions carry arbitrary RGB - decoded PNGs,
  * sprite atlases, glyph alphas.
  * @param {{srcW:number, srcH:number, dstW:number, dstH:number, filter?:string}} params
  *   Channels are fixed at 4.
@@ -1240,7 +1240,7 @@ bro.image.letterboxRgba8Alpha = function(dst, src, params) {};
 // ── Color ────────────────────────────────────────────────────────────────────
 //
 // The uint8 channel converters take an explicit PIXEL COUNT as a third
-// positional argument — it is required, not derived from the buffer length.
+// positional argument - it is required, not derived from the buffer length.
 // The float ops take an explicit ELEMENT or PIXEL count for the same reason.
 // `dst === src` is allowed on the float ops.
 
@@ -1283,7 +1283,7 @@ bro.image.srgbToLinear = function(dst, src, count) {};
 bro.image.linearToSrgb = function(dst, src, count) {};
 
 /**
- * uint8 sRGB to float32 linear in one pass — one float out per input byte.
+ * uint8 sRGB to float32 linear in one pass - one float out per input byte.
  * Unlike `srgbToLinear`, the count is derived from the buffers.
  * @param {Float32Array} dst @param {Uint8Array} src
  */
@@ -1304,7 +1304,7 @@ bro.image.linearF32ToSrgbU8 = function(dst, src) {};
 bro.image.applyGamma = function(dst, src, count, gamma) {};
 
 /**
- * RGB to HSV. Three floats per pixel, every component in [0,1] — hue is
+ * RGB to HSV. Three floats per pixel, every component in [0,1] - hue is
  * normalized, multiply by 360 for degrees. `dst` may alias `src`.
  * @param {Float32Array} dst @param {Float32Array} src @param {number} pixelCount
  */
@@ -1342,7 +1342,7 @@ bro.image.applyColorMatrix3x3 = function(dst, src, params) {};
 
 /**
  * The 3x4 form, whose last column is a per-channel bias:
- * `[R' G' B']^T = M * [R G B 1]^T` — matrix-plus-offset pipelines such as
+ * `[R' G' B']^T = M * [R G B 1]^T` - matrix-plus-offset pipelines such as
  * white balance or a rescale with a DC shift.
  * @param {{channels?:3|4, matrix:number[]}} params `matrix` is 12 numbers.
  */
@@ -1356,7 +1356,7 @@ bro.image.applyColorMatrix3x4 = function(dst, src, params) {};
 // [-1,1] -> [0,255] is scale 127.5 bias 127.5.
 //
 // NOTE the two generations disagree on defaults. `u8NhwcToF32Nchw` and
-// `f32NchwToU8Nhwc` both default `scale` to 1 — the old contract made the
+// `f32NchwToU8Nhwc` both default `scale` to 1 - the old contract made the
 // caller say what it wanted. The untyped `u8ToF32` defaults to 1/255 and
 // `f32ToU8` to 255.
 
@@ -1453,7 +1453,7 @@ bro.image.nchwToNhwc = function(dst, src, params) {};
 bro.image.normalizeNchw = function(dst, src, params) {};
 
 /**
- * The same kernel with everything positional — the untyped spelling.
+ * The same kernel with everything positional - the untyped spelling.
  * @param {Float32Array} Y
  * @param {Float32Array} X
  * @param {number[]|Float32Array} mean length C
@@ -1469,7 +1469,7 @@ bro.image.normalize = function(Y, X, mean, std, N, C, H, W) {};
  *
  *   presets.clip       CLIP ViT-L/14 (openai/clip-vit-large-patch14)
  *   presets.imagenet   torchvision default
- *   presets.sam        Segment Anything — the same ImageNet stats, but the
+ *   presets.sam        Segment Anything - the same ImageNet stats, but the
  *                      upstream model also wants a pad to 1024x1024 afterwards
  *
  * @readonly
@@ -1483,7 +1483,7 @@ bro.image.presets;
 //
 // Split a large image into overlapping tiles, run a local operator (a model, a
 // filter) per tile, then glue the outputs back without seams. The seam is
-// hidden by a feather window — a raised-cosine ramp across each overlapped
+// hidden by a feather window - a raised-cosine ramp across each overlapped
 // edge. Each tile contributes `value * window` into `acc` and `window` into
 // `wacc`; a final divide resolves the blend.
 

@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.text — typography & text shaping diagnostics
+ * bro.text - typography & text shaping diagnostics
  * =============================================================================
  *
  * A diagnostic window onto the render layer's text shaping and UAX #9 bidi

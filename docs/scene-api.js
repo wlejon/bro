@@ -11,9 +11,9 @@
  * This file is the graph itself: `SceneGraph` (factories, cameras, render
  * settings, raycasts, capture, moving a scene between canvases) and the
  * `SceneNode` core every node shares (identity, hierarchy, transforms,
- * camera projection). The per-type half — the create* option dictionaries
+ * camera projection). The per-type half - the create* option dictionaries
  * and the SceneNode members for meshes, shaders, LOD,
- * instances, splats, audio emitters and skeletal playback — is
+ * instances, splats, audio emitters and skeletal playback - is
  * docs/scene-nodes-api.js. Lighting configs are docs/lighting-api.js.
  *
  * @typedef {Object} SceneNodeOptions
@@ -419,7 +419,7 @@ class SceneGraph {
   /**
    * Park the scene on no canvas: it is not rendered (and costs no GPU time)
    * until attachTo, and it is not reclaimed with a canvas. A parked scene
-   * lives until it is attached again or the page unloads — drop the last
+   * lives until it is attached again or the page unloads - drop the last
    * reference to one and its GPU memory stays held until then.
    *
    * @returns {SceneGraph}
