@@ -69,6 +69,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <initializer_list>
 #include <vector>
 
@@ -463,6 +464,15 @@ void checkAir(double turbidity, std::initializer_list<double> altitudes, std::in
 
 int main() {
     std::printf("=== bro_atmosphere_test: the atmosphere's tables against a CPU reference ===\n");
+
+    // No ray queries: nothing here is lit by a ray, and each case's new scene
+    // builds its deferred light again, the ray-traced variant of which takes
+    // Lavapipe a second to compile: enough of them put the test past CI's 300 s.
+#ifdef _WIN32
+    _putenv_s("BRO_RAY_QUERY", "0");
+#else
+    setenv("BRO_RAY_QUERY", "0", 1);
+#endif
 
     render::VulkanContextConfig cfg;
     cfg.headless = true;
