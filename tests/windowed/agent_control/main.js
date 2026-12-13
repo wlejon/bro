@@ -103,9 +103,11 @@ async function run() {
     console.log(`agent control: both children serving ${Date.now() - waitStart} ms after spawn`);
 
     // -s <pid> and -s <app>-<pid> each reach their own process.
-    for (const p of pids) {
+    for (const [i, p] of pids.entries()) {
         const byPid = ctl(['-s', String(p), 'info']);
-        assert(byPid.status === 0, `bro-ctl -s ${p} info succeeds: ${byPid.err}`);
+        assert(byPid.status === 0, `bro-ctl -s ${p} info succeeds: ${byPid.err}` +
+            (byPid.status === 0 ? '' : childReport(children[i])));
+        if (byPid.status !== 0) return;
         const info = JSON.parse(byPid.out);
         assert(info.pid === p, `-s ${p} reached pid ${info.pid}`);
         assert(info.mode === 'windowed', `the child is windowed: ${info.mode}`);
