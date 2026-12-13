@@ -19,13 +19,16 @@ if (!scene) {
     scene.createMesh({ mesh: Mesh.box(10, 0.1, 10), color: [0.5, 0.5, 0.5, 1], y: -0.6 });
 
     flush();
-    const timed = perf.gpuFrameMs() >= 0;   // a queue that writes timestamps
+    // A queue that writes timestamps. Asked again after the second render: on
+    // a loaded machine (tests run four at once) the first had none to read.
+    const timedFirst = perf.gpuFrameMs() >= 0;
     const first = perf.gpuPasses();
     assert(typeof first === 'object' && Object.keys(first).length === 0,
            'the first call finds no passes (nothing was stamped before it)');
 
     flush();
     const passes = perf.gpuPasses();
+    const timed = timedFirst || perf.gpuFrameMs() >= 0;
     if (!timed) {
         assert(Object.keys(passes).length === 0, 'no timestamps, no passes');
     } else {

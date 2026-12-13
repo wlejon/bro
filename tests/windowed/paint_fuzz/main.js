@@ -5,12 +5,8 @@
 // the span cache produced is compared with the one a full re-record presents
 // (setPaintCache(false), the document marked so the base records again).
 // presentedFrame() needs BRO_CAPTURE_PRESENTS=1, set by tests/run_tests.sh.
-// Headless (PAINT_FUZZ_MODE=headless) this script does nothing: headless.js
-// drives the page there.
 
 (function () {
-    if (typeof process !== 'undefined' && process.env && process.env.PAINT_FUZZ_MODE === 'headless') return;
-
     const seed = Number((typeof process !== 'undefined' && process.env && process.env.PAINT_FUZZ_SEED) || 7) >>> 0;
     const STEPS = 40;
 

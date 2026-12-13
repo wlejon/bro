@@ -14,7 +14,7 @@
 // numbered list marker's span also checks its parent (SpanEntry::readsParent).
 //
 // A test can turn it off (setPaintCache in headless) to record a pass from
-// scratch, the frame tests/layout/test_paint_cache_fuzz.js compares against.
+// scratch, the frame tests/windowed/paint_fuzz compares against.
 
 #include "render/command_buffer.h"
 

@@ -1,6 +1,5 @@
-// The paint cache fuzz's document and steps, shared by the headless gate
-// (headless.js, run by tests/layout/test_paint_cache_fuzz.js) and the
-// windowed pass (main.js). Everything random comes from one seeded PRNG, so a
+// The paint cache fuzz's document and steps, run by the windowed pass
+// (main.js). Everything random comes from one seeded PRNG, so a
 // seed replays the same document and the same steps.
 //
 // After every step the driver compares the frame the span cache and the

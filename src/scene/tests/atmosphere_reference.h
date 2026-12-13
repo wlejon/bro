@@ -11,8 +11,9 @@
 //  - Single scattering: a 4000-step march of the view ray with the true
 //    phase functions, the sun's light at every step from that table.
 //  - Multiple scattering: the orders iterated. Order n's radiance field at
-//    every point of a (radius, sun angle) grid is gathered over 256
-//    directions on the sphere, each a 64-step march spaced quadratically
+//    every point of a (radius, sun angle) grid is gathered over 128
+//    directions on the sphere (256, and twice the sun angles, moved no
+//    check's error past its fourth figure and took four times as long), each a 64-step march spaced quadratically
 //    from the point; order n + 1 scatters
 //    the mean of order n's radiance isotropically (an approximation of the
 //    phase only for the second scattering on, where the light is smooth)
@@ -94,7 +95,7 @@ private:
     static constexpr int kTW = 256, kTH = 256;
     std::vector<RGB> tTable_;
     // The multiple-scattering grid: kMR radii (squared spacing) x kMS sun angles.
-    static constexpr int kMR = 64, kMS = 256;
+    static constexpr int kMR = 64, kMS = 128;
     std::vector<RGB> gSum_;   // the sum over orders 1..n of each order's mean radiance
     std::vector<RGB> eSum_;   // the same orders' irradiance on the ground, by mu_s (kMS)
     int orders_ = 0;

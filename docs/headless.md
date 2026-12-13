@@ -70,7 +70,7 @@ These are the test harness, the developer driving the app, not the app's own act
 | `frameImage()` | The whole composited frame in device px, as ImageData (`{width, height, data}`): what `screenshot()` writes, for comparing frames in script. |
 | `presentedImage()` | The frame the windowed frame loop (`runFrames`) last presented, in device px, as ImageData (null before any): what a window would show, compositor-only frames (a scroll layer moved with no record) included, where `frameImage()` records and rasters a frame of its own. |
 | `setScrollLayerVerify(on)` | After each partial raster, raster the same recording whole beside it and compare pixel for pixel (a partial raster must equal a whole one): the page's own in the frame loop (`runFrames`, read back), counted in `perf.stats().paint.pagePartialMismatch` beside `pagePartialRasters`; why a pass of a changed page was whole instead is counted always, in `pageWholeHistory` (its pool copy's recording out of the damage history's reach), `pageWholeCover` (what reaches the damage could not be bounded: a path clip, a layer) and `pageWholeArea` (it reached most of the surface). Returns the previous setting. |
-| `setPaintCache(on)` | Turn the paint span cache on or off for every pass from here on (it is on by default); returns the previous setting. Off records everything and leaves the cache as it was: `frameImage()` with it on and off is the A/B tests/layout/test_paint_cache_fuzz.js runs after every step. |
+| `setPaintCache(on)` | Turn the paint span cache on or off for every pass from here on (it is on by default); returns the previous setting. Off records everything and leaves the cache as it was: `frameImage()` with it on and off is an A/B of the cache against a full re-record. |
 | `getPixels(x, y, w, h)` | A `w`×`h` block of `getPixel` probes from **one** composite, as `{width, height, data}` with `data` a `Uint8ClampedArray` of RGBA (ImageData-shaped). Same document coordinates and sampling as `getPixel`; texels outside the document are zeroes. Use it for any scan: each `getPixel` call composites and reads back the whole window, so a loop of a few thousand probes costs a few thousand frames (seconds on a GPU, minutes on a software device such as Lavapipe). |
 | `getFramePixel(x, y)` | Same readback in **frame** coordinates: the whole composited window including engine chrome. Only needed when asserting something about the chrome itself (e.g. that the menu bar occupies the top strip); app content is easier to probe with `getPixel`. |
 
@@ -586,8 +586,6 @@ for (let i = 0; i < 10; i++) {
   console.log(`${mb()} MB  (${r.presented} presented, ${r.held} held)`);
 }
 ```
-
-`tests/engine/test_pipeline_memory.js` is the regression test built on it.
 
 ## Examples
 

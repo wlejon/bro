@@ -672,10 +672,20 @@ done
 # groups contiguous and in canonical order.
 GROUPS_ORDERED=()   # canonical (sorted) group order, used for output
 declare -A GROUP_INDICES=()   # group -> space-separated indices into FILTERED_*
+# A group far bigger than the rest (scene: a third of the suite's time) is
+# dealt round-robin into chunks, so a parallel run runs it on several jobs.
+SPLIT_GROUPS=" scene native "
+SPLIT_CHUNKS=4
+declare -A SPLIT_SEEN=()
 for i in "${!FILTERED_RELS[@]}"; do
     REL="${FILTERED_RELS[$i]}"
     G="${REL%%/*}"
     [[ "$G" == "$REL" ]] && G="."   # top-level test file (none today)
+    if [[ "$SPLIT_GROUPS" == *" $G "* ]]; then
+        N=${SPLIT_SEEN[$G]:-0}
+        SPLIT_SEEN[$G]=$(( N + 1 ))
+        G="$G~$(( N % SPLIT_CHUNKS ))"
+    fi
     if [[ -z "${GROUP_INDICES[$G]:-}" ]]; then
         GROUPS_ORDERED+=("$G")
         GROUP_INDICES[$G]="$i"

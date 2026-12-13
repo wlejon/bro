@@ -204,7 +204,7 @@ void Reference::buildMultiple() {
     // plus order n's irradiance reflected by the ground. Each direction is
     // marched in kSteps segments spaced quadratically from the point (the
     // air thins away from it along most rays), with the transmittance along.
-    constexpr int kDirs = 256, kSteps = 64;
+    constexpr int kDirs = 128, kSteps = 64;
     const std::vector<V3> dirs = sphereDirections(kDirs);
     const size_t cells = static_cast<size_t>(kMR) * kMS;
     std::vector<RGB> prevG, prevE;   // order n - 1 (empty for order 1)

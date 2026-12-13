@@ -42,12 +42,9 @@ jobs:
         include:
           # test: run tests/run_tests.sh after the build. Not on Windows: the
           # runner has no GPU and no Vulkan driver, so it builds only.
-          # timeout: Linux tests on Lavapipe, which has ray queries and so
-          # builds the ray-traced light's shaders on the CPU in every scene
-          # test; its suite takes about 100 minutes to macOS's 60.
-          - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 150 }
+          - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 60 }
           - { name: windows, os: windows-2022, triplet: x64-windows, test: false, timeout: 90 }
-          - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 90 }
+          - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 60 }
     steps:
       # A plain clone: every dependency is fetched at configure into
       # build/_deps. bronze, brass and the bro-* siblings come from the head of
@@ -227,9 +224,15 @@ jobs:
       # bronze_host checks (tests/bronze_host/run_checks.sh --list). Those
       # checks are the only coverage that layer has, so they run here in full
       # rather than being deferred.
+      # Four jobs on the runner's four cores (the scene group is dealt into
+      # chunks for them). Ray queries off: Lavapipe has them, and compiling the
+      # ray-traced light's shaders on the CPU cost every scene test seconds.
       - name: Test (headless Vulkan / Lavapipe)
         if: matrix.test && runner.os == 'Linux'
         shell: bash
+        env:
+          BRO_TEST_JOBS: 4
+          BRO_RAY_QUERY: 0
         run: ./tests/run_tests.sh
 
       # macOS renders through MoltenVK, which needs a Metal device. The arm64
@@ -245,6 +248,8 @@ jobs:
       - name: Test (headless Vulkan / MoltenVK)
         if: matrix.test && runner.os == 'macOS'
         shell: bash
+        env:
+          BRO_TEST_JOBS: 3
         run: |
           PROBE="$(./build/bro-headless tests/test_app -e 0 2>&1 || true)"
           if grep -q "Vulkan: Initialized successfully" <<<"$PROBE"; then
