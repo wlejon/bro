@@ -274,7 +274,12 @@ for (let k = 0; k < 2; k++) {
     const off = best.delta - expProp - hit.earOffsetMs;
     console.log(`  trace: earOffset=${hit.earOffsetMs}ms, pictured ${(hit.actualDisplayMs - hit.predictedDisplayMs).toFixed(2)}ms ` +
                 `after predicted; ${off.toFixed(2)}ms unaccounted for`);
-    assert(Math.abs(off) <= 5.0 || Math.abs(off + 1000 / 60) <= 5.0,
+    // Or the flash came out on a frame after the sound's own, as late as that
+    // frame came: macOS CI's ~90 ms presents pictured one 29 ms late.
+    const soundFrameT = best.on.tMs - best.on.frameOffsetMs;
+    const pictureLate = best.on.frame < vf.i ? vf.t - soundFrameT : 0;
+    assert(Math.abs(off) <= 5.0 || Math.abs(off + 1000 / 60) <= 5.0 ||
+           (pictureLate > 0 && Math.abs(off + pictureLate) <= 5.0),
         `Impact ${k + 1} is heard distance/c (${expProp}ms) after its frame, give or take the trace's ${hit.earOffsetMs}ms: ` +
         `got delta=${best.delta.toFixed(2)}ms`);
 }
