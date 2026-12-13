@@ -808,8 +808,17 @@ else
         : > "$LOG"; : > "$ERRF"
         idx=(${GROUP_INDICES[$G]})
         for i in "${idx[@]}"; do
+            local start=$EPOCHREALTIME
             run_one_test "${FILTERED_FILES[$i]}" "${FILTERED_RELS[$i]}" >> "$LOG"
             local rc=$?
+            # As it ends, so a run cut short still says where its time went
+            # (the group's lines print only once every group before it has):
+            # a test of 2 s or more, or one that failed, with its seconds.
+            local ms=$(( (${EPOCHREALTIME/./} - ${start/./}) / 1000 ))
+            if [[ $ms -ge 2000 || ( $rc -ne 0 && $rc -ne 3 ) ]]; then
+                printf '  ..    %s  %d.%ds%s\n' "${FILTERED_RELS[$i]}" $(( ms / 1000 )) $(( ms % 1000 / 100 )) \
+                    "$([[ $rc -ne 0 ]] && echo '  (failed)')"
+            fi
             if [[ $rc -eq 0 ]]; then
                 ((p++))
             elif [[ $rc -eq 3 ]]; then
