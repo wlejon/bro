@@ -62,7 +62,7 @@ function childReport(c) {
     let log = '';
     try {
         const files = fs.readdirSync(c.dir).filter((f) => /^bro.*\.log$/.test(f));
-        for (const f of files) log += fs.readFileSync(path.join(c.dir, f), 'utf-8').split('\n').slice(-40).join('\n');
+        for (const f of files) log += fs.readFileSync(path.join(c.dir, f), 'utf-8').split('\n').slice(-120).join('\n');
     } catch (e) {
         log = '(no log: ' + e + ')';
     }

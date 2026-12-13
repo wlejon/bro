@@ -61,8 +61,8 @@ void setCrashContext(const std::string& what);
 void dumpBacktrace(const char* reason);
 
 // The same for another thread, by its OS id (util::pageThreadNativeId): it is
-// suspended while its return addresses are read, then named. Windows x64;
-// elsewhere it says it cannot.
+// suspended while its return addresses are read, then named. Windows x64 and
+// arm64 macOS; elsewhere it says it cannot.
 void dumpThreadBacktrace(uint64_t threadId, const char* reason);
 
 // A minidump of the running process (every thread's stack, the modules) at

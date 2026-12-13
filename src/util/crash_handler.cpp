@@ -29,6 +29,8 @@
 // <ucontext.h> is an #error on Apple without _XOPEN_SOURCE; the struct itself
 // lives in the sys/ header there.
 #ifdef __APPLE__
+#include <mach/mach.h>
+#include <pthread.h>
 #include <sys/ucontext.h>
 #else
 #include <ucontext.h>
@@ -723,9 +725,46 @@ void dumpThreadBacktrace(uint64_t threadId, const char* reason) {
         if (n > 0) symboliseGuarded(addrs, n);
         else std::fprintf(stderr, "  (no frames: the thread could not be suspended or read)\n");
     }
+#elif defined(__APPLE__) && defined(__aarch64__)
+    // The id is the thread's pthread_t (util::setPageThread). Its frames are
+    // read while it is suspended and printed once it runs again: it may hold
+    // stderr's lock or the loader's, which printing and dladdr take.
+    const mach_port_t t = pthread_mach_thread_np(reinterpret_cast<pthread_t>(static_cast<uintptr_t>(threadId)));
+    uintptr_t addrs[64];
+    unsigned n = 0;
+    if (t != MACH_PORT_NULL && thread_suspend(t) == KERN_SUCCESS) {
+        arm_thread_state64_t ss{};
+        mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+        if (thread_get_state(t, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&ss), &count) == KERN_SUCCESS) {
+            constexpr uintptr_t kAddrMask = (uintptr_t{1} << 48) - 1;
+            addrs[n++] = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_pc(ss)) & kAddrMask;
+            addrs[n++] = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_lr(ss)) & kAddrMask;
+            uintptr_t fp = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_fp(ss));
+            uintptr_t sp = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_sp(ss));
+            while (n < 64 && fp != 0 && (fp % 8) == 0 && fp >= sp) {
+                if (g_nullFd >= 0 && write(g_nullFd, reinterpret_cast<const void*>(fp), 16) < 0 && errno == EFAULT)
+                    break;
+                const auto* rec = reinterpret_cast<const uintptr_t*>(fp);
+                const uintptr_t lr = rec[1] & kAddrMask;
+                if (lr == 0) break;
+                addrs[n++] = lr;
+                if (rec[0] <= fp) break;
+                sp = fp + 16;
+                fp = rec[0];
+            }
+        }
+        thread_resume(t);
+    }
+    std::fprintf(stderr, "backtrace (pc, lr, then the frame chain):\n");
+    for (unsigned i = 0; i < n; ++i) {
+        char label[16];
+        std::snprintf(label, sizeof(label), "  #%02u", i);
+        printAddr(label, addrs[i]);
+    }
+    if (n == 0) std::fprintf(stderr, "  (no frames: the thread could not be suspended or read)\n");
 #else
     (void)threadId;
-    std::fprintf(stderr, "  (another thread's stack is read on Windows x64 only)\n");
+    std::fprintf(stderr, "  (another thread's stack is read on Windows x64 and arm64 macOS only)\n");
 #endif
     std::fprintf(stderr, "=== end backtrace ===\n");
     std::fflush(stderr);
