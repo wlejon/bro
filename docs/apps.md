@@ -177,8 +177,9 @@ what the GPU had done (its finished and issued tickets, a lost device, and
 the scene pass a hung GPU was stuck in, from markers each pass leaves:
 `render/gpu_breadcrumbs.h`), the page thread's stack (Windows x64 and arm64
 macOS), and a minidump of every thread at the crash dump path. After 20 s the
-process exits with code 3, unless a debugger is attached or the GPU device is
-still coming up (a wait on the driver), so the next launch keeps
+process exits with code 3, unless a debugger is attached or the page thread is
+waiting on the driver's start-up work (creating the GPU device, or loading the
+pipeline cache), so the next launch keeps
 that log and dump as above. A device lost to the GPU's own watchdog names
 the same pass in its error.
 

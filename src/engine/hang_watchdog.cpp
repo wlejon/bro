@@ -40,16 +40,11 @@ std::function<render::VulkanContext*()> g_context;   // set before the thread st
 HangLimits g_limits;
 std::atomic<uint64_t> g_reports{0};
 
-bool deviceUp(const std::function<render::VulkanContext*()>& context) {
-    render::VulkanContext* vk = context ? context() : nullptr;
-    return vk && vk->device() != VK_NULL_HANDLE;
-}
-
 // What the GPU had done: its tickets, device loss, and the pass a hung GPU
 // was in. Lock-free reads only.
 std::string gpuState(const std::function<render::VulkanContext*()>& context) {
-    if (!deviceUp(context)) return "no GPU device is up";
-    render::VulkanContext* vk = context();
+    render::VulkanContext* vk = context ? context() : nullptr;
+    if (!vk || vk->device() == VK_NULL_HANDLE) return "no GPU device is up";
     render::VulkanQueue& q = vk->queue();
     char line[200];
     std::snprintf(line, sizeof line, "the GPU has finished ticket %llu of %llu issued%s",
@@ -76,7 +71,9 @@ void report(double ms, const std::function<render::VulkanContext*()>& context) {
     LOG_ERROR("hang: %s", gpuState(context).c_str());
     util::dumpThreadBacktrace(util::pageThreadNativeId(), "the page thread, hung");
     if (util::writeProcessDump()) LOG_ERROR("hang: a minidump of every thread is written beside the log");
-    if (g_limits.exitMs > 0 && deviceUp(context))
+    if (g_limits.exitMs > 0 && render::DriverStartupWait::active())
+        LOG_ERROR("hang: the page thread is waiting on the driver's start-up work, which does not end the process");
+    else if (g_limits.exitMs > 0)
         LOG_ERROR("hang: the process exits if the page thread is still stopped at %.0f s", g_limits.exitMs / 1000.0);
 }
 
@@ -98,11 +95,10 @@ void run() {
             g_reports.fetch_add(1, std::memory_order_relaxed);
             std::thread([ms, context = g_context] { report(ms, context); }).detach();
         }
-        // A page thread still bringing its GPU device up is waiting on the
-        // driver and the OS, not hung for good: macOS CI saw vkCreateDevice
-        // wait over 20 s on Metal's shader cache lock while another bro
-        // started beside it. Reported, but not ended.
-        if (g_limits.exitMs > 0 && ms >= g_limits.exitMs && !debuggerAttached() && deviceUp(g_context)) {
+        // A page thread waiting on the driver's start-up work is not hung
+        // for good (render::DriverStartupWait): reported, but not ended.
+        if (g_limits.exitMs > 0 && ms >= g_limits.exitMs && !debuggerAttached() &&
+            !render::DriverStartupWait::active()) {
             std::fprintf(stderr, "hang: the page thread has been stopped %.1f s; exiting\n", ms / 1000.0);
             std::fflush(stderr);
 #ifdef _WIN32

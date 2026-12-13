@@ -98,6 +98,20 @@ void logPipelineStats(VkDevice device, VkPipeline pipeline, const std::string& l
 /// Query executable statistics for `pipeline` when VK_KHR_pipeline_executable_properties is available.
 std::vector<PipelineExecutableStats> queryPipelineExecutableStats(VkDevice device, VkPipeline pipeline);
 
+/// While one lives, a thread is waiting on the driver's start-up work: device
+/// creation, or the pipeline cache's load (MoltenVK compiles the cache's
+/// shader libraries as it reads them). With the OS's shader cache cold and
+/// another process compiling beside it, macOS CI saw each take over 20 s.
+/// The hang watchdog reports such a wait but does not end the process for it.
+class DriverStartupWait {
+public:
+    DriverStartupWait();
+    ~DriverStartupWait();
+    DriverStartupWait(const DriverStartupWait&) = delete;
+    DriverStartupWait& operator=(const DriverStartupWait&) = delete;
+    static bool active();
+};
+
 /// Write `size` bytes to `path` through a per-process temp file renamed over
 /// it, creating the directory: concurrent writers and a crash mid-write never
 /// leave a torn file. False when it could not be written.

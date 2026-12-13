@@ -87,8 +87,17 @@ void VulkanPipelineCache::init(VkDevice device, const VkPhysicalDeviceProperties
     pending_ = std::async(std::launch::async, [this] { load(); });
 }
 
+namespace {
+std::atomic<int> s_driverStartupWaits{0};
+} // namespace
+
+DriverStartupWait::DriverStartupWait() { s_driverStartupWaits.fetch_add(1, std::memory_order_relaxed); }
+DriverStartupWait::~DriverStartupWait() { s_driverStartupWaits.fetch_sub(1, std::memory_order_relaxed); }
+bool DriverStartupWait::active() { return s_driverStartupWaits.load(std::memory_order_relaxed) > 0; }
+
 void VulkanPipelineCache::wait() const {
     if (ready_.load(std::memory_order_acquire)) return;
+    DriverStartupWait driver;
     std::lock_guard<std::mutex> lock(waitMutex_);
     if (pending_.valid()) pending_.get();
     ready_.store(true, std::memory_order_release);

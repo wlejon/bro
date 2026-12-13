@@ -801,7 +801,11 @@ bool VulkanContext::createLogicalDevice() {
     createInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
     createInfo.ppEnabledExtensionNames = enabledExtensions.data();
 
-    VkResult res = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+    VkResult res;
+    {
+        DriverStartupWait driver;
+        res = vkCreateDevice(physicalDevice_, &createInfo, nullptr, &device_);
+    }
     if (res != VK_SUCCESS) {
         LOG_ERROR("Vulkan: vkCreateDevice failed (%d)", res);
         return false;
