@@ -6,7 +6,7 @@
 [![Download nightly](https://img.shields.io/github/v/release/wlejon/bro?label=download%20nightly)](https://github.com/wlejon/bro/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (~99.8% Chromium layout parity on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
+Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (tracked live against Chromium on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
 
 **this is pre-alpha** — built daily with coding agents, and built for coding agents.
 
@@ -43,7 +43,7 @@ Three core pillars in one native C++20 runtime:
 
 ## Getting started
 
-The fastest way to try `bro` is the automated **nightly bundle** (~155–210 MB all-in-one download: native runtime + `workshop/` with 125+ runnable games, 3D demos, tools & AI labs + starter templates + offline API `docs/` + `AGENTS.md`):
+The fastest way to try `bro` is the automated **nightly bundle** — one download with the native runtime, bundled `workshop/` apps, starter templates, offline API `docs/`, and `AGENTS.md`:
 
 ```bash
 # Linux (x64) & macOS (Apple Silicon)
@@ -66,10 +66,10 @@ Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io
 
 ## Broworkshop
 
-[broworkshop](https://github.com/wlejon/broworkshop) houses 125+ runnable apps built with bro — living 3D worlds with procedural audio (`creek`, `shore`, `halt`, `clockroom`, `reef`), physics sandboxes, synths, games, tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
+[broworkshop](https://github.com/wlejon/broworkshop) houses runnable apps built with bro — living 3D worlds with procedural audio (`creek`, `shore`, `halt`, `clockroom`, `reef`), physics sandboxes, synths, games, tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
 
 ```bash
-bro ../broworkshop/bro.json               # open the full 125+ app launcher
+bro ../broworkshop/bro.json               # open the app launcher
 bro ../broworkshop/demos/creek            # launch any single app directly
 ```
 
@@ -120,7 +120,7 @@ HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RT
 | `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh/steering/MCTS/NN game AI · game networking (GNS) + rollback sessions (determinism lint & state-hash desync detection) |
 | `<video>` · `VideoEncoder` · `GifEncoder` · `bro.media` | WebM/VP9 playback, VP9 + hardware AV1/HDR10 + GIF encoding, media probing/peaks/thumbnails |
 | `<terminal>` · `bro.terminal` · `bro.search` · `bro.themes` | GPU VT/xterm terminal element over `bropty`/`bromux`, fzf/rg search, Oklab/WCAG/APCA themes |
-| `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, plus `bro.eye`, `bro.profiler`, `bro.inbox`, `bro.displays`, `bro.compositor`, `bro.a11y`, `bro.remote`, `bro.wl`, `bro.seat` |
+| `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, plus `bro.eye`, `bro.profiler`, and `bro.inbox` |
 
 **On-device AI.** Every modality above, the engine can also **generate and perceive**, locally, on the GPU, in the frame loop. No API key, no network, runs offline. `bro.gpu` probes the live CUDA/Vulkan/Metal/CPU backend, and `bro.models` discovers and downloads verified weights.
 
@@ -144,7 +144,7 @@ Every `bro.*` namespace and host global has an annotated JSDoc reference in [`do
 
 C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass) — interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
-The core engine is one shared library, `libbro`, with optional capability packs (`flora`, `lm`, `soundml`, `vision`, `diffusion`, `net`, `remote`, `wl`) lazy-loaded as sidecar libraries (`libbro_ext_<pack>`) on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The rest lives in sibling libraries; see [docs/ecosystem.md](docs/ecosystem.md) and [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md).
+The core engine is one shared library, `libbro`, with optional capability packs lazy-loaded as sidecar libraries on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro` — `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`) — alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The underlying libraries live in focused sibling repos; see [docs/ecosystem.md](docs/ecosystem.md) if you want the full map.
 
 ## Building
 
@@ -204,7 +204,7 @@ apps request capabilities one at a time in `bro.json` (files, network, processes
 
 ## why are there so many repos?
 
-splitting the codebase exploration into chunks makes coding agents work better for my workflow. i'll try to keep setup reasonable but i expect the list of sibling repos will continue to grow. [docs/ecosystem.md](docs/ecosystem.md) is the map: every repo, what it's for, and how they depend on each other, including the desktop-environment libraries.
+splitting the codebase into focused libraries makes coding agents work much better. you don't need to manage them manually — the nightly bundle ships everything prebuilt, and building from source resolves sibling libraries automatically. if you want to browse the full repo graph, [docs/ecosystem.md](docs/ecosystem.md) is the map.
 
 ## License
 

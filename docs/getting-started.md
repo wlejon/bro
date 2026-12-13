@@ -36,7 +36,7 @@ Or download [`bro-win-x64.zip`](https://github.com/wlejon/bro/releases/latest/do
 | `bro-headless` | Full-pipeline headless runner for scripting, screenshots, and tests |
 | `bro-ctl` | Local control CLI for inspecting and driving a live `bro` window |
 | `bro-server` | Headless dedicated game server |
-| `workshop/` | 125+ runnable games, 3D scenes, synth/shader tools, and local AI labs |
+| `workshop/` | Runnable games, 3D worlds, synth/shader tools, and local AI labs |
 | `docs/` | Complete annotated `*-api.js` references and guides matched to this build |
 | `AGENTS.md` | Quick-reference instructions for coding agents working in this folder |
 
@@ -53,7 +53,7 @@ bro
 Or open the bundled **Bro Workshop** launcher or jump straight into a showcase world:
 
 ```sh
-bro workshop                        # open the 125+ app launcher
+bro workshop                        # open the app launcher
 bro workshop/demos/creek            # mountain stream, mist, deer & HRTF birdsong
 bro workshop/demos/shore            # coastal cove, breaking surf & seabirds
 bro workshop/demos/halt             # rainy night railway halt, puddles & railcar
