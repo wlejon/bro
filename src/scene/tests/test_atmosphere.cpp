@@ -166,6 +166,14 @@ void checkAir(double turbidity, std::initializer_list<double> altitudes, std::in
 
     bool checkedTransmittance = false;
 
+    // The sky as drawn is rendered by one scene, its camera and sun set anew
+    // for each view: a scene builds its pipelines once, which on a software
+    // GPU (Lavapipe) is a second or more.
+    constexpr int W = 192, H = 192;
+    scene::SceneGraph g2;
+    g2.setCanvasSize(W, H);
+    g2.setToneMap(scene::SceneRenderer::ToneMap::Linear, 1.0f);
+
     for (const double sunDeg : sunElevations) {
         Stat skyIrr;
         for (const double alt : altitudes) {
@@ -307,16 +315,13 @@ void checkAir(double turbidity, std::initializer_list<double> altitudes, std::in
                                       {{0.0, 1.0, -0.002}, 100.0},                   // straight up
                                       {{0.0, 0.25, 1.0}, 90.0}};                     // away
                 for (const View& vw : views) {
-                    constexpr int W = 192, H = 192, kStep = 4;
-                    scene::SceneGraph g2;
-                    g2.setCanvasSize(W, H);
+                    constexpr int kStep = 4;
                     const V3 f = normalize(vw.dir);
                     const bromath::Vec3 eye2{0.0f, static_cast<float>(alt), 0.0f};
                     const bromath::Vec3 tgt{static_cast<float>(f.x * 100.0), static_cast<float>(alt + f.y * 100.0),
                                             static_cast<float>(f.z * 100.0)};
                     g2.setCamera(static_cast<float>(vw.fov * kPi / 180.0), 1.0f, 0.5f, 1.0e6f, eye2, tgt);
                     g2.setAtmosphere(a);
-                    g2.setToneMap(scene::SceneRenderer::ToneMap::Linear, 1.0f);
                     // The camera's basis (up +y).
                     V3 rgt = normalize({-f.z, 0.0, f.x});   // f x up
                     const V3 up{rgt.y * f.z - rgt.z * f.y, rgt.z * f.x - rgt.x * f.z, rgt.x * f.y - rgt.y * f.x};

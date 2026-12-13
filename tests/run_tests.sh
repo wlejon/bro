@@ -520,6 +520,9 @@ run_one_test() {
             *)
                 echo "  FAIL  $REL  (exit $STATUS)"
                 echo "$OUTPUT" | grep -E "ASSERTION FAILED|ERROR|Fatal" | head -20 | sed 's/^/        /'
+                # A hang watchdog's backtrace whole (a child's, quoted in an
+                # assertion, as well): the tail below would cut its top frames.
+                echo "$OUTPUT" | sed -n '/=== backtrace/,/=== end backtrace/p' | head -80 | sed 's/^/        /'
                 echo "$OUTPUT" | tail -15 | sed 's/^/        /'
                 return 1 ;;
         esac
