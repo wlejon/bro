@@ -81,7 +81,7 @@ Coding agents build web UIs well, while native GUI toolkits usually take far mor
 
 `bro` keeps HTML, CSS, and JavaScript as the app and UI layer, and owns the rendering, compute, physics, audio, and local AI pipelines underneath — so a 3D scene graph with Vulkan ray-traced GI, Box3D rigid-body dynamics, HRTF spatial audio and synthesis, custom GPU/CPU kernels (`.bk`), mesh generation, game networking, native dialogs/menus, and local GPU models all sit directly beside the DOM in the same frame loop.
 
-With `bro-headless` (virtual time, screenshots, and audio capture), `bro-ctl` (live window inspection), and bundled offline `*-api.js` docs matching each binary, coding agents can build, see, hear, and verify complete native apps end to end.
+With `bro.eye` (deterministic visual, DOM, 3D geometry, motion, and lookdev critics), `bro.ear` (deterministic acoustic & perceptual audio analysis), `bro-headless` (virtual time, screenshots, and audio capture), `bro-ctl` (text-diffed live window view & control), and bundled offline `*-api.js` docs matching each binary, coding agents can build, measure, see, hear, and verify complete native apps in a closed loop.
 
 ## Hello world
 
@@ -120,7 +120,8 @@ HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RT
 | `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh/steering/MCTS/NN game AI · game networking (GNS) + rollback sessions (determinism lint & state-hash desync detection) |
 | `<video>` · `VideoEncoder` · `GifEncoder` · `bro.media` | WebM/VP9 playback, VP9 + hardware AV1/HDR10 + GIF encoding, media probing/peaks/thumbnails |
 | `<terminal>` · `bro.terminal` · `bro.search` · `bro.themes` | GPU VT/xterm terminal element over `bropty`/`bromux`, fzf/rg search, Oklab/WCAG/APCA themes |
-| `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, plus `bro.eye`, `bro.profiler`, and `bro.inbox` |
+| `bro.eye` · `bro.ear` · `bro.ctl` | closed-loop visual, DOM, 3D geometry, motion & 4D world critics (`audit`, `scene`, `structure`, `lookdev`, `diagnose`, `motion`, `world`, `fit`) · deterministic audio measurement, spectrograms, cochleagrams & SynthGraph fitting · live text-diffed app control |
+| `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, `bro.profiler`, and `bro.inbox` |
 
 **On-device AI.** Every modality above, the engine can also **generate and perceive**, locally, on the GPU, in the frame loop. No API key, no network, runs offline. `bro.gpu` probes the live CUDA/Vulkan/Metal/CPU backend, and `bro.models` discovers and downloads verified weights.
 

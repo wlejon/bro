@@ -265,7 +265,7 @@ Bro ${VERSION} (${PLATFORM}-${ARCH})
 
 Quick start:
   open Bro.app                                  # open the project manager
-  Bro.app/Contents/MacOS/bro workshop           # browse 90+ games, tools & demos
+  Bro.app/Contents/MacOS/bro workshop           # browse bundled games, 3D worlds, tools & demos
   Bro.app/Contents/MacOS/bro --init hello       # scaffold a new app
   Bro.app/Contents/MacOS/bro hello              # run your app
   Bro.app/Contents/MacOS/bro --list-templates   # list starter templates
@@ -294,7 +294,7 @@ Bro ${VERSION} (${PLATFORM}-${ARCH})
 
 Quick start:
   ./bro${EXE}                               # open the project manager
-  ./bro${EXE} workshop                      # browse 90+ games, tools & demos
+  ./bro${EXE} workshop                      # browse bundled games, 3D worlds, tools & demos
   ./bro${EXE} --init hello                  # scaffold a new app
   ./bro${EXE} hello                         # run your app
   ./bro${EXE} --list-templates              # list starter templates
@@ -321,14 +321,21 @@ This folder is a self-contained bro runtime (${PLATFORM}-${ARCH}) with matching 
 - Inspect a live window:    \`bro-ctl --help\` (DOM view, screenshots, input, eval)
 - Build standalone binary:  \`bro --install <dir>\` or \`bro --build-exe <dir> --out <exe>\`
 
+## Closed-Loop Verification APIs (Read First!)
+Do not guess whether UI, 3D scenes, or audio came out right — \`bro\` ships deterministic in-engine critics:
+- **\`bro.eye\` (\`docs/eye-api.js\`)** — pixel-grounded DOM audit (\`bro.eye.audit()\`: WCAG/APCA contrast, truncation, overlap, clip, hit targets), 3D scene/BVH/geometry critics (\`scene\`, \`structure\`, \`clearance\`, \`conformance\`, \`diagnose\`, \`lookdev\`, \`closeup\`, \`probe\`), temporal stutter/flicker (\`motion\`), 4D radiometry/reflection/AV-sync (\`world\`), contact sheets (\`visualize\`), and CMA-ES parameter fitting (\`fit\`).
+- **\`bro.ear\` (\`docs/ear-api.js\`)** — deterministic offline audio critic (\`measure\`, \`transcribe\`, \`compare\`, \`loudness\`, \`spectrogram\`, \`cochleagram\`, \`readImpact\`, and SynthGraph parameter \`fit\`) with no audio device required.
+- **\`bro-headless\` (\`docs/headless.md\`)** — full Vulkan/Skia/audio pipeline with deterministic virtual time (\`advanceTime\`, \`runFrames\`, \`screenshot\`, \`ctx.startRecording\`).
+- **\`bro-ctl\` (\`docs/agent-control.md\`, \`docs/agent-view.md\`)** — compact revision-diffed text view (\`bro-ctl view\`), handle actions, screenshots, and JS eval on live windows.
+
 ## Where the API Docs Live
 - \`docs/catalog.json\` — machine-readable index of all JS API docs, guides, and starter templates.
 - \`docs/*-api.js\` — annotated JSDoc references matched to this exact build (read these instead of guessing APIs).
-- Key guides: \`docs/getting-started.md\`, \`docs/apps.md\`, \`docs/headless.md\`, \`docs/hot-reload.md\`, \`docs/agent-control.md\`.
+- Key guides: \`docs/getting-started.md\`, \`docs/apps.md\`, \`docs/headless.md\`, \`docs/hot-reload.md\`, \`docs/agent-control.md\`, \`docs/agent-view.md\`.
 - Runnable patterns: \`workshop/lib/kit/\`, \`workshop/lib/arcade/\`, \`workshop/games/\`, \`workshop/tools/\`, \`workshop/demos/\`.
 
 ## Fast Edit Loop
-Folder apps hot-reload automatically on file save in \`bro <dir>\` (set \`"watch": false\` in \`bro.json\` to disable). Use \`bro-headless\` with \`advanceTime(ms)\` + \`screenshot(path)\` (or \`bro.eye.audit()\`) to verify changes deterministically.
+Folder apps hot-reload automatically on file save in \`bro <dir>\` (set \`"watch": false\` in \`bro.json\` to disable). Use \`bro-headless\` with \`advanceTime(ms)\`, \`bro.eye\`, \`bro.ear\`, and \`screenshot(path)\` to verify changes deterministically.
 EOF
 
 # --- system/ (global UI: splash, menu, nav, perf, settings, project manager,

@@ -384,7 +384,7 @@ bro-headless hello test.js</code></pre>
     <div class="callout">
       <strong>Building with a coding agent?</strong>
       <p style="margin-top:4px;">
-        Every nightly zip ships <code>AGENTS.md</code> and the exact <code>docs/*-api.js</code> files for that build right beside the binary. Point Claude Code, Antigravity, Cursor, or Codex at your unzipped <code>bro</code> folder — it can read the JSDoc files directly, verify changes with <code>bro-headless</code> + <code>screenshot()</code>, and inspect live windows through <code>bro-ctl</code>.
+        Every nightly zip ships <code>AGENTS.md</code> and the exact <code>docs/*-api.js</code> files for that build right beside the binary. Point Claude Code, Antigravity, Cursor, or Codex at your unzipped <code>bro</code> folder — it gets a full closed loop: deterministic visual, DOM, and 3D geometry critics (<a href="reference.html#eye-api.js"><code>bro.eye</code></a>), deterministic audio analysis (<a href="reference.html#ear-api.js"><code>bro.ear</code></a>), virtual-time rendering in <code>bro-headless</code>, and text-diffed live control via <code>bro-ctl</code>.
       </p>
     </div>
   </div>
@@ -478,13 +478,14 @@ bro-headless hello test.js</code></pre>
         </div>
       </div>
       <div class="cap-item">
-        <h3>Native tools, Terminal &amp; Verification</h3>
-        <p>Native <code>&lt;terminal&gt;</code> element over PTY/ConPTY, dialogs, menus, game networking (GNS), columnar JIT tables, and in-process bitvector SMT solving (<code>bro.solve</code> / <code>bro.prove</code>).</p>
+        <h3>Closed-loop Verification &amp; Native Tools</h3>
+        <p>Deterministic visual, DOM &amp; 3D critics (<code>bro.eye</code>), perceptual audio critics (<code>bro.ear</code>), text-diffed live control (<code>bro-ctl</code>), native <code>&lt;terminal&gt;</code>, columnar JIT tables, and in-process SMT solving.</p>
         <div class="links-inline">
+          <a href="reference.html#eye-api.js">bro.eye</a>
+          <a href="reference.html#ear-api.js">bro.ear</a>
+          <a href="reference.html#ctl-api.js">bro.ctl</a>
           <a href="reference.html#terminal-api.js">&lt;terminal&gt;</a>
-          <a href="reference.html#table-api.js">bro.table</a>
           <a href="reference.html#solve-api.js">bro.solve</a>
-          <a href="reference.html#net-api.js">bro.net</a>
         </div>
       </div>
     </div>

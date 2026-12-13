@@ -109,15 +109,17 @@ Folder apps hot-reload automatically on file save in windowed `bro` (you can als
 
 ## 4. Building with a coding agent
 
-`bro` is designed so coding agents (Claude Code, Antigravity, Cursor, Codex, etc.) can build and verify native apps quickly:
+`bro` is designed for closed-loop agent engineering — coding agents (Claude Code, Antigravity, Cursor, Codex, etc.) can build, measure, see, hear, and verify native apps deterministically:
 
 1. **Read local API docs, not guesses:** Every nightly download ships `./docs/` (`*-api.js` JSDoc files + `catalog.json`) and `./AGENTS.md` matching that exact binary. Point your agent at `./docs/` so it reads exact signatures for `bro.scene`, `bro.dynamics`, `bro.lm`, `AudioContext`, etc.
-2. **Test deterministically without a window:** Run `bro-headless` with virtual time and screenshots:
+2. **Measure visuals, DOM, and 3D geometry with `bro.eye`:** Instead of relying only on raw screenshots, `bro.eye` ([eye-api.js](eye-api.js)) provides deterministic pixel-grounded DOM audits (`audit` — WCAG/APCA contrast, truncation, overlap, clip), 3D scene/BVH/geometry audits (`scene`, `structure`, `clearance`, `conformance`, `diagnose`, `lookdev`, `closeup`), temporal motion stability (`motion`), unified 4D radiometry/reflection/AV-sync checks (`world`), diagnostic contact sheets (`visualize`), and CMA-ES parameter fitting (`fit`).
+3. **Measure and fit audio with `bro.ear`:** `bro.ear` ([ear-api.js](ear-api.js)) analyzes rendered audio deterministically (`measure`, `transcribe`, `compare`, `loudness`, `spectrogram`, `cochleagram`, and SynthGraph parameter `fit`) without needing an audio device.
+4. **Test deterministically without a window:** Run `bro-headless` with virtual time, screenshots, and audio capture:
    ```sh
-   bro-headless my-app -e "advanceTime(250); screenshot('out.png'); console.log(document.title)"
+   bro-headless my-app -e "advanceTime(250); console.log(JSON.stringify(bro.eye.audit())); screenshot('out.png')"
    ```
    See [headless.md](headless.md) for all headless helpers.
-3. **Inspect live windows:** `bro-ctl` connects to a running `bro` window to take screenshots, query the DOM, send input, and evaluate JS. See [agent-control.md](agent-control.md) and [agent-view.md](agent-view.md).
+5. **Inspect and drive live windows:** `bro-ctl` connects to a running `bro` window with a compact, revision-diffed text view (`view --since=rN`), handle-based input, screenshots, and JS eval. See [agent-control.md](agent-control.md) and [agent-view.md](agent-view.md).
 
 ---
 

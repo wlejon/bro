@@ -481,7 +481,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_NOTES: |-
-            All-in-one nightly bundle per platform: `bro` runtime, `workshop/` (90+ runnable games, tools & demos), starter templates (`bro --init`), offline API `docs/`, and `AGENTS.md`. Uses your NVIDIA/AMD/Apple GPU when present and falls back to CPU otherwise. bro is pre-alpha; nightly is the current release channel.
+            All-in-one nightly bundle per platform: `bro` runtime, bundled `workshop/` apps, starter templates (`bro --init`), offline API `docs/`, and `AGENTS.md`. Uses your NVIDIA/AMD/Apple GPU when present and falls back to CPU otherwise. bro is pre-alpha; nightly is the current release channel.
 
             **Quick install** (always fetches the latest nightly):
             - Linux / macOS: `curl -fsSL https://wlejon.github.io/bro/install.sh | sh`
