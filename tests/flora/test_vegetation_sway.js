@@ -159,12 +159,22 @@ function run(scene) {
         instanced: () => [scene.createInstancedMesh({ mesh: leaf(), instances: xforms, vegetation: perLeaf,
                                                       doubleSided: true, color: '#4a7a2a', castsShadow: true })],
     };
+    // Each frame renders the scene (on a software GPU, a good part of a
+    // second): the wind's 0.7 s between two captures is a quarter of the
+    // frames on the scaled clock at 4x.
+    bro.time.scale = 4;
+    const later = () => {
+        const w0 = scene.wind().time;
+        advanceTime(175);
+        const dt = scene.wind().time - w0;
+        assert(Math.abs(dt - 0.7) < 0.05, `the wind clock is the scaled one (${dt} s in 175 ms at 4x)`);
+    };
     for (const [name, make] of Object.entries(kinds)) {
         const nodes = make();
         scene.setWind({ speed: 0, gust: 0 });
         for (let i = 0; i < 4; i++) scene.captureFrame();
         const c0 = scene.captureFrame();
-        advanceTime(700);
+        later();
         const c1 = scene.captureFrame();
         const st = scene.cullStats();
         assert(diffCount(c0, c1, 0) === 0, name + ': still in a calm');
@@ -181,7 +191,7 @@ function run(scene) {
         scene.setCamera({ fov: 45, near: 0.1, far: 100, position: [-8, 1.6, -5.5], target: [-9, 0, -7] });
         for (let i = 0; i < 4; i++) scene.captureFrame();
         const m0 = scene.captureFrame();
-        advanceTime(700);
+        later();
         const m1 = scene.captureFrame();
         const moving = diffCount(m0, m1, 2);
         assert(moving > 10, name + ': its shadow sways in a wind (' + moving + ' px changed)');

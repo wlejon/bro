@@ -21,6 +21,9 @@
 //       its mips (`mipmap`) halved in z too.
 //   (g) `format` keeps a data slot's floats as unorm8 / unorm16 / float16.
 //   (h) `custom::surface_repeat` filters along a slant.
+//
+// Every section draws into one 64 px scene: makeScene() resets its camera
+// and dropScene() destroys the nodes and lights the section made.
 
 function patchBrightness(img, cx, cy, r) {
     let sum = 0, n = 0;
@@ -40,26 +43,44 @@ function centerBrightness(img, r) {
                            Math.floor(img.height / 2), r);
 }
 
-function makeScene(size) {
+// The canvas's size: fov 60 at z = 4 puts the unit box at the centre about
+// 16 px across.
+const SIZE = 64;
+const shared = (() => {
     const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
+    cv.setAttribute('width', String(SIZE));
+    cv.setAttribute('height', String(SIZE));
     document.body.appendChild(cv);
     flush();
-    const sc = cv.getContext('scene');
-    if (sc) {
-        sc.setCamera({ fov: 60, near: 0.1, far: 100,
+    return cv.getContext('scene');
+})();
+let made = [];
+
+// The shared scene with the camera reset; the meshes and lights made
+// through it are destroyed by dropScene().
+function makeScene() {
+    if (!shared) return { scene: null };
+    shared.setCamera({ fov: 60, near: 0.1, far: 100,
                        position: [0, 0, 4], target: [0, 0, 0] });
-        // Linear tonemap, gamma 1 -> the emissive value the hook writes is
-        // the pixel value, so a probe reads back the sampled texel directly.
-        sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-    }
-    return { canvas: cv, scene: sc };
+    // Linear tonemap, gamma 1 -> the emissive value the hook writes is
+    // the pixel value, so a probe reads back the sampled texel directly.
+    shared.setToneMap({ mode: 'linear', gamma: 1.0 });
+    const keep = (n) => { made.push(n); return n; };
+    return {
+        scene: {
+            createMesh: (o) => keep(shared.createMesh(o)),
+            createLight: (o) => keep(shared.createLight(o)),
+            setCamera: (o) => shared.setCamera(o),
+            setToneMap: (o) => shared.setToneMap(o),
+            captureFrame: () => shared.captureFrame(),
+            projectLocal: (x, y, z) => shared.projectLocal(x, y, z),
+        },
+    };
 }
 
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
+function dropScene() {
+    for (const n of made) n.destroy();
+    made = [];
 }
 
 // Probe shader: samples ONE texel chosen by uniform, not by the mesh's UVs,
@@ -90,15 +111,12 @@ const probeFrag = `
 function probe(scene, node, N, tx, ty, lod) {
     node.setShaderUniform('uv', [(tx + 0.5) / N, (ty + 0.5) / N]);
     node.setShaderUniform('lod', lod);
-    return centerBrightness(scene.captureFrame(), 5);
+    return centerBrightness(scene.captureFrame(), 3);
 }
 
-const boot = makeScene(64);
-if (!boot.scene) {
+if (!shared) {
     missingGpuContext('scene');
 } else {
-    dropScene(boot);
-    const SIZE = 128;
 
     // =====================================================================
     // (a) Fractional sample_lod blends two mip levels.
@@ -109,7 +127,7 @@ if (!boot.scene) {
     // 0.5 at lod 1 — a large, exactly-known gap for the blend to sit in.
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 64;
         const stripes = new Float32Array(N * N);
@@ -157,14 +175,14 @@ if (!boot.scene) {
         assert(lQuarter > lHalf + 20,
             'lod 0.25 sits nearer level 0 than lod 0.5 does');
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
     // (b) Sub-rectangle updates touch only their region.
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 32;
         const flat = new Float32Array(N * N).fill(0.25);   // -> ~64
@@ -226,7 +244,7 @@ if (!boot.scene) {
             `level 1 rebuilt after the sub-write (${mipBefore.toFixed(1)} -> ` +
             `${mipAfter.toFixed(1)})`);
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -234,15 +252,15 @@ if (!boot.scene) {
     // shadow.
     // =====================================================================
     {
-        const s = makeScene(256);
+        const s = makeScene();
         const scn = s.scene;
         const FOV = 40, EYE = [0, 1, 8];
         scn.setCamera({ fov: FOV, near: 0.1, far: 100, position: EYE, target: [0, 1, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
+        // (About 14 px a unit on the ground's shadow spots.)
         function project(x, y, z) {
-            const d = EYE[2] - z;
-            const k = 128 / (d * Math.tan((FOV / 2) * Math.PI / 180));
-            return [Math.round(128 + x * k), Math.round(128 - (y - 1) * k)];
+            const d = EYE[2] - z, h = SIZE / 2;
+            const k = h / (d * Math.tan((FOV / 2) * Math.PI / 180));
+            return [Math.round(h + x * k), Math.round(h - (y - 1) * k)];
         }
         const key = scn.createLight({
             type: 'directional', direction: [0, -0.7071, 0.7071],
@@ -259,8 +277,8 @@ if (!boot.scene) {
         const [mx, my] = project(1.5, 0, 1.75);    // shadow once displaced
 
         const base = scn.captureFrame();
-        const baseOrig = patchBrightness(base, ox, oy, 3);
-        const baseMoved = patchBrightness(base, mx, my, 3);
+        const baseOrig = patchBrightness(base, ox, oy, 2);
+        const baseMoved = patchBrightness(base, mx, my, 2);
         assert(baseOrig < baseMoved * 0.8,
             `undisplaced blocker shadows the rest spot ` +
             `(${baseOrig.toFixed(1)} vs ${baseMoved.toFixed(1)})`);
@@ -285,18 +303,19 @@ if (!boot.scene) {
         const zeros = new Float32Array(D * D);   // 0.0
         blocker.setShaderTexture('disp', { width: D, height: D, data: zeros });
         const atRest = scn.captureFrame();
-        assert(patchBrightness(atRest, ox, oy, 3) < baseMoved * 0.8,
+        assert(patchBrightness(atRest, ox, oy, 2) < baseMoved * 0.8,
             'zero-valued height texture leaves the shadow at rest');
 
         // Full re-upload of 1.0 -> blocker and shadow both move +1.5 x.
         const ones = new Float32Array(D * D).fill(1.0);
         blocker.setShaderTexture('disp', { width: D, height: D, data: ones });
         const disp = scn.captureFrame();
-        const dOrig = patchBrightness(disp, ox, oy, 3);
-        const dMoved = patchBrightness(disp, mx, my, 3);
+        const dOrig = patchBrightness(disp, ox, oy, 2);
+        const dMoved = patchBrightness(disp, mx, my, 2);
 
         const [bx, by] = project(1.5, 1.5, 0);
-        assert(patchBrightness(disp, bx, by, 2) > 40,
+        console.log(`displaced shadow: rest spot ${baseOrig.toFixed(1)} -> ${dOrig.toFixed(1)}, moved spot ${baseMoved.toFixed(1)} -> ${dMoved.toFixed(1)}, blocker ${patchBrightness(disp, bx, by, 1).toFixed(1)}`);
+        assert(patchBrightness(disp, bx, by, 1) > 40,
             'color pass: blocker drew at its displaced position');
         assert(dMoved < baseMoved * 0.8,
             `shadow pass: displaced blocker shadows the moved spot ` +
@@ -311,12 +330,12 @@ if (!boot.scene) {
         blocker.setShaderTexture('disp',
             { x: 0, y: 0, width: D, height: D, data: zeroBlock });
         const back = scn.captureFrame();
-        assert(patchBrightness(back, ox, oy, 3) < baseMoved * 0.8,
+        assert(patchBrightness(back, ox, oy, 2) < baseMoved * 0.8,
             'sub-rect update moved the shadow back');
-        assert(patchBrightness(back, mx, my, 3) > baseMoved * 0.8,
+        assert(patchBrightness(back, mx, my, 2) > baseMoved * 0.8,
             'the displaced spot is lit again after the sub-rect update');
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -325,7 +344,7 @@ if (!boot.scene) {
     // clamping them (`custom::linear`).
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 8, L = 3;
         const slices = new Float32Array(N * N * L);
@@ -358,7 +377,7 @@ if (!boot.scene) {
         });
         const at = (u, v, layer) => {
             quad.setShaderUniform('at', [u, v, layer]);
-            return centerBrightness(scn.captureFrame(), 5);
+            return centerBrightness(scn.captureFrame(), 3);
         };
         const centre = (N / 2 + 0.5) / N, past = 1 + 0.5 / N;
 
@@ -386,7 +405,7 @@ if (!boot.scene) {
         catch (e) { threw = e instanceof RangeError; }
         assert(threw, 'data shorter than width * height * layers is a RangeError');
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -395,7 +414,7 @@ if (!boot.scene) {
     // a write to the buffer shows in the next frame.
     // =====================================================================
     if (bro.kernel && bro.kernel.available !== false) {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 8, L = 2;
         const texels = new Float32Array(N * N * L * 2);
@@ -432,7 +451,7 @@ if (!boot.scene) {
         const at = (u, v, layer, green) => {
             quad.setShaderUniform('at', [u, v, layer]);
             quad.setShaderUniform('green', green ? 1 : 0);
-            return centerBrightness(scn.captureFrame(), 5);
+            return centerBrightness(scn.captureFrame(), 3);
         };
         const centre = (N / 2 + 0.5) / N, past = 1 + 0.5 / N;
         quad.setShaderTexture('field', { buffer, width: N, height: N, layers: L, channels: 2, repeat: true });
@@ -499,7 +518,7 @@ if (!boot.scene) {
         const level = (n, lod, layer) => {
             n.setShaderUniform('lod', lod);
             n.setShaderUniform('layer', layer);
-            return centerBrightness(scn.captureFrame(), 5);
+            return centerBrightness(scn.captureFrame(), 3);
         };
         assert(level(quad, 0, 1) < 6, 'level 0 of a mipmapped buffer slot is the buffer');
         for (const lod of [1, 3]) {
@@ -513,7 +532,7 @@ if (!boot.scene) {
         twin.setPosition(0, 0, 0);
         assert(level(twin, 3, 1) > 245, 'a second node reads the same buffer');
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -521,7 +540,7 @@ if (!boot.scene) {
     // through a texture3d and filtered across them by the hardware.
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 4, D = 4;
         const slices = new Float32Array(N * N * D);
@@ -554,7 +573,7 @@ if (!boot.scene) {
         });
         const at = (z) => {
             quad.setShaderUniform('at', [0.5, 0.5, z]);
-            return centerBrightness(scn.captureFrame(), 5);
+            return centerBrightness(scn.captureFrame(), 3);
         };
         const sliceZ = (l) => (l + 0.5) / D;
         for (const source of ['data', 'buffer']) {
@@ -592,7 +611,7 @@ if (!boot.scene) {
         try { quad.setShaderTexture('vol', { width: N, height: N, depth: D, data: new Float32Array(N * N) }); } catch (e) { threw = e; }
         assert(threw instanceof RangeError, 'data shorter than width * height * depth is a RangeError');
 
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -602,7 +621,7 @@ if (!boot.scene) {
     // at the slot's format too.
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         const N = 64;
         const data = new Float32Array(N * N);
@@ -625,7 +644,7 @@ if (!boot.scene) {
         let threw = null;
         try { quad.setShaderTexture('tex', { width: N, height: N, data, format: 'rgb565' }); } catch (e) { threw = e; }
         assert(threw instanceof RangeError, 'an unknown format is a RangeError');
-        dropScene(s);
+        dropScene();
     }
 
     // =====================================================================
@@ -634,7 +653,7 @@ if (!boot.scene) {
     // the distance they run, keep their contrast.
     // =====================================================================
     {
-        const s = makeScene(SIZE);
+        const s = makeScene();
         const scn = s.scene;
         scn.setCamera({ fov: 40, near: 0.05, far: 100, position: [0, 0.35, 4], target: [0, 0, 0] });
         const N = 64, data = new Float32Array(N * N);
@@ -661,8 +680,9 @@ if (!boot.scene) {
             return hi - lo;
         };
         const plain = contrast('repeat'), along = contrast('surface_repeat');
+        console.log(`slant: ${plain} apart through repeat, ${along} through surface_repeat`);
         assert(along > plain + 40, `stripes seen at a slant: ${plain} of 255 apart through repeat, ${along} through surface_repeat`);
-        dropScene(s);
+        dropScene();
     }
 
     console.log('shader texture mips/sub-update/shadow/array/3D/format/slant test passed');

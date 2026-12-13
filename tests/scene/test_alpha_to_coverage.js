@@ -33,8 +33,8 @@ function patch(img, cx, cy, r) {
 }
 
 const cv = document.createElement('canvas');
-cv.setAttribute('width', '128');
-cv.setAttribute('height', '128');
+cv.setAttribute('width', '64');
+cv.setAttribute('height', '64');
 document.body.appendChild(cv);
 flush();
 const scn = cv.getContext('scene');
@@ -56,8 +56,7 @@ card.setShader({ module: HOOK, file: 'a2c_test.bk', uniforms: { a: [0.5, 0, 0, 0
 assert(card.alphaToCoverage === true, 'the factory option sets alphaToCoverage');
 
 function look() {
-    for (let i = 0; i < 6; i++) advanceTime(16);
-    return patch(scn.captureFrame(), 64, 64, 12);
+    return patch(scn.captureFrame(), 32, 32, 6);
 }
 function background() {
     card.visible = false;

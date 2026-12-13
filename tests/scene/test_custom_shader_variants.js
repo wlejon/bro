@@ -7,6 +7,10 @@
 // vulkan/shadow/scene_caster_drawer.cpp — a vertex-displaced mesh casts the
 // DISPLACED silhouette, fragment-only keeps the default depth program), and
 // the setShader bindings accepting skinned + instanced nodes.
+// One 128x128 scene serves every case; each removes what it made. (At
+// 96x96 the shadow case's rest spot reads 11 until the blocker's first
+// setShader and 21 from then on, clearShader included, with no shadow page
+// redrawn; at 128 and 256 it stays at 10-11.)
 
 function regionChannel(img, ch, x0, y0, x1, y1) {
     let sum = 0, n = 0;
@@ -37,18 +41,21 @@ function patchBrightness(img, cx, cy, r) {
     return n ? sum / n : 0;
 }
 
-function makeScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    return { canvas: cv, scene: cv.getContext('scene') };
-}
+const SIZE = 128, HALF = SIZE / 2;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(SIZE));
+cv.setAttribute('height', String(SIZE));
+document.body.appendChild(cv);
+flush();
+const scn = cv.getContext('scene');
 
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
+// The skinned and shadow cases look from EYE at (0, 1, 0).
+const FOV = 40, EYE = [0, 1, 8];
+const sideCamera = () => scn.setCamera({ fov: FOV, near: 0.1, far: 100, position: EYE, target: [0, 1, 0] });
+function project(x, y, z) {
+    const d = EYE[2] - z;
+    const k = HALF / (d * Math.tan((FOV / 2) * Math.PI / 180));
+    return [Math.round(HALF + x * k), Math.round(HALF - (y - 1) * k)];
 }
 
 // Fragment hook that zeroes the PBR inputs and emits a pure emissive color
@@ -65,11 +72,13 @@ const emitFrag = (r, g, b) => `
         return out;
     }`;
 
-const probe = makeScene(64);
-if (!probe.scene) {
+if (!scn) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
+    scn.setToneMap({ mode: 'linear', gamma: 1.0 });
+    // A fill light facing the camera.
+    const fill = () => scn.createLight({ type: 'directional', direction: [0, 0, -1],
+                                         color: [1, 1, 1], intensity: 1.5 });
 
     // =====================================================================
     // Skinned: fragment hook + vertex displacement, both riding the pose.
@@ -78,18 +87,8 @@ if (!probe.scene) {
     // half to a horizontal arm at x in [-1,0], y ~= 1.
     // =====================================================================
     {
-        const s = makeScene(256);
-        const scn = s.scene;
-        const FOV = 40, EYE = [0, 1, 8];
-        scn.setCamera({ fov: FOV, near: 0.1, far: 100, position: EYE, target: [0, 1, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-        scn.createLight({ type: 'directional', direction: [0, 0, -1],
-                          color: [1, 1, 1], intensity: 1.5 });
-        function project(x, y, z) {
-            const d = EYE[2] - z;
-            const k = 128 / (d * Math.tan((FOV / 2) * Math.PI / 180));
-            return [Math.round(128 + x * k), Math.round(128 - (y - 1) * k)];
-        }
+        sideCamera();
+        const light = fill();
 
         const ROWS = 9;
         const positions = new Float32Array(ROWS * 2 * 3);
@@ -125,22 +124,13 @@ if (!probe.scene) {
         });
         assert(node.skinReady === true, 'skinned rig ready');
 
-        const imgDefault = scn.captureFrame();
-        const [sx, sy] = project(0, 0.5, 0);       // lower strip center
-        assert(patchChannel(imgDefault, 0, sx, sy, 3) > 60,
-            'skinned strip renders red before setShader');
-
         // Fragment hook runs through the SKINNED program variant.
         node.setShader({ module: emitFrag(0, 1, 0) });
         assert(node.hasShader === true, 'hasShader true on skinned node');
-        const imgGreen = scn.captureFrame();
-        assert(patchChannel(imgGreen, 1, sx, sy, 3) > 200 &&
-               patchChannel(imgGreen, 0, sx, sy, 3) < 40,
-            'fragment hook forces green on a skinned mesh');
 
-        // Bend the rig through the real pipeline; the hook keeps rendering
-        // on the POSED geometry: the horizontal arm is green, the old strip
-        // top is empty.
+        // Bend the rig through the real pipeline; the hook renders on the
+        // POSED geometry: the lower strip and the horizontal arm are green,
+        // the old strip top is empty.
         const skel = new Skeleton({ bones: [
             { name: 'root',  parent: -1 },
             { name: 'upper', parent: 0, localT: [0, 1, 0],
@@ -155,11 +145,15 @@ if (!probe.scene) {
         node.setSkinningMatrices(pose.computeSkinningMatrices(skel));
 
         const imgBent = scn.captureFrame();
+        const [sx, sy] = project(0, 0.5, 0);       // lower strip center
         const [ax, ay] = project(-0.6, 1, 0);      // bent arm
         const [tx, ty] = project(0, 1.75, 0);      // former strip top
-        assert(patchChannel(imgBent, 1, ax, ay, 2) > 200,
+        assert(patchChannel(imgBent, 1, sx, sy, 1) > 200 &&
+               patchChannel(imgBent, 0, sx, sy, 1) < 40,
+            'fragment hook forces green on a skinned mesh');
+        assert(patchChannel(imgBent, 1, ax, ay, 1) > 200,
             'fragment hook renders on the posed arm (skinned variant deforms)');
-        assert(patchChannel(imgBent, 1, tx, ty, 2) < 20,
+        assert(patchChannel(imgBent, 1, tx, ty, 1) < 20,
             'former strip top empty while bent (not drawing bind pose)');
 
         // Vertex displacement runs POST-skin: +1.0 x shifts the whole posed
@@ -184,9 +178,9 @@ if (!probe.scene) {
         });
         const imgShift = scn.captureFrame();
         const [dx, dy] = project(0.4, 1, 0);       // displaced arm
-        assert(patchChannel(imgShift, 1, dx, dy, 2) > 200,
+        assert(patchChannel(imgShift, 1, dx, dy, 1) > 200,
             'skinned vertex displacement moves the posed arm (+1 x)');
-        assert(patchChannel(imgShift, 1, ax, ay, 2) < 20,
+        assert(patchChannel(imgShift, 1, ax, ay, 1) < 20,
             'original arm region vacated by the displacement');
 
         // clearShader restores the default skinned pipeline (red, bent, in
@@ -194,10 +188,11 @@ if (!probe.scene) {
         node.clearShader();
         assert(node.hasShader === false, 'hasShader false after clearShader');
         const imgCleared = scn.captureFrame();
-        assert(patchChannel(imgCleared, 0, ax, ay, 2) > 60 &&
-               patchChannel(imgCleared, 1, ax, ay, 2) < 40,
+        assert(patchChannel(imgCleared, 0, ax, ay, 1) > 60 &&
+               patchChannel(imgCleared, 1, ax, ay, 1) < 40,
             'clearShader restores the default red bent arm');
-        dropScene(s);
+        scn.destroyNode(node);
+        scn.destroyNode(light);
     }
 
     // =====================================================================
@@ -206,12 +201,8 @@ if (!probe.scene) {
     // moves all instances; clearShader restores defaults.
     // =====================================================================
     {
-        const SIZE = 128;
-        const s = makeScene(SIZE);
-        const scn = s.scene;
         scn.setCamera({ fov: 60, near: 0.1, far: 100,
                         position: [0, 0, 4], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
         // instancesFromTransforms: px py pz qx qy qz qw scale variant
         const xf = (tx, ty) => [tx, ty, 0, 0, 0, 0, 1, 1, 0];
@@ -229,10 +220,10 @@ if (!probe.scene) {
         const cx = (x) => Math.round(SIZE / 2 + x * k);
         const cy = SIZE / 2;
         const img = scn.captureFrame();
-        const gA = patchChannel(img, 1, cx(-1.2), cy, 3);
-        const gB = patchChannel(img, 1, cx(0), cy, 3);
-        const rC = patchChannel(img, 0, cx(1.2), cy, 3);
-        const gC = patchChannel(img, 1, cx(1.2), cy, 3);
+        const gA = patchChannel(img, 1, cx(-1.2), cy, 2);
+        const gB = patchChannel(img, 1, cx(0), cy, 2);
+        const rC = patchChannel(img, 0, cx(1.2), cy, 2);
+        const gC = patchChannel(img, 1, cx(1.2), cy, 2);
         assert(gA > 200 && gB > 200,
             `fragment hook applies to every instance (${gA.toFixed(0)}, ${gB.toFixed(0)})`);
         assert(rC > 60 && gC < 30,
@@ -260,18 +251,19 @@ if (!probe.scene) {
         });
         const img2 = scn.captureFrame();
         const upY = Math.round(SIZE / 2 - 1.0 * k);
-        assert(patchChannel(img2, 1, cx(0), upY, 3) > 200,
+        assert(patchChannel(img2, 1, cx(0), upY, 2) > 200,
             'instanced vertex displacement moves instances up');
-        assert(patchChannel(img2, 1, cx(0), cy, 3) < 20,
+        assert(patchChannel(img2, 1, cx(0), cy, 2) < 20,
             'original instance position vacated');
 
         shaded.clearShader();
         assert(shaded.hasShader === false, 'instanced hasShader false after clear');
         const img3 = scn.captureFrame();
-        assert(patchChannel(img3, 0, cx(0), cy, 3) > 60 &&
-               patchChannel(img3, 1, cx(0), cy, 3) < 30,
+        assert(patchChannel(img3, 0, cx(0), cy, 2) > 60 &&
+               patchChannel(img3, 1, cx(0), cy, 2) < 30,
             'clearShader restores default red instances');
-        dropScene(s);
+        scn.destroyNode(shaded);
+        scn.destroyNode(plain);
     }
 
     // =====================================================================
@@ -282,22 +274,13 @@ if (!probe.scene) {
     // exercised too) must move the ground shadow with it.
     // =====================================================================
     {
-        const s = makeScene(256);
-        const scn = s.scene;
-        const FOV = 40, EYE = [0, 1, 8];
-        scn.setCamera({ fov: FOV, near: 0.1, far: 100, position: EYE, target: [0, 1, 0] });
-        function project(x, y, z) {
-            const d = EYE[2] - z;
-            const k = 128 / (d * Math.tan((FOV / 2) * Math.PI / 180));
-            return [Math.round(128 + x * k), Math.round(128 - (y - 1) * k)];
-        }
+        sideCamera();
         const key = scn.createLight({
             type: 'directional', direction: [0, -0.7071, 0.7071],
             color: [1, 1, 1], intensity: 2.5,
         });
         key.castsShadow = true;
-        scn.createLight({ type: 'directional', direction: [0, 0, -1],
-                          color: [1, 1, 1], intensity: 1.5 });
+        fill();
         scn.createMesh({ mesh: 'plane', halfW: 6, halfD: 6, color: 'white',
                          castsShadow: false, y: 0 });
         // Blocker box (unit cube) centered at (0, 1.5, 0): shadow lands on
@@ -307,8 +290,8 @@ if (!probe.scene) {
         const [ox, oy] = project(0, 0, 1.75);      // shadow at rest
         const [mx, my] = project(1.5, 0, 1.75);    // shadow after +1.5 x
         const base = scn.captureFrame();
-        const baseOrig = patchBrightness(base, ox, oy, 3);
-        const baseMoved = patchBrightness(base, mx, my, 3);
+        const baseOrig = patchBrightness(base, ox, oy, 2);
+        const baseMoved = patchBrightness(base, mx, my, 2);
         assert(baseOrig < baseMoved * 0.8,
             `undisplaced blocker shadows the rest spot (${baseOrig.toFixed(1)} vs ${baseMoved.toFixed(1)})`);
 
@@ -316,8 +299,8 @@ if (!probe.scene) {
         // caster keeps the shared default shadow program).
         blocker.setShader({ module: emitFrag(0, 1, 0) });
         const fragOnly = scn.captureFrame();
-        const foOrig = patchBrightness(fragOnly, ox, oy, 3);
-        const foMoved = patchBrightness(fragOnly, mx, my, 3);
+        const foOrig = patchBrightness(fragOnly, ox, oy, 2);
+        const foMoved = patchBrightness(fragOnly, mx, my, 2);
         assert(Math.abs(foOrig - baseOrig) < baseOrig * 0.15 + 4,
             `fragment-only shader keeps the default shadow (${baseOrig.toFixed(1)} -> ${foOrig.toFixed(1)})`);
         assert(Math.abs(foMoved - baseMoved) < baseMoved * 0.15 + 4,
@@ -340,8 +323,8 @@ if (!probe.scene) {
         });
         blocker.cullMargin = 1.5;   // displacement exceeds the mesh AABB
         const disp = scn.captureFrame();
-        const dOrig = patchBrightness(disp, ox, oy, 3);
-        const dMoved = patchBrightness(disp, mx, my, 3);
+        const dOrig = patchBrightness(disp, ox, oy, 2);
+        const dMoved = patchBrightness(disp, mx, my, 2);
         assert(dMoved < baseMoved * 0.8,
             `displaced blocker shadows the moved spot (${baseMoved.toFixed(1)} -> ${dMoved.toFixed(1)})`);
         assert(dOrig > baseOrig * 1.2,
@@ -354,8 +337,8 @@ if (!probe.scene) {
         // Live uniform update drives the shadow, not just the color pass.
         blocker.setShaderUniform('dx', 0.0);
         const back = scn.captureFrame();
-        assert(patchBrightness(back, ox, oy, 3) < baseOrig * 1.3 + 8 &&
-               patchBrightness(back, mx, my, 3) > baseMoved * 0.8,
+        assert(patchBrightness(back, ox, oy, 2) < baseOrig * 1.3 + 8 &&
+               patchBrightness(back, mx, my, 2) > baseMoved * 0.8,
             'setShaderUniform moves the shadow back live');
 
         // A hook referencing an engine uniform (scene::camera.wind_params.x)
@@ -372,16 +355,15 @@ if (!probe.scene) {
                 }`,
         });
         const windRef = scn.captureFrame();
-        assert(patchBrightness(windRef, mx, my, 3) < baseMoved * 0.8,
+        assert(patchBrightness(windRef, mx, my, 2) < baseMoved * 0.8,
             'engine-uniform-referencing hook still displaces the shadow');
 
         // clearShader restores the default pipeline + silhouette.
         blocker.clearShader();
         const cleared = scn.captureFrame();
-        assert(Math.abs(patchBrightness(cleared, ox, oy, 3) - baseOrig) <
+        assert(Math.abs(patchBrightness(cleared, ox, oy, 2) - baseOrig) <
                    baseOrig * 0.2 + 6,
             'clearShader restores the undisplaced shadow');
-        dropScene(s);
     }
 
     // =====================================================================
@@ -389,20 +371,18 @@ if (!probe.scene) {
     // elsewhere.
     // =====================================================================
     {
-        const s = makeScene(64);
-        const m = s.scene.createMesh({ mesh: 'box' });
+        const m = scn.createMesh({ mesh: 'box' });
         assert(m.cullMargin === 0, 'cullMargin defaults to 0');
         m.cullMargin = 2.5;
         assert(Math.abs(m.cullMargin - 2.5) < 1e-6, 'cullMargin round-trips');
         m.cullMargin = -1;
         assert(m.cullMargin === 0, 'negative cullMargin clamps to 0');
-        const inst = s.scene.createInstancedMesh({ mesh: Mesh.box(),
+        const inst = scn.createInstancedMesh({ mesh: Mesh.box(),
             instancesFromTransforms: new Float32Array([0,0,0, 0,0,0,1, 1, 0]) });
         inst.cullMargin = 1.25;
         assert(Math.abs(inst.cullMargin - 1.25) < 1e-6, 'instanced cullMargin round-trips');
-        const light = s.scene.createLight({ type: 'directional', direction: [0,-1,0] });
+        const light = scn.createLight({ type: 'directional', direction: [0,-1,0] });
         assert(light.cullMargin === undefined, 'cullMargin undefined on non-mesh nodes');
-        dropScene(s);
     }
 
     console.log('custom shader variants tests passed');

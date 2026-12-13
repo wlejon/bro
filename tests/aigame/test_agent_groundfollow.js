@@ -8,9 +8,13 @@
 
 const G = bro.ai.game;
 
+// The agents sync to their nodes in the scene's frame step, and each step
+// renders the scene (a second on a software GPU): a small canvas, no bounce
+// light, and two frames (an AI step at 60 Hz) a move.
+const STEP = 32;
 const canvas = document.createElement('canvas');
-canvas.setAttribute('width', '128');
-canvas.setAttribute('height', '128');
+canvas.setAttribute('width', '32');
+canvas.setAttribute('height', '32');
 document.body.appendChild(canvas);
 flush();
 
@@ -19,6 +23,7 @@ if (!scene) missingGpuContext('scene');
 else runWithScene();
 
 function runWithScene() {
+scene.setBounce(false);
 
 // =========================================================================
 // Terrain mode — node Y follows the voxel terrain surface
@@ -61,14 +66,14 @@ function runWithScene() {
     });
     assert(ret !== undefined, 'attachAgent with groundFollow returns node');
 
-    advanceTime(100);
+    advanceTime(STEP);
     let p = node.position;
     assert(Math.abs(p[1] - (yA + 0.5)) < 0.01,
         'terrain mode: node Y = surface + yOffset at (0,0): ' + p[1] + ' vs ' + (yA + 0.5));
 
     // Teleport the agent; the node's Y must re-track the new column height.
     agent.setPosition(6, 6);
-    advanceTime(100);
+    advanceTime(STEP);
     p = node.position;
     assert(Math.abs(p[0] - 6) < 0.01 && Math.abs(p[2] - 6) < 0.01, 'node follows agent x/z');
     assert(Math.abs(p[1] - (yB + 0.5)) < 0.01,
@@ -99,21 +104,21 @@ function runWithScene() {
         think(self) { self.hold(1); },
     });
 
-    advanceTime(100);
+    advanceTime(STEP);
     let p = node.position;
     assert(Math.abs(p[1] - 1.5) < 0.01,
         'raycast mode: node Y = floor top (0.5) + yOffset (1.0), got ' + p[1]);
 
     // Move over the high platform.
     agent.setPosition(5, 0);
-    advanceTime(100);
+    advanceTime(STEP);
     p = node.position;
     assert(Math.abs(p[1] - 4.0) < 0.01,
         'raycast mode: node Y re-tracks platform top (3.0) + yOffset, got ' + p[1]);
 
     // Off both floors: no hit → keeps the last known ground height.
     agent.setPosition(0, 50);
-    advanceTime(100);
+    advanceTime(STEP);
     p = node.position;
     assert(Math.abs(p[1] - 4.0) < 0.01,
         'raycast mode: no hit keeps last ground height, got ' + p[1]);
@@ -132,7 +137,7 @@ function runWithScene() {
     scene.attachAIWorld(world, { stepHz: 60 });
     const node = scene.createMesh({ mesh: 'box' });
     node.attachAgent(world, agent, { yOffset: 2.5, think(self) { self.hold(1); } });
-    advanceTime(50);
+    advanceTime(STEP);
     const p = node.position;
     assert(Math.abs(p[1] - 2.5) < 0.01, 'yOffset is absolute without groundFollow, got ' + p[1]);
     node.detachAgent();

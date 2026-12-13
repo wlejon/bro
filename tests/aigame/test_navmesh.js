@@ -252,17 +252,26 @@ function runNavMeshTests() {
         }
     }
 
+    // The agent and terrain sections share one scene: the agents step in its
+    // frames, and each frame renders it (on a software GPU, a second or so).
+    // So it is small with no bounce light, and the sections that walk agents
+    // run the scaled clock at 4x: each frame is four 60 Hz AI steps
+    // (maxStepsPerFrame 8), a quarter of the frames for the same walk.
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('width', '32');
+    canvas.setAttribute('height', '32');
+    document.body.appendChild(canvas);
+    flush();
+    const scene = canvas.getContext('scene');
+    if (!scene) missingGpuContext('scene');
+    else scene.setBounce(false);
+
     // =========================================================================
     // Agent routing — navigateTo across the ramp; RVO composition
     // =========================================================================
     routingSection: {
-        const canvas = document.createElement('canvas');
-        canvas.setAttribute('width', '128');
-        canvas.setAttribute('height', '128');
-        document.body.appendChild(canvas);
-        flush();
-        const scene = canvas.getContext('scene');
-        if (!scene) { missingGpuContext('scene'); break routingSection; }
+        if (!scene) break routingSection;
+        bro.time.scale = 4;
 
         const world = G.createWorld();
         world.setAvoidance(true);
@@ -308,8 +317,9 @@ function runNavMeshTests() {
 
         // Drive the sim; track the inter-agent distance for RVO composition.
         let minSep = 1e9, sawClimb = false;
-        for (let t = 0; t < 160; t++) {
-            advanceTime(50);
+        // 8 s of the scaled clock, a frame (64 ms of it) a sample.
+        for (let t = 0; t < 125; t++) {
+            advanceTime(16);
             minSep = Math.min(minSep, Math.hypot(a1.x - a2.x, a1.z - a2.z));
             if (n1.position[1] > 1.0 && n1.position[1] < 3.0) sawClimb = true;
         }
@@ -326,7 +336,7 @@ function runNavMeshTests() {
         // island (the east edge — floor or platform level) and stops. It
         // never crosses the gap, and atTarget stays false (it measures
         // against the true goal).
-        for (let t = 0; t < 300 && n5.navigationInfo().active; t++) advanceTime(50);
+        for (let t = 0; t < 300 && n5.navigationInfo().active; t++) advanceTime(16);
         assert(n5.navigationInfo().active === false, 'partial route completed');
         assert(a5.x > 9.0, 'partial-route agent reached the east edge, x=' + a5.x.toFixed(2));
         assert(a5.x < 13.0, 'partial-route agent never crossed the gap');
@@ -348,10 +358,10 @@ function runNavMeshTests() {
         const n4 = scene.createMesh({ mesh: 'box' });
         n4.attachAgent(world, a4, { navMesh: twoLevel });
         assert(n4.navigateTo({ x: 8, y: 0, z: 5 }) === true, 'navigateTo #4 starts');
-        advanceTime(500);
+        advanceTime(125);
         n4.stopNavigation();
         const hx = a4.x, hz = a4.z;
-        advanceTime(500);
+        advanceTime(125);
         assert(Math.hypot(a4.x - hx, a4.z - hz) < 0.2, 'stopNavigation halts the agent');
 
         n1.detachAgent(); n2.detachAgent(); n3.detachAgent(); n4.detachAgent(); n5.detachAgent();
@@ -434,13 +444,9 @@ function runNavMeshTests() {
 
         // Agent traversal: the route crosses the link; navigationInfo().onLink
         // reads true mid-jump and the agent lands on the east floor.
-        const canvasL = document.createElement('canvas');
-        canvasL.setAttribute('width', '64');
-        canvasL.setAttribute('height', '64');
-        document.body.appendChild(canvasL);
-        flush();
-        const sceneL = canvasL.getContext('scene');
-        if (!sceneL) { missingGpuContext('scene'); break linkSection; }
+        if (!scene) break linkSection;
+        const sceneL = scene;
+        bro.time.scale = 4;
         const worldL = G.createWorld();
         worldL.setAvoidance(true);
         sceneL.attachAIWorld(worldL, { stepHz: 60 });
@@ -452,7 +458,7 @@ function runNavMeshTests() {
         assert(nL.navigationInfo().onLink === false, 'not on the link at start');
         let sawLink = false;
         for (let t = 0; t < 300 && nL.navigationInfo().active; t++) {
-            advanceTime(50);
+            advanceTime(16);
             if (nL.navigationInfo().onLink) {
                 sawLink = true;
                 assert(aL.x > -3.0 && aL.x < 3.0,
@@ -466,19 +472,15 @@ function runNavMeshTests() {
             'agent crossed the gap, at (' + aL.x.toFixed(2) + ',' + aL.z.toFixed(2) + ')');
         nL.detachAgent();
         sceneL.detachAIWorld();
+        bro.time.scale = 1;
     }
 
     // =========================================================================
     // fromTerrain — height-sampled voxel terrain surface
     // =========================================================================
     terrainSection: {
-        const canvas2 = document.createElement('canvas');
-        canvas2.setAttribute('width', '64');
-        canvas2.setAttribute('height', '64');
-        document.body.appendChild(canvas2);
-        flush();
-        const scene2 = canvas2.getContext('scene');
-        if (!scene2) { missingGpuContext('scene'); break terrainSection; }
+        if (!scene) break terrainSection;
+        const scene2 = scene;
 
         const terrain = scene2.createTerrain({
             chunkSize: [16, 16, 16],

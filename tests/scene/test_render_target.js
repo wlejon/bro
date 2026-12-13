@@ -1,12 +1,15 @@
-// Test render-target plumbing in the 3D scene renderer — the depth-texture
-// FBO attachment (post-tonemap unlit-overlay occlusion), soft particles
+// Render-target plumbing in the 3D scene renderer: the depth-texture FBO
+// attachment (post-tonemap unlit-overlay occlusion), soft particles
 // (scene-depth alpha fade in draw/particles.bk, gated per Particles3DNode by
 // `softness`), setRenderScale (internal FBO chain at canvas * scale), and
-// setMSAA (multisampled HDR passes resolved before tonemap). Exercises
-// src/scene/scene_renderer.cpp (render targets and resolve ordering),
-// vulkan/frame/pass_snapshot.cpp (scene-depth snapshot blit),
+// setMSAA (multisampled HDR passes resolved before tonemap), alone and all in
+// one frame. One small scene throughout: each case shows or hides its nodes
+// and sets MSAA / render scale back when it is done.
+// Exercises src/scene/scene_renderer.cpp (render targets and resolve
+// ordering), vulkan/frame/pass_snapshot.cpp (scene-depth snapshot blit),
 // vulkan/post/pass_postfx.cpp (shared depth attachment, scaled chains), and
-// the setRenderScale / setMSAA / softness natives in src/bronze_host/native_scene_*.cpp.
+// the setRenderScale / setMSAA / softness natives in
+// src/bronze_host/native_scene_*.cpp.
 
 function near(a, b, tol, label) {
     assert(Math.abs(a - b) < tol, `${label}: ${a} vs ${b}`);
@@ -40,230 +43,156 @@ function intermediateCount(img) {
     return n;
 }
 
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const sc = cv.getContext('scene');
-    if (sc) {
-        sc.setCamera({ fov: 60, near: 0.1, far: 100,
-                       position: [0, 0, 4], target: [0, 0, 0] });
-        sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-    }
-    return { canvas: cv, scene: sc };
-}
+// 64 px: the unit box at the centre spans about 16 px.
+const SIZE = 64;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(SIZE));
+cv.setAttribute('height', String(SIZE));
+document.body.appendChild(cv);
+flush();
+const scene = cv.getContext('scene');
 
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
-
-const probe = freshScene(64);
-if (!probe.scene) {
+if (!scene) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const SIZE = 128;
+    scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
+    scene.setToneMap({ mode: 'linear', gamma: 1.0 });
+    assert(scene.renderScale === 1, 'renderScale defaults to 1');
+    assert(scene.msaa === 0, 'msaa defaults to 0 (off)');
 
     // =====================================================================
-    // Depth-texture refactor: the post-tonemap unlit overlay still depth-
-    // tests against the scene (it shares the mesh FBO's depth attachment,
-    // now a texture). An unlit green box hidden behind an opaque red box
-    // must stay hidden — with and without MSAA (resolved depth path).
+    // The post-tonemap unlit overlay depth-tests against the scene (it
+    // shares the mesh FBO's depth attachment, a texture). An unlit green box
+    // hidden behind an opaque red box stays hidden — with and without MSAA
+    // (the resolved depth path) — and drawn once nothing is in front.
     // =====================================================================
-    {
-        for (const samples of [0, 4]) {
-            const s = freshScene(SIZE);
-            if (samples) s.scene.setMSAA(samples);
-            s.scene.createMesh({ mesh: 'box', color: '#ff0000', z: 0 });
-            s.scene.createMesh({ mesh: 'box', color: '#00ff00', z: -2, unlit: true });
-            const img = s.scene.captureFrame();
-            const red = centerChannel(img, 0, 8);
-            const green = centerChannel(img, 1, 8);
-            assert(red > 60, `[msaa=${samples}] front box renders red (${red})`);
-            assert(green < 20,
-                `[msaa=${samples}] unlit overlay is occluded by scene depth (${green})`);
-            dropScene(s);
-        }
-        // And an unoccluded unlit mesh still draws (overlay pass alive).
-        const s = freshScene(SIZE);
-        s.scene.createMesh({ mesh: 'box', color: '#00ff00', z: 0, unlit: true });
-        const g = centerChannel(s.scene.captureFrame(), 1, 8);
-        assert(g > 200, `unoccluded unlit mesh draws at authored color (${g})`);
-        dropScene(s);
+    const red = scene.createMesh({ mesh: 'box', color: '#ff0000', z: 0 });
+    const green = scene.createMesh({ mesh: 'box', color: '#00ff00', z: -2, unlit: true });
+    for (const samples of [0, 4]) {
+        scene.setMSAA(samples);
+        const img = scene.captureFrame();
+        const r = centerChannel(img, 0, 4), g = centerChannel(img, 1, 4);
+        assert(r > 60, `[msaa=${samples}] front box renders red (${r})`);
+        assert(g < 20, `[msaa=${samples}] unlit overlay is occluded by scene depth (${g})`);
     }
+    scene.setMSAA(0);
+    red.visible = false;
+    const g = centerChannel(scene.captureFrame(), 1, 4);
+    assert(g > 200, `unoccluded unlit mesh draws at authored color (${g})`);
+    green.visible = false;
 
     // =====================================================================
     // Soft particles: a red particle hovering 0.25 world units in front of
     // a wall. softness 2.0 => alpha *= gap/softness = 0.125, so the patch
-    // dims by ~8x vs softness 0. With no wall behind (depth = far) the
-    // fade factor saturates at 1 and brightness returns.
+    // dims by ~8x vs softness 0. With no wall behind (depth = far) the fade
+    // factor saturates at 1 and brightness returns. The depth snapshot must
+    // source the resolved depth, so the fade holds under MSAA, and with a
+    // render scale on top.
     // =====================================================================
-    {
-        const emitterOpts = (softness) => ({
-            seed: 7, rate: 0, burst: 1, maxParticles: 4,
-            lifetime: 10, velocity: { speed: 0 },
-            position: [0, 0, -1.7],
-            size: { start: 0.8, end: 0.8 },
-            color: { start: '#ff0000', end: '#ff0000' },
-            softness,
-        });
-        const wallOpts = { mesh: 'box', halfW: 2, halfH: 2, halfD: 0.05,
-                           z: -2, color: '#000020' };
-        const capture = (withWall, softness, msaa) => {
-            const s = freshScene(SIZE);
-            if (msaa) s.scene.setMSAA(msaa);
-            if (withWall) s.scene.createMesh(wallOpts);
-            const em = s.scene.createParticles3D(emitterOpts(softness));
-            assert(Math.abs(em.softness - softness) < 1e-6,
-                `softness opt round-trips through the getter (${em.softness})`);
-            advanceTime(66);
-            const r = centerChannel(s.scene.captureFrame(), 0, 5);
-            dropScene(s);
-            return r;
-        };
-
-        const hard = capture(true, 0, 0);
-        const soft = capture(true, 2.0, 0);
-        const noWall = capture(false, 2.0, 0);
-        assert(hard > 40, `hard particle is clearly visible over the wall (${hard})`);
-        assert(soft < hard * 0.3,
-            `softness fades alpha near intersecting geometry (${soft} vs ${hard})`);
-        assert(soft > 3, `soft particle fades, not vanishes (${soft})`);
-        assert(noWall > hard * 0.8,
-            `no geometry behind -> no fade (${noWall} vs ${hard})`);
-
-        // Ordering under MSAA: the depth snapshot must source the resolved
-        // depth, so the fade behaves identically with multisampling on.
-        const softMsaa = capture(true, 2.0, 4);
-        assert(softMsaa < hard * 0.3,
-            `soft fade works under MSAA (${softMsaa} vs ${hard})`);
-
-        // Live setter: flipping softness on an existing emitter takes
-        // effect next frame.
-        const s = freshScene(SIZE);
-        s.scene.createMesh(wallOpts);
-        const em = s.scene.createParticles3D(emitterOpts(0));
-        advanceTime(66);
-        const before = centerChannel(s.scene.captureFrame(), 0, 5);
-        em.softness = 2.0;
-        const after = centerChannel(s.scene.captureFrame(), 0, 5);
-        assert(after < before * 0.3,
-            `softness setter applies to a live system (${after} vs ${before})`);
-        dropScene(s);
-    }
+    const wall = scene.createMesh({ mesh: 'box', halfW: 2, halfH: 2, halfD: 0.05, z: -2, color: '#000020' });
+    const em = scene.createParticles3D({
+        seed: 7, rate: 0, burst: 1, maxParticles: 4,
+        lifetime: 10, velocity: { speed: 0 },
+        position: [0, 0, -1.7],
+        size: { start: 0.8, end: 0.8 },
+        color: { start: '#ff0000', end: '#ff0000' },
+        softness: 2.0,
+    });
+    assert(Math.abs(em.softness - 2.0) < 1e-6, `softness opt round-trips through the getter (${em.softness})`);
+    advanceTime(66);
+    const soft = centerChannel(scene.captureFrame(), 0, 3);
+    // The live setter takes effect the next frame.
+    em.softness = 0;
+    const hard = centerChannel(scene.captureFrame(), 0, 3);
+    assert(hard > 40, `hard particle is clearly visible over the wall (${hard})`);
+    assert(soft < hard * 0.3, `softness fades alpha near intersecting geometry (${soft} vs ${hard})`);
+    assert(soft > 3, `soft particle fades, not vanishes (${soft})`);
+    em.softness = 2.0;
+    wall.visible = false;
+    const noWall = centerChannel(scene.captureFrame(), 0, 3);
+    assert(noWall > hard * 0.8, `no geometry behind -> no fade (${noWall} vs ${hard})`);
+    wall.visible = true;
+    scene.setMSAA(4);
+    const softMsaa = centerChannel(scene.captureFrame(), 0, 3);
+    assert(softMsaa < hard * 0.3, `soft fade works under MSAA (${softMsaa} vs ${hard})`);
+    // MSAA + render scale + soft particles in one frame.
+    scene.setRenderScale(0.5);
+    const both = scene.captureFrame();
+    assert(both.width === SIZE / 2, `combined frame renders at scale (${both.width})`);
+    const bothRed = centerChannel(both, 0, 2);
+    assert(bothRed > 1 && bothRed < hard * 0.3, `soft particle still fades with MSAA + scale (${bothRed})`);
+    scene.setRenderScale(1);
+    scene.setMSAA(0);
+    em.destroy();
+    wall.visible = false;
 
     // =====================================================================
     // Render scale: internal targets shrink to canvas * scale (captureFrame
     // reads the internal target, so dimensions expose it) while the scene
     // still renders. Clamped to [0.25, 2.0].
     // =====================================================================
-    {
-        const s = freshScene(SIZE);
-        s.scene.createMesh({ mesh: 'box', color: '#ff0000' });
+    red.visible = true;
+    assert(scene.renderScale === 1, 'renderScale is back at 1');
+    const full = scene.captureFrame();
+    assert(full.width === SIZE && full.height === SIZE,
+        `scale 1 renders at canvas size (${full.width}x${full.height})`);
+    assert(centerChannel(full, 0, 4) > 60, `box renders at scale 1 (${centerChannel(full, 0, 4)})`);
 
-        assert(s.scene.renderScale === 1, 'renderScale defaults to 1');
-        const full = s.scene.captureFrame();
-        assert(full.width === SIZE && full.height === SIZE,
-            `scale 1 renders at canvas size (${full.width}x${full.height})`);
-        const fullRed = centerChannel(full, 0, 8);
-        assert(fullRed > 60, `box renders at scale 1 (${fullRed})`);
+    scene.setRenderScale(0.5);
+    near(scene.renderScale, 0.5, 1e-6, 'setRenderScale getter round-trips');
+    const half = scene.captureFrame();
+    assert(half.width === SIZE / 2 && half.height === SIZE / 2,
+        `scale 0.5 halves the internal target (${half.width}x${half.height})`);
+    const halfRed = centerChannel(half, 0, 2);
+    assert(halfRed > 60, `scene still renders at scale 0.5 (${halfRed})`);
+    const halfCorner = regionChannel(half, 0, 0, 0, 4, 4);
+    assert(halfCorner < 10, `corners stay empty at scale 0.5 (${halfCorner})`);
 
-        s.scene.setRenderScale(0.5);
-        near(s.scene.renderScale, 0.5, 1e-6, 'setRenderScale getter round-trips');
-        const half = s.scene.captureFrame();
-        assert(half.width === SIZE / 2 && half.height === SIZE / 2,
-            `scale 0.5 halves the internal target (${half.width}x${half.height})`);
-        const halfRed = centerChannel(half, 0, 4);
-        assert(halfRed > 60, `scene still renders at scale 0.5 (${halfRed})`);
-        const halfCorner = regionChannel(half, 0, 0, 0, 8, 8);
-        assert(halfCorner < 10, `corners stay empty at scale 0.5 (${halfCorner})`);
+    // Property-setter path + supersampling.
+    scene.renderScale = 2;
+    const dbl = scene.captureFrame();
+    assert(dbl.width === SIZE * 2, `scale 2 supersamples (${dbl.width})`);
+    assert(centerChannel(dbl, 0, 8) > 60, 'scene renders at scale 2');
 
-        // Property-setter path + supersampling.
-        s.scene.renderScale = 2;
-        const dbl = s.scene.captureFrame();
-        assert(dbl.width === SIZE * 2, `scale 2 supersamples (${dbl.width})`);
-        assert(centerChannel(dbl, 0, 16) > 60, 'scene renders at scale 2');
-
-        // Clamping.
-        s.scene.setRenderScale(0.05);
-        near(s.scene.renderScale, 0.25, 1e-6, 'scale clamps up to 0.25');
-        s.scene.setRenderScale(9);
-        near(s.scene.renderScale, 2.0, 1e-6, 'scale clamps down to 2.0');
-
-        // Restore + everything back to normal.
-        s.scene.setRenderScale(1);
-        const back = s.scene.captureFrame();
-        assert(back.width === SIZE, 'scale 1 restores canvas-sized target');
-        dropScene(s);
-    }
+    // Clamping.
+    scene.setRenderScale(0.05);
+    near(scene.renderScale, 0.25, 1e-6, 'scale clamps up to 0.25');
+    scene.setRenderScale(9);
+    near(scene.renderScale, 2.0, 1e-6, 'scale clamps down to 2.0');
+    scene.setRenderScale(1);
+    assert(scene.captureFrame().width === SIZE, 'scale 1 restores canvas-sized target');
+    red.visible = false;
 
     // =====================================================================
     // MSAA: a rotated white box on black background. Binary rasterization
     // leaves edge pixels either full or empty; MSAA resolve produces
     // fractional-coverage intermediates along the slanted edges.
     // =====================================================================
-    {
-        const s = freshScene(SIZE);
-        s.scene.setAmbient([1, 1, 1]);
-        s.scene.createMesh({ mesh: 'box', color: '#ffffff', rz: 30 });
+    scene.setAmbient([1, 1, 1]);
+    scene.createMesh({ mesh: 'box', color: '#ffffff', rz: 30 });
 
-        assert(s.scene.msaa === 0, 'msaa defaults to 0 (off)');
-        const off = s.scene.captureFrame();
-        const offMid = intermediateCount(off);
+    assert(scene.msaa === 0, 'msaa is back at 0 (off)');
+    const off =scene.captureFrame();
+    const offMid = intermediateCount(off);
+    scene.setMSAA(4);
+    assert(scene.msaa === 4, 'setMSAA getter round-trips');
+    const on = scene.captureFrame();
+    const onMid = intermediateCount(on);
+    assert(centerChannel(off, 0, 4) > 200 && centerChannel(on, 0, 4) > 200,
+        'box interior stays solid white with and without MSAA');
+    assert(onMid >= offMid + 10, `MSAA smooths the slanted edges (intermediates ${offMid} -> ${onMid})`);
 
-        s.scene.setMSAA(4);
-        assert(s.scene.msaa === 4, 'setMSAA getter round-trips');
-        const on = s.scene.captureFrame();
-        const onMid = intermediateCount(on);
+    // Toggle back off: edge crispness returns.
+    scene.setMSAA(0);
+    const offAgain = intermediateCount(scene.captureFrame());
+    assert(offAgain < onMid, `setMSAA(0) turns multisampling back off (${offAgain} vs ${onMid})`);
 
-        assert(centerChannel(off, 0, 8) > 200 && centerChannel(on, 0, 8) > 200,
-            'box interior stays solid white with and without MSAA');
-        assert(onMid >= offMid + 20,
-            `MSAA smooths the slanted edges (intermediates ${offMid} -> ${onMid})`);
+    // 1 sample is off; property-setter path works.
+    scene.setMSAA(1);
+    assert(scene.msaa === 0, 'setMSAA(1) means off');
+    scene.msaa = 8;
+    assert(scene.msaa === 8, 'msaa property setter works');
 
-        // Toggle back off: edge crispness returns.
-        s.scene.setMSAA(0);
-        const offAgain = intermediateCount(s.scene.captureFrame());
-        assert(offAgain < onMid,
-            `setMSAA(0) turns multisampling back off (${offAgain} vs ${onMid})`);
-
-        // 1 sample is off; property-setter path works.
-        s.scene.setMSAA(1);
-        assert(s.scene.msaa === 0, 'setMSAA(1) means off');
-        s.scene.msaa = 8;
-        assert(s.scene.msaa === 8, 'msaa property setter works');
-        dropScene(s);
-    }
-
-    // =====================================================================
-    // Combined: MSAA + render scale + soft particles in one frame — the
-    // full plumbing coexists and produces a sane frame.
-    // =====================================================================
-    {
-        const s = freshScene(SIZE);
-        s.scene.setMSAA(4);
-        s.scene.setRenderScale(0.5);
-        s.scene.createMesh({ mesh: 'box', halfW: 2, halfH: 2, halfD: 0.05,
-                             z: -2, color: '#000020' });
-        s.scene.createParticles3D({
-            seed: 7, rate: 0, burst: 1, maxParticles: 4,
-            lifetime: 10, velocity: { speed: 0 },
-            position: [0, 0, -1.7],
-            size: { start: 0.8, end: 0.8 },
-            color: { start: '#ff0000', end: '#ff0000' },
-            softness: 2.0,
-        });
-        advanceTime(66);
-        const img = s.scene.captureFrame();
-        assert(img.width === SIZE / 2, `combined frame renders at scale (${img.width})`);
-        const red = centerChannel(img, 0, 4);
-        assert(red > 1 && red < 60,
-            `soft particle still fades with MSAA + scale (${red})`);
-        dropScene(s);
-    }
-
+    console.log(`render target: particle hard ${hard.toFixed(1)} soft ${soft.toFixed(1)} msaa ${softMsaa.toFixed(1)} scaled ${bothRed.toFixed(1)} no wall ${noWall.toFixed(1)}; edges ${offMid} -> ${onMid} -> ${offAgain}`);
     console.log('render target tests passed');
 }

@@ -45,45 +45,39 @@ function patchBrightness(img, cx, cy, r) {
     return n ? sum / n : 0;
 }
 
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const scene = cv.getContext('scene');
-    // (Frames compared pixel for pixel: the bounce light gathers over frames.)
-    scene?.setBounce(false);
-    return { canvas: cv, scene };
-}
+// One 64x64 scene serves every section; each removes the nodes it made.
+const S = 64, C = S / 2;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(S));
+cv.setAttribute('height', String(S));
+document.body.appendChild(cv);
+flush();
+const scn = cv.getContext('scene');
+// Each section's nodes, removed when it ends.
+let made = [];
+const keep = (n) => { made.push(n); return n; };
+const dropMade = () => { for (const n of made) scn.destroyNode(n); made = []; };
 
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();  // prunes the detached graph so perf.stats() aggregates stay clean
-}
-
-const probe = freshScene(64);
-if (!probe.scene) {
+if (!scn) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
+    // (Frames compared pixel for pixel: the bounce light gathers over frames.)
+    scn.setBounce(false);
+    scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
     // =====================================================================
     // Section 1: mesh culling counts, pixel-identical output, toggle,
     // perf.stats().scene aggregate.
     // =====================================================================
     {
-        const s = freshScene(128);
-        const scn = s.scene;
         scn.setCamera({ fov: 60, near: 0.1, far: 100,
                         position: [0, 0, 10], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
-        scn.createMesh({ mesh: 'box', color: 'red' });            // inside
-        scn.createMesh({ mesh: 'box', color: 'red', x: -100 });   // far left
-        scn.createMesh({ mesh: 'box', color: 'red', x: 100 });    // far right
-        scn.createMesh({ mesh: 'box', color: 'red', z: 30 });     // behind camera
-        scn.createMesh({ mesh: 'box', color: 'red', z: -200 });   // beyond farZ
+        keep(scn.createMesh({ mesh: 'box', color: 'red' }));            // inside
+        keep(scn.createMesh({ mesh: 'box', color: 'red', x: -100 }));   // far left
+        keep(scn.createMesh({ mesh: 'box', color: 'red', x: 100 }));    // far right
+        keep(scn.createMesh({ mesh: 'box', color: 'red', z: 30 }));     // behind camera
+        keep(scn.createMesh({ mesh: 'box', color: 'red', z: -200 }));   // beyond farZ
 
         assert(scn.frustumCulling === true, 'frustum culling defaults on');
 
@@ -116,7 +110,7 @@ if (!probe.scene) {
         st = scn.cullStats();
         assert(st.meshDrawn === 1 && st.meshCulled === 4, 'frustumCulling prop setter re-enables');
 
-        dropScene(s);
+        dropMade();
     }
 
     // =====================================================================
@@ -124,19 +118,13 @@ if (!probe.scene) {
     // 3D particles, billboards — one inside + one fully outside each.
     // =====================================================================
     {
-        const s = freshScene(128);
-        const scn = s.scene;
-        scn.setCamera({ fov: 60, near: 0.1, far: 100,
-                        position: [0, 0, 10], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-
         // Instanced: instance rows are row-major 3x4 (rotation | translation).
         const inst = (tx, ty, tz) => [1, 0, 0, tx, 0, 1, 0, ty, 0, 0, 1, tz, 0, 0, 0, 1];
         const boxMesh = Mesh.box();
-        scn.createInstancedMesh({ mesh: boxMesh, color: 'red',
-            instances: new Float32Array([...inst(0, 0, 0), ...inst(1.5, 0, 0)]) });
-        scn.createInstancedMesh({ mesh: boxMesh, color: 'red',
-            instances: new Float32Array([...inst(-500, 0, 0), ...inst(-502, 0, 0)]) });
+        keep(scn.createInstancedMesh({ mesh: boxMesh, color: 'red',
+            instances: new Float32Array([...inst(0, 0, 0), ...inst(1.5, 0, 0)]) }));
+        keep(scn.createInstancedMesh({ mesh: boxMesh, color: 'red',
+            instances: new Float32Array([...inst(-500, 0, 0), ...inst(-502, 0, 0)]) }));
 
         // Splats: cloud centers are node-local; the off-screen node is moved
         // by its node transform, so the cull must agree with the transformed
@@ -153,18 +141,18 @@ if (!probe.scene) {
             const sh = new Float32Array(N * 3).fill((1 - 0.5) / C0); // white
             return { positions, scales, rotations, opacities, sh, shDegree: 0 };
         };
-        scn.createGaussianSplat({ cloud: mkCloud(0) });
-        scn.createGaussianSplat({ cloud: mkCloud(0), x: -1000 });
+        keep(scn.createGaussianSplat({ cloud: mkCloud(0) }));
+        keep(scn.createGaussianSplat({ cloud: mkCloud(0), x: -1000 }));
 
         // Particles: world-space sims, burst on creation, long lifetime.
-        scn.createParticles3D({ position: [0, 0, 0], rate: 0, burst: 20,
-            lifetime: 5, seed: 1, size: { start: 0.2, end: 0.2 } });
-        scn.createParticles3D({ position: [-1000, 0, 0], rate: 0, burst: 20,
-            lifetime: 5, seed: 2, size: { start: 0.2, end: 0.2 } });
+        keep(scn.createParticles3D({ position: [0, 0, 0], rate: 0, burst: 20,
+            lifetime: 5, seed: 1, size: { start: 0.2, end: 0.2 } }));
+        keep(scn.createParticles3D({ position: [-1000, 0, 0], rate: 0, burst: 20,
+            lifetime: 5, seed: 2, size: { start: 0.2, end: 0.2 } }));
 
         // Billboards (world-anchored shapes).
-        scn.createShape({ worldAnchor: [0, 0, 0], width: 1, height: 1, fill: '#4488ff' });
-        scn.createShape({ worldAnchor: [-1000, 0, 0], width: 1, height: 1, fill: '#4488ff' });
+        keep(scn.createShape({ worldAnchor: [0, 0, 0], width: 1, height: 1, fill: '#4488ff' }));
+        keep(scn.createShape({ worldAnchor: [-1000, 0, 0], width: 1, height: 1, fill: '#4488ff' }));
 
         advanceTime(50);  // let the particle bursts go live
         const imgOn = scn.captureFrame();
@@ -191,7 +179,8 @@ if (!probe.scene) {
         const nd = diffCount(imgOn, imgOff, 2);
         assert(nd === 0, `mixed-category culling is pixel-invisible (diff pixels ${nd})`);
 
-        dropScene(s);
+        scn.setFrustumCulling(true);
+        dropMade();
     }
 
     // =====================================================================
@@ -201,22 +190,19 @@ if (!probe.scene) {
     // shadow pass; the shadow must stay pixel-identical.
     // =====================================================================
     {
-        const s = freshScene(128);
-        const scn = s.scene;
         scn.setCamera({ fov: 45, near: 0.1, far: 50,
                         position: [0, 2, 6], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
-        scn.createMesh({ mesh: 'plane', halfW: 4, halfD: 4, color: 'white',
-                         castsShadow: false, y: 0 });
-        const sun = scn.createLight({ type: 'directional', direction: [0, -1, 0],
-                                      color: [1, 1, 1], intensity: 3 });
+        keep(scn.createMesh({ mesh: 'plane', halfW: 4, halfD: 4, color: 'white',
+                              castsShadow: false, y: 0 }));
+        const sun = keep(scn.createLight({ type: 'directional', direction: [0, -1, 0],
+                                           color: [1, 1, 1], intensity: 3 }));
         sun.castsShadow = true;
 
         // Caster: a slab 20 units above the ground, far outside the camera
         // frustum, straight-down sun -> its shadow covers the view center.
-        const caster = scn.createMesh({ mesh: 'box', halfW: 2, halfH: 0.25, halfD: 2,
-                                        y: 20, color: 'red' });
+        const caster = keep(scn.createMesh({ mesh: 'box', halfW: 2, halfH: 0.25, halfD: 2,
+                                             y: 20, color: 'red' }));
 
         // The first frame draws the shadow pages the view needs (they are
         // kept after, so later frames draw no casters).
@@ -225,7 +211,7 @@ if (!probe.scene) {
         assert(st.meshDrawn === 1 && st.meshCulled === 1,
             `forward pass culls the off-screen caster (${st.meshDrawn}/${st.meshCulled})`);
         assert(st.shadowDrawn >= 1, `shadow pass keeps the off-screen caster (${st.shadowDrawn})`);
-        for (let i = 0; i < 3; i++) scn.captureFrame();
+        scn.captureFrame();
         const withCull = scn.captureFrame();
 
         scn.setFrustumCulling(false);
@@ -240,12 +226,12 @@ if (!probe.scene) {
         // the view center (ground under the slab).
         caster.castsShadow = false;
         const noShadow = scn.captureFrame();
-        const shadowB = patchBrightness(withCull, 64, 64, 10);
-        const litB = patchBrightness(noShadow, 64, 64, 10);
+        const shadowB = patchBrightness(withCull, C, C, 5);
+        const litB = patchBrightness(noShadow, C, C, 5);
         assert(litB > shadowB + 20,
             `off-screen caster's shadow visibly darkens the ground (${shadowB} vs ${litB})`);
 
-        dropScene(s);
+        dropMade();
     }
 
     // =====================================================================
@@ -255,13 +241,10 @@ if (!probe.scene) {
     // palette returns it to the origin, proving posed bounds drive the test).
     // =====================================================================
     {
-        const s = freshScene(128);
-        const scn = s.scene;
         // Camera frames x = 20 only; the bind-pose position (origin) is far
         // outside this view.
         scn.setCamera({ fov: 50, near: 0.1, far: 100,
                         position: [20, 0, 5], target: [20, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
         scn.createLight({ type: 'directional', direction: [0, 0, -1],
                           color: [1, 1, 1], intensity: 2 });
 
@@ -289,7 +272,7 @@ if (!probe.scene) {
         let st = scn.cullStats();
         assert(st.meshDrawn === 1 && st.meshCulled === 0,
             `posed skinned mesh far from bind AABB still draws (${st.meshDrawn}/${st.meshCulled})`);
-        assert(patchMaxAlpha(posed, 64, 64, 8) > 128,
+        assert(patchMaxAlpha(posed, C, C, 4) > 128,
             'posed skinned mesh visible at the framed position (no pop)');
 
         // Identity palette puts the geometry back at the origin — now the
@@ -302,9 +285,7 @@ if (!probe.scene) {
         st = scn.cullStats();
         assert(st.meshDrawn === 0 && st.meshCulled === 1,
             `identity palette -> posed bounds off-screen -> culled (${st.meshDrawn}/${st.meshCulled})`);
-        assert(patchMaxAlpha(atBind, 64, 64, 8) === 0, 'quad gone once posed back at origin');
-
-        dropScene(s);
+        assert(patchMaxAlpha(atBind, C, C, 4) === 0, 'quad gone once posed back at origin');
     }
 
     console.log('frustum culling tests passed');

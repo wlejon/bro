@@ -28,17 +28,17 @@ runFrames(3);
 const err = seen('apperror');
 assert(err && /busy threw on purpose/.test(err.detail.error), `the page heard the app's error (${err && err.detail.error})`);
 assert(av.running, 'the app runs on after its exception');
-messages.length = 0;
-av.contentWindow.postMessage('spin');
-let frames = 0;
-while (!has('spun') && frames++ < 2000) runFrames(1);
-assert(has('spun'), 'and still does its work');
+// Its listener still runs: a second message throws a second time. (A long job
+// finishing slice by slice is test_appview_slices'.)
+events.length = 0;
+av.contentWindow.postMessage('throw');
+runFrames(3);
+assert(seen('apperror'), 'and still handles its messages');
 
-// A job that never finishes: the page goes on, and hears it. (The spin may
-// itself have run past kNotRespondingMs on a slow machine.)
+// A job that never finishes: the page goes on, and hears it.
 events.length = 0;
 av.contentWindow.postMessage('forever');
-frames = 0;
+let frames = 0;
 while (!seen('unresponsive') && frames++ < 4000) runFrames(1);
 assert(seen('unresponsive'), `the page heard the app stopped responding (${frames} frames)`);
 assert(av.responding === false, 'responding is false');

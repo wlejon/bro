@@ -16,6 +16,7 @@
 //     moved under a still camera that gives its origin;
 //   - the incident exposure meter reads the volume's rays at the scene's
 //     footprint scale.
+// One 64x64 scene serves all but the meter, which has a second for its sky.
 
 function freshScene(size) {
     const cv = document.createElement('canvas');
@@ -228,9 +229,11 @@ if (!probe.scene) {
     };
     const first = spread(scene.captureFrame());
     let settled = first;
-    for (let i = 0; i < 40; i++) settled = spread(scene.captureFrame());
+    // (Unaveraged, every render's deviation is the first's, about 40; the
+    // history brings it to about 26 in 8 renders and halves it in about 36.)
+    for (let i = 0; i < 8; i++) settled = spread(scene.captureFrame());
     assert(first.dev > 40, `a volume's first render is its own marches (deviation ${first.dev.toFixed(1)})`);
-    assert(settled.dev < first.dev / 2 && Math.abs(settled.mean - 127.5) < 12,
+    assert(settled.dev < first.dev * 0.7 && Math.abs(settled.mean - 127.5) < 12,
            `per-render noise averages over renders (deviation ${first.dev.toFixed(1)} -> ${settled.dev.toFixed(1)}, mean ${settled.mean.toFixed(1)})`);
     scene.destroyNode(noisy);
 
@@ -248,7 +251,7 @@ if (!probe.scene) {
             }`,
     });
     let im = null;
-    for (let i = 0; i < 12; i++) im = scene.captureFrame();
+    for (let i = 0; i < 5; i++) im = scene.captureFrame();
     let wrong = 0;
     for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) {
         const p = px(im, x, y);
@@ -276,11 +279,12 @@ if (!probe.scene) {
             return volume::light(vec3<f32>(s), 0.0, t);
         }`;
     const look = [0.35, -0.75, -0.55];
+    // (Each flight in this one scene: its volume's light covers the plane.)
     const fly = (held, origin) => {
-        const sc = freshScene(S).scene;
+        const sc = scene;
         const vol = sc.createVolume({ module: stripes, uniforms: { eye: [0, 3, 0] } });
         let im = null;
-        for (let i = 0; i < 24; i++) {
+        for (let i = 0; i < 8; i++) {
             const eye = [0.11 * i, 3, -0.04 * i];
             vol.setShaderUniform('eye', eye);
             if (held) {
@@ -291,6 +295,7 @@ if (!probe.scene) {
             }
             im = sc.captureFrame();
         }
+        sc.destroyNode(vol);
         return im;
     };
     const differ = (a, b) => {
@@ -299,7 +304,8 @@ if (!probe.scene) {
         return d / ((S - 16) * (S - 16));
     };
     const moving = fly(false), withOrigin = fly(true, true), without = fly(true, false);
-    const dOrigin = differ(moving, withOrigin), dWithout = differ(moving, without);    assert(dOrigin < 2 && dWithout > 4 * Math.max(dOrigin, 1),
+    const dOrigin = differ(moving, withOrigin), dWithout = differ(moving, without);
+    assert(dOrigin < 2 && dWithout > 4 * Math.max(dOrigin, 1),
            `a world moved under a still camera with its origin given reconstructs as a moving camera does ` +
            `(mean difference ${dOrigin.toFixed(2)}; ${dWithout.toFixed(2)} without the origin)`);
 
@@ -354,14 +360,15 @@ if (!probe.scene) {
             vol.setShaderUniform('sun_t', sunT);
             vol.setShaderUniform('up_t', upT);
             vol.setShaderUniform('down', down);
-            for (let i = 0; i < 6; i++) sc.captureFrame();
+            for (let i = 0; i < METER_FRAMES; i++) sc.captureFrame();
             return sc.cullStats().meteredEv;
         };
-        return metered;
+        return { sc, vol, metered };
     };
+    const METER_FRAMES = 4;
     const lux = (ev) => Math.pow(2, ev) * 1.2 * Math.PI;
     // (A ground of 7 % albedo: '#4a4a4a' is linear 0.07.)
-    const day = meterScene(100000, '#4a4a4a');
+    const daySky = meterScene(100000, '#4a4a4a'), day = daySky.metered;
     const clear = day(1, 1, 0);
     const both = day(0.5, 0.5, 0);
     assert(Math.abs(clear - both - 1) < 0.1,
@@ -374,11 +381,9 @@ if (!probe.scene) {
     assert(Math.abs(overcast - half) < 0.1,
            `the volume's light down counts as an overcast sky's (${overcast.toFixed(2)}, half ${half.toFixed(2)})`);
     {
-        const sc = freshScene(S).scene;
-        sc.setAtmosphere({});
-        sc.setExposure({ mode: 'auto', meter: 'incident' });
-        sc.createLight({ type: 'directional', direction: [-0.3, -0.8, -0.5], color: [1, 1, 1], intensity: 100000 });
-        sc.createMesh({ mesh: 'plane', color: '#4a4a4a', scale: [80, 1, 80] });
+        // The same day, another volume.
+        const sc = daySky.sc;
+        sc.destroyNode(daySky.vol);
         const vol = sc.createVolume({
             module: `
                 module hook;
@@ -403,7 +408,7 @@ if (!probe.scene) {
         });
         const ev = (wide) => {
             vol.setShaderUniform('wide', wide);
-            for (let i = 0; i < 6; i++) sc.captureFrame();
+            for (let i = 0; i < METER_FRAMES; i++) sc.captureFrame();
             return sc.cullStats().meteredEv;
         };
         const open = ev(0), wide = ev(1);

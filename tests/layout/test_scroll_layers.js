@@ -9,17 +9,26 @@
 // (positioned, sticky and fixed boxes in them, an effect above them, a rounded
 // clip) are, with their reason counted (perf.stats().paint.scrollLayers).
 
+// Every check captures and compares three whole frames: a viewport just big
+// enough for the scrollers keeps that cheap (the default is 1920x1080).
+resize(640, 700);
 document.body.style.margin = '0';
 // A backdrop that is not one colour, under a transparent scroller.
 document.body.style.background = 'linear-gradient(90deg, #fee, #eef)';
 
 function diffCount(a, b) {
     if (!a || !b || a.width !== b.width || a.height !== b.height) return -1;
+    // Whole pixels compared first: nearly all are equal.
+    const wa = new Uint32Array(a.data.buffer, a.data.byteOffset, a.data.length >> 2);
+    const wb = new Uint32Array(b.data.buffer, b.data.byteOffset, b.data.length >> 2);
     let n = 0;
-    for (let i = 0; i < a.data.length; i += 4)
+    for (let p = 0; p < wa.length; ++p) {
+        if (wa[p] === wb[p]) continue;
+        const i = p * 4;
         if (Math.abs(a.data[i] - b.data[i]) > 16 || Math.abs(a.data[i + 1] - b.data[i + 1]) > 16 ||
             Math.abs(a.data[i + 2] - b.data[i + 2]) > 16)
             ++n;
+    }
     return n;
 }
 function check(what) {

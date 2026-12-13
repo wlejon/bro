@@ -7,11 +7,12 @@
 // render after the first read), through captureFrame, and as the GPU image
 // the presenter samples (scene covering the frame), every one of them showing
 // the frame it was asked for, never the one before.
+// One 64x64 scene at the page's top left serves every case; each hides or
+// removes what it showed.
 // Exercises src/scene/vulkan (bridge frame resources, readback, upload stream).
 
 const palette = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0],
                  [255, 0, 255], [0, 255, 255], [255, 255, 255], [255, 128, 0]];
-const hex = (c) => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 
 function dominant(p, c, msg) {
     // Unlit + linear tonemap reproduces the colour closely; allow drift from
@@ -35,26 +36,6 @@ function region(img, x0, y0, x1, y1) {
     return sum.map(v => v / n);
 }
 
-function freshScene(w, h, style) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(w));
-    cv.setAttribute('height', String(h));
-    if (style) cv.setAttribute('style', style);
-    document.body.appendChild(cv);
-    flush();
-    const sc = cv.getContext('scene');
-    if (sc) {
-        sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
-        sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-    }
-    return { canvas: cv, scene: sc };
-}
-
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
-
 const emissive = `
     module hook;
     import mesh;
@@ -70,73 +51,73 @@ const emissive = `
     }`;
 
 document.body.setAttribute('style', 'margin:0; background:#000');
-const probe = freshScene(32, 32);
-if (!probe.scene) {
+const cv = document.createElement('canvas');
+cv.setAttribute('width', '64');
+cv.setAttribute('height', '64');
+cv.setAttribute('style', 'position:absolute; left:0; top:0; width:64px; height:64px');
+document.body.appendChild(cv);
+flush();
+const scene = cv.getContext('scene');
+const frontCamera = () => scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
+
+if (!scene) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
+    frontCamera();
+    scene.setToneMap({ mode: 'linear', gamma: 1.0 });
+    const m = scene.createMesh({ mesh: 'box', color: '#ffffff', scale: [3, 3, 3] });
+    m.setShader({ module: emissive, uniforms: { color: [1, 0, 0] } });
 
     // =====================================================================
     // Compositor readback of a scene smaller than the frame, one colour per
     // frame: the first read copies on demand, later ones are recorded into
     // the render itself — every frame must show its own colour.
     // =====================================================================
-    {
-        const s = freshScene(64, 64, 'position:absolute; left:0; top:0; width:64px; height:64px');
-        const m = s.scene.createMesh({ mesh: 'box', color: '#ffffff', scale: [3, 3, 3] });
-        m.setShader({ module: emissive, uniforms: { color: [1, 0, 0] } });
-        for (let i = 0; i < palette.length; ++i) {
-            const c = palette[i];
-            m.setShaderUniform('color', c.map(v => v / 255));
-            advanceTime(16);
-            const px = getPixels(32, 32, 1, 1).data;
-            dominant(px, c, `composited scene, frame ${i}`);
-        }
-        dropScene(s);
+    for (let i = 0; i < palette.length; ++i) {
+        const c = palette[i];
+        m.setShaderUniform('color', c.map(v => v / 255));
+        advanceTime(16);
+        const px = getPixels(32, 32, 1, 1).data;
+        dominant(px, c, `composited scene, frame ${i}`);
     }
 
     // =====================================================================
     // captureFrame renders and reads back synchronously; consecutive
     // captures with no frame in between still each see their own state.
     // =====================================================================
-    {
-        const s = freshScene(64, 64);
-        const m = s.scene.createMesh({ mesh: 'box', color: '#ffffff', scale: [3, 3, 3] });
-        m.setShader({ module: emissive, uniforms: { color: [0, 0, 0] } });
-        for (let i = 0; i < palette.length; ++i) {
-            const c = palette[i];
-            m.setShaderUniform('color', c.map(v => v / 255));
-            const img = s.scene.captureFrame();
-            dominant(region(img, 28, 28, 36, 36), c, `captureFrame ${i}`);
-        }
-        dropScene(s);
+    for (let i = 0; i < palette.length; ++i) {
+        const c = palette[i];
+        m.setShaderUniform('color', c.map(v => v / 255));
+        const img = scene.captureFrame();
+        dominant(region(img, 28, 28, 36, 36), c, `captureFrame ${i}`);
     }
 
     // =====================================================================
     // Many nodes, each with its own uniform values, in one render.
     // =====================================================================
     {
-        const s = freshScene(256, 32);
-        s.scene.setCamera({ fov: 18, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
+        m.visible = false;
+        scene.setCamera({ fov: 46, near: 0.1, far: 100, position: [0, 0, 10], target: [0, 0, 0] });
         const nodes = palette.map((c, i) => {
-            const m = s.scene.createMesh({ mesh: 'box', color: '#ffffff', position: [-3.5 + i, 0, 0],
-                                           scale: [0.9, 0.9, 0.9] });
-            m.setShader({ module: emissive, uniforms: { color: c.map(v => v / 255) } });
-            return m;
+            const n = scene.createMesh({ mesh: 'box', color: '#ffffff', position: [-3.5 + i, 0, 0],
+                                         scale: [0.9, 0.9, 0.9] });
+            n.setShader({ module: emissive, uniforms: { color: c.map(v => v / 255) } });
+            return n;
         });
-        const img = s.scene.captureFrame();
+        const img = scene.captureFrame();
         // Probe each box's centre where the camera projects it.
         let probed = 0;
         for (let i = 0; i < nodes.length; ++i) {
-            const p = s.scene.projectLocal(-3.5 + i, 0, 0);
+            const p = scene.projectLocal(-3.5 + i, 0, 0);
             assert(p && !p.behind, `node ${i} projects onto the canvas`);
             const x = Math.round(p.x), y = Math.round(p.y);
-            if (x < 3 || x > 252 || y < 3 || y > 28) continue;
-            dominant(region(img, x - 2, y - 2, x + 3, y + 3), palette[i], `node ${i} uniforms`);
+            if (x < 2 || x > 61 || y < 2 || y > 61) continue;
+            dominant(region(img, x - 1, y - 1, x + 2, y + 2), palette[i], `node ${i} uniforms`);
             probed++;
         }
         assert(probed === nodes.length, `every node lands on the canvas (${probed})`);
-        dropScene(s);
+        for (const n of nodes) scene.destroyNode(n);
+        frontCamera();
     }
 
     // =====================================================================
@@ -144,10 +125,9 @@ if (!probe.scene) {
     // instance tint and position, through the compositor.
     // =====================================================================
     {
-        const s = freshScene(64, 64, 'position:absolute; left:0; top:0; width:64px; height:64px');
         const inst = (tx, c) => [1.5, 0, 0, tx, 0, 1.5, 0, 0, 0, 0, 1.5, 0, c[0] / 255, c[1] / 255, c[2] / 255, 1];
-        const im = s.scene.createInstancedMesh({ mesh: Mesh.box(), color: '#ffffff', unlit: true,
-                                                 instances: new Float32Array(inst(-1, palette[0])) });
+        const im = scene.createInstancedMesh({ mesh: Mesh.box(), color: '#ffffff', unlit: true,
+                                               instances: new Float32Array(inst(-1, palette[0])) });
         for (let i = 0; i < 6; ++i) {
             const c = palette[i];
             const left = i % 2 === 0;
@@ -159,24 +139,19 @@ if (!probe.scene) {
             assert(dark[0] + dark[1] + dark[2] < 90,
                    `instance frame ${i}: the previous frame's position is empty (got ${Array.from(dark).slice(0, 3)})`);
         }
-        dropScene(s);
+        scene.destroyNode(im);
+        m.visible = true;
     }
 
     // =====================================================================
     // A scene covering the whole frame is presented from its GPU image —
     // no CPU readback — and still shows each frame's colour.
     // =====================================================================
-    {
-        resize(64, 64);
-        const s = freshScene(64, 64, 'position:absolute; left:0; top:0; width:64px; height:64px');
-        const m = s.scene.createMesh({ mesh: 'box', color: '#ffffff', scale: [3, 3, 3] });
-        m.setShader({ module: emissive, uniforms: { color: [0, 0, 0] } });
-        for (let i = 0; i < palette.length; ++i) {
-            const c = palette[i];
-            m.setShaderUniform('color', c.map(v => v / 255));
-            advanceTime(16);
-            dominant(getPixels(32, 32, 1, 1).data, c, `full-frame scene, frame ${i}`);
-        }
-        dropScene(s);
+    resize(64, 64);
+    for (let i = 0; i < palette.length; ++i) {
+        const c = palette[i];
+        m.setShaderUniform('color', c.map(v => v / 255));
+        advanceTime(16);
+        dominant(getPixels(32, 32, 1, 1).data, c, `full-frame scene, frame ${i}`);
     }
 }

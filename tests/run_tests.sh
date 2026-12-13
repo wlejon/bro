@@ -566,15 +566,10 @@ run_one_test() {
 
     # The model groups load weights and, the first run after a brotensor
     # change, compile their GPU kernels cold (minutes, not a hang): their own
-    # cap, BRO_ML_TEST_TIMEOUT (default 900 s), never below TEST_TIMEOUT. The
-    # native fuzz shares it: it calls every namespace, the model ones among
-    # them (bro.lm alone ~100 s), four children at a time, and lets any one
-    # child run its 180 s before naming it SLOW, so 300 s is not a hang there.
-    # So does the decal MSAA sweep: on Lavapipe each frame of the multisampled
-    # ray-traced light builds its shader again in the driver, about 170 s.
+    # cap, BRO_ML_TEST_TIMEOUT (default 900 s), never below TEST_TIMEOUT.
     local RUN_TIMEOUT="$TEST_TIMEOUT"
     case "$REL" in
-        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*|fuzz/*|scene/test_decal_msaa.js)
+        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*)
             RUN_TIMEOUT="${BRO_ML_TEST_TIMEOUT:-900}"
             [[ $RUN_TIMEOUT -lt $TEST_TIMEOUT ]] && RUN_TIMEOUT="$TEST_TIMEOUT"
             ;;
@@ -774,8 +769,11 @@ else
         fi
     done
     [[ -n "$CHAIN" ]] && UNITS+=("$CHAIN")
+    # The windowed self-tests run in real time, and a frame late under the
+    # other jobs' load fails them: they run alone, once the rest is done.
+    ALONE_GROUPS=" windowed "
     for G in "${GROUPS_ORDERED[@]}"; do
-        if [[ "$CONFLICT_GROUPS" != *" $G "* ]]; then
+        if [[ "$CONFLICT_GROUPS" != *" $G "* && "$ALONE_GROUPS" != *" $G "* ]]; then
             UNITS+=("$G")
         fi
     done
@@ -877,6 +875,9 @@ else
         wait -n
         ((RUNNING--))
         flush_ready
+    done
+    for G in "${GROUPS_ORDERED[@]}"; do
+        [[ "$ALONE_GROUPS" == *" $G "* ]] && run_group "$G"
     done
     flush_ready
 

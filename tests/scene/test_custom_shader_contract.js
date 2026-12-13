@@ -10,27 +10,7 @@
 //     compiles the vertex hook too);
 //   - eight textures (bindings 1..8) fit, a ninth is refused with a compile
 //     error.
-
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const sc = cv.getContext('scene');
-    if (sc) {
-        sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
-        sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-        sc.setAmbient({ color: [0, 0, 0] });
-        sc.createLight({ type: 'directional', intensity: 0 });
-    }
-    return { canvas: cv, scene: sc };
-}
-
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
+// One 64 px scene throughout; each case destroys its mesh when done.
 
 function rgbAt(img, x, y) {
     const i = (y * img.width + x) * 4;
@@ -55,30 +35,37 @@ const emitting = (decls, expr) => `
         return out;
     }`;
 
-const probe = freshScene(32);
-if (!probe.scene) {
+const S = 64, C = S / 2;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(S));
+cv.setAttribute('height', String(S));
+document.body.appendChild(cv);
+flush();
+const scene = cv.getContext('scene');
+
+if (!scene) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const S = 128;
+    scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 4], target: [0, 0, 0] });
+    scene.setToneMap({ mode: 'linear', gamma: 1.0 });
+    scene.setAmbient({ color: [0, 0, 0] });
+    scene.createLight({ type: 'directional', intensity: 0 });
 
     // --- engine varyings on mesh::Vertex --------------------------------------
     {
-        const s = freshScene(S);
-        const box = s.scene.createMesh({ mesh: Mesh.box(2, 2, 0.02), color: [1, 1, 1] });
+        const box = scene.createMesh({ mesh: Mesh.box(2, 2, 0.02), color: [1, 1, 1] });
         box.setShader({
             module: emitting('', 'vec3<f32>(v.uv.x, v.uv.y, clamp(-v.world_pos.z / 8.0, 0.0, 1.0)) * step(3.0, v.cam_dist)'),
         });
-        const c = rgbAt(s.scene.captureFrame(), 64, 64);
+        const c = rgbAt(scene.captureFrame(), C, C);
         assert(near(c[0], 128, 12) && near(c[1], 128, 12), `v.uv is the face's uv at its centre ${fmt(c)}`);
         assert(near(c[2], 126, 12), `v.world_pos is camera-relative and v.cam_dist the eye distance ${fmt(c)}`);
-        dropScene(s);
+        box.destroy();
     }
 
     // --- one uniform block for both stages ------------------------------------
     {
-        const s = freshScene(S);
-        const box = s.scene.createMesh({ mesh: Mesh.box(0.6, 0.6, 0.02), color: [1, 1, 1] });
+        const box = scene.createMesh({ mesh: Mesh.box(0.6, 0.6, 0.02), color: [1, 1, 1] });
         box.setShader({
             module: `
                 module hook;
@@ -104,19 +91,19 @@ if (!probe.scene) {
                 }`,
             uniforms: { shift: 1.0, unused: 7.0, color: [0.25, 0.5, 1.0] },
         });
-        const img = s.scene.captureFrame();
-        const moved = rgbAt(img, 64 + 32, 64);
-        const left = rgbAt(img, 64, 64);
+        const img = scene.captureFrame();
+        // x = +1 at z = 4 under fov 60: a quarter of the frame right of centre.
+        const moved = rgbAt(img, C + S / 4, C);
+        const left = rgbAt(img, C, C);
         assert(near(moved[0], 64, 6) && near(moved[1], 128, 8) && near(moved[2], 255, 8),
                `both stages read shift and color from one block ${fmt(moved)}`);
         assert(left[0] + left[1] + left[2] < 10, `the vertex stage moved the box off centre ${fmt(left)}`);
-        dropScene(s);
+        box.destroy();
     }
 
     // --- custom varyings (v.v0, v.vi) -----------------------------------------
     {
-        const s = freshScene(S);
-        const box = s.scene.createMesh({ mesh: Mesh.box(2, 2, 0.02), color: [1, 1, 1] });
+        const box = scene.createMesh({ mesh: Mesh.box(2, 2, 0.02), color: [1, 1, 1] });
         box.setShader({
             module: `
                 module hook;
@@ -136,50 +123,16 @@ if (!probe.scene) {
                     return out;
                 }`,
         });
-        const img = s.scene.captureFrame();
-        const top = rgbAt(img, 64, 40), bottom = rgbAt(img, 64, 88);
+        const img = scene.captureFrame();
+        const top = rgbAt(img, C, C - 12), bottom = rgbAt(img, C, C + 12);
         assert(top[0] > 240 && top[1] < 10 && top[2] > 240, `the upper half reads v.v0.x > 0 ${fmt(top)}`);
         assert(bottom[0] < 10 && bottom[1] > 240 && bottom[2] > 240, `the lower half reads v.v0.x < 0 ${fmt(bottom)}`);
-        dropScene(s);
+        box.destroy();
     }
 
-    // --- a vertex hook reading v.tangent still casts a shadow -----------------
+    // --- the sampler budget (compiles only) ------------------------------------
     {
-        const s = freshScene(S);
-        const sc = s.scene;
-        sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 6, 0.01], target: [0, 0, 0] });
-        sc.setAmbient({ color: [0.2, 0.2, 0.2] });
-        // A 45-degree sun throws a shadow 1.5 units along +x. The hook moves
-        // the caster 2 units to -x, so its shadow falls left of centre; a
-        // shadow pass that dropped the hook (falling back to the stock
-        // caster) would shadow the right of centre instead.
-        sc.createLight({ type: 'directional', direction: [1, -1, 0], intensity: 3, castShadow: true });
-        sc.createMesh({ mesh: 'plane', halfW: 5, halfD: 5, color: [0.8, 0.8, 0.8] });
-        const caster = sc.createMesh({ mesh: Mesh.box(1, 0.2, 1), y: 1.5, color: [1, 1, 1] });
-        caster.setShader({
-            module: `
-                module hook;
-                import mesh;
-                pub fn vertex(v: mesh::Vertex) -> mesh::Vertex {
-                    var out = v;
-                    out.pos.x -= 2.0 + 0.0 * v.tangent.x;
-                    return out;
-                }`,
-        });
-        const img = sc.captureFrame();
-        const moved = rgbAt(img, 55, 64), stock = rgbAt(img, 92, 64), open = rgbAt(img, 100, 100);
-        assert(open[0] > 60, `the open floor is lit ${fmt(open)}`);
-        assert(moved[0] < open[0] * 0.6,
-               `the moved caster shadows the floor (${fmt(moved)} vs open floor ${fmt(open)})`);
-        assert(stock[0] > open[0] * 0.9,
-               `nothing shadows where the unmoved caster would (${fmt(stock)} vs ${fmt(open)})`);
-        dropScene(s);
-    }
-
-    // --- the sampler budget ----------------------------------------------------
-    {
-        const s = freshScene(S);
-        const box = s.scene.createMesh({ mesh: 'box' });
+        const box = scene.createMesh({ mesh: 'box' });
         const samplers = (n) => {
             let decls = '', sum = '0.0';
             for (let i = 0; i < n; i++) {
@@ -194,7 +147,38 @@ if (!probe.scene) {
         threw = null;
         try { box.setShader({ module: samplers(9) }); } catch (e) { threw = e; }
         assert(threw !== null, 'a ninth sampler is refused');
-        dropScene(s);
+        box.destroy();
+    }
+
+    // --- a vertex hook reading v.tangent still casts a shadow -----------------
+    {
+        scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 6, 0.01], target: [0, 0, 0] });
+        scene.setAmbient({ color: [0.2, 0.2, 0.2] });
+        // A 45-degree sun throws a shadow 1.5 units along +x. The hook moves
+        // the caster 2 units to -x, so its shadow falls left of centre (x
+        // -0.5); a shadow pass that dropped the hook (falling back to the
+        // stock caster) would shadow right of centre (x +1.5) instead. About
+        // 9 px a unit on the floor.
+        scene.createLight({ type: 'directional', direction: [1, -1, 0], intensity: 3, castShadow: true });
+        scene.createMesh({ mesh: 'plane', halfW: 5, halfD: 5, color: [0.8, 0.8, 0.8] });
+        const caster = scene.createMesh({ mesh: Mesh.box(1, 0.2, 1), y: 1.5, color: [1, 1, 1] });
+        caster.setShader({
+            module: `
+                module hook;
+                import mesh;
+                pub fn vertex(v: mesh::Vertex) -> mesh::Vertex {
+                    var out = v;
+                    out.pos.x -= 2.0 + 0.0 * v.tangent.x;
+                    return out;
+                }`,
+        });
+        const img = scene.captureFrame();
+        const moved = rgbAt(img, 27, C), stock = rgbAt(img, 46, C), open = rgbAt(img, 50, 50);
+        assert(open[0] > 60, `the open floor is lit ${fmt(open)}`);
+        assert(moved[0] < open[0] * 0.6,
+               `the moved caster shadows the floor (${fmt(moved)} vs open floor ${fmt(open)})`);
+        assert(stock[0] > open[0] * 0.9,
+               `nothing shadows where the unmoved caster would (${fmt(stock)} vs ${fmt(open)})`);
     }
 
     console.log('test_custom_shader_contract: OK');

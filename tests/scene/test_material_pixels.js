@@ -3,6 +3,7 @@
 // (scene-nodes-api.js MeshNodeOptions): normal, metal-roughness, emissive and
 // occlusion maps; two-sided, near clip, depth bias, line drawing, vertex
 // colour modes, subsurface and wind sway.
+// One 48x48 scene serves every case; each removes the meshes and lights it made.
 
 function patchColor(img, cx, cy, r) {
     const s = [0, 0, 0];
@@ -23,27 +24,17 @@ function brightness(img, cx, cy, r) {
     return (c[0] + c[1] + c[2]) / 3;
 }
 
-function diffCount(a, b, tol) {
+// Pixels that differ by more than tol in columns [x0, x1).
+function diffCount(a, b, tol, x0, x1) {
     let n = 0;
-    for (let i = 0; i < a.data.length; i += 4) {
-        if (Math.abs(a.data[i] - b.data[i]) > tol || Math.abs(a.data[i + 1] - b.data[i + 1]) > tol ||
-            Math.abs(a.data[i + 2] - b.data[i + 2]) > tol) n++;
+    for (let y = 0; y < a.height; y++) {
+        for (let x = x0; x < x1; x++) {
+            const i = (y * a.width + x) * 4;
+            if (Math.abs(a.data[i] - b.data[i]) > tol || Math.abs(a.data[i + 1] - b.data[i + 1]) > tol ||
+                Math.abs(a.data[i + 2] - b.data[i + 2]) > tol) n++;
+        }
     }
     return n;
-}
-
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    return { canvas: cv, scene: cv.getContext('scene') };
-}
-
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
 }
 
 // A 1x1 (or w x h) RGBA8 texture of one colour.
@@ -65,59 +56,54 @@ function quad(colors) {
     return g;
 }
 
-// A scene looking straight down at the origin, with no ambient.
-function topDown(size) {
-    const s = freshScene(size);
-    const scn = s.scene;
-    scn.setCamera({ fov: 40, near: 0.1, far: 20, position: [0, 4, 0.001], target: [0, 0, 0] });
-    scn.setToneMap({ mode: 'linear', gamma: 1.0 });
+const SIZE = 48, C = SIZE / 2;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(SIZE));
+cv.setAttribute('height', String(SIZE));
+document.body.appendChild(cv);
+flush();
+const scn = cv.getContext('scene');
+
+// Looking straight down at the origin (or up from under it), no ambient, one
+// directional light; returns the light.
+function rig(fromBelow, lightDir) {
+    scn.setCamera({ fov: 40, near: 0.1, far: 20, position: [0, fromBelow ? -4 : 4, 0.001], target: [0, 0, 0] });
     scn.setAmbient([0, 0, 0]);
-    return { s, scn };
+    return scn.createLight({ type: 'directional', direction: lightDir, intensity: 3 });
 }
 
-const probe = freshScene(64);
-if (!probe.scene) {
+// Draws a quad made with opts, reads the centre patch, removes the quad.
+function shotColor(opts, colors) {
+    const n = scn.createMesh(Object.assign(quad(colors), opts));
+    const c = patchColor(scn.captureFrame(), C, C, 2);
+    n.destroy();
+    return c;
+}
+const shot = (opts) => { const c = shotColor(opts); return (c[0] + c[1] + c[2]) / 3; };
+
+if (!scn) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const C = 48;   // centre of a 96 px capture
+    scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
     // ---- Normal map: tilting the shading normal toward / away from the sun.
     {
-        const { s, scn } = topDown(96);
-        scn.createLight({ type: 'directional', direction: [1, -1, 0], intensity: 3 });
-        const node = scn.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1 }));
-        const plain = brightness(scn.captureFrame(), C, C, 3);
-        node.destroy();
+        const light = rig(false, [1, -1, 0]);
+        const base = { color: [0.8, 0.8, 0.8], roughness: 1 };
+        const plain = shot(base);
         // Tangent-space (-0.7, 0, 0.7): toward -x, i.e. into the light.
-        const toward = scn.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1,
-                                                             normalTexture: solid(38, 128, 217) }));
-        const lit = brightness(scn.captureFrame(), C, C, 3);
-        toward.destroy();
-        const away = scn.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1,
-                                                           normalTexture: solid(217, 128, 217) }));
-        const dark = brightness(scn.captureFrame(), C, C, 3);
-        away.destroy();
-        const flat = scn.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1,
-                                                           normalTexture: solid(128, 128, 255) }));
-        const same = brightness(scn.captureFrame(), C, C, 3);
-        flat.destroy();
+        const lit = shot(Object.assign({ normalTexture: solid(38, 128, 217) }, base));
+        const dark = shot(Object.assign({ normalTexture: solid(217, 128, 217) }, base));
+        const same = shot(Object.assign({ normalTexture: solid(128, 128, 255) }, base));
         assert(lit > plain * 1.2, `a normal map tilted into the light brightens (${lit.toFixed(1)} vs ${plain.toFixed(1)})`);
         assert(dark < plain * 0.3, `tilted away it darkens (${dark.toFixed(1)} vs ${plain.toFixed(1)})`);
         assert(Math.abs(same - plain) < 3, `a flat normal map changes nothing (${same.toFixed(1)} vs ${plain.toFixed(1)})`);
-        dropScene(s);
+        light.destroy();
     }
 
     // ---- Metal-roughness, emissive and occlusion maps ----------------------
     {
-        const { s, scn } = topDown(96);
-        scn.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
-        const shot = (opts) => {
-            const n = scn.createMesh(Object.assign(quad(), opts));
-            const b = brightness(scn.captureFrame(), C, C, 3);
-            n.destroy();
-            return b;
-        };
+        const light = rig(false, [0, -1, 0]);
         // glTF packing: G = roughness, B = metallic (multiplying the factors).
         const metal = shot({ color: [0.8, 0.8, 0.8], metallic: 1, roughness: 1 });
         const mrDielectric = shot({ color: [0.8, 0.8, 0.8], metallic: 1, roughness: 1,
@@ -132,14 +118,8 @@ if (!probe.scene) {
             `a black emissive map masks the glow (${glowMasked.toFixed(1)} vs ${glow.toFixed(1)})`);
 
         // Unlit is the base colour as authored: an emissive term adds nothing.
-        const unlitShot = (opts) => {
-            const n = scn.createMesh(Object.assign(quad(), opts));
-            const c = patchColor(scn.captureFrame(), C, C, 3);
-            n.destroy();
-            return c;
-        };
-        const unlit = unlitShot({ color: [0.5, 0.2, 0.2], unlit: true });
-        const unlitGlow = unlitShot({ color: [0.5, 0.2, 0.2], unlit: true, emissive: 2, emissiveColor: [0, 1, 0] });
+        const unlit = shotColor({ color: [0.5, 0.2, 0.2], unlit: true });
+        const unlitGlow = shotColor({ color: [0.5, 0.2, 0.2], unlit: true, emissive: 2, emissiveColor: [0, 1, 0] });
         // The colour is linear; the display frame holds it sRGB-encoded.
         const srgb8 = (c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
         assert(Math.abs(unlit[0] - srgb8(0.5)) < 4 && Math.abs(unlit[1] - srgb8(0.2)) < 4 &&
@@ -156,81 +136,50 @@ if (!probe.scene) {
         const occluded = shot({ color: [0.3, 0.3, 0.3], roughness: 1, occlusionTexture: solid(64, 0, 0) });
         assert(occluded < ambient * 0.8,
             `an occlusion map darkens the ambient (${occluded.toFixed(1)} vs ${ambient.toFixed(1)})`);
-        dropScene(s);
+        light.destroy();
     }
 
-    // ---- Two-sided, subsurface, near clip ----------------------------------
+    // ---- Two-sided, subsurface, near clip: under the quad, at its back -----
     {
-        const s = freshScene(96);
-        const scn = s.scene;
-        // Under the quad, looking up at its back.
-        scn.setCamera({ fov: 40, near: 0.1, far: 20, position: [0, -4, 0.001], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-        scn.setAmbient([0, 0, 0]);
-        scn.createLight({ type: 'directional', direction: [0, 1, 0], intensity: 3 });   // from below
-        const shot = (opts) => {
-            const n = scn.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1 }, opts));
-            const b = brightness(scn.captureFrame(), C, C, 3);
-            n.destroy();
-            return b;
-        };
-        const culled = shot({});
-        const twoSided = shot({ twoSided: true });
+        const base = { color: [0.8, 0.8, 0.8], roughness: 1 };
+        let light = rig(true, [0, 1, 0]);   // from below
+        const culled = shot(base);
+        const twoSided = shot(Object.assign({ twoSided: true }, base));
         assert(culled < 5, `a one-sided back face is culled (${culled.toFixed(1)})`);
         assert(twoSided > 60, `a two-sided back face draws, lit from its side (${twoSided.toFixed(1)})`);
-        dropScene(s);
+        light.destroy();
 
         // Light the front only: the back is dark unless subsurface wraps it.
-
-        const t = freshScene(96);
-        const scn2 = t.scene;
-        scn2.setCamera({ fov: 40, near: 0.1, far: 20, position: [0, -4, 0.001], target: [0, 0, 0] });
-        scn2.setToneMap({ mode: 'linear', gamma: 1.0 });
-        scn2.setAmbient([0, 0, 0]);
-        scn2.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });  // from above
-        const shot2 = (opts) => {
-            const n = scn2.createMesh(Object.assign(quad(), { color: [0.8, 0.8, 0.8], roughness: 1 }, opts));
-            const b = brightness(scn2.captureFrame(), C, C, 3);
-            n.destroy();
-            return b;
-        };
-        const back = shot2({ twoSided: true });
-        const wrapped = shot2({ twoSided: true, subsurface: 0.8 });
+        light = rig(true, [0, -1, 0]);      // from above
+        const back = shot(Object.assign({ twoSided: true }, base));
+        const wrapped = shot(Object.assign({ twoSided: true, subsurface: 0.8 }, base));
         assert(back < 5 && wrapped > back + 20,
             `subsurface lets the light through a thin leaf (${wrapped.toFixed(1)} vs ${back.toFixed(1)})`);
         // Near clip: fragments closer to the eye than nearClipDist are cut.
-        const kept = shot2({ twoSided: true, subsurface: 0.8, nearClipDist: 1 });
-        const clipped = shot2({ twoSided: true, subsurface: 0.8, nearClipDist: 5 });
+        const kept = shot(Object.assign({ twoSided: true, subsurface: 0.8, nearClipDist: 1 }, base));
+        const clipped = shot(Object.assign({ twoSided: true, subsurface: 0.8, nearClipDist: 5 }, base));
         assert(Math.abs(kept - wrapped) < 3 && clipped < 5,
             `nearClipDist discards the near surface (${clipped.toFixed(1)}, kept ${kept.toFixed(1)})`);
-        dropScene(t);
+        light.destroy();
     }
 
     // ---- Depth bias: a coplanar decal-style quad wins with a negative bias --
     {
-        const { s, scn } = topDown(96);
-        scn.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
-        scn.createMesh(Object.assign(quad(), { color: [1, 0, 0], roughness: 1 }));
-        const over = scn.createMesh(Object.assign(quad(), { color: [0, 0, 1], roughness: 1, depthBias: [-1, -4] }));
-        let c = patchColor(scn.captureFrame(), C, C, 3);
+        const light = rig(false, [0, -1, 0]);
+        const under = scn.createMesh(Object.assign(quad(), { color: [1, 0, 0], roughness: 1 }));
+        let c = shotColor({ color: [0, 0, 1], roughness: 1, depthBias: [-1, -4] });
         assert(c[2] > c[0] * 3, `a negative depth bias draws on top (rgb ${c.map((v) => v.toFixed(0))})`);
-        over.destroy();
-        scn.createMesh(Object.assign(quad(), { color: [0, 0, 1], roughness: 1, depthBias: [1, 4] }));
-        c = patchColor(scn.captureFrame(), C, C, 3);
+        c = shotColor({ color: [0, 0, 1], roughness: 1, depthBias: [1, 4] });
         assert(c[0] > c[2] * 3, `a positive depth bias draws behind (rgb ${c.map((v) => v.toFixed(0))})`);
-        dropScene(s);
-    }
+        under.destroy();
 
-    // ---- Lines: the edges, not the faces -----------------------------------
-    {
-        const { s, scn } = topDown(96);
-        scn.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
+        // ---- Lines: the edges, not the faces -------------------------------
         const geo = quad();
         // Line list along the quad's four edges.
         geo.indices = new Uint32Array([0, 1, 1, 2, 2, 3, 3, 0]);
-        scn.createMesh(Object.assign(geo, { color: [1, 1, 1], unlit: true, drawMode: 'lines' }));
+        const lines = scn.createMesh(Object.assign(geo, { color: [1, 1, 1], unlit: true, drawMode: 'lines' }));
         const img = scn.captureFrame();
-        const centre = brightness(img, C, C, 3);
+        const centre = brightness(img, C, C, 2);
         const edge = scn.projectLocal(1, 0, 0);
         let best = 0;
         for (let dx = -2; dx <= 2; dx++) {
@@ -238,57 +187,41 @@ if (!probe.scene) {
         }
         assert(centre < 5, `the quad's interior is empty in line mode (${centre.toFixed(1)})`);
         assert(best > 150, `its edge is drawn (${best.toFixed(1)})`);
-        dropScene(s);
-    }
+        lines.destroy();
 
-    // ---- Vertex colours: replace by default, tint, or ignored --------------
-    {
-        const { s, scn } = topDown(96);
-        scn.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
+        // ---- Vertex colours: replace by default, tint, or ignored ----------
         const green = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
-        const shot = (opts) => {
-            const n = scn.createMesh(Object.assign(quad(green), { roughness: 1 }, opts));
-            const c = patchColor(scn.captureFrame(), C, C, 3);
-            n.destroy();
-            return c;
-        };
-        const replaced = shot({ color: [1, 0, 0] });
+        const replaced = shotColor({ color: [1, 0, 0], roughness: 1 }, green);
         assert(replaced[1] > 60 && replaced[0] < 5, `vertex colours replace the albedo (rgb ${replaced})`);
-        const tinted = shot({ color: [1, 1, 0], vertexColorTint: true });
+        const tinted = shotColor({ color: [1, 1, 0], roughness: 1, vertexColorTint: true }, green);
         assert(tinted[1] > 60 && tinted[0] < 5, `tint multiplies (yellow x green = green, rgb ${tinted})`);
-        const tintedRed = shot({ color: [1, 0, 0], vertexColorTint: true });
+        const tintedRed = shotColor({ color: [1, 0, 0], roughness: 1, vertexColorTint: true }, green);
         assert(tintedRed[0] < 5 && tintedRed[1] < 5, `tint multiplies (red x green = black, rgb ${tintedRed})`);
-        const ignored = shot({ color: [1, 0, 0], vertexColorTint: false });
+        const ignored = shotColor({ color: [1, 0, 0], roughness: 1, vertexColorTint: false }, green);
         assert(ignored[0] > 60 && ignored[1] < 5, `vertexColorTint false ignores them (rgb ${ignored})`);
-        dropScene(s);
+        light.destroy();
     }
 
     // ---- Wind: swaying meshes move over time; others stay put --------------
     {
-        const s = freshScene(96);
-        const scn = s.scene;
         scn.setCamera({ fov: 40, near: 0.1, far: 30, position: [0, 1, 6], target: [0, 1, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-        scn.createLight({ type: 'directional', direction: [0, -0.5, -1], intensity: 3 });
-        // A tall thin blade whose top bends (vertex colour R is the bend).
-        const blade = {
-            positions: new Float32Array([-0.1, 0, 0, 0.1, 0, 0, 0.1, 2, 0, -0.1, 2, 0]),
+        const light = scn.createLight({ type: 'directional', direction: [0, -0.5, -1], intensity: 3 });
+        // Two tall thin blades whose tops bend (vertex colour R is the bend):
+        // the left one without `wind`, the right one with it.
+        const blade = (x) => ({
+            positions: new Float32Array([x - 0.1, 0, 0, x + 0.1, 0, 0, x + 0.1, 2, 0, x - 0.1, 2, 0]),
             normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
             colors: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]),
             indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-        };
+        });
         scn.setWind({ direction: [1, 0, 0], strength: 0.6, frequency: 3 });
-        const still = scn.createMesh(Object.assign({}, blade, { color: [1, 1, 1], vertexColorTint: false }));
+        scn.createMesh(Object.assign(blade(-1), { color: [1, 1, 1], vertexColorTint: false }));
+        scn.createMesh(Object.assign(blade(1), { color: [1, 1, 1], vertexColorTint: false, wind: 1 }));
         const a = scn.captureFrame();
         advanceTime(400);
         const b = scn.captureFrame();
-        assert(diffCount(a, b, 4) === 0, 'a mesh without `wind` does not sway');
-        still.destroy();
-        scn.createMesh(Object.assign({}, blade, { color: [1, 1, 1], vertexColorTint: false, wind: 1 }));
-        const c = scn.captureFrame();
-        advanceTime(400);
-        const d = scn.captureFrame();
-        assert(diffCount(c, d, 4) > 10, `a wind mesh sways between frames (${diffCount(c, d, 4)} px)`);
-        dropScene(s);
+        assert(diffCount(a, b, 4, 0, C) === 0, 'a mesh without `wind` does not sway');
+        assert(diffCount(a, b, 4, C, SIZE) > 3, `a wind mesh sways between frames (${diffCount(a, b, 4, C, SIZE)} px)`);
+        light.destroy();
     }
 }

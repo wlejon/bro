@@ -4,22 +4,7 @@
 //     when the group shows again;
 //   - a scene whose every mesh is culled still composites, so the sky stays
 //     when the camera looks away from the geometry.
-
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const sc = cv.getContext('scene');
-    if (sc) sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-    return { canvas: cv, scene: sc };
-}
-
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
+// One 64x64 scene serves every case; each removes what it made.
 
 function rgbaAt(img, x, y) {
     const i = (y * img.width + x) * 4;
@@ -27,20 +12,25 @@ function rgbaAt(img, x, y) {
 }
 const fmt = (c) => '(' + c.map((v) => v.toFixed(0)).join(',') + ')';
 
-const probe = freshScene(32);
-if (!probe.scene) {
+const S = 64, C = S / 2;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(S));
+cv.setAttribute('height', String(S));
+document.body.appendChild(cv);
+flush();
+const sc = cv.getContext('scene');
+const drop = (nodes) => { for (const n of nodes) sc.destroyNode(n); };
+
+if (!sc) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const S = 128;
+    sc.setToneMap({ mode: 'linear', gamma: 1.0 });
 
     // --- a hidden group hides its meshes and decals ---------------------------
     {
-        const s = freshScene(S);
-        const sc = s.scene;
-        sc.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
+        const sun = sc.createLight({ type: 'directional', direction: [0, -1, 0], intensity: 3 });
         sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 6, 0.01], target: [0, 0, 0] });
-        sc.createMesh({ mesh: 'plane', halfW: 5, halfD: 5, color: [0.5, 0.5, 0.5] });
+        const floor = sc.createMesh({ mesh: 'plane', halfW: 5, halfD: 5, color: [0.5, 0.5, 0.5] });
         const group = sc.createNode();
         const box = sc.createMesh({ mesh: Mesh.box(0.6, 0.6, 0.6), x: -2, color: [0, 0, 1] });
         const decal = sc.createDecal({ modulate: [1, 0, 0, 1], size: [1.5, 2, 1.5], x: 2 });
@@ -48,7 +38,7 @@ if (!probe.scene) {
         group.add(decal);
 
         const shown = sc.captureFrame();
-        const boxPx = [64 - 40, 64], decalPx = [64 + 40, 64];
+        const boxPx = [C - 20, C], decalPx = [C + 20, C];
         const b0 = rgbaAt(shown, ...boxPx), d0 = rgbaAt(shown, ...decalPx);
         assert(b0[2] > b0[0] + 60, `the box draws blue under a shown group ${fmt(b0)}`);
         assert(d0[0] > d0[2] + 60, `the decal paints red under a shown group ${fmt(d0)}`);
@@ -62,51 +52,46 @@ if (!probe.scene) {
         group.visible = true;
         const back = rgbaAt(sc.captureFrame(), ...boxPx);
         assert(back[2] > back[0] + 60, `showing the group brings the box back ${fmt(back)}`);
-        dropScene(s);
+        drop([box, decal, group, floor, sun]);
     }
 
     // --- a hidden group's reflection probe stops lighting ---------------------
     {
-        const s = freshScene(S);
-        const sc = s.scene;
-        sc.createLight({ type: 'directional', intensity: 0 });
+        const made = [sc.createLight({ type: 'directional', intensity: 0 })];
         sc.setAmbient({ color: [0, 0, 0] });
         sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 3.5], target: [0, 0, 0] });
         for (const [x, y, z, sx, sy, sz] of [[0, -5, 0, 10.4, 0.2, 10.4], [0, 5, 0, 10.4, 0.2, 10.4],
                                              [-5, 0, 0, 0.2, 10.4, 10.4], [5, 0, 0, 0.2, 10.4, 10.4],
                                              [0, 0, -5, 10.4, 10.4, 0.2], [0, 0, 5, 10.4, 10.4, 0.2]]) {
-            sc.createMesh({ mesh: Mesh.box(sx, sy, sz), x, y, z, color: [1, 0.1, 0.1, 1], emissive: 2 });
+            made.push(sc.createMesh({ mesh: Mesh.box(sx, sy, sz), x, y, z, color: [1, 0.1, 0.1, 1], emissive: 2 }));
         }
-        sc.createMesh({ mesh: Mesh.sphere(1), color: [1, 1, 1, 1], metallic: 1, roughness: 0.05 });
+        made.push(sc.createMesh({ mesh: Mesh.sphere(1), color: [1, 1, 1, 1], metallic: 1, roughness: 0.05 }));
         const group = sc.createNode();
         const p = sc.createReflectionProbe({ size: 10, resolution: 32, updateMode: 'manual' });
         group.add(p);
         p.capture();
-        const lit = rgbaAt(sc.captureFrame(), 64, 64);
+        const lit = rgbaAt(sc.captureFrame(), C, C);
         assert(lit[0] > 60, `the probe lights the mirror sphere ${fmt(lit)}`);
         group.visible = false;
-        const dark = rgbaAt(sc.captureFrame(), 64, 64);
+        const dark = rgbaAt(sc.captureFrame(), C, C);
         assert(dark[0] < 20, `hiding the probe's group takes its lighting away ${fmt(dark)}`);
-        dropScene(s);
+        drop(made.concat([p, group]));
     }
 
     // --- every mesh culled: the sky still draws -------------------------------
     {
-        const s = freshScene(S);
-        const sc = s.scene;
         sc.setToneMap({ mode: 'aces' });
         sc.setAtmosphere({ sunPosition: [0, 0.6, 0.8] });
         sc.setCamera({ fov: 60, near: 0.1, far: 1000, position: [0, 2, 0], target: [0, 4, -5] });
         sc.createMesh({ mesh: 'box', z: 20 });   // behind the camera
         // The composited page, not captureFrame: a scene with nothing to
         // draw drops its layer from the composite.
-        s.canvas.style.background = 'black';
+        cv.style.background = 'black';
         flush();
-        const r = s.canvas.getBoundingClientRect();
-        const p = getPixel(r.left + 64, r.top + 40);
+        const r = cv.getBoundingClientRect();
+        const p = getPixel(r.left + C, r.top + 20);
         const sky = [p.r, p.g, p.b, p.a];
         assert(sky[2] > sky[0] + 20 && sky[2] > 60, `the sky draws with every mesh culled ${fmt(sky)}`);
-        dropScene(s);
     }
 
     console.log('test_scene_visibility: OK');

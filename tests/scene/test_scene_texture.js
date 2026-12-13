@@ -34,7 +34,7 @@ function centerRGB(img, r) {
 }
 
 function assertFace(img, want, label) {
-    const [r, g, b] = centerRGB(img, 8);
+    const [r, g, b] = centerRGB(img, 3);
     const ok = (v, spec) => spec === 'hi' ? v > 150 : v < 40;
     assert(ok(r, want[0]) && ok(g, want[1]) && ok(b, want[2]),
         `${label}: rgb=(${r.toFixed(0)},${g.toFixed(0)},${b.toFixed(0)}) want [${want}]`);
@@ -67,17 +67,14 @@ function fillQuad(sc, color, z = 0) {
                            z, color, unlit: true });
 }
 
-const probe = freshScene(64);
-if (!probe.scene) {
+// Source scene A (solid green). Created BEFORE the consumer so B samples
+// A same-frame (scenes render in getContext creation order — see
+// docs/scene-api.js asTexture()). Sources are 16 px; the consumer 32.
+const A = freshScene(16);
+if (!A.scene) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const SIZE = 128;
-
-    // Source scene A (solid green). Created BEFORE the consumer so B samples
-    // A same-frame (scenes render in getContext creation order — see
-    // docs/scene-api.js asTexture()).
-    const A = freshScene(64);
+    const SIZE = 32;
     fillQuad(A.scene, '#00ff00');
     flush();  // A renders once — its output texture now exists
 
@@ -125,8 +122,8 @@ if (!probe.scene) {
     // =====================================================================
     {
         const cv = document.createElement('canvas');
-        cv.setAttribute('width', '64');
-        cv.setAttribute('height', '64');
+        cv.setAttribute('width', '16');
+        cv.setAttribute('height', '16');
         document.body.appendChild(cv);
         const C = cv.getContext('scene');
         C.setCamera({ fov: 60, near: 0.1, far: 100,
@@ -188,14 +185,11 @@ if (!probe.scene) {
     // repeatedly without crashing and keeps producing frames.
     // =====================================================================
     {
-        const D = freshScene(64);
-        const m = D.scene.createMesh({ mesh: 'box', color: '#ffffff', unlit: true });
-        m.setBaseColorTexture(D.scene.asTexture());
-        for (let i = 0; i < 4; i++) flush();
-        const img = D.scene.captureFrame();
-        assert(img && img.width === 64 && img.height === 64,
+        cube.setBaseColorTexture(B.scene.asTexture());
+        for (let i = 0; i < 2; i++) flush();
+        const img = B.scene.captureFrame();
+        assert(img && img.width === SIZE && img.height === SIZE,
             'self-sampling scene keeps producing frames');
-        dropScene(D);
     }
 
     dropScene(B);

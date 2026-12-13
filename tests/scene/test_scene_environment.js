@@ -8,6 +8,7 @@
 // The panorama is written here as a Radiance .hdr: four quadrants of
 // longitude, red / green / blue / black, so any face of a white box picks up
 // a colour from the quarter of the world it faces.
+// One 64x64 scene serves every case (grown to 128 for the starfield).
 
 const fs = require('fs');
 const os = require('os');
@@ -41,21 +42,13 @@ const QUADRANTS = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]];
 const hdrPath = path.join(tmpDir, 'quadrants.hdr');
 writeHdr(hdrPath, 32, 16, (x) => QUADRANTS[Math.floor(x / 8)]);
 
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const sc = cv.getContext('scene');
-    if (sc) sc.setToneMap({ mode: 'linear', gamma: 1.0 });
-    return { canvas: cv, scene: sc };
-}
-
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
+const SIZE = 64;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(SIZE));
+cv.setAttribute('height', String(SIZE));
+document.body.appendChild(cv);
+flush();
+const sc = cv.getContext('scene');
 
 // Mean RGBA over a box.
 function boxRGBA(img, x0, y0, x1, y1) {
@@ -75,26 +68,23 @@ const fmt = (c) => '(' + c.map((v) => v.toFixed(0)).join(',') + ')';
 const chroma = (c) => Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
 const rgbDiff = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 
-const probe = freshScene(32);
-if (!probe.scene) {
+// The white box's face, and a corner of sky beside it.
+const face = (img) => boxRGBA(img, 28, 28, 36, 36);
+const sky = (img) => boxRGBA(img, 1, 1, 9, 9);
+
+if (!sc) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
-    const SIZE = 128;
+    sc.setToneMap({ mode: 'linear', gamma: 1.0 });
+    sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 5], target: [0, 0, 0] });
+    const noSun = sc.createLight({ type: 'directional', intensity: 0 });   // no sun: only the environment lights
+    sc.setAmbient({ color: [0, 0, 0] });
+    const box = sc.createMesh({ mesh: Mesh.box(1.5, 1.5, 0.2), color: [1, 1, 1, 1], roughness: 1, metallic: 0 });
 
     // =====================================================================
     // Panorama IBL + skybox.
     // =====================================================================
     {
-        const s = freshScene(SIZE);
-        const sc = s.scene;
-        sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 5], target: [0, 0, 0] });
-        sc.createLight({ type: 'directional', intensity: 0 });   // no sun: only the environment lights
-        sc.setAmbient({ color: [0, 0, 0] });
-        sc.createMesh({ mesh: Mesh.box(1.5, 1.5, 0.2), color: [1, 1, 1, 1], roughness: 1, metallic: 0 });
-
-        const face = (img) => boxRGBA(img, 56, 56, 72, 72);
-        const sky = (img) => boxRGBA(img, 2, 2, 18, 18);
 
         const before = sc.captureFrame();
         assert(sky(before)[3] < 5, `no environment: the background is clear ${fmt(sky(before))}`);
@@ -140,7 +130,6 @@ if (!probe.scene) {
         sc.setEnvironment(null);
         const cleared = sc.captureFrame();
         assert(sky(cleared)[3] < 5, `clearing the environment clears the sky ${fmt(sky(cleared))}`);
-        dropScene(s);
     }
 
     // =====================================================================
@@ -151,29 +140,23 @@ if (!probe.scene) {
     {
         const sunPath = path.join(tmpDir, 'sun.hdr');
         writeHdr(sunPath, 32, 16, (x, y) => (y === 7 || y === 8 ? [1e5, 1e5, 1e5] : [0, 0, 0]));
-        const s = freshScene(SIZE);
-        const sc = s.scene;
-        sc.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, 5], target: [0, 0, 0] });
-        sc.createLight({ type: 'directional', intensity: 0 });
-        sc.setAmbient({ color: [0, 0, 0] });
-        sc.createMesh({ mesh: Mesh.box(1.5, 1.5, 0.2), color: [1, 1, 1, 1], roughness: 1, metallic: 0 });
         assert(sc.setEnvironment({ panorama: sunPath, intensity: 1e-4 }) === true, 'the sun panorama loads');
-        const f = boxRGBA(sc.captureFrame(), 56, 56, 72, 72);
+        const f = face(sc.captureFrame());
         assert(f[0] > 40 && f[1] > 40 && f[2] > 40, `an over-range sun lights the box ${fmt(f)}`);
-        dropScene(s);
+        sc.setEnvironment(null);
+        sc.destroyNode(box);
+        sc.destroyNode(noSun);
     }
 
     // =====================================================================
     // Atmosphere: a day sky above the horizon is blue.
     // =====================================================================
     {
-        const s = freshScene(SIZE);
-        const sc = s.scene;
         sc.setCamera({ fov: 60, near: 0.1, far: 1000, position: [0, 2, 0], target: [0, 4, -5] });
         sc.setToneMap({ mode: 'aces' });
         sc.setAtmosphere({ sunPosition: [0, 0.6, 0.8] });
         const img = sc.captureFrame();
-        const c = boxRGBA(img, 40, 20, 88, 60);
+        const c = boxRGBA(img, 20, 10, 44, 30);
         assert(c[3] > 250, `the atmosphere fills the background ${fmt(c)}`);
         assert(c[2] > c[0] + 20 && c[2] > 60, `the day sky is blue ${fmt(c)}`);
 
@@ -189,7 +172,8 @@ if (!probe.scene) {
         for (let i = 0; i < img.data.length; i += 4)
             for (let k = 0; k < 3; k++) diff = Math.max(diff, Math.abs(img.data[i + k] - turned.data[i + k]));
         assert(diff <= 3, `a placed planet's sky is the sky about it (largest difference ${diff})`);
-        dropScene(s);
+        sc.setAtmosphere(null);
+        sc.setToneMap({ mode: 'linear', gamma: 1.0 });
     }
 
     // =====================================================================
@@ -197,12 +181,16 @@ if (!probe.scene) {
     // =====================================================================
     {
         // (The stars are narrower than a small frame's pixels, which meet few
-        // of them: counted in a larger one.)
-        const WIDE = SIZE * 4, s = freshScene(WIDE);
-        const sc = s.scene;
+        // of them: a dense field, counted with the canvas grown to 128 px,
+        // meets about 130 here.)
+        const WIDE = 128;
+        cv.setAttribute('width', String(WIDE));
+        cv.setAttribute('height', String(WIDE));
+        flush();
         sc.setCamera({ fov: 60, near: 0.1, far: 1000, position: [0, 0, 0], target: [0, 5, -1] });
         const dark = sc.captureFrame();
-        sc.setStarfield({ starCount: 2000, starSize: 4 });
+        assert(dark.width === WIDE, `the scene draws at the grown size (${dark.width})`);
+        sc.setStarfield({ starCount: 20000, starSize: 4 });
         const img = sc.captureFrame();
         const stars = (im) => {
             let n = 0;
@@ -217,7 +205,6 @@ if (!probe.scene) {
         assert(open === 0, `the starfield alone covers the frame: ${open} pixels not opaque`);
         const n = stars(img);
         assert(n > 40 && n < WIDE * WIDE / 4,`the starfield draws scattered stars: ${n} bright pixels`);
-        dropScene(s);
     }
 
     console.log('test_scene_environment: OK');

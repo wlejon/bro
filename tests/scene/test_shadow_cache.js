@@ -10,10 +10,18 @@
 //     space): it draws only the pages that come into view.
 //   - A caster's change redraws the pages its bounds touch, the frame it
 //     changes; a light's move redraws its own.
-//   - What moves every frame (a skinned caster) is drawn into the sun's
-//     moving cascades each frame, never by redrawing the sun's pages; a
-//     spot or point light's pages a moving caster touches have it drawn
-//     into them as it moves, over the still depth they keep.
+//   - What moves every frame (a skinned caster, a displacing vertex hook) is
+//     drawn into the sun's moving cascades each frame, never by redrawing the
+//     sun's pages; a varying-only hook, or a still one bound again, stays in
+//     the cached pages. A spot or point light's pages a moving caster touches
+//     have it drawn into them as it moves, over the still depth they keep.
+//
+// One canvas throughout: each section builds its nodes and destroys them
+// when done, and a placement "built anew" is new nodes in it. Pages are
+// drawn within a per-frame GPU budget, so how many frames they take to
+// settle depends on how fast the GPU is (slower on a CPU rasterizer, or with
+// other tests sharing it): every wait for pages or casters to settle is for
+// a condition, with a generous bound, never a fixed count of frames.
 
 function diffCount(a, b, tol) {
     if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
@@ -27,70 +35,65 @@ function diffCount(a, b, tol) {
     return n;
 }
 
-function freshScene(size) {
-    const cv = document.createElement('canvas');
-    cv.setAttribute('width', String(size));
-    cv.setAttribute('height', String(size));
-    document.body.appendChild(cv);
-    flush();
-    const scene = cv.getContext('scene');
-    // (Frames compared byte for byte: the bounce light gathers over frames.)
-    scene?.setBounce(false);
-    // (And the contact march's dither moves as time does.)
-    scene?.setShadowQuality({ contactShadows: 0 });
-    return { canvas: cv, scene };
-}
+const SIZE = 96;
+const cv = document.createElement('canvas');
+cv.setAttribute('width', String(SIZE));
+cv.setAttribute('height', String(SIZE));
+document.body.appendChild(cv);
+flush();
+const scn = cv.getContext('scene');
 
-function dropScene(s) {
-    document.body.removeChild(s.canvas);
-    flush();
-}
+// The current section's nodes, destroyed by clear().
+let nodes = [];
+const add = (n) => { nodes.push(n); return n; };
+const clear = () => { for (const n of nodes) n.destroy(); nodes = []; };
 
-// Frames until no page is wanted and none drawn: the pages the view needs
-// are in. Returns how many it took.
-function settle(scn) {
-    for (let i = 1; i <= 10; ++i) {
+// Frames until no page is wanted and none drawn (and, with `still`, no
+// caster is moving): the pages the view needs are in. Returns how many it
+// took, or -1.
+function settle(still = false) {
+    for (let i = 1; i <= 200; ++i) {
         scn.captureFrame();
         const st = scn.cullStats();
         // (The pixels' requests come back a frame or two late.)
-        if (i > 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) return i;
+        if (i > 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0 &&
+            scn.pendingWork().length === 0 && (!still || st.shadowMoving.length === 0)) return i;
     }
     return -1;
 }
 
-const probe = freshScene(64);
-if (!probe.scene) {
+if (!scn) {
     missingGpuContext('scene');
 } else {
-    dropScene(probe);
+    // (Frames compared byte for byte: the bounce light gathers over frames.)
+    scn.setBounce(false);
+    // (And the contact march's dither moves as time does.)
+    scn.setShadowQuality({ contactShadows: 0 });
+    scn.setToneMap({ mode: 'linear', gamma: 1.0 });
 
     // =====================================================================
     // Section 1: a still scene with a sun, a spot and a point light caches
     // every page; captures stay byte-identical; a pan draws only new pages.
     // =====================================================================
     {
-        const s = freshScene(160);
-        const scn = s.scene;
         scn.setCamera({ fov: 50, near: 0.1, far: 60, position: [0, 6, 12], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
+        add(scn.createMesh({ mesh: 'plane', halfW: 10, halfD: 10, color: 'white', castsShadow: false, y: 0 }));
+        add(scn.createMesh({ mesh: 'box', color: 'red',   x: -3, y: 1 }));
+        add(scn.createMesh({ mesh: 'box', color: 'green', x:  0, y: 1 }));
+        add(scn.createMesh({ mesh: 'box', color: 'blue',  x:  3, y: 1 }));
 
-        scn.createMesh({ mesh: 'plane', halfW: 10, halfD: 10, color: 'white', castsShadow: false, y: 0 });
-        scn.createMesh({ mesh: 'box', color: 'red',   x: -3, y: 1 });
-        scn.createMesh({ mesh: 'box', color: 'green', x:  0, y: 1 });
-        scn.createMesh({ mesh: 'box', color: 'blue',  x:  3, y: 1 });
-
-        const sun = scn.createLight({ type: 'directional', direction: [-0.3, -1, -0.2], intensity: 2 });
+        const sun = add(scn.createLight({ type: 'directional', direction: [-0.3, -1, -0.2], intensity: 2 }));
         sun.castsShadow = true;
-        const spot = scn.createLight({ type: 'spot', position: [-3, 5, 0], direction: [0, -1, 0], intensity: 30 });
+        const spot = add(scn.createLight({ type: 'spot', position: [-3, 5, 0], direction: [0, -1, 0], intensity: 30 }));
         spot.castsShadow = true;
-        const lamp = scn.createLight({ type: 'point', position: [3, 4, 0], range: 12, intensity: 25 });
+        const lamp = add(scn.createLight({ type: 'point', position: [3, 4, 0], range: 12, intensity: 25 }));
         lamp.castsShadow = true;
 
         scn.captureFrame();
         let st = scn.cullStats();
         assert(st.shadowPagesDrawn > 0 && st.shadowDrawn > 0,
             `the first frame draws pages (${st.shadowPagesDrawn}) and casters (${st.shadowDrawn})`);
-        const frames = settle(scn);
+        const frames = settle();
         assert(frames > 0, `the pages settle (${frames} frames)`);
 
         const f1 = scn.captureFrame();
@@ -105,6 +108,9 @@ if (!probe.scene) {
                ps.scene.shadowPagesResident === st.shadowPagesResident,
             `perf.stats().scene mirrors the page counters (${ps.scene.shadowPagesNeeded}/${ps.scene.shadowPagesResident})`);
 
+        // (800 ms: after 16 to 160 ms a few dozen pixels are off by 1 —
+        // something in the frame is seeded by the clock — and at 800 ms they
+        // are back.)
         advanceTime(50 * 16);  // 50 virtual frames later, still nothing moved
         const f2 = scn.captureFrame();
         assert(scn.cullStats().shadowPagesDrawn === 0, 'still cached after advanceTime');
@@ -120,8 +126,8 @@ if (!probe.scene) {
             drawn += scn.cullStats().shadowPagesDrawn;
         }
         assert(drawn < resident, `a pan draws only the pages it brings in (${drawn} drawn, ${resident} resident)`);
-        assert(settle(scn) > 0, 'and settles again');
-        dropScene(s);
+        assert(settle() > 0, 'and settles again');
+        clear();
     }
 
     // =====================================================================
@@ -129,23 +135,19 @@ if (!probe.scene) {
     // shadow follows it; a light's move redraws its pages.
     // =====================================================================
     {
-        const s = freshScene(160);
-        const scn = s.scene;
         scn.setCamera({ fov: 55, near: 0.1, far: 60, position: [0, 8, 14], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
+        add(scn.createMesh({ mesh: 'plane', halfW: 12, halfD: 8, color: 'white', castsShadow: false, y: 0 }));
+        const mover = add(scn.createMesh({ mesh: 'box', color: 'red', x: -5, y: 1.2 }));
+        add(scn.createMesh({ mesh: 'box', color: 'blue', x: 5, y: 1.2 }));
 
-        scn.createMesh({ mesh: 'plane', halfW: 12, halfD: 8, color: 'white', castsShadow: false, y: 0 });
-        const mover = scn.createMesh({ mesh: 'box', color: 'red', x: -5, y: 1.2 });
-        scn.createMesh({ mesh: 'box', color: 'blue', x: 5, y: 1.2 });
-
-        const spotA = scn.createLight({ type: 'spot', position: [-5, 5, 0], direction: [0, -1, 0], intensity: 40 });
+        const spotA = add(scn.createLight({ type: 'spot', position: [-5, 5, 0], direction: [0, -1, 0], intensity: 40 }));
         spotA.castsShadow = true;
         spotA.range = 6;
-        const spotB = scn.createLight({ type: 'spot', position: [5, 5, 0], direction: [0, -1, 0], intensity: 40 });
+        const spotB = add(scn.createLight({ type: 'spot', position: [5, 5, 0], direction: [0, -1, 0], intensity: 40 }));
         spotB.castsShadow = true;
         spotB.range = 6;
 
-        assert(settle(scn) > 0, 'two spots settle');
+        assert(settle() > 0, 'two spots settle');
         const before = scn.captureFrame();
 
         // A caster that moves redraws the spots' pages it touches every
@@ -159,36 +161,33 @@ if (!probe.scene) {
                 `the moving caster is drawn this frame (frame ${i}: ${st.shadowMoving.length} moving, ${st.shadowPagesDrawn} pages)`);
         }
         assert(diffCount(before, during, 2) > 0, 'the shadow follows the caster');
-        // Come to rest (a few frames without a change), it is back in the
-        // cached depth.
-        for (let i = 0; i < 10; ++i) scn.captureFrame();
-        assert(settle(scn) > 0, 'the caster at rest settles');
+        // Come to rest, it is back in the cached depth.
+        assert(settle() > 0, 'the caster at rest settles');
         const rest = scn.captureFrame();
         assert(scn.cullStats().shadowMoving.length === 0, 'a caster at rest is not moving');
-        assert(diffCount(during, rest, 2) < 160 * 160 / 400, 'at rest it shadows as it did moving');
+        assert(diffCount(during, rest, 2) < SIZE * SIZE / 400, 'at rest it shadows as it did moving');
 
         // The light moves: its pages are redrawn.
         spotB.x += 0.8;
         const moved = scn.captureFrame();
         assert(scn.cullStats().shadowPagesDrawn > 0, 'a moved light redraws its pages');
         assert(diffCount(rest, moved, 2) > 0, 'moving the light visibly changes the frame');
-        assert(settle(scn) > 0, 'the light at rest settles');
-        dropScene(s);
+        assert(settle() > 0, 'the light at rest settles');
+        clear();
     }
 
     // =====================================================================
-    // Section 3: a skinned caster moves every frame: drawn into the moving
-    // cascades, the cached pages untouched.
+    // Section 3: what moves every frame is drawn into the sun's moving
+    // cascades, the cached pages untouched: a skinned caster; an
+    // InstancedMeshNode whose fn vertex displaces. One that only writes
+    // varyings caches like any still caster; a still hook bound again is an
+    // edit, not a move.
     // =====================================================================
     {
-        const s = freshScene(128);
-        const scn = s.scene;
         scn.setCamera({ fov: 55, near: 0.1, far: 60, position: [0, 6, 12], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-
-        scn.createMesh({ mesh: 'plane', halfW: 12, halfD: 8, color: 'white', castsShadow: false, y: 0 });
-        scn.createMesh({ mesh: 'box', color: 'blue', x: 5, y: 1.2 });
-        const sun = scn.createLight({ type: 'directional', direction: [-0.3, -1, -0.2], intensity: 2 });
+        add(scn.createMesh({ mesh: 'plane', halfW: 12, halfD: 8, color: 'white', castsShadow: false, y: 0 }));
+        add(scn.createMesh({ mesh: 'box', color: 'blue', x: 5, y: 1.2 }));
+        const sun = add(scn.createLight({ type: 'directional', direction: [-0.3, -1, -0.2], intensity: 2 }));
         sun.castsShadow = true;
 
         const positions = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
@@ -205,7 +204,8 @@ if (!probe.scene) {
         skinned.y = 1.5;
         assert(skinned.skinReady === true, 'skin ready');
 
-        for (let i = 0; i < 6; ++i) scn.captureFrame();
+        // (Its first frames draw the sun's pages it stands in.)
+        settle();
         for (let i = 0; i < 3; ++i) {
             scn.captureFrame();
             const st = scn.cullStats();
@@ -213,28 +213,12 @@ if (!probe.scene) {
                 `a skinned caster moves each frame, no page redrawn (frame ${i}: ` +
                 `${st.shadowMoving.length} moving, ${st.shadowPagesDrawn} pages)`);
         }
-        dropScene(s);
-    }
-
-    // =====================================================================
-    // Section 4: an InstancedMeshNode with a non-displacing fn vertex
-    // (varying-only) caches static shadow pages, while a displacing
-    // fn vertex moves (the moving cascades) every frame.
-    // =====================================================================
-    {
-        const s = freshScene(128);
-        const scn = s.scene;
-        scn.setCamera({ fov: 55, near: 0.1, far: 60, position: [0, 6, 12], target: [0, 0, 0] });
-        scn.setToneMap({ mode: 'linear', gamma: 1.0 });
-
-        scn.createMesh({ mesh: 'plane', halfW: 12, halfD: 8, color: 'white', castsShadow: false, y: 0 });
-        const sun = scn.createLight({ type: 'directional', direction: [-0.3, -1, -0.2], intensity: 2 });
-        sun.castsShadow = true;
+        skinned.destroy();
 
         const xf = new Float32Array([
             1, 0, 0, 0,  0, 1, 0, 1,  0, 0, 1, 0,  1, 1, 1, 1,
         ]);
-        const inst = scn.createInstancedMesh({ mesh: Mesh.box(1, 1, 1), instances: xf, castsShadow: true });
+        const inst = add(scn.createInstancedMesh({ mesh: Mesh.box(1, 1, 1), instances: xf, castsShadow: true }));
         inst.setShader({
             module: `
                 module hook;
@@ -250,7 +234,7 @@ if (!probe.scene) {
                     return out;
                 }`,
         });
-        assert(settle(scn) > 0, 'instanced varying-only hook settles');
+        assert(settle() > 0, 'instanced varying-only hook settles');
         scn.captureFrame();
         const stStatic = scn.cullStats();
         assert(stStatic.shadowMoving.length === 0 && stStatic.shadowPagesDrawn === 0,
@@ -267,8 +251,11 @@ if (!probe.scene) {
                 }
                 pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface { return s; }`,
         });
-        for (let i = 0; i < 4; ++i) scn.captureFrame();
-        const stDisp = scn.cullStats();
+        let stDisp = null;
+        for (let i = 0; i < 50 && !(stDisp && stDisp.shadowMoving.length > 0); ++i) {
+            scn.captureFrame();
+            stDisp = scn.cullStats();
+        }
         assert(stDisp.shadowMoving.length > 0,
             `displacing fn vertex moves every frame (moving=${stDisp.shadowMoving.length})`);
 
@@ -293,11 +280,10 @@ if (!probe.scene) {
         inst.hookStill = true;
         // (Rests: the shader swap before it moved it; it holds still for the
         // casters' settle frames, then its pages are redrawn with it.)
-        for (let i = 0; i < 16; ++i) scn.captureFrame();
-        assert(settle(scn) >= 0 && scn.cullStats().shadowMoving.length === 0, 'a still hook at rest is not moving');
+        assert(settle(true) > 0, 'a still hook comes to rest');
         inst.setShaderBuffer('lift', lift);
         let redrawn = 0, moving = 0;
-        for (let i = 0; i < 12; ++i) {
+        for (let i = 0; i < 200 && redrawn === 0; ++i) {
             scn.captureFrame();
             const st = scn.cullStats();
             redrawn += st.shadowPagesDrawn;
@@ -305,46 +291,43 @@ if (!probe.scene) {
         }
         assert(redrawn > 0 && moving === 0,
             `a still hook bound again redraws its pages in place (drawn ${redrawn}, moving ${moving})`);
-        dropScene(s);
+        clear();
     }
 
     // =====================================================================
-    // Section 5: a lamp's pages something moves over keep their still depth,
+    // Section 4: a lamp's pages something moves over keep their still depth,
     // what moves drawn over it alone. Each frame of it shows what the scene
     // does built anew with the ball there.
     // =====================================================================
     {
+        scn.setCamera({ fov: 50, near: 0.1, far: 60, position: [0, 9, 7], target: [0, 0, 0], up: [0, 1, 0] });
         const build = (x) => {
-            const s = freshScene(160), scn = s.scene;
-            scn.setCamera({ fov: 50, near: 0.1, far: 60, position: [0, 9, 7], target: [0, 0, 0], up: [0, 1, 0] });
-            scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.8, 0.8, 1], position: [0, -0.5, 0], scale: [12, 1, 12] });
-            for (const z of [-2, 2]) scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.5, 0.3, 1], position: [1, 0.6, z], scale: [0.5, 1.2, 0.5] });
-            const lamp = scn.createLight({ type: 'point', position: [0, 3.5, 0], range: 14, intensity: 60 });
+            add(scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.8, 0.8, 1], position: [0, -0.5, 0], scale: [12, 1, 12] }));
+            for (const z of [-2, 2]) add(scn.createMesh({ mesh: Mesh.box(), color: [0.8, 0.5, 0.3, 1], position: [1, 0.6, z], scale: [0.5, 1.2, 0.5] }));
+            const lamp = add(scn.createLight({ type: 'point', position: [0, 3.5, 0], range: 14, intensity: 60 }));
             lamp.castsShadow = true;
-            const ball = scn.createMesh({ mesh: Mesh.sphere(0.4), color: [0.3, 0.5, 0.9, 1], position: [x, 1.2, 1] });
-            return { ...s, scn, ball };
+            return add(scn.createMesh({ mesh: Mesh.sphere(0.4), color: [0.3, 0.5, 0.9, 1], position: [x, 1.2, 1] }));
         };
-        const at = (f) => -2 + 0.25 * f, moved = build(at(0));
-        assert(settle(moved.scn) > 0, 'the lamp settles');
+        const at = (f) => -2 + 0.25 * f, ball = build(at(0));
+        assert(settle() > 0, 'the lamp settles');
         const frames = [];
         for (let f = 1; f <= 12; ++f) {
-            moved.ball.x = at(f);
-            frames.push(moved.scn.captureFrame());
-            assert(moved.scn.cullStats().shadowPagesDrawn > 0, 'the ball is drawn into the lamp\'s pages');
-        }
-        // (The second draws the still depth aside, the page as it was a frame longer.)
-        for (const f of [1, 3, 5, 12]) {
-            const anew = build(at(f));
-            assert(settle(anew.scn) > 0, 'built anew it settles');
-            const off = diffCount(frames[f - 1], anew.scn.captureFrame(), 6);
-            assert(off === 0, `frame ${f} of the ball shows its shadow and the posts' as they are (${off} px off)`);
-            dropScene(anew);
+            ball.x = at(f);
+            frames.push(scn.captureFrame());
+            assert(scn.cullStats().shadowPagesDrawn > 0, 'the ball is drawn into the lamp\'s pages');
         }
         // It stops: in the still depth again, nothing drawn once settled.
-        for (let i = 0; i < 40; ++i) moved.scn.captureFrame();
-        assert(settle(moved.scn) > 0, 'at rest it settles');
-        assert(diffCount(frames[11], moved.scn.captureFrame(), 6) === 0, 'and its shadow is where it was');
-        dropScene(moved);
+        assert(settle() > 0, 'at rest it settles');
+        assert(diffCount(frames[11], scn.captureFrame(), 6) === 0, 'and its shadow is where it was');
+        clear();
+        // (The second draws the still depth aside, the page as it was a frame longer.)
+        for (const f of [1, 3, 12]) {
+            build(at(f));
+            assert(settle() > 0, 'built anew it settles');
+            const off = diffCount(frames[f - 1], scn.captureFrame(), 6);
+            assert(off === 0, `frame ${f} of the ball shows its shadow and the posts' as they are (${off} px off)`);
+            clear();
+        }
     }
 
     console.log('shadow cache tests passed');

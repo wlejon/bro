@@ -623,6 +623,9 @@ if (!bro.kernel.available || !bro.tiles) {
     flush();
     const sc = cv.getContext('scene');
     if (sc) {
+        // From here each frame renders the scene too: no bounce light, its
+        // costliest pass on a software GPU, and nothing here reads it.
+        sc.setBounce(false);
         const node = sc.createMesh({ mesh: 'box' });
         node.setShader({ module: `
             module hook;

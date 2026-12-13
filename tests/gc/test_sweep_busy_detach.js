@@ -6,9 +6,11 @@
 // not pay for one in its next frame. A page that never pauses (a timer
 // rebuilding a panel every frame, as a virtualized list scrolling does) never
 // gets that second; the heap's own collections, the memory-pressure GC and the
-// sweep's long-wait rules are what reclaim it then. Over ~5 s of the real
-// frame loop (runFrames) such a page must have its trees freed and its node,
-// entry and private-memory counts plateau.
+// sweep's long-wait rules are what reclaim it then. Over ~5 s of frames such
+// a page must have its trees freed and its node, entry and private-memory
+// counts plateau. (The frames are advanceTime's: the sweep's waits run on the
+// frames' clock, as the timer does, so virtual seconds show it without
+// waiting real ones.)
 
 const root = document.getElementById('root');
 const dom = () => perf.stats().dom;
@@ -38,10 +40,10 @@ const started = performance.now();
 // (trees pile up, a collection takes them back every ~2 s), so a sample taken
 // just before a collection is high whatever the trend: the checks read the
 // whole run, not two points of it.
-runFrames(60);
+advanceTime(960);
 const samples = [];
 for (let s = 0; s < 20; s++) {
-    runFrames(15);
+    advanceTime(240);
     const d = dom();
     samples.push({ nodes: d.nodes, entries: d.entries, freed: d.treesFreed, died: d.groupsDied,
                    sweepCollections: d.collections, mb: bytes() / 1048576, built });
@@ -54,9 +56,7 @@ console.log(`  trees freed ${show('freed')}  sweep collections ${show('sweepColl
 console.log(`  ${built} panels built (${built * 61} nodes detached)`);
 
 // The page never went quiet: the timer rebuilt the panel between every two
-// samples. (How many times depends on the machine: the timer is real time and
-// a late interval fires once, not once per 16 ms missed, so a slow runner's
-// long frames run fewer rebuilds.)
+// samples.
 const quiet = samples.findIndex((s, i) => i > 0 && s.built <= samples[i - 1].built);
 assert(built > 100 && quiet < 0,
     `the timer rebuilt the panel through the run: ${built} panels in ${((performance.now() - started) / 1000).toFixed(1)} s, per sample ${show('built')}`);

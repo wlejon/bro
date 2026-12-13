@@ -10,7 +10,9 @@
 //    agent); the launch runs bro-headless on that app, whose page writes what
 //    it was started with. The launch removes its own OS entry, and the test
 //    removes it too whatever happened. launchd's calendar is in whole
-//    minutes, so on macOS that wait is up to a minute.
+//    minutes, so waiting for it would cost up to a minute: on macOS the
+//    launch is an hour out, the test checks the agent launchd has loaded
+//    (its plist runs the launch's command) and runs that command itself.
 
 const cp = require('child_process');
 const fs = require('fs');
@@ -117,7 +119,8 @@ const cleanup = () => child(app, ['--no-splash', '--grant', 'schedule'],
                             'return bro.app.unschedule("ring");', realEnv);
 try {
     const s = child(app, ['--no-splash', '--grant', 'schedule'],
-                    'const r = await bro.app.schedule("ring", Date.now() + 3000, { args: [' + JSON.stringify(marker) + ', "--ring"] });\n' +
+                    'const r = await bro.app.schedule("ring", Date.now() + ' + (process.platform === 'darwin' ? 3600000 : 3000) +
+                    ', { args: [' + JSON.stringify(marker) + ', "--ring"] });\n' +
                     'return { r, list: bro.app.scheduled() };', realEnv);
     if (s.code === 'EIO' && /cannot|not available|session bus|GUI domain/.test(s.message || '')) {
         console.log('test_app_schedule: SKIP the real launch (' + s.message + ')');
@@ -126,17 +129,46 @@ try {
         const backend = s.ok.r.backend;
         assert(['task-scheduler', 'systemd', 'launchd'].includes(backend), 'an OS backend: ' + backend);
         assert(s.ok.list.length === 1 && s.ok.list[0].id === 'ring', 'scheduled() lists it: ' + JSON.stringify(s.ok.list));
-        const limitMs = backend === 'launchd' ? 75000 : 30000;
-        const start = Date.now();
-        while (!fs.existsSync(marker) && Date.now() - start < limitMs) sleep(250);
-        assert(fs.existsSync(marker), 'the ' + backend + ' launch ran within ' + limitMs / 1000 + ' s');
-        sleep(500);  // the page's write
-        const got = JSON.parse(fs.readFileSync(marker, 'utf8'));
-        assert(got.launch && got.launch.id === 'ring', 'bro.app.scheduledLaunch names it: ' + JSON.stringify(got));
-        assert(got.argv.join(' ') === marker + ' --ring', 'the launch has its args: ' + JSON.stringify(got.argv));
-        console.log('test_app_schedule: ' + backend + ' launched the app ' + ((Date.now() - start) / 1000).toFixed(1) + ' s after waiting began');
-        const after = child(app, ['--no-splash', '--grant', 'schedule'], 'return bro.app.scheduled();', realEnv);
-        assert(after.ok && after.ok.length === 0, 'the launch removed itself: ' + JSON.stringify(after));
+        if (backend === 'launchd') {
+            // launchd's calendar is in whole minutes, and this launch is an
+            // hour out: the agent launchd loaded runs the launch's command,
+            // and that command, run here, is the launch.
+            // The agent's label: the name the command hands --scheduled.
+            const command = s.ok.r.command;
+            const name = command[command.indexOf('--scheduled') + 1];
+            assert(/^bro-/.test(name || ''), 'the launch has its OS name: ' + JSON.stringify(s.ok.r));
+            const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', name + '.plist');
+            const plist = fs.readFileSync(plistPath, 'utf8');
+            const xml = (a) => a.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            assert(plist.includes('<array>\n' + command.map((a) => '    <string>' + xml(a) + '</string>\n').join('') + '  </array>'),
+                   'the agent runs the launch\'s command: ' + plist);
+            assert(/<key>StartCalendarInterval<\/key>/.test(plist), 'at a calendar time: ' + plist);
+            const uid = cp.execFileSync('/usr/bin/id', ['-u'], { encoding: 'utf8' }).trim();
+            const loaded = () => cp.spawnSync('/bin/launchctl', ['print', 'gui/' + uid + '/' + name]).status === 0;
+            assert(loaded(), 'launchd has the agent loaded');
+            const r = cp.spawnSync(command[0], command.slice(1), { encoding: 'utf8', timeout: 60000 });
+            assert(r.status === 0, 'the launch\'s command ran: ' + r.status + ' ' + String(r.stderr || '').slice(-800));
+            const got = JSON.parse(fs.readFileSync(marker, 'utf8'));
+            assert(got.launch && got.launch.id === 'ring', 'bro.app.scheduledLaunch names it: ' + JSON.stringify(got));
+            assert(got.argv.join(' ') === marker + ' --ring', 'the launch has its args: ' + JSON.stringify(got.argv));
+            assert(!loaded() && !fs.existsSync(plistPath), 'the launch removed its agent');
+            const after = child(app, ['--no-splash', '--grant', 'schedule'], 'return bro.app.scheduled();', realEnv);
+            assert(after.ok && after.ok.length === 0, 'and its record: ' + JSON.stringify(after));
+            console.log('test_app_schedule: launchd agent ' + name + ' checked and its command run');
+        } else {
+            const limitMs = 30000;
+            const start = Date.now();
+            // The page's write is whole once it parses.
+            const read = () => { try { return JSON.parse(fs.readFileSync(marker, 'utf8')); } catch (e) { return null; } };
+            let got = null;
+            while (!(got = read()) && Date.now() - start < limitMs) sleep(100);
+            assert(got, 'the ' + backend + ' launch ran within ' + limitMs / 1000 + ' s');
+            assert(got.launch && got.launch.id === 'ring', 'bro.app.scheduledLaunch names it: ' + JSON.stringify(got));
+            assert(got.argv.join(' ') === marker + ' --ring', 'the launch has its args: ' + JSON.stringify(got.argv));
+            console.log('test_app_schedule: ' + backend + ' launched the app ' + ((Date.now() - start) / 1000).toFixed(1) + ' s after waiting began');
+            const after = child(app, ['--no-splash', '--grant', 'schedule'], 'return bro.app.scheduled();', realEnv);
+            assert(after.ok && after.ok.length === 0, 'the launch removed itself: ' + JSON.stringify(after));
+        }
     }
 } finally {
     cleanup();

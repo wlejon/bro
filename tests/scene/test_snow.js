@@ -2,8 +2,8 @@
 // a rise puts a snowline on it; none again, the frame is the one it was.
 
 const canvas = document.createElement('canvas');
-canvas.setAttribute('width', '250');
-canvas.setAttribute('height', '50');
+canvas.setAttribute('width', '125');
+canvas.setAttribute('height', '25');
 document.body.appendChild(canvas);
 flush();
 const scene = canvas.getContext('scene');
@@ -33,7 +33,7 @@ function run() {
     const read = () => {
         const img = scene.captureFrame();
         // (Each box's middle.)
-        return [25, 75, 125, 175, 225].map((x) => { const i = (25 * img.width + x) * 4; return [...img.data.slice(i, i + 3)]; });
+        return [12, 37, 62, 87, 112].map((x) => { const i = (12 * img.width + x) * 4; return [...img.data.slice(i, i + 3)]; });
     };
     const bare = read();
     scene.setSnow(1);
