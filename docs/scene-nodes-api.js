@@ -1053,7 +1053,10 @@ class SceneNode {
    * vertex and instance index: no clock, camera or wind, and no buffer a
    * kernel rewrites without binding it again). A hook that moves vertices
    * casts a shadow redrawn every frame; a still one's is cached like a still
-   * mesh's and redrawn when a uniform or buffer is bound. Default false.
+   * mesh's and redrawn when a uniform or buffer is bound. The ray world bakes
+   * a still hook that reads neither the camera nor `world_pos` once, in the
+   * node's own frame, and moves the bake with the node: it is baked again
+   * when what it is changes, not when it moves. Default false.
    * @type {boolean}
    * @example
    *   // a city's buildings placed from one buffer of records

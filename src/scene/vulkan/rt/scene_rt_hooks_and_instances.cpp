@@ -275,9 +275,12 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     const bool geomChanged = entry.as == VK_NULL_HANDLE || entry.vertexCount != draw.vertexCount ||
                              entry.indexCount != draw.indexCount || !entry.bakedVerts.isValid();
 
-    // Still hooks that do not depend on camera/world_pos can skip re-baking when generations match.
+    // A still hook that does not read the camera or world_pos keeps its bake
+    // while what the node is holds: the bake is in the node's own frame and
+    // the TLAS instance moves it, so a node that only moved is not baked
+    // again (its baked colour keeps the facing it was baked at).
     const bool stillReuse = !geomChanged && node.hookStill() && !cs.mentions("camera") &&
-                            !cs.mentions("world_pos") && entry.bakedChangeGen == node.changeGeneration() &&
+                            !cs.mentions("world_pos") && entry.bakedChangeGen == node.contentGeneration() &&
                             entry.bakedEditGen == node.editGeneration();
     if (stillReuse) {
         entry.lastUsedFrame = frameIndex;
@@ -404,7 +407,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     barrierAsScratch(cmd);
 
     entry.lastUsedFrame = frameIndex;
-    entry.bakedChangeGen = node.changeGeneration();
+    entry.bakedChangeGen = node.contentGeneration();
     entry.bakedEditGen = node.editGeneration();
     entry.bakedFragColor = hp.bakesFragmentColor;
     entry.bakedHookCutout = hp.hasFragmentDiscard;

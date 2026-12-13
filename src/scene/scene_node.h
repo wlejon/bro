@@ -149,6 +149,10 @@ public:
     /// For subclasses/owners mutating renderable content outside the
     /// transform setters (e.g. setMesh, setInstances).
     void bumpChangeGeneration() { ++changeGeneration_; }
+    /// changeGeneration() less its moves (transform sets, its own or an
+    /// ancestor's): a change of what the node is, not where. What is baked
+    /// in the node's own frame (the ray world's still hooks) keys on it.
+    uint64_t contentGeneration() const { return changeGeneration_ - moveGeneration_; }
     /// What the node casts changed in place, the node not moving: a still
     /// vertex hook's binding (a buffer or a uniform it places from) bound
     /// again. Its cached shadow pages are redrawn with it in them; a change
@@ -251,6 +255,7 @@ private:
     bool visible_ = true;
     uint8_t drawOrder_ = 10;
     uint64_t changeGeneration_ = 1;
+    uint64_t moveGeneration_ = 0;   // markDirty's share of changeGeneration_
     uint64_t editGeneration_ = 0;
     std::vector<bromath::AABB3> editBoxes_;
 

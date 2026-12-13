@@ -323,6 +323,7 @@ void SceneNode::markDirty() {
     // already-dirty children: a dirty child implies its whole subtree is
     // dirty and none of it was captured since its last bump.
     ++changeGeneration_;
+    ++moveGeneration_;
     if (dirty_) return;
     dirty_ = true;
     for (auto* child : children_) {
