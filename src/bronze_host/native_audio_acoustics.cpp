@@ -109,7 +109,10 @@ struct OccPrograms {
         if (valid && device == dev) return true;
         device = std::move(dev);
         brokernel::Compiler comp;
-        compiled = comp.compile_source(kOccKernelSource, "<bro:audio_gpu_occ.bk>");
+        brokernel::CompileOptions copts;
+        copts.compile_cpu = false;
+        copts.unchecked_indices = true;
+        compiled = comp.compile_source(kOccKernelSource, "<bro:audio_gpu_occ.bk>", copts);
         if (!compiled.ok) {
             if (err) *err = compiled.error_message();
             return false;

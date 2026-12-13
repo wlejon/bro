@@ -2,10 +2,12 @@
 // bridge (World & Solid), budgeting/stats, and deterministic capture & replay.
 
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_class.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_voxeldag_internal.h"
 #include "bronze_host/native_dynamics_internal.h"
 #include "bronze_host/native_scene_internal.h"
+#include "embed/embed_bind.h"
 #include "embed/embed_typed_array.h"
 #include "engine/audio_dynamics_bridge.h"
 #include "engine/audio_emitter_manager.h"
@@ -96,12 +98,34 @@ Value makeVec3Array(const float v[3]) {
     return arr.get();
 }
 
-Value makeEmitterHandle(uint32_t emitterId) {
-    ObjectBuilder o;
-    o.set("id", ev::fromDouble(static_cast<double>(emitterId)));
-    o.def("excite", 3, [emitterId](Value, std::span<const Value> a) -> Value {
+struct AudioEmitterHandle {
+    uint32_t id = 0;
+
+    double idGet() const noexcept { return static_cast<double>(id); }
+    double occlusion() const noexcept {
         auto* eng = requireEngine();
-        if (!eng || a.size() < 2) return ev::undefined();
+        return eng ? static_cast<double>(eng->worldAudio().emitterOcclusion(id)) : 0.0;
+    }
+    double reverbSend() const noexcept {
+        auto* eng = requireEngine();
+        return eng ? static_cast<double>(eng->worldAudio().emitterReverbSend(id)) : 0.0;
+    }
+    void destroy() noexcept {
+        if (auto* eng = requireEngine()) eng->worldAudio().destroyEmitter(id);
+    }
+};
+
+HostClass g_audioEmitterClass;
+
+AudioEmitterHandle* unwrapEmitter(Value self) {
+    return static_cast<AudioEmitterHandle*>(g_audioEmitterClass.unwrap(self));
+}
+
+void decorateAudioEmitter(ObjectBuilder& proto) {
+    proto.def("excite", 3, [](Value self, std::span<const Value> a) -> Value {
+        auto* h = unwrapEmitter(self);
+        auto* eng = requireEngine();
+        if (!h || !eng || a.size() < 2) return ev::undefined();
         engine::EmitterExciteInput in;
         in.kind = parseExciteKind(a[0]);
         in.magnitude = static_cast<float>(ev::toDouble(a[1]));
@@ -121,53 +145,56 @@ Value makeEmitterHandle(uint32_t emitterId) {
             Value vp = ev::getProperty(opts.get(), "point");
             if (readVec3Opt(vp, in.point)) in.hasPoint = true;
         }
-        eng->worldAudio().exciteEmitter(emitterId, in);
+        eng->worldAudio().exciteEmitter(h->id, in);
         return ev::undefined();
     });
-    o.def("setPose", 2, [emitterId](Value, std::span<const Value> a) -> Value {
+    proto.def("setPose", 2, [](Value self, std::span<const Value> a) -> Value {
+        auto* h = unwrapEmitter(self);
         auto* eng = requireEngine();
-        if (!eng || a.empty()) return ev::undefined();
+        if (!h || !eng || a.empty()) return ev::undefined();
         float pos[3] = {0, 0, 0}, vel[3] = {0, 0, 0};
         if (readVec3Opt(a[0], pos)) {
             if (a.size() >= 2) readVec3Opt(a[1], vel);
-            eng->worldAudio().setEmitterPose(emitterId, pos, vel);
+            eng->worldAudio().setEmitterPose(h->id, pos, vel);
         }
         return ev::undefined();
     });
-    o.def("setMaterial", 1, [emitterId](Value, std::span<const Value> a) -> Value {
+    proto.def("setMaterial", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* h = unwrapEmitter(self);
         auto* eng = requireEngine();
-        if (eng && !a.empty() && ev::isString(a[0])) {
-            eng->worldAudio().setEmitterMaterial(emitterId, ev::toUtf8(a[0]));
+        if (h && eng && !a.empty() && ev::isString(a[0])) {
+            eng->worldAudio().setEmitterMaterial(h->id, ev::toUtf8(a[0]));
         }
         return ev::undefined();
     });
-    o.def("setGeometry", 3, [emitterId](Value, std::span<const Value> a) -> Value {
+    proto.def("setGeometry", 3, [](Value self, std::span<const Value> a) -> Value {
+        auto* h = unwrapEmitter(self);
         auto* eng = requireEngine();
-        if (!eng || a.empty()) return ev::undefined();
+        if (!h || !eng || a.empty()) return ev::undefined();
         const float sz = static_cast<float>(ev::toDouble(a[0]));
         const auto sh = a.size() >= 2 ? parseBodyShape(a[1]) : dynamics::BodyShape::Box;
         const float mass = a.size() >= 3 && ev::isNumber(a[2]) ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
-        eng->worldAudio().setEmitterGeometry(emitterId, sz, sh, mass);
+        eng->worldAudio().setEmitterGeometry(h->id, sz, sh, mass);
         return ev::undefined();
     });
-    o.def("occlusion", 0, [emitterId](Value, std::span<const Value>) -> Value {
-        auto* eng = requireEngine();
-        return ev::fromDouble(eng ? static_cast<double>(eng->worldAudio().emitterOcclusion(emitterId)) : 0.0);
-    });
-    o.def("reverbSend", 0, [emitterId](Value, std::span<const Value>) -> Value {
-        auto* eng = requireEngine();
-        return ev::fromDouble(eng ? static_cast<double>(eng->worldAudio().emitterReverbSend(emitterId)) : 0.0);
-    });
-    o.def("destroy", 0, [emitterId](Value, std::span<const Value>) -> Value {
-        if (auto* eng = requireEngine()) eng->worldAudio().destroyEmitter(emitterId);
-        return ev::undefined();
-    });
-    return o.get();
+}
+
+Value makeEmitterHandle(uint32_t emitterId) {
+    auto h = std::make_unique<AudioEmitterHandle>();
+    h->id = emitterId;
+    return g_audioEmitterClass.createInstance(std::move(h));
 }
 
 } // namespace
 
 void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
+    ev::bindClass<AudioEmitterHandle, &g_audioEmitterClass>(g_audioEmitterClass, "AudioEmitter")
+        .prop<&AudioEmitterHandle::idGet>("id")
+        .method<&AudioEmitterHandle::occlusion>("occlusion")
+        .method<&AudioEmitterHandle::reverbSend>("reverbSend")
+        .method<&AudioEmitterHandle::destroy>("destroy")
+        .decorate(decorateAudioEmitter)
+        .install();
     audioObj.def("registerMaterial", 2, [](Value, std::span<const Value> a) -> Value {
         auto* eng = requireEngine();
         if (!eng || a.size() < 2 || !ev::isString(a[0]) || !ev::isObject(a[1])) return ev::fromDouble(-1);

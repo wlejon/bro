@@ -291,146 +291,124 @@ void decorateElementGeometry(ObjectBuilder& b) {
         }));
     });
 
-    b.accessor("clientWidth",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el) return ev::fromDouble(0.0);
-                   if (isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   const auto& box = laidOutBox(st->el);
-                   double cw = box.contentRect.width + box.padding.left + box.padding.right;
-                   if (cw > 0) return fromCssPixels(cw);
-                   return fromCssPixels(attrDimension(st->el, "width"));
-               },
-               nullptr);
-    b.accessor("clientHeight",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el) return ev::fromDouble(0.0);
-                   if (isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   // The root element answers the viewport's height (CSSOM
-                   // View: a standards-mode document's root), not its own box's;
-                   // jQuery's $(window).height() is this.
-                   if (dom::Document* doc = st->el->document(); doc && st->el == doc->documentElement()) {
-                       if (auto* eng = hostEngine()) {
-                           if (auto* wh = eng->windowHosts().forDocument(doc)) return fromCssPixels(wh->boxH);
-                           if (auto* ifr = eng->iframes().forDocument(doc)) return fromCssPixels(ifr->boxH);
-                           return fromCssPixels(eng->contentHeight());
-                       }
-                   }
-                   const auto& box = laidOutBox(st->el);
-                   double ch = box.contentRect.height + box.padding.top + box.padding.bottom;
-                   if (ch > 0) return fromCssPixels(ch);
-                   return fromCssPixels(attrDimension(st->el, "height"));
-               },
-               nullptr);
+    b.accessorDirect("clientWidth",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            const auto& box = laidOutBox(st->el);
+            double cw = box.contentRect.width + box.padding.left + box.padding.right;
+            if (cw > 0) return fromCssPixels(cw).rawBits();
+            return fromCssPixels(attrDimension(st->el, "width")).rawBits();
+        });
+    b.accessorDirect("clientHeight",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            if (dom::Document* doc = st->el->document(); doc && st->el == doc->documentElement()) {
+                if (auto* eng = hostEngine()) {
+                    if (auto* wh = eng->windowHosts().forDocument(doc)) return fromCssPixels(wh->boxH).rawBits();
+                    if (auto* ifr = eng->iframes().forDocument(doc)) return fromCssPixels(ifr->boxH).rawBits();
+                    return fromCssPixels(eng->contentHeight()).rawBits();
+                }
+            }
+            const auto& box = laidOutBox(st->el);
+            double ch = box.contentRect.height + box.padding.top + box.padding.bottom;
+            if (ch > 0) return fromCssPixels(ch).rawBits();
+            return fromCssPixels(attrDimension(st->el, "height")).rawBits();
+        });
     // The border widths, which is all clientLeft/clientTop are — and 0 on an
     // inline, like everything else in this family.
-    b.accessor("clientLeft",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   return fromCssPixels(laidOutBox(st->el).border.left);
-               },
-               nullptr);
-    b.accessor("clientTop",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   return fromCssPixels(laidOutBox(st->el).border.top);
-               },
-               nullptr);
+    b.accessorDirect("clientLeft",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            return fromCssPixels(laidOutBox(st->el).border.left).rawBits();
+        });
+    b.accessorDirect("clientTop",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            return fromCssPixels(laidOutBox(st->el).border.top).rawBits();
+        });
 
-    b.accessor("offsetWidth",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   return ev::fromDouble(st->el ? offsetSize(st->el, true) : 0.0);
-               },
-               nullptr);
-    b.accessor("offsetHeight",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   return ev::fromDouble(st->el ? offsetSize(st->el, false) : 0.0);
-               },
-               nullptr);
-    b.accessor("offsetParent",
-               [](Value self_, std::span<const Value>) -> Value {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st || !st->el) return ev::null();
-                   dom::Element* op = computeOffsetParent(st->el);
-                   return op ? hostElementValue(op) : ev::null();
-               },
-               nullptr);
-    b.accessor("offsetLeft",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el) return ev::fromDouble(0.0);
-                   dom::AbsoluteRect r = borderBoxOf(st->el);
-                   dom::Element* op = computeOffsetParent(st->el);
-                   if (!op) return ev::fromDouble(r.x);
-                   dom::AbsoluteRect opRect = borderBoxOf(op);
-                   const auto& opBox = laidOutBox(op);
-                   return ev::fromDouble(r.x - opRect.x - opBox.border.left);
-               },
-               nullptr);
-    b.accessor("offsetTop",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el) return ev::fromDouble(0.0);
-                   dom::AbsoluteRect r = borderBoxOf(st->el);
-                   dom::Element* op = computeOffsetParent(st->el);
-                   if (!op) return ev::fromDouble(r.y);
-                   dom::AbsoluteRect opRect = borderBoxOf(op);
-                   const auto& opBox = laidOutBox(op);
-                   return ev::fromDouble(r.y - opRect.y - opBox.border.top);
-               },
-               nullptr);
+    b.accessorDirect("offsetWidth",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return ev::fromDouble(st->el ? offsetSize(st->el, true) : 0.0).rawBits();
+        });
+    b.accessorDirect("offsetHeight",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return ev::fromDouble(st->el ? offsetSize(st->el, false) : 0.0).rawBits();
+        });
+    b.accessorDirect("offsetParent",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->el) return ev::null().rawBits();
+            dom::Element* op = computeOffsetParent(st->el);
+            return (op ? hostElementValue(op) : ev::null()).rawBits();
+        });
+    b.accessorDirect("offsetLeft",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el) return ev::fromDouble(0.0).rawBits();
+            dom::AbsoluteRect r = borderBoxOf(st->el);
+            dom::Element* op = computeOffsetParent(st->el);
+            if (!op) return ev::fromDouble(r.x).rawBits();
+            dom::AbsoluteRect opRect = borderBoxOf(op);
+            const auto& opBox = laidOutBox(op);
+            return ev::fromDouble(r.x - opRect.x - opBox.border.left).rawBits();
+        });
+    b.accessorDirect("offsetTop",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el) return ev::fromDouble(0.0).rawBits();
+            dom::AbsoluteRect r = borderBoxOf(st->el);
+            dom::Element* op = computeOffsetParent(st->el);
+            if (!op) return ev::fromDouble(r.y).rawBits();
+            dom::AbsoluteRect opRect = borderBoxOf(op);
+            const auto& opBox = laidOutBox(op);
+            return ev::fromDouble(r.y - opRect.y - opBox.border.top).rawBits();
+        });
 
-    b.accessor("scrollWidth",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   const auto& box = laidOutBox(st->el);
-                   double clientW = box.contentRect.width + box.padding.left + box.padding.right;
-                   // naturalWidth is how far the content reaches right — the
-                   // horizontal scrollable overflow, including absolutely
-                   // positioned descendants whose containing block is inside.
-                   double contentW = box.naturalWidth;
-                   if (auto* inp = st->el->inputControl()) {
-                       contentW = std::max<double>(contentW, inp->contentScrollWidth());
-                   }
-                   double scrollW = contentW + box.padding.left + box.padding.right;
-                   double w = std::max(scrollW, clientW);
-                   if (w > 0) return fromCssPixels(w);
-                   return fromCssPixels(borderBoxOf(st->el).width);
-               },
-               nullptr);
-    b.accessor("scrollHeight",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0);
-                   const auto& box = laidOutBox(st->el);
-                   double clientH = box.contentRect.height + box.padding.top + box.padding.bottom;
-                   // naturalHeight is the content height BEFORE min/max-height
-                   // clamping — the number a scroll container has to know to
-                   // scroll to the end of its content.
-                   double contentH = box.naturalHeight;
-                   if (auto* ta = st->el->textareaControl()) {
-                       contentH = std::max<double>(contentH, ta->contentScrollHeight());
-                   }
-                   double scrollH = contentH + box.padding.top + box.padding.bottom;
-                   double h = std::max(scrollH, clientH);
-                   if (h > 0) return fromCssPixels(h);
-                   return fromCssPixels(borderBoxOf(st->el).height);
-               },
-               nullptr);
+    b.accessorDirect("scrollWidth",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            const auto& box = laidOutBox(st->el);
+            double clientW = box.contentRect.width + box.padding.left + box.padding.right;
+            double contentW = box.naturalWidth;
+            if (auto* inp = st->el->inputControl()) {
+                contentW = std::max<double>(contentW, inp->contentScrollWidth());
+            }
+            double scrollW = contentW + box.padding.left + box.padding.right;
+            double w = std::max(scrollW, clientW);
+            if (w > 0) return fromCssPixels(w).rawBits();
+            return fromCssPixels(borderBoxOf(st->el).width).rawBits();
+        });
+    b.accessorDirect("scrollHeight",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
+            const auto& box = laidOutBox(st->el);
+            double clientH = box.contentRect.height + box.padding.top + box.padding.bottom;
+            double contentH = box.naturalHeight;
+            if (auto* ta = st->el->textareaControl()) {
+                contentH = std::max<double>(contentH, ta->contentScrollHeight());
+            }
+            double scrollH = contentH + box.padding.top + box.padding.bottom;
+            double h = std::max(scrollH, clientH);
+            if (h > 0) return fromCssPixels(h).rawBits();
+            return fromCssPixels(borderBoxOf(st->el).height).rawBits();
+        });
 
     b.accessor("scrollTop",
                [](Value self_, std::span<const Value>) {

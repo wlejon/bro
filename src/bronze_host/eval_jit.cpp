@@ -582,6 +582,7 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     // is never published, so running the same driver twice runs it twice.
     opts.moduleRegistry = true;
     opts.publishTopLevel = true;
+    opts.livesForProcess = true;
     configureCodeCache(opts);
 
     // The script's last statement records that it RAN to its end. A script

@@ -18,6 +18,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
+#include "embed/embed_bind.h"
 #include "bronze_host/host_web_globals.h"
 
 #include <chrono>
@@ -96,6 +97,8 @@ void clearOfType(Timing& t, const std::string& type, const std::string* name) {
     }
 }
 
+double perfNowFast() noexcept { return hostClockMs(); }
+
 }  // namespace
 
 Value makePerformanceValue() {
@@ -104,10 +107,9 @@ Value makePerformanceValue() {
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count()) / 1000.0;
 
-    ObjectBuilder b;
-    b.def("now", 0, [](Value, std::span<const Value>) {
-        return ev::fromDouble(hostClockMs());
-    });
+    ObjectBuilder b(ev::bindNamespace(ev::createObject(), "performance")
+                        .fn<&perfNowFast>("now")
+                        .get());
     b.set("timeOrigin", ev::fromDouble(timing->timeOrigin));
 
     // mark(name, {startTime?, detail?}) -> the entry

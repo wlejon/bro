@@ -441,76 +441,81 @@ void installNodeTree(ObjectBuilder& b) {
         return hostNodeValue(node);
     });
 
-    b.accessor("parentNode",
-               [](Value self_, std::span<const Value>) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st) return ev::undefined();
-                   if (st->node && hostIsDocumentChild(st->node)) return hostDocumentObject(st->node->document());
-                   return st->node ? hostNodeValue(st->node->parentNode())
-                                   : ev::null();
-               },
-               nullptr);
+    b.accessorDirect("parentNode",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (st->node && hostIsDocumentChild(st->node))
+                return hostDocumentObject(st->node->document()).rawBits();
+            return (st->node ? hostNodeValue(st->node->parentNode()) : ev::null()).rawBits();
+        });
 
-    b.accessor("parentElement", [](Value self_, std::span<const Value>) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->node) return ev::null();
-        dom::Element* p = st->node->parentElement();
-        return p ? hostElementValue(p) : ev::null();
-    }, nullptr);
+    b.accessorDirect("parentElement",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            dom::Element* p = st->node->parentElement();
+            return (p ? hostElementValue(p) : ev::null()).rawBits();
+        });
 
     // The document's base URL (its <base href>, else its URL), for every node.
-    b.accessor("baseURI", [](Value self_, std::span<const Value>) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        dom::Document* doc = st && st->node ? st->node->document() : nullptr;
-        return ev::fromUtf8(documentBaseUrl(doc ? doc : currentHostDocument()));
-    }, nullptr);
+    b.accessorDirect("baseURI",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            dom::Document* doc = st && st->node ? st->node->document() : nullptr;
+            return ev::fromUtf8(documentBaseUrl(doc ? doc : currentHostDocument())).rawBits();
+        });
 
-    b.accessor("ownerDocument",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st || !st->node) return ev::null();
-                   if (dom::Document* doc = st->node->document()) return hostDocumentObject(doc);
-                   ev::GlobalValue g = ev::globalValue("document");
-                   return g.found ? g.value : ev::null();
-               },
-               nullptr);
+    b.accessorDirect("ownerDocument",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            if (dom::Document* doc = st->node->document()) return hostDocumentObject(doc).rawBits();
+            ev::GlobalValue g = ev::globalValue("document");
+            return (g.found ? g.value : ev::null()).rawBits();
+        });
 
-    auto defEdge = [&b](const char* name, bool first) {
-        b.accessor(name,
-                   [first](Value self_, std::span<const Value>) {
-                       HostNodeState* st = hostNodeStateOfValue(self_);
-                       if (!st || !st->node) return ev::null();
-                       const std::vector<dom::Node*>& kids = st->node->childNodes();
-                       if (kids.empty()) return ev::null();
-                       return hostNodeValue(first ? kids.front() : kids.back());
-                   },
-                   nullptr);
-    };
-    defEdge("firstChild", true);
-    defEdge("lastChild", false);
+    b.accessorDirect("firstChild",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            const std::vector<dom::Node*>& kids = st->node->childNodes();
+            return (kids.empty() ? ev::null() : hostNodeValue(kids.front())).rawBits();
+        });
+    b.accessorDirect("lastChild",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            const std::vector<dom::Node*>& kids = st->node->childNodes();
+            return (kids.empty() ? ev::null() : hostNodeValue(kids.back())).rawBits();
+        });
 
-    auto defSibling = [&b](const char* name, int dir) {
-        b.accessor(name,
-                   [dir](Value self_, std::span<const Value>) {
-                       HostNodeState* st = hostNodeStateOfValue(self_);
-                       if (!st || !st->node) return ev::null();
-                       dom::Node* parent = st->node->parentNode();
-                       std::vector<dom::Node*> top;
-                       if (!parent && hostIsDocumentChild(st->node)) top = hostDocumentChildren(st->node->document());
-                       else if (!parent) return ev::null();
-                       const std::vector<dom::Node*>& kids = parent ? parent->childNodes() : top;
-                       auto it = std::find(kids.begin(), kids.end(), st->node);
-                       if (it == kids.end()) return ev::null();
-                       long long want =
-                           static_cast<long long>(it - kids.begin()) + dir;
-                       if (want < 0 || want >= static_cast<long long>(kids.size()))
-                           return ev::null();
-                       return hostNodeValue(kids[static_cast<size_t>(want)]);
-                   },
-                   nullptr);
-    };
-    defSibling("nextSibling", +1);
-    defSibling("previousSibling", -1);
+    b.accessorDirect("nextSibling",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            dom::Node* parent = st->node->parentNode();
+            std::vector<dom::Node*> top;
+            if (!parent && hostIsDocumentChild(st->node)) top = hostDocumentChildren(st->node->document());
+            else if (!parent) return ev::null().rawBits();
+            const std::vector<dom::Node*>& kids = parent ? parent->childNodes() : top;
+            auto it = std::find(kids.begin(), kids.end(), st->node);
+            if (it == kids.end() || it + 1 == kids.end()) return ev::null().rawBits();
+            return hostNodeValue(*(it + 1)).rawBits();
+        });
+    b.accessorDirect("previousSibling",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            dom::Node* parent = st->node->parentNode();
+            std::vector<dom::Node*> top;
+            if (!parent && hostIsDocumentChild(st->node)) top = hostDocumentChildren(st->node->document());
+            else if (!parent) return ev::null().rawBits();
+            const std::vector<dom::Node*>& kids = parent ? parent->childNodes() : top;
+            auto it = std::find(kids.begin(), kids.end(), st->node);
+            if (it == kids.end() || it == kids.begin()) return ev::null().rawBits();
+            return hostNodeValue(*(it - 1)).rawBits();
+        });
 }
 
 // ---------------------------------------------------------------------------

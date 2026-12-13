@@ -50,25 +50,45 @@ const char* nodeTypeName(scene::SceneNode* n) {
 
 template <auto GetMesh, auto SetMesh, auto GetInst, auto SetInst>
 void bindMeshBoolProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name) {
-    sn.rawProp(name,
-        [](Value self, std::span<const Value>) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (n && n->type() == scene::SceneNode::Type::Mesh)
-                return ev::fromBool((static_cast<scene::MeshNode*>(n)->*GetMesh)());
-            if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
-                return ev::fromBool((static_cast<scene::InstancedMeshNode*>(n)->*GetInst)());
-            return ev::fromBool(false);
-        },
-        [](Value self, std::span<const Value> args) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (!n) return ev::undefined();
-            bool v = !args.empty() && ev::toBool(args[0]);
-            if (n->type() == scene::SceneNode::Type::Mesh)
-                (static_cast<scene::MeshNode*>(n)->*SetMesh)(v);
-            else if (n->type() == scene::SceneNode::Type::InstancedMesh)
-                (static_cast<scene::InstancedMeshNode*>(n)->*SetInst)(v);
-            return ev::undefined();
-        });
+    sn.prop<&HostSceneNodeCell::getMeshBoolProp<GetMesh, GetInst>,
+            &HostSceneNodeCell::setMeshBoolProp<SetMesh, SetInst>>(name);
+}
+
+// Stack-only reader for small numeric arrays/typed-arrays (e.g. mat4 / rgba) to avoid heap churn.
+bool readFixedFloats(Value v, float* out, size_t maxCount, size_t& outCount) {
+    outCount = 0;
+    if (auto ta = ev::typedArrayInfo(v); ta.data) {
+        size_t n = std::min<size_t>(ta.elementCount, maxCount);
+        if (ta.elementKind == ev::elements::Float32) {
+            std::memcpy(out, ta.data, n * sizeof(float));
+        } else if (ta.elementKind == ev::elements::Float64) {
+            const auto* p = reinterpret_cast<const double*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<float>(p[i]);
+        } else if (ta.elementKind == ev::elements::Int32) {
+            const auto* p = reinterpret_cast<const int32_t*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<float>(p[i]);
+        } else if (ta.elementKind == ev::elements::Uint32) {
+            const auto* p = reinterpret_cast<const uint32_t*>(ta.data);
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<float>(p[i]);
+        } else if (ta.elementKind == ev::elements::Uint8 || ta.elementKind == ev::elements::Uint8Clamped) {
+            for (size_t i = 0; i < n; ++i) out[i] = static_cast<float>(ta.data[i]);
+        } else {
+            for (size_t i = 0; i < n; ++i) out[i] = 0.0f;
+        }
+        outCount = n;
+        return true;
+    }
+    if (!ev::isObject(v)) return false;
+    const ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    size_t n = std::min(static_cast<size_t>(std::max(0, satCast<int32_t>(ev::toDouble(lenV)))), maxCount);
+    for (size_t i = 0; i < n; ++i) {
+        Value el = ev::getElement(arr.get(), static_cast<uint32_t>(i));
+        out[i] = ev::isNumber(el) ? static_cast<float>(ev::toDouble(el)) : 0.0f;
+    }
+    outCount = n;
+    return true;
 }
 
 template <auto GetMesh, auto SetMesh, auto GetInst, auto SetInst>
@@ -355,9 +375,10 @@ Value nodeSetInstanceTransform(Value self, std::span<const Value> args) {
         return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceTransform: matrix is required");
     auto* n = unwrapSceneNode(self);
     int32_t index = satCast<int32_t>(ev::toDouble(args[0]));
-    std::vector<double> mat;
+    float mat[16];
+    size_t count = 0;
     if (n && n->type() == scene::SceneNode::Type::InstancedMesh && index >= 0 &&
-        readSceneDoubles(args[1], mat) && mat.size() >= 16) {
+        readFixedFloats(args[1], mat, 16, count) && count >= 16) {
         auto* im = static_cast<scene::InstancedMeshNode*>(n);
         size_t idx = static_cast<size_t>(index);
         if (idx < im->instanceCount()) {
@@ -366,12 +387,12 @@ Value nodeSetInstanceTransform(Value self, std::span<const Value> args) {
                 std::memset(rec, 0, sizeof(rec));
                 rec[12] = rec[13] = rec[14] = rec[15] = 1.0f;
             }
-            rec[0] = static_cast<float>(mat[0]);  rec[1] = static_cast<float>(mat[4]);
-            rec[2] = static_cast<float>(mat[8]);  rec[3] = static_cast<float>(mat[12]);
-            rec[4] = static_cast<float>(mat[1]);  rec[5] = static_cast<float>(mat[5]);
-            rec[6] = static_cast<float>(mat[9]);  rec[7] = static_cast<float>(mat[13]);
-            rec[8] = static_cast<float>(mat[2]);  rec[9] = static_cast<float>(mat[6]);
-            rec[10] = static_cast<float>(mat[10]); rec[11] = static_cast<float>(mat[14]);
+            rec[0] = mat[0];  rec[1] = mat[4];
+            rec[2] = mat[8];  rec[3] = mat[12];
+            rec[4] = mat[1];  rec[5] = mat[5];
+            rec[6] = mat[9];  rec[7] = mat[13];
+            rec[8] = mat[2];  rec[9] = mat[6];
+            rec[10] = mat[10]; rec[11] = mat[14];
             im->updateInstance(idx, rec);
         }
     }
@@ -385,9 +406,10 @@ Value nodeSetInstanceColor(Value self, std::span<const Value> args) {
         return ev::throwTypeError("bro.scene.SceneNode.prototype.setInstanceColor: color is required");
     auto* n = unwrapSceneNode(self);
     int32_t index = satCast<int32_t>(ev::toDouble(args[0]));
-    std::vector<double> color;
+    float color[4];
+    size_t count = 0;
     if (n && n->type() == scene::SceneNode::Type::InstancedMesh && index >= 0 &&
-        readSceneDoubles(args[1], color) && color.size() >= 3) {
+        readFixedFloats(args[1], color, 4, count) && count >= 3) {
         auto* im = static_cast<scene::InstancedMeshNode*>(n);
         size_t idx = static_cast<size_t>(index);
         if (idx < im->instanceCount()) {
@@ -399,10 +421,10 @@ Value nodeSetInstanceColor(Value self, std::span<const Value> args) {
                 std::memset(rec, 0, sizeof(rec));
                 rec[0] = rec[5] = rec[10] = 1.0f;
             }
-            rec[12] = static_cast<float>(color[0]);
-            rec[13] = static_cast<float>(color[1]);
-            rec[14] = static_cast<float>(color[2]);
-            rec[15] = (color.size() >= 4) ? static_cast<float>(color[3]) : 1.0f;
+            rec[12] = color[0];
+            rec[13] = color[1];
+            rec[14] = color[2];
+            rec[15] = (count >= 4) ? color[3] : 1.0f;
             im->updateInstance(idx, rec);
         }
     }
@@ -627,43 +649,8 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                      &scene::InstancedMeshNode::restless, &scene::InstancedMeshNode::setRestless>(sn, "restless");
     bindMeshBoolProp<&scene::MeshNode::receivesShadow, &scene::MeshNode::setReceivesShadow,
                      &scene::InstancedMeshNode::receivesShadow, &scene::InstancedMeshNode::setReceivesShadow>(sn, "receivesShadow");
-    sn.rawProp("followInstances",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* n = unwrapSceneNode(self);
-            return ev::fromBool(n && n->type() == scene::SceneNode::Type::InstancedMesh &&
-                                static_cast<scene::InstancedMeshNode*>(n)->followInstances());
-        },
-        [](Value self, std::span<const Value> args) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
-                static_cast<scene::InstancedMeshNode*>(n)->setFollowInstances(!args.empty() && ev::toBool(args[0]));
-            return ev::undefined();
-        });
-
-    sn.rawProp("castsShadow",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (!n) return ev::fromBool(false);
-            if (n->type() == scene::SceneNode::Type::Light)
-                return ev::fromBool(static_cast<scene::LightNode*>(n)->castsShadow());
-            if (n->type() == scene::SceneNode::Type::Mesh)
-                return ev::fromBool(static_cast<scene::MeshNode*>(n)->castsShadow());
-            if (n->type() == scene::SceneNode::Type::InstancedMesh)
-                return ev::fromBool(static_cast<scene::InstancedMeshNode*>(n)->castsShadow());
-            return ev::fromBool(false);
-        },
-        [](Value self, std::span<const Value> args) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (!n) return ev::undefined();
-            bool v = !args.empty() && ev::toBool(args[0]);
-            if (n->type() == scene::SceneNode::Type::Light)
-                static_cast<scene::LightNode*>(n)->setCastsShadow(v);
-            else if (n->type() == scene::SceneNode::Type::Mesh)
-                static_cast<scene::MeshNode*>(n)->setCastsShadow(v);
-            else if (n->type() == scene::SceneNode::Type::InstancedMesh)
-                static_cast<scene::InstancedMeshNode*>(n)->setCastsShadow(v);
-            return ev::undefined();
-        });
+    sn.prop<&HostSceneNodeCell::getFollowInstances, &HostSceneNodeCell::setFollowInstances>("followInstances");
+    sn.prop<&HostSceneNodeCell::getCastsShadow, &HostSceneNodeCell::setCastsShadow>("castsShadow");
     sn.rawProp("shadowRange",
         [](Value self, std::span<const Value>) -> Value {
             auto* n = unwrapSceneNode(self);
@@ -693,36 +680,13 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     bindMeshFloatProp<&scene::MeshNode::cullMargin, &scene::MeshNode::setCullMargin,
                       &scene::InstancedMeshNode::cullMargin, &scene::InstancedMeshNode::setCullMargin>(sn, "cullMargin");
 
-    sn.rawProp("drawOrder",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* n = unwrapSceneNode(self);
-            return ev::fromDouble(n ? static_cast<int32_t>(n->drawOrder()) : 0);
-        },
-        [](Value self, std::span<const Value> args) -> Value {
-            auto* n = unwrapSceneNode(self);
-            if (!n || args.empty()) return ev::undefined();
-            int32_t v = satCast<int32_t>(ev::toDouble(args[0]));
-            n->setDrawOrder(static_cast<uint8_t>(std::clamp(v, 0, 255)));
-            return ev::undefined();
-        });
+    sn.prop<&HostSceneNodeCell::getDrawOrderNum, &HostSceneNodeCell::setDrawOrderNum>("drawOrder");
 
     sn.rawMethod("setMaterial", 1, nodeSetMaterial);
     sn.rawMethod("setLodMeshes", 1, nodeSetLodMeshes);
     sn.rawMethod("updateMesh", 2, nodeUpdateMesh);
-    sn.rawProp("lodCount", [](Value self, std::span<const Value>) -> Value {
-        auto* n = unwrapSceneNode(self);
-        if (!n) return ev::fromDouble(0);
-        if (n->type() == scene::SceneNode::Type::Mesh)
-            return ev::fromDouble(static_cast<scene::MeshNode*>(n)->lodCount());
-        if (n->type() == scene::SceneNode::Type::InstancedMesh)
-            return ev::fromDouble(static_cast<scene::InstancedMeshNode*>(n)->lodCount());
-        return ev::fromDouble(0);
-    });
-    sn.rawProp("lodLevel", [](Value self, std::span<const Value>) -> Value {
-        auto* n = unwrapSceneNode(self);
-        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::Mesh)
-                                  ? static_cast<scene::MeshNode*>(n)->selectedLod() : 0);
-    });
+    sn.prop<&HostSceneNodeCell::getLodCountNum>("lodCount");
+    sn.prop<&HostSceneNodeCell::getLodLevelNum>("lodLevel");
 
     sn.rawMethod("setVisibilityRange", 3, [](Value self, std::span<const Value> args) -> Value {
         if (auto* n = unwrapSceneNode(self)) {
@@ -769,12 +733,29 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setInstances", 1, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
         if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
+            auto* im = static_cast<scene::InstancedMeshNode*>(n);
+            if (!args.empty()) {
+                if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float32) {
+                    const auto* ptr = reinterpret_cast<const float*>(ta.data);
+                    const size_t cnt = ta.elementCount;
+                    if (cnt == 0) {
+                        float none = 0.0f;
+                        im->setInstances(&none, 0);
+                    } else if (cnt % 16 == 0) {
+                        im->setInstances(ptr, cnt / 16);
+                    } else if (cnt % 9 == 0) {
+                        im->setInstancesFromPosQuatScale(ptr, cnt / 9);
+                    } else {
+                        im->setInstances(ptr, cnt / 16);
+                    }
+                    return self;
+                }
+            }
             std::vector<float> f32;
             if (!args.empty()) {
                 if (ev::isNumber(args[0])) f32.push_back(static_cast<float>(ev::toDouble(args[0])));
                 else readFloatVector(args[0], f32);
             }
-            auto* im = static_cast<scene::InstancedMeshNode*>(n);
             if (f32.empty()) {
                 float none = 0.0f;
                 im->setInstances(&none, 0);
@@ -790,19 +771,22 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     });
     sn.rawMethod("setInstancesFromTransforms", 1, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
-        std::vector<float> f32;
-        if (n && n->type() == scene::SceneNode::Type::InstancedMesh && !args.empty() &&
-            readFloatVector(args[0], f32) && f32.size() >= 9) {
-            static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+        if (n && n->type() == scene::SceneNode::Type::InstancedMesh && !args.empty()) {
+            if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float32) {
+                if (ta.elementCount >= 9) {
+                    static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(
+                        reinterpret_cast<const float*>(ta.data), ta.elementCount / 9);
+                }
+                return self;
+            }
+            std::vector<float> f32;
+            if (readFloatVector(args[0], f32) && f32.size() >= 9) {
+                static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
+            }
         }
         return self;
     });
-    sn.rawProp("instanceCount", [](Value self, std::span<const Value>) -> Value {
-        auto* n = unwrapSceneNode(self);
-        return ev::fromDouble((n && n->type() == scene::SceneNode::Type::InstancedMesh)
-                                  ? static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->instanceCount())
-                                  : 0.0);
-    });
+    sn.prop<&HostSceneNodeCell::getInstanceCountNum>("instanceCount");
 }
 
 }  // namespace bro::bronze_host

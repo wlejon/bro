@@ -116,6 +116,71 @@ struct HostSceneNodeCell {
     void setScaleX(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.x = static_cast<float>(v); n->setScale(s); } }
     void setScaleY(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.y = static_cast<float>(v); n->setScale(s); } }
     void setScaleZ(double v) noexcept { if (auto* n = node(); n && std::isfinite(v)) { auto s = n->scale(); s.z = static_cast<float>(v); n->setScale(s); } }
+
+    double getDrawOrderNum() const noexcept { auto* n = node(); return n ? static_cast<double>(n->drawOrder()) : 0.0; }
+    void setDrawOrderNum(double v) noexcept {
+        if (auto* n = node()) {
+            int32_t iv = satCast<int32_t>(v);
+            n->setDrawOrder(static_cast<uint8_t>(std::clamp(iv, 0, 255)));
+        }
+    }
+    double getLodCountNum() const noexcept {
+        auto* n = node();
+        if (!n) return 0.0;
+        if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<double>(static_cast<scene::MeshNode*>(n)->lodCount());
+        if (n->type() == scene::SceneNode::Type::InstancedMesh) return static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->lodCount());
+        return 0.0;
+    }
+    double getLodLevelNum() const noexcept {
+        auto* n = node();
+        return (n && n->type() == scene::SceneNode::Type::Mesh) ? static_cast<double>(static_cast<scene::MeshNode*>(n)->selectedLod()) : 0.0;
+    }
+    double getInstanceCountNum() const noexcept {
+        auto* n = node();
+        return (n && n->type() == scene::SceneNode::Type::InstancedMesh)
+                   ? static_cast<double>(static_cast<scene::InstancedMeshNode*>(n)->instanceCount())
+                   : 0.0;
+    }
+    bool getFollowInstances() const noexcept {
+        auto* n = node();
+        return n && n->type() == scene::SceneNode::Type::InstancedMesh &&
+               static_cast<scene::InstancedMeshNode*>(n)->followInstances();
+    }
+    void setFollowInstances(bool v) noexcept {
+        if (auto* n = node(); n && n->type() == scene::SceneNode::Type::InstancedMesh)
+            static_cast<scene::InstancedMeshNode*>(n)->setFollowInstances(v);
+    }
+    bool getCastsShadow() const noexcept {
+        auto* n = node();
+        if (!n) return false;
+        if (n->type() == scene::SceneNode::Type::Light) return static_cast<scene::LightNode*>(n)->castsShadow();
+        if (n->type() == scene::SceneNode::Type::Mesh) return static_cast<scene::MeshNode*>(n)->castsShadow();
+        if (n->type() == scene::SceneNode::Type::InstancedMesh) return static_cast<scene::InstancedMeshNode*>(n)->castsShadow();
+        return false;
+    }
+    void setCastsShadow(bool v) noexcept {
+        auto* n = node();
+        if (!n) return;
+        if (n->type() == scene::SceneNode::Type::Light) static_cast<scene::LightNode*>(n)->setCastsShadow(v);
+        else if (n->type() == scene::SceneNode::Type::Mesh) static_cast<scene::MeshNode*>(n)->setCastsShadow(v);
+        else if (n->type() == scene::SceneNode::Type::InstancedMesh) static_cast<scene::InstancedMeshNode*>(n)->setCastsShadow(v);
+    }
+
+    template <auto GetMesh, auto GetInst>
+    bool getMeshBoolProp() const noexcept {
+        auto* n = node();
+        if (!n) return false;
+        if (n->type() == scene::SceneNode::Type::Mesh) return (static_cast<scene::MeshNode*>(n)->*GetMesh)();
+        if (n->type() == scene::SceneNode::Type::InstancedMesh) return (static_cast<scene::InstancedMeshNode*>(n)->*GetInst)();
+        return false;
+    }
+    template <auto SetMesh, auto SetInst>
+    void setMeshBoolProp(bool v) noexcept {
+        auto* n = node();
+        if (!n) return;
+        if (n->type() == scene::SceneNode::Type::Mesh) (static_cast<scene::MeshNode*>(n)->*SetMesh)(v);
+        else if (n->type() == scene::SceneNode::Type::InstancedMesh) (static_cast<scene::InstancedMeshNode*>(n)->*SetInst)(v);
+    }
 };
 
 struct HostTerrainCell {

@@ -424,34 +424,34 @@ void decorateElementProto(ObjectBuilder& b) {
                },
                nullptr);
 
-    b.accessor("id",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   return ev::fromUtf8(st->el ? st->el->id() : std::string());
-               },
-               [](Value self_, std::span<const Value> a) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   Value v = argAt(a, 0);
-                   if (st->el && !ev::isObject(v))
-                       st->el->setId(ev::isUndefined(v) ? "" : ev::toUtf8(v));
-                   return ev::undefined();
-               });
-    b.accessor("className",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   return ev::fromUtf8(st->el ? st->el->className() : std::string());
-               },
-               [](Value self_, std::span<const Value> a) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   Value v = argAt(a, 0);
-                   if (st->el && !ev::isObject(v))
-                       st->el->setClassName(ev::isUndefined(v) ? "" : ev::toUtf8(v));
-                   return ev::undefined();
-               });
+    b.accessorDirect("id",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return ev::fromUtf8(st->el ? st->el->id() : std::string()).rawBits();
+        },
+        [](uint64_t, uint64_t selfBits, uint32_t argc, const uint64_t* argv) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            Value v = argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined();
+            if (st->el && !ev::isObject(v))
+                st->el->setId(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+            return ev::undefined().rawBits();
+        });
+    b.accessorDirect("className",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return ev::fromUtf8(st->el ? st->el->className() : std::string()).rawBits();
+        },
+        [](uint64_t, uint64_t selfBits, uint32_t argc, const uint64_t* argv) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            Value v = argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined();
+            if (st->el && !ev::isObject(v))
+                st->el->setClassName(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+            return ev::undefined().rawBits();
+        });
     b.accessor("textContent",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = nodeStateOf(self_);
@@ -633,69 +633,64 @@ void decorateElementProto(ObjectBuilder& b) {
                    return hostChildrenCollection(nodeStateOf(self_));
                },
                nullptr);
-    b.accessor("childElementCount",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   return ev::fromDouble(
-                       st->el ? static_cast<double>(st->el->children().size()) : 0.0);
-               },
-               nullptr);
+    b.accessorDirect("childElementCount",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return ev::fromDouble(
+                st->el ? static_cast<double>(st->el->children().size()) : 0.0).rawBits();
+        });
 
     // A Document reached as some node's parent answers null: there is no
     // wrapper for it here — `document` is a global built by dom_globals.cpp,
     // not a registry entry — and null is what the web answers for
     // parentElement at the root anyway.
-    b.accessor("parentElement",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st) return ev::undefined();
-                   return st->el ? hostElementValue(st->el->parentElement())
-                                 : ev::null();
-               },
-               nullptr);
-    b.accessor("ownerDocument",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st || !st->node) return ev::null();
-                   if (dom::Document* doc = st->node->document()) {
-                       if (hostEngine() && doc == hostEngine()->document()) {
-                           ev::GlobalValue g = ev::globalValue("document");
-                           return g.found ? g.value : ev::null();
-                       }
-                       return hostDocumentValue(doc);
-                   }
-                   ev::GlobalValue g = ev::globalValue("document");
-                   return g.found ? g.value : ev::null();
-               },
-               nullptr);
+    b.accessorDirect("parentElement",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            return (st->el ? hostElementValue(st->el->parentElement())
+                           : ev::null()).rawBits();
+        });
+    b.accessorDirect("ownerDocument",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st || !st->node) return ev::null().rawBits();
+            if (dom::Document* doc = st->node->document()) {
+                if (hostEngine() && doc == hostEngine()->document()) {
+                    ev::GlobalValue g = ev::globalValue("document");
+                    return (g.found ? g.value : ev::null()).rawBits();
+                }
+                return hostDocumentValue(doc).rawBits();
+            }
+            ev::GlobalValue g = ev::globalValue("document");
+            return (g.found ? g.value : ev::null()).rawBits();
+        });
 
-    auto defEdge = [&b](const char* name, bool first) {
-        b.accessor(name,
-                   [first](Value self_, std::span<const Value>) {
-                       HostNodeState* st = nodeStateOf(self_);
-                       if (!st || !st->el) return ev::null();
-                       std::vector<dom::Element*> kids = st->el->children();
-                       if (kids.empty()) return ev::null();
-                       return hostElementValue(first ? kids.front() : kids.back());
-                   },
-                   nullptr);
-    };
-    defEdge("firstElementChild", true);
-    defEdge("lastElementChild", false);
-
-    auto defSibling = [&b](const char* name, int dir) {
-        b.accessor(name,
-                   [dir](Value self_, std::span<const Value>) {
-                       HostNodeState* st = nodeStateOf(self_);
-                       return st && st->el
-                                  ? hostElementValue(siblingOf(st->el, dir))
-                                  : ev::null();
-                   },
-                   nullptr);
-    };
-    defSibling("nextElementSibling", +1);
-    defSibling("previousElementSibling", -1);
+    b.accessorDirect("firstElementChild",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st || !st->el) return ev::null().rawBits();
+            std::vector<dom::Element*> kids = st->el->children();
+            return (kids.empty() ? ev::null() : hostElementValue(kids.front())).rawBits();
+        });
+    b.accessorDirect("lastElementChild",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            if (!st || !st->el) return ev::null().rawBits();
+            std::vector<dom::Element*> kids = st->el->children();
+            return (kids.empty() ? ev::null() : hostElementValue(kids.back())).rawBits();
+        });
+    b.accessorDirect("nextElementSibling",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            return (st && st->el ? hostElementValue(siblingOf(st->el, +1)) : ev::null()).rawBits();
+        });
+    b.accessorDirect("previousElementSibling",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
+            return (st && st->el ? hostElementValue(siblingOf(st->el, -1)) : ev::null()).rawBits();
+        });
 
     b.def("querySelector", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);

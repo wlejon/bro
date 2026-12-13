@@ -11,26 +11,26 @@ namespace bro::bronze_host {
 
 namespace {
 
-double timeScaleGet() {
+double timeScaleGet() noexcept {
     auto* eng = hostEngine();
     return eng ? eng->clock().scale() : 1.0;
 }
 
-void timeScaleSet(double v) {
+void timeScaleSet(double v) noexcept {
     // EngineClock::setScale clamps to [0, 100] and ignores non-finite values (e.g. NaN).
     if (auto* eng = hostEngine()) eng->clock().setScale(v);
 }
 
-bool timePausedGet() {
+bool timePausedGet() noexcept {
     auto* eng = hostEngine();
     return eng && eng->clock().paused();
 }
 
-void timePausedSet(bool v) {
+void timePausedSet(bool v) noexcept {
     if (auto* eng = hostEngine()) eng->setTimePaused(v);
 }
 
-double timeNowGet() {
+double timeNowGet() noexcept {
     auto* eng = hostEngine();
     return eng ? eng->clock().now() : hostClockMs();
 }

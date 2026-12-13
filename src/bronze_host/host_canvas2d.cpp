@@ -565,14 +565,21 @@ void installCanvas2DContextClass() {
         auto* cs = cell->scene();
         if (!cs || a.empty()) return ev::undefined();
         std::vector<float> segs;
-        if (ev::isObject(a[0])) {
+        if (auto ta = ev::typedArrayInfo(a[0]); ta.data && ta.elementKind == ev::elements::Float32) {
+            if (ta.elementCount > kMaxHostListLength) {
+                return ev::throwRangeError("setLineDash: the segment list's length is not a valid list length");
+            }
+            const auto* p = reinterpret_cast<const float*>(ta.data);
+            segs.assign(p, p + ta.elementCount);
+        } else if (ev::isObject(a[0])) {
+            ev::Persistent segObj(a[0]);
             uint32_t len = 0;
-            if (!lengthWithin(ev::toDouble(ev::getProperty(a[0], "length")), kMaxHostListLength, len)) {
+            if (!lengthWithin(ev::toDouble(ev::getProperty(segObj.get(), "length")), kMaxHostListLength, len)) {
                 return ev::throwRangeError("setLineDash: the segment list's length is not a valid list length");
             }
             segs.reserve(len);
             for (uint32_t i = 0; i < len; ++i) {
-                segs.push_back(static_cast<float>(ev::toDouble(ev::getElement(a[0], i))));
+                segs.push_back(static_cast<float>(ev::toDouble(ev::getElement(segObj.get(), i))));
             }
         }
         cs->setLineDash(segs);

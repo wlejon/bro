@@ -3,6 +3,7 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "embed/embed_bind.h"
 
 #include <bromath/spatial_hash.h>
 #include <bromath/rng.h>
@@ -23,6 +24,16 @@ namespace {
 struct HostSpatialHash3D {
     bromath::SpatialHash3D sh;
     explicit HostSpatialHash3D(float cs) : sh(cs) {}
+    double cellSizeGet() const noexcept { return sh.cellSize(); }
+    double sizeGet() const noexcept { return static_cast<double>(sh.size()); }
+    double maxRadiusGet() const noexcept { return sh.maxRadius(); }
+    int32_t nearestFast(std::optional<double> x, std::optional<double> y,
+                        std::optional<double> z, std::optional<double> maxR) const noexcept {
+        return sh.nearest({static_cast<float>(x.value_or(0.0)),
+                           static_cast<float>(y.value_or(0.0)),
+                           static_cast<float>(z.value_or(0.0))},
+                          static_cast<float>(maxR.value_or(std::numeric_limits<double>::infinity())));
+    }
 };
 
 static HostClass g_spatialHashClass;
@@ -52,21 +63,6 @@ static int32_t spatialHashId(Value v, const char* method) {
 }
 
 static void decorateSpatialHashProto(ObjectBuilder& proto) {
-    proto.accessor("cellSize", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = getSpatialHash(thisVal);
-        return h ? ev::fromDouble(h->sh.cellSize()) : ev::fromDouble(1.0);
-    }, nullptr);
-
-    proto.accessor("size", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = getSpatialHash(thisVal);
-        return h ? ev::fromDouble(h->sh.size()) : ev::fromDouble(0.0);
-    }, nullptr);
-
-    proto.accessor("maxRadius", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = getSpatialHash(thisVal);
-        return h ? ev::fromDouble(h->sh.maxRadius()) : ev::fromDouble(0.0);
-    }, nullptr);
-
     proto.def("reset", 1, [](Value thisVal, std::span<const Value> a) -> Value {
         auto* h = getSpatialHash(thisVal);
         if (!h) return ev::throwTypeError("SpatialHash3D.reset: invalid this");
@@ -148,17 +144,6 @@ static void decorateSpatialHashProto(ObjectBuilder& proto) {
             return ev::fromDouble(ids[i]);
         });
     });
-
-    proto.def("nearest", 4, [](Value thisVal, std::span<const Value> a) -> Value {
-        auto* h = getSpatialHash(thisVal);
-        if (!h) return ev::throwTypeError("SpatialHash3D.nearest: invalid this");
-        float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float z = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-        float maxRadius = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : std::numeric_limits<float>::infinity();
-        int32_t id = h->sh.nearest({x, y, z}, maxRadius);
-        return ev::fromDouble(id);
-    });
 }
 
 // ============================================================================
@@ -167,6 +152,19 @@ static void decorateSpatialHashProto(ObjectBuilder& proto) {
 struct HostRng {
     uint64_t state = 0;
     explicit HostRng(uint64_t s) : state(s) {}
+    double float01Fast() noexcept { return bromath::randFloat01(state); }
+    double signedFast() noexcept { return bromath::randSigned(state); }
+    double rangeFast(std::optional<double> lo, std::optional<double> hi) noexcept {
+        return bromath::randRange(state, static_cast<float>(lo.value_or(0.0)),
+                                  static_cast<float>(hi.value_or(1.0)));
+    }
+    int32_t intFast(std::optional<double> lo, std::optional<double> hi) noexcept {
+        return bromath::randInt(state, satCast<int>(lo.value_or(0.0)), satCast<int>(hi.value_or(0.0)));
+    }
+    double uint32Fast() noexcept {
+        return static_cast<double>(static_cast<uint32_t>(bromath::splitmix64(state) >> 32));
+    }
+    double normalFast() noexcept { return bromath::randNormal(state); }
 };
 
 static HostClass g_rngClass;
@@ -190,43 +188,6 @@ static void decorateRngProto(ObjectBuilder& proto) {
         uint64_t seed = (!a.empty() && ev::isNumber(a[0])) ? satCast<uint64_t>(ev::toDouble(a[0])) : 0;
         r->state = seed;
         return thisVal;
-    });
-
-    proto.def("float01", 0, [](Value thisVal, std::span<const Value>) -> Value {
-        auto* r = getRng(thisVal);
-        return r ? ev::fromDouble(bromath::randFloat01(r->state)) : ev::fromDouble(0.0);
-    });
-
-    proto.def("signed", 0, [](Value thisVal, std::span<const Value>) -> Value {
-        auto* r = getRng(thisVal);
-        return r ? ev::fromDouble(bromath::randSigned(r->state)) : ev::fromDouble(0.0);
-    });
-
-    proto.def("range", 2, [](Value thisVal, std::span<const Value> a) -> Value {
-        auto* r = getRng(thisVal);
-        if (!r) return ev::fromDouble(0.0);
-        float lo = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float hi = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 1.0f;
-        return ev::fromDouble(bromath::randRange(r->state, lo, hi));
-    });
-
-    proto.def("int", 2, [](Value thisVal, std::span<const Value> a) -> Value {
-        auto* r = getRng(thisVal);
-        if (!r) return ev::fromDouble(0);
-        int lo = a.size() > 0 ? satCast<int>(ev::toDouble(a[0])) : 0;
-        int hi = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        return ev::fromDouble(bromath::randInt(r->state, lo, hi));
-    });
-
-    proto.def("uint32", 0, [](Value thisVal, std::span<const Value>) -> Value {
-        auto* r = getRng(thisVal);
-        if (!r) return ev::fromDouble(0.0);
-        return ev::fromDouble(static_cast<double>(static_cast<uint32_t>(bromath::splitmix64(r->state) >> 32)));
-    });
-
-    proto.def("normal", 0, [](Value thisVal, std::span<const Value>) -> Value {
-        auto* r = getRng(thisVal);
-        return r ? ev::fromDouble(bromath::randNormal(r->state)) : ev::fromDouble(0.0);
     });
 
     proto.def("gaussian2D", 1, [](Value thisVal, std::span<const Value> a) -> Value {
@@ -274,6 +235,13 @@ static void decorateRngProto(ObjectBuilder& proto) {
 // ============================================================================
 struct HostSmoother {
     bromath::Smoother s;
+    double currentGet() const noexcept { return s.current; }
+    double targetGet() const noexcept { return s.target; }
+    double coeffGet() const noexcept { return s.coeff; }
+    double tickFast() noexcept { return bromath::smootherTick(s); }
+    double tickNFast(std::optional<double> n) noexcept {
+        return bromath::smootherTickN(s, satCast<int>(n.value_or(1.0)));
+    }
 };
 
 static HostClass g_smootherClass;
@@ -293,21 +261,6 @@ static Value smootherCtor(Value, std::span<const Value> a) {
 }
 
 static void decorateSmootherProto(ObjectBuilder& proto) {
-    proto.accessor("current", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* sm = getSmoother(thisVal);
-        return sm ? ev::fromDouble(sm->s.current) : ev::fromDouble(0.0);
-    }, nullptr);
-
-    proto.accessor("target", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* sm = getSmoother(thisVal);
-        return sm ? ev::fromDouble(sm->s.target) : ev::fromDouble(0.0);
-    }, nullptr);
-
-    proto.accessor("coeff", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* sm = getSmoother(thisVal);
-        return sm ? ev::fromDouble(sm->s.coeff) : ev::fromDouble(0.0);
-    }, nullptr);
-
     proto.def("setTime", 2, [](Value thisVal, std::span<const Value> a) -> Value {
         auto* sm = getSmoother(thisVal);
         if (!sm) return ev::throwTypeError("Smoother.setTime: invalid this");
@@ -334,26 +287,40 @@ static void decorateSmootherProto(ObjectBuilder& proto) {
         bromath::smootherTarget(sm->s, t);
         return thisVal;
     });
-
-    proto.def("tick", 0, [](Value thisVal, std::span<const Value>) -> Value {
-        auto* sm = getSmoother(thisVal);
-        return sm ? ev::fromDouble(bromath::smootherTick(sm->s)) : ev::fromDouble(0.0);
-    });
-
-    proto.def("tickN", 1, [](Value thisVal, std::span<const Value> a) -> Value {
-        auto* sm = getSmoother(thisVal);
-        if (!sm) return ev::fromDouble(0.0);
-        int n = !a.empty() ? satCast<int>(ev::toDouble(a[0])) : 1;
-        return ev::fromDouble(bromath::smootherTickN(sm->s, n));
-    });
 }
 
 } // namespace
 
 void installMathGlobals() {
-    g_spatialHashClass.install("SpatialHash3D", 1, spatialHashCtor, decorateSpatialHashProto);
-    g_rngClass.install("Rng", 1, rngCtor, decorateRngProto);
-    g_smootherClass.install("Smoother", 2, smootherCtor, decorateSmootherProto);
+    ev::bindClass<HostSpatialHash3D, &g_spatialHashClass>(g_spatialHashClass, "SpatialHash3D")
+        .rawCtor(1, spatialHashCtor)
+        .prop<&HostSpatialHash3D::cellSizeGet>("cellSize")
+        .prop<&HostSpatialHash3D::sizeGet>("size")
+        .prop<&HostSpatialHash3D::maxRadiusGet>("maxRadius")
+        .method<&HostSpatialHash3D::nearestFast>("nearest", 4)
+        .decorate(decorateSpatialHashProto)
+        .install();
+
+    ev::bindClass<HostRng, &g_rngClass>(g_rngClass, "Rng")
+        .rawCtor(1, rngCtor)
+        .method<&HostRng::float01Fast>("float01")
+        .method<&HostRng::signedFast>("signed")
+        .method<&HostRng::rangeFast>("range", 2)
+        .method<&HostRng::intFast>("int", 2)
+        .method<&HostRng::uint32Fast>("uint32")
+        .method<&HostRng::normalFast>("normal")
+        .decorate(decorateRngProto)
+        .install();
+
+    ev::bindClass<HostSmoother, &g_smootherClass>(g_smootherClass, "Smoother")
+        .rawCtor(2, smootherCtor)
+        .prop<&HostSmoother::currentGet>("current")
+        .prop<&HostSmoother::targetGet>("target")
+        .prop<&HostSmoother::coeffGet>("coeff")
+        .method<&HostSmoother::tickFast>("tick")
+        .method<&HostSmoother::tickNFast>("tickN", 1)
+        .decorate(decorateSmootherProto)
+        .install();
 }
 
 Value getSpatialHashConstructor() {

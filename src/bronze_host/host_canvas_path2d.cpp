@@ -8,6 +8,7 @@
 #include "bronze_host/host_canvas2d_paths.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
+#include "embed/embed_bind.h"
 #include <include/core/SkMatrix.h>
 #include <include/core/SkRect.h>
 #include <include/utils/SkParsePath.h>
@@ -25,7 +26,7 @@ void path2dDtor(void* p) {
 
 } // namespace
 
-void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, float endAngle, bool acw) {
+void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, float endAngle, bool acw) noexcept {
     float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
     float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
 
@@ -47,12 +48,12 @@ void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, f
     }
 }
 
-void HostCanvasPath2D::arcTo(float x1, float y1, float x2, float y2, float radius) {
+void HostCanvasPath2D::arcTo(float x1, float y1, float x2, float y2, float radius) noexcept {
     canvas::openedAt(builder, x1, y1).arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
 }
 
 void HostCanvasPath2D::ellipse(float cx, float cy, float rx, float ry, float rotation,
-                              float startAngle, float endAngle, bool acw) {
+                              float startAngle, float endAngle, bool acw) noexcept {
     float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
     float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
     float sweep = endDeg - startDeg;
@@ -79,7 +80,7 @@ void HostCanvasPath2D::ellipse(float cx, float cy, float rx, float ry, float rot
     builder.addPath(tmpPath);
 }
 
-void HostCanvasPath2D::rect(float x, float y, float w, float h) {
+void HostCanvasPath2D::rect(float x, float y, float w, float h) noexcept {
     builder.addRect(SkRect::MakeXYWH(x, y, w, h));
 }
 
@@ -112,8 +113,8 @@ Value makePath2DValue(const SkPath& path) {
 void installPath2DClass() {
     if (!firstInRealm(&g_path2DClass)) return;
 
-    g_path2DClass.install("Path2D", 0,
-        [](Value, std::span<const Value> a) -> Value {
+    ev::bindClass<HostCanvasPath2D, &g_path2DClass>(g_path2DClass, "Path2D")
+        .rawCtor(0, [](Value, std::span<const Value> a) -> Value {
             auto* p = new HostCanvasPath2D();
             if (!a.empty()) {
                 if (HostCanvasPath2D* other = hostCanvasPath2DOf(a[0])) {
@@ -127,106 +128,17 @@ void installPath2DClass() {
                 }
             }
             return g_path2DClass.make(p, path2dDtor);
-        },
-        [](ObjectBuilder& proto) {
-            proto.def("closePath", 0, [](Value self, std::span<const Value>) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) p->closePath();
-                return ev::undefined();
-            });
-
-            proto.def("moveTo", 2, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    p->moveTo(x, y);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("lineTo", 2, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    p->lineTo(x, y);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("quadraticCurveTo", 4, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float cpx = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float cpy = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float x   = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float y   = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    p->quadraticCurveTo(cpx, cpy, x, y);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("bezierCurveTo", 6, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float cp1x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float cp1y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float cp2x = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float cp2y = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    float x    = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 0.0f;
-                    float y    = a.size() > 5 ? static_cast<float>(ev::toDouble(a[5])) : 0.0f;
-                    p->bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("arc", 5, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x       = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y       = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float radius  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float startA  = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    float endA    = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 0.0f;
-                    bool acw      = a.size() > 5 ? ev::toBool(a[5]) : false;
-                    p->arc(x, y, radius, startA, endA, acw);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("arcTo", 5, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x1     = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y1     = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float x2     = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float y2     = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    float radius = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 0.0f;
-                    p->arcTo(x1, y1, x2, y2, radius);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("ellipse", 7, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x        = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y        = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float rx       = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float ry       = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    float rot      = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 0.0f;
-                    float startA   = a.size() > 5 ? static_cast<float>(ev::toDouble(a[5])) : 0.0f;
-                    float endA     = a.size() > 6 ? static_cast<float>(ev::toDouble(a[6])) : 0.0f;
-                    bool acw       = a.size() > 7 ? ev::toBool(a[7]) : false;
-                    p->ellipse(x, y, rx, ry, rot, startA, endA, acw);
-                }
-                return ev::undefined();
-            });
-
-            proto.def("rect", 4, [](Value self, std::span<const Value> a) -> Value {
-                if (auto* p = hostCanvasPath2DOf(self)) {
-                    float x = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-                    float y = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-                    float w = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 0.0f;
-                    float h = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-                    p->rect(x, y, w, h);
-                }
-                return ev::undefined();
-            });
-
+        })
+        .method<&HostCanvasPath2D::closePath>("closePath", 0)
+        .method<&HostCanvasPath2D::jsMoveTo>("moveTo", 2)
+        .method<&HostCanvasPath2D::jsLineTo>("lineTo", 2)
+        .method<&HostCanvasPath2D::jsQuadraticCurveTo>("quadraticCurveTo", 4)
+        .method<&HostCanvasPath2D::jsBezierCurveTo>("bezierCurveTo", 6)
+        .method<&HostCanvasPath2D::jsArc>("arc", 5)
+        .method<&HostCanvasPath2D::jsArcTo>("arcTo", 5)
+        .method<&HostCanvasPath2D::jsEllipse>("ellipse", 7)
+        .method<&HostCanvasPath2D::jsRect>("rect", 4)
+        .decorate([](ObjectBuilder& proto) {
             proto.def("roundRect", 4, [](Value self, std::span<const Value> a) -> Value {
                 if (auto* p = hostCanvasPath2DOf(self)) {
                     if (a.size() < 4) return ev::undefined();
@@ -274,7 +186,8 @@ void installPath2DClass() {
                 }
                 return ev::undefined();
             });
-        });
+        })
+        .install();
 }
 
 } // namespace bro::bronze_host

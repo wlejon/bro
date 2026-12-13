@@ -54,16 +54,9 @@ bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
         return true;
     }
     if (ev::isObject(v)) {
-        // Rooted: the isArray lookup and call, and every element read, may
-        // allocate and move `v`.
+        // Rooted: every element read may allocate and move `v`.
         ev::Persistent obj(v);
-        Value isArrFn = ev::getProperty(ev::globalValue("Array").value, "isArray");
-        bool isArr = false;
-        if (ev::isFunction(isArrFn)) {
-            Value arg = obj.get();
-            isArr = ev::toBool(ev::call(isArrFn, ev::undefined(), std::span<const Value>(&arg, 1)).value);
-        }
-        if (isArr) {
+        if (ev::isArray(obj.get())) {
             int len = satCast<int>(ev::toDouble(ev::getProperty(obj.get(), "length")));
             if (len == 0 || len > 4) {
                 err = "Failed to execute 'roundRect': 1 to 4 radii required";

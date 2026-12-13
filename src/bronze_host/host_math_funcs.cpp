@@ -55,6 +55,27 @@ static double mathAngleDelta(double from, double to) noexcept {
 static double mathAngleLerp(double from, double to, double t) noexcept {
     return bromath::angleLerp(static_cast<float>(from), static_cast<float>(to), static_cast<float>(t));
 }
+static double mathClamp(double x, std::optional<double> lo, std::optional<double> hi) noexcept {
+    return bromath::clamp(static_cast<float>(x),
+                          static_cast<float>(lo.value_or(0.0)),
+                          static_cast<float>(hi.value_or(1.0)));
+}
+static double mathRemap(double x, std::optional<double> inMin, std::optional<double> inMax,
+                        std::optional<double> outMin, std::optional<double> outMax) noexcept {
+    return bromath::remap(static_cast<float>(x),
+                          static_cast<float>(inMin.value_or(0.0)),
+                          static_cast<float>(inMax.value_or(1.0)),
+                          static_cast<float>(outMin.value_or(0.0)),
+                          static_cast<float>(outMax.value_or(1.0)));
+}
+static double mathCubicEase(double x1, double y1, double x2, double y2, double t) noexcept {
+    bromath::CubicEase c{static_cast<float>(x1), static_cast<float>(y1),
+                         static_cast<float>(x2), static_cast<float>(y2)};
+    return bromath::ccubicEase(c, static_cast<float>(t));
+}
+static double mathHashU32(std::optional<double> x) noexcept {
+    return static_cast<double>(bromath::hashU32(satCast<uint32_t>(x.value_or(0.0))));
+}
 
 static double propNum(Value obj, const char* key) {
     Value v = ev::getProperty(obj, key);
@@ -146,17 +167,6 @@ Value makeBroMathValue() {
     m.set("Smoother", getSmootherConstructor());
 
     // Curves
-    m.def("cubicEase", 5, [](Value, std::span<const Value> a) -> Value {
-        if (a.size() < 5) return ev::fromDouble(0.0);
-        bromath::CubicEase c{
-            static_cast<float>(ev::toDouble(a[0])),
-            static_cast<float>(ev::toDouble(a[1])),
-            static_cast<float>(ev::toDouble(a[2])),
-            static_cast<float>(ev::toDouble(a[3]))
-        };
-        return ev::fromDouble(bromath::ccubicEase(c, static_cast<float>(ev::toDouble(a[4]))));
-    });
-
     m.def("bezier", 5, [](Value, std::span<const Value> a) -> Value {
         if (a.size() < 5) return ev::null();
         bromath::Vec3 p0{0,0,0}, p1{0,0,0}, p2{0,0,0}, p3{0,0,0};
@@ -236,7 +246,7 @@ Value makeBroMathValue() {
     });
 
     // Scalar / angle (fast-call leaf bindings via bindNamespace)
-    ev::bindNamespace(m.get(), "bro.math")
+    m.obj.set(ev::bindNamespace(m.get(), "bro.math")
         .fn<&mathLinearToSrgb>("linearToSrgb")
         .fn<&mathSrgbToLinear>("srgbToLinear")
         .fn<&mathLerp>("lerp")
@@ -252,23 +262,12 @@ Value makeBroMathValue() {
         .fn<&mathWrapAngle2Pi>("wrapAngle2Pi")
         .fn<&mathAngleDelta>("angleDelta")
         .fn<&mathAngleDelta>("angleDiff")
-        .fn<&mathAngleLerp>("angleLerp");
-
-    m.def("clamp", 3, [](Value, std::span<const Value> a) -> Value {
-        float x  = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float lo = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float hi = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
-        return ev::fromDouble(bromath::clamp(x, lo, hi));
-    });
-
-    m.def("remap", 5, [](Value, std::span<const Value> a) -> Value {
-        float x      = a.size() > 0 ? static_cast<float>(ev::toDouble(a[0])) : 0.0f;
-        float inMin  = a.size() > 1 ? static_cast<float>(ev::toDouble(a[1])) : 0.0f;
-        float inMax  = a.size() > 2 ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
-        float outMin = a.size() > 3 ? static_cast<float>(ev::toDouble(a[3])) : 0.0f;
-        float outMax = a.size() > 4 ? static_cast<float>(ev::toDouble(a[4])) : 1.0f;
-        return ev::fromDouble(bromath::remap(x, inMin, inMax, outMin, outMax));
-    });
+        .fn<&mathAngleLerp>("angleLerp")
+        .fn<&mathClamp>("clamp", 3)
+        .fn<&mathRemap>("remap", 5)
+        .fn<&mathCubicEase>("cubicEase", 5)
+        .fn<&mathHashU32>("hashU32", 1)
+        .get());
 
     // Ray intersection queries
     m.def("rayIntersectAABB", 4, [](Value, std::span<const Value> a) -> Value {
@@ -535,11 +534,6 @@ Value makeBroMathValue() {
         std::string str = ev::toUtf8(a[0]);
         uint32_t seed = a.size() > 1 ? satCast<uint32_t>(ev::toDouble(a[1])) : 2166136261u;
         return ev::fromDouble(static_cast<double>(bromath::fnv1a32(str.data(), str.size(), seed)));
-    });
-
-    m.def("hashU32", 1, [](Value, std::span<const Value> a) -> Value {
-        uint32_t x = !a.empty() ? satCast<uint32_t>(ev::toDouble(a[0])) : 0;
-        return ev::fromDouble(static_cast<double>(bromath::hashU32(x)));
     });
 
     m.def("cellHash", 3, [](Value, std::span<const Value> a) -> Value {

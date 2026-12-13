@@ -174,7 +174,10 @@ struct CompactPrograms {
         if (valid && device == dev) return true;
         device = std::move(dev);
         brokernel::Compiler comp;
-        compiled = comp.compile_source(kAudioCompactKernelSource, "<bro:audio_gpu_compact.bk>");
+        brokernel::CompileOptions copts;
+        copts.compile_cpu = false;
+        copts.unchecked_indices = true;
+        compiled = comp.compile_source(kAudioCompactKernelSource, "<bro:audio_gpu_compact.bk>", copts);
         if (!compiled.ok) {
             if (err) *err = compiled.error_message();
             return false;
