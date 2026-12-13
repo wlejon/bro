@@ -528,6 +528,21 @@ void SceneVkAllocator::generateMipmaps(VkCommandBuffer cmd, VkImage image, VkFor
     auto level = [&](uint32_t mip) {
         return VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, baseArrayLayer, layerCount};
     };
+    // MoltenVK's 3D blit (through 1.4.2) normalizes the source z range by the
+    // destination level's depth rather than the source level's, so halving in
+    // z samples twice as deep as asked: level 1 of four slices read slices
+    // 1-2 and 3, not 0-1 and 2-3. Asking it for a source range as deep as the
+    // destination comes out, once so normalized, as the whole source level.
+    bool zByDstDepth = false;
+    if (depth > 1) {
+        VkPhysicalDeviceDriverProperties driver{};
+        driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+        VkPhysicalDeviceProperties2 props2{};
+        props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        props2.pNext = &driver;
+        vkGetPhysicalDeviceProperties2(device_.physicalDevice(), &props2);
+        zByDstDepth = driver.driverID == VK_DRIVER_ID_MOLTENVK;
+    }
 
     int32_t mipWidth = texWidth;
     int32_t mipHeight = texHeight;
@@ -540,6 +555,7 @@ void SceneVkAllocator::generateMipmaps(VkCommandBuffer cmd, VkImage image, VkFor
         mipWidth = std::max(1, mipWidth / 2);
         mipHeight = std::max(1, mipHeight / 2);
         depth = std::max(1, depth / 2);
+        if (zByDstDepth) blit.srcOffsets[1].z = depth;
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, baseArrayLayer, layerCount};
         blit.dstOffsets[1] = {mipWidth, mipHeight, depth};
         vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
