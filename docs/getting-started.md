@@ -36,7 +36,7 @@ Or download [`bro-win-x64.zip`](https://github.com/wlejon/bro/releases/latest/do
 | `bro-headless` | Full-pipeline headless runner for scripting, screenshots, and tests |
 | `bro-ctl` | Local control CLI for inspecting and driving a live `bro` window |
 | `bro-server` | Headless dedicated game server |
-| `workshop/` | 90+ runnable games, 3D scenes, synth/shader tools, and AI labs |
+| `workshop/` | 125+ runnable games, 3D scenes, synth/shader tools, and local AI labs |
 | `docs/` | Complete annotated `*-api.js` references and guides matched to this build |
 | `AGENTS.md` | Quick-reference instructions for coding agents working in this folder |
 
@@ -50,11 +50,13 @@ Launch the Project Manager with no arguments:
 bro
 ```
 
-Or open the bundled **Bro Workshop** launcher directly (games, 3D scenes, audio synths, tools, and AI labs):
+Or open the bundled **Bro Workshop** launcher or jump straight into a showcase app:
 
 ```sh
-bro workshop              # from the unzipped bro directory
-bro workshop/games/snake  # run a single example directly
+bro workshop                        # open the 125+ app launcher
+bro workshop/demos/clockroom        # procedural Vulkan RT-GI 3D room
+bro workshop/demos/voxel-world      # sparse voxel DAG canyon + CSS HUD
+bro workshop/demos/caustic-atelier  # real-time neural inverse-optics 3D lens
 ```
 
 (If you used `install.sh`, `workshop/` lives under `~/.local/share/bro/nightly/workshop`; on Windows, `%LOCALAPPDATA%\Programs\bro\workshop`.)

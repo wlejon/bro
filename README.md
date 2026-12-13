@@ -6,9 +6,32 @@
 [![Download nightly](https://img.shields.io/github/v/release/wlejon/bro?label=download%20nightly)](https://github.com/wlejon/bro/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Build desktop apps and games in **HTML/CSS/JS** with 3D, physics, audio, and on-device AI, in one native process. Custom layout engine, Skia, and Vulkan 1.3 Core. Windows, Mac, and Linux.
+Build native desktop apps and games in **HTML/CSS/JS** with 3D, physics, audio, and on-device GPU AI — in one native process, no Chromium, no IPC. Custom HTML/CSS layout engine (~99.8% Chromium layout parity on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 Core, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
 
-**this is pre-alpha**
+**this is pre-alpha** — built daily with coding agents, and built *for* coding agents.
+
+<table>
+  <tr>
+    <td width="50%">
+      <a href="docs/showcase/clockroom.jpg"><img src="docs/showcase/clockroom.jpg" alt="Clockroom — procedural Vulkan RT-GI 3D scene in JS"></a><br>
+      <b>Clockroom</b> — 100% procedural 3D scene (zero external 3D assets), Vulkan ray-traced GI, geared clocks &amp; custom <code>.bk</code> shaders (<code>bro workshop/demos/clockroom</code>)
+    </td>
+    <td width="50%">
+      <a href="docs/showcase/voxel-world.jpg"><img src="docs/showcase/voxel-world.jpg" alt="Voxel World — sparse voxel DAG canyon + HTML/CSS telemetry panel"></a><br>
+      <b>Voxel World</b> — Sparse Voxel DAG canyon (351M virtual voxels in 1.5 MB) + raymarched flora beside a native HTML/CSS HUD (<code>bro workshop/demos/voxel-world</code>)
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <a href="docs/showcase/caustic-atelier.jpg"><img src="docs/showcase/caustic-atelier.jpg" alt="Caustic Atelier — neural inverse-optics 3D crystal solver"></a><br>
+      <b>Caustic Atelier</b> — 19 ms neural inverse-optics solver sculpting a refractive 3D crystal lens with live CSS controls (<code>bro workshop/demos/caustic-atelier</code>)
+    </td>
+    <td width="50%">
+      <a href="docs/showcase/unit-forge.jpg"><img src="docs/showcase/unit-forge.jpg" alt="Unit Forge — local AI synthesis, SMT solver verification, MIR & 3D arena"></a><br>
+      <b>Unit Forge</b> — On-device AI synthesis, in-process SMT verification, compiled MIR circuits &amp; live 3D duel (<code>bro workshop/demos/unit-forge</code>)
+    </td>
+  </tr>
+</table>
 
 ## What can I compare it to?
 
@@ -20,7 +43,7 @@ Two familiar yardsticks, plus one that doesn't have a name yet:
 
 ## Getting started
 
-The fastest way to try `bro` is the automated **nightly bundle** — one download includes the runtime, `workshop/` (125+ runnable games, tools, demos & AI labs), starter templates, offline API `docs/`, and `AGENTS.md`:
+The fastest way to try `bro` is the automated **nightly bundle** (~155–210 MB all-in-one download: native runtime + `workshop/` with 125+ runnable games, 3D demos, tools & AI labs + starter templates + offline API `docs/` + `AGENTS.md`):
 
 ```bash
 # Linux (x64) & macOS (Apple Silicon)
@@ -43,15 +66,14 @@ Full walkthrough, runnable examples, and live API reference: **[wlejon.github.io
 
 ## Broworkshop
 
-[broworkshop](https://github.com/wlejon/broworkshop) houses the apps built with bro used to demonstrate the functionality.
+[broworkshop](https://github.com/wlejon/broworkshop) houses 125+ runnable apps built with bro — procedural 3D scenes, physics sandboxes, synths, games, shader tools, and local AI labs — and ships bundled inside every nightly download as `workshop/`.
 
 ```bash
-bro ../broworkshop/bro.json
+bro ../broworkshop/bro.json               # open the full 125+ app launcher
+bro ../broworkshop/demos/clockroom        # launch any single app directly
 ```
 
-![launcher](docs/launcher.png)
-
-The launcher and a curated set of starter apps live in the sibling [broworkshop](https://github.com/wlejon/broworkshop) repo: games, tools, demos, and AI/research apps you can clone and reshape for your own thing. bro is the runtime; the workshop is where the patterns are worked out.
+The launcher and starter apps live in the sibling [broworkshop](https://github.com/wlejon/broworkshop) repo: clone and reshape them for your own thing. bro is the runtime; the workshop is where the patterns are worked out.
 
 ## Why
 

@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bro — learn &amp; build native apps in HTML, CSS, and JS</title>
 <meta name="description" content="Build native desktop apps and games in HTML, CSS, and JavaScript inside one process, with 3D, Box3D physics, real-time audio, and on-device GPU AI.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="bro — native desktop apps, 3D &amp; local AI in HTML/CSS/JS">
+<meta property="og:description" content="Single-process C++20 runtime (custom HTML/CSS layout at ~99.8% Chromium parity, Skia, Vulkan 1.3, Bronze/Brass JS JIT/AOT) with 3D, Box3D physics, audio, and on-device GPU AI.">
+<meta property="og:url" content="https://wlejon.github.io/bro/">
+<meta property="og:image" content="https://wlejon.github.io/bro/showcase/clockroom.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="bro — native desktop apps, 3D &amp; local AI in HTML/CSS/JS">
+<meta name="twitter:description" content="Single-process C++20 runtime with custom HTML/CSS layout, Vulkan 1.3 3D, Box3D physics, real-time audio, and on-device GPU AI — built for coding agents.">
+<meta name="twitter:image" content="https://wlejon.github.io/bro/showcase/clockroom.jpg">
 <style>
 :root {
   color-scheme: light dark;
@@ -112,6 +121,19 @@ h3 { margin: 0 0 6px; font-size: 16px; color: var(--head); }
 .sub { margin: 0 0 20px; color: var(--muted); font-size: 15px; max-width: 720px; }
 p { margin: 0 0 12px; }
 
+/* ---- showcase ---- */
+.showcase-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.shot-card {
+  display: block; background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; overflow: hidden; transition: border-color 0.15s ease;
+}
+.shot-card:hover { border-color: var(--accent); text-decoration: none; }
+.shot-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--surface); }
+.shot-cap { padding: 12px 14px; }
+.shot-cap .stitle { font-size: 14.5px; font-weight: 600; color: var(--head); margin-bottom: 3px; }
+.shot-cap .sdesc { font-size: 13px; color: var(--muted); line-height: 1.45; margin-bottom: 6px; }
+.shot-cap .scmd { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+
 /* ---- start card ---- */
 .card {
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
@@ -209,7 +231,7 @@ footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
 .foot-row a { color: var(--muted); }
 
 @media (max-width: 760px) {
-  .steps, .grid-2, .grid-3, .cap-list { grid-template-columns: 1fr; }
+  .steps, .grid-2, .grid-3, .cap-list, .showcase-grid { grid-template-columns: 1fr; }
   h1 { font-size: 26px; }
   .nav-links a.hide-sm { display: none; }
 }
@@ -221,6 +243,7 @@ footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
   <div class="inner">
     <a class="brand" href="./">bro</a>
     <div class="nav-links">
+      <a href="#showcase">Showcase</a>
       <a href="#start">Start</a>
       <a href="#examples">Examples</a>
       <a href="#templates" class="hide-sm">Templates</a>
@@ -250,11 +273,54 @@ footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
   </div>
 </header>
 
+<section id="showcase">
+  <div class="wrap">
+    <h2>Built in plain HTML, CSS, and JavaScript</h2>
+    <p class="sub">
+      Every app below runs natively inside <code>bro</code> — no Chromium, no Python, no external build step — and ships inside the nightly <code>workshop/</code> bundle.
+    </p>
+    <div class="showcase-grid">
+      <a class="shot-card" href="showcase/clockroom.jpg" target="_blank" rel="noopener">
+        <img src="showcase/clockroom.jpg" alt="Clockroom — procedural Vulkan RT-GI 3D scene in JS" loading="eager">
+        <div class="shot-cap">
+          <div class="stitle">Clockroom</div>
+          <div class="sdesc">100% procedural 3D room (zero external 3D assets), Vulkan ray-traced bounced GI, geared clock trains, and custom <code>.bk</code> GPU kernels.</div>
+          <div class="scmd">bro workshop/demos/clockroom</div>
+        </div>
+      </a>
+      <a class="shot-card" href="showcase/voxel-world.jpg" target="_blank" rel="noopener">
+        <img src="showcase/voxel-world.jpg" alt="Voxel World — sparse voxel DAG canyon + HTML/CSS HUD" loading="eager">
+        <div class="shot-cap">
+          <div class="stitle">Voxel World</div>
+          <div class="sdesc">Sparse Voxel DAG karst canyon (351M virtual voxels in 1.5 MB) with GPU-raymarched flora alongside a native HTML/CSS telemetry sidebar.</div>
+          <div class="scmd">bro workshop/demos/voxel-world</div>
+        </div>
+      </a>
+      <a class="shot-card" href="showcase/caustic-atelier.jpg" target="_blank" rel="noopener">
+        <img src="showcase/caustic-atelier.jpg" alt="Caustic Atelier — neural inverse-optics 3D crystal solver" loading="lazy">
+        <div class="shot-cap">
+          <div class="stitle">Caustic Atelier</div>
+          <div class="sdesc">19 ms neural inverse-optics solver sculpting a refractive 3D crystal lens in real time, paired with a CSS control bar.</div>
+          <div class="scmd">bro workshop/demos/caustic-atelier</div>
+        </div>
+      </a>
+      <a class="shot-card" href="showcase/unit-forge.jpg" target="_blank" rel="noopener">
+        <img src="showcase/unit-forge.jpg" alt="Unit Forge — local AI synthesis, SMT verification, MIR & 3D arena" loading="lazy">
+        <div class="shot-cap">
+          <div class="stitle">Unit Forge</div>
+          <div class="sdesc">On-device AI synthesis, in-process SMT solver verification, compiled MIR reactive circuits, and a live 3D duel arena in one process.</div>
+          <div class="scmd">bro workshop/demos/unit-forge</div>
+        </div>
+      </a>
+    </div>
+  </div>
+</section>
+
 <section id="start">
   <div class="wrap">
     <h2>Start in 60 seconds</h2>
     <p class="sub">
-      Because <code>bro</code> evolves daily, the recommended download is the automated <strong>nightly bundle</strong>. One download includes the runtime, <code>workshop/</code> (90+ runnable games, tools &amp; demos), starter templates, and matching offline API <code>docs/</code>.
+      Because <code>bro</code> evolves daily, the recommended download is the automated <strong>nightly bundle</strong> (~155–210 MB all-in-one: native runtime, <code>workshop/</code> with 125+ runnable games, tools &amp; 3D/AI demos, starter templates, and matching offline API <code>docs/</code>).
     </p>
 
     <div class="card">
