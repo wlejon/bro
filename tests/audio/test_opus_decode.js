@@ -92,12 +92,20 @@ function waitForStats(id, pred, timeoutMs) {
     assert(Math.abs(dur - 3) < 1e-3, 'Opus stream duration is 3 s, got ' + dur);
     assert(waitForStats(id, s => s.bufferedFrames >= sr / 4), 'Opus stream prebuffered');
 
+    // Recorded until the stream has played half a second, not for half a
+    // second of wall time: on CI's runner, four tests at once, the audio
+    // thread fell behind and the recording held none of the tone.
+    const playFor = (seconds) => {
+        const p0 = ctx.getPlaybackPositionSeconds(id);
+        const until = Date.now() + 15000;
+        while (ctx.getPlaybackPositionSeconds(id) < p0 + seconds && Date.now() < until) {
+            waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
+            sleep(50);
+        }
+    };
     ctx.startRecording();
     const gulp = Math.ceil(sr * 0.05);
-    for (let t = 0; t < 500; t += 50) {
-        waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
-        sleep(50);
-    }
+    playFor(0.5);
     let rec = ctx.stopRecording();
     const loud = rms(rec, Math.floor(0.1 * sr), Math.floor(0.45 * sr), 2, 0);
     assert(loud > 0.1, 'Opus stream is audible in its tone half, rms ' + loud);
@@ -108,16 +116,13 @@ function waitForStats(id, pred, timeoutMs) {
     assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 2.0) < 0.05, 5000),
            'stream refilled from 2.0 s, at ' + ctx.getPlaybackPositionSeconds(id));
     ctx.startRecording();
-    for (let t = 0; t < 300; t += 50) {
-        waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
-        sleep(50);
-    }
+    playFor(0.3);
     rec = ctx.stopRecording();
     const after = rms(rec, Math.floor(0.05 * sr), Math.floor(0.25 * sr), 2, 0);
     assert(after < 0.01, 'after seeking to 2.0 s the stream plays the silent half, rms ' + after);
     const pos = ctx.getPlaybackPositionSeconds(id);
-    // Past the seek and still in the file: how far it got in the ~300 ms
-    // above depends on when the stream resumed and the mixer's block size.
+    // Past the seek and still in the file: how far past depends on when the
+    // stream resumed and the mixer's block size.
     assert(pos > 2.0 && pos < 3.0, 'position follows the seek, ' + pos);
 
     // And back into the tone: exact-sample trim after the bisection.
@@ -125,10 +130,7 @@ function waitForStats(id, pred, timeoutMs) {
     assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 1.0) < 0.05, 5000),
            'stream refilled from 1.0 s');
     ctx.startRecording();
-    for (let t = 0; t < 300; t += 50) {
-        waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
-        sleep(50);
-    }
+    playFor(0.3);
     rec = ctx.stopRecording();
     const back = rms(rec, Math.floor(0.05 * sr), Math.floor(0.25 * sr), 2, 0);
     assert(back > 0.1, 'seeking back to 1.0 s plays the tone again, rms ' + back);

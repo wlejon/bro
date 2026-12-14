@@ -46,6 +46,16 @@ flush();
 const scn = cv.getContext('scene');
 const overview = () => scn.setCamera({ fov: 50, near: 0.1, far: 80, position: [0, 9, 9], target: [0, 0, 0] });
 const drop = (...nodes) => { for (const n of nodes) scn.destroyNode(n); };
+// Frames until the shadow pages asked for are drawn: they are drawn within a
+// frame's GPU budget, so a loaded machine (CI's, four tests at once) takes
+// more frames than a few.
+const settle = () => {
+    for (let i = 0; i < 200; i++) {
+        scn.captureFrame();
+        const st = scn.cullStats();
+        if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) return;
+    }
+};
 
 if (!scn) {
     missingGpuContext('scene');
@@ -112,13 +122,8 @@ if (!scn) {
         const far = scn.createMesh({ mesh: 'box', halfW: 0.1, halfH: 0.1, halfD: 0.1, color: 'white', x: -3, y: 0.1 });
         far.cullMargin = 1e5;
         // (The margin widens where shadows can fall, so the first frame's
-        // pages are a coarse level's; the fine ones follow, as in a window,
-        // within a frame's GPU budget: a loaded machine takes more frames.)
-        for (let i = 0; i < 200; i++) {
-            scn.captureFrame();
-            const st = scn.cullStats();
-            if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) break;
-        }
+        // pages are a coarse level's; the fine ones follow, as in a window.)
+        settle();
         const f = scn.captureFrame();
         const lit = ground(scn, f, -0.3, 0.3);
         const shaded = ground(scn, f, 0.09, 0);
@@ -175,7 +180,7 @@ if (!scn) {
         const sun = scn.createLight({ type: 'directional', direction: [1, -1, 0], intensity: 3 });
         sun.castsShadow = true;
         const first = scn.captureFrame();
-        for (let i = 0; i < 3; i++) scn.captureFrame();
+        settle();
         const f = scn.captureFrame();
         for (const [img, when] of [[first, 'first frame'], [f, 'settled']]) {
             const nearLit = ground(scn, img, -1.5, -4), nearShadow = ground(scn, img, 1.5, -4);
@@ -194,7 +199,7 @@ if (!scn) {
         const sun = scn.createLight({ type: 'directional', direction: [0.4, -1, 0.2], intensity: 3 });
         sun.castsShadow = true;
         scn.setShadowQuality({ pcfTaps: 1, contactShadows: 0 });
-        for (let i = 0; i < 3; i++) scn.captureFrame();
+        settle();
         const hard = scn.captureFrame();
         scn.setShadowQuality({ pcfTaps: 5, contactShadows: 0 });
         const soft = scn.captureFrame();
