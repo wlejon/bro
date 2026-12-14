@@ -268,7 +268,8 @@ checkTheorem(
         if (eyNum < -(g - 1) || eyNum > g - 1) return true;
         return false;
     },
-    { bounds: { layer: [0, 4096], g: [2, 64], row: [0, 64] }, timeoutMs: 3000 },
+    // 0.7 s on an M2; CI four tests at once ran out a 3 s budget ("unknown").
+    { bounds: { layer: [0, 4096], g: [2, 64], row: [0, 64] }, timeoutMs: 30000 },
     'unsat'
 );
 

@@ -110,7 +110,9 @@ function captureBodyHit(bodyId) {
     sl.reset();
     kSingle.dispatch(1, sl.ex, sl.exc, bodyId, 0.25, 1.2);
     stream2.submitSlot(sl.index);
-    for (let f = 0; f < 6; f++) {
+    // Until the slot reads back: under load (four tests at once) six frames
+    // were not always enough.
+    for (let f = 0; f < 200; f++) {
         runFrames(1);
         if (stream2.poll() > 0) break;
     }

@@ -101,6 +101,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 export BRO_PROJECT_ROOT="$PROJECT_DIR"
 
+# Scenes start with the bounce light off (a test of it turns it on): relit
+# every frame whatever the canvas's size, it was most of a small test scene's
+# GPU time, and on Lavapipe's CPU most of the suite's. Set it to 1 to run the
+# suite with the bounce on, as an app's scenes are.
+export BRO_SCENE_BOUNCE="${BRO_SCENE_BOUNCE:-0}"
+
 # Where brocompositor's scripted Wayland clients are: BC_TEST_CLIENT_DIR,
 # else beside bro-headless (this build made them), else a sibling
 # brocompositor checkout's build.

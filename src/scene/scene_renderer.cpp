@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -48,6 +49,11 @@ SceneRenderer::SceneRenderer(SceneGraph& graph) : graph_(graph) {
     implicitSun_.setDirection(bromath::vnorm(Vec3(-0.3f, -1.0f, -0.5f)));
     implicitSun_.setColor(1.0f, 0.98f, 0.95f);
     implicitSun_.setIntensity(3.0f);
+    // BRO_SCENE_BOUNCE=0: a scene starts with the bounce light off (setBounce
+    // turns it on). tests/run_tests.sh sets it: the bounce relights its
+    // voxels every frame whatever the canvas's size, most of a small test
+    // scene's frame, and on Lavapipe's CPU most of the suite's time.
+    if (const char* e = std::getenv("BRO_SCENE_BOUNCE"); e && e[0] == '0' && e[1] == '\0') bounceIntensity_ = 0.0f;
 }
 
 SceneRenderer::~SceneRenderer() = default;
