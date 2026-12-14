@@ -1,6 +1,7 @@
 // bro.ear.decompose on graphs whose parts are known: a voice's pitch and
 // resonances, a noise band's centre, a gated noise's flutter, and the two
-// side by side; and the graph it returns renders.
+// side by side; and the graph it returns renders and reproduces the voice
+// and the band near their ceilings.
 
 function render(desc, seed = 3) {
     const c = new SynthGraph(desc).render({ seed });
@@ -22,8 +23,8 @@ const near = (list, hz, tol) => list.some((r) => Math.abs(Math.log2(r.hz / hz)) 
     assert(Math.abs(h.f0MinHz - 110) < 8 && Math.abs(h.f0MaxHz - 160) < 8, `its pitch spans 110..160 Hz (${h.f0MinHz.toFixed(0)}..${h.f0MaxHz.toFixed(0)})`);
     assert(near(h.resonances, 730, 0.15), "its first resonance is the vowel's (730 Hz)");
     assert(near(h.resonances, 2440, 0.15), "its third resonance is the vowel's (2440 Hz)");
-    assert(d.explained > 0.6, `its graph explains it (${(100 * d.explained).toFixed(0)}%)`);
-    assert(d.graph && d.graph.layers.h, "the graph has a harmonic layer");
+    assert(d.explained > 0.9, `its graph reproduces what the ear hears of it (${(100 * d.explained).toFixed(0)}%; two seeds 99%)`);
+    assert(d.graph && d.graph.layers.h && d.graph.layers.h.nodes.h_o.type === "partials", "the graph has a partials layer");
     const again = new SynthGraph(d.graph).render({ seed: 1 });
     assert(again.length > 0.9 * d.resynthesis.samples.length, "the returned graph renders");
 }
@@ -33,6 +34,8 @@ const near = (list, hz, tol) => list.some((r) => Math.abs(Math.log2(r.hz / hz)) 
     const n = part(d, "noise");
     assert(n && n.energyShare > 0.85, `a noise band is noise, not a pitch (${d.text})`);
     assert(near(n.resonances, 1000, 0.1), "its resonance is the band's centre (1 kHz)");
+    // Two renders of the band with different seeds score about 0.88.
+    assert(d.explained > 0.75, `its graph reproduces it near a noise's ceiling (${(100 * d.explained).toFixed(0)}%)`);
 }
 {
     const d = bro.ear.decompose(render({ layers: rasp }));

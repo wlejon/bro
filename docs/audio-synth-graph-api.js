@@ -303,12 +303,16 @@
  *                q (0.05..1000, 2.87), frames: [{time, db: [b1, ...]}, ...]
  *                (one level per band) }
  *              A filter bank whose every band follows its own gain over
- *              time: the input through one bandpass per centre (the filter
- *              node's, unity at its centre, all with the same q; 2.87 is a
- *              half-octave band), each scaled by its level and summed. The
- *              frames work as a partials node's. White noise through a bank
- *              of 16 half-octave bands is a noise whose colour changes over
- *              time (bro.ear.decompose's noise parts).
+ *              time: the input through one band per centre, each scaled by
+ *              its level and summed. A band is two of the filter node's
+ *              bandpasses in cascade (each of Q q * sqrt(sqrt 2 - 1), so the
+ *              pair is unity at the centre and 3 dB down where one bandpass
+ *              of Q q would be; 2.87 is a half-octave band, 4.32 a third),
+ *              so its skirts fall 12 dB an octave and many bands' skirts do
+ *              not add up to a floor under a steep spectrum. The frames
+ *              work as a partials node's. White noise through a bank of
+ *              third-octave bands is a noise whose colour changes over time
+ *              (bro.ear.decompose's noise parts).
  *
  *   mul        { a, b }            a * b (ring modulation, VCA).
  *

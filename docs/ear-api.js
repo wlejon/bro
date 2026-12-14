@@ -1509,21 +1509,27 @@ bro.ear.quality = function(clip, opts) {};
  * Each part with `minShare` (0.03) of the energy is read for its envelope,
  * long-term spectrum (tilt, resonances), flutter and, harmonic, its pitch;
  * `text` says it in words. `graph` is a SynthGraph description with a layer
- * per part (`h`, `n`): a saw on the pitch contour or white noise, through a
- * half-octave bandpass bank (60 Hz..11 kHz) and the resonances, between a
- * highpass and lowpass at the part's span, times the envelope, times an
- * impulse-gated flutter of the depth the render lacked. Its branch gains are
- * solved by rendering each branch and measuring it with the same split
- * (non-negative least squares on relative error), then three rounds of the
- * whole layer's render against the part; each layer's gain then matches the
- * part's energy. `resynthesis` is its render; `explained` how much of the
- * original's band spectrogram (smoothed over 45 ms and half an octave, so
- * two renders of one noise agree) it covers: sum of min over sum of max.
- * A part's spectrum is one shape for the whole sound, so a sound whose
- * spectrum moves (a grunt's falling resonances) explains less.
+ * per part (`h`, `n`). The harmonic layer is a `partials` node on the pitch
+ * contour whose frames, every 10 ms, are each harmonic's measured amplitude
+ * (up to 64; rms over +-10 ms). The noise layer is white noise through a
+ * `bank` of third-octave bands from 40 Hz whose gains every 10 ms are solved
+ * (non-negative least squares on relative error, over the bands' responses
+ * as the split reads them) against the noise's bands (its level over all
+ * bands followed frame by frame, each band's share averaged over the time
+ * its width needs to read steadily), then corrected twice by the layer's own
+ * render. Each is times an impulse-gated flutter of the depth its render
+ * lacked, and each layer's gain makes its render's A-weighted energy the
+ * part's. `resynthesis` is the graph's render; `explained` how much of what
+ * the ear hears in the original it reproduces: the sum of the smaller over
+ * the sum of the larger of their ISO 532-1 specific loudness N'(z, t) (as
+ * bro.ear.loudness, 1.0 = 94 dB SPL), cell by cell over 0.1 Bark, each cell
+ * averaged over 10 ms (the ear's temporal window; where in its period a
+ * voice's pulse falls does not count). Two renders of one noise differ as
+ * well, so a noisy sound's ceiling is under 1: two seeds of a bandpassed
+ * noise score about 0.88, of a synthesised roar 0.86, of a clean voice 0.99.
  *
- * About 1..4 s for a 2.5 s clip with `resynthesize` (renders), well under
- * one without.
+ * About 0.5..1.5 s for a 2.5 s clip with `resynthesize` (renders), well
+ * under that without.
  * @example
  *   const d = bro.ear.decompose('refs/roar.wav');
  *   d.text;   // 'noise 58%: tilt -6.7 dB/oct, resonances 122 4209 Hz, ...; harmonic 42%: pitch 92..130 Hz, ...'
