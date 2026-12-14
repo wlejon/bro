@@ -1079,6 +1079,7 @@ declare namespace bro {
     loadDepth: any;
     loadDinov2: any;
     loadDinov3: any;
+    loadFaceTracker: any;
     loadHed: any;
     loadLineart: any;
     loadMlsd: any;

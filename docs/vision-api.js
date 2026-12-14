@@ -1585,14 +1585,54 @@ generic.depth(photo);   // the DepthEstimator result
 
 
 // ═════════════════════════════════════════════════════════════════════════════
+// bro.vision.loadFaceTracker - Real-time 478-pt Face Mesh, 6-DoF Pose & 52 ARKit Blendshapes
+// ═════════════════════════════════════════════════════════════════════════════
+
+/**
+ * bro.vision.loadFaceTracker(path, opts?) - real-time BlazeFace + 478-point 3D
+ * FaceMesh V2 + 52 ARKit blendshape MLP-Mixer + weighted 3D Procrustes head pose.
+ * Expects a directory holding `config.json` and `model.safetensors` converted
+ * via `brovisionml/scripts/convert-face-landmarker.py`.
+ * @param {string} path
+ * @param {Object} [opts]
+ * @param {string} [opts.device] - 'vulkan' | 'cuda' | 'metal' | 'cpu' (defaults to best GPU)
+ * @param {number} [opts.minDetectionConfidence=0.5]
+ * @param {number} [opts.minPresenceConfidence=0.5]
+ * @param {boolean} [opts.useTemporalRoi=true]
+ * @returns {FaceTracker}
+ */
+const faceTracker = bro.vision.loadFaceTracker('weights/face_landmarker_bro', { device: 'vulkan' });
+faceTracker.device;          // 'Vulkan'
+faceTracker.blendshapeNames; // Array<string> (52 ARKit blendshape names)
+/**
+ * @param {string|ImageData|{data: Uint8Array, width: number, height: number}} image
+ * @param {{forceDetect?: boolean}} [opts]
+ * @returns {{
+ *   detected: boolean,
+ *   score: number,
+ *   bbox: Array<number>,
+ *   landmarks: Float32Array,
+ *   blendshapes: Float32Array,
+ *   blendshapeMap: Object,
+ *   headPose: { pitch: number, yaw: number, roll: number, pitchDeg: number, yawDeg: number, rollDeg: number, translation: Array<number>, matrix: Float32Array },
+ *   eyeGaze: { left: Array<number>, right: Array<number> },
+ *   latencyMs: number
+ * }}
+ */
+const faceRes = faceTracker.detect('frame.png');
+faceTracker.reset();
+faceTracker.dispose();
+
+
+// ═════════════════════════════════════════════════════════════════════════════
 // Direct constructors
 // ═════════════════════════════════════════════════════════════════════════════
 //
 // Each class is also exported on the namespace for `instanceof` checks and for
 // prototype inspection: `bro.vision.DepthEstimator`, `.Sam`, `.Sam2`,
 // `.Sam2Tracker`, `.NormalEstimator`, `.Hed`, `.Lineart`, `.Mlsd`, `.Openpose`,
-// `.Segformer`, `.Birefnet`, `.Owlv2`, `.StyleGAN3`, `.Dinov2`, `.Dinov3`,
-// `.VisionModel`.
+// `.Segformer`, `.Birefnet`, `.Owlv2`, `.FaceTracker`, `.StyleGAN3`, `.Dinov2`,
+// `.Dinov3`, `.VisionModel`.
 //
 //   sam instanceof bro.vision.Sam;   // true
 //
