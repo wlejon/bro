@@ -173,14 +173,16 @@ void checkAir(double turbidity, std::initializer_list<double> altitudes, std::in
     scene::SceneGraph g2;
     g2.setCanvasSize(W, H);
     g2.setToneMap(scene::SceneRenderer::ToneMap::Linear, 1.0f);
+    // The tables are read back from one scene too, its camera and air set
+    // anew for each case.
+    scene::SceneGraph graph;
+    graph.setCanvasSize(256, 144);
 
     for (const double sunDeg : sunElevations) {
         Stat skyIrr;
         for (const double alt : altitudes) {
             std::printf("  eye %.0f m, sun %.0f deg\n", alt, sunDeg);
             const bool twilight = sunDeg < 0.0;
-            scene::SceneGraph graph;
-            graph.setCanvasSize(256, 144);
             // Look out toward the sun's azimuth (-z), down to the horizon.
             const double r = Rb + alt;
             const double dip = std::acos(std::min(Rb / r, 1.0));
