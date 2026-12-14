@@ -50,11 +50,12 @@ const drop = (...nodes) => { for (const n of nodes) scn.destroyNode(n); };
 // frame's GPU budget, so a loaded machine (CI's, four tests at once) takes
 // more frames than a few.
 const settle = () => {
-    for (let i = 0; i < 200; i++) {
-        scn.captureFrame();
+    let frames = 0;
+    assert(waitUntil(() => {
+        if (frames < 4) return false;
         const st = scn.cullStats();
-        if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) return;
-    }
+        return st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0;
+    }, { step: () => { scn.captureFrame(); frames++; } }), `the shadow pages settle (${frames} frames)`);
 };
 
 if (!scn) {

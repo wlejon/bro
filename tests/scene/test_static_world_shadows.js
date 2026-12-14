@@ -43,16 +43,13 @@ if (!scn) {
 
     // Let shadow pages settle while stationary. Pages are drawn within a
     // frame's GPU budget, so a loaded machine takes more frames than 12.
-    let settled = false;
-    for (let i = 0; i < 200; i++) {
-        scn.captureFrame();
+    let frames = 0;
+    const settled = waitUntil(() => {
+        if (frames < 4) return false;
         const st = scn.cullStats();
-        if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) {
-            settled = true;
-            break;
-        }
-    }
-    assert(settled, 'static world building shadow pages settle');
+        return st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0;
+    }, { step: () => { scn.captureFrame(); frames++; } });
+    assert(settled, `static world building shadow pages settle (${frames} frames)`);
     assert(scn.cullStats().shadowPagesResident > 0, `shadow pages resident (${scn.cullStats().shadowPagesResident})`);
     assert(scn.cullStats().shadowMoving.length === 0, 'stationary instanced buildings are not moving');
 

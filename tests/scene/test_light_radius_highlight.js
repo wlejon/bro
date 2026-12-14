@@ -25,11 +25,10 @@ if (!scene) {
     scene.setCamera({ fov: 40, near: 0.1, far: 100, position: [0, 1.5, 3], target: [0, 0, 0], up: [0, 1, 0] });
 
     const settle = () => {
-        let img = null;
-        for (let i = 0; i < 200; i++) {
-            img = scene.captureFrame();
-            if (i >= 3 && scene.pendingWork().length === 0) break;
-        }
+        let img = null, frames = 0;
+        assert(waitUntil(() => frames >= 4 && scene.pendingWork().length === 0,
+                         { step: () => { img = scene.captureFrame(); frames++; } }),
+               `the scene settles (${frames} frames: ${JSON.stringify(scene.pendingWork())})`);
         return img;
     };
     const lum = (img) => {

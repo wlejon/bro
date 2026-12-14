@@ -17,7 +17,8 @@ function run() {
     const floor = scene.createMesh({ mesh: Mesh.box(), scale: [20, 0.2, 20], position: [0, -1, 0], color: [1, 1, 1, 1], roughness: 1 });
     const read = (target, up = [0, 1, 0]) => {
         scene.setCamera({ eye: [0, 1, 0], target, up, fov: 10, near: 0.1, far: 100 });
-        for (let i = 0; i < 3; i++) flush();
+        const s = perf.settle();
+        assert(s.settled, 'the sky settles: ' + JSON.stringify(s.pending));
         const img = scene.captureFrame(), i = 4 * (img.width * 20 + 20);
         return [...img.data.slice(i, i + 3)];
     };

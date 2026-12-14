@@ -58,7 +58,8 @@ if (!scn) {
     const sun = scn.createLight({ type: 'directional', direction: [-0.2, -1, -0.3], color: [1, 0.98, 0.92], intensity: 2.0 });
 
     v.visible = false;
-    scn.captureFrame();
+    const s = perf.settle();
+    assert(s.settled, 'the scene settles: ' + JSON.stringify(s.pending));
     const outdoor = centerPatch(scn.captureFrame());
 
     v.visible = true;
@@ -115,7 +116,10 @@ if (!scn) {
 
     const sampleEv = (zPos) => {
         scn.setCamera({ fov: 60, near: 0.1, far: 200, position: [0, 2, zPos], target: [0, 2, -4.5] });
-        for (let i = 0; i < 6; i++) scn.captureFrame();
+        // (The sky made and the meter read back for the view.)
+        const s = perf.settle();
+        assert(s.settled, `the view from z ${zPos} settles: ${JSON.stringify(s.pending)}`);
+        scn.captureFrame();
         return scn.cullStats().meteredEv;
     };
 

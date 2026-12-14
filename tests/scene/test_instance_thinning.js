@@ -35,8 +35,9 @@ if (!scene) {
     const fov = 40, wide = (z) => 2 * r / z * (SIZE / 2) / Math.tan(fov * Math.PI / 360);
     const look = (z) => {
         scene.setCamera({ fov, near: 0.1, far: 200, position: [0, 0, z], target: [0, 0, 0] });
-        let img;
-        for (let k = 0; k < 3; k++) img = scene.captureFrame();
+        const s = perf.settle();
+        assert(s.settled, `the view from ${z} m settles: ${JSON.stringify(s.pending)}`);
+        const img = scene.captureFrame();
         let sum = 0;
         for (let i = 0; i < img.data.length; i += 4) sum += img.data[i];
         return { drawn: perf.drawCounts().find((d) => d.name === 'squares').instances, light: sum / 255 };

@@ -29,14 +29,17 @@ if (!scene) {
     const slab = scene.createMesh({ mesh: Mesh.box(1, H / 2, 1), color: [0.5, 0.5, 0.5], castsShadow: true,
                                    x: 1, y: H / 2, z: 0 });
 
+    // Frames until nothing is pending and the shadow is in its pages (the
+    // pixels' requests come back a frame or two late, so four at least).
     const settle = () => {
-        let img = null;
-        for (let i = 0; i < 400; i++) {
-            img = scene.captureFrame();
+        let img = null, frames = 0;
+        assert(waitUntil(() => {
+            if (frames < 4) return false;
             const st = scene.cullStats();
-            if (i >= 3 && scene.pendingWork().length === 0 && st.shadowPagesWanted === 0 &&
-                st.shadowPagesDrawn === 0 && st.shadowMoving.length === 0) break;
-        }
+            return scene.pendingWork().length === 0 && st.shadowPagesWanted === 0 &&
+                   st.shadowPagesDrawn === 0 && st.shadowMoving.length === 0;
+        }, { step: () => { img = scene.captureFrame(); frames++; } }),
+               `the shadow settles (${frames} frames: ${JSON.stringify(scene.pendingWork())})`);
         return img;
     };
     const rowOf = (img) => {

@@ -57,9 +57,14 @@ if (!scene) {
     const sky = px(normal, S / 2, 2);
     assert(sky[2] > 40, `the sky shows without a view (${sky})`);
 
+    // Its pipelines built, the sky and exposure made.
+    const settled = (what) => {
+        const s = perf.settle();
+        assert(s.settled, `${what} settles: ${JSON.stringify(s.pending)}`);
+    };
     scene.setDebugView('probe');
+    settled('the probe view');
     let img = scene.captureFrame();
-    for (let i = 0; i < 4; i++) img = scene.captureFrame();
     const red = px(img, 20, 44), grey = px(img, 44, 44);
     assert(red[0] > 60 && red[1] < 4 && red[2] < 4, `the answering half shows its colour (${red})`);
     assert(Math.abs(grey[0] - grey[1]) < 3 && Math.abs(grey[1] - grey[2]) < 3 && grey[0] > 30 && grey[0] < 150,
@@ -70,8 +75,8 @@ if (!scene) {
 
     // The light's strength does not reach a debug view's colour.
     scene.createLight({ type: 'directional', direction: [0.3, -0.8, 0.5], color: [1, 1, 1], intensity: 400000 });
+    settled('the brighter light');
     img = scene.captureFrame();
-    for (let i = 0; i < 4; i++) img = scene.captureFrame();
     assert(Math.abs(px(img, 20, 44)[0] - red[0]) <= 1, `a view's colour is the module's, not the light's (${px(img, 20, 44)}, ${red})`);
 
     // A volume answering 'probe' over the top rows, and lets all through
@@ -89,6 +94,8 @@ if (!scene) {
                 return out;
             }`,
     });
+    // (Then renders enough for the volume's marches to cover every pixel.)
+    settled('the volume');
     for (let i = 0; i < 12; i++) img = scene.captureFrame();
     const blue = px(img, 20, 8);
     assert(blue[2] > 60 && blue[0] < 4 && blue[1] < 4, `an answering volume covers with its colour (${blue})`);
@@ -117,19 +124,22 @@ if (!scene) {
         },
     });
     scene.setDebugView('given');
+    settled('the given module\'s view');
     for (let i = 0; i < 12; i++) img = scene.captureFrame();
     const green = px(img, 20, 44);
     assert(green[1] > 60 && green[0] < 4 && green[2] < 4, `a given module answers a view (${green})`);
     assert(scene.debugViews().views.includes('given'), 'debugViews names a given module\'s view');
 
     scene.setDebugView('other');
+    settled('a view nothing answers');
     for (let i = 0; i < 12; i++) img = scene.captureFrame();
     const g2 = px(img, 20, 44);
     assert(Math.abs(g2[0] - g2[2]) < 3 && g2[0] < 150, `under a view nothing answers, all is grey (${g2})`);
 
     scene.destroyNode(vol);
     scene.setDebugView(null);
-    for (let i = 0; i < 6; i++) img = scene.captureFrame();
+    settled('no view');
+    img = scene.captureFrame();
     assert(scene.debugViews().shown === null, 'setDebugView(null) shows none');
     assert(px(img, S / 2, 2)[2] > 40, `the sky is back (${px(img, S / 2, 2)})`);
 }

@@ -96,11 +96,13 @@ if (!scene) {
         up: [0, 1, 0],
     });
 
+    // The pages drawn and the casters classed (perf.settle), then the stats
+    // of a frame after it.
     const settleShadows = () => {
-        for (let i = 0; i < 40; i++) {
-            advanceTime(16);
-            flush();
-        }
+        const s = perf.settle();
+        assert(s.settled, 'the shadows settle: ' + JSON.stringify(s.pending));
+        advanceTime(16);
+        flush();
         return scene.cullStats();
     };
 
@@ -190,7 +192,8 @@ if (!scene) {
         target: [0, 0.25, -1.0],
         up: [0, 1, 0],
     });
-    for (let i = 0; i < 6; i++) { advanceTime(16); flush(); }
+    let s = perf.settle();
+    assert(s.settled, 'the surface sky settles: ' + JSON.stringify(s.pending));
     const surfaceSky = scene.captureFrame();
 
     // Orbit: looking up/sideways from (0, R_EARTH + 400000, 0) -> dark space above atmosphere
@@ -201,7 +204,8 @@ if (!scene) {
         target: [0, 0.25, -1.0],
         up: [0, 1, 0],
     });
-    for (let i = 0; i < 6; i++) { advanceTime(16); flush(); }
+    s = perf.settle();
+    assert(s.settled, 'the sky from orbit settles: ' + JSON.stringify(s.pending));
     const orbitSky = scene.captureFrame();
 
     const avgBlue = (img) => {

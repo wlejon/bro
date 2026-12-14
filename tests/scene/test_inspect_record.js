@@ -28,7 +28,8 @@ const scn = canvas.getContext('scene');
 scn.setCamera({ fov: 60, near: 0.1, far: 200, position: [0, 6, 12], target: [0, 0, 0] });
 scn.createMesh({ mesh: 'plane', halfW: 50, halfD: 50, color: 'white' });
 scn.createLight({ type: 'directional', direction: [0.3, -1, -0.2], intensity: 2 });
-for (let i = 0; i < 3; i++) scn.captureFrame();
+const settled = perf.settle();
+assert(settled.settled, 'the view settles: ' + JSON.stringify(settled.pending));
 
 const file = path.join(os.tmpdir(), 'bro_test_inspect_' + Date.now() + '.inspect');
 scn.setInspect(true);

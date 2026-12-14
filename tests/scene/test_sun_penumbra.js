@@ -36,16 +36,19 @@ if (!scene) {
 
     // (`nudge`: a node moved a millimetre each frame, kept in the moving maps.)
     const settle = (nudge = null) => {
-        let img = null;
+        let img = null, frames = 0;
+        const mid = ((PX >> 1) * PX + PX - 17) * 4;
         // (Until nothing is pending: pipelines in, pages drawn, nothing moving.)
-        for (let i = 0; i < 400; i++) {
-            if (nudge) nudge.setPosition(0, nudge.y, nudge.z + (i & 1 ? 0.001 : -0.001));
-            img = scene.captureFrame();
+        assert(waitUntil(() => {
+            if (frames < 4) return false;
             const st = scene.cullStats();
-            const mid = ((PX >> 1) * PX + PX - 17) * 4;
-            if (i >= 3 && img.data[mid + 1] > 0 && scene.pendingWork().length === 0 && st.shadowPagesWanted === 0 &&
-                st.shadowPagesDrawn === 0 && (nudge ? i >= 30 && st.shadowMoving.length > 0 : st.shadowMoving.length === 0)) break;
-        }
+            return img.data[mid + 1] > 0 && scene.pendingWork().length === 0 && st.shadowPagesWanted === 0 &&
+                   st.shadowPagesDrawn === 0 && (nudge ? frames > 30 && st.shadowMoving.length > 0 : st.shadowMoving.length === 0);
+        }, { step: () => {
+            if (nudge) nudge.setPosition(0, nudge.y, nudge.z + (frames & 1 ? 0.001 : -0.001));
+            img = scene.captureFrame();
+            frames++;
+        } }), `the shadow settles (${frames} frames: ${JSON.stringify(scene.pendingWork())})`);
         return img;
     };
     const rowOf = (img) => {

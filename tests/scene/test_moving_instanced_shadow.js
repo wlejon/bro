@@ -57,11 +57,18 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface { return s; 
         if (c.bounds) node.setCullBounds([-20000, -1000, -20000], [20000, 2000, 20000]);
         if (c.hook) node.setShader({ module: hook, file: 'test_hook.bk' });
         node.setInstances(pose(0));
-        let img = null, x = 0;
-        for (let f = 0; f < 40; ++f) {
-            if (c.moving) { x = 0.01 * (f % 2); node.setInstances(pose(x)); }
-            img = scn.captureFrame();
-        }
+        // Frames (a moving batch set again each, forty at least) until nothing
+        // is pending and no page is wanted: its pipelines in, the sun's pages
+        // drawn.
+        let img = null, x = 0, f = 0;
+        const least = c.moving ? 40 : 4;
+        assert(waitUntil(() => f >= least && scn.pendingWork().length === 0 && scn.cullStats().shadowPagesWanted === 0, {
+            step: () => {
+                if (c.moving) { x = 0.01 * (f % 2); node.setInstances(pose(x)); }
+                img = scn.captureFrame();
+                f++;
+            },
+        }), `${c.name}: the shadow settles (${f} frames: ${JSON.stringify(scn.pendingWork())})`);
         // The shadow: the ground 1.5 m past the box's -x face; the sunlit
         // ground as far past its +x face.
         const shade = lum(img, scn.projectLocal(-2.5, 0, 0));

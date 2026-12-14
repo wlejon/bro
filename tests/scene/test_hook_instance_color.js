@@ -104,7 +104,9 @@ board.setShader({ module: `
         return v;
     }` });
 board.hookStill = true;
-for (let i = 0; i < 12; i++) scene.captureFrame();
+// (Its pipelines built and the sun's pages drawn.)
+let s = perf.settle();
+assert(s.settled, 'the board\'s shadow settles: ' + JSON.stringify(s.pending));
 // (The board is above the eye: the frame shows the ground alone, 8 m of it.)
 const img = scene.captureFrame(), at = (x) => img.data[4 * (img.width * (img.height >> 1) + Math.round(img.width * (0.5 + x / 8)))];
 assert(at(2) < 0.5 * at(-2) && at(0) > 0.8 * at(-2) && at(-2) > 40, `the shadow lies under the board: ${at(-2)} in the sun, ${at(0)} under its row, ${at(2)} under it`);
@@ -126,7 +128,8 @@ for (const [what, node] of [['an InstancedMesh', scene.createInstancedMesh({ mes
                             ['a mesh', scene.createMesh({ mesh: slab, alphaCutoff: 0.5 })]]) {
     if (what === 'a mesh') node.setPosition(0, 3, 0);
     node.setShader(half);
-    for (let i = 0; i < 12; i++) scene.captureFrame();
+    s = perf.settle();
+    assert(s.settled, `${what}'s shadow settles: ${JSON.stringify(s.pending)}`);
     const shade = scene.captureFrame(), by = (x) => shade.data[4 * (shade.width * (shade.height >> 1) + Math.round(shade.width * (0.5 + x / 8)))];
     assert(by(0.5) < 0.5 * by(-2) && by(-0.5) > 0.8 * by(-2), `${what} is cut by its opacity: ${by(-2)} in the sun, ${by(-0.5)} under what is gone, ${by(0.5)} under the rest`);
     node.visible = false;

@@ -230,11 +230,13 @@ if (!bro.kernel.available || !bro.tiles) {
         },
     });
     let threw = null;
-    // (A frame between updates: a batch's production starts once its frame ends.)
-    for (let i = 0; i < 8 && !threw; i++) {
+    // (A frame between updates: a batch's production starts once its frame
+    // ends, and the failing level's batch comes once the levels above it are
+    // produced in the background.)
+    waitUntil(() => threw, { step: () => {
         try { flaky.update(near); } catch (e) { threw = e; }
         advanceTime(16);
-    }
+    } });
     assert(threw && threw.message === 'no data yet', 'update rethrows what produce threw');
     assert(flaky.pending > 0, `the failed tiles stay pending (${flaky.pending})`);
     // The levels above the failing one may still be on the GPU when it throws

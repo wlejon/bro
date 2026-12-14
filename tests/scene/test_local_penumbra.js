@@ -31,14 +31,15 @@ if (!scene) {
                       eye: [x0, 4.5, 0], target: [x0, 0, 0], up: [0, 0, -1], aspect: 1 });
 
     const settle = () => {
-        let img = null;
-        for (let i = 0; i < 400; i++) {
-            img = scene.captureFrame();
+        let img = null, frames = 0;
+        const mid = ((PX >> 1) * PX + PX - 17) * 4;
+        assert(waitUntil(() => {
+            if (frames < 4) return false;
             const st = scene.cullStats();
-            const mid = ((PX >> 1) * PX + PX - 17) * 4;
-            if (i >= 3 && img.data[mid + 1] > 0 && scene.pendingWork().length === 0 &&
-                st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) break;
-        }
+            return img.data[mid + 1] > 0 && scene.pendingWork().length === 0 &&
+                   st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0;
+        }, { step: () => { img = scene.captureFrame(); frames++; } }),
+               `the shadow settles (${frames} frames: ${JSON.stringify(scene.pendingWork())})`);
         return img;
     };
     const rowOf = (img) => {

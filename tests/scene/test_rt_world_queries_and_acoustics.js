@@ -126,8 +126,23 @@ if (!scene) {
     // Acoustic occlusion through the GPU-only `setInstanceRows` wall!
     bro.audio.setListener([0, 2, 0], [0, 0, -1], [0, 1, 0]);
     const em = bro.audio.createEmitter({ position: [0, 2, -6], material: 'steel', size: 0.5 });
-    for (let i = 0; i < 20; i++) { em.excite('impact', 0.5); runFrames(1); }
-    const occBlocked = em.occlusion();
+    // Frames, each exciting the emitter so it stays voiced, until `read()`
+    // holds steady (four frames within 0.002) with a voice playing, and at
+    // least `minFrames` have run: the rays' results come from the GPU, later
+    // on a loaded machine than a fast one.
+    const steady = (read, what, minFrames) => {
+        let frames = 0, still = 0, prev = NaN;
+        const ok = waitUntil(() => {
+            const v = read();
+            still = Math.abs(v - prev) < 0.002 ? still + 1 : 0;
+            prev = v;
+            return frames >= minFrames && still >= 4 && bro.audio.stats().activeVoices > 0;
+        }, { step: () => { em.excite('impact', 0.5); runFrames(1); frames++; } });
+        assert(ok, `${what} settles (${frames} frames, at ${prev})`);
+        return read();
+    };
+    const occlusion = () => em.occlusion();
+    const occBlocked = steady(occlusion, 'the GPU-instanced wall\'s occlusion', 20);
     console.log('GPU inst wall occlusion (live=1):', occBlocked.toFixed(3));
     if (hw) assert(occBlocked > 0.45, `expected GPU inst wall to occlude emitter, got ${occBlocked}`);
 
@@ -137,8 +152,7 @@ if (!scene) {
     const hitsOff = scene.raycastBatch(origins, dirs, 20.0);
     assert(hitsOff[0] < 0, `expected GPU inst wall miss when countBuf[0]=0, got ${hitsOff[0]}`);
 
-    for (let i = 0; i < 20; i++) { em.excite('impact', 0.5); runFrames(1); }
-    const occCleared = em.occlusion();
+    const occCleared = steady(occlusion, 'the cleared occlusion', 20);
     console.log('GPU inst wall occlusion (live=0):', occCleared.toFixed(3));
     assert(occCleared < 0.15, `expected occlusion to clear when GPU countBuf[0]=0, got ${occCleared}`);
 
@@ -196,8 +210,8 @@ if (!scene) {
     // Acoustics INSIDE hollow VoxelDAG room: listener at (0,4,-18), emitter at (0,4,-22) -> UNOCCLUDED + INTERIOR reverb!
     bro.audio.setListener([0, 4, -18], [0, 0, -1], [0, 1, 0]);
     em.setPose([0, 4, -22]);
-    for (let i = 0; i < 24; i++) { em.excite('impact', 0.5); runFrames(1); }
-    const occInside = em.occlusion();
+    steady(() => bro.audio.acousticsStats().reverbSend, 'the room\'s reverb send', 24);
+    const occInside = steady(occlusion, 'the occlusion inside the room', 4);
     const stInside = bro.audio.acousticsStats();
     console.log('Inside hollow VoxelDAG room:', JSON.stringify({
         occInside: Number(occInside.toFixed(3)),
@@ -210,8 +224,7 @@ if (!scene) {
 
     // Move emitter OUTSIDE the solid voxel back wall (z = -31) -> OCCLUDED!
     em.setPose([0, 4, -31]);
-    for (let i = 0; i < 24; i++) { em.excite('impact', 0.5); runFrames(1); }
-    const occOutside = em.occlusion();
+    const occOutside = steady(occlusion, 'the occlusion outside the room', 24);
     console.log('Outside hollow VoxelDAG room:', occOutside.toFixed(3));
     assert(occOutside > 0.55, `emitter outside VoxelDAG room wall should be occluded, got ${occOutside}`);
 

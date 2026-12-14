@@ -172,7 +172,8 @@ function run(scene) {
     for (const [name, make] of Object.entries(kinds)) {
         const nodes = make();
         scene.setWind({ speed: 0, gust: 0 });
-        for (let i = 0; i < 4; i++) scene.captureFrame();
+        let s = perf.settle();
+        assert(s.settled, name + ': the calm settles: ' + JSON.stringify(s.pending));
         const c0 = scene.captureFrame();
         later();
         const c1 = scene.captureFrame();
@@ -189,7 +190,8 @@ function run(scene) {
         // cached pages.)
         scene.setWind({ speed: 5, gust: 1.5, gustScale: 15 });
         scene.setCamera({ fov: 45, near: 0.1, far: 100, position: [-8, 1.6, -5.5], target: [-9, 0, -7] });
-        for (let i = 0; i < 4; i++) scene.captureFrame();
+        s = perf.settle();
+        assert(s.settled, name + ': the wind\'s view settles: ' + JSON.stringify(s.pending));
         const m0 = scene.captureFrame();
         later();
         const m1 = scene.captureFrame();

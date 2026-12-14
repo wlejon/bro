@@ -50,16 +50,17 @@ const clear = () => { for (const n of nodes) n.destroy(); nodes = []; };
 
 // Frames until no page is wanted and none drawn (and, with `still`, no
 // caster is moving): the pages the view needs are in. Returns how many it
-// took, or -1.
+// took, or -1 once waitUntil's 30 s have gone by.
 function settle(still = false) {
-    for (let i = 1; i <= 200; ++i) {
-        scn.captureFrame();
-        const st = scn.cullStats();
+    let frames = 0;
+    const done = waitUntil(() => {
         // (The pixels' requests come back a frame or two late.)
-        if (i > 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0 &&
-            scn.pendingWork().length === 0 && (!still || st.shadowMoving.length === 0)) return i;
-    }
-    return -1;
+        if (frames < 4) return false;
+        const st = scn.cullStats();
+        return st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0 &&
+               scn.pendingWork().length === 0 && (!still || st.shadowMoving.length === 0);
+    }, { step: () => { scn.captureFrame(); frames++; } });
+    return done ? frames : -1;
 }
 
 if (!scn) {
@@ -205,7 +206,7 @@ if (!scn) {
         assert(skinned.skinReady === true, 'skin ready');
 
         // (Its first frames draw the sun's pages it stands in.)
-        settle();
+        assert(settle() > 0, 'the skinned caster\'s pages settle');
         for (let i = 0; i < 3; ++i) {
             scn.captureFrame();
             const st = scn.cullStats();
@@ -251,11 +252,10 @@ if (!scn) {
                 }
                 pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface { return s; }`,
         });
+        // (Frames until its pipeline is in and it is drawn.)
         let stDisp = null;
-        for (let i = 0; i < 50 && !(stDisp && stDisp.shadowMoving.length > 0); ++i) {
-            scn.captureFrame();
-            stDisp = scn.cullStats();
-        }
+        waitUntil(() => stDisp && stDisp.shadowMoving.length > 0,
+                  { step: () => { scn.captureFrame(); stDisp = scn.cullStats(); } });
         assert(stDisp.shadowMoving.length > 0,
             `displacing fn vertex moves every frame (moving=${stDisp.shadowMoving.length})`);
 
@@ -283,12 +283,12 @@ if (!scn) {
         assert(settle(true) > 0, 'a still hook comes to rest');
         inst.setShaderBuffer('lift', lift);
         let redrawn = 0, moving = 0;
-        for (let i = 0; i < 200 && redrawn === 0; ++i) {
+        waitUntil(() => redrawn > 0, { step: () => {
             scn.captureFrame();
             const st = scn.cullStats();
             redrawn += st.shadowPagesDrawn;
             moving += st.shadowMoving.length;
-        }
+        } });
         assert(redrawn > 0 && moving === 0,
             `a still hook bound again redraws its pages in place (drawn ${redrawn}, moving ${moving})`);
         clear();

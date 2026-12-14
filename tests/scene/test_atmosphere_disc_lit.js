@@ -34,8 +34,9 @@ if (!scene) {
     const r = Math.round((0.05 / (10 * Math.PI / 180)) * (S / 2));
     const disc = (litFrom) => {
         scene.setAtmosphere({ enabled: true, sunAngularRadius: 0.05, ...(litFrom ? { discLitFrom: litFrom } : {}) });
-        let img = null;
-        for (let i = 0; i < 12; i++) img = scene.captureFrame();
+        const s = perf.settle();
+        assert(s.settled, 'the sky settles: ' + JSON.stringify(s.pending));
+        const img = scene.captureFrame();
         const c = S >> 1, d = r >> 1;
         return { left: lum(img, c - d, c), centre: lum(img, c, c), right: lum(img, c + d, c) };
     };

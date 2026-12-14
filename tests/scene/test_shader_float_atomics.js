@@ -50,7 +50,8 @@ if (!scene) {
     // From above and in front: the top face (y = 0.5) and the front face
     // down to near its bottom edge are drawn.
     scene.setCamera({ eye: [0, 2.5, 3], target: [0, 0, 0], up: [0, 1, 0], fov: 50, near: 0.1, far: 50 });
-    for (let i = 0; i < 6; i++) { advanceTime(16); flush(); }
+    const s = perf.settle();
+    assert(s.settled, 'the box\'s hook settles: ' + JSON.stringify(s.pending));
     scene.captureFrame();
 
     // (Reaching here at all is the first check: a compare-and-swap loop in a

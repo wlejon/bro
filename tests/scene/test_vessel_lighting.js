@@ -90,6 +90,10 @@ if (!scene) {
     //    localUp on an inverted 180-deg deck, and > 120 active volumes
     // ------------------------------------------------------------------
     scene.cameraOrigin = [0, 0, 0];
+    const settled = (what) => {
+        const s = perf.settle();
+        assert(s.settled, `${what} settles: ${JSON.stringify(s.pending)}`);
+    };
     scene.setAmbient({ color: [0.55, 0.55, 0.55] });
     sun.direction = [0, -1, 0];
     sun.intensity = 1.5;
@@ -122,7 +126,7 @@ if (!scene) {
 
     const slab = scene.createMesh({ mesh: 'box', color: [0.85, 0.85, 0.85, 1], scale: [12, 0.2, 12], position: [0, -0.1, 0] });
     scene.setCamera({ fov: 60, near: 0.1, far: 100, eye: [0, 13, 0.01], target: [0, 0, 0], up: [0, 0, -1] });
-    for (let i = 0; i < 4; i++) { advanceTime(16); flush(); }
+    settled('the cylinder');
     const cylImg = scene.captureFrame();
     const cylCenter = avgLumaAt(cylImg, 120, 80, 4);
     // Corner at ~4.5m in X,Z projects near (120 + 50, 80 + 50)
@@ -143,7 +147,7 @@ if (!scene) {
         blendDistance: 0.0,
     });
     assert(breach.shape === 'ellipsoid', `ellipsoid shape roundtrips (${breach.shape})`);
-    for (let i = 0; i < 3; i++) { advanceTime(16); flush(); }
+    settled('the breach');
     const breachImg = scene.captureFrame();
     const breachCenter = avgLumaAt(breachImg, 120, 80, 3);
     console.log(`ellipsoid breach center=${breachCenter.toFixed(1)}`);
@@ -179,7 +183,7 @@ if (!scene) {
     const boxDown = scene.createMesh({ mesh: 'box', color: [1, 1, 1, 1], scale: [3, 0.2, 3], position: [-2.2, 2.5, 0] });
     const boxUp = scene.createMesh({ mesh: 'box', color: [1, 1, 1, 1], scale: [3, 0.2, 3], position: [2.2, -2.5, 0] });
     scene.setCamera({ fov: 60, near: 0.1, far: 100, eye: [0, 0, 7.5], target: [0, 0, 0], up: [0, 1, 0] });
-    for (let i = 0; i < 3; i++) { advanceTime(16); flush(); }
+    settled('the inverted deck');
     const invImg = scene.captureFrame();
     // Left-top surface (world normal -Y, deck-up) is in upper-left quadrant; right-bottom (world normal +Y, deck-down) in lower-right
     const deckUpLuma = avgLumaAt(invImg, 78, 42, 4);
@@ -220,7 +224,7 @@ if (!scene) {
     });
     const targetBox = scene.createMesh({ mesh: 'box', color: [1, 1, 1, 1], scale: [1.5, 1.5, 1.5], position: [0, 0, -5] });
     scene.setCamera({ fov: 60, near: 0.1, far: 100, eye: [0, 0, 0], target: [0, 0, -5], up: [0, 1, 0] });
-    for (let i = 0; i < 3; i++) { advanceTime(16); flush(); }
+    settled('the many volumes');
     const manyImg = scene.captureFrame();
     const manyCenter = avgLumaAt(manyImg, 120, 80, 4);
     console.log(`>120 interior volumes target luma=${manyCenter.toFixed(1)}`);

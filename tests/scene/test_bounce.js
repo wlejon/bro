@@ -24,7 +24,14 @@ if (!scene) {
     scene.createMesh({ mesh: 'box', color: [0.9, 0.9, 0.9, 1], scale: [6, 4, 0.2], y: 2, z: -3 });
     scene.createMesh({ mesh: 'box', color: [0.5, 0.5, 0.5, 1], scale: [7, 0.2, 3], x: 0.5, y: 4.1, z: -1.6 });
 
-    const settle = () => { for (let i = 0; i < 40; i++) { advanceTime(16); flush(); } };
+    // The pipelines and the sun's shadow pages first (perf.settle), then the
+    // bounce's own frames: it gathers a share of its probes a frame, which
+    // pendingWork does not report, so a fixed run of them.
+    const settle = () => {
+        const s = perf.settle();
+        assert(s.settled, 'the scene settles: ' + JSON.stringify(s.pending));
+        for (let i = 0; i < 40; i++) { advanceTime(16); flush(); }
+    };
 
     scene.setBounce(false);
     settle();

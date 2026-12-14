@@ -124,10 +124,8 @@ if (!scene) {
     instNode.setCullBounds([-4, 0, -4], [4, 3, 4]);
 
     // Settle initial frames at x = -1.6 (left side shadowed, right side sunlit)
-    for (let i = 0; i < 6; i++) {
-        advanceTime(16);
-        flush();
-    }
+    let s = perf.settle();
+    assert(s.settled, 'pose A settles: ' + JSON.stringify(s.pending));
 
     // Project world-space shadow landing centers (caster at z=-2.6 -> shadow at z=-1.4; caster at z=0.2 -> shadow at z=1.4)
     const projPoint = (wx, wy, wz) => {
@@ -161,10 +159,8 @@ if (!scene) {
     // Now move BOTH casters purely on the GPU (+1.5 m in +X, in-place same buffers, NO CPU change!)
     kMoveVb.dispatch(nVerts, srcPos, srcNrm, -0.7, dstVb);
     kMoveInst.dispatch(1, 2.2, rowsBuf);
-    for (let i = 0; i < 6; i++) {
-        advanceTime(16);
-        flush();
-    }
+    s = perf.settle();
+    assert(s.settled, 'pose B settles: ' + JSON.stringify(s.pending));
 
     const s1 = probeFloor();
     console.log('Shadows pose B:', JSON.stringify(s1.map((p) => ({ l: p.label, n: p.nodeName, L: Number(p.color.L.toFixed(3)) }))));

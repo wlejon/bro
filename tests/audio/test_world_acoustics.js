@@ -65,25 +65,35 @@ const em = bro.audio.createEmitter({
     position: [0, 2, -10],
 });
 em.excite('impact', 1.2);
-runFrames(4);
-const occOpen = em.occlusion();
+
+// Frames (runFrames: real time), each exciting the emitter so it stays
+// voiced, until `read()` holds steady (four frames within 0.002) with a voice
+// playing, and at least `minFrames` have run; returns the value. The voice
+// and the rays' results take more frames on a loaded machine than a fast one.
+function steady(gain, read, what, minFrames) {
+    let frames = 0, still = 0, prev = NaN;
+    const ok = waitUntil(() => {
+        const v = read();
+        still = Math.abs(v - prev) < 0.002 ? still + 1 : 0;
+        prev = v;
+        return frames >= minFrames && still >= 4 && bro.audio.stats().activeVoices > 0;
+    }, { step: () => { em.excite('impact', gain); runFrames(1); frames++; } });
+    assert(ok, `${what} settles (${frames} frames, at ${prev})`);
+    console.log(`${what}: ${prev.toFixed(3)} after ${frames} frames`);
+    return read();
+}
+const occlusion = () => em.occlusion();
+
+const occOpen = steady(0.4, occlusion, 'the open occlusion', 4);
 
 // Place a partial blocker halfway (z=-5) covering only the right edge (x in [0.1, 3.1]).
 const edgeWall = world.addBox({ position: [1.6, 2, -5], half: [1.5, 3, 0.25], mass: 0, material: 'concrete' });
-for (let i = 0; i < 18; i++) {
-    em.excite('impact', 0.4);
-    runFrames(1);
-}
-const occPartial = em.occlusion();
+const occPartial = steady(0.4, occlusion, 'the partial occlusion', 18);
 
 // Replace with a wide solid wall covering the full aperture (x in [-4, 4]).
 world.removeBody(edgeWall);
 const fullWall = world.addBox({ position: [0, 2, -5], half: [4.0, 4.0, 0.25], mass: 0, material: 'concrete' });
-for (let i = 0; i < 24; i++) {
-    em.excite('impact', 0.4);
-    runFrames(1);
-}
-const occFull = em.occlusion();
+const occFull = steady(0.4, occlusion, 'the full wall\'s occlusion', 24);
 
 console.log('graded occlusion:', JSON.stringify({ occOpen, occPartial, occFull }));
 assert(occOpen < 0.05, 'unoccluded emitter has ~0 occlusion, got ' + occOpen);
@@ -92,8 +102,7 @@ assert(occFull > 0.78 && occFull > occPartial + 0.15, 'full wall yields strong o
 
 // Also verify coarse 3D occupancy grid (GPU sim world) occludes emitters.
 world.removeBody(fullWall);
-for (let i = 0; i < 24; i++) { em.excite('impact', 0.3); runFrames(1); }
-const occCleared = em.occlusion();
+const occCleared = steady(0.3, occlusion, 'the cleared occlusion', 24);
 assert(occCleared < 0.12, 'removing wall clears occlusion, got ' + occCleared);
 
 const gridCells = new Uint8Array(8 * 8 * 8);
@@ -105,8 +114,7 @@ for (let y = 0; y < 8; y++) {
 }
 assert(bro.audio.setOccupancyGrid({ origin: [-4, 0, -8], cellSize: 1.0, dims: [8, 8, 8], data: gridCells }),
        'setOccupancyGrid succeeds');
-for (let i = 0; i < 24; i++) { em.excite('impact', 0.4); runFrames(1); }
-const occGrid = em.occlusion();
+const occGrid = steady(0.4, occlusion, 'the occupancy grid\'s occlusion', 24);
 console.log('occupancy grid occlusion:', occGrid);
 assert(occGrid > 0.75, 'occupancy grid occludes emitter, got ' + occGrid);
 bro.audio.setOccupancyGrid(null);
@@ -119,10 +127,7 @@ function measureEnv(buildFn) {
     const w = bro.dynamics.createWorld({ gravity: [0, 0, 0] });
     buildFn(w);
     bro.audio.bindWorld(w);
-    for (let i = 0; i < 25; i++) {
-        em.excite('impact', 0.3);
-        runFrames(1);
-    }
+    steady(0.3, () => bro.audio.acousticsStats().reverbSend, 'the reverb send', 25);
     const st = bro.audio.acousticsStats();
     bro.audio.unbindWorld(w);
     w.destroy();
@@ -162,11 +167,7 @@ assert(stCanyon.activeReflectionTaps >= 2,
     // Solid wall whose left edge is at x = -1.0 (blocks all 4 direct rays of emitter at x=0,
     // while leaving a clear bypass corner at x = -1.2 m).
     wDiff.addBox({ position: [2.2, 2, -5], half: [3.2, 4.0, 0.25], mass: 0, material: 'concrete' });
-    for (let i = 0; i < 24; i++) {
-        em.excite('impact', 0.4);
-        runFrames(1);
-    }
-    const occCorner = em.occlusion();
+    const occCorner = steady(0.4, occlusion, 'the occlusion by the corner', 24);
     const stDiff = bro.audio.acousticsStats();
     console.log('corner diffraction:', JSON.stringify({ occCorner, occFull, stDiff }));
     assert(stDiff.diffractedEmitters >= 1 && stDiff.meanDiffractionDeltaM > 0,
@@ -195,13 +196,10 @@ if (bro.kernel && bro.kernel.gpu) {
     }
     const posRad = bro.kernel.createBuffer(new Float32Array(spheres));
     assert(scanner.scanSpheres(posRad, spheres.length / 4), 'scanner.scanSpheres submitted');
-    for (let f = 0; f < 10; f++) {
-        runFrames(1);
-        if (scanner.stats().harvestedScans >= 1) break;
-    }
-    for (let i = 0; i < 22; i++) { em.excite('impact', 0.35); runFrames(1); }
+    assert(waitUntil(() => scanner.stats().harvestedScans >= 1, { step: () => runFrames(1) }),
+           'the scan is harvested: ' + JSON.stringify(scanner.stats()));
+    const occGpuGrid = steady(0.35, occlusion, 'the GPU-scanned grid\'s occlusion', 22);
     const scStats = scanner.stats();
-    const occGpuGrid = em.occlusion();
     console.log('gpu occupancy scanner:', JSON.stringify({ scStats, occGpuGrid }));
     assert(scStats.harvestedScans >= 1 && scStats.occupiedCells > 0,
            'GPU occupancy scanner harvested occupied voxels: ' + JSON.stringify(scStats));

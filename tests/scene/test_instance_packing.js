@@ -53,8 +53,9 @@ if (!scene) {
         node.setCullBounds([-SIDE, -SIDE, -1], [SIDE, SIDE, 1]);
         const culled = bro.kernel.available && bro.kernel.gpu;
         if (culled) node.setInstanceCullSpheres(bro.kernel.createBuffer(spheres));
-        let img;
-        for (let k = 0; k < 3; k++) img = scene.captureFrame();
+        const s = perf.settle();
+        assert(s.settled, `${count} instances settle: ${JSON.stringify(s.pending)}`);
+        const img = scene.captureFrame();
         const wrong = [];
         for (let k = 0; k < SIDE * SIDE; k++) {
             const at = 4 * (Math.floor((Math.floor(k / SIDE) + 0.5) * STEP) * SIZE + Math.floor((k % SIDE + 0.5) * STEP));

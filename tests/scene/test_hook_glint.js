@@ -37,7 +37,10 @@ if (!scene) {
     const panel = scene.createMesh({ mesh: 'box', color: [0.1, 0.1, 0.1, 1], scale: [3, 2, 0.2], y: 1 });
     const look = (glint) => {
         panel.setShader(PANEL(glint));
-        perf.settle({ maxFrames: 400 });
+        const s = perf.settle();
+        assert(s.settled, 'the panel settles: ' + JSON.stringify(s.pending));
+        // (Then the bounce's frames: it gathers a share of its probes a
+        // frame, which pendingWork does not report.)
         for (let i = 0; i < 160; i++) { advanceTime(16); flush(); }
         const img = scene.captureFrame();
         return { panel: mean(img, 70, 40, 90, 55), floor: mean(img, 60, 88, 100, 105) };

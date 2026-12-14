@@ -23,7 +23,8 @@ else {
     sun.direction = [0.6, -0.6, 0.3];
     const stand = (x, z) => scn.setCamera({ mode: 'perspective', fov: 60, aspect: 4 / 3, near: 0.1, far: 500, position: [x, 2.5, z], target: [x + 6, 0, z + 6], up: [0, 1, 0] });
     stand(-80, -80);
-    perf.settle();
+    const first = perf.settle();
+    assert(first.settled, `the first view settles (${JSON.stringify(first)})`);
     for (const [x, z] of [[60, 60], [10, -70]]) {
         stand(x, z);
         const s = perf.settle();

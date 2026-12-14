@@ -64,7 +64,8 @@ if (!scn) {
     // implicitSun_ did NOT trigger when only bounded local lights exist.
     scn.createMesh({ mesh: Mesh.box(4, 2, 4), position: [-28, 1, 0], color: [1, 1, 1], castsShadow: false });
 
-    for (let f = 0; f < 3; f++) scn.captureFrame();
+    const s = perf.settle();
+    assert(s.settled, 'the lights\' scene settles: ' + JSON.stringify(s.pending));
     const img = scn.captureFrame();
 
     // Top-center / late rows vs unlit corner: check green-tinted lights (indices >= 192)
