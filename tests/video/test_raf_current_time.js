@@ -62,8 +62,8 @@ function open(src) {
     document.body.appendChild(v);
     flush();
     v.src = src;
-    for (let i = 0; i < 40 && v.readyState < 2; i++) { advanceTime(16); flush(); }
-    assert(v.readyState >= 2, 'opened ' + path.basename(src));
+    assert(waitUntil(() => v.readyState >= 2, { step: () => { advanceTime(16); flush(); } }),
+           'opened ' + path.basename(src));
     return v;
 }
 
@@ -139,9 +139,9 @@ function compare(v, label, steps, work) {
 
     // ── ended: parked at the end, and both reads agree ─────────────────────
     v.currentTime = v.duration - 0.1;
-    const t0 = Date.now();
-    while (!v.ended && Date.now() - t0 < 5000) { wallSleep(20); advanceTime(16); }
-    assert(v.ended, 'the silent clip ends');
+    // (Read after a step's advanceTime, as compare() reads it.)
+    assert(waitUntil(() => v.ended, { step: () => { wallSleep(20); advanceTime(16); }, wallMs: 0 }),
+           'the silent clip ends');
     const end = v.currentTime;
     compare(v, 'ended', 20, () => wallSleep(4));
     assert(v.currentTime === end, 'ended: currentTime stays at the end (' +

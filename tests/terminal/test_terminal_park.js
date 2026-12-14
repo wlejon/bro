@@ -76,7 +76,7 @@ if (process.platform === 'win32') {
         '}\n');
 
     const steps = aliveSrc + [
-        'function waitFor(pred) { for (let i = 0; i < 2000 && !pred(); i++) { wallSleep(5); runFrames(1, { stepMs: 16 }); } return pred(); }',
+        'function waitFor(pred) { return !!waitUntil(pred, { step: () => runFrames(1, { stepMs: 16 }), wallMs: 5 }); }',
         'runFrames(3, { stepMs: 16 })',
         'console.log("SET " + waitFor(() => /^set-41\\s*$/m.test(window.tpScreen())))',
         'location.reload()',

@@ -27,8 +27,7 @@ for (let i = 0; i < data.data.length; i++) {
 g.putImageData(data, 0, 0);
 let url = null;
 canvas.toBlob((blob) => { url = URL.createObjectURL(blob); }, 'image/png');
-for (let i = 0; i < 50 && !url; i++) advanceTime(16);
-assert(url, 'the PNG was encoded');
+assert(waitUntil(() => url), 'the PNG was encoded');
 
 let result = null;
 (function load() {
@@ -47,11 +46,6 @@ let result = null;
 // decode between them.
 advanceTime(1100);
 advanceTime(1100);
-// Up to 30 s of wall time: the 27 MB decode took more than the 3 s a hundred
-// rounds came to on CI's Lavapipe runner, four tests at once.
-const waitUntil = Date.now() + 30000;
-while (result === null && Date.now() < waitUntil) {
-    sleep(50);
-    advanceTime(1100);
-}
-assert(result === 'ok', 'the held <img> delivered its load to its listener, got ' + result);
+// Then until the 27 MB decode is done, a collection each idle second.
+waitUntil(() => result !== null, { step: () => { sleep(50); advanceTime(1100); } });
+assert(result === 'ok','the held <img> delivered its load to its listener, got ' + result);

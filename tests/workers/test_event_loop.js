@@ -26,50 +26,48 @@ w.onmessage = (e) => {
 
 // Worker timers/fetch run on real time, so wait in real time while pumping
 // the main loop (advanceTime drains worker->main messages each frame).
-function waitForReal(pred, ms) {
-    let waited = 0;
-    while (!pred() && waited < ms) { wallSleep(20); advanceTime(1); waited += 20; }
-    return pred();
+function waitForReal(pred) {
+    return !!waitUntil(pred, { stepMs: 1, wallMs: 20 });
 }
 
 // ── Idle block wakes on postMessage ──────────────────────────────────────
 w.postMessage({ cmd: 'ping', n: 1 });
-assert(waitForReal(() => last && last.pong === 1, 5000), 'idle worker answered ping');
+assert(waitForReal(() => last && last.pong === 1), 'idle worker answered ping');
 
 // Let it sit blocked with nothing scheduled, then ping again — the wake
 // must work after a long idle block, not just right after startup.
 wallSleep(300);
 last = null;
 w.postMessage({ cmd: 'ping', n: 2 });
-assert(waitForReal(() => last && last.pong === 2, 5000), 'worker woke from idle block');
+assert(waitForReal(() => last && last.pong === 2), 'worker woke from idle block');
 
 // ── Timer deadline fires with no messages arriving ───────────────────────
 last = null;
 w.postMessage({ cmd: 'oneshot', delay: 100 });
-assert(waitForReal(() => last && last.fired === 100, 5000),
+assert(waitForReal(() => last && last.fired === 100),
        'setTimeout fired from the deadline wait');
 
 // ── Repeating timer keeps firing ─────────────────────────────────────────
 w.postMessage({ cmd: 'startInterval' });
-assert(waitForReal(() => ticks.length >= 5, 5000),
+assert(waitForReal(() => ticks.length >= 5),
        'setInterval ticked 5x unmessaged, got ' + ticks.length);
 
 // ── Fetch pollable completes (loop must not block while it is in flight) ─
 w.postMessage({ cmd: 'fetch', path: 'index.html' });
-assert(waitForReal(() => fetched !== null, 5000), 'fetch completed in worker');
+assert(waitForReal(() => fetched !== null), 'fetch completed in worker');
 assert(!String(fetched).startsWith('ERROR'), 'fetch succeeded: ' + fetched);
 
 // ── FileReader posts completion to worker's own thread_local hostTaskPoster ─
 w.postMessage({ cmd: 'filereader', text: 'hello-worker-blob' });
-assert(waitForReal(() => fileRead !== null, 5000), 'FileReader completed in worker');
+assert(waitForReal(() => fileRead !== null), 'FileReader completed in worker');
 assert(fileRead === 'hello-worker-blob', 'FileReader result in worker: ' + fileRead);
 
 // ── net TCP echo server/client pumped in worker via __brokit_net_tick ────
 w.postMessage({ cmd: 'netEcho', payload: 'worker-tcp-ok' });
-assert(waitForReal(() => netEchoed !== null, 5000), 'net TCP echo completed in worker');
+assert(waitForReal(() => netEchoed !== null), 'net TCP echo completed in worker');
 assert(netEchoed === 'worker-tcp-ok', 'net TCP echo result: ' + netEchoed);
 
 // ── self.close() exits the loop ──────────────────────────────────────────
 w.postMessage({ cmd: 'close' });
-assert(waitForReal(() => closing, 5000), 'worker acked close');
+assert(waitForReal(() => closing), 'worker acked close');
 w.terminate();

@@ -54,12 +54,7 @@ function requestBitmap(tag) {
     throw new Error('the worker sent no bitmap for ' + tag);
 }
 function workerAfter(tag) {
-    const deadline = Date.now() + 15000;
-    let m;
-    while (!(m = inbox.find((x) => x.tag === tag && x.after)) && Date.now() < deadline) {
-        advanceTime(16);
-        wallSleep(1);
-    }
+    const m = waitUntil(() => inbox.find((x) => x.tag === tag && x.after));
     return m && m.after;
 }
 

@@ -51,8 +51,9 @@ async function run() {
         await sleep(30);
     }
     // Nothing more: no input, no requestAnimationFrame loop. The tip's timer
-    // and its fade-in alone have to bring it to the screen.
-    await sleep(1500);
+    // and its fade-in alone have to bring it to the screen, so nothing may
+    // wake the loop meanwhile: one long sleep, not a poll.
+    await sleep(3000);
     assert(document.querySelector('.tooltip'), `the tip shows while the pointer rests on the icon (pointerover targets: ${events.join(' ')})`);
     const img = presentedFrame();
     assert(img && px(img, 60, 110)[0] > 200,

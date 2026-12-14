@@ -24,15 +24,8 @@ const SERVER = 'bro-js-settings-' + Date.now() % 1000000;
 const SDLK = { c: 99, v: 118 };
 const KMOD = { SHIFT: 0x0001, CTRL: 0x0040 };
 
-function waitFor(pred, what, ms) {
-    const end = Date.now() + (ms || 20000);
-    while (Date.now() < end) {
-        advanceTime(16);
-        if (pred()) return true;
-        wallSleep(5);
-    }
-    assert(pred(), 'timed out waiting for ' + what);
-    return false;
+function waitFor(pred, what) {
+    assert(waitUntil(pred, { wallMs: 5 }), 'timed out waiting for ' + what);
 }
 
 function makeTerminal(cols, rows) {
@@ -104,7 +97,8 @@ if (!fs.existsSync(CHILD)) {
         const t = makeTerminal(40, 5);
         assert(t.options.scrollback === 10000, 'default scrollback: ' + t.options.scrollback);
         t.spawn({ command: CHILD, args: ['flood', '20000'] });
-        waitFor(() => !t.running, 'the flood');
+        // Until the child is gone and the parser has its last line on the screen.
+        waitFor(() => !t.running && t.screenText().includes('FLOOD-DONE'), 'the flood');
         advanceTime(16);
         const before = t.viewport.historyRows;
         assert(before > 300, 'history from the flood: ' + before);

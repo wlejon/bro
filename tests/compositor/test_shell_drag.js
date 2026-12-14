@@ -26,12 +26,8 @@ function run() {
 // advanceTime delivers the client's output (child_process events), wallSleep
 // gives the client and the compositor real time.
 function waitFor(pred, what) {
-    for (let i = 0; i < 150; ++i) {
-        advanceTime(16);
-        if (pred()) return;
-        wallSleep(20);
-    }
-    throw new Error('timed out waiting for ' + what);
+    advanceTime(16);
+    if (!waitUntil(pred, { wallMs: 20 })) throw new Error('timed out waiting for ' + what);
 }
 
 document.body.style.margin = '0';

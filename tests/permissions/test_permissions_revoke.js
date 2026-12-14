@@ -44,8 +44,11 @@ function run(body, opts) {
         'const APP = process.env.BRO_TEST_APP;\n' +
         'const errText = (e) => (e && e.name ? e.name + ": " : "") + String(e && e.message);\n' +
         'const attempt = (key, fn) => { try { fn(); R[key] = "ok"; } catch (e) { R[key] = errText(e); } };\n' +
-        'const settle = (key, p) => p.then(() => { R[key] = "ok"; }, (e) => { R[key] = errText(e); });\n' +
-        'const pump = () => { for (let i = 0; i < 20; i++) advanceTime(25); };\n';
+        'let pending = 0;\n' +
+        'const settle = (key, p) => { pending++; p.then(() => { R[key] = "ok"; }, (e) => { R[key] = errText(e); })\n' +
+        '    .then(() => { pending--; }); };\n' +
+        // Until every promise probe has settled (a fetch waits on a real socket).
+        'const pump = () => { advanceTime(25); waitUntil(() => pending === 0, { stepMs: 25 }); };\n';
     fs.writeFileSync(script, prelude + body + '\nconsole.log("RESULT:" + JSON.stringify(R));\n');
     const args = ['--grant', opts.hostGrant || 'permissions,spawn', app, script];
     const r = cp.spawnSync(headless, args, { env, encoding: 'utf8', timeout: 120000 });
@@ -112,17 +115,13 @@ if (!fs.existsSync(windowed)) {
             'const r = require("child_process").spawnSync(process.env.BRO_TEST_CLI, ["--revoke-app", APP, "net"], { encoding: "utf8" });\n' +
             'R.cli = r.status;\n' +
             'R.cliOut = String(r.stdout) + String(r.stderr);\n' +
-            // The store is read again within a quarter second of wall time.
-            // The store is polled on wall time: each turn waits 50 ms of it
-            // (sleep() is virtual) and runs a frame.
-            'let waited = 0;\n' +
-            'while (bro.app.permissions.denied.indexOf("net") < 0 && waited < 5000) { wallSleep(50); advanceTime(16); waited += 50; }\n' +
-            'R.waited = waited;\n' +
+            // The store is polled on wall time: until the app has read it again.
+            'R.seen = !!waitUntil(() => bro.app.permissions.denied.indexOf("net") >= 0, { wallMs: 50 });\n' +
             'settle("fetchAfter", fetch("http://127.0.0.1:9/x"));\n' +
             'pump();\n',
             { allow: ['net'] });
         assert(R.cli === 0, 'bro --revoke-app ran: ' + R.cli);
-        assert(R.waited < 5000, 'the running app saw the revocation, after ' + R.waited + ' ms; the CLI said: ' +
+        assert(R.seen, 'the running app saw the revocation; the CLI said: ' +
                R.cliOut + '; the app logged: ' + out.split(/\r?\n/).filter((l) => /permissions|grants/.test(l)).join(' | '));
         assert(revoked(R.fetchAfter, 'net'), 'its next fetch is a PermissionRevoked: ' + R.fetchAfter);
     }
@@ -153,11 +152,14 @@ if (!fs.existsSync(windowed)) {
             '    R.micBefore = bro.mic.isActive();\n' +
             '}\n' +
             'pump();\n' +
+            // Until the terminal's program is up (a real pty).
+            'if (!R.termOut && R.termSpawn === "ok") waitUntil(() => term.running);\n' +
             'R.termRunningBefore = !R.termOut && term.running;\n' +
             'bro.permissions.set(APP, "net", "deny");\n' +
             'bro.permissions.set(APP, "spawn", "deny");\n' +
             'bro.permissions.set(APP, "mic", "deny");\n' +
-            'for (let i = 0; i < 200 && !(R.childExit && (R.termOut || R.termExit)); i++) { wallSleep(25); advanceTime(25); }\n' +
+            'waitUntil(() => R.childExit && (R.termOut || R.termExit) && R.serverClosed && (R.micOut || !R.micBefore || R.micErr),\n' +
+            '          { stepMs: 25, wallMs: 25 });\n' +
             'R.micAfter = !R.micOut && bro.mic.isActive();\n',
             { allow: ['net', 'spawn', 'mic'], hostGrant: 'permissions' });
         assert(R.listen === 'ok', 'the server listened: ' + R.listen);

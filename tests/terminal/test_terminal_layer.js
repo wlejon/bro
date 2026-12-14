@@ -3,15 +3,8 @@
 // invalidate the page's cached paint. (Headless records at each capture;
 // tests/windowed/terminal_layer checks the windowed frame loop's counters.)
 
-function waitFor(pred, what, ms) {
-    const end = Date.now() + (ms || 15000);
-    while (Date.now() < end) {
-        advanceTime(16);
-        if (pred()) return true;
-        wallSleep(5);
-    }
-    assert(pred(), 'timed out waiting for ' + what);
-    return false;
+function waitFor(pred, what) {
+    assert(waitUntil(pred, { wallMs: 5 }), 'timed out waiting for ' + what);
 }
 
 assert(bro.terminal && bro.terminal.available, '<terminal> is available');

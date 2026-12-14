@@ -15,15 +15,8 @@ const CHILD = path.join(path.dirname(process.execPath),
 const SDLK = { LSHIFT: 0x400000E1, LCTRL: 0x400000E0, LALT: 0x400000E2, v: 118 };
 const KMOD = { SHIFT: 0x0001, CTRL: 0x0040 };
 
-function waitFor(pred, what, ms) {
-    const end = Date.now() + (ms || 15000);
-    while (Date.now() < end) {
-        advanceTime(16);
-        if (pred()) return true;
-        wallSleep(5);
-    }
-    assert(pred(), 'timed out waiting for ' + what);
-    return false;
+function waitFor(pred, what) {
+    assert(waitUntil(pred, { wallMs: 5 }), 'timed out waiting for ' + what);
 }
 
 function makeTerminal(cols, rows) {

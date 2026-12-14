@@ -9,8 +9,7 @@
 const workerPath = '../workers/worker_sibling_apis.js';
 
 function pumpUntil(pred, ms) {
-    const deadline = Date.now() + (ms || 20000);
-    while (!pred() && Date.now() < deadline) { advanceTime(16); wallSleep(2); }
+    waitUntil(pred, { timeoutMs: ms || 30000, wallMs: 2 });
 }
 
 // Tag the main realm's root and Mesh before the worker exists.

@@ -33,11 +33,8 @@ function render(name) {
         `<img id=im style="position:absolute;left:200px;top:0;width:${W}px;height:${H}px" src="` +
         p.replace(/\\/g, '/') + '">';
     // The <img> decodes off the page thread.
-    for (let i = 0; i < 40; i++) {
-        flush();
-        if (document.getElementById('im').complete) break;
-        advanceTime(16);
-    }
+    flush();
+    assert(waitForImages(30000) && document.getElementById('im').complete, name + ': the <img> decoded');
     flush();
     return { inline: getPixels(0, 0, W, H), img: getPixels(200, 0, W, H) };
 }
@@ -205,6 +202,7 @@ document.body.innerHTML =
     '</foreignObject>' +
     '</svg>';
 for (let i = 0; i < 20; i++) { flush(); advanceTime(16); }
+waitForImages(30000);
 flush();
 const shot2 = getPixels(0, 0, W, H);
 assert(near(px(shot2, 25, 25), [0, 192, 64], 30), 'feImage #id reference paints green: ' + px(shot2, 25, 25));

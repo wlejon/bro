@@ -67,7 +67,9 @@ if (!fs.existsSync(CHILD)) {
     }
     const secs = (perf.now() - t0) / 1000;
     assert(!t.running, 'the flood finished');
-    for (let i = 0; i < 20; ++i) advanceTime(16);
+    // Until the parser thread has the last of it on the screen, and presented.
+    assert(waitUntil(() => t.screenText().includes('FLOOD-DONE') && t.frameText().includes('FLOOD-DONE')),
+           'the flood\'s end reached the screen');
     for (let i = 0; i < 40; ++i) frame(idleAfter);
 
     const pct = (arr, p) => {

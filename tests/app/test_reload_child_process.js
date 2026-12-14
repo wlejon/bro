@@ -47,8 +47,8 @@ function main() {
         'const pid = Number(process.env.RC_PID), dpid = Number(process.env.RC_DPID)',
         'console.log("BEFORE alive=" + alive(pid))',
         'location.reload()',
-        'for (let i = 0; i < 20; i++) runFrames(3, { stepMs: 16 })',
-        'for (let i = 0; i < 200 && alive(pid); i++) wallSleep(10)',
+        // The reload has run (the second boot) and the child is reaped.
+        'waitUntil(() => process.env.RC_BOOT === "2" && !alive(pid), { step: () => runFrames(1, { stepMs: 16 }) })',
         'console.log("AFTER alive=" + alive(pid) + " detached=" + alive(dpid))',
         'if (alive(dpid)) process.kill(dpid, "SIGKILL")',
         'console.log("END boot=" + process.env.RC_BOOT)',

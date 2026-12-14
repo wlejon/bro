@@ -34,7 +34,7 @@ const steps = [
     'runFrames(5, { stepMs: 16 })',
     'window.ask(1)',
     // A worker takes a moment to start: until it has answered.
-    'for (let i = 0; i < 1000 && process.env.RW_SEEN !== "1"; i++) { wallSleep(10); runFrames(1, { stepMs: 16 }); }',
+    'waitUntil(() => process.env.RW_SEEN === "1", { step: () => runFrames(1, { stepMs: 16 }) })',
     'window.ask(2)',
     'wallSleep(300)',              // the answer is queued for the page, not yet delivered
     'location.reload()',

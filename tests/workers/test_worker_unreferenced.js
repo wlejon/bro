@@ -12,10 +12,8 @@
 // The page allocates enough to collect, and runs idle seconds (which collect
 // too, host_gc.cpp), while the workers are still busy.
 
-function waitFor(pred, ms) {
-    const deadline = Date.now() + (ms || 15000);
-    while (!pred() && Date.now() < deadline) { advanceTime(16); wallSleep(2); }
-    return pred();
+function waitFor(pred) {
+    return !!waitUntil(pred, { wallMs: 2 });
 }
 
 const replies = [];

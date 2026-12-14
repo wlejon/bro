@@ -91,15 +91,14 @@ if (!fs.existsSync(windowed)) {
         fs.utimesSync(file, st.atime, st.mtime);
         l = launch(
             'R.at = bro.app.permissions.granted.indexOf("net") >= 0;\n' +
-            'let waited = 0;\n' +
-            'while (bro.app.permissions.granted.indexOf("net") >= 0 && waited < 10000) { wallSleep(50); advanceTime(16); waited += 50; }\n' +
-            'R.waited = waited;\n' +
+            // Until the background hash has taken net back.
+            'waitUntil(() => bro.app.permissions.granted.indexOf("net") < 0, { wallMs: 50 });\n' +
             'R.after = bro.app.permissions.granted.indexOf("net") >= 0;\n' +
             'R.fetch = "";\n' +
             'fetch("http://127.0.0.1:9/").then(() => { R.fetch = "ok"; }, (e) => { R.fetch = e.name + ": " + e.message; });\n' +
-            'for (let i = 0; i < 10; i++) advanceTime(25);\n');
+            'waitUntil(() => R.fetch !== "", { stepMs: 25 });\n');
         if (l.check === 'matches') {
-            assert(l.R.after === false && l.R.waited < 10000, 'the background check took net back while it ran: ' + JSON.stringify(l.R));
+            assert(l.R.after === false, 'the background check took net back while it ran: ' + JSON.stringify(l.R));
             assert(/^PermissionRevoked: /.test(l.R.fetch), 'its next fetch is a PermissionRevoked: ' + l.R.fetch);
         } else {
             // A file system whose time could not be put back exactly: the

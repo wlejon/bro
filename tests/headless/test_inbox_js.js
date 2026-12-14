@@ -5,8 +5,7 @@
 function settle(promise, what) {
     let done = false, value, error;
     promise.then((v) => { done = true; value = v; }, (e) => { done = true; error = e; });
-    for (let i = 0; i < 3000 && !done; i++) advanceTime(16);
-    if (!done) throw new Error('never settled: ' + what);
+    if (!waitUntil(() => done)) throw new Error('never settled: ' + what);
     if (error) throw error;
     return value;
 }
@@ -49,7 +48,7 @@ assert(st.progress.length === 1, 'status has its progress');
 const log = settle(bro.inbox.log({ id: queued.id }), 'log');
 assert(log.map((l) => l.event).join(',') === 'ask,deliver,progress,fail', 'the audit log: ' + log.map((l) => l.event).join(','));
 
-for (let i = 0; i < 200 && !seen.some((e) => e.kind === 'failed'); i++) advanceTime(16);
+waitUntil(() => seen.some((e) => e.kind === 'failed'));
 assert(seen.some((e) => e.kind === 'asked') && seen.some((e) => e.kind === 'done') && seen.some((e) => e.kind === 'failed'),
        'watch saw the traffic: ' + seen.map((e) => e.kind).join(','));
 watcher.stop();

@@ -16,15 +16,8 @@ const WIN = process.platform === 'win32';
 const ENTER = WIN ? '\r' : '\n';
 const SERVER = 'bro-js-test-' + Date.now() % 1000000;
 
-function waitFor(pred, what, ms) {
-    const end = Date.now() + (ms || 20000);
-    while (Date.now() < end) {
-        advanceTime(16);
-        if (pred()) return true;
-        wallSleep(5);
-    }
-    assert(pred(), 'timed out waiting for ' + what);
-    return false;
+function waitFor(pred, what) {
+    assert(waitUntil(pred, { wallMs: 5 }), 'timed out waiting for ' + what);
 }
 
 function makeTerminal() {
@@ -62,7 +55,8 @@ if (!bro.terminal.persistentAvailable) {
     assert(typeof id === 'number' && id > 0, 'a session id: ' + id);
     assert(a.running && a.pid > 0, 'running with a pid');
     a.write((WIN ? 'for /L %i in (1,1,40) do @echo row-%i' : 'i=1; while [ $i -le 40 ]; do echo row-$i; i=$((i+1)); done') + ENTER);
-    waitFor(() => /^row-40\s*$/m.test(a.screenText()), 'the rows: ' + a.screenText());
+    // Until the shell's prompt is back after the rows: the screen is still.
+    waitFor(() => /^row-40[^\n]*\n(?:[ \t\r]*\n)*[ \t]*\S/m.test(a.screenText()), 'the rows and the prompt');
     for (let i = 0; i < 20; ++i) { advanceTime(16); wallSleep(10); }
     const screen = a.screenText();
     const history = a.scrollbackText();

@@ -17,9 +17,7 @@ enc.finish();
 const url = file.split('\\').join('/');
 
 function pumpUntil(pred) {
-    const t = Date.now();
-    while (!pred() && Date.now() - t < 10000) { sleep(10); flush(); advanceTime(20); }
-    return pred();
+    return !!waitUntil(pred, { step: () => { sleep(10); flush(); advanceTime(20); } });
 }
 
 const root = document.getElementById('root');

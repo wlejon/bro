@@ -35,19 +35,12 @@ function zeroCrossHz(a, rate, begin, end) {
     return c / (2 * ((end - begin) / rate));
 }
 
-function realWait(ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {}
-}
-
-function waitForStats(id, pred, timeoutMs) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < (timeoutMs || 5000)) {
+// Until the stream's decoder thread has got its stats to pred, in real time.
+function waitForStats(id, pred) {
+    return waitUntil(() => {
         const st = ctx.getStreamStats(id);
-        if (st && pred(st)) return st;
-        realWait(5);
-    }
-    return null;
+        return st && pred(st) ? st : false;
+    }, { step: () => {}, wallMs: 5 }) || null;
 }
 
 if (os.platform() === 'linux') {
@@ -60,7 +53,7 @@ if (os.platform() === 'linux') {
     let cbErr = null, rejected = null;
     const p = ctx.decodeAudioData(bytes, () => {}, (e) => { cbErr = e; });
     p.then(() => {}, (e) => { rejected = e; });
-    for (let i = 0; i < 20 && !(cbErr && rejected); ++i) advanceTime(16);
+    waitUntil(() => cbErr && rejected);
     assert(cbErr && cbErr.name === 'EncodingError' && /platform AAC decoder/.test(cbErr.message),
         'Linux: decodeAudioData says M4A needs a platform AAC decoder: ' + (cbErr && cbErr.message));
     assert(rejected && rejected.name === 'EncodingError' && /platform AAC decoder/.test(rejected.message),
@@ -109,11 +102,11 @@ if (os.platform() === 'linux') {
 
         // Into the tone.
         ctx.seekPlayback(id, 1.2);
-        assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 1.2) < 0.05, 5000),
+        assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 1.2) < 0.05),
                'stream refilled from 1.2 s, at ' + ctx.getPlaybackPositionSeconds(id));
         ctx.startRecording();
         for (let t = 0; t < 300; t += 50) {
-            waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
+            waitForStats(id, s => s.bufferedFrames >= gulp + 1024);
             sleep(50);
         }
         let rec = ctx.stopRecording();
@@ -128,11 +121,11 @@ if (os.platform() === 'linux') {
 
         // Back into the silence.
         ctx.seekPlayback(id, 0.1);
-        assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 0.1) < 0.05, 5000),
+        assert(waitForStats(id, s => s.bufferedFrames >= gulp + 1024 && Math.abs(s.position - 0.1) < 0.05),
                'stream refilled from 0.1 s');
         ctx.startRecording();
         for (let t = 0; t < 300; t += 50) {
-            waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
+            waitForStats(id, s => s.bufferedFrames >= gulp + 1024);
             sleep(50);
         }
         rec = ctx.stopRecording();
@@ -147,11 +140,11 @@ if (os.platform() === 'linux') {
         const fin = (function () {
             const gulp = Math.ceil(sr * 0.1);
             for (let t = 0; t < 3000; t += 100) {
-                const st = waitForStats(id, s => s.bufferedFrames >= gulp + 1024 || s.decodedFrames >= 2 * sr - 64, 5000);
+                const st = waitForStats(id, s => s.bufferedFrames >= gulp + 1024 || s.decodedFrames >= 2 * sr - 64);
                 if (st && st.finished) return st;
                 sleep(100);
             }
-            return waitForStats(id, s => s.finished, 5000);
+            return waitForStats(id, s => s.finished);
         })();
         assert(fin && fin.finished, 'the M4A stream played to the end');
         assert(Math.abs(fin.decodedFrames - 2 * sr) < 64, 'streamed 2 s of frames, got ' + fin.decodedFrames);

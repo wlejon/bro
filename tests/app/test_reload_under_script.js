@@ -34,8 +34,13 @@ const script = path.join(root, 'drive.js');
 fs.writeFileSync(script, [
     'import { bump } from "/lib/util.js";',
     'runFrames(10);',
+    // The watcher hears the change: the page gets `sourcechange`, the reload it
+    // asks for waits for the script.
+    'let changed = false;',
+    'window.addEventListener("sourcechange", () => { changed = true; });',
     'require("fs").writeFileSync(' + JSON.stringify(util) + ', "export function bump(n) { return n + 2; }\\n");',
-    'runFrames(60);',
+    'assert(waitUntil(() => changed, { step: () => runFrames(1) }), "the watcher heard the change");',
+    'runFrames(10);',
     'const hook = globalThis.hook;',
     'let n = 0, w = 0;',
     'for (let i = 0; i < 1000; i++) { n = bump(n); n = hook.bump(n) - 1; w = hook.width(); }',

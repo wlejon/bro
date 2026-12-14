@@ -9,11 +9,6 @@ const FILE = path.resolve('tests/audio/fixtures/quiet_loud.flac');
 
 const ctx = new AudioContext();
 
-function realWait(ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {}
-}
-
 // Right after the call, many times over: the worker has rarely finished its
 // prebuffer by then, so a stream reported as paused while buffering would
 // show here.
@@ -29,13 +24,11 @@ assert(early === 0, early + ' of 20 streams read as not playing while they buffe
 const pb = ctx.createStreamFromFile(FILE, { prebufferFrames: ctx.sampleRate });
 ctx.setPlaybackPlaying(pb, false);
 assert(!ctx.isClipPlaying(pb), 'paused at once');
-const t0 = Date.now();
-while (Date.now() - t0 < 3000) {
+assert(waitUntil(() => {
     const st = ctx.getStreamStats(pb);
-    if (st && (st.finished || st.bufferedFrames >= ctx.sampleRate / 2)) break;
-    realWait(5);
-}
-realWait(50);
+    return st && (st.finished || st.bufferedFrames >= ctx.sampleRate / 2);
+}, { step: () => {}, wallMs: 5 }), 'the worker decoded the prebuffer');
+wallSleep(50);
 sleep(200);
 assert(!ctx.isClipPlaying(pb), 'still paused after the worker decoded the prebuffer');
 assert(ctx.getPlaybackPositionSeconds(pb) < 0.01,

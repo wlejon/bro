@@ -18,21 +18,13 @@ const sr = ctx.sampleRate;
 const tmp = os.tmpdir();
 const wavPath = path.join(tmp, 'bro_test_stream_tone.wav');
 
-// Real wall-clock wait (the worker runs on its own OS thread and keeps
-// decoding while JS spins).
-function realWait(ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {}
-}
-
-function waitForStats(id, pred, timeoutMs) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < (timeoutMs || 5000)) {
+// Until the stream's stats meet pred, in real time (the worker runs on its own
+// OS thread and keeps decoding while JS sleeps).
+function waitForStats(id, pred) {
+    return waitUntil(() => {
         const st = ctx.getStreamStats(id);
-        if (st && pred(st)) return st;
-        realWait(10);
-    }
-    return null;
+        return st && pred(st) ? st : false;
+    }, { step: () => {}, wallMs: 10 }) || null;
 }
 
 function rms(a, begin, end) {
@@ -75,7 +67,7 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote streaming fixture WAV');
     const steps = (fileSec + 1) * 10;
     for (let i = 0; i < steps; i++) {
         waitForStats(id, s => s.bufferedFrames >= gulp + 1024 ||
-                              s.decodedFrames >= totalFrames, 10000);
+                              s.decodedFrames >= totalFrames);
         sleep(100);
     }
     const rec = ctx.stopRecording();
@@ -165,7 +157,7 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote streaming fixture WAV');
     const gulp = Math.ceil(sr / 10);
     ctx.startRecording();
     for (let i = 0; i < 12; i++) {
-        waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 10000);
+        waitForStats(id, s => s.bufferedFrames >= gulp + 1024);
         sleep(100);
     }
     const rec = ctx.stopRecording();

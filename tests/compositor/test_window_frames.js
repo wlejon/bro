@@ -30,14 +30,10 @@ if (typeof hostCompositorSocket !== 'function' || hostCompositorSocket() === '' 
 
 function run() {
 
-const realSleep = (ms) => cp.execSync('sleep ' + (ms / 1000));
+// Flushes, in real time, until the clients and the compositor get there.
 function waitFor(pred, what) {
-    for (let i = 0; i < 150; ++i) {
-        flush();
-        if (pred()) return;
-        realSleep(20);
-    }
-    throw new Error('timed out waiting for ' + what);
+    flush();
+    if (!waitUntil(pred, { step: () => flush(), wallMs: 20 })) throw new Error('timed out waiting for ' + what);
 }
 // Past a state change's glide (WindowFrames::kMotionMs).
 function settle() {

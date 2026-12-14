@@ -37,11 +37,12 @@ fs.writeFileSync(path.join(app, 'main.js'),
 const steps = [
     'runFrames(5, { stepMs: 16 })',
     'window.read(1)',
-    'for (let i = 0; i < 100 && process.env.FP_DONE !== "1"; i++) { wallSleep(10); runFrames(1, { stepMs: 16 }); }',
+    'waitUntil(() => process.env.FP_DONE === "1", { step: () => runFrames(1, { stepMs: 16 }) })',
     'window.read(2)',
     'wallSleep(200)',              // the read is done on the pool, its promise not yet settled
     'location.reload()',
-    'for (let i = 0; i < 20; i++) runFrames(3, { stepMs: 16 })',
+    // Until the new page's own read (q=3) has settled.
+    'waitUntil(() => process.env.FP_DONE === "3", { step: () => runFrames(1, { stepMs: 16 }) })',
     'console.log("END boot=" + process.env.FP_BOOT)',
 ].join(';\n');
 

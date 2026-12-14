@@ -49,9 +49,12 @@ function run(body, args, extraEnv) {
         'const R = {};\n' +
         'const why = (e) => String(e && e.code) + "|" + String(e && e.message) + "|" + String(e && e.path);\n' +
         'const attempt = (key, fn) => { try { fn(); R[key] = "ok"; } catch (e) { R[key] = why(e); } };\n' +
-        'const settle = (key, p) => p.then(() => { R[key] = "ok"; }, (e) => { R[key] = why(e); });\n' +
+        'let pending = 0;\n' +
+        'const settle = (key, p) => { pending++; p.then(() => { R[key] = "ok"; }, (e) => { R[key] = why(e); })\n' +
+        '    .then(() => { pending--; }); };\n' +
         'const has = (ns) => !!(ns && ns.available !== false);\n' +
-        'const pump = () => { for (let i = 0; i < 40; i++) advanceTime(25); };\n';
+        // Until every promise probe has settled.
+        'const pump = () => { advanceTime(25); waitUntil(() => pending === 0, { stepMs: 25 }); };\n';
     fs.writeFileSync(script, prelude + body + '\nconsole.log("RESULT:" + JSON.stringify(R));\n');
     const env = { ...process.env, BRO_APP_HOME: appHome, HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp,
                   ...(extraEnv || {}) };
@@ -101,7 +104,7 @@ const probe =
     'const img = document.createElement("img");\n' +
     'img.onload = () => { R.img = "ok"; }; img.onerror = () => { R.img = "error"; };\n' +
     'img.src = path.join(D, "pixel.png").split(path.sep).join("/"); document.body.appendChild(img);\n' +
-    'waitForImages(); pump(); flush(); pump();\n' +
+    'waitForImages(); pump(); waitUntil(() => R.img); flush(); pump();\n' +
     'R.written = ["w.txt", "s.png", "v.webm", "g.gif", "c.png", "e.png"].filter((f) => require("fs").existsSync(path.join(D, f)));\n';
 
 // ---- without `files` ------------------------------------------------------------------
@@ -197,7 +200,7 @@ const probe =
         'const himg = document.createElement("img");\n' +
         'himg.onload = () => { R.httpImg = "ok"; }; himg.onerror = () => { R.httpImg = "error"; };\n' +
         'himg.src = "http://127.0.0.1:' + port + '/' + name + '.png"; document.body.appendChild(himg);\n' +
-        'for (let i = 0; i < 200 && !R.httpImg; i++) { wallSleep(10); advanceTime(10); flush(); }\n' +
+        'waitUntil(() => R.httpImg, { stepMs: 10, wallMs: 10 });\n' +
         'R.width = himg.naturalWidth;\n';
 
     const r = run(httpProbe('refused'), [], httpEnv);

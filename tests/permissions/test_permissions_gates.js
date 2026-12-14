@@ -27,8 +27,11 @@ function run(body, args) {
     const prelude =
         'const R = {};\n' +
         'const attempt = (key, fn) => { try { const v = fn(); R[key] = "ok"; return v; } catch (e) { R[key] = String(e.message); } };\n' +
-        'const settle = (key, p) => p.then(() => { R[key] = "ok"; }, (e) => { R[key] = String(e && e.message); });\n' +
-        'const pump = () => { for (let i = 0; i < 40; i++) advanceTime(25); };\n';
+        'let pending = 0;\n' +
+        'const settle = (key, p) => { pending++; p.then(() => { R[key] = "ok"; }, (e) => { R[key] = String(e && e.message); })\n' +
+        '    .then(() => { pending--; }); };\n' +
+        // Until every promise probe has settled (a granted one may wait on a real socket).
+        'const pump = () => { advanceTime(25); waitUntil(() => pending === 0, { stepMs: 25 }); };\n';
     fs.writeFileSync(script, prelude + body + '\nconsole.log("RESULT:" + JSON.stringify(R));\n');
     const env = { ...process.env, BRO_APP_HOME: path.join(scratch, 'home' + scriptN) };
     const r = cp.spawnSync(headless, (args || []).concat([app, script]), { env, encoding: 'utf8', timeout: 90000 });

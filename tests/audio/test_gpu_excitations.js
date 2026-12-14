@@ -70,12 +70,11 @@ assert(stream.submitSlot(slot0.index), 'submitSlot succeeded');
 // software Vulkan (Lavapipe) can take longer than a handful of frames to run
 // the storm, so the bound is wall time, not a frame count; the sim clock stops
 // at frame 8 so a slow GPU does not leave the excitations further behind it.
-const harvestDeadline = Date.now() + 5000;
-for (let f = 0; Date.now() < harvestDeadline; f++) {
-    bro.audio.setClockTime(simClock, Math.min(f + 1, 8) * (1 / 60));
+let stormFrame = 0;
+waitUntil(() => stream.stats().harvestedBatches >= 1, { step: () => {
+    bro.audio.setClockTime(simClock, Math.min(++stormFrame, 8) * (1 / 60));
     runFrames(1);
-    if (stream.stats().harvestedBatches >= 1) break;
-}
+} });
 // One more frame tick so WorldAudio schedules & activates the harvested batch.
 runFrames(1);
 
@@ -110,12 +109,9 @@ function captureBodyHit(bodyId) {
     sl.reset();
     kSingle.dispatch(1, sl.ex, sl.exc, bodyId, 0.25, 1.2);
     stream2.submitSlot(sl.index);
-    // Until the slot reads back: under load (four tests at once) six frames
-    // were not always enough.
-    for (let f = 0; f < 200; f++) {
-        runFrames(1);
-        if (stream2.poll() > 0) break;
-    }
+    // Until the slot reads back.
+    runFrames(1);
+    waitUntil(() => stream2.poll() > 0, { step: () => runFrames(1) });
     runFrames(2);
     const cap = bro.audio.stopCapture();
     assert(cap.events.length >= 1, 'captured excitation for body ' + bodyId);
@@ -146,10 +142,8 @@ slLead.reset();
 // Stamp event at baseSimT + 0.05 s (inside lead window) so it arrives on time after readback.
 kSingle.dispatch(1, slLead.ex, slLead.exc, 501, baseSimT + 0.05, 1.0);
 stream2.submitSlot(slLead.index);
-for (let f = 0; f < 5; f++) {
-    runFrames(1);
-    if (stream2.poll() > 0) break;
-}
+runFrames(1);
+waitUntil(() => stream2.poll() > 0, { step: () => runFrames(1) });
 runFrames(1);
 const trace = bro.audio.syncTrace(32);
 console.log('simLead sync trace count:', trace.length, 'maxPipelineLateMs:',

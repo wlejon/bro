@@ -66,10 +66,8 @@ function main() {
     write(path.join(app, 'mod.js'),
         'const sq = (x) => x * x;\nlet t = 0;\nfor (let i = 0; i < 100; i++) t += sq(i);\npostMessage(t);\n');
     const probe = write(path.join(root, 'probe.js'),
-        'const deadline = Date.now() + 15000;\n' +
-        'while ((R.classic.length < 2 || R.mod === undefined || R.early === undefined || R.blob === undefined) &&\n' +
-        '       Date.now() < deadline) {\n' +
-        '    advanceTime(16); wallSleep(2);\n}\n' +
+        'waitUntil(() => R.classic.length >= 2 && R.mod !== undefined && R.early !== undefined &&\n' +
+        '    R.blob !== undefined);\n' +
         // The page outlives the closed worker by a few frames.
         'for (let i = 0; i < 10; i++) { advanceTime(16); wallSleep(2); }\n' +
         'assert(R.classic.join() === "90000,90000", "both classic workers ran: " + R.classic);\n' +

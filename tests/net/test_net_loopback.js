@@ -14,17 +14,13 @@
 const PORT = 27050 + (Date.now() % 400);   // avoid colliding with a stale socket
 const COUNT = 3000;                         // ~3x the 1024-slot ring
 
-// Wall-clock budgets; each wait returns as soon as its condition holds. Under
-// BRONZE_GC_STRESS both threads collect on every allocation, so the flood and
-// its drain take minutes rather than seconds.
+// Each wait returns as soon as its condition holds. Under BRONZE_GC_STRESS both
+// threads collect on every allocation, so the flood and its drain take minutes
+// rather than seconds.
 const GC_STRESS = !!(process.env.BRONZE_GC_STRESS && process.env.BRONZE_GC_STRESS !== '0');
 const SCALE = GC_STRESS ? 15 : 1;
-function pumpUntil(pred, ms) {
-    const deadline = Date.now() + ms * SCALE;
-    while (!pred() && Date.now() < deadline) {
-        advanceTime(16);
-        wallSleep(2);
-    }
+function pumpUntil(pred) {
+    waitUntil(pred, { timeoutMs: 30000 * SCALE, wallMs: 2 });
 }
 
 const received = [];
@@ -35,7 +31,7 @@ bro.net.onmessage = (conn, data) => {
 assert(bro.net.host(PORT) !== false, 'host() accepted');
 
 // Pump until the listen socket is actually up.
-pumpUntil(() => bro.net.isHosting(), 3000);
+pumpUntil(() => bro.net.isHosting());
 assert(bro.net.isHosting() === true, 'hosting on port ' + PORT);
 
 // Start the flood. The worker runs its own event loop on its own thread, so it
@@ -52,7 +48,7 @@ wallSleep(1000);
 assert(received.length === 0, 'host did not drain while stalled');
 
 // Now drain.
-pumpUntil(() => received.length >= COUNT && workerDone !== null, 20000);
+pumpUntil(() => received.length >= COUNT && workerDone !== null);
 
 assert(workerDone !== null, 'worker reported back');
 assert(workerDone.done === true, 'worker connected and sent: ' + JSON.stringify(workerDone));

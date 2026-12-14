@@ -39,10 +39,12 @@ const steps = [
     'const fs = require("fs")',
     'runFrames(5, { stepMs: 16 })',
     'fs.writeFileSync(' + d + ' + "/pre.txt", "x")',
-    'for (let i = 0; i < 100 && process.env.FW_SEEN !== "pre.txt"; i++) { wallSleep(10); runFrames(1, { stepMs: 16 }); }',
+    'waitUntil(() => process.env.FW_SEEN === "pre.txt", { step: () => runFrames(1, { stepMs: 16 }) })',
     'location.reload()',
     'for (let i = 0; i < 50 && process.env.FW_BOOT !== "2"; i++) runFrames(5, { stepMs: 16 })',
-    'for (let i = 0; i < 5; i++) { fs.writeFileSync(' + d + ' + "/f" + i + ".txt", "x" + i); wallSleep(50); runFrames(3, { stepMs: 16 }); }',
+    'for (let i = 0; i < 5; i++) { fs.writeFileSync(' + d + ' + "/f" + i + ".txt", "x" + i); runFrames(3, { stepMs: 16 }); }',
+    // Until a change after the reload has been heard (by the new page).
+    'waitUntil(() => /^f\\d\\.txt$/.test(process.env.FW_SEEN), { step: () => runFrames(1, { stepMs: 16 }) })',
     'console.log("END boot=" + process.env.FW_BOOT)',
 ].join(';\n');
 

@@ -15,19 +15,12 @@ const ctx = new AudioContext();
 const sr = ctx.sampleRate;
 const wavPath = path.join(os.tmpdir(), 'bro_test_stream_position.wav');
 
-function realWait(ms) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) {}
-}
-
-function waitForStats(id, pred, timeoutMs) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < (timeoutMs || 5000)) {
+// Until the stream's stats meet pred, in real time.
+function waitForStats(id, pred) {
+    return waitUntil(() => {
         const st = ctx.getStreamStats(id);
-        if (st && pred(st)) return st;
-        realWait(5);
-    }
-    return null;
+        return st && pred(st) ? st : false;
+    }, { step: () => {}, wallMs: 5 }) || null;
 }
 
 // Render `ms` of virtual time in 20 ms gulps, each fed by the worker first.
@@ -35,7 +28,7 @@ function playFed(id, ms, looping) {
     const gulp = Math.ceil(sr * 0.02);
     for (let t = 0; t < ms; t += 20) {
         waitForStats(id, s => s.bufferedFrames >= gulp + 1024 || (!looping && s.finished) ||
-                              (!looping && s.decodedFrames >= fileFrames), 5000);
+                              (!looping && s.decodedFrames >= fileFrames));
         sleep(20);
     }
 }
@@ -78,7 +71,7 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote the position fixture WAV');
     let maxSec = 0, maxNorm = 0, minNorm = 1, samples = 0;
     const gulp = Math.ceil(sr * 0.02);
     for (let t = 0; t < 1820; t += 20) {
-        waitForStats(id, s => s.bufferedFrames >= gulp + 1024, 5000);
+        waitForStats(id, s => s.bufferedFrames >= gulp + 1024);
         sleep(20);
         const s = ctx.getPlaybackPositionSeconds(id);
         const n = ctx.getPlaybackPosition(id);
@@ -115,7 +108,7 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote the position fixture WAV');
     assert(ctx.isClipPlaying(id), 'still playing halfway');
 
     playFed(id, 400, false);
-    const fin = waitForStats(id, s => s.finished, 5000);
+    const fin = waitForStats(id, s => s.finished);
     assert(fin && fin.finished, 'stream finished');
     assert(!ctx.isClipPlaying(id), 'isClipPlaying is false once a non-looping stream finished');
     const endSec = ctx.getPlaybackPositionSeconds(id);
@@ -124,7 +117,7 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote the position fixture WAV');
 
     // Seeking a finished stream restarts it: playing again.
     ctx.seekPlayback(id, 0.1);
-    const back = waitForStats(id, s => !s.finished && s.bufferedFrames > 0, 5000);
+    const back = waitForStats(id, s => !s.finished && s.bufferedFrames > 0);
     assert(back, 'seek restarted the finished stream');
     sleep(20);
     assert(ctx.isClipPlaying(id), 'playing again after the seek');

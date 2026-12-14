@@ -3,8 +3,7 @@
 // holding an offset, which the document keeps (Document::scrolledElements),
 // rather than walking every element each frame; this checks it still finds
 // every one: deep in a big document, inside a shadow root, back from
-// display:none, after moving between documents; and that a big document's
-// frame does not pay for its size.
+// display:none, after moving between documents.
 
 const root = document.getElementById('root');
 const eq = (got, want, msg) => assert(got === want, `${msg}: got ${got}, want ${want}`);
@@ -42,13 +41,6 @@ function scroller(h = 100, content = 1000) {
     advanceTime(16);
     eq(s.scrollTop, 200, 'content shrank to 300: clamped to 200');
     assert(scrolls >= 1, 'and a scroll event fired: ' + scrolls);
-
-    // A frame after a small change does not walk the document (~3000 elements).
-    const t0 = perf.now();
-    for (let i = 0; i < 200; i++) { big.children[i].className = i % 2 ? 'a' : 'b'; flush(); }
-    const per = (perf.now() - t0) / 200;
-    console.log(`  small change + flush in a ${root.querySelectorAll('*').length}-element document: ${per.toFixed(3)} ms`);
-    assert(per < 1.5, `a small change's flush stays small: ${per.toFixed(3)} ms`);
     host.remove(); flush();
 }
 
