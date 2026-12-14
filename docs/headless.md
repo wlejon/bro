@@ -51,6 +51,7 @@ These are the test harness, the developer driving the app, not the app's own act
 | `advanceRealtime(steps [, { targetHz, maxDtMs, minWallMs }])` | Pace N real-time-synced steps (default `steps = 1`, `targetHz = 60`, `maxDtMs = 50`, `minWallMs = 1000 / targetHz`), sleeping remaining frame time and pumping network + `BRO_CONTROL` requests; returns `{ steps, wallMs, simMs }`. |
 | `runFrames(n, { stepMs, refreshHz, times }?)` | Run `n` frames of the windowed frame loop itself (layout and raster threads, offscreen present, idle holds), in real time (paced like a `refreshHz` swapchain, default 60; 0 unpaced) or, with `stepMs`, on a stepped clock. Returns `{ frames, presented, held, wallMs, frameMs }` (`frameMs`: each frame's wall time start to start, `{ mean, median, p90, p99, max, missed }`), and `times` (each frame's) with `times: true`. See "The windowed pipeline" below. |
 | `wallSleep(ms)` | Block for N milliseconds of *real* wall-clock time without advancing virtual time. Gives real threads (network, child process, mic) time to produce work; pair it with `advanceTime()` to deliver that work into JS (see "Waiting in scripts" below). |
+| `waitUntil(pred [, timeoutMs \| { timeoutMs, stepMs, wallMs, step }])` | Runs frames until `pred()` is truthy and returns that value, or returns `false` after `timeoutMs` of wall time (default 30000). Each frame is `step()` if given, else `advanceTime(stepMs)`, followed by `wallMs` of real time (see "Waiting in scripts" below). |
 | `flush()` | Force layout recalculation (called automatically after `advanceTime`). Image decodes run off the page thread ([image-api.js](image-api.js)) as in a window: a flush settles the loads whose decodes have finished (natural size, `complete`, the `load` event queued as a task) and a frame paints the gap for the rest, so after `img.src = p` wait for `load`, `waitForImages()` or `perf.settle()` (its `images` kind) before using the image. A capture (`screenshot`, `getPixel`, `frameImage`) waits for the pictures it paints. `advanceTime`'s own per-step flushes leave the 3D scenes' render pending: it is drawn when the clock moves on (the next step), by a capture, or before a read of what a render drew (`perf.gpuFrameMs()`, `plantStats()`, `grassStats()`), so `advanceTime(50); frameImage()` draws the scene once, for the frame captured, not four times. A `flush()` you call draws them at once: after `advanceTime` it is a second render of the same frame, so leave it out of a loop that captures. |
 | `waitForImages(timeoutMs?)` | Wait (at most `timeoutMs`, default 10 s) for the image decodes in flight and settle them as the frame after they finish does: natural size, `complete`, the `load` / `error` event queued as a task, `decode()` and `createImageBitmap` promises; then lay out. Returns true when none is left decoding. The clock does not move. |
 | `assert(condition, message?)` | Throw if condition is falsy. Failed assertions produce a nonzero exit code. |
@@ -966,18 +967,17 @@ A script file with top-level `await` runs as an ES module with the same globals 
 
 While a top-level `await` is pending, the runner pumps timers, rAF, host tasks, worker messages, and microtasks at 60 Hz virtual time (paced no faster than wall clock so worker/network threads complete). Unsettled top-level awaits time out after 30 s (`BRO_SCRIPT_SETTLE_MS`). A script's `import "/app/main.js"` shares the page's module instance and waits for any pending page top-level `await` first.
 
-For manual pacing or benchmarking, use a synchronous pump loop:
+To wait synchronously for work to finish, use `waitUntil(pred [, timeoutMs | options])`. It runs frames until `pred()` returns a truthy value, and then returns that value. If `timeoutMs` of wall time passes first (30000 by default), it returns `false`.
+
+Each frame calls `step()` when you pass one. Otherwise it calls `advanceTime(stepMs)`, with `stepMs` defaulting to 16. After the frame it sleeps `wallMs` of real time, 4 by default, which gives worker and IO threads time to run. If `pred` or `step` throws, the exception propagates to the caller.
+
+Tests should wait on a condition this way, not for a fixed number of frames or milliseconds. A loaded CI runner needs more frames than a fast machine, so a fixed count that passes on one fails on the other.
 
 ```js
-// advanceTime() drives JS/timers/rAF; wallSleep() gives worker/IO threads real time.
-function pumpUntil(desc, fn, iters) {
-    for (let i = 0; i < iters; i++) {
-        advanceTime(16);
-        wallSleep(16);
-        if (fn()) return;
-    }
-    throw new Error('timeout waiting for ' + desc);
-}
+assert(waitUntil(() => img.complete), 'the image loads');
+// A scene's frames rather than the clock:
+assert(waitUntil(() => scene.stats().shadowPagesWanted === 0,
+                 { step: () => scene.captureFrame() }), 'the shadow pages settle');
 ```
 
 A long-lived headless server (`bro.net.host`) should loop `for (;;) { advanceTime(16); wallSleep(16); }` and exit via `process.exit()`.

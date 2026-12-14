@@ -243,6 +243,57 @@ void installHeadlessGlobals(engine::Engine& engine) {
             return ev::undefined();
         }, 1, "wallSleep"));
 
+    // 4a. waitUntil(pred [, timeoutMs | { timeoutMs, stepMs, wallMs, step }]):
+    // frames until pred() is truthy, which it returns, or false once timeoutMs
+    // of wall time (default 30000) has gone by. A frame is step() when given,
+    // else advanceTime(stepMs) (default 16), then wallMs of real time (default
+    // 4) for the threads a frame waits on. For a test that waits on work
+    // rather than counting frames: the count a fast machine needs is not the
+    // count a loaded one does.
+    regBoth("waitUntil", ev::makeFunction(
+        [&engine](Value, std::span<const Value> a) -> Value {
+            if (a.empty() || !ev::isFunction(a[0]))
+                return ev::throwTypeError("waitUntil(pred [, timeoutMs | options]) needs a function");
+            const ev::Persistent pred(a[0]);
+            double timeoutMs = 30000.0, stepMs = 16.0, wallMs = 4.0;
+            ev::Persistent step;
+            if (a.size() > 1 && ev::isNumber(a[1])) {
+                timeoutMs = ev::toDouble(a[1]);
+            } else if (a.size() > 1 && ev::isObject(a[1])) {
+                const ev::Persistent opts(a[1]);
+                auto num = [&](const char* key, double& out) {
+                    const Value v = ev::getProperty(opts.get(), key);
+                    if (ev::isNumber(v)) out = ev::toDouble(v);
+                };
+                num("timeoutMs", timeoutMs);
+                num("stepMs", stepMs);
+                num("wallMs", wallMs);
+                const Value s = ev::getProperty(opts.get(), "step");
+                if (ev::isFunction(s)) step.set(s);
+            }
+            const auto end = std::chrono::steady_clock::now() +
+                std::chrono::microseconds(static_cast<int64_t>(std::max(0.0, timeoutMs) * 1000.0));
+            for (;;) {
+                const ev::CallResult r = ev::call(pred.get(), ev::undefined(), {});
+                if (r.thrown) return ev::throwValue(r.value);
+                if (ev::toBool(r.value)) return r.value;
+                if (std::chrono::steady_clock::now() >= end) return ev::fromBool(false);
+                if (ev::isFunction(step.get())) {
+                    const ev::CallResult s = ev::call(step.get(), ev::undefined(), {});
+                    if (s.thrown) return ev::throwValue(s.value);
+                } else {
+                    engine.advanceTime(stepMs);
+                    broaudio::api::drainMicChunks();
+                    pumpBrokitTicks();
+                    pollNet();
+                }
+                if (wallMs > 0.0)
+                    std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>(wallMs * 1000.0)));
+                engine.control().pump();
+                drainMicrotasksAndLocalFetches();
+            }
+        }, 2, "waitUntil"));
+
     // 4b. runFrames(n [, { stepMs }]): n frames of the windowed frame loop
     // itself — layout and raster threads, presenter to an offscreen target,
     // idle holds — in real time (paced at 60 Hz), or with stepMs > 0 on a
