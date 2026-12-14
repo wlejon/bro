@@ -219,6 +219,43 @@ jobs:
         if: runner.os == 'Linux'
         run: ./build/bronze run scripts/gen-docs-catalog.js -- --check
 
+      # The shaders the tests compile, kept from run to run: the kernels'
+      # SPIR-V and the driver's pipelines (bro's caches, not its script code
+      # cache), and on Linux Mesa's disk cache of what Lavapipe compiled with
+      # LLVM. A scene test's first run compiles its variants on the CPU (64 s
+      # for test_camera_relative on Lavapipe, 3.6 s warm). Every entry is keyed
+      # by its own content, so a changed shader misses and is compiled; a
+      # cache grown past 600 MB is dropped, and that run starts cold.
+      - name: Restore the shader caches
+        if: matrix.test
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/bro/kernel-cache
+            ~/.cache/bro/spirv-cache
+            ~/.cache/bro/pipeline-cache
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/Library/Caches/bro/kernel-cache
+            ~/Library/Caches/bro/spirv-cache
+            ~/Library/Caches/bro/pipeline-cache
+          key: shaders-${{ matrix.name }}-${{ github.run_id }}
+          restore-keys: shaders-${{ matrix.name }}-
+
+      - name: Drop an outgrown shader cache
+        if: matrix.test
+        shell: bash
+        run: |
+          dirs=(~/.cache/bro/kernel-cache ~/.cache/bro/spirv-cache ~/.cache/bro/pipeline-cache
+                ~/.cache/mesa_shader_cache ~/.cache/mesa_shader_cache_db
+                ~/Library/Caches/bro/kernel-cache ~/Library/Caches/bro/spirv-cache ~/Library/Caches/bro/pipeline-cache)
+          have=()
+          for d in "${dirs[@]}"; do [ -e "$d" ] && have+=("$d"); done
+          [ ${#have[@]} -gt 0 ] || { echo "no shader cache restored"; exit 0; }
+          du -sm "${have[@]}"
+          mb=$(du -smc "${have[@]}" | tail -1 | cut -f1)
+          if [ "$mb" -gt 600 ]; then echo "dropped: ${mb} MB"; rm -rf "${have[@]}"; fi
+
       # run_tests.sh runs the tests/**/test_*.js suite (its default; there is
       # no BRO_TEST_JS gate here on purpose) and, alongside it, the
       # bronze_host checks (tests/bronze_host/run_checks.sh --list). Those
@@ -262,3 +299,19 @@ jobs:
             echo "### macOS: tests not run" >> "$GITHUB_STEP_SUMMARY"
             echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Saved whatever the tests' outcome: a failed run's compiles are as good.
+      - name: Save the shader caches
+        if: always() && matrix.test
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/bro/kernel-cache
+            ~/.cache/bro/spirv-cache
+            ~/.cache/bro/pipeline-cache
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/Library/Caches/bro/kernel-cache
+            ~/Library/Caches/bro/spirv-cache
+            ~/Library/Caches/bro/pipeline-cache
+          key: shaders-${{ matrix.name }}-${{ github.run_id }}

@@ -112,8 +112,13 @@ if (!scn) {
         const far = scn.createMesh({ mesh: 'box', halfW: 0.1, halfH: 0.1, halfD: 0.1, color: 'white', x: -3, y: 0.1 });
         far.cullMargin = 1e5;
         // (The margin widens where shadows can fall, so the first frame's
-        // pages are a coarse level's; the fine ones follow, as in a window.)
-        for (let i = 0; i < 4; i++) scn.captureFrame();
+        // pages are a coarse level's; the fine ones follow, as in a window,
+        // within a frame's GPU budget: a loaded machine takes more frames.)
+        for (let i = 0; i < 200; i++) {
+            scn.captureFrame();
+            const st = scn.cullStats();
+            if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) break;
+        }
         const f = scn.captureFrame();
         const lit = ground(scn, f, -0.3, 0.3);
         const shaded = ground(scn, f, 0.09, 0);
