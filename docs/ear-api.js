@@ -1531,7 +1531,9 @@ bro.ear.quality = function(clip, opts) {};
  * and phase (up to 64; rms over +-10 ms), so each pulse falls where the
  * original's did, in its shape; its gain makes its render's A-weighted
  * energy the harmonic part's. The noise layer is white noise through a flat
- * `bank` (each band a steady carrier) of third-octave bands from 40 Hz whose
+ * `bank` (each band a steady carrier) of bands an ERB wide and an ERB apart
+ * from 40 Hz (a narrower noise band wavers slowly; a wider one fills the
+ * gaps between formants) whose
  * gains every 10 ms are solved (non-negative least squares on relative
  * error, over the bands' responses as the split reads them) against the
  * noise's bands (its level over all bands followed frame by frame, each
@@ -1541,8 +1543,10 @@ bro.ear.quality = function(clip, opts) {};
  * rather than a period, so noise pulsed by a voice's pulses bursts with
  * them). The noise layer is then fitted to what the clip holds beyond the
  * harmonic layer's render, band by band (split without the motion divided
- * out): its A-weighted level, each band corrected four times by its render,
- * its level again. The motion, read from the clip, carries in each octave
+ * out): its A-weighted level, each band corrected four times by its render
+ * frame by frame (both read over +-25 ms, or longer where a band's width
+ * needs it, so a sound's fading tail gets its own colour and level), its
+ * level again. The motion, read from the clip, carries in each octave
  * the chance flicker of whatever noise shares it, which the noise layer's
  * carriers add again and the harmonics should not have: per octave, the
  * motion in every layer is taken to the power whose render's fast level
@@ -1555,8 +1559,8 @@ bro.ear.quality = function(clip, opts) {};
  * averaged over 10 ms (the ear's temporal window; where in its period a
  * voice's pulse falls does not count). A clean voice explains about 0.99;
  * the noise layer's noise is its own, not the original's, so a noisy sound
- * scores lower (a bandpassed noise about 0.86, a gated one 0.83, recorded
- * roars, growls and grunts 0.80..0.85).
+ * scores lower (a bandpassed noise about 0.86, a gated one 0.85, recorded
+ * roars, growls and grunts 0.80..0.87).
  *
  * About 0.5..1.5 s for a 2.5 s clip with `resynthesize` (renders), well
  * under that without.

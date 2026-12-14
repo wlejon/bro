@@ -304,8 +304,9 @@
  *              and a description that differs only in frames shares its
  *              compiled kernel.
  *
- *   bank       { input (signal, required), bands: [Hz, ...] (1..32),
- *                q (0.05..1000, 2.87), envelope ('input' | 'flat', 'input'),
+ *   bank       { input (signal, required), bands: [Hz, ...] (1..64),
+ *                q (0.05..1000, 2.87; one for every band, or a list of one
+ *                per band), envelope ('input' | 'flat', 'input'),
  *                frames: [{time, db: [b1, ...]}, ...] (one level per band) }
  *              A filter bank whose every band follows its own gain over
  *              time: the input through one band per centre, each scaled by
@@ -316,7 +317,7 @@
  *              third), so its skirts fall 18 dB an octave and many bands'
  *              skirts do not add up to a floor under a steep spectrum. The frames
  *              work as a partials node's. White noise through a bank of
- *              third-octave bands is a noise whose colour changes over time
+ *              bands an ERB wide is a noise whose colour changes over time
  *              (bro.ear.decompose's noise parts). `envelope: 'flat'` divides
  *              each band by its own level (its |y| followed by a one-pole at
  *              the band's width, scaled so a steady band is unit rms), so a
