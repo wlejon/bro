@@ -117,8 +117,12 @@ function impacts(cap) {
         em.excite('slide', 0.5);
         far.push(em);
     }
-    advanceTime(16.67);
-    assert(bro.audio.stats().activeVoices === n, 'the sliding emitters are voiced: ' + bro.audio.stats().activeVoices);
+    // Frames until every one is voiced, up to 3 s of wall time: on macOS CI's
+    // slow runner one frame had voiced 4.
+    const voicedBy = Date.now() + 3000;
+    do advanceTime(16.67);
+    while (bro.audio.stats().activeVoices < n && Date.now() < voicedBy);
+    assert(bro.audio.stats().activeVoices === n, `the sliding emitters are voiced: ${bro.audio.stats().activeVoices} of ${n}`);
     for (const em of far) em.setPose([0, 1, -500]);
     advanceTime(16.67);
     const near = bro.audio.createEmitter({ material: 'steel', size: 0.5, position: [0, 1, 1] });
