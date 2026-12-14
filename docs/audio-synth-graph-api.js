@@ -5,7 +5,8 @@
  *
  * A synthesis graph describes a sound as a small graph of generators and
  * processors (oscillators, FM, noise, random impulses, filters, envelopes,
- * sweeps, shapers, resonator banks, combs, voices, layers) in a plain object. One
+ * sweeps, shapers, resonator banks, combs, voices, harmonic series and filter
+ * banks that follow tables over time, layers) in a plain object. One
  * description gives every trigger a fresh variation (seeded per-parameter
  * jitter), and the same graph serves three uses:
  *
@@ -27,7 +28,8 @@
  * bro.ear.compare) plays back as tuned.
  *
  * SHAPE AND PARAMETERS. The wiring and the choices (wave, colour, mode,
- * curve) are the graph's *shape*; every number is a *parameter*. Each layer
+ * curve) are the graph's *shape*; every number is a *parameter* (except a
+ * partials or bank node's frames, bands and q, which are data). Each layer
  * shape is compiled once to native code (brass JIT) and shared by every voice
  * of that shape in every graph, so 100 voices of one gunshot with different
  * jitter cost one compile. Until a shape's kernel is ready (tens of ms, on a
@@ -281,6 +283,32 @@
  *              throat: 0.6 a bear's). Wire f1 to a sweep to open the jaw.
  *              A neutral vowel at 110 Hz peaks near +-0.5. Breath, jitter and
  *              shimmer draw from the trigger's seed.
+ *
+ *   partials   { freq (signal, Hz, 110),
+ *                frames: [{time, db: [h1, h2, ...]}, ...] (1..8192 frames,
+ *                1..64 levels, the same count in every frame) }
+ *              A harmonic series whose every harmonic follows its own
+ *              level over time: sum over h of a_h(t) sin(2 pi h phase),
+ *              harmonic h at h * freq. `db` gives each harmonic's amplitude
+ *              in dB (0 is a sine of peak 1; -120 or less is silent; at most
+ *              +60). Between frames each amplitude moves in a straight line
+ *              (linear in amplitude, not dB), and it holds before the first
+ *              frame and after the last. `time` is seconds from the layer's
+ *              start, increasing. A harmonic at or past half the sample rate
+ *              is silent, so a glide never folds back. The frames are data:
+ *              they are not parameters and do not jitter, and a description
+ *              that differs only in frames shares its compiled kernel.
+ *
+ *   bank       { input (signal, required), bands: [Hz, ...] (1..32),
+ *                q (0.05..1000, 2.87), frames: [{time, db: [b1, ...]}, ...]
+ *                (one level per band) }
+ *              A filter bank whose every band follows its own gain over
+ *              time: the input through one bandpass per centre (the filter
+ *              node's, unity at its centre, all with the same q; 2.87 is a
+ *              half-octave band), each scaled by its level and summed. The
+ *              frames work as a partials node's. White noise through a bank
+ *              of 16 half-octave bands is a noise whose colour changes over
+ *              time (bro.ear.decompose's noise parts).
  *
  *   mul        { a, b }            a * b (ring modulation, VCA).
  *
