@@ -52,17 +52,23 @@
 
     // The presented frame once it shows the mark set now and presents stop
     // changing (a rAF is not a present). Null when the mark never shows.
+    // Nor while anything is building: the corner status panel shows then
+    // (docs/system-panels.md "Background work"), over one frame compared and
+    // not the other. A cold start builds the scripts' native code in the
+    // background a while after boot (CI's runs are cold).
+    const busy = () => typeof bro !== 'undefined' && typeof bro.building === 'function' && bro.building().length > 0;
     async function settled() {
         mark();
         let last = null;
-        const deadline = Date.now() + 10000;
+        const deadline = Date.now() + 10000, busyDeadline = Date.now() + 60000;
         for (;;) {
             await wait(30);
             await frames(2);
             const img = presentedFrame();
             const shown = img && marked(img);
-            if (shown && last && PaintFuzz.same(img, last)) return unmark(img);
-            if (Date.now() > deadline) return shown ? unmark(img) : null;
+            const working = busy();
+            if (shown && last && !working && PaintFuzz.same(img, last)) return unmark(img);
+            if (Date.now() > (working ? busyDeadline : deadline)) return shown ? unmark(img) : null;
             last = shown ? img : null;
         }
     }

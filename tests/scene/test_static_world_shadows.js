@@ -41,9 +41,10 @@ if (!scn) {
     batch.castsShadow = true;
     batch.setInstances(rows);
 
-    // Let shadow pages settle while stationary
+    // Let shadow pages settle while stationary. Pages are drawn within a
+    // frame's GPU budget, so a loaded machine takes more frames than 12.
     let settled = false;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 200; i++) {
         scn.captureFrame();
         const st = scn.cullStats();
         if (i >= 3 && st.shadowPagesWanted === 0 && st.shadowPagesDrawn === 0) {
