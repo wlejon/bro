@@ -131,9 +131,16 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (hasMaskImage(s)) return true;
 
     // clip-path != none (CSS Masking §5): its shape clips the whole subtree,
-    // positioned descendants too, so the element is one.
+    // positioned descendants too, so the element is one. Not an SVG
+    // element's inside an <svg>: SVG paints in document order, and its
+    // clip-path="url(#...)" is the SVG painter's.
     auto cpIt = s.find("clip-path");
-    if (cpIt != s.end() && !cpIt->second.empty() && cpIt->second != "none") return true;
+    if (cpIt != s.end() && !cpIt->second.empty() && cpIt->second != "none") {
+        bool inSvg = false;
+        for (dom::Element* p = elem->parentElement(); p && !inSvg; p = p->parentElement())
+            inSvg = p->tagName() == "SVG";
+        if (!inSvg) return true;
+    }
 
     // isolation: isolate
     auto isoIt = s.find("isolation");
