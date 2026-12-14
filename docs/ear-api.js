@@ -29,6 +29,9 @@
  *                                         and time-varying) and sharpness in acum (DIN 45692)
  *   bro.ear.cochleagram(clipOrClips, opts?)  a picture shaped like hearing: specific
  *                                         loudness over Bark and time, N(t) under it
+ *   bro.ear.decompose(clip, opts?)        the sound as SynthGraph parts (harmonic and
+ *                                         noise: envelope, resonances, flutter, pitch)
+ *                                         and the graph that plays them
  *   bro.ear.quality(clip, opts?)          what is wrong with a sound, from the signal
  *                                         alone: clipping, clicks, DC, aperiodic share,
  *                                         fold-back (aliasing), band balance; verdicts
@@ -42,8 +45,8 @@
  *                                         only; bro.music.beat, music-endless-api.js)
  *
  * measure / transcribe / compare / spectrogram / reference / check / readImpact /
- * fit / loudness / cochleagram / quality live in broaudio (include/broaudio/ear/ear.h,
- * ear/check.h, ear/fit.h, ear/hearing.h, ear/quality.h, reference/impact.h and reference/reader.h hold the C++
+ * fit / loudness / cochleagram / quality / decompose live in broaudio (include/broaudio/ear/ear.h,
+ * ear/check.h, ear/fit.h, ear/hearing.h, ear/quality.h, ear/decompose.h, reference/impact.h and reference/reader.h hold the C++
  * contract) and are
  * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
@@ -1454,3 +1457,79 @@ bro.ear.spatial = function(clip, opts) {};
  * @returns {{sampleRate: number, duration: number, clippedPercent: number, flatTopRuns: number, dcOffset: number, clickTimes: number[], voicedPercent: number, periodicity: number, hnrDb: number|null, f0Hz: number|null, noisePercent: number, aliasDb: number|null, aliasContrastDb: number|null, aliasSpread: number, steadyFrames: number, bands: {lowDb: number, midDb: number, presenceDb: number, airDb: number}, roughness: number, verdicts: string[], text: string}}
  */
 bro.ear.quality = function(clip, opts) {};
+
+/**
+ * One part of a decomposition: a source (a pitch's harmonics, or noise)
+ * through resonances, under an envelope and a flutter.
+ * @typedef {Object} EarDecompPart
+ * @property {'harmonic'|'noise'} kind
+ * @property {number} energyShare   of the sound's energy, 0..1
+ * @property {number} onset         s: first frame within 30 dB of the part's peak
+ * @property {number} peakTime      s
+ * @property {number} end           s: last frame within 30 dB of its peak
+ * @property {{time: number, value: number}[]} envelope  dB under the part's
+ *   peak (floored at -60), kept within 1 dB where 48 points allow
+ * @property {number[]} spectrumDb  the long-term spectrum on `bandHz`, dB of
+ *   its strongest band: power per harmonic for the harmonic part (read
+ *   between harmonics too), power density for noise: the source's filter
+ * @property {number} tiltDbPerOctave  the spectrum's least-squares slope
+ * @property {{hz: number, bandwidthHz: number, gainDb: number}[]} resonances
+ *   peaks standing 3 dB or more over the tilt line, strongest first (at most
+ *   6): centre, -3 dB width, height over the line
+ * @property {number|null} f0Hz     harmonic part: median pitch
+ * @property {number|null} f0MinHz  5th percentile
+ * @property {number|null} f0MaxHz  95th percentile
+ * @property {{time: number, value: number}[]} f0Contour  Hz, within 0.01
+ *   octave where 48 points allow (empty for noise)
+ * @property {number|null} subharmonicDb  half-harmonic peaks against the
+ *   harmonics (a growl's octave-down rattle reads near -10)
+ * @property {number|null} flutterHz       rate of the level's wobble faster
+ *   than 8 Hz and slower than 0.6x the pitch (from its zero crossings)
+ * @property {number} flutterDepthDb       its rms, dB
+ * @property {number} flutterRegularity    its correlation one period on: 1 an
+ *   engine's putter, 0 a rasp
+ */
+
+/**
+ * A sound as the parts a SynthGraph is built from, and that graph (broaudio
+ * include/broaudio/ear/decompose.h). Mono; no model of real recordings.
+ *
+ * Each 5 ms frame's energy is split, frequency by frequency, into a
+ * harmonic part (on the harmonics of the tracked pitch) and a noise part
+ * (everything else). The harmonics are read from a pitch-synchronous
+ * spectrum: the signal resampled to a fixed number of samples per period
+ * over at least 8 periods and 40 ms, so a gliding voice's harmonics stand
+ * still; a harmonic must hold nine tenths of its lobe in the middle three
+ * bins, as a steady sinusoid does (a noise band ringing at a pitch spreads
+ * wider and stays noise). The pitch is the autocorrelation track, moved
+ * twice by where the first 12 harmonics' peaks sit (a fast glide's lag).
+ * A recording of two things at once decomposes into parts that sit apart:
+ * nothing is separated, what is there is described.
+ *
+ * Each part with `minShare` (0.03) of the energy is read for its envelope,
+ * long-term spectrum (tilt, resonances), flutter and, harmonic, its pitch;
+ * `text` says it in words. `graph` is a SynthGraph description with a layer
+ * per part (`h`, `n`): a saw on the pitch contour or white noise, through a
+ * half-octave bandpass bank (60 Hz..11 kHz) and the resonances, between a
+ * highpass and lowpass at the part's span, times the envelope, times an
+ * impulse-gated flutter of the depth the render lacked. Its branch gains are
+ * solved by rendering each branch and measuring it with the same split
+ * (non-negative least squares on relative error), then three rounds of the
+ * whole layer's render against the part; each layer's gain then matches the
+ * part's energy. `resynthesis` is its render; `explained` how much of the
+ * original's band spectrogram (smoothed over 45 ms and half an octave, so
+ * two renders of one noise agree) it covers: sum of min over sum of max.
+ * A part's spectrum is one shape for the whole sound, so a sound whose
+ * spectrum moves (a grunt's falling resonances) explains less.
+ *
+ * About 1..4 s for a 2.5 s clip with `resynthesize` (renders), well under
+ * one without.
+ * @example
+ *   const d = bro.ear.decompose('refs/roar.wav');
+ *   d.text;   // 'noise 58%: tilt -6.7 dB/oct, resonances 122 4209 Hz, ...; harmonic 42%: pitch 92..130 Hz, ...'
+ *   const g = new SynthGraph(d.graph);   // plays it
+ * @param {EarClip} clip
+ * @param {{sampleRate?: number, resynthesize?: boolean, minShare?: number}} [opts]
+ * @returns {{sampleRate: number, duration: number, bandHz: number[], parts: EarDecompPart[], graph: Object|null, resynthesis: {samples: Float32Array, sampleRate: number, channels: number}|null, explained: number|null, text: string}}
+ */
+bro.ear.decompose = function(clip, opts) {};

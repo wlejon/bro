@@ -225,6 +225,7 @@ declare namespace bro {
     cochleagram: any;
     compare: any;
     cues: any;
+    decompose: any;
     fit: any;
     loadClap: any;
     loudness: any;

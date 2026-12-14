@@ -179,7 +179,7 @@
  *              (a percussive envelope).
  *
  *              Segment form: { start (level, 0), segments: [{ time (s),
- *                level, curve?: 'linear'|'exp'|'decay' }, ...] (1..16),
+ *                level, curve?: 'linear'|'exp'|'decay' }, ...] (1..64),
  *                hold? (segment index), gate? (s) }
  *              Moves from `start` through each segment's level over its
  *              time. With `hold: i` it holds after segment i until release,
