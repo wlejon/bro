@@ -975,10 +975,12 @@ Tests should wait on a condition this way, not for a fixed number of frames or m
 
 ```js
 assert(waitUntil(() => img.complete), 'the image loads');
-// A scene's frames rather than the clock:
-assert(waitUntil(() => scene.stats().shadowPagesWanted === 0,
-                 { step: () => scene.captureFrame() }), 'the shadow pages settle');
+// Frames of the caller's own, not the clock:
+assert(waitUntil(() => emitter.occlusion() > 0.75,
+                 { step: () => { emitter.excite('impact', 0.4); runFrames(1); } }), 'the wall occludes');
 ```
+
+For a 3D scene, the condition already exists. `perf.settle()` runs frames until the scene's pipelines are built, its shadow pages and atmosphere are made, and its exposure has reached its meter (see "Settling a scene"). Use it in place of a fixed run of `captureFrame()` calls before a still.
 
 A long-lived headless server (`bro.net.host`) should loop `for (;;) { advanceTime(16); wallSleep(16); }` and exit via `process.exit()`.
 
