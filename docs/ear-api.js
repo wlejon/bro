@@ -29,6 +29,9 @@
  *                                         and time-varying) and sharpness in acum (DIN 45692)
  *   bro.ear.cochleagram(clipOrClips, opts?)  a picture shaped like hearing: specific
  *                                         loudness over Bark and time, N(t) under it
+ *   bro.ear.quality(clip, opts?)          what is wrong with a sound, from the signal
+ *                                         alone: clipping, clicks, DC, aperiodic share,
+ *                                         fold-back (aliasing), band balance; verdicts
  *   bro.ear.fit(graph, opts)              search a SynthGraph's parameters until
  *                                         its render meets a target (a reference,
  *                                         measurements, a scorer, CLAP prompts)
@@ -39,8 +42,8 @@
  *                                         only; bro.music.beat, music-endless-api.js)
  *
  * measure / transcribe / compare / spectrogram / reference / check / readImpact /
- * fit / loudness / cochleagram live in broaudio (include/broaudio/ear/ear.h,
- * ear/check.h, ear/fit.h, ear/hearing.h, reference/impact.h and reference/reader.h hold the C++
+ * fit / loudness / cochleagram / quality live in broaudio (include/broaudio/ear/ear.h,
+ * ear/check.h, ear/fit.h, ear/hearing.h, ear/quality.h, reference/impact.h and reference/reader.h hold the C++
  * contract) and are
  * always built into `bro` and present in Worker realms. They run synchronously on the calling thread,
  * need no AudioContext and no audio device, and are DETERMINISTIC: the same
@@ -1406,3 +1409,44 @@ bro.ear.beat = function(audio, opts) {};
  * @returns {{sampleRate: number, channels: number, duration: number, leftRmsDb: number, rightRmsDb: number, itdSec: number, iacc: number, ildDb: number, ildLowDb: number, ildHighDb: number, azimuthDeg: number|null, azimuthConfidence: number, alignedCentroidHz: number, highBandShareDb: number, sideToMidDb: number, combLossDb: number, timeline: {time: number, duration: number, rmsDb: number, ildDb: number, itdSec: number, iacc: number, azimuthDeg: number|null, alignedCentroidHz: number}[]}}
  */
 bro.ear.spatial = function(clip, opts) {};
+
+/**
+ * What is wrong with a sound, from the signal alone (broaudio
+ * include/broaudio/ear/quality.h): no model of real recordings, so a
+ * synthesized or broken sound reads as plainly as a recorded one. Mono.
+ *
+ * - Faults: `clippedPercent` (samples at |x| >= 0.999), `flatTopRuns` (3+
+ *   equal samples over 0.5), `dcOffset`, `clickTimes` (s, at most 32: a jump
+ *   8x the RMS of the jumps within 5 ms and 3x any other within 25 ms, so the
+ *   step a low saw repeats every period is no click).
+ * - Periodicity, over 30 ms frames within 40 dB of the loudest (normalized
+ *   autocorrelation, pitch 45..1500 Hz): `voicedPercent` (correlation >= 0.5),
+ *   `periodicity` (median correlation), `hnrDb` and `f0Hz` (medians of the
+ *   voiced frames), `noisePercent` (energy-weighted 1 - correlation).
+ * - Aliasing, over 170 ms frames whose pitch holds within 0.5 %: a harmonic
+ *   k f0 past Nyquist folds to fs - k f0, a grid shifted (fs mod f0) from the
+ *   harmonics. `aliasDb` is its energy above 1 kHz less that on a control grid
+ *   between (where noise and inharmonic partials lie as much), dB of the
+ *   frames' energy (-120 for none); `aliasContrastDb` the two grids' ratio;
+ *   `aliasSpread` the share of the grid's points 6 dB over their control.
+ *   null with no steady pitched frame (`steadyFrames` 0). A gliding sound's
+ *   fold-back shows instead as lost periodicity: compare a SynthGraph's
+ *   quality at 48 kHz with its render at 192 kHz.
+ * - `bands`: energy in dB of the total under 250 Hz (`lowDb`), 250..2k
+ *   (`midDb`), 2..6k (`presenceDb`), over 6k (`airDb`).
+ * - `roughness`: the RMS of the envelope's 20..150 Hz flutter over its mean
+ *   (a growl's rasp, a low pitch's buzz): a character, read by no verdict.
+ *
+ * `verdicts` (and `text`, them joined, or 'clean'), each with its number:
+ * clipped (> 0.01 %), flat-topped, clicks, DC offset (|mean| > 0.01),
+ * aliased (aliasDb > -45, contrast > 6 dB, spread >= 0.3), noisy (> 35 %
+ * aperiodic), dull (air < -40 and presence < -25 dB), harsh (presence >
+ * -6 dB), fizzy (air > -10 dB).
+ * @example
+ *   const q = bro.ear.quality(graph.render({ seed: 1 }));
+ *   q.text;   // 'aliased (fold-back at -29.6 dB, over 100% of its grid)'
+ * @param {EarClip} clip
+ * @param {{sampleRate?: number}} [opts]  the rate of a bare Float32Array
+ * @returns {{sampleRate: number, duration: number, clippedPercent: number, flatTopRuns: number, dcOffset: number, clickTimes: number[], voicedPercent: number, periodicity: number, hnrDb: number|null, f0Hz: number|null, noisePercent: number, aliasDb: number|null, aliasContrastDb: number|null, aliasSpread: number, steadyFrames: number, bands: {lowDb: number, midDb: number, presenceDb: number, airDb: number}, roughness: number, verdicts: string[], text: string}}
+ */
+bro.ear.quality = function(clip, opts) {};
