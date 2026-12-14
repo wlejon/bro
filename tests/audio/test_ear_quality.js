@@ -89,8 +89,8 @@ const has = (q, word) => q.verdicts.some((v) => v.startsWith(word));
     const show = (q) => `${q.aliasDb.toFixed(1)} dB (${q.aliasContrastDb.toFixed(1)} over control, spread ${q.aliasSpread.toFixed(2)})`;
     console.log(`shaper: anti-aliased ${show(qs)}, naive ${show(qn)}, the saw undriven ${show(qp)}`);
     assert(qn.aliasDb - qs.aliasDb > 10, `the shaper folds back at least 10 dB less than the naive curve (${qs.aliasDb.toFixed(1)} vs ${qn.aliasDb.toFixed(1)})`);
-    // The saw's own band-limiting (a four-point BLEP) keeps a bright saw's fold-back under -55 dB.
-    assert(qp.aliasDb < -55, `a 900 Hz saw folds back under -55 dB (${qp.aliasDb.toFixed(1)})`);
+    // The saw's own band-limiting (a six-point BLEP) keeps a bright saw's fold-back under -75 dB.
+    assert(qp.aliasDb < -75, `a 900 Hz saw folds back under -75 dB (${qp.aliasDb.toFixed(1)})`);
 }
 
 console.log('test_ear_quality: ok');

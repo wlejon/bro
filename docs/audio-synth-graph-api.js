@@ -5,7 +5,7 @@
  *
  * A synthesis graph describes a sound as a small graph of generators and
  * processors (oscillators, FM, noise, random impulses, filters, envelopes,
- * sweeps, shapers, resonator banks, combs, layers) in a plain object. One
+ * sweeps, shapers, resonator banks, combs, voices, layers) in a plain object. One
  * description gives every trigger a fresh variation (seeded per-parameter
  * jitter), and the same graph serves three uses:
  *
@@ -152,8 +152,9 @@
  *                pm (signal, phase offset in cycles, 0), pw (signal, square
  *                pulse width 0..1, 0.5; clamped to 0.02..0.98) }
  *              Output -1..1. Saw and square are band-limited: each step is
- *              rounded by a four-point BLEP (the integrated cubic B-spline),
- *              so a 900 Hz saw folds back under -60 dB.
+ *              rounded by a six-point BLEP (the integrated quintic B-spline,
+ *              three samples each side), so a 900 Hz saw folds back under
+ *              -75 dB; the top octave droops a little (-9 dB at 15 kHz).
  *
  *   fm         { freq (signal, carrier Hz, 440), ratio (signal, modulator =
  *                freq * ratio, 1), index (signal, modulation index in
@@ -251,6 +252,35 @@
  *              events every time, compiled or interpreted. Output 0..1 times
  *              gain. Its parameters fit like any other: 'k.rate', 'k.jitter',
  *              'k.length', 'k.ampJitter'.
+ *
+ *   voice      { vowel: 'schwa'|'a'|'e'|'i'|'o'|'u', freq (signal, Hz, 110),
+ *                open (signal, 0..1, 0.6), breath (signal, 0..10, 0.05),
+ *                sub (signal, 0..1, 0), f1..f4 (signal, Hz, the vowel's),
+ *                b1..b4 (Hz, 80 100 160 250), jitter (0..0.5, 0.01),
+ *                shimmer (0..1, 0.05), tract (0.1..10, 1) }
+ *              A throat: folds pulsing at `freq` through a vocal tract.
+ *              The source is KLGLOTT88's glottal flow, differentiated (as the
+ *              lips radiate it): open for the first `open` of each period,
+ *              then shut with a step rounded by the six-point BLEP (its
+ *              corners too, by its integral, so it folds back under -75 dB)
+ *              and a return phase (a first-order lowpass at 700 Hz * (0.6 /
+ *              open)^2), so a pressed throat (open 0.3..0.45) is bright and
+ *              hard, a lax one (0.75..0.9) soft and dark. Each period draws
+ *              its own length (+-jitter) and amplitude (shimmer), and `sub`
+ *              makes every other period weaker and longer: a subharmonic
+ *              an octave down, the creak of a growl, a roar's rattle (1:
+ *              alternate periods silent). `breath` is noise (lowpassed at 2
+ *              kHz) loudest while the folds are open; at 1 about as loud as
+ *              a modal voice. The tract is four formants in cascade, each a
+ *              peak of Q = f / b over unity elsewhere (a tube's formants
+ *              continue upward, so the tract adds no tilt of its own);
+ *              `vowel` sets f1..f4 for an adult man (schwa 500 1500 2500
+ *              3500; a 730 1090 2440 3400; e 530 1840 2480 3400; i 270 2290
+ *              3010 3400; o 570 840 2410 3400; u 300 870 2240 3400) and any
+ *              given overrides; `tract` scales them all (under 1 a larger
+ *              throat: 0.6 a bear's). Wire f1 to a sweep to open the jaw.
+ *              A neutral vowel at 110 Hz peaks near +-0.5. Breath, jitter and
+ *              shimmer draw from the trigger's seed.
  *
  *   mul        { a, b }            a * b (ring modulation, VCA).
  *

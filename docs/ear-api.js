@@ -1423,15 +1423,19 @@ bro.ear.spatial = function(clip, opts) {};
  *   autocorrelation, pitch 45..1500 Hz): `voicedPercent` (correlation >= 0.5),
  *   `periodicity` (median correlation), `hnrDb` and `f0Hz` (medians of the
  *   voiced frames), `noisePercent` (energy-weighted 1 - correlation).
- * - Aliasing, over 170 ms frames whose pitch holds within 0.5 %: a harmonic
- *   k f0 past Nyquist folds to fs - k f0, a grid shifted (fs mod f0) from the
- *   harmonics. `aliasDb` is its energy above 1 kHz less that on a control grid
+ * - Aliasing, over 340 ms Blackman-Harris frames whose pitch holds within
+ *   0.5 %: a harmonic k f0 past Nyquist folds to fs - k f0, a grid shifted
+ *   (fs mod f0) from the harmonics, read where it lies 5 bins or more from
+ *   them (clear of their leakage). `aliasDb` is its energy above 1 kHz less that on a control grid
  *   between (where noise and inharmonic partials lie as much), dB of the
  *   frames' energy (-120 for none); `aliasContrastDb` the two grids' ratio;
  *   `aliasSpread` the share of the grid's points 6 dB over their control.
  *   null with no steady pitched frame (`steadyFrames` 0). A gliding sound's
  *   fold-back shows instead as lost periodicity: compare a SynthGraph's
- *   quality at 48 kHz with its render at 192 kHz.
+ *   quality at 48 kHz with its render at 192 kHz. Only for a graph without
+ *   noise (noise and voice breath): their white noise has a fixed power per
+ *   sample, so at 192 kHz only a quarter of it falls under 24 kHz and the
+ *   render reads more periodic for that alone.
  * - `bands`: energy in dB of the total under 250 Hz (`lowDb`), 250..2k
  *   (`midDb`), 2..6k (`presenceDb`), over 6k (`airDb`).
  * - `roughness`: the RMS of the envelope's 20..150 Hz flutter over its mean
