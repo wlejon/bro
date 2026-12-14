@@ -148,7 +148,12 @@ Value sgCaptureFrame(Value self, std::span<const Value> a) {
         g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
     }
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    const uint64_t serialBefore = g->renderer().renderSerial();
     g->renderForRead();
+    // A render that did not run (its reason logged) leaves the previous
+    // render's pixels to read: a capture of the scene as it was, not as it is.
+    if (serialBefore != 0 && g->renderer().renderSerial() == serialBefore)
+        return ev::throwError("captureFrame: the scene's render did not run (see the log)");
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
     int w = 0, h = 0;
     std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);

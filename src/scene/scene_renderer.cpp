@@ -502,6 +502,10 @@ void SceneRenderer::releaseNodes(std::span<const uint32_t> ids) {
     if (vkBridge_) vkBridge_->releaseNodes(ids);
 }
 
+uint64_t SceneRenderer::renderSerial() const {
+    return vkBridge_ ? vkBridge_->renderSerial() : 0;
+}
+
 std::vector<uint8_t> SceneRenderer::readTonemapPixelsRGBA(int& outW, int& outH) {
     if (vkBridge_) return vkBridge_->readTonemapPixelsRGBA(outW, outH);
     outW = outH = 0;

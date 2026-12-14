@@ -212,6 +212,8 @@ public:
 
     /// Read RGBA8 pixels of the LDR output (top-down row order).
     std::vector<uint8_t> readTonemapPixelsRGBA(int& outW, int& outH);
+    /// The 3D renders submitted so far (0 before the first).
+    uint64_t renderSerial() const;
 
     /// Copy the LDR output directly into a Vulkan ComputeBuffer on the GPU.
     bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);

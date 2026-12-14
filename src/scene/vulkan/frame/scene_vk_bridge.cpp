@@ -180,6 +180,8 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     const bool resized =
         targets_.ensure(allocator_, width, height, outWidth, outHeight, samples, renderer.hdrOutput());
     if (!targets_.valid() || !bounce_.ensure(allocator_, width, height)) {
+        LOG_ERROR("SceneVkBridge: no render: the %ux%u %s could not be made", width, height,
+                  targets_.valid() ? "bounce targets" : "render targets");
         stalls::current() = nullptr;
         return false;
     }
@@ -194,6 +196,8 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     pipeline_async::takeSkips();   // (the frame's own from here)
     VkCommandBuffer cmd = device_.beginFrame();
     if (cmd == VK_NULL_HANDLE) {
+        LOG_ERROR("SceneVkBridge: no render: no command buffer for frame %llu",
+                  static_cast<unsigned long long>(renderSerial_));
         clock.finish();
         stalls::current() = nullptr;
         return false;
@@ -277,7 +281,11 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     drawStats_.record(frame);
     const bool computeApart = frame.computeApart();
     if (computeApart) timer_.endCompute(frame.computeCmd);
-    if (device_.submitFrame(cmd)) {
+    if (!device_.submitFrame(cmd)) {
+        LOG_ERROR("SceneVkBridge: no render: frame %llu was not submitted",
+                  static_cast<unsigned long long>(renderSerial_));
+    } else {
+        ++submittedRenders_;
         timer_.submitted(device_.lastFrameTicket());
         drawStats_.submitted(device_.lastFrameTicket());
         graph_.submitted(gpu_, device_.lastFrameTicket());

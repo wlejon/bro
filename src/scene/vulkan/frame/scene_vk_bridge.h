@@ -84,6 +84,9 @@ public:
     /// the render itself once a caller has asked in the previous frame, so a
     /// compositor reading every frame pays no extra submission.
     std::vector<uint8_t> readTonemapPixelsRGBA(int& outW, int& outH);
+    /// Renders submitted so far: a read that follows a render it asked for
+    /// sees this move, or the pixels it reads are an older render's.
+    uint64_t renderSerial() const { return submittedRenders_; }
     /// Copy the last render's tonemapped RGBA8 pixels directly into `dst` on the GPU
     /// (falling back to CPU conversion only for HDR PQ-half targets).
     bool copyTonemapToBuffer(render::ComputeBuffer& dst, int& outW, int& outH, std::string* err = nullptr);
@@ -195,6 +198,7 @@ private:
     // CPU readback of targets_.ldr (see readTonemapPixelsRGBA).
     SceneVkBuffer readbackBuffer_;
     uint64_t renderSerial_ = 0;
+    uint64_t submittedRenders_ = 0;   // renders whose frame was submitted
     // Renders' indices skip one at each cut (an exposure jump), so no history follows across it.
     uint64_t historyCuts_ = 0;
     float lastEv_ = 0.0f;
