@@ -1505,7 +1505,12 @@ bro.ear.quality = function(clip, opts) {};
  * place between harmonics counts against), over the square root of their
  * count, and the frames' best candidates joined by the path that scores
  * most less a cost per octave moved; then moved twice by where the first 12
- * harmonics' peaks sit (a fast glide's lag). Its pulses are found one by one
+ * harmonics' peaks sit (a fast glide's lag). A jump in it (over 1.4 times:
+ * a rough voice's skipped or doubled pulse) shorter than 8 periods and 40
+ * ms, between stretches that agree, takes the line between them: the
+ * harmonics cannot be read over it, and played it moves them an octave.
+ * Longer jumps (a growl's period doubling or tripling) stay, and no
+ * harmonic reading or table frame is taken across one. Its pulses are found one by one
  * (in each pitched stretch, from the strongest peak of the signal's power
  * above 300 Hz, a pulse a period at a time each way, each where its cycle
  * best matches the last one's within 0.8..1.25 of the pitch's period), so
