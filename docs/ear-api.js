@@ -1546,7 +1546,13 @@ bro.ear.quality = function(clip, opts) {};
  * them). The noise layer is then fitted to what the clip holds beyond the
  * harmonic and pulse layers' renders, band by band (split without the
  * motion divided out): its A-weighted level, each band corrected four times
- * by its render, its level again.
+ * by its render, its level again. The pulse layer's share of each band is
+ * read over the time the band's width needs, so neither table flickers with
+ * a few cycles' estimate. The noise's motion, read from the clip's own
+ * noise, carries that noise's chance flicker, which the layer's carriers
+ * add again: per octave, the motion is taken to the power whose render's
+ * fast level movement (4 ms levels about their 56 ms mean) is the clip's,
+ * and the layer levelled once more.
  * `resynthesis` is the graph's render; `explained` how much of what
  * the ear hears in the original it reproduces: the sum of the smaller over
  * the sum of the larger of their ISO 532-1 specific loudness N'(z, t) (as
