@@ -249,6 +249,10 @@ static Value js_media_tags(Value, std::span<const Value> a) {
 
 } // namespace
 
+std::string mediaAudioDecodeSupport(std::string_view type) {
+    return decodeSupport(std::string(type));
+}
+
 Value makeBroMediaValue() {
     ObjectBuilder media;
     media.set("available", ev::fromBool(true));

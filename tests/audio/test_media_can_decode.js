@@ -35,3 +35,12 @@ const filter = lastFileDialogFilter();
 const exts = (filter.split('|')[1] || '').split(';');
 for (const e of ['wav', 'mp3', 'flac', 'ogg', 'opus', 'm4a', 'm4b'])
     assert(exts.includes(e), 'audio/* offers .' + e + ': ' + filter);
+
+// HTMLMediaElement.prototype.canPlayType reports the same broaudio-supported
+// audio MIME types (used by Web Audio libraries like howler.js).
+const audio = document.createElement('audio');
+for (const t of ['audio/wav', 'audio/wav; codecs="1"', 'audio/mpeg;', 'audio/mp3;', 'audio/flac;', 'audio/ogg; codecs="vorbis"'])
+    assert(audio.canPlayType(t) === 'probably', 'audio.canPlayType(' + t + ') === probably, got: ' + audio.canPlayType(t));
+assert(audio.canPlayType('video/webm') === 'probably', 'video/webm still supported');
+assert(audio.canPlayType('audio/x-nope') === '', 'unknown mime returns empty string');
+assert(audio.canPlayType('audio/mpeg; codecs="opus"') === '', 'mismatched codec returns empty string');

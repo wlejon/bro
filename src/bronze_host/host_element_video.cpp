@@ -8,6 +8,7 @@
 
 #include "bronze_host/host_url_reflect.h"
 #include "bronze_host/host_element_video.h"
+#include "bronze_host/host_media.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -164,9 +165,17 @@ void decorateMediaProto(ObjectBuilder& b) {
                    std::equal(mime.begin(), mime.begin() + n, p,
                               [](char c1, char c2){ return std::tolower((unsigned char)c1) == c2; });
         };
+        // Audio formats broaudio decodes (Web Audio decodeAudioData / stream).
+        // Libraries such as howler.js probe `<audio>.canPlayType(...)` even
+        // when playing through Web Audio.
+        if (mime.find('/') != std::string::npos) {
+            if (std::string support = mediaAudioDecodeSupport(mime); !support.empty()) {
+                return ev::fromUtf8(support);
+            }
+        }
         if (startsWith("video/webm") || startsWith("audio/webm") ||
-            startsWith("audio/ogg") || mime.find("opus") != std::string::npos ||
-            mime.find("vp9") != std::string::npos || mime.find("vp8") != std::string::npos) {
+            startsWith("audio/ogg") || mime.find("vp9") != std::string::npos ||
+            mime.find("vp8") != std::string::npos) {
             return ev::fromUtf8("probably");
         }
         return ev::fromUtf8("");
