@@ -1,15 +1,29 @@
 name: CI
 
-# Build check on every push/PR across Linux, Windows, and macOS.
+# A push or PR builds Linux, Windows and macOS. The tests (tests/run_tests.sh on
+# Linux and macOS) run when a caller asks for them: the nightly, before it
+# publishes (nightly.yml), or "Run workflow" here, which publishes nothing.
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      test:
+        description: Run the test suite after the builds
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      test:
+        type: boolean
+        default: true
 
+# A push cancels the build of the one before it on the same ref. The event
+# name is in the group so a push does not cancel the nightly's tests.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -40,8 +54,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # test: run tests/run_tests.sh after the build. Not on Windows: the
-          # runner has no GPU and no Vulkan driver, so it builds only.
+          # test: run tests/run_tests.sh after the build when the tests were
+          # asked for. Not on Windows: the runner has no GPU and no Vulkan
+          # driver, so it builds only.
           - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 60 }
           - { name: windows, os: windows-2022, triplet: x64-windows, test: false, timeout: 90 }
           - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 60 }
@@ -211,7 +226,7 @@ jobs:
       # names. It goes in after configure, so configure still fetched bronze
       # rather than taking ../bronze as a working tree.
       - name: Link the fetched bronze as the sibling checkout
-        if: matrix.test
+        if: matrix.test && inputs.test
         run: ln -s "$PWD/build/_deps/bronze-src" "$PWD/../bronze"
 
       - name: Build
@@ -235,7 +250,7 @@ jobs:
       # repository's Actions cache (vcpkg's and sccache's too) is not filled
       # by a copy per push.
       - name: Restore the shader caches
-        if: matrix.test
+        if: matrix.test && inputs.test
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -251,7 +266,7 @@ jobs:
           restore-keys: shaders-${{ matrix.name }}-
 
       - name: Drop an outgrown shader cache
-        if: matrix.test
+        if: matrix.test && inputs.test
         shell: bash
         run: |
           dirs=(~/.cache/bro/kernel-cache ~/.cache/bro/spirv-cache ~/.cache/bro/pipeline-cache
@@ -273,7 +288,7 @@ jobs:
       # chunks for them). Ray queries off: Lavapipe has them, and compiling the
       # ray-traced light's shaders on the CPU cost every scene test seconds.
       - name: Test (headless Vulkan / Lavapipe)
-        if: matrix.test && runner.os == 'Linux'
+        if: matrix.test && inputs.test && runner.os == 'Linux'
         shell: bash
         env:
           BRO_TEST_JOBS: 4
@@ -291,7 +306,7 @@ jobs:
       # written to pass on it). Run under Homebrew's bash explicitly: `shell:
       # bash` may resolve to /bin/bash 3.2.
       - name: Test (headless Vulkan / MoltenVK)
-        if: matrix.test && runner.os == 'macOS'
+        if: matrix.test && inputs.test && runner.os == 'macOS'
         shell: bash
         env:
           BRO_TEST_JOBS: 3
@@ -310,7 +325,7 @@ jobs:
 
       # Saved whatever the tests' outcome: a failed run's compiles are as good.
       - name: Save the shader caches
-        if: always() && matrix.test
+        if: always() && matrix.test && inputs.test
         uses: actions/cache/save@v6
         with:
           path: |

@@ -1,7 +1,9 @@
 name: Nightly
 
-# Builds the full runtime for Linux / Windows / macOS-arm64 every night
-# and publishes the binaries to a single rolling "nightly" release, marked
+# Builds the full runtime for Linux / Windows / macOS-arm64 every night, runs
+# the test suite (ci.yml's, on Linux and macOS: the only place it runs
+# unasked), and when both pass publishes the binaries to a single rolling
+# "nightly" release, marked
 # Latest, through scripts/ci/publish-nightly.sh: the release is made again each
 # run at the new commit, and its zips have fixed names, so
 # /releases/latest/download/bro-<platform>.zip is always the newest. If
@@ -461,9 +463,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The test suite on Linux (Lavapipe) and macOS (MoltenVK), from ci.yml at
+  # this commit. A failed test holds the night's release back. Each job's
+  # configure log names the sibling commits it built against.
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+    with:
+      test: true
+
   publish:
     name: Publish rolling nightly
-    needs: build
+    needs: [build, tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
