@@ -47,7 +47,10 @@ let result = null;
 // decode between them.
 advanceTime(1100);
 advanceTime(1100);
-for (let i = 0; i < 100 && result === null; i++) {
+// Up to 30 s of wall time: the 27 MB decode took more than the 3 s a hundred
+// rounds came to on CI's Lavapipe runner, four tests at once.
+const waitUntil = Date.now() + 30000;
+while (result === null && Date.now() < waitUntil) {
     sleep(50);
     advanceTime(1100);
 }
