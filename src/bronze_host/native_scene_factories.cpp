@@ -284,6 +284,13 @@ void applyMeshMaterialOpts(scene::MeshNode* node, Value optsIn) {
     Value tsVal = ev::getProperty(opts, "twoSided");
     if (ev::isUndefined(tsVal)) tsVal = ev::getProperty(opts, "doubleSided");
     if (!ev::isUndefined(tsVal)) node->setTwoSided(ev::toBool(tsVal));
+    optFlag(opts, "frontCull", [&](bool v) { node->setFrontCull(v); });
+    if (Value cm = ev::getProperty(opts, "cullMode"); ev::isString(cm)) {
+        const std::string s = ev::toUtf8(cm);
+        if (s == "none") { node->setTwoSided(true); node->setFrontCull(false); }
+        else if (s == "front") { node->setTwoSided(false); node->setFrontCull(true); }
+        else { node->setTwoSided(false); node->setFrontCull(false); }
+    }
     optNum(opts, "subsurface", [&](float v) { node->setSubsurface(v); });
     if (Value dm = ev::getProperty(opts, "drawMode"); ev::isString(dm)) {
         const std::string s = ev::toUtf8(dm);

@@ -613,6 +613,14 @@
       "heading": "Other APIs",
       "items": [
         {
+          "file": "broadcast-api.js",
+          "desc": "bro.broadcast - Alpha-Capable Outbound Video Stream Publishing (PipeWire / OBS)"
+        },
+        {
+          "file": "camera-api.js",
+          "desc": "bro.camera - Live Webcam Capture (SDL3 SDL_Camera) & Virtual Dataset Replay"
+        },
+        {
           "file": "scene-capture-api.js",
           "desc": "Scene tensor raycasting and GPU frame/G-buffer tensor capture extensions on `SceneGraph`."
         },

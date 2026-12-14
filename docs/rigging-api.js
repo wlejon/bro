@@ -98,8 +98,9 @@
  */
 
 /**
- *  Everything `Mesh.loadGLTF` reads out of a file. `meshSkeleton[i]` and
- *  `animationSkeleton[i]` index `skeletons`.
+ *  Everything `Mesh.loadGLTF` reads out of a `.gltf`, `.glb`, or `.vrm` file.
+ *  `meshSkeleton[i]` and `animationSkeleton[i]` index `skeletons`;
+ *  `meshMaterial[i]` indexes `materials`.
  * @typedef {Object} MeshGltfScene
  * @property {Array<Mesh>} [meshes]
  * @property {Array<SkinData>} [skins]
@@ -107,6 +108,17 @@
  * @property {Array<AnimationClip>} [animations]
  * @property {Array<number>} [meshSkeleton]
  * @property {Array<number>} [animationSkeleton]
+ * @property {Array<number>} [meshMaterial]
+ * @property {Array<string>} [meshName]
+ * @property {Array<number>} [meshGltfIndex]
+ * @property {Array<number>} [meshNodeIndex]
+ * @property {Array<Array<MeshMorphTarget>>} [meshMorphTargets]
+ * @property {Array<Float32Array>} [meshDefaultWeights]
+ * @property {Array<Array<number>>} [skinJointNodes]
+ * @property {Array<Object>} [materials]
+ * @property {Array<{name: string, mimeType: string, width: number, height: number, data: Uint8Array}>} [images]
+ * @property {Array<Object>} [nodes]
+ * @property {string} [rawJson]
  */
 
 /**

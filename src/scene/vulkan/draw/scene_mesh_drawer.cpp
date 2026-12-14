@@ -516,7 +516,9 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
     out.vertexCount = gm->vertexCount;
-    if (!skinned) {
+    // Allow GPU-streamed pre-skinning vertex buffers (e.g. GPU morph targets
+    // computed by bro.kernel) on both static and skinned meshes.
+    {
         const auto& extVb = node.externalVertexBuffer();
         const VkDeviceSize needBytes = static_cast<VkDeviceSize>(gm->vertexCount) * SceneGpuResources::kVertexStride;
         if (extVb && extVb->buffer() != VK_NULL_HANDLE && extVb->size() >= needBytes) {
@@ -528,6 +530,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     out.push.extra[1] = node.subsurface();
     out.push.extra[2] = node.windMask();
     out.twoSided = node.twoSided();
+    out.frontCull = node.frontCull();
     if (node.drawMode() == MeshNode::DrawMode::Lines) {
         out.lines = true;
         out.lineWidth = node.lineWidth();

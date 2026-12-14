@@ -341,6 +341,11 @@ public:
     void setTwoSided(bool b) { twoSided_ = b; }
     bool twoSided() const { return twoSided_; }
 
+    /// Front-face culling (VK_CULL_MODE_FRONT_BIT) for inverted-hull outlines
+    /// (e.g. VRM MToon outlines). Ignored when twoSided is true.
+    void setFrontCull(bool b) { frontCull_ = b; }
+    bool frontCull() const { return frontCull_; }
+
     /// A volume (scene.createVolume): not a surface but a medium over the
     /// whole view, its custom module's `volume` marching each pixel's ray up
     /// to the opaque depth (draw/volume_main.bk). Its mesh is never drawn; it
@@ -748,6 +753,7 @@ private:
     bool fleeting_ = false;
     bool restless_ = false;
     bool twoSided_ = false;
+    bool frontCull_ = false;
     bool volume_ = false;
     float subsurface_ = 0.0f;
     float alphaCutoff_ = 0.0f;

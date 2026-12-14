@@ -147,6 +147,8 @@ set(BRO_BRONZE_HOST_SOURCES
     native_paths.cpp
     native_models.cpp
     native_cas.cpp
+    native_camera.cpp
+    native_broadcast.cpp
     native_window.cpp
     native_window_desktop.cpp
     native_settings.cpp

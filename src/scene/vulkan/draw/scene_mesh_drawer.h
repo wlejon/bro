@@ -259,6 +259,7 @@ struct MeshDraw {
     ShadowMotion shadowMotion = ShadowMotion::Still;
     ShadowRange shadowRange = ShadowRange::All;   // which part of its sun shadow it casts
     bool twoSided = false;       // no back-face culling (and no front-face culling as a caster)
+    bool frontCull = false;      // front-face culling (VK_CULL_MODE_FRONT_BIT) for inverted-hull outlines
     bool coverage = false;       // alpha to coverage (MeshNode::setAlphaToCoverage)
     bool lines = false;         // indices are line pairs; drawn unlit
     float lineWidth = 1.0f;

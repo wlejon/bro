@@ -2,6 +2,7 @@
 #include "platform/sdl/sdl_drag.h"
 #include "platform/sdl/sdl_window.h"
 
+#include "platform/desktop_hotkeys.h"
 #include "platform/event_loop.h"
 #include "platform/gamepads.h"
 #include "platform/keys.h"
@@ -182,7 +183,9 @@ private:
 // that pushes an event (wake()) until it finished — or for good, when the
 // frame waits on one of them.
 bool SDLCALL SdlEventLoop::modalMessageHook(void* userdata, MSG* msg) {
-    if (msg->message == WM_TIMER && msg->hwnd) {
+    if (msg->message == WM_HOTKEY) {
+        desktop::simulateGlobalHotkeyId(static_cast<uint32_t>(msg->wParam));
+    } else if (msg->message == WM_TIMER && msg->hwnd) {
         auto* self = static_cast<SdlEventLoop*>(userdata);
         if (self->m_modalHook) self->m_modalHook();
     }

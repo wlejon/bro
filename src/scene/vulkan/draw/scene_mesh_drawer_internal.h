@@ -32,6 +32,7 @@ inline SceneRenderer::CustomShaderTarget shaderTarget(MeshKind kind) {
 }
 
 namespace raster {
+inline constexpr uint32_t kFrontCull = 1;
 inline constexpr uint32_t kTwoSided = 2;
 inline constexpr uint32_t kLines = 4;
 inline constexpr uint32_t kMirrored = 8;

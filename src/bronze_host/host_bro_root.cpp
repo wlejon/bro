@@ -88,7 +88,7 @@ void installBroRoots(engine::Engine& engine) {
                                              "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                              "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                                              "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
-                                             "wl", "remote", "cas"}));
+                                             "wl", "remote", "cas", "camera", "broadcast"}));
     auto* dunder = new ev::Persistent(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     publish("bro", *bro);
@@ -191,6 +191,8 @@ void installBroRoots(engine::Engine& engine) {
     installProfilerApi(bro->get());
     installModelsApi(bro->get());
     installCasApi(bro->get());
+    installCameraApi(bro->get());
+    installBroadcastApi(bro->get());
     installSettingsObserver(engine);
     installWindowApi(bro->get());
     installSettingsApi(bro->get());
@@ -215,6 +217,7 @@ void markAvailableNamespaces() {
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
         "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "cas", "verify",
+        "camera", "broadcast",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;

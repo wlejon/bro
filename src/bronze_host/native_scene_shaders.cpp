@@ -899,6 +899,16 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setInstanceBlocks", 2, nodeSetInstanceBlocks);
     sn.rawMethod("setInstanceCullSpheres", 2, nodeSetInstanceCullSpheres);
     sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
+    sn.rawMethod("setCullMode", 1, [](Value self, std::span<const Value> args) -> Value {
+        auto* n = unwrapSceneNode(self);
+        if (!n || n->type() != scene::SceneNode::Type::Mesh) return self;
+        auto* mn = static_cast<scene::MeshNode*>(n);
+        std::string s = (!args.empty() && ev::isString(args[0])) ? ev::toUtf8(args[0]) : "back";
+        if (s == "none") { mn->setTwoSided(true); mn->setFrontCull(false); }
+        else if (s == "front") { mn->setTwoSided(false); mn->setFrontCull(true); }
+        else { mn->setTwoSided(false); mn->setFrontCull(false); }
+        return self;
+    });
     sn.rawMethod("setCullBounds", 2, nodeSetCullBounds);
     sn.rawMethod("editBoxes", 1, nodeEditBoxes);
 }

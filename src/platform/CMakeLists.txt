@@ -15,14 +15,14 @@ add_library(bro_platform STATIC
     # SDL window system
     sdl/sdl_window_system.cpp sdl/sdl_window.cpp sdl/sdl_runtime.cpp
     sdl/sdl_event_loop.cpp sdl/sdl_clipboard.cpp sdl/sdl_dialogs.cpp sdl/sdl_drag.cpp
-    sdl/sdl_click_through.cpp
+    sdl/sdl_click_through.cpp sdl/sdl_camera.cpp
     # DRM window system (the KMS/libinput halves are drm_seat / drm_input)
     drm_window_system.cpp
     # desktop integration
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
-    reveal_path.cpp)
+    reveal_path.cpp broadcast_stream.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
 if(TARGET SDL3::SDL3)
     target_link_libraries(bro_platform PRIVATE SDL3::SDL3)
@@ -102,6 +102,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             message(STATUS "bro: libinput or libudev not found; DRM input is unavailable")
         endif()
     endif()
+    set(_bro_have_pipewire 0)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+        if(TARGET PkgConfig::PIPEWIRE)
+            target_link_libraries(bro_platform PRIVATE PkgConfig::PIPEWIRE)
+            set(_bro_have_pipewire 1)
+        endif()
+    endif()
+    target_compile_definitions(bro_platform PRIVATE BRO_HAVE_PIPEWIRE=${_bro_have_pipewire})
 endif()
 target_compile_definitions(bro_platform PUBLIC BRO_HAVE_LIBINPUT=${_bro_have_libinput})
 

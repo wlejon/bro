@@ -118,6 +118,18 @@ bro.mic.isActive = function() {};
 bro.mic.engineRate = function() {};
 
 /**
+ * Return the active audio backend name (`'pipewire'`, `'wasapi'`, `'coreaudio'`, `'sdl'`, `'null'`, `'none'`).
+ * @returns {string}
+ */
+bro.mic.backend = function() {};
+
+/**
+ * Enumerate available audio capture (microphone) devices.
+ * @returns {Array<{id: string, name: string, isDefault: boolean, channels: number, sampleRate: number}>}
+ */
+bro.mic.devices = function() {};
+
+/**
  * Query diagnostic snapshot of tap statistics and ring buffers.
  * @returns {MicStats|null} Tap statistics snapshot or null if inactive
  */

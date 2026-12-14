@@ -17,7 +17,8 @@ using namespace mesh_drawer_detail;
 
 uint32_t SceneMeshDrawer::rasterVariant(const MeshDraw& draw) const {
     // (A blended draw differs by its target: SceneLayers::drawTarget.)
-    return (draw.twoSided ? raster::kTwoSided : 0u) |
+    return (draw.frontCull && !draw.twoSided ? raster::kFrontCull : 0u) |
+           (draw.twoSided ? raster::kTwoSided : 0u) |
            (draw.lines ? raster::kLines : 0u) | (draw.mirrored ? raster::kMirrored : 0u) |
            (draw.coverage ? raster::kCoverage : 0u) |
            (draw.push.extra[0] != 0.0f || draw.push.pbrParams[2] > 0.0f ? raster::kCuts : 0u);
@@ -31,7 +32,9 @@ VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, 
     if (streams) vertexInput(kind, bindings, attributes);
 
     const bool lines = (rasterBits & raster::kLines) != 0;
-    const bool cullBack = (rasterBits & (raster::kTwoSided | raster::kLines)) == 0;
+    const VkCullModeFlags cullMode = (rasterBits & (raster::kTwoSided | raster::kLines)) != 0
+        ? VK_CULL_MODE_NONE
+        : ((rasterBits & raster::kFrontCull) != 0 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT);
     std::vector<VkDynamicState> dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                                            VK_DYNAMIC_STATE_DEPTH_BIAS};
     if (lines && wideLines_) dynamic.push_back(VK_DYNAMIC_STATE_LINE_WIDTH);
@@ -46,7 +49,7 @@ VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, 
      .setVertexInput(bindings, attributes)
      .setInputTopology(lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
      .setPolygonMode(VK_POLYGON_MODE_FILL)
-     .setCullMode(cullBack ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE,
+     .setCullMode(cullMode,
                   (rasterBits & raster::kMirrored) ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE)
      .setTarget(target)
      .setDepthBias(true)

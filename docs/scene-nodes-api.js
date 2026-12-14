@@ -64,6 +64,8 @@
  * @property {string|Array<number>} [emissiveColor]
  * @property {boolean} [unlit]
  * @property {boolean} [twoSided] - `doubleSided` is accepted as the glTF spelling.
+ * @property {boolean} [frontCull] - Cull front faces (`VK_CULL_MODE_FRONT_BIT`) for inverted-hull outlines.
+ * @property {string} [cullMode] - `'back' | 'front' | 'none'`.
  * @property {number} [subsurface]
  * @property {number} [alphaCutoff]
  * @property {boolean} [vertexColorTint] - Unset: a mesh's `colors` replace the albedo. `true`: the albedo is
@@ -689,6 +691,13 @@ class SceneNode {
    * @returns {SceneNode}
    */
   setVertexBuffer(buffer, bounds) {}
+
+  /**
+   * Set face culling mode on a mesh node (`'back' | 'front' | 'none'`).
+   * @param {string} mode
+   * @returns {SceneNode}
+   */
+  setCullMode(mode) {}
 
   /**
    * Replace a MeshNode's geometry in place: positions and indices (both
