@@ -333,36 +333,40 @@ fn shadow_page_at(hit: ShadowHit, ref_z: f32, spread: f32) -> f32 {
 fn local_soft_at(m: i32, mip: i32, hit: ShadowHit, texel0: f32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32,
                  spread: f32, radius: f32) -> f32 {
     let hk = ((lighting.params.y as i32) - 1) / 2;
-    if radius <= 0.0 || spread <= 0.0 || hk <= 0 { return shadow_page_at(hit, hit.ref_z, spread); }
-    let map = lighting.shadow_maps[m];
-    let top = SP_LOCAL_MIPS - 1;
-    let texel_top = texel0 * exp2(top as f32);
-    let th = shadow_probe(m, top, texel_top, pos, n, n_dot_l);
-    if !th.valid || (th.page & SP_RESIDENT) == 0u { return shadow_page_at(hit, hit.ref_z, spread); }
-    let r_world = lighting_helpers::local_penumbra_radius(
-        shadow_pool, map.depth, shadow_page_first(th), th.in_page, th.depth, th.ref_z, radius, texel_top);
-    let rt = r_world / (texel0 * exp2(mip as f32));
-    if r_world < 0.0 || rt <= spread * (hk as f32) { return shadow_page_at(hit, hit.ref_z, spread); }
-    let lv = (mip as f32) + clamp(log2(rt / 2.0), 0.0, (top - mip) as f32);
-    let l0 = min(floor(lv) as i32, top);
-    let fr = lv - (l0 as f32);
-    let tan_t = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 0.001), 3.0);
-    var s: f32 = 1.0;
-    var have = false;
-    for (var k: i32 = 0; k < 2; k += 1) {
-        let l = l0 + k;
-        if l > top || (k == 1 && fr <= 0.0) { break; }
-        let tw = texel0 * exp2(l as f32);
-        var h = hit;
-        if l != mip { h = shadow_probe(m, l, tw, pos, n, n_dot_l); }
-        if !h.valid || (h.page & SP_RESIDENT) == 0u { continue; }
-        let v = lighting_helpers::local_disc_sample(
-            shadow_pool, shadow_compare, lighting.params.z, lighting.params.w, map.depth,
-            h.page, h.in_page, h.ref_z, h.z_eye, r_world, tw, tan_t);
-        s = select(have, mix(s, v, fr), v);
-        have = true;
+    if radius > 0.0 && spread > 0.0 && hk > 0 {
+        let map = lighting.shadow_maps[m];
+        let top = SP_LOCAL_MIPS - 1;
+        let texel_top = texel0 * exp2(top as f32);
+        let th = shadow_probe(m, top, texel_top, pos, n, n_dot_l);
+        if th.valid && (th.page & SP_RESIDENT) != 0u {
+            let r_world = lighting_helpers::local_penumbra_radius(
+                shadow_pool, map.depth, shadow_page_first(th), th.in_page, th.depth, th.ref_z, radius, texel_top);
+            let rt = r_world / (texel0 * exp2(mip as f32));
+            if r_world >= 0.0 && rt > spread * (hk as f32) {
+                let lv = (mip as f32) + clamp(log2(rt / 2.0), 0.0, (top - mip) as f32);
+                let l0 = min(floor(lv) as i32, top);
+                let fr = lv - (l0 as f32);
+                let tan_t = min(sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0)) / max(n_dot_l, 0.001), 3.0);
+                var s: f32 = 1.0;
+                var have = false;
+                for (var k: i32 = 0; k < 2; k += 1) {
+                    let l = l0 + k;
+                    if l > top || (k == 1 && fr <= 0.0) { break; }
+                    let tw = texel0 * exp2(l as f32);
+                    var h = hit;
+                    if l != mip { h = shadow_probe(m, l, tw, pos, n, n_dot_l); }
+                    if !h.valid || (h.page & SP_RESIDENT) == 0u { continue; }
+                    let v = lighting_helpers::local_disc_sample(
+                        shadow_pool, shadow_compare, lighting.params.z, lighting.params.w, map.depth,
+                        h.page, h.in_page, h.ref_z, h.z_eye, r_world, tw, tan_t);
+                    s = select(have, mix(s, v, fr), v);
+                    have = true;
+                }
+                if have { return s; }
+            }
+        }
     }
-    return select(have, s, shadow_page_at(hit, hit.ref_z, spread));
+    return shadow_page_at(hit, hit.ref_z, spread);
 }
 
 fn sun_probe(first: i32, pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> lighting_helpers::SunProbe {
@@ -407,46 +411,41 @@ pub fn sun_locate(first: i32, level: i32, sp: lighting_helpers::SunProbe) -> Sha
 fn sun_soft_at(first: i32, count: i32, level: i32, hit: ShadowHit, sp: lighting_helpers::SunProbe, spread: f32) -> f32 {
     let disc = lighting.shadow_soft.x;
     let hk = ((lighting.params.y as i32) - 1) / 2;
-    if disc <= 0.0 || spread <= 0.0 || hk <= 0 {
-        return sun_page_at(first, level, hit, sp, spread);
-    }
-    let map0 = lighting.shadow_maps[first];
-    let span = max(map0.depth.y - map0.depth.x, 0.000001);
-    let guard = min(level + SP_GUARD_LEVELS, count - 1);
-    var r_world: f32 = 0.0;
-    let gh = sun_locate(first, guard, sp);
-    if gh.valid && (gh.page & SP_RESIDENT) != 0u {
-        r_world = lighting_helpers::sun_penumbra_radius(
-            shadow_pool, shadow_page_first(gh), gh.in_page, gh.depth, gh.ref_z, sp.g,
-            map0.bias.z * exp2(guard as f32), span, disc);
-    }
-    let texel_l = map0.bias.z * exp2(level as f32);
-    let base = spread * (hk as f32);
-    let rt = max(r_world / texel_l, base);
-    if rt <= base {
-        return sun_page_at(first, level, hit, sp, spread);
-    }
-    let lv = (level as f32) + clamp(log2(rt / 2.0), 0.0, (guard - level) as f32);
-    let l0 = min(floor(lv) as i32, guard);
-    let fr = lv - (l0 as f32);
-    var h0 = hit;
-    if l0 != level { h0 = sun_locate(first, l0, sp); }
-    var s: f32 = 1.0;
-    var have = false;
-    if h0.valid && (h0.page & SP_RESIDENT) != 0u {
-        s = sun_disc_at(first, l0, h0, sp, min(rt * exp2((level - l0) as f32), 4.0));
-        have = true;
-    }
-    if fr > 0.0 && l0 + 1 <= guard {
-        let h1 = sun_locate(first, l0 + 1, sp);
-        if h1.valid && (h1.page & SP_RESIDENT) != 0u {
-            let s1 = sun_disc_at(first, l0 + 1, h1, sp, min(rt * exp2((level - l0 - 1) as f32), 4.0));
-            s = select(have, mix(s, s1, fr), s1);
-            have = true;
+    if disc > 0.0 && spread > 0.0 && hk > 0 {
+        let map0 = lighting.shadow_maps[first];
+        let span = max(map0.depth.y - map0.depth.x, 0.000001);
+        let guard = min(level + SP_GUARD_LEVELS, count - 1);
+        var r_world: f32 = 0.0;
+        let gh = sun_locate(first, guard, sp);
+        if gh.valid && (gh.page & SP_RESIDENT) != 0u {
+            r_world = lighting_helpers::sun_penumbra_radius(
+                shadow_pool, shadow_page_first(gh), gh.in_page, gh.depth, gh.ref_z, sp.g,
+                map0.bias.z * exp2(guard as f32), span, disc);
+        }
+        let texel_l = map0.bias.z * exp2(level as f32);
+        let base = spread * (hk as f32);
+        let rt = max(r_world / texel_l, base);
+        if rt > base {
+            let lv = (level as f32) + clamp(log2(rt / 2.0), 0.0, (guard - level) as f32);
+            let l0 = min(floor(lv) as i32, guard);
+            let fr = lv - (l0 as f32);
+            var s: f32 = 1.0;
+            var have = false;
+            for (var step: i32 = 0; step < 2; step += 1) {
+                if step == 1 && (fr <= 0.0 || l0 + 1 > guard) { break; }
+                let li = l0 + step;
+                var hi = hit;
+                if li != level { hi = sun_locate(first, li, sp); }
+                if hi.valid && (hi.page & SP_RESIDENT) != 0u {
+                    let si = sun_disc_at(first, li, hi, sp, min(rt * exp2((level - li) as f32), 4.0));
+                    s = select(have, mix(s, si, fr), si);
+                    have = true;
+                }
+            }
+            if have { return s; }
         }
     }
-    if !have { return sun_page_at(first, level, hit, sp, spread); }
-    return s;
+    return sun_page_at(first, level, hit, sp, spread);
 }
 
 fn sun_moving_tap(first: i32, k: i32, sp: lighting_helpers::SunProbe) -> lighting_helpers::MovingTap {
@@ -494,124 +493,149 @@ pub fn light_shadow(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: v
     return light_shadow_trace(i, pos, cam_dist, light_dist, n, n_dot_l, spread).s;
 }
 
-pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> ShadowTrace {
+fn sun_light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> ShadowTrace {
     let light = lighting.lights[i];
     let first = light.shadow.z as i32;
     if first < 0 { return shadow_trace(1.0); }
     let count = light.shadow.w as i32;
     let footprint = select(lighting.shadow_view.x > 0.0, cam_dist * lighting.shadow_view.x, lighting.shadow_view.y);
     var hit = no_shadow_hit();
-    if (light.position.w as i32) == 0 {
-        let texel = sun_texel_wanted(lighting.shadow_maps[first].matrix, n, -pos / max(length(pos), 1e-6), footprint);
-        var lf: f32 = log2(max(texel / lighting.shadow_view.z, 1e-9));
-        let sp = sun_probe(first, pos, n, n_dot_l);
-        let scale_last = exp2(-((count - 1) as f32));
-        let pc_last = (sp.p.xy * scale_last + (lighting.shadow_maps[first + count - 1].matrix[3].xy -
-                                                scale_last * lighting.shadow_maps[first].matrix[3].xy)) * (SP_WINDOW as f32);
-        if pc_last.x < -1.0 || pc_last.y < -1.0 || pc_last.x > ((SP_WINDOW + 1) as f32) || pc_last.y > ((SP_WINDOW + 1) as f32) {
-            return shadow_trace(1.0);
+    let texel = sun_texel_wanted(lighting.shadow_maps[first].matrix, n, -pos / max(length(pos), 1e-6), footprint);
+    var lf: f32 = log2(max(texel / lighting.shadow_view.z, 1e-9));
+    let sp = sun_probe(first, pos, n, n_dot_l);
+    let scale_last = exp2(-((count - 1) as f32));
+    let pc_last = (sp.p.xy * scale_last + (lighting.shadow_maps[first + count - 1].matrix[3].xy -
+                                            scale_last * lighting.shadow_maps[first].matrix[3].xy)) * (SP_WINDOW as f32);
+    if pc_last.x < -1.0 || pc_last.y < -1.0 || pc_last.x > ((SP_WINDOW + 1) as f32) || pc_last.y > ((SP_WINDOW + 1) as f32) {
+        return shadow_trace(1.0);
+    }
+    // What sways is in the swaying map, out of the cached depth of the
+    // sway level and finer: while anything sways, outside the map
+    // (across its edge band) the lookup is taken no finer than a level
+    // past it, as the marking pass takes it.
+    let sway = lighting.shadow_view.w as i32;
+    var sway_s: f32 = 1.0;
+    if sway >= 0 && lighting.shadow_soft.z >= 0.0 {
+        let h = sun_moving_at(first, 0, sp, spread, sun_moving_radius(first, 0, sp));
+        lf = mix(lf, max(lf, (sway + 1) as f32), select(h.y >= 0.0, 1.0 - h.y, 1.0));
+        sway_s = h.x;
+    }
+    let want = clamp(floor(lf) as i32, 0, count - 1);
+    var level: i32 = want;
+    while level < count {
+        let lh = sun_locate(first, level, sp);
+        if lh.valid && (lh.page & SP_RESIDENT) != 0u {
+            hit = lh;
+            break;
         }
-        // What sways is in the swaying map, out of the cached depth of the
-        // sway level and finer: while anything sways, outside the map
-        // (across its edge band) the lookup is taken no finer than a level
-        // past it, as the marking pass takes it.
-        let sway = lighting.shadow_view.w as i32;
-        var sway_s: f32 = 1.0;
-        if sway >= 0 && lighting.shadow_soft.z >= 0.0 {
-            let h = sun_moving_at(first, 0, sp, spread, sun_moving_radius(first, 0, sp));
-            lf = mix(lf, max(lf, (sway + 1) as f32), select(h.y >= 0.0, 1.0 - h.y, 1.0));
-            sway_s = h.x;
-        }
-        let want = clamp(floor(lf) as i32, 0, count - 1);
-        var level: i32 = want;
-        while level < count {
+        level += 1;
+    }
+    if level >= count {
+        level = want - 1;
+        while level >= 0 {
             let lh = sun_locate(first, level, sp);
             if lh.valid && (lh.page & SP_RESIDENT) != 0u {
                 hit = lh;
                 break;
             }
-            level += 1;
+            level -= 1;
         }
-        if level >= count {
-            level = want - 1;
-            while level >= 0 {
-                let lh = sun_locate(first, level, sp);
-                if lh.valid && (lh.page & SP_RESIDENT) != 0u {
-                    hit = lh;
-                    break;
-                }
-                level -= 1;
-            }
-            if level < 0 { return shadow_trace(1.0); }
-        }
-        // (A level's cached depth at the sway level and finer lacks what
-        // sways: the swaying map's shadow is multiplied in.)
-        var still: f32 = sun_soft_at(first, count, level, hit, sp, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0)));
-        var s: f32 = still * select(level <= sway, sway_s, 1.0);
-        // The top of a level's band fades into the next level (its filter
-        // there is the same width in metres), so no ring shows where one
-        // gives way to the next.
-        let up = smoothstep(0.7, 1.0, lf - (level as f32));
-        if level == want && up > 0.0 && level + 1 < count {
-            let nh = sun_locate(first, level + 1, sp);
-            if nh.valid && (nh.page & SP_RESIDENT) != 0u {
-                let next = sun_soft_at(first, count, level + 1, nh, sp, spread);
-                still = mix(still, next, up);
-                s = mix(s, next * select(level + 1 <= sway, sway_s, 1.0), up);
-            }
-        }
-        // What moves: the finest cascade at or past the level the footprint
-        // wants that holds the point, fading into the next over the top of
-        // its band and across its edge.
-        var mv: f32 = 1.0;
-        var mv_level: i32 = -1;
-        if sway >= 0 && s > 0.0 {
-            var c: i32 = 1;
-            while c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
-                c += 1;
-            }
-            while c < SP_MOVING_MAPS && sun_moving_tap(first, c, sp).inside < 0.0 {
-                c += 1;
-            }
-            if c < SP_MOVING_MAPS {
-                // The penumbra's radius from the coarsest cascade holding
-                // the point (its search reaches farthest), its disc taken in
-                // the finest at or past c it spans no more than
-                // SUN_MOVING_REACH texels of.
-                var cs: i32 = SP_MOVING_MAPS - 1;
-                while cs > c && sun_moving_tap(first, cs, sp).inside < 0.0 {
-                    cs -= 1;
-                }
-                let r_world = sun_moving_radius(first, cs, sp);
-                let texel0 = lighting.shadow_maps[first].bias.z;
-                while c < cs && r_world > SUN_MOVING_REACH * texel0 * exp2(lighting.shadow_moving[c].x) {
-                    c += 1;
-                }
-                let h = sun_moving_at(first, c, sp, spread, r_world);
-                let lv = lighting.shadow_moving[c].x;
-                mv_level = lv as i32;
-                mv = h.x;
-                let last = c + 1 >= SP_MOVING_MAPS || lighting.shadow_moving[c + 1].x < 0.0;
-                let w = max(select(last, 0.0, smoothstep(lv + 0.5, lv + 1.0, lf)), 1.0 - h.y);
-                if w > 0.0 {
-                    var next: f32 = 1.0;
-                    if !last {
-                        let n = sun_moving_at(first, c + 1, sp, spread, r_world);
-                        if n.y >= 0.0 { next = n.x; }
-                    }
-                    mv = mix(mv, next, w);
-                }
-                s *= mv;
-            }
-        }
-        let reach = light.shadow_reach.x;
-        if reach > 0.0 {
-            let out = smoothstep(0.9 * reach, reach, cam_dist);
-            s = mix(s, 1.0, out);
-            still = mix(still, 1.0, out);
-        }
-        return ShadowTrace { s: s, still: still, level: level, want: want, moving: mv, mv_level: mv_level };
+        if level < 0 { return shadow_trace(1.0); }
     }
+    // (A level's cached depth at the sway level and finer lacks what
+    // sways: the swaying map's shadow is multiplied in.)
+    // The top of a level's band fades into the next level (its filter
+    // there is the same width in metres), so no ring shows where one
+    // gives way to the next.
+    var still: f32 = 1.0;
+    var s: f32 = 1.0;
+    let up = smoothstep(0.7, 1.0, lf - (level as f32));
+    let blend_next = level == want && up > 0.0 && level + 1 < count;
+    for (var step: i32 = 0; step < 2; step += 1) {
+        if step == 1 && !blend_next { break; }
+        let li = level + step;
+        var hi = hit;
+        if step == 1 {
+            hi = sun_locate(first, li, sp);
+            if !hi.valid || (hi.page & SP_RESIDENT) == 0u { break; }
+        }
+        let sp_w = select(step == 0, spread * exp2(clamp(lf - (level as f32), 0.0, 1.0)), spread);
+        let val = sun_soft_at(first, count, li, hi, sp, sp_w);
+        let val_s = val * select(li <= sway, sway_s, 1.0);
+        if step == 0 {
+            still = val;
+            s = val_s;
+        } else {
+            still = mix(still, val, up);
+            s = mix(s, val_s, up);
+        }
+    }
+    // What moves: the finest cascade at or past the level the footprint
+    // wants that holds the point, fading into the next over the top of
+    // its band and across its edge.
+    var mv: f32 = 1.0;
+    var mv_level: i32 = -1;
+    if sway >= 0 && s > 0.0 {
+        var c: i32 = 1;
+        while c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
+            c += 1;
+        }
+        while c < SP_MOVING_MAPS && sun_moving_tap(first, c, sp).inside < 0.0 {
+            c += 1;
+        }
+        if c < SP_MOVING_MAPS {
+            // The penumbra's radius from the coarsest cascade holding
+            // the point (its search reaches farthest), its disc taken in
+            // the finest at or past c it spans no more than
+            // SUN_MOVING_REACH texels of.
+            var cs: i32 = SP_MOVING_MAPS - 1;
+            while cs > c && sun_moving_tap(first, cs, sp).inside < 0.0 {
+                cs -= 1;
+            }
+            let r_world = sun_moving_radius(first, cs, sp);
+            let texel0 = lighting.shadow_maps[first].bias.z;
+            while c < cs && r_world > SUN_MOVING_REACH * texel0 * exp2(lighting.shadow_moving[c].x) {
+                c += 1;
+            }
+            let lv = lighting.shadow_moving[c].x;
+            mv_level = lv as i32;
+            let last = c + 1 >= SP_MOVING_MAPS || lighting.shadow_moving[c + 1].x < 0.0;
+            var w: f32 = 0.0;
+            for (var step: i32 = 0; step < 2; step += 1) {
+                if step == 1 && (w <= 0.0 || last) { break; }
+                let h = sun_moving_at(first, c + step, sp, spread, r_world);
+                if step == 0 {
+                    mv = h.x;
+                    w = max(select(last, 0.0, smoothstep(lv + 0.5, lv + 1.0, lf)), 1.0 - h.y);
+                } else {
+                    mv = mix(mv, select(h.y >= 0.0, h.x, 1.0), w);
+                }
+            }
+            if w > 0.0 && last {
+                mv = mix(mv, 1.0, w);
+            }
+            s *= mv;
+        }
+    }
+    let reach = light.shadow_reach.x;
+    if reach > 0.0 {
+        let out = smoothstep(0.9 * reach, reach, cam_dist);
+        s = mix(s, 1.0, out);
+        still = mix(still, 1.0, out);
+    }
+    return ShadowTrace { s: s, still: still, level: level, want: want, moving: mv, mv_level: mv_level };
+}
+
+pub fn light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, light_dist: f32, n: vec3<f32>, n_dot_l: f32, spread: f32) -> ShadowTrace {
+    let light = lighting.lights[i];
+    let first = light.shadow.z as i32;
+    if first < 0 { return shadow_trace(1.0); }
+    if (light.position.w as i32) == 0 {
+        return sun_light_shadow_trace(i, pos, cam_dist, n, n_dot_l, spread);
+    }
+    let count = light.shadow.w as i32;
+    let footprint = select(lighting.shadow_view.x > 0.0, cam_dist * lighting.shadow_view.x, lighting.shadow_view.y);
+    var hit = no_shadow_hit();
     let to_frag = pos - light.position.xyz;
     let m = first + select(count == 6, shadow_cube_face(to_frag), 0);
     let texel0 = lighting.shadow_maps[m].bias.w * light_dist;
@@ -636,11 +660,9 @@ pub fn surface_sun_shadow(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, leaf: boo
     let i = sun_index();
     if i < 0 || (lighting.lights[max(i, 0)].shadow.z as i32) < 0 { return shadow_trace(1.0); }
     let nl = dot(n, to_sun());
-    if leaf {
-        return light_shadow_trace(i, pos, cam_dist, 0.0, select(nl < 0.0, -n, n), max(abs(nl), 0.2), LEAF_SPREAD);
-    }
-    if nl <= 0.0 { return shadow_trace(1.0); }
-    return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
+    if !leaf && nl <= 0.0 { return shadow_trace(1.0); }
+    return sun_light_shadow_trace(i, pos, cam_dist, select(leaf && nl < 0.0, -n, n),
+                                  select(leaf, max(abs(nl), 0.2), nl), select(leaf, LEAF_SPREAD, 1.0));
 }
 const LEAF_SPREAD: f32 = -2.0;
 
@@ -668,7 +690,7 @@ pub fn sun_shadow_trace(pos: vec3<f32>, cam_dist: f32, n: vec3<f32>) -> ShadowTr
             let l = -light.direction.xyz;
             let nl = dot(n, l);
             if nl <= 0.0 { return ShadowTrace { s: 0.0, still: 0.0, level: -1, want: -2, moving: 1.0, mv_level: -1 }; }
-            return light_shadow_trace(i, pos, cam_dist, 0.0, n, nl, 1.0);
+            return sun_light_shadow_trace(i, pos, cam_dist, n, nl, 1.0);
         }
     }
     return shadow_trace(1.0);
@@ -830,20 +852,9 @@ pub fn direct_light_split(s: Surface) -> Direct {
         }
         let leafy = s.translucency > 0.0;
         let nl = dot(n, l);
-        var leaf_shadow: f32 = 1.0;
-        if leafy && s.receives_shadow {
-            let tn = select(nl < 0.0, -n, n);
-            var vis = s.sun_shadow;
-            if i != sun_i || vis < 0.0 {
-                vis = light_shadow(i, s.position, s.cam_dist, light_dist, tn, max(abs(nl), 0.2), LEAF_SPREAD);
-            }
-            leaf_shadow = 0.1 + 0.9 * vis;
-        }
-        var c: vec3<f32> = local_lighting::eval_subsurface_leaf(
-            n, v, l, nl, s.base_color, s.two_sided, s.subsurface, s.translucency, radiance, leaf_shadow);
-
         let n_dot_l = max(nl, 0.0);
         let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
+        var lit = vec3<f32>(0.0);
         if diff_nl > 0.0 {
             // (A spot or point light's radius widens its highlight as it
             // softens its shadow.)
@@ -852,18 +863,25 @@ pub fn direct_light_split(s: Surface) -> Direct {
                 spec = local_lighting::sphere_spec(light.position.xyz - s.position, reflect(-v, n),
                                                    light.shadow_reach.y, s.roughness);
             }
-            let lit = local_lighting::eval_pbr_light(
+            lit = local_lighting::eval_pbr_light(
                 n, v, n_dot_v, f0, s.base_color, s.metallic, s.roughness,
                 l, diff_nl, radiance, spec);
+        }
+        var vis = s.sun_shadow;
+        let want_sh = s.receives_shadow && (leafy || (diff_nl > 0.0 && most(lit) > s.faint));
+        if want_sh && (i != sun_i || vis < 0.0) {
+            vis = light_shadow(i, s.position, s.cam_dist, light_dist, select(leafy && nl < 0.0, -n, n),
+                               select(leafy, max(abs(nl), 0.2), n_dot_l), select(leafy, LEAF_SPREAD, 1.0));
+        }
+        let leaf_shadow = select(leafy && s.receives_shadow, 0.1 + 0.9 * vis, 1.0);
+        var c: vec3<f32> = local_lighting::eval_subsurface_leaf(
+            n, v, l, nl, s.base_color, s.two_sided, s.subsurface, s.translucency, radiance, leaf_shadow);
+        if diff_nl > 0.0 {
             var shadow: f32 = 1.0;
             if leafy {
                 shadow = leaf_shadow;
             } else if s.receives_shadow {
-                shadow = s.sun_shadow;
-                if (i != sun_i || shadow < 0.0) && most(lit) > s.faint {
-                    shadow = light_shadow(i, s.position, s.cam_dist, light_dist, n, n_dot_l, 1.0);
-                }
-                shadow = select(shadow < 0.0, 1.0, shadow);
+                shadow = select(vis < 0.0, 1.0, vis);
             }
             c += shadow * lit;
             if i == sun_i {
