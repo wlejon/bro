@@ -1496,9 +1496,14 @@ bro.ear.quality = function(clip, opts) {};
  *
  * Each 5 ms frame's energy is split, frequency by frequency, into a
  * harmonic part (on the harmonics of the tracked pitch) and a noise part
- * (everything else). The pitch is the autocorrelation track, moved twice by
- * where the first 12 harmonics' peaks sit (a fast glide's lag); its pulses
- * are then found one by one (in each pitched stretch, the chain of peaks of
+ * (everything else). The pitch, in frames the autocorrelation reads as
+ * voiced, is a harmonic sieve's: each candidate (50..1000 Hz) scored by its
+ * harmonics up to 4 kHz on the frame's whitened spectrum (each bin over its
+ * +-150 Hz mean, less 1, so a loud formant counts as one harmonic and a
+ * place between harmonics counts against), over the square root of their
+ * count, and the frames' best candidates joined by the path that scores
+ * most less a cost per octave moved; then moved twice by where the first 12
+ * harmonics' peaks sit (a fast glide's lag). Its pulses are found one by one (in each pitched stretch, the chain of peaks of
  * the signal's power above 300 Hz each about a period on from the last), so
  * every period, early or late, is one cycle. The signal's fast level motion
  * (per octave group, every 2 ms: its power over one period against the same
@@ -1518,14 +1523,20 @@ bro.ear.quality = function(clip, opts) {};
  * of the pulses (each period at its own rate, so the oscillator's cycles
  * are the analysis's) whose frames are each harmonic's measured amplitude
  * and phase (up to 64; rms over +-10 ms), so each pulse falls where the
- * original's did, in its shape. The noise layer is white noise through a
- * `bank` of third-octave bands from 40 Hz whose gains every 10 ms are solved
- * (non-negative least squares on relative error, over the bands' responses
- * as the split reads them) against the noise's bands (its level over all
- * bands followed frame by frame, each band's share averaged over the time
- * its width needs to read steadily), then corrected twice by the layer's own
- * render. Both tables are written every 2 ms with the motion multiplied back
- * in, and each layer's gain makes its render's A-weighted energy the part's.
+ * original's did, in its shape; its gain makes its render's A-weighted
+ * energy the harmonic part's. The noise layer is white noise through a flat
+ * `bank` (each band a steady carrier) of third-octave bands from 40 Hz whose
+ * gains every 10 ms are solved (non-negative least squares on relative
+ * error, over the bands' responses as the split reads them) against the
+ * noise's bands (its level over all bands followed frame by frame, each
+ * band's share averaged over the time its width needs to read steadily).
+ * Both tables are written every 2 ms with the motion multiplied back in
+ * (the noise's read over two cycles of each octave's lowest frequency
+ * rather than a period, so noise pulsed by a voice's pulses bursts with
+ * them). The noise layer is then fitted to what the clip holds beyond the
+ * harmonic layer's render, band by band (split without the motion divided
+ * out): its A-weighted level, each band corrected four times by its render,
+ * its level again.
  * `resynthesis` is the graph's render; `explained` how much of what
  * the ear hears in the original it reproduces: the sum of the smaller over
  * the sum of the larger of their ISO 532-1 specific loudness N'(z, t) (as
@@ -1533,8 +1544,8 @@ bro.ear.quality = function(clip, opts) {};
  * averaged over 10 ms (the ear's temporal window; where in its period a
  * voice's pulse falls does not count). A clean voice explains about 0.99;
  * the noise layer's noise is its own, not the original's, so a noisy sound
- * scores lower (a bandpassed noise about 0.84, a gated one 0.77, a recorded
- * roar about 0.8).
+ * scores lower (a bandpassed noise about 0.87, a gated one 0.86, recorded
+ * roars and growls 0.79..0.83).
  *
  * About 0.5..1.5 s for a 2.5 s clip with `resynthesize` (renders), well
  * under that without.

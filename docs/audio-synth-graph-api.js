@@ -305,8 +305,8 @@
  *              compiled kernel.
  *
  *   bank       { input (signal, required), bands: [Hz, ...] (1..32),
- *                q (0.05..1000, 2.87), frames: [{time, db: [b1, ...]}, ...]
- *                (one level per band) }
+ *                q (0.05..1000, 2.87), envelope ('input' | 'flat', 'input'),
+ *                frames: [{time, db: [b1, ...]}, ...] (one level per band) }
  *              A filter bank whose every band follows its own gain over
  *              time: the input through one band per centre, each scaled by
  *              its level and summed. A band is two of the filter node's
@@ -317,7 +317,12 @@
  *              not add up to a floor under a steep spectrum. The frames
  *              work as a partials node's. White noise through a bank of
  *              third-octave bands is a noise whose colour changes over time
- *              (bro.ear.decompose's noise parts).
+ *              (bro.ear.decompose's noise parts). `envelope: 'flat'` divides
+ *              each band by its own level (its |y| followed by a one-pole at
+ *              the band's width, scaled so a steady band is unit rms), so a
+ *              noise input becomes carriers whose only level changes are the
+ *              table's: each band at 0 dB is about unit rms whatever the
+ *              input's level.
  *
  *   track      { frames: [{time, value}, ...] (1..8192 frames, values within
  *                +-1e6) }
