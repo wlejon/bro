@@ -114,6 +114,15 @@ void VulkanFrames::beginFrame() {
 
 void VulkanFrames::recycle(Slot& slot) {
     queue().wait(slot.ticket);
+    // Done is not submitted: the driver can signal the timeline while the
+    // queue thread is still in the vkQueueSubmit that carried it, and a pool
+    // is externally synchronized with every call using its buffers. Reset
+    // under that call, the validation layer's record of the submission went
+    // with the pool, and its next frame's layouts were checked against the
+    // state from the one before (Lavapipe, under load).
+    queue().waitSubmitted(slot.ticket);
+    if (VulkanQueue* compute = context_->asyncComputeQueue(); compute && slot.computeTicket)
+        compute->waitSubmitted(slot.computeTicket);
     // A frame's graphics waits for the compute it reads, so this is done by
     // now unless the compute's results are not read yet (a background job
     // still running): then what it may still use is retired, not waited for.
@@ -216,6 +225,7 @@ void VulkanFrames::releaseRetired(bool all) {
         for (auto& chunk : r.uploads) destroyUploadChunk(chunk);
         for (VkDescriptorPool pool : r.descriptorPools) vkDestroyDescriptorPool(device, pool, nullptr);
         if (r.computePool != VK_NULL_HANDLE) {
+            if (compute && r.computeTicket) compute->waitSubmitted(r.computeTicket);   // (as recycle's)
             vkResetCommandPool(device, r.computePool, 0);
             spareComputePools_.emplace_back(r.computePool, std::move(r.computeBuffers));
         }

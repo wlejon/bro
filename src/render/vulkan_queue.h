@@ -124,6 +124,12 @@ public:
     /// false on timeout or device loss.
     bool wait(uint64_t ticket, uint64_t timeoutNs = UINT64_MAX);
 
+    /// Block until this queue's thread has returned from the vkQueueSubmit of
+    /// `ticket` (a ticket never issued returns at once). The driver can signal
+    /// a ticket's timeline before that call returns, so wait() alone does not
+    /// free its command buffers' pool for a reset.
+    void waitSubmitted(uint64_t ticket);
+
     /// Wait for every queue operation so far: the queue-scoped replacement
     /// for vkQueueWaitIdle / vkDeviceWaitIdle.
     bool waitIdle() { return wait(retireTicket()); }
@@ -181,8 +187,6 @@ private:
     void signalAnyway(uint64_t ticket);
     void holdForOtherQueues(const Op& op);
     static VulkanQueue* queueOfTimeline(VkSemaphore timeline);
-    /// Block until this queue's thread has submitted `ticket`.
-    void waitSubmitted(uint64_t ticket);
     /// Hand `op` to the thread; a submission's ticket (0 if refused).
     uint64_t enqueue(Op&& op);
     void noteFailure(const char* where, VkResult res);
