@@ -27,14 +27,28 @@ if (crumbs !== '') {
 __host.startHangWatchdog(400, 0);
 const before = __host.hangReports();
 // A page thread that keeps going: frames for 1.5 s of wall time.
+// A frame can itself block past the watchdog's 400 ms: macOS CI's
+// paravirtualized GPU held one in MoltenVK's descriptor update for 3 s. That
+// is a stall, rightly reported, so the check is made only of a run whose
+// frames all came in under it.
 const t0 = perf.now();
-while (perf.now() - t0 < 1500) advanceTime(16);
-assert(__host.hangReports() === before, `a page thread that keeps going is not reported (${__host.hangReports() - before})`);
+let longest = 0;
+while (perf.now() - t0 < 1500) {
+    const f0 = perf.now();
+    advanceTime(16);
+    longest = Math.max(longest, perf.now() - f0);
+}
+if (longest < 300) {
+    assert(__host.hangReports() === before, `a page thread that keeps going is not reported (${__host.hangReports() - before})`);
+} else {
+    console.log(`a frame took ${longest.toFixed(0)} ms: the run's own stall, not checked`);
+}
 
 // A stall: the page thread blocked 1.2 s without a pump.
+const beforeStall = __host.hangReports();
 wallSleep(1200);
 advanceTime(16);
 wallSleep(300);   // (the watchdog's thread sees the stall end on its next look)
-assert(__host.hangReports() === before + 1, `one stall is reported once, got ${__host.hangReports() - before}`);
+assert(__host.hangReports() === beforeStall + 1, `one stall is reported once, got ${__host.hangReports() - beforeStall}`);
 
 __host.stopHangWatchdog();
