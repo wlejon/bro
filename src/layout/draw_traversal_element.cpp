@@ -340,11 +340,13 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         }
     }
 
-    // CSS clip-path: clip the entire element (background, border, content,
-    // descendants) to the specified shape. Restored after children paint.
+    // CSS clip-path: clip the element (background, border, in-flow content)
+    // to the specified shape. Restored after children paint. A stacking-context
+    // root's is applied by paintStackingContext around its whole subtree,
+    // positioned descendants included (scRootClipped_).
     bool hasClipPath = false;
     auto cpIt = style.find("clip-path");
-    if (cpIt != style.end() && !cpIt->second.empty() && cpIt->second != "none") {
+    if (!scRootClipped_.count(elem) && cpIt != style.end() && !cpIt->second.empty() && cpIt->second != "none") {
         float cpFontSize = 16.0f;
         auto fsIt = style.find("font-size");
         if (fsIt != style.end())

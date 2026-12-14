@@ -418,6 +418,9 @@ private:
     // only step-1 in-flow content) inherit them. drawElementContent skips
     // re-applying them for these roots.
     std::unordered_set<dom::Element*> scRootSkipWrap_;
+    // Of those, the ones whose clip-path it applied: drawElementContent
+    // doesn't clip them a second time.
+    std::unordered_set<dom::Element*> scRootClipped_;
 
     // Paint-mode filter state. In the default (All + null set) neither is
     // consulted and paintStackingContext takes exactly the original single-pass

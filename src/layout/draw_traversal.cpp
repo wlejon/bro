@@ -4,6 +4,7 @@
 // live in the sibling draw_traversal_*.cpp files.
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/formatting_context.h"
 #include "dom/document.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
@@ -128,6 +129,11 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
 
     // mask-image != none
     if (hasMaskImage(s)) return true;
+
+    // clip-path != none (CSS Masking §5): its shape clips the whole subtree,
+    // positioned descendants too, so the element is one.
+    auto cpIt = s.find("clip-path");
+    if (cpIt != s.end() && !cpIt->second.empty() && cpIt->second != "none") return true;
 
     // isolation: isolate
     auto isoIt = s.find("isolation");
@@ -691,6 +697,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     bool wrappedOpacity = false;
     bool wrappedFilter = false;
     bool wrappedMask = false;
+    bool wrappedClip = false;
     // suppressSelf (PromotedOnly, above a promoted root) skips every wrapper +
     // the SC's own content paint; recursion into children still happens below.
     if (!scRootSkipWrap_.count(sc->root))
@@ -795,6 +802,23 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         wrappedMask = true;
         renderer_->saveLayerAlpha(255);
     }
+    // clip-path: inside the mask and opacity, outside the filter (the filtered
+    // group is what is clipped, a drop shadow's spill too), around every step.
+    {
+        auto cpIt = rootStyle.find("clip-path");
+        if (cpIt != rootStyle.end() && !cpIt->second.empty() && cpIt->second != "none") {
+            float fontSize = 16.0f;
+            if (auto fsIt = rootStyle.find("font-size"); fsIt != rootStyle.end())
+                fontSize = htmlayout::layout::resolveLength(fsIt->second, 16.0f, 16.0f);
+            auto pts = parseClipPathPolygon(cpIt->second, rbw, rbh, fontSize);
+            if (!pts.empty()) {
+                for (auto& pt : pts) { pt.x += rbx; pt.y += rby; }
+                wrappedClip = true;
+                renderer_->save();
+                renderer_->setClipPolygon(pts);
+            }
+        }
+    }
     {
         auto fIt = rootStyle.find("filter");
         if (fIt != rootStyle.end() && !fIt->second.empty() && fIt->second != "none") {
@@ -810,8 +834,9 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || placed;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
+    if (wrappedClip) scRootClipped_.insert(sc->root);
 
     // Step 1: paint the SC root itself — its background, borders, and in-flow
     // non-positioned non-SC descendants — via the normal walker. The walker
@@ -941,7 +966,9 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
 
     if (didWrap) {
         scRootSkipWrap_.erase(sc->root);
+        scRootClipped_.erase(sc->root);
         if (wrappedFilter) renderer_->restore();
+        if (wrappedClip) renderer_->restore();
         if (wrappedMask) paintMaskImage(rootStyle, rbx, rby, rbw, rbh);
         if (wrappedOpacity) renderer_->restore();
         if (wrappedTransform) renderer_->restore();

@@ -86,6 +86,20 @@ assertClipped('fillrule', 70, 70, 'cut half');
 assertPainted('invalid', 20, 20, 'interior');
 assertPainted('invalid', 95, 95, 'corner that a valid clip would cut');
 
+// 7. The clip holds the whole subtree: positioned descendants (absolute,
+//    relative, an absolute box's absolute child) that overflow the box are
+//    cut at its edge as the box's own paint is (it is a stacking context).
+root.innerHTML = box('host', 20, 'background:#000;clip-path:polygon(0 0, 100% 0, 100% 100%, 0 100%);') ;
+document.getElementById('host').innerHTML =
+    '<div id="abs" style="position:absolute;left:60px;top:10px;width:120px;height:20px;background:#ff0000"></div>' +
+    '<div id="rel" style="position:relative;left:60px;top:40px;width:120px;height:20px;background:#ff0000"></div>' +
+    '<div style="position:absolute;left:0;top:0"><i id="deep" style="position:absolute;left:60px;top:70px;width:120px;height:20px;background:#ff0000"></i></div>';
+flush();
+for (const id of ['abs', 'rel', 'deep']) {
+    assertPainted(id, 20, 10, 'inside the clip');
+    assertClipped(id, 60, 10, 'past the clip\'s edge');
+}
+
 // Cleanup so state doesn't leak to other tests.
 root.innerHTML = '';
 document.body.style.cssText = '';
