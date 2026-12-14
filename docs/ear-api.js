@@ -1503,9 +1503,11 @@ bro.ear.quality = function(clip, opts) {};
  * place between harmonics counts against), over the square root of their
  * count, and the frames' best candidates joined by the path that scores
  * most less a cost per octave moved; then moved twice by where the first 12
- * harmonics' peaks sit (a fast glide's lag). Its pulses are found one by one (in each pitched stretch, the chain of peaks of
- * the signal's power above 300 Hz each about a period on from the last), so
- * every period, early or late, is one cycle. The signal's fast level motion
+ * harmonics' peaks sit (a fast glide's lag). Its pulses are found one by one
+ * (in each pitched stretch, the chain of peaks of the signal's power above
+ * 300 Hz each about a period on from the last, each then moved to where its
+ * cycle best matches the one before), so every period, early or late, is
+ * one cycle. The signal's fast level motion
  * (per octave group, every 2 ms: its power over one period against the same
  * over 60 ms - a roar's rattle, a rasp's gating) is divided out, and the
  * harmonics are read from a pulse-synchronous spectrum of what is left: the
@@ -1519,12 +1521,20 @@ bro.ear.quality = function(clip, opts) {};
  * Each part with `minShare` (0.03) of the energy is read for its envelope,
  * long-term spectrum (tilt, resonances), flutter and, harmonic, its pitch;
  * `text` says it in words. `graph` is a SynthGraph description with a layer
- * per part (`h`, `n`). The harmonic layer is a `partials` node on a `track`
+ * for the harmonic part (`h`) and one or two for the noise part (`p`, `n`).
+ * The harmonic layer is a `partials` node on a `track`
  * of the pulses (each period at its own rate, so the oscillator's cycles
  * are the analysis's) whose frames are each harmonic's measured amplitude
  * and phase (up to 64; rms over +-10 ms), so each pulse falls where the
  * original's did, in its shape; its gain makes its render's A-weighted
- * energy the harmonic part's. The noise layer is white noise through a flat
+ * energy the harmonic part's. A rough voice's pulses repeat their shape
+ * though not steadily enough to read as harmonics: what the clip holds
+ * locked to the pulses (each cycle the mean of up to 3 neighbours' either
+ * side, aligned at their pulses, so a noise averages away) beyond the
+ * harmonic layer's render is the pulse layer, an `impulses` node on the
+ * pulse track (an impulse each cycle, at the original's pulse) through a
+ * `bank` of third-octave bands, fitted as the noise layer is. The noise
+ * layer is white noise through a flat
  * `bank` (each band a steady carrier) of third-octave bands from 40 Hz whose
  * gains every 10 ms are solved (non-negative least squares on relative
  * error, over the bands' responses as the split reads them) against the
@@ -1534,9 +1544,9 @@ bro.ear.quality = function(clip, opts) {};
  * (the noise's read over two cycles of each octave's lowest frequency
  * rather than a period, so noise pulsed by a voice's pulses bursts with
  * them). The noise layer is then fitted to what the clip holds beyond the
- * harmonic layer's render, band by band (split without the motion divided
- * out): its A-weighted level, each band corrected four times by its render,
- * its level again.
+ * harmonic and pulse layers' renders, band by band (split without the
+ * motion divided out): its A-weighted level, each band corrected four times
+ * by its render, its level again.
  * `resynthesis` is the graph's render; `explained` how much of what
  * the ear hears in the original it reproduces: the sum of the smaller over
  * the sum of the larger of their ISO 532-1 specific loudness N'(z, t) (as
@@ -1544,8 +1554,8 @@ bro.ear.quality = function(clip, opts) {};
  * averaged over 10 ms (the ear's temporal window; where in its period a
  * voice's pulse falls does not count). A clean voice explains about 0.99;
  * the noise layer's noise is its own, not the original's, so a noisy sound
- * scores lower (a bandpassed noise about 0.87, a gated one 0.86, recorded
- * roars and growls 0.79..0.83).
+ * scores lower (a bandpassed noise about 0.85, a gated one 0.83, recorded
+ * roars, growls and grunts 0.76..0.84).
  *
  * About 0.5..1.5 s for a 2.5 s clip with `resynthesize` (renders), well
  * under that without.
