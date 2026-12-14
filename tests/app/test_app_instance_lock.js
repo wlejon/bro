@@ -58,12 +58,12 @@ const start = (role) => {
     const p = cp.spawn(headless, ['--single-instance', app, fixture], { env: env(role), stdio: ['ignore', 'pipe', 'pipe'] });
     p.on('exit', (code) => { exits[role] = code; });
     // Each process's log, the last of it, for a step that times out.
-    const keep = (d) => { logs[role] = (logs[role] + d).slice(-6000); };
+    const keep = (d) => { logs[role] = (logs[role] + d).slice(-20000); };
     p.stdout.on('data', keep);
     p.stderr.on('data', keep);
     return p;
 };
-const tail = (role) => logs[role].split('\n').slice(-25).join('\n');
+const tail = (role) => logs[role].split('\n').slice(-120).join('\n');
 
 start('first');
 until(() => fs.existsSync(`${out}.released`), 60000, 'the first to let go');

@@ -17,6 +17,10 @@ const waitFor = (name) => {
     assert(fs.existsSync(`${out}.${name}`), `${role} waited 30 s for ${name}`);
 };
 
+// macOS CI had a second whose page thread went quiet for 30 s after
+// second-up: a stall of 5 s logs its backtrace, which the test prints.
+if (__host.startHangWatchdog) __host.startHangWatchdog(5000, 0);
+
 if (role === 'first') {
     assert(bro.app.singleInstance === true, 'the first launch holds the channel');
     bro.app.releaseInstance();
