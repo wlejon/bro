@@ -1496,43 +1496,51 @@ bro.ear.quality = function(clip, opts) {};
  *
  * Each 5 ms frame's energy is split, frequency by frequency, into a
  * harmonic part (on the harmonics of the tracked pitch) and a noise part
- * (everything else). The harmonics are read from a pitch-synchronous
- * spectrum: the signal resampled to a fixed number of samples per period
- * over at least 8 periods and 40 ms, so a gliding voice's harmonics stand
- * still; a harmonic must hold nine tenths of its lobe in the middle three
- * bins, as a steady sinusoid does (a noise band ringing at a pitch spreads
- * wider and stays noise). The pitch is the autocorrelation track, moved
- * twice by where the first 12 harmonics' peaks sit (a fast glide's lag).
- * A recording of two things at once decomposes into parts that sit apart:
- * nothing is separated, what is there is described.
+ * (everything else). The pitch is the autocorrelation track, moved twice by
+ * where the first 12 harmonics' peaks sit (a fast glide's lag); its pulses
+ * are then found one by one (in each pitched stretch, the chain of peaks of
+ * the signal's power above 300 Hz each about a period on from the last), so
+ * every period, early or late, is one cycle. The signal's fast level motion
+ * (per octave group, every 2 ms: its power over one period against the same
+ * over 60 ms - a roar's rattle, a rasp's gating) is divided out, and the
+ * harmonics are read from a pulse-synchronous spectrum of what is left: the
+ * signal resampled to a fixed number of samples per cycle over at least 8
+ * cycles and 40 ms, so a gliding or rough voice's harmonics stand still; a
+ * harmonic must hold nine tenths of its lobe in the middle three bins, as a
+ * steady sinusoid does (a noise band ringing at a pitch spreads wider and
+ * stays noise). A recording of two things at once decomposes into parts
+ * that sit apart: nothing is separated, what is there is described.
  *
  * Each part with `minShare` (0.03) of the energy is read for its envelope,
  * long-term spectrum (tilt, resonances), flutter and, harmonic, its pitch;
  * `text` says it in words. `graph` is a SynthGraph description with a layer
- * per part (`h`, `n`). The harmonic layer is a `partials` node on the pitch
- * contour whose frames, every 10 ms, are each harmonic's measured amplitude
- * (up to 64; rms over +-10 ms). The noise layer is white noise through a
+ * per part (`h`, `n`). The harmonic layer is a `partials` node on a `track`
+ * of the pulses (each period at its own rate, so the oscillator's cycles
+ * are the analysis's) whose frames are each harmonic's measured amplitude
+ * and phase (up to 64; rms over +-10 ms), so each pulse falls where the
+ * original's did, in its shape. The noise layer is white noise through a
  * `bank` of third-octave bands from 40 Hz whose gains every 10 ms are solved
  * (non-negative least squares on relative error, over the bands' responses
  * as the split reads them) against the noise's bands (its level over all
  * bands followed frame by frame, each band's share averaged over the time
  * its width needs to read steadily), then corrected twice by the layer's own
- * render. Each is times an impulse-gated flutter of the depth its render
- * lacked, and each layer's gain makes its render's A-weighted energy the
- * part's. `resynthesis` is the graph's render; `explained` how much of what
+ * render. Both tables are written every 2 ms with the motion multiplied back
+ * in, and each layer's gain makes its render's A-weighted energy the part's.
+ * `resynthesis` is the graph's render; `explained` how much of what
  * the ear hears in the original it reproduces: the sum of the smaller over
  * the sum of the larger of their ISO 532-1 specific loudness N'(z, t) (as
  * bro.ear.loudness, 1.0 = 94 dB SPL), cell by cell over 0.1 Bark, each cell
  * averaged over 10 ms (the ear's temporal window; where in its period a
- * voice's pulse falls does not count). Two renders of one noise differ as
- * well, so a noisy sound's ceiling is under 1: two seeds of a bandpassed
- * noise score about 0.88, of a synthesised roar 0.86, of a clean voice 0.99.
+ * voice's pulse falls does not count). A clean voice explains about 0.99;
+ * the noise layer's noise is its own, not the original's, so a noisy sound
+ * scores lower (a bandpassed noise about 0.84, a gated one 0.77, a recorded
+ * roar about 0.8).
  *
  * About 0.5..1.5 s for a 2.5 s clip with `resynthesize` (renders), well
  * under that without.
  * @example
  *   const d = bro.ear.decompose('refs/roar.wav');
- *   d.text;   // 'noise 58%: tilt -6.7 dB/oct, resonances 122 4209 Hz, ...; harmonic 42%: pitch 92..130 Hz, ...'
+ *   d.text;   // 'noise 57%: tilt -6.7 dB/oct, resonances 122 4232 Hz, ...; harmonic 43%: pitch 92..130 Hz, ...'
  *   const g = new SynthGraph(d.graph);   // plays it
  * @param {EarClip} clip
  * @param {{sampleRate?: number, resynthesize?: boolean, minShare?: number}} [opts]

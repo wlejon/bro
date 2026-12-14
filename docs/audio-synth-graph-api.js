@@ -29,7 +29,7 @@
  *
  * SHAPE AND PARAMETERS. The wiring and the choices (wave, colour, mode,
  * curve) are the graph's *shape*; every number is a *parameter* (except a
- * partials or bank node's frames, bands and q, which are data). Each layer
+ * partials, bank or track node's frames, bands and q, which are data). Each layer
  * shape is compiled once to native code (brass JIT) and shared by every voice
  * of that shape in every graph, so 100 voices of one gunshot with different
  * jitter cost one compile. Until a shape's kernel is ready (tens of ms, on a
@@ -285,19 +285,24 @@
  *              shimmer draw from the trigger's seed.
  *
  *   partials   { freq (signal, Hz, 110),
- *                frames: [{time, db: [h1, h2, ...]}, ...] (1..8192 frames,
- *                1..64 levels, the same count in every frame) }
+ *                frames: [{time, db: [h1, h2, ...], phase?: [p1, p2, ...]}, ...]
+ *                (1..8192 frames, 1..64 levels, the same count in every frame) }
  *              A harmonic series whose every harmonic follows its own
- *              level over time: sum over h of a_h(t) sin(2 pi h phase),
- *              harmonic h at h * freq. `db` gives each harmonic's amplitude
+ *              level over time: sum over h of a_h(t) sin(2 pi h phase + p_h),
+ *              harmonic h at h * freq, `phase` the running phase in cycles
+ *              (0 at the layer's start). `db` gives each harmonic's amplitude
  *              in dB (0 is a sine of peak 1; -120 or less is silent; at most
- *              +60). Between frames each amplitude moves in a straight line
- *              (linear in amplitude, not dB), and it holds before the first
- *              frame and after the last. `time` is seconds from the layer's
- *              start, increasing. A harmonic at or past half the sample rate
- *              is silent, so a glide never folds back. The frames are data:
- *              they are not parameters and do not jitter, and a description
- *              that differs only in frames shares its compiled kernel.
+ *              +60); `phase` its phase offset in radians (default 0; given,
+ *              one per level). Between frames each harmonic moves in a
+ *              straight line as a sine and cosine pair (a_h cos p_h,
+ *              a_h sin p_h), so a harmonic whose phase changes between
+ *              frames turns through it rather than jumping; levels hold
+ *              before the first frame and after the last. `time` is seconds
+ *              from the layer's start, increasing. A harmonic at or past half
+ *              the sample rate is silent, so a glide never folds back. The
+ *              frames are data: they are not parameters and do not jitter,
+ *              and a description that differs only in frames shares its
+ *              compiled kernel.
  *
  *   bank       { input (signal, required), bands: [Hz, ...] (1..32),
  *                q (0.05..1000, 2.87), frames: [{time, db: [b1, ...]}, ...]
@@ -313,6 +318,14 @@
  *              work as a partials node's. White noise through a bank of
  *              third-octave bands is a noise whose colour changes over time
  *              (bro.ear.decompose's noise parts).
+ *
+ *   track      { frames: [{time, value}, ...] (1..8192 frames, values within
+ *                +-1e6) }
+ *              A control signal through the given values: a straight line
+ *              between frames, held before the first and after the last
+ *              (`time` as a partials node's). As a partials node's freq it
+ *              plays a measured pitch frame by frame; two frames a sample
+ *              apart make a step. Frames are data, as a partials node's.
  *
  *   mul        { a, b }            a * b (ring modulation, VCA).
  *
