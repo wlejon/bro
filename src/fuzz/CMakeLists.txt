@@ -26,3 +26,29 @@ target_link_libraries(bro_fuzz_terminal_vt PRIVATE
     bro_util
 )
 target_include_directories(bro_fuzz_terminal_vt PRIVATE ${bro_SOURCE_DIR}/src)
+
+add_executable(bro_fuzz_image_decode fuzz_image_decode.cpp)
+target_link_libraries(bro_fuzz_image_decode PRIVATE
+    broimage
+)
+target_include_directories(bro_fuzz_image_decode PRIVATE ${bro_SOURCE_DIR}/src)
+
+add_executable(bro_fuzz_mesh_import fuzz_mesh_import.cpp)
+target_link_libraries(bro_fuzz_mesh_import PRIVATE
+    bromesh
+)
+target_include_directories(bro_fuzz_mesh_import PRIVATE ${bro_SOURCE_DIR}/src)
+
+add_executable(bro_fuzz_brokernel fuzz_brokernel.cpp)
+target_link_libraries(bro_fuzz_brokernel PRIVATE
+    brokernel
+)
+target_include_directories(bro_fuzz_brokernel PRIVATE ${bro_SOURCE_DIR}/src)
+
+add_executable(bro_fuzz_brolink_wire fuzz_brolink_wire.cpp)
+target_link_libraries(bro_fuzz_brolink_wire PRIVATE
+    brolink
+    bromux
+    bropty
+)
+target_include_directories(bro_fuzz_brolink_wire PRIVATE ${bro_SOURCE_DIR}/src)

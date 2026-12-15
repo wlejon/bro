@@ -568,7 +568,11 @@ jobs:
             bro_webgl_ring_test \
             bro_fuzz_json_settings \
             bro_fuzz_terminal_vt \
-            bro_fuzz_html_css_svg
+            bro_fuzz_html_css_svg \
+            bro_fuzz_image_decode \
+            bro_fuzz_mesh_import \
+            bro_fuzz_brokernel \
+            bro_fuzz_brolink_wire
 
       - name: Run ASan+UBSan native tests & fuzz smoke
         shell: bash
@@ -586,6 +590,10 @@ jobs:
           ./build-asan/bro_fuzz_json_settings --iterations=5000
           ./build-asan/bro_fuzz_terminal_vt --iterations=1500
           ./build-asan/bro_fuzz_html_css_svg --iterations=1000
+          ./build-asan/bro_fuzz_image_decode --iterations=5000
+          ./build-asan/bro_fuzz_mesh_import --iterations=3000
+          ./build-asan/bro_fuzz_brokernel --iterations=1500
+          ./build-asan/bro_fuzz_brolink_wire --iterations=5000
 
   publish:
     name: Publish rolling nightly
