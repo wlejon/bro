@@ -16,6 +16,7 @@
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
 #include "postfx.bk.src.h"
+#include "volume_post.bk.src.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ bool PassVolume::setup(SceneGpu& gpu) {
     // march counts.
     VkShaderModule vs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
     const auto build = [&](const char* entry, const char* label, VkFormat beside) -> VkPipeline {
-        VkShaderModule fs = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, entry);
+        VkShaderModule fs = createKernelStageModule(dev, "post/volume_post.bk", kBkVolumePostSrc, entry);
         VkPipeline p = VK_NULL_HANDLE;
         if (vs && fs && layout_) {
             TargetFormat target = TargetFormat::colorOnly(SceneTargets::kHdrFormat);
@@ -458,8 +459,8 @@ bool PassVolumeComposite::setup(SceneGpu& gpu) {
     if (!setLayout_) return false;
     layout_ = fullscreen::layout(dev, setLayout_, 0);
     vs_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "postfx_vert");
-    fs_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "volume_composite_frag");
-    fsSky_ = createKernelStageModule(dev, "post/postfx.bk", kBkPostFxSrc, "volume_composite_sky_frag");
+    fs_ = createKernelStageModule(dev, "post/volume_post.bk", kBkVolumePostSrc, "volume_composite_frag");
+    fsSky_ = createKernelStageModule(dev, "post/volume_post.bk", kBkVolumePostSrc, "volume_composite_sky_frag");
     return layout_ && vs_ && fs_ && fsSky_;
 }
 

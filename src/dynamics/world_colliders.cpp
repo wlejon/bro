@@ -39,13 +39,17 @@ std::size_t World::writeColliders(const std::uint32_t* bodies, std::size_t bodyC
         const b3Vec3 lv = r.fixed ? b3Vec3{0.0f, 0.0f, 0.0f} : b3Body_GetLinearVelocity(r.id);
         float vx = lv.x, vy = lv.y, vz = lv.z;
 
-        if (wf && frame && wf != frame) {
-            PoseD rootPose = wf->localToRootPose(pose);
-            pose = frame->rootToLocalPose(rootPose);
-        } else if (wf && !frame) {
-            pose = wf->localToRootPose(pose);
-        } else if (!wf && frame) {
-            pose = frame->rootToLocalPose(pose);
+        if (wf != frame) {
+            const b3Vec3 av = r.fixed ? b3Vec3{0.0f, 0.0f, 0.0f} : b3Body_GetAngularVelocity(r.id);
+            const float inLin[3] = {lv.x, lv.y, lv.z};
+            const float inAng[3] = {av.x, av.y, av.z};
+            float outLin[3] = {0.0f, 0.0f, 0.0f};
+            float outAng[3] = {0.0f, 0.0f, 0.0f};
+            ReferenceFrame::transformVelocity(wf, frame, pose.p, inLin, inAng, outLin, outAng);
+            vx = outLin[0];
+            vy = outLin[1];
+            vz = outLin[2];
+            pose = ReferenceFrame::transformPose(wf, frame, pose);
         }
 
         float hx = 0.5f, hy = 0.5f, hz = 0.5f;

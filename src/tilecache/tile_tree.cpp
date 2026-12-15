@@ -633,24 +633,6 @@ void TileTree::coverInto(int32_t node, std::vector<DrawTile>& out, bool& ok) con
         if (wanted && !n.leaf) d.blend = 1.0f;
         else if (n.parent >= 0 && wanted)
             d.blend = static_cast<float>(std::clamp(std::log2(std::max(nodes_[n.parent].error, 1e-9)), 0.0, 1.0));
-        // A tile that comes in past its split (its production lagged the
-        // view, or the capacity held its parent whole) ramps in from its
-        // parent over kBlendRampFrames rather than popping to where the
-        // view has come: it starts as its parent showed.
-        // A tile taking over from its children (drawn the frame before: the
-        // view moved out past their split) is no late arrival: they showed it
-        // as it is (their blend about 0 there), so it comes in ramped, not
-        // from its own parent's shape (a jump a level coarser on every merge).
-        if (n.shownLast + 1 < frame_ || n.shownFrom == 0) {
-            bool merged = false;
-            for (uint32_t i = 0; i < 4 && !merged; ++i)
-                merged = n.child[i] >= 0 && nodes_[n.child[i]].shownLast + 1 == frame_;
-            const auto ramp = static_cast<uint64_t>(kBlendRampFrames);
-            n.shownFrom = merged && frame_ > ramp ? frame_ - ramp : frame_;
-        }
-        n.shownLast = frame_;
-        if (n.parent >= 0 && nodes_[n.parent].state == State::Ready)
-            d.blend = std::min(d.blend, static_cast<float>(frame_ - n.shownFrom) / kBlendRampFrames);
         out.push_back(d);
     };
     if (!wanted || n.leaf) {
@@ -679,6 +661,23 @@ std::vector<DrawTile> TileTree::drawSet() const {
     for (uint32_t r = 0; r < config_.domain.rootCount(); ++r) {
         bool ok = true;
         coverInto(static_cast<int32_t>(r), out, ok);
+    }
+    // Update temporal blend ramps ONLY on the finalized draw cover (never on
+    // tentative child covers rolled back by out.resize(mark) inside coverInto).
+    const auto ramp = static_cast<uint64_t>(kBlendRampFrames);
+    for (DrawTile& d : out) {
+        const int32_t idx = find(d.id);
+        if (idx < 0) continue;
+        const Node& n = nodes_[idx];
+        if (n.shownLast + 1 < frame_ || n.shownFrom == 0) {
+            bool merged = false;
+            for (uint32_t i = 0; i < 4 && !merged; ++i)
+                merged = n.child[i] >= 0 && nodes_[n.child[i]].shownLast + 1 == frame_;
+            n.shownFrom = merged && frame_ > ramp ? frame_ - ramp : frame_;
+        }
+        n.shownLast = frame_;
+        if (n.parent >= 0 && nodes_[n.parent].state == State::Ready)
+            d.blend = std::min(d.blend, static_cast<float>(frame_ - n.shownFrom) / kBlendRampFrames);
     }
     // Each edge's neighbour: the drawn tile holding a point just past the
     // edge's middle, when one coarser than the tile is (a coarser neighbour

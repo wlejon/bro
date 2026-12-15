@@ -493,6 +493,7 @@ void SceneAtmosphere::recordView(SceneFrame& frame) {
 bool SceneAtmosphere::read(SceneGpu& gpu, AtmosphereTables& out) {
     if (!rendered_ || slots_.empty()) return false;
     SceneVkDevice& device = gpu.device;
+    // Timeline-based per-queue idle wait (VulkanContext::waitIdle uses queue timelines).
     device.waitIdle();
     const Slot& slot = slots_[slot_];
     struct Copy {

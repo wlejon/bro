@@ -298,6 +298,7 @@ struct World::Impl {
     WorldTap tap;
     std::vector<std::uint32_t> prevMovedSlots;
     mutable std::mutex snapshotMutex;
+    mutable std::mutex publishMutex;
     mutable std::shared_ptr<const snap_detail::WorldSnapshot> publishedSnapshot;
     mutable std::shared_ptr<const snap_detail::SnapBodyBvh> cachedStaticBvh;
     mutable bool snapshotDirty = true;
@@ -412,7 +413,9 @@ struct World::Impl {
             b3MotionLockJointDef jd = b3DefaultMotionLockJointDef();
             jd.base.bodyIdA = ground;
             jd.base.bodyIdB = out;
-            jd.base.localFrameA.p = world_detail::v3(d.pose.p);
+            jd.base.localFrameA.p = d.hasPosD
+                ? b3Vec3{static_cast<float>(d.posD[0]), static_cast<float>(d.posD[1]), static_cast<float>(d.posD[2])}
+                : world_detail::v3(d.pose.p);
             jd.base.localFrameA.q = b3Quat_identity;
             jd.base.localFrameB.p = b3Vec3{0, 0, 0};
             jd.base.localFrameB.q = b3InvMulQuat(bd.rotation, b3Quat_identity);

@@ -143,7 +143,7 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
         return true;
     }
 
-    LOG_INFO("SceneRayWorld: hardware ray query world initialized (40 MB radiance cache, 2048x2048 proxy atlas)");
+    LOG_INFO("SceneRayWorld: hardware ray query world initialized (48 MB radiance cache, 2048x2048 proxy atlas)");
     return true;
 }
 

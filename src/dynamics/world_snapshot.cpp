@@ -448,9 +448,13 @@ void World::Impl::publishSnapshotNow() const {
 }
 
 std::shared_ptr<const WorldSnapshot> World::Impl::loadSnapshot() const noexcept {
-    // Only refresh lazily when the background stepper is idle; never race stepAsync!
-    if (!inFlight.load(std::memory_order_acquire) && snapshotDirty) {
-        publishSnapshotNow();
+    // Only refresh lazily when the background stepper is idle; never race stepAsync
+    // or a concurrent snapshot reader.
+    if (!inFlight.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> pubLock(publishMutex);
+        if (!inFlight.load(std::memory_order_acquire) && snapshotDirty) {
+            publishSnapshotNow();
+        }
     }
     std::lock_guard<std::mutex> lock(snapshotMutex);
     return publishedSnapshot;

@@ -30,7 +30,7 @@ pub struct RtGeom {
     meta: vec4<u32>,              // x = tri_offset (or voxel_region_idx), y = flags | (kind << 16), z = cutoff f32 bits, w = vertex_color_mode
 }
 
-// Per-triangle packed attribute record (32 bytes = 2 vec4<u32>, std430).
+// Per-triangle packed attribute record (48 bytes = 3 vec4<u32>, std430).
 // Stored in object space; transformed to camera-relative world space on hit.
 pub struct RtTri {
     n_uv0: vec4<u32>,             // x = oct16(n0), y = oct16(n1), z = oct16(n2), w = half2(uv0)

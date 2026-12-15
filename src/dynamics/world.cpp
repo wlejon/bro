@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cfloat>
 #include <cmath>
+#include <unordered_set>
 #include <cstdint>
 
 namespace bro::dynamics {
@@ -659,7 +660,7 @@ std::uint32_t World::structureCount() const { return static_cast<std::uint32_t>(
 void World::activeContacts(std::vector<ContactState>& out) const {
     out.clear();
     const float invDt = 1.0f / std::max(1e-4f, impl_->lastDt);
-    std::vector<std::uint64_t> seenPairs;
+    std::unordered_set<std::uint64_t> seenPairs;
     seenPairs.reserve(impl_->moved.size() * 2);
     for (const Moved& mv : impl_->moved) {
         const std::uint32_t body = mv.body;
@@ -677,8 +678,7 @@ void World::activeContacts(std::vector<ContactState>& out) const {
             if (!impl_->bodyOf(c.shapeIdA, a) || !impl_->bodyOf(c.shapeIdB, b)) continue;
             const std::uint32_t lo = std::min(a, b), hi = std::max(a, b);
             const std::uint64_t key = (static_cast<std::uint64_t>(lo) << 32) | hi;
-            if (std::find(seenPairs.begin(), seenPairs.end(), key) != seenPairs.end()) continue;
-            seenPairs.push_back(key);
+            if (!seenPairs.insert(key).second) continue;
 
             float totalImp = 0.0f;
             float pt[3] = {0, 0, 0};
@@ -743,7 +743,7 @@ void World::reportHit(const Hit& hit) { impl_->hits.push_back(hit); }
 void World::fixedTriangles(std::uint32_t mask, std::vector<float>& xyz, std::vector<std::uint32_t>& indices) const {
     std::vector<b3ShapeId> shapes;
     for (const BodyRec& r : impl_->bodies) {
-        if (!r.alive || !r.fixed || !(r.layers & mask)) continue;
+        if (!r.alive || !r.fixed || !b3Body_IsValid(r.id) || !(r.layers & mask)) continue;
         const b3WorldTransform t = b3Body_GetTransform(r.id);
         shapes.resize(static_cast<std::size_t>(b3Body_GetShapeCount(r.id)));
         const int n = b3Body_GetShapes(r.id, shapes.data(), static_cast<int>(shapes.size()));
@@ -791,7 +791,7 @@ std::vector<Bounds> World::fixedBounds(std::uint32_t mask) const {
     std::vector<Bounds> out;
     for (std::size_t i = 0; i < impl_->bodies.size(); i++) {
         const BodyRec& r = impl_->bodies[i];
-        if (!r.alive || !r.fixed || !(r.layers & mask)) continue;
+        if (!r.alive || !r.fixed || !b3Body_IsValid(r.id) || !(r.layers & mask)) continue;
         const b3AABB box = b3Body_ComputeAABB(r.id);
         Bounds b;
         b.body = static_cast<std::uint32_t>(i);
