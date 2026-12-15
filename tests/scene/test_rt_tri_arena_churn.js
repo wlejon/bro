@@ -16,7 +16,11 @@ flush();
 
 const scene = canvas.getContext('scene');
 if (!scene) {
-    console.log('SKIP: --no-gpu');
+    missingGpuContext('scene');
+} else if (!scene.rayQuery) {
+    // Hook-displaced meshes reach the ray world only through hardware ray
+    // queries (none on MoltenVK, off under BRO_RAY_QUERY=0): the arena is unused.
+    skipTest('test_rt_tri_arena_churn: no hardware ray queries');
 } else {
     scene.setCamera({ fov: 55, near: 0.1, far: 80, position: [0, 1, 6], target: [0, 1, 0], up: [0, 1, 0] });
     scene.createLight({ type: 'directional', direction: [-0.3, -0.8, -0.4], color: [1, 1, 1], intensity: 2.5 });
