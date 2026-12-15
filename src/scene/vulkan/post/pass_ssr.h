@@ -2,9 +2,12 @@
 
 // Screen-space reflections on the opaque surfaces, drawn full-screen into the
 // HDR scope (at the scene's sample count) after decals, before anything blended.
-// Ray-marches the depth snapshot along the reflected view ray and mixes the
-// hit's colour from the colour snapshot over the surface by its reflectance
-// (the alpha the mesh shaders write when SSR is on); sky pixels are left alone.
+// Ray-marches the depth snapshot along the view ray reflected about the
+// G-buffer's shading normal and mixes the hit's colour from the colour
+// snapshot over the surface by its reflectance (the alpha the mesh shaders
+// write when SSR is on); sky pixels are left alone. While the temporal pass
+// gathers renders, each render's ray is drawn from the roughness's lobe and
+// its first step offset, so the gathered image is the blurred reflection.
 
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -27,8 +30,10 @@ private:
     struct Uniforms {
         float proj[16];
         float invProj[16];
+        float view[16];
         float params1[4];   // perspective, maxDistance, steps, thickness
         float params2[4];   // intensity, edgeFade
+        float params3[4];   // frame index, temporal, width, height
     };
 
     SceneVkDevice* device_ = nullptr;

@@ -54,8 +54,10 @@ struct SsaoUBO {
 struct SsrUBO {
     proj: mat4f,
     inv_proj: mat4f,
+    view: mat4f,          // world to view (its rotation turns the G-buffer's normals)
     params1: vec4<f32>,
     params2: vec4<f32>,
+    params3: vec4<f32>,   // the frame's index, 1 while the temporal pass gathers renders, its width and height
 }
 
 struct VolumeResolveUBO {
@@ -596,21 +598,45 @@ fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
     return zw.x / zw.y;
 }
 
+// The G-buffer's octahedral normal (common/gbuffer.bk's oct_decode).
+fn ssr_oct_decode(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let t = max(-z, 0.0);
+    let x = e.x + select(e.x >= 0.0, -t, t);
+    let y = e.y + select(e.y >= 0.0, -t, t);
+    return normalize(vec3<f32>(x, y, z));
+}
+
+// Two numbers in [0, 1) for pixel `px` on render `frame`, different each.
+fn ssr_noise(px: vec2<f32>, frame: f32) -> vec2<f32> {
+    let q = px + vec2<f32>(frame * 5.588238, frame * 3.1415926);
+    let a = fract(52.9829189 * fract(dot(q, vec2<f32>(0.06711056, 0.00583715))));
+    let b = fract(52.9829189 * fract(dot(q + vec2<f32>(17.0, 59.0), vec2<f32>(0.00583715, 0.06711056))));
+    return vec2<f32>(a, b);
+}
+
 @fragment fn ssr_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) u_color_tex: sampler2d<vec4<f32>>,
     @binding(0, 1) u_depth_tex: sampler2d<vec4<f32>>,
-    @binding(0, 2) ubo: uniform<SsrUBO>
+    @binding(0, 2) ubo: uniform<SsrUBO>,
+    @binding(0, 3) u_normal_tex: sampler2d<vec4<f32>>,
+    @binding(0, 4) u_material_tex: sampler2d<vec4<f32>>
 ) {
     let src = u_color_tex.sample(in_uv);
     let d0 = u_depth_tex.sample(in_uv).x;
-    let p = ssr_view_pos(ubo.inv_proj, in_uv, d0);
-    let dp_dx = dpdx(p);
-    let dp_dy = dpdy(p);
-    var n: vec3<f32> = normalize(cross(dp_dx, dp_dy));
     if (ssr_is_sky(d0)) {
         discard_fragment();
     }
+    let p = ssr_view_pos(ubo.inv_proj, in_uv, d0);
+    // The surface's own shading normal, not one found from the depth's
+    // differences, which vary pixel to pixel over a facet seen aslant and
+    // grain its mirror image.
+    let nw = ssr_oct_decode(u_normal_tex.sample_lod(in_uv, 0.0).xy);
+    var n: vec3<f32> = normalize(mul4(ubo.view, vec4<f32>(nw, 0.0)).xyz);
+    let roughness = u_material_tex.sample_lod(in_uv, 0.0).y;
+    let temporal = ubo.params3.y > 0.5;
+    let px = in_uv * ubo.params3.zw;
 
     let mask = src.w;
     let intensity = ubo.params2.x;
@@ -628,7 +654,29 @@ fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
         if (dot(n, i_dir) > 0.0) {
             n = -n;
         }
-        let r = reflect(i_dir, n);
+        let mirror = reflect(i_dir, n);
+        // A rough surface's reflection is a lobe about the mirror direction:
+        // with the temporal pass gathering, each render sends four rays
+        // within it, others each render, and the renders average to the
+        // blurred image; without, the mirror ray alone.
+        let a = roughness * roughness;
+        let glossy = temporal && a > 0.004;
+        let rays = glossy ? 4 : 1;
+        let up = abs(mirror.y) < 0.95 ? vec3<f32>(0.0, 1.0, 0.0) : vec3<f32>(1.0, 0.0, 0.0);
+        let tx = normalize(cross(up, mirror));
+        let ty = cross(mirror, tx);
+        for (var k: i32 = 0; k < rays; k += 1) {
+        let xi = temporal ? ssr_noise(px, ubo.params3.x * 4.0 + (k as f32)) : vec2<f32>(0.5, 0.5);
+        var r: vec3<f32> = mirror;
+        if (glossy) {
+            // (Stratified: each of the four rays in its own quarter of the lobe.)
+            let rad = a * sqrt(xi.x);
+            let ang = 6.2831853 * ((k as f32) + xi.y) * 0.25;
+            r = normalize(r + (tx * cos(ang) + ty * sin(ang)) * rad);
+            if (dot(r, n) < 0.0) {
+                r = normalize(r - n * (2.0 * dot(r, n)));
+            }
+        }
         let facing_fade = 1.0 - smoothstep(0.35, 0.9, dot(r, -i_dir));
 
         if (facing_fade > 0.001) {
@@ -639,7 +687,8 @@ fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
 
             var t_prev: f32 = 0.0;
             var dz_prev: f32 = -1.0;
-            var t: f32 = step_len;
+            // (The first step offset per render, so the steps' bands average out.)
+            var t: f32 = step_len * (temporal ? (0.5 + fract(xi.x + xi.y)) : 1.0);
             for (var i: i32 = 0; i < steps; i += 1) {
                 let qz = o.z + r.z * t;
                 let clip = c0 + cr * t;
@@ -677,8 +726,9 @@ fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
                     if (hit_dz <= thickness) {
                         let b = min(hit_uv, vec2<f32>(1.0) - hit_uv);
                         let edge = (edge_fade > 0.0) ? smoothstep(0.0, edge_fade, min(b.x, b.y)) : 1.0;
-                        refl = u_color_tex.sample_lod(hit_uv, 0.0).xyz;
-                        w = clamp(mask * intensity, 0.0, 1.0) * edge * facing_fade;
+                        let hw = clamp(mask * intensity, 0.0, 1.0) * edge * facing_fade;
+                        refl += u_color_tex.sample_lod(hit_uv, 0.0).xyz * hw;
+                        w += hw;
                         break;
                     }
                 }
@@ -687,6 +737,10 @@ fn ssr_view_z(inv_proj: mat4f, uv: vec2<f32>, d: f32) -> f32 {
                 t += step_len;
             }
         }
+        }
+        // The hits' colour, weighted; the share of the rays that found one.
+        refl = w > 0.0 ? refl / w : refl;
+        w = w / (rays as f32);
     }
 
     set_frag_output(0, vec4<f32>(mix(src.xyz, refl, w), 1.0));

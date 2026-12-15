@@ -346,6 +346,12 @@
  */
 
 /**
+ * Screen-space reflections: the view ray reflected about each surface's
+ * shading normal is marched over the depth and the colour it meets is
+ * mixed over the surface. While temporal antialiasing gathers renders, a
+ * rough surface sends four rays a render within its roughness's lobe (each
+ * render others), which gather to its blurred reflection; without it, the
+ * mirror ray alone.
  * @typedef {Object} SSRConfig
  * @property {boolean} [enabled]      false (or no options at all) turns SSR off.
  * @property {number} [maxDistance]   Longest reflected ray, world units (default 30).

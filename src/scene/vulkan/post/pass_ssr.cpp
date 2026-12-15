@@ -21,6 +21,8 @@ bool PassSSR::setup(SceneGpu& gpu) {
     builder.addBinding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     builder.addBinding(2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+    builder.addBinding(4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
     setLayout_ = builder.build(dev);
     if (!setLayout_) return false;
 
@@ -54,6 +56,8 @@ bool PassSSR::active(const SceneFrame& frame) const {
 void PassSSR::declare(const SceneFrame& frame, PassIO& io) const {
     io.sample(frame.gpu.targets.colorSnapshot);
     io.sample(frame.gpu.targets.depthSnapshot);
+    io.sample(frame.gpu.targets.gbuffer[2]);   // normal
+    io.sample(frame.gpu.targets.gbuffer[3]);   // roughness
     io.hdr();
 }
 
@@ -80,15 +84,22 @@ void PassSSR::record(SceneFrame& frame) {
     u.params1[3] = r.ssrThickness();
     u.params2[0] = r.ssrIntensity();
     u.params2[1] = r.ssrEdgeFade();
+    const SceneTargets& t = frame.gpu.targets;
+    std::memcpy(u.view, frame.view.view.data, sizeof(u.view));
+    u.params3[0] = static_cast<float>(frame.view.frameIndex % 1024u);
+    u.params3[1] = frame.temporal ? 1.0f : 0.0f;
+    u.params3[2] = static_cast<float>(t.hdr.width);
+    u.params3[3] = static_cast<float>(t.hdr.height);
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
 
-    const SceneTargets& t = frame.gpu.targets;
     VkDescriptorSet set = device_->frameSet(setLayout_);
     if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
     SceneVkDescriptorWriter writer;
     writer.writeImage(0, t.colorSnapshot.view, frame.gpu.defaults.sampler);
     writer.writeImage(1, t.depthSnapshot.view, t.depthSnapshot.sampler);   // nearest: depths never blend
     writer.writeBuffer(2, ubo.buffer, ubo.range, ubo.offset);
+    writer.writeImage(3, t.gbuffer[2].view, frame.gpu.defaults.nearestSampler);
+    writer.writeImage(4, t.gbuffer[3].view, frame.gpu.defaults.nearestSampler);
     writer.updateSet(device_->device(), set);
 
     bindScenePipeline(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
