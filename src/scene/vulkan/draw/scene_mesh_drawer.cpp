@@ -266,7 +266,10 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
                                            const CustomProgram& prog,
                                            std::vector<MeshNode::UserTexture>* textures,
                                            const std::vector<CustomShaderBuffer>& buffers) {
-    std::vector<uint8_t> ubo(prog.iface.uboSize(), 0);
+    // (The block and the writer are this thread's, kept: a set a mesh a
+    // frame allocates nothing once they have grown.)
+    thread_local std::vector<uint8_t> ubo;
+    ubo.assign(prog.iface.uboSize(), 0);
     for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
         for (const auto& u : cs.uniforms) {
             if (u.name != slot.name) continue;
@@ -315,7 +318,8 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
 
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->customLayout);
     if (uboInfo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-    SceneVkDescriptorWriter writer;
+    thread_local SceneVkDescriptorWriter writer;
+    writer.clear();
     writer.writeBuffer(0, uboInfo.buffer, uboInfo.range, uboInfo.offset);
     constexpr VkDescriptorType kImage = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

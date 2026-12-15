@@ -226,6 +226,10 @@ void SceneGraph::setCameraOrigin(const std::array<double, 3>& origin) {
 }
 
 void SceneGraph::rebaseOrigins() const {
+    const uint64_t edits = SceneNode::originEdits();
+    if (edits == rebasedEdits_ && cameraOrigin_ == rebasedOrigin_) return;
+    rebasedEdits_ = edits;
+    rebasedOrigin_ = cameraOrigin_;
     for (const auto& [id, node] : nodes_) {
         if (node && node->hasOrigin()) node->rebaseOrigin(cameraOrigin_);
     }

@@ -1,5 +1,6 @@
 #include "scene/scene_node.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace bro::scene {
@@ -37,8 +38,15 @@ void SceneNode::setPosition(const Vec3& pos) {
     markDirty();
 }
 
+namespace {
+std::atomic<uint64_t> g_originEdits{0};
+}
+
+uint64_t SceneNode::originEdits() { return g_originEdits.load(std::memory_order_relaxed); }
+
 void SceneNode::setOrigin(double x, double y, double z) {
     if (hasOrigin_ && origin_[0] == x && origin_[1] == y && origin_[2] == z) return;
+    g_originEdits.fetch_add(1, std::memory_order_relaxed);
     const std::array<double, 3> prev = origin_;
     const bool had = hasOrigin_;
     hasOrigin_ = true;
@@ -62,6 +70,7 @@ void SceneNode::setOrigin(double x, double y, double z) {
 
 void SceneNode::clearOrigin() {
     if (!hasOrigin_) return;
+    g_originEdits.fetch_add(1, std::memory_order_relaxed);
     hasOrigin_ = false;
     origin_ = {0.0, 0.0, 0.0};
     originOffset_ = {0.0f, 0.0f, 0.0f};

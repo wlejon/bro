@@ -335,7 +335,10 @@ public:
     void setCameraOrigin(const std::array<double, 3>& origin);
     const std::array<double, 3>& cameraOrigin() const { return cameraOrigin_; }
     /// Rebase all f64-anchored nodes (`node->hasOrigin()`) against `cameraOrigin_`
-    /// without bumping their `changeGeneration()`.
+    /// without bumping their `changeGeneration()`. A walk of every node, so
+    /// only when there is something to do: the camera origin moved, or a
+    /// node's origin was set or cleared (SceneNode::originEdits), since the
+    /// last.
     void rebaseOrigins() const;
 
     /// False for an orthographic camera. Anything deriving world-units-per-
@@ -733,6 +736,9 @@ private:
     bromath::Mat4 projectionMatrix_;
     bromath::Vec3 cameraEye_;
     std::array<double, 3> cameraOrigin_{0.0, 0.0, 0.0};
+    // What the last rebaseOrigins walk rebased for: the origin and the edit count.
+    mutable std::array<double, 3> rebasedOrigin_{0.0, 0.0, 0.0};
+    mutable uint64_t rebasedEdits_ = UINT64_MAX;
 
     // Cached camera intrinsics — needed by the shadow planner (which walks
     // the view-frustum corners). Set by every setCamera*() entry point.

@@ -54,6 +54,9 @@ public:
     void setOrigin(double x, double y, double z);
     void clearOrigin();
     void rebaseOrigin(const std::array<double, 3>& sceneOrigin) const;
+    /// Counts every setOrigin and clearOrigin, in any graph: a graph whose
+    /// camera origin has not moved has nothing to rebase until this moves.
+    static uint64_t originEdits();
     void markMatrixDirtyOnly() const;
     /// Exact f64 world position and 3x3 linear basis (rotation+scale) relative to
     /// absolute world origin (0,0,0), preserving f64 precision through anchored parents.
