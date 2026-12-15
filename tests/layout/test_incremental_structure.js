@@ -143,4 +143,20 @@ const rowsAfter = document.querySelectorAll('#st-other div');
 assert(rowsAfter[0].getBoundingClientRect().height === 20, 'untouched row intact');
 assert(rowsAfter[199].getBoundingClientRect().height === 20, 'last untouched row intact');
 
+// Emptying an empty element is no mutation: no restyle, no layout, no record.
+const empty = document.createElement('div');
+document.getElementById('st-app').appendChild(empty);
+flush();
+const records = [];
+const mo = new MutationObserver((rs) => records.push(...rs));
+mo.observe(empty, { childList: true });
+perf.reset();
+for (let i = 0; i < 5; i++) { empty.innerHTML = ''; empty.textContent = ''; flush(); }
+const st = perf.stats();
+assert(st.nodesLaidOut === 0 && st.elementsStyled === 0 && st.treeRebuilds === 0,
+       'clearing an empty element did no work: laid out ' + st.nodesLaidOut + ', styled ' +
+       st.elementsStyled + ', rebuilds ' + st.treeRebuilds);
+assert(mo.takeRecords().length + records.length === 0, 'clearing an empty element queues no record');
+mo.disconnect();
+
 root.innerHTML = '';

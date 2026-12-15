@@ -33,6 +33,8 @@ std::string Element::textContent() const {
 }
 
 void Element::setTextContent(const std::string& text) {
+    // Emptying an empty element changes nothing (as setInnerHTML says).
+    if (text.empty() && children_.empty()) return;
     // A document with MutationObservers skips the in-place rewrite: the DOM
     // replaces the text node, and an observer is owed that childList record,
     // not a characterData one.
@@ -75,6 +77,12 @@ std::string Element::innerHTML() const { return serializeHtmlChildren(this); }
 std::string Element::outerHTML() const { return serializeHtmlNode(this); }
 
 void Element::setInnerHTML(const std::string& html) {
+    // Emptying an empty element replaces nothing with nothing: no node leaves
+    // or arrives, so no mutation record (the DOM's "replace all" queues none)
+    // and no restyle or relayout. A page that clears a tooltip every frame
+    // must not rebuild its layout tree every frame.
+    // (A <template>'s own child list is always empty: its content is below.)
+    if (html.empty() && children_.empty() && tag_ != "TEMPLATE") return;
     // Setting a <template>'s innerHTML replaces its CONTENT's children: the
     // markup is parsed into the inert fragment, never into the template's own
     // child list, so it neither renders nor answers a document query.
