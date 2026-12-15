@@ -122,6 +122,9 @@ void VulkanSwapchain::cleanup() {
         context_.queue().drain();
         context_.queue().waitPresentIdle();
         context_.queue().waitIdle();
+        // Flush any previously retired swapchains deferred in VulkanFrames
+        // before vkDestroySurfaceKHR below (VUID-vkDestroySurfaceKHR-surface-01266).
+        context_.frames().reclaimCompleted(/*wait=*/true);
         for (VkImageView v : imageViews_) vkDestroyImageView(device, v, nullptr);
         for (VkSemaphore s : presentSemaphores_) vkDestroySemaphore(device, s, nullptr);
         for (auto& slot : acquireSlots_)
@@ -411,7 +414,9 @@ SwapchainResult VulkanSwapchain::acquire(uint32_t& outImageIndex) {
             LOG_ERROR("VulkanSwapchain: vkAcquireNextImageKHR returned %d", result);
             return SwapchainResult::Error;
         }
-        if (!recreate()) return SwapchainResult::Minimized;
+        if (!recreate()) {
+            return swapchain_ == VK_NULL_HANDLE ? SwapchainResult::Error : SwapchainResult::Minimized;
+        }
     }
     return SwapchainResult::OutOfDate;
 }

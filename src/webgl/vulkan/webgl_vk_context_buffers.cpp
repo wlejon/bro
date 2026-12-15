@@ -295,6 +295,8 @@ void WebGLVkContext::bufferDataImpl(GLenum target, GLsizeiptr size, const void* 
         if (!context_.createBuffer(res.size, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                    res.buffer, res.memory, res.offset, res.allocId, mapped)) {
             LOG_ERROR("WebGLVkContext: Failed to allocate VkBuffer (%zu bytes)", static_cast<size_t>(size));
+            res.size = 0;
+            res.shadowData.clear();
             setSyntheticError(GL_OUT_OF_MEMORY);
             return;
         }

@@ -182,6 +182,19 @@ SkiaImage::~SkiaImage() {
     }
 }
 
+void SkiaGpu::releaseUploadImage(const std::shared_ptr<SkiaGpuLifetime>& lifetime, sk_sp<SkImage>& image) {
+    if (!image) return;
+    if (lifetime) {
+        std::lock_guard<std::recursive_mutex> lk(lifetime->mutex);
+        if (lifetime->gpu) {
+            SkiaGpu::Lock lock(*lifetime->gpu);
+            image.reset();
+            return;
+        }
+    }
+    image.reset();
+}
+
 void LayerSurface::reset() {
     if (image && surface && image->lifetime_) {
         // A GPU surface's last unref reaches the Skia context.

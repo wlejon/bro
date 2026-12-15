@@ -50,6 +50,10 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
 #else
     if (!background_ && owner_->deferredBytes >= (32ull * 1024 * 1024)) reclaim();
     const VkDevice dev = context_->device();
+    if (size > std::numeric_limits<VkDeviceSize>::max() - (64ull * 1024)) {
+        if (error) *error = "ComputeBuffer export size overflow";
+        return nullptr;
+    }
     const VkDeviceSize reqBytes = roundUpExportSize(size);
 
 #if defined(_WIN32)
@@ -84,12 +88,20 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createExportedBuffer(VkDeviceSize 
     extBufInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
     extBufInfo.handleTypes = kHandleType;
 
+    const uint32_t families[2] = {
+        static_cast<uint32_t>(context_->queueFamilies().graphicsFamily),
+        static_cast<uint32_t>(context_->queueFamilies().computeFamily),
+    };
     VkBufferCreateInfo bci{};
     bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     bci.pNext = &extBufInfo;
     bci.size = reqBytes;
     bci.usage = usage;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    bci.sharingMode = async() ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    if (async()) {
+        bci.queueFamilyIndexCount = 2;
+        bci.pQueueFamilyIndices = families;
+    }
 
     VkBuffer buf = VK_NULL_HANDLE;
     if (createBufferNoted(dev, bci, buf) != VK_SUCCESS) {
@@ -222,6 +234,10 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createHostImportedBuffer(VkDeviceS
     // needs to wrap the same pages).
     const VkDeviceSize align = std::max<VkDeviceSize>(
         {context_->hostPointerAlignment(), static_cast<VkDeviceSize>(::getpagesize()), 256});
+    if (size > std::numeric_limits<VkDeviceSize>::max() - align) {
+        if (error) *error = "ComputeBuffer host-import size overflow";
+        return nullptr;
+    }
     const VkDeviceSize bytes = std::max<VkDeviceSize>(align, (size + align - 1) / align * align);
     void* host = ::mmap(nullptr, static_cast<size_t>(bytes), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (host == MAP_FAILED) {
@@ -251,11 +267,19 @@ std::shared_ptr<ComputeBuffer> VulkanCompute::createHostImportedBuffer(VkDeviceS
     }
     VkExternalMemoryBufferCreateInfo extBufInfo{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
     extBufInfo.handleTypes = kHandleType;
+    const uint32_t families[2] = {
+        static_cast<uint32_t>(context_->queueFamilies().graphicsFamily),
+        static_cast<uint32_t>(context_->queueFamilies().computeFamily),
+    };
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.pNext = &extBufInfo;
     bci.size = bytes;
     bci.usage = usage;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    bci.sharingMode = async() ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+    if (async()) {
+        bci.queueFamilyIndexCount = 2;
+        bci.pQueueFamilyIndices = families;
+    }
     VkBuffer buf = VK_NULL_HANDLE;
     if (vkCreateBuffer(dev, &bci, nullptr, &buf) != VK_SUCCESS) {
         ::munmap(host, static_cast<size_t>(bytes));

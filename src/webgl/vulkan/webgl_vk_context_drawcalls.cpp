@@ -195,6 +195,10 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
     const uint32_t perPrimitive = listVertices(mode);
     const bool unrestartable = range.restart && perPrimitive > 0 && !context_.primitiveListRestart();
     if (type != GL_UNSIGNED_BYTE && mode != GL_LINE_LOOP && !unrestartable) {
+        if (!ibo.isValid()) {
+            setSyntheticError(GL_OUT_OF_MEMORY);
+            return;
+        }
         shape.restart = range.restart;
         drawIndices(mode, *prog, ibo.buffer, offset,
                     type == GL_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32, n, shape);

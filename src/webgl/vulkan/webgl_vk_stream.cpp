@@ -45,7 +45,10 @@ WebGLVkStream::~WebGLVkStream() {
     submit();
     uint64_t last = lastTicket_;
     for (const Segment& segment : segments_) last = std::max(last, segment.afterTicket);
-    context_.queue().wait(last);
+    if (last != 0) {
+        context_.queue().wait(last);
+        context_.queue().waitSubmitted(last);
+    }
     VkDevice device = context_.device();
     for (Segment& segment : segments_) {
         for (auto& fn : segment.deferred) fn();
@@ -153,14 +156,18 @@ bool WebGLVkStream::wantsSubmit() const {
 
 void WebGLVkStream::recycle(Segment& segment) {
     const uint64_t ticket = std::max(segment.ticket, segment.afterTicket);
-    if (ticket != 0) context_.queue().wait(ticket);
+    if (ticket != 0) {
+        context_.queue().wait(ticket);
+        context_.queue().waitSubmitted(ticket);
+    }
     segment.ticket = 0;
     segment.afterTicket = 0;
     for (auto& fn : segment.deferred) fn();
     segment.deferred.clear();
 
     VkDevice device = context_.device();
-    if (segment.nextCommandBuffer > 0) vkResetCommandPool(device, segment.commandPool, 0);
+    if (segment.nextCommandBuffer > 0 && segment.commandPool != VK_NULL_HANDLE)
+        vkResetCommandPool(device, segment.commandPool, 0);
     segment.nextCommandBuffer = 0;
 
     // Keep one chunk's worth of upload memory; anything a burst added beyond

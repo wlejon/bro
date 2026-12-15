@@ -71,6 +71,7 @@ class GrBackendTexture;
 namespace bro::render {
 
 class SkiaGpu;
+struct SkiaGpuLifetime;
 struct SkiaImage;
 
 class GpuImageUpload {
@@ -107,6 +108,7 @@ private:
     GpuImageUpload() = default;
 
     SkiaGpu* gpu_ = nullptr;
+    std::shared_ptr<SkiaGpuLifetime> lifetime_;
     SharedPixels px_;  // until the staging copy is made
     int width_ = 0;
     int height_ = 0;

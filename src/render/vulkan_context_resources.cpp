@@ -69,7 +69,10 @@ void VulkanContext::endSingleTimeCommands(VkCommandBuffer commandBuffer) const {
     QueueSubmit batch;
     batch.commandBuffers.push_back(commandBuffer);
     const uint64_t ticket = queue_.submit(batch);
-    if (ticket != 0) queue_.wait(ticket);
+    if (ticket != 0) {
+        queue_.wait(ticket);
+        queue_.waitSubmitted(ticket);
+    }
 
     std::lock_guard<std::mutex> lock(commandPoolMutex_);
     vkFreeCommandBuffers(device_, commandPool_, 1, &commandBuffer);

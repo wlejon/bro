@@ -513,10 +513,12 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
         cmd, {{swapchain_->acquireSemaphore(), kAcquireStages, 0}},
         {{swapchain_->presentSemaphore(imageIndex), 0}});
     if (ticket == 0) {
+        swapchain_->abandonAcquire(0);
         if (capture) {
             readbackW_ = prevRbW;
             readbackH_ = prevRbH;
             readbackBgra_ = prevRbBgra;
+            readbackTicket_ = 0;
         }
         return false;
     }

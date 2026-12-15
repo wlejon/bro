@@ -72,6 +72,9 @@ public:
     /// The client read a query still pending: publish query status again
     /// even without commands.
     std::atomic<bool> pollRequested{false};
+    /// True when Op::Attach failed to construct the Vulkan backend, so
+    /// client waits (e.g. queryStatus) do not hang forever.
+    std::atomic<bool> backendFailed{false};
 
     // --- The WebGL thread's ---
 

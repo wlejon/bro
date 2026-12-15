@@ -41,14 +41,31 @@ bool isIdentChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-// Whether `word` appears in `src` as a whole identifier (comments included:
-// a false positive only costs an unused helper in the preamble).
+// Whether `word` appears in `src` as a whole identifier outside // and /* */ comments.
 bool mentions(const std::string& src, const char* word) {
     const size_t n = std::strlen(word);
-    for (size_t at = src.find(word); at != std::string::npos; at = src.find(word, at + 1)) {
-        const bool startOk = at == 0 || !isIdentChar(src[at - 1]);
-        const bool endOk = at + n >= src.size() || !isIdentChar(src[at + n]);
-        if (startOk && endOk) return true;
+    size_t i = 0;
+    while (i < src.size()) {
+        if (i + 1 < src.size() && src[i] == '/' && src[i + 1] == '/') {
+            const size_t nl = src.find('\n', i + 2);
+            if (nl == std::string::npos) return false;
+            i = nl + 1;
+            continue;
+        }
+        if (i + 1 < src.size() && src[i] == '/' && src[i + 1] == '*') {
+            const size_t end = src.find("*/", i + 2);
+            if (end == std::string::npos) return false;
+            i = end + 2;
+            continue;
+        }
+        if (isIdentChar(src[i])) {
+            size_t j = i + 1;
+            while (j < src.size() && isIdentChar(src[j])) ++j;
+            if (j - i == n && src.compare(i, n, word) == 0) return true;
+            i = j;
+            continue;
+        }
+        ++i;
     }
     return false;
 }
@@ -156,8 +173,14 @@ std::string renameKeywords(const std::string& src, Dialect dialect) {
 // one glslang reports, and back.
 std::string userName(std::string name) {
     const size_t n = std::strlen(kKeywordPrefix);
-    for (size_t at = name.find(kKeywordPrefix); at != std::string::npos; at = name.find(kKeywordPrefix, at))
-        name.erase(at, n);
+    size_t pos = 0;
+    while ((pos = name.find(kKeywordPrefix, pos)) != std::string::npos) {
+        if (pos == 0 || !isIdentChar(name[pos - 1])) {
+            name.erase(pos, n);
+        } else {
+            pos += n;
+        }
+    }
     return name;
 }
 
@@ -165,28 +188,54 @@ std::string internalName(const std::string& name, Dialect dialect = Dialect::Es3
     return renameKeywords(name, dialect);
 }
 
-// The source with the #extension lines of WebGL 1 extensions that are core
-// here (and unknown to desktop GLSL) blanked, keeping line numbers.
-std::string withoutEsExtensions(const std::string& src) {
+// Sanitize user `#extension` directives: blank WebGL 1 extensions that are core
+// here (keeping line numbers) and reject desktop / SPIR-V extensions that would
+// escape the WebGL shader sandbox (e.g. GL_EXT_spirv_intrinsics,
+// GL_EXT_buffer_reference, GL_EXT_ray_query).
+std::string sanitizeExtensions(const std::string& src, std::string& rejected) {
     static const char* const kCoreExtensions[] = {
         "GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod",
         "GL_EXT_frag_depth", "GL_EXT_draw_buffers",
+        "GL_EXT_clip_cull_distance", "GL_ANGLE_clip_cull_distance",
     };
     std::string out = src;
     size_t at = 0;
     while (at < out.size()) {
         size_t end = out.find('\n', at);
         if (end == std::string::npos) end = out.size();
-        size_t p = out.find_first_not_of(" \t", at);
+        size_t p = out.find_first_not_of(" \t\r", at);
         if (p != std::string::npos && p < end && out[p] == '#') {
             p = out.find_first_not_of(" \t", p + 1);
             if (p != std::string::npos && p < end && startsWith(out, p, "extension")) {
-                const std::string line = out.substr(p, end - p);
+                size_t nameStart = out.find_first_not_of(" \t", p + 9);
+                size_t nameEnd = nameStart;
+                while (nameEnd < end && isIdentChar(out[nameEnd])) ++nameEnd;
+                const std::string extName =
+                    (nameStart < nameEnd) ? out.substr(nameStart, nameEnd - nameStart) : std::string{};
+                bool core = false;
                 for (const char* ext : kCoreExtensions) {
-                    if (line.find(ext) != std::string::npos) {
+                    if (extName == ext) { core = true; break; }
+                }
+                if (core) {
+                    std::fill(out.begin() + static_cast<std::ptrdiff_t>(at),
+                              out.begin() + static_cast<std::ptrdiff_t>(end), ' ');
+                } else if (extName != "all") {
+                    // Reject any non-WebGL desktop/SPIR-V extension (behavior other than disable).
+                    size_t colon = out.find(':', nameEnd);
+                    std::string behavior;
+                    if (colon != std::string::npos && colon < end) {
+                        size_t b0 = out.find_first_not_of(" \t", colon + 1);
+                        size_t b1 = b0;
+                        while (b1 < end && isIdentChar(out[b1])) ++b1;
+                        if (b0 < b1) behavior = out.substr(b0, b1 - b0);
+                    }
+                    if (behavior == "require") {
+                        rejected = "ERROR: extension '" + extName + "' is not supported\n";
+                    } else {
+                        // warn/enable/disable on unsupported extensions: blank so desktop GLSL 450
+                        // cannot silently enable GL_EXT_spirv_intrinsics / GL_EXT_buffer_reference.
                         std::fill(out.begin() + static_cast<std::ptrdiff_t>(at),
                                   out.begin() + static_cast<std::ptrdiff_t>(end), ' ');
-                        break;
                     }
                 }
             }
@@ -222,6 +271,7 @@ std::string preamble(EShLanguage stage, Dialect dialect, const std::string& src,
     if (dialect == Dialect::Es100) out += kEs100Functions;
     if (stage == EShLangVertex) {
         if (dialect == Dialect::Es100) out += "#define attribute in\n#define varying out\n";
+        out += "#extension GL_EXT_spirv_intrinsics : disable\n";
         out += "#define main bro_user_main\n";
         return out;
     }
@@ -229,6 +279,7 @@ std::string preamble(EShLanguage stage, Dialect dialect, const std::string& src,
     // Every precision is highp here; stating the defaults is what keeps
     // glslang from saying so in every fragment shader's info log.
     out += "precision highp float;\nprecision highp int;\n#define GL_FRAGMENT_PRECISION_HIGH 1\n";
+    out += "#extension GL_EXT_spirv_intrinsics : disable\n";
     if (dialect == Dialect::Es100) {
         out += "#define varying in\n#define gl_FragDepthEXT gl_FragDepth\n";
         if (mentions(src, "gl_FragData")) {
@@ -287,23 +338,29 @@ std::string cleanLog(const char* log) {
 
 // One stage's source strings and preamble, kept alive for its TShader.
 struct StageSource {
+    Dialect dialect = Dialect::Es100;
     std::string preamble;
     std::string source;
+    std::string rejected;
     const char* strings[2]{};
     int count = 0;
 };
 
 StageSource stageSource(EShLanguage stage, const std::string& src, const Limits& limits) {
     StageSource s;
-    const Dialect dialect = dialectOf(src);
-    s.source = renameKeywords(withoutEsExtensions(src), dialect);
-    s.preamble = preamble(stage, dialect, s.source, limits);
+    s.dialect = dialectOf(src);
+    s.source = renameKeywords(sanitizeExtensions(src, s.rejected), s.dialect);
+    s.preamble = preamble(stage, s.dialect, s.source, limits);
     s.strings[s.count++] = s.source.c_str();
     if (stage == EShLangVertex) s.strings[s.count++] = kVertexEpilogue;
     return s;
 }
 
 bool parse(glslang::TShader& shader, const StageSource& s, std::string& log) {
+    if (!s.rejected.empty()) {
+        log += s.rejected;
+        return false;
+    }
     shader.setStrings(s.strings, s.count);
     shader.setPreamble(s.preamble.c_str());
     shader.setEnvInput(glslang::EShSourceGlsl, shader.getStage(), glslang::EShClientVulkan, 100);

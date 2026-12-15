@@ -187,7 +187,8 @@ void WebGLVkContext::readPixelsToPBO(GLint x, GLint y, GLsizei width, GLsizei he
     VkBufferResource& pbo = it->second;
     const size_t byteCount = readPixelsByteCount(width, height, format, type);
     if (byteCount == 0) return;
-    if (offset < 0 || static_cast<size_t>(offset) + byteCount > pbo.shadowData.size()) {
+    if (offset < 0 || static_cast<size_t>(offset) > pbo.shadowData.size() ||
+        byteCount > pbo.shadowData.size() - static_cast<size_t>(offset)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }

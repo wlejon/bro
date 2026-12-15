@@ -114,7 +114,7 @@ void WebGLClient::reserveBlobBytes(uint64_t bytes) {
     std::atomic<size_t>& held = channel_.replay.blobBytes;
     waitFor([&] {
         const size_t now = held.load(std::memory_order_acquire);
-        return now == 0 || now + bytes <= kBlobCap;
+        return now == 0 || (bytes <= kBlobCap && now <= kBlobCap - bytes);
     });
     held.fetch_add(static_cast<size_t>(bytes), std::memory_order_relaxed);
 }

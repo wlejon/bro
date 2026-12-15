@@ -620,7 +620,7 @@ void VulkanCompute::finishBackground() {
 }
 
 void VulkanCompute::acquireBackground(uint64_t serial) {
-    if (!context_) return;
+    if (!context_ || background_) return;
     // Wanted before the frame's end released it: it goes now.
     if (serial > owner_->backgroundSubmitted) flushStream(backgroundStream_, true);
     // On one queue, submission order is all the graphics work after it needs.
@@ -891,18 +891,24 @@ uint64_t VulkanCompute::flushStream(Stream& s, bool isBackground) {
         backgroundStamped_ = false;
         // One submission a buffer, in order on the queue: the first waits
         // for the graphics, the rest come after it. A failed one drops the
-        // rest (they would run on what it did not write; the frame slot's
-        // pool reset takes them back).
+        // rest (still ending them so openCommandBuffers doesn't leak), while
+        // keeping the last good ticket so earlier running batches are waited on.
+        uint64_t lastGoodTicket = 0;
         for (size_t i = 0; i < cmds.size(); i++) {
-            if (i > 0 && !ticket) break;
+            if (i > 0 && !ticket) {
+                vkEndCommandBuffer(cmds[i]);
+                continue;
+            }
             ticket = async() ? context_->frames().submitCompute(cmds[i], i == 0 ? std::move(waits) : std::vector<SemaphoreWait>{})
                              : context_->frames().submit(cmds[i], i == 0 ? std::move(waits) : std::vector<SemaphoreWait>{});
+            if (ticket) lastGoodTicket = ticket;
         }
+        const uint64_t waitTicket = ticket ? ticket : lastGoodTicket;
         if (stamped && ticket) backgroundStamps_.push_back({backgroundStampQuery_, ticket});
-        // The serials handed out so far are this submission's (a failed
-        // one's complete at once: there is nothing to wait for).
+        // The serials handed out so far are this submission's (on partial
+        // failure, wait on the last batch that actually submitted).
         if (owner_->backgroundMarked > owner_->backgroundSubmitted) {
-            owner_->backgroundSubmits.push_back({owner_->backgroundMarked, ticket});
+            owner_->backgroundSubmits.push_back({owner_->backgroundMarked, waitTicket});
             owner_->backgroundSubmitted = owner_->backgroundMarked;
         }
     } else {

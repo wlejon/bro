@@ -465,7 +465,8 @@ void SkiaRenderer::drawBoxShadow(float x, float y, float w, float h,
         float iy = y + offsetY + spread;
         float iw = w - spread * 2;
         float ih = h - spread * 2;
-        float ir = std::max(0.0f, rx - spread);
+        float irx = std::max(0.0f, rx - spread);
+        float iry = std::max(0.0f, ry - spread);
 
         // Outer rect (large enough to cover blur extent outside clip)
         float pad = blur * 2 + 100;
@@ -473,8 +474,8 @@ void SkiaRenderer::drawBoxShadow(float x, float y, float w, float h,
 
         SkPathBuilder pb;
         pb.addRect(outerRect);
-        if (ir > 0)
-            pb.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(ix, iy, iw, ih), ir, ir));
+        if (irx > 0 || iry > 0)
+            pb.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(ix, iy, iw, ih), irx, iry));
         else
             pb.addRect(SkRect::MakeXYWH(ix, iy, iw, ih));
         pb.setFillType(SkPathFillType::kEvenOdd);
@@ -513,10 +514,13 @@ void SkiaRenderer::drawBoxShadow(float x, float y, float w, float h,
     else
         canvas_->clipRect(borderBox, SkClipOp::kDifference, true);
 
-    if (rx > 0 || ry > 0)
-        canvas_->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(sx, sy, sw, sh), rx, ry), paint);
-    else
+    if (rx > 0 || ry > 0) {
+        const float orx = std::max(0.0f, rx + spread);
+        const float ory = std::max(0.0f, ry + spread);
+        canvas_->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(sx, sy, sw, sh), orx, ory), paint);
+    } else {
         canvas_->drawRect(SkRect::MakeXYWH(sx, sy, sw, sh), paint);
+    }
     canvas_->restore();
 }
 

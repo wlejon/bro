@@ -51,8 +51,10 @@ void WebGLChannel::replayRecord(uint16_t opBits, const uint8_t* rec) {
                 backend_.reset();
                 try {
                     backend_ = std::make_unique<vk::WebGLVkContext>(width, height, device_, attributes_, caps_);
+                    backendFailed.store(false, std::memory_order_release);
                 } catch (const std::exception& e) {
                     LOG_ERROR("WebGL: creating the context failed: %s", e.what());
+                    backendFailed.store(true, std::memory_order_release);
                 }
             });
             return;

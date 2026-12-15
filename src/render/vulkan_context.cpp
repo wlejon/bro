@@ -581,6 +581,7 @@ bool VulkanContext::createLogicalDevice() {
     // decide which compressed-texture extensions it offers.
     const VkPhysicalDeviceFeatures available = deviceFeatures_;
     VkPhysicalDeviceFeatures deviceFeatures{};
+    deviceFeatures.robustBufferAccess = available.robustBufferAccess;
     deviceFeatures.samplerAnisotropy = available.samplerAnisotropy;
     deviceFeatures.wideLines = available.wideLines;
     deviceFeatures.largePoints = available.largePoints;

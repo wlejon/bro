@@ -147,6 +147,7 @@ private:
     friend struct SkiaImage;
     friend class Lock;
     friend class GpuImageUpload;
+    static void releaseUploadImage(const std::shared_ptr<SkiaGpuLifetime>& lifetime, sk_sp<SkImage>& image);
     void retire(VkImage image, VkImageView view, uint64_t allocId);
 
     // Uploads (skia_gpu_upload.cpp).

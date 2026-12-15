@@ -168,8 +168,14 @@ bool WebGLClient::queryStatus(GLuint id, QueryStatus& status, uint64_t& result) 
             word = (static_cast<uint64_t>(q.serial) << 8) | static_cast<uint64_t>(QueryStatus::Pending);
         } else {
             // A begin not replayed yet (the backend says whether it took):
-            // wait for it, once.
-            waitFor([&] { return (slot.word.load(std::memory_order_acquire) >> 8) == q.serial; });
+            // wait for it, once (unless backend attach failed).
+            waitFor([&] {
+                return (slot.word.load(std::memory_order_acquire) >> 8) == q.serial ||
+                       channel_.backendFailed.load(std::memory_order_acquire);
+            });
+            if (channel_.backendFailed.load(std::memory_order_acquire)) {
+                return false;
+            }
             word = slot.word.load(std::memory_order_acquire);
         }
     }

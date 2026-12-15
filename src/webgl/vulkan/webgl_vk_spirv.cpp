@@ -78,8 +78,8 @@ void zeroInitializeVariables(std::vector<uint32_t>& words) {
     std::unordered_map<uint32_t, bool> nullable;
     std::unordered_map<uint32_t, size_t> declEnd;
     std::unordered_map<uint32_t, uint32_t> pointee;
-    std::unordered_map<uint32_t, uint32_t> nullOf;  // type -> its OpConstantNull, once made
-    std::vector<size_t> uninit;                     // offsets of OpVariables to give one
+    std::unordered_map<uint32_t, std::pair<uint32_t, size_t>> nullOf;  // type -> (OpConstantNull id, offset)
+    std::vector<size_t> uninit;                                         // offsets of OpVariables to give one
     forEachInstruction(words, [&](size_t at, uint32_t op, uint32_t n) {
         if (n < 2) return;
         const uint32_t id = words[at + 1];
@@ -100,7 +100,7 @@ void zeroInitializeVariables(std::vector<uint32_t>& words) {
                 if (n >= 4) pointee[id] = words[at + 3];
                 break;
             case kOpConstantNull:
-                if (n >= 3) nullOf[words[at + 1]] = words[at + 2];
+                if (n >= 3) nullOf[words[at + 1]] = {words[at + 2], at};
                 break;
             case kOpVariable:
                 if (n == 4 && (words[at + 3] == kStorageClassPrivate || words[at + 3] == kStorageClassFunction))
@@ -122,11 +122,11 @@ void zeroInitializeVariables(std::vector<uint32_t>& words) {
         const uint32_t type = pt->second;
         auto have = nullOf.find(type);
         uint32_t nullId;
-        if (have != nullOf.end()) {
-            nullId = have->second;
+        if (have != nullOf.end() && have->second.second < at) {
+            nullId = have->second.first;
         } else {
             nullId = bound++;
-            nullOf[type] = nullId;
+            nullOf[type] = {nullId, declEnd[type]};
             auto& ins = insertAfter[declEnd[type]];
             ins.insert(ins.end(), {(3u << 16) | kOpConstantNull, type, nullId});
         }

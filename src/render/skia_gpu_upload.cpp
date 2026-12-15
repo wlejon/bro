@@ -62,12 +62,7 @@ uint32_t mipLevelsFor(int w, int h) {
 // ---------------------------------------------------------------------------
 
 GpuImageUpload::~GpuImageUpload() {
-    if (image_ && gpu_) {
-        // The borrowed image's last unref reaches the Skia context.
-        SkiaGpu::Lock lock(*gpu_);
-        image_.reset();
-    }
-    image_.reset();
+    SkiaGpu::releaseUploadImage(lifetime_, image_);
     backend_.reset();
     // vkImage_ goes with its last holder (Skia's release proc may still hold
     // one), which retires it to the SkiaGpu.
@@ -192,6 +187,7 @@ std::shared_ptr<GpuImageUpload> SkiaGpu::uploadImage(const SharedPixels& px) {
     if (!context_ || !px.rgba || px.width <= 0 || px.height <= 0) return nullptr;
     std::shared_ptr<GpuImageUpload> up(new GpuImageUpload());
     up->gpu_ = this;
+    up->lifetime_ = lifetime_;
     up->px_ = px;
     up->width_ = px.width;
     up->height_ = px.height;
@@ -450,7 +446,10 @@ void SkiaGpu::runUpload(GpuImageUpload& up) {
                                           ? gfxQueue.submit(QueueSubmit{{cmd}, {}, {}})
                                           : 0;
                 const bool done = band != 0 && gfxQueue.wait(band);
-                if (band != 0 && !done) gfxQueue.waitIdle();  // the pool is reset below
+                if (band != 0) {
+                    if (!done) gfxQueue.waitIdle();  // the pool is reset below
+                    gfxQueue.waitSubmitted(band);
+                }
                 VkCommandBufferBeginInfo begin{};
                 begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
                 begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -472,7 +471,10 @@ void SkiaGpu::runUpload(GpuImageUpload& up) {
     if (recorded && copyQueue) {
         const uint64_t copyTicket = copyQueue->submit(QueueSubmit{{cmd}, {}, {}});
         const bool copied = copyTicket != 0 && copyQueue->wait(copyTicket);
-        if (copyTicket != 0 && !copied) copyQueue->waitIdle();  // nothing may still read what goes below
+        if (copyTicket != 0) {
+            if (!copied) copyQueue->waitIdle();  // nothing may still read what goes below
+            copyQueue->waitSubmitted(copyTicket);
+        }
         vkDestroyCommandPool(device, copyPool, nullptr);
         vulkan_.destroyBuffer(staging, stagingAlloc);
         staging = VK_NULL_HANDLE;
@@ -586,6 +588,7 @@ void SkiaGpu::freeUploadStaging(bool all) {
         }
     }
     for (const UploadStaging& s : done) {
+        if (s.ticket != 0) vulkan_.queue().waitSubmitted(s.ticket);
         vkDestroyCommandPool(vulkan_.device(), s.pool, nullptr);
         if (s.buffer != VK_NULL_HANDLE) vulkan_.destroyBuffer(s.buffer, s.allocId);  // none: freed after the copy
     }
