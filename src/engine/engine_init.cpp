@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/config_loader.h"
 #include "engine/app_runtime.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
@@ -82,8 +83,6 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_swapchain.h"
 #include "render/vulkan_presenter.h"
-#include "webgl/webgl2_context.h"
-#include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
@@ -236,40 +235,8 @@ void Engine::construct(const EngineConfig& config) {
     transitionManager_.setWebAnimations(&webAnimationManager_);
 
     // === Asset mounts (engine-supplied virtual paths: /lib, /system, ...) ===
-    {
-        namespace fs = std::filesystem;
-        auto tryMount = [&](const std::string& prefix, const std::string& dirName) {
-            if (!config.appDir.empty()) {
-                fs::path appLocal = fs::path(config.appDir) / dirName;
-                std::error_code ec;
-                if (fs::is_directory(appLocal, ec)) {
-                    assetMounts_.addMount("/" + prefix, fs::absolute(appLocal, ec).string());
-                    return;
-                }
-            }
-            if (!config.projectRoot.empty()) {
-                fs::path rootLocal = fs::path(config.projectRoot) / dirName;
-                std::error_code ec;
-                if (fs::is_directory(rootLocal, ec)) {
-                    assetMounts_.addMount("/" + prefix, fs::absolute(rootLocal, ec).string());
-                }
-            }
-        };
-        tryMount("lib",    config.libDirName.empty()    ? "lib"    : config.libDirName);
-        tryMount("system", config.systemDirName.empty() ? "system" : config.systemDirName);
-        tryMount("std", "std");
-        if (!config.appDir.empty()) {
-            std::error_code ec;
-            assetMounts_.addMount("/app", fs::absolute(config.appDir, ec).string());
-            // The app's own mounts (bro.json `mounts`), relative to its folder.
-            for (const auto& [name, dir] : config.manifest.mounts) {
-                fs::path p = fs::path(dir).is_absolute() ? fs::path(dir) : fs::path(config.appDir) / dir;
-                p = fs::weakly_canonical(fs::absolute(p, ec), ec);
-                if (!ec && fs::is_directory(p, ec)) assetMounts_.addMount("/" + name, p.string());
-                else LOG_WARN("bro.json: mount \"%s\": %s is not a directory", name.c_str(), p.string().c_str());
-            }
-        }
-    }
+    std::vector<std::string> trustedMountRoots;
+    populateAssetMounts(config, assetMounts_, trustedMountRoots);
 
     // === Settings system ===
     settings_ = std::make_unique<Settings>(config.settingsPath);
@@ -292,7 +259,7 @@ void Engine::construct(const EngineConfig& config) {
         perms.declared = config.manifest.permissions;
         perms.hostGrants = config.hostGrants;
         perms.dirs = appDirsFor(perms.appId);
-        for (const auto& [prefix, dir] : assetMounts_.mounts()) perms.readRoots.push_back(dir);
+        for (const std::string& dir : trustedMountRoots) perms.readRoots.push_back(dir);
         for (const std::string& d : util::modelDirs(settings_->getString("models.dirs")))
             perms.readRoots.push_back(d);
         appPermissions().configure(perms);

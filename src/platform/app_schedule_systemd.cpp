@@ -35,10 +35,18 @@ fs::path unitDir() {
     return fs::path(home ? home : ".") / ".config" / "systemd" / "user";
 }
 
+bool hasControlNewline(const std::string& s) {
+    for (char c : s) {
+        if (c == '\n' || c == '\r' || c == '\0') return true;
+    }
+    return false;
+}
+
 // One argument as systemd's ExecStart reads it.
 std::string execQuote(const std::string& s) {
     std::string out = "\"";
     for (char c : s) {
+        if (c == '\n' || c == '\r' || c == '\0') continue;
         if (c == '"' || c == '\\') out += '\\';
         if (c == '%') out += '%';
         if (c == '$') out += '$';
@@ -50,6 +58,7 @@ std::string execQuote(const std::string& s) {
 std::string envQuote(const std::string& kv) {
     std::string out = "\"";
     for (char c : kv) {
+        if (c == '\n' || c == '\r' || c == '\0') continue;
         if (c == '"' || c == '\\') out += '\\';
         if (c == '%') out += '%';
         out += c;
@@ -108,6 +117,7 @@ bool unitLoaded(brodbus::Bus& bus, const std::string& unit, std::string& why) {
 std::string unitPath(const std::string& s) {
     std::string out;
     for (char c : s) {
+        if (c == '\n' || c == '\r' || c == '\0') continue;
         if (c == '%') out += '%';
         out += c;
     }
@@ -129,6 +139,18 @@ bool add(const Launch& launch, std::string& why) {
     if (launch.command.empty()) {
         why = "no command";
         return false;
+    }
+    if (hasControlNewline(launch.name) || launch.name.find('/') != std::string::npos ||
+        launch.name.find('\\') != std::string::npos || launch.name.find("..") != std::string::npos ||
+        hasControlNewline(launch.description) || hasControlNewline(launch.cwd)) {
+        why = "launch metadata contains disallowed control or path characters";
+        return false;
+    }
+    for (const std::string& arg : launch.command) {
+        if (hasControlNewline(arg)) {
+            why = "scheduled launch arguments may not contain newlines or NUL bytes";
+            return false;
+        }
     }
     auto bus = userBus(why);
     if (!bus) return false;

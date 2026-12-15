@@ -157,9 +157,20 @@ bool scheduleAppLaunch(const AppRuntimeInfo& app, const std::string& id, int64_t
     s.wake = wake;
     s.appDir = app.dir;
     // The flag right after the executable: bro's and bro-headless's own
-    // flags go anywhere, and the launcher may end with the app's folder or a `--`.
+    // flags go anywhere before `--`, so always place `--` before JS-supplied
+    // `args` unless the launcher already ended with `--`.
+    for (const std::string& a : args) {
+        if (a.find('\0') != std::string::npos || a.find('\n') != std::string::npos ||
+            a.find('\r') != std::string::npos) {
+            why = "scheduled launch arguments may not contain NUL or newline characters";
+            return false;
+        }
+    }
     s.command = {launcher[0], "--scheduled", s.name};
     s.command.insert(s.command.end(), launcher.begin() + 1, launcher.end());
+    if (!args.empty() && std::find(launcher.begin() + 1, launcher.end(), "--") == launcher.end()) {
+        s.command.push_back("--");
+    }
     s.command.insert(s.command.end(), args.begin(), args.end());
     if (g_recordOnly) {
         std::lock_guard lock(g_mu);

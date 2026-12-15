@@ -134,8 +134,21 @@ std::string urlEncode(const std::string& s) {
     return out;
 }
 
+bool isLoopbackHost(const std::string& rest) {
+    auto afterHost = [&](size_t len) {
+        return rest.size() == len || rest[len] == ':' || rest[len] == '/' || rest[len] == '?';
+    };
+    if (rest.rfind("127.0.0.1", 0) == 0 && afterHost(9)) return true;
+    if (rest.rfind("[::1]", 0) == 0 && afterHost(5)) return true;
+    if (rest.rfind("localhost", 0) == 0 && afterHost(9)) return true;
+    return false;
+}
+
 bool isHttpUrl(const std::string& url) {
-    return url.rfind("https://", 0) == 0 || url.rfind("http://", 0) == 0;
+    if (url.rfind("https://", 0) == 0) return true;
+    // Allow plaintext http:// only to loopback (local receivers / unit tests).
+    if (url.rfind("http://", 0) == 0) return isLoopbackHost(url.substr(7));
+    return false;
 }
 
 int curlProgress(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {

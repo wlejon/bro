@@ -668,7 +668,8 @@ private:
 #if defined(_WIN32)
         std::string out = "\"";
         for (char ch : s) {
-            if (ch == '"') out += "\"\"";
+            if (ch == '\r' || ch == '\n' || ch == '\0') continue;
+            if (ch == '"') out += "\"^\"\"";
             else if (ch == '%') out += "%%";
             else out += ch;
         }
@@ -761,13 +762,20 @@ int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory&
         std::fprintf(stderr, "usage: bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] [--replace] [--dir DIR]\n");
         return 2;
     }
+    const std::string& agentName = a.pos[0];
+    if (agentName.empty() || agentName == "." || agentName == ".." ||
+        agentName.find('/') != std::string::npos || agentName.find('\\') != std::string::npos ||
+        agentName.find("..") != std::string::npos || agentName.find('\0') != std::string::npos) {
+        std::fprintf(stderr, "bro-ctl: invalid inbox agent name '%s'\n", agentName.c_str());
+        return 2;
+    }
     std::string err;
     std::unique_ptr<Caller> answers = open(err);
     if (!answers) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
     (void)c;
     const std::string dir =
-        a.get("dir", pathString(u8path(runtimeDir) / "inbox" / u8path(a.pos[0])));
-    Server s(open, std::move(answers), a.pos[0], a.get("about"), a.has("replace"), dir, a.get("exec"), runtimeDir);
+        a.get("dir", pathString(u8path(runtimeDir) / "inbox" / u8path(agentName)));
+    Server s(open, std::move(answers), agentName, a.get("about"), a.has("replace"), dir, a.get("exec"), runtimeDir);
     return s.run();
 }
 

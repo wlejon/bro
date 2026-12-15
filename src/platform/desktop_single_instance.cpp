@@ -19,6 +19,7 @@
 #include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #endif
@@ -133,7 +134,9 @@ std::vector<std::string> deserializeArgs(const std::vector<uint8_t>& buf) {
 }
 
 void queueArgs(std::vector<std::string> args) {
+    constexpr size_t kMaxPendingInstances = 256;
     std::lock_guard<std::mutex> lock(s_instanceMutex);
+    if (s_pendingArgv.size() >= kMaxPendingInstances) return;
     s_pendingArgv.push_back(std::move(args));
 }
 
@@ -150,12 +153,30 @@ std::string channelBase(const std::string& name) {
     return runtimeDir() + "/bro_single_" + std::to_string(getuid()) + "_" + sanitizeName(name);
 }
 
+bool peerMatchesSelf(int clientFd) {
+#if defined(__linux__)
+    ucred cred{};
+    socklen_t len = sizeof(cred);
+    if (getsockopt(clientFd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) return false;
+    return cred.uid == geteuid();
+#elif defined(__APPLE__)
+    uid_t euid = 0;
+    gid_t egid = 0;
+    if (getpeereid(clientFd, &euid, &egid) != 0) return false;
+    return euid == geteuid();
+#else
+    (void)clientFd;
+    return true;
+#endif
+}
+
 bool sendTo(const std::string& sockPath, const std::vector<std::string>& args) {
+    if (sockPath.size() >= sizeof(sockaddr_un::sun_path)) return false;
     int fd = cloexecUnixSocket();
     if (fd < 0) return false;
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
+    std::memcpy(addr.sun_path, sockPath.c_str(), sockPath.size() + 1);
     if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         close(fd);
         return false;
@@ -182,6 +203,10 @@ void serverLoopUnix() {
         int clientFd = accept(s_serverFd, nullptr, nullptr);
         if (clientFd < 0) {
             if (!s_running.load(std::memory_order_relaxed)) break;
+            continue;
+        }
+        if (!peerMatchesSelf(clientFd)) {
+            close(clientFd);
             continue;
         }
         std::vector<uint8_t> buf;
@@ -340,9 +365,11 @@ bool requestSingleInstance(
     const std::string base = channelBase(name);
     const std::string sockPath = base + ".sock";
     const std::string lockPath = base + ".lock";
+    if (sockPath.size() >= sizeof(sockaddr_un::sun_path)) return true;
 
     int lockFd = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lockFd >= 0 && flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
+    if (lockFd < 0) return true;  // fail closed: do not serve unguarded
+    if (flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
         close(lockFd);
         if (!forward) return false;
         for (int attempt = 0; attempt < 60; ++attempt) {
@@ -351,7 +378,7 @@ bool requestSingleInstance(
         }
         return true;
     }
-    s_lockFd = lockFd;  // -1 when the lock file cannot be made: serve unguarded
+    s_lockFd = lockFd;
 
     // Ours: whatever socket is there was left by a process that is gone.
     unlink(sockPath.c_str());
@@ -360,8 +387,11 @@ bool requestSingleInstance(
 
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
-    if (bind(s_serverFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(s_serverFd, 16) != 0) {
+    std::memcpy(addr.sun_path, sockPath.c_str(), sockPath.size() + 1);
+    const mode_t oldMask = umask(0177);
+    const int bound = bind(s_serverFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    umask(oldMask);
+    if (bound != 0 || chmod(sockPath.c_str(), 0600) != 0 || listen(s_serverFd, 16) != 0) {
         close(s_serverFd);
         s_serverFd = -1;
         unlink(sockPath.c_str());

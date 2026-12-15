@@ -253,7 +253,24 @@ Value loadVerifiedCapsuleValue(std::span<const Value> args) {
     std::string evalExpr = "(" + cap.source + "\n)";
     auto evalRes = bronze::eval::evalScript(evalExpr, evalOpts);
     if (evalRes.thrown || !ev::isFunction(evalRes.value)) {
-        // Fallback for named function declaration + call expression
+        // Fallback for named function declaration + call expression.
+        // entryName is not covered by cap.sha256, so strictly validate it is a
+        // bare JS identifier before interpolating into the wrapper expression.
+        auto isValidJsIdent = [](const std::string& s) -> bool {
+            if (s.empty() || s.size() > 128) return false;
+            auto isStart = [](unsigned char c) {
+                return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '$';
+            };
+            auto isPart = [&](unsigned char c) { return isStart(c) || (c >= '0' && c <= '9'); };
+            if (!isStart(static_cast<unsigned char>(s[0]))) return false;
+            for (size_t i = 1; i < s.size(); ++i) {
+                if (!isPart(static_cast<unsigned char>(s[i]))) return false;
+            }
+            return true;
+        };
+        if (!isValidJsIdent(cap.entryName)) {
+            return ev::throwError("bro.net.loadVerifiedCapsule: invalid capsule entryName");
+        }
         std::string fallbackExpr = "(() => {\n" + cap.source + "\nreturn " + cap.entryName + ";\n})()";
         evalRes = bronze::eval::evalScript(fallbackExpr, evalOpts);
     }

@@ -1,10 +1,12 @@
 #include "util/asset_path.h"
 #include "util/asset_mounts.h"
 #include <filesystem>
+#include <mutex>
 
 namespace bro::util {
 
 namespace {
+std::mutex s_assetMu;
 std::string s_basePath;
 const AssetMounts* s_mounts = nullptr;
 std::string s_appUrlRoot;
@@ -31,22 +33,33 @@ std::string percentDecode(const std::string& s) {
 }
 }  // namespace
 
-void setAppUrlRoot(const std::string& appDir) { s_appUrlRoot = appDir; }
+void setAppUrlRoot(const std::string& appDir) {
+    std::lock_guard<std::mutex> lock(s_assetMu);
+    s_appUrlRoot = appDir;
+}
 
 std::string pathForAppUrl(const std::string& url) {
     namespace fs = std::filesystem;
     static const std::string kRoot = "bro://app/";
-    if (s_appUrlRoot.empty() || url.compare(0, kRoot.size(), kRoot) != 0) return {};
+    std::string appRoot;
+    {
+        std::lock_guard<std::mutex> lock(s_assetMu);
+        appRoot = s_appUrlRoot;
+    }
+    if (appRoot.empty() || url.compare(0, kRoot.size(), kRoot) != 0) return {};
     std::string rel = url.substr(kRoot.size());
     if (const size_t cut = rel.find_first_of("?#"); cut != std::string::npos) rel.erase(cut);
     rel = percentDecode(rel);
+    if (rel.find('\0') != std::string::npos) return {};
     // A drive path reflected under the root ("bro://app/C:/x") is looked for
     // in the folder as "C/x", as "/home/x" is as "home/x": not there, it is
     // the path again (appUrlPath).
     if (isDrivePath(rel)) rel.erase(1, 1);
     std::error_code ec;
-    const fs::path base = fs::absolute(s_appUrlRoot, ec).lexically_normal();
-    const fs::path p = (base / rel).lexically_normal();
+    const fs::path base = fs::weakly_canonical(fs::absolute(appRoot, ec), ec);
+    if (ec || base.empty()) return {};
+    const fs::path p = fs::weakly_canonical((base / rel).lexically_normal(), ec);
+    if (ec || p.empty()) return {};
     if (p == base) return p.string();
     const fs::path inside = p.lexically_relative(base);
     if (inside.empty() || *inside.begin() == "..") return {};
@@ -65,12 +78,14 @@ std::string appUrlPath(const std::string& url) {
 }
 
 void setAssetPathContext(const std::string& basePath, const AssetMounts* mounts) {
+    std::lock_guard<std::mutex> lock(s_assetMu);
     s_basePath = basePath;
     s_mounts = mounts;
 }
 
 std::string resolveAssetPath(const std::string& src) {
     if (src.size() >= 2 && src[1] == ':') return src;           // C:\... drive
+    std::lock_guard<std::mutex> lock(s_assetMu);
     if (!src.empty() && (src[0] == '/' || src[0] == '\\')) {
         if (s_mounts) {
             std::string m = s_mounts->resolve(src);

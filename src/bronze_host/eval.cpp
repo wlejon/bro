@@ -308,13 +308,25 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     const std::string specifier = ev::toUtf8(specifierValue);
     const std::string referrer = referrerPath(referrerUrl);
 
-    // A path the compiler would look for beside the importer (or an absolute
-    // path): check read permission BEFORE probing the filesystem so denied
-    // paths cannot act as an existence oracle or bypass the access gate.
+    // A path the compiler would look for beside the importer (or an absolute /
+    // file:// path): check read permission BEFORE probing the filesystem so
+    // denied paths cannot act as an existence oracle or bypass the access gate.
     const bool relative = specifier.rfind("./", 0) == 0 || specifier.rfind("../", 0) == 0;
+    const bool isFileUrl = specifier.rfind("file://", 0) == 0;
     std::filesystem::path resolvedTarget;
     bool hasFileTarget = false;
-    if (relative && !referrer.empty()) {
+    if (isFileUrl) {
+        std::string p = specifier.substr(7);
+        if (const size_t cut = p.find_first_of("?#"); cut != std::string::npos) p.erase(cut);
+        // Strip localhost authority if present: file://localhost/path -> /path
+        if (p.rfind("localhost/", 0) == 0) p.erase(0, 9);
+#ifdef _WIN32
+        if (p.size() >= 3 && p[0] == '/' && std::isalpha(static_cast<unsigned char>(p[1])) && p[2] == ':')
+            p.erase(0, 1);
+#endif
+        resolvedTarget = std::filesystem::path(std::u8string(p.begin(), p.end())).lexically_normal();
+        hasFileTarget = true;
+    } else if (relative && !referrer.empty()) {
         const std::filesystem::path base = std::filesystem::path(std::u8string(referrer.begin(), referrer.end()))
                                                .parent_path();
         resolvedTarget =

@@ -171,10 +171,15 @@ int main(int argc, char** argv) {
     } else {
         why = "it did not load (error " + std::to_string(GetLastError()) + ")";
     }
-    // The folder under the stock bro, this launch's arguments after it.
+    // The folder under the stock bro, this launch's arguments after `--`.
     std::wstring cmd = quote(wide(bro)) + L" " + quote(wide(app));
     int n = 0;
     if (LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n)) {
+        bool hasDashDash = false;
+        for (int i = 1; i < n; ++i) {
+            if (std::wcscmp(w[i], L"--") == 0) { hasDashDash = true; break; }
+        }
+        if (n > 1 && !hasDashDash) cmd += L" --";
         for (int i = 1; i < n; ++i) cmd += L" " + quote(w[i]);
         LocalFree(w);
     }
@@ -210,6 +215,11 @@ int main(int argc, char** argv) {
         why = e ? e : "it did not load";
     }
     std::vector<std::string> args{bro, app};
+    bool hasDashDash = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--") == 0) { hasDashDash = true; break; }
+    }
+    if (argc > 1 && !hasDashDash) args.emplace_back("--");
     for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
     std::vector<char*> av;
     for (auto& a : args) av.push_back(a.data());

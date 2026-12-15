@@ -149,14 +149,27 @@ extern "C" BRO_API int bro_run_app(int argc, char** argv, const char* identity, 
     std::vector<std::string> cmd{bro, id.app};
     // A toast's activator names the folder after --notification-activated;
     // the folder is bro's target here already, so that copy is dropped.
+    // Separate forwarded user arguments with `--` so untrusted arguments cannot
+    // inject stock bro flags such as `--grant`.
     bool dropFolder = false;
+    bool hasNotif = false;
+    std::vector<std::string> userArgs;
     for (const std::string& a : appArguments(argc, argv)) {
         if (dropFolder) {
             dropFolder = false;
             if (!a.empty() && a[0] != '-') continue;
         }
-        if (a == "--notification-activated") dropFolder = true;
-        cmd.push_back(a);
+        if (a == "--notification-activated") {
+            dropFolder = true;
+            hasNotif = true;
+            continue;
+        }
+        userArgs.push_back(a);
+    }
+    if (hasNotif) cmd.push_back("--notification-activated");
+    if (!userArgs.empty()) {
+        if (userArgs.front() != "--") cmd.push_back("--");
+        cmd.insert(cmd.end(), userArgs.begin(), userArgs.end());
     }
 #ifdef _WIN32
     const int status = bro::util::runAndWait(cmd, err);

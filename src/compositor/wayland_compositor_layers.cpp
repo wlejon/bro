@@ -314,8 +314,10 @@ bool WaylandCompositor::acquireDragIcon(float px, float py, std::vector<render::
         return true;
     }
     const bool shm = img && isShmBgra(*img);
+    std::vector<uint8_t> tmp;
     if (shm && (dragIconSurface_ != node->surface || dragIconSequence_ != frame->sequence) &&
-        readShmImage(*img, dragIconPixels_)) {
+        readShmImage(*img, tmp)) {
+        dragIconPixels_.swap(tmp);
         dragIconSurface_ = node->surface;
         dragIconSequence_ = frame->sequence;
         dragIconW_ = static_cast<int>(img->width);
@@ -358,8 +360,10 @@ bool WaylandCompositor::acquireClientCursor(CursorPixels& pixels) {
     if (!frame) return false;
     auto img = surface->image(frame->image_id);
     const bool shm = img && isShmBgra(*img);
+    std::vector<uint8_t> tmp;
     if (shm && (cursorSurface_ != c.surface || cursorSequence_ != frame->sequence) &&
-        readShmImage(*img, cursorPixels_)) {
+        readShmImage(*img, tmp)) {
+        cursorPixels_.swap(tmp);
         cursorSurface_ = c.surface;
         cursorSequence_ = frame->sequence;
         cursorW_ = static_cast<int>(img->width);

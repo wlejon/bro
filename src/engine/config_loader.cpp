@@ -1,9 +1,12 @@
 #include "engine/config_loader.h"
 #include "engine/app_manifest.h"
+#include "util/json_in.h"
 #include "util/log.h"
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace bro::engine {
@@ -11,75 +14,46 @@ namespace bro::engine {
 bool parseConfig(const std::string& path, EngineConfig& config,
                  bool* outIsProjectManifest)
 {
-    std::ifstream file(path);
+    const std::filesystem::path fpath(std::u8string(path.begin(), path.end()));
+    std::ifstream file(fpath, std::ios::binary);
     if (!file.is_open()) return false;
 
     std::ostringstream ss;
     ss << file.rdbuf();
     std::string content = ss.str();
 
+    util::JsonValue root;
+    const bool parsed = util::parseJson(content, root) && root.isObject();
+
     auto getString = [&](const char* key) -> std::string {
-        std::string needle = std::string("\"") + key + "\"";
-        size_t pos = content.find(needle);
-        if (pos == std::string::npos) return {};
-        pos += needle.size();
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t' || content[pos] == '\n' || content[pos] == '\r' || content[pos] == ':')) pos++;
-        if (pos >= content.size() || content[pos] != '"') return {};
-        pos++;
-        std::string result;
-        while (pos < content.size() && content[pos] != '"') {
-            if (content[pos] == '\\' && pos + 1 < content.size()) {
-                pos++;
-                result += content[pos];
-            } else {
-                result += content[pos];
-            }
-            pos++;
-        }
-        return result;
+        if (!parsed) return {};
+        const util::JsonValue* v = root.find(key);
+        return (v && v->isString()) ? v->string : std::string{};
     };
 
     auto getInt = [&](const char* key, int defaultVal) -> int {
-        std::string needle = std::string("\"") + key + "\"";
-        size_t pos = content.find(needle);
-        if (pos == std::string::npos) return defaultVal;
-        pos += needle.size();
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t' || content[pos] == '\n' || content[pos] == '\r' || content[pos] == ':')) pos++;
-        if (pos >= content.size()) return defaultVal;
-        std::string num;
-        if (content[pos] == '-') { num += '-'; pos++; }
-        while (pos < content.size() && content[pos] >= '0' && content[pos] <= '9') {
-            num += content[pos++];
+        if (!parsed) return defaultVal;
+        const util::JsonValue* v = root.find(key);
+        if (!v || !v->isNumber() || !std::isfinite(v->number)) return defaultVal;
+        if (v->number < static_cast<double>(std::numeric_limits<int>::min()) ||
+            v->number > static_cast<double>(std::numeric_limits<int>::max())) {
+            return defaultVal;
         }
-        if (num.empty() || num == "-") return defaultVal;
-        return std::stoi(num);
+        return static_cast<int>(v->number);
     };
 
     auto getBool = [&](const char* key) -> int {
-        std::string needle = std::string("\"") + key + "\"";
-        size_t pos = content.find(needle);
-        if (pos == std::string::npos) return -1;
-        pos += needle.size();
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t' || content[pos] == '\n' || content[pos] == '\r' || content[pos] == ':')) pos++;
-        if (pos + 4 <= content.size() && content.substr(pos, 4) == "true") return 1;
-        if (pos + 5 <= content.size() && content.substr(pos, 5) == "false") return 0;
-        return -1;
+        if (!parsed) return -1;
+        const util::JsonValue* v = root.find(key);
+        if (!v || v->type != util::JsonValue::Type::Bool) return -1;
+        return v->boolean ? 1 : 0;
     };
 
     auto getFloat = [&](const char* key, float defaultVal) -> float {
-        std::string needle = std::string("\"") + key + "\"";
-        size_t pos = content.find(needle);
-        if (pos == std::string::npos) return defaultVal;
-        pos += needle.size();
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t' || content[pos] == '\n' || content[pos] == '\r' || content[pos] == ':')) pos++;
-        if (pos >= content.size()) return defaultVal;
-        std::string num;
-        if (content[pos] == '-') { num += '-'; pos++; }
-        while (pos < content.size() && ((content[pos] >= '0' && content[pos] <= '9') || content[pos] == '.')) {
-            num += content[pos++];
-        }
-        if (num.empty() || num == "-") return defaultVal;
-        return std::stof(num);
+        if (!parsed) return defaultVal;
+        const util::JsonValue* v = root.find(key);
+        if (!v || !v->isNumber() || !std::isfinite(v->number)) return defaultVal;
+        return static_cast<float>(v->number);
     };
 
     std::string app = getString("app");
@@ -262,6 +236,94 @@ std::string projectLibDir(const std::string& projectRoot)
     std::error_code ec;
     fs::path lib = fs::path(projectRoot) / (names.libDirName.empty() ? std::string("lib") : names.libDirName);
     return fs::is_directory(lib, ec) ? lib.string() : std::string();
+}
+
+void populateAssetMounts(const EngineConfig& config, util::AssetMounts& mounts,
+                         std::vector<std::string>& trustedReadRoots)
+{
+    namespace fs = std::filesystem;
+    auto canonDir = [](const fs::path& p) -> fs::path {
+        std::error_code ec;
+        fs::path a = fs::absolute(p, ec);
+        if (ec) return {};
+        fs::path c = fs::weakly_canonical(a, ec);
+        return ec ? a.lexically_normal() : c;
+    };
+    auto withinDir = [](const fs::path& child, const fs::path& root) -> bool {
+        if (child.empty() || root.empty()) return false;
+        auto r = root.begin(), c = child.begin();
+        for (; r != root.end(); ++r, ++c) {
+            if (r->empty()) continue;
+            if (c == child.end() || *c != *r) return false;
+        }
+        return true;
+    };
+    const fs::path appCanon = config.appDir.empty() ? fs::path{} : canonDir(fs::path(config.appDir));
+    const fs::path projectCanon =
+        config.projectRoot.empty() ? fs::path{} : canonDir(fs::path(config.projectRoot));
+    const char* homeEnv = std::getenv("HOME");
+#ifdef _WIN32
+    if (!homeEnv || !*homeEnv) homeEnv = std::getenv("USERPROFILE");
+#endif
+    const fs::path homeCanon = (homeEnv && *homeEnv) ? canonDir(fs::path(homeEnv)) : fs::path{};
+    auto isSafeSiblingOfApp = [&](const fs::path& p) -> bool {
+        if (appCanon.empty() || p.empty()) return false;
+        const fs::path parent = appCanon.parent_path();
+        if (parent.empty() || parent == appCanon || parent == parent.root_path()) return false;
+        if (!homeCanon.empty() && parent == homeCanon) return false;
+        if (!withinDir(p, parent) || p == parent) return false;
+        const std::string leaf = p.filename().string();
+        return !leaf.empty() && leaf[0] != '.';
+    };
+    auto isTrustedMount = [&](const fs::path& p) -> bool {
+        return withinDir(p, appCanon) || (!projectCanon.empty() && withinDir(p, projectCanon)) ||
+               isSafeSiblingOfApp(p);
+    };
+
+    auto tryMount = [&](const std::string& prefix, const std::string& dirName) {
+        if (dirName.empty() || dirName.find('\0') != std::string::npos || fs::path(dirName).is_absolute()) {
+            LOG_WARN("bro.json: ignoring unsafe %s directory \"%s\"", prefix.c_str(), dirName.c_str());
+            return;
+        }
+        if (!appCanon.empty()) {
+            fs::path appLocal = canonDir(appCanon / dirName);
+            std::error_code ec;
+            if (isTrustedMount(appLocal) && fs::is_directory(appLocal, ec)) {
+                mounts.addMount("/" + prefix, appLocal.string());
+                trustedReadRoots.push_back(appLocal.string());
+                return;
+            }
+        }
+        if (!projectCanon.empty()) {
+            fs::path rootLocal = canonDir(projectCanon / dirName);
+            std::error_code ec;
+            if (withinDir(rootLocal, projectCanon) && fs::is_directory(rootLocal, ec)) {
+                mounts.addMount("/" + prefix, rootLocal.string());
+                trustedReadRoots.push_back(rootLocal.string());
+            }
+        }
+    };
+    tryMount("lib",    config.libDirName.empty()    ? "lib"    : config.libDirName);
+    tryMount("system", config.systemDirName.empty() ? "system" : config.systemDirName);
+    tryMount("std", "std");
+    if (!appCanon.empty()) {
+        mounts.addMount("/app", appCanon.string());
+        trustedReadRoots.push_back(appCanon.string());
+        for (const auto& [name, dir] : config.manifest.mounts) {
+            if (dir.find('\0') != std::string::npos || fs::path(dir).is_absolute()) {
+                LOG_WARN("bro.json: mount \"%s\": absolute paths are not allowed", name.c_str());
+                continue;
+            }
+            std::error_code ec;
+            fs::path p = canonDir(appCanon / dir);
+            if (p.empty() || !fs::is_directory(p, ec)) {
+                LOG_WARN("bro.json: mount \"%s\": %s is not a directory", name.c_str(), p.string().c_str());
+                continue;
+            }
+            mounts.addMount("/" + name, p.string());
+            if (isTrustedMount(p)) trustedReadRoots.push_back(p.string());
+        }
+    }
 }
 
 } // namespace bro::engine

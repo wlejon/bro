@@ -11,6 +11,7 @@
 #include "engine/app_exe.h"
 #include "engine/app_schedule.h"
 #include "engine/capabilities.h"
+#include "engine/grant_store.h"
 #include "util/crash_handler.h"
 #include "util/crash_reports.h"
 #include "util/exe_dir.h"
@@ -485,8 +486,37 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             // A crash of this run leaves a minidump beside the log it owns.
             if (logFile == dirs.logFile) bro::util::setCrashDumpPath(dumpFile);
             if (logFile.empty()) logFile = redirectLogToFile();
-            bro::util::sendCrashReports(dirs.logDir, {config.crashReportUrl, config.appId, config.manifest.name,
-                                                      config.manifest.version, bro::engine::engineVersion()});
+            // Only upload crash reports when the app has `net` granted (or explicit
+            // BRO_CRASH_REPORTS=1 opt-in), so an unpermissioned app's bro.json cannot
+            // exfiltrate logs/minidumps before Engine permissions initialize.
+            bool allowCrashUpload = false;
+            if (!config.crashReportUrl.empty()) {
+                if (const char* envCr = std::getenv("BRO_CRASH_REPORTS"); envCr && std::strcmp(envCr, "1") == 0) {
+                    allowCrashUpload = true;
+                } else {
+                    const bool declaredNet =
+                        std::find(config.manifest.permissions.begin(), config.manifest.permissions.end(), "net") !=
+                        config.manifest.permissions.end();
+                    for (const std::string& g : config.hostGrants) {
+                        if (g == "net" || (g == "declared" && declaredNet)) { allowCrashUpload = true; break; }
+                    }
+                    if (!allowCrashUpload && !config.appDir.empty()) {
+                        const auto store = bro::engine::loadGrantStore();
+                        const std::string ident = bro::engine::appIdentityFor(config.appDir);
+                        if (auto it = store.apps.find(ident); it != store.apps.end()) {
+                            auto dit = it->second.decisions.find("net");
+                            if (dit != it->second.decisions.end() && dit->second == bro::engine::Decision::Allow) {
+                                allowCrashUpload = true;
+                            }
+                        }
+                        if (!allowCrashUpload && store.devMode && declaredNet) allowCrashUpload = true;
+                    }
+                }
+            }
+            if (allowCrashUpload) {
+                bro::util::sendCrashReports(dirs.logDir, {config.crashReportUrl, config.appId, config.manifest.name,
+                                                          config.manifest.version, bro::engine::engineVersion()});
+            }
             // The app's window and engine settings live with its config.
             std::filesystem::create_directories(std::filesystem::path(std::u8string(
                 dirs.config.begin(), dirs.config.end())), ec);

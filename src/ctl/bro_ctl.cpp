@@ -220,9 +220,13 @@ std::string jsonString(const std::string& json, const std::string& key) {
 // One argument for std::system's shell: cmd.exe on Windows, sh elsewhere.
 std::string shellArg(const std::string& s) {
 #if defined(_WIN32)
+    // Inside cmd.exe double-quotes, `"` closes the quote (so `""` would let
+    // following `&`/`|`/`^` be parsed as shell metacharacters). Reject quotes
+    // and newlines by escaping them outside quotes with `^` / stripping `\r\n`.
     std::string out = "\"";
     for (char c : s) {
-        if (c == '"') out += "\"\"";
+        if (c == '\r' || c == '\n' || c == '\0') continue;
+        if (c == '"') out += "\"^\"\"";
         else if (c == '%') out += "%%";
         else out += c;
     }

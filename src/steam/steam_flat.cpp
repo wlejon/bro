@@ -1,5 +1,10 @@
 #include "steam/steam_flat.h"
+#include "util/exe_dir.h"
 #include "util/log.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
 
 #if defined(_WIN32)
   #define WIN32_LEAN_AND_MEAN
@@ -13,20 +18,38 @@ namespace bro::steam {
 namespace {
 
 #if defined(_WIN32)
-const char* kLibNames[] = { "steam_api64.dll" };
-void* dllOpen(const char* name) { return reinterpret_cast<void*>(LoadLibraryA(name)); }
+constexpr const char* kLibBaseName = "steam_api64.dll";
+std::wstring widenUtf8(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+void* dllOpenPath(const std::string& absPath) {
+    return reinterpret_cast<void*>(
+        LoadLibraryExW(widenUtf8(absPath).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+}
+void* dllOpenSystem(const char* name) {
+    // Restrict search to application dir & System32 — never load from untrusted CWD.
+    return reinterpret_cast<void*>(LoadLibraryExW(
+        widenUtf8(name).c_str(), nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
+}
 void* dllSym(void* h, const char* sym) {
     return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(h), sym));
 }
 void dllClose(void* h) { FreeLibrary(reinterpret_cast<HMODULE>(h)); }
 #elif defined(__APPLE__)
-const char* kLibNames[] = { "libsteam_api.dylib", "./libsteam_api.dylib" };
-void* dllOpen(const char* name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+constexpr const char* kLibBaseName = "libsteam_api.dylib";
+void* dllOpenPath(const std::string& absPath) { return dlopen(absPath.c_str(), RTLD_NOW | RTLD_LOCAL); }
+void* dllOpenSystem(const char* name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 void* dllSym(void* h, const char* sym) { return dlsym(h, sym); }
 void dllClose(void* h) { dlclose(h); }
 #else
-const char* kLibNames[] = { "libsteam_api.so", "./libsteam_api.so" };
-void* dllOpen(const char* name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+constexpr const char* kLibBaseName = "libsteam_api.so";
+void* dllOpenPath(const std::string& absPath) { return dlopen(absPath.c_str(), RTLD_NOW | RTLD_LOCAL); }
+void* dllOpenSystem(const char* name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 void* dllSym(void* h, const char* sym) { return dlsym(h, sym); }
 void dllClose(void* h) { dlclose(h); }
 #endif
@@ -42,10 +65,19 @@ bool loadSteamFlat(SteamFlatApi& api) {
     api = SteamFlatApi{};
 
     void* h = nullptr;
-    for (const char* name : kLibNames) {
-        h = dllOpen(name);
-        if (h) break;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // Probe beside libbro and the executable first; never probe "./" (CWD).
+    for (const std::string& dir : {util::engineDir(), util::executableDir()}) {
+        if (dir.empty()) continue;
+        fs::path cand = fs::path(std::u8string(dir.begin(), dir.end())) / kLibBaseName;
+        if (fs::is_regular_file(cand, ec)) {
+            const std::u8string u8 = cand.u8string();
+            h = dllOpenPath(std::string(u8.begin(), u8.end()));
+            if (h) break;
+        }
     }
+    if (!h) h = dllOpenSystem(kLibBaseName);
     if (!h) {
         // Not an error — the redistributable simply isn't present (e.g. dev
         // build without Steam, or Steam not installed). The service reports
@@ -128,7 +160,7 @@ bool loadSteamFlat(SteamFlatApi& api) {
     if ((!api.Init && !api.InitFlat) || !api.Shutdown || !api.RunCallbacks ||
         !api.GetHSteamUser || !api.FindOrCreateUserInterface) {
         LOG_ERROR("[steam] loaded %s but core flat symbols are missing — "
-                  "incompatible redistributable", kLibNames[0]);
+                  "incompatible redistributable", kLibBaseName);
         dllClose(h);
         api = SteamFlatApi{};
         return false;

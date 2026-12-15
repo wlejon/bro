@@ -52,4 +52,10 @@ void applyProjectDirNames(const std::string& projectRoot, EngineConfig& config);
 /// "lib"), or "" when there is no such directory.
 std::string projectLibDir(const std::string& projectRoot);
 
+/// Resolve /lib, /system, /std, /app, and bro.json `mounts` into `mounts`,
+/// appending only trusted roots (inside appDir, projectRoot, or a non-dot
+/// sibling outside $HOME) to `trustedReadRoots`.
+void populateAssetMounts(const EngineConfig& config, util::AssetMounts& mounts,
+                         std::vector<std::string>& trustedReadRoots);
+
 } // namespace bro::engine

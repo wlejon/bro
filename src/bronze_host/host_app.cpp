@@ -781,12 +781,14 @@ Value makeBroAppValue() {
 
     // unschedule(id) -> boolean: whether a launch `id` of this app was pending.
     o.def("unschedule", 1, [](Value, std::span<const Value> a) -> Value {
+        if (inChildCompartment()) return ev::fromBool(false);
         const std::string id = hasArg(a, 0) && ev::isString(a[0]) ? ev::toUtf8(a[0]) : std::string();
         return ev::fromBool(engine::unscheduleAppLaunch(compartmentApp(), id));
     });
 
     // scheduled() -> [{ id, when, args, wake, command, backend }], soonest first.
     o.def("scheduled", 0, [](Value, std::span<const Value>) -> Value {
+        if (inChildCompartment()) return hostArrayOf(0, [](size_t) { return ev::undefined(); });
         const std::vector<engine::ScheduledLaunch> list = engine::scheduledAppLaunches(compartmentApp());
         return hostArrayOf(list.size(), [&list](size_t i) { return scheduledValue(list[i]); });
     });
@@ -846,13 +848,19 @@ Value makeBroAppValue() {
         return ev::undefined();
     });
     installAppInstanceDefs(o);
-    // A test's stand-in for a second launch: delivered as a real one is.
-    o.def("_simulateInstance", 2, [](Value, std::span<const Value> a) -> Value {
-        std::vector<std::string> argv = hasArg(a, 0) ? readStrings(a[0]) : std::vector<std::string>{};
-        std::string cwd = hasArg(a, 1) ? ev::toUtf8(a[1]) : engine::currentWorkingDirectory();
-        engine::simulateAppInstance(argv, cwd);
-        return ev::undefined();
-    });
+    // A headless test's stand-in for a second launch: delivered as a real one is.
+    // Never exposed in windowed production runs or child compartments.
+    if (!inChildCompartment()) {
+        if (auto* eng = hostEngine(); eng && eng->displayMode() == engine::DisplayMode::Headless) {
+            o.def("_simulateInstance", 2, [](Value, std::span<const Value> a) -> Value {
+                if (inChildCompartment()) return ev::undefined();
+                std::vector<std::string> argv = hasArg(a, 0) ? readStrings(a[0]) : std::vector<std::string>{};
+                std::string cwd = hasArg(a, 1) ? ev::toUtf8(a[1]) : engine::currentWorkingDirectory();
+                engine::simulateAppInstance(argv, cwd);
+                return ev::undefined();
+            });
+        }
+    }
     return o.get();
 }
 

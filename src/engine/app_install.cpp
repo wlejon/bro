@@ -186,7 +186,9 @@ Entry desktopEntry(const std::string& appDir, const AppDescriptor& m, const std:
     std::vector<std::string> mimes;
     for (const auto& t : m.fileTypes)
         for (const auto& mt : t.mimeTypes) mimes.push_back(mt);
-    o << "Exec=" << execLine(launch, m.fileTypes.empty() ? nullptr : "%F") << "\n";
+    std::vector<std::string> baseLaunch = launch;
+    if (appExe.empty() && !m.fileTypes.empty()) baseLaunch.push_back("--");
+    o << "Exec=" << execLine(baseLaunch, m.fileTypes.empty() ? nullptr : "%F") << "\n";
     o << "TryExec=" << deString(tryExec) << "\n";
     o << "Terminal=false\n";
     o << "StartupNotify=true\n";
@@ -207,6 +209,7 @@ Entry desktopEntry(const std::string& appDir, const AppDescriptor& m, const std:
         o << "\n[Desktop Action " << a.id << "]\n";
         o << "Name=" << deString(a.name) << "\n";
         std::vector<std::string> argv = launch;
+        if (appExe.empty() && !a.args.empty()) argv.push_back("--");
         argv.insert(argv.end(), a.args.begin(), a.args.end());
         o << "Exec=" << execLine(argv, nullptr) << "\n";
         if (!a.icon.empty()) o << "Icon=" << deString(a.icon) << "\n";

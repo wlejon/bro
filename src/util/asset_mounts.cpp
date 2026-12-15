@@ -1,4 +1,5 @@
 #include "util/asset_mounts.h"
+#include <filesystem>
 
 namespace bro::util {
 
@@ -26,7 +27,7 @@ bool AssetMounts::isMountedPath(const std::string& path) const {
 }
 
 std::string AssetMounts::resolve(const std::string& path) const {
-    if (path.empty() || path[0] != '/') return {};
+    if (path.empty() || path[0] != '/' || path.find('\0') != std::string::npos) return {};
 
     // Find the longest matching prefix (so /libfoo doesn't match /lib).
     const std::string* bestPrefix = nullptr;
@@ -44,9 +45,18 @@ std::string AssetMounts::resolve(const std::string& path) const {
     }
     if (!bestPrefix) return {};
 
-    // path begins with *bestPrefix; strip it and append the remainder to target.
+    // path begins with *bestPrefix; strip it, normalize remainder, and refuse `..` escape.
     std::string remainder = path.substr(bestPrefix->size());
-    return *bestPath + remainder;
+    while (!remainder.empty() && (remainder.front() == '/' || remainder.front() == '\\')) {
+        remainder.erase(0, 1);
+    }
+    if (remainder.empty()) return *bestPath;
+    namespace fs = std::filesystem;
+    const fs::path base = fs::path(*bestPath).lexically_normal();
+    const fs::path joined = (base / fs::path(remainder)).lexically_normal();
+    const fs::path rel = joined.lexically_relative(base);
+    if (rel.empty() || *rel.begin() == "..") return {};
+    return joined.generic_string();
 }
 
 } // namespace bro::util
