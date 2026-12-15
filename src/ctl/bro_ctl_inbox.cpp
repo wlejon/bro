@@ -666,7 +666,13 @@ private:
 
     static std::string shellQuote(const std::string& s) {
 #if defined(_WIN32)
-        return "\"" + s + "\"";
+        std::string out = "\"";
+        for (char ch : s) {
+            if (ch == '"') out += "\"\"";
+            else if (ch == '%') out += "%%";
+            else out += ch;
+        }
+        return out + "\"";
 #else
         std::string out = "'";
         for (char ch : s) out += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
@@ -691,13 +697,21 @@ private:
         std::atomic<bool> done{false};
         std::thread tail([&] {
             // Each complete stderr line becomes a progress line, as it is written.
-            size_t at = 0;
+            std::streamoff at = 0;
             std::string pending;
             auto pump = [&] {
-                std::string all;
-                if (!readFile(pathString(dir / "progress.log"), all) || all.size() <= at) return;
-                pending += all.substr(at);
-                at = all.size();
+                std::ifstream in(dir / "progress.log", std::ios::binary);
+                if (!in.is_open()) return;
+                in.seekg(0, std::ios::end);
+                const std::streamoff endPos = in.tellg();
+                if (endPos <= at) return;
+                in.seekg(at, std::ios::beg);
+                std::string chunk(static_cast<size_t>(endPos - at), '\0');
+                in.read(chunk.data(), endPos - at);
+                const std::streamsize got = in.gcount();
+                if (got <= 0) return;
+                at += got;
+                pending.append(chunk.data(), static_cast<size_t>(got));
                 for (size_t nl; (nl = pending.find('\n')) != std::string::npos;) {
                     std::string l = pending.substr(0, nl);
                     pending.erase(0, nl + 1);

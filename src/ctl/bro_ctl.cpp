@@ -25,6 +25,7 @@
 
 #include "ctl/bro_ctl_inbox.h"
 #include "platform/control_protocol.h"
+#include "util/json_in.h"
 #if BRO_CTL_REMOTE
 #include "ctl/bro_ctl_remote.h"
 #endif
@@ -209,26 +210,23 @@ struct Conn final : broctl::Caller {
     }
 };
 
-// The value of "key":"..." in a JSON reply (no unescaping beyond \" and \\).
 std::string jsonString(const std::string& json, const std::string& key) {
-    const std::string pat = "\"" + key + "\":\"";
-    size_t i = json.find(pat);
-    if (i == std::string::npos) return {};
-    i += pat.size();
-    std::string out;
-    while (i < json.size() && json[i] != '"') {
-        if (json[i] == '\\' && i + 1 < json.size()) ++i;
-        out += json[i++];
-    }
-    return out;
+    bro::util::JsonValue root;
+    if (!bro::util::parseJson(json, root) || !root.isObject()) return {};
+    if (const bro::util::JsonValue* v = root.find(key); v && v->isString()) return v->string;
+    return {};
 }
 
 // One argument for std::system's shell: cmd.exe on Windows, sh elsewhere.
 std::string shellArg(const std::string& s) {
 #if defined(_WIN32)
-    // cmd.exe has no escape inside "..." and a path cannot hold '"'; '%'
-    // would expand a variable, but %TEMP% paths do not carry one.
-    return "\"" + s + "\"";
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += "\"\"";
+        else if (c == '%') out += "%%";
+        else out += c;
+    }
+    return out + "\"";
 #else
     std::string out = "'";
     for (char c : s) out += (c == '\'') ? std::string("'\\''") : std::string(1, c);
@@ -440,7 +438,11 @@ int runOne(Conn& c, std::vector<std::string> argv, const std::string& out) {
                 ss << std::cin.rdbuf();
                 argv[i] = ss.str();
             } else if (argv[i] == "-f" && i + 1 < argv.size()) {
-                std::ifstream in(argv[i + 1]);
+                std::ifstream in(argv[i + 1], std::ios::binary);
+                if (!in.is_open()) {
+                    std::fprintf(stderr, "bro-ctl: eval -f: cannot open '%s'\n", argv[i + 1].c_str());
+                    return 2;
+                }
                 std::stringstream ss;
                 ss << in.rdbuf();
                 argv[i] = ss.str();

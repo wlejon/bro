@@ -1,11 +1,26 @@
 #include "engine/settings.h"
 #include "engine/engine.h"  // for GraphicsConfig, InputConfig
+#include "util/json_in.h"
+#include "util/json_out.h"
 #include "util/log.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace bro::engine {
 
@@ -13,87 +28,77 @@ namespace bro::engine {
 // JSON persistence helpers
 // ---------------------------------------------------------------------------
 
-static std::string escapeJson(const std::string& s) {
-    std::string result;
-    for (char c : s) {
-        switch (c) {
-            case '"':  result += "\\\""; break;
-            case '\\': result += "\\\\"; break;
-            case '\n': result += "\\n"; break;
-            case '\t': result += "\\t"; break;
-            default:   result += c; break;
-        }
-    }
-    return result;
-}
-
 static std::map<std::string, std::string> loadJson(const std::string& path) {
     std::map<std::string, std::string> result;
-    std::ifstream file(path);
+    std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) return result;
 
     std::string content((std::istreambuf_iterator<char>(file)),
                         std::istreambuf_iterator<char>());
-
-    size_t pos = content.find('{');
-    if (pos == std::string::npos) return result;
-    pos++;
-
-    auto parseString = [&](size_t& p) -> std::string {
-        if (p >= content.size() || content[p] != '"') return "";
-        p++;
-        std::string r;
-        while (p < content.size() && content[p] != '"') {
-            if (content[p] == '\\' && p + 1 < content.size()) {
-                p++;
-                switch (content[p]) {
-                    case '"':  r += '"'; break;
-                    case '\\': r += '\\'; break;
-                    case 'n':  r += '\n'; break;
-                    case 't':  r += '\t'; break;
-                    default:   r += content[p]; break;
-                }
-            } else {
-                r += content[p];
-            }
-            p++;
+    util::JsonValue root;
+    if (!util::parseJson(content, root) || !root.isObject()) return result;
+    for (const auto& [key, val] : root.object) {
+        if (key.empty()) continue;
+        if (val.isString()) {
+            result[key] = val.string;
+        } else if (val.type == util::JsonValue::Type::Bool) {
+            result[key] = val.boolean ? "true" : "false";
+        } else if (val.isNumber() && std::isfinite(val.number)) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%g", val.number);
+            result[key] = buf;
         }
-        if (p < content.size()) p++;
-        return r;
-    };
-
-    while (pos < content.size()) {
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\n' ||
-               content[pos] == '\r' || content[pos] == '\t' || content[pos] == ','))
-            pos++;
-        if (pos >= content.size() || content[pos] == '}') break;
-
-        std::string key = parseString(pos);
-        while (pos < content.size() && content[pos] != ':') pos++;
-        if (pos < content.size()) pos++;
-        while (pos < content.size() && (content[pos] == ' ' || content[pos] == '\t')) pos++;
-
-        std::string value = parseString(pos);
-        if (!key.empty()) result[key] = value;
     }
     return result;
 }
 
 static void saveJson(const std::string& path,
                      const std::map<std::string, std::string>& data) {
-    std::ofstream file(path);
-    if (!file.is_open()) {
-        LOG_ERROR("Failed to save settings to %s", path.c_str());
-        return;
+    namespace fs = std::filesystem;
+    util::JsonOut j;
+    j.beginObject();
+    for (const auto& [key, val] : data) {
+        j.key(key).string(val);
     }
-    file << "{\n";
-    bool first = true;
-    for (auto& [key, val] : data) {
-        if (!first) file << ",\n";
-        file << "  \"" << escapeJson(key) << "\": \"" << escapeJson(val) << "\"";
-        first = false;
+    j.endObject();
+    const std::string text = j.str() + "\n";
+
+    const fs::path dst(std::u8string(path.begin(), path.end()));
+    std::error_code ec;
+    if (dst.has_parent_path()) fs::create_directories(dst.parent_path(), ec);
+#ifdef _WIN32
+    const unsigned long pid = GetCurrentProcessId();
+#else
+    const unsigned long pid = static_cast<unsigned long>(getpid());
+#endif
+    static std::atomic<uint64_t> s_seq{0};
+    const fs::path tmp = dst.parent_path() /
+                         fs::path(dst.filename().u8string() +
+                                  std::u8string(u8".") +
+                                  [&] {
+                                      std::string s = std::to_string(pid) + "." +
+                                                      std::to_string(s_seq.fetch_add(1, std::memory_order_relaxed)) +
+                                                      ".tmp";
+                                      return std::u8string(s.begin(), s.end());
+                                  }());
+    {
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) {
+            LOG_ERROR("Failed to save settings to %s", path.c_str());
+            return;
+        }
+        file << text;
+        if (!file.good()) {
+            LOG_ERROR("Failed to write settings to %s", path.c_str());
+            return;
+        }
     }
-    file << "\n}\n";
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        std::error_code ignored;
+        fs::remove(tmp, ignored);
+        LOG_ERROR("Failed to replace settings file %s: %s", path.c_str(), ec.message().c_str());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -462,8 +467,13 @@ void Settings::resolveGraphics() {
     auto& r = resolved_.graphics;
     r = defaults_.graphics; // start from defaults
 
-    // Graphics has no app-override layer: bro.json values land in defaults_
-    // (see applyAppOverrides), so user prefs always win when present.
+    if (appPresence_.count("graphics.width")) r.width = appOverrides_.graphics.width;
+    if (appPresence_.count("graphics.height")) r.height = appOverrides_.graphics.height;
+    if (appPresence_.count("graphics.fullscreen")) r.fullscreen = appOverrides_.graphics.fullscreen;
+    if (appPresence_.count("graphics.vsync")) r.vsync = appOverrides_.graphics.vsync;
+    if (appPresence_.count("graphics.resizable")) r.resizable = appOverrides_.graphics.resizable;
+    if (appPresence_.count("graphics.maxFps")) r.maxFps = appOverrides_.graphics.maxFps;
+
     if (userPresence_.count("graphics.width")) r.width = userOverrides_.graphics.width;
     if (userPresence_.count("graphics.height")) r.height = userOverrides_.graphics.height;
     if (userPresence_.count("graphics.fullscreen")) r.fullscreen = userOverrides_.graphics.fullscreen;
@@ -556,27 +566,58 @@ void Settings::rebuildKeyToAction() {
 
 void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
                             const std::string& key, const std::string& value) {
+    auto parseInt = [&](int& out) -> bool {
+        try {
+            size_t end = 0;
+            int v = std::stoi(value, &end);
+            if (end == 0) return false;
+            out = v;
+            return true;
+        } catch (...) {
+            LOG_WARN("settings: ignoring invalid integer '%s' for '%s'", value.c_str(), key.c_str());
+            return false;
+        }
+    };
+    auto parseDouble = [&](double& out) -> bool {
+        try {
+            size_t end = 0;
+            double v = std::stod(value, &end);
+            if (end == 0 || !std::isfinite(v)) return false;
+            out = v;
+            return true;
+        } catch (...) {
+            LOG_WARN("settings: ignoring invalid number '%s' for '%s'", value.c_str(), key.c_str());
+            return false;
+        }
+    };
+    auto parseFloat = [&](float& out) -> bool {
+        double v = 0.0;
+        if (!parseDouble(v)) return false;
+        out = static_cast<float>(v);
+        return true;
+    };
+
     presence.insert(key);
 
     // Graphics
-    if (key == "graphics.width") { data.graphics.width = std::stoi(value); return; }
-    if (key == "graphics.height") { data.graphics.height = std::stoi(value); return; }
+    if (key == "graphics.width") { if (!parseInt(data.graphics.width)) presence.erase(key); return; }
+    if (key == "graphics.height") { if (!parseInt(data.graphics.height)) presence.erase(key); return; }
     if (key == "graphics.fullscreen") { data.graphics.fullscreen = (value == "true"); return; }
     if (key == "graphics.vsync") { data.graphics.vsync = (value == "true"); return; }
     if (key == "graphics.resizable") { data.graphics.resizable = (value == "true"); return; }
-    if (key == "graphics.maxFps") { data.graphics.maxFps = std::stod(value); return; }
+    if (key == "graphics.maxFps") { if (!parseDouble(data.graphics.maxFps)) presence.erase(key); return; }
 
     // Audio
-    if (key == "audio.masterVolume") { data.audio.masterVolume = std::stof(value); return; }
-    if (key == "audio.musicVolume") { data.audio.musicVolume = std::stof(value); return; }
-    if (key == "audio.sfxVolume") { data.audio.sfxVolume = std::stof(value); return; }
+    if (key == "audio.masterVolume") { if (!parseFloat(data.audio.masterVolume)) presence.erase(key); return; }
+    if (key == "audio.musicVolume") { if (!parseFloat(data.audio.musicVolume)) presence.erase(key); return; }
+    if (key == "audio.sfxVolume") { if (!parseFloat(data.audio.sfxVolume)) presence.erase(key); return; }
     if (key == "audio.muted") { data.audio.muted = (value == "true"); return; }
-    if (key == "audio.outputLatencyOffsetMs") { data.audio.outputLatencyOffsetMs = std::stod(value); return; }
+    if (key == "audio.outputLatencyOffsetMs") { if (!parseDouble(data.audio.outputLatencyOffsetMs)) presence.erase(key); return; }
 
     // Input
-    if (key == "input.scrollSpeed") { data.input.scrollSpeed = std::stof(value); return; }
-    if (key == "input.doubleClickThresholdMs") { data.input.doubleClickThresholdMs = std::stod(value); return; }
-    if (key == "input.doubleClickDistancePx") { data.input.doubleClickDistancePx = std::stof(value); return; }
+    if (key == "input.scrollSpeed") { if (!parseFloat(data.input.scrollSpeed)) presence.erase(key); return; }
+    if (key == "input.doubleClickThresholdMs") { if (!parseDouble(data.input.doubleClickThresholdMs)) presence.erase(key); return; }
+    if (key == "input.doubleClickDistancePx") { if (!parseFloat(data.input.doubleClickDistancePx)) presence.erase(key); return; }
 
     // Appearance
     if (key == "appearance.colorScheme") {

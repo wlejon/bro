@@ -117,14 +117,15 @@ private:
     Engine& engine_;
     Docs docs_;
     uint64_t nextId_ = 1;
-    std::vector<dom::Element*> pendingReloads_;
+    std::vector<dom::ElementHandle> pendingReloads_;
     bool syncNeeded_ = false;
-    // A src that failed for an element, so a DOM change does not retry it.
-    std::unordered_map<dom::Element*, std::string> loadFailed_;
+    // Keyed by Element::nodeId() (monotonic, never reused) so removed/reused
+    // addresses can never alias a destroyed frame element.
+    std::unordered_map<uint64_t, std::string> loadFailed_;
     // A frame its document navigated (navigate): the page its reload loads.
-    std::unordered_map<dom::Element*, std::string> navigations_;
+    std::unordered_map<uint64_t, std::string> navigations_;
     // <appview>s their page stopped: not loaded until start().
-    std::unordered_set<dom::Element*> stopped_;
+    std::unordered_set<uint64_t> stopped_;
 };
 
 } // namespace bro::engine

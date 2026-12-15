@@ -248,12 +248,13 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadAdded(id); };
     eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadRemoved(id); };
     eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { if (!appReloading_) gameInput_->handleGamepadButton(id, b, down); };
-    eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { gameInput_->handleGamepadAxis(id, a, v); };
+    eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { if (!appReloading_) gameInput_->handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
         if (mainWin(id)) pointerInWindow_ = false;
         else if (WindowHost* h = windowHosts_->bySdlId(id)) h->pointerIn = false;
     };
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
+        if (appReloading_) return;
         if (mainWin(id)) {
             windowFocused_ = false;
             exitPointerLock();
@@ -264,6 +265,7 @@ void Engine::installWindowEventHandlers() {
         }
     };
     eventLoop_->onFocusGained = [this, mainWin](uint32_t id) {
+        if (appReloading_) return;
         if (mainWin(id)) {
             windowFocused_ = true;
             setPageVisibility(true);
@@ -293,6 +295,7 @@ void Engine::installWindowEventHandlers() {
     };
     eventLoop_->onSystemThemeChanged = [this]() { applyColorScheme(); };
     eventLoop_->onDisplayScaleChanged = [this, mainWin](uint32_t id) {
+        if (appReloading_) return;
         if (mainWin(id)) handleDisplayScaleChanged();
         else windowHosts_->displayScaleChanged(id);
     };

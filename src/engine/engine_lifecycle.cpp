@@ -151,9 +151,12 @@ void Engine::teardown() {
 
     shutdown();
 
-    // Join dedicated JS Workers before shutting down bro.tensor; workers may
-    // hold or invoke tensor ops (e.g. bro.tensor in runBatch) until terminated.
+    // Join dedicated JS Workers, audio inference, and background pack services
+    // BEFORE shutting down bro.tensor so no worker or neural-audio model uses
+    // tensor/CUDA resources after teardown.
     bro::bronze_host::terminateAllWorkers();
+    if (audioInference_) audioInference_->shutdown();
+    stopBackgroundServices();
     bro::bronze_host::releaseDynamicsWorlds();
 
     brotensor::shutdown();
@@ -191,10 +194,6 @@ void Engine::teardown() {
     if (systemPanels_) systemPanels_->destroy();
 
     layout::ElementRefAdapter::clearCache();
-
-    if (audioInference_) audioInference_->shutdown();
-
-    stopBackgroundServices();
 
     for (int i = 0; i < 2; ++i) {
         htmlSurfacePool_[i].clear();
@@ -235,8 +234,8 @@ void Engine::teardown() {
     drmCtx_.reset();
     vulkanPresenter_.reset();
     vulkanSwapchain_.reset();
-    vulkanContext_.reset();
     scene::SceneRenderer::setDefaultVulkanContext(nullptr);
+    vulkanContext_.reset();
 }
 
 void Engine::handleResize(int w, int h) {

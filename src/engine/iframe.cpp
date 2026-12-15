@@ -105,27 +105,31 @@ void Iframes::sync() {
         it = docs_.erase(it);
     }
 
-    // Forget load failures and stops of elements that are gone; also what
-    // keeps stale Element* keys from accumulating as the DOM churns
-    // (addresses get reused).
-    std::erase_if(loadFailed_, [&](const auto& kv) { return !inTree(kv.first); });
-    std::erase_if(stopped_, [&](dom::Element* el) { return !inTree(el); });
+    std::unordered_set<uint64_t> liveIds;
+    liveIds.reserve(frames.size());
+    for (const dom::Element* f : frames) liveIds.insert(f->nodeId());
+
+    // Forget load failures, navigations, and stops of elements that left the tree.
+    std::erase_if(loadFailed_, [&](const auto& kv) { return liveIds.count(kv.first) == 0; });
+    std::erase_if(navigations_, [&](const auto& kv) { return liveIds.count(kv.first) == 0; });
+    std::erase_if(stopped_, [&](uint64_t id) { return liveIds.count(id) == 0; });
 
     // Create sub-docs for new src'd frames.
     for (auto* f : frames) {
+        const uint64_t id = f->nodeId();
         std::string src = f->getAttribute("src");
         if (src.empty()) continue;
         if (forElement(f)) continue;
-        if (stopped_.count(f)) continue;  // an appview stopped by its page
+        if (stopped_.count(id)) continue;  // an appview stopped by its page
         // Don't re-attempt a src that already failed. sync runs on every DOM
         // structure change, so without this a single bad src re-hits the
         // filesystem and re-logs the error on every mutation, forever. An
         // explicit reload() or src= clears the record and does retry.
-        auto failed = loadFailed_.find(f);
+        auto failed = loadFailed_.find(id);
         if (failed != loadFailed_.end() && failed->second == src) continue;
         create(f, src);
-        if (forElement(f)) loadFailed_.erase(f);
-        else loadFailed_[f] = src;
+        if (forElement(f)) loadFailed_.erase(id);
+        else loadFailed_[id] = src;
     }
 }
 
@@ -221,8 +225,9 @@ void Iframes::create(dom::Element* el, const std::string& srcAttr) {
 // use-after-free.
 void Iframes::reload(dom::Element* el) {
     if (!el) return;
-    if (std::find(pendingReloads_.begin(), pendingReloads_.end(), el) == pendingReloads_.end())
-        pendingReloads_.push_back(el);
+    const bool already = std::any_of(pendingReloads_.begin(), pendingReloads_.end(),
+                                     [el](const dom::ElementHandle& h) { return h.get() == el; });
+    if (!already) pendingReloads_.emplace_back(el->document(), el);
     // A frame runs and reaches the raster-idle point that drains the queue
     // (the host document may otherwise be idle).
     engine_.requestPresent();
@@ -230,18 +235,18 @@ void Iframes::reload(dom::Element* el) {
 
 void Iframes::stop(dom::Element* el) {
     if (!el) return;
-    stopped_.insert(el);
+    stopped_.insert(el->nodeId());
     reload(el);
 }
 
 void Iframes::start(dom::Element* el) {
     if (!el) return;
-    stopped_.erase(el);
+    stopped_.erase(el->nodeId());
     reload(el);
 }
 
 bool Iframes::stopped(const dom::Element* el) const {
-    return stopped_.count(const_cast<dom::Element*>(el)) != 0;
+    return el && stopped_.count(el->nodeId()) != 0;
 }
 
 bool Iframes::reloadForDocument(const dom::Document* doc) {
@@ -254,7 +259,7 @@ bool Iframes::reloadForDocument(const dom::Document* doc) {
 
 void Iframes::navigate(dom::Element* el, std::string src) {
     if (!el) return;
-    navigations_[el] = std::move(src);
+    navigations_[el->nodeId()] = std::move(src);
     reload(el);
 }
 
@@ -262,19 +267,29 @@ void Iframes::navigate(dom::Element* el, std::string src) {
 // recordIframeLayers): it mutates docs_ and frees sub-doc state.
 void Iframes::processPendingReloads() {
     if (pendingReloads_.empty()) return;
-    std::vector<dom::Element*> reloads;
+    std::vector<dom::ElementHandle> reloads;
     reloads.swap(pendingReloads_);
-    for (dom::Element* el : reloads) {
+    dom::Element* docRoot = engine_.document() ? engine_.document()->documentElement() : nullptr;
+    auto isInDocument = [docRoot](const dom::Element* el) -> bool {
+        if (!el || !docRoot) return false;
+        for (const dom::Node* n = el; n; n = n->parentNode()) {
+            if (n == docRoot) return true;
+        }
+        return false;
+    };
+    for (const dom::ElementHandle& handle : reloads) {
+        dom::Element* el = handle.get();
         if (!el) continue;
-        std::string src = el->getAttribute("src");
+        const uint64_t id = el->nodeId();
+        std::string src = isInDocument(el) ? el->getAttribute("src") : std::string();
         // A frame its document navigated loads that page.
-        if (auto nav = navigations_.find(el); nav != navigations_.end()) {
-            src = nav->second;
+        if (auto nav = navigations_.find(id); nav != navigations_.end()) {
+            if (!src.empty() || isInDocument(el)) src = nav->second;
             navigations_.erase(nav);
         }
         // An explicit reload()/src= is a request to retry, so drop any record
         // of a previous failure for this element.
-        loadFailed_.erase(el);
+        loadFailed_.erase(id);
         // Salvage the existing layer surface across the reload: the raster
         // thread may be the one drawing into it, so it is not released here.
         // The rebuilt sub-doc gets it (replayIframeLayers resizes it if the
@@ -296,13 +311,13 @@ void Iframes::processPendingReloads() {
             docs_.erase(it);
             break;
         }
-        // A stopped appview is torn down and stays down until start().
-        if (stopped_.count(el)) src.clear();
+        // A stopped appview (or detached element) is torn down and stays down.
+        if (stopped_.count(id) || !isInDocument(el)) src.clear();
         if (!src.empty()) {
             create(el, src);
             // A failed rebuild is recorded so sync does not retry it on the
             // next DOM mutation.
-            if (!forElement(el)) loadFailed_[el] = src;
+            if (!forElement(el)) loadFailed_[id] = src;
         }
         if (!haveSalvage) continue;
         // The surface goes to the rebuilt sub-doc, or, without one, back to
