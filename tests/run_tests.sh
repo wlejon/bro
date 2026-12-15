@@ -374,7 +374,8 @@ NATIVE_TESTS=(bro_vulkan_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_mediabackendtest bro_videoencodetest bro_terminal_test
               bro_a11y_test bro_vulkan_dmabuf_test bro_nested_compositor_test
               bro_drm_screen_test bro_shell_surfaces_test bro_xwayland_test
-              bro_daily_driver_test bro_window_stacking_test bro_source_preflight_test
+              bro_daily_driver_test bro_window_stacking_test bro_compositor_edges_test
+              bro_source_preflight_test
               bro_remote_host_test bro_shadow_ninepatch_test bro_pci_link_test
               bro_agent_view_test bro_frame_damage_test
               bro_world_service_test bro_atmosphere_test bro_shadow_pages_test

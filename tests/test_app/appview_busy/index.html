@@ -16,8 +16,13 @@
       // stopped responding.
       if (e.data === 'forever') for (;;) {}
       if (e.data !== 'spin') return;
+      // Spin for a fixed wall-clock window well past kAppViewSliceMs (8 ms) so
+      // the job reliably yields across slices regardless of CPU speed or JIT tier.
+      const deadline = Date.now() + 60;
       let x = 0;
-      for (let i = 0; i < 2e8; i++) x = (x + i) | 0;
+      while (Date.now() < deadline) {
+        for (let i = 0; i < 1e5; i++) x = (x + i) | 0;
+      }
       parent.postMessage({ spun: true, x });
     });
     document.body.addEventListener('click', () => {

@@ -92,4 +92,17 @@ if(BRO_BUILD_TESTS AND _bro_wayland_server)
         target_link_libraries(bro_window_stacking_test PRIVATE brodmabuf::brodmabuf)
     endif()
     target_include_directories(bro_window_stacking_test PRIVATE ${bro_SOURCE_DIR}/src)
+
+    add_executable(bro_compositor_edges_test tests/test_compositor_edges.cpp)
+    target_link_libraries(bro_compositor_edges_test PRIVATE
+        bro_compositor
+        bro_render
+        bro_util
+        skia
+        brocompositor
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(bro_compositor_edges_test PRIVATE brodmabuf::brodmabuf)
+    endif()
+    target_include_directories(bro_compositor_edges_test PRIVATE ${bro_SOURCE_DIR}/src)
 endif()
