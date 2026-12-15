@@ -231,9 +231,24 @@ int main() {
         ::usleep(20000);
     }
 
-    CHECK(comp.placeWindow(leftWin, mon1Bounds.x + 100, mon1Bounds.y + 100, 200, 150));
-    CHECK(comp.placeWindow(rightWin, mon2Bounds.x + 150, mon2Bounds.y + 120, 200, 150));
-    comp.pollEvents();
+    const int leftTargetX = mon1Bounds.x + 100;
+    const int leftTargetY = mon1Bounds.y + 100;
+    const int rightTargetX = mon2Bounds.x + 150;
+    const int rightTargetY = mon2Bounds.y + 120;
+    bool placedBoth = false;
+    for (int retry = 0; retry < 40 && !placedBoth; ++retry) {
+        CHECK(comp.placeWindow(leftWin, leftTargetX, leftTargetY, 200, 150));
+        CHECK(comp.placeWindow(rightWin, rightTargetX, rightTargetY, 200, 150));
+        comp.pollEvents();
+        const auto ls = comp.queryWindow(leftWin);
+        const auto rs = comp.queryWindow(rightWin);
+        if (ls && rs && ls->frame.x == leftTargetX && rs->frame.x == rightTargetX) {
+            placedBoth = true;
+            break;
+        }
+        ::usleep(10000);
+    }
+    CHECK(placedBoth);
 
     layers.clear();
     leased = comp.acquireClientLayers(layers);
@@ -291,28 +306,49 @@ int main() {
     const uint64_t truncWin = waitNewWindow(comp, {});
     CHECK(truncWin != 0);
 
-    bool truncated = false;
-    for (int retry = 0; retry < 60 && !truncated; ++retry) {
+    // Wait until the client has committed at least one SHM frame, then freeze it
+    // and drain any queued Wayland commits so no fresh buffer can arrive after truncation.
+    bool readyForTrunc = false;
+    for (int retry = 0; retry < 60 && !readyForTrunc; ++retry) {
         comp.pollEvents();
-        auto nodes = comp.backend()->window_surfaces(truncWin);
-        for (const auto& node : nodes) {
+        for (const auto& node : comp.backend()->window_surfaces(truncWin)) {
             auto surf = comp.backend()->surface(node.surface);
             if (!surf) continue;
-            auto fr = surf->acquire();
-            if (!fr) continue;
-            auto img = surf->image(fr->image_id);
-            if (img && img->type == brocompositor::ImageHandleType::ShmFd && !img->planes.empty()) {
-                const int fd = brocompositor::wl::fd_of(img->planes[0].handle);
-                if (fd >= 0) {
-                    // Shrink the unsealed memfd far below 128*128*4 before acquireClientLayers reads it.
-                    const int rc = ::ftruncate(fd, 16);
-                    CHECK(rc == 0);
-                    truncated = (rc == 0);
+            if (auto fr = surf->acquire()) {
+                auto img = surf->image(fr->image_id);
+                if (img && img->type == brocompositor::ImageHandleType::ShmFd && !img->planes.empty()) {
+                    readyForTrunc = true;
                 }
+                surf->release(*fr);
             }
-            surf->release(*fr);
         }
-        if (!truncated) ::usleep(20000);
+        if (!readyForTrunc) ::usleep(20000);
+    }
+    CHECK(readyForTrunc);
+
+    ::kill(truncClient.pid, SIGSTOP);
+    for (int drain = 0; drain < 5; ++drain) {
+        comp.pollEvents();
+        ::usleep(5000);
+    }
+
+    bool truncated = false;
+    for (const auto& node : comp.backend()->window_surfaces(truncWin)) {
+        auto surf = comp.backend()->surface(node.surface);
+        if (!surf) continue;
+        auto fr = surf->acquire();
+        if (!fr) continue;
+        auto img = surf->image(fr->image_id);
+        if (img && img->type == brocompositor::ImageHandleType::ShmFd && !img->planes.empty()) {
+            const int fd = brocompositor::wl::fd_of(img->planes[0].handle);
+            if (fd >= 0) {
+                // Shrink the unsealed memfd far below 128*128*4 before acquireClientLayers reads it.
+                const int rc = ::ftruncate(fd, 16);
+                CHECK(rc == 0);
+                truncated = (rc == 0);
+            }
+        }
+        surf->release(*fr);
     }
     CHECK(truncated);
 
@@ -323,6 +359,7 @@ int main() {
     CHECK(leased.empty());
     comp.releaseClientLayers(leased);
 
+    ::kill(truncClient.pid, SIGCONT);
     truncClient.terminate();
     for (int retry = 0; retry < 50 && !comp.windows().empty(); ++retry) {
         comp.pollEvents();
@@ -368,8 +405,18 @@ int main() {
     leased.clear();
     layers.clear();
 
-    const auto retired = comp.takeRetiredImages();
-    const bool sawRetired = std::find(retired.begin(), retired.end(), leasedImageId) != retired.end();
+    // Poll until the server finishes tearing down the killed client's wl_surface
+    // and reports leasedImageId as retired.
+    bool sawRetired = false;
+    for (int retry = 0; retry < 50 && !sawRetired; ++retry) {
+        comp.pollEvents();
+        const auto retired = comp.takeRetiredImages();
+        if (std::find(retired.begin(), retired.end(), leasedImageId) != retired.end()) {
+            sawRetired = true;
+            break;
+        }
+        ::usleep(10000);
+    }
     CHECK(sawRetired);
     // Retired images must be reported once.
     CHECK(comp.takeRetiredImages().empty());
