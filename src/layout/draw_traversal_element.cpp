@@ -247,20 +247,17 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             bool inFlow = posIt == style.end() ||
                           posIt->second == "static" ||
                           posIt->second == "relative";
-            auto trIt = style.find("transform");
-            bool noTransform = trIt == style.end() || trIt->second.empty() ||
-                               trIt->second == "none";
+            bool noTransform = !hasAnyTransform(style);
             if (inFlow && noTransform) return;
         }
     }
 
     bool hasTransform = false;
     if (!skipWrap) {
-        auto trIt = style.find("transform");
-        bool hasT = (trIt != style.end() && !trIt->second.empty()
-                     && trIt->second != "none");
+        const std::string trStr = combinedTransformString(style);
+        const bool hasT = !trStr.empty();
         float persp = parentPerspective(elem);
-        bool wants3D = (persp > 0) || (hasT && transformHas3D(trIt->second));
+        bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
 
         if (wants3D) {
             // 4x4 path (3D transforms or ancestor perspective).
@@ -290,7 +287,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 }
             }
         } else if (hasT) {
-            auto mat = htmlayout::css::parseTransform(trIt->second, bw, bh);
+            auto mat = htmlayout::css::parseTransform(trStr, bw, bh);
             if (!mat.isIdentity()) {
                 hasTransform = true;
                 float ox, oy;
@@ -679,6 +676,16 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         } else {
             emit(render::IframeLayerSource{elem->iframeDocId()});
         }
+        if (needsClip) { renderer_->restore(); popClipRect(); }
+        if (hasClipPath) renderer_->restore();
+        if (hasFilter) renderer_->restore();
+        if (hasOpacity) renderer_->restore();
+        if (hasTransform) renderer_->restore();
+        return;
+    }
+
+    // <canvas> fallback DOM children are never painted (even before a context is acquired).
+    if (elem->tagName() == "canvas" || elem->tagName() == "CANVAS") {
         if (needsClip) { renderer_->restore(); popClipRect(); }
         if (hasClipPath) renderer_->restore();
         if (hasFilter) renderer_->restore();

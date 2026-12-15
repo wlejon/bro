@@ -21,7 +21,7 @@ static Element* findByIdSubtree(Node* node, const std::string& id) {
     if (!node || node->nodeType() != NodeType::Element) return nullptr;
     auto* elem = static_cast<Element*>(node);
     if (elem->id() == id) return elem;
-    if (elem->hasShadow()) return nullptr;
+    // Walk light-DOM children (same tree scope); never descends into elem->shadowRoot().
     for (Node* child : elem->childNodes()) {
         if (Element* hit = findByIdSubtree(child, id)) return hit;
     }
@@ -54,8 +54,7 @@ void ShadowRoot::collectElements(Node* node, const std::string& selector,
     if (elem->matchesSimple(selector)) {
         out.push_back(elem);
     }
-    // Don't cross into nested shadow roots
-    if (elem->hasShadow()) return;
+    // Walk light-DOM children in this tree scope (never crosses into nested shadowRoot()).
     for (auto* child : elem->childNodes()) {
         collectElements(child, selector, out);
     }
@@ -89,11 +88,12 @@ void ShadowRoot::setInnerHTML(const std::string& html, Document* doc) {
     // below (an empty string appends nothing, and the layout read after it
     // walked freed boxes).
     const bool hadChildren = !children_.empty();
-    for (auto* child : children_) {
-        child->setParent(nullptr);
-        if (doc) doc->freeNode(child);
+    if (doc) {
+        doc->releaseChildrenPreservingElements(this);
+    } else {
+        for (auto* child : children_) child->setParent(nullptr);
+        children_.clear();
     }
-    children_.clear();
     if (hadChildren && host_) host_->markStructureDirty();
     if (doc) doc->forgetShadowScope(this, /*keepAdopted=*/true);
     styleSheets_.clear();

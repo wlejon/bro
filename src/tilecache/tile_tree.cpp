@@ -98,6 +98,11 @@ bool Domain::locate(const Vec3d& p, uint32_t level, TileId& out) const {
 // TileTree
 
 TileTree::TileTree(const Config& config) : config_(config) {
+    if (config_.domain.kind == Domain::Kind::Plane) {
+        // TileId::key() allocates 8 bits for root (max 256 roots).
+        config_.domain.rootsX = std::clamp(config_.domain.rootsX, 1u, 256u);
+        config_.domain.rootsY = std::clamp(config_.domain.rootsY, 1u, 256u / config_.domain.rootsX);
+    }
     config_.maxLevel = std::min(config_.maxLevel, TileId::kMaxLevel);
     config_.capacity = std::max(config_.capacity, config_.domain.rootCount());
     clear();
@@ -109,6 +114,8 @@ void TileTree::clear() {
     index_.clear();
     wanted_.clear();
     pruneCursor_ = 0;
+    prevDrawFrame_ = 0;
+    lastDrawFrame_ = 0;
     slotNode_.assign(config_.capacity, -1);
     freeSlots_.clear();
     for (uint32_t s = config_.capacity; s-- > 0;) freeSlots_.push_back(s);   // slot 0 handed out first
@@ -518,7 +525,6 @@ std::vector<Production> TileTree::takeProductions(uint32_t n, double budget,
             if (p.slot < 0 || !before(p)) continue;
             parentSlot = p.slot;
         }
-        if (!afford(m)) break;
         if (freeSlots_.empty()) {
             if (!victimsChosen) {
                 victimsChosen = true;
@@ -535,8 +541,11 @@ std::vector<Production> TileTree::takeProductions(uint32_t n, double budget,
                 victims.resize(k);
             }
             if (nextVictim >= victims.size()) break;
+            if (!afford(m)) break;
             evict(nodes_[victims[nextVictim++]]);
             ++stats_.evicted;
+        } else if (!afford(m)) {
+            break;
         }
         m.slot = static_cast<int32_t>(freeSlots_.back());
         freeSlots_.pop_back();
@@ -664,15 +673,20 @@ std::vector<DrawTile> TileTree::drawSet() const {
     }
     // Update temporal blend ramps ONLY on the finalized draw cover (never on
     // tentative child covers rolled back by out.resize(mark) inside coverInto).
+    if (frame_ != lastDrawFrame_) {
+        prevDrawFrame_ = lastDrawFrame_;
+        lastDrawFrame_ = frame_;
+    }
     const auto ramp = static_cast<uint64_t>(kBlendRampFrames);
     for (DrawTile& d : out) {
         const int32_t idx = find(d.id);
         if (idx < 0) continue;
         const Node& n = nodes_[idx];
-        if (n.shownLast + 1 < frame_ || n.shownFrom == 0) {
+        const bool wasShownPrev = (prevDrawFrame_ > 0 && n.shownLast == prevDrawFrame_) || n.shownLast == frame_;
+        if (!wasShownPrev || n.shownFrom == 0) {
             bool merged = false;
             for (uint32_t i = 0; i < 4 && !merged; ++i)
-                merged = n.child[i] >= 0 && nodes_[n.child[i]].shownLast + 1 == frame_;
+                merged = n.child[i] >= 0 && prevDrawFrame_ > 0 && nodes_[n.child[i]].shownLast == prevDrawFrame_;
             n.shownFrom = merged && frame_ > ramp ? frame_ - ramp : frame_;
         }
         n.shownLast = frame_;

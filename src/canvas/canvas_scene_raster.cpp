@@ -123,7 +123,31 @@ void CanvasScene::replayOne(SkCanvas* c, CanvasCmd& cmd) {
         c->drawImageRect(cmd.img, cmd.src, cmd.dst, cmd.samp, &cmd.paint,
                          SkCanvas::kStrict_SrcRectConstraint);
         break;
-    case CanvasCmd::kPutImageData:
+    case CanvasCmd::kPutImageData: {
+        // Canvas 2D spec: putImageData bypasses transforms, clipping regions,
+        // globalAlpha, globalCompositeOperation, shadows, and filters.
+        // SkCanvas::writePixels writes directly to the backing device, ignoring
+        // both the active clip and matrix, without disturbing the save stack.
+        SkPixmap pm;
+        if (cmd.img && cmd.img->peekPixels(&pm)) {
+            if (!cmd.src.isEmpty()) {
+                SkPixmap sub;
+                const SkIRect srcR = cmd.src.round();
+                if (std::isfinite(cmd.dst.x()) && std::isfinite(cmd.dst.y()) &&
+                    pm.extractSubset(&sub, srcR)) {
+                    c->writePixels(sub.info(), sub.addr(), sub.rowBytes(),
+                                   static_cast<int>(std::lround(cmd.dst.x())),
+                                   static_cast<int>(std::lround(cmd.dst.y())));
+                }
+            } else if (std::isfinite(cmd.p[0]) && std::isfinite(cmd.p[1])) {
+                c->writePixels(pm.info(), pm.addr(), pm.rowBytes(),
+                               static_cast<int>(std::lround(cmd.p[0])),
+                               static_cast<int>(std::lround(cmd.p[1])));
+            }
+            break;
+        }
+        [[fallthrough]];
+    }
     case CanvasCmd::kAdoptImage:
         c->save();
         c->resetMatrix();

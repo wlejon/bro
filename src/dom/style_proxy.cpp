@@ -83,19 +83,7 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
     // (`font: inherit` does not count — every longhand it expands to inherits.)
     if (value == "inherit") noteIfForcedInherit(name);
     if (owner_) {
-        // Paint-dirty, not layout-dirty: an inline-style write is a change to a
-        // style *input*, and the cascade has not run yet, so we cannot know here
-        // whether geometry moved. resolveStyles() diffs the new computed style
-        // against the old one and promotes to a real layout only when a
-        // layout-affecting property actually changed — so `style.opacity = x`
-        // repaints, while `style.width = x` reflows. markDirty() would
-        // pre-declare the reflow and relayout this element's whole subtree on
-        // every paint-only write.
-        //
-        // `display` needs nothing special either: the layout tree's shape is a
-        // function of the DOM alone (a display:none element still gets a layout
-        // node, which layout zero-sizes), so a display change is a style change
-        // like any other and the diff promotes it.
+        if (auto* doc = owner_->document()) doc->invalidateHasAround(owner_, /*includeSelf=*/false);
         owner_->markInlineStyleDirty();
     }
 }
@@ -105,7 +93,10 @@ void StyleProxy::removeProperty(const std::string& name) {
     StyleAttrNoticeGuard notice(owner_, *this);
     properties_.erase(name);
     invalidateCssText();
-    if (owner_) owner_->markInlineStyleDirty();   // see setProperty
+    if (owner_) {
+        if (auto* doc = owner_->document()) doc->invalidateHasAround(owner_, /*includeSelf=*/false);
+        owner_->markInlineStyleDirty();   // see setProperty
+    }
 }
 
 const std::string& StyleProxy::cssText() const {
@@ -162,13 +153,19 @@ void StyleProxy::setCssText(const std::string& text) {
         if (colonPos == std::string_view::npos) continue;
         std::string key = trim(decl.substr(0, colonPos));
         std::string val = trim(decl.substr(colonPos + 1));
+        if (key.rfind("--", 0) != 0) {
+            for (char& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
         if (!key.empty() && !val.empty()) {
             properties_[key] = val;
             if (val == "inherit") noteIfForcedInherit(key);   // see setProperty
         }
     }
 
-    if (owner_) owner_->markInlineStyleDirty();   // see setProperty
+    if (owner_) {
+        if (auto* doc = owner_->document()) doc->invalidateHasAround(owner_, /*includeSelf=*/false);
+        owner_->markInlineStyleDirty();   // see setProperty
+    }
 }
 
 std::string StyleProxy::camelToKebab(const std::string& camel) {

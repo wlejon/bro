@@ -4,6 +4,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "render/command_buffer.h"
+#include "render/font_generation.h"
 #include "render/image_store.h"
 #include "render/recording_renderer.h"
 #include "render/renderer.h"
@@ -123,6 +124,7 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
     struct Entry {
         std::shared_ptr<SvgImageDoc> doc;
         float recW = 0, recH = 0;
+        uint64_t fontGen = 0;
         std::shared_ptr<const render::CommandBuffer> recorded;
     };
     thread_local std::unordered_map<uint64_t, Entry> cache;
@@ -138,7 +140,8 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
         paintDoc(r, *e.doc, x, y, w, h);
         return;
     }
-    if (!e.recorded || e.recW != w || e.recH != h) {
+    const uint64_t curFontGen = render::fontGeneration();
+    if (!e.recorded || e.recW != w || e.recH != h || e.fontGen != curFontGen) {
         auto span = std::make_shared<render::CommandBuffer>();
         render::CommandBuffer* outer = rec->buffer();
         rec->setBuffer(span.get());
@@ -147,6 +150,7 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
         e.recorded = std::move(span);
         e.recW = w;
         e.recH = h;
+        e.fontGen = curFontGen;
     }
     rec->save();
     rec->translate(x, y);

@@ -132,18 +132,18 @@ void invokeEntryListeners(const NodeHandle<Node>& handle, Event& event, int phas
 }
 
 void dispatchToWindow(Document* doc, Event& event, bool isCapture) {
-    if (!doc) return;
+    if (!doc || !Document::isLiveDocument(doc)) return;
     // The window is the outermost entry of the path: it is the current
     // target for its own listeners, in the phase the walk is in.
     event.setCurrentTargetToWindow();
     event.setEventPhase(isCapture ? CAPTURING_PHASE : BUBBLING_PHASE);
-    auto& list = doc->windowListeners();
-    auto snapshot = list.snapshot(event.type());
+    auto snapshot = doc->windowListeners().snapshot(event.type());
     for (auto& entry : snapshot) {
         if (event.immediatePropagationStopped()) break;
+        if (!Document::isLiveDocument(doc)) break;
         if (!entry || entry->removed || !entry->cb) continue;
         if (entry->opts.capture != isCapture) continue;
-        if (entry->opts.once) list.remove(ListenerHandle{entry->id});
+        if (entry->opts.once) doc->windowListeners().remove(ListenerHandle{entry->id});
         entry->cb(event);
     }
 }

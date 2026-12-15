@@ -351,6 +351,9 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
 
     // Resolve font-size to absolute px so all consumers get a usable value.
     // em/% are relative to the parent's (already-resolved) font-size.
+    // On the root element (<html>), rem resolves against the initial 16px,
+    // and removing font-size restores the root reference back to 16px.
+    if (!parentStyle) rootFontSize_ = 16.0f;
     auto fsIt = computed.find("font-size");
     if (fsIt != computed.end() && !fsIt->second.empty()) {
         const auto& val = fsIt->second;
@@ -569,7 +572,7 @@ void Document::resolveStylesRecursive(Element* elem,
     // host's subtree re-matches as before.
     const bool childListChanged = elem->takeChildListDirty();
     const bool selDirty = ownSelDirty || place != nullptr || childListChanged;
-    const bool selDirtyDown = ownSelDirty || placeReachesDown || (childListChanged && elem->hasShadow());
+    bool selDirtyDown = ownSelDirty || placeReachesDown || (childListChanged && elem->hasShadow());
 
     // A :hover flipped at or under this element's scope (set on the hovered
     // chains' common ancestor, so siblings are covered too). Unlike selDirty
@@ -613,6 +616,7 @@ void Document::resolveStylesRecursive(Element* elem,
     // @starting-style rules: its descendants re-resolve with it, each with no
     // before-change style (enteringRendering_).
     bool enteredRendering = false;
+    const float prevRootFontSize = rootFontSize_;
 
     if (needsResolve) {
         perf_.elementsStyled++;
@@ -811,6 +815,7 @@ void Document::resolveStylesRecursive(Element* elem,
         restyled_.push_back(elem);
 
         elem->clearDirty();
+        if (!parentStyle && rootFontSize_ != prevRootFontSize) selDirtyDown = true;
     }
 children:
 

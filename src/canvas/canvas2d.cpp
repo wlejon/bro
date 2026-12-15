@@ -49,7 +49,7 @@ static const NamedColor NAMED_COLORS[] = {
  * '%' suffix is consumed and its meaning left to the caller, which is what the
  * previous tokeniser did implicitly by letting strtof stop at it.
  */
-static int parseNumberList(const char* p, const char* end, float* out, int max) {
+static int parseNumberList(const char* p, const char* end, float* out, int max, bool* isPercent = nullptr) {
     int n = 0;
     while (n < max && p < end) {
         while (p < end && (*p == ' ' || *p == ',' || *p == '	' || *p == '/')) ++p;
@@ -57,9 +57,14 @@ static int parseNumberList(const char* p, const char* end, float* out, int max) 
         char* q = nullptr;
         float v = std::strtof(p, &q);
         if (q == p || q == nullptr) break;
-        out[n++] = v;
+        out[n] = v;
+        if (isPercent) isPercent[n] = false;
         p = q;
-        if (p < end && *p == '%') ++p;
+        if (p < end && *p == '%') {
+            if (isPercent) isPercent[n] = true;
+            ++p;
+        }
+        ++n;
     }
     return n;
 }
@@ -133,9 +138,11 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
         auto e = str.find(')');
         if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         float vals[4] = {0, 0, 0, 1.0f};
-        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        bool pct[4] = {};
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4, pct) < 3) return false;
         if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
             !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
+        if (pct[3]) vals[3] /= 100.0f;
         float h = std::fmod(vals[0], 360.0f);
         if (h < 0) h += 360.0f;
         float s = std::min(100.0f, std::max(0.0f, vals[1])) / 100.0f;
@@ -164,9 +171,13 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
         auto e = str.find(')');
         if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         float vals[4] = {0, 0, 0, 1.0f};
-        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        bool pct[4] = {};
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4, pct) < 3) return false;
         if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
             !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
+        for (int i = 0; i < 3; ++i)
+            if (pct[i]) vals[i] = vals[i] * 255.0f / 100.0f;
+        if (pct[3]) vals[3] /= 100.0f;
         r = channelToByte(vals[0]);
         g = channelToByte(vals[1]);
         b = channelToByte(vals[2]);
@@ -179,9 +190,13 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
         if (p == std::string::npos || e == std::string::npos || e <= p) return false;
         // CSS Color 4 allows an alpha in plain rgb() too: rgb(1 2 3 / 0.5).
         float vals[4] = {0, 0, 0, 1.0f};
-        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4) < 3) return false;
+        bool pct[4] = {};
+        if (parseNumberList(str.data() + p + 1, str.data() + e, vals, 4, pct) < 3) return false;
         if (!std::isfinite(vals[0]) || !std::isfinite(vals[1]) ||
             !std::isfinite(vals[2]) || !std::isfinite(vals[3])) return false;
+        for (int i = 0; i < 3; ++i)
+            if (pct[i]) vals[i] = vals[i] * 255.0f / 100.0f;
+        if (pct[3]) vals[3] /= 100.0f;
         a = unitToByte(vals[3]);
         r = channelToByte(vals[0]);
         g = channelToByte(vals[1]);
@@ -249,6 +264,8 @@ ParsedFont parseCSSFont(const std::string& font) {
                 float sz = std::strtof(t.c_str(), &endPtr);
                 if (endPtr != t.c_str() && std::isfinite(sz) && sz > 0.0f) {
                     std::string unit = endPtr;
+                    if (auto slash = unit.find('/'); slash != std::string::npos)
+                        unit.resize(slash);
                     for (char& uc : unit) uc = static_cast<char>(std::tolower(static_cast<unsigned char>(uc)));
                     if (unit == "pt") sz *= 96.0f / 72.0f;
                     else if (unit == "pc") sz *= 16.0f;

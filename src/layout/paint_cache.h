@@ -128,6 +128,7 @@ struct PaintCacheContext {
     uint64_t fontGeneration = 0;
     uint64_t topLayerHash = 0;
     uint64_t frameHash = 0;
+    float snapScale = 1.0f;
     bool operator==(const PaintCacheContext&) const = default;
 };
 

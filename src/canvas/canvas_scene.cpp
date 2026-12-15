@@ -142,6 +142,14 @@ bool CanvasScene::isOrphaned() const {
 
 void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphaned) {
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    static constexpr uint64_t kMaxSurfacePixels = 1ull << 28; // 256M pixels (~1 GiB RGBA8)
+    if (w <= 0 || h <= 0 ||
+        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxSurfacePixels) {
+        surface_.reset();
+        surfWidth_ = 0;
+        surfHeight_ = 0;
+        return;
+    }
     if (surface_ && surfWidth_ == w && surfHeight_ == h) return;
 
     auto lock = lockGpu();
@@ -375,15 +383,19 @@ void CanvasScene::ellipse(float cx, float cy, float rx, float ry, float rotation
         else if (!acw && sweep < 0.0f) sweep += 360.0f;
     }
 
-    // Build a temporary path for the ellipse arc, then transform and append
+    // Build a temporary path for the ellipse arc, then transform and extend
+    // the current subpath (Canvas 2D spec: lineTo start point if subpath open).
     SkPathBuilder tmp;
     SkRect oval = SkRect::MakeXYWH(-rx, -ry, rx * 2, ry * 2);
     float sx = rx * std::cos(startAngle);
     float sy = ry * std::sin(startAngle);
     tmp.moveTo(sx, sy);
-    // Skia treats exactly ±360° sweep as degenerate; use addOval for full ellipses.
+    // Skia treats exactly ±360° sweep as degenerate; split full ellipses into
+    // two 180° arcs from startAngle so the start/end point matches startAngle.
     if (std::abs(sweep) >= 360.0f) {
-        tmp.addOval(oval, acw ? SkPathDirection::kCCW : SkPathDirection::kCW);
+        const float half = acw ? -180.0f : 180.0f;
+        tmp.arcTo(oval, startDeg, half, false);
+        tmp.arcTo(oval, startDeg + half, half, false);
     } else {
         tmp.arcTo(oval, startDeg, sweep, false);
     }
@@ -394,7 +406,11 @@ void CanvasScene::ellipse(float cx, float cy, float rx, float ry, float rotation
     mat.postTranslate(cx, cy);
     tmpPath = tmpPath.makeTransform(mat);
 
-    pathBuilder_.addPath(tmpPath);
+    const float cosR = std::cos(rotation), sinR = std::sin(rotation);
+    const float wsx = cx + sx * cosR - sy * sinR;
+    const float wsy = cy + sx * sinR + sy * cosR;
+    openedAt(pathBuilder_, wsx, wsy).lineTo(wsx, wsy);
+    pathBuilder_.addPath(tmpPath, SkPath::kExtend_AddPathMode);
 }
 
 void CanvasScene::rect(float x, float y, float w, float h) {
@@ -732,7 +748,9 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
 
 void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy,
                                int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight) {
-    if (!data || w <= 0 || h <= 0) return;
+    static constexpr uint64_t kMaxImageDataPixels = 1ull << 28;
+    if (!data || w <= 0 || h <= 0 ||
+        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxImageDataPixels) return;
 
     // The dirty rectangle is a script's four numbers: clamp it in 64 bits, so
     // an edge near INT_MAX cannot overflow on the way into [0, w] x [0, h].

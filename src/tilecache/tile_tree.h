@@ -350,6 +350,8 @@ private:
 
     Config config_;
     uint64_t frame_ = 0;
+    mutable uint64_t prevDrawFrame_ = 0;
+    mutable uint64_t lastDrawFrame_ = 0;
     uint64_t batch_ = 0;   // takeProductions calls
     uint64_t generation_ = 0;   // refresh() calls
     bool stale(const Node& n) const { return n.state == State::Ready && n.gen < generation_; }

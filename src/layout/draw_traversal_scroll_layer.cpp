@@ -40,14 +40,14 @@ bool hasPaintEffect(const htmlayout::css::ComputedStyle& s) {
     };
     auto opIt = s.find("opacity");
     if (opIt != s.end() && !opIt->second.empty() && std::strtof(opIt->second.c_str(), nullptr) < 1.0f) return true;
-    return set("transform", "none") || set("filter", "none") || set("backdrop-filter", "none") ||
+    return hasAnyTransform(s) || set("filter", "none") || set("backdrop-filter", "none") ||
            set("mix-blend-mode", "normal") || set("clip-path", "none") || set("perspective", "none") ||
            set("mask", "none") || set("mask-image", "none");
 }
 
 // Whether `e` is `root` or under it.
 bool withinElement(const dom::Element* e, const dom::Element* root) {
-    for (; e; e = e->parentElement())
+    for (; e; e = e->layoutParent())
         if (e == root) return true;
     return false;
 }

@@ -34,6 +34,69 @@ void parsePerspectiveOrigin(const htmlayout::css::ComputedStyle& cs,
 // pbx/pby/pbw/pbh = perspective container's border box in the same absolute
 // coords (only meaningful if persp > 0). Returns identity if no transform.
 // Sets `is3D` when the resulting matrix has any 3D component.
+bool hasAnyTransform(const htmlayout::css::ComputedStyle& style) {
+    auto has = [&](const char* prop) {
+        auto it = style.find(prop);
+        return it != style.end() && !it->second.empty() && it->second != "none";
+    };
+    return has("transform") || has("translate") || has("rotate") || has("scale");
+}
+
+std::string combinedTransformString(const htmlayout::css::ComputedStyle& style) {
+    auto propVal = [&](const char* prop) -> std::string_view {
+        auto it = style.find(prop);
+        if (it == style.end() || it->second.empty() || it->second == "none") return {};
+        return it->second;
+    };
+    const std::string_view trV = propVal("translate");
+    const std::string_view roV = propVal("rotate");
+    const std::string_view scV = propVal("scale");
+    const std::string_view tfV = propVal("transform");
+    if (trV.empty() && roV.empty() && scV.empty()) return std::string(tfV);
+
+    auto splitWs = [](std::string_view sv) {
+        std::vector<std::string_view> out;
+        for (size_t i = 0; i < sv.size(); ) {
+            while (i < sv.size() && (sv[i] == ' ' || sv[i] == '\t' || sv[i] == '\n')) ++i;
+            size_t j = i;
+            while (j < sv.size() && sv[j] != ' ' && sv[j] != '\t' && sv[j] != '\n') ++j;
+            if (j > i) out.push_back(sv.substr(i, j - i));
+            i = j;
+        }
+        return out;
+    };
+    std::string combined;
+    auto appendFn = [&](const std::string& fn) {
+        if (!combined.empty()) combined += ' ';
+        combined += fn;
+    };
+    if (!trV.empty()) {
+        auto t = splitWs(trV);
+        if (t.size() == 1) appendFn("translateX(" + std::string(t[0]) + ")");
+        else if (t.size() == 2) appendFn("translate(" + std::string(t[0]) + "," + std::string(t[1]) + ")");
+        else if (t.size() >= 3) appendFn("translate3d(" + std::string(t[0]) + "," + std::string(t[1]) + "," + std::string(t[2]) + ")");
+    }
+    if (!roV.empty()) {
+        auto r = splitWs(roV);
+        if (r.size() == 1) appendFn("rotate(" + std::string(r[0]) + ")");
+        else if (r.size() == 2 && (r[0] == "x" || r[0] == "X")) appendFn("rotateX(" + std::string(r[1]) + ")");
+        else if (r.size() == 2 && (r[0] == "y" || r[0] == "Y")) appendFn("rotateY(" + std::string(r[1]) + ")");
+        else if (r.size() == 2 && (r[0] == "z" || r[0] == "Z")) appendFn("rotateZ(" + std::string(r[1]) + ")");
+        else if (r.size() >= 4) appendFn("rotate3d(" + std::string(r[0]) + "," + std::string(r[1]) + "," + std::string(r[2]) + "," + std::string(r[3]) + ")");
+    }
+    if (!scV.empty()) {
+        auto s = splitWs(scV);
+        if (s.size() == 1) appendFn("scale(" + std::string(s[0]) + ")");
+        else if (s.size() == 2) appendFn("scale(" + std::string(s[0]) + "," + std::string(s[1]) + ")");
+        else if (s.size() >= 3) appendFn("scale3d(" + std::string(s[0]) + "," + std::string(s[1]) + "," + std::string(s[2]) + ")");
+    }
+    if (!tfV.empty()) {
+        if (!combined.empty()) combined += ' ';
+        combined += tfV;
+    }
+    return combined;
+}
+
 htmlayout::css::Matrix3D buildElementTransform4x4(
         const htmlayout::css::ComputedStyle& style,
         float bx, float by, float bw, float bh,
@@ -45,15 +108,14 @@ htmlayout::css::Matrix3D buildElementTransform4x4(
     has3D = false;
     Matrix3D result; // identity
 
-    auto trIt = style.find("transform");
-    bool hasT = (trIt != style.end() && !trIt->second.empty()
-                 && trIt->second != "none");
-    bool wants3D = (persp > 0) || (hasT && transformHas3D(trIt->second));
+    const std::string trStr = combinedTransformString(style);
+    const bool hasT = !trStr.empty();
+    bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
     if (!wants3D) return result;
 
     // Element transform about transform-origin (3D form).
     if (hasT) {
-        Matrix3D mat = htmlayout::css::parseTransform3D(trIt->second, bw, bh);
+        Matrix3D mat = htmlayout::css::parseTransform3D(trStr, bw, bh);
         float ox = bw * 0.5f, oy = bh * 0.5f, oz = 0.0f;
         auto toIt = style.find("transform-origin");
         std::string_view originVal = (toIt != style.end())
@@ -178,12 +240,18 @@ std::vector<render::CssFilterParams> parseCSSFilter(const std::string& val,
             f.a = readFloat();
         } else if (func == "hue-rotate") {
             f.kind = render::CssFilterParams::HueRotate;
-            while (pos < val.size() && (val[pos] == ' ')) ++pos;
+            while (pos < val.size() && (val[pos] == ' ' || val[pos] == '\t')) ++pos;
             char* end = nullptr;
             f.a = std::strtof(val.c_str() + pos, &end);
             pos = static_cast<size_t>(end - val.c_str());
+            const size_t unitStart = pos;
             while (pos < val.size() && std::isalpha(static_cast<unsigned char>(val[pos])))
                 ++pos;
+            std::string unit = val.substr(unitStart, pos - unitStart);
+            for (char& uc : unit) uc = static_cast<char>(std::tolower(static_cast<unsigned char>(uc)));
+            if (unit == "rad") f.a *= 180.0f / 3.14159265358979323846f;
+            else if (unit == "turn") f.a *= 360.0f;
+            else if (unit == "grad") f.a *= 0.9f;
         } else if (func == "invert") {
             f.kind = render::CssFilterParams::Invert;
             f.a = readFloat();

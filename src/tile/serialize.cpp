@@ -73,6 +73,8 @@ int32_t getI32(const std::vector<uint8_t>& b, size_t& off, bool& ok) {
 
 std::vector<uint8_t> serialize(const TileGrid& g) {
     std::vector<uint8_t> out;
+    if (g.layerCount() < 1 || g.layerCount() > 255 || g.width() < 1 || g.height() < 1)
+        return out;
 
     // Header
     putU8(out, 'B');

@@ -616,6 +616,8 @@ private:
             if (tag == "terminal" || tag == "TERMINAL") return;
             // <remoteview> shows a remote screen; markup inside it neither.
             if (tag == "remoteview" || tag == "REMOTEVIEW") return;
+            // <canvas> children are fallback content, never laid out as boxes.
+            if (tag == "canvas" || tag == "CANVAS") return;
         }
 
         // If element has shadow DOM, use composed children (top-level slot replacement)

@@ -154,10 +154,13 @@ void Document::adoptOne(Node* node, Document* src) {
             }
             if (elem->tagName() == "STYLE" || elem->tagName() == "LINK") {
                 src->forgetSheetOwner(elem);
+                elem->setStyleSheetAdded(false);
             }
             if (!src->topLayer_.empty()) src->removeFromTopLayer(elem);
             if (src->transitionManager_) src->transitionManager_->forgetElement(elem);
             if (src->animationManager_) src->animationManager_->forgetElement(elem);
+        } else if (auto* sr = dynamic_cast<ShadowRoot*>(node)) {
+            src->forgetShadowScope(sr, /*keepAdopted=*/false);
         }
         // Live ranges in the source document can't span into another document.
         for (auto* r : src->liveRanges_) r->onNodeDestroyed(node);

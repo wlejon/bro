@@ -78,6 +78,7 @@ PaintCache* DrawTraversal::beginPaintCache(dom::Element* root) {
     ctx.terminalLayers = terminalLayers_;
     ctx.shellClientWindows = shellClientWindows_;
     ctx.fontGeneration = render::fontGeneration();
+    ctx.snapScale = snapScale_;
     if (dom::Document* doc = root->document(); doc && doc->documentElement() == root)
         for (const auto& e : doc->topLayer())
             ctx.topLayerHash = mixHash(ctx.topLayerHash, reinterpret_cast<uintptr_t>(e.element));
@@ -146,6 +147,7 @@ void DrawTraversal::drawElementContent(dom::Element* elem, float offsetX, float 
             miss = SpanMiss::Moved;
         else {
             entry->lastDraw = cache.draws;
+            if (entry->pinned) spanPinned_ = true;    // viewport-pinned paint carries up
             if (entry->snapped) spanSnapped_ = true;  // the span round it holds it too
             if (key.sameOrigin(entry->key)) {
                 recorder_->recordSpan(entry->buffer);

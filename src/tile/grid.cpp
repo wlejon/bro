@@ -6,15 +6,25 @@
 #include "tile/grid.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <utility>
 
 namespace bro::tile {
+
+namespace {
+constexpr uint64_t kMaxGridCells = 1ull << 26; // 64M cells; fits in int cellCount()
+}
 
 TileGrid::TileGrid(int width, int height, Topology topo, std::vector<std::string> layerNames)
     : w_(width < 1 ? 1 : width),
       h_(height < 1 ? 1 : height),
       topo_(topo),
       layerNames_(std::move(layerNames)) {
+    if (static_cast<uint64_t>(w_) * static_cast<uint64_t>(h_) > kMaxGridCells) {
+        w_ = 1;
+        h_ = 1;
+    }
     // At least one layer required; synthesize a default if none was given.
     if (layerNames_.empty())
         layerNames_.emplace_back("layer0");
@@ -122,6 +132,8 @@ void TileGrid::fillRect(int layer, Cell a, Cell b, uint16_t id) {
 void TileGrid::grow(int newWidth, int newHeight, int offsetX, int offsetY) {
     int nw = newWidth < 1 ? 1 : newWidth;
     int nh = newHeight < 1 ? 1 : newHeight;
+    if (static_cast<uint64_t>(nw) * static_cast<uint64_t>(nh) > kMaxGridCells)
+        return;
     const size_t ncells = static_cast<size_t>(nw) * static_cast<size_t>(nh);
 
     std::vector<std::vector<uint16_t>> newLayers(layers_.size(),

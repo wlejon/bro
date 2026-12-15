@@ -78,10 +78,10 @@ bool DrawTraversal::placeablePromoted(dom::Element* root, float rbx, float rby, 
     if (parentPerspective(root) > 0.0f) return false;
 
     out = render::LayerPlacement{};
-    auto tr = style.find("transform");
-    if (tr != style.end() && !tr->second.empty() && tr->second != "none") {
-        if (transformHas3D(tr->second)) return false;
-        const auto m = htmlayout::css::parseTransform(tr->second, rbw, rbh);
+    const std::string trStr = combinedTransformString(style);
+    if (!trStr.empty()) {
+        if (transformHas3D(trStr)) return false;
+        const auto m = htmlayout::css::parseTransform(trStr, rbw, rbh);
         // A scale and a move only, the right way up.
         if (m.b != 0.0f || m.c != 0.0f || !(m.a > 0.0f) || !(m.d > 0.0f)) return false;
         float ox = 0.0f, oy = 0.0f;

@@ -47,7 +47,7 @@ using dom::establishesFixedContainingBlock;
 // against: its nearest positioned ancestor. Null means the initial containing
 // block, i.e. nothing between it and the document clips it.
 dom::Element* absoluteContainingBlock(dom::Element* elem) {
-    for (auto* e = elem ? elem->parentElement() : nullptr; e; e = e->parentElement()) {
+    for (auto* e = elem ? elem->layoutParent() : nullptr; e; e = e->layoutParent()) {
         if (isPositioned(e->computedStyle())) return e;
         // A transform (and friends) makes an element the containing block for
         // *all* positioned descendants, not just fixed ones.
@@ -62,7 +62,7 @@ dom::Element* absoluteContainingBlock(dom::Element* elem) {
 // which is the ordinary case and the reason a fixed box escapes every
 // scrolling ancestor above it.
 dom::Element* fixedContainingBlock(dom::Element* elem) {
-    for (auto* e = elem ? elem->parentElement() : nullptr; e; e = e->parentElement())
+    for (auto* e = elem ? elem->layoutParent() : nullptr; e; e = e->layoutParent())
         if (establishesFixedContainingBlock(e)) return e;
     return nullptr;
 }
@@ -111,9 +111,8 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
         if (op < 1.0f) return true;
     }
 
-    // transform != none
-    auto trIt = s.find("transform");
-    if (trIt != s.end() && !trIt->second.empty() && trIt->second != "none")
+    // transform / translate / rotate / scale != none
+    if (hasAnyTransform(s))
         return true;
 
     // filter != none
@@ -403,7 +402,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
         if (!cb) return {};
 
         std::unordered_set<const dom::Element*> allowed;
-        for (auto* e = cb; e; e = e->parentElement()) allowed.insert(e);
+        for (auto* e = cb; e; e = e->layoutParent()) allowed.insert(e);
 
         std::vector<ClipRect> kept;
         kept.reserve(chain.size());
@@ -653,8 +652,8 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     bool wrapsPromoted = false;
     if (suppressSelf)
         for (dom::Element* e : *promotedElements_) {
-            for (dom::Node* n = e->parentNode(); n && !wrapsPromoted; n = n->parentNode())
-                wrapsPromoted = n == sc->root;
+            for (dom::Element* p = e->layoutParent(); p && !wrapsPromoted; p = p->layoutParent())
+                wrapsPromoted = p == sc->root;
             if (wrapsPromoted) break;
         }
 
@@ -721,11 +720,10 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     }
 
     {
-        auto trIt = rootStyle.find("transform");
-        bool hasT = (trIt != rootStyle.end() && !trIt->second.empty()
-                     && trIt->second != "none");
+        const std::string trStr = combinedTransformString(rootStyle);
+        const bool hasT = !trStr.empty();
         float persp = parentPerspective(sc->root);
-        bool wants3D = (persp > 0) || (hasT && transformHas3D(trIt->second));
+        bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
 
         if (wants3D) {
             float pbx = 0, pby = 0, pbw = 0, pbh = 0;
@@ -754,7 +752,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
                 }
             }
         } else if (hasT) {
-            auto mat = htmlayout::css::parseTransform(trIt->second, rbw, rbh);
+            auto mat = htmlayout::css::parseTransform(trStr, rbw, rbh);
             if (!mat.isIdentity()) {
                 wrappedTransform = true;
                 float ox, oy;

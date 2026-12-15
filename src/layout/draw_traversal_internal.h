@@ -64,6 +64,13 @@ inline float parentPerspective(bro::dom::Element* elem) {
     return htmlayout::css::parsePerspective(it->second);
 }
 
+// True when any of CSS `transform`, `translate`, `rotate`, or `scale` is set.
+bool hasAnyTransform(const htmlayout::css::ComputedStyle& style);
+
+// Composes CSS Transforms Level 2 individual properties (`translate`, `rotate`,
+// `scale`) with `transform` into a single CSS transform list string.
+std::string combinedTransformString(const htmlayout::css::ComputedStyle& style);
+
 // The element's full 4x4 transform including ancestor perspective (see the
 // definition in draw_traversal_css.cpp for the argument conventions).
 htmlayout::css::Matrix3D buildElementTransform4x4(
