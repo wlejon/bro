@@ -283,6 +283,14 @@ private:
     bool queryPipeFailed_ = false;
     bool tensorQueryPipeFailed_ = false;
     uint64_t frameSerial_ = 0;
+    // buildFrame's lists, kept between frames so a frame allocates none:
+    // the frame's mesh and instanced nodes by id (sorted), its TLAS
+    // instances, their geometry records and GPU-emitted batches.
+    std::vector<std::pair<uint32_t, const MeshNode*>> frameMeshNodes_;
+    std::vector<std::pair<uint32_t, const InstancedMeshNode*>> frameInstNodes_;
+    std::vector<VkAccelerationStructureInstanceKHR> frameInstances_;
+    std::vector<RtGeomGpu> frameGeoms_;
+    std::vector<GpuInstanceBatch> frameGpuBatches_;
 
     // Shared Set 3 layout:
     //   0: TLAS, 1: rt_geoms, 2: rt_tris, 3: rt_atlas, 4: rt_cache, 5..11: voxel_*

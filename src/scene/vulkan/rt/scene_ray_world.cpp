@@ -232,21 +232,31 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     tlasInstanceCount_ = 0;
     if (!available_ || worldFailed_) return;
 
-    // Index visible scene nodes by id for O(1) MeshNode / SkinnedMeshNode / InstancedMeshNode lookup.
-    std::unordered_map<uint32_t, const MeshNode*> meshNodes;
-    std::unordered_map<uint32_t, const InstancedMeshNode*> instNodes;
-    meshNodes.reserve(frame.lists.nodes.size());
+    // Index visible scene nodes by id (sorted, searched) for the MeshNode /
+    // SkinnedMeshNode / InstancedMeshNode of each draw.
+    auto& meshNodes = frameMeshNodes_;
+    auto& instNodes = frameInstNodes_;
+    meshNodes.clear();
+    instNodes.clear();
     const VoxelWorldNode* primaryVoxelWorld = nullptr;
     for (const SceneNode* n : frame.lists.nodes) {
         if (n->type() == SceneNode::Type::Mesh) {
-            meshNodes.emplace(n->id(), static_cast<const MeshNode*>(n));
+            meshNodes.emplace_back(n->id(), static_cast<const MeshNode*>(n));
         } else if (n->type() == SceneNode::Type::InstancedMesh) {
-            instNodes.emplace(n->id(), static_cast<const InstancedMeshNode*>(n));
+            instNodes.emplace_back(n->id(), static_cast<const InstancedMeshNode*>(n));
         } else if (n->type() == SceneNode::Type::VoxelWorld && !primaryVoxelWorld) {
             const auto* vw = static_cast<const VoxelWorldNode*>(n);
             if (vw->hasRenderableRegions()) primaryVoxelWorld = vw;
         }
     }
+    const auto byId = [](const auto& a, const auto& b) { return a.first < b.first; };
+    std::sort(meshNodes.begin(), meshNodes.end(), byId);
+    std::sort(instNodes.begin(), instNodes.end(), byId);
+    const auto lookup = [](const auto& list, uint32_t id) -> decltype(list.front().second) {
+        auto it = std::lower_bound(list.begin(), list.end(), id,
+                                   [](const auto& e, uint32_t v) { return e.first < v; });
+        return it != list.end() && it->first == id ? it->second : nullptr;
+    };
 
     // Do not allocate RT persistent buffers until the scene actually has geometry.
     if (frame.lists.meshes.empty() && !primaryVoxelWorld) return;
@@ -261,9 +271,12 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         frame.stats.rtTriLive = static_cast<int>(triCursor_ - freed);
     }
 
-    std::vector<VkAccelerationStructureInstanceKHR> instances;
-    std::vector<RtGeomGpu> geoms;
-    std::vector<GpuInstanceBatch> gpuBatches;
+    auto& instances = frameInstances_;
+    auto& geoms = frameGeoms_;
+    auto& gpuBatches = frameGpuBatches_;
+    instances.clear();
+    geoms.clear();
+    gpuBatches.clear();
     uint32_t reservedGpuSlots = 0;
     instances.reserve(std::min<size_t>(frame.lists.meshes.size() + 64, kMaxTlasInstances));
     geoms.reserve(instances.capacity());
@@ -317,10 +330,8 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         if (draw.lines || draw.translucent || streamless(draw.kind)) continue;
         if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) continue;
 
-        const MeshNode* node = nullptr;
-        if (auto it = meshNodes.find(draw.nodeId); it != meshNodes.end()) node = it->second;
-        const InstancedMeshNode* instNode = nullptr;
-        if (auto it = instNodes.find(draw.nodeId); it != instNodes.end()) instNode = it->second;
+        const MeshNode* node = lookup(meshNodes, draw.nodeId);
+        const InstancedMeshNode* instNode = lookup(instNodes, draw.nodeId);
 
         VkDeviceAddress blasAddr = 0;
         uint32_t triOffset = 0;

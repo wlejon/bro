@@ -24,9 +24,18 @@ void append(std::vector<uint8_t>& key, const void* p, size_t n) {
     key.insert(key.end(), b, b + n);
 }
 
-uint64_t fnv1a(const std::vector<uint8_t>& key) {
-    uint64_t h = 1469598103934665603ull;
-    for (uint8_t b : key) h = (h ^ b) * 1099511628211ull;
+// A word at a time (the key is mostly 4- and 8-byte fields); equal keys are
+// confirmed by their bytes, so this need only spread them.
+uint64_t keyHash(const std::vector<uint8_t>& key) {
+    uint64_t h = 1469598103934665603ull ^ key.size();
+    size_t i = 0;
+    for (; i + 8 <= key.size(); i += 8) {
+        uint64_t w;
+        std::memcpy(&w, key.data() + i, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 29;
+    }
+    for (; i < key.size(); ++i) h = (h ^ key[i]) * 1099511628211ull;
     return h;
 }
 
@@ -36,8 +45,8 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
                                            const CustomProgram& prog,
                                            std::vector<MeshNode::UserTexture>* textures,
                                            const std::vector<CustomShaderBuffer>& buffers) {
-    // (The block, key and writer are this thread's, kept: a set a mesh a
-    // frame allocates nothing once they have grown.)
+    // (The block and key are this thread's, kept: a set a mesh a frame
+    // allocates nothing once they have grown.)
     thread_local std::vector<uint8_t> ubo;
     ubo.assign(prog.iface.uboSize(), 0);
     for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
@@ -126,7 +135,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
         append(key, views, sizeof(views));
         append(key, bound, sizeof(bound));
         append(key, boundSize, sizeof(boundSize));
-        hash = fnv1a(key);
+        hash = keyHash(key);
         if (auto it = sharedByHash_.find(hash); it != sharedByHash_.end()) {
             const SharedSet& s = sharedSets_[it->second];
             if (s.len == key.size() && std::memcmp(sharedKeys_.data() + s.off, key.data(), key.size()) == 0)
@@ -138,8 +147,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     const VkDescriptorBufferInfo uboInfo = frame.gpu.device.frameUniform(ubo.data(), ubo.size());
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->customLayout);
     if (uboInfo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-    thread_local SceneVkDescriptorWriter writer;
-    writer.clear();
+    SceneVkDescriptorWriter writer;
     writer.writeBuffer(0, uboInfo.buffer, uboInfo.range, uboInfo.offset);
     constexpr VkDescriptorType kImage = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

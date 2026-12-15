@@ -182,8 +182,16 @@ private:
 };
 
 /// Helper for recording and dispatching VkWriteDescriptorSet updates.
+/// A writer's lists come from its thread's spares and go back to them,
+/// grown, when it ends: written a set a draw a frame, they allocate nothing
+/// once grown.
 class SceneVkDescriptorWriter {
 public:
+    SceneVkDescriptorWriter();
+    ~SceneVkDescriptorWriter();
+    SceneVkDescriptorWriter(const SceneVkDescriptorWriter&) = delete;
+    SceneVkDescriptorWriter& operator=(const SceneVkDescriptorWriter&) = delete;
+
     void writeBuffer(uint32_t binding, VkBuffer buffer, VkDeviceSize size,
                      VkDeviceSize offset = 0,
                      VkDescriptorType type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);

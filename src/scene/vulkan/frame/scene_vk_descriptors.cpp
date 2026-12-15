@@ -111,6 +111,38 @@ VkDescriptorSetLayout SceneVkDescriptorLayoutBuilder::createLightingLayout(VkDev
     return builder.build(device);
 }
 
+namespace {
+
+struct WriterLists {
+    std::vector<VkDescriptorBufferInfo> buffers;
+    std::vector<VkDescriptorImageInfo> images;
+    std::vector<VkAccelerationStructureKHR> accelHandles;
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> accelInfos;
+    std::vector<VkWriteDescriptorSet> writes;
+};
+
+thread_local std::vector<WriterLists> t_spareLists;
+
+} // namespace
+
+SceneVkDescriptorWriter::SceneVkDescriptorWriter() {
+    if (t_spareLists.empty()) return;
+    WriterLists& l = t_spareLists.back();
+    bufferInfos_ = std::move(l.buffers);
+    imageInfos_ = std::move(l.images);
+    accelHandles_ = std::move(l.accelHandles);
+    accelInfos_ = std::move(l.accelInfos);
+    writes_ = std::move(l.writes);
+    t_spareLists.pop_back();
+}
+
+SceneVkDescriptorWriter::~SceneVkDescriptorWriter() {
+    clear();
+    if (t_spareLists.size() >= 16) return;
+    t_spareLists.push_back({std::move(bufferInfos_), std::move(imageInfos_), std::move(accelHandles_),
+                            std::move(accelInfos_), std::move(writes_)});
+}
+
 void SceneVkDescriptorWriter::writeBuffer(uint32_t binding, VkBuffer buffer, VkDeviceSize size,
                                           VkDeviceSize offset, VkDescriptorType type) {
     VkDescriptorBufferInfo bufInfo{};
