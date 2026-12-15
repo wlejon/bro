@@ -174,6 +174,7 @@ void SceneRayWorld::cleanup(SceneGpu& gpu) {
     atlasSlots_.fill({});
     triCapacity_ = 0;
     triCursor_ = 0;
+    triFree_ = std::make_shared<TriFreeList>();   // (releases still deferred land in the old one)
     tlasInstanceCount_ = 0;
     available_ = false;
 }
@@ -187,6 +188,7 @@ void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
         if (auto it = dynamicBlas_.find(id); it != dynamicBlas_.end()) {
             destroyAsDeferred(gpu, it->second.as, it->second.storage);
             gpu.allocator.destroyBuffer(it->second.bakedVerts);
+            releaseTriRange(gpu, it->second.triOffset, it->second.triCount);
             dynamicBlas_.erase(it);
         }
         if (auto it = nodeToAtlasSlot_.find(id); it != nodeToAtlasSlot_.end()) {
@@ -203,6 +205,12 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
     ++frameSerial_;
     VkCommandBuffer cmd = frame.cmd;
+    {
+        uint32_t freed = 0;
+        for (const auto& [_, n] : triFree_->ranges) freed += n;
+        frame.stats.rtTriArena = static_cast<int>(triCursor_);
+        frame.stats.rtTriLive = static_cast<int>(triCursor_ - freed);
+    }
 
     // Index visible scene nodes by id for O(1) MeshNode / SkinnedMeshNode / InstancedMeshNode lookup.
     std::unordered_map<uint32_t, const MeshNode*> meshNodes;

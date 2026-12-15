@@ -57,6 +57,9 @@ struct CullStats {
     int billboardsDrawn = 0, billboardsCulled = 0;
     int decalsDrawn = 0,     decalsCulled = 0;
     int shadowDrawn = 0,     shadowCulled = 0;
+    // The ray world's triangle arena (rt/scene_ray_world.h): its high-water
+    // mark and the triangles in it that live BLASes hold.
+    int rtTriArena = 0,      rtTriLive = 0;
     // The cached shadow pages (world/shadow_pages.h): pages the newest
     // marking named, those of them sampled this frame, pages redrawn into
     // the cache, pages wanted and left for later frames, pages taken from

@@ -25,6 +25,8 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -218,7 +220,12 @@ private:
     VkDeviceAddress bufferAddress(VkBuffer buf) const;
     bool ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes);
     bool ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t neededTris);
+    /// A range of `triCount` triangles in the arena: a freed range that fits,
+    /// else the arena's end; UINT32_MAX when the arena is full (the mesh then
+    /// stays out of the ray world, nothing else is touched).
     uint32_t allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t triCount);
+    /// Give a range back once the frames in flight that read it have retired.
+    void releaseTriRange(SceneGpu& gpu, uint32_t offset, uint32_t count);
     /// A mesh's triangle attributes (RtTri) to bake into triBuf_ at
     /// `dstOffset`, from its vertices and indices: queued, and all of a
     /// frame's baked together by flushTriBakes once its BLAS builds are
@@ -291,7 +298,12 @@ private:
     uint32_t rtGeomCapacity_ = 0;
     SceneVkBuffer triBuf_;
     uint32_t triCapacity_ = 0;
-    uint32_t triCursor_ = 0;
+    uint32_t triCursor_ = 0;   // the arena's high-water mark
+    // The arena's freed ranges (offset → count), coalesced. Shared, so a
+    // release still deferred when the arena is torn down lands in a list
+    // nothing reads any more.
+    struct TriFreeList { std::map<uint32_t, uint32_t> ranges; };
+    std::shared_ptr<TriFreeList> triFree_ = std::make_shared<TriFreeList>();
     struct TriBake {
         VkBuffer vb, ib;
         uint32_t triCount, dstOffset;

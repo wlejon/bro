@@ -487,6 +487,8 @@ Value sgCullStats(Value self, std::span<const Value>) {
     j.set("gpuMs", g->renderer().latestGpuMs());
     j.set("shadowDrawn", s.shadowDrawn);
     j.set("shadowCulled", s.shadowCulled);
+    j.set("rtTriArena", s.rtTriArena);
+    j.set("rtTriLive", s.rtTriLive);
     j.set("shadowPagesNeeded", s.shadowPagesNeeded);
     j.set("shadowPagesResident", s.shadowPagesResident);
     j.set("shadowPagesDrawn", s.shadowPagesDrawn);

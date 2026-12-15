@@ -294,6 +294,8 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     if (geomChanged) {
         destroyAsDeferred(gpu, entry.as, entry.storage);
         gpu.allocator.destroyBuffer(entry.bakedVerts);
+        releaseTriRange(gpu, entry.triOffset, entry.triCount);
+        entry.triCount = 0;
         const VkBufferUsageFlags vbUsage =
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;

@@ -225,22 +225,40 @@ bool SceneRayWorld::ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t
 
 uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t triCount) {
     if (triCount == 0) return 0;
-    if (triCursor_ + triCount > kMaxTriCapacity) {
-        // Arena wrapped after many scene reloads: invalidate static BLAS cache cleanly.
-        for (auto& [_, b] : staticBlas_) destroyAsDeferred(gpu, b.as, b.storage);
-        staticBlas_.clear();
-        for (auto& [_, b] : dynamicBlas_) {
-            destroyAsDeferred(gpu, b.as, b.storage);
-            gpu.allocator.destroyBuffer(b.bakedVerts);
-        }
-        dynamicBlas_.clear();
-        triBakes_.clear();   // (their ranges are given out again)
-        triCursor_ = 0;
+    // First fit among the freed ranges. (Meshes come and go all match long,
+    // a swarm's dead among them: without reuse the arena's end is reached,
+    // and the ranges of the BLASes alive this frame can't be taken back.)
+    auto& free = triFree_->ranges;
+    for (auto it = free.begin(); it != free.end(); ++it) {
+        if (it->second < triCount) continue;
+        const uint32_t off = it->first, left = it->second - triCount;
+        free.erase(it);
+        if (left) free.emplace(off + triCount, left);
+        return off;
     }
+    if (triCursor_ + triCount > kMaxTriCapacity) return UINT32_MAX;
     if (!ensureTriBuffer(gpu, cmd, triCursor_ + triCount)) return UINT32_MAX;
     const uint32_t off = triCursor_;
     triCursor_ += triCount;
     return off;
+}
+
+void SceneRayWorld::releaseTriRange(SceneGpu& gpu, uint32_t offset, uint32_t count) {
+    if (count == 0) return;
+    gpu.device.defer([list = triFree_, offset, count] {
+        auto& free = list->ranges;
+        auto [it, _] = free.emplace(offset, count);
+        if (auto next = std::next(it); next != free.end() && it->first + it->second == next->first) {
+            it->second += next->second;
+            free.erase(next);
+        }
+        if (it != free.begin()) {
+            if (auto prev = std::prev(it); prev->first + prev->second == it->first) {
+                prev->second += it->second;
+                free.erase(it);
+            }
+        }
+    });
 }
 
 void SceneRayWorld::queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, uint32_t dstOffset,
@@ -322,6 +340,7 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     }
     if (it != staticBlas_.end()) {
         destroyAsDeferred(gpu, it->second.as, it->second.storage);
+        releaseTriRange(gpu, it->second.triOffset, it->second.triCount);
         staticBlas_.erase(it);
     }
 
@@ -329,6 +348,11 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     const uint32_t triCount = draw.indexCount / 3u;
     const uint32_t triOffset = allocTriRange(gpu, cmd, triCount);
     if (triOffset == UINT32_MAX) return nullptr;
+    // (Every return short of storing the entry gives its range back.)
+    struct RangeGuard {
+        SceneRayWorld* self; SceneGpu& gpu; uint32_t off, count; bool kept = false;
+        ~RangeGuard() { if (!kept) self->releaseTriRange(gpu, off, count); }
+    } guard{this, gpu, triOffset, triCount};
 
     const auto& rt = gpu.device.context().rt();
     VkDevice dev = gpu.device.device();
@@ -403,6 +427,7 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     entry.triOffset = triOffset;
     entry.triCount = triCount;
     entry.lastUsedFrame = frameIndex;
+    guard.kept = true;
 
     auto [ins, _] = staticBlas_.emplace(key, std::move(entry));
     return &ins->second;
@@ -425,6 +450,8 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateSkinnedBlas(SceneGpu& gpu, VkCo
     if (needCreate) {
         destroyAsDeferred(gpu, entry.as, entry.storage);
         gpu.allocator.destroyBuffer(entry.bakedVerts);
+        releaseTriRange(gpu, entry.triOffset, entry.triCount);
+        entry.triCount = 0;
         const VkBufferUsageFlags vbUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                            VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                                            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -538,6 +565,8 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateDynamicVertexBlas(SceneGpu& gpu
     if (needCreate) {
         destroyAsDeferred(gpu, entry.as, entry.storage);
         gpu.allocator.destroyBuffer(entry.bakedVerts);
+        releaseTriRange(gpu, entry.triOffset, entry.triCount);
+        entry.triCount = 0;
         entry.triOffset = allocTriRange(gpu, cmd, triCount);
         if (entry.triOffset == UINT32_MAX) return nullptr;
         entry.vertexCount = draw.vertexCount;
@@ -772,6 +801,7 @@ void SceneRayWorld::pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame) {
     for (auto it = staticBlas_.begin(); it != staticBlas_.end();) {
         if (currentFrame > it->second.lastUsedFrame + kMaxIdleFrames) {
             destroyAsDeferred(gpu, it->second.as, it->second.storage);
+            releaseTriRange(gpu, it->second.triOffset, it->second.triCount);
             it = staticBlas_.erase(it);
         } else {
             ++it;
@@ -781,6 +811,7 @@ void SceneRayWorld::pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame) {
         if (currentFrame > it->second.lastUsedFrame + kMaxIdleFrames) {
             destroyAsDeferred(gpu, it->second.as, it->second.storage);
             gpu.allocator.destroyBuffer(it->second.bakedVerts);
+            releaseTriRange(gpu, it->second.triOffset, it->second.triCount);
             it = dynamicBlas_.erase(it);
         } else {
             ++it;
