@@ -8,10 +8,12 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <system_error>
 #include <thread>
@@ -19,6 +21,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -190,6 +194,62 @@ std::string serialize(const GrantStoreData& data) {
 
 namespace {
 
+// Serializes read-modify-replace updates across both threads in this process
+// and concurrent bro processes (grants.json.lock / usage.json.lock).
+class ScopedStoreLock {
+public:
+    explicit ScopedStoreLock(const fs::path& target) : guard_(processMutex()) {
+        std::error_code ec;
+        fs::create_directories(target.parent_path(), ec);
+        const fs::path lockPath = target.parent_path() / u8path(u8str(target.filename()) + ".lock");
+#ifdef _WIN32
+        handle_ = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            OVERLAPPED ov{};
+            LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ov);
+        }
+#else
+        fd_ = ::open(lockPath.c_str(), O_CREAT | O_RDWR, 0600);
+        if (fd_ >= 0) {
+            while (::flock(fd_, LOCK_EX) != 0 && errno == EINTR) {}
+        }
+#endif
+    }
+
+    ~ScopedStoreLock() {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            OVERLAPPED ov{};
+            UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &ov);
+            CloseHandle(handle_);
+        }
+#else
+        if (fd_ >= 0) {
+            ::flock(fd_, LOCK_UN);
+            ::close(fd_);
+        }
+#endif
+    }
+
+    ScopedStoreLock(const ScopedStoreLock&) = delete;
+    ScopedStoreLock& operator=(const ScopedStoreLock&) = delete;
+
+private:
+    static std::mutex& processMutex() {
+        static std::mutex m;
+        return m;
+    }
+
+    std::lock_guard<std::mutex> guard_;
+#ifdef _WIN32
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    int fd_ = -1;
+#endif
+};
+
 // Written beside the file and renamed over it, so a reader in another bro
 // process sees the old file or the new one, never half of one.
 bool replaceFile(const fs::path& path, const std::string& text, std::string* error) {
@@ -200,7 +260,10 @@ bool replaceFile(const fs::path& path, const std::string& text, std::string* err
 #else
     const unsigned long pid = static_cast<unsigned long>(getpid());
 #endif
-    const fs::path tmp = path.parent_path() / u8path(u8str(path.filename()) + "." + std::to_string(pid) + ".tmp");
+    static std::atomic<uint64_t> s_tmpSeq{0};
+    const uint64_t seq = s_tmpSeq.fetch_add(1, std::memory_order_relaxed);
+    const fs::path tmp = path.parent_path() /
+                         u8path(u8str(path.filename()) + "." + std::to_string(pid) + "." + std::to_string(seq) + ".tmp");
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
@@ -233,9 +296,11 @@ bool replaceFile(const fs::path& path, const std::string& text, std::string* err
 }  // namespace
 
 bool updateGrantStore(const std::function<void(GrantStoreData&)>& change, std::string* error) {
+    const fs::path path = u8path(grantStorePath());
+    ScopedStoreLock lock(path);
     GrantStoreData data = loadGrantStore();
     change(data);
-    return replaceFile(u8path(grantStorePath()), serialize(data), error);
+    return replaceFile(path, serialize(data), error);
 }
 
 std::string grantUsagePath() { return u8str(u8path(grantStoreDir()) / "usage.json"); }
@@ -257,6 +322,8 @@ std::map<std::string, std::map<std::string, double>> loadGrantUsage() {
 }
 
 bool mergeGrantUsage(const std::string& identity, const std::map<std::string, double>& used, std::string* error) {
+    const fs::path path = u8path(grantUsagePath());
+    ScopedStoreLock lock(path);
     auto all = loadGrantUsage();
     auto& mine = all[identity];
     for (const auto& [cap, t] : used) mine[cap] = (std::max)(mine[cap], t);
@@ -268,7 +335,7 @@ bool mergeGrantUsage(const std::string& identity, const std::map<std::string, do
         j.endObject();
     }
     j.endObject();
-    return replaceFile(u8path(grantUsagePath()), j.str() + "\n", error);
+    return replaceFile(path, j.str() + "\n", error);
 }
 
 std::string appIdentityFor(const std::string& appDir) {

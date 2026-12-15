@@ -185,6 +185,7 @@ private:
     std::vector<std::string> writeRoots_, readRoots_, picked_, protected_;
     std::unordered_set<std::string> derived_;  // grantDerivedRead's, canonical files
     std::string storeFile_;  // the grant store, canonical (canonicalPath)
+    std::string usageFile_;  // the usage store, canonical (canonicalPath)
     std::string home_;
     std::string procSelf_;   // Linux: /proc/<pid>, this process's own
     // The store file as stamped just before it was last read: what

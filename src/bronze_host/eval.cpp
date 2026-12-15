@@ -1,5 +1,6 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
+#include "bronze_host/host_access.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_compartment.h"
@@ -307,18 +308,45 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     const std::string specifier = ev::toUtf8(specifierValue);
     const std::string referrer = referrerPath(referrerUrl);
 
-    // A path the compiler would look for beside the importer: a missing file
-    // is a load failure, named as one.
+    // A path the compiler would look for beside the importer (or an absolute
+    // path): check read permission BEFORE probing the filesystem so denied
+    // paths cannot act as an existence oracle or bypass the access gate.
     const bool relative = specifier.rfind("./", 0) == 0 || specifier.rfind("../", 0) == 0;
+    std::filesystem::path resolvedTarget;
+    bool hasFileTarget = false;
     if (relative && !referrer.empty()) {
-        std::error_code ec;
         const std::filesystem::path base = std::filesystem::path(std::u8string(referrer.begin(), referrer.end()))
                                                .parent_path();
-        const std::filesystem::path target =
+        resolvedTarget =
             (base / std::filesystem::path(std::u8string(specifier.begin(), specifier.end()))).lexically_normal();
-        if (!std::filesystem::is_regular_file(target, ec)) {
+        hasFileTarget = true;
+    } else if (!specifier.empty()) {
+        std::filesystem::path sp(std::u8string(specifier.begin(), specifier.end()));
+        if (sp.is_absolute()) {
+            // Virtual mount prefixes (e.g. /lib/...) resolve through assetMounts.
+            std::string mounted = s_activeEngine->assetMounts().resolve(specifier);
+            if (!mounted.empty()) {
+                resolvedTarget = std::filesystem::path(std::u8string(mounted.begin(), mounted.end())).lexically_normal();
+            } else {
+                resolvedTarget = sp.lexically_normal();
+            }
+            hasFileTarget = true;
+        }
+    }
+    if (hasFileTarget) {
+        const std::u8string targetU8 = resolvedTarget.u8string();
+        const std::string targetUtf8(targetU8.begin(), targetU8.end());
+        std::string asked;
+        const std::string refused = pathRefusal(targetUtf8, false, &asked);
+        if (!refused.empty()) {
+            ev::Persistent err(errorValue(refused));
+            ev::rejectPromise(promise.get(), err.get());
+            return promise.get();
+        }
+        std::error_code ec;
+        if (relative && !std::filesystem::is_regular_file(resolvedTarget, ec)) {
             ev::Persistent err(errorValue("import(): could not load module '" + specifier + "' from '" +
-                                          referrer + "' (no file " + target.generic_string() + ")"));
+                                          referrer + "' (no file " + resolvedTarget.generic_string() + ")"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }

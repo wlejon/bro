@@ -114,14 +114,6 @@ HostNodeState* nodeStateOf(Value v) {
         hostSweepTouch(st);
         return st;
     }
-    Value idVal = ev::getProperty(v, "__bro_node_id__");
-    if (ev::isNumber(idVal)) {
-        auto* customSt = reinterpret_cast<HostNodeState*>(static_cast<uintptr_t>(ev::toDouble(idVal)));
-        if (customSt && customSt->tag == kHostElementTag) {
-            hostSweepTouch(customSt);
-            return customSt;
-        }
-    }
     return nullptr;
 }
 
@@ -294,9 +286,8 @@ Value hostElementValue(dom::Element* el) {
     return v;
 }
 
-// A custom element's constructor result stands in for the handle, and it
-// reaches the entry through a plain `__bro_node_id__` number the collector
-// cannot count: such an entry is pinned until the sweep proves the object dead.
+// Record a wrapper built outside hostElementValue (canvas, upgraded custom
+// element). Every valid element wrapper is a branded nodeHostClass handle.
 void noteHostElementValue(dom::Element* el, Value v) {
     HostNodeState* st = stateFor(el);
     if (!st) return;

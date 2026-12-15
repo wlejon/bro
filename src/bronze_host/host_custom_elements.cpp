@@ -143,19 +143,12 @@ static ev::CallResult runCustomElementConstructor(dom::Element* el, const Custom
     s_activeCtor = nullptr;
     if (res.thrown) return res;
     if (ev::isObject(res.value)) {
-        // Rooted: setProperty and fromUtf8 allocate, and `res.value` is
-        // what the caller reads back afterwards.
+        // Rooted: setProperty allocates, and `res.value` is what the caller
+        // reads back afterwards.
         ev::Persistent customVal(res.value);
-        noteHostElementValue(el, customVal.get());
-        HostNodeState* st = hostNodeStateFor(el);
-        if (st) {
-            ev::setProperty(customVal.get(), "__bro_node_id__",
-                            ev::fromDouble(static_cast<double>(reinterpret_cast<uintptr_t>(st))));
+        if (hostElementOf(customVal.get()) == el) {
+            noteHostElementValue(el, customVal.get());
         }
-        ev::setProperty(customVal.get(), "nodeType", ev::fromDouble(1));
-        ev::Persistent tagName(ev::fromUtf8(el->domTagName()));
-        ev::setProperty(customVal.get(), "tagName", tagName.get());
-        ev::setProperty(customVal.get(), "nodeName", tagName.get());
         ev::setProperty(customVal.get(), kUpgradedMarker, ev::fromBool(true));
         res.value = customVal.get();
     }
@@ -306,21 +299,18 @@ Value constructCustomElementBase(Value newObject) {
     dom::Element* el = doc->createElement(tag);
     if (!el) return ev::throwError("new <custom element>: the document refused <" + tag + ">");
 
-    // The object `new` produced becomes this element's wrapper, so the two are
-    // one identity from here on: `document.querySelector(tag) === inst` once
-    // it is appended, and every Element member resolves through the node id.
-    HostNodeState* st = hostNodeStateFor(el);
-    noteHostElementValue(el, self.get());
-    if (st) {
-        ev::setProperty(self.get(), "__bro_node_id__",
-                        ev::fromDouble(static_cast<double>(reinterpret_cast<uintptr_t>(st))));
+    // Return a real branded HostClass element handle whose prototype is the
+    // derived class's prototype (from `newObject`), so `super()` binds `this`
+    // in the derived constructor to a genuine handle: `document.querySelector(tag)
+    // === inst`, realm-group checks apply, and GC counts the handle normally.
+    ev::Persistent derivedProto(ev::getPrototype(self.get()));
+    ev::Persistent wrapper(hostElementValue(el));
+    if (ev::isObject(wrapper.get()) && ev::isObject(derivedProto.get())) {
+        wrapper.set(ev::setPrototype(wrapper.get(), derivedProto.get()));
+        noteHostElementValue(el, wrapper.get());
     }
-    ev::setProperty(self.get(), "nodeType", ev::fromDouble(1));
-    ev::Persistent tagName(ev::fromUtf8(el->domTagName()));
-    ev::setProperty(self.get(), "tagName", tagName.get());
-    ev::setProperty(self.get(), "nodeName", tagName.get());
-    ev::setProperty(self.get(), kUpgradedMarker, ev::fromBool(true));
-    return self.get();
+    ev::setProperty(wrapper.get(), kUpgradedMarker, ev::fromBool(true));
+    return wrapper.get();
 }
 
 void installCustomElementsGlobals() {

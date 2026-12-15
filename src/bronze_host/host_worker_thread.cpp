@@ -1,6 +1,7 @@
 #include "bronze_host/host_worker_internal.h"
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_access.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
@@ -357,12 +358,13 @@ void WorkerInstance::threadFunc() {
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: " + url + ": " + err));
                 std::filesystem::path full(std::u8string(path.begin(), path.end()));
                 if (!full.is_absolute()) full = importBase / full;
+                const std::u8string u = full.u8string();
+                name.assign(u.begin(), u.end());
+                requirePathAccess(name, false);
                 std::ifstream ifs(full, std::ios::binary);
                 if (!ifs.is_open())
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: cannot load " + url));
                 code.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-                const std::u8string u = full.u8string();
-                name.assign(u.begin(), u.end());
             }
             scripts.emplace_back(std::move(name), std::move(code));
         }

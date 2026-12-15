@@ -355,8 +355,9 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     // directory also holds the config directories of apps without an id
     // (apps/<name>), which are theirs.
     storeFile_ = canonicalPath(grantStorePath());
+    usageFile_ = canonicalPath(grantUsagePath());
     addRoot(protected_, storeFile_);
-    addRoot(protected_, grantUsagePath());
+    addRoot(protected_, usageFile_);
     for (const std::string& root : installedAppRoots()) {
         addRoot(protected_, root);
         addRoot(protected_, u8str(u8path(root).parent_path() / "bin"));
@@ -571,7 +572,9 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
                 return appName_ + " may not read " + p + ": a process's memory is never an app's to read";
         }
         if (write) {
-            const bool storeSibling = !storeFile_.empty() && p.compare(0, storeFile_.size(), storeFile_) == 0;
+            const bool storeSibling =
+                (!storeFile_.empty() && p.compare(0, storeFile_.size(), storeFile_) == 0) ||
+                (!usageFile_.empty() && p.compare(0, usageFile_.size(), usageFile_) == 0);
             for (const std::string& r : protected_) {
                 // Within one, or above one (removing or renaming an ancestor
                 // takes it along).
