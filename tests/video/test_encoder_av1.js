@@ -55,7 +55,7 @@ const has = (bytes, s) => {
     try { enc = new VideoEncoder({ path: p, width: W, height: H, fps: FPS, codec: 'av1', bitrateKbps: 4000 }); } catch (e) { why = String(e.message || e); }
     if (!enc) {
         assert(/hardware/.test(why), 'no AV1 encoder is said to be about hardware: ' + why);
-        console.log('test_encoder_av1: no hardware AV1 encoder here, skipped (' + why + ')');
+        skipTest('test_encoder_av1: no hardware AV1 encoder here (' + why + ')');
     } else {
         assert(enc.codec === 'av1', 'codec av1');
         assert(enc.backend.length > 0, 'av1 backend named: ' + enc.backend);

@@ -14,7 +14,7 @@ if (!nn || nn.available === false || !bro.tensor || bro.tensor.available === fal
 } else {
     bro.tensor.init();   // before reading backend, or a pre-init probe answers "cpu"
     if (!bro.gpu.available || bro.tensor.backend === 'cpu') {
-        console.log('test_nn_gpu: no GPU backend (' + bro.gpu.backend + '), skipping');
+        skipTest('test_nn_gpu: no GPU backend (' + bro.gpu.backend + ')');
     } else {
         runGpuTests(nn, bro.tensor);
         console.log('test_nn_gpu: OK on ' + bro.tensor.backend);

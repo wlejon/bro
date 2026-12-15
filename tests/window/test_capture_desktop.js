@@ -46,7 +46,7 @@ let failure = null;
         r = await bro.window.captureScreen({});
     } catch (e) {
         assert(['ENOTSUP', 'EPERM'].includes(e.code), 'a refusal says why with a code: ' + e.code + ' ' + e.message);
-        console.log('test_capture_desktop: SKIP (no desktop to read: ' + e.code + ': ' + e.message + ')');
+        skipTest('test_capture_desktop: no desktop to read (' + e.code + ': ' + e.message + ')');
         return;
     }
     assert(displays.length > 0, 'a desktop that was read has displays');

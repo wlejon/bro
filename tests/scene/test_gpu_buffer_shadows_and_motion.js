@@ -11,7 +11,7 @@ flush();
 
 const scene = canvas.getContext('scene');
 if (!scene) {
-    console.log('SKIP: --no-gpu');
+    missingGpuContext('scene');
 } else {
     scene.setAmbient(0.10, 0.10, 0.12);
     scene.setCamera({
