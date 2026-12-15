@@ -27,8 +27,10 @@ void onInterrupt(void*) { util::pumpPageThread(util::PumpReason::Interrupt); }
 void watch(embed::HostInterrupt* target) {
     std::unique_lock<std::mutex> lock(g_mutex);
     while (!g_stop) {
-        // Booting, or, with the first frame up, between frames that pump.
-        const int interval = util::longestPumpGap().running ? util::kPumpIntervalMs : util::kStallPumpIntervalMs;
+        // Booting, or with the splash drawn from the pump; else, with the
+        // first frame up, between frames that pump.
+        const int interval = util::longestPumpGap().running || util::eagerPagePump() ? util::kPumpIntervalMs
+                                                                                     : util::kStallPumpIntervalMs;
         if (util::msSinceLastPagePump() >= interval) embed::requestHostInterrupt(target);
         g_cv.wait_for(lock, std::chrono::milliseconds(interval / 2));
     }

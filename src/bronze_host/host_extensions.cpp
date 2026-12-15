@@ -133,6 +133,17 @@ PackRegistry& registry() {
 
 engine::Engine* g_activeEngine = nullptr;
 
+// The packs the calling worker thread installed, in order (a pack's entry
+// lives in the registry, which never drops one).
+struct WorkerPack {
+    std::string name;
+    const PackExtension* ext;
+};
+std::vector<WorkerPack>& workerPacksInstalled() {
+    thread_local std::vector<WorkerPack> installed;
+    return installed;
+}
+
 std::atomic<void (*)()> g_pollNetFn{nullptr};
 std::atomic<void (*)()> g_releaseNetFn{nullptr};
 std::atomic<void (*)()> g_drainSteamFn{nullptr};
@@ -405,41 +416,64 @@ void installWorkerCoreAndPackApis() {
     installWorkerCoreComputeApis();
     installWorkerCoreWorldApis();
 
+    // The packs wait for the worker's first touch of one of their names
+    // (deferWorkerPacks, host_js_modules.cpp): loading a pack's library holds
+    // the loader's lock, which every other thread's throw and symbol lookup
+    // waits on, and a worker that loaded all of them at its start held it
+    // through the page's boot.
+    workerPacksInstalled().clear();
+    deferWorkerPacks();
+}
+
+std::vector<std::string> workerPacks() {
+    std::vector<std::string> out;
     for (const PackMeta& m : packCatalog()) {
-        if (!m.supportsWorker) continue;
-        if (!isPackAvailableForWorker(m.name)) continue;
-        if (const PackExtension* ext = ensurePackLoaded(m.name, /*attachEngine=*/false)) {
-            if (ext->installWorker) ext->installWorker();
-        }
+        if (m.supportsWorker && isPackAvailableForWorker(m.name)) out.emplace_back(m.name);
     }
+    return out;
+}
+
+std::vector<const char*> packPrereqs(std::string_view pack) {
+    const PackMeta* m = findPackMeta(pack);
+    return m ? m->prereqs : std::vector<const char*>{};
+}
+
+std::vector<const char*> workerPackNamespaces(std::string_view pack) {
+    const PackMeta* m = findPackMeta(pack);
+    return m ? m->workerNamespaces : std::vector<const char*>{};
+}
+
+bool installWorkerPack(std::string_view pack) {
+    auto& installed = workerPacksInstalled();
+    for (const WorkerPack& p : installed) {
+        if (p.name == pack) return true;
+    }
+    if (!isPackAvailableForWorker(pack)) return false;
+    // A pack's prerequisites first, as the catalog order installed them.
+    for (const char* prereq : packPrereqs(pack)) installWorkerPack(prereq);
+    const PackExtension* ext = ensurePackLoaded(pack, /*attachEngine=*/false);
+    if (!ext) return false;
+    installed.push_back({std::string(pack), ext});
+    if (ext->installWorker) ext->installWorker();
+    return true;
 }
 
 void tickWorkerCoreAndPackApis() {
     tickWorkerCoreMediaApis();
-    std::vector<void (*)()> ticks;
-    {
-        PackRegistry& r = registry();
-        std::lock_guard<std::mutex> lock(r.mu);
-        for (const auto& [name, ext] : r.loaded) {
-            if (ext.tickWorker && workerAllowsPackLocked(r, name)) {
-                ticks.push_back(ext.tickWorker);
-            }
-        }
+    // Only the packs this worker installed: their jobs are this thread's.
+    // (By index: a tick may run JS that installs another.)
+    auto& installed = workerPacksInstalled();
+    for (size_t i = 0; i < installed.size(); ++i) {
+        if (installed[i].ext->tickWorker) installed[i].ext->tickWorker();
     }
-    for (auto fn : ticks) fn();
 }
 
 void shutdownWorkerCoreAndPackApis() {
     std::vector<void (*)()> downs;
-    {
-        PackRegistry& r = registry();
-        std::lock_guard<std::mutex> lock(r.mu);
-        for (const auto& [name, ext] : r.loaded) {
-            if (ext.shutdownWorker && workerAllowsPackLocked(r, name)) {
-                downs.push_back(ext.shutdownWorker);
-            }
-        }
+    for (const WorkerPack& p : workerPacksInstalled()) {
+        if (p.ext->shutdownWorker) downs.push_back(p.ext->shutdownWorker);
     }
+    workerPacksInstalled().clear();
     for (auto fn : downs) fn();
     shutdownWorkerCoreMediaApis();
 }

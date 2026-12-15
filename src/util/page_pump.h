@@ -10,19 +10,19 @@
 ///
 /// The engine installs a pump (setPagePump): it lets the OS process the
 /// window's messages without dispatching them to the page (they stay queued
-/// for the next frame's poll), and, while the page boots, draws the page's
-/// markup as it stands. It never runs page script: no timers, no rAF, no
-/// input dispatch. Two things call it:
+/// for the next frame's poll), and draws the splash while it is up, or else,
+/// while the page boots, the page's markup as it stands. It never runs page
+/// script: no timers, no rAF, no input dispatch. Two things call it:
 ///
 ///   - waitPumping / runPumping: a native that blocks (a compile, a pipeline
-///     build, a GPU wait) does its work on another thread, or waits in steps,
-///     and pumps between them. The same code runs headless, where the pump
-///     only notes that it ran; off the page thread or with no pump installed
-///     the work runs inline.
+///     build, a GPU wait) does its work on another thread, or waits, and
+///     pumps whenever kPumpIntervalMs have passed since the last pump. The
+///     same code runs headless, where the pump only notes that it ran; off
+///     the page thread or with no pump installed the work runs inline.
 ///   - the script watchdog (bronze_host/script_pump.h): a stretch of script
 ///     longer than kPumpIntervalMs without a pump (kStallPumpIntervalMs once
-///     the first frame is up) is interrupted at its next loop backedge or
-///     call to pump (PumpReason::Interrupt).
+///     the first frame is up and the splash gone) is interrupted at its next
+///     loop backedge or call to pump (PumpReason::Interrupt).
 ///
 /// Every place the page thread let the OS in notes it (notePagePump), which
 /// gives the boot's longest gap between pumps, the stretch a window system
@@ -40,7 +40,10 @@ enum class PumpReason : unsigned char {
     Wait,       // a native waiting on CPU work (a compile): may draw
     GpuWait,    // a native waiting on the GPU: the OS's messages only (it
                 // holds frame resources a frame would recycle)
-    Interrupt,  // between two steps of a script: the OS's messages only
+    Interrupt,  // between two steps of a script: the OS's messages, and the
+                // splash while it is up (drawn within the frame slot held)
+    InFrame,    // inside a frame's GPU recording (a scene pass building a
+                // pipeline): as Interrupt, never a boot frame of the page
 };
 
 using PagePump = void (*)(PumpReason reason);
@@ -50,6 +53,24 @@ constexpr int kPumpIntervalMs = 16;
 /// How long a stretch of script goes before it is interrupted to pump once
 /// frames run, each of which pumps of itself.
 constexpr int kStallPumpIntervalMs = 250;
+
+/// While something is drawn from the pump (the splash), a stretch of script
+/// is interrupted every kPumpIntervalMs, frames running or not.
+void setEagerPagePump(bool eager);
+bool eagerPagePump();
+
+/// Held by a native a script called while it waits on the GPU for its own
+/// work (a kernel's dispatch or read), not inside the engine's frame
+/// machinery: its waits pump as an Interrupt (the splash may be drawn), and
+/// pump every kPumpIntervalMs across many short waits too.
+class ScriptGpuWait {
+public:
+    ScriptGpuWait();
+    ~ScriptGpuWait();
+    ScriptGpuWait(const ScriptGpuWait&) = delete;
+    ScriptGpuWait& operator=(const ScriptGpuWait&) = delete;
+};
+bool inScriptGpuWait();
 
 /// The calling thread is the page thread (the engine's, once at startup).
 void setPageThread();
@@ -75,8 +96,9 @@ bool inPagePump();
 /// Whether waits on this thread pump: the page thread with a pump installed.
 bool pumpsWhileWaiting();
 
-/// A point where the page thread let the OS process its messages.
-void notePagePump();
+/// A point where the page thread let the OS process its messages; `why`
+/// names it in the boot trace (util/boot_trace.h).
+void notePagePump(const char* why = "os");
 /// Milliseconds since the last noted pump.
 double msSinceLastPagePump();
 /// How many pumps have been noted.
@@ -93,7 +115,8 @@ void stopPumpWatch();
 PumpGap longestPumpGap();
 
 /// Wait for `ready(timeoutMs)` (true once the awaited work is done; it may
-/// block up to timeoutMs), pumping the page thread between steps.
+/// block up to timeoutMs), pumping the page thread each kPumpIntervalMs
+/// since the last pump.
 template <class Ready>
 void waitPumpingUntil(Ready&& ready, PumpReason reason = PumpReason::Wait) {
     if (!pumpsWhileWaiting()) {
@@ -101,7 +124,17 @@ void waitPumpingUntil(Ready&& ready, PumpReason reason = PumpReason::Wait) {
         }
         return;
     }
-    while (!ready(kPumpIntervalMs)) pumpPageThread(reason);
+    // Paced by the last pump, not by this wait: a run of short waits (one
+    // pipeline build after another, each done inside the interval) would
+    // otherwise never pump at all.
+    for (;;) {
+        const double since = msSinceLastPagePump();
+        if (since >= kPumpIntervalMs) {
+            pumpPageThread(reason);
+            continue;
+        }
+        if (ready(kPumpIntervalMs - static_cast<int>(since))) return;
+    }
 }
 
 template <class Future>
@@ -134,10 +167,10 @@ decltype(auto) waitPumping(const std::shared_future<T>& f, PumpReason reason = P
 /// waits do not pump. Exceptions reach the caller. `fn` must not need the
 /// page thread (script, its thread-locals) to finish.
 template <class Fn>
-auto runPumping(Fn&& fn) -> std::invoke_result_t<Fn&> {
+auto runPumping(Fn&& fn, PumpReason reason = PumpReason::Wait) -> std::invoke_result_t<Fn&> {
     if (!pumpsWhileWaiting() || inPagePump()) return fn();
     auto f = std::async(std::launch::async, [&fn]() -> std::invoke_result_t<Fn&> { return fn(); });
-    return waitPumping(f);
+    return waitPumping(f, reason);
 }
 
 }  // namespace bro::util

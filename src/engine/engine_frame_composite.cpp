@@ -21,6 +21,7 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
 #include "util/log.h"
+#include "util/boot_trace.h"
 #include "webgl/webgl2_context.h"
 
 #include "scene/scene_graph.h"
@@ -456,7 +457,10 @@ void Engine::presentNextFrame() {
 }
 
 bool Engine::presentCurrentFrame(bool mayHold) {
-    if (mayHold && holdUnchangedFrame()) return false;
+    if (mayHold && holdUnchangedFrame()) {
+        util::bootPresent("held");  // the window shows the last frame, unchanged
+        return false;
+    }
     FrameComposite& fc = *composite_;
     fc.invalidatePresented();
     if (presentDirectScanout()) {
@@ -474,6 +478,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
             LOG_ERROR("Engine: presenting the frame failed");
         } else {
             noteFramePresented();  // the first one logs the launch's time to it
+            util::bootPresent(presentWhat_);
             drmFlipFrame_ = frameNumber_;  // a KMS flip landing later belongs to this frame
             presented = true;
             if (remoteViewHost_ && !frameRemoteViews_.empty())
@@ -491,7 +496,8 @@ bool Engine::presentCurrentFrame(bool mayHold) {
     // The frame's GPU work is all submitted: the refinement held for the
     // gap before the next frame starts after it (VulkanCompute::
     // beginBackground).
-    if (vulkanContext_) vulkanContext_->compute().releaseBackground();
+    // (Not from inside a frame, whose own work is still to be submitted.)
+    if (vulkanContext_ && !nestedPresent_) vulkanContext_->compute().releaseBackground();
     return presented;
 }
 

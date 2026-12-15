@@ -67,7 +67,8 @@ void Engine::drawBootFrame() {
     int winW = 0, winH = 0;
     window_->getSize(winW, winH);
     if (winW > 0 && winH > 0 &&
-        (winW != viewportWidth_ || winH != viewportHeight_)) {
+        (pageResizePending_ || winW != viewportWidth_ || winH != viewportHeight_)) {
+        pageResizePending_ = false;
         handleResize(winW, winH);
     }
 
@@ -126,7 +127,9 @@ void Engine::drawBootFrame() {
     compositeLayers(appLayers, insetTop);
     compositeRemainingClientWindows();
     compositeLayers(systemLayers);
+    presentWhat_ = "boot";
     presentCurrentFrame();
+    presentWhat_ = "frame";
     releaseClientWindowFrames();
 }
 
@@ -137,20 +140,20 @@ void Engine::pumpCompileFrame(double progress) {
         util::notePagePump();
         return;
     }
-    if (splash_->splashVisible()) {
-        // The splash panel covers the window; it animates as it always has.
-        pumpSplashFrame(16.67);
-        util::notePagePump();
-        return;
-    }
     if (eventLoop_) {
         eventLoop_->pollEvents();
     } else {
         platform::pumpEvents();
     }
-    util::notePagePump();
+    util::notePagePump("compile");
     const double frameStart = util::currentTimeMs();
-    drawBootFrame();
+    if (splash_->splashVisible()) {
+        // The splash covers the window. A compile in the run loop is one a
+        // frame's script asked for, inside that frame.
+        presentBusySplash(/*advanceFrame=*/!running_);
+    } else {
+        drawBootFrame();
+    }
 
     // About one frame per display refresh; the compile is on another core.
     const double spent = util::currentTimeMs() - frameStart;
@@ -164,13 +167,31 @@ void Engine::pumpCompileFrame(double progress) {
 // frames deterministic. A window processes its messages, leaving the events
 // queued for the next frame's poll, and while the page boots (before the run
 // loop) a native's wait on CPU work draws the page as it stands. Script
-// interrupted mid-run draws nothing; nor does a GPU wait (a frame would
-// recycle the frame resources it waits to read), a wait inside a frame, or
-// one under the splash (whose frames run its own script).
+// interrupted mid-run draws nothing of the page; nor does a GPU wait (a frame
+// would recycle the frame resources it waits to read), or a wait inside a
+// frame.
+//
+// The splash, while it is up, is drawn from every pump but a GPU wait's, boot
+// or frames, script interrupted or not: it runs no script and dispatches
+// nothing, and draws within the GPU frame slot the busy stretch holds
+// (presentBusySplash), so a long stretch of script never leaves it standing
+// still. A GPU wait may be the engine's own, inside a present or a slot's
+// turn; a script's (a kernel's dispatch or read) pumps as Interrupt
+// (util::ScriptGpuWait).
 void Engine::pumpWhileBusy(util::PumpReason reason) {
     if (displayMode_ != DisplayMode::Windowed || !window_) return;
     platform::pumpEvents();
-    if (reason != util::PumpReason::Wait || running_ || splash_->splashVisible() || !renderer_) return;
+    if (!renderer_) return;
+    if (splash_->splashVisible()) {
+        if (reason != util::PumpReason::GpuWait) {
+            splash_->noteBusyInScript(reason == util::PumpReason::Interrupt);
+            presentBusySplash(/*advanceFrame=*/false);
+        }
+        return;
+    }
+    // (InFrame: inside a frame's recording, where a boot frame's new slot
+    // would recycle what the recording holds.)
+    if (reason != util::PumpReason::Wait || running_) return;
     static double s_lastDrawMs = 0.0;
     const double now = util::currentTimeMs();
     if (now - s_lastDrawMs < 16.0) return;

@@ -258,7 +258,16 @@
                             layout::DrawTraversal& traversal,
                             SystemDocument& doc,
                             int vpW, int vpH);
-    void renderSplashImmediate();
+    // The panels alone, presented (the splash); `advanceFrame` as presentBusySplash's.
+    void renderSplashImmediate(bool advanceFrame = true);
+    void syncBusyViewport();
+    double lastBusySplashMs_ = 0.0;
+    // A present from inside a frame (presentBusySplash): the frame's own GPU
+    // work is not all submitted, so the background stream is not let go.
+    bool nestedPresent_ = false;
+    // The window was resized while the page thread was busy: the page is laid
+    // out at the size at its next boot frame or run-loop frame.
+    bool pageResizePending_ = false;
     dom::Element* systemHitTest(SystemDocument& doc, float x, float y);
     bool systemHandleMouseDown(float x, float y, int button);
     bool systemHandleMouseUp(float x, float y, int button);
@@ -767,6 +776,9 @@ private:
     // window system paces without a present). True when held.
     bool holdUnchangedFrame();
     uint64_t heldFrame_ = 0;  // the last frame held (frameNumber_)
+    // What drew the frame presentCurrentFrame presents, for the boot trace
+    // (util/boot_trace.h): the splash's pump and a boot frame set it.
+    const char* presentWhat_ = "frame";
 
     // engine_idle.cpp: a window whose event loop can wait (SDL) holds an
     // unchanged frame only when nothing is about to change it (windowIdle),

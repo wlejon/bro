@@ -14,6 +14,7 @@
 #include "platform/window.h"
 #include "render/vulkan_presenter.h"
 #include "render/vulkan_swapchain.h"
+#include "util/boot_trace.h"
 #include "util/log.h"
 #include "util/time.h"
 
@@ -122,6 +123,16 @@ void Engine::traceFrameEnd() {
     // A KMS frame's flip fills in its vblank when it lands (drmFlipLanded),
     // usually before this, sometimes during the next frame.
     if (!r.presented && displayMode_ != DisplayMode::Drm && r.presentMs > 0.0) r.presented = 1;
+    // The boot trace has where a long frame's time went (util/boot_trace.h).
+    if (util::bootTraceOn() && r.endMs - r.startMs >= 100.0) {
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+                      "%.0f ms: events %.0f, control %.0f, misc %.0f, input %.0f, tick %.0f (js %.0f), layout %.0f, "
+                      "record %.0f, composite %.0f, present %.0f, pacing %.0f, gc %.0f",
+                      r.endMs - r.startMs, r.eventsMs, r.controlMs, r.miscMs, r.inputMs, r.tickMs, r.jsMs,
+                      r.layoutWaitMs, r.recordMs, r.compositeMs, r.presentMs, r.pacingWaitMs, r.gcMs);
+        util::bootMark("long frame", buf);
+    }
     frameTrace_->commit();
 }
 

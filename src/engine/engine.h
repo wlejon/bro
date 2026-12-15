@@ -463,6 +463,17 @@ public:
     SplashStatus& splash() { return *splash_; }
     const SplashStatus& splash() const { return *splash_; }
     void pumpSplashFrame(double dtMs = 16.67);
+    /// The splash alone, presented from inside a busy stretch of the page
+    /// thread (a compile, a native's wait, script interrupted; system_panels.cpp):
+    /// no script runs and no event is dispatched. `advanceFrame`: the frame
+    /// begins a GPU frame slot, which only a pump with nothing of a frame in
+    /// hand may do; otherwise it draws within the slot the interrupted frame
+    /// holds. Throttled to one a display refresh.
+    void presentBusySplash(bool advanceFrame);
+    /// The app's name as the window shows it while the page has no title.
+    const std::string& appTitle() const;
+    /// The run loop is running (frames, not the boot).
+    bool runLoopRunning() const;
     void pumpEventsOnly();
     /// Off-thread page compile (engine_compile_frame.cpp, docs/compile-progress.md):
     /// one live frame, and the `bro-compiling` / `--bro-compile-progress` state on <html>.

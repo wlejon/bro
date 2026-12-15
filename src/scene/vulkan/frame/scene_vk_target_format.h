@@ -34,6 +34,13 @@ namespace pipeline_async {
 void setAsync(bool on);
 /// setAsync's policy, unless a Hold is open on this thread.
 bool async();
+/// Nothing the scene draws is seen: the window is covered (the engine's
+/// splash). Every pipeline a PipelineVariants builds is then built off the
+/// frame thread, the ones a frame otherwise waits for (the deferred light's)
+/// too, as long as async() holds: a frame under the cover that draws them
+/// unlit is not seen, and the cover stays until they are in.
+void setCovered(bool on);
+bool covered();
 /// A render whose pixels are read back (SceneGraph::renderForRead, a
 /// script's captureFrame) or kept for good (a reflection probe's capture)
 /// holds everything it draws, in a window as in headless: while one is open
@@ -153,7 +160,7 @@ public:
         pipeline_async::Capture capture;
         pipeline_async::Capture*& cur = pipeline_async::current();
         pipeline_async::Capture* prev = cur;
-        if (async) cur = &capture;
+        if (async || pipeline_async::covered()) cur = &capture;
         VkPipeline p = build();
         cur = prev;
         if (capture.used) {

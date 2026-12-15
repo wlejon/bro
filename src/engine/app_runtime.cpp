@@ -5,6 +5,7 @@
 #include "platform/desktop_single_instance.h"
 #include "platform/window_system.h"
 #include "render/svg_image.h"
+#include "util/boot_trace.h"
 #include "util/exe_dir.h"
 #include "util/log.h"
 #include "util/page_pump.h"
@@ -237,7 +238,7 @@ double sinceStartMs() {
 
 void noteDocumentLoaded() {
     double expected = -1.0;
-    gLoadedMs.compare_exchange_strong(expected, sinceStartMs());
+    if (gLoadedMs.compare_exchange_strong(expected, sinceStartMs())) util::bootMark("document loaded");
 }
 
 void noteFramePresented() {
@@ -249,6 +250,7 @@ void noteFramePresented() {
     if (!gFirstFrameMs.compare_exchange_strong(expected, ms)) return;
     const std::string& id = info().id;
     util::stopPumpWatch();
+    util::bootMark("first frame");
     const util::PumpGap gap = util::longestPumpGap();
     LOG_INFO("app %s: first frame %.0f ms after start (page loaded at %.0f ms); longest stretch without pumping "
              "events %.0f ms, ending %.0f ms after the window",

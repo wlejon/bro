@@ -88,12 +88,14 @@ public:
 
     bool write(size_t offset, const void* data, size_t n, std::string* err) override {
         if (lost(*device_, err)) return false;
+        util::ScriptGpuWait scriptWait;  // (a script's call: its waits may draw the splash)
         if (device_->context()->compute().write(*buffer_, offset, data, n)) return true;
         if (err) *err = isDeviceLost(*device_->context()) ? kDeviceLostError : "the GPU buffer write failed";
         return false;
     }
     bool read(size_t offset, void* out, size_t n, std::string* err) override {
         if (lost(*device_, err)) return false;
+        util::ScriptGpuWait scriptWait;
         if (device_->context()->compute().read(*buffer_, offset, out, n)) return true;
         if (err) *err = isDeviceLost(*device_->context()) ? kDeviceLostError : "the GPU buffer read failed";
         return false;
@@ -284,6 +286,7 @@ public:
     bool endBatch(std::string* err) override {
         if (batchDepth_ > 0) --batchDepth_;
         if (lost(*device_, err)) return false;
+        util::ScriptGpuWait scriptWait;
         if (batchDepth_ == 0) {
             device_->context()->compute().flush();
         }
@@ -468,6 +471,7 @@ public:
 
             bool execute(bool flushBatch, std::string* err) override {
                 if (lost(*device_, err)) return false;
+                util::ScriptGpuWait scriptWait;
                 for (auto& ps : steps_) {
                     if (ps.kind == brokernel::api::GpuGraphStep::Kind::Write) continue;
                     Program& p = *ps.program;
@@ -548,6 +552,7 @@ private:
     bool run(brokernel::api::GpuProgram& program, const brokernel::CompiledKernel& kernel,
              const brokernel::GpuLaunch& launch, const render::ComputeBuffer* counts, size_t offset,
              std::string* err) {
+        util::ScriptGpuWait scriptWait;
         {
             bool sawTensorVk = false;
             bool sawEngineVk = false;

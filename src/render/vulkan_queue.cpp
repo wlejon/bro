@@ -570,10 +570,15 @@ bool VulkanQueue::wait(uint64_t ticket, uint64_t timeoutNs) {
     VkResult res;
     if (timeoutNs == UINT64_MAX && util::pumpsWhileWaiting()) {
         // The page thread: waited in steps, the window's messages let in
-        // between them (util/page_pump.h; a GPU wait draws nothing).
+        // between them (util/page_pump.h; a GPU wait draws nothing of the
+        // page). A script's own wait (a kernel's dispatch or read) may draw
+        // the splash, and many short ones in a row pump too.
         constexpr uint64_t kStepNs = uint64_t{util::kPumpIntervalMs} * 1'000'000;
+        const bool script = util::inScriptGpuWait();
+        const util::PumpReason reason = script ? util::PumpReason::Interrupt : util::PumpReason::GpuWait;
+        if (script && util::msSinceLastPagePump() >= util::kPumpIntervalMs) util::pumpPageThread(reason);
         while ((res = vkWaitSemaphores(device_, &info, kStepNs)) == VK_TIMEOUT && !isDeviceLost()) {
-            util::pumpPageThread(util::PumpReason::GpuWait);
+            util::pumpPageThread(reason);
         }
     } else {
         res = vkWaitSemaphores(device_, &info, timeoutNs);

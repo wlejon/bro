@@ -3,6 +3,7 @@
 #include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "util/log.h"
+#include "util/page_pump.h"
 
 #include <atomic>
 #include <cassert>
@@ -288,6 +289,11 @@ thread_local int t_holds = 0;
 }
 void setAsync(bool on) { s_async.store(on, std::memory_order_relaxed); }
 bool async() { return t_holds == 0 && s_async.load(std::memory_order_relaxed); }
+namespace {
+std::atomic<bool> s_covered{false};
+}
+void setCovered(bool on) { s_covered.store(on, std::memory_order_relaxed); }
+bool covered() { return async() && s_covered.load(std::memory_order_relaxed); }
 Hold::Hold() { ++t_holds; }
 Hold::~Hold() { --t_holds; }
 Capture*& current() {
@@ -411,8 +417,15 @@ VkPipeline SceneVkPipelineBuilder::build(VkDevice device, VkPipelineLayout layou
 
     VkPipeline pipeline = VK_NULL_HANDLE;
     const double t0 = stalls::nowMs();
-    VkResult res = vkCreateGraphicsPipelines(device, render::VulkanPipelineCache::forDevice(device), 1,
+    // Built by the frame (no Capture): on the page thread, made on another
+    // while the page thread pumps (a cold build is tens of ms, and the
+    // driver's cache lock may hold it behind builds on other threads).
+    VkResult res = util::runPumping(
+        [&] {
+            return vkCreateGraphicsPipelines(device, render::VulkanPipelineCache::forDevice(device), 1,
                                              &pipelineInfo, nullptr, &pipeline);
+        },
+        util::PumpReason::InFrame);
     const double ms = stalls::nowMs() - t0;
     stalls::notePipeline(ms);
     pipeline_async::notePipelineBuilt(ms);
@@ -445,8 +458,12 @@ VkPipeline createComputePipeline(VkDevice device, VkShaderModule module, VkPipel
     ci.flags = render::pipelineStatsFlags();
     VkPipeline pipeline = VK_NULL_HANDLE;
     const double t0 = stalls::nowMs();
-    const VkResult res =
-        vkCreateComputePipelines(device, render::VulkanPipelineCache::forDevice(device), 1, &ci, nullptr, &pipeline);
+    const VkResult res = util::runPumping(
+        [&] {
+            return vkCreateComputePipelines(device, render::VulkanPipelineCache::forDevice(device), 1, &ci, nullptr,
+                                            &pipeline);
+        },
+        util::PumpReason::InFrame);
     stalls::notePipeline(stalls::nowMs() - t0);
     pipeline_async::notePipelineBuilt(stalls::nowMs() - t0);
     if (res != VK_SUCCESS) {

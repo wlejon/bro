@@ -26,6 +26,7 @@
 #include "engine/terminal_layers.h"
 #include "dom/event_dispatch.h"
 #include "util/asset_path.h"
+#include "util/boot_trace.h"
 #include "util/exe_dir.h"
 #include "util/model_dirs.h"
 #include "util/subresource_access.h"
@@ -523,6 +524,7 @@ void Engine::construct(const EngineConfig& config) {
     // the page thread goes without letting the OS in is what a window system
     // judges (util/page_pump.h; logged with "first frame").
     util::startPumpWatch();
+    util::bootMark("window");
     util::notePagePump();
     if (displayMode_ != DisplayMode::Server) bronze_host::startScriptPumpWatchdog();
     // A window whose page thread stops for good is reported and ended.
@@ -583,6 +585,7 @@ void Engine::construct(const EngineConfig& config) {
             renderer_ = std::move(skia);
             gpuMs += util::currentTimeMs() - gpuStart;
             gpuReadyAt = sinceStartMs();
+            util::bootMark("gpu ready");
         }
     }
     if ((displayMode_ == DisplayMode::Headless && !config.noGpu) || displayMode_ == DisplayMode::Windowed) {
@@ -816,6 +819,7 @@ void Engine::initAppRealm() {
                                  static_cast<float>(contentHeight()), *textMetrics_);
         updateDocumentHeight();
         if (aotBuildDir_.empty()) iframes_->sync();
+        util::bootMark("page laid out");
         a11yBridge_ = std::make_unique<a11y::AccessibilityBridge>();
         void* a11yNativeWin = nullptr;
 #if defined(_WIN32)

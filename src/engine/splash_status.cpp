@@ -5,13 +5,20 @@
 // the same lines bro.building() gives a page.
 
 #include "engine/splash_status.h"
+#include "engine/app_runtime.h"
 #include "engine/engine.h"
 
 #include "bronze_host/bronze_host.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "scene/vulkan/frame/scene_vk_target_format.h"
+#include "util/boot_trace.h"
+#include "util/page_pump.h"
+#include "util/time.h"
 
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -19,14 +26,37 @@ namespace bro::engine {
 
 namespace {
 
-std::string workText(bool compiling, double compileProgress) {
+// The least the splash shows for, so a warm launch does not flash it.
+constexpr double kMinDisplayMs = 700.0;
+// Past the compile, the splash waits for frames to come steadily and for the
+// work the first frames asked for, at most this long; what is left then shows
+// in the status panel.
+constexpr double kWaitCapMs = 20000.0;
+// A frame that begins within this of the last one is steady, and steady
+// frames for this long are frames coming steadily: an app's boot goes on
+// over its first frames, often with a breath between its long steps.
+constexpr double kSteadyFrameMs = 150.0;
+constexpr double kSteadyForMs = 750.0;
+// The splash's fade (splash.html, html[bro-dismiss]) and a margin.
+constexpr double kDismissFadeMs = 450.0;
+// A stretch of script longer than this is said on the splash, with its time.
+constexpr double kBusyShownMs = 400.0;
+
+// The code cache's native modules are for the next launch: nothing of this one
+// waits on them, so the splash neither says nor waits for them.
+bool forNextLaunch(const std::string& line) { return line.rfind("building native code", 0) == 0; }
+
+std::vector<std::string> buildingLines(bool forSplash) {
     std::vector<std::string> lines;
-    if (compiling && compileProgress >= 0.0)
-        lines.push_back("compiling scripts " + std::to_string(static_cast<int>(std::lround(compileProgress * 100.0))) + "%");
     bronze_host::buildingWork(lines);
+    if (forSplash) std::erase_if(lines, forNextLaunch);
+    return lines;
+}
+
+std::string join(const std::vector<std::string>& lines, const char* sep) {
     std::string out;
     for (const std::string& s : lines) {
-        if (!out.empty()) out += "   ";
+        if (!out.empty()) out += sep;
         out += s;
     }
     return out;
@@ -38,14 +68,20 @@ SystemDocument* findGroup(std::vector<SystemDocument>& docs, const char* group) 
     return nullptr;
 }
 
-// Writes `text` into the panel's #bro-work, when it changed.
-void writeWork(SystemDocument* doc, std::string& last, const std::string& text) {
+// Writes `text` into the panel's element `id`, when it changed.
+void writeText(SystemDocument* doc, const char* id, std::string& last, const std::string& text) {
     if (!doc || !doc->document || last == text) return;
-    dom::Element* el = doc->document->getElementById("bro-work");
+    dom::Element* el = doc->document->getElementById(id);
     if (!el) return;
     el->setTextContent(text);
     doc->document->markDirty();
     last = text;
+}
+
+std::string seconds(double ms) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f s", ms / 1000.0);
+    return buf;
 }
 
 }  // namespace
@@ -58,16 +94,54 @@ void SplashStatus::configure(bool splashEnabled, bool statusEnabled) {
 }
 
 void SplashStatus::showSplash(double nowMs) {
+    util::bootMark("splash shown");
     splashVisible_ = true;
     dismissTriggered_ = false;
     readyMs_ = -1.0;
     startMs_ = nowMs;
+    steadySinceMs_ = -1.0;
+    lastFrameMs_ = -1.0;
+    phaseText_.clear();
+    busyText_.clear();
+    workText_.clear();
+    elapsedText_.clear();
+    appText_.clear();
+    progressText_.clear();
+    // A splash shown again (a reload) starts without the last one's fade.
+    if (SystemDocument* splash = findGroup(engine_.systemPanels().docs(), "splash");
+        splash && splash->document && splash->document->documentElement()) {
+        splash->document->documentElement()->removeAttribute("bro-dismiss");
+        splash->document->markDirty();
+    }
+    util::setEagerPagePump(true);
+    // Under the splash nothing of the scene is seen: no frame waits for a
+    // pipeline (the splash waits for them instead).
+    scene::vk::pipeline_async::setCovered(true);
 }
 
 void SplashStatus::dismissSplash() {
     if (!splashVisible_) return;
+    util::bootMark("splash gone");
     splashVisible_ = false;
+    util::setEagerPagePump(false);
+    scene::vk::pipeline_async::setCovered(false);
     engine_.systemPanels().markDirty();
+}
+
+void SplashStatus::noteScript(Script what, const std::string& filename) {
+    script_ = what;
+    anyScript_ = true;
+    scriptName_ = std::filesystem::path(filename).filename().string();
+    scriptSinceMs_ = util::currentTimeMs();
+}
+
+void SplashStatus::noteFrame(double nowMs) {
+    if (lastFrameMs_ < 0.0 || nowMs - lastFrameMs_ > kSteadyFrameMs) steadySinceMs_ = nowMs;
+    lastFrameMs_ = nowMs;
+}
+
+bool SplashStatus::framesFlowing() const {
+    return steadySinceMs_ >= 0.0 && lastFrameMs_ - steadySinceMs_ >= kSteadyForMs;
 }
 
 bool SplashStatus::backgroundWorkPending() {
@@ -81,51 +155,126 @@ void SplashStatus::tick(double nowMs) {
     tickSplash(nowMs);
 }
 
+void SplashStatus::tickText(double nowMs) {
+    if (splashVisible_) writeSplash(nowMs);
+}
+
+// What the splash says: what the boot is doing (its phase), how far when that
+// is known (the compile's estimate, as --bro-progress on <html>), how long a
+// stretch of script has run when that is long, what is building, and the time
+// since the launch, which moves while anything at all does.
+void SplashStatus::writeSplash(double nowMs) {
+    SystemDocument* doc = findGroup(engine_.systemPanels().docs(), "splash");
+    if (!doc || !doc->document) return;
+    const std::vector<std::string> lines = buildingLines(/*forSplash=*/true);
+    const bool running = engine_.runLoopRunning();
+    // A frame long under way: the run loop is in its script or its own work.
+    const bool longFrame = running && lastFrameMs_ >= 0.0 && nowMs - lastFrameMs_ >= kBusyShownMs;
+
+    std::string phase;
+    if (appCompiling_) {
+        phase = scriptName_.empty() ? "compiling scripts" : "compiling " + scriptName_;
+    } else if (anyScript_ && script_ == Script::Running) {
+        phase = "running " + scriptName_;
+    } else if (longFrame && busyInScript_) {
+        phase = "running scripts";
+    } else if (running && !lines.empty()) {
+        phase = "building graphics";
+    } else if (running) {
+        phase = dismissTriggered_ ? "ready" : "setting up";
+    } else {
+        phase = "starting";
+    }
+
+    // A stretch of script, the page's top level or a frame's, said with its
+    // length once it is long: the window is answering, and this is why it
+    // shows no more yet.
+    std::string busy;
+    const double since = running ? lastFrameMs_ : (script_ == Script::Running ? scriptSinceMs_ : -1.0);
+    if (!appCompiling_ && since >= 0.0 && nowMs - since >= kBusyShownMs)
+        busy = (running && !busyInScript_ ? "frame busy " : "script running ") + seconds(nowMs - since);
+
+    std::string progress;
+    if (appCompiling_ && compileProgress_ >= 0.0) {
+        char text[16];
+        std::snprintf(text, sizeof(text), "%.3f", compileProgress_);
+        progress = text;
+        phase += " " + std::to_string(static_cast<int>(std::lround(compileProgress_ * 100.0))) + "%";
+    }
+
+    writeText(doc, "bro-app", appText_, engine_.appTitle());
+    writeText(doc, "bro-phase", phaseText_, phase);
+    writeText(doc, "bro-busy", busyText_, busy);
+    writeText(doc, "bro-work", workText_, join(lines, "\n"));
+    writeText(doc, "bro-elapsed", elapsedText_, seconds(sinceStartMs()));
+    if (progress != progressText_) {
+        if (dom::Element* root = doc->document->documentElement()) {
+            if (progress.empty()) {
+                root->removeAttribute("bro-progress");
+                root->style().removeProperty("--bro-progress");
+            } else {
+                root->setAttribute("bro-progress", "");
+                root->style().setProperty("--bro-progress", progress);
+            }
+            doc->document->markDirty();
+        }
+        progressText_ = progress;
+    }
+    // The boot trace has what the splash said: its phase and work, not the
+    // clock ticking.
+    static std::string s_traced;
+    const std::string traced = phase + (lines.empty() ? "" : " | " + join(lines, ", "));
+    if (traced != s_traced) {
+        s_traced = traced;
+        util::bootMark("splash", traced);
+    }
+}
+
 void SplashStatus::tickSplash(double nowMs) {
     std::vector<SystemDocument>& docs = engine_.systemPanels().docs();
     SystemDocument* splash = findGroup(docs, "splash");
     if (!splashVisible_) {
-        // A hidden splash animates nothing. Its rAF loop ends itself once its
-        // own dismiss fade finishes, but an app with "splash": false never
-        // shows it, and a fade cut short by the timeout below never finishes:
-        // either way the loop would run every frame forever, and a pending
-        // frame callback keeps the window from ever idling.
+        // A hidden splash animates nothing. An app's own splash page with a
+        // rAF loop ends it itself once its own dismiss fade finishes, but an
+        // app with "splash": false never shows it, and a fade cut short by the
+        // timeout below never finishes: either way the loop would run every
+        // frame forever, and a pending frame callback keeps the window from
+        // ever idling.
         if (splash && splash->document)
             bronze_host::clearHostAnimationFramesForDocument(splash->document.get());
         return;
     }
-    constexpr double kMinDisplayMs = 1800.0;
-    // Past its minimum and the page's compile, the splash waits for the
-    // scene's pipelines asked for so far (what the first frames asked for),
-    // at most this long; what is left then shows in the status panel.
-    constexpr double kShaderWaitCapMs = 4000.0;
     const double elapsed = nowMs - startMs_;
     bool ready = false;
-    if (!appCompiling_ && elapsed >= kMinDisplayMs && !dismissTriggered_) {
-        if (readyMs_ < 0.0) readyMs_ = nowMs;
-        ready = !backgroundWorkPending() || nowMs - readyMs_ >= kShaderWaitCapMs;
+    if (!appCompiling_ && elapsed >= kMinDisplayMs && !dismissTriggered_ && engine_.runLoopRunning()) {
+        if (readyMs_ < 0.0) {
+            readyMs_ = nowMs;
+            util::bootMark("splash may go", "once frames come steadily and nothing is building");
+        }
+        const bool settled = framesFlowing() && buildingLines(/*forSplash=*/true).empty();
+        ready = settled || nowMs - readyMs_ >= kWaitCapMs;
     }
     if (ready) {
+        util::bootMark("splash dismiss", framesFlowing() ? "" : "waited its longest");
         dismissTriggered_ = true;
         dismissStartMs_ = nowMs;
-        if (splash && splash->document) bronze_host::triggerSplashDismiss(splash->document.get());
-    }
-    if (!appCompiling_ && dismissTriggered_) {
-        constexpr double kDismissFadeTimeoutMs = 1500.0;
-        if (nowMs - dismissStartMs_ >= kDismissFadeTimeoutMs) {
-            splashVisible_ = false;
-            engine_.systemPanels().markDirty();
+        if (splash && splash->document) {
+            if (dom::Element* root = splash->document->documentElement()) {
+                root->setAttribute("bro-dismiss", "");
+                splash->document->markDirty();
+            }
+            // An app's own splash page may run its own fade, and dismiss
+            // itself through __bro.splash.dismiss() when it is done.
+            bronze_host::triggerSplashDismiss(splash->document.get());
         }
     }
+    if (dismissTriggered_ && nowMs - dismissStartMs_ >= kDismissFadeMs) dismissSplash();
+    if (splashVisible_) writeSplash(nowMs);
 }
 
 void SplashStatus::tickWorkStatus(double nowMs) {
+    if (splashVisible_ || !statusEnabled_) return;
     std::vector<SystemDocument>& docs = engine_.systemPanels().docs();
-    if (splashVisible_) {
-        writeWork(findGroup(docs, "splash"), splashWorkText_, workText(appCompiling_, compileProgress_));
-        return;
-    }
-    if (!statusEnabled_) return;
 
     // Work that lasts a moment (a pipeline or two made as a view turns) shows
     // nothing; work still under way as the splash goes shows at once.
@@ -151,7 +300,9 @@ void SplashStatus::tickWorkStatus(double nowMs) {
     dom::Element* root = status && status->document ? status->document->documentElement() : nullptr;
     if (!root) return;
     if (busy) {
-        writeWork(status, statusWorkText_, workText(false, -1.0));
+        const std::string text = join(buildingLines(/*forSplash=*/false), "   ");
+        if (text != statusWorkText_) util::bootMark("status", text);
+        writeText(status, "bro-work", statusWorkText_, text);
         if (!statusBusy_) {
             root->setAttribute("bro-busy", "");
             status->document->markDirty();

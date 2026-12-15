@@ -36,15 +36,33 @@ and the kernels' CPU builds, and builds the scripts' native code for the next
 launch. That work is shown, for every app, with no code of its own
 (`SplashStatus`, `src/engine/splash_status.h`):
 
-- **The splash** shows a line under its dots of what is still being made:
-  `compiling scripts 42%` while the page's script compiles (the same estimate
-  as `--bro-compile-progress`, docs/compile-progress.md), then what
-  `bro.building()` lists (`compiling shaders 2`, `building pipelines 3`,
-  `building CPU kernels 1`, ...; docs/compile-progress.md "What is
-  building"). The engine writes it into the panel's `#bro-work` element each
-  frame; it is empty when nothing is pending.
-- **Dismissal** waits, past the splash's minimum (1.8 s) and the page's compile,
-  for that work. It waits at most 4 s for it and dismisses then regardless.
+- **The splash** is drawn from the first moment the GPU is up, and keeps
+  drawing through every busy stretch (a compile, a long run of the page's
+  script, a frame building its pipelines; docs/compile-progress.md "The
+  splash during a busy stretch"), at the window's current size. The engine
+  writes what it says into the panel's elements, which `system/splash.html`
+  lays out (it has no script of its own):
+
+  | Element | What the engine writes |
+  |---|---|
+  | `#bro-app` | the app's title |
+  | `#bro-phase` | what the boot is doing: `starting`, `compiling main.js 42%`, `running main.js`, `running scripts`, `building graphics`, `setting up`, `ready` |
+  | `#bro-busy` | how long the current stretch has run, once it passes 0.4 s: `script running 3.2 s`, or `frame busy 1.1 s` when the frame is in the engine's own work |
+  | `#bro-work` | what `bro.building()` lists, one line each (`compiling shaders 2`, `building pipelines 3`, ...; docs/compile-progress.md "What is building"), except `building native code`, which is for the next launch |
+  | `#bro-elapsed` | the time since launch |
+  | `bro-progress` attribute and `--bro-progress` on `<html>` | the compile's estimate, 0 to 1, while the page's script compiles |
+  | `bro-dismiss` attribute on `<html>` | set when the splash starts to go; the page fades out on it |
+- **Dismissal** waits for all of: 0.7 s on screen, the page's compile done,
+  the run loop running, and then frames coming steadily (each within 150 ms of
+  the last, for 0.75 s) with nothing in `#bro-work`. An app whose first frames
+  each run seconds of script keeps the splash over them, drawn and moving,
+  where the app's own loading screen would stand still. It waits at most
+  20 s, counted from the first frame boundary after the first three hold (a
+  frame that runs for seconds starts the count late), then goes regardless.
+  Going, it sets `bro-dismiss` (the stock page fades out on it), calls
+  `window.__onDismiss` on the panel, and hides the panel 0.45 s later. An
+  app's own `system/splash.html` with a fade of its own may hide it sooner by
+  calling `__bro.splash.dismiss()`.
 - **After the splash**, while anything is still building for
   more than a moment (250 ms), the status panel shows the same line in a small
   box in the bottom-right corner (`pointer-events: none`). The engine sets
@@ -78,7 +96,7 @@ A panel's script can define any of these on `window`; the engine calls them when
 | `window.__onResize` | The viewport or window size changes |
 | `window.__onMenuChanged` | The menu tree is mutated (via `bro.menu.*` from app JS) |
 | `window.__onInspectorChanged` | Inspector state changes (selection, dock, size, picker mode) |
-| `window.__onDismiss` | Sent to the splash panel when the engine decides it's time to swirl away |
+| `window.__onDismiss` | Sent to the splash panel when the engine starts to dismiss it (with `bro-dismiss` set on its `<html>`) |
 | `window.__onPanelsReady` | Fired once, when this panel has been built. Every panel is listed from startup, so the panel list it reads is complete (used by `nav.html` to build tabs; a settings tab is built when it is first shown) |
 
 ## `<script src>` support
@@ -146,7 +164,7 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 
 | Function | Description |
 |---|---|
-| `__bro.splash.dismiss()` | Called by `splash.html` once its swirl-away animation finishes; hides the splash panel |
+| `__bro.splash.dismiss()` | Hides the splash panel now. The stock `splash.html` never calls it (the engine hides it 0.45 s after `bro-dismiss`); an app's own splash page may, when its fade ends sooner |
 
 ### `__bro.inspector`
 

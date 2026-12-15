@@ -9,6 +9,7 @@
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "util/log.h"
+#include "util/page_pump.h"
 
 #include <atomic>
 
@@ -74,6 +75,11 @@ bool SceneFrameGraph::setup(SceneGpu& gpu) {
             return false;
         }
         pass->markSetupDone(true);
+        // A cold setup compiles each pass's stages in turn (~10-20 ms each,
+        // over 100 ms in all): the page thread pumps between passes, as it
+        // does in a compile's wait (util/page_pump.h), so a window stays
+        // answering and its splash moving.
+        if (util::msSinceLastPagePump() >= util::kPumpIntervalMs) util::pumpPageThread(util::PumpReason::InFrame);
     }
     return true;
 }

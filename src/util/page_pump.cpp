@@ -1,6 +1,7 @@
 // Keeping the page thread answering while it is busy (page_pump.h).
 
 #include "util/page_pump.h"
+#include "util/boot_trace.h"
 
 #include <atomic>
 #include <mutex>
@@ -70,8 +71,20 @@ bool onPageThread() { return g_pageThread.load(std::memory_order_relaxed) == std
 
 void setPagePump(PagePump pump) { g_pump.store(pump, std::memory_order_release); }
 
-bool inPagePump() { return t_inPump; }
+namespace {
+std::atomic<bool> g_eager{false};
+}
+void setEagerPagePump(bool eager) { g_eager.store(eager, std::memory_order_relaxed); }
+bool eagerPagePump() { return g_eager.load(std::memory_order_relaxed); }
 
+namespace {
+thread_local int t_scriptGpuWaits = 0;
+}
+ScriptGpuWait::ScriptGpuWait() { ++t_scriptGpuWaits; }
+ScriptGpuWait::~ScriptGpuWait() { --t_scriptGpuWaits; }
+bool inScriptGpuWait() { return t_scriptGpuWaits > 0; }
+
+bool inPagePump() { return t_inPump; }
 bool pumpsWhileWaiting() { return g_pump.load(std::memory_order_acquire) != nullptr && onPageThread() && !t_inPump; }
 
 void pumpPageThread(PumpReason reason) {
@@ -84,7 +97,10 @@ void pumpPageThread(PumpReason reason) {
     } guard{t_inPump};
     t_inPump = true;
     pump(reason);
-    notePagePump();
+    notePagePump(reason == PumpReason::Wait      ? "wait"
+                 : reason == PumpReason::GpuWait ? "gpu wait"
+                 : reason == PumpReason::InFrame ? "in frame"
+                                                 : "interrupt");
 }
 
 namespace {
@@ -101,11 +117,12 @@ void noteGap(double last, double now) {
 
 }  // namespace
 
-void notePagePump() {
+void notePagePump(const char* why) {
     if (!onPageThread()) return;
     const double now = nowMs();
     g_pumpCount.fetch_add(1, std::memory_order_relaxed);
     noteGap(g_lastPumpMs.exchange(now, std::memory_order_relaxed), now);
+    bootPump(why);
 }
 
 uint64_t pagePumpCount() { return g_pumpCount.load(std::memory_order_relaxed); }

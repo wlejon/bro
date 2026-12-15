@@ -442,6 +442,84 @@ std::string loadedModuleGroups() {
     return out;
 }
 
+namespace {
+
+// The globals each optional pack's install defines, deferred with its
+// namespaces on the page and in a worker.
+std::vector<const char*> packGlobals(std::string_view pack) {
+    if (pack == "flora") return {"FloraWorld", "__bro_flora_native"};
+    if (pack == "lm")
+        return {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
+                "Llama3Tokenizer", "LMModel", "Qwen35Model", "Qwen3VLModel", "NllbModel",
+                "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar"};
+    if (pack == "diffusion") return {"TripoSplatPipeline", "Pipeline", "PipelineState", "VAE", "TerrainWorld"};
+    if (pack == "vision")
+        return {"DepthEstimator", "Sam", "NormalEstimator", "Hed", "Lineart",
+                "Mlsd", "Openpose", "Segformer", "Birefnet", "StyleGAN3",
+                "Dinov2", "Dinov3", "VisionModel", "Sam2", "Sam2Tracker", "Owlv2"};
+    if (pack == "soundml")
+        return {"GestureStreamView", "YuE2Endless", "ListenStream",
+                "SupertonicVoice", "SupertonicModel", "SenseStreamView",
+                "Sortformer", "SortformerSession", "ClusterDiarizer",
+                "WakeStreamView", "Voice", "KokoroSession", "KokoroModel",
+                "ClapModel", "Separator", "OmniVoice",
+                "QwenTtsSession", "QwenTtsModel", "SpeakerEncoder"};
+    if (pack == "net") return {"__bro_net_sync"};
+    return {};
+}
+
+// A worker group's install: its prerequisites' groups, then the pack. Each
+// is a plain function (a group holds no captures), one per pack.
+void runWorkerPackGroup(const char* pack) {
+    for (const char* prereq : packPrereqs(pack)) {
+        if (ModuleGroup* g = findGroup(prereq)) runGroup(*g);
+    }
+    installWorkerPack(pack);
+}
+template <size_t N>
+struct WorkerPackName {
+    char s[N];
+    constexpr WorkerPackName(const char (&in)[N]) {
+        for (size_t i = 0; i < N; ++i) s[i] = in[i];
+    }
+};
+template <WorkerPackName P>
+void installWorkerPackGroup() { runWorkerPackGroup(P.s); }
+
+struct WorkerPackGroup {
+    const char* label;
+    void (*install)();
+};
+constexpr WorkerPackGroup kWorkerPackGroups[] = {
+    {"flora", &installWorkerPackGroup<"flora">},
+    {"lm", &installWorkerPackGroup<"lm">},
+    {"soundml", &installWorkerPackGroup<"soundml">},
+    {"vision", &installWorkerPackGroup<"vision">},
+    {"diffusion", &installWorkerPackGroup<"diffusion">},
+    {"net", &installWorkerPackGroup<"net">},
+};
+
+}  // namespace
+
+void deferWorkerPacks() {
+    // (Each worker has a thread of its own, so the groups are its realm's.)
+    const ev::Persistent bro(ev::globalValue("bro").value);
+    for (const std::string& pack : workerPacks()) {
+        const WorkerPackGroup* wg = nullptr;
+        for (const WorkerPackGroup& c : kWorkerPackGroups) {
+            if (pack == c.label) wg = &c;
+        }
+        if (!wg) {
+            installWorkerPack(pack);  // (a pack with no group here installs at once)
+            continue;
+        }
+        ModuleGroup& g = newGroup(wg->label, wg->install);
+        for (const char* name : packGlobals(pack)) deferGlobal(g, name);
+        if (pack == "vision") deferGlobal(g, "__bro_vision_wildlife");
+        for (const char* ns : workerPackNamespaces(pack)) deferMember(g, bro.get(), ns);
+    }
+}
+
 void installDeferredModules() {
     const ev::Persistent bro(ev::globalValue("bro").value);
     engine::Engine* eng = activeExtensionEngine();
@@ -459,8 +537,7 @@ void installDeferredModules() {
     }
     if (isPackAvailable(eng, "flora")) {
         ModuleGroup& g = newGroup("flora", [] { installPackRealm("flora"); });
-        deferGlobal(g, "FloraWorld");
-        deferGlobal(g, "__bro_flora_native");
+        for (const char* name : packGlobals("flora")) deferGlobal(g, name);
         deferMember(g, bro.get(), "flora");
     }
     {
@@ -477,18 +554,12 @@ void installDeferredModules() {
     }
     if (isPackAvailable(eng, "lm")) {
         ModuleGroup& g = newGroup("lm", [] { installPackRealm("lm"); });
-        for (const char* name : {"AsyncHandle", "QwenTokenizer", "MistralTokenizer", "GemmaTokenizer",
-                                 "Llama3Tokenizer", "LMModel", "Qwen35Model", "Qwen3VLModel", "NllbModel",
-                                 "ClipModel", "T5Model", "LayaModel", "ModernBertModel", "Grammar"}) {
-            deferGlobal(g, name);
-        }
+        for (const char* name : packGlobals("lm")) deferGlobal(g, name);
         deferMember(g, bro.get(), "lm");
     }
     if (isPackAvailable(eng, "diffusion")) {
         ModuleGroup& g = newGroup("diffusion", [] { installPackRealm("diffusion"); });
-        for (const char* name : {"TripoSplatPipeline", "Pipeline", "PipelineState", "VAE", "TerrainWorld"}) {
-            deferGlobal(g, name);
-        }
+        for (const char* name : packGlobals("diffusion")) deferGlobal(g, name);
         deferMember(g, bro.get(), "diffusion");
         deferMember(g, bro.get(), "triposplat");
         deferMember(g, bro.get(), "motion");
@@ -501,23 +572,12 @@ void installDeferredModules() {
         deferGlobal(wg, "__bro_vision_wildlife");
 
         ModuleGroup& g = newGroup("vision", [] { installPackRealm("vision"); });
-        for (const char* name : {"DepthEstimator", "Sam", "NormalEstimator", "Hed", "Lineart",
-                                 "Mlsd", "Openpose", "Segformer", "Birefnet", "StyleGAN3",
-                                 "Dinov2", "Dinov3", "VisionModel", "Sam2", "Sam2Tracker", "Owlv2"}) {
-            deferGlobal(g, name);
-        }
+        for (const char* name : packGlobals("vision")) deferGlobal(g, name);
         deferMember(g, bro.get(), "vision");
     }
     if (isPackAvailable(eng, "soundml")) {
         ModuleGroup& g = newGroup("soundml", [] { installPackRealm("soundml"); });
-        for (const char* name : {"GestureStreamView", "YuE2Endless", "ListenStream",
-                                 "SupertonicVoice", "SupertonicModel", "SenseStreamView",
-                                 "Sortformer", "SortformerSession", "ClusterDiarizer",
-                                 "WakeStreamView", "Voice", "KokoroSession", "KokoroModel",
-                                 "ClapModel", "Separator", "OmniVoice",
-                                 "QwenTtsSession", "QwenTtsModel", "SpeakerEncoder"}) {
-            deferGlobal(g, name);
-        }
+        for (const char* name : packGlobals("soundml")) deferGlobal(g, name);
         for (const char* ns : {"stt", "tts", "diar", "rave", "music",
                                "wake", "kws", "sense", "gesture", "listen"}) {
             deferMember(g, bro.get(), ns);
@@ -549,7 +609,7 @@ void installDeferredModules() {
     }
     if (isPackAvailable(eng, "net")) {
         ModuleGroup& g = newGroup("net", [] { installPackRealm("net"); });
-        deferGlobal(g, "__bro_net_sync");
+        for (const char* name : packGlobals("net")) deferGlobal(g, name);
         deferMember(g, bro.get(), "net");
     }
     {

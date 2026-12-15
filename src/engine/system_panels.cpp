@@ -31,6 +31,11 @@
 #include "platform/window.h"
 #include "platform/event_loop.h"
 #include "scene/scene_renderer.h"
+#include "util/boot_trace.h"
+#include "engine/layout_pipeline.h"
+#include "render/skia_gpu.h"
+#include "render/vulkan_context.h"
+#include "render/vulkan_frames.h"
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkImage.h>
@@ -480,7 +485,7 @@ void Engine::onMenuChanged() {
 // Engine: the splash's frame pump
 // ---------------------------------------------------------------------------
 
-void Engine::renderSplashImmediate() {
+void Engine::renderSplashImmediate(bool advanceFrame) {
     if (!renderer_ || !window_) return;
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia) return;
@@ -488,7 +493,7 @@ void Engine::renderSplashImmediate() {
     render::CommandBuffer sysCmds;
     recordSystemPanelLayers(sysCmds, viewportWidth_, viewportHeight_);
 
-    beginGpuFrame();
+    if (advanceFrame) beginGpuFrame();
     skia->beginFrame(viewportWidth_, viewportHeight_);
     skia->setDeviceScale(deviceScale_.render);
     std::vector<UILayer> systemLayers;
@@ -503,8 +508,52 @@ void Engine::renderSplashImmediate() {
 
     beginFrameComposite();
     compositeLayers(systemLayers);
+    presentWhat_ = "splash";
+    nestedPresent_ = !advanceFrame;
     presentCurrentFrame();
-    platform::pumpEvents();
+    nestedPresent_ = false;
+    presentWhat_ = "frame";
+    if (advanceFrame) platform::pumpEvents();
+}
+
+const std::string& Engine::appTitle() const { return titleOverride_.empty() ? fallbackTitle_ : titleOverride_; }
+
+bool Engine::runLoopRunning() const { return running_; }
+
+// The window was resized while the page thread is busy: the panels are laid
+// out at the new size now, and the page when it is next safe to (a boot
+// frame, or the run loop's next frame), since its resize runs its listeners.
+void Engine::syncBusyViewport() {
+    int w = 0, h = 0;
+    window_->getSize(w, h);
+    if (w <= 0 || h <= 0 || (w == viewportWidth_ && h == viewportHeight_)) return;
+    viewportWidth_ = w;
+    viewportHeight_ = h;
+    updateDeviceScale();
+    systemPanels_->resize(w, h);
+    pageResizePending_ = true;
+    util::bootMark("busy resize", std::to_string(w) + "x" + std::to_string(h));
+}
+
+void Engine::presentBusySplash(bool advanceFrame) {
+    if (displayMode_ != DisplayMode::Windowed || !window_ || !renderer_ || !splash_->splashVisible()) return;
+    // The page's layout pass may be on its worker, with the text metrics and
+    // the recording renderer the panels lay out and record with.
+    if (layoutPipeline_ && !layoutPipeline_->isIdle()) return;
+    // Not from inside a call into the Skia context (it would be re-entered
+    // mid-operation); nothing waits holding it, so this is a guard.
+    if (skiaGpu_ && skiaGpu_->heldByThisThread()) return;
+    const double now = util::currentTimeMs();
+    if (now - lastBusySplashMs_ < 15.0) return;
+    lastBusySplashMs_ = now;
+    // A frame needs a slot begun to draw within.
+    if (vulkanContext_ && vulkanContext_->frames().frameSerial() == 0) advanceFrame = true;
+    syncBusyViewport();
+    splash_->tickText(now);
+    renderSplashImmediate(advanceFrame);
+    // The frame this one interrupted records the panels again before it ends,
+    // not the panels as it last recorded them.
+    systemPanels_->markDirty();
 }
 
 void Engine::pumpSplashFrame(double dtMs) {

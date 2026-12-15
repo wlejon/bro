@@ -332,6 +332,13 @@ void Engine::windowedFrame(bool modal) {
         const double frameWaitStart = util::currentTimeMs();
         if (window_ && !headlessPipeline_ && !modal) window_->waitForFrame(kFrameWaitMaxMs);
         double frameStart = util::currentTimeMs();
+        splash_->noteFrame(frameStart);
+        // The window was resized while a busy stretch drew the splash: the
+        // page is laid out at the size (and told) now, between frames.
+        if (pageResizePending_ && !modal) {
+            pageResizePending_ = false;
+            handleResize(viewportWidth_, viewportHeight_);
+        }
 
         // Where the window system reports presentation (Wayland) and frames
         // are paced by it (vsync), the clock advances to the vblank this
@@ -427,7 +434,7 @@ void Engine::windowedFrame(bool modal) {
                 eventLoop_->pollEvents();
                 pollingEvents_ = false;
             }
-            util::notePagePump();
+            util::notePagePump("frame");
             platform::desktop::pumpEvents();
             if (eventLoop_ && eventLoop_->shouldQuit()) {
                 running_ = false;

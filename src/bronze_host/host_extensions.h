@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace bro::engine {
 class Engine;
@@ -124,9 +125,22 @@ void mountUnavailableWorkerPackNamespaces(bronze::Value broRoot);
 // (from installWorkerBroRoot). The tick pumps the calling thread's async jobs
 // from the worker's loop; the shutdown, at worker exit before its realm goes,
 // stops the async jobs that need an explicit join (diffusion).
+// A worker's packs install on its first touch of one of their names
+// (deferWorkerPacks); the tick and shutdown reach those it installed.
 void installWorkerCoreAndPackApis();
 void tickWorkerCoreAndPackApis();
 void shutdownWorkerCoreAndPackApis();
+// The packs a worker may install, in catalog order; a pack's prerequisites
+// and its worker namespaces on `bro`.
+std::vector<std::string> workerPacks();
+std::vector<const char*> packPrereqs(std::string_view pack);
+std::vector<const char*> workerPackNamespaces(std::string_view pack);
+// Load `pack` (and its prerequisites) and install it on the calling worker's
+// thread, once. False when the worker may not have it.
+bool installWorkerPack(std::string_view pack);
+// (host_js_modules.cpp) The worker's pack namespaces and globals as
+// accessors that install their pack on first touch.
+void deferWorkerPacks();
 
 // Optional pack cross-boundary hooks (registered by the `net` and `vision`
 // packs when loaded; no-ops or clear errors when absent).

@@ -16,6 +16,7 @@
 #include "engine/app_runtime.h"
 #include "engine/splash_status.h"
 #include "util/asset_mounts.h"
+#include "util/boot_trace.h"
 #include "util/log.h"
 #include "util/page_pump.h"
 #include "util/user_dirs.h"
@@ -484,12 +485,23 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
             aot = takeAotUnit(engine, execCode, opts, /*pageUnit=*/true);
         }
     }
+    // A unit of the page (one with a module handle; not a panel's script or an
+    // eval): the splash says which it is compiling or running.
+    using Script = engine::SplashStatus::Script;
+    auto note = [&](Script what, const char* mark, const char* how) {
+        util::bootMark(mark, opts.filename + how);
+        if (moduleHandleOut) engine.splash().noteScript(what, opts.filename);
+    };
     if (aot) {
+        note(Script::Running, "run", " (ahead-of-time)");
         res = bronze::eval::runModule(*aot, opts);
     } else {
+        note(Script::Compiling, "compile", "");
         auto compiled = compileWithPumping(engine, opts, execCode);
+        note(Script::Running, "run", "");
         res = bronze::eval::runCompiledScript(std::move(compiled), opts);
     }
+    note(Script::Ran, "ran", "");
     // A module script that returned at a top-level `await` publishes when
     // it finishes; a driver compiled before then waits for it.
     if (opts.publishEntry && !res.thrown) {
