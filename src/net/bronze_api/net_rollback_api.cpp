@@ -13,6 +13,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -89,6 +90,9 @@ struct ObjectBuilder {
 };
 
 struct JsRollbackHost {
+    ev::Realm* ownerRealm = nullptr;
+    std::thread::id ownerThread;
+    ev::Persistent selfObj;
     ev::Persistent tickFn;
     ev::Persistent stateObj;
     ev::Persistent serializeFn;
@@ -109,15 +113,47 @@ std::unordered_map<uint32_t, std::shared_ptr<JsRollbackHost>>& rollbackRegistry(
     return *r;
 }
 
+void cleanupRollbackHostsForRealm(ev::Realm* realm) {
+    std::vector<std::shared_ptr<JsRollbackHost>> dropped;
+    {
+        std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
+        auto& reg = rollbackRegistry();
+        for (auto it = reg.begin(); it != reg.end();) {
+            if (it->second && it->second->ownerRealm == realm) {
+                dropped.push_back(std::move(it->second));
+                it = reg.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& h : dropped) {
+        if (h) h->session.reset();
+    }
+}
+
 std::shared_ptr<JsRollbackHost> lookupRollbackHost(Value self) {
     if (!ev::isObject(self)) return nullptr;
-    Value idVal = ev::getProperty(self, "__broRollbackId");
+    ev::Persistent selfP(self);
+    Value idVal = ev::getProperty(selfP.get(), "__broRollbackId");
     if (!idVal.isNumber() || !std::isfinite(idVal.asNumber()) || idVal.asNumber() < 0.0) return nullptr;
     uint32_t id = static_cast<uint32_t>(idVal.asNumber());
-    std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
-    auto& reg = rollbackRegistry();
-    auto it = reg.find(id);
-    return (it != reg.end()) ? it->second : nullptr;
+    std::shared_ptr<JsRollbackHost> host;
+    {
+        std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
+        auto& reg = rollbackRegistry();
+        auto it = reg.find(id);
+        if (it == reg.end()) return nullptr;
+        host = it->second;
+    }
+    if (!host) return nullptr;
+    // Enforce realm, thread, and exact object identity so forged `{__broRollbackId}`
+    // objects or child compartments / workers cannot access another realm's session.
+    if (host->ownerRealm != ev::currentRealm() || host->ownerThread != std::this_thread::get_id() ||
+        host->selfObj.get().rawBits() != selfP.get().rawBits()) {
+        return nullptr;
+    }
+    return host;
 }
 
 // Canonicalize IEEE-754 -0.0 -> +0.0 and NaN -> canonical quiet NaN in float/double buffers
@@ -415,6 +451,11 @@ Value createRollbackSessionValue(std::span<const Value> args) {
         return ev::throwError(host->session->errorSummary().c_str());
     }
 
+    static std::once_flag s_realmHookOnce;
+    std::call_once(s_realmHookOnce, [] { ev::addRealmDestroyHook(&cleanupRollbackHostsForRealm); });
+    host->ownerRealm = ev::currentRealm();
+    host->ownerThread = std::this_thread::get_id();
+
     uint32_t id = s_nextRollbackId.fetch_add(1u);
     {
         std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
@@ -422,6 +463,7 @@ Value createRollbackSessionValue(std::span<const Value> args) {
     }
 
     ObjectBuilder sb;
+    host->selfObj.set(sb.get());
     sb.set("__broRollbackId", ev::fromDouble(static_cast<double>(id)));
     sb.set("determinismLintPassed", ev::fromBool(host->session->determinismLintPassed()));
     sb.set("desyncDetectionEnabled", ev::fromBool(host->session->desyncDetectionEnabled()));
@@ -674,25 +716,19 @@ Value createRollbackSessionValue(std::span<const Value> args) {
     });
 
     sb.def("destroy", 0, [](Value self, std::span<const Value>) -> Value {
-        if (!ev::isObject(self)) return ev::undefined();
+        auto host = lookupRollbackHost(self);
+        if (!host) return ev::undefined();
         Value idVal = ev::getProperty(self, "__broRollbackId");
-        if (!idVal.isNumber() || !std::isfinite(idVal.asNumber()) || idVal.asNumber() < 0.0) {
-            return ev::undefined();
-        }
         uint32_t id = static_cast<uint32_t>(idVal.asNumber());
-        std::shared_ptr<JsRollbackHost> host;
         {
             std::lock_guard<std::mutex> lk(rollbackRegistryMutex());
             auto& reg = rollbackRegistry();
             auto it = reg.find(id);
-            if (it != reg.end()) {
-                host = std::move(it->second);
+            if (it != reg.end() && it->second.get() == host.get()) {
                 reg.erase(it);
             }
         }
-        if (host) {
-            host->session.reset();
-        }
+        host->session.reset();
         return ev::undefined();
     });
 

@@ -318,21 +318,28 @@ Value js_kernelToTensor(Value, std::span<const Value> args) {
         ev::Persistent arr(args[1]);
         Value lenV = ev::getProperty(arr.get(), "length");
         if (!lenV.isNumber()) return ev::throwTypeError("bro.kernel.toTensor: shape must be number or array");
-        const uint32_t nd = static_cast<uint32_t>(lenV.asNumber());
-        if (nd == 0) return ev::throwRangeError("bro.kernel.toTensor: empty shape");
+        const double rawLen = lenV.asNumber();
+        if (!std::isfinite(rawLen) || rawLen <= 0.0 || rawLen > 32.0)
+            return ev::throwRangeError("bro.kernel.toTensor: shape rank must be in 1..32");
+        const uint32_t nd = static_cast<uint32_t>(rawLen);
         std::vector<int> dims(nd);
         for (uint32_t i = 0; i < nd; ++i) {
             const double dv = ev::toDouble(ev::getElement(arr.get(), i));
-            if (dv < 0.0) return ev::throwRangeError("bro.kernel.toTensor: negative dimension");
+            if (!std::isfinite(dv) || dv < 0.0 || dv > static_cast<double>(std::numeric_limits<int>::max()))
+                return ev::throwRangeError("bro.kernel.toTensor: invalid shape dimension");
             dims[i] = static_cast<int>(dv);
         }
         if (nd == 1) {
             rows = dims[0];
             cols = 1;
         } else {
-            int lead = 1;
-            for (uint32_t i = 0; i + 1 < nd; ++i) lead *= dims[i];
-            rows = lead;
+            int64_t lead = 1;
+            for (uint32_t i = 0; i + 1 < nd; ++i) {
+                if (dims[i] > 0 && lead > std::numeric_limits<int>::max() / dims[i])
+                    return ev::throwRangeError("bro.kernel.toTensor: shape dimension overflow");
+                lead *= dims[i];
+            }
+            rows = static_cast<int>(lead);
             cols = dims[nd - 1];
         }
     } else {

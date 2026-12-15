@@ -28,28 +28,31 @@ void configureSoundMlLibrary() {
 
 void configureSoundMlHost() {
     configureSoundMlLibrary();
-    brosoundml::api::setAudioEngineProvider([]() -> broaudio::Engine* {
-        engine::Engine* eng = activeExtensionEngine();
-        return eng ? eng->audioEngine() : nullptr;
+    static std::once_flag hostOnce;
+    std::call_once(hostOnce, [] {
+        brosoundml::api::setAudioEngineProvider([]() -> broaudio::Engine* {
+            engine::Engine* eng = activeExtensionEngine();
+            return eng ? eng->audioEngine() : nullptr;
+        });
+        brosoundml::api::InferenceScheduler sched;
+        sched.addPump = [](std::function<void()> pump) -> std::uint32_t {
+            engine::Engine* eng = activeExtensionEngine();
+            engine::AudioInference* inference = eng ? eng->audioInference() : nullptr;
+            return inference ? inference->addPump(std::move(pump)) : 0;
+        };
+        sched.removePump = [](std::uint32_t id) {
+            engine::Engine* eng = activeExtensionEngine();
+            if (auto* inference = eng ? eng->existingAudioInference() : nullptr) {
+                inference->removeTask(id);
+            }
+        };
+        sched.threaded = [] {
+            engine::Engine* eng = activeExtensionEngine();
+            engine::AudioInference* inference = eng ? eng->audioInference() : nullptr;
+            return inference && inference->threaded();
+        };
+        brosoundml::api::setInferenceScheduler(std::move(sched));
     });
-    brosoundml::api::InferenceScheduler sched;
-    sched.addPump = [](std::function<void()> pump) -> std::uint32_t {
-        engine::Engine* eng = activeExtensionEngine();
-        engine::AudioInference* inference = eng ? eng->audioInference() : nullptr;
-        return inference ? inference->addPump(std::move(pump)) : 0;
-    };
-    sched.removePump = [](std::uint32_t id) {
-        engine::Engine* eng = activeExtensionEngine();
-        if (auto* inference = eng ? eng->existingAudioInference() : nullptr) {
-            inference->removeTask(id);
-        }
-    };
-    sched.threaded = [] {
-        engine::Engine* eng = activeExtensionEngine();
-        engine::AudioInference* inference = eng ? eng->audioInference() : nullptr;
-        return inference && inference->threaded();
-    };
-    brosoundml::api::setInferenceScheduler(std::move(sched));
 }
 
 void attachSoundMlEngine(engine::Engine& engine) {

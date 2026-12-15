@@ -410,7 +410,10 @@ Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
                         return ev::throwTypeError("FileSystemFileEntry.file: the argument must be a function");
                     }
                     auto held = std::make_shared<ev::Persistent>(cb);
-                    postHostTask([held, path]() {
+                    const uint32_t compId = currentCompartmentId();
+                    postHostTask([held, path, compId]() {
+                        CompartmentScope scope(compartmentById(compId));
+                        if (!scope.entered()) return;
                         Value fileVal = makeFileFromPath(path);
                         if (ev::isUndefined(fileVal)) return;
                         ev::CallResult r = ev::call(held->get(), ev::undefined(),
@@ -603,6 +606,9 @@ void forEachElementListenerRef(
     }
     if (HostNodeState* st = hostNodeStateIfAny(el)) {
         for (const auto& [type, ref] : st->inlineFns) fn(ref);
+        for (const auto& [type, ah] : st->attributeHandlers) {
+            if (ah.second) fn(ah.second);
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -145,6 +146,12 @@ static int distanceFromString(const char* s) {
     return 1;
 }
 
+static void callSteamCb(const char* name, Value fn, std::span<const Value> args) {
+    if (!ev::isFunction(fn)) return;
+    auto r = ev::call(fn, ev::undefined(), args);
+    if (r.thrown) reportBronzeError(name, r.value);
+}
+
 static void initSubscriberCallbacks(SteamCtxState* state) {
     if (!state || !state->subscriber) return;
 
@@ -152,22 +159,21 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         auto* s = getSteamState();
         if (!s || !ev::isFunction(s->onPulse.get())) return;
         Value arg = ev::fromDouble(static_cast<double>(tick));
-        ev::call(s->onPulse.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+        callSteamCb("bro.steam.onPulse", s->onPulse.get(), std::span<const Value>(&arg, 1));
     };
 
     state->subscriber->onFriends = [](const std::vector<steam::FriendInfo>& list) {
         auto* s = getSteamState();
         if (!s) return;
         s->friends = list;
-        if (!ev::isFunction(s->onFriends.get())) return;
-        ev::call(s->onFriends.get(), ev::undefined(), {});
+        callSteamCb("bro.steam.onFriends", s->onFriends.get(), {});
     };
 
     state->subscriber->onOverlay = [](bool active) {
         auto* s = getSteamState();
         if (!s || !ev::isFunction(s->onOverlay.get())) return;
         Value arg = ev::fromBool(active);
-        ev::call(s->onOverlay.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+        callSteamCb("bro.steam.onOverlay", s->onOverlay.get(), std::span<const Value>(&arg, 1));
     };
 
     state->subscriber->onJoinRequest = [](uint64_t friendId, const std::string& connect) {
@@ -177,7 +183,7 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         ev::Persistent a0(ev::fromUtf8(std::to_string(friendId)));
         ev::Persistent a1(ev::fromUtf8(connect));
         Value args[2] = {a0.get(), a1.get()};
-        ev::call(s->onJoinRequest.get(), ev::undefined(), std::span<const Value>(args, 2));
+        callSteamCb("bro.steam.onJoinRequest", s->onJoinRequest.get(), std::span<const Value>(args, 2));
     };
 
     state->subscriber->onAvatar = [](uint32_t reqId, int w, int h,
@@ -238,7 +244,7 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
             ev::fromUtf8(std::to_string(lobbyId)),
             ev::fromBool(success),
         };
-        ev::call(s->onLobbyEntered.get(), ev::undefined(), std::span<const Value>(args, 2));
+        callSteamCb("bro.steam.onLobbyEntered", s->onLobbyEntered.get(), std::span<const Value>(args, 2));
     };
 
     state->subscriber->onLobbyUpdated = [](const steam::LobbyState& st) {
@@ -247,7 +253,7 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         s->lobbies[st.lobbyId] = st;
         if (!ev::isFunction(s->onLobbyUpdated.get())) return;
         Value arg = ev::fromUtf8(std::to_string(st.lobbyId));
-        ev::call(s->onLobbyUpdated.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+        callSteamCb("bro.steam.onLobbyUpdated", s->onLobbyUpdated.get(), std::span<const Value>(&arg, 1));
     };
 
     state->subscriber->onLobbyLeft = [](uint64_t lobbyId) {
@@ -256,7 +262,7 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         s->lobbies.erase(lobbyId);
         if (!ev::isFunction(s->onLobbyLeft.get())) return;
         Value arg = ev::fromUtf8(std::to_string(lobbyId));
-        ev::call(s->onLobbyLeft.get(), ev::undefined(), std::span<const Value>(&arg, 1));
+        callSteamCb("bro.steam.onLobbyLeft", s->onLobbyLeft.get(), std::span<const Value>(&arg, 1));
     };
 
     state->subscriber->onLobbyList = [](uint32_t reqId, const std::vector<steam::LobbyState>& list) {
@@ -279,7 +285,7 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         ev::Persistent a0(ev::fromUtf8(std::to_string(friendId)));
         ev::Persistent a1(ev::fromUtf8(std::to_string(lobbyId)));
         Value args[2] = {a0.get(), a1.get()};
-        ev::call(s->onLobbyInvite.get(), ev::undefined(), std::span<const Value>(args, 2));
+        callSteamCb("bro.steam.onLobbyInvite", s->onLobbyInvite.get(), std::span<const Value>(args, 2));
     };
 
     state->subscriber->onLobbyJoinRequested = [](uint64_t lobbyId, uint64_t friendId) {
@@ -288,14 +294,14 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
         ev::Persistent a0(ev::fromUtf8(std::to_string(lobbyId)));
         ev::Persistent a1(ev::fromUtf8(std::to_string(friendId)));
         Value args[2] = {a0.get(), a1.get()};
-        ev::call(s->onLobbyJoinRequest.get(), ev::undefined(), std::span<const Value>(args, 2));
+        callSteamCb("bro.steam.onLobbyJoinRequest", s->onLobbyJoinRequest.get(), std::span<const Value>(args, 2));
     };
 
     state->subscriber->onVoiceCaptured = [](const uint8_t* data, size_t len) {
         auto* s = getSteamState();
         if (!s || !ev::isFunction(s->onVoiceCaptured.get())) return;
         Value arr = makeUint8Array(data, len);
-        ev::call(s->onVoiceCaptured.get(), ev::undefined(), std::span<const Value>(&arr, 1));
+        callSteamCb("bro.steam.onVoiceCaptured", s->onVoiceCaptured.get(), std::span<const Value>(&arr, 1));
     };
 
     state->subscriber->onVoiceDecoded = [](uint32_t reqId, int sampleRate,
@@ -322,21 +328,34 @@ static void initSubscriberCallbacks(SteamCtxState* state) {
 } // namespace
 
 void drainSteamEventsPackImpl() {
-    if (s_steamState && s_steamState->subscriber) {
-        s_steamState->subscriber->poll();
+    if (!s_steamState || !s_steamState->subscriber) return;
+    auto* eng = hostEngine();
+    if (!eng || !existingSteamServiceFor(*eng)) {
+        s_steamState->service = nullptr;
+        s_steamState->subscriber = nullptr;
+        return;
     }
+    s_steamState->subscriber->poll();
 }
 
 void cleanupSteamBindingsPackImpl() {
     if (!s_steamState) return;
-    if (s_steamState->service && s_steamState->subscriber) {
-        s_steamState->service->destroySubscriber(s_steamState->subscriber);
+    auto* eng = hostEngine();
+    auto* liveSvc = eng ? existingSteamServiceFor(*eng) : nullptr;
+    if (liveSvc && s_steamState->subscriber) {
+        liveSvc->destroySubscriber(s_steamState->subscriber);
     }
     delete s_steamState;
     s_steamState = nullptr;
 }
 
 Value makeBroSteamValue() {
+    if (inChildCompartment()) {
+        ObjectBuilder stub;
+        stub.set("available", ev::fromBool(false));
+        stub.set("reason", ev::fromUtf8("bro.steam is only available to the top-level app"));
+        return stub.get();
+    }
     if (!s_steamState) s_steamState = new SteamCtxState();
 
     ObjectBuilder st;

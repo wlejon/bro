@@ -236,7 +236,11 @@ void extractBytes(Value v, std::vector<uint8_t>& out) {
         const auto* hdr = vp.get().asObject<bronze::HeapObjectHeader>();
         if (hdr && hdr->flags == bronze::HeapKind::Array) {
             Value lenV = ev::getProperty(vp.get(), "length");
-            const uint32_t len = ev::isNumber(lenV) ? static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV))) : 0;
+            const double rawLen = ev::isNumber(lenV) ? ev::toDouble(lenV) : 0.0;
+            constexpr double kMaxExtractBytes = 64.0 * 1024.0 * 1024.0;
+            const uint32_t len = (std::isfinite(rawLen) && rawLen > 0.0)
+                                     ? static_cast<uint32_t>(std::min(rawLen, kMaxExtractBytes))
+                                     : 0u;
             out.reserve(len);
             for (uint32_t i = 0; i < len; ++i) {
                 const double n = ev::toDouble(ev::getElement(vp.get(), i));
@@ -545,20 +549,13 @@ Value netSetPeerSimulatedLossFn(Value /*self*/, std::span<const Value> args) {
     if (!utils) return ev::undefined();
     const HSteamNetConnection conn = static_cast<HSteamNetConnection>(peerId);
     const float lossPct = static_cast<float>(chance <= 1.0 && chance > 0.0 ? chance * 100.0 : chance);
-    if (!utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Send, lossPct)) {
-        utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, lossPct);
-    }
-    if (!utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Recv, lossPct)) {
-        utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv, lossPct);
-    }
+    if (conn == k_HSteamNetConnection_Invalid) return ev::undefined();
+    utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Send, lossPct);
+    utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Recv, lossPct);
     if (latencyMin > 0.0 || latencyMax > 0.0) {
         const int32_t lagMs = static_cast<int32_t>(latencyMin);
-        if (!utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Send, lagMs)) {
-            utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, lagMs);
-        }
-        if (!utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Recv, lagMs)) {
-            utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv, lagMs);
-        }
+        utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Send, lagMs);
+        utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Recv, lagMs);
     }
     return ev::undefined();
 }
@@ -611,7 +608,7 @@ Value netRemoveEventListenerFn(Value /*self*/, std::span<const Value> args) {
 void pollNetPackImpl() {
     if (!t_net || !t_net->subscriber) return;
     auto* eng = hostEngine();
-    if (!eng || !netServiceFor(*eng)) {
+    if (!eng || !existingNetServiceFor(*eng)) {
         t_net->subscriber = nullptr;
         return;
     }
@@ -624,7 +621,7 @@ void releaseNetStatePackImpl() {
     t_net = nullptr;
     auto* eng = hostEngine();
     if (st->subscriber && eng) {
-        if (auto* svc = netServiceFor(*eng)) svc->destroySubscriber(st->subscriber);
+        if (auto* svc = existingNetServiceFor(*eng)) svc->destroySubscriber(st->subscriber);
     }
     delete st->onConnect;
     delete st->onDisconnect;

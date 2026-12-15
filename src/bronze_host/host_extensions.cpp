@@ -286,7 +286,7 @@ void registerPackExtension(const PackExtension& ext) {
     if (!ext.name) return;
     PackRegistry& r = registry();
     std::lock_guard<std::mutex> lock(r.mu);
-    r.loaded[ext.name] = ext;
+    r.loaded.try_emplace(ext.name, ext);
 }
 
 std::string resolveHostAssetPath(const std::string& path) {
@@ -306,6 +306,11 @@ bool isPackAvailableForWorker(std::string_view pack) {
     PackRegistry& r = registry();
     std::lock_guard<std::mutex> lock(r.mu);
     if (!workerAllowsPackLocked(r, pack)) return false;
+    if (const PackMeta* meta = findPackMeta(pack)) {
+        for (const char* prereq : meta->prereqs) {
+            if (!workerAllowsPackLocked(r, prereq)) return false;
+        }
+    }
     return isPackPresentLocked(r, pack);
 }
 
@@ -450,7 +455,9 @@ bool installWorkerPack(std::string_view pack) {
     }
     if (!isPackAvailableForWorker(pack)) return false;
     // A pack's prerequisites first, as the catalog order installed them.
-    for (const char* prereq : packPrereqs(pack)) installWorkerPack(prereq);
+    for (const char* prereq : packPrereqs(pack)) {
+        if (!installWorkerPack(prereq)) return false;
+    }
     const PackExtension* ext = ensurePackLoaded(pack, /*attachEngine=*/false);
     if (!ext) return false;
     installed.push_back({std::string(pack), ext});

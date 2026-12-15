@@ -124,9 +124,9 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
         v = ev::getProperty(o, "useGrouping");
         if (ev::isBool(v)) opt.useGrouping = ev::toBool(v);
         v = ev::getProperty(o, "minimumFractionDigits");
-        if (ev::isNumber(v)) opt.minFractionDigits = satCast<int>(ev::toDouble(v));
+        if (ev::isNumber(v)) opt.minFractionDigits = std::clamp(satCast<int>(ev::toDouble(v)), 0, 20);
         v = ev::getProperty(o, "maximumFractionDigits");
-        if (ev::isNumber(v)) opt.maxFractionDigits = satCast<int>(ev::toDouble(v));
+        if (ev::isNumber(v)) opt.maxFractionDigits = std::clamp(satCast<int>(ev::toDouble(v)), 0, 20);
     }
     if (opt.minFractionDigits < 0) {
         if (opt.style == "currency") opt.minFractionDigits = (opt.currency == "JPY") ? 0 : 2;
@@ -138,6 +138,7 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
         else if (opt.style == "percent") opt.maxFractionDigits = 0;
         else opt.maxFractionDigits = std::max(opt.minFractionDigits, 3);
     }
+    if (opt.maxFractionDigits < opt.minFractionDigits) opt.maxFractionDigits = opt.minFractionDigits;
     return opt;
 }
 
@@ -185,6 +186,17 @@ FormattedNumber formatNumberDetails(double num, const NumberFormatOptions& opt) 
     if (std::isnan(num)) {
         fn.fullString = "NaN";
         fn.parts.push_back({"nan", "NaN"});
+        return fn;
+    }
+    if (std::isinf(num)) {
+        fn.isNegative = std::signbit(num);
+        if (fn.isNegative) {
+            fn.parts.push_back({"minusSign", "-"});
+            fn.fullString = "-\xE2\x88\x9E";
+        } else {
+            fn.fullString = "\xE2\x88\x9E";
+        }
+        fn.parts.push_back({"infinity", "\xE2\x88\x9E"});
         return fn;
     }
     fn.isNegative = std::signbit(num) && num != 0.0;
@@ -816,7 +828,7 @@ void installIntlGlobals() {
         } else if (ev::isObject(a[0])) {
             Value lenVal = ev::getProperty(a[0], "length");
             if (ev::isNumber(lenVal)) {
-                uint32_t len = satCast<uint32_t>(ev::toDouble(lenVal));
+                uint32_t len = std::min<uint32_t>(satCast<uint32_t>(ev::toDouble(lenVal)), 65536u);
                 for (uint32_t i = 0; i < len; ++i) {
                     Value item = ev::getElement(a[0], i);
                     if (ev::isString(item)) results.push_back(canonicalize(ev::toUtf8(item)));

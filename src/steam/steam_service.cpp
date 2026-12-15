@@ -229,8 +229,8 @@ SteamSubscriber* SteamService::createSubscriber() {
 
 void SteamService::destroySubscriber(SteamSubscriber* sub) {
     if (!sub) return;
-    if (sub->polling_) {
-        sub->destroyed_ = true;
+    if (sub->polling_.load(std::memory_order_acquire)) {
+        sub->destroyed_.store(true, std::memory_order_release);
         return;
     }
     auto* c = new SteamCommand();

@@ -558,7 +558,11 @@ void installDeferredModules() {
         deferMember(g, bro.get(), "lm");
     }
     if (isPackAvailable(eng, "diffusion")) {
-        ModuleGroup& g = newGroup("diffusion", [] { installPackRealm("diffusion"); });
+        ModuleGroup& g = newGroup("diffusion", [] {
+            if (ModuleGroup* lg = findGroup("lm")) runGroup(*lg);
+            if (ModuleGroup* vg = findGroup("vision")) runGroup(*vg);
+            installPackRealm("diffusion");
+        });
         for (const char* name : packGlobals("diffusion")) deferGlobal(g, name);
         deferMember(g, bro.get(), "diffusion");
         deferMember(g, bro.get(), "triposplat");
@@ -576,7 +580,10 @@ void installDeferredModules() {
         deferMember(g, bro.get(), "vision");
     }
     if (isPackAvailable(eng, "soundml")) {
-        ModuleGroup& g = newGroup("soundml", [] { installPackRealm("soundml"); });
+        ModuleGroup& g = newGroup("soundml", [] {
+            if (ModuleGroup* lg = findGroup("lm")) runGroup(*lg);
+            installPackRealm("soundml");
+        });
         for (const char* name : packGlobals("soundml")) deferGlobal(g, name);
         for (const char* ns : {"stt", "tts", "diar", "rave", "music",
                                "wake", "kws", "sense", "gesture", "listen"}) {

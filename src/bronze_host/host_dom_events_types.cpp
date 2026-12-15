@@ -1,4 +1,5 @@
 #include "bronze_host/host_dom_events_types.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_runtime.h"
@@ -279,7 +280,10 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
                     if (!ev::isFunction(cb)) return ev::undefined();
                     auto held = std::make_shared<ev::Persistent>(cb);
                     const std::string text = *textHolder;
-                    postHostTask([held, text]() {
+                    const uint32_t compId = currentCompartmentId();
+                    postHostTask([held, text, compId]() {
+                        CompartmentScope scope(compartmentById(compId));
+                        if (!scope.entered()) return;
                         ev::Persistent s(ev::fromUtf8(text));
                         Value v = s.get();
                         ev::CallResult r = ev::call(held->get(), ev::undefined(), std::span<const Value>(&v, 1));

@@ -8,25 +8,29 @@
 
 #include <brodiffusion/api.h>
 #include <brotensor/tensor.h>
+#include <mutex>
 
 namespace bro::bronze_host {
 
 namespace {
 
 void registerDiffusionSharedTensorAllocator() {
-    brodiffusion::api::setSharedTensorAllocator(
-        [](int rows, int cols, int dtypeCode, int deviceType, int deviceIndex) -> bronze::Value {
-            brotensor::Device dev{};
-            dev.type = static_cast<brotensor::DeviceType>(deviceType);
-            dev.index = deviceIndex;
-            if (!dev.is_gpu()) return ev::undefined();
-            SharedTensorAllocation alloc;
-            std::string err;
-            if (!createZeroCopySharedTensor(rows, cols, static_cast<brotensor::Dtype>(dtypeCode), dev, alloc, &err)) {
-                return ev::undefined();
-            }
-            return alloc.tensorJs;
-        });
+    static std::once_flag once;
+    std::call_once(once, [] {
+        brodiffusion::api::setSharedTensorAllocator(
+            [](int rows, int cols, int dtypeCode, int deviceType, int deviceIndex) -> bronze::Value {
+                brotensor::Device dev{};
+                dev.type = static_cast<brotensor::DeviceType>(deviceType);
+                dev.index = deviceIndex;
+                if (!dev.is_gpu()) return ev::undefined();
+                SharedTensorAllocation alloc;
+                std::string err;
+                if (!createZeroCopySharedTensor(rows, cols, static_cast<brotensor::Dtype>(dtypeCode), dev, alloc, &err)) {
+                    return ev::undefined();
+                }
+                return alloc.tensorJs;
+            });
+    });
 }
 
 void attachDiffusionEngine(engine::Engine& engine) {

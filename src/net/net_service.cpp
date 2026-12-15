@@ -235,8 +235,8 @@ NetSubscriber* NetService::createSubscriber() {
 
 void NetService::destroySubscriber(NetSubscriber* sub) {
     if (!sub) return;
-    if (sub->polling_) {
-        sub->destroyed_ = true;
+    if (sub->polling_.load(std::memory_order_acquire)) {
+        sub->destroyed_.store(true, std::memory_order_release);
         return;
     }
     auto* c = new NetCommand();
@@ -446,9 +446,13 @@ void NetService::handleCommand(NetCommand& cmd) {
             HSteamListenSocket sock = sockets_->CreateListenSocketIP(addr, 1, &opt);
             bool ok = (sock != k_HSteamListenSocket_Invalid);
             if (ok) {
-                HSteamNetPollGroup pg = sockets_->CreatePollGroup();
+                auto pgIt = subscriberPollGroup_.find(cmd.subscriberId);
+                HSteamNetPollGroup pg = (pgIt == subscriberPollGroup_.end())
+                    ? sockets_->CreatePollGroup()
+                    : pgIt->second;
+                if (pgIt == subscriberPollGroup_.end())
+                    subscriberPollGroup_[cmd.subscriberId] = pg;
                 subscriberListen_[cmd.subscriberId] = sock;
-                subscriberPollGroup_[cmd.subscriberId] = pg;
                 listenOwner_[sock] = cmd.subscriberId;
                 LOG_INFO("[net] Subscriber %u hosting on port %u",
                          cmd.subscriberId, cmd.port);
@@ -545,6 +549,8 @@ void NetService::threadMain() {
     SteamNetworkingErrMsg errMsg;
     if (!GameNetworkingSockets_Init(nullptr, errMsg)) {
         LOG_ERROR("[net] GameNetworkingSockets_Init failed: %s", errMsg);
+        std::lock_guard<std::mutex> lk(m_);
+        running_ = false;
         return;
     }
     {
@@ -554,6 +560,8 @@ void NetService::threadMain() {
     if (!sockets_) {
         LOG_ERROR("[net] Failed to get ISteamNetworkingSockets interface");
         GameNetworkingSockets_Kill();
+        std::lock_guard<std::mutex> lk(m_);
+        running_ = false;
         return;
     }
     SteamNetworkingUtils()->SetDebugOutputFunction(

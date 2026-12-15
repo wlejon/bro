@@ -22,6 +22,7 @@ struct EngineNetServices {
     std::unique_ptr<net::NetService> net;
     std::unique_ptr<steam::SteamService> steam;
     bool hooksRegistered = false;
+    bool shuttingDown = false;
 };
 
 struct NetServiceStore {
@@ -35,6 +36,10 @@ NetServiceStore& serviceStore() {
 }
 
 void destroyServicesFor(engine::Engine& engine) {
+    // Release main-thread JS subscriber wrappers before destroying the services
+    // so poll/cleanup hooks never dereference freed subscriber pointers.
+    releaseNetStatePackImpl();
+    cleanupSteamBindingsPackImpl();
     std::unique_ptr<net::NetService> net;
     std::unique_ptr<steam::SteamService> steam;
     {
@@ -42,9 +47,9 @@ void destroyServicesFor(engine::Engine& engine) {
         std::lock_guard<std::mutex> lock(s.mu);
         auto it = s.byEngine.find(&engine);
         if (it == s.byEngine.end()) return;
+        it->second.shuttingDown = true;
         net = std::move(it->second.net);
         steam = std::move(it->second.steam);
-        s.byEngine.erase(it);
     }
     engine.setSubsystemActive("net", false);
     engine.setSubsystemActive("steam", false);
@@ -53,11 +58,18 @@ void destroyServicesFor(engine::Engine& engine) {
     steam.reset();
 }
 
+void eraseEngineRecord(engine::Engine& engine) {
+    destroyServicesFor(engine);
+    auto& s = serviceStore();
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.byEngine.erase(&engine);
+}
+
 void registerCleanupHooksLocked(engine::Engine& engine, EngineNetServices& entry) {
     if (entry.hooksRegistered) return;
     entry.hooksRegistered = true;
     engine.addBackgroundStopHook([&engine] { destroyServicesFor(engine); });
-    engine.addShutdownHook([&engine] { destroyServicesFor(engine); });
+    engine.addShutdownHook([&engine] { eraseEngineRecord(engine); });
 }
 
 void attachNetEngine(engine::Engine& engine) {
@@ -106,13 +118,21 @@ const PackExtension* netExtension() {
         .installSecondary = &installSteamRealm,
         .installWorker = &installNetWorker,
         .tickWorker = nullptr,
-        .shutdownWorker = nullptr,
+        .shutdownWorker = &releaseNetStatePackImpl,
         .shutdownForReload = nullptr,
     };
     return &kExt;
 }
 
 }  // namespace
+
+net::NetService* existingNetServiceFor(engine::Engine& engine) {
+    auto& s = serviceStore();
+    std::lock_guard<std::mutex> lock(s.mu);
+    auto it = s.byEngine.find(&engine);
+    if (it == s.byEngine.end() || it->second.shuttingDown) return nullptr;
+    return it->second.net.get();
+}
 
 net::NetService* netServiceFor(engine::Engine& engine) {
     bool created = false;
@@ -121,6 +141,7 @@ net::NetService* netServiceFor(engine::Engine& engine) {
         auto& s = serviceStore();
         std::lock_guard<std::mutex> lock(s.mu);
         auto& entry = s.byEngine[&engine];
+        if (entry.shuttingDown) return nullptr;
         if (!entry.net) {
             entry.net = std::make_unique<net::NetService>();
             created = true;
@@ -132,6 +153,14 @@ net::NetService* netServiceFor(engine::Engine& engine) {
     return out;
 }
 
+steam::SteamService* existingSteamServiceFor(engine::Engine& engine) {
+    auto& s = serviceStore();
+    std::lock_guard<std::mutex> lock(s.mu);
+    auto it = s.byEngine.find(&engine);
+    if (it == s.byEngine.end() || it->second.shuttingDown) return nullptr;
+    return it->second.steam.get();
+}
+
 steam::SteamService* steamServiceFor(engine::Engine& engine) {
     bool created = false;
     steam::SteamService* out = nullptr;
@@ -139,6 +168,7 @@ steam::SteamService* steamServiceFor(engine::Engine& engine) {
         auto& s = serviceStore();
         std::lock_guard<std::mutex> lock(s.mu);
         auto& entry = s.byEngine[&engine];
+        if (entry.shuttingDown) return nullptr;
         if (!entry.steam) {
             entry.steam = std::make_unique<steam::SteamService>();
             created = true;

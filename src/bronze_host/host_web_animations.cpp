@@ -3,6 +3,7 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -143,10 +144,14 @@ void settleFinish(AnimationState* st, Value animObjIn) {
     auto pending = std::make_shared<ev::Persistent>(animP.get());
     auto ctP = std::make_shared<ev::Persistent>(ct);
     const uint64_t id = st->id;
-    postHostTask([pending, ctP, id] {
-        AnimationState* now = stateOf(pending->get());
-        if (now && now->id == id && now->finishDelivered)
-            fireHandler(now->onfinish.get(), pending->get(), "finish", ctP->get());
+    const uint32_t compId = currentCompartmentId();
+    postHostTask([pending, ctP, id, compId] {
+        CompartmentScope scope(compartmentById(compId));
+        if (scope.entered()) {
+            AnimationState* now = stateOf(pending->get());
+            if (now && now->id == id && now->finishDelivered)
+                fireHandler(now->onfinish.get(), pending->get(), "finish", ctP->get());
+        }
         strongPins().erase(id);
     });
 }

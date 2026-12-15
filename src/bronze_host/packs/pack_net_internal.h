@@ -14,7 +14,9 @@ class SteamService;
 namespace bro::bronze_host {
 
 net::NetService* netServiceFor(engine::Engine& engine);
+net::NetService* existingNetServiceFor(engine::Engine& engine);
 steam::SteamService* steamServiceFor(engine::Engine& engine);
+steam::SteamService* existingSteamServiceFor(engine::Engine& engine);
 
 void pollNetPackImpl();
 void releaseNetStatePackImpl();

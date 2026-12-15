@@ -67,6 +67,7 @@ void clearNodeState(HostNodeState* st) {
     st->childrenObj.set(ev::undefined());
     st->inlineHandles.clear();
     st->inlineFns.clear();
+    st->attributeHandlers.clear();
     st->hasStyle = false;
     st->hasClassList = false;
     st->hasComputed = false;

@@ -849,9 +849,12 @@ void hostSweepForgetDocument(dom::Document* doc) {
             }
         }
         g->docs.erase(std::remove(g->docs.begin(), g->docs.end(), doc), g->docs.end());
+        const size_t beforeTrees = g->trees.size();
         g->trees.erase(std::remove_if(g->trees.begin(), g->trees.end(),
                                       [doc](const SweepGroup::Tree& t) { return t.doc == doc; }),
                        g->trees.end());
+        const size_t removedTrees = beforeTrees - g->trees.size();
+        s.demotedTrees = (s.demotedTrees > removedTrees) ? (s.demotedTrees - removedTrees) : 0;
     }
     if (s.batch) {
         for (auto& ds : s.batch->docSlots) {

@@ -252,8 +252,8 @@ private:
 
     SteamService* service_;
     uint32_t id_;
-    bool polling_ = false;
-    bool destroyed_ = false;
+    std::atomic<bool> polling_{false};
+    std::atomic<bool> destroyed_{false};
     Spsc<SteamEvent> events_;
 };
 

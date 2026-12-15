@@ -606,7 +606,7 @@ void PerCompartment::drop(uint64_t compartmentId) {
 
 namespace {
 
-std::vector<bool> s_jobEntered;
+thread_local std::vector<bool> s_jobEntered;
 
 uint64_t captureJobContext() {
     if (!onMainThread()) return 0;
