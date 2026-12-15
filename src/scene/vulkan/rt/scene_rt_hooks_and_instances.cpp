@@ -69,63 +69,73 @@ std::string hookBakeKey(const CustomShaderState& cs) {
 
 }  // namespace
 
-bool SceneRayWorld::setupHookAndInstancePipelines(SceneGpu& gpu) {
+bool SceneRayWorld::ensureEmitInstPipeline(SceneGpu& gpu) {
+    if (emitInstPipe_) return true;
+    if (emitInstFailed_) return false;
     VkDevice dev = gpu.device.device();
 
-    // 1. GPU instance emitter pipeline (rt_emit_gpu_instances)
-    {
-        SceneVkDescriptorLayoutBuilder b;
-        b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        emitInstLayout_ = b.build(dev);
-        if (!emitInstLayout_) return false;
+    SceneVkDescriptorLayoutBuilder b;
+    b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    emitInstLayout_ = b.build(dev);
+    if (!emitInstLayout_) { emitInstFailed_ = true; return false; }
 
-        VkPipelineLayoutCreateInfo li{};
-        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        li.setLayoutCount = 1;
-        li.pSetLayouts = &emitInstLayout_;
-        if (vkCreatePipelineLayout(dev, &li, nullptr, &emitInstPipeLayout_) != VK_SUCCESS) return false;
-
-        VkShaderModule mod =
-            createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_emit_gpu_instances");
-        if (!mod) return false;
-        emitInstPipe_ = createComputePipeline(dev, mod, emitInstPipeLayout_, "rt_emit_gpu_instances",
-                                              "rt_emit_gpu_instances");
-        SceneVkShaderModule::destroy(dev, mod);
-        if (!emitInstPipe_) return false;
+    VkPipelineLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    li.setLayoutCount = 1;
+    li.pSetLayouts = &emitInstLayout_;
+    if (vkCreatePipelineLayout(dev, &li, nullptr, &emitInstPipeLayout_) != VK_SUCCESS) {
+        emitInstFailed_ = true;
+        return false;
     }
 
-    // 2. Custom `.bk` mesh hook compute baker layout (sets 0..4, matching SceneDefaults)
-    {
-        const uint32_t maxSets = gpu.device.context().deviceProperties().limits.maxBoundDescriptorSets;
-        if (maxSets >= 5) {
-            SceneVkDescriptorLayoutBuilder b;
-            b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-            b.addBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-            bakeHookSet3Layout_ = b.build(dev);
-            if (!bakeHookSet3Layout_) return false;
+    VkShaderModule mod =
+        createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_emit_gpu_instances");
+    if (!mod) { emitInstFailed_ = true; return false; }
+    emitInstPipe_ = createComputePipeline(dev, mod, emitInstPipeLayout_, "rt_emit_gpu_instances",
+                                          "rt_emit_gpu_instances");
+    SceneVkShaderModule::destroy(dev, mod);
+    if (!emitInstPipe_) { emitInstFailed_ = true; return false; }
+    return true;
+}
 
-            const VkDescriptorSetLayout sets[5] = {
-                gpu.defaults.cameraLayout,
-                gpu.defaults.lightingLayout,
-                gpu.defaults.materialLayout,
-                bakeHookSet3Layout_,
-                gpu.defaults.customLayout,
-            };
-            VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants)};
-            VkPipelineLayoutCreateInfo li{};
-            li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-            li.setLayoutCount = 5;
-            li.pSetLayouts = sets;
-            li.pushConstantRangeCount = 1;
-            li.pPushConstantRanges = &push;
-            if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeHookPipeLayout_) != VK_SUCCESS) return false;
-        }
+bool SceneRayWorld::ensureHookBakeLayout(SceneGpu& gpu) {
+    if (bakeHookPipeLayout_) return true;
+    if (hookLayoutFailed_) return false;
+    VkDevice dev = gpu.device.device();
+
+    const uint32_t maxSets = gpu.device.context().deviceProperties().limits.maxBoundDescriptorSets;
+    if (maxSets < 5) {
+        hookLayoutFailed_ = true;
+        return false;
     }
+    SceneVkDescriptorLayoutBuilder b;
+    b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    bakeHookSet3Layout_ = b.build(dev);
+    if (!bakeHookSet3Layout_) { hookLayoutFailed_ = true; return false; }
 
+    const VkDescriptorSetLayout sets[5] = {
+        gpu.defaults.cameraLayout,
+        gpu.defaults.lightingLayout,
+        gpu.defaults.materialLayout,
+        bakeHookSet3Layout_,
+        gpu.defaults.customLayout,
+    };
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants)};
+    VkPipelineLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    li.setLayoutCount = 5;
+    li.pSetLayouts = sets;
+    li.pushConstantRangeCount = 1;
+    li.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeHookPipeLayout_) != VK_SUCCESS) {
+        hookLayoutFailed_ = true;
+        return false;
+    }
     return true;
 }
 
@@ -195,7 +205,7 @@ bool SceneRayWorld::ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances)
 
 void SceneRayWorld::dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd,
                                              const GpuInstanceBatch& batch) {
-    if (!emitInstPipe_ || batch.slotCount == 0 || !batch.rowsBuffer) return;
+    if (batch.slotCount == 0 || !batch.rowsBuffer || !ensureEmitInstPipeline(gpu)) return;
 
     EmitInstParamsGpu params{};
     std::memcpy(params.model, batch.model, sizeof(params.model));
@@ -235,7 +245,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
                                                                 const MeshDraw& draw, const MeshNode& node,
                                                                 uint64_t frameIndex, HookBakeFlags& outFlags) {
     outFlags = {};
-    if (!bakeHookPipeLayout_ || !draw.custom || !draw.customSet) return nullptr;
+    if (!draw.custom || !draw.customSet || !ensureHookBakeLayout(frame.gpu)) return nullptr;
     if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
     if (draw.vertexCount > 131072u) return nullptr;
 

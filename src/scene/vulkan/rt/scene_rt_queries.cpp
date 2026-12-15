@@ -100,14 +100,29 @@ uint32_t floatBitsToU32(float f) {
 
 }  // namespace
 
-bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
+bool SceneRayWorld::ensurePersistentRtPool(SceneGpu& gpu) {
+    if (persistentRtSet_) return true;
+    VkDevice dev = gpu.device.device();
+    const std::vector<VkDescriptorPoolSize> poolSizes = {
+        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
+    };
+    if (!persistentRtPool_.init(dev, 4, poolSizes)) return false;
+    persistentRtSet_ = persistentRtPool_.allocate(rtSetLayout_);
+    return persistentRtSet_ != VK_NULL_HANDLE;
+}
+
+bool SceneRayWorld::ensureQueryPipeline(SceneGpu& gpu) {
+    if (queryPipe_) return true;
+    if (queryPipeFailed_ || !rtSetLayout_) return false;
     VkDevice dev = gpu.device.device();
 
     SceneVkDescriptorLayoutBuilder b;
     b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // query_rays
     b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // query_hits
     querySetLayout_ = b.build(dev);
-    if (!querySetLayout_) return false;
+    if (!querySetLayout_) { queryPipeFailed_ = true; return false; }
 
     const VkDescriptorSetLayout sets[2] = {rtSetLayout_, querySetLayout_};
     VkPushConstantRange pushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(QueryPush)};
@@ -117,13 +132,23 @@ bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
     li.pSetLayouts = sets;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pushRange;
-    if (vkCreatePipelineLayout(dev, &li, nullptr, &queryPipeLayout_) != VK_SUCCESS) return false;
+    if (vkCreatePipelineLayout(dev, &li, nullptr, &queryPipeLayout_) != VK_SUCCESS) {
+        queryPipeFailed_ = true;
+        return false;
+    }
 
     VkShaderModule mod = createKernelStageModule(dev, "rt/rt_query_batch.bk", kBkRtQueryBatchSrc, "rt_query_batch");
-    if (!mod) return false;
+    if (!mod) { queryPipeFailed_ = true; return false; }
     queryPipe_ = createComputePipeline(dev, mod, queryPipeLayout_, "rt_query_batch", "rt_query_batch");
     SceneVkShaderModule::destroy(dev, mod);
-    if (!queryPipe_) return false;
+    if (!queryPipe_) { queryPipeFailed_ = true; return false; }
+    return true;
+}
+
+bool SceneRayWorld::ensureTensorQueryPipeline(SceneGpu& gpu) {
+    if (tensorQueryPipe_) return true;
+    if (tensorQueryPipeFailed_ || !rtSetLayout_) return false;
+    VkDevice dev = gpu.device.device();
 
     SceneVkDescriptorLayoutBuilder tb;
     tb.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // in_origins
@@ -131,7 +156,7 @@ bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
     tb.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // in_max_dists
     tb.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // out_obs
     tensorQuerySetLayout_ = tb.build(dev);
-    if (!tensorQuerySetLayout_) return false;
+    if (!tensorQuerySetLayout_) { tensorQueryPipeFailed_ = true; return false; }
 
     const VkDescriptorSetLayout tsets[2] = {rtSetLayout_, tensorQuerySetLayout_};
     VkPushConstantRange tpushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(TensorQueryPush)};
@@ -141,22 +166,17 @@ bool SceneRayWorld::setupQueryPipelines(SceneGpu& gpu) {
     tli.pSetLayouts = tsets;
     tli.pushConstantRangeCount = 1;
     tli.pPushConstantRanges = &tpushRange;
-    if (vkCreatePipelineLayout(dev, &tli, nullptr, &tensorQueryPipeLayout_) != VK_SUCCESS) return false;
+    if (vkCreatePipelineLayout(dev, &tli, nullptr, &tensorQueryPipeLayout_) != VK_SUCCESS) {
+        tensorQueryPipeFailed_ = true;
+        return false;
+    }
 
     VkShaderModule tmod = createKernelStageModule(dev, "rt/rt_query_tensor.bk", kBkRtQueryTensorSrc, "rt_query_tensor");
-    if (!tmod) return false;
+    if (!tmod) { tensorQueryPipeFailed_ = true; return false; }
     tensorQueryPipe_ = createComputePipeline(dev, tmod, tensorQueryPipeLayout_, "rt_query_tensor", "rt_query_tensor");
     SceneVkShaderModule::destroy(dev, tmod);
-    if (!tensorQueryPipe_) return false;
-
-    const std::vector<VkDescriptorPoolSize> poolSizes = {
-        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
-    };
-    if (!persistentRtPool_.init(dev, 4, poolSizes)) return false;
-    persistentRtSet_ = persistentRtPool_.allocate(rtSetLayout_);
-    return persistentRtSet_ != VK_NULL_HANDLE;
+    if (!tensorQueryPipe_) { tensorQueryPipeFailed_ = true; return false; }
+    return true;
 }
 
 void SceneRayWorld::cleanupQueryPipelines(SceneGpu& gpu) {
@@ -265,7 +285,7 @@ uint64_t SceneRayWorld::queueAsyncRays(std::span<const RtRayQueryDesc> rays, uin
 
 void SceneRayWorld::recordAsyncRays(SceneFrame& frame, VkCommandBuffer cmd, VkDescriptorSet rtSet,
                                     const double eyeWorld[3]) {
-    if (!queryPipe_ || queuedAsyncRays_.empty() || !rtSet) return;
+    if (queuedAsyncRays_.empty() || !rtSet || !ensureQueryPipeline(frame.gpu)) return;
     const uint32_t count = static_cast<uint32_t>(queuedAsyncRays_.size());
     AsyncRaySlot& slot = asyncRing_[asyncNextSlot_];
     asyncNextSlot_ = (asyncNextSlot_ + 1u) % kAsyncQueryRing;
@@ -394,7 +414,7 @@ bool SceneRayWorld::pollAsyncRays(SceneVkDevice& device, uint64_t& outBatchId,
 bool SceneRayWorld::raycastBatch(SceneGpu& gpu, const double* origins, const float* dirs,
                                  const float* maxDists, size_t maxDistStride, size_t count,
                                  uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf) {
-    if (!hasQueryWorld() || !queryPipe_ || count == 0 || !origins || !dirs || !maxDists) return false;
+    if (!hasQueryWorld() || count == 0 || !origins || !dirs || !maxDists || !ensureQueryPipeline(gpu)) return false;
     const uint32_t n = static_cast<uint32_t>(std::min<size_t>(count, 65536u));
     if (!ensureRayBuffers(gpu, syncRayBuf_, syncHitDevBuf_, syncHitReadBuf_, syncQueryCap_, n)) return false;
 
@@ -498,7 +518,7 @@ bool SceneRayWorld::raycastTensorGpu(SceneGpu& gpu, const render::ComputeBuffer&
                                      const render::ComputeBuffer& dirsBuf, uint32_t dirCols,
                                      const render::ComputeBuffer* maxDistBuf, float sharedMax, size_t count,
                                      uint32_t mask, bool maskValidW, render::ComputeBuffer& outBuf) {
-    if (!hasQueryWorld() || !tensorQueryPipe_ || count == 0) return false;
+    if (!hasQueryWorld() || count == 0 || !ensureTensorQueryPipeline(gpu)) return false;
     if (!originsBuf.buffer() || !dirsBuf.buffer() || !outBuf.buffer()) return false;
     if ((origCols != 3u && origCols != 4u) || (dirCols != 3u && dirCols != 4u)) return false;
 

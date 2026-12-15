@@ -108,62 +108,72 @@ void SceneRayWorld::destroyAsDeferred(SceneGpu& gpu, VkAccelerationStructureKHR&
     }
 }
 
-bool SceneRayWorld::setupBlasPipelines(SceneGpu& gpu) {
+bool SceneRayWorld::ensureBakeTriPipeline(SceneGpu& gpu) {
+    if (bakeTriPipe_) return true;
+    if (bakeTriFailed_) return false;
     VkDevice dev = gpu.device.device();
 
-    {
-        SceneVkDescriptorLayoutBuilder b;
-        b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        bakeTriLayout_ = b.build(dev);
-        if (!bakeTriLayout_) return false;
+    SceneVkDescriptorLayoutBuilder b;
+    b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    bakeTriLayout_ = b.build(dev);
+    if (!bakeTriLayout_) { bakeTriFailed_ = true; return false; }
 
-        VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BakePush)};
-        VkPipelineLayoutCreateInfo li{};
-        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        li.setLayoutCount = 1;
-        li.pSetLayouts = &bakeTriLayout_;
-        li.pushConstantRangeCount = 1;
-        li.pPushConstantRanges = &push;
-        if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeTriPipeLayout_) != VK_SUCCESS) return false;
-
-        VkShaderModule mod =
-            createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_bake_static_tri");
-        if (!mod) return false;
-        bakeTriPipe_ =
-            createComputePipeline(dev, mod, bakeTriPipeLayout_, "rt_bake_static_tri", "rt_bake_static_tri");
-        SceneVkShaderModule::destroy(dev, mod);
-        if (!bakeTriPipe_) return false;
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BakePush)};
+    VkPipelineLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    li.setLayoutCount = 1;
+    li.pSetLayouts = &bakeTriLayout_;
+    li.pushConstantRangeCount = 1;
+    li.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeTriPipeLayout_) != VK_SUCCESS) {
+        bakeTriFailed_ = true;
+        return false;
     }
 
-    {
-        SceneVkDescriptorLayoutBuilder b;
-        b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        b.addBinding(3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-        bakeSkinLayout_ = b.build(dev);
-        if (!bakeSkinLayout_) return false;
+    VkShaderModule mod =
+        createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_bake_static_tri");
+    if (!mod) { bakeTriFailed_ = true; return false; }
+    bakeTriPipe_ =
+        createComputePipeline(dev, mod, bakeTriPipeLayout_, "rt_bake_static_tri", "rt_bake_static_tri");
+    SceneVkShaderModule::destroy(dev, mod);
+    if (!bakeTriPipe_) { bakeTriFailed_ = true; return false; }
+    return true;
+}
 
-        VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BakePush)};
-        VkPipelineLayoutCreateInfo li{};
-        li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        li.setLayoutCount = 1;
-        li.pSetLayouts = &bakeSkinLayout_;
-        li.pushConstantRangeCount = 1;
-        li.pPushConstantRanges = &push;
-        if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeSkinPipeLayout_) != VK_SUCCESS) return false;
+bool SceneRayWorld::ensureBakeSkinPipeline(SceneGpu& gpu) {
+    if (bakeSkinPipe_) return true;
+    if (bakeSkinFailed_) return false;
+    VkDevice dev = gpu.device.device();
 
-        VkShaderModule mod =
-            createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_bake_skinned");
-        if (!mod) return false;
-        bakeSkinPipe_ =
-            createComputePipeline(dev, mod, bakeSkinPipeLayout_, "rt_bake_skinned", "rt_bake_skinned");
-        SceneVkShaderModule::destroy(dev, mod);
-        if (!bakeSkinPipe_) return false;
+    SceneVkDescriptorLayoutBuilder b;
+    b.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    bakeSkinLayout_ = b.build(dev);
+    if (!bakeSkinLayout_) { bakeSkinFailed_ = true; return false; }
+
+    VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(BakePush)};
+    VkPipelineLayoutCreateInfo li{};
+    li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    li.setLayoutCount = 1;
+    li.pSetLayouts = &bakeSkinLayout_;
+    li.pushConstantRangeCount = 1;
+    li.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev, &li, nullptr, &bakeSkinPipeLayout_) != VK_SUCCESS) {
+        bakeSkinFailed_ = true;
+        return false;
     }
 
+    VkShaderModule mod =
+        createKernelStageModule(dev, "rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_bake_skinned");
+    if (!mod) { bakeSkinFailed_ = true; return false; }
+    bakeSkinPipe_ =
+        createComputePipeline(dev, mod, bakeSkinPipeLayout_, "rt_bake_skinned", "rt_bake_skinned");
+    SceneVkShaderModule::destroy(dev, mod);
+    if (!bakeSkinPipe_) { bakeSkinFailed_ = true; return false; }
     return true;
 }
 
@@ -269,7 +279,7 @@ void SceneRayWorld::queueTriBake(VkBuffer vb, VkBuffer ib, uint32_t triCount, ui
 
 void SceneRayWorld::flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd) {
     if (triBakes_.empty()) return;
-    if (!triBuf_.isValid()) {
+    if (!triBuf_.isValid() || !ensureBakeTriPipeline(gpu)) {
         triBakes_.clear();
         return;
     }
@@ -307,7 +317,7 @@ void SceneRayWorld::flushTriBakes(SceneGpu& gpu, VkCommandBuffer cmd) {
 void SceneRayWorld::dispatchBakeSkinned(SceneGpu& gpu, VkCommandBuffer cmd, VkBuffer srcVb, VkBuffer skinBuf,
                                         VkBuffer dstVb, const VkDescriptorBufferInfo& paletteUbo,
                                         uint32_t vertexCount) {
-    if (vertexCount == 0 || !paletteUbo.buffer) return;
+    if (vertexCount == 0 || !paletteUbo.buffer || !ensureBakeSkinPipeline(gpu)) return;
     VkDescriptorSet set = gpu.device.frameSet(bakeSkinLayout_);
     if (!set) return;
     SceneVkDescriptorWriter w;

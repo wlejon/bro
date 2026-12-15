@@ -41,6 +41,12 @@ void computeBarrier(VkCommandBuffer cmd, VkPipelineStageFlags dstStage) {
 
 }  // namespace
 
+void PassRtReflections::prefetch(bool rayQuery) {
+    if (!rayQuery) return;
+    prefetchKernelStage("rt/rt_reflections.bk", kBkRtReflectionsSrc, "rt_refl_trace");
+    prefetchKernelStage("rt/rt_reflections.bk", kBkRtReflectionsSrc, "rt_refl_denoise");
+}
+
 bool PassRtReflections::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     if (!gpu.rt.available()) return true;
@@ -70,6 +76,13 @@ bool PassRtReflections::setup(SceneGpu& gpu) {
     li.setLayoutCount = 4;
     li.pSetLayouts = sets;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout_) != VK_SUCCESS) return false;
+    return true;
+}
+
+bool PassRtReflections::ensurePipelines(SceneGpu& gpu) {
+    if (tracePipe_) return true;
+    if (pipelinesFailed_ || !layout_) return false;
+    VkDevice dev = gpu.device.device();
 
     auto makeStage = [&](const char* entry) -> VkPipeline {
         VkShaderModule mod =
@@ -84,7 +97,7 @@ bool PassRtReflections::setup(SceneGpu& gpu) {
     denoisePipe_ = makeStage("rt_refl_denoise");
     if (!tracePipe_ || !denoisePipe_) {
         LOG_ERROR("PassRtReflections: failed creating RT reflection compute pipelines");
-        cleanup(gpu);
+        pipelinesFailed_ = true;
         return false;
     }
     return true;
@@ -104,6 +117,7 @@ void PassRtReflections::cleanup(SceneGpu& gpu) {
     gpu.allocator.destroyImage(reflOut_);
     for (int i = 0; i < 2; ++i) gpu.allocator.destroyImage(reflHist_[i]);
     width_ = height_ = 0;
+    pipelinesFailed_ = false;
 }
 
 bool PassRtReflections::ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height) {
@@ -129,16 +143,17 @@ bool PassRtReflections::ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t he
     width_ = width;
     height_ = height;
     curSlot_ = 0;
+    gpu.device.flushUploads();
     return true;
 }
 
 void PassRtReflections::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
-    if (!gpu.rt.available()) return;
+    if (!gpu.rt.available() || width_ == 0) return;
     ensureTargets(gpu, width, height);
 }
 
 bool PassRtReflections::active(const SceneFrame& frame) const {
-    return frame.rtActive && frame.rtSet != VK_NULL_HANDLE && tracePipe_ != VK_NULL_HANDLE &&
+    return frame.rtActive && frame.rtSet != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE && !pipelinesFailed_ &&
            frame.renderer.ssrEnabled() && frame.renderer.ssrIntensity() > 0.0f &&
            frame.renderer.debugView() == 0;
 }
@@ -155,7 +170,7 @@ void PassRtReflections::declare(const SceneFrame& frame, PassIO& io) const {
 
 void PassRtReflections::record(SceneFrame& frame) {
     SceneTargets& t = frame.gpu.targets;
-    if (!ensureTargets(frame.gpu, t.width(), t.height())) return;
+    if (!ensurePipelines(frame.gpu) || !ensureTargets(frame.gpu, t.width(), t.height())) return;
 
     const bool hasGiHistory = gi_.active(frame) && gi_.prevDepth().isValid() && gi_.hasHistory();
     const uint32_t w = t.width();

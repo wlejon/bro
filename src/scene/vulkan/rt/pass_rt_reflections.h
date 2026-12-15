@@ -21,6 +21,8 @@ class PassRtGi;
 
 class PassRtReflections final : public ScenePass {
 public:
+    static void prefetch(bool rayQuery);
+
     explicit PassRtReflections(PassRtGi& gi) : gi_(gi) {}
 
     const char* name() const override { return "rt-reflections"; }
@@ -35,6 +37,7 @@ public:
     const SceneVkImage& output() const { return reflOut_; }
 
 private:
+    bool ensurePipelines(SceneGpu& gpu);
     bool ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height);
 
     PassRtGi& gi_;
@@ -43,6 +46,7 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkPipeline tracePipe_ = VK_NULL_HANDLE;
     VkPipeline denoisePipe_ = VK_NULL_HANDLE;
+    bool pipelinesFailed_ = false;
 
     SceneVkImage reflRaw_;
     SceneVkImage reflHist_[2];

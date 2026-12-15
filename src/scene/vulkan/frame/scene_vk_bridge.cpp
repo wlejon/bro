@@ -148,8 +148,12 @@ bool SceneVkBridge::init() {
     }
     // The slowest stages a scene compiles, begun beside one another on the
     // compile pool while the setup below compiles the rest in turn.
-    SceneDeferredLight::prefetch(device_.context().hasRayQuery());
+    const bool hasRayQuery = device_.context().hasRayQuery();
+    SceneDeferredLight::prefetch(hasRayQuery);
     SceneLayers::prefetch();
+    SceneRayWorld::prefetch(hasRayQuery);
+    PassRtGi::prefetch(hasRayQuery);
+    PassRtReflections::prefetch(hasRayQuery);
     if (!defaults_.setup(device_, allocator_) || !targets_.setup(device_, allocator_) || !meshes_.setup(gpu_) ||
         !environment_.setup(device_, allocator_, defaults_) || !atmosphere_.setup(gpu_) || !shadows_.setup(gpu_) ||
         !casters_.setup(gpu_) || !deferred_.setup(device_, defaults_) ||

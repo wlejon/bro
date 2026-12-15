@@ -95,6 +95,8 @@ public:
     // Per-frame TLAS instance cap (keeps build < 0.25 ms on huge instanced foliage worlds).
     static constexpr uint32_t kMaxTlasInstances = 16384u;
 
+    static void prefetch(bool rayQuery);
+
     bool setup(SceneGpu& gpu);
     void cleanup(SceneGpu& gpu);
     void releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids);
@@ -215,8 +217,10 @@ private:
     };
 
     // Helpers implemented in scene_rt_blas.cpp
-    bool setupBlasPipelines(SceneGpu& gpu);
+    bool ensureBakeTriPipeline(SceneGpu& gpu);
+    bool ensureBakeSkinPipeline(SceneGpu& gpu);
     void cleanupBlasPipelines(SceneGpu& gpu);
+    bool ensureWorldResources(SceneGpu& gpu);
     VkDeviceAddress bufferAddress(VkBuffer buf) const;
     bool ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes);
     bool ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t neededTris);
@@ -249,7 +253,8 @@ private:
     void pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame);
 
     // Helpers implemented in scene_rt_hooks_and_instances.cpp
-    bool setupHookAndInstancePipelines(SceneGpu& gpu);
+    bool ensureEmitInstPipeline(SceneGpu& gpu);
+    bool ensureHookBakeLayout(SceneGpu& gpu);
     void cleanupHookAndInstancePipelines(SceneGpu& gpu);
     bool ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances);
     void dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd, const GpuInstanceBatch& batch);
@@ -257,7 +262,9 @@ private:
                                       const MeshNode& node, uint64_t frameIndex, HookBakeFlags& outFlags);
 
     // Helpers implemented in scene_rt_queries.cpp
-    bool setupQueryPipelines(SceneGpu& gpu);
+    bool ensurePersistentRtPool(SceneGpu& gpu);
+    bool ensureQueryPipeline(SceneGpu& gpu);
+    bool ensureTensorQueryPipeline(SceneGpu& gpu);
     void cleanupQueryPipelines(SceneGpu& gpu);
     bool ensurePersistentVoxelRegs(SceneGpu& gpu, VkDeviceSize bytes);
     void updatePersistentRtSet(SceneGpu& gpu, VkBuffer geomBuf, VkDeviceSize geomBytes,
@@ -267,6 +274,14 @@ private:
 
     SceneVkDevice* device_ = nullptr;
     bool available_ = false;
+    bool worldReady_ = false;
+    bool worldFailed_ = false;
+    bool bakeTriFailed_ = false;
+    bool bakeSkinFailed_ = false;
+    bool emitInstFailed_ = false;
+    bool hookLayoutFailed_ = false;
+    bool queryPipeFailed_ = false;
+    bool tensorQueryPipeFailed_ = false;
     uint64_t frameSerial_ = 0;
 
     // Shared Set 3 layout:

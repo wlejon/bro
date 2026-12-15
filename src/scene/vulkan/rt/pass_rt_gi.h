@@ -22,6 +22,8 @@ namespace bro::scene::vk {
 
 class PassRtGi final : public ScenePass {
 public:
+    static void prefetch(bool rayQuery);
+
     const char* name() const override { return "rt-gi"; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
@@ -42,6 +44,7 @@ public:
     float jumpState() const { return jumpStateUsed_; }
 
 private:
+    bool ensurePipelines(SceneGpu& gpu);
     bool ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height);
 
     SceneVkDevice* device_ = nullptr;
@@ -51,6 +54,7 @@ private:
     VkPipeline resolvePipe_ = VK_NULL_HANDLE;
     VkPipeline denoisePipe_ = VK_NULL_HANDLE;
     VkPipeline probesPipe_ = VK_NULL_HANDLE;
+    bool pipelinesFailed_ = false;
 
     SceneVkImage giRaw_;
     SceneVkImage giHist_[2];

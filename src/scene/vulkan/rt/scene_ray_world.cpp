@@ -21,6 +21,9 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "rt_bake_vert.bk.src.h"
+#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
+
 namespace bro::scene::vk {
 
 namespace {
@@ -85,6 +88,13 @@ void writeBufOrDummy(SceneVkDescriptorWriter& w, uint32_t binding, const SceneVk
 
 }  // namespace
 
+void SceneRayWorld::prefetch(bool rayQuery) {
+    if (!rayQuery) return;
+    // Prefetch only the static-triangle attribute baker used by every 3D scene;
+    // skinned/instanced/query/tensor pipelines compile lazily on first use.
+    prefetchKernelStage("rt/rt_bake_vert.bk", kBkRtBakeVertSrc, "rt_bake_static_tri");
+}
+
 bool SceneRayWorld::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     available_ = gpu.device.context().hasRayQuery();
@@ -107,13 +117,14 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
         available_ = false;
         return true;
     }
+    // Persistent buffers, atlas, and compute pipelines allocate lazily on first
+    // buildFrame() with geometry so 2D/empty scenes pay zero RT startup cost.
+    return true;
+}
 
-    if (!setupBlasPipelines(gpu) || !setupHookAndInstancePipelines(gpu) || !setupQueryPipelines(gpu)) {
-        LOG_WARN("SceneRayWorld: failed to create RT bake pipelines; disabling RT");
-        cleanup(gpu);
-        available_ = false;
-        return true;
-    }
+bool SceneRayWorld::ensureWorldResources(SceneGpu& gpu) {
+    if (worldReady_) return true;
+    if (!available_ || worldFailed_) return false;
 
     const VkBufferUsageFlags ssboUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -121,12 +132,13 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
         !gpu.allocator.createBuffer(64, ssboUsage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, dummySsbo_) ||
         !ensureTriBuffer(gpu, VK_NULL_HANDLE, kInitialTriCapacity)) {
         LOG_WARN("SceneRayWorld: failed to allocate RT persistent buffers; disabling RT");
-        cleanup(gpu);
+        worldFailed_ = true;
         available_ = false;
-        return true;
+        return false;
     }
 
-    // Zero-initialize rt_cache and dummySsbo on the upload stream.
+    // Zero-initialize rt_cache and dummySsbo on the upload stream, then flush
+    // immediately so the upload submission runs strictly before this frame's cmd.
     VkCommandBuffer ucmd = gpu.device.uploadCommands();
     vkCmdFillBuffer(ucmd, cacheBuf_.buffer, 0, kCacheBytes, 0);
     vkCmdFillBuffer(ucmd, dummySsbo_.buffer, 0, dummySsbo_.size, 0);
@@ -138,11 +150,20 @@ bool SceneRayWorld::setup(SceneGpu& gpu) {
                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, atlasImg_)) {
         LOG_WARN("SceneRayWorld: failed to allocate Material Proxy Atlas; disabling RT");
-        cleanup(gpu);
+        worldFailed_ = true;
         available_ = false;
-        return true;
+        return false;
     }
 
+    if (!ensurePersistentRtPool(gpu)) {
+        LOG_WARN("SceneRayWorld: failed to create persistent RT descriptor pool; disabling RT");
+        worldFailed_ = true;
+        available_ = false;
+        return false;
+    }
+
+    gpu.device.flushUploads();
+    worldReady_ = true;
     LOG_INFO("SceneRayWorld: hardware ray query world initialized (48 MB radiance cache, 2048x2048 proxy atlas)");
     return true;
 }
@@ -177,6 +198,14 @@ void SceneRayWorld::cleanup(SceneGpu& gpu) {
     triFree_ = std::make_shared<TriFreeList>();   // (releases still deferred land in the old one)
     tlasInstanceCount_ = 0;
     available_ = false;
+    worldReady_ = false;
+    worldFailed_ = false;
+    bakeTriFailed_ = false;
+    bakeSkinFailed_ = false;
+    emitInstFailed_ = false;
+    hookLayoutFailed_ = false;
+    queryPipeFailed_ = false;
+    tensorQueryPipeFailed_ = false;
 }
 
 void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
@@ -201,16 +230,7 @@ void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
 void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     frame.rtSet = VK_NULL_HANDLE;
     tlasInstanceCount_ = 0;
-    if (!available_) return;
-
-    ++frameSerial_;
-    VkCommandBuffer cmd = frame.cmd;
-    {
-        uint32_t freed = 0;
-        for (const auto& [_, n] : triFree_->ranges) freed += n;
-        frame.stats.rtTriArena = static_cast<int>(triCursor_);
-        frame.stats.rtTriLive = static_cast<int>(triCursor_ - freed);
-    }
+    if (!available_ || worldFailed_) return;
 
     // Index visible scene nodes by id for O(1) MeshNode / SkinnedMeshNode / InstancedMeshNode lookup.
     std::unordered_map<uint32_t, const MeshNode*> meshNodes;
@@ -226,6 +246,19 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             const auto* vw = static_cast<const VoxelWorldNode*>(n);
             if (vw->hasRenderableRegions()) primaryVoxelWorld = vw;
         }
+    }
+
+    // Do not allocate RT persistent buffers until the scene actually has geometry.
+    if (frame.lists.meshes.empty() && !primaryVoxelWorld) return;
+    if (!ensureWorldResources(frame.gpu)) return;
+
+    ++frameSerial_;
+    VkCommandBuffer cmd = frame.cmd;
+    {
+        uint32_t freed = 0;
+        for (const auto& [_, n] : triFree_->ranges) freed += n;
+        frame.stats.rtTriArena = static_cast<int>(triCursor_);
+        frame.stats.rtTriLive = static_cast<int>(triCursor_ - freed);
     }
 
     std::vector<VkAccelerationStructureInstanceKHR> instances;

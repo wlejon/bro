@@ -44,6 +44,14 @@ void computeBarrier(VkCommandBuffer cmd, VkPipelineStageFlags dstStage) {
 
 }  // namespace
 
+void PassRtGi::prefetch(bool rayQuery) {
+    if (!rayQuery) return;
+    prefetchKernelStage("rt/rt_gi.bk", kBkRtGiSrc, "rt_gi_trace");
+    prefetchKernelStage("rt/rt_gi.bk", kBkRtGiSrc, "rt_gi_cache_resolve");
+    prefetchKernelStage("rt/rt_gi.bk", kBkRtGiSrc, "rt_gi_denoise");
+    prefetchKernelStage("rt/rt_gi.bk", kBkRtGiSrc, "rt_gi_bounce_probes");
+}
+
 bool PassRtGi::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     if (!gpu.rt.available()) return true;
@@ -72,6 +80,13 @@ bool PassRtGi::setup(SceneGpu& gpu) {
     li.setLayoutCount = 4;
     li.pSetLayouts = sets;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout_) != VK_SUCCESS) return false;
+    return true;
+}
+
+bool PassRtGi::ensurePipelines(SceneGpu& gpu) {
+    if (tracePipe_) return true;
+    if (pipelinesFailed_ || !layout_) return false;
+    VkDevice dev = gpu.device.device();
 
     auto makeStage = [&](const char* entry) -> VkPipeline {
         VkShaderModule mod = createKernelStageModule(dev, "rt/rt_gi.bk", kBkRtGiSrc, entry);
@@ -87,7 +102,7 @@ bool PassRtGi::setup(SceneGpu& gpu) {
     probesPipe_ = makeStage("rt_gi_bounce_probes");
     if (!tracePipe_ || !resolvePipe_ || !denoisePipe_ || !probesPipe_) {
         LOG_ERROR("PassRtGi: failed creating one or more RT GI compute pipelines");
-        cleanup(gpu);
+        pipelinesFailed_ = true;
         return false;
     }
     return true;
@@ -115,6 +130,7 @@ void PassRtGi::cleanup(SceneGpu& gpu) {
     }
     width_ = height_ = 0;
     hasHistory_ = false;
+    pipelinesFailed_ = false;
 }
 
 bool PassRtGi::ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height) {
@@ -150,16 +166,17 @@ bool PassRtGi::ensureTargets(SceneGpu& gpu, uint32_t width, uint32_t height) {
     hasHistory_ = false;
     curSlot_ = 0;
     prevSlot_ = 1;
+    gpu.device.flushUploads();
     return true;
 }
 
 void PassRtGi::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
-    if (!gpu.rt.available()) return;
+    if (!gpu.rt.available() || width_ == 0) return;
     ensureTargets(gpu, width, height);
 }
 
 bool PassRtGi::active(const SceneFrame& frame) const {
-    return frame.rtActive && frame.rtSet != VK_NULL_HANDLE && tracePipe_ != VK_NULL_HANDLE &&
+    return frame.rtActive && frame.rtSet != VK_NULL_HANDLE && layout_ != VK_NULL_HANDLE && !pipelinesFailed_ &&
            frame.renderer.bounceIntensity() > 0.0f && frame.renderer.debugView() == 0;
 }
 
@@ -172,7 +189,7 @@ void PassRtGi::declare(const SceneFrame& frame, PassIO& io) const {
 
 void PassRtGi::record(SceneFrame& frame) {
     SceneTargets& t = frame.gpu.targets;
-    if (!ensureTargets(frame.gpu, t.width(), t.height())) return;
+    if (!ensurePipelines(frame.gpu) || !ensureTargets(frame.gpu, t.width(), t.height())) return;
 
     const uint32_t fw = t.width();
     const uint32_t fh = t.height();
