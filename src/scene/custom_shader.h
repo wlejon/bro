@@ -163,8 +163,17 @@ struct CustomShaderState {
     }
 
     /// Whether `name` appears as a whole identifier in the hook or the modules
-    /// handed to it (a uniform field some program of it may declare).
+    /// handed to it (a uniform field some program of it may declare), outside
+    /// `//` comments. Asked of every hooked node every frame, so each answer
+    /// is kept until the hook changes (its `key`).
     bool mentions(const std::string& name) const {
+        if (mentionsKey_ != key) {
+            mentions_.clear();
+            mentionsKey_ = key;
+        }
+        for (const auto& [n, found] : mentions_) {
+            if (n == name) return found;
+        }
         const auto in = [&](const std::string& src) {
             const auto ident = [](char c) {
                 return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
@@ -172,15 +181,19 @@ struct CustomShaderState {
             for (size_t at = src.find(name); at != std::string::npos; at = src.find(name, at + 1)) {
                 const bool before = at > 0 && ident(src[at - 1]);
                 const bool after = at + name.size() < src.size() && ident(src[at + name.size()]);
-                if (!before && !after) return true;
+                if (before || after) continue;
+                const size_t line = src.rfind('\n', at);
+                const size_t from = line == std::string::npos ? 0 : line + 1;
+                const size_t comment = src.find("//", from);
+                if (comment != std::string::npos && comment < at) continue;
+                return true;
             }
             return false;
         };
-        if (in(module)) return true;
-        for (const auto& m : modules) {
-            if (in(m.second)) return true;
-        }
-        return false;
+        bool found = in(module);
+        for (size_t i = 0; !found && i < modules.size(); ++i) found = in(modules[i].second);
+        mentions_.emplace_back(name, found);
+        return found;
     }
 
     /// Whether fn vertex (what the shadow pass runs of the hook) reads the
@@ -202,6 +215,8 @@ struct CustomShaderState {
 
 private:
     std::vector<std::pair<std::string, bool>> vertexReads_;   // vertexReads(), by uniform
+    mutable std::vector<std::pair<std::string, bool>> mentions_;   // mentions(), by name
+    mutable std::string mentionsKey_;                              // the key they were found under
 };
 
 struct ShaderStageExecStat {

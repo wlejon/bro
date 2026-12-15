@@ -60,11 +60,11 @@ void barrierAsScratch(VkCommandBuffer cmd) {
                          nullptr);
 }
 
+// The hook's own key (a hash of its module, the modules it imports, its knobs
+// and reload, as its raster pipelines are keyed) and its file: built for
+// every hooked node every frame, so not from the sources themselves.
 std::string hookBakeKey(const CustomShaderState& cs) {
-    std::string k = cs.moduleFile + "\x1f" + cs.module + "\x1f" + std::to_string(cs.reloadGen);
-    for (const auto& [mn, ms] : cs.modules) k += "\x1e" + mn + "\x1f" + ms;
-    for (const auto& [kn, kv] : cs.knobs) k += "\x1d" + kn + "=" + std::to_string(kv);
-    return k;
+    return cs.key + "\x1f" + cs.moduleFile;
 }
 
 }  // namespace
