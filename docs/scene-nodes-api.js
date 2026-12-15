@@ -172,14 +172,49 @@
  */
 
 /**
+ * An HtmlNode shows a small document of its own (`node.root`, a live element:
+ * innerHTML, listeners, styles) at a point of the world, one of two ways.
+ *
+ * World (the default): a camera-facing quad in the scene, `width / pxPerUnit`
+ * world units wide, rastered on the CPU, lit and post-processed with the
+ * scene.
+ *
+ * Screen (`screen: true`): a HUD element. It is rastered by Skia on the GPU
+ * at the display's device scale, and the compositor places it over the
+ * scene's image, after its post-process, at the screen point its anchor
+ * projects to: the box's (`anchorX`, `anchorY`) fraction stands there, moved
+ * by `offset` CSS px. Its size is in CSS px whatever the distance, and on a
+ * whole device pixel. Where it lands is decided as the scene renders, from
+ * the camera of that frame, so it never trails the view. Moving it or its
+ * anchor costs no raster and no layout of the page; a change to its DOM
+ * rasters it again. Screen nodes draw over every world node, the nearer
+ * anchor over the farther, and are clipped to the canvas. Given no
+ * `width`/`height`, a screen node fits its content.
+ *
+ * The anchor is `worldAnchor` when set, else the node's own world position:
+ * an HtmlNode added as a child of a mesh node rides with it. A node hidden,
+ * or under a hidden parent, is not drawn and takes no pointer.
+ *
+ * Either kind takes the pointer where it shows content (the transparent rest
+ * passes it on: to a node behind, else the canvas): mouse and pointer events
+ * reach the element under it in `node.root`'s document, `:hover` matches
+ * there, and the canvas does not see the press. Relative URLs in it (an
+ * <img>'s src) resolve as the page's do. The CSS a scene gives
+ * `setHtmlStyle` applies in every HtmlNode of it.
+ *
  * @typedef {Object} HtmlNodeOptions
  * @property {string} [html]
  * @property {string} [name]
- * @property {number} [width=200] - layout width in DOM pixels
+ * @property {boolean} [screen=false] - a HUD element over the scene (above)
+ * @property {number} [width=200] - layout width in DOM pixels (a screen node without width or height fits its content)
  * @property {number} [height=50]
- * @property {number} [pxPerUnit=100] - DOM pixels per world unit
- * @property {Array<number>} [worldAnchor] - [x, y, z] world point the billboard follows
- * @property {string} [billboard] - 'full' | 'ylock'
+ * @property {number} [anchorX=0.5] - screen: the fraction of the box's width that stands on the anchor
+ * @property {number} [anchorY=0.5] - screen: the fraction of its height
+ * @property {Array<number>} [offset] - screen: [dx, dy] CSS px from there
+ * @property {number} [opacity=1] - screen: 0..1
+ * @property {number} [pxPerUnit=100] - world: DOM pixels per world unit
+ * @property {Array<number>} [worldAnchor] - [x, y, z] world point it follows (else its own world position)
+ * @property {string} [billboard] - world: 'full' | 'ylock'
  * @property {Array<number>} [position]
  * @property {Array<number>|number} [rotation] - quaternion [x, y, z, w], or a number = Z rotation
  * @property {Array<number>|number} [scale] - [x, y, z], or a number = uniform
@@ -543,7 +578,7 @@ class SceneNode {
   /** @type {number} */ frameIndex;
 
   /**
-   *  Shape / Sprite: the anchor point in [0,1] (0.5, 0.5 = centred). Undefined on other nodes.
+   *  Shape / Sprite / HtmlNode: the anchor point in [0,1] (0.5, 0.5 = centred). Undefined on other nodes.
    * @type {number}
    */
   anchorX;
@@ -562,6 +597,34 @@ class SceneNode {
    * @type {number}
    */
   pxPerUnit;
+
+  /**
+   *  HtmlNode: its subtree's root element, in a document of its own; edits
+   *  and listeners on it work as on the page's (HtmlNodeOptions). Undefined
+   *  on other nodes.
+   * @type {Element}
+   */
+  root;
+
+  /**
+   *  HtmlNode: a HUD element over the scene, not a quad in it
+   *  (HtmlNodeOptions). Undefined on other nodes.
+   * @type {boolean}
+   */
+  screen;
+
+  /**
+   *  HtmlNode (screen): [dx, dy] CSS px from where its anchor projects.
+   *  Undefined on other nodes.
+   * @type {Array<number>}
+   */
+  offset;
+
+  /**
+   *  HtmlNode (screen): 0..1. Undefined on other nodes.
+   * @type {number}
+   */
+  opacity;
 
   /**
    *  Mesh / InstancedMesh: whether reflection probes take it in (default

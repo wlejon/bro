@@ -41,6 +41,7 @@
 #include <include/core/SkSamplingOptions.h>
 #include <include/core/SkSurface.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -299,6 +300,24 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
                     if (!sg.graph || sg.elementId != src.elementId) continue;
                     if (sg.graph->renderer().hasMeshContent())
                         placeLayerImage(sg.graph->renderer().outputImage(), quad);
+                    // Its screen HtmlNodes over it, far first, each on a whole
+                    // device pixel at its raster's own size, inside the scene's box.
+                    render::LayerQuad box = quad;
+                    box.clipX = quad.x, box.clipY = quad.y, box.clipW = quad.w, box.clipH = quad.h;
+                    if (quad.clipped()) {
+                        const float l = std::max(quad.x, quad.clipX), t = std::max(quad.y, quad.clipY);
+                        const float r = std::min(quad.x + quad.w, quad.clipX + quad.clipW);
+                        const float b = std::min(quad.y + quad.h, quad.clipY + quad.clipH);
+                        box.clipX = l, box.clipY = t, box.clipW = std::max(0.0f, r - l), box.clipH = std::max(0.0f, b - t);
+                    }
+                    for (const scene::SceneGraph::ScreenHtml& s : sg.graph->screenHtml()) {
+                        if (!s.image) continue;
+                        const SkRect dst = SkRect::MakeXYWH(std::round((quad.x + s.x) * at.sx),
+                                                            std::round((quad.y + at.oy + s.y) * at.sy),
+                                                            float(s.image->width), float(s.image->height));
+                        render::PresentImage& out = placeSkiaImage(s.image, dst, &box);
+                        if (s.alpha < 1.0f) out.alpha = s.alpha;
+                    }
                     return;
                 }
             },

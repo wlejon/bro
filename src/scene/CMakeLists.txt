@@ -92,6 +92,7 @@ find_package(Vulkan REQUIRED)
 add_library(bro_scene STATIC
     scene_node.cpp
     scene_graph.cpp
+    scene_graph_html.cpp
     scene_renderer.cpp
     scene_renderer_shadow.cpp
     scene_gpu_mesh_readback.cpp

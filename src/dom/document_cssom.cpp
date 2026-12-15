@@ -209,6 +209,19 @@ void Document::setAdoptedSheets(void* scope, const std::vector<std::string>& css
     rebuildCascade();
 }
 
+void Document::setAdoptedSheet(const htmlayout::css::Stylesheet& sheet) {
+    retainedSheets_.erase(std::remove_if(retainedSheets_.begin(), retainedSheets_.end(),
+                                         [](const RetainedSheet& rs) { return rs.adopted && !rs.scope; }),
+                          retainedSheets_.end());
+    RetainedSheet rs{sheet, nullptr, htmlayout::css::Origin::Author, false};
+    rs.adopted = true;
+    retainedSheets_.push_back(std::move(rs));
+    std::vector<Element*> all;
+    if (root_) collectElements(root_, all);
+    orderSheets(all);
+    rebuildCascade();
+}
+
 void Document::forgetSheetOwner(const Element* owner) {
     for (auto& rs : retainedSheets_) {
         if (rs.owner != owner) continue;

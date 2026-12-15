@@ -592,6 +592,14 @@ class SceneGraph {
   createHtmlNode(opts) {}
 
   /**
+   * CSS every HtmlNode of this scene takes, as its own adopted sheet (the
+   * page's UI classes, for HUD elements over the scene). Parsed once; a node
+   * made later takes it too. Empty or null clears it.
+   * @param {string|null} css
+   */
+  setHtmlStyle(css) {}
+
+  /**
    * @param {LightNodeOptions} [opts]
    * @returns {SceneNode}
    */

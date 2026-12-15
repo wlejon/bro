@@ -594,6 +594,9 @@ public:
     // root (scope = the ShadowRoot*), in order: they cascade after that
     // scope's own sheets.
     void setAdoptedSheets(void* scope, const std::vector<std::string>& css);
+    // The document's adopted sheets are now this one, parsed already: a sheet
+    // shared by many small documents (a scene's HtmlNodes) is parsed once.
+    void setAdoptedSheet(const htmlayout::css::Stylesheet& sheet);
     // An element is being freed: its sheet goes with it.
     void forgetSheetOwner(const Element* owner);
     void forgetShadowScope(const ShadowRoot* sr, bool keepAdopted = false);

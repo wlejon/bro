@@ -370,10 +370,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     awaitTerminalEcho(now);
     if (layoutPipeline_ && layoutPipeline_->isIdle() && hoverRecheckDue()) recheckHover();
 
-    if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
-        for (auto& sg : sceneGraphs_)
-            if (sg.graph) sg.graph->materializeHtmlNodes(skia);
-    }
+    materializeSceneHtml();
     for (auto& sg : sceneGraphs_) {
         if (sg.element) {
             auto& box = sg.element->layoutBox();

@@ -90,6 +90,9 @@
     void dispatchScrollEvent(dom::Element* el);
 
     scene::SceneGraph* sceneGraphForElement(const dom::Element* el) const;
+    // Raster the scenes' dirty HtmlNodes (main thread, before their render),
+    // :hover matching the node element under the pointer.
+    void materializeSceneHtml();
     bool elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) const;
     bool pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float docY,
                                 scene::HtmlNode*& outNode, dom::Element*& outEl,

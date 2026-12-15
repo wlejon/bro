@@ -4,6 +4,7 @@
 #include "scene/nodes/shared_geometry.h"
 #include "scene/scene_node.h"
 #include "scene/scene_renderer.h"
+#include "render/skia_image.h"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 namespace bro::canvas { class CanvasScene; }
 namespace bro::render { class SkiaRenderer; }
 namespace brogameagent { class World; }
+namespace htmlayout::css { struct Stylesheet; }
 
 namespace bro::scene {
 
@@ -375,11 +377,30 @@ public:
     };
     bool pickHtmlNode(float canvasLocalX, float canvasLocalY,
                       HtmlNodePick& out) const;
-    /// Every world-anchored HtmlNode whose quad the ray crosses, nearest
-    /// first. The input router walks this list so a transparent part of a
-    /// front billboard can pass the click to one behind it (or the canvas).
+    /// Every HtmlNode under a canvas-local point, front first: the screen
+    /// nodes where the last render placed them (nearest anchor first; they
+    /// are drawn over everything), then the world billboards the ray crosses,
+    /// nearest first. The input router walks this list so a transparent part
+    /// of a front node can pass the click to one behind it (or the canvas).
     void pickHtmlNodes(float canvasLocalX, float canvasLocalY,
                        std::vector<HtmlNodePick>& out) const;
+
+    /// A screen HtmlNode as the last render placed it: its raster at
+    /// canvas-local CSS px (x, y) top-left, w x h CSS px, `depth` its anchor's
+    /// distance along the view. Far first: the compositor draws them in this
+    /// order over the scene's image.
+    struct ScreenHtml {
+        HtmlNode* node = nullptr;
+        render::SkiaImageRef image;
+        float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+        float depth = 0.0f;
+        float alpha = 1.0f;
+    };
+    const std::vector<ScreenHtml>& screenHtml() const { return screenHtml_; }
+
+    /// CSS every HtmlNode of the scene adopts, parsed once (the page's UI
+    /// classes for its HUD). Empty clears it.
+    void setHtmlStyle(const std::string& css);
 
     // --- Render settings (forwarded to the SceneRenderer) ---
 
@@ -644,8 +665,9 @@ public:
 
     /// Iterate all HtmlNodes and run dirty layout/paint/upload. Runs on
     /// the main thread before scene render so the detached Documents stay
-    /// serialized with JS mutations.
-    void materializeHtmlNodes(render::SkiaRenderer* renderer);
+    /// serialized with JS mutations. `deviceScale`: the display's device
+    /// pixels per CSS px, which screen nodes raster at.
+    void materializeHtmlNodes(render::SkiaRenderer* renderer, float deviceScale);
 
     /// True if any HtmlNode's DOM subtree is dirty. Read on main thread to
     /// force a frame when only scene-graph HTML content has changed.
@@ -745,6 +767,13 @@ private:
 
     LayerCallback layerCb_;
     GizmoProvider gizmoProvider_;
+
+    // Screen HtmlNodes as this frame's render placed them (scene_graph_html.cpp),
+    // and the stylesheet every HtmlNode adopts.
+    void placeScreenHtml();
+    std::vector<ScreenHtml> screenHtml_;
+    std::shared_ptr<const htmlayout::css::Stylesheet> htmlSheet_;
+    uint64_t htmlSheetGeneration_ = 0;
 
     // Scene-as-texture liveness token (lazily created; see
     // outputTextureSource()). Consumers hold weak_ptrs only.

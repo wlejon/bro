@@ -25,6 +25,7 @@
 #include "platform/window.h"
 
 #include "layout/draw_traversal.h"
+#include "render/skia_backend.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/html_node.h"
 
@@ -431,8 +432,12 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         scene::HtmlNode* hnNode = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
-        bool hnHit = (target && pickHtmlNodeUnderMouse(target, docX, docY,
-                                                        hnNode, hnEl, hnPxX, hnPxY));
+        // A drag begun on the page (a press not on an HtmlNode) stays the
+        // page's: crossing a node on the way neither hovers it nor takes the
+        // moves from the element that has the press.
+        const bool pageDrag = pressedButtons_ != 0 && !htmlNodeMouseDownNode_;
+        bool hnHit = (target && !pageDrag && pickHtmlNodeUnderMouse(target, docX, docY,
+                                                                    hnNode, hnEl, hnPxX, hnPxY));
         dom::Element* prevHnEl = hoveredHtmlElement_.get();
         if (hnEl != prevHnEl) {
             int mod = currentModState();
@@ -501,6 +506,17 @@ bool Engine::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) c
     outX = p.x;
     outY = p.y;
     return true;
+}
+
+void Engine::materializeSceneHtml() {
+    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
+    if (!skia || sceneGraphs_.empty()) return;
+    // Their documents match :hover against the node element under the
+    // pointer; the page's own target is put back after.
+    layout::ElementRefAdapter::setHoveredElement(hoveredHtmlElement_.get());
+    for (auto& sg : sceneGraphs_)
+        if (sg.graph) sg.graph->materializeHtmlNodes(skia, deviceScale_.render);
+    layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
 }
 
 bool Engine::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float docY,

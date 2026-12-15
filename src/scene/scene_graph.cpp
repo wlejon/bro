@@ -638,6 +638,8 @@ void SceneGraph::render() {
 
     // The 3D passes live in SceneRenderer; it walks this graph's nodes.
     renderer_.render3D();
+    // The screen HtmlNodes, from the camera this frame drew with.
+    placeScreenHtml();
 
     // --- 2D canvas pass ---------------------------------------------------
     // Render non-world-anchored Shape/Sprite/Particles into the 2D overlay
@@ -748,128 +750,6 @@ bool SceneGraph::projectLocal(const Vec3& world,
     outX = (nx * 0.5f + 0.5f) * static_cast<float>(canvasWidth_);
     outY = (0.5f - ny * 0.5f) * static_cast<float>(canvasHeight_);
     return true;
-}
-
-bool SceneGraph::pickHtmlNode(float canvasLocalX, float canvasLocalY,
-                              HtmlNodePick& out) const {
-    std::vector<HtmlNodePick> hits;
-    pickHtmlNodes(canvasLocalX, canvasLocalY, hits);
-    if (hits.empty()) return false;
-    out = hits.front();
-    return true;
-}
-
-void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
-                               std::vector<HtmlNodePick>& out) const {
-    out.clear();
-    Vec3 rayOrigin, rayDir;
-    if (!unprojectLocal(canvasLocalX, canvasLocalY, rayOrigin, rayDir)) {
-        return;
-    }
-
-    // Camera basis vectors — match the full-face billboard orientation
-    // used in renderBillboardNode. YLock can drift the visible quad
-    // slightly off the picking quad when the camera nears vertical, but
-    // full-face is the common case and full-face picking is consistent
-    // with what the user sees most of the time.
-    const Vec3 camRight  {viewMatrix_.at(0, 0), viewMatrix_.at(0, 1), viewMatrix_.at(0, 2)};
-    const Vec3 camUp     {viewMatrix_.at(1, 0), viewMatrix_.at(1, 1), viewMatrix_.at(1, 2)};
-    const Vec3 quadNormal{
-        camRight.y * camUp.z - camRight.z * camUp.y,
-        camRight.z * camUp.x - camRight.x * camUp.z,
-        camRight.x * camUp.y - camRight.y * camUp.x,
-    };
-
-    for (auto& [id, node] : nodes_) {
-        if (!node) continue;
-        if (node->type() != SceneNode::Type::Html) continue;
-        // renderVisible: a range-gated-out billboard isn't drawn, so it must
-        // not catch clicks either.
-        if (!node->renderVisible()) continue;
-        if (!node->hasWorldAnchor()) continue;
-
-        auto* hn = static_cast<HtmlNode*>(node.get());
-        float ppu = hn->pxPerUnit();
-        if (ppu <= 0.0f) ppu = 100.0f;
-        const Vec3& scl = node->scale();
-        const float halfW = 0.5f * (hn->layoutWidth()  / ppu) * scl.x;
-        const float halfH = 0.5f * (hn->layoutHeight() / ppu) * scl.y;
-        if (halfW <= 0.0f || halfH <= 0.0f) continue;
-
-        const Vec3 anchor = node->worldAnchor();
-
-        // Ray-plane intersection: t = (anchor - origin) · n / (dir · n).
-        const Vec3 toAnchor{anchor.x - rayOrigin.x,
-                            anchor.y - rayOrigin.y,
-                            anchor.z - rayOrigin.z};
-        const float denom = rayDir.x * quadNormal.x
-                          + rayDir.y * quadNormal.y
-                          + rayDir.z * quadNormal.z;
-        if (std::fabs(denom) < 1e-6f) continue;  // ray parallel to quad
-        const float t = (toAnchor.x * quadNormal.x
-                       + toAnchor.y * quadNormal.y
-                       + toAnchor.z * quadNormal.z) / denom;
-        if (t <= 0.0f) continue;
-
-        const Vec3 hitWorld{rayOrigin.x + rayDir.x * t,
-                            rayOrigin.y + rayDir.y * t,
-                            rayOrigin.z + rayDir.z * t};
-        const Vec3 offset{hitWorld.x - anchor.x,
-                          hitWorld.y - anchor.y,
-                          hitWorld.z - anchor.z};
-        const float u = offset.x * camRight.x + offset.y * camRight.y + offset.z * camRight.z;
-        const float v = offset.x * camUp.x    + offset.y * camUp.y    + offset.z * camUp.z;
-        if (std::fabs(u) > halfW || std::fabs(v) > halfH) continue;
-
-        // Convert quad-local (u,v) in world units to top-left CSS pixels.
-        // u is along camRight (positive = right); v is along camUp (positive
-        // = up). The raster surface is top-down, so flip v.
-        const float fx = (u / halfW) * 0.5f + 0.5f;          // 0..1, left→right
-        const float fy = 0.5f - (v / halfH) * 0.5f;          // 0..1, top→bottom
-        HtmlNodePick pick;
-        pick.node = hn;
-        pick.localPxX = fx * hn->layoutWidth();
-        pick.localPxY = fy * hn->layoutHeight();
-        pick.distance = t;
-        out.push_back(pick);
-    }
-
-    std::sort(out.begin(), out.end(),
-              [](const HtmlNodePick& a, const HtmlNodePick& b) { return a.distance < b.distance; });
-}
-
-// ---------------------------------------------------------------------------
-// HtmlNode rasterization — runs on the main thread before scene render
-// so layout of the detached Documents stays serialized with JS mutations.
-// ---------------------------------------------------------------------------
-
-void SceneGraph::materializeHtmlNodes(render::SkiaRenderer* renderer) {
-    if (!renderer) return;
-    for (auto& [id, node] : nodes_) {
-        if (node->type() == SceneNode::Type::Html) {
-            auto* hn = static_cast<HtmlNode*>(node.get());
-            hn->materializePending(renderer);
-            continue;
-        }
-        // World-anchored sprites participate in the same 3D billboard pass
-        // as HtmlNodes, so their image file must be decoded before scene
-        // render. 2D-only sprites load lazily on the canvas path instead.
-        if (node->type() == SceneNode::Type::Sprite && node->hasWorldAnchor()) {
-            auto* sp = static_cast<SpriteNode*>(node.get());
-            sp->ensureImageLoaded();
-        }
-    }
-}
-
-bool SceneGraph::hasPendingHtmlWork() const {
-    for (auto& [id, node] : nodes_) {
-        if (node->type() != SceneNode::Type::Html) continue;
-        auto* hn = static_cast<HtmlNode*>(node.get());
-        if (hn->isHtmlDirty()) return true;
-        // doc_ dirty from imperative DOM mutations via node.root.
-        if (hn->document() && hn->document()->isDirty()) return true;
-    }
-    return false;
 }
 
 } // namespace bro::scene

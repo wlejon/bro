@@ -164,11 +164,7 @@ void Engine::flush() {
     // what changed under it (the windowed loop does it at its next frame).
     if (hoverRecheckDue()) recheckHover();
 
-    if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
-        for (auto& sg : sceneGraphs_) {
-            if (sg.graph) sg.graph->materializeHtmlNodes(skia);
-        }
-    }
+    materializeSceneHtml();
     for (auto& sg : sceneGraphs_) {
         if (sg.element) {
             auto& box = sg.element->layoutBox();
@@ -395,9 +391,7 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
 
     gpuCanvases_->syncSizes();
 
-    for (auto& sg : sceneGraphs_) {
-        if (sg.graph) sg.graph->materializeHtmlNodes(skia);
-    }
+    materializeSceneHtml();
     // This render is the frame a flush left pending, unless a read of it
     // (perf.gpuFrameMs, pendingWork, ...) already drew it: then the capture
     // is of that render, not a second one of the same frame (which gave the

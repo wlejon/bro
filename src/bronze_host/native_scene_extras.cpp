@@ -5,6 +5,7 @@
 // isScatter, isTube), instanced-mesh methods, and applySceneNodeExtras.
 
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_element.h"
 #include "bronze_host/host_rooted.h"
 #include "bronze_host/host_values.h"
 #include "util/string_utils.h"
@@ -611,6 +612,7 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             auto* n = unwrapSceneNode(self);
             if (auto* s = shapeOf(n)) return ev::fromDouble(s->anchorX());
             if (auto* s = spriteOf(n)) return ev::fromDouble(s->anchorX());
+            if (auto* h = htmlOf(n)) return ev::fromDouble(h->anchorX());
             return ev::undefined();
         },
         [](Value self, std::span<const Value> a) -> Value {
@@ -618,6 +620,7 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             float ax = static_cast<float>(toNum(arg0(a)));
             if (auto* s = shapeOf(n)) s->setAnchor(ax, s->anchorY());
             else if (auto* s = spriteOf(n)) s->setAnchor(ax, s->anchorY());
+            else if (auto* h = htmlOf(n)) h->setAnchor(ax, h->anchorY());
             return ev::undefined();
         });
     sn.rawProp("anchorY",
@@ -625,6 +628,7 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             auto* n = unwrapSceneNode(self);
             if (auto* s = shapeOf(n)) return ev::fromDouble(s->anchorY());
             if (auto* s = spriteOf(n)) return ev::fromDouble(s->anchorY());
+            if (auto* h = htmlOf(n)) return ev::fromDouble(h->anchorY());
             return ev::undefined();
         },
         [](Value self, std::span<const Value> a) -> Value {
@@ -632,6 +636,42 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             float ay = static_cast<float>(toNum(arg0(a)));
             if (auto* s = shapeOf(n)) s->setAnchor(s->anchorX(), ay);
             else if (auto* s = spriteOf(n)) s->setAnchor(s->anchorX(), ay);
+            else if (auto* h = htmlOf(n)) h->setAnchor(h->anchorX(), ay);
+            return ev::undefined();
+        });
+
+    // ---- Html: its subtree, screen placement --------------------------------
+    sn.rawProp("root", [](Value self, std::span<const Value>) -> Value {
+        auto* h = htmlOf(unwrapSceneNode(self));
+        return h && h->root() ? hostElementValue(h->root()) : ev::undefined();
+    });
+    sn.rawProp("screen",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* h = htmlOf(unwrapSceneNode(self));
+            return h ? ev::fromBool(h->screen()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* h = htmlOf(unwrapSceneNode(self))) h->setScreen(ev::toBool(arg0(a)));
+            return ev::undefined();
+        });
+    sn.rawProp("offset",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* h = htmlOf(unwrapSceneNode(self));
+            return h ? makeSceneNumArray({h->offsetX(), h->offsetY()}) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            std::vector<double> v;
+            if (auto* h = htmlOf(unwrapSceneNode(self)); h && readSceneDoubles(arg0(a), v) && v.size() >= 2)
+                h->setOffset(static_cast<float>(v[0]), static_cast<float>(v[1]));
+            return ev::undefined();
+        });
+    sn.rawProp("opacity",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* h = htmlOf(unwrapSceneNode(self));
+            return h ? ev::fromDouble(h->opacity()) : ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            if (auto* h = htmlOf(unwrapSceneNode(self))) h->setOpacity(static_cast<float>(toNum(arg0(a))));
             return ev::undefined();
         });
 
@@ -852,6 +892,14 @@ Value applySceneNodeExtras(Value nodeValIn, Value optsIn) {
             }
         }
         if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) html->setName(ev::toUtf8(v));
+        Value axV = ev::getProperty(opts, "anchorX"), ayV = ev::getProperty(opts, "anchorY");
+        if (!ev::isUndefined(axV) || !ev::isUndefined(ayV))
+            html->setAnchor(ev::isUndefined(axV) ? 0.5f : static_cast<float>(toNum(axV)),
+                            ev::isUndefined(ayV) ? 0.5f : static_cast<float>(toNum(ayV)));
+        std::vector<double> off;
+        if (Value v = ev::getProperty(opts, "offset"); !ev::isUndefined(v) && readSceneDoubles(v, off) && off.size() >= 2)
+            html->setOffset(static_cast<float>(off[0]), static_cast<float>(off[1]));
+        if (Value v = ev::getProperty(opts, "opacity"); !ev::isUndefined(v)) html->setOpacity(static_cast<float>(toNum(v)));
     }
     if (im) {
         if (Value atlasV = ev::getProperty(opts, "atlas"); ev::isObject(atlasV)) {

@@ -3,6 +3,9 @@
 
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_runtime.h"
+#include "dom/document.h"
+#include "engine/engine.h"
 #include "util/asset_path.h"
 #include <broimage/decode.h>
 #include "engine/scene_audio_sync.h"
@@ -262,6 +265,8 @@ Value sgCreateHtmlNode(Value self, std::span<const Value> a) {
 
     auto* node = g->createHtml();
     g->root()->addChild(node);
+    // Relative URLs in it (an <img>'s src) resolve as the page's do.
+    if (engine::Engine* e = hostEngine(); e && e->document()) node->setBasePath(e->document()->basePath());
     float w = 200.0f, h = 50.0f;
     if (ev::isObject(optsP.get())) {
         Value wV = ev::getProperty(optsP.get(), "width");
@@ -269,6 +274,11 @@ Value sgCreateHtmlNode(Value self, std::span<const Value> a) {
         Value hV = ev::getProperty(optsP.get(), "height");
         if (!ev::isUndefined(hV)) h = static_cast<float>(ev::toDouble(hV));
         node->setLayoutSize(w, h);
+        // A screen node given no size fits its content.
+        if (ev::toBool(ev::getProperty(optsP.get(), "screen"))) {
+            node->setScreen(true);
+            if (ev::isUndefined(wV) && ev::isUndefined(hV)) node->setFitContent(true);
+        }
 
         Value htmlV = ev::getProperty(optsP.get(), "html");
         if (!ev::isUndefined(htmlV)) node->setHtml(ev::toUtf8(htmlV));
@@ -538,6 +548,12 @@ void installSceneApi(Value broRoot) {
     sg.rawProp("root", [](Value self, std::span<const Value>) -> Value {
         auto* g = unwrapSceneGraph(self);
         return (g && g->root()) ? wrapSceneNodeValue(g->root(), g) : ev::undefined();
+    });
+    sg.rawMethod("setHtmlStyle", 1, [](Value self, std::span<const Value> a) -> Value {
+        auto* g = unwrapSceneGraph(self);
+        if (!g) return ev::undefined();
+        g->setHtmlStyle(a.empty() || ev::isUndefined(a[0]) || ev::isNull(a[0]) ? std::string() : ev::toUtf8(a[0]));
+        return ev::undefined();
     });
 
     sg.rawProp("showLightIcons",

@@ -507,11 +507,7 @@ void Engine::windowedFrame(bool modal) {
             worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
         }
 
-        if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get())) {
-            for (auto& sg : sceneGraphs_) {
-                if (sg.graph) sg.graph->materializeHtmlNodes(skia);
-            }
-        }
+        materializeSceneHtml();
 
         for (auto& sg : sceneGraphs_) {
             if (sg.element) {

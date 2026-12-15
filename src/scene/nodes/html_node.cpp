@@ -3,6 +3,7 @@
 #include "dom/element.h"
 #include "render/skia_backend.h"
 #include "layout/draw_traversal.h"
+#include "layout/image_loading.h"
 #include "layout/skia_text_metrics.h"
 #include "util/log.h"
 
@@ -25,7 +26,9 @@ static constexpr const char* kShellHtml =
 
 // Minimal UA stylesheet — just enough for common HUD/label content. Scene
 // library can't depend on engine::kDefaultStyles (engine depends on scene),
-// so we keep a trimmed-down copy here. Users can override via inline <style>.
+// so we keep a trimmed-down copy here. A scene's shared stylesheet
+// (SceneGraph::setHtmlStyle) or an inline <style> adds the page's own.
+// A root that fits its content shrink-wraps it, at the box's top-left.
 static constexpr const char* kShellUaCss = R"CSS(
 html, body { display: block; margin: 0; padding: 0; }
 div, p, section, article, header, footer, main, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, table, tr, td, th { display: block; }
@@ -34,7 +37,11 @@ img, input, button, select, textarea { display: inline-block; }
 head, title, meta, link, style, script { display: none; }
 b, strong { font-weight: bold; }
 i, em { font-style: italic; }
+[data-bro-fit] { position: absolute; left: 0; top: 0; }
 )CSS";
+
+// The box a fitting root is laid out in: its content wraps well inside it.
+static constexpr float kFitRoom = 4096.0f;
 
 HtmlNode::HtmlNode(const std::string& name) : SceneNode(name) {
     doc_ = std::make_unique<dom::Document>();
@@ -47,7 +54,7 @@ HtmlNode::HtmlNode(const std::string& name) : SceneNode(name) {
     }
 }
 
-HtmlNode::~HtmlNode() = default;
+HtmlNode::~HtmlNode() { *alive_ = false; }
 
 void HtmlNode::setHtml(const std::string& html) {
     if (!doc_ || !root_) return;
@@ -56,10 +63,27 @@ void HtmlNode::setHtml(const std::string& html) {
     dirty_ = true;
 }
 
+void HtmlNode::setBasePath(const std::string& path) {
+    if (doc_) doc_->setBasePath(path);
+    dirty_ = true;
+}
+
 void HtmlNode::setLayoutSize(float w, float h) {
     // Tiny layout sizes produce degenerate surfaces; clamp to at least 1 px.
     layoutW_ = std::max(1.0f, w);
     layoutH_ = std::max(1.0f, h);
+    fit_ = false;
+    if (root_) root_->removeAttribute("data-bro-fit");
+    dirty_ = true;
+}
+
+void HtmlNode::setFitContent(bool fit) {
+    if (fit == fit_) return;
+    fit_ = fit;
+    if (root_) {
+        if (fit) root_->setAttribute("data-bro-fit", "");
+        else root_->removeAttribute("data-bro-fit");
+    }
     dirty_ = true;
 }
 
@@ -68,20 +92,108 @@ void HtmlNode::setPxPerUnit(float p) {
     pxPerUnit_ = (p > 0.0f) ? p : 100.0f;
 }
 
-void HtmlNode::materializePending(render::SkiaRenderer* renderer) {
+void HtmlNode::setScreen(bool screen) {
+    if (screen == screen_) return;
+    screen_ = screen;
+    dirty_ = true;
+}
+
+bromath::Vec3 HtmlNode::anchorPoint() const {
+    if (hasWorldAnchor()) return worldAnchor();
+    const bromath::Mat4& m = worldMatrix();
+    return {m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+}
+
+bool HtmlNode::isHtmlDirty() const {
+    // Imperative JS edits via root() dirty the document, not this flag.
+    return dirty_ || (doc_ && doc_->isDirty());
+}
+
+// Begin the loads of the subtree's <img>s (as the page's replaced elements
+// do), and raster again once each one still decoding has landed.
+void HtmlNode::loadImages() {
+    auto walk = [&](auto& self, dom::Node* n) -> void {
+        for (dom::Node* c : n->childNodes()) {
+            if (c->nodeType() != dom::NodeType::Element) continue;
+            auto* el = static_cast<dom::Element*>(c);
+            const auto& tag = el->tagName();
+            if (tag == "IMG" || tag == "img") {
+                const std::string src = el->getAttribute("src");
+                if (src != el->imageProbedSrc()) {
+                    layout::loadImageElement(el, src);
+                    if (!el->imageComplete()) {
+                        std::weak_ptr<bool> alive = alive_;
+                        layout::whenImageSettled(el, [this, alive](bool) {
+                            if (auto a = alive.lock(); a && *a) dirty_ = true;
+                        });
+                    }
+                }
+            }
+            self(self, c);
+        }
+    };
+    walk(walk, root_);
+}
+
+void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceScale,
+                                  const std::shared_ptr<const htmlayout::css::Stylesheet>& sheet,
+                                  uint64_t sheetGeneration) {
     if (!doc_ || !renderer) return;
-    // Imperative JS edits via node.root bump Document::dirty_ directly
-    // without touching ours — pick that up here.
-    if (!dirty_ && !doc_->isDirty()) return;
+    if (sheetGeneration != sheetGeneration_) {
+        sheetGeneration_ = sheetGeneration;
+        if (sheet) doc_->setAdoptedSheet(*sheet);
+        dirty_ = true;
+    }
+    if (screen_ && deviceScale != imageScale_) dirty_ = true;
+    if (!isHtmlDirty()) return;
 
-    int w = std::max(1, (int)std::ceil(layoutW_));
-    int h = std::max(1, (int)std::ceil(layoutH_));
-
+    loadImages();
     layout::SkiaTextMetrics metrics(renderer);
     doc_->resolveStyles();
-    doc_->performLayout((float)w, (float)h, metrics);
+    if (fit_) {
+        doc_->performLayout(kFitRoom, kFitRoom, metrics);
+        const auto& b = root_->layoutBox();
+        layoutW_ = std::max(1.0f, std::ceil(b.contentRect.width + b.padding.left + b.padding.right +
+                                            b.border.left + b.border.right));
+        layoutH_ = std::max(1.0f, std::ceil(b.contentRect.height + b.padding.top + b.padding.bottom +
+                                            b.border.top + b.border.bottom));
+    } else {
+        doc_->performLayout(std::ceil(layoutW_), std::ceil(layoutH_), metrics);
+    }
     doc_->clearDirty();
+    dirty_ = false;
 
+    if (screen_) rasterScreen(renderer, deviceScale, layoutW_, layoutH_);
+    else rasterWorld(renderer, std::max(1, (int)std::ceil(layoutW_)), std::max(1, (int)std::ceil(layoutH_)));
+    bumpChangeGeneration();
+}
+
+void HtmlNode::rasterScreen(render::SkiaRenderer* renderer, float deviceScale, float w, float h) {
+    if (!renderer->skiaGpu()) return;
+    const float s = deviceScale > 0.0f ? deviceScale : 1.0f;
+    const int pw = std::max(1, (int)std::ceil(w * s)), ph = std::max(1, (int)std::ceil(h * s));
+    // Drawn into the spare while the compositor may still hold the last
+    // image; the two swap after.
+    renderer->fitLayerSurface(spare_, pw, ph);
+    if (!spare_.surface) return;
+    const float prevScale = renderer->deviceScale();
+    renderer->setDeviceScale(s);
+    sk_sp<SkSurface> prev = renderer->switchSurface(spare_.surface);
+    {
+        layout::DrawTraversal dt(renderer);
+        dt.setBasePath(doc_->basePath());
+        if (dom::Element* drawRoot = doc_->documentElement())
+            dt.draw(drawRoot, 0.0f, 0.0f, (int)std::ceil(w), (int)std::ceil(h));
+    }
+    // Switching away finishes it (outside a frame): ready to sample.
+    renderer->switchSurface(prev);
+    renderer->setDeviceScale(prevScale);
+    image_ = spare_.image;
+    imageScale_ = s;
+    std::swap(surface_, spare_);
+}
+
+void HtmlNode::rasterWorld(render::SkiaRenderer* renderer, int w, int h) {
     // CPU-backed SkSurface. We read the pixels back for the scene renderer
     // to upload rather than using a GPU-backed surface, to keep this
     // independent of which GPU context the caller's renderer owns.
@@ -94,13 +206,17 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer) {
     cpuSurface->getCanvas()->clear(SK_ColorTRANSPARENT);
 
     // Hand the caller's renderer our surface for this draw pass, then restore.
+    const float prevScale = renderer->deviceScale();
+    renderer->setDeviceScale(1.0f);
     sk_sp<SkSurface> prev = renderer->switchSurface(cpuSurface);
     {
         layout::DrawTraversal dt(renderer);
+        dt.setBasePath(doc_->basePath());
         dom::Element* drawRoot = doc_->documentElement();
         if (drawRoot) dt.draw(drawRoot, 0.0f, 0.0f, w, h);
     }
     renderer->switchSurface(prev);
+    renderer->setDeviceScale(prevScale);
 
     // Read out premultiplied RGBA. The billboard fragment shader expects
     // premultiplied, so RGBA8 + premul data needs no format conversion.
@@ -112,10 +228,7 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer) {
         LOG_ERROR("HtmlNode: readPixels failed");
         return;
     }
-
     texture_.adopt(w, h, std::move(buf));
-    dirty_ = false;
-    bumpChangeGeneration();
 }
 
 } // namespace bro::scene

@@ -228,6 +228,8 @@ void PassBillboard::prepareLightIcon(const SceneFrame& frame, const LightNode& l
 void PassBillboard::record(SceneFrame& frame) {
     std::vector<SceneNode*> anchored;
     for (SceneNode* n : frame.lists.nodes) {
+        // (A screen HtmlNode is placed by the compositor over the scene, not drawn in it.)
+        if (n->type() == SceneNode::Type::Html && static_cast<HtmlNode*>(n)->screen()) continue;
         if (n->hasWorldAnchor()) anchored.push_back(n);
     }
     const bool icons = frame.renderer.showLightIcons();

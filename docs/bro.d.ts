@@ -2999,6 +2999,7 @@ declare class SceneGraph {
   setFrameTarget(...args: any[]): any;
   setFrustumCulling(...args: any[]): any;
   setGroundBounce(...args: any[]): any;
+  setHtmlStyle(...args: any[]): any;
   setInspect(...args: any[]): any;
   setMSAA(...args: any[]): any;
   setPendingWork(...args: any[]): any;
