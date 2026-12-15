@@ -482,6 +482,13 @@ private:
     PipelineVariants builtin_;
     std::unordered_map<std::string, std::unique_ptr<CustomProgram>> custom_;
     std::shared_ptr<render::ComputeBuffer> zeroBuffer_;
+    // This frame's custom sets by what they hold (customSet), so meshes alike
+    // share one: each set's key bytes in sharedKeys_, found by its hash.
+    struct SharedSet { uint32_t off, len; VkDescriptorSet set; };
+    std::vector<SharedSet> sharedSets_;
+    std::vector<uint8_t> sharedKeys_;
+    std::unordered_map<uint64_t, uint32_t> sharedByHash_;
+    uint64_t sharedSerial_ = 0;
     NodeMotion motion_;
     std::vector<float> then_;   // what motion_ last gave
 
