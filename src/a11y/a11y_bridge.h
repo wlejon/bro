@@ -38,8 +38,8 @@ public:
     void markStale() { stale_.store(true, std::memory_order_relaxed); }
 
     /// On the UI thread, once a frame: bring a stale tree up to date, but only
-    /// while an assistive technology listens, and spaced so the syncs take at
-    /// most a twentieth of the thread (a sync walks the whole document, and on
+    /// while an assistive technology listens, at most twice a second and
+    /// spaced so the syncs take at most a fiftieth of the thread (a sync walks the whole document, and on
     /// Windows each node that came or went is an event to every UI Automation
     /// client). A script's read of the tree (bro.a11y) syncs it first, whatever
     /// the spacing.

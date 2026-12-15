@@ -59,8 +59,8 @@ void AccessibilityBridge::tick(double nowMs) {
     stale_.store(false, std::memory_order_relaxed);
     const double t0 = util::currentTimeMs();
     updateTree();
-    // At least 250 ms apart, and 20 times as long as this one took.
-    nextSyncMs_ = nowMs + std::max(250.0, 20.0 * (util::currentTimeMs() - t0));
+    // At least 500 ms apart, and 50 times as long as this one took.
+    nextSyncMs_ = nowMs + std::max(500.0, 50.0 * (util::currentTimeMs() - t0));
 }
 
 void AccessibilityBridge::shutdown() {
