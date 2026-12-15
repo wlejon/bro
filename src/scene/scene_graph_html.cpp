@@ -74,8 +74,8 @@ void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
             continue;
         HtmlNodePick pick;
         pick.node = s.node;
-        pick.localPxX = canvasLocalX - s.x;
-        pick.localPxY = canvasLocalY - s.y;
+        pick.localPxX = canvasLocalX - s.x + s.node->fitX();
+        pick.localPxY = canvasLocalY - s.y + s.node->fitY();
         pick.distance = s.depth;
         out.push_back(pick);
     }
@@ -148,8 +148,8 @@ void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
         const float fy = 0.5f - (v / halfH) * 0.5f;          // 0..1, top→bottom
         HtmlNodePick pick;
         pick.node = hn;
-        pick.localPxX = fx * hn->layoutWidth();
-        pick.localPxY = fy * hn->layoutHeight();
+        pick.localPxX = fx * hn->layoutWidth() + hn->fitX();
+        pick.localPxY = fy * hn->layoutHeight() + hn->fitY();
         pick.distance = t;
         world.push_back(pick);
     }

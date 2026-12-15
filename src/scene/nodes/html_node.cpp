@@ -151,13 +151,21 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceSc
     layout::SkiaTextMetrics metrics(renderer);
     doc_->resolveStyles();
     if (fit_) {
+        // The root's border box (at 0,0), and what its content overflows it
+        // by on any side (its subtree's hit bounds: a label wider than the
+        // card it is centred under reaches out left as well as right).
         doc_->performLayout(kFitRoom, kFitRoom, metrics);
         const auto& b = root_->layoutBox();
-        layoutW_ = std::max(1.0f, std::ceil(b.contentRect.width + b.padding.left + b.padding.right +
-                                            b.border.left + b.border.right));
-        layoutH_ = std::max(1.0f, std::ceil(b.contentRect.height + b.padding.top + b.padding.bottom +
-                                            b.border.top + b.border.bottom));
+        float l = 0.0f, t = 0.0f, r = b.fullWidth(), btm = b.fullHeight();
+        if (const auto& hb = b.hitBounds; hb.width >= 0.0f) {
+            l = std::min(l, hb.x), t = std::min(t, hb.y);
+            r = std::max(r, hb.x + hb.width), btm = std::max(btm, hb.y + hb.height);
+        }
+        fitX_ = std::floor(l), fitY_ = std::floor(t);
+        layoutW_ = std::max(1.0f, std::ceil(r) - fitX_);
+        layoutH_ = std::max(1.0f, std::ceil(btm) - fitY_);
     } else {
+        fitX_ = fitY_ = 0.0f;
         doc_->performLayout(std::ceil(layoutW_), std::ceil(layoutH_), metrics);
     }
     doc_->clearDirty();
@@ -183,7 +191,7 @@ void HtmlNode::rasterScreen(render::SkiaRenderer* renderer, float deviceScale, f
         layout::DrawTraversal dt(renderer);
         dt.setBasePath(doc_->basePath());
         if (dom::Element* drawRoot = doc_->documentElement())
-            dt.draw(drawRoot, 0.0f, 0.0f, (int)std::ceil(w), (int)std::ceil(h));
+            dt.draw(drawRoot, -fitX_, -fitY_, (int)std::ceil(w), (int)std::ceil(h));
     }
     // Switching away finishes it (outside a frame): ready to sample.
     renderer->switchSurface(prev);
@@ -213,7 +221,7 @@ void HtmlNode::rasterWorld(render::SkiaRenderer* renderer, int w, int h) {
         layout::DrawTraversal dt(renderer);
         dt.setBasePath(doc_->basePath());
         dom::Element* drawRoot = doc_->documentElement();
-        if (drawRoot) dt.draw(drawRoot, 0.0f, 0.0f, w, h);
+        if (drawRoot) dt.draw(drawRoot, -fitX_, -fitY_, w, h);
     }
     renderer->switchSurface(prev);
     renderer->setDeviceScale(prevScale);

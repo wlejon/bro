@@ -67,6 +67,11 @@ public:
     /// it holds) instead of a fixed layout size. Screen nodes without one.
     void setFitContent(bool fit);
     bool fitContent() const { return fit_; }
+    /// Where a fitted box's top-left stands in its document (content
+    /// overflowing the root's left or top edge puts it below 0); 0 unfitted.
+    /// A point of the box is this much plus its box coordinates in the document.
+    float fitX() const { return fitX_; }
+    float fitY() const { return fitY_; }
 
     /// CSS pixels per world-unit. Bigger value = smaller billboard.
     void setPxPerUnit(float p);
@@ -121,6 +126,7 @@ private:
     float layoutH_ = 50.0f;
     float pxPerUnit_ = 100.0f;
     bool fit_ = false;
+    float fitX_ = 0.0f, fitY_ = 0.0f;
 
     bool screen_ = false;
     float anchorX_ = 0.5f, anchorY_ = 0.5f;

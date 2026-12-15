@@ -364,11 +364,10 @@ public:
     bool projectLocal(const bromath::Vec3& world,
                       float& outX, float& outY, float& outDepth) const;
 
-    /// Pick the front-most world-anchored HtmlNode hit by a canvas-local
-    /// ray. On hit, writes the HtmlNode pointer and the local CSS-pixel
-    /// coordinates inside its layout box (top-left origin, matching the
-    /// node's raster surface). Returns false if no node is hit, the camera
-    /// is uninitialised, or there are no HtmlNodes in the graph.
+    /// Pick the front-most HtmlNode under a canvas-local point. On hit,
+    /// writes the HtmlNode pointer and the point in its document's CSS px
+    /// (what its hit test and its events take). Returns false if no node is
+    /// hit, the camera is uninitialised, or there are no HtmlNodes in the graph.
     struct HtmlNodePick {
         HtmlNode* node = nullptr;
         float localPxX = 0.0f;

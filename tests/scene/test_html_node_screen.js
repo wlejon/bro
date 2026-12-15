@@ -70,6 +70,16 @@ if (!scene) {
     settle();
     assert(red(getPixel(mx - 47, my - 10)) && red(getPixel(mx + 47, my - 10)), 'an edit through root fits again');
 
+    // Content overflowing its root on both sides (a wide label centred under
+    // a narrow card) is in the fitted box, which is centred on the overflow.
+    const wide = scene.createHtmlNode({ screen: true, worldAnchor: [-1, -0.5, 0], anchorX: 0.5, anchorY: 0.5,
+        html: '<div style="width:20px;height:20px;display:flex;justify-content:center"><div style="width:80px;height:10px;flex-shrink:0;background:#ff0000"></div></div>' });
+    settle();
+    const [wx, wy] = at(-1, -0.5, 0);
+    assert(red(getPixel(wx - 37, wy - 5)) && red(getPixel(wx + 37, wy - 5)), 'overflow on both sides is drawn');
+    assert(!red(getPixel(wx - 44, wy - 5)) && !red(getPixel(wx + 44, wy - 5)), 'and no more');
+    wide.destroy();
+
     // Hidden, it is not drawn and takes no click.
     tag.visible = false;
     settle();
