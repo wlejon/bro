@@ -41,6 +41,7 @@ add_library(bro_render STATIC
     skia_backend.cpp
     skia_backend_surfaces.cpp
     shared_pixels_image.cpp
+    skia_paint_helpers.cpp
     skia_backend_gradient.cpp
     shadow_ninepatch.cpp
     skia_gpu.cpp
