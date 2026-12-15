@@ -8,10 +8,37 @@ if (!bro.a11y.available) {
     const announced = bro.a11y.announce('Test announcement', { priority: 'polite' });
     assert(typeof announced === 'boolean', 'announce returns boolean');
 
-    // 2. Tree inspection
+    // 2. Tree inspection & live synchronization for dynamically added DOM nodes
     assert(typeof bro.a11y.getRootNode === 'function', 'getRootNode is function');
     const root = bro.a11y.getRootNode();
     assert(root === null || typeof root === 'object', 'getRootNode returns null or object');
+
+    const dynBtn = document.createElement('button');
+    dynBtn.textContent = 'Dynamic Action';
+    document.body.appendChild(dynBtn);
+    const disabledBtn = document.createElement('button');
+    disabledBtn.textContent = 'Disabled Action';
+    disabledBtn.setAttribute('disabled', '');
+    disabledBtn.setAttribute('aria-disabled', 'false');
+    document.body.appendChild(disabledBtn);
+    flush();
+
+    const foundBtns = bro.a11y.findNodesByName('Dynamic Action');
+    assert(Array.isArray(foundBtns) && foundBtns.length === 1,
+           'dynamically added button synced into a11y tree');
+    assert(foundBtns[0].states.includes('focusable'), 'enabled button is focusable');
+
+    const foundDisabled = bro.a11y.findNodesByName('Disabled Action');
+    assert(Array.isArray(foundDisabled) && foundDisabled.length === 1,
+           'disabled button synced into a11y tree');
+    assert(foundDisabled[0].states.includes('disabled'), 'native disabled beats aria-disabled=false');
+    assert(!foundDisabled[0].states.includes('focusable'), 'disabled button is not focusable');
+
+    document.body.removeChild(dynBtn);
+    document.body.removeChild(disabledBtn);
+    flush();
+    assert(bro.a11y.findNodesByName('Dynamic Action').length === 0,
+           'removed button pruned from a11y tree');
 
     // 3. Custom roles
     assert(typeof bro.a11y.registerCustomRole === 'function', 'registerCustomRole is function');

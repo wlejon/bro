@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "a11y/a11y_bridge.h"
 #include "render/skia_gpu.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
@@ -238,6 +239,7 @@ void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
                                          *textMetrics_);
                 lastLayoutContentW_ = contentW;
                 lastLayoutContentH_ = contentH;
+                if (a11yBridge_) a11yBridge_->updateTree();
             }
             layoutPassTimes_.layoutMs = util::currentTimeMs() - tLayout;
             document_->clearDirty();

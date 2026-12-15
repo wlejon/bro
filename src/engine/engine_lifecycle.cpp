@@ -265,6 +265,7 @@ void Engine::handleResize(int w, int h) {
         document_->resolveStyles();
         document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *textMetrics_);
         updateDocumentHeight();
+        if (a11yBridge_) a11yBridge_->updateTree();
         float maxScroll = std::max(0.0f, documentHeight_ - static_cast<float>(ch));
         setViewportScrollY(std::clamp(scrollY_, 0.0f, maxScroll));
 

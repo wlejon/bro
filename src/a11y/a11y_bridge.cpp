@@ -100,13 +100,23 @@ std::string AccessibilityBridge::computeAccessibleName(const dom::Element* el) c
 void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a11yNode) {
     if (!el || !a11yNode) return;
     const std::string tag = lowerTag(el);
-    a11yNode->set_state(broa11y::State::Focusable,
-        el->hasAttribute("tabindex") ||
-        tag == "button" ||
-        tag == "input" ||
-        tag == "textarea" ||
-        tag == "a" ||
-        tag == "select");
+    const bool disabled =
+        el->hasAttribute("disabled") ||
+        (el->hasAttribute("aria-disabled") && el->getAttribute("aria-disabled") == "true");
+    a11yNode->set_state(broa11y::State::Disabled, disabled);
+
+    const bool contentEditable =
+        el->hasAttribute("contenteditable") && el->getAttribute("contenteditable") != "false";
+    const bool focusable =
+        !disabled &&
+        (el->hasAttribute("tabindex") ||
+         tag == "button" ||
+         tag == "input" ||
+         tag == "textarea" ||
+         tag == "select" ||
+         (tag == "a" && el->hasAttribute("href")) ||
+         contentEditable);
+    a11yNode->set_state(broa11y::State::Focusable, focusable);
 
     bool isFocused = false;
     if (tree_ && tree_->focused_node_id() == a11yNode->id()) {
@@ -116,12 +126,6 @@ void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a1
         isFocused = true;
     }
     a11yNode->set_state(broa11y::State::Focused, isFocused);
-
-    bool disabled = el->hasAttribute("disabled");
-    if (el->hasAttribute("aria-disabled")) {
-        disabled = (el->getAttribute("aria-disabled") == "true");
-    }
-    a11yNode->set_state(broa11y::State::Disabled, disabled);
 
     bool checked = el->hasAttribute("checked");
     if (el->hasAttribute("aria-checked")) {
@@ -233,6 +237,11 @@ void AccessibilityBridge::onFocusChanged(dom::Element* focusedElement) {
     if (!tree_) return;
     if (focusedElement) {
         auto it = elementMap_.find(focusedElement);
+        if (it == elementMap_.end() || it->second.domId != focusedElement->nodeId()) {
+            // Dynamically inserted element focused before the next layout pass.
+            updateTree();
+            it = elementMap_.find(focusedElement);
+        }
         if (it != elementMap_.end() && it->second.domId == focusedElement->nodeId()) {
             tree_->set_focus(it->second.a11yId);
         }

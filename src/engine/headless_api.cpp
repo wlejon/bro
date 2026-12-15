@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "a11y/a11y_bridge.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/app_runtime.h"
@@ -100,6 +101,7 @@ void Engine::flush() {
                                      static_cast<float>(contentHeight()),
                                      *textMetrics_);
             updateDocumentHeight();
+            if (a11yBridge_) a11yBridge_->updateTree();
             frameTrace_->current().layoutRan = frameTrace_->current().layoutPerformed = true;
             frameTrace_->current().layoutPassMs += util::currentTimeMs() - tLayout;
         }
