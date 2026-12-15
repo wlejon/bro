@@ -181,6 +181,49 @@ Value makeLiveNodeList(std::function<std::vector<dom::Node*>()> items) {
         return indexKey(key, idx) && idx < (*src)().size();
     };
     traps.ownKeys = [src]() { return indexKeys((*src)().size()); };
+    traps.item = [src](uint32_t i, Value& out) {
+        const std::vector<dom::Node*> nodes = (*src)();
+        if (i >= nodes.size()) return false;
+        out = hostNodeValue(nodes[i]);
+        return true;
+    };
+    traps.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
+    return makeHostProxy(std::move(traps));
+}
+
+Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list) {
+    auto src = std::make_shared<std::function<const std::vector<dom::Node*>*()>>(std::move(list));
+    static const std::vector<dom::Node*> kNone;
+    auto nodes = [src]() -> const std::vector<dom::Node*>& {
+        const std::vector<dom::Node*>* v = (*src)();
+        return v ? *v : kNone;
+    };
+    HostProxyTraps traps;
+    traps.proto = g_nodeListClass.prototype();
+    traps.get = [nodes](const std::string& key, Value& out) -> bool {
+        if (key == "length") {
+            out = ev::fromDouble(static_cast<double>(nodes().size()));
+            return true;
+        }
+        size_t idx = 0;
+        if (!indexKey(key, idx)) return false;
+        const auto& v = nodes();
+        out = idx < v.size() ? hostNodeValue(v[idx]) : ev::undefined();
+        return true;
+    };
+    traps.has = [nodes](const std::string& key) -> bool {
+        if (key == "length") return true;
+        size_t idx = 0;
+        return indexKey(key, idx) && idx < nodes().size();
+    };
+    traps.ownKeys = [nodes]() { return indexKeys(nodes().size()); };
+    traps.item = [nodes](uint32_t i, Value& out) {
+        const auto& v = nodes();
+        if (i >= v.size()) return false;
+        out = hostNodeValue(v[i]);
+        return true;
+    };
+    traps.length = [nodes]() { return static_cast<uint32_t>(nodes().size()); };
     return makeHostProxy(std::move(traps));
 }
 
@@ -217,6 +260,13 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
         return false;
     };
     traps.ownKeys = [src]() { return indexKeys((*src)().size()); };
+    traps.item = [src](uint32_t i, Value& out) {
+        const std::vector<dom::Element*> els = (*src)();
+        if (i >= els.size()) return false;
+        out = hostElementValue(els[i]);
+        return true;
+    };
+    traps.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
     if (kind == CollectionKind::Options) {
         // HTMLOptionsCollection's length setter: the options past the new
         // length leave their parents.
@@ -237,9 +287,9 @@ Value hostChildNodesList(HostNodeState* st) {
     if (!st || !st->node) return ev::undefined();
     if (ev::isUndefined(st->childNodesObj.get())) {
         StateRef ref(st);
-        st->childNodesObj.set(makeLiveNodeList([ref]() -> std::vector<dom::Node*> {
-            if (!ref->node) return {};
-            return ref->node->childNodes();
+        // (Read in place: walking it by index copies nothing.)
+        st->childNodesObj.set(makeLiveNodeListOver([ref]() -> const std::vector<dom::Node*>* {
+            return ref->node ? &ref->node->childNodes() : nullptr;
         }));
     }
     return st->childNodesObj.get();

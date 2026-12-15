@@ -40,6 +40,14 @@ struct HostProxyTraps {
     std::function<std::vector<std::string>()> ownKeys;
     std::function<void(const std::string& key)> remove;
 
+    // An indexed view's fast path (a live list): an array-index key reads
+    // item(i) (false: past the end, undefined), and "length" reads length(),
+    // before `methods` and the prototype are asked and without the key
+    // decoded. A page walking a list by index (childNodes[i]) pays one call a
+    // read, not two failed lookups and a string.
+    std::function<bool(uint32_t index, Value& out)> item;
+    std::function<uint32_t()> length;
+
     // A CALLABLE view. The four live views this file was written for are data,
     // and an empty object target is all they need; a view standing in for a
     // FUNCTION in another engine is not, because [[Call]] and [[Construct]]

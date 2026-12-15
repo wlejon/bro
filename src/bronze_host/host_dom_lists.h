@@ -48,6 +48,9 @@ Value makeStaticNodeList(const std::vector<dom::Element*>& nodes);
 
 // A live NodeList over what `items` answers at each read.
 Value makeLiveNodeList(std::function<std::vector<dom::Node*>()> items);
+// A live NodeList over a list the DOM keeps (a node's children), read in
+// place at each read; `list` answers null once the node is gone.
+Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list);
 
 enum class CollectionKind { HTMLCollection, Options, FormControls };
 
