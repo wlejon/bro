@@ -62,6 +62,7 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_swapchain.h"
 #include "render/vulkan_presenter.h"
+#include "util/time.h"
 #include <algorithm>
 #include <cmath>
 
@@ -238,6 +239,10 @@ void Engine::teardown() {
     vulkanContext_.reset();
 }
 
+void Engine::tickAccessibility() {
+    if (a11yBridge_) a11yBridge_->tick(util::currentTimeMs());
+}
+
 void Engine::handleResize(int w, int h) {
     // A script reaches this with its own numbers (headless resize(), a
     // headless bro.window.setSize): the viewport sizes every layer surface
@@ -265,7 +270,7 @@ void Engine::handleResize(int w, int h) {
         document_->resolveStyles();
         document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *textMetrics_);
         updateDocumentHeight();
-        if (a11yBridge_) a11yBridge_->updateTree();
+        if (a11yBridge_) a11yBridge_->markStale();
         float maxScroll = std::max(0.0f, documentHeight_ - static_cast<float>(ch));
         setViewportScrollY(std::clamp(scrollY_, 0.0f, maxScroll));
 

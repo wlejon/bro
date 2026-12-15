@@ -371,6 +371,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
     if (layoutPipeline_ && layoutPipeline_->isIdle() && hoverRecheckDue()) recheckHover();
 
     materializeSceneHtml();
+    tickAccessibility();
     for (auto& sg : sceneGraphs_) {
         if (sg.element) {
             auto& box = sg.element->layoutBox();

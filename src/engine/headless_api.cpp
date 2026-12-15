@@ -101,7 +101,7 @@ void Engine::flush() {
                                      static_cast<float>(contentHeight()),
                                      *textMetrics_);
             updateDocumentHeight();
-            if (a11yBridge_) a11yBridge_->updateTree();
+            if (a11yBridge_) a11yBridge_->markStale();
             frameTrace_->current().layoutRan = frameTrace_->current().layoutPerformed = true;
             frameTrace_->current().layoutPassMs += util::currentTimeMs() - tLayout;
         }
@@ -165,6 +165,7 @@ void Engine::flush() {
     if (hoverRecheckDue()) recheckHover();
 
     materializeSceneHtml();
+    tickAccessibility();
     for (auto& sg : sceneGraphs_) {
         if (sg.element) {
             auto& box = sg.element->layoutBox();

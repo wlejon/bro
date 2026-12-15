@@ -7,6 +7,9 @@
 
 #include <broa11y/api.h>
 
+#include "util/time.h"
+
+#include <algorithm>
 #include <cctype>
 
 namespace bro::a11y {
@@ -41,12 +44,27 @@ bool AccessibilityBridge::initialize(dom::Document* document, void* nativeWindow
     }
     broa11y::api::setTree(tree_);
     broa11y::api::setBridge(bridge_);
+    // A script reading the tree sees the document as it is now.
+    broa11y::api::setBeforeRead([this] {
+        if (stale_.exchange(false, std::memory_order_relaxed)) updateTree();
+    });
     initialized_ = true;
     updateTree();
     return true;
 }
 
+void AccessibilityBridge::tick(double nowMs) {
+    if (!tree_ || !stale_.load(std::memory_order_relaxed) || nowMs < nextSyncMs_) return;
+    if (!bridge_ || !bridge_->has_listeners()) return;
+    stale_.store(false, std::memory_order_relaxed);
+    const double t0 = util::currentTimeMs();
+    updateTree();
+    // At least 250 ms apart, and 20 times as long as this one took.
+    nextSyncMs_ = nowMs + std::max(250.0, 20.0 * (util::currentTimeMs() - t0));
+}
+
 void AccessibilityBridge::shutdown() {
+    if (initialized_) broa11y::api::setBeforeRead(nullptr);
     if (bridge_ && broa11y::api::getBridge() == bridge_) {
         broa11y::api::setBridge(nullptr);
     }
@@ -193,6 +211,7 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
 
 void AccessibilityBridge::updateTree() {
     if (!document_ || !tree_) return;
+    stale_.store(false, std::memory_order_relaxed);
     tree_->begin_transaction();
 
     std::unordered_set<broa11y::NodeId> visited;

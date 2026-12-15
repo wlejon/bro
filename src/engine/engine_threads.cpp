@@ -239,7 +239,7 @@ void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
                                          *textMetrics_);
                 lastLayoutContentW_ = contentW;
                 lastLayoutContentH_ = contentH;
-                if (a11yBridge_) a11yBridge_->updateTree();
+                if (a11yBridge_) a11yBridge_->markStale();
             }
             layoutPassTimes_.layoutMs = util::currentTimeMs() - tLayout;
             document_->clearDirty();

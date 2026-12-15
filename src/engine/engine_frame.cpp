@@ -508,6 +508,7 @@ void Engine::windowedFrame(bool modal) {
         }
 
         materializeSceneHtml();
+        tickAccessibility();
 
         for (auto& sg : sceneGraphs_) {
             if (sg.element) {

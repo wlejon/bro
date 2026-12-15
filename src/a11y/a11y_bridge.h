@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,8 +31,19 @@ public:
     bool initialize(dom::Document* document, void* nativeWindow = nullptr);
     void shutdown();
 
-    /// Synchronize the DOM accessibility tree with broa11y
+    /// Synchronize the DOM accessibility tree with broa11y, now.
     void updateTree();
+
+    /// The document's layout changed: the tree is behind it. Any thread.
+    void markStale() { stale_.store(true, std::memory_order_relaxed); }
+
+    /// On the UI thread, once a frame: bring a stale tree up to date, but only
+    /// while an assistive technology listens, and spaced so the syncs take at
+    /// most a twentieth of the thread (a sync walks the whole document, and on
+    /// Windows each node that came or went is an event to every UI Automation
+    /// client). A script's read of the tree (bro.a11y) syncs it first, whatever
+    /// the spacing.
+    void tick(double nowMs);
 
     /// Rebuild the accessibility tree from the DOM
     void rebuild();
@@ -78,6 +90,8 @@ private:
     std::unordered_map<const dom::Element*, MappedNode> elementMap_;
     dom::Document* document_ = nullptr;
     bool initialized_ = false;
+    std::atomic<bool> stale_{false};
+    double nextSyncMs_ = 0.0;  // tick's earliest next sync
 };
 
 } // namespace bro::a11y
