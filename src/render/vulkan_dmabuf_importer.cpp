@@ -17,12 +17,12 @@ bool VulkanDmabufImporter::init() {
     uint32_t queueFamily = context_.queueFamilies().graphicsFamily >= 0
         ? static_cast<uint32_t>(context_.queueFamilies().graphicsFamily)
         : 0;
-    dmabufCtx_ = brodmabuf::VulkanContext::wrap(
+    dmabufCtx_ = std::shared_ptr<brodmabuf::VulkanContext>(brodmabuf::VulkanContext::wrap(
         context_.instance(),
         context_.physicalDevice(),
         context_.device(),
         context_.queue().queue(),
-        queueFamily);
+        queueFamily));
     initialized_ = (dmabufCtx_ != nullptr);
     return initialized_;
 #else
@@ -141,13 +141,20 @@ void VulkanDmabufImporter::retire(std::unique_ptr<ImportedClientBuffer> buf) {
     if (!buf) return;
     VkDevice device = context_.device();
     std::shared_ptr<ImportedClientBuffer> held(std::move(buf));
+#if defined(__linux__)
+    auto dmabufCtx = dmabufCtx_;
+    context_.frames().defer([device, held, dmabufCtx] {
+        if (held->view != VK_NULL_HANDLE) vkDestroyImageView(device, held->view, nullptr);
+        held->view = VK_NULL_HANDLE;
+        held->vulkanImage.reset();
+        (void)dmabufCtx;
+    });
+#else
     context_.frames().defer([device, held] {
         if (held->view != VK_NULL_HANDLE) vkDestroyImageView(device, held->view, nullptr);
         held->view = VK_NULL_HANDLE;
-#if defined(__linux__)
-        held->vulkanImage.reset();
-#endif
     });
+#endif
 }
 
 void VulkanDmabufImporter::clear() {

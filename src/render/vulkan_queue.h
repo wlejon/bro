@@ -92,6 +92,11 @@ public:
     /// its vkQueueSubmit on the queue's thread): it is unsignalled, and the
     /// host must not touch it (vkQueueSubmit needs the fence to itself).
     bool fenceQueued(VkFence fence) const;
+    /// Whether a foreign submission's `fence` failed its vkQueueSubmit and will
+    /// never be signalled by the GPU.
+    bool fenceFailed(VkFence fence) const;
+    /// Forget a failed fence once the host resets or destroys it.
+    void clearFailedFence(VkFence fence);
     /// Block until the submission carrying `fence`, if one is queued, is made.
     void waitFenceSubmitted(VkFence fence);
     /// Block until every present queued so far has been made.
@@ -186,8 +191,7 @@ private:
     VkResult submitOp(Op& op);
     void signalAnyway(uint64_t ticket);
     void holdForOtherQueues(const Op& op);
-    static VulkanQueue* queueOfTimeline(VkSemaphore timeline);
-    /// Hand `op` to the thread; a submission's ticket (0 if refused).
+    /// Hand `op` to the thread; a submission's ticket (or 1 for Present), 0 if refused.
     uint64_t enqueue(Op&& op);
     void noteFailure(const char* where, VkResult res);
 

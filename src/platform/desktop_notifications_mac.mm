@@ -174,4 +174,8 @@ bool showMacUserNotification(const std::string& title, const std::string& body,
     }
 }
 
+void platformBellMac() {
+    NSBeep();
+}
+
 }  // namespace bro::platform::desktop

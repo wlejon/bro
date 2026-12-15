@@ -115,13 +115,18 @@ bool KmsDirectPresenter::initScanoutBuffers(VulkanContext& ctx, uint32_t count) 
         return false;
     }
 
-    std::vector<uint64_t> modifiers = {DRM_FORMAT_MOD_LINEAR};
+    std::vector<uint64_t> modifiers;
     auto vkMods = dmabufVkCtx_->query_format_modifiers(VK_FORMAT_B8G8R8A8_UNORM);
     for (const auto& m : vkMods) {
-        if (m.tiling_features & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) {
-            modifiers.push_back(m.modifier);
+        if (m.modifier == DRM_FORMAT_MOD_LINEAR) continue;
+        if ((m.tiling_features & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) ==
+            (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) {
+            if (std::find(modifiers.begin(), modifiers.end(), m.modifier) == modifiers.end())
+                modifiers.push_back(m.modifier);
         }
     }
+    // Try tiled/compressed scanout modifiers first; fall back to LINEAR last.
+    modifiers.push_back(DRM_FORMAT_MOD_LINEAR);
 
     uint64_t workingModifier = DRM_FORMAT_MOD_INVALID;
     for (uint64_t m : modifiers) {

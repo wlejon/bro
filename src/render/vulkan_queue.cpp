@@ -23,9 +23,17 @@ namespace bro::render {
 namespace {
 
 // Every live queue by its timeline, so a batch that waits on another queue's
-// timeline can be held until that queue has submitted the value.
+// timeline can be held until that queue has submitted the value. Waiters hold
+// a reference count so shutdown() never destroys a queue while another queue's
+// thread is waiting on it.
+struct RegisteredQueue {
+    VkSemaphore timeline = VK_NULL_HANDLE;
+    VulkanQueue* queue = nullptr;
+    uint32_t waiters = 0;
+};
 std::mutex gQueuesMutex;
-std::vector<std::pair<VkSemaphore, VulkanQueue*>> gQueues;
+std::condition_variable gQueuesCv;
+std::vector<RegisteredQueue> gQueues;
 
 // Every queue's vkQueueSubmit and vkQueuePresentKHR, one at a time. Each
 // queue's thread still makes its own calls (no caller waits for one), but
@@ -39,12 +47,25 @@ std::mutex gDriverCallsMutex;
 
 void registerQueue(VkSemaphore timeline, VulkanQueue* queue) {
     std::lock_guard<std::mutex> lock(gQueuesMutex);
-    gQueues.emplace_back(timeline, queue);
+    gQueues.push_back(RegisteredQueue{timeline, queue, 0});
 }
 
 void unregisterQueue(VulkanQueue* queue) {
-    std::lock_guard<std::mutex> lock(gQueuesMutex);
-    std::erase_if(gQueues, [&](const auto& entry) { return entry.second == queue; });
+    std::unique_lock<std::mutex> lock(gQueuesMutex);
+    for (auto& entry : gQueues) {
+        if (entry.queue == queue) entry.queue = nullptr;
+    }
+    // Our thread has already exited (running_ == false and doneCv_ notified),
+    // so any in-flight holdForOtherQueues waiter returns immediately.
+    gQueuesCv.wait(lock, [&] {
+        for (const auto& entry : gQueues) {
+            if (entry.queue == nullptr && entry.waiters > 0) return false;
+        }
+        return true;
+    });
+    std::erase_if(gQueues, [](const RegisteredQueue& entry) {
+        return entry.queue == nullptr && entry.waiters == 0;
+    });
 }
 
 // "bro-vkqueue" in debuggers, profilers and top.
@@ -63,13 +84,6 @@ void nameThisThread() {
 }
 
 }  // namespace
-
-VulkanQueue* VulkanQueue::queueOfTimeline(VkSemaphore timeline) {
-    std::lock_guard<std::mutex> lock(gQueuesMutex);
-    for (const auto& [sem, queue] : gQueues)
-        if (sem == timeline) return queue;
-    return nullptr;
-}
 
 VulkanQueue::~VulkanQueue() {
     shutdown();
@@ -240,8 +254,7 @@ VkResult VulkanQueue::present(const VkPresentInfoKHR& info, std::function<void(V
     op.swapchains.assign(info.pSwapchains, info.pSwapchains + info.swapchainCount);
     op.imageIndices.assign(info.pImageIndices, info.pImageIndices + info.swapchainCount);
     op.onPresent = std::move(onResult);
-    enqueue(std::move(op));
-    return VK_SUCCESS;
+    return enqueue(std::move(op)) != 0 ? VK_SUCCESS : VK_ERROR_DEVICE_LOST;
 }
 
 uint64_t VulkanQueue::enqueue(Op&& op) {
@@ -251,6 +264,7 @@ uint64_t VulkanQueue::enqueue(Op&& op) {
     if (op.kind == Op::Kind::Present) {
         presentedSince_ = true;
         ++presentsQueued_;
+        ticket = 1;
     } else {
         // The queue's timeline signal rides on the last batch.
         ticket = ++lastTicket_;
@@ -415,7 +429,28 @@ void VulkanQueue::holdForOtherQueues(const Op& op) {
     for (const Op::Batch& b : op.batches) {
         for (size_t i = 0; i < b.waitSems.size(); ++i) {
             if (b.waitSems[i] == timeline_ || b.waitValues[i] == 0) continue;
-            if (VulkanQueue* other = queueOfTimeline(b.waitSems[i])) other->waitSubmitted(b.waitValues[i]);
+            VulkanQueue* other = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(gQueuesMutex);
+                for (auto& entry : gQueues) {
+                    if (entry.timeline == b.waitSems[i] && entry.queue != nullptr) {
+                        other = entry.queue;
+                        ++entry.waiters;
+                        break;
+                    }
+                }
+            }
+            if (!other) continue;
+            other->waitSubmitted(b.waitValues[i]);
+            {
+                std::lock_guard<std::mutex> lock(gQueuesMutex);
+                for (auto& entry : gQueues) {
+                    if (entry.timeline == b.waitSems[i] && entry.waiters > 0) {
+                        if (--entry.waiters == 0) gQueuesCv.notify_all();
+                        break;
+                    }
+                }
+            }
         }
     }
 }
@@ -434,6 +469,16 @@ void VulkanQueue::drain() {
 bool VulkanQueue::fenceQueued(VkFence fence) const {
     std::lock_guard<std::mutex> lock(mutex_);
     return std::find(queuedFences_.begin(), queuedFences_.end(), fence) != queuedFences_.end();
+}
+
+bool VulkanQueue::fenceFailed(VkFence fence) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::find(failedFences_.begin(), failedFences_.end(), fence) != failedFences_.end();
+}
+
+void VulkanQueue::clearFailedFence(VkFence fence) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::erase(failedFences_, fence);
 }
 
 void VulkanQueue::waitFenceSubmitted(VkFence fence) {
@@ -552,7 +597,12 @@ bool VulkanQueue::submitImmediate(const std::function<void(VkCommandBuffer)>& re
     QueueSubmit batch;
     batch.commandBuffers.push_back(immediateCmd_);
     const uint64_t ticket = submit(batch);
-    return ticket != 0 && wait(ticket);
+    if (ticket == 0) return false;
+    const bool ok = wait(ticket);
+    // Ensure vkQueueSubmit has returned on the queue thread before the next
+    // submitImmediate() resets immediatePool_ (Lavapipe can signal early).
+    waitSubmitted(ticket);
+    return ok;
 }
 
 } // namespace bro::render

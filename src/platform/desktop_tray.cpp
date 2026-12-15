@@ -100,7 +100,7 @@ bool hasTray() {
     return s_hasTray.load(std::memory_order_relaxed);
 }
 
-const TrayConfig& getRecordedTray() {
+TrayConfig getRecordedTray() {
     std::lock_guard<std::mutex> lock(s_trayMutex);
     return s_recordedTray;
 }

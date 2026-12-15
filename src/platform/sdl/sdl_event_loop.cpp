@@ -134,7 +134,6 @@ public:
             const Sint32 ms = timeoutMs < 0.0 ? -1 : static_cast<Sint32>(std::min(std::floor(timeoutMs) + 1.0, 2.0e9));
             SDL_WaitEventTimeout(nullptr, ms);
         }
-        m_wakePending.store(false, std::memory_order_release);
     }
     // One queued event per pending wake: an SDL_PushEvent from another
     // thread posts the window a message, which ends the wait (Win32:

@@ -7,7 +7,7 @@
 // Verifies Milestone 4 of Item 3 ("XWayland").
 
 #include "compositor/wayland_compositor.h"
-#include "engine/ui_layer.h"
+#include "render/ui_layer.h"
 
 #include <iostream>
 #include <string>
@@ -218,7 +218,7 @@ int main() {
 
     // 5. Test acquiring client layers
     std::cout << "[step 5] Testing client layer acquisition with X11 window..." << std::endl;
-    std::vector<engine::UILayer> layers;
+    std::vector<render::UILayer> layers;
     auto leased = comp.acquireClientLayers(layers);
     std::cout << "  Acquired " << layers.size() << " UILayer(s)" << std::endl;
     comp.releaseClientLayers(leased);

@@ -358,17 +358,29 @@ void WaylandCompositor::notifyClientLayersShown(const std::vector<LeasedSurfaceF
     // With the flip that showed them, the clients hear when their frames
     // turned to light (wp_presentation feedback, on the output it happened
     // on); without one, only their frame callbacks, stamped now.
-    brocompositor::wl::PresentationTime t;
+    brocompositor::wl::PresentationTime base{};
+    brocompositor::MonitorId defaultOutput = brocompositor::kNoMonitor;
     if (shown && backend_) {
         const auto mons = backend_->monitors();
-        if (!mons.empty()) t.output = mons.front().id;
-        t.timestamp_ns = shown->timestampNs;
-        t.sequence = shown->sequence;
-        t.refresh_ns = shown->refreshNs;
-        t.flags = 0x1 | 0x2 | 0x4;  // vsync, hw clock, hw completion: a KMS flip event
+        if (shown->outputId != 0) {
+            defaultOutput = static_cast<brocompositor::MonitorId>(shown->outputId);
+        } else if (!mons.empty()) {
+            defaultOutput = mons.front().id;
+        }
+        base.output = defaultOutput;
+        base.timestamp_ns = shown->timestampNs;
+        base.sequence = shown->sequence;
+        base.refresh_ns = shown->refreshNs;
+        base.flags = 0x1 | 0x2 | 0x4;  // vsync, hw clock, hw completion: a KMS flip event
     }
-    for (const auto& lf : frames)
-        if (lf.surface) lf.surface->presented_frame(lf.frame, t);
+    for (const auto& lf : frames) {
+        if (!lf.surface) continue;
+        brocompositor::wl::PresentationTime t = base;
+        if (shown && lf.monitorId != 0) {
+            t.output = static_cast<brocompositor::MonitorId>(lf.monitorId);
+        }
+        lf.surface->presented_frame(lf.frame, t);
+    }
 #else
     (void)frames;
     (void)shown;

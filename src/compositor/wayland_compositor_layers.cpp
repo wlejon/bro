@@ -3,19 +3,22 @@
 // software clients).
 
 #include "compositor/wayland_compositor.h"
-#include "engine/ui_layer.h"
 #include "render/layer_source.h"
+#include "render/ui_layer.h"
 
 #include <include/core/SkImageInfo.h>
 #include <include/core/SkPixmap.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 
 #if BRO_HAVE_WAYLAND_SERVER
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace bro::compositor {
@@ -30,7 +33,23 @@ bool isShmBgra(const brocompositor::SharedImage& img) {
            (img.drm_format == kArgb8888 || img.drm_format == kXrgb8888);
 }
 
+bool preadAll(int fd, uint8_t* dst, size_t n, off_t offset) {
+    size_t done = 0;
+    while (done < n) {
+        const ssize_t r = ::pread(fd, dst + done, n - done, offset + static_cast<off_t>(done));
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (r == 0) return false;  // truncated by client
+        done += static_cast<size_t>(r);
+    }
+    return true;
+}
+
 // Reads a wl_shm BGRA/XRGB buffer into tightly packed premultiplied BGRA (XRGB made opaque).
+// Uses mmap only when F_SEAL_SHRINK guarantees the client cannot truncate the fd under us
+// (causing SIGBUS); otherwise reads safely via pread().
 bool readShmImage(const brocompositor::SharedImage& img, std::vector<uint8_t>& out) {
     if (img.width == 0 || img.height == 0 || img.width > 16384 || img.height > 16384 || img.planes.empty()) {
         return false;
@@ -46,21 +65,31 @@ bool readShmImage(const brocompositor::SharedImage& img, std::vector<uint8_t>& o
     if (fd < 0) return false;
     struct stat st {};
     if (::fstat(fd, &st) != 0 || st.st_size < 0 || static_cast<size_t>(st.st_size) < len) return false;
-    void* map = ::mmap(nullptr, len, PROT_READ, MAP_SHARED, fd, 0);
-    if (map == MAP_FAILED) return false;
     out.resize(rowBytes * img.height);
-    const auto* src = static_cast<const uint8_t*>(map) + plane.offset;
-    for (uint32_t row = 0; row < img.height; ++row)
-        std::memcpy(out.data() + row * rowBytes, src + static_cast<size_t>(row) * plane.stride, rowBytes);
-    ::munmap(map, len);
+    const int seals = ::fcntl(fd, F_GET_SEALS);
+    if (seals >= 0 && (seals & F_SEAL_SHRINK) != 0) {
+        void* map = ::mmap(nullptr, len, PROT_READ, MAP_SHARED, fd, 0);
+        if (map == MAP_FAILED) return false;
+        const auto* src = static_cast<const uint8_t*>(map) + plane.offset;
+        for (uint32_t row = 0; row < img.height; ++row)
+            std::memcpy(out.data() + row * rowBytes, src + static_cast<size_t>(row) * plane.stride, rowBytes);
+        ::munmap(map, len);
+    } else if (plane.stride == rowBytes) {
+        if (!preadAll(fd, out.data(), rowBytes * img.height, static_cast<off_t>(plane.offset))) return false;
+    } else {
+        for (uint32_t row = 0; row < img.height; ++row) {
+            const off_t rowOff = static_cast<off_t>(plane.offset) + static_cast<off_t>(row) * plane.stride;
+            if (!preadAll(fd, out.data() + row * rowBytes, rowBytes, rowOff)) return false;
+        }
+    }
     if (img.drm_format == kXrgb8888)
         for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;
     return true;
 }
 
-engine::UILayer buildClientQuad(const brocompositor::wl::SurfaceNode& node, float baseX, float baseY,
+render::UILayer buildClientQuad(const brocompositor::wl::SurfaceNode& node, float baseX, float baseY,
                                 uint32_t imgW, uint32_t imgH, float scaleX, float scaleY) {
-    engine::UILayer layer;
+    render::UILayer layer;
     layer.quad.x = baseX + static_cast<float>(node.offset.x) * scaleX;
     layer.quad.y = baseY + static_cast<float>(node.offset.y) * scaleY;
     const bool logical = node.size.width > 0 && node.size.height > 0;
@@ -70,12 +99,45 @@ engine::UILayer buildClientQuad(const brocompositor::wl::SurfaceNode& node, floa
     return layer;
 }
 
+render::DmabufLayerSource buildDmabufSource(const brocompositor::SharedImage& img,
+                                            const brocompositor::Frame& frame) {
+    render::DmabufLayerSource dmabufSrc;
+    dmabufSrc.bufferId = img.id;
+    dmabufSrc.width = img.width;
+    dmabufSrc.height = img.height;
+    dmabufSrc.drmFormat = img.drm_format;
+    dmabufSrc.modifier = img.drm_modifier;
+    const size_t planeCount = std::min<size_t>(img.planes.size(), 4);
+    dmabufSrc.planeCount = static_cast<uint32_t>(planeCount);
+    for (size_t p = 0; p < planeCount; ++p) {
+        dmabufSrc.fds[p] = brocompositor::wl::fd_of(img.planes[p].handle);
+        dmabufSrc.strides[p] = img.planes[p].stride;
+        dmabufSrc.offsets[p] = img.planes[p].offset;
+    }
+    dmabufSrc.syncFd = brocompositor::wl::fd_of(frame.sync_fd);
+    return dmabufSrc;
+}
+
+uint32_t monitorForQuad(const brocompositor::wl::ServerBackend& backend, const render::LayerQuad& quad) {
+    const auto mons = backend.monitors();
+    if (mons.size() <= 1) return mons.empty() ? 0u : static_cast<uint32_t>(mons.front().id);
+    const float cx = quad.x + quad.w * 0.5f;
+    const float cy = quad.y + quad.h * 0.5f;
+    for (const auto& mon : mons) {
+        if (cx >= static_cast<float>(mon.bounds.x) && cx < static_cast<float>(mon.bounds.x + mon.bounds.width) &&
+            cy >= static_cast<float>(mon.bounds.y) && cy < static_cast<float>(mon.bounds.y + mon.bounds.height)) {
+            return static_cast<uint32_t>(mon.id);
+        }
+    }
+    return static_cast<uint32_t>(mons.front().id);
+}
+
 }  // namespace
 
 void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& node, float baseX, float baseY,
-                                          std::vector<engine::UILayer>& outLayers,
+                                          std::vector<render::UILayer>& outLayers,
                                           std::vector<LeasedSurfaceFrame>& leasedFrames,
-                                          float scaleX, float scaleY) {
+                                          float scaleX, float scaleY, uint32_t monitorId) {
     if (!backend_) return;
     auto surface = backend_->surface(node.surface);
     if (!surface) return;
@@ -87,24 +149,11 @@ void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& 
         return;
     }
 
+    render::LayerQuad placedQuad{};
     if (imgOpt->type == brocompositor::ImageHandleType::DmaBuf) {
-        render::DmabufLayerSource dmabufSrc;
-        dmabufSrc.bufferId = imgOpt->id;
-        dmabufSrc.width = imgOpt->width;
-        dmabufSrc.height = imgOpt->height;
-        dmabufSrc.drmFormat = imgOpt->drm_format;
-        dmabufSrc.modifier = imgOpt->drm_modifier;
-        const size_t planeCount = std::min<size_t>(imgOpt->planes.size(), 4);
-        dmabufSrc.planeCount = static_cast<uint32_t>(planeCount);
-        for (size_t p = 0; p < planeCount; ++p) {
-            dmabufSrc.fds[p] = brocompositor::wl::fd_of(imgOpt->planes[p].handle);
-            dmabufSrc.strides[p] = imgOpt->planes[p].stride;
-            dmabufSrc.offsets[p] = imgOpt->planes[p].offset;
-        }
-        dmabufSrc.syncFd = brocompositor::wl::fd_of(frameOpt->sync_fd);
-
-        engine::UILayer layer = buildClientQuad(node, baseX, baseY, imgOpt->width, imgOpt->height, scaleX, scaleY);
-        layer.content = dmabufSrc;
+        render::UILayer layer = buildClientQuad(node, baseX, baseY, imgOpt->width, imgOpt->height, scaleX, scaleY);
+        placedQuad = layer.quad;
+        layer.content = buildDmabufSource(*imgOpt, *frameOpt);
         outLayers.push_back(std::move(layer));
     } else if (isShmBgra(*imgOpt)) {
         auto& entry = shmSurfaces_[static_cast<uint32_t>(node.surface)];
@@ -128,10 +177,11 @@ void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& 
             entry.image = std::move(skImg);
         }
 
-        engine::UILayer layer = buildClientQuad(node, baseX, baseY, imgOpt->width, imgOpt->height, scaleX, scaleY);
+        render::UILayer layer = buildClientQuad(node, baseX, baseY, imgOpt->width, imgOpt->height, scaleX, scaleY);
+        placedQuad = layer.quad;
         const uint64_t key = (static_cast<uint64_t>(node.surface) << 40) ^ frameOpt->sequence ^
                              (frameOpt->image_id << 16) ^ 0x53484d31ull;
-        layer.content = engine::ShmClientLayer{entry.image, key};
+        layer.content = render::ShmClientLayer{entry.image, key};
         outLayers.push_back(std::move(layer));
     } else {
         surface->release(*frameOpt);
@@ -140,12 +190,13 @@ void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& 
 
     LeasedSurfaceFrame leased;
     leased.surfaceId = static_cast<uint32_t>(node.surface);
+    leased.monitorId = monitorId != 0 ? monitorId : monitorForQuad(*backend_, placedQuad);
     leased.surface = surface;
     leased.frame = *frameOpt;
     leasedFrames.push_back(std::move(leased));
 }
 
-void WaylandCompositor::appendLayerShell(brocompositor::wl::Layer which, std::vector<engine::UILayer>& out,
+void WaylandCompositor::appendLayerShell(brocompositor::wl::Layer which, std::vector<render::UILayer>& out,
                                          std::vector<LeasedSurfaceFrame>& leased) {
     if (!backend_) return;
     for (const auto& ls : backend_->layer_surfaces()) {
@@ -156,7 +207,7 @@ void WaylandCompositor::appendLayerShell(brocompositor::wl::Layer which, std::ve
 }
 #endif
 
-std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::vector<engine::UILayer>& outLayers) {
+std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::vector<render::UILayer>& outLayers) {
 #if BRO_HAVE_WAYLAND_SERVER
     std::vector<render::ClientWindowRef> refs;
     for (const auto& w : stack()) refs.push_back(render::ClientWindowRef{w.id, false, 0.0f, 0.0f});
@@ -169,7 +220,7 @@ std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::vect
 
 std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::span<const render::ClientWindowRef> windows,
                                                                        uint32_t parts,
-                                                                       std::vector<engine::UILayer>& outLayers) {
+                                                                       std::vector<render::UILayer>& outLayers) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (!backend_) return {};
     auto& b = *backend_;
@@ -182,7 +233,7 @@ std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::span
         for (const auto& mon : b.monitors())
             for (const auto& node : b.lock_surface_tree(mon.id))
                 appendSurfaceNode(node, static_cast<float>(mon.bounds.x), static_cast<float>(mon.bounds.y),
-                                  outLayers, leased);
+                                  outLayers, leased, 1.0f, 1.0f, static_cast<uint32_t>(mon.id));
         return leased;
     }
 
@@ -231,7 +282,7 @@ std::vector<LeasedSurfaceFrame> WaylandCompositor::acquireClientLayers(std::span
 #endif
 }
 
-bool WaylandCompositor::acquireDragIcon(float px, float py, std::vector<engine::UILayer>& outLayers,
+bool WaylandCompositor::acquireDragIcon(float px, float py, std::vector<render::UILayer>& outLayers,
                                         std::vector<LeasedSurfaceFrame>& leased, DragIconPixels& pixels) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (!backend_) return false;
@@ -248,11 +299,19 @@ bool WaylandCompositor::acquireDragIcon(float px, float py, std::vector<engine::
     if (!frame) return false;
     auto img = surface->image(frame->image_id);
     if (img && img->type == brocompositor::ImageHandleType::DmaBuf) {
-        surface->release(*frame);
-        const size_t before = outLayers.size();
-        appendSurfaceNode(brocompositor::wl::SurfaceNode{node->surface, {}, node->size, false}, x, y,
-                          outLayers, leased);
-        return outLayers.size() > before;
+        // Emit directly from the already-acquired frame (no release + re-acquire).
+        brocompositor::wl::SurfaceNode iconNode{node->surface, {}, node->size, false};
+        render::UILayer layer = buildClientQuad(iconNode, x, y, img->width, img->height, 1.0f, 1.0f);
+        const render::LayerQuad placedQuad = layer.quad;
+        layer.content = buildDmabufSource(*img, *frame);
+        outLayers.push_back(std::move(layer));
+        LeasedSurfaceFrame lf;
+        lf.surfaceId = static_cast<uint32_t>(node->surface);
+        lf.monitorId = monitorForQuad(*backend_, placedQuad);
+        lf.surface = std::move(surface);
+        lf.frame = *frame;
+        leased.push_back(std::move(lf));
+        return true;
     }
     const bool shm = img && isShmBgra(*img);
     if (shm && (dragIconSurface_ != node->surface || dragIconSequence_ != frame->sequence) &&

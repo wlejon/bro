@@ -8,7 +8,7 @@
 
 #include "compositor/wayland_compositor.h"
 #include "compositor/tests/test_clients.h"
-#include "engine/ui_layer.h"
+#include "render/ui_layer.h"
 
 #include <iostream>
 #include <string>
@@ -276,7 +276,7 @@ int main() {
 
     // 5. Layer acquisition across multi-monitor setup
     std::cout << "[step 5] Testing layer acquisition with multi-monitor outputs..." << std::endl;
-    std::vector<engine::UILayer> layers;
+    std::vector<render::UILayer> layers;
     auto leased = comp.acquireClientLayers(layers);
     std::cout << "  Acquired " << layers.size() << " UILayer(s)" << std::endl;
     comp.releaseClientLayers(leased);

@@ -23,9 +23,6 @@
 namespace bro::render {
 struct DmabufLayerSource;
 struct ClientWindowRef;
-}
-
-namespace bro::engine {
 struct UILayer;
 }
 
@@ -56,6 +53,7 @@ struct ClientWindowInfo {
 
 struct LeasedSurfaceFrame {
     uint32_t surfaceId = 0;
+    uint32_t monitorId = 0;  // 0 = fall back to primary / FramePresentation::outputId
 #if BRO_HAVE_WAYLAND_SERVER
     std::shared_ptr<brocompositor::wl::ClientSurface> surface;
     brocompositor::Frame frame;
@@ -84,7 +82,7 @@ public:
     /// shell background / bottom, the windows in stacking order, override-
     /// redirect X11 surfaces, layer shell top / overlay (or, while the
     /// session is locked, only the lock surfaces).
-    std::vector<LeasedSurfaceFrame> acquireClientLayers(std::vector<engine::UILayer>& outLayers);
+    std::vector<LeasedSurfaceFrame> acquireClientLayers(std::vector<render::UILayer>& outLayers);
 
     /// The same for one run of windows the shell interleaves with its own
     /// frames (render::ClientWindowsLayerSource): `parts` adds the layers
@@ -92,7 +90,7 @@ public:
     /// (kClientLayersAbove). A pinned window is placed at its recorded
     /// client origin, any other where the compositor has it now.
     std::vector<LeasedSurfaceFrame> acquireClientLayers(std::span<const render::ClientWindowRef> windows,
-                                                        uint32_t parts, std::vector<engine::UILayer>& outLayers);
+                                                        uint32_t parts, std::vector<render::UILayer>& outLayers);
 
     /// Shown windows, bottom to top (the window manager's stacking order).
     std::vector<ClientWindowInfo> stack() const;
@@ -102,6 +100,7 @@ public:
         int64_t timestampNs = 0;  // CLOCK_MONOTONIC
         uint64_t sequence = 0;    // the CRTC's vblank counter
         uint32_t refreshNs = 0;
+        uint32_t outputId = 0;    // optional explicit monitor id
     };
 
     /// The icon of a drag under way between clients (wl_data_device), drawn
@@ -115,7 +114,7 @@ public:
         const std::vector<uint8_t>* bgra = nullptr;  // owned by the compositor, until the next call
         uint64_t key = 0;                            // changes with the picture
     };
-    bool acquireDragIcon(float px, float py, std::vector<engine::UILayer>& outLayers,
+    bool acquireDragIcon(float px, float py, std::vector<render::UILayer>& outLayers,
                          std::vector<LeasedSurfaceFrame>& leased, DragIconPixels& pixels);
 
     /// The picture a client set as its pointer (wl_pointer.set_cursor with a
@@ -244,10 +243,10 @@ private:
     };
 
     void appendSurfaceNode(const brocompositor::wl::SurfaceNode& node, float baseX, float baseY,
-                           std::vector<engine::UILayer>& outLayers,
+                           std::vector<render::UILayer>& outLayers,
                            std::vector<LeasedSurfaceFrame>& leasedFrames,
-                           float scaleX = 1.0f, float scaleY = 1.0f);
-    void appendLayerShell(brocompositor::wl::Layer which, std::vector<engine::UILayer>& out,
+                           float scaleX = 1.0f, float scaleY = 1.0f, uint32_t monitorId = 0);
+    void appendLayerShell(brocompositor::wl::Layer which, std::vector<render::UILayer>& out,
                           std::vector<LeasedSurfaceFrame>& leased);
 
     std::unique_ptr<brocompositor::wl::ServerBackend> backend_;

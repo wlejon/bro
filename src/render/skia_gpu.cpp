@@ -76,26 +76,39 @@ VKAPI_ATTR VkResult VKAPI_CALL routedQueueWaitIdle(VkQueue queue) {
 // fence to itself: until then a fence is unsignalled and left alone, and a
 // wait, reset or destroy holds for the submission first.
 VKAPI_ATTR VkResult VKAPI_CALL routedGetFenceStatus(VkDevice device, VkFence fence) {
-    VulkanQueue* owner = ownerOfDevice(device);
-    if (owner && owner->fenceQueued(fence)) return VK_NOT_READY;
+    if (VulkanQueue* owner = ownerOfDevice(device)) {
+        if (owner->fenceQueued(fence)) return VK_NOT_READY;
+        if (owner->fenceFailed(fence)) return VK_ERROR_DEVICE_LOST;
+    }
     return vkGetFenceStatus(device, fence);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL routedWaitForFences(VkDevice device, uint32_t count, const VkFence* fences,
                                                    VkBool32 waitAll, uint64_t timeout) {
-    if (VulkanQueue* owner = ownerOfDevice(device))
-        for (uint32_t i = 0; i < count; ++i) owner->waitFenceSubmitted(fences[i]);
+    if (VulkanQueue* owner = ownerOfDevice(device)) {
+        for (uint32_t i = 0; i < count; ++i) {
+            owner->waitFenceSubmitted(fences[i]);
+            if (owner->fenceFailed(fences[i])) return VK_ERROR_DEVICE_LOST;
+        }
+    }
     return vkWaitForFences(device, count, fences, waitAll, timeout);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL routedResetFences(VkDevice device, uint32_t count, const VkFence* fences) {
-    if (VulkanQueue* owner = ownerOfDevice(device))
-        for (uint32_t i = 0; i < count; ++i) owner->waitFenceSubmitted(fences[i]);
+    if (VulkanQueue* owner = ownerOfDevice(device)) {
+        for (uint32_t i = 0; i < count; ++i) {
+            owner->waitFenceSubmitted(fences[i]);
+            owner->clearFailedFence(fences[i]);
+        }
+    }
     return vkResetFences(device, count, fences);
 }
 
 VKAPI_ATTR void VKAPI_CALL routedDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks* alloc) {
-    if (VulkanQueue* owner = ownerOfDevice(device)) owner->waitFenceSubmitted(fence);
+    if (VulkanQueue* owner = ownerOfDevice(device)) {
+        owner->waitFenceSubmitted(fence);
+        owner->clearFailedFence(fence);
+    }
     vkDestroyFence(device, fence, alloc);
 }
 
@@ -157,15 +170,26 @@ void releaseSkiaRef(void* ctx) {
 
 // ---------------------------------------------------------------------------
 
+struct SkiaGpuLifetime {
+    std::recursive_mutex mutex;
+    SkiaGpu* gpu = nullptr;
+};
+
 SkiaImage::~SkiaImage() {
-    if (gpu_) gpu_->retire(image, view, allocId_);
+    if (lifetime_) {
+        std::lock_guard<std::recursive_mutex> lk(lifetime_->mutex);
+        if (lifetime_->gpu) lifetime_->gpu->retire(image, view, allocId_);
+    }
 }
 
 void LayerSurface::reset() {
-    if (image && surface) {
+    if (image && surface && image->lifetime_) {
         // A GPU surface's last unref reaches the Skia context.
-        SkiaGpu::Lock lock(*image->gpu_);
-        surface.reset();
+        std::lock_guard<std::recursive_mutex> lk(image->lifetime_->mutex);
+        if (image->lifetime_->gpu) {
+            SkiaGpu::Lock lock(*image->lifetime_->gpu);
+            surface.reset();
+        }
     }
     surface.reset();
     image.reset();
@@ -196,7 +220,10 @@ SkiaGpu::Lock::~Lock() {
     gpu_ = nullptr;
 }
 
-SkiaGpu::SkiaGpu(VulkanContext& vulkan) : vulkan_(vulkan) {}
+SkiaGpu::SkiaGpu(VulkanContext& vulkan)
+    : vulkan_(vulkan), lifetime_(std::make_shared<SkiaGpuLifetime>()) {
+    lifetime_->gpu = this;
+}
 
 SkiaGpu::~SkiaGpu() {
     // The uploader thread, the uploads it still held, and their staging
@@ -219,6 +246,10 @@ SkiaGpu::~SkiaGpu() {
     }
     vulkan_.queue().waitIdle();
     collect();
+    {
+        std::lock_guard<std::recursive_mutex> lk(lifetime_->mutex);
+        lifetime_->gpu = nullptr;
+    }
     if (const int live = liveImages_.load(); live > 0)
         LOG_ERROR("SkiaGpu: %d surface image(s) outlived the Skia context", live);
 }
@@ -291,7 +322,7 @@ LayerSurface SkiaGpu::makeSurface(int width, int height) {
         LOG_ERROR("SkiaGpu: failed to create a %dx%d surface image", width, height);
         return {};
     }
-    img->gpu_ = this;  // from here on the destructor releases it
+    img->lifetime_ = lifetime_;  // from here on the destructor releases it
     liveImages_.fetch_add(1, std::memory_order_relaxed);
     img->format = kSurfaceFormat;
     img->width = static_cast<uint32_t>(width);

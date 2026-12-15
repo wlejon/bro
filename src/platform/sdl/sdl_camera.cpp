@@ -4,23 +4,45 @@
 #include <SDL3/SDL.h>
 
 #include <cstring>
+#include <mutex>
 
 namespace bro::platform {
 
 struct CameraCapture::Impl {
     SDL_Camera* cam = nullptr;
-    bool initializedSubsystem = false;
+    bool holdsSubsystem = false;
 };
 
 namespace {
 
-bool ensureCameraSubsystem(bool& ownedFlag) {
-    if (SDL_WasInit(SDL_INIT_CAMERA) & SDL_INIT_CAMERA) return true;
-    if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) {
-        return false;
+std::mutex s_camSubsysMu;
+int s_camSubsysRefs = 0;
+bool s_camSubsysOwned = false;
+
+bool acquireCameraSubsystem(bool& heldFlag) {
+    if (heldFlag) return true;
+    std::lock_guard<std::mutex> lock(s_camSubsysMu);
+    if (s_camSubsysRefs == 0) {
+        if (SDL_WasInit(SDL_INIT_CAMERA) & SDL_INIT_CAMERA) {
+            s_camSubsysOwned = false;
+        } else {
+            if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) return false;
+            s_camSubsysOwned = true;
+        }
     }
-    ownedFlag = true;
+    ++s_camSubsysRefs;
+    heldFlag = true;
     return true;
+}
+
+void releaseCameraSubsystem(bool& heldFlag) {
+    if (!heldFlag) return;
+    std::lock_guard<std::mutex> lock(s_camSubsysMu);
+    heldFlag = false;
+    if (s_camSubsysRefs > 0 && --s_camSubsysRefs == 0 && s_camSubsysOwned) {
+        SDL_QuitSubSystem(SDL_INIT_CAMERA);
+        s_camSubsysOwned = false;
+    }
 }
 
 const char* cameraPositionName(SDL_CameraPosition pos) {
@@ -37,9 +59,7 @@ CameraCapture::CameraCapture() : impl_(new Impl()) {}
 
 CameraCapture::~CameraCapture() {
     stop();
-    if (impl_->initializedSubsystem) {
-        SDL_QuitSubSystem(SDL_INIT_CAMERA);
-    }
+    releaseCameraSubsystem(impl_->holdsSubsystem);
     delete impl_;
 }
 
@@ -49,8 +69,8 @@ bool CameraCapture::available() {
 
 std::vector<CameraDeviceInfo> CameraCapture::enumerateDevices() {
     std::vector<CameraDeviceInfo> out;
-    bool owned = false;
-    if (!ensureCameraSubsystem(owned)) return out;
+    bool held = false;
+    if (!acquireCameraSubsystem(held)) return out;
 
     int count = 0;
     SDL_CameraID* ids = SDL_GetCameras(&count);
@@ -66,7 +86,7 @@ std::vector<CameraDeviceInfo> CameraCapture::enumerateDevices() {
         }
     }
     if (ids) SDL_free(ids);
-    if (owned) SDL_QuitSubSystem(SDL_INIT_CAMERA);
+    releaseCameraSubsystem(held);
     return out;
 }
 
@@ -86,7 +106,7 @@ bool CameraCapture::start(const CameraConfig& cfg, std::string* errOut) {
         return true;
     }
 
-    if (!ensureCameraSubsystem(impl_->initializedSubsystem)) {
+    if (!acquireCameraSubsystem(impl_->holdsSubsystem)) {
         if (errOut) *errOut = std::string("SDL camera init failed: ") + SDL_GetError();
         return false;
     }

@@ -70,6 +70,10 @@ public:
     /// Present `imageIndex`. `ticket` is the queue ticket of the submission that
     /// waited on acquireSemaphore() and signalled presentSemaphore(imageIndex).
     SwapchainResult present(uint32_t imageIndex, uint64_t ticket);
+    /// Record that a previously acquired image could not be presented: `ticket`
+    /// is the submission that consumed acquireSemaphore(); forces recreation on
+    /// the next acquire so the unpresented image is cleanly retired.
+    void abandonAcquire(uint64_t ticket);
     /// The tag the next present hands Window::beforePresent (the engine's
     /// frame number), for matching presentation reports to frames.
     void setPresentTag(uint64_t tag) { presentTag_ = tag; }

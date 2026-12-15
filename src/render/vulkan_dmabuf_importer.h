@@ -59,7 +59,7 @@ private:
     VulkanContext& context_;
     bool initialized_ = false;
 #if defined(__linux__)
-    std::unique_ptr<brodmabuf::VulkanContext> dmabufCtx_;
+    std::shared_ptr<brodmabuf::VulkanContext> dmabufCtx_;
 #endif
     std::unordered_map<uint64_t, std::unique_ptr<ImportedClientBuffer>> cache_;
 };

@@ -9,7 +9,7 @@
 //   - decoration insets reach stack() for server-side-decorated windows only
 #include "compositor/wayland_compositor.h"
 #include "compositor/tests/test_clients.h"
-#include "engine/ui_layer.h"
+#include "render/ui_layer.h"
 #include "render/layer_source.h"
 
 #include <algorithm>
@@ -110,7 +110,7 @@ uint64_t topId(const compositor::WaylandCompositor& comp) {
 // the layer's quad origin against each window's frame.
 std::vector<uint64_t> compositeOrder(compositor::WaylandCompositor& comp,
                                      std::span<const render::ClientWindowRef> refs) {
-    std::vector<engine::UILayer> layers;
+    std::vector<render::UILayer> layers;
     auto leased = comp.acquireClientLayers(refs, 0, layers);
     std::vector<uint64_t> order;
     for (const auto& l : layers)
@@ -202,7 +202,7 @@ int main() {
         CHECK((compositeOrder(comp, refs) == std::vector<uint64_t>{b, c, a}));
         // A run of one window composites that window only, at a pinned origin.
         std::vector<render::ClientWindowRef> one = {render::ClientWindowRef{c, true, 500, 400}};
-        std::vector<engine::UILayer> layers;
+        std::vector<render::UILayer> layers;
         auto leased = comp.acquireClientLayers(one, 0, layers);
         CHECK(layers.size() == 1);
         if (!layers.empty()) CHECK(layers[0].quad.x == 500 && layers[0].quad.y == 400);

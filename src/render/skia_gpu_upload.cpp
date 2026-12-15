@@ -321,7 +321,7 @@ void SkiaGpu::runUpload(GpuImageUpload& up) {
         settle(GpuImageUpload::State::Failed);
         return;
     }
-    img->gpu_ = this;  // from here on its destructor retires it
+    img->lifetime_ = lifetime_;  // from here on its destructor retires it
     liveImages_.fetch_add(1, std::memory_order_relaxed);
     img->format = kUploadFormat;
     img->width = w;

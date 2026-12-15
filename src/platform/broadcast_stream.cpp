@@ -17,6 +17,14 @@
 namespace bro::platform {
 
 struct BroadcastStream::Impl {
+    static constexpr int kNewFrameFlag = 4;
+    struct FrameSlot {
+        std::vector<uint8_t> pixels;
+        int width = 0;
+        int height = 0;
+    };
+
+    std::mutex ctrlMu;  // serializes start/stop/pushFrame control plane & config strings
     BroadcastConfig cfg;
     std::atomic<bool> active{false};
     std::atomic<bool> connected{false};
@@ -25,10 +33,13 @@ struct BroadcastStream::Impl {
     std::atomic<uint64_t> dropped{0};
     std::string backend = "virtual";
 
-    std::mutex frameMu;
-    std::vector<uint8_t> staging;
-    int frameW = 0;
-    int frameH = 0;
+    // Lock-free triple buffer: single writer (under ctrlMu), single RT reader (PipeWire).
+    FrameSlot slots[3];
+    int writeIdx = 0;
+    int readIdx = 1;
+    std::atomic<int> spareIdx{2};
+    std::atomic<int> frameW{0};
+    std::atomic<int> frameH{0};
 
 #if BRO_PW_VIDEO
     pw_thread_loop* loop = nullptr;
@@ -61,11 +72,16 @@ struct BroadcastStream::Impl {
             uint32_t stride = static_cast<uint32_t>(impl->cfg.width) * 4u;
             uint32_t bytes = stride * static_cast<uint32_t>(impl->cfg.height);
 
-            std::lock_guard<std::mutex> lock(impl->frameMu);
-            if (!impl->staging.empty() && impl->staging.size() <= maxSz) {
-                bytes = static_cast<uint32_t>(impl->staging.size());
-                stride = static_cast<uint32_t>(impl->frameW) * 4u;
-                std::memcpy(dst, impl->staging.data(), bytes);
+            // Wait-free swap to pick up the newest published frame without blocking RT thread.
+            if ((impl->spareIdx.load(std::memory_order_relaxed) & kNewFrameFlag) != 0) {
+                const int prev = impl->spareIdx.exchange(impl->readIdx, std::memory_order_acq_rel);
+                impl->readIdx = prev & 3;
+            }
+            const FrameSlot& slot = impl->slots[impl->readIdx];
+            if (!slot.pixels.empty() && slot.pixels.size() <= maxSz) {
+                bytes = static_cast<uint32_t>(slot.pixels.size());
+                stride = static_cast<uint32_t>(slot.width) * 4u;
+                std::memcpy(dst, slot.pixels.data(), bytes);
             } else if (bytes <= maxSz) {
                 std::memset(dst, 0, bytes);
             } else {
@@ -106,15 +122,26 @@ bool BroadcastStream::nativeAvailable() {
 
 bool BroadcastStream::start(const BroadcastConfig& cfg, std::string* /*errOut*/) {
     stop();
+    std::lock_guard<std::mutex> ctrlLock(impl_->ctrlMu);
     impl_->cfg = cfg;
     if (impl_->cfg.width <= 0) impl_->cfg.width = 1280;
     if (impl_->cfg.height <= 0) impl_->cfg.height = 720;
     if (impl_->cfg.fps <= 0) impl_->cfg.fps = 60;
     if (impl_->cfg.name.empty()) impl_->cfg.name = "bro-vtuber";
 
-    impl_->frameW = impl_->cfg.width;
-    impl_->frameH = impl_->cfg.height;
-    impl_->staging.assign(static_cast<size_t>(impl_->frameW) * static_cast<size_t>(impl_->frameH) * 4, 0);
+    const int w = impl_->cfg.width;
+    const int h = impl_->cfg.height;
+    const size_t initBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+    for (auto& slot : impl_->slots) {
+        slot.width = w;
+        slot.height = h;
+        slot.pixels.assign(initBytes, 0);
+    }
+    impl_->writeIdx = 0;
+    impl_->readIdx = 1;
+    impl_->spareIdx.store(2, std::memory_order_release);
+    impl_->frameW.store(w, std::memory_order_relaxed);
+    impl_->frameH.store(h, std::memory_order_relaxed);
     impl_->published.store(0, std::memory_order_relaxed);
     impl_->dropped.store(0, std::memory_order_relaxed);
     impl_->connected.store(false, std::memory_order_relaxed);
@@ -192,6 +219,7 @@ bool BroadcastStream::start(const BroadcastConfig& cfg, std::string* /*errOut*/)
 
 void BroadcastStream::stop() {
     if (!impl_) return;
+    std::lock_guard<std::mutex> ctrlLock(impl_->ctrlMu);
     impl_->active.store(false, std::memory_order_release);
 #if BRO_PW_VIDEO
     if (impl_->loop) {
@@ -214,15 +242,22 @@ bool BroadcastStream::isActive() const {
 }
 
 bool BroadcastStream::pushFrame(const uint8_t* rgba, int width, int height) {
-    if (!isActive() || !rgba || width <= 0 || height <= 0) return false;
+    if (!impl_ || !rgba || width <= 0 || height <= 0) return false;
+    std::lock_guard<std::mutex> ctrlLock(impl_->ctrlMu);
+    if (!impl_->active.load(std::memory_order_acquire)) return false;
+
     const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
-    {
-        std::lock_guard<std::mutex> lock(impl_->frameMu);
-        impl_->frameW = width;
-        impl_->frameH = height;
-        impl_->staging.resize(bytes);
-        std::memcpy(impl_->staging.data(), rgba, bytes);
-    }
+    Impl::FrameSlot& dst = impl_->slots[impl_->writeIdx];
+    dst.width = width;
+    dst.height = height;
+    dst.pixels.resize(bytes);
+    std::memcpy(dst.pixels.data(), rgba, bytes);
+
+    const int prev = impl_->spareIdx.exchange(impl_->writeIdx | Impl::kNewFrameFlag, std::memory_order_acq_rel);
+    impl_->writeIdx = prev & 3;
+    impl_->frameW.store(width, std::memory_order_relaxed);
+    impl_->frameH.store(height, std::memory_order_relaxed);
+
 #if BRO_PW_VIDEO
     if (impl_->pwReady && impl_->loop && impl_->stream &&
         impl_->connected.load(std::memory_order_relaxed)) {
@@ -238,15 +273,18 @@ bool BroadcastStream::pushFrame(const uint8_t* rgba, int width, int height) {
 BroadcastStats BroadcastStream::stats() const {
     BroadcastStats s;
     if (!impl_) return s;
-    s.backend = impl_->backend;
-    s.streamName = impl_->cfg.name;
+    {
+        std::lock_guard<std::mutex> ctrlLock(impl_->ctrlMu);
+        s.backend = impl_->backend;
+        s.streamName = impl_->cfg.name;
+    }
     s.active = impl_->active.load(std::memory_order_acquire);
     s.connected = impl_->connected.load(std::memory_order_relaxed);
     s.nodeId = impl_->nodeId.load(std::memory_order_relaxed);
     s.framesPublished = impl_->published.load(std::memory_order_relaxed);
     s.framesDropped = impl_->dropped.load(std::memory_order_relaxed);
-    s.width = impl_->frameW;
-    s.height = impl_->frameH;
+    s.width = impl_->frameW.load(std::memory_order_relaxed);
+    s.height = impl_->frameH.load(std::memory_order_relaxed);
     return s;
 }
 

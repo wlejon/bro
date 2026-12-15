@@ -95,7 +95,8 @@ void VulkanFrames::beginFrame() {
             if (isLive(id)) hook();
         }
         Slot& closing = slots_[frameIndex()];
-        if (!closing.used && !queue().isComplete(slots_[(serial_ + 1) % kFramesInFlight].ticket)) return;
+        if (!closing.used && pending_.empty() && !queue().isComplete(slots_[(serial_ + 1) % kFramesInFlight].ticket))
+            return;
         if (closing.openCommandBuffers > 0) {
             LOG_ERROR("VulkanFrames: frame %llu ended with %u command buffer(s) never submitted",
                       static_cast<unsigned long long>(serial_), closing.openCommandBuffers);
@@ -416,7 +417,10 @@ bool VulkanFrames::reclaimCompleted(bool wait) {
     if (!context_ || serial_ == 0) return false;
     Slot& slot = slots_[frameIndex()];
     if (slot.openCommandBuffers > 0) return false;
-    const uint64_t gfxTicket = queue().retireTicket();
+    // When wait == false, seal any pending post-present retire ticket so an
+    // unsubmitted virtual ticket (lastTicket_ + 1) does not keep isComplete()
+    // permanently false after a present.
+    const uint64_t gfxTicket = wait ? queue().retireTicket() : queue().sealTicket();
     VulkanQueue* compute = context_->asyncComputeQueue();
     const uint64_t compTicket = compute ? compute->lastSubmittedTicket() : 0;
     if (wait) {
@@ -427,19 +431,23 @@ bool VulkanFrames::reclaimCompleted(bool wait) {
         if (compTicket > 0 && compute && !compute->isComplete(compTicket)) return false;
     }
     releaseRetired(true);
+    const bool activeSlotInUse = slot.used || slot.computeUsed;
     for (auto& s : slots_) {
+        if (&s == &slot && activeSlotInUse) continue;
         auto defs = std::move(s.deferred);
         s.deferred.clear();
         for (auto& fn : defs) fn();
     }
-    auto pend = std::move(pending_);
-    pending_.clear();
-    for (auto& fn : pend) fn();
+    if (!activeSlotInUse) {
+        auto pend = std::move(pending_);
+        pending_.clear();
+        for (auto& fn : pend) fn();
+    }
 
     for (auto& s : slots_) {
         // Never wipe the currently active frame slot's arenas while other
         // subsystems in this frame may still hold upload slices or descriptors.
-        if (&s == &slot && (s.used || s.computeUsed)) continue;
+        if (&s == &slot && activeSlotInUse) continue;
         s.ticket = gfxTicket;
         s.computeTicket = compTicket;
         recycle(s);

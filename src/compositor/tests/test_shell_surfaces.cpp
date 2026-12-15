@@ -7,7 +7,7 @@
 
 #include "compositor/wayland_compositor.h"
 #include "compositor/tests/test_clients.h"
-#include "engine/ui_layer.h"
+#include "render/ui_layer.h"
 #include "render/layer_source.h"
 
 #include <iostream>
@@ -228,7 +228,7 @@ int main() {
 
     // 5. Test acquireClientLayers returns layered surfaces
     std::cout << "[step 5] Testing layered surface acquisition..." << std::endl;
-    std::vector<engine::UILayer> layers;
+    std::vector<render::UILayer> layers;
     std::vector<compositor::LeasedSurfaceFrame> leased;
     for (int retry = 0; retry < 50; ++retry) {
         comp.pollEvents();
@@ -259,7 +259,7 @@ int main() {
             std::cout << "  Session lock engaged: isSessionLocked()=true" << std::endl;
 
             // When locked, acquireClientLayers must NOT expose normal windows or panels
-            std::vector<engine::UILayer> lockLayers;
+            std::vector<render::UILayer> lockLayers;
             auto lockLeased = comp.acquireClientLayers(lockLayers);
             comp.releaseClientLayers(lockLeased);
             std::cout << "  Locked frame acquisition: " << lockLayers.size() << " layer(s)" << std::endl;

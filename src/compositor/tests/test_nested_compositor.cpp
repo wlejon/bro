@@ -8,7 +8,7 @@
 
 #include "compositor/wayland_compositor.h"
 #include "compositor/tests/test_clients.h"
-#include "engine/ui_layer.h"
+#include "render/ui_layer.h"
 #include "render/layer_source.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_dmabuf_importer.h"
@@ -149,7 +149,7 @@ int main() {
 
     // 4. Acquire client layers from compositor
     std::cout << "[step 4] Acquiring client layers from WaylandCompositor..." << std::endl;
-    std::vector<engine::UILayer> layers;
+    std::vector<render::UILayer> layers;
     std::vector<compositor::LeasedSurfaceFrame> leased;
     for (int waitAttempt = 0; waitAttempt < 100; ++waitAttempt) {
         comp.pollEvents();

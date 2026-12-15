@@ -34,6 +34,6 @@ bool hasTray();
 bool isTrayAvailable();
 
 /// Headless inspection and simulation.
-const TrayConfig& getRecordedTray();
+TrayConfig getRecordedTray();
 
 } // namespace bro::platform::desktop

@@ -199,6 +199,7 @@ private:
     std::vector<Retired> retired_;
     std::chrono::steady_clock::time_point lastCleanup_{};  // guarded by mutex_
     std::atomic<int> liveImages_{0};
+    std::shared_ptr<SkiaGpuLifetime> lifetime_;
 };
 
 } // namespace bro::render

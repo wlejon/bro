@@ -464,6 +464,11 @@ SwapchainResult VulkanSwapchain::present(uint32_t imageIndex, uint64_t ticket) {
     return SwapchainResult::Success;
 }
 
+void VulkanSwapchain::abandonAcquire(uint64_t ticket) {
+    if (!acquireSlots_.empty()) acquireSlots_[acquireCursor_].ticket = ticket;
+    needsRecreate_ = true;
+}
+
 void VulkanSwapchain::pollCompletedPresents() {
     if (pendingPresents_.empty() || swapchain_ == VK_NULL_HANDLE || !context_.presentWaitSupported()) return;
     auto waitFn = context_.waitForPresentFn();

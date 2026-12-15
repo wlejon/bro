@@ -15,6 +15,7 @@
 namespace bro::render {
 
 class SkiaGpu;
+struct SkiaGpuLifetime;
 
 /// The VkImage under a GPU surface. Its layout, wherever another component
 /// reads it, is VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL.
@@ -33,7 +34,7 @@ struct SkiaImage {
 private:
     friend class SkiaGpu;
     friend struct LayerSurface;
-    SkiaGpu* gpu_ = nullptr;
+    std::shared_ptr<SkiaGpuLifetime> lifetime_;
     uint64_t allocId_ = 0;
 };
 

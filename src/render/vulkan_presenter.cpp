@@ -293,10 +293,33 @@ bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame
     cmdImageBarrier(cmd, toDst);
     targetLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
+    // Check whether images[0] will be blitted directly as the frame base without
+    // being sampled elsewhere in frame.images: if so, skip the intermediate
+    // SHADER_READ_ONLY_OPTIMAL round-trip and transition directly to TRANSFER_SRC.
+    const PresentImage* first = frame.images.empty() ? nullptr : &frame.images.front();
+    const bool clearIsTransparent = frame.clearColor[0] == 0.0f && frame.clearColor[1] == 0.0f &&
+                                    frame.clearColor[2] == 0.0f && frame.clearColor[3] == 0.0f;
+    const bool imageIsBase = !frame.below && clearIsTransparent && first && *first && !first->clipped &&
+                             first->alpha == 1.0f &&
+                             first->pq == target.pq && first->dstX == 0.0f && first->dstY == 0.0f &&
+                             first->dstW == static_cast<float>(first->width) &&
+                             first->dstH == static_cast<float>(first->height);
+    bool baseOnlyBlit = imageIsBase;
+    if (baseOnlyBlit) {
+        for (size_t i = 1; i < frame.images.size(); ++i) {
+            if (frame.images[i] && frame.images[i].image == first->image) {
+                baseOnlyBlit = false;
+                break;
+            }
+        }
+    }
+
     std::vector<VkImage> transitionedImages;
     transitionedImages.reserve(frame.images.size());
-    for (const PresentImage& image : frame.images) {
+    for (size_t i = 0; i < frame.images.size(); ++i) {
+        const PresentImage& image = frame.images[i];
         if (!image || image.view == VK_NULL_HANDLE) continue;
+        if (i == 0 && baseOnlyBlit) continue;
         if (std::find(transitionedImages.begin(), transitionedImages.end(), image.image) != transitionedImages.end())
             continue;
         transitionedImages.push_back(image.image);
@@ -315,9 +338,11 @@ bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame
     const bool recorded = recordLayers(cmd, frame, target, targetLayout);
 
     transitionedImages.clear();
-    for (const PresentImage& image : frame.images) {
+    for (size_t i = 0; i < frame.images.size(); ++i) {
+        const PresentImage& image = frame.images[i];
         if (!image || image.view == VK_NULL_HANDLE || image.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
             continue;
+        if (i == 0 && baseOnlyBlit) continue;
         if (std::find(transitionedImages.begin(), transitionedImages.end(), image.image) != transitionedImages.end())
             continue;
         transitionedImages.push_back(image.image);
@@ -372,12 +397,28 @@ bool VulkanPresenter::recordLayers(VkCommandBuffer cmd, const PresentFrame& fram
     if (imageIsBase) {
         const uint32_t w = std::min(first->width, target.width);
         const uint32_t h = std::min(first->height, target.height);
-        // Where recordFrame left it: readable in place, or as it came.
+        bool alsoSampled = false;
+        for (size_t i = 1; i < frame.images.size(); ++i) {
+            if (frame.images[i] && frame.images[i].image == first->image) {
+                alsoSampled = true;
+                break;
+            }
+        }
+        // Where recordFrame left it: SHADER_READ_ONLY if also sampled, else as it came.
         const VkImageLayout layout =
-            first->view != VK_NULL_HANDLE ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : first->layout;
-        const bool toSrc = layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        if (toSrc)
-            cmdTransitionImage(cmd, first->image, colorRange(), layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            (first->view != VK_NULL_HANDLE && alsoSampled) ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : first->layout;
+        if (layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || !alsoSampled) {
+            ImageBarrier toSrc;
+            toSrc.image = first->image;
+            toSrc.oldLayout = layout;
+            toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            toSrc.srcStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            toSrc.srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                              VK_ACCESS_SHADER_WRITE_BIT;
+            toSrc.dstStages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            toSrc.dstAccess = VK_ACCESS_TRANSFER_READ_BIT;
+            cmdImageBarrier(cmd, toSrc);
+        }
         VkImageBlit blit{};
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
@@ -385,8 +426,18 @@ bool VulkanPresenter::recordLayers(VkCommandBuffer cmd, const PresentFrame& fram
         blit.dstOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
         vkCmdBlitImage(cmd, first->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
-        if (toSrc)
-            cmdTransitionImage(cmd, first->image, colorRange(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout);
+        if (layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
+            ImageBarrier fromSrc;
+            fromSrc.image = first->image;
+            fromSrc.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            fromSrc.newLayout = layout;
+            fromSrc.srcStages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            fromSrc.dstStages = alsoSampled ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                                            : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            fromSrc.dstAccess = alsoSampled ? VK_ACCESS_SHADER_READ_BIT
+                                            : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+            cmdImageBarrier(cmd, fromSrc);
+        }
     }
 
     // Blended layers, in order: each image (but a base one), then the CPU
@@ -440,7 +491,14 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
         VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 
     VkCommandBuffer cmd = frames.beginCommands();
-    if (cmd == VK_NULL_HANDLE) return false;
+    if (cmd == VK_NULL_HANDLE) {
+        // Consume the signalled acquire semaphore and force swapchain recreation
+        // so neither the semaphore nor the acquired image is left dangling.
+        const uint64_t t = context_.queue().submit(
+            QueueSubmit{{}, {{swapchain_->acquireSemaphore(), kAcquireStages, 0}}, {}});
+        swapchain_->abandonAcquire(t);
+        return false;
+    }
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     const bool recorded = recordFrame(cmd, frame, target, kAcquireStages, layout);
     const uint32_t prevRbW = readbackW_, prevRbH = readbackH_;
