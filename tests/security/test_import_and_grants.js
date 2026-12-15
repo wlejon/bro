@@ -62,13 +62,15 @@ function runSandboxed(body, extraArgs) {
         secretExists,
         secretMissing,
         traversal: '../../secret_exists.js',
-        appHome,
+        appDir: app,
     });
     const res = runSandboxed(`
 const fs = require('fs');
 const path = require('path');
 const C = ${cfg};
 const R = {};
+try { fs.readdirSync(C.appDir + '/..' + String.fromCharCode(0)); R.nulDir = 'ok'; } catch (e) { R.nulDir = String(e.message || e); }
+try { fs.readFileSync(C.appDir + '/../secret_exists.js' + String.fromCharCode(0), 'utf8'); R.nulFile = 'ok'; } catch (e) { R.nulFile = String(e.message || e); }
 Promise.all([
     import(C.secretExists).then(() => { R.impExists = 'ok'; }, (e) => { R.impExists = String(e.message || e); }),
     import(C.secretMissing).then(() => { R.impMissing = 'ok'; }, (e) => { R.impMissing = String(e.message || e); }),
@@ -89,6 +91,10 @@ console.log('SEC_RESULT:' + JSON.stringify(R));
 
     assert(res.impExists !== 'ok' && /files/.test(res.impExists),
            'dynamic import of existing $HOME file refused with files: ' + res.impExists);
+    assert(res.nulDir !== 'ok' && /NUL|files/.test(res.nulDir),
+           'embedded NUL-byte directory traversal blocked: ' + res.nulDir);
+    assert(res.nulFile !== 'ok' && /NUL|files/.test(res.nulFile),
+           'embedded NUL-byte file path rejected: ' + res.nulFile);
     assert(res.impMissing !== 'ok' && /files/.test(res.impMissing),
            'dynamic import of missing $HOME file refused with files: ' + res.impMissing);
     assert(res.impTraversal !== 'ok' && /files/.test(res.impTraversal),

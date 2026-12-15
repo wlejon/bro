@@ -548,6 +548,12 @@ bool AppPermissions::underAny(const std::string& p, const std::vector<std::strin
 }
 
 std::string AppPermissions::checkFs(const std::string& path, bool write, bool mayAsk) {
+    // Reject embedded NUL bytes unconditionally: POSIX syscalls truncate at '\0',
+    // which would otherwise allow a path like "/granted/dir/..\0" to bypass
+    // lexically_normal() and escape the granted root.
+    if (path.find('\0') != std::string::npos) {
+        return refusal("files", path, "path contains an embedded NUL byte");
+    }
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (!configured_) return {};
