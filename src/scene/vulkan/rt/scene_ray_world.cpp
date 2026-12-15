@@ -507,6 +507,21 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     VkDeviceAddress tlasInstAddr = 0;
     VkDescriptorBufferInfo geomInfo{};
     if (!ensureGpuTlasBuffers(frame.gpu, instCount)) return;
+    // Persistent rtGeomBuf_ and tlasInstBuf_ are reused across frames: serialize
+    // against prior frame's transfer/compute writes and shader/AS reads before overwriting.
+    {
+        VkMemoryBarrier preWrite{};
+        preWrite.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        preWrite.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        preWrite.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &preWrite, 0, nullptr, 0, nullptr);
+    }
     if (gpuBatches.empty()) {
         const VkDeviceSize instBytes =
             static_cast<VkDeviceSize>(cpuCount * sizeof(VkAccelerationStructureInstanceKHR));
@@ -607,6 +622,18 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
     buildInfo.dstAccelerationStructure = tlas_;
     buildInfo.scratchData.deviceAddress = alignUp(bufferAddress(scratchBuf_.buffer), align);
+
+    // Persistent scratchBuf_ is shared across BLAS/TLAS builds and consecutive frames.
+    {
+        VkMemoryBarrier scratchBar{};
+        scratchBar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        scratchBar.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        scratchBar.dstAccessMask =
+            VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &scratchBar, 0, nullptr,
+                             0, nullptr);
+    }
 
     VkAccelerationStructureBuildRangeInfoKHR range{};
     range.primitiveCount = instCount;

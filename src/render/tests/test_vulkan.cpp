@@ -150,8 +150,21 @@ void testQueueThreads(render::VulkanContext& ctx) {
                 VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
                 begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
                 vkBeginCommandBuffer(cmds[i], &begin);
-                // Each thread counts in its own word: a later fill overwrites
-                // an earlier one only if it runs after it.
+                // Each thread counts in its own word: synchronize prior fill writes
+                // to the same slot (consecutive queue submits are not implicitly
+                // memory-synchronized in Vulkan) before writing the next value.
+                if (i > 0) {
+                    VkBufferMemoryBarrier bb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+                    bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    bb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    bb.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    bb.buffer = buf;
+                    bb.offset = static_cast<VkDeviceSize>(t) * 256;
+                    bb.size = 4;
+                    vkCmdPipelineBarrier(cmds[i], VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         0, 0, nullptr, 1, &bb, 0, nullptr);
+                }
                 const uint32_t value = static_cast<uint32_t>(i + 1);
                 vkCmdFillBuffer(cmds[i], buf, static_cast<VkDeviceSize>(t) * 256, 4, value);
                 vkEndCommandBuffer(cmds[i]);
