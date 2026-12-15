@@ -39,3 +39,7 @@ add_subdirectory(ctl)
 # bro's own C++ tests and smoke tools (tile/, video/) sit behind
 # BRO_BUILD_TESTS by the same rule.
 add_subdirectory(runtime)
+
+if(BRO_BUILD_FUZZERS)
+    add_subdirectory(fuzz)
+endif()

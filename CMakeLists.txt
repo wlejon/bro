@@ -176,6 +176,31 @@ else()
     # don't trip narrowing-conversion errors on platforms where `char` is
     # signed (Apple clang).
     add_compile_options(-funsigned-char)
+
+    # Optional sanitizer mode (GCC/Clang). Applied before third_party/ so
+    # sibling libraries share the exact same instrumentation. UBSan disables
+    # -fsanitize=vptr because glslang is compiled with -fno-rtti.
+    set(BRO_SANITIZE "OFF" CACHE STRING "Sanitizer mode on GCC/Clang: OFF, ASAN, UBSAN, ASAN_UBSAN, TSAN")
+    string(TOUPPER "${BRO_SANITIZE}" _bro_san)
+    if(_bro_san STREQUAL "ASAN")
+        add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address)
+        message(STATUS "bro: sanitizer enabled: ASAN")
+    elseif(_bro_san STREQUAL "UBSAN")
+        add_compile_options(-fsanitize=undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=undefined -fno-sanitize=vptr)
+        message(STATUS "bro: sanitizer enabled: UBSAN")
+    elseif(_bro_san STREQUAL "ASAN_UBSAN")
+        add_compile_options(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=address,undefined -fno-sanitize=vptr)
+        message(STATUS "bro: sanitizer enabled: ASAN+UBSAN")
+    elseif(_bro_san STREQUAL "TSAN")
+        add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=thread)
+        message(STATUS "bro: sanitizer enabled: TSAN")
+    elseif(NOT _bro_san STREQUAL "OFF" AND NOT _bro_san STREQUAL "")
+        message(FATAL_ERROR "bro: unknown BRO_SANITIZE='${BRO_SANITIZE}' (expected OFF, ASAN, UBSAN, ASAN_UBSAN, TSAN)")
+    endif()
 endif()
 
 # ─── Build targets & sibling configuration ──────────────────────────────────
@@ -196,6 +221,7 @@ option(BRO_BUILD_EXECUTABLES "Build the bro/bro-headless/bro-server binaries" ${
 # executables: ON for a plain bro build, OFF under add_subdirectory. The JS
 # suite in tests/ is unaffected — it runs on bro-headless.
 option(BRO_BUILD_TESTS "Build bro's C++ unit tests and smoke tools" ${_d_exes})
+option(BRO_BUILD_FUZZERS "Build bro's parser/protocol fuzz harnesses (src/fuzz)" OFF)
 
 # ─── Modular runtime capability packs ───────────────────────────────────────
 # BRO_PACKS selects which optional capability packs are configured and built:

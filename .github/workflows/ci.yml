@@ -295,6 +295,16 @@ jobs:
           BRO_RAY_QUERY: 0
         run: ./tests/run_tests.sh
 
+      - name: Vulkan sync validation (native GPU tests)
+        if: matrix.test && inputs.test && runner.os == 'Linux'
+        shell: bash
+        env:
+          BRO_VK_SYNC_VALIDATION: 1
+          BRO_TEST_JS: 0
+          BRO_TEST_BRONZE: 0
+          BRO_TEST_WINDOWED: 0
+        run: ./tests/run_tests.sh bro_vulkan
+
       # macOS renders through MoltenVK, which needs a Metal device. The arm64
       # runner is a VM, and whether it exposes one (Apple's paravirtual GPU)
       # is a property of the runner image, not of bro — so probe instead of
