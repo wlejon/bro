@@ -110,7 +110,15 @@ public:
     int displayWidth() const { return quarterTurned() ? frameH_ : frameW_; }
     int displayHeight() const { return quarterTurned() ? frameW_ : frameH_; }
 
-    bool hasFrame() const { return cur_.valid || pendingSeekPts_.load(std::memory_order_relaxed) >= 0 || !staged_.empty(); }
+    bool hasFrame() const {
+        std::lock_guard<std::recursive_mutex> lk(callerMu_);
+        return cur_.valid || pendingSeekPts_.load(std::memory_order_relaxed) >= 0 || !staged_.empty();
+    }
+    /// Acquire caller-side lock across advance() + currentRgba() when draw()
+    /// runs on the raster thread concurrently with main-thread seek/pump.
+    std::unique_lock<std::recursive_mutex> lockCaller() const {
+        return std::unique_lock<std::recursive_mutex>(callerMu_);
+    }
     bool isSeeking() const {
         return pendingSeekPts_.load(std::memory_order_relaxed) >= 0 ||
                workerSeeking_.load(std::memory_order_relaxed);
@@ -216,7 +224,9 @@ private:
     // is over — see advanceTo. Off only for the duration of a frame step.
     bool presentTail_ = true;
 
-    // Caller-thread state
+    // Caller-thread state (guarded by callerMu_ to serialize main-thread
+    // seek/pumpEvents against raster-thread draw(); never locked by workerThread_).
+    mutable std::recursive_mutex callerMu_;
     Picture cur_;
     std::deque<Picture> staged_;
     std::vector<uint8_t> rgba_;

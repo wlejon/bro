@@ -724,6 +724,7 @@ void ElVideo::draw(render::Renderer* renderer,
     // from pumpEvents() on the main thread instead — so it keeps time even
     // while the element is not being drawn, which is the whole of what a
     // pictureless <video> is.
+    auto callerLock = pipeline_->lockCaller();
     if (pipeline_->hasVideo()) pipeline_->advance();
     // NOTE: pumpEvents() runs on the main thread (Engine::pumpVideoEvents)
     // — event dispatching occurs on the main thread, and draw() executes on the raster

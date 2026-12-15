@@ -100,6 +100,12 @@ bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, u
             r = (uint8_t)(rv * 17); g = (uint8_t)(gv * 17); b = (uint8_t)(bv * 17);
             return true;
         }
+        if (str.size() == 5) { // #RGBA
+            int rv = hexVal(str[1]), gv = hexVal(str[2]), bv = hexVal(str[3]), av = hexVal(str[4]);
+            if (rv < 0 || gv < 0 || bv < 0 || av < 0) return false;
+            r = (uint8_t)(rv * 17); g = (uint8_t)(gv * 17); b = (uint8_t)(bv * 17); a = (uint8_t)(av * 17);
+            return true;
+        }
         if (str.size() == 7) { // #RRGGBB
             int r0 = hexVal(str[1]), r1 = hexVal(str[2]);
             int g0 = hexVal(str[3]), g1 = hexVal(str[4]);

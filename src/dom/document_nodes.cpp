@@ -265,6 +265,7 @@ void Document::freeNode(Node* node) {
         }
         // Free its attached ShadowRoot too instead of orphaning it with a dangling host_.
         if (ShadowRoot* sr = elem->shadowRoot()) {
+            forgetShadowScope(sr, /*keepAdopted=*/false);
             elem->clearShadowRoot();
             sr->setHost(nullptr);
             freeNode(sr);

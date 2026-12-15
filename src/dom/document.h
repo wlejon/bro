@@ -596,6 +596,7 @@ public:
     void setAdoptedSheets(void* scope, const std::vector<std::string>& css);
     // An element is being freed: its sheet goes with it.
     void forgetSheetOwner(const Element* owner);
+    void forgetShadowScope(const ShadowRoot* sr, bool keepAdopted = false);
 
     // Scroll-to-bottom tracking — elements register here instead of walking DOM
     void addScrollToBottomElement(Element* el) { scrollToBottomElements_.insert(el); }

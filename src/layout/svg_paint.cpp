@@ -634,7 +634,7 @@ void paintForeignObject(SvgPaintCtx& ctx, const dom::Element* el) {
     const float y = attrFloat(el, "y", styleFloat(el, "y", 0.0f));
     const float w = attrFloat(el, "width", styleFloat(el, "width", 0.0f));
     const float h = attrFloat(el, "height", styleFloat(el, "height", 0.0f));
-    if (w <= 0 || h <= 0) return;
+    if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
 
     dom::Element* fo = const_cast<dom::Element*>(el);
     SkiaTextMetrics metrics(ctx.r);
@@ -654,7 +654,6 @@ void paintForeignObject(SvgPaintCtx& ctx, const dom::Element* el) {
     const std::string ov = styleOr(el, "overflow", "hidden");
     if (ov != "visible") r->setClip(x, y, w, h);
     r->translate(x, y);
-    if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
     DrawTraversal dt(r);
     dt.setViewport(static_cast<int>(std::clamp(std::ceil(w), 1.0f, 16384.0f)),
                    static_cast<int>(std::clamp(std::ceil(h), 1.0f, 16384.0f)), 0);

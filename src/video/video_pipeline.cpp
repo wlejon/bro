@@ -169,6 +169,7 @@ bool VideoPipeline::open(const std::string& path) {
 }
 
 TimeNs VideoPipeline::currentPts() const {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!vdec_) return soundPos_;
     // No picture: a seek is in flight, or the worker has not handed one over
     // yet. The honest answer is where the pipeline was asked to be, and the
@@ -203,6 +204,7 @@ bool VideoPipeline::decodedThrough(TimeNs pts) const {
 }
 
 bool VideoPipeline::isEnded() const {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     return endOfStream_.load(std::memory_order_relaxed) &&
            decodedQueue_.sizeApprox() == 0 &&
            staged_.empty();
@@ -232,6 +234,7 @@ void VideoPipeline::setClock(std::unique_ptr<MediaClock> clock) {
 void VideoPipeline::seekTo(TimeNs pts) { postSeek(pts, false); }
 
 void VideoPipeline::postSeek(TimeNs pts, bool near) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!source_) return;
     pendingTarget_ = pts;
     // Stored rather than raised: a seek is a new position and a backward one
@@ -285,6 +288,7 @@ void VideoPipeline::postSeek(TimeNs pts, bool near) {
 }
 
 TimeNs VideoPipeline::seekNear(TimeNs pts) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!source_) return pts;
     if (!vdec_) {
         seekTo(pts);
@@ -439,6 +443,7 @@ void VideoPipeline::drainThrough(TimeNs pts, std::chrono::milliseconds budget) {
 }
 
 void VideoPipeline::flush(TimeNs through) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!vdec_ || !workerRunning_) return;
 
     // Through whichever is further on: the instant the caller named, the seek
@@ -476,6 +481,7 @@ void VideoPipeline::flush(TimeNs through) {
 /// milliseconds; a drag may not, and a drag goes through `seekTo`, which never
 /// waits for anything.
 bool VideoPipeline::stepFrame(int direction) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!source_ || !vdec_) return false;
 
     if (direction < 0) {
@@ -845,6 +851,7 @@ bool VideoPipeline::presentNext(TimeNs at) {
 }
 
 bool VideoPipeline::settleAt(TimeNs nowNs) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     // `kWaitCeiling` and not the frame budget: this is somebody naming an
     // instant and saying they want the picture at it, which is a question that
     // may cost a whole GOP to answer and is worth what it costs.
@@ -866,6 +873,7 @@ bool VideoPipeline::advance() {
 }
 
 bool VideoPipeline::advanceTo(TimeNs nowNs) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (!source_) return false;
     if (!vdec_) {
         soundPos_ = nowNs < 0 ? 0 : nowNs;

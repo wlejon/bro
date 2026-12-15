@@ -95,6 +95,7 @@ void ShadowRoot::setInnerHTML(const std::string& html, Document* doc) {
     }
     children_.clear();
     if (hadChildren && host_) host_->markStructureDirty();
+    if (doc) doc->forgetShadowScope(this, /*keepAdopted=*/true);
     styleSheets_.clear();
     invalidateSlots();
 
@@ -135,21 +136,26 @@ void ShadowRoot::addStyleSheet(const std::string& cssText) {
 }
 
 void ShadowRoot::registerStyleElements(Document* doc) {
-    // Direct children only, matching where a shadow <style> is written and what
-    // the binding this replaces looked at. A <style> nested deeper is still
-    // scoped by the cascade once it is registered, but nothing in this engine
-    // puts one there.
-    for (Node* child : children_) {
-        if (child->nodeType() != NodeType::Element) continue;
-        auto* elem = static_cast<Element*>(child);
+    std::vector<Node*> stack(children_.rbegin(), children_.rend());
+    while (!stack.empty()) {
+        Node* node = stack.back();
+        stack.pop_back();
+        if (!node || node->nodeType() != NodeType::Element) continue;
+        auto* elem = static_cast<Element*>(node);
         const std::string& tag = elem->tagName();
-        if (tag != "STYLE" && tag != "style") continue;
-        if (elem->styleSheetAdded()) continue;
-        std::string css = elem->textContent();
-        if (css.empty()) continue;   // not parsed yet; try again next change
-        elem->setStyleSheetAdded(true);
-        styleSheets_.push_back(css);
-        if (doc) doc->addShadowStylesheet(this, css, elem);
+        if (tag == "STYLE" || tag == "style") {
+            if (!elem->styleSheetAdded()) {
+                std::string css = elem->textContent();
+                if (!css.empty()) {
+                    elem->setStyleSheetAdded(true);
+                    styleSheets_.push_back(css);
+                    if (doc) doc->addShadowStylesheet(this, css, elem);
+                }
+            }
+            continue;
+        }
+        const auto& kids = elem->childNodes();
+        for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back(*it);
     }
 }
 

@@ -342,7 +342,7 @@ void TermPainter::paint(render::Renderer* r, const bropty::Frame& f, float x, fl
         for (const DecoOp& d : ops[size_t(row)]->deco) drawDeco(r, d, x, rowTop(row), m);
     }
     if (images) drawImages(r, f, bropty::ImagePlane::AboveText, x, y, m);
-    drawHover(r, f, x, y, m, pal, rv);
+    drawHover(r, f, x, y, m, pal, rv, opts.colors);
     // 5. cursor, 6. preedit
     drawCursor(r, f, x, y, m, opts, pal, rv);
 
@@ -356,7 +356,7 @@ void TermPainter::paint(render::Renderer* r, const bropty::Frame& f, float x, fl
 }
 
 void TermPainter::drawHover(render::Renderer* r, const bropty::Frame& f, float x, float y, const CellMetrics& m,
-                            const bropty::Palette& pal, bool rv) {
+                            const bropty::Palette& pal, bool rv, const ColorPolicy& policy) {
     const float s = m.scale > 0.0f ? m.scale : 1.0f;
     for (const bropty::Highlight& hl : f.highlights) {
         if (hl.kind != bropty::HighlightKind::Hover || hl.y < 0 || hl.y >= f.rows || hl.col1 <= hl.col0) continue;
@@ -365,7 +365,7 @@ void TermPainter::drawHover(render::Renderer* r, const bropty::Frame& f, float x
         bropty::Rgb c = defaultFg(pal, rv);
         if (size_t(hl.y) < f.lines.size() && f.lines[size_t(hl.y)]) {
             const bropty::RowView v = f.lines[size_t(hl.y)]->view();
-            if (v.cells && hl.col0 >= 0 && hl.col0 < v.cols) c = resolveCell(v.style(hl.col0), pal, rv).fg;
+            if (v.cells && hl.col0 >= 0 && hl.col0 < v.cols) c = resolveCell(v.style(hl.col0), pal, rv, policy).fg;
         }
         const float x0 = std::round((x + float(hl.col0) * m.cellW) * s) / s;
         const float x1 = std::round((x + float(hl.col1) * m.cellW) * s) / s;
@@ -383,8 +383,9 @@ void TermPainter::drawCursor(render::Renderer* r, const bropty::Frame& f, float 
     bropty::RowView v = row ? row->view() : bropty::RowView{};
     if (v.cells && col > 0 && col < v.cols && v[col].wide() == bropty::Wide::SpacerTail) --col;
     const int width = (v.cells && col < v.cols && v[col].wide() == bropty::Wide::Lead && col + 1 < f.cols) ? 2 : 1;
-    const float cx = std::round(x + float(col) * m.cellW);
-    const float cw = std::round(x + float(col + width) * m.cellW) - cx;
+    const float s = m.scale > 0.0f ? m.scale : 1.0f;
+    const float cx = std::round((x + float(col) * m.cellW) * s) / s;
+    const float cw = std::round((x + float(col + width) * m.cellW) * s) / s - cx;
 
     if (!opts.preedit.empty()) {
         // The composition replaces the cursor: on the default background, in
@@ -417,7 +418,7 @@ void TermPainter::drawCursor(render::Renderer* r, const bropty::Frame& f, float 
             if (v.cells && col < v.cols) {
                 const bropty::Cell& cell = v[col];
                 const bropty::Style& st = v.style(col);
-                const ResolvedCell rc = resolveCell(st, pal, rv);
+                const ResolvedCell rc = resolveCell(st, pal, rv, opts.colors);
                 const char32_t cp = cell.cp();
                 if (cp != 0 && cp != U' ' && cp != kImageCell && !rc.hidden) {
                     std::string text;

@@ -229,6 +229,20 @@ void Document::forgetSheetOwner(const Element* owner) {
                               retainedSheets_.end());
 }
 
+void Document::forgetShadowScope(const ShadowRoot* sr, bool keepAdopted) {
+    if (!sr) return;
+    const size_t before = retainedSheets_.size();
+    retainedSheets_.erase(std::remove_if(retainedSheets_.begin(), retainedSheets_.end(),
+                                         [sr, keepAdopted](const RetainedSheet& rs) {
+                                             if (rs.scope != static_cast<const void*>(sr)) return false;
+                                             return !keepAdopted || !rs.adopted;
+                                         }),
+                          retainedSheets_.end());
+    if (retainedSheets_.size() != before) {
+        rebuildCascade();
+    }
+}
+
 void Document::addShadowStylesheet(ShadowRoot* sr, const std::string& css, Element* owner) {
     if (!sr || css.empty()) return;
     addSheetToCascade(htmlayout::css::parse(css), static_cast<void*>(sr));

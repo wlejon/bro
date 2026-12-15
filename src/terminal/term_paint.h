@@ -170,7 +170,7 @@ public:
 private:
     const RowOps& rowOps(const bropty::FrameRow& row, const bropty::Palette& pal, bool rv, const ColorPolicy& cp);
     void drawHover(render::Renderer* r, const bropty::Frame& f, float x, float y, const CellMetrics& m,
-                   const bropty::Palette& pal, bool rv);
+                   const bropty::Palette& pal, bool rv, const ColorPolicy& policy = {});
     void drawDeco(render::Renderer* r, const DecoOp& d, float x, float rowTop, const CellMetrics& m);
     void drawCursor(render::Renderer* r, const bropty::Frame& f, float x, float y, const CellMetrics& m,
                     const PaintOptions& opts, const bropty::Palette& pal, bool rv);

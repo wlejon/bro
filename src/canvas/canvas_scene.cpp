@@ -408,6 +408,8 @@ void CanvasScene::roundRect(float x, float y, float w, float h, const SkVector r
     pathBuilder_.addRRect(rrect);
 }
 
+// Expects (x, y) already mapped into path space by the caller (host_canvas2d.cpp
+// applies the inverse CTM before calling here).
 bool CanvasScene::isPointInPath(float x, float y, const std::string& fillRule) {
     SkPath p = pathBuilder_.snapshot();
     if (fillRule == "evenodd") {

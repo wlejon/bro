@@ -130,6 +130,11 @@ static SkBlendMode blendModeFromOp(int op) {
     case 18: return SkBlendMode::kSoftLight;
     case 19: return SkBlendMode::kDifference;
     case 20: return SkBlendMode::kExclusion;
+    case 21: return SkBlendMode::kSrc;
+    case 22: return SkBlendMode::kHue;
+    case 23: return SkBlendMode::kSaturation;
+    case 24: return SkBlendMode::kColor;
+    case 25: return SkBlendMode::kLuminosity;
     default: return SkBlendMode::kSrcOver;
     }
 }

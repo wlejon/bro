@@ -143,6 +143,7 @@ TimeNs AudioSlavedClock::nowNsLocked() const {
 
     const int64_t deltaFrames = curPlayed - anchorPlayedFrames_;
     const double nsPerSample = 1e9 / static_cast<double>(sampleRate_ > 0 ? sampleRate_ : 48000);
+    // `curPlayed` counts source stream frames already consumed at the active playback rate.
     const int64_t elapsedNs = static_cast<int64_t>(static_cast<double>(deltaFrames) * nsPerSample);
 
     lastNowNs_ = anchorPtsNs_ + elapsedNs;

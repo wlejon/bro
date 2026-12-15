@@ -126,7 +126,7 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const SkRec
         if (*end != '%') return f;
         f /= 100.0f;
         if (obb) return f;
-        const char axis = n[std::strlen(n) - 1];
+        const char axis = (n[0] == 'x' || n[0] == 'y') ? n[0] : n[std::strlen(n) - 1];
         return f * (axis == 'x' ? ctx.vpW : axis == 'y' ? ctx.vpH : diag);
     };
 

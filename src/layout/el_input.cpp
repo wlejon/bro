@@ -80,6 +80,11 @@ void ElInput::setRangeValue(float v) {
         v = mn + std::round((v - mn) / st) * st;
         v = std::clamp(v, mn, mx);
     }
+    if (elem_) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
+        elem_->setAttribute("value", buf);
+    }
 }
 
 void ElInput::getContentSize(float& w, float& h, float maxWidth) {
@@ -91,16 +96,16 @@ void ElInput::getContentSize(float& w, float& h, float maxWidth) {
         auto& style = elem_->computedStyle();
         auto wIt = style.find("width");
         auto hIt = style.find("height");
-        if (wIt != style.end() && !wIt->second.empty() && wIt->second != "auto") {
+        auto parseFixedPx = [](const std::string& s, float& out) {
+            if (s.empty() || s == "auto") return;
             char* end = nullptr;
-            float v = std::strtof(wIt->second.c_str(), &end);
-            if (end != wIt->second.c_str() && v > 0) w = v;
-        }
-        if (hIt != style.end() && !hIt->second.empty() && hIt->second != "auto") {
-            char* end = nullptr;
-            float v = std::strtof(hIt->second.c_str(), &end);
-            if (end != hIt->second.c_str() && v > 0) h = v;
-        }
+            float v = std::strtof(s.c_str(), &end);
+            if (end == s.c_str() || v <= 0) return;
+            while (*end == ' ' || *end == '\t') ++end;
+            if (*end == '\0' || std::string_view(end) == "px") out = v;
+        };
+        if (wIt != style.end()) parseFixedPx(wIt->second, w);
+        if (hIt != style.end()) parseFixedPx(hIt->second, h);
         if (w > 0 && h > 0) return;
     }
 
@@ -176,7 +181,11 @@ render::FontRef ElInput::getFontRef() const {
 std::string ElInput::displayText_() const {
     std::string val = getAttr("value");
     if (inputType(nullptr) == InputType::Password) {
-        return std::string(val.size(), '*');
+        size_t codepoints = 0;
+        for (unsigned char c : val) {
+            if ((c & 0xC0u) != 0x80u) ++codepoints;
+        }
+        return std::string(codepoints, '*');
     }
     return val;
 }

@@ -315,10 +315,11 @@ void installCanvas2DContextClass() {
                     "lighten", "darken", "xor", "lighter",
                     "multiply", "screen", "overlay",
                     "color-dodge", "color-burn", "hard-light", "soft-light",
-                    "difference", "exclusion"
+                    "difference", "exclusion",
+                    "copy", "hue", "saturation", "color", "luminosity"
                 };
                 int v = cs->globalCompositeOperation();
-                return ev::fromUtf8((v >= 0 && v < 21) ? names[v] : "source-over");
+                return ev::fromUtf8((v >= 0 && v < 26) ? names[v] : "source-over");
             }
             return ev::fromUtf8("source-over");
         },
@@ -333,9 +334,10 @@ void installCanvas2DContextClass() {
                     "lighten", "darken", "xor", "lighter",
                     "multiply", "screen", "overlay",
                     "color-dodge", "color-burn", "hard-light", "soft-light",
-                    "difference", "exclusion"
+                    "difference", "exclusion",
+                    "copy", "hue", "saturation", "color", "luminosity"
                 };
-                for (int i = 0; i < 21; ++i) {
+                for (int i = 0; i < 26; ++i) {
                     if (s == names[i]) {
                         cs->setGlobalCompositeOperation(i);
                         break;
