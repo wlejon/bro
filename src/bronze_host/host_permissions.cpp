@@ -565,7 +565,7 @@ bool isGatedNamespace(const char* name) {
 }
 
 void installGatedNamespaces(Value broIn) {
-    auto bro = std::make_shared<ev::Persistent>(broIn);
+    auto bro = makeDeferredPersistent(broIn);
     for (const engine::Capability& c : engine::capabilityCatalogue()) {
         const std::string ns = engine::capabilityForNamespace(c.name);
         if (ns.empty() || ns == "permissions" || ns.rfind("sys.", 0) == 0) continue;

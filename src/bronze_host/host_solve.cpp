@@ -1,4 +1,5 @@
 #include "bronze_host/host_solve.h"
+#include "bronze_host/host_runtime.h"
 
 #include "bronze_host/host_builder.h"
 
@@ -168,7 +169,7 @@ Value jsBroOptimize(Value, std::span<const Value> args) {
     if (!extractJsFunctionSource(args[0], refSrc, err)) {
         return ev::throwError(("bro.optimize: " + err).c_str());
     }
-    auto origFnRoot = std::make_shared<ev::Persistent>(args[0]);
+    auto origFnRoot = makeDeferredPersistent(args[0]);
 
     bronze::check::OptimizeOptions optOpts;
     std::shared_ptr<ev::Persistent> proposeCbRoot;
