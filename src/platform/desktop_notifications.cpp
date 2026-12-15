@@ -17,12 +17,14 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern "C" char** environ;
+#if defined(BRO_HAVE_BRODBUS) && BRO_HAVE_BRODBUS
+#include "brodbus/bus.h"
+#endif
 #endif
 
 namespace bro::platform::desktop {
@@ -225,297 +227,124 @@ std::string appleScriptString(const std::string& s) {
 }
 #else
 
-// Dynamic D-Bus definitions for org.freedesktop.Notifications
-typedef struct DBusConnection DBusConnection;
-typedef struct DBusMessage DBusMessage;
-typedef struct DBusError DBusError;
-
-struct DBusMessageIter {
-    void* dummy[16];
-};
-
-typedef enum {
-    DBUS_BUS_SESSION = 0,
-    DBUS_BUS_SYSTEM = 1
-} DBusBusType;
-
-#define DBUS_TYPE_STRING ((int)'s')
-#define DBUS_TYPE_UINT32 ((int)'u')
-#define DBUS_TYPE_INT32  ((int)'i')
-#define DBUS_TYPE_ARRAY  ((int)'a')
-#define DBUS_TYPE_VARIANT ((int)'v')
-#define DBUS_TYPE_DICT_ENTRY ((int)'e')
-#define DBUS_TYPE_BOOLEAN ((int)'b')
-
-typedef DBusConnection* (*Fn_dbus_bus_get)(DBusBusType, DBusError*);
-typedef DBusMessage* (*Fn_dbus_message_new_method_call)(const char*, const char*, const char*, const char*);
-typedef void (*Fn_dbus_message_iter_init_append)(DBusMessage*, DBusMessageIter*);
-typedef int (*Fn_dbus_message_iter_append_basic)(DBusMessageIter*, int, const void*);
-typedef int (*Fn_dbus_message_iter_open_container)(DBusMessageIter*, int, const char*, DBusMessageIter*);
-typedef int (*Fn_dbus_message_iter_close_container)(DBusMessageIter*, DBusMessageIter*);
-typedef DBusMessage* (*Fn_dbus_connection_send_with_reply_and_block)(DBusConnection*, DBusMessage*, int, DBusError*);
-typedef int (*Fn_dbus_message_iter_init)(DBusMessage*, DBusMessageIter*);
-typedef void (*Fn_dbus_message_iter_get_basic)(DBusMessageIter*, void*);
-typedef void (*Fn_dbus_message_unref)(DBusMessage*);
-typedef void (*Fn_dbus_error_init)(DBusError*);
-typedef void (*Fn_dbus_error_free)(DBusError*);
-typedef DBusConnection* (*Fn_dbus_bus_get_private)(DBusBusType, DBusError*);
-typedef void (*Fn_dbus_connection_set_exit_on_disconnect)(DBusConnection*, int);
-typedef void (*Fn_dbus_bus_add_match)(DBusConnection*, const char*, DBusError*);
-typedef int (*Fn_dbus_connection_read_write)(DBusConnection*, int);
-typedef DBusMessage* (*Fn_dbus_connection_pop_message)(DBusConnection*);
-typedef int (*Fn_dbus_message_is_signal)(DBusMessage*, const char*, const char*);
-typedef int (*Fn_dbus_message_iter_next)(DBusMessageIter*);
-typedef int (*Fn_dbus_message_iter_get_arg_type)(DBusMessageIter*);
-typedef int (*Fn_dbus_threads_init_default)();
-
-struct DBusApi {
-    void* handle = nullptr;
-    Fn_dbus_threads_init_default threads_init_default = nullptr;
-    Fn_dbus_bus_get bus_get = nullptr;
-    Fn_dbus_message_new_method_call message_new_method_call = nullptr;
-    Fn_dbus_message_iter_init_append message_iter_init_append = nullptr;
-    Fn_dbus_message_iter_append_basic message_iter_append_basic = nullptr;
-    Fn_dbus_message_iter_open_container message_iter_open_container = nullptr;
-    Fn_dbus_message_iter_close_container message_iter_close_container = nullptr;
-    Fn_dbus_connection_send_with_reply_and_block send_with_reply_and_block = nullptr;
-    Fn_dbus_message_iter_init message_iter_init = nullptr;
-    Fn_dbus_message_iter_get_basic message_iter_get_basic = nullptr;
-    Fn_dbus_message_unref message_unref = nullptr;
-    Fn_dbus_error_init error_init = nullptr;
-    Fn_dbus_error_free error_free = nullptr;
-    Fn_dbus_bus_get_private bus_get_private = nullptr;
-    Fn_dbus_connection_set_exit_on_disconnect set_exit_on_disconnect = nullptr;
-    Fn_dbus_bus_add_match bus_add_match = nullptr;
-    Fn_dbus_connection_read_write read_write = nullptr;
-    Fn_dbus_connection_pop_message pop_message = nullptr;
-    Fn_dbus_message_is_signal message_is_signal = nullptr;
-    Fn_dbus_message_iter_next message_iter_next = nullptr;
-    Fn_dbus_message_iter_get_arg_type message_iter_get_arg_type = nullptr;
-
-    bool load() {
-        if (handle) return true;
-        handle = dlopen("libdbus-1.so.3", RTLD_LAZY);
-        if (!handle) handle = dlopen("libdbus-1.so", RTLD_LAZY);
-        if (!handle) return false;
-
-        #define LOAD_SYM(member, sym) member = (Fn_##sym)dlsym(handle, #sym); if (!member) { dlclose(handle); handle = nullptr; return false; }
-        threads_init_default = (Fn_dbus_threads_init_default)dlsym(handle, "dbus_threads_init_default");
-        LOAD_SYM(bus_get, dbus_bus_get);
-        LOAD_SYM(message_new_method_call, dbus_message_new_method_call);
-        LOAD_SYM(message_iter_init_append, dbus_message_iter_init_append);
-        LOAD_SYM(message_iter_append_basic, dbus_message_iter_append_basic);
-        LOAD_SYM(message_iter_open_container, dbus_message_iter_open_container);
-        LOAD_SYM(message_iter_close_container, dbus_message_iter_close_container);
-        LOAD_SYM(send_with_reply_and_block, dbus_connection_send_with_reply_and_block);
-        LOAD_SYM(message_iter_init, dbus_message_iter_init);
-        LOAD_SYM(message_iter_get_basic, dbus_message_iter_get_basic);
-        LOAD_SYM(message_unref, dbus_message_unref);
-        LOAD_SYM(error_init, dbus_error_init);
-        LOAD_SYM(error_free, dbus_error_free);
-        LOAD_SYM(bus_get_private, dbus_bus_get_private);
-        LOAD_SYM(set_exit_on_disconnect, dbus_connection_set_exit_on_disconnect);
-        LOAD_SYM(bus_add_match, dbus_bus_add_match);
-        LOAD_SYM(read_write, dbus_connection_read_write);
-        LOAD_SYM(pop_message, dbus_connection_pop_message);
-        LOAD_SYM(message_is_signal, dbus_message_is_signal);
-        LOAD_SYM(message_iter_next, dbus_message_iter_next);
-        LOAD_SYM(message_iter_get_arg_type, dbus_message_iter_get_arg_type);
-        #undef LOAD_SYM
-        if (threads_init_default) threads_init_default();
-        return true;
-    }
-};
-
-DBusApi g_dbus;
-bool g_dbusTried = false;
-
-// One string-valued hint: {key: <string>}.
-void appendStringHint(DBusMessageIter* hints, const char* key, const char* value) {
-    DBusMessageIter entry, variant;
-    g_dbus.message_iter_open_container(hints, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
-    g_dbus.message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
-    g_dbus.message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &variant);
-    g_dbus.message_iter_append_basic(&variant, DBUS_TYPE_STRING, &value);
-    g_dbus.message_iter_close_container(&entry, &variant);
-    g_dbus.message_iter_close_container(hints, &entry);
-}
-
-void appendBoolHint(DBusMessageIter* hints, const char* key, bool value) {
-    DBusMessageIter entry, variant;
-    const int v = value ? 1 : 0;
-    g_dbus.message_iter_open_container(hints, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
-    g_dbus.message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
-    g_dbus.message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "b", &variant);
-    g_dbus.message_iter_append_basic(&variant, DBUS_TYPE_BOOLEAN, &v);
-    g_dbus.message_iter_close_container(&entry, &variant);
-    g_dbus.message_iter_close_container(hints, &entry);
-}
-
-struct FakeDBusError {
-    const char* name;
-    const char* message;
-    unsigned int dummy1 : 1;
-    unsigned int dummy2 : 1;
-    unsigned int dummy3 : 1;
-    unsigned int dummy4 : 1;
-    unsigned int dummy5 : 1;
-    void* padding[4];
-};
-
-// bro's own connection to the session bus, kept for the life of the process:
-// the server sends a notification's ActionInvoked and NotificationClosed to
-// the connection that posted it, and this one is read only here (a shared
-// connection's messages belong to whoever else uses it).
+#if defined(BRO_HAVE_BRODBUS) && BRO_HAVE_BRODBUS
+// bro's own session bus connection (sd-bus via brodbus): the server sends
+// ActionInvoked and NotificationClosed back to the connection that posted
+// each notification.
 std::mutex g_dbusMutex;
-DBusConnection* g_dbusConn = nullptr;
-// The D-Bus ids this run posted, and their payloads (the signals carry the
-// id; other apps' notifications are ignored).
+std::unique_ptr<brodbus::Bus> g_bus;
+brodbus::Slot g_invokedSlot;
+brodbus::Slot g_closedSlot;
+bool g_dbusTried = false;
+// The D-Bus ids this run posted, and their payloads (other apps' signals ignored).
 std::map<uint32_t, std::string> g_dbusPosted;
 
-DBusConnection* dbusConnection() {
-    if (!g_dbusTried) {
-        g_dbusTried = true;
-        g_dbus.load();
-    }
-    if (!g_dbus.handle) return nullptr;
-    if (g_dbusConn) return g_dbusConn;
-    FakeDBusError err;
-    g_dbus.error_init((DBusError*)&err);
-    g_dbusConn = g_dbus.bus_get_private(DBUS_BUS_SESSION, (DBusError*)&err);
-    g_dbus.error_free((DBusError*)&err);
-    if (!g_dbusConn) return nullptr;
-    g_dbus.set_exit_on_disconnect(g_dbusConn, 0);
-    for (const char* member : {"ActionInvoked", "NotificationClosed"}) {
-        const std::string rule = std::string("type='signal',interface='org.freedesktop.Notifications',member='") +
-                                 member + "'";
-        g_dbus.error_init((DBusError*)&err);
-        g_dbus.bus_add_match(g_dbusConn, rule.c_str(), (DBusError*)&err);
-        g_dbus.error_free((DBusError*)&err);
-    }
-    return g_dbusConn;
-}
+brodbus::Bus* notificationBus() {
+    if (g_bus) return g_bus.get();
+    if (g_dbusTried) return nullptr;
+    g_dbusTried = true;
+    g_bus = brodbus::Bus::open_user();
+    if (!g_bus) return nullptr;
 
-// ActionInvoked(u id, s action_key) and NotificationClosed(u id, u reason)
-// for this run's notifications, as activations. Reason 2 is "dismissed by
-// the user"; expiry (1) and CloseNotification (3) are not a user's close.
-void pollDbusSignals() {
-    std::lock_guard<std::mutex> lock(g_dbusMutex);
-    if (!g_dbusConn || g_dbusPosted.empty()) return;
-    g_dbus.read_write(g_dbusConn, 0);
-    while (DBusMessage* msg = g_dbus.pop_message(g_dbusConn)) {
-        const bool invoked = g_dbus.message_is_signal(msg, "org.freedesktop.Notifications", "ActionInvoked");
-        const bool closed = !invoked &&
-                            g_dbus.message_is_signal(msg, "org.freedesktop.Notifications", "NotificationClosed");
-        DBusMessageIter it;
-        if ((invoked || closed) && g_dbus.message_iter_init(msg, &it) &&
-            g_dbus.message_iter_get_arg_type(&it) == DBUS_TYPE_UINT32) {
+    g_invokedSlot = g_bus->add_match(
+        "type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'",
+        [](brodbus::Message& msg) {
             uint32_t id = 0;
-            g_dbus.message_iter_get_basic(&it, &id);
+            std::string key;
+            if (!msg.read_uint32(&id) || !msg.read_string(&key)) return;
             auto posted = g_dbusPosted.find(id);
-            if (posted != g_dbusPosted.end() && g_dbus.message_iter_next(&it)) {
+            if (posted == g_dbusPosted.end()) return;
+            NotificationActivation a;
+            a.id = id;
+            a.payload = posted->second;
+            a.action = key == "default" ? std::string() : key;
+            queueNotificationActivation(std::move(a));
+        });
+
+    g_closedSlot = g_bus->add_match(
+        "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
+        [](brodbus::Message& msg) {
+            uint32_t id = 0;
+            uint32_t reason = 0;
+            if (!msg.read_uint32(&id) || !msg.read_uint32(&reason)) return;
+            auto posted = g_dbusPosted.find(id);
+            if (posted == g_dbusPosted.end()) return;
+            // Reason 2 is "dismissed by the user"; expiry (1) and CloseNotification (3) are not.
+            if (reason == 2) {
                 NotificationActivation a;
                 a.id = id;
                 a.payload = posted->second;
-                if (invoked && g_dbus.message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
-                    const char* key = nullptr;
-                    g_dbus.message_iter_get_basic(&it, &key);
-                    const std::string k = key ? key : "";
-                    a.action = k == "default" ? std::string() : k;
-                    queueNotificationActivation(std::move(a));
-                } else if (closed && g_dbus.message_iter_get_arg_type(&it) == DBUS_TYPE_UINT32) {
-                    uint32_t reason = 0;
-                    g_dbus.message_iter_get_basic(&it, &reason);
-                    if (reason == 2) {
-                        a.close = true;
-                        queueNotificationActivation(std::move(a));
-                    }
-                    g_dbusPosted.erase(posted);
-                }
+                a.close = true;
+                queueNotificationActivation(std::move(a));
             }
-        }
-        g_dbus.message_unref(msg);
-    }
+            g_dbusPosted.erase(posted);
+        });
+    return g_bus.get();
+}
+
+void pollDbusSignals() {
+    std::lock_guard<std::mutex> lock(g_dbusMutex);
+    if (!g_bus || g_dbusPosted.empty()) return;
+    while (g_bus->process() > 0) {}
 }
 
 uint32_t sendDbusNotification(const std::string& title, const std::string& body, const NotificationOptions& options) {
     std::lock_guard<std::mutex> lock(g_dbusMutex);
-    DBusConnection* conn = dbusConnection();
-    if (!conn) return 0;
-    FakeDBusError err;
-    g_dbus.error_init((DBusError*)&err);
+    brodbus::Bus* bus = notificationBus();
+    if (!bus) return 0;
 
-    DBusMessage* msg = g_dbus.message_new_method_call(
+    const std::string appName = options.appName.empty() ? std::string("bro") : options.appName;
+    std::vector<std::string> actions{"default", "Open"};
+    for (const auto& a : options.actions) {
+        if (a.id.empty() || a.id == "default") continue;
+        actions.push_back(a.id);
+        actions.push_back(a.title);
+    }
+
+    uint32_t notificationId = 0;
+    bus->call_method(
         "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications",
         "org.freedesktop.Notifications",
-        "Notify"
-    );
-    if (!msg) return 0;
-
-    DBusMessageIter args;
-    g_dbus.message_iter_init_append(msg, &args);
-
-    // The app's own name, so the server groups and labels it as the app
-    // rather than as "bro".
-    const std::string appNameText = options.appName.empty() ? std::string("bro") : options.appName;
-    const char* appName = appNameText.c_str();
-    uint32_t replacesId = options.replacesId;
-    const char* appIcon = options.icon.c_str();
-    const char* summary = title.c_str();
-    const char* bodyText = body.c_str();
-    int32_t timeout = options.timeoutMs;
-
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_STRING, &appName);
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_UINT32, &replacesId);
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_STRING, &appIcon);
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_STRING, &summary);
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_STRING, &bodyText);
-
-    // actions: string array (as), key then label: "default" is a click on
-    // the notification itself, then the page's buttons.
-    DBusMessageIter actionsIter;
-    g_dbus.message_iter_open_container(&args, DBUS_TYPE_ARRAY, "s", &actionsIter);
-    {
-        std::vector<std::string> pairs{"default", "Open"};
-        for (const auto& a : options.actions) {
-            if (a.id.empty() || a.id == "default") continue;
-            pairs.push_back(a.id);
-            pairs.push_back(a.title);
-        }
-        for (const auto& s : pairs) {
-            const char* c = s.c_str();
-            g_dbus.message_iter_append_basic(&actionsIter, DBUS_TYPE_STRING, &c);
-        }
-    }
-    g_dbus.message_iter_close_container(&args, &actionsIter);
-
-    // hints: dictionary (a{sv}). desktop-entry is the app's id: the desktop
-    // entry `bro --install` writes is <id>.desktop, which is how a server
-    // (helm's included) finds the app's icon and settings.
-    DBusMessageIter hintsIter;
-    g_dbus.message_iter_open_container(&args, DBUS_TYPE_ARRAY, "{sv}", &hintsIter);
-    if (!options.appId.empty()) appendStringHint(&hintsIter, "desktop-entry", options.appId.c_str());
-    if (options.silent) appendBoolHint(&hintsIter, "suppress-sound", true);
-    g_dbus.message_iter_close_container(&args, &hintsIter);
-
-    g_dbus.message_iter_append_basic(&args, DBUS_TYPE_INT32, &timeout);
-
-    uint32_t notificationId = 0;
-    DBusMessage* reply = g_dbus.send_with_reply_and_block(conn, msg, 1000, (DBusError*)&err);
-    if (reply) {
-        DBusMessageIter replyIter;
-        if (g_dbus.message_iter_init(reply, &replyIter)) {
-            g_dbus.message_iter_get_basic(&replyIter, &notificationId);
-        }
-        g_dbus.message_unref(reply);
-    }
-    g_dbus.message_unref(msg);
-    g_dbus.error_free((DBusError*)&err);
+        "Notify",
+        [&](brodbus::Message& m) {
+            m.append_string(appName);
+            m.append_uint32(options.replacesId);
+            m.append_string(options.icon);
+            m.append_string(title);
+            m.append_string(body);
+            m.append_string_list(actions);
+            m.open_container('a', "{sv}");
+            if (!options.appId.empty()) {
+                m.open_container('e', "sv");
+                m.append_string("desktop-entry");
+                m.open_container('v', "s");
+                m.append_string(options.appId);
+                m.close_container();
+                m.close_container();
+            }
+            if (options.silent) {
+                m.open_container('e', "sv");
+                m.append_string("suppress-sound");
+                m.open_container('v', "b");
+                m.append_bool(true);
+                m.close_container();
+                m.close_container();
+            }
+            m.close_container();
+            m.append_int32(options.timeoutMs);
+        },
+        [&](brodbus::Message& reply) { reply.read_uint32(&notificationId); },
+        nullptr,
+        /*timeout_usec=*/1'000'000);
 
     if (notificationId) g_dbusPosted[notificationId] = options.payload;
     return notificationId;
 }
+#else
+void pollDbusSignals() {}
+uint32_t sendDbusNotification(const std::string&, const std::string&, const NotificationOptions&) { return 0; }
+#endif  // BRO_HAVE_BRODBUS
 
 #endif  // !__APPLE__
 #endif  // !_WIN32

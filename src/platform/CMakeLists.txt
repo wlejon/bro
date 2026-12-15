@@ -125,13 +125,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Vulkan::Vulkan for vkGetInstanceProcAddr (vkCreateWaylandSurfaceKHR).
     target_link_libraries(bro_platform PRIVATE browl Vulkan::Vulkan)
     set(_bro_have_wayland 1)
-    # Scheduled launches (app_schedule.h): systemd user timers over D-Bus.
+    # Scheduled launches (app_schedule.h), portal theme, and desktop notifications over D-Bus.
+    set(_bro_have_brodbus 0)
     if(TARGET brodbus::brodbus)
         target_sources(bro_platform PRIVATE app_schedule_systemd.cpp)
         target_link_libraries(bro_platform PRIVATE brodbus::brodbus)
+        set(_bro_have_brodbus 1)
     else()
         target_sources(bro_platform PRIVATE app_schedule_none.cpp)
     endif()
+    target_compile_definitions(bro_platform PRIVATE BRO_HAVE_BRODBUS=${_bro_have_brodbus})
 endif()
 target_compile_definitions(bro_platform PRIVATE BRO_HAVE_WAYLAND_BACKEND=${_bro_have_wayland})
 
