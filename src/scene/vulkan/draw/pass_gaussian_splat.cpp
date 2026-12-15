@@ -326,6 +326,10 @@ bool PassGaussianSplatSort::active(const SceneFrame& frame) const {
 }
 
 void PassGaussianSplatSort::record(SceneFrame& frame) {
+    if (!splats_.isSetupDone()) {
+        if (!splats_.setup(frame.gpu)) return;
+        splats_.markSetupDone(true);
+    }
     splats_.recordGpuSorts(frame);
 }
 

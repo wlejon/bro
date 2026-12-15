@@ -15,6 +15,7 @@ namespace bro::scene::vk {
 class PassDoF final : public ScenePass {
 public:
     const char* name() const override { return "depth-of-field"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;

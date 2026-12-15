@@ -136,6 +136,7 @@ void PassVolume::cleanup(SceneGpu& gpu) {
 
 bool PassVolume::active(const SceneFrame& frame) const {
     if (frame.lists.volumes.empty()) return false;
+    if (!isSetupDone()) return true;
     for (const SceneVkImage* img : {&medium_, &mediumDepth_, &history_[0], &history_[1], &counts_[0], &counts_[1],
                                     &latestFrame_[0], &latestFrame_[1], &real_[0], &real_[1]})
         if (!img->isValid()) return false;

@@ -53,6 +53,8 @@ private:
     static bool moves(const PassIO& io);
 
     std::vector<std::unique_ptr<ScenePass>> passes_;
+    uint32_t lastWidth_ = 0;
+    uint32_t lastHeight_ = 0;
     bool scopeOpen_ = false;
     HdrScope scope_;   // the open scope's
     bool firstScope_ = true;

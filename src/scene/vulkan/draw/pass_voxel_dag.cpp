@@ -420,6 +420,10 @@ void PassVoxelDag::record(SceneFrame& frame) {
 }
 
 bool PassVoxelShadow::setup(SceneGpu& gpu) {
+    if (!dag_.isSetupDone()) {
+        if (!dag_.setup(gpu)) return false;
+        dag_.markSetupDone(true);
+    }
     VkDevice dev = gpu.device.device();
     vs_ = createKernelStageModule(dev, "draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, "voxeldag_shadow_vert");
     fs_ = createKernelStageModule(dev, "draw/voxeldag_pass.bk", kBkVoxelDagPassSrc, "voxeldag_shadow_frag");

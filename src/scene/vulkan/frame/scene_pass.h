@@ -91,6 +91,11 @@ public:
 
     /// Create pipelines, layouts and fixed resources. False fails the renderer.
     virtual bool setup(SceneGpu& gpu) = 0;
+    /// True when setup() and resize() may be deferred until the first frame
+    /// active(frame) returns true.
+    virtual bool lazySetup() const { return false; }
+    bool isSetupDone() const noexcept { return setupDone_; }
+    void markSetupDone(bool done = true) noexcept { setupDone_ = done; }
     /// The frame targets changed size (always called once before the first frame).
     virtual void resize(SceneGpu& /*gpu*/, uint32_t /*width*/, uint32_t /*height*/) {}
 
@@ -113,6 +118,9 @@ public:
     /// that ticket completes.
     virtual void submitted(SceneGpu& /*gpu*/, uint64_t /*ticket*/) {}
     virtual void cleanup(SceneGpu& gpu) = 0;
+
+private:
+    bool setupDone_ = false;
 };
 
 }  // namespace bro::scene::vk

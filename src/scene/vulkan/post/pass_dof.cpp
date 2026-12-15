@@ -77,7 +77,7 @@ void PassDoF::cleanup(SceneGpu& gpu) {
 }
 
 bool PassDoF::active(const SceneFrame& frame) const {
-    return frame.dof && blur_[0].isValid() && blur_[1].isValid();
+    return frame.dof && (!isSetupDone() || (blur_[0].isValid() && blur_[1].isValid()));
 }
 
 void PassDoF::declare(const SceneFrame& frame, PassIO& io) const {

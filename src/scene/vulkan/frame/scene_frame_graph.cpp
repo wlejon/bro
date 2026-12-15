@@ -68,16 +68,22 @@ ScenePass& SceneFrameGraph::add(std::unique_ptr<ScenePass> pass) {
 
 bool SceneFrameGraph::setup(SceneGpu& gpu) {
     for (auto& pass : passes_) {
+        if (pass->lazySetup()) continue;
         if (!pass->setup(gpu)) {
             LOG_ERROR("SceneFrameGraph: Failed setting up the %s pass", pass->name());
             return false;
         }
+        pass->markSetupDone(true);
     }
     return true;
 }
 
 void SceneFrameGraph::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
-    for (auto& pass : passes_) pass->resize(gpu, width, height);
+    lastWidth_ = width;
+    lastHeight_ = height;
+    for (auto& pass : passes_) {
+        if (pass->isSetupDone()) pass->resize(gpu, width, height);
+    }
 }
 
 void SceneFrameGraph::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
@@ -140,6 +146,16 @@ void SceneFrameGraph::run(SceneFrame& frame) {
     for (size_t i = 0; i < passes_.size(); ++i) {
         ScenePass& pass = *passes_[i];
         if (!pass.active(frame)) continue;
+        if (!pass.isSetupDone()) {
+            if (scopeOpen_) closeScope(frame);
+            if (!pass.setup(frame.gpu)) {
+                LOG_ERROR("SceneFrameGraph: Failed lazily setting up the %s pass", pass.name());
+                continue;
+            }
+            pass.markSetupDone(true);
+            if (lastWidth_ > 0 && lastHeight_ > 0) pass.resize(frame.gpu, lastWidth_, lastHeight_);
+            if (!pass.active(frame)) continue;
+        }
         PassIO io;
         pass.declare(frame, io);
 

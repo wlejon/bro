@@ -149,7 +149,7 @@ void PassSSAO::cleanup(SceneGpu& gpu) {
 }
 
 bool PassSSAO::active(const SceneFrame& frame) const {
-    return frame.ssao && ao_[0].isValid() && ao_[1].isValid();
+    return frame.ssao && (!isSetupDone() || (ao_[0].isValid() && ao_[1].isValid()));
 }
 
 void PassSSAO::declare(const SceneFrame& frame, PassIO& io) const {

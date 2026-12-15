@@ -95,6 +95,7 @@ public:
     explicit PassVolume(const PassVolumeNear& near) : near_(near) {}
 
     const char* name() const override { return "volumes"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;
@@ -166,6 +167,7 @@ public:
     explicit PassVolumeComposite(const PassVolume& volumes) : volumes_(volumes) {}
 
     const char* name() const override { return "volumes composite"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;

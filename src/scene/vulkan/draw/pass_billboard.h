@@ -24,7 +24,9 @@ namespace bro::scene::vk {
 class PassBillboard final : public ScenePass {
 public:
     const char* name() const override { return "billboards"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
+    bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
     void cleanup(SceneGpu& gpu) override;

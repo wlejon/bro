@@ -89,6 +89,7 @@ private:
 class PassTiltShift final : public ScenePass {
 public:
     const char* name() const override { return "tilt-shift"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;
@@ -114,6 +115,7 @@ private:
 class PassFxaa final : public ScenePass {
 public:
     const char* name() const override { return "fxaa"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;

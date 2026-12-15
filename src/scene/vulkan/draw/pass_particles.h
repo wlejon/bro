@@ -23,6 +23,7 @@ class PassParticles final : public ScenePass {
 public:
     explicit PassParticles(bool gathered = false) : gathered_(gathered) {}
     const char* name() const override { return gathered_ ? "particles-gathered" : "particles"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height) override;
     bool active(const SceneFrame& frame) const override;

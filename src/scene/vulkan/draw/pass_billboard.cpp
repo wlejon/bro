@@ -49,6 +49,14 @@ void PassBillboard::cleanup(SceneGpu& gpu) {
     layout_ = VK_NULL_HANDLE;
 }
 
+bool PassBillboard::active(const SceneFrame& frame) const {
+    if (frame.renderer.showLightIcons()) return true;
+    for (const SceneNode* n : frame.lists.nodes) {
+        if (n->hasWorldAnchor()) return true;
+    }
+    return false;
+}
+
 void PassBillboard::declare(const SceneFrame&, PassIO& io) const {
     io.hdr();
 }

@@ -39,6 +39,7 @@ public:
 class PassVoxelDag final : public ScenePass {
 public:
     const char* name() const override { return "voxeldag"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
@@ -81,6 +82,7 @@ class PassVoxelShadow final : public ScenePass {
 public:
     explicit PassVoxelShadow(PassVoxelDag& dag) : dag_(dag) {}
     const char* name() const override { return "shadow:voxels"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;

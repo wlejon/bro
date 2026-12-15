@@ -324,8 +324,8 @@ void PassTiltShift::cleanup(SceneGpu& gpu) {
 }
 
 bool PassTiltShift::active(const SceneFrame& frame) const {
-    return frame.tilt && frame.ldrResult && out_.isValid() && blur_[0].isValid() && blur_[1].isValid() &&
-           compositePipeline_;
+    return frame.tilt && frame.ldrResult &&
+           (!isSetupDone() || (out_.isValid() && blur_[0].isValid() && blur_[1].isValid() && compositePipeline_));
 }
 
 void PassTiltShift::declare(const SceneFrame& frame, PassIO& io) const {
@@ -390,7 +390,7 @@ void PassFxaa::cleanup(SceneGpu& gpu) {
 }
 
 bool PassFxaa::active(const SceneFrame& frame) const {
-    return frame.fxaa && frame.ldrResult && frame.ldrResult != &frame.gpu.targets.ldr && pipeline_;
+    return frame.fxaa && frame.ldrResult && frame.ldrResult != &frame.gpu.targets.ldr && (!isSetupDone() || pipeline_);
 }
 
 void PassFxaa::declare(const SceneFrame& frame, PassIO& io) const {

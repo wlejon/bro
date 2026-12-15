@@ -24,6 +24,7 @@ namespace bro::scene::vk {
 class PassGaussianSplat final : public ScenePass {
 public:
     const char* name() const override { return "splats"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
@@ -85,6 +86,7 @@ public:
     explicit PassGaussianSplatSort(PassGaussianSplat& splats) : splats_(splats) {}
 
     const char* name() const override { return "splat-sort"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu&) override { return true; }
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame&, PassIO&) const override {}

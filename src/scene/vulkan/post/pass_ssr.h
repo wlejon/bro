@@ -19,6 +19,7 @@ namespace bro::scene::vk {
 class PassSSR final : public ScenePass {
 public:
     const char* name() const override { return "ssr"; }
+    bool lazySetup() const override { return true; }
     bool setup(SceneGpu& gpu) override;
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
