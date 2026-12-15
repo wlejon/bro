@@ -28,8 +28,12 @@ shared var sl_shared_c3: array<vec3<f32>, 64>;
 shared var sl_shared_c4: array<vec3<f32>, 64>;
 shared var sl_shared_c5: array<vec3<f32>, 64>;
 
-shared var ae_shared_l: array<vec3<f32>, 64>;
-shared var ae_shared_t: array<vec3<f32>, 64>;
+// 128 threads (4 columns x 32 slices) keeps the workgroup above AMD's wave64
+// subgroup size: Mesa 26.3.1 RADV's shared-to-subgroup promotion miscompiles
+// the conditional Hillis-Steele scan when a 32x2 workgroup fits in one wave64,
+// dropping all shared reads/writes and leaving bare barriers.
+shared var ae_shared_l: array<vec3<f32>, 128>;
+shared var ae_shared_t: array<vec3<f32>, 128>;
 
 fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
     return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
@@ -340,7 +344,7 @@ fn atmosphere_skyview(@binding(0, 3) @format(rgba16f) out_sky_view: write_image2
     out_sky_view.store(px, vec4<f32>(l * atmosphere::TABLE_SCALE, 1.0));
 }
 
-@compute @workgroup_size(32, 2, 1)
+@compute @workgroup_size(32, 4, 1)
 fn atmosphere_aerial(
     @binding(0, 3) @format(rgba16f) out_inscatter: image3d<vec4<f32>>,
     @binding(0, 4) @format(rgba16f) out_transmittance: image3d<vec4<f32>>
@@ -349,7 +353,7 @@ fn atmosphere_aerial(
     let wgid = workgroup_id();
     let k = lid.x;
     let c = lid.y;
-    let col = vec2<i32>(wgid.x, wgid.y * 2 + c);
+    let col = vec2<i32>(wgid.x, wgid.y * 4 + c);
     let atm = block.atm;
     let ndc = (vec2<f32>(col.x as f32, col.y as f32) + 0.5) / atmosphere::FROXEL_XY * 2.0 - 1.0;
     let h = mul4(block.froxel_inv_view_proj, vec4<f32>(ndc, 0.5, 1.0));

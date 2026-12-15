@@ -95,8 +95,10 @@ const has = (bytes, s) => {
         // last frame is the page (the blue half, then the rest), not a
         // misread of the NV12 readback.
         const rgb = pv + '.rgb';
+        // radeonsi VA-API AV1 pads 1080 lines to 1082 in coded frame_height (keeping 1080 in render_size);
+        // crop to the configured viewport size just as a player does.
         const r = require('child_process').spawnSync('ffmpeg',
-            ['-v', 'error', '-y', '-i', pv, '-vf', 'reverse', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb],
+            ['-v', 'error', '-y', '-i', pv, '-vf', `reverse,crop=${vw}:${vh}:0:0`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', rgb],
             { encoding: 'utf-8', timeout: 60000 });
         if (r.status === 0 && fs.existsSync(rgb)) {
             const px = fs.readFileSync(rgb);

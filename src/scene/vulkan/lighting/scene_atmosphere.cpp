@@ -420,11 +420,11 @@ void SceneAtmosphere::dispatch(SceneFrame& frame, VkCommandBuffer cmd, Job job, 
         case kAerial:
             storage(3, slot.inscatter);
             storage(4, slot.transmittance);
-            // atmosphere_tables.bk's atmosphere_aerial: a workgroup a pair of columns, an
-            // invocation a slice.
-            static_assert(kFroxelSlices == 32 && kFroxelXY % 2 == 0);
+            // atmosphere_tables.bk's atmosphere_aerial: a workgroup of 4 columns, an
+            // invocation a slice (128 threads > wave64 to avoid RADV shared-to-subgroup miscompile).
+            static_assert(kFroxelSlices == 32 && kFroxelXY % 4 == 0);
             gx = kFroxelXY;
-            gy = kFroxelXY / 2;
+            gy = kFroxelXY / 4;
             break;
         case kJobs:
             return;

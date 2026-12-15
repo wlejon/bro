@@ -384,8 +384,20 @@ void Engine::replayAppLayers(render::SkiaRenderer* renderer,
             if (!pool[k].surface->readPixels(info, a.data(), surfW * 4, 0, 0) ||
                 !whole[k].surface->readPixels(info, b.data(), surfW * 4, 0, 0))
                 continue;
+            // Allow ±1 LSB per channel: under a partial-pass clip rect, Ganesh's
+            // GrQuadUtils::CropToRect crops full-screen gradient quads to `area`,
+            // shifting hardware barycentric interpolation (e.g. AMD RDNA over
+            // non-power-of-two heights) by ~1 ULP in float32 across .5/255 boundaries.
+            auto differ = [](uint32_t x, uint32_t y) {
+                if (x == y) return false;
+                for (int s = 0; s < 32; s += 8) {
+                    const int d = static_cast<int>((x >> s) & 0xffu) - static_cast<int>((y >> s) & 0xffu);
+                    if (d < -1 || d > 1) return true;
+                }
+                return false;
+            };
             uint64_t n = 0;
-            for (size_t i = 0; i < a.size(); ++i) n += a[i] != b[i];
+            for (size_t i = 0; i < a.size(); ++i) n += differ(a[i], b[i]);
             pagePartialMismatch_.fetch_add(n, std::memory_order_relaxed);
         }
     }
