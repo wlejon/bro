@@ -69,21 +69,29 @@ CwdLocation cwdFromUri(std::string_view uri) {
         const char c = uri[i];
         scheme = isAlpha(c) || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
     }
+    auto stripCtl = [](std::string s) {
+        std::string clean;
+        clean.reserve(s.size());
+        for (unsigned char c : s) {
+            if (c >= 0x20 && c != 0x7f) clean.push_back(static_cast<char>(c));
+        }
+        return clean;
+    };
     if (!scheme) {
-        out.path = std::string(uri);
+        out.path = stripCtl(std::string(uri));
         return out;
     }
     const bool file = startsWithNoCase(uri, "file://");
     std::string_view rest = uri.substr(sep + 3);
     const size_t slash = rest.find('/');
-    out.host = std::string(rest.substr(0, slash));
+    out.host = stripCtl(std::string(rest.substr(0, slash)));
     if (slash == std::string_view::npos) return out;
     std::string_view path = rest.substr(slash);
     if (file) {
         path = path.substr(0, path.find_first_of("?#"));
-        out.path = windowsDrive(percentDecode(path));
+        out.path = stripCtl(windowsDrive(percentDecode(path)));
     } else {
-        out.path = windowsDrive(std::string(path));
+        out.path = stripCtl(windowsDrive(std::string(path)));
     }
     return out;
 }

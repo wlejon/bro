@@ -17,7 +17,7 @@ void TermPainter::drawImages(render::Renderer* r, const bropty::Frame& f, bropty
     for (const bropty::FrameImage& im : f.images) {
         if (im.plane != plane || !im.pixels || im.pixels->width == 0 || im.pixels->height == 0) continue;
         const bropty::ImagePixels& px = *im.pixels;
-        if (px.rgba.size() < size_t(px.width) * px.height * 4) continue;
+        if (px.rgba.size() / 4 / px.width < px.height) continue;
         render::SharedPixels sp;
         sp.id = px.serial;
         sp.width = int(px.width);

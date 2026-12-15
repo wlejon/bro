@@ -2,6 +2,9 @@
 
 #include <chrono>
 #include <thread>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 namespace bro::platform {
 
@@ -67,6 +70,9 @@ void DrmSeatPlatform::closeDevice(int fd) {
     if (it != openDevicesByFd_.end()) {
         it->second->close();
         openDevicesByFd_.erase(it);
+    } else if (fd >= 0) {
+        // Fallback fd opened directly via ::open() when seat->openDevice() failed.
+        ::close(fd);
     }
 #else
     (void)fd;

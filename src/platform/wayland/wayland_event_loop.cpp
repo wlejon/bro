@@ -161,16 +161,29 @@ void WaylandEventLoop::pollEvents() {
 }
 
 void WaylandEventLoop::reportWindows() {
-    // Indexed copy: a handler may close a window.
-    std::vector<WaylandWindow*> windows;
-    for (auto& [id, w] : c_.windows()) windows.push_back(w);
-    for (WaylandWindow* w : windows) {
-        if (!c_.window(w->surfaceId())) continue;
+    // Snapshot surface IDs: each callback may close a window, so re-resolve
+    // before every touch to avoid dereferencing a destroyed WaylandWindow*.
+    std::vector<uint32_t> surfaceIds;
+    for (auto& [id, w] : c_.windows()) {
+        if (w) surfaceIds.push_back(w->surfaceId());
+    }
+    for (uint32_t sid : surfaceIds) {
+        WaylandWindow* w = c_.window(sid);
+        if (!w) continue;
         const uint32_t id = w->windowId();
-        if (w->takeMinimizedNow() && onMinimized) onMinimized(id);
-        if (w->takeScaleChanged() && onDisplayScaleChanged) onDisplayScaleChanged(id);
-        if (w->takeResized() && onResize)
+        if (w->takeMinimizedNow() && onMinimized) {
+            onMinimized(id);
+            w = c_.window(sid);
+            if (!w) continue;
+        }
+        if (w->takeScaleChanged() && onDisplayScaleChanged) {
+            onDisplayScaleChanged(id);
+            w = c_.window(sid);
+            if (!w) continue;
+        }
+        if (w->takeResized() && onResize) {
             onResize(id, static_cast<uint32_t>(w->logicalWidth()), static_cast<uint32_t>(w->logicalHeight()));
+        }
     }
 }
 

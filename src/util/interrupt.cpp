@@ -9,6 +9,7 @@
 #include <windows.h>
 #else
 #include <csignal>
+#include <unistd.h>
 #endif
 
 namespace bro::util {
@@ -31,7 +32,13 @@ BOOL WINAPI consoleHandler(DWORD type) {
 }
 #else
 void sigintHandler(int /*sig*/) {
-    ::bro::util::requestInterrupt();
+    // Strictly async-signal-safe: never acquire mutexes, call SDL_PushEvent,
+    // or format through stdio/localtime_r inside a POSIX signal handler.
+    if (g_interrupted.exchange(true, std::memory_order_relaxed)) {
+        static constexpr char kMsg[] = "Second interrupt received — forcing exit.\n";
+        (void)!::write(STDERR_FILENO, kMsg, sizeof(kMsg) - 1);
+        _exit(130);
+    }
 }
 #endif
 } // namespace

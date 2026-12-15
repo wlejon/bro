@@ -430,9 +430,10 @@ void Engine::windowedFrame(bool modal) {
         if (!modal) {
             if (eventLoop_) {
                 modalFramesRan_ = false;
+                struct BoolReset { bool& f; ~BoolReset() { f = false; } };
                 pollingEvents_ = true;
+                BoolReset resetPolling{pollingEvents_};
                 eventLoop_->pollEvents();
-                pollingEvents_ = false;
             }
             util::notePagePump("frame");
             platform::desktop::pumpEvents();
@@ -595,9 +596,10 @@ void Engine::modalFrame() {
         // The resize events wait in SDL's queue until the drag ends.
         if (w > 0 && h > 0 && (w != viewportWidth_ || h != viewportHeight_)) handleResize(w, h);
     }
+    struct BoolReset { bool& f; ~BoolReset() { f = false; } };
     inModalFrame_ = true;
+    BoolReset resetModal{inModalFrame_};
     windowedFrame(/*modal=*/true);
-    inModalFrame_ = false;
     modalFramesRan_ = true;
 }
 

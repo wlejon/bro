@@ -148,7 +148,10 @@ ElVideo::OpenedSource ElVideo::openSource(const std::string& resolvedPath) {
     for (const auto& be : bro::video::mediaBackends()) {
         if (!be.open) continue;
         out.source = be.open(resolvedPath);
-        if (out.source) { out.backend = &be; break; }
+        if (out.source) {
+            out.backend = std::make_shared<bro::video::MediaBackend>(be);
+            break;
+        }
     }
     return out;
 }
@@ -161,7 +164,7 @@ bool ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource o
 
     if (!opened.source) opened = openSource(resolvedPath);
     std::unique_ptr<bro::video::MediaSource> source = std::move(opened.source);
-    const bro::video::MediaBackend* backend = opened.backend;
+    const std::shared_ptr<const bro::video::MediaBackend> backend = std::move(opened.backend);
     if (!source || !backend || !backend->makeAudioDecoder) return false;
 
     const uint32_t engineRate = static_cast<uint32_t>(audioEngine_->sampleRate());
@@ -301,11 +304,14 @@ void ElVideo::openAudioTrack(const std::string& resolvedPath) {
     // demuxer and an Opus decoder here would have left `<video>` silent under
     // every other backend.
     std::unique_ptr<bro::video::MediaSource> audioSource;
-    const bro::video::MediaBackend* backend = nullptr;
+    std::shared_ptr<const bro::video::MediaBackend> backend;
     for (const auto& be : bro::video::mediaBackends()) {
         if (!be.open) continue;
         audioSource = be.open(resolvedPath);
-        if (audioSource) { backend = &be; break; }
+        if (audioSource) {
+            backend = std::make_shared<bro::video::MediaBackend>(be);
+            break;
+        }
     }
     if (!audioSource || !backend || !backend->makeAudioDecoder) return;
 

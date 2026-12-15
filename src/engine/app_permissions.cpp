@@ -201,7 +201,24 @@ bool envAlwaysVisible(std::string_view n) {
     // (XDG_RUNTIME_DIR names a folder of sockets: the files rules judge what
     // is in it); BRO_*, bro's own switches (BRO_APP_HOME, BRO_MODELS), which
     // hold no credential; CI, a test harness's.
-    return n.rfind("LC_", 0) == 0 || n.rfind("XDG_", 0) == 0 || n.rfind("BRO_", 0) == 0 || n == "CI";
+    auto startsWithEnv = [](std::string_view name, std::string_view prefix) {
+        if (name.size() < prefix.size()) return false;
+#ifdef _WIN32
+        return std::equal(prefix.begin(), prefix.end(), name.begin(), [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        });
+#else
+        return name.substr(0, prefix.size()) == prefix;
+#endif
+    };
+    const bool isCi =
+#ifdef _WIN32
+        n.size() == 2 && std::tolower(static_cast<unsigned char>(n[0])) == 'c' &&
+        std::tolower(static_cast<unsigned char>(n[1])) == 'i';
+#else
+        n == "CI";
+#endif
+    return startsWithEnv(n, "LC_") || startsWithEnv(n, "XDG_") || startsWithEnv(n, "BRO_") || isCi;
 }
 
 AppPermissions& processPermissions() {
@@ -420,12 +437,20 @@ std::string AppPermissions::refusal(std::string_view cap, const std::string& wha
 
 void AppPermissions::persist(std::string_view cap, Decision d) {
     const std::string capName(cap);
+    std::string identity, appId, appDir, installHash;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        identity = identity_;
+        appId = appId_;
+        appDir = appDir_;
+        installHash = installHash_;
+    }
     std::string err;
     const bool ok = updateGrantStore([&](GrantStoreData& data) {
-        AppGrantRecord& rec = data.apps[identity_];
-        rec.id = appId_;
-        rec.dir = appDir_;
-        rec.installHash = installHash_;
+        AppGrantRecord& rec = data.apps[identity];
+        rec.id = appId;
+        rec.dir = appDir;
+        rec.installHash = installHash;
         rec.decisions[capName] = d;
     }, &err);
     if (!ok) LOG_WARN("permissions: %s; the answer holds for this run only", err.c_str());
@@ -575,7 +600,8 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
             if (write && self)
                 return appName_ + " may not write " + p + ": it is this process's own state, which no app writes";
             if (memory)
-                return appName_ + " may not read " + p + ": a process's memory is never an app's to read";
+                return appName_ + (write ? " may not write " : " may not read ") + p +
+                       ": a process's memory is never an app's to access";
         }
         if (write) {
             const bool storeSibling =
@@ -639,9 +665,14 @@ std::string AppPermissions::checkEnvWrite(const std::string& name) {
 
 void AppPermissions::grantPicked(const std::vector<std::string>& paths) {
     std::vector<std::string> added;
+    std::string identity, appId, appDir, installHash;
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (!configured_) return;
+        identity = identity_;
+        appId = appId_;
+        appDir = appDir_;
+        installHash = installHash_;
         for (const std::string& path : paths) {
             if (path.empty()) continue;
             const std::string c = canonicalPath(path);
@@ -653,10 +684,10 @@ void AppPermissions::grantPicked(const std::vector<std::string>& paths) {
     if (added.empty()) return;
     std::string err;
     const bool ok = updateGrantStore([&](GrantStoreData& data) {
-        AppGrantRecord& rec = data.apps[identity_];
-        rec.id = appId_;
-        rec.dir = appDir_;
-        rec.installHash = installHash_;
+        AppGrantRecord& rec = data.apps[identity];
+        rec.id = appId;
+        rec.dir = appDir;
+        rec.installHash = installHash;
         for (const std::string& a : added)
             if (!contains(rec.picked, a)) rec.picked.push_back(a);
     }, &err);

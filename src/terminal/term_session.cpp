@@ -517,10 +517,16 @@ void TermSession::feedSplitting(std::string_view chunk, Clock::time_point now) {
         if (c == kEsu[size_t(esuMatch_)]) {
             if (++esuMatch_ == int(kEsu.size())) {
                 esuMatch_ = 0;
-                session_.feed(chunk.substr(start, i + 1 - start));
+                const bool wasSync = src_->modes().synchronized_output;
+                const std::string_view piece = chunk.substr(start, i + 1 - start);
+                const bool hadBsu = wasSync || piece.find("\x1b[?2026h") != std::string_view::npos;
+                session_.feed(piece);
                 start = i + 1;
-                // The update is complete: present it before the next begins.
-                maybePublish(Clock::now(), /*onlyIfConsumed=*/false);
+                // Only bypass frame throttling when this sequence actually
+                // closed an active DEC 2026 synchronized-output block.
+                if (hadBsu && !src_->modes().synchronized_output) {
+                    maybePublish(Clock::now(), /*onlyIfConsumed=*/false);
+                }
             }
         } else {
             esuMatch_ = (c == kEsu[0]) ? 1 : 0;

@@ -383,7 +383,7 @@ std::string TermSession::muxScrollbackText() const {
     if (!m.attached) return {};
     const bromux::ScreenModel* s = m.client->screen(m.id);
     if (!s) return {};
-    const int64_t first = s->history_first_row();
+    const int64_t first = std::max<int64_t>(0, s->history_first_row());
     const int64_t end = s->screen_top_row();
     std::string out;
     bool any = false;

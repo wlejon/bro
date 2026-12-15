@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 
 namespace bro::util {
 
@@ -184,7 +185,8 @@ std::string jsonQuote(const std::string& s) {
 bool readStorageFile(const std::string& path, std::map<std::string, std::string>& out) {
     out.clear();
     if (path.empty()) return false;
-    std::ifstream file(path, std::ios::binary);
+    const std::filesystem::path fpath(std::u8string(path.begin(), path.end()));
+    std::ifstream file(fpath, std::ios::binary);
     if (!file.is_open()) return false;
     std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     Reader r(content);
@@ -196,15 +198,18 @@ bool readStorageFile(const std::string& path, std::map<std::string, std::string>
 bool writeStorageFile(const std::string& path, const std::map<std::string, std::string>& items) {
     if (path.empty()) return false;
     namespace fs = std::filesystem;
-    const fs::path parent = fs::path(path).parent_path();
+    const fs::path targetPath(std::u8string(path.begin(), path.end()));
+    const fs::path parent = targetPath.parent_path();
     if (!parent.empty()) {
         std::error_code mkdirEc;
         fs::create_directories(parent, mkdirEc);
     }
     static std::atomic<uint64_t> tmpSeq{0};
-    const std::string tmp = path + ".tmp." + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
+    const std::string tmp = path + ".tmp." + std::to_string(static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()))) +
+                            "." + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
+    const fs::path tmpPath(std::u8string(tmp.begin(), tmp.end()));
     {
-        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) return false;
         file << "{\n";
         bool first = true;
@@ -218,20 +223,17 @@ bool writeStorageFile(const std::string& path, const std::map<std::string, std::
         if (!file.good()) {
             file.close();
             std::error_code ec;
-            fs::remove(tmp, ec);
+            fs::remove(tmpPath, ec);
             return false;
         }
     }
     std::error_code ec;
-    fs::rename(tmp, path, ec);   // replaces an existing file on every platform
+    fs::rename(tmpPath, targetPath, ec);   // replaces an existing file on every platform
     if (ec) {
-        // A reader holding the old file open can defeat the replace on
-        // Windows; step out of its way rather than leaving the new document
-        // stranded under the .tmp name.
         std::error_code ec2;
-        fs::remove(path, ec2);
-        fs::rename(tmp, path, ec2);
-        if (ec2) { fs::remove(tmp, ec2); return false; }
+        fs::remove(targetPath, ec2);
+        fs::rename(tmpPath, targetPath, ec2);
+        if (ec2) { fs::remove(tmpPath, ec2); return false; }
     }
     return true;
 }

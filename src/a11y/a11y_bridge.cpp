@@ -63,8 +63,24 @@ void AccessibilityBridge::tick(double nowMs) {
     nextSyncMs_ = nowMs + std::max(500.0, 50.0 * (util::currentTimeMs() - t0));
 }
 
+broa11y::NodeId AccessibilityBridge::nodeIdForElement(const dom::Element* el) const {
+    if (!el) return broa11y::kInvalidNodeId;
+    auto it = elementMap_.find(el);
+    return (it != elementMap_.end() && it->second.domId == el->nodeId()) ? it->second.a11yId
+                                                                         : broa11y::kInvalidNodeId;
+}
+
+broa11y::Node* AccessibilityBridge::nodeForElement(const dom::Element* el) const {
+    if (!tree_ || !el) return nullptr;
+    auto it = elementMap_.find(el);
+    return (it != elementMap_.end() && it->second.domId == el->nodeId()) ? tree_->get_node(it->second.a11yId)
+                                                                         : nullptr;
+}
+
 void AccessibilityBridge::shutdown() {
-    if (initialized_) broa11y::api::setBeforeRead(nullptr);
+    if (initialized_ && bridge_ && broa11y::api::getBridge() == bridge_) {
+        broa11y::api::setBeforeRead(nullptr);
+    }
     if (bridge_ && broa11y::api::getBridge() == bridge_) {
         broa11y::api::setBridge(nullptr);
     }
@@ -156,7 +172,8 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
                                              std::unordered_set<broa11y::NodeId>& visited) {
     if (!el) return;
 
-    if (el->hasAttribute("aria-hidden") && el->getAttribute("aria-hidden") == "true") {
+    if (el->hasAttribute("hidden") ||
+        (el->hasAttribute("aria-hidden") && el->getAttribute("aria-hidden") == "true")) {
         return;
     }
 

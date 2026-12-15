@@ -64,15 +64,8 @@ public:
 
     broa11y::Tree* tree() const { return tree_.get(); }
     broa11y::Bridge* platformBridge() const { return bridge_.get(); }
-    broa11y::NodeId nodeIdForElement(const dom::Element* el) const {
-        auto it = elementMap_.find(el);
-        return it != elementMap_.end() ? it->second.a11yId : broa11y::kInvalidNodeId;
-    }
-    broa11y::Node* nodeForElement(const dom::Element* el) const {
-        if (!tree_) return nullptr;
-        auto it = elementMap_.find(el);
-        return it != elementMap_.end() ? tree_->get_node(it->second.a11yId) : nullptr;
-    }
+    broa11y::NodeId nodeIdForElement(const dom::Element* el) const;
+    broa11y::Node* nodeForElement(const dom::Element* el) const;
 
 private:
     struct MappedNode {

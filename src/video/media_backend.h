@@ -64,6 +64,6 @@ void registerMediaBackend(MediaBackend backend);
 /// Registered backends, highest priority first. The built-in WebM backend is
 /// registered on first access, so a host that registers at priority 0 still
 /// lands after it rather than racing a static initializer.
-const std::vector<MediaBackend>& mediaBackends();
+std::vector<MediaBackend> mediaBackends();
 
 } // namespace bro::video

@@ -9,11 +9,17 @@
 
 extern "C" {
 
-BRO_API int bro_run_windowed(int argc, char** argv) { return bro::runtime::runWindowed(argc, argv, nullptr); }
+BRO_API int bro_run_windowed(int argc, char** argv) {
+    try { return bro::runtime::runWindowed(argc, argv, nullptr); } catch (...) { return 1; }
+}
 
-BRO_API int bro_run_headless(int argc, char** argv) { return bro::runtime::runHeadlessMain(argc, argv); }
+BRO_API int bro_run_headless(int argc, char** argv) {
+    try { return bro::runtime::runHeadlessMain(argc, argv); } catch (...) { return 1; }
+}
 
-BRO_API int bro_run_server(int argc, char** argv) { return bro::runtime::runServerMain(argc, argv); }
+BRO_API int bro_run_server(int argc, char** argv) {
+    try { return bro::runtime::runServerMain(argc, argv); } catch (...) { return 1; }
+}
 
 BRO_API uint32_t bro_entry_abi(void) { return BRO_ENTRY_ABI; }
 

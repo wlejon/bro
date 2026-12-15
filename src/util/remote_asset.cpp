@@ -13,6 +13,13 @@
 #include <sstream>
 #include <vector>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #ifdef BRO_HAVE_CURL
 #include <curl/curl.h>
 #endif
@@ -141,6 +148,7 @@ std::string httpGet(const std::string& url, long& status, std::string& error) {
 #endif
     curl_easy_setopt(easy, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(easy, CURLOPT_USERAGENT, "bro");
     curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
     const CURLcode rc = curl_easy_perform(easy);
@@ -246,13 +254,22 @@ std::string fetchRemoteCached(const std::string& url) {
     // Write through a temporary and rename, so a killed run cannot leave a
     // truncated file that every later run then happily serves from cache.
     static std::atomic<uint64_t> tmpSeq{0};
-    const std::string tmp = cached + ".part." + std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
+    const uint64_t pidVal =
+#ifdef _WIN32
+        static_cast<uint64_t>(GetCurrentProcessId());
+#else
+        static_cast<uint64_t>(getpid());
+#endif
+    const std::string tmp = cached + ".part." + std::to_string(pidVal) + "." +
+                            std::to_string(tmpSeq.fetch_add(1, std::memory_order_relaxed));
+    const std::filesystem::path tmpPath(std::u8string(tmp.begin(), tmp.end()));
+    const std::filesystem::path cachedPath(std::u8string(cached.begin(), cached.end()));
     {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
         if (out) out.write(body.data(), static_cast<std::streamsize>(body.size()));
     }
-    std::filesystem::rename(tmp, cached, ec);
-    if (ec) std::filesystem::remove(tmp, ec);
+    std::filesystem::rename(tmpPath, cachedPath, ec);
+    if (ec) std::filesystem::remove(tmpPath, ec);
     return body;
 #endif
 }

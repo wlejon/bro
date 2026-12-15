@@ -207,7 +207,7 @@ private:
     // none does. What `load` opens on a thread while the pipeline opens.
     struct OpenedSource {
         std::unique_ptr<bro::video::MediaSource> source;
-        const bro::video::MediaBackend* backend = nullptr;
+        std::shared_ptr<const bro::video::MediaBackend> backend;
     };
     static OpenedSource openSource(const std::string& resolvedPath);
     bool openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);

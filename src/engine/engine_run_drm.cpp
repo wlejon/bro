@@ -415,6 +415,7 @@ bool Engine::drmSignalLayout(bool baseWasDirty) {
     ls.hoveredElement = hoveredElement_.get();
     ls.timeMs = clock_.now();
     runLayoutPass(ls);
+    noteHoverRecheck();
     traceLayoutSignalled();
     return true;
 }

@@ -60,7 +60,7 @@ void registerMediaBackend(MediaBackend backend) {
     r.insert(at, std::move(backend));
 }
 
-const std::vector<MediaBackend>& mediaBackends() {
+std::vector<MediaBackend> mediaBackends() {
     std::lock_guard<std::mutex> lk(registryMutex());
     ensureBuiltinsLocked();
     return registry();

@@ -68,6 +68,7 @@ void VideoPipeline::stopWorker() {
 bool VideoPipeline::adoptSource(const MediaBackend& backend,
                                 std::unique_ptr<MediaSource> source) {
     stopWorker();
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
 
     videoTrackId_ = 0;
     audioTrackId_ = 0;
@@ -205,21 +206,25 @@ bool VideoPipeline::decodedThrough(TimeNs pts) const {
 
 bool VideoPipeline::isEnded() const {
     std::lock_guard<std::recursive_mutex> lk(callerMu_);
-    return endOfStream_.load(std::memory_order_relaxed) &&
+    return pendingSeekPts_.load(std::memory_order_relaxed) < 0 &&
+           !workerSeeking_.load(std::memory_order_acquire) &&
+           endOfStream_.load(std::memory_order_relaxed) &&
            decodedQueue_.sizeApprox() == 0 &&
            staged_.empty();
 }
 
-void VideoPipeline::play() { if (clock_) clock_->setPlaying(true); }
-void VideoPipeline::pause() { if (clock_) clock_->setPlaying(false); }
-bool VideoPipeline::isPlaying() const { return clock_ && clock_->isPlaying(); }
+void VideoPipeline::play() { std::lock_guard<std::recursive_mutex> lk(callerMu_); if (clock_) clock_->setPlaying(true); }
+void VideoPipeline::pause() { std::lock_guard<std::recursive_mutex> lk(callerMu_); if (clock_) clock_->setPlaying(false); }
+bool VideoPipeline::isPlaying() const { std::lock_guard<std::recursive_mutex> lk(callerMu_); return clock_ && clock_->isPlaying(); }
 
 void VideoPipeline::setRate(double rate) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (clock_) clock_->setRate(rate);
 }
 
 void VideoPipeline::setClock(std::unique_ptr<MediaClock> clock) {
     if (!clock) return;
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
     if (clock_) {
         const bool playing = clock_->isPlaying();
         const double rate = clock_->rate();
@@ -778,18 +783,21 @@ void VideoPipeline::workerLoop() {
             cvCaller_.notify_all();
         }
 
-        workerSeeking_.store(true, std::memory_order_release);
         // The target and whether it is a near seek are posted together under
-        // the lock, so they are taken together under it.
+        // the lock, so they are taken together under it. Only raise
+        // workerSeeking_ when a seek is actually pending so normal playback
+        // never spuriously reports seeking.
         bool seekNearTarget = false;
         int64_t seekTarget = -1;
-        if (pendingSeekPts_.load(std::memory_order_relaxed) >= 0) {
+        if (pendingSeekPts_.load(std::memory_order_acquire) >= 0) {
+            workerSeeking_.store(true, std::memory_order_release);
             std::lock_guard<std::mutex> lock(mutex_);
             seekTarget = pendingSeekPts_.exchange(-1);
             seekNearTarget = pendingSeekNear_.exchange(false);
         }
         if (seekTarget >= 0) {
             performWorkerSeek(static_cast<TimeNs>(seekTarget), seekNearTarget);
+            workerSeeking_.store(false, std::memory_order_release);
             cvCaller_.notify_all();
             continue;
         }

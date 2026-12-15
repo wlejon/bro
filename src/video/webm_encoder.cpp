@@ -148,15 +148,19 @@ public:
 
         if (hasVideo_ && !(cfg_.codec == Codec::AV1 ? initHardwareCodec(err) : initVideoCodec(err))) return false;
 
-        // ---- WebM muxer ----
-        if (!writer_.Open(path.c_str())) {
-            setErr("MkvWriter::Open failed: " + path);
-            if (err) *err = lastErr_;
-            return false;
-        }
-        writerOpen_ = true;
-
         auto abortOpen = [&] {
+            if (imgInited_) {
+                vpx_img_free(&image_);
+                imgInited_ = false;
+            }
+            if (codecInited_) {
+                vpx_codec_destroy(&codec_);
+                codecInited_ = false;
+            }
+#if BRO_VIDEO_HAS_BROVIDEO
+            hw_.reset();
+#endif
+            hwInited_ = false;
             if (opusEnc_) {
                 opus_encoder_destroy(opusEnc_);
                 opusEnc_ = nullptr;
@@ -169,6 +173,13 @@ public:
             if (err) *err = lastErr_;
             return false;
         };
+
+        // ---- WebM muxer ----
+        if (!writer_.Open(path.c_str())) {
+            setErr("MkvWriter::Open failed: " + path);
+            return abortOpen();
+        }
+        writerOpen_ = true;
 
         if (!segment_.Init(&writer_)) {
             setErr("Segment::Init failed");
@@ -792,6 +803,44 @@ private:
                static_cast<uint64_t>(cfg_.fpsNum));
         const uint64_t end = pts_ns + durNs;
         if (end > streamEndNs_) streamEndNs_ = end;
+        if (trackId == videoTrackId_) {
+            hasVideoWatermark_ = true;
+            if (pts_ns > videoWatermarkNs_) videoWatermarkNs_ = pts_ns;
+        } else if (trackId == audioTrackId_) {
+            hasAudioWatermark_ = true;
+            if (pts_ns > audioWatermarkNs_) audioWatermarkNs_ = pts_ns;
+        }
+        // Stream-mux packets below the safe monotonic watermark for non-AV1
+        // recordings (AV1 must write its av1C CodecPrivate before the first
+        // block) so long recordings stay bounded in RAM.
+        if (!hwInited_ && writerOpen_ && pending_.size() >= 64) {
+            const bool needBoth = hasVideo_ && (cfg_.audioSampleRate > 0);
+            if (!needBoth || (hasVideoWatermark_ && hasAudioWatermark_)) {
+                const uint64_t watermark =
+                    needBoth ? std::min(videoWatermarkNs_, audioWatermarkNs_) : UINT64_MAX;
+                std::stable_sort(pending_.begin(), pending_.end(),
+                    [](const PendingPacket& a, const PendingPacket& b) { return a.pts_ns < b.pts_ns; });
+                size_t cut = 0;
+                while (cut < pending_.size() && pending_[cut].pts_ns <= watermark) ++cut;
+                if (cut > 0) {
+                    for (size_t i = 0; i < cut; ++i) {
+                        const auto& pkt = pending_[i];
+                        const bool wrote = pkt.discardPaddingNs > 0
+                            ? segment_.AddFrameWithDiscardPadding(
+                                  pkt.data.data(), pkt.data.size(), pkt.discardPaddingNs,
+                                  pkt.trackId, pkt.pts_ns, pkt.isKey)
+                            : segment_.AddFrame(pkt.data.data(), pkt.data.size(),
+                                                pkt.trackId, pkt.pts_ns, pkt.isKey);
+                        if (!wrote) {
+                            setErr("Segment::AddFrame failed during streaming mux");
+                            break;
+                        }
+                        if (pkt.trackId == videoTrackId_) ++framesWritten_;
+                    }
+                    pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(cut));
+                }
+            }
+        }
     }
     bool flushPending() {
         std::vector<PendingPacket> batch;
@@ -872,6 +921,10 @@ private:
 
     std::vector<PendingPacket> pending_;
     std::mutex packetMutex_;
+    bool hasVideoWatermark_ = false;
+    bool hasAudioWatermark_ = false;
+    uint64_t videoWatermarkNs_ = 0;
+    uint64_t audioWatermarkNs_ = 0;
 
     // The encoder's thread and the frames queued for it (spare_: buffers it
     // is done with, reused).

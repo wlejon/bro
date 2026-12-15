@@ -298,7 +298,12 @@ bool replaceFile(const fs::path& path, const std::string& text, std::string* err
 bool updateGrantStore(const std::function<void(GrantStoreData&)>& change, std::string* error) {
     const fs::path path = u8path(grantStorePath());
     ScopedStoreLock lock(path);
-    GrantStoreData data = loadGrantStore();
+    bool readOk = true;
+    GrantStoreData data = loadGrantStore(&readOk);
+    if (!readOk) {
+        if (error) *error = "refusing to overwrite unreadable or corrupt grant store " + u8str(path);
+        return false;
+    }
     change(data);
     return replaceFile(path, serialize(data), error);
 }

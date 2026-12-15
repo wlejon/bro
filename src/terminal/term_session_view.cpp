@@ -237,6 +237,12 @@ void TermSession::setHover(std::optional<bropty::RowPos> cell) {
         const auto& cur = view_->hover();
         // Moving within the same link (or over no link) changes nothing seen.
         if (cell) {
+            const bropty::RowSource& t = *src_;
+            if (cell->row < t.first_row() || cell->row >= t.end_row() || cell->col < 0 || cell->col >= t.cols()) {
+                cell = std::nullopt;
+            }
+        }
+        if (cell) {
             const auto hit = bropty::link_at(*src_, *cell);
             if (!hit && !cur) return;
             if (hit && cur && hit->range == cur->range && hit->target == cur->target) return;
