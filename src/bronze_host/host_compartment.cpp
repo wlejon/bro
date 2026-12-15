@@ -9,8 +9,10 @@
 
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_appview.h"
+#include "bronze_host/host_brokit.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_membrane.h"
@@ -298,6 +300,8 @@ void destroyCompartment(Compartment* c, const std::string& why) {
     }
     c->dying = true;
     // The host's tables keyed by compartment.
+    dropBrokitPumpsForCompartment(c->id);
+    clearDynamicFunctionsForCompartment(c->id);
     clearWindowName(c->id);
     clearParsedDocumentsForCompartment(c->id);
     clearWindowProxies(c->id);

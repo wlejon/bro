@@ -24,10 +24,12 @@
 
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_permission_prompts.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_proxy.h"
+#include "bronze_host/host_runtime.h"
 #include "engine/app_permissions.h"
 #include "engine/capabilities.h"
 #include "engine/engine.h"
@@ -97,9 +99,10 @@ struct Gate {
 // `fn` (read off the live namespace as `key`) called with the live namespace
 // as its receiver, while the capability is granted.
 Value gatedFunction(const std::shared_ptr<Gate>& g, const std::string& key, Value fnIn) {
-    auto fn = std::make_shared<ev::Persistent>(fnIn);
+    auto fn = makeDeferredPersistent(fnIn);
     const std::string what = "bro." + g->path + "." + key;
     return ev::makeFunction([g, fn, what](Value, std::span<const Value> args) -> Value {
+        if (!g->live) return ev::throwError("bro." + g->path + ": compartment closed");
         const std::string refused = appPermissions().use(g->path, what);
         if (!refused.empty()) return ev::throwAccessError(refused);
         ev::CallResult r = ev::call(fn->get(), g->live->get(), args);
@@ -128,9 +131,24 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
     auto g = std::make_shared<Gate>();
     g->path = cap;
     g->lazyPack = lazyPack;
-    g->live = std::make_shared<ev::Persistent>(live);
+    g->live = makeDeferredPersistent(live);
+    // Break the Gate <-> wrapped closure root cycle when a child compartment
+    // tears down so destroyed <appview>/<iframe> realms are never pinned.
+    if (inChildCompartment()) {
+        std::weak_ptr<Gate> weakGate = g;
+        currentCompartment()->teardownHooks.push_back([weakGate]() {
+            if (auto locked = weakGate.lock()) {
+                locked->wrapped.clear();
+                locked->live.reset();
+            }
+        });
+    }
     HostProxyTraps traps;
     traps.get = [g](const std::string& key, Value& out) -> bool {
+        if (!g->live) {
+            out = key == "available" ? ev::fromBool(false) : ev::undefined();
+            return true;
+        }
         // `available` and `reason` describe the namespace, so their refusal
         // names no member: the reason is then the start of what any call
         // refused for the same cause throws ("..., so bro.<ns>.<fn> is refused").
@@ -146,7 +164,7 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
                 auto& slot = g->wrapped[key];
                 if (!slot) {
                     ev::Persistent keep(v);
-                    slot = std::make_shared<ev::Persistent>(gatedFunction(g, key, keep.get()));
+                    slot = makeDeferredPersistent(gatedFunction(g, key, keep.get()));
                 }
                 out = slot->get();
             } else {
@@ -160,6 +178,7 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
         return true;
     };
     traps.set = [g](const std::string& key, Value v) {
+        if (!g->live) return;
         // A handler assigned (bro.clip.onchange = f) lands on the live
         // namespace only while granted; refused, it is dropped.
         if (!appPermissions().use(g->path, "bro." + g->path + "." + key, /*mayAsk=*/false).empty()) return;
@@ -169,20 +188,20 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
     };
     traps.has = [g](const std::string& key) -> bool {
         if (key == "available" || key == "reason") return true;
-        if (!appPermissions().granted(g->path)) return false;
+        if (!g->live || !appPermissions().granted(g->path)) return false;
         g->ensureLive();
         return !ev::isUndefined(ev::getProperty(g->live->get(), key));
     };
     traps.ownKeys = [g]() -> std::vector<std::string> {
         std::vector<std::string> keys{"available"};
-        if (!appPermissions().granted(g->path)) {
+        if (!g->live || !appPermissions().granted(g->path)) {
             keys.push_back("reason");
             return keys;
         }
         g->ensureLive();
         ev::Persistent arr(liveKeys(g->live->get()));
         const Value lenV = ev::getProperty(arr.get(), "length");
-        const uint32_t n = ev::isNumber(lenV) ? static_cast<uint32_t>(ev::toDouble(lenV)) : 0;
+        const uint32_t n = ev::isNumber(lenV) ? satCast<uint32_t>(ev::toDouble(lenV)) : 0;
         for (uint32_t i = 0; i < n; ++i) {
             Value k = ev::getElement(arr.get(), i);
             if (ev::isString(k) && ev::toUtf8(k) != "available") keys.push_back(ev::toUtf8(k));
@@ -219,8 +238,8 @@ bool compiledOut(Value ns) {
 void gateSys(const std::shared_ptr<ev::Persistent>& bro) {
     Value liveIn = ev::getProperty(bro->get(), "sys");
     if (compiledOut(liveIn)) return;
-    auto live = std::make_shared<ev::Persistent>(liveIn);
-    auto sys = std::make_shared<ev::Persistent>(ev::createObject());
+    auto live = makeDeferredPersistent(liveIn);
+    auto sys = makeDeferredPersistent(ev::createObject());
     auto copy = [&](const char* key) {
         ev::Persistent v(ev::getProperty(live->get(), key));
         sys->set(ev::setProperty(sys->get(), key, v.get()));
@@ -234,7 +253,7 @@ void gateSys(const std::shared_ptr<ev::Persistent>& bro) {
     // at each call.
     for (const char* alias : {"listProcesses", "killProcess"}) {
         if (appPermissions().hostGranted("sys.processes")) { copy(alias); continue; }
-        auto fn = std::make_shared<ev::Persistent>(ev::getProperty(live->get(), alias));
+        auto fn = makeDeferredPersistent(ev::getProperty(live->get(), alias));
         const std::string what = std::string("bro.sys.") + alias;
         ev::Persistent wrapper(ev::makeFunction([fn, live, what](Value, std::span<const Value> args) -> Value {
             const std::string refused = appPermissions().use("sys.processes", what);

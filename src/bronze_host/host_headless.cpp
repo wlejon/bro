@@ -584,7 +584,8 @@ void installHeadlessGlobals(engine::Engine& engine) {
                 if (ev::isString(v)) {
                     paths.push_back(ev::toUtf8(v));
                 } else if (ev::isObject(v)) {
-                    const uint32_t n = satCast<uint32_t>(ev::toDouble(ev::getProperty(v, "length")));
+                    const uint32_t n = std::min<uint32_t>(
+                        satCast<uint32_t>(ev::toDouble(ev::getProperty(v, "length"))), 65536u);
                     for (uint32_t i = 0; i < n; ++i) {
                         paths.push_back(ev::toUtf8(ev::getElement(v, i)));
                     }

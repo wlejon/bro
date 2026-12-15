@@ -109,4 +109,7 @@ bool evalScriptFile(engine::Engine& engine, const std::string& filePath);
 /// into the Bronze runtime.
 void installDynamicHooks(engine::Engine& engine);
 
+/// Evict cached `new Function(...)` Persistent roots owned by compartment `id`.
+void clearDynamicFunctionsForCompartment(uint64_t compartmentId);
+
 } // namespace bro::bronze_host

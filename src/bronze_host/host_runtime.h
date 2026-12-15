@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 namespace bro::engine {
@@ -30,6 +31,17 @@ namespace bro::bronze_host {
 
 namespace ev = bronze::embed;
 using Value = bronze::Value;
+
+// ---------------------------------------------------------------------------
+// Sweep-safe shared Persistents (dom_globals.cpp)
+// ---------------------------------------------------------------------------
+// A closure handed to ev::makeFunction or HostProxyTraps may be destroyed by a
+// Finalize::InSweep handle finalizer mid-GC, where ~ev::Persistent() must NOT
+// run (it mutates thread-local root registries). makeDeferredPersistent wraps
+// an ev::Persistent whose deleter enqueues the pointer onto a thread-local
+// reap list drained outside GC by drainDeferredPersistents().
+std::shared_ptr<ev::Persistent> makeDeferredPersistent(Value v = ev::undefined());
+void drainDeferredPersistents();
 
 // ---------------------------------------------------------------------------
 // The error funnel and the frame clock (dom_globals.cpp)

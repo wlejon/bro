@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "check/aot_roundtrip.h"
 #include "check/cegis_superopt.h"
@@ -247,7 +248,7 @@ Value buildSelfOptimizedCallable(const bronze::check::AotRoundtripResult& res,
         }
     }
     if (!ev::isFunction(callable.get())) {
-        auto origHolder = std::make_shared<ev::Persistent>(origFnVal);
+        auto origHolder = makeDeferredPersistent(origFnVal);
         callable.set(ev::makeFunction(
             [origHolder](Value thisVal, std::span<const Value> callArgs) -> Value {
                 if (ev::isFunction(origHolder->get())) {

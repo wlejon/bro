@@ -968,24 +968,6 @@ Value hostDispatchToWindow(Value desc, bool trusted) {
     return hostDispatchToWindowOf(doc ? doc : engine->document(), desc, trusted);
 }
 
-Value hostMakeEvent(const char* className, const char* type, Value init) {
-    ev::Persistent initP(init);
-    ev::GlobalValue cls = ev::globalValue(className);
-    if (!cls.found || !ev::isFunction(cls.value)) {
-        LOG_ERROR("[bronze:event] %s is not installed", className);
-        return ev::undefined();
-    }
-    ev::Persistent ctor(cls.value);
-    ev::Persistent typeV(ev::fromUtf8(type));
-    Value args[2] = {typeV.get(), initP.get()};
-    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 2));
-    if (made.thrown) {
-        reportBronzeError(className, made.value);
-        return ev::undefined();
-    }
-    return made.value;
-}
-
 Value hostDispatchToWindowOf(dom::Document* doc, Value desc, bool trusted) {
     // Rooted first: readEventSpec reads properties, which allocates.
     ev::Persistent descRoot(desc);

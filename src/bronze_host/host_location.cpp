@@ -334,7 +334,7 @@ void installLocationAndHistory(ObjectBuilder& window) {
     const uint64_t home = currentCompartmentId();
     // location is [LegacyUnforgeable, PutForwards=href]: an accessor whose
     // write navigates as `location.href = v` does.
-    auto loc = std::make_shared<ev::Persistent>(makeLocation(home));
+    auto loc = makeDeferredPersistent(makeLocation(home));
     registerHostGlobalAccessor(
         "location", [loc](Value, std::span<const Value>) { return loc->get(); },
         [home](Value, std::span<const Value> a) {

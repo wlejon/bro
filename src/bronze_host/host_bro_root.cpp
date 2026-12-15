@@ -81,18 +81,20 @@ Value makeUnavailableNamespace(const std::string& name, const std::string& reaso
 }
 
 void installBroRoots(engine::Engine& engine) {
-    // Heap-allocated and never freed, like every root this layer keeps for
-    // the life of the process (host_class.h, HostClass).
-    auto* bro = new ev::Persistent(makeRoot({"time", "server", "window", "settings", "mesh", "net", "rigging", "gizmo",
-                                             "scene", "terrain", "tile_world", "animation", "lm",
-                                             "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
-                                             "triposplat", "diffusion", "vision", "diar", "stt", "tts",
-                                             "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
-                                             "wl", "remote", "cas", "camera", "broadcast"}));
-    auto* dunder = new ev::Persistent(
+    // Stack-rooted during setup; publish() registers both on the realm's global
+    // table so each compartment's realm owns its own roots without leaking.
+    ev::Persistent broRoot(makeRoot({"time", "server", "window", "settings", "mesh", "net", "rigging", "gizmo",
+                                     "scene", "terrain", "tile_world", "animation", "lm",
+                                     "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
+                                     "triposplat", "diffusion", "vision", "diar", "stt", "tts",
+                                     "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
+                                     "wl", "remote", "cas", "camera", "broadcast"}));
+    ev::Persistent dunderRoot(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
-    publish("bro", *bro);
-    publish("__bro", *dunder);
+    ev::Persistent* bro = &broRoot;
+    ev::Persistent* dunder = &dunderRoot;
+    publish("bro", broRoot);
+    publish("__bro", dunderRoot);
 
     // Core sibling JS APIs (packs/core_*.cpp), onto the roots just published.
     installCoreApis(engine);
@@ -251,10 +253,11 @@ void markAvailableNamespaces() {
 // constructors and prototypes are per realm). The engine-bound namespaces
 // (time, window, settings, the scene, audio) are not here at all.
 void installWorkerBroRoot() {
-    auto* bro = new ev::Persistent(makeRoot({"net", "server", "motion", "dynamics", "flora", "lm",
-                                             "stt", "tts", "diar", "rave", "music",
-                                             "vision", "diffusion", "triposplat", "cas"}));
-    publish("bro", *bro);
+    ev::Persistent broRoot(makeRoot({"net", "server", "motion", "dynamics", "flora", "lm",
+                                     "stt", "tts", "diar", "rave", "music",
+                                     "vision", "diffusion", "triposplat", "cas"}));
+    ev::Persistent* bro = &broRoot;
+    publish("bro", broRoot);
 
     installWorkerCoreAndPackApis();
     {

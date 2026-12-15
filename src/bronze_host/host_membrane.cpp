@@ -205,7 +205,7 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
             // Settle the caller's promise with the clone of what the owner's
             // settles with. The reactions run as the owner's jobs (they were
             // subscribed here), then enter the caller to settle.
-            auto settle = std::make_shared<ev::Persistent>();
+            auto settle = makeDeferredPersistent();
             {
                 CompartmentScope back(caller);
                 if (!back.entered()) return;

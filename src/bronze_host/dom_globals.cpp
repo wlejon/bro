@@ -229,7 +229,14 @@ void fireAnimationFrames() {
 // real time whether or not bro.time is paused, so its automation, `onended`
 // and mic chunks ride the engine's ungated frame pump rather than this
 // pause-gated seam.
+thread_local std::vector<ev::Persistent*> tl_deferredPersistents;
+
+void enqueueDeferredPersistent(ev::Persistent* p) {
+    if (p) tl_deferredPersistents.push_back(p);
+}
+
 void hostFrame(double dtMs) {
+    drainDeferredPersistents();                          // 0a
     reapDeadCompartments();                              // 0
     serviceCompartmentFibers();                          // 0b
     drainMicrotasksAndLocalFetches();                    // 1
@@ -289,6 +296,17 @@ Value makeCancelAnimationFrame() {
 }
 
 }  // namespace
+
+std::shared_ptr<ev::Persistent> makeDeferredPersistent(Value v) {
+    return std::shared_ptr<ev::Persistent>(new ev::Persistent(v), &enqueueDeferredPersistent);
+}
+
+void drainDeferredPersistents() {
+    if (tl_deferredPersistents.empty()) return;
+    std::vector<ev::Persistent*> batch;
+    batch.swap(tl_deferredPersistents);
+    for (ev::Persistent* p : batch) delete p;
+}
 
 double hostFrameDueInMs() {
     if (!g_host) return std::numeric_limits<double>::infinity();

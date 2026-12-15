@@ -377,4 +377,15 @@ void clearDynamicModules() {
     s_dynFnCache.clear();
 }
 
+void clearDynamicFunctionsForCompartment(uint64_t compartmentId) {
+    const std::string prefix = std::to_string(compartmentId) + "\n";
+    for (auto it = s_dynFnCache.begin(); it != s_dynFnCache.end();) {
+        if (it->first.compare(0, prefix.size(), prefix) == 0) {
+            it = s_dynFnCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 } // namespace bro::bronze_host

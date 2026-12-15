@@ -741,17 +741,6 @@ void installControlCommands(engine::Engine& engine) {
         g_eval.ownerEngine = &engine;
         g_eval.ownerRealm = ev::currentRealm();
     }
-    if (false) {
-    // Reset any cached realm handles from a prior realm (app hot-reload or
-    // previous Engine instance) and fail any in-flight eval calls.
-    for (auto& [id, call] : g_eval.pending) {
-        if (call && !call->done()) call->fail("realm reloaded");
-    }
-    g_eval.pending.clear();
-    g_eval.settle = nullptr;
-    g_eval.reply = nullptr;
-
-    }
     engine::ControlServer& s = engine.control();
     s.registerCommand("eval",
                       "<javascript> [--timeout=10000]  run in the page's realm; prints the completion value "

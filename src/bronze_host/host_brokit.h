@@ -19,6 +19,7 @@ namespace ev = bronze::embed;
 using Value = bronze::Value;
 
 void installBrokitGlobals(engine::Engine& engine);
+void dropBrokitPumpsForCompartment(uint64_t compartmentId);
 
 // Lazy installers invoked on first access by host_js_modules.cpp.
 void installBrokitIndexedDbJsApi();

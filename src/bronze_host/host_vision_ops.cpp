@@ -9,6 +9,7 @@
 
 #include "bronze_host/host_vision_ops_internal.h"
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_runtime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -272,7 +273,7 @@ void wrapBitmapArg0(Value protoVal, const char* methodName, uint32_t arity) {
     ev::Persistent protoP(protoVal);
     Value orig = ev::getProperty(protoP.get(), methodName);
     if (!ev::isFunction(orig)) return;
-    auto origFn = std::make_shared<ev::Persistent>(orig);
+    auto origFn = makeDeferredPersistent(orig);
     ObjectBuilder proto(protoP.get());
     proto.def(methodName, arity, [origFn](Value thisIn, std::span<const Value> args) -> Value {
         ev::Persistent selfP(thisIn);

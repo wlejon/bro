@@ -35,7 +35,12 @@ bool readStringArray(Value v, std::vector<std::string>& out, const char* errPref
         ev::throwTypeError(std::string(errPrefix) + ": expected an array of strings");
         return false;
     }
-    const uint32_t n = static_cast<uint32_t>(ev::toDouble(lenV));
+    const double rawLen = ev::toDouble(lenV);
+    if (!std::isfinite(rawLen) || rawLen < 0.0 || rawLen > 65536.0) {
+        ev::throwRangeError(std::string(errPrefix) + ": invalid array length");
+        return false;
+    }
+    const uint32_t n = static_cast<uint32_t>(rawLen);
     out.reserve(out.size() + n);
     for (uint32_t i = 0; i < n; ++i) {
         const Value el = ev::getElement(arr.get(), i);

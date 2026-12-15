@@ -44,6 +44,7 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_solve.h"
@@ -59,14 +60,17 @@
 
 #include <chrono>
 #include <memory>
+#include <unordered_map>
+#include <vector>
 
 namespace bro::bronze_host {
 
 namespace {
 
-// The `__brokit_*_tick` functions, looked up once after the install and held
-// for the life of the process (the realm is process-lived; see the lifetime
-// note at the top of dom_globals.cpp).
+// The `__brokit_*_tick` functions are thread-local C++ queue drainers owned by
+// the app compartment (id 0). Child compartments (iframe/window/appview/panel)
+// share the same brokit C++ queues and must NOT overwrite these roots with
+// child-realm wrappers that die when the child closes.
 struct BrokitPumps {
     ev::Persistent fetchTick;
     ev::Persistent wsTick;
@@ -98,7 +102,7 @@ void guardCreateObjectURL() {
     if (!ev::isFunction(urlRoot.get())) return;
     Value original = ev::getProperty(urlRoot.get(), "createObjectURL");
     if (!ev::isFunction(original)) return;
-    auto held = std::make_shared<ev::Persistent>(original);
+    auto held = makeDeferredPersistent(original);
     Value guarded = ev::makeFunction(
         [held](Value thisValue, std::span<const Value> a) -> Value {
             const uint8_t* data = nullptr;
@@ -160,7 +164,7 @@ void installBrokitNetJsApi() {
     brokit::api::installHttp();
     brokit::api::installHttpJS();
     adoptGlobalProperty("WebSocketServer");
-    if (g_pumps) {
+    if (g_pumps && currentCompartmentId() == 0) {
         g_pumps->netTick.set(globalProperty("__brokit_net_tick"));
     }
 }
@@ -275,15 +279,18 @@ void installBrokitGlobals(engine::Engine& engine) {
         }
     }
 
-    // Never freed — see the lifetime note at the top of dom_globals.cpp.
-    g_pumps = new BrokitPumps();
-    g_pumps->fetchTick.set(globalProperty("__brokit_fetch_tick"));
-    g_pumps->wsTick.set(globalProperty("__brokit_ws_tick"));
-    g_pumps->fsWatchTick.set(globalProperty("__brokit_fs_watch_tick"));
-    g_pumps->fsAsyncTick.set(globalProperty("__brokit_fs_async_tick"));
-    g_pumps->fetchHasPending.set(globalProperty("__brokit_fetch_has_pending"));
-    g_pumps->fsAsyncHasPending.set(globalProperty("__brokit_fs_async_has_pending"));
+    if (currentCompartmentId() == 0) {
+        if (!g_pumps) g_pumps = new BrokitPumps();
+        g_pumps->fetchTick.set(globalProperty("__brokit_fetch_tick"));
+        g_pumps->wsTick.set(globalProperty("__brokit_ws_tick"));
+        g_pumps->fsWatchTick.set(globalProperty("__brokit_fs_watch_tick"));
+        g_pumps->fsAsyncTick.set(globalProperty("__brokit_fs_async_tick"));
+        g_pumps->fetchHasPending.set(globalProperty("__brokit_fetch_has_pending"));
+        g_pumps->fsAsyncHasPending.set(globalProperty("__brokit_fs_async_has_pending"));
+    }
 }
+
+void dropBrokitPumpsForCompartment(uint64_t) {}
 
 void pumpBrokitTicks() {
     drainSolveAsyncCompletions();

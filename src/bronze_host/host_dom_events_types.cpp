@@ -2,6 +2,7 @@
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_runtime.h"
+#include "util/log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -300,6 +301,24 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
         dt.set("items", itemsArr);
         b.set("clipboardData", ev::setPrototype(dt.get(), dataTransferHostClass().prototype()));
     }
+}
+
+Value hostMakeEvent(const char* className, const char* type, Value init) {
+    ev::Persistent initP(init);
+    ev::GlobalValue cls = ev::globalValue(className);
+    if (!cls.found || !ev::isFunction(cls.value)) {
+        LOG_ERROR("[bronze:event] %s is not installed", className);
+        return ev::undefined();
+    }
+    ev::Persistent ctor(cls.value);
+    ev::Persistent typeV(ev::fromUtf8(type));
+    Value args[2] = {typeV.get(), initP.get()};
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 2));
+    if (made.thrown) {
+        reportBronzeError(className, made.value);
+        return ev::undefined();
+    }
+    return made.value;
 }
 
 }  // namespace bro::bronze_host
