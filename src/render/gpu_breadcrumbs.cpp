@@ -58,7 +58,8 @@ void gpuBreadcrumbsInit(VulkanContext& ctx, bool bufferMarkers) {
         return;
     }
     s.words = static_cast<volatile uint32_t*>(mapped);
-    s.words[0] = s.words[1] = 0;
+    s.words[0] = 0;
+    s.words[1] = 0;
     g_live.store(true, std::memory_order_release);
 }
 

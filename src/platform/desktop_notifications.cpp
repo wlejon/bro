@@ -267,9 +267,11 @@ typedef DBusMessage* (*Fn_dbus_connection_pop_message)(DBusConnection*);
 typedef int (*Fn_dbus_message_is_signal)(DBusMessage*, const char*, const char*);
 typedef int (*Fn_dbus_message_iter_next)(DBusMessageIter*);
 typedef int (*Fn_dbus_message_iter_get_arg_type)(DBusMessageIter*);
+typedef int (*Fn_dbus_threads_init_default)();
 
 struct DBusApi {
     void* handle = nullptr;
+    Fn_dbus_threads_init_default threads_init_default = nullptr;
     Fn_dbus_bus_get bus_get = nullptr;
     Fn_dbus_message_new_method_call message_new_method_call = nullptr;
     Fn_dbus_message_iter_init_append message_iter_init_append = nullptr;
@@ -297,7 +299,8 @@ struct DBusApi {
         if (!handle) handle = dlopen("libdbus-1.so", RTLD_LAZY);
         if (!handle) return false;
 
-        #define LOAD_SYM(member, sym) member = (Fn_##sym)dlsym(handle, #sym); if (!member) { handle = nullptr; return false; }
+        #define LOAD_SYM(member, sym) member = (Fn_##sym)dlsym(handle, #sym); if (!member) { dlclose(handle); handle = nullptr; return false; }
+        threads_init_default = (Fn_dbus_threads_init_default)dlsym(handle, "dbus_threads_init_default");
         LOAD_SYM(bus_get, dbus_bus_get);
         LOAD_SYM(message_new_method_call, dbus_message_new_method_call);
         LOAD_SYM(message_iter_init_append, dbus_message_iter_init_append);
@@ -319,6 +322,7 @@ struct DBusApi {
         LOAD_SYM(message_iter_next, dbus_message_iter_next);
         LOAD_SYM(message_iter_get_arg_type, dbus_message_iter_get_arg_type);
         #undef LOAD_SYM
+        if (threads_init_default) threads_init_default();
         return true;
     }
 };
@@ -356,7 +360,7 @@ struct FakeDBusError {
     unsigned int dummy3 : 1;
     unsigned int dummy4 : 1;
     unsigned int dummy5 : 1;
-    void* padding1;
+    void* padding[4];
 };
 
 // bro's own connection to the session bus, kept for the life of the process:

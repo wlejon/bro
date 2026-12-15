@@ -30,7 +30,7 @@ struct DBusErrorStorage {
     const char* name;
     const char* message;
     unsigned int dummy : 5;
-    void* padding;
+    void* padding[4];
 };
 
 constexpr int kBusSession = 0;
@@ -40,7 +40,11 @@ constexpr int kTypeVariant = 'v';
 
 struct DBus {
     void* handle = nullptr;
-    DBusConnection* (*bus_get)(int, void*) = nullptr;
+    int (*threads_init_default)() = nullptr;
+    DBusConnection* (*bus_get_private)(int, void*) = nullptr;
+    void (*set_exit_on_disconnect)(DBusConnection*, int) = nullptr;
+    void (*conn_close)(DBusConnection*) = nullptr;
+    void (*conn_unref)(DBusConnection*) = nullptr;
     DBusMessage* (*new_method_call)(const char*, const char*, const char*, const char*) = nullptr;
     int (*append_args)(DBusMessage*, int, ...) = nullptr;
     DBusMessage* (*send_block)(DBusConnection*, DBusMessage*, int, void*) = nullptr;
@@ -53,6 +57,18 @@ struct DBus {
     void (*error_free)(void*) = nullptr;
     DBusConnection* conn = nullptr;
 
+    ~DBus() {
+        if (conn) {
+            if (conn_close) conn_close(conn);
+            if (conn_unref) conn_unref(conn);
+            conn = nullptr;
+        }
+        if (handle) {
+            dlclose(handle);
+            handle = nullptr;
+        }
+    }
+
     bool load() {
         handle = dlopen("libdbus-1.so.3", RTLD_LAZY);
         if (!handle) handle = dlopen("libdbus-1.so", RTLD_LAZY);
@@ -61,19 +77,30 @@ struct DBus {
             fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(handle, name));
             return fn != nullptr;
         };
-        if (!(sym(bus_get, "dbus_bus_get") && sym(new_method_call, "dbus_message_new_method_call") &&
+        sym(threads_init_default, "dbus_threads_init_default");
+        if (!(sym(bus_get_private, "dbus_bus_get_private") &&
+              sym(set_exit_on_disconnect, "dbus_connection_set_exit_on_disconnect") &&
+              sym(conn_close, "dbus_connection_close") &&
+              sym(conn_unref, "dbus_connection_unref") &&
+              sym(new_method_call, "dbus_message_new_method_call") &&
               sym(append_args, "dbus_message_append_args") &&
               sym(send_block, "dbus_connection_send_with_reply_and_block") &&
               sym(iter_init, "dbus_message_iter_init") && sym(iter_get_arg_type, "dbus_message_iter_get_arg_type") &&
               sym(iter_recurse, "dbus_message_iter_recurse") && sym(iter_get_basic, "dbus_message_iter_get_basic") &&
               sym(message_unref, "dbus_message_unref") && sym(error_init, "dbus_error_init") &&
-              sym(error_free, "dbus_error_free")))
+              sym(error_free, "dbus_error_free"))) {
+            dlclose(handle);
+            handle = nullptr;
             return false;
+        }
+        if (threads_init_default) threads_init_default();
         DBusErrorStorage err{};
         error_init(&err);
-        conn = bus_get(kBusSession, &err);
+        conn = bus_get_private(kBusSession, &err);
         error_free(&err);
-        return conn != nullptr;
+        if (!conn) return false;
+        set_exit_on_disconnect(conn, 0);
+        return true;
     }
 
     // ReadOne (portal v2) answers v(u); the older Read answers v(v(u)).
