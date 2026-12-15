@@ -30,9 +30,9 @@ namespace bro::engine {
 struct PcmRing {
     explicit PcmRing(std::size_t cap) : buf(cap, 0.0f) {}
 
-    std::vector<float>    buf;
-    std::atomic<uint64_t> writePos{0};
-    std::atomic<uint64_t> readPos{0};
+    std::vector<float>               buf;
+    alignas(64) std::atomic<uint64_t> writePos{0};
+    alignas(64) std::atomic<uint64_t> readPos{0};
 
     // Producer (audio thread).
     void write(const float* s, int n);

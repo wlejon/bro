@@ -4,6 +4,7 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
@@ -105,8 +106,8 @@ bool PassRtReflections::ensurePipelines(SceneGpu& gpu) {
 
 void PassRtReflections::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    if (tracePipe_) vkDestroyPipeline(dev, tracePipe_, nullptr);
-    if (denoisePipe_) vkDestroyPipeline(dev, denoisePipe_, nullptr);
+    if (tracePipe_) destroyScenePipeline(dev, tracePipe_, nullptr);
+    if (denoisePipe_) destroyScenePipeline(dev, denoisePipe_, nullptr);
     if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     tracePipe_ = denoisePipe_ = VK_NULL_HANDLE;

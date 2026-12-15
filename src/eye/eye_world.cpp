@@ -147,7 +147,10 @@ void analyzeRadiometry(scene::SceneGraph& graph, engine::Engine* eng,
     std::vector<bromath::Vec3> dirLights;
     if (graph.root()) {
         graph.root()->traverse([&](scene::SceneNode* n) {
-            if (!n || !n->visible()) return;
+            if (!n) return;
+            for (const scene::SceneNode* p = n; p; p = p->parent()) {
+                if (!p->visible()) return;
+            }
             if (n->type() == scene::SceneNode::Type::Light) {
                 auto* ln = static_cast<scene::LightNode*>(n);
                 if (ln->intensity() > 0.01f) {

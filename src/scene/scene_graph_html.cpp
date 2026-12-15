@@ -102,9 +102,9 @@ void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
     for (auto& [id, node] : nodes_) {
         if (!node) continue;
         if (node->type() != SceneNode::Type::Html) continue;
-        // renderVisible: a range-gated-out billboard isn't drawn, so it must
-        // not catch clicks either.
-        if (!node->renderVisible()) continue;
+        // shownInTree: a hidden or range-gated-out billboard (or one under a
+        // hidden ancestor) isn't drawn, so it must not catch clicks either.
+        if (!shownInTree(node.get())) continue;
         if (!node->hasWorldAnchor()) continue;
 
         auto* hn = static_cast<HtmlNode*>(node.get());

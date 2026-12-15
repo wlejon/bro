@@ -1,4 +1,5 @@
 #include "eye/eye_fit.h"
+#include "eye/eye_compose.h"
 #include "eye/eye_measure.h"
 
 #include <algorithm>
@@ -140,10 +141,26 @@ EyeFitResult fitVisualParams(
     SplitMix64 rng(opts.seed);
 
     double bestDist = std::numeric_limits<double>::infinity();
+    bool anySucceeded = false;
     std::vector<double> bestVals(n, 0.0);
     EyeMeasurement bestFrame;
     EyeComparison bestCmp;
     bool bestHasCmp = false;
+
+    const bool hasRef = opts.hasReference && !opts.reference.empty();
+    EyeMeasureOptions baseMo;
+    baseMo.detectTiling = hasRef;
+    for (const auto& mt : opts.measures) {
+        if (mt.name == "tiling" || mt.name == "tilingScore") baseMo.detectTiling = true;
+    }
+    EyeMeasurement refMeasure;
+    EyeComposeResult refCompose;
+    if (hasRef) {
+        EyeMeasureOptions refMo;
+        refMo.detectTiling = true;
+        refMeasure = measureImage(opts.reference.view(), refMo);
+        refCompose = analyzeComposition(opts.reference.view(), {});
+    }
 
     auto scoreCandidate = [&](const std::vector<double>& vals, double& outDist, EyeMeasurement& outFrame,
                               EyeComparison& outCmp, bool& outHasCmp) -> bool {
@@ -152,16 +169,12 @@ EyeFitResult fitVisualParams(
             outDist = 1e9;
             return false;
         }
-        EyeMeasureOptions mo;
-        mo.detectTiling = false;
-        for (const auto& mt : opts.measures) {
-            if (mt.name == "tiling" || mt.name == "tilingScore") mo.detectTiling = true;
-        }
-        outFrame = measureImage(cand.image.view(), mo);
+        outFrame = measureImage(cand.image.view(), baseMo);
 
         double d = 0.0;
-        if (opts.hasReference && !opts.reference.empty()) {
-            outCmp = compareImages(cand.image.view(), opts.reference.view());
+        if (hasRef) {
+            outCmp = compareImagesPrecomputed(cand.image.view(), opts.reference.view(), {},
+                                              &outFrame, &refMeasure, &refCompose);
             outHasCmp = true;
             d += outCmp.score * opts.referenceWeight;
         } else {
@@ -200,13 +213,18 @@ EyeFitResult fitVisualParams(
         EyeMeasurement mf;
         EyeComparison mc;
         bool hasC = false;
-        scoreCandidate(x0, d, mf, mc, hasC);
+        const bool ok0 = scoreCandidate(x0, d, mf, mc, hasC);
         ++evals;
-        bestDist = d;
-        bestVals = x0;
-        bestFrame = std::move(mf);
-        bestCmp = std::move(mc);
-        bestHasCmp = hasC;
+        if (ok0) {
+            anySucceeded = true;
+            bestDist = d;
+            bestVals = x0;
+            bestFrame = std::move(mf);
+            bestCmp = std::move(mc);
+            bestHasCmp = hasC;
+        } else {
+            bestVals = x0;
+        }
         out.history.push_back(bestDist);
         if (progressFn) progressFn(evals, bestDist, bestVals);
     }
@@ -251,9 +269,11 @@ EyeFitResult fitVisualParams(
 
         double runBest = bestDist;
         int stallGens = 0;
+        int gen = 0;
         const int maxStallGens = 12 + (20 * n) / lambda;
 
         while (evals < maxEval && bestDist > opts.targetDistance) {
+            ++gen;
             if (n <= 32) {
                 jacobiEigen(n, C, B, D);
             } else {
@@ -292,10 +312,11 @@ EyeFitResult fitVisualParams(
                 EyeMeasurement mf;
                 EyeComparison mc;
                 bool hasC = false;
-                scoreCandidate(vals, cand.dist, mf, mc, hasC);
+                const bool okK = scoreCandidate(vals, cand.dist, mf, mc, hasC);
                 ++evals;
 
-                if (cand.dist < bestDist) {
+                if (okK && cand.dist < bestDist) {
+                    anySucceeded = true;
                     bestDist = cand.dist;
                     bestVals = vals;
                     bestFrame = std::move(mf);
@@ -353,27 +374,45 @@ EyeFitResult fitVisualParams(
             if (!std::isfinite(sigma)) sigma = 0.25;
             sigma = std::clamp(sigma, 1e-6, 0.5);
 
-            const double pcFactor = std::sqrt(cc * (2.0 - cc) * muEff);
+            // Hansen's h_sigma stall gate prevents pc from blowing up during
+            // rapid step-size increases.
+            const double psScale = std::sqrt(std::max(1e-12, 1.0 - std::pow(1.0 - cs, 2.0 * gen)));
+            const double hSig = (psNorm / psScale < (1.4 + 2.0 / (n + 1.0)) * chiN) ? 1.0 : 0.0;
+            const double pcFactor = hSig * std::sqrt(cc * (2.0 - cc) * muEff);
             for (int i = 0; i < n; ++i) pc[i] = (1.0 - cc) * pc[i] + pcFactor * yW[i];
 
-            const double cBase = 1.0 - c1 - cmu;
-            for (int r = 0; r < n; ++r) {
-                for (int c = r; c < n; ++c) {
+            const double dHsig = (1.0 - hSig) * cc * (2.0 - cc);
+            const double cBase = 1.0 - c1 - cmu + c1 * dHsig;
+            if (n <= 32) {
+                for (int r = 0; r < n; ++r) {
+                    for (int c = r; c < n; ++c) {
+                        double rankMu = 0.0;
+                        for (int k = 0; k < mu; ++k) {
+                            const double yr = (pop[k].u[r] - oldMean[r]) / std::max(1e-6, oldSigma);
+                            const double yc = (pop[k].u[c] - oldMean[c]) / std::max(1e-6, oldSigma);
+                            rankMu += weights[k] * yr * yc;
+                        }
+                        const double v = cBase * C[static_cast<size_t>(r) * n + c] + c1 * pc[r] * pc[c] + cmu * rankMu;
+                        C[static_cast<size_t>(r) * n + c] = C[static_cast<size_t>(c) * n + r] = v;
+                    }
+                }
+            } else {
+                // High-dimension diagonal mode only reads C[r*n + r].
+                for (int r = 0; r < n; ++r) {
                     double rankMu = 0.0;
                     for (int k = 0; k < mu; ++k) {
                         const double yr = (pop[k].u[r] - oldMean[r]) / std::max(1e-6, oldSigma);
-                        const double yc = (pop[k].u[c] - oldMean[c]) / std::max(1e-6, oldSigma);
-                        rankMu += weights[k] * yr * yc;
+                        rankMu += weights[k] * yr * yr;
                     }
-                    const double v = cBase * C[static_cast<size_t>(r) * n + c] + c1 * pc[r] * pc[c] + cmu * rankMu;
-                    C[static_cast<size_t>(r) * n + c] = C[static_cast<size_t>(c) * n + r] = v;
+                    C[static_cast<size_t>(r) * n + r] =
+                        cBase * C[static_cast<size_t>(r) * n + r] + c1 * pc[r] * pc[r] + cmu * rankMu;
                 }
             }
         }
         popMult = std::min(popMult * 2, 4);
     }
 
-    out.ok = std::isfinite(bestDist);
+    out.ok = anySucceeded && std::isfinite(bestDist);
     out.distance = bestDist;
     out.bestValues = std::move(bestVals);
     out.evaluations = evals;

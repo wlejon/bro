@@ -619,6 +619,17 @@ void World::Impl::applyFrameAndGravityForces(float /*dt*/) {
                         (v3Dot(wLocal, wLocal) > 1e-12 || v3Dot(alphaLocal, alphaLocal) > 1e-12);
     const bool hasLin = frame && v3Dot(aLinLocal, aLinLocal) > 1e-12;
 
+    // Sort active gravity zones once per step rather than per dynamic body.
+    thread_local std::vector<std::size_t> zoneOrder;
+    zoneOrder.clear();
+    if (!gravityZones.empty()) {
+        for (std::size_t i = 0; i < gravityZones.size(); ++i)
+            if (gravityZones[i].alive) zoneOrder.push_back(i);
+        std::stable_sort(zoneOrder.begin(), zoneOrder.end(), [&](std::size_t a, std::size_t b) {
+            return gravityZones[a].desc.priority > gravityZones[b].desc.priority;
+        });
+    }
+
     for (const world_detail::BodyRec& rec : bodies) {
         if (!rec.alive || rec.fixed || !b3Body_IsValid(rec.id)) continue;
         if (b3Body_GetType(rec.id) != b3_dynamicBody) continue;
@@ -636,19 +647,12 @@ void World::Impl::applyFrameAndGravityForces(float /*dt*/) {
 
         float gLocal[3] = {baseGravity[0], baseGravity[1], baseGravity[2]};
         float linScale = coupling.linearScale;
-        if (!gravityZones.empty()) {
+        if (!zoneOrder.empty()) {
             // Inline zone evaluation using the same priority/falloff rules as sampleGravity.
             double acc[3] = {0.0, 0.0, 0.0};
             double remain = 1.0;
             double scaleAcc = 0.0;
-            thread_local std::vector<std::size_t> order;
-            order.clear();
-            for (std::size_t i = 0; i < gravityZones.size(); ++i)
-                if (gravityZones[i].alive) order.push_back(i);
-            std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-                return gravityZones[a].desc.priority > gravityZones[b].desc.priority;
-            });
-            for (std::size_t idx : order) {
+            for (std::size_t idx : zoneOrder) {
                 const GravityZoneDesc& zd = gravityZones[idx].desc;
                 const double w = zoneWeight(zd, pos);
                 if (!(w > 0.0)) continue;
@@ -790,8 +794,15 @@ std::uint32_t World::transferBody(std::uint32_t body, World& targetWorld,
         b3Body_ApplyMassFromShapes(dstId);
         b3Body_SetAwake(dstId, true);
     }
-    targetWorld.impl_->bodies[dstSlot].shape = srcRec.shape;
-    targetWorld.impl_->bodies[dstSlot].extentSize = srcRec.extentSize;
+    auto& dstRec = targetWorld.impl_->bodies[dstSlot];
+    dstRec.shape = srcRec.shape;
+    dstRec.extentSize = srcRec.extentSize;
+    dstRec.snapGeom = srcRec.snapGeom;
+    dstRec.localHalf[0] = srcRec.localHalf[0];
+    dstRec.localHalf[1] = srcRec.localHalf[1];
+    dstRec.localHalf[2] = srcRec.localHalf[2];
+    dstRec.localRadius = srcRec.localRadius;
+    dstRec.localHalfHeight = srcRec.localHalfHeight;
 
     removeBody(body);
     return dstSlot;

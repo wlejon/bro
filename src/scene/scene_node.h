@@ -6,6 +6,7 @@
 #include <bromath/aabb.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -277,12 +278,13 @@ private:
     mutable bromath::Mat4 worldMatrix_;
     mutable bool localDirty_ = true;
     mutable bool dirty_ = true;
+    mutable bool movedThisDirty_ = false;
 
     bromath::Vec3 worldAnchor_;
     bool hasWorldAnchor_ = false;
     BillboardMode billboardMode_ = BillboardMode::Full;
 
-    static uint32_t s_nextId;
+    static std::atomic<uint32_t> s_nextId;
 };
 
 } // namespace bro::scene

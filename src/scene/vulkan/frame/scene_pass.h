@@ -95,7 +95,12 @@ public:
     /// active(frame) returns true.
     virtual bool lazySetup() const { return false; }
     bool isSetupDone() const noexcept { return setupDone_; }
-    void markSetupDone(bool done = true) noexcept { setupDone_ = done; }
+    void markSetupDone(bool done = true) noexcept {
+        setupDone_ = done;
+        if (!done) setupFailed_ = false;
+    }
+    bool isSetupFailed() const noexcept { return setupFailed_; }
+    void markSetupFailed(bool failed = true) noexcept { setupFailed_ = failed; }
     /// The frame targets changed size (always called once before the first frame).
     virtual void resize(SceneGpu& /*gpu*/, uint32_t /*width*/, uint32_t /*height*/) {}
 
@@ -121,6 +126,7 @@ public:
 
 private:
     bool setupDone_ = false;
+    bool setupFailed_ = false;
 };
 
 }  // namespace bro::scene::vk

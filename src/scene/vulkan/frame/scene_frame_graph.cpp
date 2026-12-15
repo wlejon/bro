@@ -153,9 +153,11 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         ScenePass& pass = *passes_[i];
         if (!pass.active(frame)) continue;
         if (!pass.isSetupDone()) {
+            if (pass.isSetupFailed()) continue;
             if (scopeOpen_) closeScope(frame);
             if (!pass.setup(frame.gpu)) {
                 LOG_ERROR("SceneFrameGraph: Failed lazily setting up the %s pass", pass.name());
+                pass.markSetupFailed(true);
                 continue;
             }
             pass.markSetupDone(true);

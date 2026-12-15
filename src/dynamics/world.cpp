@@ -52,7 +52,11 @@ int World::autoWorkerCount() noexcept {
 void World::setMaxSpeed(float speed) { b3World_SetMaximumLinearSpeed(impl_->world, speed); }
 void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world, speed); }
 void World::setWorkers(int workers) {
-    impl_->workerCount = workers <= 0 ? autoWorkerCount() : std::clamp(workers, 1, 16);
+    const int next = workers <= 0 ? autoWorkerCount() : std::clamp(workers, 1, 16);
+    if (next != impl_->workerCount) {
+        impl_->workerCount = next;
+        impl_->fanoutPool.reset();
+    }
     b3World_SetWorkerCount(impl_->world, impl_->workerCount);
 }
 
@@ -396,6 +400,9 @@ void World::stepAsync(float dt, int substeps) {
         });
     }
     {
+        // Serialize with loadSnapshot()'s lazy publishSnapshotNow() so a
+        // snapshot read never overlaps the background step's start.
+        std::lock_guard<std::mutex> pubLock(s.publishMutex);
         std::lock_guard<std::mutex> lock(s.stepMutex);
         s.askedDt = dt;
         s.askedSubsteps = substeps;
@@ -523,7 +530,10 @@ void World::stepNow(float dt, int substeps) {
     impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
     impl_->tapStep(dt);
     impl_->steps++;
-    impl_->publishSnapshotNow();
+    {
+        std::lock_guard<std::mutex> pubLock(impl_->publishMutex);
+        impl_->publishSnapshotNow();
+    }
 }
 
 Pose World::pose(std::uint32_t body) const {

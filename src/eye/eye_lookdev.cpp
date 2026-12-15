@@ -172,23 +172,31 @@ EyeLookdevResult captureLookdev(scene::SceneGraph& graph, const EyeLookdevOption
     };
     std::vector<NodeVis> nodes;
     graph.root()->traverse([&](scene::SceneNode* node) {
-        if (!node || !node->visible()) return;
-        bromath::AABB3 lb = bromath::aempty3();
+        if (!node) return;
+        for (const scene::SceneNode* p = node; p; p = p->parent()) {
+            if (!p->visible()) return;
+        }
+        bromath::AABB3 wb = bromath::aempty3();
         if (node->type() == scene::SceneNode::Type::Mesh) {
             auto* mn = static_cast<scene::MeshNode*>(node);
             if (mn->mesh().empty()) return;
-            lb = mn->localBounds();
+            wb = worldAabb(mn->localBounds(), node->worldMatrix());
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
             auto* in = static_cast<scene::InstancedMeshNode*>(node);
             if (in->mesh().empty()) return;
-            lb = in->localBounds();
+            float lo[3], hi[3];
+            if (in->computeWorldInstanceBounds(lo, hi)) {
+                wb = bromath::AABB3{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+            } else {
+                wb = worldAabb(in->localBounds(), node->worldMatrix());
+            }
         } else {
             return;
         }
         NodeVis nv;
         nv.node = node;
         nv.name = node->name();
-        nv.box = worldAabb(lb, node->worldMatrix());
+        nv.box = wb;
         nv.wasVisible = node->visible();
         nodes.push_back(std::move(nv));
     });

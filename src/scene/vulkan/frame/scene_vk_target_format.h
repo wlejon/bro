@@ -115,10 +115,11 @@ struct TargetFormat {
                (static_cast<uint64_t>(samples) << 36) |
                (static_cast<uint64_t>(colorCount) << 44);
     }
-    /// The third to sixth colour formats (key() holds the rest).
+    /// The third to seventh colour formats (key() holds the rest).
     uint64_t keyMore() const {
         return (static_cast<uint64_t>(color[2]) & 0xFFF) | ((static_cast<uint64_t>(color[3]) & 0xFFF) << 12) |
-               ((static_cast<uint64_t>(color[4]) & 0xFFF) << 24) | ((static_cast<uint64_t>(color[5]) & 0xFFF) << 36);
+               ((static_cast<uint64_t>(color[4]) & 0xFFF) << 24) | ((static_cast<uint64_t>(color[5]) & 0xFFF) << 36) |
+               ((static_cast<uint64_t>(color[6]) & 0xFFF) << 48);
     }
     bool operator==(const TargetFormat& o) const { return key() == o.key() && keyMore() == o.keyMore(); }
     bool operator!=(const TargetFormat& o) const { return !(*this == o); }

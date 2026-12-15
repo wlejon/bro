@@ -361,7 +361,7 @@ void raycastStructureSnap(const StructureSnap& s, const double o[3], const doubl
             }
         }
     }
-    if (!hitAny) return;
+    if (!hitAny || (best.hit && static_cast<double>(hitDist) >= best.distance)) return;
     best.hit = true;
     best.body = kWorld;
     best.instance = -1;

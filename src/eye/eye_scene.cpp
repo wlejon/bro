@@ -46,11 +46,15 @@ double unprojectViewDist(const scene::vk::InspectCamera& cam, int x, int y, int 
     return std::sqrt(vx * vx + vy * vy + vz * vz);
 }
 
-bool projectPoint(const scene::vk::InspectCamera& cam, const bromath::Vec3& worldPos, int w, int h,
+bool projectPoint(const scene::vk::InspectCamera& cam, const std::array<double, 3>& sceneOrigin,
+                  const bromath::Vec3& sceneRelPos, int w, int h,
                   float& outPx, float& outPy, float& outNdcZ) {
-    const double rx = static_cast<double>(worldPos.x) - cam.eye[0];
-    const double ry = static_cast<double>(worldPos.y) - cam.eye[1];
-    const double rz = static_cast<double>(worldPos.z) - cam.eye[2];
+    // SceneNode::worldMatrix() is already rebased relative to sceneOrigin, while
+    // cam.eye is absolute (sceneOrigin + view.eye). Add sceneOrigin back once so
+    // non-zero sceneOrigin isn't subtracted twice.
+    const double rx = (static_cast<double>(sceneRelPos.x) + sceneOrigin[0]) - cam.eye[0];
+    const double ry = (static_cast<double>(sceneRelPos.y) + sceneOrigin[1]) - cam.eye[1];
+    const double rz = (static_cast<double>(sceneRelPos.z) + sceneOrigin[2]) - cam.eye[2];
     const bromath::Mat4& m = cam.relViewProj;
     const double cx = m.at(0, 0) * rx + m.at(0, 1) * ry + m.at(0, 2) * rz + m.at(0, 3);
     const double cy = m.at(1, 0) * rx + m.at(1, 1) * ry + m.at(1, 2) * rz + m.at(1, 3);
@@ -76,6 +80,7 @@ std::string nodeDisplayName(const scene::SceneNode* n) {
 // Compute triangle-level screen mask for a MeshNode tested against the depth buffer,
 // and measure Oklab ΔE along its screen silhouette boundary.
 void computeNodeScreenMask(const MeshEntry& entry, const scene::vk::InspectCamera& cam,
+                           const std::array<double, 3>& sceneOrigin,
                            const std::vector<uint8_t>& rgba, const std::vector<float>& depth,
                            int w, int h, EyeSceneNodeInfo& info) {
     const bromesh::MeshData& md = entry.node->mesh();
@@ -90,7 +95,7 @@ void computeNodeScreenMask(const MeshEntry& entry, const scene::vk::InspectCamer
     for (size_t i = 0; i < vc; ++i) {
         const bromath::Vec3 lp{md.positions[i * 3], md.positions[i * 3 + 1], md.positions[i * 3 + 2]};
         const bromath::Vec3 wp = bromath::mtransformPoint(worldM, lp);
-        if (projectPoint(cam, wp, w, h, px[i], py[i], pz[i])) {
+        if (projectPoint(cam, sceneOrigin, wp, w, h, px[i], py[i], pz[i])) {
             pok[i] = 1;
         }
     }
@@ -380,7 +385,10 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
     double minSceneY = std::numeric_limits<double>::infinity();
     double maxFootprint = 0.0;
     graph.root()->traverse([&](scene::SceneNode* n) {
-        if (!n || !n->renderVisible() || n->type() != scene::SceneNode::Type::Mesh) return;
+        if (!n || n->type() != scene::SceneNode::Type::Mesh) return;
+        for (const scene::SceneNode* p = n; p; p = p->parent()) {
+            if (!p->renderVisible()) return;
+        }
         auto* mn = static_cast<scene::MeshNode*>(n);
         if (!mn->hasDrawableMesh() || mn->drawMode() != scene::MeshNode::DrawMode::Triangles) return;
         const bromath::AABB3 wb = bromath::atransform(mn->localBounds(), mn->worldMatrix());
@@ -418,7 +426,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
         ni.id = e.node->id();
         ni.name = e.name;
         ni.visible = true;
-        computeNodeScreenMask(e, cam, rgba, depth, w, h, ni);
+        computeNodeScreenMask(e, cam, graph.cameraOrigin(), rgba, depth, w, h, ni);
 
         if (!opts.focus.empty()) {
             if (e.name == opts.focus || (!e.likelyGround && e.name.find(opts.focus) != std::string::npos)) {

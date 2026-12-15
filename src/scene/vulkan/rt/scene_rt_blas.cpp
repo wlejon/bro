@@ -7,6 +7,7 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
+#include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
@@ -179,10 +180,10 @@ bool SceneRayWorld::ensureBakeSkinPipeline(SceneGpu& gpu) {
 
 void SceneRayWorld::cleanupBlasPipelines(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    if (bakeTriPipe_) vkDestroyPipeline(dev, bakeTriPipe_, nullptr);
+    if (bakeTriPipe_) destroyScenePipeline(dev, bakeTriPipe_, nullptr);
     if (bakeTriPipeLayout_) vkDestroyPipelineLayout(dev, bakeTriPipeLayout_, nullptr);
     if (bakeTriLayout_) vkDestroyDescriptorSetLayout(dev, bakeTriLayout_, nullptr);
-    if (bakeSkinPipe_) vkDestroyPipeline(dev, bakeSkinPipe_, nullptr);
+    if (bakeSkinPipe_) destroyScenePipeline(dev, bakeSkinPipe_, nullptr);
     if (bakeSkinPipeLayout_) vkDestroyPipelineLayout(dev, bakeSkinPipeLayout_, nullptr);
     if (bakeSkinLayout_) vkDestroyDescriptorSetLayout(dev, bakeSkinLayout_, nullptr);
     bakeTriPipe_ = bakeSkinPipe_ = VK_NULL_HANDLE;
@@ -195,8 +196,9 @@ bool SceneRayWorld::ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes) {
         256, gpu.device.context().rt().props.minAccelerationStructureScratchOffsetAlignment);
     const VkDeviceSize need = std::max<VkDeviceSize>(minBytes + align, 2u * 1024u * 1024u);
     if (scratchBuf_.isValid() && scratchBuf_.size >= need) return true;
+    const VkDeviceSize prevSize = scratchBuf_.size;
     gpu.allocator.destroyBuffer(scratchBuf_);
-    const VkDeviceSize alloc = std::max(need, scratchBuf_.size * 2);
+    const VkDeviceSize alloc = std::max(need, prevSize * 2);
     const VkBufferUsageFlags usage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     return gpu.allocator.createBuffer(alloc, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratchBuf_);

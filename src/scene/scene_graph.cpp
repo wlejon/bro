@@ -463,6 +463,16 @@ void SceneGraph::destroyNode(SceneNode* node) {
     std::vector<uint32_t> ids;
     collectDestroyList(node, ids);
 
+    // Prune any screen-space HtmlNode snapshots referencing destroyed nodes
+    // before freeing them, so pickHtmlNodes/compositor never dereference dead pointers.
+    if (!screenHtml_.empty()) {
+        screenHtml_.erase(
+            std::remove_if(screenHtml_.begin(), screenHtml_.end(), [&](const ScreenHtml& s) {
+                return !s.node || std::find(ids.begin(), ids.end(), s.node->id()) != ids.end();
+            }),
+            screenHtml_.end());
+    }
+
     // Detach from parent first
     node->removeFromParent();
 
@@ -721,13 +731,12 @@ bool SceneGraph::unprojectLocal(float localX, float localY,
         return true;
     }
 
+    float m00 = P.at(0, 0);
     float m11 = P.at(1, 1);
-    if (!std::isfinite(m11) || m11 <= 0.0f) return false;
-    float tanHalfFov = 1.0f / m11;
-    float aspect = static_cast<float>(canvasWidth_) / static_cast<float>(canvasHeight_);
+    if (!std::isfinite(m00) || !std::isfinite(m11) || m00 == 0.0f || m11 <= 0.0f) return false;
     Vec3 dir = forward
-             + right * (nx * aspect * tanHalfFov)
-             + up    * (ny * tanHalfFov);
+             + right * (nx / m00)
+             + up    * (ny / m11);
     outDir    = bromath::vnorm(dir);
     outOrigin = cameraEye_;
     return true;

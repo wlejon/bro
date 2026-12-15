@@ -69,6 +69,7 @@ bool AudioInference::threaded() const {
 
 AudioInference::TaskId AudioInference::addTask(std::shared_ptr<PcmRing> ring,
                                                ProcessFn process) {
+    if (!process) return kInvalidTask;
     TaskId id = kInvalidTask;
     do {
         id = nextId_.fetch_add(1, std::memory_order_relaxed);
@@ -97,6 +98,7 @@ AudioInference::TaskId AudioInference::addTask(std::shared_ptr<PcmRing> ring,
 }
 
 AudioInference::TaskId AudioInference::addPump(std::function<void()> pump) {
+    if (!pump) return kInvalidTask;
     return addTask(nullptr, [pump = std::move(pump)](const float*, int) { pump(); });
 }
 
@@ -214,12 +216,19 @@ void AudioInference::workerFunc() {
         pumpTasks();
         std::unique_lock<std::mutex> lk(m_);
         if (shutdown_) break;
-        // Timed wait, not a sleep: audio arrival still can't signal us (the
-        // RT thread never takes a lock), but a pushed command or shutdown
-        // wakes us immediately instead of waiting out the interval.
-        cv_.wait_for(lk, kDrainInterval, [this] {
-            return shutdown_ || !cmdQueue_.empty();
-        });
+        if (tasks_.empty()) {
+            // Nothing registered: sleep until a task is added or shutdown.
+            cv_.wait(lk, [this] {
+                return shutdown_ || !cmdQueue_.empty();
+            });
+        } else {
+            // Timed wait, not a sleep: audio arrival still can't signal us (the
+            // RT thread never takes a lock), but a pushed command or shutdown
+            // wakes us immediately instead of waiting out the interval.
+            cv_.wait_for(lk, kDrainInterval, [this] {
+                return shutdown_ || !cmdQueue_.empty();
+            });
+        }
         if (shutdown_) break;
     }
 

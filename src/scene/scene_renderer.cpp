@@ -200,8 +200,12 @@ int SceneRenderer::collectLights(std::vector<LightNode*>& out, std::vector<Light
     for (auto& [id, node] : graph_.nodes()) {
         if (!node->renderVisible() || node->type() != SceneNode::Type::Light) continue;
         const SceneNode* p = node.get();
-        while (p && p->parent()) p = p->parent();
-        if (p != root) continue;
+        bool visibleInTree = true;
+        while (p && p->parent()) {
+            p = p->parent();
+            if (!p->renderVisible()) { visibleInTree = false; break; }
+        }
+        if (!visibleInTree || p != root) continue;
 
         auto* l = static_cast<LightNode*>(node.get());
         hasExplicitLight = true;
@@ -282,8 +286,12 @@ void SceneRenderer::collectInteriorVolumes(std::vector<const InteriorVolumeNode*
     for (auto& [id, node] : graph_.nodes()) {
         if (!node->renderVisible() || node->type() != SceneNode::Type::InteriorVolume) continue;
         const SceneNode* p = node.get();
-        while (p && p->parent()) p = p->parent();
-        if (p != root) continue;
+        bool visibleInTree = true;
+        while (p && p->parent()) {
+            p = p->parent();
+            if (!p->renderVisible()) { visibleInTree = false; break; }
+        }
+        if (!visibleInTree || p != root) continue;
         const auto* v = static_cast<const InteriorVolumeNode*>(node.get());
         const auto& m = v->worldMatrix();
         auto colLen = [&](int c) {

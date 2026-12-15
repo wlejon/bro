@@ -17,7 +17,9 @@ bool compileKernelMeshStage(const char* entry, KernelHookStage& out, std::string
     static std::mutex s_mu;
     static std::unordered_map<std::string, KernelHookStage> s_cache;
     const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
+    const bool fromDisk = !shaderSourceDir().empty();
+    const bool useCache = !setB && !fromDisk;
+    if (useCache) {
         std::lock_guard<std::mutex> lock(s_mu);
         auto it = s_cache.find(entry);
         if (it != s_cache.end()) {
@@ -27,7 +29,7 @@ bool compileKernelMeshStage(const char* entry, KernelHookStage& out, std::string
     }
     const brokernel::CompileResult res = compileMeshEntry(entry, "module hook;\n", {});
     if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
+    if (useCache) {
         {
             std::lock_guard<std::mutex> lock(s_mu);
             s_cache.emplace(entry, out);
@@ -50,7 +52,9 @@ bool compileKernelShadowStage(const char* entry, KernelHookStage& out, std::stri
     static std::mutex s_mu;
     static std::unordered_map<std::string, KernelHookStage> s_cache;
     const bool setB = shader_sets::compilingSetB();
-    if (!setB) {
+    const bool fromDisk = !shaderSourceDir().empty();
+    const bool useCache = !setB && !fromDisk;
+    if (useCache) {
         std::lock_guard<std::mutex> lock(s_mu);
         auto it = s_cache.find(entry);
         if (it != s_cache.end()) {
@@ -60,7 +64,7 @@ bool compileKernelShadowStage(const char* entry, KernelHookStage& out, std::stri
     }
     const brokernel::CompileResult res = compileShadowEntry(entry, "module hook;\n", {});
     if (!takeStage(res, entry, out, err)) return false;
-    if (!setB) {
+    if (useCache) {
         {
             std::lock_guard<std::mutex> lock(s_mu);
             s_cache.emplace(entry, out);
@@ -139,7 +143,9 @@ std::shared_ptr<const EngineStage> buildEngineStage(const std::string& file, con
 // compile pool when `onPool` (and stage sources are not read from disk),
 // else on this thread before returning.
 EngineStageFuture engineStage(const char* file, const char* embedded, const char* entry, bool onPool) {
-    const std::string key = std::string(file) + ":" + entry;
+    std::string key = std::string(file) + ":" + entry;
+    const bool fromDisk = !shaderSourceDir().empty();
+    if (fromDisk) key += "#" + std::to_string(reloadGeneration());
     auto promise = std::make_shared<std::promise<std::shared_ptr<const EngineStage>>>();
     {
         std::lock_guard<std::mutex> lock(s_engineMu);
@@ -148,7 +154,7 @@ EngineStageFuture engineStage(const char* file, const char* embedded, const char
         s_engineStages.emplace(key, f);
     }
     std::string f(file), emb(embedded ? embedded : ""), e(entry);
-    if (onPool && shaderSourceDir().empty()) {
+    if (onPool && !fromDisk) {
         pipeline_async::stageQueued();
         enqueueCompileTask([promise, f, emb, e] {
             struct Done {

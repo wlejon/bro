@@ -31,6 +31,13 @@ double earthMovers1D(const std::array<double, 10>& a, const std::array<double, 1
 }  // namespace
 
 EyeComparison compareImages(EyeImageView aIn, EyeImageView bIn, const EyeCompareOptions& opts) {
+    return compareImagesPrecomputed(aIn, bIn, opts, nullptr, nullptr, nullptr);
+}
+
+EyeComparison compareImagesPrecomputed(EyeImageView aIn, EyeImageView bIn, const EyeCompareOptions& opts,
+                                       const EyeMeasurement* preMa,
+                                       const EyeMeasurement* preMb,
+                                       const EyeComposeResult* preCb) {
     EyeComparison cmp;
     if (!aIn.valid() || !bIn.valid()) return cmp;
 
@@ -39,8 +46,9 @@ EyeComparison compareImages(EyeImageView aIn, EyeImageView bIn, const EyeCompare
     mo.gridCols = opts.gridCols;
     mo.detectTiling = true;
 
-    const EyeMeasurement ma = measureImage(aIn, mo);
-    const EyeMeasurement mb = measureImage(bIn, mo);
+    EyeMeasurement maOwned, mbOwned;
+    const EyeMeasurement& ma = preMa ? *preMa : (maOwned = measureImage(aIn, mo));
+    const EyeMeasurement& mb = preMb ? *preMb : (mbOwned = measureImage(bIn, mo));
 
     cmp.sameSize = (aIn.width == bIn.width && aIn.height == bIn.height);
 
@@ -118,7 +126,8 @@ EyeComparison compareImages(EyeImageView aIn, EyeImageView bIn, const EyeCompare
 
     {
         const EyeComposeResult ca = analyzeComposition(va, {});
-        const EyeComposeResult cb = analyzeComposition(vb, {});
+        EyeComposeResult cbOwned;
+        const EyeComposeResult& cb = (preCb && cmp.sameSize) ? *preCb : (cbOwned = analyzeComposition(vb, {}));
         cmp.perceptual.focalShiftX = ca.saliency.centerOfMassX - cb.saliency.centerOfMassX;
         cmp.perceptual.focalShiftY = ca.saliency.centerOfMassY - cb.saliency.centerOfMassY;
         cmp.perceptual.focalShiftDist = std::sqrt(cmp.perceptual.focalShiftX * cmp.perceptual.focalShiftX +

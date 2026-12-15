@@ -142,6 +142,7 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceSc
     if (sheetGeneration != sheetGeneration_) {
         sheetGeneration_ = sheetGeneration;
         if (sheet) doc_->setAdoptedSheet(*sheet);
+        else doc_->setAdoptedSheets(nullptr, {});
         dirty_ = true;
     }
     if (screen_ && deviceScale != imageScale_) dirty_ = true;

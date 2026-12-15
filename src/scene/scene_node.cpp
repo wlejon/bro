@@ -9,10 +9,10 @@ using bromath::Vec3;
 using bromath::Quat;
 using bromath::Mat4;
 
-uint32_t SceneNode::s_nextId = 1;
+std::atomic<uint32_t> SceneNode::s_nextId{1};
 
 SceneNode::SceneNode(const std::string& name)
-    : id_(s_nextId++), name_(name) {}
+    : id_(s_nextId.fetch_add(1, std::memory_order_relaxed)), name_(name) {}
 
 SceneNode::~SceneNode() {
     // Detach from parent
@@ -328,13 +328,14 @@ void SceneNode::markDirty() {
     // Always bump the mutation counter, even when already dirty: consumers
     // (shadow-tile cache) compare generations captured at render time, and
     // rendering computes worldMatrix() which clears dirty_ — so the first
-    // post-render mutation always lands a bump. Propagation may stop at
-    // already-dirty children: a dirty child implies its whole subtree is
-    // dirty and none of it was captured since its last bump.
+    // post-render mutation always lands a bump. Only stop propagating down
+    // when this subtree was already marked by markDirty() (not merely by
+    // rebaseOrigin()'s markMatrixDirtyOnly()).
     ++changeGeneration_;
     ++moveGeneration_;
-    if (dirty_) return;
+    if (dirty_ && movedThisDirty_) return;
     dirty_ = true;
+    movedThisDirty_ = true;
     for (auto* child : children_) {
         child->markDirty();
     }
@@ -354,6 +355,7 @@ void SceneNode::updateWorldMatrix() const {
         worldMatrix_ = localMatrix_;
     }
     dirty_ = false;
+    movedThisDirty_ = false;
 }
 
 } // namespace bro::scene

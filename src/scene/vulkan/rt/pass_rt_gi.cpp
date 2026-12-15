@@ -5,6 +5,7 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
@@ -112,7 +113,7 @@ void PassRtGi::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (VkPipeline* p : {&tracePipe_, &resolvePipe_, &denoisePipe_, &probesPipe_}) {
         if (*p) {
-            vkDestroyPipeline(dev, *p, nullptr);
+            destroyScenePipeline(dev, *p, nullptr);
             *p = VK_NULL_HANDLE;
         }
     }
